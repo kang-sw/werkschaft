@@ -1269,9 +1269,11 @@ func TestResolveImplementReviewPhaseGatesAllocation(t *testing.T) {
 				t.Fatalf("conditions missing %s: %v", tc.wantCondition, result.Conditions)
 			}
 			todos := deriveImplementTodosFromVerdict(implementTodoVerdict{
-				BranchPlan:  result.Verdict.BranchPlan,
-				ReviewAlloc: result.Verdict.ReviewAlloc,
-				NeedReview:  result.Verdict.NeedReview,
+				BranchPlan:     result.Verdict.BranchPlan,
+				ReviewAlloc:    result.Verdict.ReviewAlloc,
+				ReviewPhase:    result.Verdict.ReviewPhase,
+				ReviewOverride: result.Verdict.ReviewOverride,
+				NeedReview:     result.Verdict.NeedReview,
 			})
 			var review *todoItem
 			final := ""
@@ -1304,6 +1306,10 @@ func TestResolveImplementReviewPhaseGatesAllocation(t *testing.T) {
 			if review.Instruction != nil {
 				instruction = *review.Instruction
 			}
+			wantQuery := strings.Contains(tc.wantCondition, "=full") && (tc.override == "" || tc.override == "auto")
+			if strings.Contains(instruction, "review-scope") != wantQuery {
+				t.Fatalf("review query eligibility = %v, want %v: %s", !wantQuery, wantQuery, instruction)
+			}
 			if tc.wantAlloc == "lite" {
 				if review.Title != "Review (lite)" || !strings.Contains(instruction, "Run `code-review-lite`") || strings.Contains(instruction, "two rounds") {
 					t.Fatalf("lite review todo = %q: %q", review.Title, instruction)
@@ -1315,7 +1321,7 @@ func TestResolveImplementReviewPhaseGatesAllocation(t *testing.T) {
 			}
 			// Every non-lite allocation, an override under knob lite included,
 			// installs the two-round protocol.
-			if review.Title == "Review (lite)" || !strings.Contains(instruction, "At most two rounds") || strings.Contains(instruction, "code-review-lite") {
+			if review.Title == "Review (lite)" || !strings.Contains(instruction, "At most two rounds") || (!wantQuery && strings.Contains(instruction, "code-review-lite")) {
 				t.Fatalf("two-round review todo = %q: %q", review.Title, instruction)
 			}
 		})

@@ -596,7 +596,7 @@ func activeTokenBucketHarness(b wsmeta.HarnessTokenUsageBucket, cutoff int64) st
 
 // tokenMatrixView projects reset-aligned weeks, rolling windows and UTC
 // buckets strictly from RAM (zero disk I/O).
-func (s *planUsageStore) tokenMatrixView(entries []planUsageEntry, nowMs int64) *tokenMatrixPayload {
+func (s *planUsageStore) tokenMatrixView(snapshot *telemetrySnapshot, nowMs int64) *tokenMatrixPayload {
 	if s == nil {
 		return nil
 	}
@@ -613,13 +613,23 @@ func (s *planUsageStore) tokenMatrixView(entries []planUsageEntry, nowMs int64) 
 	hourlyEnd := wsmeta.FloorHarnessBucketStart(nowMs) + wsmeta.HarnessUsageBucketMs
 	hourlyStart := hourlyEnd - tokenMatrixHourlyCount*wsmeta.HarnessUsageBucketMs
 
-	piSlot := s.telemetryPiSlot()
+	// Standalone views have no quota entries. History already owns the
+	// matching slot set, even if the active account has since changed.
+	var piSlot string
+	if snapshot == nil {
+		piSlot = s.telemetryPiSlot()
+	} else if snapshot.slots.choices == nil {
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if snapshot == nil {
+		snapshot = &telemetrySnapshot{slots: s.telemetrySlotsLocked(nil, piSlot, nowMs)}
+	}
 
 	catalog := s.pricingCatalog()
-	resets := s.latestSevenDayResetsLocked(entries)
-	slots := s.telemetrySlotsLocked(entries, piSlot, nowMs)
+	resets := s.latestSevenDayResetsLocked(snapshot.entries)
+	slots := snapshot.slots
 
 	// Group active buckets by harness from RAM.
 	byHarness := map[string][]wsmeta.HarnessTokenUsageBucket{}

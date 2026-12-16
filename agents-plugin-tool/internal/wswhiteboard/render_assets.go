@@ -44,6 +44,7 @@ var pageStyleFiles = []string{
 // The page and dashboard use this same ordered stream-script assembly.
 var pageStreamFiles = []string{
 	"stream.js",
+	"stream-lazy.js",
 	"stream-hydrate.js",
 	"stream-navigation.js",
 	"stream-range.js",

@@ -779,7 +779,7 @@ func TestPooledSummaryIncrementalMergeNoFallbackOnEmptyOrClearAll(t *testing.T) 
 				t.Fatalf("expected 1 pool call (no self-fallback), got %d", calls)
 			}
 			assertSummaryLog(t, log, id, "outcome", "pooled")
-			if strings.Contains(log.String(), "fallback") {
+			if strings.Contains(log.String(), "outcome=fallback") {
 				t.Fatalf("unexpected fallback log:\n%s", log.String())
 			}
 			_, audits := b.latest().audits()
@@ -822,7 +822,10 @@ func TestPooledSummaryFailureDetailSanitized(t *testing.T) {
 
 func TestPooledWorkerExplicitSummaryKeepsPostCutHistory(t *testing.T) {
 	pool := newControlledSummaryPool()
-	pool.results = []summaryPoolResult{{raw: `{"current_work":"model rewrite","residual_details":"tool result: regression confirmed","next_step":"model next"}`}}
+	pool.results = []summaryPoolResult{
+		{raw: `{"current_work":"model rewrite"}`},
+		{raw: `{"current_work":"model rewrite","residual_details":"tool result: regression confirmed","next_step":"model next"}`},
+	}
 	_, b, _, c := pooledTestRunner(t, pool)
 	explicit, _, err := wscompact.ParseLeadSummaryDraft(json.RawMessage(`{"current_work":"explicit partial work","next_step":"","reread":["chosen.md"]}`))
 	if err != nil {
@@ -849,11 +852,21 @@ func TestPooledWorkerExplicitSummaryKeepsPostCutHistory(t *testing.T) {
 		}
 	}
 	close(pool.release)
+	repair := awaitSummaryRequest(t, pool)
+	if repair.Prompt != req.Prompt+summaryRepairSuffix {
+		t.Fatal("repair changed the summary window")
+	}
 	wstestutil.WaitSignal(t, "explicit worker rotation", pending.done)
 	if err := awaitRotation(pending); err != nil {
 		t.Fatal(err)
 	}
 	c.do(func() {})
+	pool.mu.Lock()
+	calls := len(pool.requests)
+	pool.mu.Unlock()
+	if calls != 2 {
+		t.Fatalf("pool calls=%d want 2", calls)
+	}
 	_, audits := b.latest().audits()
 	if len(audits) != 1 {
 		t.Fatal(audits)

@@ -97,7 +97,7 @@ func TestWerkSummaryHintOnlyOnFinalWindowAndRepair(t *testing.T) {
 		if len(prompts)%2 == 1 {
 			return "", ErrSchemaViolation
 		}
-		return `{"current_work":"merged"}`, nil
+		return fmt.Sprintf(`{"current_work":"merged window %d"}`, len(prompts)/2), nil
 	}}
 	c := werkFoldAuditFixture(t, "small", pool, foldAuditFixture(180))
 	const key = "wskey-werk-fold-0123456789"
@@ -111,6 +111,10 @@ func TestWerkSummaryHintOnlyOnFinalWindowAndRepair(t *testing.T) {
 		label := fmt.Sprintf("request %d", i+1)
 		if i%2 == 1 && prompt != prompts[i-1]+summaryRepairSuffix || i%2 == 0 && !strings.HasSuffix(prompt, "</fold-window>") {
 			t.Fatalf("%s: misplaced repair", label)
+		}
+		snapshot, _ := summaryPromptParts(t, prompt)
+		if strings.Contains(snapshot, "loaded state") != (i >= len(prompts)-2) {
+			t.Fatalf("%s: fresh state must accompany only the final hint", label)
 		}
 		if i < len(prompts)-2 {
 			if !strings.Contains(prompt, `mode="intermediate"`) || strings.Contains(prompt, "<hint>") || strings.Contains(prompt, "END-OF-HINT") {

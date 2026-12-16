@@ -467,12 +467,16 @@ func TestExtChatAPISendUploadsAndMailTarget(t *testing.T) {
 	}
 	// Adapter limits reject before staging, so no new Type 5 metadata is committed.
 	var before int
-	_ = d.extCache.WithReadTx(context.Background(), func(tx *sql.Tx) error { return tx.QueryRow("SELECT count(*) FROM ext_blobs").Scan(&before) })
+	_ = d.extCache.WithReadTx(context.Background(), func(ctx context.Context, tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, "SELECT count(*) FROM ext_blobs").Scan(&before)
+	})
 	extChatWant(t, extChatMultipart(t, mux, `{"workspace_id":"w","text_md":"x"}`, "123456789"), 400)
 	extChatWant(t, extChatMultipart(t, mux, `{"workspace_id":"w","text_md":"x"}`, "1", "2", "3"), 400)
 	extChatWant(t, extChatMultipart(t, mux, `{"workspace_id":"w","text_md":"x","thread_broadcast":true}`, "1"), 400)
 	var after int
-	_ = d.extCache.WithReadTx(context.Background(), func(tx *sql.Tx) error { return tx.QueryRow("SELECT count(*) FROM ext_blobs").Scan(&after) })
+	_ = d.extCache.WithReadTx(context.Background(), func(ctx context.Context, tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, "SELECT count(*) FROM ext_blobs").Scan(&after)
+	})
 	if before != after {
 		t.Fatalf("invalid upload wrote metadata %d -> %d", before, after)
 	}

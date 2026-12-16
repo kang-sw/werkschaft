@@ -8,12 +8,80 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
+
+func TestTierBundleConfigRootAliases(t *testing.T) {
+	for _, unavailable := range []bool{false, true} {
+		name := "symlink"
+		if unavailable {
+			name = "unavailable"
+		}
+		t.Run(name, func(t *testing.T) {
+			base := wstestutil.CanonicalTempDir(t)
+			t.Cleanup(wsconfig.CloseWatchers)
+			env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + base, "USERPROFILE=" + base, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull}
+			if root := os.Getenv("SYSTEMROOT"); root != "" {
+				env = append(env, "SYSTEMROOT="+root)
+			}
+			alias, target := filepath.Join(base, "alias"), filepath.Join(base, "target")
+			if err := os.Mkdir(target, 0700); err != nil {
+				t.Fatal(err)
+			}
+			defaults := wsconfig.Options{RepoRoot: filepath.Join(base, "daemon"), ProjectRoot: filepath.Join(base, "project"), ConfigHome: filepath.Join(base, "config"), CacheHome: filepath.Join(base, "cache"), Env: env}
+			r := &Runner{opts: Options{Config: defaults}}
+			lexical := alias + string(filepath.Separator) + "."
+			check := func(t *testing.T, want string) {
+				t.Helper()
+				got := r.leadTierConfig(lexical)
+				expected := defaults
+				expected.RepoRoot, expected.ProjectRoot = want, want
+				if !reflect.DeepEqual(got, expected) {
+					t.Fatalf("lead config roots = %q / %q, want %q with preserved options", got.RepoRoot, got.ProjectRoot, want)
+				}
+				if !reflect.DeepEqual(r.opts.Config, defaults) {
+					t.Fatal("runner config defaults mutated")
+				}
+			}
+			if unavailable {
+				check(t, filepath.Clean(lexical))
+			}
+			t.Run("resolved", func(t *testing.T) {
+				if err := os.Symlink(target, alias); err != nil {
+					if runtime.GOOS == "windows" {
+						t.Skipf("directory symlink unavailable: %v", err)
+					}
+					t.Fatal(err)
+				}
+				check(t, target)
+				cfg := r.leadTierConfig(lexical)
+				path, err := wsconfig.Path(cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+					t.Fatal(err)
+				}
+				// Legacy project bundles distinguish the requested worktree from daemon defaults.
+				if err := os.WriteFile(path, []byte(`{"schema_version":1,"structured_overrides":{"agent.tier_routing":{"bundles":{"requested":{"slots":{"small":{"harness":"claude","model":"requested-model","effort":"high"}}}}}}}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+				wsconfig.InvalidatePath(path)
+				slug, size := r.validLeadTierSlot(leadRequest{Root: lexical, TierBundle: "requested", TierBundleTier: "small", Harness: "claude", Model: "requested-model", Effort: "high"})
+				if slug != "requested" || size != "small" {
+					t.Fatalf("requested worktree slot = %q, %q", slug, size)
+				}
+				check(t, target)
+			})
+		})
+	}
+}
 
 func TestTierBundleSerialization(t *testing.T) {
 	t.Parallel()

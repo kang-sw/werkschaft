@@ -221,8 +221,8 @@ func newCompanionFixtureWithConfig(t *testing.T, cfg wsdashboard.CompanionConfig
 		t.Fatalf("write config.json: %v", err)
 	}
 
-	dir := t.TempDir()
-	root := t.TempDir()
+	dir := wstestutil.CanonicalTempDir(t)
+	root := wstestutil.CanonicalTempDir(t)
 	nowVal := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
 
 	f := &companionFixture{

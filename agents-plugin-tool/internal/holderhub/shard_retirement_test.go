@@ -71,27 +71,25 @@ func TestShardReconnectTargetsLiveEndpoint(t *testing.T) {
 	if _, err := h.Spawn(id, shardPipeSpawnSpec(t, root)); err != nil {
 		t.Fatal(err)
 	}
+	sink.waitOutput(t, h, id, "pipe-ready:")
 	checkIsolation := observeShardIsolation(t, h, root, ops)
-	h.mu.Lock()
-	e := h.entries[id]
-	g, lost := e.generation, e.clientLocked()
-	h.mu.Unlock()
-	lost.Close()
-	wstestutil.Wait(t, "live shard reattached to replacement client", func() (bool, string) {
-		h.mu.Lock()
-		defer h.mu.Unlock()
-		c := e.clientLocked()
-		return h.entries[id] == e && c != lost && e.attachedClient == c &&
-				g.setupUsers == 0 && h.roleConnectedLocked(g, harnessRole),
-			fmt.Sprintf("dials=%d needsReattach=%v setup=%d", dials.Load(), e.needsReattach, g.setupUsers)
+	before := sink.liveChild(t, h, id, "before disconnect")
+	if before.client == nil {
+		t.Fatalf("missing client before disconnect: child=%s %s", id, before.state)
+	}
+	before.client.Close()
+	wstestutil.Wait(t, "live shard reattached to replacement client "+id, func() (bool, string) {
+		now := sink.liveChild(t, h, id, "reconnect")
+		if now.entry != before.entry {
+			t.Fatalf("reconnect replaced entry: child=%s original=%p %s", id, before.entry, now.state)
+		}
+		return now.client != before.client && now.reattached,
+			fmt.Sprintf("dials=%d lost=%p %s output=%q", dials.Load(), before.client, now.state, now.output)
 	})
 	if err := h.Input(id, []byte("after-redial\n"), false); err != nil {
 		t.Fatal(err)
 	}
-	wstestutil.Wait(t, "echo after redial", func() (bool, string) {
-		out := sink.output(id)
-		return strings.Contains(out, "pipe-reply:after-redial"), out
-	})
+	sink.waitOutput(t, h, id, "pipe-reply:after-redial")
 	if got := dials.Load(); got != 1 {
 		t.Fatalf("targeted dials=%d, want 1", got)
 	}

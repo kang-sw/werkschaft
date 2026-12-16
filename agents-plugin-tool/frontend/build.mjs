@@ -103,6 +103,7 @@ function pruneStale(entries) {
   keep.add("hud-exec-badges-classic.mjs");
   keep.add("exec-hud-model-classic.mjs");
   keep.add("bundle-badge-classic.mjs");
+  keep.add("tier-pins-classic.mjs");
   keep.add("session-hire-model-classic.mjs");
   keep.add("cron-capsule-model-classic.mjs");
   keep.add("hud-card-classic.mjs");
@@ -219,7 +220,7 @@ const viewFrameAssets = {
 
 // The daemon inlines these modules into an HTML <script>; "<!--" or "</script"
 // in their text would change how the HTML parser ends the element.
-const inlined = ["auth-refresh-classic.mjs", "conv-motion-classic.mjs", "recovery-banner-classic.mjs", "frontend-recovery-classic.mjs", "session-hire-model-classic.mjs", "cron-capsule-model-classic.mjs", "lock-pool-classic.mjs", "card-scroll-store-classic.mjs", "files-sort-group-classic.mjs", "command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs", "ws-overlay-broker-classic.mjs", "companion-state-machine-bridge.mjs", "companion-launcher-classic.mjs", "voice-chunker-classic.mjs", "overview-agents-classic.mjs", "harness-binary-picker-classic.mjs", "hud-exec-badges-classic.mjs", "exec-hud-model-classic.mjs", "hud-card-classic.mjs", "bundle-badge-classic.mjs"];
+const inlined = ["auth-refresh-classic.mjs", "conv-motion-classic.mjs", "recovery-banner-classic.mjs", "frontend-recovery-classic.mjs", "session-hire-model-classic.mjs", "cron-capsule-model-classic.mjs", "lock-pool-classic.mjs", "card-scroll-store-classic.mjs", "files-sort-group-classic.mjs", "command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs", "ws-overlay-broker-classic.mjs", "companion-state-machine-bridge.mjs", "companion-launcher-classic.mjs", "voice-chunker-classic.mjs", "overview-agents-classic.mjs", "harness-binary-picker-classic.mjs", "hud-exec-badges-classic.mjs", "exec-hud-model-classic.mjs", "hud-card-classic.mjs", "bundle-badge-classic.mjs", "tier-pins-classic.mjs"];
 let inlineFailed = false;
 const inlineGuard = {
   name: "inline-guard",
@@ -372,6 +373,15 @@ const bundleBadgeOptions = {
   globalName: "window.WsBundleBadge",
 };
 
+// Concrete tier pins (recognition, filtering, names, draft writes) for the
+// tier routing editor and the bundle pickers, as a classic global.
+const tierPinsOptions = {
+  ...options,
+  entryPoints: { "tier-pins-classic": path.join(srcDir, "tier-pins.ts") },
+  format: "iife",
+  globalName: "window.WsTierPins",
+};
+
 // Hire approval queue model (ordering, countdowns, prefill, request bodies)
 // for the dashboard hire approval UI, as a classic global.
 const sessionHireModelOptions = {
@@ -489,6 +499,7 @@ if (args.has("--watch")) {
     await (await esbuild.context(hudCardOptions)).watch();
     await (await esbuild.context(cardScrollStoreOptions)).watch();
     await (await esbuild.context(bundleBadgeOptions)).watch();
+    await (await esbuild.context(tierPinsOptions)).watch();
     await (await esbuild.context(sessionHireModelOptions)).watch();
     await (await esbuild.context(cronCapsuleModelOptions)).watch();
     await (await esbuild.context(companionLauncherOptions)).watch();
@@ -522,6 +533,7 @@ if (args.has("--watch")) {
     hudCardOptions,
     cardScrollStoreOptions,
     bundleBadgeOptions,
+    tierPinsOptions,
     companionLauncherOptions,
     sessionHireModelOptions,
     cronCapsuleModelOptions,

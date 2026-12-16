@@ -11,6 +11,39 @@
   const SVG = "http://www.w3.org/2000/svg";
   const hasOwn = (obj, key) => Boolean(obj && typeof obj === "object" && Object.prototype.hasOwnProperty.call(obj, key));
 
+  function text(key, fallback, ...args) {
+    const value = tr(key, ...args);
+    if (value !== key) return value;
+    return String(fallback).replace(/\{(\d+)\}/g, function (_, index) {
+      return args[Number(index)] === undefined ? "{" + index + "}" : String(args[Number(index)]);
+    });
+  }
+  function pinLabel(pin, fallback) {
+    const pins = window.WsTierPins;
+    if (pin && pins && typeof pins.label === "function") {
+      const value = pins.label(pin);
+      if (value) return value;
+    }
+    return fallback || "";
+  }
+  // pinDisplay is the one text for a pin on a route: its readable label in place
+  // of the generated bundle name, also for name:size, which picks the only slot
+  // of that same bundle. The dock trace and the hover tooltip both use it.
+  function pinDisplay(route, value) {
+    const pins = window.WsTierPins;
+    if (!route || !route.pin || !value) return value || "";
+    const bare = String(value).split(":")[0];
+    if (bare === route.bundle || (pins && typeof pins.isPinToken === "function" && pins.isPinToken(bare))) {
+      return pinLabel(route.pin, value);
+    }
+    return value;
+  }
+  // A bare row's pointer reads as the pin's label; a dangling row has no pin and
+  // keeps its raw pointer.
+  function bundleOptionText(row) {
+    return row.pin ? pinLabel(row.pin, row.pointer) : row.pointer || "";
+  }
+
   function el(tag, cls, text) {
     const node = document.createElement(tag);
     if (cls) node.className = cls;
@@ -55,6 +88,7 @@
   function directTargetText(node, edge) {
     if (!edge || edge.kind === "caller") return tr("js.settings.tier_routing.caller.sub");
     if (edge.dangling) return edge.target || edge.to || "";
+    if (edge.pin) return pinLabel(edge.pin, edge.to || edge.target || "");
     const size = edge.size || "*";
     if (edge.kind === "@caller" || edge.kind === "@lead") return edge.kind + "." + size;
     if (edge.kind === "harness") return edge.to + "." + size;
@@ -65,8 +99,10 @@
     if (!route) return "";
     if (M.isDynamicRoute(route)) return dynamicRouteText(route);
     if (route.error) return route.error;
-    const target = route.bundle || (route.harness ? route.harness + "." + (route.resolved || route.size || node.size || "*") : "");
-    const binding = M.bindText(route);
+    const target = route.pin
+      ? pinLabel(route.pin, route.bundle || "")
+      : route.bundle || (route.harness ? route.harness + "." + (route.resolved || route.size || node.size || "*") : "");
+    const binding = route.pin ? "" : M.bindText(route);
     return target + (binding ? " (" + binding + ")" : "") + (route.unavailable ? " · " + route.unavailable : "");
   }
   // Dynamic terminal hops contain a simulated backend harness in hop.to.
@@ -78,16 +114,17 @@
       const size = String(hop.to || "").split(".").pop();
       return hop.via + "." + (M.SIZES.indexOf(size) >= 0 || size === "*" ? size : route.resolved || route.size || "*");
     }
-    return hop.to || "";
+    return pinDisplay(route, hop.to || "");
   }
 
   // ---- route chips (the dock, the inspector, a bare row's tooltip)
   function routeChips(route, empty) {
     const wrap = el("span", "route");
     if (!route) { wrap.append(el("span", "hint", empty || "")); return wrap; }
-    if (route.error) { wrap.append(el("code", "hop", route.token || ""), el("span", "arrow", "→"), el("span", "err", route.error)); return wrap; }
-    wrap.append(el("code", "hop start", route.token));
     const dyn = M.dynamicKind(route), hops = route.hops || [];
+    const start = route.token || (!hops.length ? route.bundle : "");
+    if (route.error) { wrap.append(el("code", "hop", pinDisplay(route, start || "")), el("span", "arrow", "→"), el("span", "err", route.error)); return wrap; }
+    wrap.append(el("code", "hop start", pinDisplay(route, start || "")));
     hops.forEach(function (hop, i) {
       wrap.append(el("span", "arrow", "→"));
       let text = hopText(hop, route);
@@ -103,12 +140,13 @@
       wrap.append(el("span", "binding", dynamicRouteText(route)));
     } else {
       const binding = route.binding_error ? el("span", "err", route.binding_error)
+        : route.pin ? null
         : el("span", "binding rmodel", [route.harness, route.provider, route.model, route.effort].filter(Boolean).join(" · "));
-      wrap.append(binding);
+      if (binding) wrap.append(binding);
       // Backend availability is caller-independent today (no production
       // backend sets crossHarnessRefusal). It applies to concrete routes.
       if (route.unavailable) {
-        binding.dataset.tierUnavailable = route.harness;
+        (binding || wrap).dataset.tierUnavailable = route.harness;
         wrap.append(el("span", "err rerr", route.unavailable));
       }
       if (route.availability_unknown) {
@@ -182,10 +220,11 @@
       });
       select.append(group);
     });
-    if (view.bundles.length) {
+    const bundles = M.visibleBundles(view.bundles);
+    if (bundles.length) {
       const group = document.createElement("optgroup");
       group.label = tr("js.settings.tier_routing.group.bundles");
-      view.bundles.forEach(function (b) {
+      bundles.forEach(function (b) {
         [M.bundleTarget(b)].concat(b.slots ? M.SIZES.map(function (s) { return b.name + ":" + s; }) : []).forEach(function (ptr) {
           const o = el("option", "", ptr);
           o.value = ptr;
@@ -212,7 +251,7 @@
       select.setAttribute("aria-label", tr("js.settings.tier_routing.bare.target", b.size));
       bareOptions(host, select, b.size);
       if (b.pointer && !Array.from(select.options).some(function (o) { return o.value === b.pointer; })) {
-        const o = el("option", "", b.pointer);
+        const o = el("option", "", bundleOptionText(b));
         o.value = b.pointer;
         select.append(o);
       }
@@ -260,7 +299,7 @@
     return mark;
   }
   function palette(host, col, plan) {
-    const S = host.S, view = S.view, u = M.usage(view);
+    const S = host.S, view = S.view, u = M.usage(view), bundles = M.visibleBundles(view.bundles);
     const caller = el("div", "term caller d-caller");
     caller.dataset.id = "caller";
     caller.tabIndex = 0;
@@ -309,8 +348,8 @@
       th.append(chips);
       col.append(term);
     });
-    if (view.bundles.length) col.append(el("div", "sublbl", tr("js.settings.tier_routing.group.bundles")));
-    view.bundles.forEach(function (b) {
+    if (bundles.length) col.append(el("div", "sublbl", tr("js.settings.tier_routing.group.bundles")));
+    bundles.forEach(function (b) {
       const term = el("div", "term bundle d-bundle" + (host.isBundleEditing && host.isBundleEditing(b.name, Boolean(b.legacy_project)) ? " sel" : ""));
       term.dataset.id = "b:" + b.name;
       term.dataset.drop = "bundle:" + b.name;
@@ -502,5 +541,5 @@
     return banner;
   }
 
-  window.WsTierGraph = { roleTitle: roleTitle, bareOptions: bareOptions, destLabel: destLabel, dynamicRouteText: dynamicRouteText, directTargetText: directTargetText, resolvedSummary: resolvedSummary, roleDescription: roleDescription, el: el, btn: btn, svgEl: svgEl, graph: graph, bareCard: bareCard, drawWires: drawWires, applyFocus: applyFocus, routeChips: routeChips, unsupportedBanner: unsupportedBanner };
+  window.WsTierGraph = { roleTitle: roleTitle, bareOptions: bareOptions, destLabel: destLabel, dynamicRouteText: dynamicRouteText, directTargetText: directTargetText, resolvedSummary: resolvedSummary, roleDescription: roleDescription, text: text, el: el, btn: btn, svgEl: svgEl, graph: graph, bareCard: bareCard, drawWires: drawWires, applyFocus: applyFocus, routeChips: routeChips, pinDisplay: pinDisplay, unsupportedBanner: unsupportedBanner };
 })();

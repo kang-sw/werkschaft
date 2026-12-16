@@ -566,7 +566,20 @@
     var prevTopics = prev && prev.topics ? prev.topics : (boardRendered && boardRendered.topics ? boardRendered.topics : null);
     var held = holdEcho(liveNode, prevTopics ? prevTopics[key] : null, incoming);
     boardSeen[seenKey] = h;
-    if (boardRendered && boardRendered.topics) boardRendered.topics[key] = incoming.cloneNode(true);
+    if (boardRendered && boardRendered.topics) {
+      // After a keyed patch the shown input can be the canonical one itself.
+      // Detach its topics and hashes once, so this write stays off both it and
+      // the accessors older inputs share.
+      if (!boardRendered.staged) {
+        var shown = Object.create(boardRendered);
+        shown.staged = true;
+        shown.topics = Object.defineProperties(Object.create(null), Object.getOwnPropertyDescriptors(boardRendered.topics));
+        shown.hashes = Object.assign(Object.create(null), Object.prototype.hasOwnProperty.call(boardRendered, "hashes") ? boardRendered.hashes : null);
+        boardRendered = shown;
+      }
+      Object.defineProperty(boardRendered.topics, key, { value: incoming.cloneNode(true), writable: true, enumerable: true, configurable: true });
+      boardRendered.hashes[key] = h;
+    }
     if (held) { if (window.wbForm) window.wbForm(); return; }
     var hadOverviewLive = liveNode.hasAttribute("data-overview-live");
     var hadOverviewHere = liveNode.classList.contains("overview-here");

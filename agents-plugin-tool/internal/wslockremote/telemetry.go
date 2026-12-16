@@ -24,6 +24,11 @@ const SlotUnsupportedRemoteOS = "unsupported_remote_os"
 // attempt-scoped worker piggyback: slots upsert into the cached host view and
 // do not replace its independently expiring lane snapshot.
 type TelemetryFrame struct {
+	QueueID       string                  `json:"queue_id,omitempty"`
+	DeclaredLanes map[string]DeclaredLane `json:"declared_lanes,omitempty"`
+	// ProfileFingerprint is controller-owned; worker input is overwritten.
+	ProfileFingerprint string `json:"profile_fingerprint,omitempty"`
+
 	SampledAt int64           `json:"sampled_at"`
 	OS        string          `json:"os,omitempty"`
 	Host      TelemetryHost   `json:"host"`

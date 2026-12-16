@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"reflect"
 	"runtime"
 	"sync/atomic"
 	"testing"
@@ -17,11 +20,36 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-// The existing fake SSH harness appends the worker's profile argument. Remove
-// only that harness argument; the production telemetry CLI has no such flag.
+// Fake SSH supplies the same isolated profile flag as direct test workers.
 func telemetryCommandFixtureMain(argv []string) int {
-	if os.Getenv("LOCK_CONTROLLER_FAKE_SSH") == "1" && len(argv) >= 2 && argv[len(argv)-2] == "--profile-file" {
-		argv = argv[:len(argv)-2]
+	if mode := os.Getenv("LOCK_TELEMETRY_IDENTITY_FIXTURE"); mode != "" {
+		fs := flag.NewFlagSet("fixture", flag.ContinueOnError)
+		nonceText := fs.String("nonce", "", "")
+		fs.String("interval", "", "")
+		fs.String("lock-root", "", "")
+		fs.String("profile-file", "", "")
+		if fs.Parse(argv) != nil {
+			return 2
+		}
+		nonce, err := wslockremote.ParseNonce(*nonceText)
+		if err != nil {
+			return 2
+		}
+		c := wslockremote.NewConn(os.Stdin, os.Stdout, nonce, wslockremote.ConnOptions{})
+		if c.Start(context.Background()) != nil {
+			return 1
+		}
+		defer c.Close()
+		_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlHello, Version: 1,
+			Features: []string{wslockremote.FeatureTelemetry}})
+		frame := wslockremote.TelemetryFrame{SampledAt: 7}
+		if mode == "spoof" {
+			frame.QueueID = "fixture-queue"
+			frame.ProfileFingerprint = "worker-spoof"
+		}
+		_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlTelemetry, Telemetry: &frame})
+		<-c.Done()
+		return 0
 	}
 	if os.Getenv("LOCK_TELEMETRY_OLD") == "1" {
 		fmt.Fprintln(os.Stderr, "unknown subcommand: lock-remote-telemetry")
@@ -64,7 +92,7 @@ type telemetryCommandProcess struct {
 	diagnostic bytes.Buffer
 }
 
-func startTelemetryCommand(t *testing.T, root string) *telemetryCommandProcess {
+func startTelemetryCommand(t *testing.T, root string, profiles ...string) *telemetryCommandProcess {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
@@ -74,9 +102,13 @@ func startTelemetryCommand(t *testing.T, root string) *telemetryCommandProcess {
 	if err != nil {
 		t.Fatal(err)
 	}
+	profile := filepath.Join(wstestutil.CanonicalTempDir(t), "missing-profile.json")
+	if len(profiles) > 0 {
+		profile = profiles[0]
+	}
 	ctx, cancel := wstestutil.WaitContext(t)
 	p := &telemetryCommandProcess{cmd: exec.CommandContext(ctx, self, "lock-remote-telemetry",
-		"--nonce", nonce.String(), "--lock-root", root), done: make(chan struct{})}
+		"--nonce", nonce.String(), "--lock-root", root, "--profile-file", profile), done: make(chan struct{})}
 	p.cmd.Env = append(os.Environ(), "LOCK_TELEMETRY_TEST_TICKS=1")
 	// Own the output pipe so Wait cannot truncate the second telemetry frame.
 	inR, inW, err := os.Pipe()
@@ -118,15 +150,15 @@ func startTelemetryCommand(t *testing.T, root string) *telemetryCommandProcess {
 
 func telemetryCommandControl(t *testing.T, c *wslockremote.Conn) wslockremote.Control {
 	t.Helper()
-	timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 0)))
-	defer timer.Stop()
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
 	select {
 	case m, ok := <-c.Controls():
 		if !ok {
 			t.Fatalf("telemetry connection ended: %v", c.Err())
 		}
 		return m
-	case <-timer.C:
+	case <-ctx.Done():
 		t.Fatal("waiting for telemetry control")
 		return wslockremote.Control{}
 	}
@@ -206,7 +238,7 @@ func TestLockRemoteTelemetryCommandIntervalsAndWatchdog(t *testing.T) {
 			}
 			clock := &telemetryWatchClock{telemetryTestClock: newTelemetryTestClock()}
 			var diagnostic bytes.Buffer
-			args := []string{"--nonce", nonce.String(), "--lock-root", wstestutil.CanonicalTempDir(t)}
+			args := []string{"--nonce", nonce.String(), "--lock-root", wstestutil.CanonicalTempDir(t), "--profile-file", filepath.Join(wstestutil.CanonicalTempDir(t), "missing.json")}
 			if tc.arg != "" {
 				args = append(args, "--interval", tc.arg)
 			}
@@ -245,5 +277,49 @@ func TestLockRemoteTelemetryCommandArguments(t *testing.T) {
 		if code := lockRemoteTelemetryMain(args, bytes.NewReader(nil), &bytes.Buffer{}, &diagnostic); code != 2 {
 			t.Fatalf("args=%v code=%d", args, code)
 		}
+	}
+}
+
+func TestLockRemoteTelemetryIdleIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		known      bool
+	}{
+		{"elastic", "{\"lanes\":{\"default\":{\"max_concurrent\":2,\"elastic\":{\"max_slots\":6}}}}", true},
+		{"invalid", "{\"lanes\":{\"default\":{\"max_concurrent\":-2}}}", false},
+		{"corrupt", "{", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := wstestutil.CanonicalTempDir(t)
+			profile := filepath.Join(wstestutil.CanonicalTempDir(t), "profile.json")
+			controllerPut(t, profile, tc.body)
+			p := startTelemetryCommand(t, root, profile)
+			hello := telemetryCommandControl(t, p.c)
+			if hello.Version != 1 || hello.QueueID != wslock.QueueID(root) || hello.QueueID == "" {
+				t.Fatalf("hello=%+v", hello)
+			}
+			d, ok := hello.DeclaredLanes["default"]
+			if !ok || d.CapacityKnown == nil || *d.CapacityKnown != tc.known || hello.CapacityKnown != tc.known {
+				t.Fatalf("declarations=%+v known=%v", hello.DeclaredLanes, hello.CapacityKnown)
+			}
+			if tc.known && (d.Capacity != 6 || d.BaseCapacity != 2) {
+				t.Fatal(d)
+			}
+			frame := telemetryCommandControl(t, p.c).Telemetry
+			if frame == nil || frame.QueueID != hello.QueueID || !reflect.DeepEqual(frame.DeclaredLanes, hello.DeclaredLanes) || len(frame.Slots) != 0 || frame.ProfileFingerprint != "" {
+				t.Fatalf("idle frame=%+v hello=%+v", frame, hello)
+			}
+		})
+	}
+}
+func TestLockRemoteTelemetryUnavailableIdentity(t *testing.T) {
+	root := filepath.Join(wstestutil.CanonicalTempDir(t), "not-directory")
+	controllerPut(t, root, "file")
+	p := startTelemetryCommand(t, root)
+	hello := telemetryCommandControl(t, p.c)
+	frame := telemetryCommandControl(t, p.c).Telemetry
+	if hello.QueueID != "" || hello.DeclaredLanes != nil || hello.CapacityKnown ||
+		frame == nil || frame.QueueID != "" || frame.DeclaredLanes != nil || frame.SampledAt == 0 {
+		t.Fatalf("optional identity disabled sampling: hello=%+v frame=%+v", hello, frame)
 	}
 }

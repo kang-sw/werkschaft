@@ -24,9 +24,9 @@ test('tray template: labels, order and the update label', () => {
   const clicks = [];
   const items = tm.trayTemplate('Restart to Update (v1.2.3)', (id) => clicks.push(id));
   assert.deepEqual(items.map((i) => i.type === 'separator' ? '-' : i.label),
-    ['Show Werkschaft', 'Restart to Update (v1.2.3)', '-', 'Close Werkschaft', 'Quit Werkschaft and Stop the Background…']);
+    ['Show Werkschaft', 'Restart to Update (v1.2.3)', 'Diagnostics', '-', 'Close Werkschaft', 'Quit Werkschaft and Stop the Background…']);
   items[0].click();
-  items[4].click();
+  items[5].click();
   assert.deepEqual(clicks, ['tray_show', 'tray_full_quit']);
 });
 
@@ -179,4 +179,33 @@ test('reload accelerators belong to View and Retry stays explicit', () => {
     assert.equal(view.find(i => i.id === tm.MENU.FORCE_RELOAD).accelerator, 'CmdOrCtrl+Shift+R');
     assert.equal(menu.find(m => m.label === 'Connection').submenu.find(i => i.id === tm.MENU.RETRY).accelerator, undefined);
   }
+});
+
+test('trace Diagnostics status and meeting indicator remain independent without competing accelerators', () => {
+  const e = fakeElectron(), actions = [];
+  e.Tray.prototype.setImage = function(image) { this.image = image; };
+  const menus = tm.installMenus({ ...e, platform: 'win32', onAction: id => actions.push(id) });
+  const tray = e.trays[0], meetingImage = {};
+  menus.setRecording(true, meetingImage);
+  menus.setTraceState({ phase: 'recording', revision: 2 });
+  assert.match(tray.tooltip, /Meeting recording.*Perfetto trace recording/);
+  assert.equal(tray.image, meetingImage);
+  const item = e.appMenu().template.find(m => m.label === 'Diagnostics').submenu[0];
+  assert.match(item.label, /Stop and Save/);
+  assert.equal(item.accelerator, undefined, 'input handler is the sole physical shortcut route');
+  item.click();
+  assert.deepEqual(actions, [tm.MENU.TRACE_TOGGLE]);
+  for (const phase of ['starting', 'stopping']) {
+    menus.setTraceState({ phase });
+    assert.equal(e.appMenu().template.find(m => m.label === 'Diagnostics').submenu[0].enabled, false);
+  }
+  menus.setTraceState({ phase: 'idle' });
+  assert.match(tray.tooltip, /Meeting recording/);
+  assert.doesNotMatch(tray.tooltip, /Perfetto/);
+  assert.equal(tray.image, meetingImage);
+  menus.setTraceState({ phase: 'recording' });
+  menus.setRecording(false);
+  assert.match(tray.tooltip, /Perfetto trace recording/);
+  assert.doesNotMatch(tray.tooltip, /Meeting/);
+  menus.destroy();
 });

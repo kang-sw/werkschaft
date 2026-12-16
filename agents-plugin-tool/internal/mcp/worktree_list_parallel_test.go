@@ -300,7 +300,8 @@ func TestWorktreeListHandlerPropagatesContext(t *testing.T) {
 			if deadline {
 				// An already-expired deadline asserts propagation without a
 				// scheduling-sensitive short elapsed-time failure window.
-				ctx, cancel = context.WithDeadline(context.Background(), time.Unix(1, 0))
+				ctx, cancel = wstestutil.ShortTimeoutContext(t, time.Nanosecond)
+				<-ctx.Done()
 				want = context.DeadlineExceeded
 			} else {
 				ctx, cancel = context.WithCancel(context.Background())

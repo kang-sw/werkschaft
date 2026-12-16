@@ -218,3 +218,54 @@ func TestRigStudioCodeModeCatalogRenders(t *testing.T) {
 		})
 	}
 }
+
+func TestRigStudioCaptureSchemaParity(t *testing.T) {
+	for _, mode := range []string{"direct", "do"} {
+		t.Run(mode, func(t *testing.T) {
+			setupMailboxTestEnv(t)
+			root := t.TempDir()
+			base := NewServer(root, "test")
+			t.Cleanup(base.Close)
+			key := mintCompanionTestKey(t, base, root, CompanionRoleRigStudio)
+			if mode == "do" {
+				enableCatalogMode(t, base, key)
+			}
+			host := &fakeStudioHost{}
+			s := hostedStudioServer(t, root, key, wsagent.BackendClaude, host)
+			for _, tc := range []struct {
+				input   string
+				invalid string
+			}{
+				{`{"frames":4,"view":"quad","overlay":"skeletal_trace","trace_steps":12,"format":" JsOn "}`, ""},
+				{`{"frames":2.5}`, "frames"},
+				{`{"overlay":"skeletal_trace","trace_steps":4.5}`, "trace_steps"},
+				{`{"view":"diagonal"}`, "view"},
+				{`{"frames":5,"view":"quad"}`, "frames"},
+				{`{"times_sec":[0,1],"frames":2}`, "times_sec"},
+				{`{"format":"other"}`, ""},
+			} {
+				before := len(host.replyIDs)
+				var text string
+				var failed bool
+				if mode == "do" {
+					resp := runDo(t, s, key, "return ws.studio.capture("+tc.input+");")
+					text, failed = doResponseText(resp), responseIsError(resp)
+				} else {
+					var args map[string]any
+					if err := json.Unmarshal([]byte(tc.input), &args); err != nil {
+						t.Fatal(err)
+					}
+					text, failed = rigStudioCallTool(t, s, studioCaptureTool, args)
+				}
+				calls := len(host.replyIDs) - before
+				if tc.invalid != "" {
+					if !failed || !strings.Contains(text, tc.invalid) || calls != 0 {
+						t.Errorf("%s: expected %s refusal before capture, calls=%d result=%s", tc.input, tc.invalid, calls, text)
+					}
+				} else if failed || calls != 1 {
+					t.Errorf("%s: expected one capture, calls=%d result=%s", tc.input, calls, text)
+				}
+			}
+		})
+	}
+}

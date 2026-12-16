@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -30,11 +31,16 @@ func TestFoldWindowDefaultsAndKeys(t *testing.T) {
 	var cache WindowCache
 	key := WindowKey{Harness: "werk", Provider: "local/a", Model: "small"}
 	cache.Observe(WindowKey{Harness: " werk ", Provider: "local/a ", Model: " small"}, 1_000_000)
-	if got := cache.Resolve(ctx, key, nil); got != 200_000 {
-		t.Fatalf("live cap = %d", got)
+	if got := cache.Resolve(ctx, key, nil); got != 1_000_000 {
+		t.Fatalf("native window = %d", got)
+	}
+	cache.Observe(key, 1_048_576)
+	cache.Observe(key, math.MaxInt64)
+	if got := cache.Resolve(ctx, key, nil); got != 1_048_576 {
+		t.Fatalf("latest valid window = %d", got)
 	}
 	cache.Tighten(key, 65_536)
-	cache.Observe(key, 192_000)
+	cache.Observe(key, 1_000_000)
 	cache.Tighten(key, 96_000)
 	if got := cache.Resolve(ctx, key, nil); got != 65_536 {
 		t.Fatalf("loosened overflow bound to %d", got)
@@ -55,6 +61,27 @@ func TestFoldWindowDefaultsAndKeys(t *testing.T) {
 	}
 }
 
+func TestFoldWindowResolution(t *testing.T) {
+	t.Parallel()
+	var cache WindowCache
+	key := WindowKey{Harness: "agy", Model: "small"}
+	check := func(observed, effective int, source string) {
+		t.Helper()
+		want := WindowResolution{Observed: observed, Effective: effective, Source: source}
+		if got := cache.ResolveWindow(context.Background(), key, nil); got != want {
+			t.Fatalf("window resolution = %+v, want %+v", got, want)
+		}
+	}
+	check(0, 200_000, "fallback")
+	cache.Tighten(key, 120_000)
+	check(0, 120_000, "overflow")
+	cache.Observe(key, 1_048_576)
+	cache.Observe(key, math.MaxInt64)
+	check(1_048_576, 120_000, "overflow")
+	cache.Observe(key, 80_000)
+	check(80_000, 80_000, "observed")
+}
+
 func TestFoldWindowProbeOnce(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -64,7 +91,10 @@ func TestFoldWindowProbeOnce(t *testing.T) {
 	}{
 		{"zero", 0, nil, 128_000},
 		{"error", 88_000, errors.New("metadata unavailable"), 128_000},
-		{"capped", 1_000_000, nil, 200_000},
+		{"negative", -1, nil, 128_000},
+		{"overflow", math.MaxInt64, nil, 128_000},
+		{"native", 1_000_000, nil, 1_000_000},
+		{"huge", math.MaxInt32, nil, math.MaxInt32},
 		{"smaller", 32_768, nil, 32_768},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

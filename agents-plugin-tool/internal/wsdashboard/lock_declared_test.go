@@ -32,9 +32,9 @@ func TestLockProfilesPruneDeclaredOnAttachAndReload(t *testing.T) {
 	}
 	defer p.Close()
 	d := &Daemon{}
-	d.SetLockProfiles([]string{"builder"})
+	identityProfiles(d, map[string]string{"builder": "fixture-generation"})
 	d.SetLockService(wakeLockService{p: p})
-	if err := p.Wake(wslockview.WakeMeta{Domain: "job", Lane: "default", Profile: "builder", Event: "released", Remote: []byte(`{"declared_lanes":{"default":{"capacity":2}}}`)}); err != nil {
+	if err := p.Wake(wslockview.WakeMeta{ProfileFingerprint: "fixture-generation", Domain: "job", Lane: "default", Profile: "builder", Event: "released", Remote: []byte(`{"declared_lanes":{"default":{"capacity":2}}}`)}); err != nil {
 		t.Fatal(err)
 	}
 	s, _ := p.State()

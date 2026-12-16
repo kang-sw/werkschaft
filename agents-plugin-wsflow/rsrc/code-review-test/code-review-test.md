@@ -24,9 +24,10 @@ Assigned partition: **Test** (general reviewer contract appended below). Review 
    never execute under any input.
 3. **Mock integrity** — mocks that bypass the code under test entirely,
    or that stub away the very behavior being validated.
-4. **Coverage** — for a blocking finding, identify the changed behavior
-   left untested or the specific candidate regression the existing tests
-   would miss.
+4. **Coverage** — for a blocking finding, identify the changed contract
+   or behavior left unverified, including an unrecorded behavior change
+   (the contract changed and no executable record came with it), or the
+   specific candidate regression the existing tests would miss.
 5. **Test isolation** — tests must not share mutable state or depend on
    execution order.
 

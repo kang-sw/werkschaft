@@ -21,14 +21,18 @@ func summaryWindowKey(spec AcquireSpec) wscompact.WindowKey {
 }
 
 func summaryWindow(ctx context.Context, pool SupervisorPool, spec AcquireSpec) int {
+	return resolveSummaryWindow(ctx, pool, spec).Effective
+}
+
+func resolveSummaryWindow(ctx context.Context, pool SupervisorPool, spec AcquireSpec) wscompact.WindowResolution {
 	key := summaryWindowKey(spec)
 	source, ok := pool.(summaryWindowPool)
 	if !ok {
-		return wscompact.DefaultFoldWindow(key)
+		return wscompact.WindowResolution{Effective: wscompact.DefaultFoldWindow(key), Source: "fallback"}
 	}
 	ctx, cancel := context.WithTimeout(ctx, summaryProbeTimeout)
 	defer cancel()
-	return source.summaryWindowCache().Resolve(ctx, key, func(ctx context.Context) (int64, error) {
+	return source.summaryWindowCache().ResolveWindow(ctx, key, func(ctx context.Context) (int64, error) {
 		return source.probeSummaryWindow(ctx, spec)
 	})
 }
@@ -70,7 +74,7 @@ func (p *EphemeralPool) probeSummaryWindow(ctx context.Context, spec AcquireSpec
 	// (including implicit default admission) and bound even a blocked Send.
 	_, err = p.Execute(ctx, EphemeralRequest{
 		Acquire:              spec,
-		Prompt:               "Reply with {} only.",
+		Prompt:               "Reply with OK only.",
 		Attribution:          EphemeralAttribution{Role: "compaction-window-probe"},
 		ResponseStartTimeout: summaryProbeTimeout,
 	})

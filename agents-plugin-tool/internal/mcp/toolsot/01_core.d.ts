@@ -1,9 +1,12 @@
 // Full wire descriptions and schema metadata; edit here, then run go generate.
 declare namespace ws {
   /**
-   * Search visible ws tools or fetch lossless full documentation and TypeScript signature for one tool. Example: ws.doc({ tool: "ws/path.generate" }).
+   * Search visible ws tools or fetch lossless documentation and a TypeScript signature with ws.doc({ tool: "ws/path.generate" }). Exact lookup ignores search filters and fails for unavailable tools. Compact text by default, including in ws/do. Request json for structured results.
+   * @returnShape { count: number; filters: { query?: string; namespace?: string; tier?: 0 | 1 | 2 }; tools: { name: string; canonical_name: string; tier: 0 | 1 | 2; brief: string; return_type: string }[] }
+   * | { name: string; canonical_name: string; tier: 0 | 1 | 2; brief: string; description: string; signature: string; return_type: string; parameters: { name: string; type: string; required: boolean; description: string; schema: Record<string, unknown> }[]; input_schema: Record<string, unknown>; returns?: string }
+   * | { description: string }
    * @tier 0
-   * @brief Search visible ws tools or fetch one tool's lossless documentation and TypeScript signature.
+   * @brief Search visible tools or get one tool's full docs and TypeScript signature.
    * @additionalProperties false
    */
   function doc(args: {
@@ -15,9 +18,9 @@ declare namespace ws {
     namespace?: string;
     /** Optional catalog tier filter: 0 (direct), 1 (core catalog), or 2 (on-demand). */
     tier?: 0 | 1 | 2;
-    /** Caller ws session key for visibility and authority filtering. */
+    /** Session key for visibility and authority filters. Defaults to the connection identity. */
     session_key?: string;
-    /** "json" for structured output; compact text by default. */
+    /** "json" for structured output. */
     format?: string;
   }): string;
 }
@@ -26,7 +29,7 @@ declare namespace ws {
   /**
    * Execute ES6+ JS with ws tools (no TypeScript). Limits: 32 KiB script, 32 main tool calls. Pass large payloads via blobs and ws.blob("KEY"). Preflights syntax, security, visibility and arguments. Trace on request, diagnostics or undefined return.
    * @tier 0
-   * @brief Run JS with ws tools; trace on request or diagnostics.
+   * @brief Run JS with ws tools. Trace on request, diagnostics or undefined return.
    * @additionalProperties false
    */
   function do_(args: {
@@ -44,10 +47,11 @@ declare namespace ws {
 
 declare namespace ws {
   /**
-   * Trigger session compaction. Calling this stops the current session right after the call returns while a separate summarizer writes the checkpoint.
+   * Trigger session compaction. The session stops as soon as the call returns while a separate summarizer writes the checkpoint.
    * @returnsGo mcp.compactJSONResult
+   * @catalogReturn auto
    * @tier 1
-   * @brief Trigger compaction; the session stops while a summarizer checkpoints.
+   * @brief Trigger compaction. The session stops while a summarizer checkpoints.
    */
   function compact(args: {
     /**
@@ -63,21 +67,21 @@ declare namespace ws {
 
 declare namespace ws {
   /**
-   * Call a ws tool by name when it is missing from the client's tool list. No tool: list names. No arguments: show description and schema.
+   * Call a ws tool by name when it is missing from the client's tool list. Omit tool to list names or arguments for the description and schema. Pass {} to run without arguments.
    * @tier 2
-   * @brief Call a tool missing from the client list; omit arguments for its schema, or tool to list visible names.
+   * @brief Call an unlisted tool. Omit arguments for its schema or tool to list visible names.
    */
   function call(args: {
     /**
-     * Arguments to pass to the tool.
+     * Target arguments.
      */
     arguments?: object;
     /**
-     * Your ws session key for list/schema authority.
+     * List/schema authority. Fills a blank inner session key if accepted.
      */
     session_key?: string;
     /**
-     * Tool name (canonical or advertised alias).
+     * Canonical name or advertised alias, except call itself.
      */
     tool?: string;
   }): string;
@@ -86,10 +90,10 @@ declare namespace ws {
 declare namespace ws {
   namespace runtime {
     /**
-     * Return ws-mcp runtime metadata for compatibility checks.
+     * Return ws-mcp runtime metadata for compatibility checks. Text skips empty version or source commit fields.
      * @returnShape { version: string; source_commit: string }
      * @tier 2
-     * @brief Return ws-mcp runtime metadata for compatibility checks.
+     * @brief Check the running ws-mcp version and source commit.
      */
     function read(args: {
       /**
@@ -103,13 +107,13 @@ declare namespace ws {
 declare namespace ws {
   namespace runtime {
     /**
-     * Return recent in-process MCP debug events as JSONL.
+     * Read the latest in-process debug events in chronological order, one JSON object per line.
      * @tier 2
      * @brief Return recent in-process MCP debug events as JSONL.
      */
     function debug_events(args: {
       /**
-       * Maximum number of events to return. Defaults to 80 and is capped.
+       * Return at most 256 events. Omitted or nonpositive limits default to 80.
        */
       limit?: int;
     }): string;
@@ -119,10 +123,10 @@ declare namespace ws {
 declare namespace ws {
   namespace session {
     /**
-     * Return the descendant session-key subtree under a lead session key. Defaults to immediate live children; use depth 0 for the full subtree.
+     * List a lead's descendant session keys, defaulting to immediate live children. Use depth 0 for the full subtree. Leaf and delegate callers are excluded, but both roles can appear in results.
      * @returnShape { session_key: string; depth: number; children: { key: string; scope: string; parent: string; depth: number; live: boolean; root: string; note?: string }[] }
      * @tier 2
-     * @brief List a lead key's descendants (default: immediate live children; depth=0: full subtree).
+     * @brief List a lead's live children by default. Use depth=0 for all levels.
      */
     function children(args: {
       /**
@@ -130,7 +134,7 @@ declare namespace ws {
        */
       session_key: string;
       /**
-       * Maximum descendant depth to return. Defaults to 1; 0 returns the full subtree.
+       * Maximum descendant depth to return. Defaults to 1. Use 0 for the full subtree.
        */
       depth?: int;
       /**
@@ -142,7 +146,7 @@ declare namespace ws {
        */
       include_dead?: boolean;
       /**
-       * Filter descendants by scope. Defaults to any (all scopes).
+       * Default "any" includes all scopes, even leaf keys. Use "control" for leads or "delegate" for delegates.
        */
       scope?: "control" | "delegate" | "any";
       /**
@@ -155,7 +159,8 @@ declare namespace ws {
 
 declare namespace ws {
   /**
-   * Reserved workflow primitive. See ws:workflow-manual before use.
+   * Lead-only workflow primitive. Consult ws:workflow-manual before use.
+   * @wireDesc Reserved workflow primitive. See ws:workflow-manual before use.
    * @tier 2
    * @brief Reserved workflow primitive. See ws:workflow-manual before use.
    */
@@ -182,9 +187,9 @@ declare namespace ws {
 declare namespace ws {
   namespace agenda {
     /**
-     * Upsert a session agenda blob under a key. Agenda is this session's working memory: what is being done, why, the next step, and pending questions. It survives compaction and resume with the session key; read it back with agenda.list, and clear a blob when its work ends. Use todo for an ordered checklist of steps; keep context, rationale, and pending state in agenda. A fact a future session needs belongs in note.write. Pass merge: true to patch the stored blob (RFC 7396 JSON Merge Patch) instead of replacing it, so a small change does not re-send the whole blob.
+     * Upsert a session agenda blob or apply an RFC 7396 JSON Merge Patch. This working memory keeps context, rationale, next steps and pending questions across compaction and resume with the same key. Read with agenda.list and clear finished work with agenda.clear. Use todo for the ordered checklist and note.write for durable facts.
      * @tier 1
-     * @brief Store session context or apply JSON Merge Patch. Use note.write for durable facts.
+     * @brief Save context or apply JSON Merge Patch. Use note.write for durable facts.
      */
     function set(args: {
       /**
@@ -200,7 +205,7 @@ declare namespace ws {
        */
       value: object;
       /**
-       * When true, apply value to the stored blob as an RFC 7396 JSON Merge Patch: a field set to null is removed, an object field merges recursively, and any other value (array, string, number, boolean) replaces the field whole. A missing key or a non-object stored blob is patched as {}. value must be an object. A field cannot be set to a literal null this way; use agenda.clear to remove the whole key. Absent or false replaces the blob.
+       * By default, replace the blob. Set true to send only changes as a patch object. Objects merge recursively, arrays and scalars replace whole fields, and null removes a field. Replace the blob to store a literal null field. Missing or non-object blobs start as {}. Use agenda.clear to remove the key.
        */
       merge?: boolean;
     }): string;
@@ -210,7 +215,7 @@ declare namespace ws {
 declare namespace ws {
   namespace agenda {
     /**
-     * Remove the session-level agenda blob stored under a key. A missing key is a no-op. Pass all: true instead of key to clear every agenda blob for the session in one call.
+     * Remove one session agenda blob or clear every blob. A missing key is a no-op.
      * @tier 1
      * @brief Clear one agenda key, or all keys with all=true. Missing keys are a no-op.
      */
@@ -220,11 +225,11 @@ declare namespace ws {
        */
       session_key: string;
       /**
-       * When true, clear every agenda blob for the session. key is ignored.
+       * Set true to clear every blob and ignore key. Defaults to false.
        */
       all?: boolean;
       /**
-       * Agenda blob name to remove. Omit when all: true.
+       * Required unless all is true.
        */
       key?: string;
     }): string;
@@ -234,9 +239,9 @@ declare namespace ws {
 declare namespace ws {
   namespace agenda {
     /**
-     * Enumerate current agenda blob keys for a session, each with a short one-line summary, without needing to guess key names from tool descriptions. Pass key to read that blob's complete JSON value, or full: true to read every blob's complete JSON value in sorted key order. A missing key is an error; key and full are mutually exclusive.
+     * Show a one-line summary for each session agenda key by default. Choose either key for one bare JSON value or full=true for Markdown with a JSON block per key. Empty lists return text. A missing key is an error.
      * @tier 1
-     * @brief List agenda keys and summaries; key or full=true reads full JSON values.
+     * @brief List summaries. key reads JSON, full=true shows JSON per Markdown section.
      */
     function list(args: {
       /**
@@ -244,11 +249,11 @@ declare namespace ws {
        */
       session_key: string;
       /**
-       * When true, return every agenda blob's complete pretty-printed JSON value in sorted key order. Do not combine with key.
+       * Show all values in sorted key order. Defaults to false.
        */
       full?: boolean;
       /**
-       * Agenda blob name whose complete pretty-printed JSON value to return. A missing key is an error. Do not combine with full.
+       * Pretty-print this blob alone.
        */
       key?: string;
     }): string;
@@ -258,26 +263,27 @@ declare namespace ws {
 declare namespace ws {
   namespace git {
     /**
-     * Resolve a ticket's canonical implementation branch before worktree provisioning. Pure name resolution: base is the exact run base/current branch (including goal/* or impl/*); no branch is created, and it does not inspect whether the branch exists or has landed (worktree.acquire and route.resolve_implement decide recreate-or-block). Uses the same merge-root and ticket identity authority as route.resolve_implement.
+     * Resolve a ticket's canonical branch before provisioning, using the merge root and ticket identity from route.resolve_implement. This checks syntax only and does not inspect whether the branch exists or has landed. worktree.acquire and route.resolve_implement decide whether to recreate or block. Use text or json, ignoring case and outer whitespace. Blank or omitted format gives text directly and JSON in ws/do. Other values fail.
      * @returnShape { branch: string; merge_root: string; ticket_stem: string }
+     * @catalogReturn { branch: string; merge_root: string; ticket_stem: string }
      * @tier 1
-     * @brief Resolve a ticket's branch name from the exact base; does not inspect or create branches.
+     * @brief Name a ticket branch from the exact base without inspecting or creating it.
      */
     function resolve_impl_branch(args: {
       /**
-       * Caller's ws session key.
+       * Your ws session key.
        */
       session_key: string;
       /**
-       * Ticket identity to derive.
+       * Nonblank ticket stem.
        */
       ticket_stem: string;
       /**
-       * Exact base/current branch for the run; must not be detached.
+       * Exact run base or current branch, including goal/* or impl/*. Detached HEAD is invalid.
        */
       base: string;
       /**
-       * Use json for structured output; default compact text.
+       * Output format.
        */
       format?: string;
     }): Record<string, unknown>;
@@ -287,9 +293,9 @@ declare namespace ws {
 declare namespace ws {
   namespace route {
     /**
-     * Inner step of the ticket-worker playbook; not a direct entry point — params are constructed by that playbook. Resolves normalized implementation facts and observed Git branch state into one deterministic implementation verdict, stores the 'implement' agenda blob, and replaces the todo list with the derived implement checklist.
+     * Only the ticket-worker playbook should call this step to store the 'implement' agenda blob and replace the todo checklist. The playbook supplies params. Normalized routing facts and observed Git branch state determine one implementation verdict.
      * @tier 2
-     * @brief Resolve ticket-worker routing facts into a verdict and replace its agenda and checklist.
+     * @brief Ticket-worker only. Resolve routing, store the verdict and replace the checklist.
      * @additionalProperties true
      */
     function resolve_implement(args: {
@@ -298,7 +304,7 @@ declare namespace ws {
        */
       session_key: string;
       /**
-       * Opaque implementation-routing input, constructed by the ticket-worker playbook. Inner step of that playbook; not a direct entry point — see its route step for the full field set.
+       * Playbook routing input. See the ticket-worker route step for fields. Pass them at the top level or inside params.
        */
       params?: object;
     }): string;
@@ -308,9 +314,9 @@ declare namespace ws {
 declare namespace ws {
   namespace todo {
     /**
-     * Add a pending step to the session's ordered todo checklist with a caller-provided key (unique within the active list) and title. position defaults to "end" (append); "before"/"after" insert relative to ref_key, which is required for those positions and rejected for "end". Erased keys are reusable.
+     * Add a pending step to the session checklist with a unique key and title. Erased keys are reusable.
      * @tier 1
-     * @brief Add a uniquely keyed step. before/after require ref_key; end forbids it. Erased keys are reusable.
+     * @brief Add a unique step. Before/after need ref_key, end forbids it. Reuse erased keys.
      */
     function add(args: {
       /**
@@ -318,7 +324,7 @@ declare namespace ws {
        */
       session_key: string;
       /**
-       * Caller-provided item key. Normalized to lowercase; accepts letters, digits, '.', '_', and '-'; leading or trailing whitespace is rejected; unique within the active list after normalization.
+       * Unique in the active list after lowercasing. Use letters a-z, digits, '.', '_' or '-' with no whitespace.
        */
       key: string;
       /**
@@ -330,11 +336,11 @@ declare namespace ws {
        */
       instruction?: string | null;
       /**
-       * Where to add the item. Defaults to "end" (append). "before"/"after" require ref_key; "end" must not carry one.
+       * Defaults to "end" (append).
        */
       position?: "end" | "before" | "after";
       /**
-       * Existing item key to insert before/after. Required when position is before or after; must be omitted when position is end.
+       * Existing step key, required for before/after and forbidden for end.
        */
       ref_key?: string;
     }): string;
@@ -344,9 +350,9 @@ declare namespace ws {
 declare namespace ws {
   namespace todo {
     /**
-     * Mark a step on the session's ordered todo checklist as pending, wip, done, or defer. Session context and rationale belong in agenda.set, not todo. Successful raw/text output includes a full ordered checkpoint todo rendering with instructions only for adjacent actionable items; compact rows with hidden instructions get an indented ...+ marker.
+     * Set a checklist step to pending, wip, done or defer and return a full checkpoint todo rendering in order. Text shows instructions only for adjacent actionable items. An indented ...+ marks hidden instructions. Keep context and rationale in agenda.set.
      * @tier 1
-     * @brief Set a step to pending, wip, done, or defer; returns the checkpoint. Context belongs in agenda.
+     * @brief Set step status and return a checkpoint. Keep context in agenda.
      */
     function check(args: {
       /**
@@ -390,7 +396,7 @@ declare namespace ws {
     /**
      * Remove all steps from the session's todo checklist, or only done steps when done_only is true (leaving pending, wip, defer).
      * @tier 2
-     * @brief Clear the todo checklist, or only done steps when done_only is true.
+     * @brief Clear all steps or just completed ones with done_only=true.
      */
     function clear(args: {
       /**
@@ -408,9 +414,9 @@ declare namespace ws {
 declare namespace ws {
   namespace todo {
     /**
-     * Show the session's ordered checklist of steps with visible {key} tokens. Session context and rationale belong in agenda.set, not todo. Summary mode (default) shows all pending/wip items plus one adjacent context item on each side of each active block, collapsing the rest to '...'. Full mode shows every item in order.
+     * Show the session checklist with visible {key} tokens. Summary (default) keeps pending and wip blocks plus one neighbor on each side, collapsing other rows to '...'. Full shows every step. Keep context and rationale in agenda.set.
      * @tier 1
-     * @brief Show the ordered checklist and keys; summary collapses inactive ranges, full shows all.
+     * @brief Show ordered steps and keys. Summary folds inactive ranges, full shows all.
      */
     function list(args: {
       /**
@@ -431,7 +437,7 @@ declare namespace ws {
      * Return one step from the session's todo checklist as a full JSON payload, including nullable instruction.
      * @returnsGo mcp.todoReadPayload
      * @tier 2
-     * @brief Return one todo step as full JSON, including its nullable instruction.
+     * @brief Read one todo step as JSON, including its nullable instruction.
      */
     function read(args: {
       /**
@@ -451,7 +457,7 @@ declare namespace ws {
     /**
      * Reorder steps in the session's todo checklist: move the contiguous span [from_key … to_key] as a block to before or after ref_key. ref_key must lie outside the span.
      * @tier 2
-     * @brief Move a contiguous span of todo steps before or after ref_key, which must lie outside the span.
+     * @brief Move a contiguous span of steps before or after an outside ref_key.
      */
     function reorder(args: {
       /**
@@ -491,7 +497,7 @@ declare namespace ws {
 declare namespace ws {
   namespace api {
     /**
-     * Return sorted local API documentation cache domain names under ai-docs/.deps.
+     * List sorted API documentation domains under ai-docs/.deps. Only non-hidden directories count. A missing cache yields an empty list. Direct calls default to text, ws/do to a JSON array.
      * @tier 2
      * @brief List cached local API documentation domains under ai-docs/.deps.
      */

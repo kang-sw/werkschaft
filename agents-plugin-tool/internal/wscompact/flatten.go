@@ -54,7 +54,7 @@ type FlatSpan struct {
 	reason      string
 }
 
-// OmittedRange is the endpoint pointer for oldest events trimmed by a halving pass.
+// OmittedRange identifies a trimmed prefix or an entire unreconciled delta.
 // It persists inside a checkpoint's cut_link.omitted with the snake_case keys
 // its audit-meta twin uses (omitted_first_id, ...).
 type OmittedRange struct {
@@ -168,6 +168,31 @@ func (s *FlatSpan) HasDelta() bool {
 	return s != nil && len(s.events) > 0
 }
 
+// FullRange links every post-cut event when the entire fold chain is discarded.
+// Only the endpoints are needed, even for a multi-window span.
+func (s *FlatSpan) FullRange() *OmittedRange {
+	if s == nil {
+		return nil
+	}
+	return omittedRange(s.events)
+}
+
+func omittedRange(events []flatSpanEvent) *OmittedRange {
+	if len(events) == 0 {
+		return nil
+	}
+	first, last := events[0].event, events[len(events)-1].event
+	return &OmittedRange{
+		FirstID:     first.ID,
+		LastID:      last.ID,
+		FirstSource: first.Source,
+		LastSource:  last.Source,
+		FirstAt:     first.At,
+		LastAt:      last.At,
+		Count:       len(events),
+	}
+}
+
 // Render keeps the NEWEST 1/share of the flattened byte mass (share ∈ {1,2,4}; others clamp to 1).
 // Keep newest events (walking backwards) while cumulative bytes <= Bytes()/share; the single newest
 // event is always kept whole even if it alone exceeds the share (no clipping). Returns the stream
@@ -214,19 +239,7 @@ func (s *FlatSpan) Render(share int) (stream string, omitted *OmittedRange) {
 	out.Grow(size)
 	out.WriteString(marker)
 
-	if keptStart > 0 {
-		first := s.events[0].event
-		last := s.events[keptStart-1].event
-		omitted = &OmittedRange{
-			FirstID:     first.ID,
-			LastID:      last.ID,
-			FirstSource: first.Source,
-			LastSource:  last.Source,
-			FirstAt:     first.At,
-			LastAt:      last.At,
-			Count:       keptStart,
-		}
-	}
+	omitted = omittedRange(s.events[:keptStart])
 
 	inDialog := false
 	for _, item := range s.events[keptStart:] {
@@ -256,6 +269,16 @@ func (s *FlatSpan) Render(share int) (stream string, omitted *OmittedRange) {
 // and the restored checkpoint; it names ws/transcript.read (by source and id) and
 // ws/transcript.search as the way back to the omitted span. Returns "" for nil.
 func OmittedNotice(r *OmittedRange) string {
+	return omittedNotice(r, false)
+}
+
+// FailedFoldNotice points to retained history even when the deterministic
+// fallback repeats some of the same events in its dialog or tool evidence.
+func FailedFoldNotice(r *OmittedRange) string {
+	return omittedNotice(r, true)
+}
+
+func omittedNotice(r *OmittedRange, failedFold bool) string {
 	if r == nil || r.Count <= 0 {
 		return ""
 	}
@@ -269,6 +292,12 @@ func OmittedNotice(r *OmittedRange) string {
 	lastSrc := nonEmptyOr(EscapeFramingCloseTags(r.LastSource), "unknown")
 	firstAt := formatOmittedStamp(r.FirstAt)
 	lastAt := formatOmittedStamp(r.LastAt)
+	if failedFold {
+		return fmt.Sprintf(
+			"The summary failed to reconcile %d captured %s, from %s [%s] at %s through %s [%s] at %s. The fallback may cover only part of this span. Use ws/transcript.read with the source and ID of either endpoint or ws/transcript.search to find retained events.",
+			r.Count, noun, firstID, firstSrc, firstAt, lastID, lastSrc, lastAt,
+		)
+	}
 	return fmt.Sprintf(
 		"%d earlier %s omitted from this view to fit context (first: %s [%s] at %s; last: %s [%s] at %s). Only the newer portion is shown; read the omitted span verbatim with ws/transcript.read (source and id of the first or last event above) or search it with ws/transcript.search.",
 		r.Count, noun, firstID, firstSrc, firstAt, lastID, lastSrc, lastAt,

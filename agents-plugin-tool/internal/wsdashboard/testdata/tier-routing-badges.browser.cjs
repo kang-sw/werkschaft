@@ -281,50 +281,90 @@ function assertDefault(c, h, label, native = null) {
         const out = [];
         if (dlg.scrollWidth > dlg.clientWidth + 1) out.push('dialog scrollWidth ' + dlg.scrollWidth + ' > ' + dlg.clientWidth);
         if (scroller && scroller.scrollWidth > scroller.clientWidth + 1) out.push('scroller scrollWidth ' + scroller.scrollWidth + ' > ' + scroller.clientWidth);
-        dlg.querySelectorAll('.bm-tier-badge-editor').forEach(ed => {
-          const er = ed.getBoundingClientRect();
-          if (er.right > dlgRect.right + 1 || er.left < dlgRect.left - 1) out.push('editor outside dialog');
-          if (ed.scrollWidth > ed.clientWidth + 1) out.push('editor scrollWidth ' + ed.scrollWidth + ' > ' + ed.clientWidth);
+        dlg.querySelectorAll('.bm-grid-row').forEach(row => {
+          const name = row.dataset.editorRow, rr = row.getBoundingClientRect();
+          if (rr.right > dlgRect.right + 1 || rr.left < dlgRect.left - 1) out.push(name + ' row outside dialog');
+          if (row.scrollWidth > row.clientWidth + 1) out.push(name + ' row scrollWidth ' + row.scrollWidth + ' > ' + row.clientWidth);
+          // One line: every cell crosses the row's vertical middle and none overlaps the next.
+          const mid = (rr.top + rr.bottom) / 2, cells = Array.from(row.children).map(c => c.getBoundingClientRect());
+          cells.forEach((c, i) => {
+            if (c.top > mid || c.bottom < mid) out.push(name + ' cell ' + i + ' is off the row line');
+            if (i && c.left < cells[i - 1].right - 1) out.push(name + ' cell ' + i + ' overlaps the previous one');
+          });
         });
         return out;
       });
-      assert.deepEqual(issues, [], 'multi-tier badge editor fits without horizontal overflow');
+      assert.deepEqual(issues, [], 'multi-tier rows stay on one line without horizontal overflow');
     }
 
     await openBundle('cost-saver');
     await editor.waitFor();
     assert.equal(await modal.locator('.bm-tier-badge-text').count(), 0, 'per-tier editor renders mode selector and color picker only (no text input)');
 
-    const smallEd = modal.locator('[data-editor-row="small"] .bm-tier-badge-editor');
-    const medEd = modal.locator('[data-editor-row="medium"] .bm-tier-badge-editor');
-    const xlEd = modal.locator('[data-editor-row="xlarge"] .bm-tier-badge-editor');
-    await smallEd.waitFor();
-    await medEd.waitFor();
-    await xlEd.waitFor();
-    assert.equal(await modal.locator('[data-editor-row="large"] .bm-tier-badge-editor').count(), 0, 'unset large slot has no tier badge editor');
+    const tierChip = size => modal.locator('[data-editor-row="' + size + '"] .bm-tier-badge-chip');
+    const tierPreview = size => tierChip(size).locator('.bm-tier-badge-preview');
+    // tierPop opens the row's badge popover unless it is the open one. An open
+    // one may cover the next row's chip, so it closes first.
+    const tierPop = async size => {
+      const box = modal.locator('.bm-tier-badge-pop[data-size="' + size + '"]');
+      if (!await box.count()) {
+        if (await modal.locator('.bm-tier-badge-pop').count()) await page.keyboard.press('Escape');
+        await tierChip(size).click();
+      }
+      await box.waitFor();
+      return box;
+    };
+    await tierChip('small').waitFor();
+    await tierChip('medium').waitFor();
+    await tierChip('xlarge').waitFor();
+    assert.equal(await modal.locator('[data-editor-row="large"] .bm-tier-badge-chip').count(), 0, 'unset large slot has no tier badge chip');
 
     // State 1: unset bundle + inherit shows native harness styles and hides custom color picker.
-    assertDefault(await carrier(smallEd.locator('.bm-tier-badge-preview')), 'claude', 'multi-tier small initial native', native.claude);
-    assertDefault(await carrier(medEd.locator('.bm-tier-badge-preview')), 'codex', 'multi-tier medium initial native', native.codex);
-    assertDefault(await carrier(xlEd.locator('.bm-tier-badge-preview')), 'agy', 'multi-tier xlarge initial native', native.agy);
-    assert.equal(await smallEd.locator('.bm-tier-badge-color').isHidden(), true, 'inherit mode hides custom color picker');
+    assertDefault(await carrier(tierPreview('small')), 'claude', 'multi-tier small initial native', native.claude);
+    assertDefault(await carrier(tierPreview('medium')), 'codex', 'multi-tier medium initial native', native.codex);
+    assertDefault(await carrier(tierPreview('xlarge')), 'agy', 'multi-tier xlarge initial native', native.agy);
+    assert.equal(await (await tierPop('small')).locator('.bm-tier-badge-color').isHidden(), true, 'inherit mode hides custom color picker');
 
     await editor.locator('.bm-badge-text').fill('CS');
     await editor.locator('.bm-badge-swatch[data-color="#2457c5"]').click();
 
-    await smallEd.locator('.bm-tier-badge-mode').selectOption('custom');
-    await smallEd.locator('.bm-tier-badge-color').waitFor({ state: 'visible' });
-    await smallEd.locator('.bm-tier-badge-color').fill('#1d7348');
-    assertBadge(await carrier(smallEd.locator('.bm-tier-badge-preview')), { h: 'claude', slug: 'cost-saver', tier: 'small', text: 'CS', ...GREEN }, 'multi-tier small custom preview');
+    await (await tierPop('small')).locator('.bm-tier-badge-mode').selectOption('custom');
+    await (await tierPop('small')).locator('.bm-tier-badge-color').waitFor({ state: 'visible' });
+    await (await tierPop('small')).locator('.bm-tier-badge-color').fill('#1d7348');
+    assertBadge(await carrier(tierPreview('small')), { h: 'claude', slug: 'cost-saver', tier: 'small', text: 'CS', ...GREEN }, 'multi-tier small custom preview');
 
     // State 3: bundle set + harness mode keeps bundle text while inheriting native harness colors/borders.
-    await medEd.locator('.bm-tier-badge-mode').selectOption('harness');
-    assert.equal(await medEd.locator('.bm-tier-badge-color').isHidden(), true, 'harness mode hides custom color picker');
-    assertBadge(await carrier(medEd.locator('.bm-tier-badge-preview')), { h: 'codex', slug: 'cost-saver', tier: 'medium', text: 'CS', native: native.codex }, 'multi-tier medium harness preview');
+    await (await tierPop('medium')).locator('.bm-tier-badge-mode').selectOption('harness');
+    assert.equal(await (await tierPop('medium')).locator('.bm-tier-badge-color').isHidden(), true, 'harness mode hides custom color picker');
+    assertBadge(await carrier(tierPreview('medium')), { h: 'codex', slug: 'cost-saver', tier: 'medium', text: 'CS', native: native.codex }, 'multi-tier medium harness preview');
 
     // State 2: bundle set + inherit follows bundle text and bundle color.
-    assert.equal(await xlEd.locator('.bm-tier-badge-color').isHidden(), true, 'inherit mode hides custom color picker');
-    assertBadge(await carrier(xlEd.locator('.bm-tier-badge-preview')), { h: 'agy', slug: 'cost-saver', tier: 'xlarge', text: 'CS', ...BLUE }, 'multi-tier xlarge inherit preview');
+    assert.equal(await (await tierPop('xlarge')).locator('.bm-tier-badge-color').isHidden(), true, 'inherit mode hides custom color picker');
+    assertBadge(await carrier(tierPreview('xlarge')), { h: 'agy', slug: 'cost-saver', tier: 'xlarge', text: 'CS', ...BLUE }, 'multi-tier xlarge inherit preview');
+
+    // Escape closes only the popover and returns focus to its chip.
+    await tierPop('xlarge');
+    await page.keyboard.press('Escape');
+    assert.equal(await modal.locator('.bm-tier-badge-pop').count(), 0, 'Escape closes the popover');
+    assert.equal(await modal.count(), 1, 'Escape keeps the dialog open');
+    assert.equal(await tierChip('xlarge').evaluate(el => el === el.ownerDocument.activeElement), true, 'focus returns to the chip');
+
+    // A real pointer drag marks the gap and inserts; the opposite key restores the order.
+    const order = () => modal.locator('[data-editor-row]').evaluateAll(rows => rows.map(r => { const s = r.querySelector('.tr-bundle-harness'); return s ? s.value : ''; }));
+    const handle = size => modal.locator('[data-editor-row="' + size + '"] .bm-drag-handle');
+    const before = await order();
+    const from = await handle('small').boundingBox();
+    const target = await modal.locator('[data-editor-row="medium"]').boundingBox();
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(from.x + from.width / 2, target.y + target.height - 4, { steps: 4 });
+    await modal.locator('.bm-drop-marker').waitFor({ state: 'visible' });
+    if (shots) await page.locator('#workflow-settings').screenshot({ path: shot('badge-multi-tier-drag-light.png'), animations: 'disabled' });
+    await page.mouse.up();
+    assert.equal(await modal.locator('.bm-drop-marker').count(), 0);
+    assert.deepEqual(await order(), [before[1], before[0], before[2], before[3]], 'drop inserts small after medium');
+    await handle('medium').press('ArrowUp');
+    assert.deepEqual(await order(), before, 'the keyboard moves it back');
 
     await assertModalNoOverflow();
     if (shots) await page.locator('#workflow-settings').screenshot({ path: shot('badge-multi-tier-modal-light.png'), animations: 'disabled' });
@@ -387,18 +427,18 @@ function assertDefault(c, h, label, native = null) {
     await editor.waitFor();
     assert.equal(await modal.locator('.bm-tier-badge-text').count(), 0);
     assert.equal(await editor.locator('.bm-badge-reset').isDisabled(), true, 'bundle badge remains unset');
-    await smallEd.locator('.bm-tier-badge-mode').selectOption('custom');
-    await smallEd.locator('.bm-tier-badge-color').waitFor({ state: 'visible' });
-    await smallEd.locator('.bm-tier-badge-color').fill('#1d7348');
-    await medEd.locator('.bm-tier-badge-mode').selectOption('custom');
-    await medEd.locator('.bm-tier-badge-color').waitFor({ state: 'visible' });
-    await medEd.locator('.bm-tier-badge-color').fill('#f4d03f');
-    await xlEd.locator('.bm-tier-badge-mode').selectOption('custom');
-    await xlEd.locator('.bm-tier-badge-color').waitFor({ state: 'visible' });
-    await xlEd.locator('.bm-tier-badge-color').fill('#c0262d');
-    assertBadge(await carrier(smallEd.locator('.bm-tier-badge-preview')), { h: 'claude', slug: 'cost-saver', tier: 'small', native: native.claude, ...GREEN }, 'unset bundle small custom Cl + green');
-    assertBadge(await carrier(medEd.locator('.bm-tier-badge-preview')), { h: 'codex', slug: 'cost-saver', tier: 'medium', native: native.codex, ...SUN }, 'unset bundle medium custom Co + sun');
-    assertBadge(await carrier(xlEd.locator('.bm-tier-badge-preview')), { h: 'agy', slug: 'cost-saver', tier: 'xlarge', native: native.agy, ...RED }, 'unset bundle xlarge custom Ag + red');
+    await (await tierPop('small')).locator('.bm-tier-badge-mode').selectOption('custom');
+    await (await tierPop('small')).locator('.bm-tier-badge-color').waitFor({ state: 'visible' });
+    await (await tierPop('small')).locator('.bm-tier-badge-color').fill('#1d7348');
+    await (await tierPop('medium')).locator('.bm-tier-badge-mode').selectOption('custom');
+    await (await tierPop('medium')).locator('.bm-tier-badge-color').waitFor({ state: 'visible' });
+    await (await tierPop('medium')).locator('.bm-tier-badge-color').fill('#f4d03f');
+    await (await tierPop('xlarge')).locator('.bm-tier-badge-mode').selectOption('custom');
+    await (await tierPop('xlarge')).locator('.bm-tier-badge-color').waitFor({ state: 'visible' });
+    await (await tierPop('xlarge')).locator('.bm-tier-badge-color').fill('#c0262d');
+    assertBadge(await carrier(tierPreview('small')), { h: 'claude', slug: 'cost-saver', tier: 'small', native: native.claude, ...GREEN }, 'unset bundle small custom Cl + green');
+    assertBadge(await carrier(tierPreview('medium')), { h: 'codex', slug: 'cost-saver', tier: 'medium', native: native.codex, ...SUN }, 'unset bundle medium custom Co + sun');
+    assertBadge(await carrier(tierPreview('xlarge')), { h: 'agy', slug: 'cost-saver', tier: 'xlarge', native: native.agy, ...RED }, 'unset bundle xlarge custom Ag + red');
     await assertModalNoOverflow();
     if (shots) await page.locator('#workflow-settings').screenshot({ path: shot('badge-multi-tier-unset-custom-modal-light.png'), animations: 'disabled' });
     await apply();
@@ -407,17 +447,15 @@ function assertDefault(c, h, label, native = null) {
     await openBundle('pi-fast-mix');
     await editor.waitFor();
     assert.equal(await modal.locator('.bm-tier-badge-text').count(), 0);
-    const piSmallEd = modal.locator('[data-editor-row="small"] .bm-tier-badge-editor');
-    const piLargeEd = modal.locator('[data-editor-row="large"] .bm-tier-badge-editor');
-    await piSmallEd.waitFor();
-    await piLargeEd.waitFor();
-    assertDefault(await carrier(piSmallEd.locator('.bm-tier-badge-preview')), 'pi-rpc', 'pi-fast-mix small initial native ring', native['pi-rpc']);
+    await tierChip('small').waitFor();
+    await tierChip('large').waitFor();
+    assertDefault(await carrier(tierPreview('small')), 'pi-rpc', 'pi-fast-mix small initial native ring', native['pi-rpc']);
     await editor.locator('.bm-badge-text').fill('PF');
     await editor.locator('.bm-badge-swatch[data-color="#2457c5"]').click();
-    await piSmallEd.locator('.bm-tier-badge-mode').selectOption('harness');
-    assert.equal(await piSmallEd.locator('.bm-tier-badge-color').isHidden(), true, 'pi-rpc harness mode hides custom color picker');
-    assertBadge(await carrier(piSmallEd.locator('.bm-tier-badge-preview')), { h: 'pi-rpc', slug: 'pi-fast-mix', tier: 'small', text: 'PF', native: native['pi-rpc'] }, 'pi-fast-mix small harness retains pi-rpc ring');
-    assertBadge(await carrier(piLargeEd.locator('.bm-tier-badge-preview')), { h: 'werk', slug: 'pi-fast-mix', tier: 'large', text: 'PF', ...BLUE }, 'pi-fast-mix large inherit uses bundle color');
+    await (await tierPop('small')).locator('.bm-tier-badge-mode').selectOption('harness');
+    assert.equal(await (await tierPop('small')).locator('.bm-tier-badge-color').isHidden(), true, 'pi-rpc harness mode hides custom color picker');
+    assertBadge(await carrier(tierPreview('small')), { h: 'pi-rpc', slug: 'pi-fast-mix', tier: 'small', text: 'PF', native: native['pi-rpc'] }, 'pi-fast-mix small harness retains pi-rpc ring');
+    assertBadge(await carrier(tierPreview('large')), { h: 'werk', slug: 'pi-fast-mix', tier: 'large', text: 'PF', ...BLUE }, 'pi-fast-mix large inherit uses bundle color');
     await assertModalNoOverflow();
     if (shots) await page.locator('#workflow-settings').screenshot({ path: shot('badge-multi-tier-pirpc-modal-light.png'), animations: 'disabled' });
     await apply();
@@ -449,16 +487,16 @@ function assertDefault(c, h, label, native = null) {
     assertBadge(await carrier(matrixSlot('cost-saver', 5)), { h: 'agy', slug: 'cost-saver', tier: 'xlarge', native: native.agy, ...RED }, 'state 4 matrix cost-saver xlarge Ag + red after reload');
 
     await openBundle('cost-saver');
-    assert.equal(await smallEd.locator('.bm-tier-badge-mode').inputValue(), 'custom');
-    assert.equal(await smallEd.locator('.bm-tier-badge-color').inputValue(), '#1d7348');
-    assertBadge(await carrier(smallEd.locator('.bm-tier-badge-preview')), { h: 'claude', slug: 'cost-saver', tier: 'small', native: native.claude, ...GREEN }, 'reloaded cost-saver small modal preview');
+    assert.equal(await (await tierPop('small')).locator('.bm-tier-badge-mode').inputValue(), 'custom');
+    assert.equal(await (await tierPop('small')).locator('.bm-tier-badge-color').inputValue(), '#1d7348');
+    assertBadge(await carrier(tierPreview('small')), { h: 'claude', slug: 'cost-saver', tier: 'small', native: native.claude, ...GREEN }, 'reloaded cost-saver small modal preview');
     await modal.locator('.bm-cancel-btn').click();
     await modal.waitFor({ state: 'hidden' });
 
     await openBundle('pi-fast-mix');
-    assert.equal(await piSmallEd.locator('.bm-tier-badge-mode').inputValue(), 'harness');
-    assert.equal(await piSmallEd.locator('.bm-tier-badge-color').isHidden(), true);
-    assertBadge(await carrier(piSmallEd.locator('.bm-tier-badge-preview')), { h: 'pi-rpc', slug: 'pi-fast-mix', tier: 'small', text: 'PF', native: native['pi-rpc'] }, 'reloaded pi-fast-mix small modal preview');
+    assert.equal(await (await tierPop('small')).locator('.bm-tier-badge-mode').inputValue(), 'harness');
+    assert.equal(await (await tierPop('small')).locator('.bm-tier-badge-color').isHidden(), true);
+    assertBadge(await carrier(tierPreview('small')), { h: 'pi-rpc', slug: 'pi-fast-mix', tier: 'small', text: 'PF', native: native['pi-rpc'] }, 'reloaded pi-fast-mix small modal preview');
     await modal.locator('.bm-cancel-btn').click();
     await modal.waitFor({ state: 'hidden' });
 

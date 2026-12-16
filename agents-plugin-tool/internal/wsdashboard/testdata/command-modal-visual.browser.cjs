@@ -19,6 +19,13 @@ module.exports = async function visuals({ page, browser, cfg, input, open, query
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const reference = await browser.newPage({ viewport: { width: 1280, height: 820 }, reducedMotion: 'reduce' });
   const save = async (tab, name) => tab.screenshot({ path: path.join(cfg.visualDir, name), animations: 'disabled' });
+  const comparison = await browser.newPage({ viewport: { width: 2560, height: 820 } });
+  const compare = async name => {
+    const ref = await save(reference, `ref-${name}.png`);
+    const live = await save(page, `impl-${name}.png`);
+    await comparison.setContent(`<body style="margin:0;display:flex"><img src="data:image/png;base64,${ref.toString('base64')}"><img src="data:image/png;base64,${live.toString('base64')}"></body>`);
+    await save(comparison, `reference-vs-live-${name}.png`);
+  };
   try {
     await reference.goto(`http://127.0.0.1:${server.address().port}/`);
     await reference.locator('#cq').waitFor();
@@ -36,16 +43,14 @@ module.exports = async function visuals({ page, browser, cfg, input, open, query
       await transcript.locator('#convo').evaluate(node => { node.scrollTop = 0; node.dispatchEvent(new Event('scroll')); });
       await reference.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
       await input.fill('Alpha');
-      await page.locator('.cq-qstrip .cq-qitem').first().waitFor();
+      await page.locator('.cq-qstrip .cq-qitem').filter({ hasText: 'Alpha' }).first().waitFor();
       await reference.locator('#cc-in').fill('rig');
       await reference.locator('#quick .uc-item').first().waitFor();
-      await save(page, `impl-${theme}-chat-quick.png`);
-      await save(reference, `ref-${theme}-chat-quick.png`);
-      await query('?');
-      await reference.locator('#cc-in').fill('?');
-      await reference.locator('#slist .uc-item').first().waitFor();
-      await save(page, `impl-${theme}-prefix-search.png`);
-      await save(reference, `ref-${theme}-prefix-search.png`);
+      await compare(`${theme}-chat-quick`);
+      await query('@ Alpha', 'Alpha');
+      await reference.locator('#cc-in').fill('@ rig');
+      await reference.locator('#slist .uc-item').filter({ hasText: /rig/i }).first().waitFor();
+      await compare(`${theme}-prefix-search`);
       await input.fill('');
       await reference.locator('#cc-in').fill('');
       await page.locator('.cq .cc-harness').click();
@@ -150,6 +155,7 @@ module.exports = async function visuals({ page, browser, cfg, input, open, query
     await save(reference, 'ref-narrow-picker.png');
     console.log(`PASS visual captures and narrow geometry: ${cfg.visualDir}`);
   } finally {
+    await comparison.close();
     await reference.close();
     await new Promise(resolve => server.close(resolve));
   }

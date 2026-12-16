@@ -427,7 +427,9 @@
     if (hidden) swapDotTimer = setTimeout(flushSwapDots, 0);
     else swapDotFrame = requestAnimationFrame(flushSwapDots);
   }
-  var boardPaged = Object.create(null), boardSwapGen = 0;
+  // boardLone names the closed topics a jump installed ahead of the show-more
+  // cursor (loadClosedTopic): the pages below keep them without counting them.
+  var boardPaged = Object.create(null), boardLone = Object.create(null), boardSwapGen = 0;
   var boardReturnTimer = 0, boardReturnFresh = false;
   function topicKey(n) {
     return n.nodeType === 1 && n.tagName === "SECTION" && n.classList.contains("topic") && n.hasAttribute("data-topic") ? n.getAttribute("data-topic") : null;
@@ -546,6 +548,7 @@
       }
     });
     boardSeen = seen;
+    Object.keys(boardLone).forEach(function (name) { if (seen["t:" + name]) delete boardLone[name]; });
     // Closed topics fetched past the cap (closed pages, each nested in the
     // one before it) stay across swaps in the new control's place, since the
     // board renders only its capped section again. Closed-topic indices
@@ -558,16 +561,17 @@
     // (cards.js) stays in the gallery: in the pages a slot (closed-slot)
     // stands in its place and counts as it would.
     if (pages.length && more) {
-      var shown = {}, shifted = liveClosed.filter(function (n) { return !seen["t:" + topicKey(n)]; }), count = shifted.length;
+      var shown = {}, shifted = liveClosed.filter(function (n) { return !seen["t:" + topicKey(n)]; });
+      var count = shifted.filter(function (n) { return !boardLone[topicKey(n)]; }).length;
       var slots = pinShift.filter(function (n) { return !seen["t:" + topicKey(n)]; });
       count += slots.length;
       Object.keys(seen).forEach(function (key) { shown[key] = true; });
       shifted.concat(slots).forEach(function (n) { shown["t:" + topicKey(n)] = true; });
       pages.forEach(function (p) {
         q(".closed-page > section.topic[data-topic], .closed-page > .closed-slot[data-slot]", p).forEach(function (t) {
-          var key = "t:" + (t.getAttribute("data-topic") || t.getAttribute("data-slot"));
+          var name = t.getAttribute("data-topic") || t.getAttribute("data-slot"), key = "t:" + name;
           if (shown[key]) t.parentNode.removeChild(t);
-          else { shown[key] = true; count++; }
+          else { shown[key] = true; if (!boardLone[name]) count++; }
         });
       });
       var anchor = pages[0].firstChild;
@@ -580,12 +584,17 @@
         pages[0].insertBefore(s, anchor);
       });
       var tail = q("button.closed-more[data-closed-next]", pages[pages.length - 1]).pop();
+      // Pages holding only jumped-to topics carry no control of their own:
+      // the board's stays after them while topics remain.
+      var left = Math.max(0, (+more.getAttribute("data-closed-more") || 0) - count), own = !tail && left > 0;
+      if (own) tail = more;
       if (tail) {
         tail.setAttribute("data-closed-next", String(+more.getAttribute("data-closed-next") + count));
-        tail.setAttribute("data-closed-more", String(Math.max(0, (+more.getAttribute("data-closed-more") || 0) - count)));
+        tail.setAttribute("data-closed-more", String(left));
+        if (own && count && window.wsT) tail.textContent = window.wsT("wb.closed.showmore", left);
       }
-      want.splice.apply(want, [want.indexOf(more), 1].concat(pages));
-      ins.splice(ins.indexOf(more), 1);
+      want.splice.apply(want, [want.indexOf(more), own ? 0 : 1].concat(pages));
+      if (!own) ins.splice(ins.indexOf(more), 1);
     }
     // The page's own cards (cards.js) stand among the topics: they are
     // woven into the wanted nodes at their places, and the board settles
@@ -674,7 +683,11 @@
     if (typeof input === "string") return Array.prototype.slice.call(frag(input).childNodes);
     function clone(n) { return n.cloneNode(true); }
     return input.before.map(clone).concat(input.order.map(function (key) {
-      var n = input.topics[key], old = live && live["t:" + key];
+      // A known hash reuses the live node without parsing a lazy topic; inputs
+      // without hashes compare the node's own.
+      var old = live && live["t:" + key], hash = input.hashes && input.hashes[key];
+      if (old && hash && boardSeen["t:" + key] === hash) return old;
+      var n = input.topics[key];
       return old && boardSeen["t:" + key] === topicSeen(n) ? old : clone(n);
     }), input.after.map(clone));
   }

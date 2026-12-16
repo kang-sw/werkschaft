@@ -211,8 +211,6 @@ internal/wsdashboard/testdata/board-scroll-stability.browser.cjs	wheelGesture	wa
 internal/wsdashboard/testdata/board-scroll-stability.browser.cjs	wheelGesture	wait-for-timeout	page.waitForTimeout(200)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/board-scroll-stability.browser.cjs	wheelGesture	wait-for-timeout	page.waitForTimeout(800)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/board-scroll-update-boundary-fixture.cjs	landed	playwright-timeout	page.waitForFunction({timeout:5000})	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
-internal/wsdashboard/testdata/board-snap-deck-0512.browser.cjs	(top)	set-timeout	setTimeout(20)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
-internal/wsdashboard/testdata/board-snap-deck-0512.browser.cjs	(top)	set-timeout	setTimeout(40)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/board-snap-deck-0512.browser.cjs	(top)	set-timeout	setTimeout(60)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/board-snap-deck-0512.browser.cjs	(top)	wait-for-timeout	page.waitForTimeout(250)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/board-snap-deck-0512.browser.cjs	(top)	wait-for-timeout	page.waitForTimeout(350)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
@@ -271,7 +269,6 @@ internal/wsdashboard/testdata/chat-wb-settled-sse.browser.cjs	(top)	playwright-t
 internal/wsdashboard/testdata/chat-wb-settled-sse.browser.cjs	(top)	set-default-timeout	page.setDefaultTimeout(15000)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/close-request.test.cjs	(top)	set-timeout	setTimeout(ms)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/cold-init-staging.browser.cjs	wait	set-timeout	setTimeout(ms)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
-internal/wsdashboard/testdata/command-modal.browser.cjs	(top)	set-default-timeout	page.setDefaultTimeout(25000)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/command-shortcut.browser.cjs	(top)	set-default-timeout	tab.setDefaultTimeout(20000)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/command-shortcut.browser.cjs	assertNoNewTriggers	set-timeout	setTimeout(40)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/command-shortcut.browser.cjs	waitForLogCount	set-timeout	setTimeout(40)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
@@ -1013,7 +1010,6 @@ internal/wsdashboard/testdata/file-card-scroll.browser.cjs	(top)	set-default-tim
 internal/wsdashboard/testdata/file-card-scroll.browser.cjs	bounded	set-timeout	setTimeout(20000)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/file-card-state.browser.cjs	(top)	wait-for-timeout	page.waitForTimeout(1100)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/file-card-state.browser.cjs	capture	wait-for-timeout	page.waitForTimeout(100)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
-internal/wsdashboard/testdata/files-explorer.browser.cjs	(top)	set-default-timeout	page.setDefaultTimeout(8000)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/files-sort-group.browser.cjs	expectRows	playwright-timeout	page.waitForFunction({timeout:10000})	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/folder-sheet-dock.browser.cjs	(top)	set-default-timeout	page.setDefaultTimeout(8000)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/frontend-dump.browser.cjs	(top)	playwright-timeout	bpage.waitForEvent({timeout:20000})	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
@@ -1522,7 +1518,6 @@ internal/wsdashboard/testdata/wref-hover.browser.cjs	(top)	wait-for-timeout	page
 internal/wsdashboard/testdata/wref-hover.browser.cjs	(top)	wait-for-timeout	page.waitForTimeout(300)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/wref-hover.browser.cjs	(top)	wait-for-timeout	page.waitForTimeout(300)	2	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/ws-view-fullscreen.browser.cjs	(top)	set-default-timeout	tab.setDefaultTimeout(15000)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
-internal/wswhiteboard/history_range_click.test.cjs	runCase	child-process-timeout	spawnSync({timeout:60000})	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wswhiteboard/testdata/bodytime-hover.cjs	(top)	set-timeout	setTimeout(330000)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wswhiteboard/testdata/bodytime-hover.cjs	bounded	set-timeout	setTimeout(ms)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wswhiteboard/testdata/bodytime-hover.cjs	interrupt	set-timeout	setTimeout(11000)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown

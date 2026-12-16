@@ -34,7 +34,7 @@ function realVirtualAndFrameSource() {
   return [
     // virtualSelectionLive starts unknown, as after a session reset, so the
     // real virtualLiveSelection reads the live Selection.
-    'var virtualStats = { describes: 0 }, virtualComposing = null, virtualSelectionLive = null;',
+    'var virtualStats = { describes: 0 }, virtualComposing = null, virtualSelectionLive = null, virtualTargets = new Map();',
     vpEsc[0],
     writerSource('dashboard-board.js', ['topicKey']),
     anchorId[0],

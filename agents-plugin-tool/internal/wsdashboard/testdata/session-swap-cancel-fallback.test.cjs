@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { between } = require('./between.cjs');
 
 const source = name => fs.readFileSync(path.join(__dirname, '../assets', name + '.js'), 'utf8');
 const fn = (source, name) => {
@@ -448,10 +449,8 @@ test('the shipped shell 4s timer waits for a late acknowledged cancel with local
     recomputeVoiceInput() { shell.voiceInput = !shell.voiceInputDismissed && !!shell.composerVoiceInput; }
   });
   vm.createContext(shell);
-  const start = host.indexOf('  var SH_SWAP_MS =');
-  assert.ok(start >= 0);
   // SH_SWAP_MS and the deferred rail-input state shSwapLoad flushes.
-  vm.runInContext(host.slice(start, host.indexOf('\n  function shRailFlush(', start)) + '\n' +
+  vm.runInContext(between(host, '  var SH_SWAP_MS =', '\n  function shRailFlush(') + '\n' +
     ['shRailFlush', 'shSwapFallback', 'shCamBump', 'shCamSync', 'shSwap', 'shLoadIn', 'shSwapLoad'].map(name => fn(host, name)).join('\n'), shell);
   const target = { rid: 'B', path: '/s/B?frame=1', hash: '' };
   const beforeSwapGen = ent.camGen || 0;

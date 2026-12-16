@@ -93,6 +93,10 @@ func (c *conv) werkCompactionSummarizer() compactionSummaryFunc {
 			},
 		})
 		if !result.Accepted || result.Summary == nil {
+			if result.HadRejection {
+				res.Link.Omitted = span.FullRange()
+				res.FallbackEvidence = res.Link.Omitted != nil
+			}
 			err := result.Err
 			if err == nil {
 				err = fmt.Errorf("pooled compaction summary: %s", result.Class)

@@ -34,7 +34,7 @@ type CompactionSummaryRequest struct {
 
 // CompactionCutLink is the additive (T0) linkage of a committed checkpoint's
 // compaction cut: the preceding cut's audit ID, the accepted summary pass, and
-// the oldest events a trimmed pass left out.
+// the events left unreconciled by a trimmed pass or a discarded fold.
 type CompactionCutLink struct {
 	PrevCutID string                  `json:"prev_cut_id,omitempty"`
 	Pass      int                     `json:"summary_pass,omitempty"`
@@ -54,6 +54,9 @@ func (l CompactionCutLink) ref() *CompactionCutLink {
 type CompactionSummaryResult struct {
 	Prose []string
 	Link  CompactionCutLink
+	// FallbackEvidence marks Link.Omitted as the full span of a discarded
+	// fold. Other failed hooks may carry speculative pass data to ignore.
+	FallbackEvidence bool
 }
 
 // CompactionState describes current scheduler state supplied by the owner at
@@ -147,6 +150,7 @@ func (a *Agent) compactWithHint(ctx context.Context, draft *wscompact.LeadDraft,
 	var rereadPaths []string
 	var rereads string
 	var link CompactionCutLink
+	var omittedNotice string
 	// usedFallback marks the deterministic compactFallback branch, the only
 	// checkpoint that retains <dialog>. It is set there, never derived from
 	// link.Pass: a hook may return valid prose with Pass == 0.
@@ -205,6 +209,7 @@ func (a *Agent) compactWithHint(ctx context.Context, draft *wscompact.LeadDraft,
 			candidate := res.Prose
 			if hookErr == nil && ctx.Err() == nil && len(candidate) == len(wscompact.ProseFields()) {
 				link.Pass, link.Omitted = res.Link.Pass, res.Link.Omitted
+				omittedNotice = wscompact.OmittedNotice(link.Omitted)
 				// Authored continuity prose is carried whole; only scrubbing applies.
 				scrubbed := make([]string, len(candidate))
 				for i, text := range candidate {
@@ -214,6 +219,9 @@ func (a *Agent) compactWithHint(ctx context.Context, draft *wscompact.LeadDraft,
 				// (for example an explicit clear-only reply clearing the last
 				// remaining field) without triggering a secondary LLM retry.
 				prose = scrubbed
+			} else if res.FallbackEvidence && res.Link.Pass == 0 && candidate == nil {
+				link.Omitted = res.Link.Omitted
+				omittedNotice = wscompact.FailedFoldNotice(link.Omitted)
 			}
 		}
 		if prose == nil {
@@ -226,6 +234,8 @@ func (a *Agent) compactWithHint(ctx context.Context, draft *wscompact.LeadDraft,
 	}
 	var dialog string
 	if usedFallback {
+		// Journal-only evidence has no audit or ring IDs. The checkpoint
+		// appends to the raw log named in the dialog, preserving its history.
 		dialog = archive.dialog(reference)
 	}
 	var state CompactionState
@@ -240,7 +250,7 @@ func (a *Agent) compactWithHint(ctx context.Context, draft *wscompact.LeadDraft,
 	}
 	checkpoint := &checkpointLine{
 		K: "checkpoint", ID: NewSessionID(), At: a.now().UnixMilli(), Sequence: a.store.checkpointLine().next(),
-		Summary:           archive.summary(state, prose, dialog, a.cfg.Lead, rereads, wscompact.OmittedNotice(link.Omitted), hint),
+		Summary:           archive.summary(state, prose, dialog, a.cfg.Lead, rereads, omittedNotice, hint),
 		StructuredSummary: structured,
 		CutLink:           link.ref(),
 	}

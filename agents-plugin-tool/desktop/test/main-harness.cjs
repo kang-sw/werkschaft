@@ -10,7 +10,7 @@ const { FakeWindow, FakeWebContents, FakeIpcMain, FakeClock, senderEvent } = req
 const PIN = 'http://127.0.0.1:39417';
 
 async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech = null, audioDuck = null, powerMonitor,
-  nativeBridges = false, clock = new FakeClock() } = {}) {
+  nativeBridges = false, contentTracing = null, clock = new FakeClock() } = {}) {
   const { EventEmitter } = require('node:events');
   const { installNativeBridges } = require('../electron/native-bridges.cjs');
   const file = require.resolve('../electron/main.cjs'), requireFromMain = Module.createRequire(file);
@@ -29,7 +29,7 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
     platform, resourcesPath: path.join(root, 'resources'), stderr: { write() {} },
     versions: { electron: '41.0.1', chrome: '146.0.0' },
   });
-  const appPaths = new Map();
+  const appPaths = new Map([['downloads', root]]);
   let started, exitOptions, cardOptions, appMenu, bridgeOptions;
   const loadCalls = [], restoreReasons = [];
   powerMonitor = powerMonitor || new EventEmitter();
@@ -83,7 +83,8 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
     }
     setBounds(bounds) { this.bounds = bounds; }
   }
-  const electron = { app, powerMonitor, BrowserWindow: Window, WebContentsView: View, ipcMain, Tray,
+  const clipboardTexts = [];
+  const electron = { Notification: require('./e1-fakes.cjs').FakeNotification, app, powerMonitor, contentTracing, clipboard: { writeText: p => clipboardTexts.push(p) }, BrowserWindow: Window, WebContentsView: View, ipcMain, Tray,
     crashReporter: { start(options) {
       startup.push({ options, directory: app.getPath('crashDumps'), exists: fs.existsSync(app.getPath('crashDumps')) });
     } },
@@ -107,6 +108,7 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
       focusedContents() { return this.focused || null; }
       closeAll() {}
     } },
+    ...(contentTracing ? { './downloads.cjs': { installDownloads: () => ({ reservations: new (requireFromMain('./downloads.cjs').Reservations)() }) } } : {}),
     './shell-log.cjs': { createShellLog: () => message => logs.push(message) },
   };
   if (nativeBridges) stubs['./native-bridges.cjs'] = {
@@ -121,7 +123,7 @@ async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech =
   const core = new Set([
     './crash-breadcrumbs.cjs', './crash-diagnostics.cjs', './local-pages.cjs', './frontend-dump-shortcut.cjs', './companion-shortcut.cjs',
     './devtools-shortcut.cjs', './ipc-channels.cjs', './navigation.cjs', './main-policy.cjs', './tray-menu.cjs',
-    './speech-loader.cjs', './window-chrome.cjs',
+    './speech-loader.cjs', './window-chrome.cjs', './trace-capture.cjs', './trace-shortcut.cjs',
   ]);
   require('node:vm').runInNewContext(source + `
 Object.assign(hooks, {
@@ -143,7 +145,7 @@ Object.assign(hooks, {
   assert.equal(windows.length, 1);
   ring = hooks.state.main.breadcrumbs;
   return { ring, windows, Window, exits, logs, hooks, app, ipcMain, views, exitOptions, cardOptions, appMenu,
-    bridgeOptions, loadCalls, powerMonitor, restoreReasons, clock, startup, mainProcess, root,
+    bridgeOptions, clipboardTexts, loadCalls, powerMonitor, restoreReasons, clock, startup, mainProcess, root,
     runtime: hooks.runtime(), pages: hooks.pages(), main: windows[0], contents: windows[0].webContents };
 }
 

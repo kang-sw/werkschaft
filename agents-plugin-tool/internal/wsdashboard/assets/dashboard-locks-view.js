@@ -394,7 +394,7 @@
   function lkDetailClose(restoreFocus, explicit) {
     var E = lk.E;
     if (!E || !lk.det) return false;
-    var ae = document.activeElement, origin = lk.origin;
+    var ae = document.activeElement, origin = lk.origin, selected = lkFind(lk.sel);
     var inside = !!explicit || !ae || ae === document.body || E.insp.contains(ae) || !!(origin && ae.matches && ae.matches(origin));
     if (lk.hold) { lk.hold.destroy(); lk.hold = null; }
     lk.det = false;
@@ -404,6 +404,14 @@
     lkRenderTimeline();
     if (restoreFocus !== false && inside && origin) {
       var o = E.modal.querySelector(origin);
+      // A selected bar can age out of the window while its detail stays open.
+      if (!o && selected && selected.kind === "history") {
+        var item = selected.it, host = lkHostOf(item.host_id);
+        if (lk.elasticKeys[host.id] && lk.elasticKeys[host.id].has(item.slot) &&
+            lkIsSlotHidden(lk.view, lk.folds, host.id, item.slot, lk.elasticFolds, lk.elasticKeys)) {
+          o = E.modal.querySelector(lkOrigin(".lk-elastic-fold", "data-lk-elastic-fold", host.id));
+        }
+      }
       if (o && o.focus) { lk.suppressTip = true; o.focus(); lk.suppressTip = false; return true; }
     }
     if (restoreFocus !== false && inside) E.modal.focus();
@@ -448,9 +456,20 @@
     }
     // A replaced bar never gets its mouseleave; the next mouseenter re-shows.
     lkTipHide();
+    var focused = document.activeElement, restore = focused && focused.getAttribute("data-lk-elastic-fold");
     E.hosts.textContent = "";
-    if (!v) return;
-    v.hosts.forEach(function (h) { E.hosts.appendChild(lkHostGroup(v, h, b, ticks, nowPct)); });
+    lk.elasticKeys = Object.create(null);
+    if (!v) { lk.elasticFolds = Object.create(null); return; }
+    v.hosts.forEach(function (h) {
+      E.hosts.appendChild(lkHostGroup(v, h, b, ticks, nowPct));
+    });
+    Object.keys(lk.elasticFolds).forEach(function (id) {
+      if (!lk.elasticKeys[id]) delete lk.elasticFolds[id];
+    });
+    if (restore != null) {
+      var again = E.hosts.querySelector(lkOrigin(".lk-elastic-fold", "data-lk-elastic-fold", restore));
+      (again || E.modal).focus({ preventScroll: true });
+    }
     lkMetricsPatch();
     if (lk.qHost) lkQRender();
   }
@@ -643,7 +662,8 @@
     var gone = !!h.retired, g = lkEl("section", "lk-host-group" + (gone ? " is-retired" : "")), hd = g.appendChild(lkEl("div", "lk-host-hd"));
     g.setAttribute("aria-label", h.name);
     g.setAttribute("data-host", h.id);
-    if (h.queue_id) g.setAttribute("data-queue-id", h.queue_id);
+    var identified = typeof h.queue_id === "string" && h.queue_id.trim();
+    if (identified) g.setAttribute("data-queue-id", h.queue_id);
     if (gone) g.setAttribute("data-retired", "true");
     hd.appendChild(lkEl("span", "lk-host-dot"));
     var head = hd.appendChild(lkEl("div", "lk-host-headmain"));
@@ -651,7 +671,15 @@
     head.appendChild(lkEl("strong", "lk-host-name", h.shared ? lkT("js.lk.pool.shared") : h.name));
     head.appendChild(lkEl("span", "lk-host-domain" + (h.domain === "remote" ? " remote" : ""), lkT(h.domain === "remote" ? "js.lk.remote" : "js.lk.local")));
     head.appendChild(lkEl("span", "lk-host-stat" + (queued.length ? " has-q" : ""), lkT("js.lk.host.stat", act.length)));
-    head.appendChild(lkEl("span", "lk-host-note", gone ? lkT("js.lk.retired.host") : lkT(h.queue_id ? (h.shared ? "js.lk.pool.verified.shared" : "js.lk.pool.verified") : "js.lk.pool.unverified")));
+    var noteKey = "js.lk.pool.unverified";
+    if (gone) noteKey = "js.lk.retired.host";
+    else if (identified) {
+      var live = h.queue_verified_live === true || (!h.shared && h.domain === "local");
+      noteKey = live ? (h.shared ? "js.lk.pool.verified.shared" : "js.lk.pool.verified") : "js.lk.pool.cached";
+    }
+    var note = head.appendChild(lkEl("span", "lk-host-note", lkT(noteKey)));
+    // Identity evidence must remain visible when narrow layouts hide secondary notes.
+    if (!gone) note.style.display = "inline";
     head.appendChild(lkEl("span", "lk-host-connection", gone ? "" : lkT(h.status === "connected" ? "js.lk.status.connected" : h.status === "online" ? "js.lk.status.online" : "js.lk.tele.disconnected")));
     if (h.shared) {
       var names = hd.appendChild(lkEl("div", "lk-host-names"));
@@ -669,7 +697,13 @@
       unknown.appendChild(lkEl("div", "lk-slot-label lk-capacity-unknown", lkT("js.lk.slot.unverified")));
       unknown.appendChild(lkEl("div", "lk-unknown-context", lkT("js.lk.slot.state.unverified")));
     }
-    lkSlotRows(col, rows, false, lkLaneCounts(rows), act, hist, h, b, ticks, nowPct);
+    var caps = lkLaneCounts(rows);
+    var idle = window.WsLockPool && window.WsLockPool.idleElasticKeys
+      ? window.WsLockPool.idleElasticKeys(h, act, hist, b) : new Set();
+    if (idle.size) lk.elasticKeys[h.id] = idle;
+    lkSlotRows(col, idle.size ? rows.filter(function (sl) { return !idle.has(sl.key); }) : rows,
+      false, caps, act, hist, h, b, ticks, nowPct);
+    if (idle.size) lkElasticFoldRow(col, h, rows.filter(function (sl) { return idle.has(sl.key); }), b, ticks, nowPct);
     if (fold.n) lkRetiredFoldRow(col, h, fold, act, hist, b, ticks, nowPct);
     // A retired host holds and queues nothing, so it has no queue badge.
     if (gone) return g;
@@ -684,6 +718,33 @@
     qb.appendChild(lkSvg(LK_ICO.chev)).setAttribute("class", "lk-qb-chev");
     qb.addEventListener("click", function (e) { e.stopPropagation(); if (lk.qHost === h.id) lkQClose(); else { lk.qHost = h.id; lkQRender(qb); } });
     return g;
+  }
+  // The button and its empty group stay in place on toggle. Eligible rows
+  // have no visible bars, so expanding needs neither a history scan nor a redraw.
+  function lkElasticFoldRow(col, h, rows, b, ticks, nowPct) {
+    var text = lkT("js.lk.elastic.fold", rows.length);
+    var button = col.appendChild(lkBtn("lk-elastic-fold", text));
+    button.setAttribute("data-lk-elastic-fold", h.id);
+    var label = button.appendChild(lkEl("span", "lk-retired-lbl"));
+    label.appendChild(lkSvg(LK_ICO.chev)).setAttribute("class", "lk-retired-chev");
+    label.appendChild(lkEl("span", "lk-retired-txt", text));
+    var box = col.appendChild(lkEl("div", "lk-elastic-rows"));
+    box.id = "lk-elastic-" + encodeURIComponent(h.id);
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-label", text);
+    button.setAttribute("aria-controls", box.id);
+    function show(open) {
+      button.setAttribute("aria-expanded", String(open));
+      box.hidden = !open;
+      if (open) lkSlotRows(box, rows, false, null, [], [], h, b, ticks, nowPct);
+      else box.textContent = "";
+    }
+    button.addEventListener("click", function () {
+      if (lk.elasticFolds[h.id]) delete lk.elasticFolds[h.id]; else lk.elasticFolds[h.id] = true;
+      show(!!lk.elasticFolds[h.id]);
+      button.focus({ preventScroll: true });
+    });
+    show(!!lk.elasticFolds[h.id]);
   }
   // The default-collapsed fold of a host's retired rows: a button spanning the
   // label column and the track, then (expanded only) the rows themselves,
@@ -712,9 +773,8 @@
     });
     if (open) lkSlotRows(box, (h.slots || []).filter(function (sl) { return fold.keys[sl.key]; }), true, null, act, hist, h, b, ticks, nowPct);
   }
-  // One section of slot rows: lane heads restart per section, a head's capacity
-  // label counts the section's rows (caps, by lane), and a retired section has
-  // no capacity label and no live state.
+  // Only the main section shows capacity. Count all current rows before
+  // folding so the lane head keeps its declared base and maximum.
   function lkSlotRows(col, rows, retired, caps, act, hist, h, b, ticks, nowPct) {
     var prevLane = null, lanePos = 0;
     rows.forEach(function (sl) {
@@ -759,7 +819,7 @@
         rfb.title = leadFb;
       }
       var sub = top.appendChild(lkEl("span", "lk-slot-sub", retired ? lkT("js.lk.retired.slot") : lead ? lkStatusText("active", lead) : exclCover ? lkT("js.lk.slot.excl") : lkT(sl.capacity_known === true ? "js.lk.slot.idle" : "js.lk.slot.state.unverified")));
-      if (multi && isHead && !retired && sl.capacity_known === true) y.appendChild(lkEl("div", "lk-slot-capline")).appendChild(lkEl("span", "lk-slot-cap", lkSlotCapText(sl, null, caps[sl.lane || sl.key])));
+      if (multi && isHead && caps && sl.capacity_known === true) y.appendChild(lkEl("div", "lk-slot-capline")).appendChild(lkEl("span", "lk-slot-cap", lkSlotCapText(sl, null, caps[sl.lane || sl.key])));
       if (lead) {
         var sm = y.appendChild(lkEl("div", "lk-slot-m"));
         sm.hidden = true;

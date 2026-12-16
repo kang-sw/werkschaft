@@ -124,7 +124,10 @@ func newExtChatReadFixture(t *testing.T) *extChatReadFixture {
 }
 func (f *extChatReadFixture) exec(t *testing.T, query string, args ...any) {
 	t.Helper()
-	if err := f.cache.WithTx(context.Background(), func(tx *sql.Tx) error { _, err := tx.ExecContext(context.Background(), query, args...); return err }); err != nil {
+	if err := f.cache.WithTx(context.Background(), func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, query, args...)
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
 }

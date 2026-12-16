@@ -264,11 +264,14 @@ func (c *conv) captureSummaryState(in *externalRotationInput) {
 	in.rec.Mail = append([]string(nil), in.rec.Mail...)
 }
 
+func summaryWorkerTask(initial, latest, secret string) string {
+	return "<worker-task>\n" + summaryField(initial+"\n"+latest, secret) + "\n</worker-task>"
+}
+
 // summaryPromptFields projects task, state and held mail together once so
 // mail references keep the same survivor across all windows and retries.
 func summaryPromptFields(in externalRotationInput) (task, state, held string) {
-	body := summaryField(in.initialPrompt+"\n"+in.latestInstruction, in.rec.WSKey)
-	task = "<worker-task>\n" + body + "\n</worker-task>"
+	task = summaryWorkerTask(in.initialPrompt, in.latestInstruction, in.rec.WSKey)
 	state = "<session-state>\n" + summaryField(in.summaryState, in.rec.WSKey) + "\n</session-state>"
 	sep := "\n\x00summary-field\x00\n"
 	for strings.Contains(task+state, sep) {
@@ -281,8 +284,12 @@ func summaryPromptFields(in externalRotationInput) (task, state, held string) {
 
 func externalFoldInput(in externalRotationInput) summaryFoldInput {
 	task, state, held := summaryPromptFields(in)
-	return newSummaryFoldInput(in.span, in.span.FoldInput(), in.priorSummary, in.hint, in.rec.WSKey,
+	input := newSummaryFoldInput(in.span, in.span.FoldInput(), in.priorSummary, in.hint, in.rec.WSKey,
 		summarySnapshotFields{Task: task, State: state, HeldMail: &held})
+	if in.latestInstruction != "" {
+		input.InitialTask = summaryWorkerTask(in.initialPrompt, "", in.rec.WSKey)
+	}
+	return input
 }
 
 // priorCompactionOutputBlock frames the prior cut's whole output, or "".
@@ -297,7 +304,7 @@ func priorCompactionOutputBlock(span *wscompact.FlatSpan) string {
 
 // addCutLinkMeta records additive (T0) cut linkage: prev_cut_id names the
 // preceding cut, summary_pass the completed window count. Preserve omitted_*
-// when replaying a legacy cut that recorded a trimmed range.
+// for discarded folds and legacy cuts that recorded a trimmed range.
 func addCutLinkMeta(meta map[string]any, prevCutID string, pass int, omitted *wscompact.OmittedRange) {
 	if prevCutID != "" {
 		meta["prev_cut_id"] = prevCutID
@@ -346,6 +353,10 @@ func buildRotationCheckpoint(in externalRotationInput, noExplicitLead bool, work
 	if in.hasDelta && noExplicitLead && in.summaryPass == 0 {
 		dialog = in.dialog.Dialog
 	}
+	notice := wscompact.OmittedNotice
+	if in.summaryPass == 0 {
+		notice = wscompact.FailedFoldNotice
+	}
 	rereads, effectivePaths := formatRotationRereads(in.rec.Root, in.rec.WSKey, in.summary.Paths, in.autoFallback)
 	checkpoint = wscompact.BuildCheckpoint(wscompact.CheckpointInput{
 		Lead:                in.rec.Lead,
@@ -361,7 +372,7 @@ func buildRotationCheckpoint(in externalRotationInput, noExplicitLead bool, work
 		Prose:               prose,
 		Rereads:             rereads,
 		Dialog:              dialog,
-		OmittedNotice:       wscompact.OmittedNotice(in.omitted),
+		OmittedNotice:       notice(in.omitted),
 		Hint:                in.hint,
 		Secrets:             []string{in.rec.WSKey},
 	})

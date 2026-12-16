@@ -273,13 +273,18 @@
   // entryLoad fills one lazy earlier-panel body from its entry= answer, with
   // the activation a hydrated topic gets (admitted). It drops the answer when
   // the node left, stopped being lazy, or the board incarnation moved.
-  function entryLoad(body) {
+  function entryLoad(body) { return !!entryRead(body); }
+  // entryRead is that read's promise, or null where none can be asked. valid
+  // gates a palette seek's install; a reader's own open of the same body
+  // joins the flight and lifts the gate.
+  function entryRead(body, valid) {
     var art = body.closest('article[data-entry]'), id = art && art.getAttribute('data-entry');
     var topic = body.closest('section.topic'), name = topic && topic.getAttribute('data-topic');
-    if (!bounded() || !id || !name) return false;
-    if (rangeBusy.has(body)) return true;
+    if (!bounded() || !id || !name) return null;
+    var flight = rangeBusy.has(body) && rangeFlights.get(body);
+    if (flight) { flight.gates.push(valid); return flight.done; }
     var root = document.documentElement, inc = root.getAttribute('data-board-incarnation'), epoch = historyEpoch;
-    var flight = {};
+    flight = { gates: [valid], done: null };
     rangeFlights.set(body, flight);
     rangeBusy.add(body);
     body.setAttribute('data-loading', '1');
@@ -287,19 +292,20 @@
       if (rangeFlights.get(body) !== flight) return;
       rangeFlights.delete(body); rangeBusy.delete(body); body.removeAttribute('data-loading');
     }
-    rangeRead('name=' + encodeURIComponent(name) + '&entry=' + encodeURIComponent(id)).then(function (res) {
+    function wanted() { return flight.gates.some(function (gate) { return !gate || gate(); }); }
+    flight.done = rangeRead('name=' + encodeURIComponent(name) + '&entry=' + encodeURIComponent(id)).then(function (res) {
       if (epoch !== historyEpoch || rangeFlights.get(body) !== flight || !res) return null;
       var h = body.closest('.wb-history') || topic;
       return resume(h, function () {
         var live = root.getAttribute('data-board-incarnation');
-        if (rangeFlights.get(body) !== flight || !body.isConnected || !lazy(body) || live !== inc || live !== null && res.incarnation !== live ||
+        if (rangeFlights.get(body) !== flight || !wanted() || !body.isConnected || !lazy(body) || live !== inc || live !== null && res.incarnation !== live ||
           res.topic !== name || res.entry !== id || typeof res.body_html !== 'string') return;
         body.innerHTML = res.body_html;
         body.removeAttribute('data-lazy');
         admitted(h);
       });
     }).then(done, done);
-    return true;
+    return flight.done;
   }
   function rangeReset() {
     rangeBusy.forEach(function (node) { node.removeAttribute('data-loading'); });
@@ -591,10 +597,10 @@
     var lp = window.wsLayoutScheduler;
     if (!lp || typeof lp.readPhase !== 'function' || typeof lp.postWriteRead !== 'function') {
       var held = pageCapture(h, gap);
-      pageInsert(h, gap, up, res, rows, added);
+      var check = pageInsert(h, gap, up, res, rows, added);
       var hold = pageSettle(held, h);
       if (hold) hold();
-      return added;
+      return check ? rangeCheck(h, gap, up, name, explicit) : added;
     }
     return new Promise(function (resolve) {
       function live() { return gap.isConnected && gap.closest('.wb-history') === h && lazy(gap) && rangeIdentity(gap) === state; }
@@ -604,12 +610,14 @@
         var held = pageCapture(h, gap);
         lp.writePhase(function () {
           if (!live()) { pageRelease(held); resolve(undefined); return; }
-          pageInsert(h, gap, up, res, rows, added);
+          var check = pageInsert(h, gap, up, res, rows, added);
           // A scroll move the settle found lands in this flush's trailing
           // write round, before paint.
           lp.postWriteRead(function () {
             var hold = pageSettle(held, h);
-            lp.writePhase(function () { if (hold) hold(); resolve(added); });
+            // A sought gap counted to zero asks its one-row probe once the
+            // page has settled (rangeCheck); the page's flight waits on it.
+            lp.writePhase(function () { if (hold) hold(); resolve(check ? rangeCheck(h, gap, up, name, explicit) : added); });
           });
         });
       });
@@ -681,24 +689,168 @@
     });
     if (rows.length) rangeMerge(gap, up ? rows[rows.length - 1] : seam, up ? seam : rows[0], up);
     var first = res.first_seq, last = res.last_seq, count = (+gap.getAttribute('data-count') || 0) - added;
-    if (typeof first !== 'number' || typeof last !== 'number' || !(res.remaining > 0) || (up ? first <= after : last >= before) || count <= 0) {
-      var older = gap.previousElementSibling, newer = gap.nextElementSibling;
-      gap.remove();
-      rangeMerge(gap, older, newer, false);
-    } else {
+    var spent = typeof first !== 'number' || typeof last !== 'number' || !(res.remaining > 0) || (up ? first <= after : last >= before);
+    // A split's counts are an estimate (seekRange): at zero with cursor room
+    // left, a one-row read decides whether the gap goes.
+    var check = !spent && count <= 0 && rangeSought.has(gap);
+    if (spent || count <= 0 && !check) rangeDrop(gap);
+    else {
       gap.setAttribute(up ? 'data-before' : 'data-after', up ? first : last);
-      gap.setAttribute('data-count', count);
       if (rows.length) gap.setAttribute(up ? 'data-to' : 'data-from', '');
-      var from = gap.getAttribute('data-from') || '', to = gap.getAttribute('data-to') || '';
-      gap.querySelector('.gap-label').textContent = window.wsT ? window.wsT('js.wb.timeline.gap', count) : '⋯ ' + count;
-      var rangeNode = gap.querySelector('.gap-range');
-      rangeNode.textContent = !from || !to ? '' : from === to ? from : from + '–' + to;
-      if (!from || !to) {
-        rangeNode.removeAttribute('data-from-at'); rangeNode.removeAttribute('data-to-at'); rangeNode.removeAttribute('title');
-      }
-      syncGapAttrs(gap);
+      rangeCount(gap, Math.max(1, count));
     }
     if (rows.length) admitted(h);
+    return check;
+  }
+  function rangeDrop(gap) {
+    var older = gap.previousElementSibling, newer = gap.nextElementSibling;
+    gap.remove();
+    rangeMerge(gap, older, newer, false);
+  }
+  // One row from the gap's own cursor; the page's flight stays busy until it
+  // settles. A failed or outdated answer keeps the gap: never lose rows.
+  function rangeProbe(name, up, cursor) {
+    return 'name=' + encodeURIComponent(name) + (up ? '&before=' : '&after=') + cursor + '&limit=1';
+  }
+  function rangeCheck(h, gap, up, name, explicit) {
+    var state = rangeIdentity(gap);
+    return rangeRead(rangeProbe(name, up, rangeCursor(gap, up ? 'data-before' : 'data-after'))).then(function (res) {
+      return resume(h, function () {
+        if (!gap.isConnected || !lazy(gap) || rangeIdentity(gap) !== state || rangeMore(gap, up, name, res)) return;
+        var kept = kit.keep(h);
+        rangeDrop(gap);
+        kept.apply();
+      }, explicit);
+    });
+  }
+  // Whether a probe leaves anything renderable before gap's far edge. Ending
+  // inside the gap without a row means the server's scan budget ran out, so
+  // more may follow unless no stored record is left.
+  function rangeMore(gap, up, name, res) {
+    var live = document.documentElement.getAttribute('data-board-incarnation');
+    if (!res || res.topic !== name || live !== null && res.incarnation !== live) return true;
+    var edge = up ? res.first_seq : res.last_seq;
+    if (typeof edge !== 'number' || (up ? edge <= rangeCursor(gap, 'data-after') : edge >= rangeCursor(gap, 'data-before'))) return false;
+    return res.remaining > 0 || /class="timeline-row"/.test(res.rows_html || '');
+  }
+  function rangeCount(gap, count) {
+    gap.setAttribute('data-count', count);
+    var from = gap.getAttribute('data-from') || '', to = gap.getAttribute('data-to') || '';
+    gap.querySelector('.gap-label').textContent = window.wsT ? window.wsT('js.wb.timeline.gap', count) : '⋯ ' + count;
+    var rangeNode = gap.querySelector('.gap-range');
+    rangeNode.textContent = !from || !to ? '' : from === to ? from : from + '–' + to;
+    if (!from || !to) {
+      rangeNode.removeAttribute('data-from-at'); rangeNode.removeAttribute('data-to-at'); rangeNode.removeAttribute('title');
+    }
+    syncGapAttrs(gap);
+  }
+  /* A palette seek reads the page ending at its target and cuts it into the
+     lazy gap around it: what is older stays in one gap, what is newer in
+     another, each with its own exclusive cursors, so both sides page on
+     without omission or overlap. remaining counts hidden records, so the
+     newer count comes from the hit's visibleAfter less the rows already
+     below the gap. That is an estimate once the board moved on: rows that
+     arrived since the search make it low, rows the search saw and the page
+     has not rendered yet make it high. So a side that counts to zero with
+     cursor room left goes only after a one-row read finds it empty, here and
+     on later pages (rangeCheck). */
+  var rangeSought = new WeakSet();
+  function seekGap(root, seq) {
+    return Array.from(root.querySelectorAll('.history-gap[data-lazy]')).find(function (g) {
+      var after = rangeCursor(g, 'data-after');
+      return after >= 0 && after < seq && seq < rangeCursor(g, 'data-before');
+    }) || null;
+  }
+  // seekRange resolves locate()'s node once the page is in: one read, plus
+  // at most one probe per side.
+  function seekRange(owner, seq, visibleAfter, ids, live, locate, retry) {
+    var name = owner.getAttribute('data-topic'), gap = bounded() && name ? seekGap(owner, seq) : null;
+    if (!gap) return Promise.resolve(null);
+    var h = gap.closest('.wb-history'), state = rangeIdentity(gap), more = {};
+    function ask(query, act) {
+      return rangeRead(query).then(function (res) {
+        if (!live()) return null;
+        return resume(h, function () {
+          if (!live()) return null;
+          if (gap.isConnected && lazy(gap) && rangeIdentity(gap) === state) return act(res);
+          // Another page or an image edit moved the gap: ask the new one once.
+          return locate() || (retry ? seekRange(owner, seq, visibleAfter, ids, live, locate, false) : null);
+        }, true);
+      });
+    }
+    function place(res) {
+      var cut = seekCut(h, gap, seq, visibleAfter, name, ids, res, more);
+      var side = !cut ? '' : cut.down && !cut.newer && more.newer === undefined ? 'newer' : cut.up && !cut.older && more.older === undefined ? 'older' : '';
+      if (side) return ask(rangeProbe(name, side === 'older', side === 'older' ? cut.first : seq), function (next) {
+        more[side] = rangeMore(gap, side === 'older', name, next);
+        return place(res);
+      });
+      if (cut) seekSplit(h, gap, seq, cut);
+      return locate();
+    }
+    return ask('name=' + encodeURIComponent(name) + '&before=' + (seq + 1) + '&limit=' + RANGE_PAGE, place);
+  }
+  // Renderable rows the history holds below gap. A held row whose
+  // authoritative copy still sits in a lazy gap is in that gap's count.
+  function seekBelow(h, gap) {
+    var sum = 0;
+    for (var n = gap.nextElementSibling; n; n = n.nextElementSibling) {
+      if (!n.matches('.timeline-row, .wb-history-spacer, .history-gap')) continue;
+      var m = n.hasAttribute('data-wb-held') && /^e([1-9][0-9]*)$/.exec(n.getAttribute('data-row') || '');
+      if (!m || !seekGap(h, +m[1])) sum += +n.getAttribute('data-count') || 1;
+    }
+    return sum;
+  }
+  // The answer's rows and both sides' counts, or null when it does not hold
+  // the target or no count can be derived. more holds the probed sides.
+  function seekCut(h, gap, seq, visibleAfter, name, ids, res, more) {
+    var live = document.documentElement.getAttribute('data-board-incarnation');
+    if (!res || res.topic !== name || live !== null && res.incarnation !== live || typeof res.first_seq !== 'number') return null;
+    var after = rangeCursor(gap, 'data-after'), before = rangeCursor(gap, 'data-before'), tpl = document.createElement('template');
+    tpl.innerHTML = typeof res.rows_html === 'string' ? res.rows_html : '';
+    var result = rangeRows(h, Array.from(tpl.content.children), after, before), rows = result.rows;
+    if (!rows) { rangeWarn(h, gap, result.reason); return null; }
+    if (!rows.some(function (row) { return ids.some(function (id) { return !!row.querySelector('[id="' + id + '"]'); }); })) return null;
+    var left = rows.reduce(function (sum, row) { return sum - (+row.getAttribute('data-count') || 1); }, +gap.getAttribute('data-count') || 0);
+    var up = res.remaining > 0 && res.first_seq > after + 1, down = seq + 1 < before, newer = down ? Math.max(0, left) : 0;
+    if (up && down) {
+      if (typeof visibleAfter !== 'number' || !(visibleAfter >= 0)) return null;
+      newer = Math.min(newer, Math.max(0, visibleAfter - seekBelow(h, gap)));
+    }
+    if (more.newer) newer = Math.max(1, newer);
+    return { rows: rows, first: res.first_seq, up: up, down: down, newer: newer, older: up ? Math.max(more.older ? 1 : 0, left - newer) : 0 };
+  }
+  function seekSplit(h, gap, seq, cut) {
+    var parent = gap.parentElement, above = gap.previousElementSibling, below = gap.nextElementSibling, rows = cut.rows, kept = kit.keep(h);
+    var tail = cut.newer > 0 ? cut.older > 0 ? shell(gap) : gap : null;
+    rows.forEach(function (row) { rangeOwner.set(row, gap); parent.insertBefore(row, below); });
+    rangeRefused.delete(gap);
+    if (tail) {
+      parent.insertBefore(tail, below);
+      tail.setAttribute('data-lazy', '');
+      tail.setAttribute('data-after', seq);
+      tail.setAttribute('data-from', '');
+      tail.querySelector('[data-load="down"]').hidden = false;
+      rangeSought.add(tail);
+      rangeCount(tail, cut.newer);
+    }
+    if (cut.older > 0) {
+      gap.setAttribute('data-before', cut.first);
+      gap.setAttribute('data-to', '');
+      rangeSought.add(gap);
+      rangeCount(gap, cut.older);
+      // Each seam keeps merging folds with the gap that now pages into it.
+      if (tail) {
+        if (rows.length > 1) rangeOwner.set(rows[rows.length - 1], tail);
+        if (below && rangeOwner.get(below) === gap) rangeOwner.set(below, tail);
+      }
+    } else {
+      if (!tail) gap.remove();
+      if (rangeMerge(gap, above, rows[0], false)) rows[0] = above;
+    }
+    if (!tail) rangeMerge(gap, rows[rows.length - 1], below, true);
+    admitted(h);
+    kept.apply();
   }
   // Whatever keep/pin left: the board's center anchor holds its reading
   // entry (none at the top) and a board-only page scrolls the document, not

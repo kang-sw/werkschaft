@@ -49,7 +49,8 @@ func TestFoldPoolLiveWindow(t *testing.T) {
 		want   int
 	}{
 		{"window only", nil, 81_920, 81_920},
-		{"window and tokens", &tokens, 1_000_000, 200_000},
+		{"window and tokens", &tokens, 1_000_000, 1_000_000},
+		{"native window only", nil, 1_048_576, 1_048_576},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := wstestutil.WaitContext(t)
@@ -156,7 +157,7 @@ func TestFoldPoolProbeResolvedSpec(t *testing.T) {
 			proc := backend.procs[0]
 			proc.mu.Lock()
 			defer proc.mu.Unlock()
-			if len(proc.sends) != 2 || len(proc.sends[0]) == 0 || len(proc.sends[0]) > 64 || proc.resets != 1 {
+			if len(proc.sends) != 2 || proc.sends[0] != "Reply with OK only." || proc.sends[1] != "summarize" || proc.resets != 1 {
 				t.Fatalf("expected a minimal probe followed by a reset and the summary, sends=%q resets=%d", proc.sends, proc.resets)
 			}
 		})

@@ -500,6 +500,11 @@ function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarn
     inherits: scope === 'project' && !(routing && Object.keys(routing).length),
     bare: scope === 'project' ? ['small', 'medium', 'large', 'xlarge'].map(size => {
       const pointer = routing?.bare?.[size] || '';
+      const bundle = bundles.find(b => b.name === pointer);
+      if (bundle && !bundle.slots) return {size, pointer, effective: pointer, route: availability({
+        token: size, size, bundle: pointer, harness: bundle.harness, model: bundle.model, effort: bundle.effort,
+        hops: [{from: size, to: pointer, via: 'bare'}]
+      })};
       const [target, sz] = pointer.split('.'), resolved = sz === '*' ? size : sz || size;
       const dynamic = !pointer || target.startsWith('@');
       const h = target === '@lead' ? leadHarness : dynamic ? callerHarness : target;
@@ -691,6 +696,7 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
       throw new Error('unexpected fetch: ' + url);
     }
   };
+  win.WsTierPins = require('../../../frontend/src/tier-pins.ts');
   vm.createContext(sandbox);
   for (const name of [
     'dashboard-settings-combobox.js',

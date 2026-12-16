@@ -8,292 +8,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { readAssetSource } = require('./asset-source.cjs');
 
-const src = [
-  'dashboard-board-virtual.js',
-  'dashboard-board-stub.js',
-  'dashboard-board-gesture.js',
-  'dashboard-board-free-canvas.js',
-  'dashboard-board-scroll.js',
-  'dashboard-board-anchor.js',
-].map(f => fs.readFileSync(path.join(__dirname, '..', 'assets', f), 'utf8')).join('');
-
-function makeEl(tag, attrs = {}, children = []) {
-  const map = new Map(Object.entries(attrs));
-  const el = {
-    nodeType: 1,
-    tagName: tag.toUpperCase(),
-    className: map.get('class') || '',
-    id: map.get('id') || '',
-    childNodes: [],
-    parentNode: null,
-    isConnected: true,
-    hidden: false,
-    listeners: {},
-    addEventListener(type, fn) { (el.listeners[type] ||= []).push(fn); },
-    open: false,
-    scrollTop: 0,
-    style: { setProperty() {}, removeProperty() {}, getPropertyValue() { return ''; } },
-    get textContent() { return (map.get('data-fixture-text') || '') + el.children.map(c => c.textContent).join(''); },
-    get outerHTML() {
-      const attrs = new Map(map); attrs.set('class', el.className); if (el.id) attrs.set('id', el.id);
-      return '<' + tag + Array.from(attrs, ([k,v]) => ' ' + k + '="' + String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '"').join('') + '>' + el.childNodes.map(n => n.outerHTML).join('') + '</' + tag + '>';
-    },
-    get firstElementChild() { return el.children[0] || null; },
-    insertBefore(child, before) {
-      if (!before) return el.appendChild(child);
-      if (child.parentNode) child.parentNode.removeChild(child);
-      el.childNodes.splice(el.childNodes.indexOf(before), 0, child); child.parentNode = el; return child;
-    },
-    get attributes() { return Array.from(map.entries(), ([name, value]) => ({ name, value: String(value) })); },
-    get children() { return this.childNodes.filter(c => c.nodeType === 1); },
-    get firstChild() { return this.childNodes[0] || null; },
-    get nextSibling() {
-      if (!this.parentNode) return null;
-      const idx = this.parentNode.childNodes.indexOf(this);
-      return idx >= 0 ? this.parentNode.childNodes[idx + 1] || null : null;
-    },
-    classList: {
-      contains(c) { return (el.className || '').split(/\s+/).includes(c); },
-      add(c) { const p = (el.className || '').split(/\s+/).filter(Boolean); if (!p.includes(c)) p.push(c); el.className = p.join(' '); },
-      remove(c) { el.className = (el.className || '').split(/\s+/).filter(x => x && x !== c).join(' '); },
-    },
-    hasAttribute(k) { return map.has(k); },
-    getAttribute(k) { return map.has(k) ? String(map.get(k)) : null; },
-    setAttribute(k, v) { map.set(k, String(v)); if (k === 'class') el.className = String(v); if (k === 'id') el.id = String(v); },
-    removeAttribute(k) { map.delete(k); },
-    appendChild(child) { if (child.parentNode) child.parentNode.removeChild(child); child.parentNode = el; el.childNodes.push(child); return child; },
-    removeChild(child) { const i = el.childNodes.indexOf(child); if (i >= 0) el.childNodes.splice(i, 1); child.parentNode = null; return child; },
-    replaceChild(next, old) {
-      if (next.parentNode) next.parentNode.removeChild(next);
-      const i = el.childNodes.indexOf(old);
-      if (i >= 0) { el.childNodes[i] = next; next.parentNode = el; old.parentNode = null; }
-      return old;
-    },
-    contains(other) { for (let p = other; p; p = p.parentNode) if (p === el) return true; return false; },
-    matches(sel) {
-      if (sel.includes('section.topic') && el.tagName === 'SECTION' && el.classList.contains('topic')) return true;
-      if (sel.includes('.tophead') && el.classList.contains('tophead')) return true;
-      return false;
-    },
-    closest(sel) {
-      for (let n = el; n; n = n.parentNode) {
-        if ((sel === '.wb-entry' || sel === '.wb-entry[data-panel]') && n.classList.contains('wb-entry')) return n;
-        if ((sel === 'section.topic[data-topic]' || sel === 'section.topic' || sel === '.topic') && n.classList.contains('topic')) return n;
-      }
-      return null;
-    },
-    querySelector(sel) {
-      if (sel === ':scope > .tophead') return el.children.find(c => c.classList.contains('tophead')) || null;
-      return el.querySelectorAll(sel)[0] || null;
-    },
-    querySelectorAll(sel) {
-      if (sel.startsWith(':scope > ')) {
-        let nodes = [el];
-        for (const part of sel.slice(9).split(' > ')) nodes = nodes.flatMap(n => n.children.filter(c => c.classList.contains(part.slice(1))));
-        return nodes;
-      }
-      const out = [];
-      const topic = /^section\.topic\[data-topic="([^"]*)"\]$/.exec(sel);
-      (function walk(node) {
-        for (const c of node.children) {
-          const isTopic = c.tagName === 'SECTION' && c.classList.contains('topic');
-          let hit = false;
-          if (topic) hit = isTopic && c.getAttribute('data-topic') === topic[1];
-          else if (sel === 'section.topic[data-wb-stub]') hit = isTopic && c.hasAttribute('data-wb-stub');
-          else if (sel === 'section.topic[data-topic]') hit = isTopic && c.hasAttribute('data-topic');
-          else if (sel === 'button.pfmention') hit = c.tagName === 'BUTTON' && c.classList.contains('pfmention');
-          else if (sel === 'button[data-bpc-trigger]') hit = c.tagName === 'BUTTON' && c.hasAttribute('data-bpc-trigger');
-          else if (sel === '.bpc-pill-slot[data-bpc-key]') hit = c.classList.contains('bpc-pill-slot') && c.hasAttribute('data-bpc-key');
-          else if (sel === '[data-panel-note-slot]') hit = c.hasAttribute('data-panel-note-slot');
-          else if (/^\.[\w-]+$/.test(sel)) hit = c.classList.contains(sel.slice(1));
-          else if (sel === 'article.wb-entry') hit = c.tagName === 'ARTICLE' && c.classList.contains('wb-entry');
-          else if (sel === 'details') hit = c.tagName === 'DETAILS';
-          else if (sel.startsWith('#')) hit = c.id === sel.slice(1);
-          if (hit) out.push(c);
-          walk(c);
-        }
-      })(el);
-      return out;
-    },
-    cloneNode(deep) {
-      const clone = makeEl(tag, Object.fromEntries(map.entries()));
-      clone.id = el.id; clone.className = el.className; clone.open = el.open;
-      if (deep) for (const c of el.childNodes) clone.appendChild(c.cloneNode(true));
-      return clone;
-    },
-  };
-  for (const c of children) el.appendChild(c);
-  return el;
-}
-
-function fullTopic(name, rev = 'v1') {
-  return makeEl('section', { class: 'topic', id: `topic-${name}`, 'data-topic': name, 'data-th': rev }, [
-    makeEl('div', { class: 'tophead', 'data-rev': rev }),
-    makeEl('div', { class: 'tdoc', 'data-rev': rev }, [makeEl('div', { id: `item-${name}` })]),
-  ]);
-}
-
-function stubTopic(name, rev = 'v1') {
-  return makeEl('section', { class: 'topic', id: `topic-${name}`, 'data-topic': name, 'data-th': rev, 'data-wb-virtual': '1', 'data-wb-stub': '1' }, [
-    makeEl('div', { class: 'tophead', 'data-rev': rev }),
-  ]);
-}
-
-const taskQueue = [];
-async function flush() {
-  await new Promise(r => setImmediate(r));
-  while (taskQueue.length) {
-    taskQueue.shift()();
-    await Promise.resolve();
-  }
-}
-
-// world serves a board of names: the first `whole` drawn in full, the rest
-// as stubs; the fetch answers each stub's full section from `server`.
-function world(names, whole, opts = {}) {
-  function paletteTerms(n) {
-    if (opts.panelNotes) {
-      n.appendChild(makeEl('div', {class:'topic-stream'}, [
-        makeEl('article', {class:'wb-entry', 'data-panel':'547'}, [
-          makeEl('span', {class:'entry-recap', 'data-fixture-text':'Panel recap'}),
-          makeEl('button', {class:'ibtn pfmention', 'data-bpc-trigger':'', 'data-bpc-kind':'panel'}),
-          makeEl('span', {class:'bpc-pill-slot', 'data-panel-note-slot':''}),
-        ]),
-      ]));
-    }
-    if (opts.entryIds) {
-      const item = n.querySelector('#item-' + n.getAttribute('data-topic'));
-      if (item) item.id = 'e' + (Number(n.getAttribute('data-topic')) + 1);
-    }
-    if (!opts.paletteTerms) return n;
-    const name = n.getAttribute('data-topic'), doc = n.querySelector('.tdoc');
-    if (doc) {
-      doc.appendChild(makeEl('div', {class:'doc-body', 'data-fixture-text': `body-${name}`}));
-      n.appendChild(makeEl('div', {class:'topic-stream'}, [
-        makeEl('article', {class:'wb-entry', id:`entry-${name}`}, [
-          makeEl('div', {class:'entry-text', 'data-fixture-text': `entry-${name}`}),
-        ]),
-      ]));
-    }
-    return n;
-  }
-  const nodes = names.map((n, i) => (i < whole ? paletteTerms(fullTopic(n)) : stubTopic(n)));
-  // opts.docked: stubs the board placed outside its region (a docked card).
-  const docked = (opts.docked || []).map(n => stubTopic(n));
-  const board = makeEl('div', { id: 'r-board', class: 'r-board' }, nodes);
-  const bcol = makeEl('div', { id: 'bcol' }, [board]);
-  const dock = makeEl('div', { id: 'dock' }, docked);
-  const body = makeEl('body', {}, [bcol, dock]);
-  const server = Object.assign({}, ...names.concat(opts.docked || []).map(n => ({ [n]: 'v1' })), opts.server || {});
-  const parsed = new Map();
-  const calls = { fetches: [], timers: [], mounted: [], connected: [], frames: [], parsed: [] };
-  // opts.raf: frames run by hand (runFrame); opts.parseMs: each parse advances the clock.
-  const clock = { t: 0 };
-  const canon = () => ({ topics: Object.fromEntries(nodes.map(n => [n.getAttribute('data-topic'), n.cloneNode(true)])) });
-  const ctx = {
-    window: null,
-    rid: 'sess',
-    location: { pathname: '/s/sess/', search: opts.search || '' },
-    performance: { now: () => clock.t },
-    doc: {
-      activeElement: null,
-      documentElement: makeEl('html'),
-      body,
-      querySelector: () => null,
-      querySelectorAll: sel => body.querySelectorAll(sel),
-      createElement(tag) {
-        if (tag !== 'template') return makeEl(tag);
-        const tpl = { content: { firstElementChild: null, childNodes: [] } };
-        Object.defineProperty(tpl, 'innerHTML', { set(html) {
-          clock.t += opts.parseMs || 0;
-          const fixture = parsed.get(html);
-          const fragment = makeEl('fragment'); fragment.nodeType = 11;
-          if (fixture) fragment.appendChild(fixture.cloneNode(true));
-          else {
-            const stack = [fragment];
-            for (const token of html.match(/<[^>]+>/g) || []) {
-              if (token.startsWith('</')) { if (stack.length > 1) stack.pop(); continue; }
-              const tag = /^<([\w-]+)/.exec(token)[1], attrs = {};
-              for (const m of token.matchAll(/([\w-]+)="([^"]*)"/g)) attrs[m[1]] = m[2].replace(/&quot;/g, '"').replace(/&amp;/g, '&');
-              const el = makeEl(tag, attrs); stack[stack.length-1].appendChild(el); stack.push(el);
-            }
-          }
-          const node = fragment.firstElementChild;
-          if (node && node.tagName === 'SECTION') calls.parsed.push(node.getAttribute('data-topic'));
-          tpl.content = fragment;
-        } });
-        return tpl;
-      },
-    },
-    fetch(url) {
-      calls.fetches.push(url);
-      const fail = opts.failures && opts.failures-- > 0;
-      const names = new URL(url, 'http://x').searchParams.getAll('name');
-      const topics = names.filter(n => n in server).map(n => {
-        const html = `<section data-topic="${n}" data-th="${server[n]}">`;
-        parsed.set(html, paletteTerms(fullTopic(n, server[n])));
-        return { name: n, hash: server[n], html };
-      });
-      return Promise.resolve({ ok: !fail, status: fail ? 503 : 200, json: () => Promise.resolve({ topics }) });
-    },
-    setTimeout(fn, ms) { calls.timers.push({ fn, ms }); return calls.timers.length; },
-    clearTimeout() {},
-    $: id => (id === 'bcol' ? bcol : id === 'r-board' ? board : board.querySelector(`#${id}`)),
-    region: name => (name === 'board' ? board : null),
-    topicKey: n => (n && n.nodeType === 1 && n.tagName === 'SECTION' && n.classList.contains('topic') && n.hasAttribute('data-topic') ? n.getAttribute('data-topic') : null),
-    topicSeen: n => n.getAttribute('data-th'),
-    reducedMotion: () => true,
-    boardPending: {},
-    boardFlushViewed: () => {},
-    boardSnap: null,
-    unmountFrames: () => {},
-    mountFrames: sec => calls.mounted.push(sec.getAttribute('data-topic')),
-    mountFramesPaced: sec => calls.mounted.push(sec.getAttribute('data-topic')),
-    readAnswers: () => ({}),
-    writeAnswers: () => {},
-    frameHeights: () => ({}),
-    setFrameHeights: () => {},
-    restoreOpen: () => {},
-    watchBoard: () => {},
-    bandBoard: () => {},
-    fmtTimes: () => {},
-    sweepOutImgs: () => {},
-    indexFrames: () => {},
-    mermaid: () => {},
-    applySent: () => {},
-    getComputedStyle: () => ({ overflowY: 'auto', paddingTop: '0' }),
-    // dashboard-stream.js's connected(on), which the stub module chains onto.
-    connected: on => calls.connected.push(on),
-    encodeURIComponent, URL, Promise, Date, Math, Set, Map, Array, Object, String, Number, Infinity, isNaN, parseFloat, Error,
-  };
-  ctx.window = ctx;
-  ctx.MessageChannel = class {
-    constructor() {
-      this.port1 = { close() {} };
-      this.port2 = { close() {}, postMessage: () => taskQueue.push(() => this.port1.onmessage()) };
-    }
-  };
-  if (opts.raf) ctx.requestAnimationFrame = fn => { calls.frames.push(fn); return calls.frames.length; };
-  if (opts.store) ctx.sessionStorage = { getItem: k => (k in opts.store ? opts.store[k] : null), setItem: (k, v) => { opts.store[k] = String(v); }, removeItem: k => { delete opts.store[k]; } };
-  ctx.wbHistory = { capture: () => [], init: () => {}, restore: () => {} };
-  ctx.WsCards = { isDocked: () => false, decorate: () => {} };
-  vm.createContext(ctx);
-  if (opts.ledger) vm.runInContext(fs.readFileSync(path.join(__dirname, '../../wswhiteboard/assets/residency-ledger.js'), 'utf8'), ctx);
-  vm.runInContext(src, ctx);
-  ctx.anchorSized.bounded = true;
-  ctx.boardRendered = canon();
-  ctx.boardLatest = { hash: 'h', html: canon() };
-  return {
-    ctx, nodes, docked, board, server, calls, clock,
-    markNear(idx) {
-      ctx.anchorMark(nodes[idx]);
-      const nearSet = new Set(nodes.slice(Math.max(0, idx - 2), Math.min(nodes.length, idx + 3)));
-      ctx.virtualReconcile({ nearSet });
-    },
-    runTimers() { const t = calls.timers.splice(0); t.forEach(x => x.fn()); return t; },
-    runFrame() { const f = calls.frames.splice(0); f.forEach(fn => fn()); return f.length; },
-  };
-}
+const { makeEl, fullTopic, stubTopic, flush, world } = require('./board-stub-harness.cjs');
 
 const names = Array.from({ length: 10 }, (_, i) => `t${i}`);
 const stub = n => n.hasAttribute('data-wb-stub');
@@ -446,18 +161,18 @@ test('a stream update to a stub is never dropped: far stubs stash it, and the fi
   assert.equal(w.ctx.boardStubInstall([{ name: 't9', hash: 'v1', html: '<x>' }]), 0);
 });
 
-test('search fills stubs first so their bodies are searchable; jumps wait on the fill', async () => {
+test('ordinary jumps still share the bounded stub fill', async () => {
   const w = world(names, 6);
   assert.equal(w.ctx.WsBoardVirtual.searchRoots('t7').length, 0, 'a stub has no body to search');
   const wait = w.ctx.boardStubWait();
   assert.ok(wait && typeof wait.then === 'function');
-  const searched = w.ctx.WsBoardVirtual.hydrateLazySearch();
+  const searched = w.ctx.boardStubWait();
   assert.equal(w.calls.fetches.length, 1, 'search and jump share one fill');
   assert.equal(await searched, 4);
   assert.equal(await wait, 4);
   assert.equal(w.ctx.WsBoardVirtual.searchRoots('t7').length, 1, 'filled stub body is a search root');
   assert.equal(w.ctx.boardStubWait(), null, 'no stub left: jumps do not wait');
-  assert.equal(await w.ctx.WsBoardVirtual.hydrateLazySearch(), 0);
+  assert.equal(w.ctx.boardStubWait(), null);
   // An id inside a filled far stub's body hydrates it for a jump.
   assert.equal(w.ctx.virtualHydrateForTarget('item-t9'), true);
   assert.equal(collapsed(w.nodes[9]), false);
@@ -610,30 +325,17 @@ test('a queued stub scrolled near or asked for installs at once without waiting 
   w.runFrame(); // stale frame finds nothing left to do
 });
 
-test('search flushes queued stubs incrementally so their bodies are searchable', async () => {
+test('selected queued stub mounts without draining unrelated queued bodies', async () => {
   const w = world(many(30), 4, { raf: true, parseMs: 2 });
-  w.markNear(1);
-  w.runTimers();
-  await flush();
-  assert.ok(stubsLeft(w) > 0);
-  assert.equal(w.ctx.WsBoardVirtual.searchRoots('t28').length, 0, 'a far stub has no body to search');
-  w.ctx.WsBoardVirtual.beginSearch();
-  const pending = w.ctx.WsBoardVirtual.hydrateLazySearch();
-  assert.equal(w.board.getAttribute('aria-busy'), 'true', 'loading feedback sets aria-busy while hydrating');
-  assert.ok(w.board.hasAttribute('data-wb-stub-loading'), 'loading feedback sets data-wb-stub-loading');
-  let rounds = 0;
-  let settled = false;
-  pending.then(() => { settled = true; });
-  while (!settled && rounds++ < 50) await flush();
-  const n = await pending;
-  assert.ok(n > 0);
-  assert.ok(rounds >= 2, `search flush yields across multiple slices (${rounds})`);
-  assert.equal(w.board.hasAttribute('aria-busy'), false, 'loading feedback clears on completion');
-  assert.equal(w.board.hasAttribute('data-wb-stub-loading'), false, 'data-wb-stub-loading clears on completion');
-  assert.equal(w.ctx.WsBoardVirtual.searchRoots('t28').length, 1);
-  w.ctx.WsBoardVirtual.endSearch();
-  assert.ok(w.ctx.virtualStore.size <= 20);
-  assert.ok(w.calls.fetches.length >= 2 && w.calls.fetches.length <= 3, 'search fetches remaining stubs in bounded batches');
+  w.markNear(1); w.runTimers(); await flush();
+  const before = stubsLeft(w);
+  w.ctx.boardQ = s => w.board.querySelectorAll(s);
+  const release = w.ctx.WsBoardVirtual.holdTarget('t9');
+  const owner = await w.ctx.boardStubTarget('t9', {cancelled:false});
+  assert.equal(owner, w.nodes[9]);
+  assert.equal(stub(owner) || collapsed(owner), false);
+  assert.ok(stubsLeft(w) >= before - 1, 'only selected queued body installs synchronously');
+  release();
 });
 
 test('a stream update to a queued stub wins over its stale queued body', async () => {
@@ -694,7 +396,7 @@ test('the shell frame src carries the saved board anchor as &anchor=, and nothin
   const els = [];
   const ctx2 = vm.createContext({
     window: { WsShell: { pagePath: () => '/s/abc', cacheLimit: 1, src: context.src, srcAnchor: context.srcAnchor } },
-    location: { hash: '' }, shFrames: [], shOn: null, shWant: null, shIndex: 0, doc: { title: 't', createElement: () => { const el = {}; els.push(el); return el; } },
+    rid: 'abc', location: { hash: '' }, shFrames: [], shOn: null, shWant: null, shIndex: 0, doc: { title: 't', createElement: () => { const el = {}; els.push(el); return el; } },
     shPush() {}, shHistoryIndex: () => 0, shCompanionTarget() {}, shDrop() {}, shAdd: (el, f) => ({ el, f }),
     $: () => ({ appendChild() {} }), shNative() {}, shRid() {}, shHead() {}, shLayout() {}, shScroll() {},
   });
@@ -961,77 +663,88 @@ for (const [destination, entryIds] of [[0,false], [64,false], [64,true], [999,fa
   assert.equal(c.boardJump.attempt.stubPending, 0);
 });
 
-for (const historyFetch of [false, true]) test('palette drains over 128 evictions; history=' + historyFetch, async () => {
-  const all = Array.from({length: 170}, (_, i) => `palette${i}`);
-  const w = world(all, 160, {paletteTerms:true}), c = w.ctx;
-  for (const n of w.nodes.slice(0, 160)) c.virtualCollapse(n);
-  assert.ok(c.virtualEvictedMeta.has('palette3'), 'selected hit starts LRU-evicted');
-  assert.ok(stub(w.nodes[169]), 'fixture also includes server stubs');
-  const palette = readAssetSource('wsdashboard', 'dashboard-tracker-palette.js');
+function bridge(w) {
+  const c = w.ctx, resets = [], hidden = [];
   c.boardQ = s => w.board.querySelectorAll(s);
   c.q = (s, root) => root ? root.querySelectorAll(s) : [];
-  c.framed = false;
-  c.root = w.board;
-  c.wbHistoryFetch = historyFetch;
-  vm.runInContext(palette.slice(palette.indexOf('  function paletteText('), palette.indexOf('  function tkMount(')), c);
-  c.WsBoardPaletteBridge.beginSearch?.();
-  c.WsBoardPaletteBridge.beginSearch?.();
-  const rows = await c.WsBoardPaletteBridge.hydrate();
-  const batches = w.calls.fetches.map(url => new URL(url, 'http://x').searchParams.getAll('name'));
-  assert.ok(batches.length >= 3, 'search reaches beyond two batches');
-  assert.ok(batches.every(names => names.length <= 12), 'requests stay bounded');
-  assert.equal(new Set(batches.flat()).size, batches.flat().length, 'each body fetched once');
-  for (const name of all) {
-    assert.ok(rows.some(r => r.kind === 'board-body' && r.title === `body-${name}`), `body row ${name}`);
-    assert.ok(rows.some(r => r.kind === 'board-entry' && r.title === `entry-${name}`), `entry row ${name}`);
-  }
-  assert.ok(c.virtualStore.size > 20);
-  // The modal restores focus before picking, but must keep the detached hit
-  // until palettePick hydrates it; reclaiming first would turn it into a stub.
-  const modal = fs.readFileSync(path.join(__dirname, '../../../frontend/src/command-modal.ts'), 'utf8');
-  vm.runInContext(func(modal, 'executeBoardPick').replace('row: BoardIndexRow', 'row').replace('): void', ')'), c);
-  const selected = rows.find(r => r.kind === 'board-entry' && r.topic === 'palette3');
-  assert.ok(c.virtualEvictedMeta.has('palette3') === false);
-  assert.ok(collapsed(w.nodes[3]));
-  c.paletteSearchBridge = c.WsBoardPaletteBridge;
-  c.activeSessionWin = c;
-  let closed = false, landed = null;
-  c.close = () => { closed = true; c.paletteSearchBridge?.endSearch(); };
+  c.framed = false; c.root = w.board;
+  c.onSessionReset = fn => resets.push(fn);
+  c.addEventListener = (name, fn) => { if (name === 'pagehide') hidden.push(fn); };
+  c.AbortController = AbortController;
+  c.sessionCurrent = () => { const id = c.rid; return () => c.rid === id; };
+  c.cancelBoardJump = () => {}; c.go = () => {};
+  c.effectJumpEpoch = 0; c.live = false; c.tkApi = null;
+  c.wsT = key => key; c.notices = []; c.toast = text => c.notices.push(text);
+  c.chipList = () => []; c.topicNoteEntries = () => [];
+  c.doc.body.classList = { contains: () => false };
   c.WsCards.unfoldTopic = () => {};
-  c.WsBoardAnchor = {hydrate:c.virtualHydrate};
-  c.live = false;
-  c.wbHistory.loadTarget = (owner, id, prepare) => {
-    assert.equal(closed, true, 'modal restores focus before navigation');
-    const hit = owner.querySelector(`#${id}`);
-    if (hit) { prepare(); hit.focus = () => { landed = id; }; }
-    return hit;
-  };
-  c.executeBoardPick(selected);
-  assert.equal(landed, selected.entry, 'real palettePick lands on the formerly evicted entry');
-  assert.ok(c.virtualStore.size <= 20, 'pick releases suspension after hydration');
-  c.WsBoardPaletteBridge.endSearch();
-  c.WsBoardPaletteBridge.endSearch();
-  assert.ok(c.virtualStore.size <= 20);
+  c.loadClosedTopic = () => Promise.resolve(true);
+  const palette = readAssetSource('wsdashboard', 'dashboard-tracker-palette.js');
+  vm.runInContext(palette.slice(palette.indexOf('  function paletteText('), palette.indexOf('  function tkMount(')), c);
+  return { api: c.WsBoardPaletteBridge, reset() { resets.forEach(fn => fn()); }, hide() { hidden.forEach(fn => fn()); } };
+}
+for (const origin of ['click', 'keyboard']) test('palette picks one of 170 evicted topics after close: ' + origin, async () => {
+  const all = Array.from({length:170}, (_, i) => 'palette'+i);
+  const w = world(all, 160, {paletteTerms:true}), c = w.ctx;
+  for (const n of w.nodes.slice(0,160)) c.virtualCollapse(n);
+  assert.ok(c.virtualEvictedMeta.has('palette3'));
+  const {api} = bridge(w);
   const before = w.calls.fetches.length;
-  w.runTimers(); await flush();
-  await c.boardStubLoadAll(); await flush();
-  assert.equal(w.calls.fetches.length, before, 'idle prefetch never reloads evictions');
-  const evicted = w.nodes.find(n => stub(n));
-  assert.ok(evicted);
-  c.virtualHydrate(evicted);
-  await flush();
-  const name = evicted.getAttribute('data-topic');
-  c.WsBoardVirtual.hydrateForTarget(`entry-${name}`);
-  assert.ok(w.board.querySelector(`#entry-${name}`), 'jump target lands after demand fetch, even if reconciliation collapsed it again');
-  c.WsBoardVirtual.beginSearch();
-  c.virtualReset();
-  for (const n of w.nodes) {
-    n.removeAttribute('data-wb-virtual');
-    if (n.children.length === 1) n.appendChild(makeEl('div'));
-    c.virtualCollapse(n);
-  }
-  const inUse = w.nodes.filter(n => c.virtualIsNearNode(n) || c.stubSt().want.has(c.topicKey(n))).length;
-  assert.ok(c.virtualStore.size <= 20 + inUse, 'reset ends search suspension; in-use bodies have a separate allowance');
+  const size = c.virtualStore.size;
+  assert.deepEqual(Array.from(api.rows()), []);
+  assert.equal(w.calls.fetches.length, before, 'opening local rows never hydrates board corpus');
+  assert.equal(c.virtualStore.size, size);
+  let landed, closed = false;
+  c.wbHistory.seekPalette = async (owner, row, opts) => {
+    assert.equal(closed, true, 'selection survives modal close');
+    assert.equal(owner, w.nodes[3]);
+    assert.equal(stub(owner) || collapsed(owner), false, 'owner mounts before history seek');
+    assert.equal(opts.origin, origin);
+    assert.equal(row.entry, 'e7657', 'exact historical identity passes unchanged');
+    assert.equal(row.panel, 'p12');
+    assert.equal(opts.current(), true);
+    return {setAttribute() {}, focus() { landed = row.entry; }};
+  };
+  closed = true;
+  await api.pick({kind:'board-entry',topic:'palette3',entry:'e7657',panel:'p12'}, {origin});
+  assert.equal(landed, 'e7657');
+  const requested = w.calls.fetches.slice(before).flatMap(url => new URL(url,'http://x').searchParams.getAll('name'));
+  assert.deepEqual(requested, ['palette3'], 'only the selected owner is fetched');
+  assert.ok(c.virtualStore.size <= 20);
+  assert.equal(c.virtualTargets.size, 0, 'successful pick releases scoped hold');
+});
+
+for (const stop of ['reset', 'hide', 'newer', 'session']) test('pending palette owner cancels immediately: ' + stop, async () => {
+  const w = world(names, 6), c = w.ctx, b = bridge(w);
+  let finish, entered;
+  const started = new Promise(resolve => { entered = resolve; });
+  const delayed = new Promise(resolve => { finish = resolve; });
+  let nav;
+  c.boardStubTarget = (name, attempt) => {
+    if (name !== 't9') return Promise.resolve(w.nodes[1]);
+    nav = attempt; entered(); return delayed;
+  };
+  c.wbHistory.navigate = () => {};
+  c.wbHistory.seekPalette = () => assert.fail('cancelled pick must not land');
+  const pending = b.api.pick({kind:'board-entry',topic:'t9',entry:'e9'});
+  await started;
+  assert.ok(c.virtualTargets.has('t9'));
+  if (stop === 'reset') b.reset();
+  if (stop === 'hide') b.hide();
+  if (stop === 'newer') await b.api.pick({kind:'board-topic',topic:'t1'}, {keep:true});
+  if (stop === 'session') { c.rid = 'other'; b.reset(); }
+  assert.equal(nav.controller.signal.aborted, true);
+  assert.equal(c.virtualTargets.size, 0, 'hold released before async owner settles');
+  finish(w.nodes[9]); await pending;
+  assert.deepEqual(Array.from(c.notices), [], 'cancel has no unavailable notice');
+});
+
+test('palette unavailable target releases hold and reports missing owner', async () => {
+  const w = world(names, 6), c = w.ctx, {api} = bridge(w);
+  c.boardStubTarget = () => Promise.resolve(null);
+  await api.pick({kind:'board-entry',topic:'t9',entry:'e9'});
+  assert.deepEqual(Array.from(c.notices), ['js.whiteboard.jump.missing']);
+  assert.equal(c.virtualTargets.size, 0);
 });
 
 test('stubSettleSlice budgets per-topic virtualHydrate work and coalesces full reconciliation until drained', async () => {
@@ -1127,45 +840,283 @@ test('generation reset abandons an in-progress reconciliation tail', () => {
 });
 
 
-test('wbupdate reconciliation resumes per chip, includes detached history, and matches the whole pass', () => {
+// Load the real cursor and group/held handling; only chip rendering and its
+// query API are instrumented, so pass snapshots expose stale-index reuse.
+function chipWorld() {
+  const w = world([], 0, {raf:true}), c = w.ctx;
   const asset = fs.readFileSync(path.join(__dirname, '../assets/dashboard-wbupdate-cards.js'), 'utf8');
-  const names = ['wbUpdateGroupHeld', 'hydrateWbUpdateGroup', 'hydrateWbUpdateItems', 'wbUpdateSyncSteps'];
-  const extracted = names.map(name => {
-    const re = new RegExp('^  function\\*? ' + name + '\\([^\\n]*\\{[\\s\\S]*?^  \\}', 'm');
-    return asset.match(re)[0];
+  const extracted = ['wbUpdateGroupHeld', 'hydrateWbUpdateGroup', 'hydrateWbUpdateItems', 'wbUpdateSyncSteps'].map(name => {
+    const match = asset.match(new RegExp('^  function\\*? ' + name + '\\([^\\n]*\\{[\\s\\S]*?^  \\}', 'm'));
+    assert.ok(match, 'missing production function ' + name);
+    return match[0];
   }).join('\n');
+  const group = ids => ({chips:ids.map(id => ({id})), classList:{toggle(k,v){this.value=v;}}});
+  const live = group(['1','2','3','4']), history = group(['5','6']), held = group(['7','8']);
+  const root = {groups:[live, held], templates:[{content:{groups:[history], querySelectorAll(){}}}], querySelectorAll(){}};
+  const log = {begins:0, ends:0, depth:0, writes:[], reads:[]};
+  const store = new Map(Array.from({length:8}, (_, i) => [String(i+1), 'old']));
+  let snapshot;
+  const api = {
+    beginPass(board) {
+      assert.equal(board, w.board);
+      assert.equal(log.depth++, 0, 'no nested or retained query pass');
+      log.begins++;
+      snapshot = new Map(store);
+    },
+    endPass() { assert.equal(--log.depth, 0); log.ends++; snapshot = null; },
+  };
+  c.entriesBox = () => root;
+  c.q = (sel, el) => sel === '.wbupdate-items' ? el.groups || [] : sel === '.wbupdate-item-id' ? el.chips || [] : el.templates || [];
+  c.WsPanelFreeze = {panelOf: g => g === held ? held : null, defer: () => true};
+  c.wbUpdateQueryBoard = () => api;
+  c.wbUpdateItemID = chip => chip.id;
+  c.readBoardQuestionState = id => {
+    assert.equal(log.depth, 1);
+    log.reads.push(id);
+    return snapshot.get(id);
+  };
+  c.hydrateWbUpdateChip = (chip, id, state) => {
+    log.writes.push([id, state]);
+    w.clock.t += 2;
+    return true;
+  };
+  vm.runInContext(extracted, c);
+  c.virtualReconcile = function* () {};
+  return Object.assign(w, {log, store, live, history, held});
+}
+
+test('wbupdate shares one pass per lookup slice across groups and detached history, skipping held groups', () => {
   function run(sliced) {
-    const w = world([], 0), c = w.ctx;
-    const chips = Array.from({length:8}, (_, id) => ({id}));
-    const group = {chips:chips.slice(0,6), classList:{toggle(k,v){this.value=v;}}};
-    const history = {groups:[{chips:chips.slice(6), classList:{toggle(k,v){this.value=v;}}}]};
-    const root = {groups:[group], templates:[{content:history}], querySelectorAll(){}};
-    history.querySelectorAll = () => [];
-    let depth = 0, writes = [];
-    c.entriesBox = () => root;
-    c.wbUpdateQueryBoard = () => ({beginPass(){depth++;}, endPass(){depth--;}});
-    c.q = (sel, el) => sel === '.wbupdate-items' ? el.groups || [] : sel === '.wbupdate-item-id' ? el.chips || [] : el.templates || [];
-    c.wbUpdateItemID = chip => String(chip.id);
-    c.readBoardQuestionState = id => id;
-    c.hydrateWbUpdateChip = (chip,id) => { assert.ok(depth > 0); writes.push(id); w.clock.t += 4; return true; };
-    vm.runInContext(extracted, c);
-    if (!sliced) c.hydrateWbUpdateItems();
-    else {
-      c.virtualReconcile = function* () {};
-      const st = c.stubSession(); st.reconcile = true;
+    const w = chipWorld(), c = w.ctx, st = c.stubSession();
+    st.reconcile = true;
+    if (!sliced) {
+      const steps = c.wbUpdateSyncSteps();
+      assert.equal(steps.next().done, true, 'omitted budget runs one whole slice');
+      assert.equal(w.log.begins, 1);
+      assert.equal(w.log.ends, 1);
+      assert.equal(w.log.depth, 0);
+    } else {
       let rounds = 0;
       do {
-        const before = writes.length;
+        const before = w.log.writes.length, passes = w.log.begins;
         c.stubSettleSlice(st, st.gen);
-        assert.equal(depth, 0, 'query pass never survives a yield');
-        assert.ok(writes.length - before <= 2, 'chips share the 6 ms budget');
-        assert.ok(++rounds < 20);
-      } while(st.reconcile || st.tail);
+        const count = w.log.writes.length - before;
+        assert.ok(count <= 3, 'all chips share the caller slice budget');
+        assert.equal(w.log.begins - passes, count ? 1 : 0, 'one index per lookup slice');
+        assert.equal(w.log.depth, 0, 'release before returning or yielding');
+        assert.equal(w.log.begins, w.log.ends);
+        assert.ok(++rounds < 10, 'cursor finishes');
+      } while (st.reconcile || st.tail);
+      assert.equal(w.log.begins, 2);
     }
-    return [writes, group.classList.value, history.groups[0].classList.value];
+    assert.equal(w.held.classList.value, undefined);
+    assert.equal(w.live.classList.value, true);
+    assert.equal(w.history.classList.value, true);
+    assert.deepEqual(w.log.reads, ['1','2','3','4','5','6']);
+    return w.log.writes;
   }
   assert.deepEqual(run(true), run(false));
 });
+
+test('wbupdate releases its pass on a throwing lookup and refreshes the index between slices', () => {
+  const w = chipWorld(), c = w.ctx;
+  let end = w.clock.t + c.STUB_SLICE_MS;
+  const steps = c.wbUpdateSyncSteps(undefined, () => w.clock.t < end);
+  assert.equal(steps.next().done, false);
+  assert.deepEqual(w.log.writes, [['1','old'],['2','old'],['3','old']]);
+  assert.equal(w.log.depth, 0);
+  w.store.set('4', 'replacement');
+  end = w.clock.t + c.STUB_SLICE_MS;
+  assert.equal(steps.next().done, true);
+  assert.deepEqual(w.log.writes[3], ['4','replacement'], 'next slice sees intervening DOM revision');
+  assert.equal(w.log.begins, 2);
+  assert.equal(w.log.ends, 2);
+
+  const failed = chipWorld();
+  failed.ctx.readBoardQuestionState = () => { throw new Error('lookup failed'); };
+  assert.throws(() => failed.ctx.wbUpdateSyncSteps().next(), /lookup failed/);
+  assert.equal(failed.log.begins, 1);
+  assert.equal(failed.log.ends, 1);
+  assert.equal(failed.log.depth, 0);
+});
+
+test('wbupdate consumes the reconciliation deadline instead of starting a fresh chip budget', async () => {
+  for (const flushSlice of [false, true]) {
+    const w = chipWorld(), c = w.ctx, st = c.stubSession();
+    c.virtualReconcile = function* () { w.clock.t += c.STUB_SLICE_MS - 2; };
+    st.reconcile = true;
+    const pending = flushSlice ? c.stubFlushAsync() : null;
+    if (!flushSlice) c.stubSettleSlice(st, st.gen);
+    assert.deepEqual(w.log.writes, [['1','old']], 'only the caller remaining budget is available');
+    assert.equal(w.clock.t, c.STUB_SLICE_MS);
+    assert.equal(w.log.depth, 0);
+    if (pending) {
+      await flush();
+      await pending;
+    } else {
+      while (st.tail) c.stubSettleSlice(st, st.gen);
+    }
+    assert.equal(w.log.writes.length, 6);
+    assert.equal(w.log.depth, 0);
+  }
+});
+
+function drainStubFrames(w) {
+  let frames = 0;
+  while (w.calls.frames.length) {
+    assert.ok(++frames < 100, 'settlement must quiesce instead of spinning');
+    w.runFrame();
+  }
+}
+
+test('search coalesces rapid real fetch batches and resolves before its one owed chip sweep', async () => {
+  const w = world(many(40), 4, {raf:true}), c = w.ctx;
+  let sweeps = 0;
+  c.virtualReconcile = function* () {};
+  c.wbUpdateSyncSteps = function* () { sweeps++; };
+  const p = c.boardStubSearch({});
+  await flush();
+  assert.ok(await p > 0, 'flush/search handshake resolves without frames');
+  assert.ok(w.calls.fetches.length >= 3, 'multiple bounded fetch batches');
+  const st = c.stubSt();
+  assert.equal(st.searches, 0);
+  assert.equal(st.reconcile, false);
+  assert.equal(st.tail, null);
+  assert.equal(st.chips, true);
+  assert.equal(sweeps, 0, 'search promises do not wait for the owed sweep');
+  drainStubFrames(w);
+  assert.equal(sweeps, 1);
+  assert.equal(st.chips, false);
+  w.runFrame();
+  assert.equal(sweeps, 1);
+});
+
+for (const ending of ['failure', 'cancellation', 'generation']) {
+  test('search leaves a final chip sweep on ' + ending + ' only in the same generation', async () => {
+    const w = chipWorld(), c = w.ctx, st = c.stubSession(), attempt = {};
+    let release;
+    // Hold at the wait boundary after a real reconcile has incurred chip debt.
+    c.boardStubWait = () => new Promise(resolve => { release = resolve; });
+    const p = c.boardStubSearch(attempt);
+    st.reconcile = true;
+    c.stubSettleSlice(st, st.gen);
+    assert.equal(st.chips, true);
+    assert.equal(w.log.begins, 0);
+    if (ending === 'failure') {
+      // Exercise the search rejection cleanup rather than just an empty batch.
+      c.boardStubWait = () => Promise.reject(new Error('fetch failed'));
+      release(1);
+    } else {
+      if (ending === 'cancellation') attempt.cancelled = true;
+      else {
+        c.BoardViewport.generation = () => st.gen + 1;
+        const fresh = c.stubSession();
+        assert.notEqual(fresh, st);
+        assert.equal(fresh.chips, false);
+      }
+      release(0);
+    }
+    await p;
+    assert.equal(st.searches, 0);
+    assert.equal(w.log.begins, 0);
+    drainStubFrames(w);
+    assert.equal(w.log.writes.length, ending === 'generation' ? 0 : 6);
+    assert.equal(w.log.depth, 0);
+    assert.equal(c.stubSt().loading, 0);
+  });
+}
+
+test('concurrent search owners defer chips until the last owner ends', async () => {
+  const w = chipWorld(), c = w.ctx, st = c.stubSession(), a = {}, b = {};
+  const releases = new Map();
+  c.boardStubWait = attempt => new Promise(resolve => releases.set(attempt, resolve));
+  const pa = c.boardStubSearch(a), pb = c.boardStubSearch(b);
+  assert.equal(st.searches, 2);
+  st.reconcile = true;
+  c.stubSettleSlice(st, st.gen);
+  assert.equal(st.chips, true);
+  releases.get(a)(0);
+  await pa;
+  w.runFrame();
+  assert.equal(st.searches, 1);
+  assert.equal(w.log.begins, 0, 'first completion cannot release another owner');
+  assert.equal(st.chips, true);
+  releases.get(b)(0);
+  await pb;
+  assert.equal(st.searches, 0);
+  drainStubFrames(w);
+  assert.equal(w.log.writes.length, 6);
+  assert.equal(st.chips, false);
+  assert.equal(st.loading, 0);
+});
+
+test('an old generation search cannot release the new generation search owner or sweep', async () => {
+  const w = chipWorld(), c = w.ctx, old = c.stubSession(), a = {}, b = {};
+  const releases = new Map();
+  c.boardStubWait = attempt => new Promise(resolve => releases.set(attempt, resolve));
+  const pa = c.boardStubSearch(a);
+  old.reconcile = true;
+  c.stubSettleSlice(old, old.gen);
+  const gen = old.gen;
+  c.BoardViewport.generation = () => gen + 1;
+  const fresh = c.stubSession();
+  const pb = c.boardStubSearch(b);
+  fresh.reconcile = true;
+  c.stubSettleSlice(fresh, fresh.gen);
+  releases.get(a)(0);
+  await pa;
+  drainStubFrames(w);
+  assert.equal(fresh.searches, 1);
+  assert.equal(fresh.chips, true);
+  assert.equal(w.log.begins, 0, 'stale completion cannot sweep the replacement board');
+  releases.get(b)(0);
+  await pb;
+  drainStubFrames(w);
+  assert.equal(fresh.searches, 0);
+  assert.equal(fresh.chips, false);
+  assert.equal(w.log.writes.length, 6);
+});
+
+test('a failed fetch after a successful search batch still schedules the owed sweep', async () => {
+  const w = world(many(40), 4, {raf:true}), c = w.ctx, fetch = c.fetch;
+  let sweeps = 0;
+  c.virtualReconcile = function* () {};
+  c.wbUpdateSyncSteps = function* () { sweeps++; };
+  c.fetch = url => w.calls.fetches.length ? Promise.reject(new Error('offline')) : fetch(url);
+  const pending = c.boardStubSearch({});
+  await flush();
+  assert.ok(await pending > 0, 'successful first batch is retained after later fetch failure');
+  assert.ok(stubsLeft(w) > 0, 'failed later batch remains unfilled');
+  assert.equal(c.stubSt().searches, 0);
+  assert.equal(c.stubSt().chips, true);
+  assert.equal(sweeps, 0);
+  drainStubFrames(w);
+  assert.equal(sweeps, 1);
+  assert.equal(c.stubSt().chips, false);
+  assert.equal(c.stubSt().loading, 0);
+});
+
+for (const mode of ['ordinary', 'jump']) {
+  test('nonsearch ' + mode + ' settlement keeps chip synchronization immediate', async () => {
+    const w = world(many(10), 4, {raf:true}), c = w.ctx;
+    let sweeps = 0;
+    c.virtualReconcile = function* () {};
+    c.wbUpdateSyncSteps = function* () { sweeps++; };
+    if (mode === 'jump') {
+      const pending = c.boardStubWait({});
+      await flush();
+      assert.ok(await pending > 0);
+      assert.equal(sweeps, 1, 'jump waits for chips without an enclosing search');
+    } else {
+      w.runTimers();
+      await flush();
+      drainStubFrames(w);
+      assert.equal(sweeps, 1);
+    }
+    assert.equal(c.stubSt().searches, 0);
+    assert.equal(c.stubSt().chips, false);
+  });
+}
 
 
 function bindRealForm(w) {
@@ -1533,4 +1484,35 @@ test('boardStubWait batch preserves wanted bypass when ceiling is exhausted', as
   assert.equal(stub(wanted) || collapsed(wanted), false, 'wanted target in boardStubWait settles hydrated');
   assert.equal(wanted.hasAttribute('data-wb-residency-paused'), false);
   assert.equal(c.stubSt().want.has('t4'), false, 'st.want cleared after boardStubWait');
+});
+
+test('palette unavailable historical entry reports itemmissing and releases hold', async () => {
+  const w = world(names, 6), c = w.ctx, {api} = bridge(w);
+  c.wbHistory.seekPalette = async () => null;
+  await api.pick({kind:'board-entry',topic:'t1',entry:'e999'});
+  assert.deepEqual(Array.from(c.notices), ['js.whiteboard.jump.itemmissing']);
+  assert.equal(c.virtualTargets.size, 0);
+});
+
+test('same-hash stub canonical replacement intentionally updates both lazy inputs', () => {
+  const w = world(names, 3), c = w.ctx, key = 't9';
+  const stubNode = w.nodes[9].cloneNode(true), filled = fullTopic(key);
+  let value = stubNode, writes = 0;
+  const descriptor = {enumerable:true, configurable:true, get:()=>value, set:n=>{writes++;value=n;}};
+  const topics = {}, otherTopics = {};
+  Object.defineProperty(topics,key,descriptor); Object.defineProperty(otherTopics,key,descriptor);
+  c.boardRendered = {topics}; c.boardLatest = {html:{topics:otherTopics}};
+  c.boardStubCanon(key,'wrong',filled);
+  assert.equal(writes,0); assert.equal(value,stubNode,'different revision cannot overwrite canonical stub');
+  c.boardStubCanon(key,c.topicSeen(stubNode),filled);
+  assert.equal(writes,1,'shared accessor is intentionally replaced once; the second input already sees full bytes');
+  assert.equal(c.boardRendered.topics[key],c.boardLatest.html.topics[key]);
+  assert.equal(c.boardRendered.topics[key].hasAttribute('data-wb-stub'),false);
+  // Independent snapshots must each receive the same-hash full replacement.
+  c.boardRendered = {topics:{[key]:stubNode}}; c.boardLatest = {html:{topics:{[key]:stubNode.cloneNode(true)}}};
+  c.boardStubCanon(key,c.topicSeen(stubNode),filled);
+  for (const input of [c.boardRendered,c.boardLatest.html]) {
+    assert.equal(input.topics[key].hasAttribute('data-wb-stub'),false);
+    assert.notEqual(input.topics[key],filled);
+  }
 });

@@ -78,10 +78,34 @@ vm.runInContext(block(tracker, '  function trackerSearchAll(', '  // The immedia
   // Legacy 5-cell palette & top-pulled search drawer symbols are retired.
   assert(!tracker.includes("id: 'tkqpop'"), 'legacy #tkqpop retired');
   assert(!dashboard.includes('DR_SEARCH'), 'legacy DR_SEARCH retired');
-  assert(dashboard.includes('window.WsBoardPaletteBridge'), 'board hydration bridge exported');
+  assert(dashboard.includes('window.WsBoardPaletteBridge'), 'board navigation bridge exported');
 
   console.log('PASS search-palette.test.cjs');
 })().catch(err => {
   console.error(err);
   process.exit(1);
+});
+
+const {test} = require('node:test');
+test('bridge local rows expose only drafts and sessions without hydrating settled corpus', () => {
+  const {createHarness} = require('../frontend-loaf-phase2-harness.cjs');
+  const h = createHarness(), c = h.ctx;
+  const board = h.mount('<div><section class="topic" data-topic="T"><b class="tname">Topic</b><div class="card" data-id="7"><b class="title">Question</b></div><article class="wb-entry" id="e42">Settled secret</article></section></div>').firstElementChild;
+  const topic = board.querySelector('section'), item = board.querySelector('.card');
+  Object.assign(c, {doc:h.document, framed:false, region:() => board,
+    q:(s,r) => s === '#rail .rs[data-rid]' ? [] : r ? Array.from(r.querySelectorAll(s)) : [],
+    boardTopicSection:() => topic, boardItem:() => item,
+    chipList:() => [{id:7,topic:'T',answer:'Unsent answer',note:'private note'}],
+    answerNav:() => ({}), topicNoteEntries:() => [{kind:'panel',id:'p4',boardTopic:'T',value:'Local panel note'}],
+    onSessionReset() {}, fetch() { assert.fail('rows must not fetch'); }
+  });
+  h.window.WsBoardNotes = {entries:() => [{id:'8',topic:'T',text:'Unsent item note'}]};
+  const src = readAssetSource('wsdashboard','dashboard-tracker-palette.js');
+  vm.runInContext(src.slice(src.indexOf('  function paletteText('), src.indexOf('  function tkMount(')),c);
+  const rows = Array.from(h.window.WsBoardPaletteBridge.rows());
+  assert.deepEqual(rows.map(r => r.title), ['Unsent answer private note','Unsent item note','Local panel note']);
+  assert.equal(rows[0].kind,'board-answer');
+  assert.equal(rows[2].panel,'p4');
+  assert.ok(rows.every(r => !r.settled && !r.entry), 'drafts never claim historical identities');
+  assert.equal(board.querySelector('article').textContent,'Settled secret');
 });

@@ -43,6 +43,11 @@ func assertAnchorKeys(t *testing.T, anchor string) {
 	if strings.Contains(anchor, "</transcript>") {
 		t.Fatalf("closing anchor must not contain </transcript>:\n%s", anchor)
 	}
+	for _, rule := range []string{"Omit a key", `set it to "" to clear it`, "non-empty transcript delta", "changed, nonblank prose", "blank reply, {}", "null-only or clear-only", "unchanged echo"} {
+		if !strings.Contains(anchor, rule) {
+			t.Errorf("closing anchor missing rule %q", rule)
+		}
+	}
 	for _, field := range ProseFields() {
 		if !strings.Contains(anchor, field.Key) {
 			t.Fatalf("closing anchor missing prose field %q:\n%s", field.Key, anchor)
@@ -98,6 +103,11 @@ func TestSummaryInputPlacesHintOutsideTranscript(t *testing.T) {
 	inside := got[openAt+len(openTag) : closeAt]
 	if strings.Contains(inside, "remember the migration order") || strings.Contains(inside, "<hint>") {
 		t.Fatalf("hint leaked into the transcript block:\n%s", got)
+	}
+	for _, rule := range []string{"chronological order", "intermediate windows", "final or only window", "fresh session state", "most recent worker instruction"} {
+		if !strings.Contains(got[:openAt], rule) {
+			t.Errorf("preamble missing rule %q", rule)
+		}
 	}
 	if strings.Contains(got[:openAt], "The <hint> block") {
 		t.Fatalf("preamble must not duplicate <hint> guidance:\n%s", got[:openAt])

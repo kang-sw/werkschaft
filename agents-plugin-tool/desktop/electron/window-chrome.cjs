@@ -8,7 +8,7 @@ const STRIP_HEIGHT = 34;
 const CAPTION_WIDTH = 46;
 const COORD_MAX = 16384;
 // The menu labels, in strip order. F10 and a lone Alt open the first.
-const MENUS = Object.freeze(['File', 'Edit', 'Window', 'Connection', 'View']);
+const MENUS = Object.freeze(['File', 'Edit', 'Window', 'Connection', 'View', 'Diagnostics']);
 const BACKGROUND = Object.freeze({ dark: '#141518', light: '#f3f3f0' });
 const STRIP_CHANNELS = Object.freeze({
   POPUP: 'ws:strip:popup',
@@ -110,7 +110,7 @@ function applicationSubmenu(Menu, name) {
 
 function attachTitleStrip({
   window, WebContentsView, ipcMain, Menu, platform = process.platform,
-  isTitlebarSender = () => false, onMenu, onMinimize, log, preload = PRELOAD, page = PAGE,
+  isTitlebarSender = () => false, onMenu, onMinimize, onTraceInput, log, preload = PRELOAD, page = PAGE,
 } = {}) {
   if (platform !== 'win32' && platform !== 'linux') return null;
   if (!window || !WebContentsView || !ipcMain) throw new TypeError('attachTitleStrip needs window, WebContentsView and ipcMain');
@@ -139,6 +139,7 @@ function attachTitleStrip({
     },
   });
   const strip = view.webContents;
+  const detachTrace = onTraceInput?.(strip);
   require('./companion-shortcut.cjs').attachCompanionShortcut(strip, window.webContents, platform);
   require('./frontend-dump-shortcut.cjs').attachFrontendDumpShortcut(strip, window.webContents);
   const dashboardContents = () => window.webContents || null;
@@ -432,6 +433,7 @@ function attachTitleStrip({
     dispose() {
       if (disposed) return;
       disposed = true;
+      detachTrace?.();
       ipcMain.removeListener('ws:titlebar:local-init', localInit);
       ipcMain.removeListener('ws:titlebar:anchor', anchorReport);
       ipcMain.removeListener('ws:titlebar:theme', themeReport);

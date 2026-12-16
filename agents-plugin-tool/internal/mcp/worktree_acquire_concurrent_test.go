@@ -83,7 +83,7 @@ func TestWorktreeAcquireProcessHelper(t *testing.T) {
 	}
 	s := NewServerWithOptions(ServerOptions{Root: spec.Root, Version: "test", Env: append(os.Environ(),
 		"WS_CACHE_HOME="+spec.Cache, "WS_CONFIG_HOME="+filepath.Join(spec.Cache, "config"), "WS_MCP_NO_DASHBOARD=1")})
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	signal := func(suffix string) {
 		t.Helper()
@@ -111,9 +111,20 @@ func TestWorktreeAcquireProcessHelper(t *testing.T) {
 		}
 		return out, err
 	})
-	signal(".attempt") // no-spawn common-dir admission bypasses the runner
+	profile := builtinProfile(t, spec.Profile)
+	if spec.Stage == "contend" {
+		// Prove this linked checkout actually hits the held pool lock before
+		// retrying the acquisition with the normal wait budget.
+		probe, stop := wstestutil.ShortTimeoutContext(t, 100*time.Millisecond)
+		_, err := acquireWithServer(probe, s, runner, spec.Root, spec.Base, spec.Branch, profile, spec.Pool, spec.Parent)
+		stop()
+		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "contention waiting for pool acquisition lock") {
+			t.Fatalf("expected pool contention before the second snapshot: %v", err)
+		}
+		signal(".contended")
+	}
 	acq, acqErr := acquireWorktree(ctx, runner, s.environ(), spec.Root, spec.Base, spec.Branch,
-		builtinProfile(t, spec.Profile), spec.Pool, spec.Parent, func(root string) (string, error) {
+		profile, spec.Pool, spec.Parent, func(root string) (string, error) {
 			if spec.Stage == "mint" {
 				gate()
 			}
@@ -254,15 +265,13 @@ func TestWorktreeAcquireConcurrentProcesses(t *testing.T) {
 				second.Gate, second.Result = filepath.Join(gates, "second"), filepath.Join(gates, "second.json")
 				finishFirst := startAcquireProcess(t, first)
 				waitAcquireGate(t, first.Gate+".held")
-				finishSecond := startAcquireProcess(t, second)
-				waitAcquireGate(t, second.Gate+".attempt")
 				if idle {
-					// Both processes have reached admission; first's snapshot
-					// barrier proves the pool lock is still in Phase A.
-					ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-					err = acquireFileWait(ctx, second.Gate+".snapshot")
-					cancel()
-					if !errors.Is(err, context.DeadlineExceeded) {
+					second.Stage = "contend"
+				}
+				finishSecond := startAcquireProcess(t, second)
+				if idle {
+					waitAcquireGate(t, second.Gate+".contended")
+					if _, err := os.Stat(second.Gate + ".snapshot"); !os.IsNotExist(err) {
 						t.Fatalf("second snapshot entered Phase A: %v", err)
 					}
 				} else {
@@ -357,11 +366,13 @@ func TestWorktreeAcquireLockTimeoutAndCancellation(t *testing.T) {
 		t.Fatalf("wait failure created the pool: %v", err)
 	}
 	// A timed-out/cancelled waiter never removes the holder's lock.
-	ctx, cancel = context.WithTimeout(context.Background(), 100*time.Millisecond)
+	ctx, cancel = wstestutil.ShortTimeoutContext(t, 100*time.Millisecond)
 	defer cancel()
 	if release, err := lockWorktreeAcquire(ctx, s.gitRunner(), root); err == nil {
 		release()
 		t.Fatal("holder lost protection after a failed wait")
+	} else if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "contention") {
+		t.Fatalf("expected continuing lock contention: %v", err)
 	}
 	unlock()
 	acq, err := acquireWithServer(context.Background(), s, s.gitRunner(), root, base, "impl/test/later", profile, pool, parent)

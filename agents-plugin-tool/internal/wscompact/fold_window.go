@@ -7,9 +7,9 @@ import (
 )
 
 const (
-	maxFoldWindow     = 200_000
-	maxWindowEntries  = 256
-	maxWindowKeyBytes = 1024
+	defaultLargeFoldWindow = 200_000
+	maxWindowEntries       = 256
+	maxWindowKeyBytes      = 1024
 )
 
 // WindowKey identifies a model independently of the session, account and effort.
@@ -26,14 +26,15 @@ func (k WindowKey) trimmed() WindowKey {
 func DefaultFoldWindow(key WindowKey) int {
 	switch strings.TrimSpace(key.Harness) {
 	case "claude", "agy":
-		return maxFoldWindow
+		return defaultLargeFoldWindow
 	default:
 		return 128_000
 	}
 }
 
 type windowEntry struct {
-	window  int
+	window  int // Latest valid native observation.
+	ceiling int // Monotonically learned overflow bound.
 	pending chan struct{}
 }
 
@@ -59,10 +60,9 @@ func (c *WindowCache) admit(key WindowKey) *windowEntry {
 	return entry
 }
 
-// Observe records a positive live window. Use the lowest known bound so a
-// later status event or a racing probe cannot undo overflow learning.
+// Observe records valid native capacity independently of overflow learning.
 func (c *WindowCache) Observe(key WindowKey, window int64) {
-	if window <= 0 {
+	if !validFoldWindow(window) {
 		return
 	}
 	key = key.trimmed()
@@ -72,8 +72,8 @@ func (c *WindowCache) Observe(key WindowKey, window int64) {
 	if entry == nil {
 		entry = c.admit(key)
 	}
-	if entry != nil && (entry.window == 0 || window < int64(entry.window)) {
-		entry.window = int(min(window, maxFoldWindow))
+	if entry != nil {
+		entry.window = int(window)
 	}
 }
 
@@ -90,33 +90,53 @@ func (c *WindowCache) Tighten(key WindowKey, limitTokens int) {
 		entry = c.admit(key)
 	}
 	if entry != nil {
-		entry.window = min(entry.effective(key), limitTokens)
+		entry.ceiling = min(entry.resolution(key).Effective, limitTokens)
 	}
 }
 
-func (e *windowEntry) effective(key WindowKey) int {
-	if e != nil && e.window > 0 {
-		return e.window
+// WindowResolution records the native observation (zero if absent) and
+// the capacity actually chosen for a fold, from one cache snapshot.
+type WindowResolution struct {
+	Observed, Effective int
+	Source              string
+}
+
+func (e *windowEntry) resolution(key WindowKey) WindowResolution {
+	w := WindowResolution{Effective: DefaultFoldWindow(key), Source: "fallback"}
+	if e == nil {
+		return w
 	}
-	return DefaultFoldWindow(key)
+	if e.window > 0 {
+		w.Observed, w.Effective, w.Source = e.window, e.window, "observed"
+	}
+	if e.ceiling > 0 && e.ceiling < w.Effective {
+		w.Effective, w.Source = e.ceiling, "overflow"
+	}
+	return w
 }
 
 // Resolve returns the cached window or joins one cold probe within ctx's
 // budget. A nil probe reads immediately without consuming the cold attempt.
 func (c *WindowCache) Resolve(ctx context.Context, key WindowKey, probe func(context.Context) (int64, error)) int {
+	return c.ResolveWindow(ctx, key, probe).Effective
+}
+
+// ResolveWindow performs the same single discovery as Resolve and returns
+// planning diagnostics before a concurrent observation can change them.
+func (c *WindowCache) ResolveWindow(ctx context.Context, key WindowKey, probe func(context.Context) (int64, error)) WindowResolution {
 	key = key.trimmed()
 	c.mu.Lock()
 	entry := c.entries[key]
 	if probe == nil || ctx.Err() != nil || (entry != nil && entry.pending == nil) {
 		defer c.mu.Unlock()
-		return entry.effective(key)
+		return entry.resolution(key)
 	}
 	leader := entry == nil
 	if leader {
 		entry = c.admit(key)
 		if entry == nil {
 			c.mu.Unlock()
-			return DefaultFoldWindow(key)
+			return entry.resolution(key)
 		}
 		entry.pending = make(chan struct{})
 	}
@@ -155,5 +175,5 @@ func (c *WindowCache) Resolve(ctx context.Context, key WindowKey, probe func(con
 		c.mu.Lock()
 	}
 	defer c.mu.Unlock()
-	return entry.effective(key)
+	return entry.resolution(key)
 }

@@ -31,12 +31,20 @@ on:
       - "agents-plugin-wsflow/**"
   workflow_call:
     inputs:
+      retry_deadline:
+        description: "Optional Unix-seconds cutoff; can only shorten the retry window"
+        type: string
+        default: ""
       long_tests:
         description: "Also run the long test group"
         type: boolean
         default: false
   workflow_dispatch:
     inputs:
+      retry_deadline:
+        description: "Optional Unix-seconds cutoff; can only shorten the retry window"
+        type: string
+        default: ""
       long_tests:
         description: "Also run the long test group"
         type: boolean
@@ -74,6 +82,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   test-matrix:
@@ -81,11 +90,39 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      run_started_at: ${{ steps.run-start.outputs.started }}
+      retry_deadline: ${{ steps.retry.outputs.retry_deadline }}
       value: ${{ steps.select.outputs.value }}
       # "true" only when every matrix entry was selected; the verdict job
       # rejects any other value.
       full: ${{ steps.select.outputs.full }}
     steps:
+      - name: Capture job start
+        shell: bash
+        working-directory: .
+        run: echo "WS_JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Read originating run start
+        id: run-start
+        shell: bash
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          started=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .run_started_at)
+          echo "started=$started" >> "$GITHUB_OUTPUT"
+          echo "WS_RUN_STARTED_AT=$started" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v5
+
+      - name: Set retry deadline
+        id: retry
+        shell: bash
+        working-directory: .
+        env:
+          WS_RETRY_INPUT: ${{ inputs.retry_deadline }}
+        run: python "agents-plugin-tool/scripts/ci_retry.py" deadline --job-minutes 5
+
       - name: Select matrix entries
         id: select
         env:
@@ -142,6 +179,7 @@ jobs:
   # workflow, because a called workflow shares its caller's artifacts.
   prep:
     name: prepare generated assets
+    needs: test-matrix
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -149,8 +187,22 @@ jobs:
         working-directory: agents-plugin-tool
         shell: bash
     steps:
+      - name: Capture job start
+        shell: bash
+        working-directory: .
+        run: echo "WS_JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Check out repository
         uses: actions/checkout@v5
+
+      - name: Set retry deadline
+        id: retry
+        shell: bash
+        working-directory: .
+        env:
+          WS_RUN_STARTED_AT: ${{ needs.test-matrix.outputs.run_started_at }}
+          WS_RETRY_INPUT: ${{ needs.test-matrix.outputs.retry_deadline }}
+        run: python "agents-plugin-tool/scripts/ci_retry.py" deadline --job-minutes 15
 
       - name: Set up Node.js
         uses: actions/setup-node@v6
@@ -168,13 +220,13 @@ jobs:
       - name: Verify and build the TypeScript frontend
         run: |
           node frontend/build.mjs --install
-          npm run --prefix frontend verify
+          python scripts/ci_retry.py run frontend-verify -- npm run --prefix frontend verify
 
       - name: Generate and verify embedded workflow packages
         run: |
           python scripts/generate-package-assets.py
           python scripts/generate-package-assets.py --check
-          python -m unittest discover -s scripts -p test_generate_package_assets.py -v
+          python scripts/ci_retry.py run package-assets -- python -m unittest discover -s scripts -p test_generate_package_assets.py -v
 
       - name: List generated assets
         run: find internal/wsdashboard/assets/generated internal/wspackage/generated -type f | LC_ALL=C sort
@@ -193,6 +245,17 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 3
+
+      - name: Upload retry logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ws-mcp-ci-prep
+          path: |
+            ${{ runner.temp }}/ci-retry-logs/*.log
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7
 
   test:
     name: go test (${{ matrix.os }}, ${{ matrix.shard }})
@@ -226,6 +289,11 @@ jobs:
         working-directory: agents-plugin-tool
         shell: bash
     steps:
+      - name: Capture job start
+        shell: bash
+        working-directory: .
+        run: echo "WS_JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Disable Defender real-time scanning (Windows)
         # Real-time scanning inspects every build-cache object and every git
         # process the tests spawn. Best effort: a runner image that refuses
@@ -243,6 +311,15 @@ jobs:
         with:
           # ws-mcp builds the pinned pre-cutover binary from Git history.
           fetch-depth: ${{ startsWith(matrix.shard, 'ws-mcp') && '0' || '1' }}
+
+      - name: Set retry deadline
+        id: retry
+        shell: bash
+        working-directory: .
+        env:
+          WS_RUN_STARTED_AT: ${{ needs.test-matrix.outputs.run_started_at }}
+          WS_RETRY_INPUT: ${{ needs.test-matrix.outputs.retry_deadline }}
+        run: python "agents-plugin-tool/scripts/ci_retry.py" deadline --job-minutes 25
 
       - name: Set up Go
         uses: actions/setup-go@v6
@@ -267,13 +344,15 @@ jobs:
         timeout-minutes: 18
         env:
           WS_SHARD_LOG_DIR: ${{ runner.temp }}/ci-shard-logs
+          WS_SHARD_DEADLINE_SEC: "840"
+          GOTRACEBACK: all
           WS_TEST_EMBEDDED_PACKAGES: "1"
           WS_REQUIRE_FRONTEND_BUILD: "1"
           WS_ALLOW_PLAYWRIGHT_SKIP: "1"
           CI_TEST_SHARD_PREPARED_ASSETS: "1"
           # Split Windows wsdashboard regex batches in half (~2000 B vs 4000 B)
           # while reusing one compiled test binary so batches stay well under the
-          # 6m per-batch watchdog timeout.
+          # 8m Go timeout plus 60s per-batch watchdog slack.
           CI_TEST_SHARD_MAX_RUN_BYTES: ${{ runner.os == 'Windows' && startsWith(matrix.shard, 'wsdashboard-') && '2000' || '' }}
         run: bash scripts/ci-test-shard.sh ${{ matrix.args }}
 
@@ -319,19 +398,30 @@ jobs:
             done
           fi
 
-      - name: Upload shard batch logs on failure
-        if: failure() || cancelled()
+      - name: Upload shard logs
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: ci-shard-logs-${{ matrix.os }}-${{ matrix.shard }}
-          path: ${{ runner.temp }}/ci-shard-logs/batch-*.log
+          path: ${{ runner.temp }}/ci-shard-logs/*.log
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7
+
+      - name: Upload retry logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ws-mcp-ci-test-${{ matrix.os }}-${{ matrix.shard }}
+          path: |
+            ${{ runner.temp }}/ci-retry-logs/*.log
           if-no-files-found: ignore
           overwrite: true
           retention-days: 7
 
   lite:
     name: go test (ubuntu-latest, lite)
-    needs: prep
+    needs: [test-matrix, prep]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     defaults:
@@ -344,8 +434,22 @@ jobs:
       WS_ALLOW_PLAYWRIGHT_SKIP: "1"
       CI_TEST_SHARD_PREPARED_ASSETS: "1"
     steps:
+      - name: Capture job start
+        shell: bash
+        working-directory: .
+        run: echo "WS_JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Check out repository
         uses: actions/checkout@v5
+
+      - name: Set retry deadline
+        id: retry
+        shell: bash
+        working-directory: .
+        env:
+          WS_RUN_STARTED_AT: ${{ needs.test-matrix.outputs.run_started_at }}
+          WS_RETRY_INPUT: ${{ needs.test-matrix.outputs.retry_deadline }}
+        run: python "agents-plugin-tool/scripts/ci_retry.py" deadline --job-minutes 25
 
       - name: Set up Go
         uses: actions/setup-go@v6
@@ -365,22 +469,43 @@ jobs:
           path: agents-plugin-tool/internal
 
       - name: Run lite tests
+        env:
+          WS_SHARD_LOG_DIR: ${{ runner.temp }}/ci-shard-logs
+          WS_SHARD_DEADLINE_SEC: "840"
         run: bash scripts/ci-test-shard.sh lite all
 
       - name: Test wsflow package and release version contracts
         run: |
-          python -m unittest discover -s ../agents-plugin-wsflow/tests -v
-          python -m unittest discover -s scripts -p 'test_*version.py' -v
+          python scripts/ci_retry.py run wsflow-contracts -- python -m unittest discover -s ../agents-plugin-wsflow/tests -v
+          python scripts/ci_retry.py run version-contracts -- python -m unittest discover -s scripts -p 'test_*version.py' -v
 
       - name: Test daemon rebuild helper contracts
         working-directory: ${{ github.workspace }}
-        run: python -m unittest discover -s scripts -p 'test_dev*.py' -v
+        run: python agents-plugin-tool/scripts/ci_retry.py run dev-contracts -- python -m unittest discover -s scripts -p 'test_dev*.py' -v
+
+      - name: Test CI retry runner fixtures
+        run: |
+          python scripts/ci_retry.py run shard-fixtures -- python -m unittest discover -s scripts -p test_ci_test_shard.py -v
+          python scripts/ci_retry.py run retry-fixtures -- python -m unittest discover -s scripts -p test_ci_retry.py -v
 
       - name: Race-check in-memory routing and serialization
         run: >-
-          go test -short -race -count=1 -timeout 7m
+          python scripts/ci_retry.py run lite-race -- go test -json -short -race -count=1 -timeout 7m
           ./internal/wsdashboard ./internal/wswhiteboard ./internal/wsagent ./internal/wslive
           -run '^(TestDaemonSetCompanionPersonaChangedTriggers|TestTopicTicketsRoundTrip|TestACPDeadSessionRPC|TestUIRingReplaysUnchanged)$'
+
+      - name: Upload retry logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ws-mcp-ci-lite
+          path: |
+            ${{ runner.temp }}/ci-retry-logs/*.log
+            ${{ runner.temp }}/ci-shard-logs/*.log
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7
+
 
   # Whether the Werkschaft shell changed. A pull request runs on every
   # agents-plugin-tool/** change, so the desktop job needs its own condition.
@@ -439,7 +564,7 @@ jobs:
 
   desktop:
     name: desktop tests (${{ matrix.os }})
-    needs: desktop-changes
+    needs: [test-matrix, desktop-changes]
     if: needs.desktop-changes.outputs.desktop == 'true'
     strategy:
       fail-fast: false
@@ -453,6 +578,11 @@ jobs:
         working-directory: agents-plugin-tool/desktop
         shell: bash
     steps:
+      - name: Capture job start
+        shell: bash
+        working-directory: .
+        run: echo "WS_JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Disable Defender real-time scanning (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -463,6 +593,20 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v5
 
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Set retry deadline
+        id: retry
+        shell: bash
+        working-directory: .
+        env:
+          WS_RUN_STARTED_AT: ${{ needs.test-matrix.outputs.run_started_at }}
+          WS_RETRY_INPUT: ${{ needs.test-matrix.outputs.retry_deadline }}
+        run: python "agents-plugin-tool/scripts/ci_retry.py" deadline --job-minutes 40
+
       - name: Set up Node.js
         uses: actions/setup-node@v6
         with:
@@ -470,24 +614,19 @@ jobs:
           cache: npm
           cache-dependency-path: agents-plugin-tool/desktop/package-lock.json
 
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-
       # The shell's node:test suite (main process, updater, packaging and
       # release contracts) needs no Electron binary, so skip its download.
       - name: Install the shell's pinned dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
 
       - name: Run the shell's tests
-        run: npm test
+        run: python ../scripts/ci_retry.py run desktop-shell -- npm test
 
       - name: Run the desktop script tests
         run: |
-          python -m unittest discover -s scripts -p test_build_slot.py -v
-          python scripts/test-evaluation-feed.py -v
-          python ../scripts/test_windows_version_info.py -v
+          python ../scripts/ci_retry.py run desktop-build-slot -- python -m unittest discover -s scripts -p test_build_slot.py -v
+          python ../scripts/ci_retry.py run desktop-evaluation-feed -- python scripts/test-evaluation-feed.py -v
+          python ../scripts/ci_retry.py run windows-version-info -- python ../scripts/test_windows_version_info.py -v
 
       - name: Set up pinned Rust toolchain
         if: runner.os != 'Linux'
@@ -501,14 +640,26 @@ jobs:
         if: runner.os != 'Linux'
         working-directory: agents-plugin-tool/desktop/native/speech
         run: |
-          cargo test --locked
+          python ../../../scripts/ci_retry.py run desktop-speech -- cargo test --locked
           cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Upload retry logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ws-mcp-ci-desktop-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/ci-retry-logs/*.log
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7
+
 
   # Explicit job names stay stable even when skipped before matrix expansion;
   # the verdict job accepts their skip only when long tests were not requested.
   long-ubuntu:
     name: go test (ubuntu-latest, long)
-    needs: prep
+    needs: [test-matrix, prep]
     if: inputs.long_tests == true
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -517,6 +668,11 @@ jobs:
         working-directory: agents-plugin-tool
         shell: bash
     steps:
+      - name: Capture job start
+        shell: bash
+        working-directory: .
+        run: echo "WS_JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Disable Defender real-time scanning (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -526,6 +682,15 @@ jobs:
 
       - name: Check out repository
         uses: actions/checkout@v5
+
+      - name: Set retry deadline
+        id: retry
+        shell: bash
+        working-directory: .
+        env:
+          WS_RUN_STARTED_AT: ${{ needs.test-matrix.outputs.run_started_at }}
+          WS_RETRY_INPUT: ${{ needs.test-matrix.outputs.retry_deadline }}
+        run: python "agents-plugin-tool/scripts/ci_retry.py" deadline --job-minutes 25
 
       - name: Set up Go
         uses: actions/setup-go@v6
@@ -546,14 +711,28 @@ jobs:
 
       - name: Run long tests
         env:
+          WS_SHARD_LOG_DIR: ${{ runner.temp }}/ci-shard-logs
+          WS_SHARD_DEADLINE_SEC: "1320"
           WS_REQUIRE_FRONTEND_BUILD: "1"
           WS_ALLOW_PLAYWRIGHT_SKIP: "1"
           CI_TEST_SHARD_PREPARED_ASSETS: "1"
         run: bash scripts/ci-test-shard.sh long
 
+      - name: Upload retry logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ws-mcp-ci-long-ubuntu
+          path: |
+            ${{ runner.temp }}/ci-retry-logs/*.log
+            ${{ runner.temp }}/ci-shard-logs/*.log
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7
+
   long-windows:
     name: go test (windows-latest, long)
-    needs: prep
+    needs: [test-matrix, prep]
     if: inputs.long_tests == true
     runs-on: windows-latest
     timeout-minutes: 25
@@ -562,6 +741,11 @@ jobs:
         working-directory: agents-plugin-tool
         shell: bash
     steps:
+      - name: Capture job start
+        shell: bash
+        working-directory: .
+        run: echo "WS_JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+
       - name: Disable Defender real-time scanning (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -571,6 +755,15 @@ jobs:
 
       - name: Check out repository
         uses: actions/checkout@v5
+
+      - name: Set retry deadline
+        id: retry
+        shell: bash
+        working-directory: .
+        env:
+          WS_RUN_STARTED_AT: ${{ needs.test-matrix.outputs.run_started_at }}
+          WS_RETRY_INPUT: ${{ needs.test-matrix.outputs.retry_deadline }}
+        run: python "agents-plugin-tool/scripts/ci_retry.py" deadline --job-minutes 25
 
       - name: Set up Go
         uses: actions/setup-go@v6
@@ -591,10 +784,25 @@ jobs:
 
       - name: Run long tests
         env:
+          WS_SHARD_LOG_DIR: ${{ runner.temp }}/ci-shard-logs
+          WS_SHARD_DEADLINE_SEC: "1320"
           WS_REQUIRE_FRONTEND_BUILD: "1"
           WS_ALLOW_PLAYWRIGHT_SKIP: "1"
           CI_TEST_SHARD_PREPARED_ASSETS: "1"
         run: bash scripts/ci-test-shard.sh long
+
+      - name: Upload retry logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ws-mcp-ci-long-windows
+          path: |
+            ${{ runner.temp }}/ci-retry-logs/*.log
+            ${{ runner.temp }}/ci-shard-logs/*.log
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7
+
 
   # The single CI gate. The release workflow reads only this job, so it must
   # list every other job in needs and run even after a failure, cancellation,

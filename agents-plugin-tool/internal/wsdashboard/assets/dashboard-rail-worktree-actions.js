@@ -320,7 +320,7 @@
       var id = String(s.id || ""), r = rowOf(id), li = mk("li");
       li.appendChild(mk("span", "hb")).setAttribute("data-h", String(s.backend || ""));
       var who = li.appendChild(mk("span", "who"));
-      who.appendChild(mk("span", "nm", text(r && r.querySelector(".rid")) || String(s.label || id)));
+      who.appendChild(mk("span", "nm", railName(r) || String(s.label || id)));
       var ws = r && r.closest(".rws"), wt = r && r.closest(".rwt");
       var pj = [text(ws && ws.querySelector(".wsbar .nm")), text(wt && wt.querySelector(".wthd .br"))].filter(Boolean).join(" · ");
       if (pj) who.appendChild(mk("span", "pj", pj));

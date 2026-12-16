@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { idleElasticKeys, groupLockView } from './lock-pool.ts';
+import type { LockHost, LockItem } from './lock-pool.ts';
 
 const assets = new URL('../../internal/wsdashboard/assets/', import.meta.url);
 const tablesDir = new URL('../../internal/wsi18n/tables/', import.meta.url);
@@ -131,4 +133,69 @@ test('lkHostGroup and lkTipShow wire to elastic capacity and badge helpers', () 
   assert.match(viewSrc, /if \(lkIsElasticSlot\(sl\)\) top\.appendChild\(lkEl\("span", "lk-badge is-elastic", lkT\("js\.lk\.badge\.elastic"\)\)\)/);
   assert.match(viewSrc, /y\.appendChild\(lkEl\("div", "lk-slot-capline"\)\)\.appendChild\(lkEl\("span", "lk-slot-cap",\s*lkSlotCapText\(sl,\s*null,\s*caps\[sl\.lane \|\| sl\.key\]\)\)/);
   assert.match(viewSrc, /if\s*\(it\.priority === "user" \|\| it\.exclusive \|\| it\.job_breakaway \|\| lkIsElasticTier\(it\)\s*\|\|\s*lkFallbackLane\(it\)\)/);
+});
+
+const window = { viewStart: 100, viewEnd: 200 };
+const host = (): LockHost => ({
+  id: 'a', name: 'a', capacity_known: true,
+  slots: Array.from({ length: 6 }, (_, i) => ({
+    key: 'default#' + i, lane: 'default', slot_index: i,
+    capacity: 6, base_capacity: 2, capacity_known: true,
+  })),
+});
+const work = (extra: Record<string, unknown> = {}): LockItem => ({
+  host_id: 'a', lane: 'default', slot: 'default#2', started_at: 120, finished_at: 180, ...extra,
+});
+const keys = (h = host(), active: LockItem[] = [], history: LockItem[] = [], bounds = window) =>
+  [...idleElasticKeys(h, active, history, bounds)];
+
+test('idle elastic fold preserves base, static, unknown and retired capacity without mutation', () => {
+  const h = host(), before = JSON.stringify(h);
+  assert.deepEqual(keys(h), ['default#2', 'default#3', 'default#4', 'default#5']);
+  assert.equal(JSON.stringify(h), before);
+  for (const change of [{ retired: true }, { capacity_known: false }]) {
+    assert.deepEqual(keys({ ...h, ...change }), []);
+  }
+  for (const change of [{ base_capacity: 6 }, { base_capacity: undefined }, { capacity_known: false }, { retired: true }]) {
+    assert.deepEqual(keys({ ...h, slots: h.slots!.map(s => ({ ...s, ...change })) }), []);
+  }
+  h.slots!.push({ key: 'default#6', lane: 'default', slot_index: 6, retired: true });
+  assert.deepEqual(keys(h), ['default#2', 'default#3', 'default#4', 'default#5']);
+});
+
+test('selected-window history has open boundaries and responds to timeline window changes', () => {
+  for (const [start, end, protectedRow] of [
+    [50, 100, false], [200, 250, false], [99, 101, true], [199, 201, true],
+    [150, 150, true], [100, 100, false], [200, 200, false],
+  ] as const) {
+    assert.equal(keys(host(), [], [work({ started_at: start, finished_at: end })]).includes('default#2'), !protectedRow, start + ':' + end);
+  }
+  const history = [work()];
+  assert.equal(keys(host(), [], history).length, 3);
+  assert.equal(keys(host(), [], history, { viewStart: 200, viewEnd: 300 }).length, 4);
+  assert.equal(keys(host(), [], history).length, 3);
+});
+
+test('active rows, multi-slot spans and legacy exclusive protect all addressed rows', () => {
+  assert.deepEqual(keys(host(), [work({ started_at: 1, finished_at: 2 })]), ['default#3', 'default#4', 'default#5']);
+  for (const active of [true, false]) {
+    for (const [extra, expected] of [
+      [{ slots: [2, 4] }, ['default#3', 'default#5']],
+      [{ slot: 'default', slot_index: 3 }, ['default#2', 'default#4', 'default#5']],
+      [{ exclusive: true, slots: [2, 3, 4, 5] }, []],
+      [{ exclusive: true, slot: 'default' }, []],
+    ] as Array<[Record<string, unknown>, string[]]>) {
+      const records = [work(extra)];
+      assert.deepEqual(keys(host(), active ? records : [], active ? [] : records), expected);
+    }
+  }
+});
+
+test('shared aliases protect work; foreign hosts and queue-only history do not', () => {
+  const grouped = groupLockView({ hosts: [{ ...host(), queue_id: 'q' }, { ...host(), id: 'b', queue_id: 'q' }], active: [], history: [], queued: [] }).hosts[0]!;
+  assert.deepEqual(keys(grouped, [work({ host_id: 'b' })]), ['default#3', 'default#4', 'default#5']);
+  assert.equal(keys(grouped, [work({ host_id: 'other' })]).length, 4);
+  for (const outcome of ['cancelled', 'fail']) {
+    assert.equal(keys(grouped, [], [work({ slot: 'default', started_at: 0, enqueued_at: 120, finished_at: 180, exclusive: true, outcome })]).length, 4);
+  }
 });

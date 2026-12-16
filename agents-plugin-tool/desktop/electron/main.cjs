@@ -71,6 +71,45 @@ let updater = null;
 let exitCtl = null;
 let bridges = null;
 let menus = null;
+let traceCapture = null;
+let traceShortcut = null;
+let traceState = null;
+let shellTitle = policy.MAIN_TITLE_CONNECTING;
+const traceInputs = new Set();
+function attachTraceInput(contents, allowed) {
+  if (!traceCapture || !traceShortcut) return;
+  const detach = traceShortcut.attachTraceShortcut(contents, toggleTrace, allowed);
+  traceInputs.add(detach);
+  contents.once('destroyed', () => traceInputs.delete(detach));
+  return detach;
+}
+function toggleTrace() {
+  if (state.quitting || state.finalized || !traceCapture) return Promise.resolve(null);
+  return traceCapture.toggle();
+}
+function traceChanged(snapshot) {
+  traceState = snapshot;
+  if (state.finalized || state.quitting) return;
+  menus?.setTraceState(snapshot);
+  setTitle(shellTitle);
+  sendDashboard(DASHBOARD.TRACE_CHANGED, snapshot);
+  let body;
+  if (snapshot.outcome === 'saved') body = snapshot.fileName + ' saved to Downloads. Path copied to clipboard.';
+  else if (snapshot.outcome === 'copy-failed') body = snapshot.fileName + ' saved to Downloads, but the path could not be copied.';
+  else if (snapshot.outcome === 'failed') body = 'Perfetto trace capture failed. Check Diagnostics for the current recording status.';
+  else if (snapshot.phase === 'recording') body = 'Perfetto trace recording. Use Diagnostics or Ctrl+F9 to stop and save.';
+  if (body) {
+    try {
+      const shown = bridges?.notifier.show('Perfetto Trace', body);
+      Promise.resolve(shown).then((ok) => {
+        if (ok === false && !state.quitting && !state.finalized) {
+          dialog.showMessageBox(mainHandle(), { type: 'info', title: 'Perfetto Trace', message: body }).catch(() => {});
+        }
+      }).catch(() => {});
+    } catch { log('Could not show trace capture notification'); }
+  }
+}
+
 let zoom = null;
 let speech = null;
 let audioDuck = null;
@@ -87,11 +126,12 @@ if (!app.requestSingleInstanceLock()) {
   log = createShellLog({ directory: paths.logs });
   stopDiagnostics = crash.installDiagnostics({
     app, crashReporter: electron.crashReporter, process, paths, log,
-    fatal: () => { state.quitting = true; app.exit(1); },
+    fatal: () => { state.quitting = true; traceCapture?.dispose(); app.exit(1); },
   });
   app.on('second-instance', () => restoreMain());
   app.whenReady().then(start).catch((error) => {
     log(`Startup failed: ${error && error.stack ? error.stack : error}`);
+    traceCapture?.dispose();
     app.exit(1);
   });
 }
@@ -111,6 +151,8 @@ const allHandles = () => [mainHandle(), ...state.secondaries].filter(alive);
 const shellContents = () => [mainContents(), ...[...state.secondaries].map((w) => (alive(w) ? w.webContents : null))].filter(alive);
 
 function setTitle(text) {
+  shellTitle = text;
+  if (traceState && traceState.phase !== 'idle') text = '[Perfetto trace ' + traceState.phase + '] ' + text;
   const host = state.main;
   if (!host || !alive(host.window)) return;
   try { host.window.setTitle(text); } catch {}
@@ -134,12 +176,14 @@ function createMainWindow() {
     breadcrumbs: createCrashBreadcrumbs({ paths, log, now: Date.now }),
   };
   state.main = host;
+  setTitle(shellTitle);
   if (bridges) bridges.attachAttention(window);
   if (ownTitleStrip) {
     try {
       host.strip = chrome.attachTitleStrip({
         isTitlebarSender: (url) => navigation.destination(url, state.pin) === Destination.Dashboard,
         window, WebContentsView, ipcMain, Menu, platform: PLATFORM, nativeTheme, log,
+        onTraceInput: attachTraceInput,
       });
     } catch (error) {
       log(`Could not attach the title strip: ${error && error.message ? error.message : error}`);
@@ -156,6 +200,7 @@ function createMainWindow() {
           if (state.main === host) onRendererIncident(contents, details);
         },
         onCameraInput: bridges?.camera.cardInput,
+        onTraceInput: attachTraceInput,
         emitState: (payload) => { if (state.main === host) sendDashboard(DASHBOARD.BROWSER_STATE, payload); },
         openExternal: (url) => openExternal(url),
       });
@@ -275,6 +320,7 @@ function onRendererIncident(contents, details) {
 function wireContents(window, isMainWindow) {
   const contents = window.webContents;
   if (isMainWindow) {
+    attachTraceInput(contents);
     devToolsShortcut.attach(contents, { platform: PLATFORM });
     contents.on('devtools-opened', () => {
       devToolsShortcut.attach(contents.devToolsWebContents, { platform: PLATFORM, toggleContents: contents });
@@ -632,6 +678,7 @@ function menuAction(id, focused) {
   }
   const { MENU } = trayMenu;
   switch (id) {
+    case MENU.TRACE_TOGGLE: void toggleTrace(); break;
     case MENU.CHECK_UPDATES: menuCheck(); break;
     case MENU.RELOAD:
     case MENU.FORCE_RELOAD: {
@@ -816,6 +863,7 @@ async function start() {
       ipcMain, isDashboardSender, isAudioDuckSender, isCaptureSender, getMainWindow: mainHandle, runtime, updater, cards, speech, audioDuck,
       Notification, clipboard, shell, dialog, nativeImage, app, dock: app.dock, platform: PLATFORM, aumid: identity.AUMID, paths, log,
       timers: { setTimeout, clearTimeout }, iconPath: ICON,
+      traceCapture: { status: () => traceCapture?.status() ?? null, toggle: toggleTrace },
       getWindows: allHandles, getCards: () => state.main?.cards, screen: electron.screen,
       setMeetingRecording: (active, image) => menus?.setRecording(active, image),
       onTheme: (theme) => { if (state.main && state.main.strip) state.main.strip.setTheme(theme); },
@@ -824,10 +872,21 @@ async function start() {
   }
   const downloads = optional('downloads');
   if (downloads) {
-    downloads.installDownloads({
+    const installedDownloads = downloads.installDownloads({
       session: ses, getPinnedUrl: () => state.pin, app, shell, Notification, platform: PLATFORM,
       aumid: identity.AUMID, paths, log, notifier: bridges && bridges.notifier,
     });
+    const trace = optional('trace-capture');
+    traceShortcut = optional('trace-shortcut');
+    if (trace && traceShortcut && installedDownloads?.reservations &&
+        typeof electron.contentTracing?.startRecording === 'function' &&
+        typeof electron.contentTracing?.stopRecording === 'function') {
+      traceCapture = trace.createTraceCapture({
+        contentTracing: electron.contentTracing, app, clipboard,
+        reservations: installedDownloads.reservations, onStatus: traceChanged, log,
+      });
+      traceState = traceCapture.status();
+    }
   }
   const local = optional('local-pages');
   if (local) {
@@ -877,9 +936,10 @@ async function start() {
     Menu, Tray, nativeImage, platform: PLATFORM, iconPath: nodePath.join(__dirname, '..', 'icons', 'icon.png'),
     initialLabel: updater ? updater.menuLabel() : trayMenu.CHECK_LABEL, onAction: menuAction, log, devTools,
   });
+  menus.setTraceState(traceState);
   caps = policy.buildCaps({
     platform: PLATFORM, shellVersion: app.getVersion(), apiVersion: identity.SHELL_API_VERSION, speech: !!speech, audioDuck: Boolean(audioDuck),
-    update: !!(updater && updater.available()), tray: !!menus.tray,
+    update: !!(updater && updater.available()), tray: !!menus.tray, traceCapture: !!(bridges && traceCapture),
   });
 
   if (runtime) {
@@ -921,6 +981,9 @@ async function start() {
 function finalize() {
   if (state.finalized) return;
   state.finalized = true;
+  traceCapture?.dispose();
+  for (const detach of traceInputs) detach();
+  traceInputs.clear();
   invalidateConnection();
   clearCrashRecovery();
   stopDiagnostics?.();

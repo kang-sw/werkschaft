@@ -8,6 +8,7 @@ import {
   type RankedQuickMatch,
 } from "./command-modal-state.ts";
 import type {
+  BoardPickOrigin,
   CommandResultItem,
   MiniChatState,
   MiniChatUnavailable,
@@ -28,8 +29,8 @@ export interface UcmdCardRenderer {
       doc?: Document;
       query?: string;
       actions?: ReadonlyArray<{ id: string; icon: string; title?: string; ariaLabel?: string }>;
-      onActivate?: (item: UcmdItem) => void;
-      onAction?: (actionId: string, item: UcmdItem) => void;
+      onActivate?: (item: UcmdItem, ev?: Event) => void;
+      onAction?: (actionId: string, item: UcmdItem, ev?: Event) => void;
     },
   ): UcmdCardHandle;
 }
@@ -46,6 +47,8 @@ export interface ModalElements {
   composerSlot: HTMLDivElement;
   pickerHost: HTMLDivElement;
   quickStrip: HTMLDivElement;
+  quickNotice: HTMLButtonElement;
+  quickMore: HTMLButtonElement;
   quickList: HTMLDivElement;
   body: HTMLDivElement;
   chatStage: HTMLDivElement;
@@ -56,6 +59,7 @@ export interface ModalElements {
   frameHost: HTMLDivElement;
   prefixStage: HTMLDivElement;
   prefixHeader: HTMLDivElement;
+  prefixNotice: HTMLButtonElement;
   resultList: HTMLDivElement;
   statusLive: HTMLDivElement;
   footHint: HTMLSpanElement;
@@ -71,6 +75,13 @@ function el<K extends keyof HTMLElementTagNameMap>(
   if (className) node.className = className;
   if (text !== undefined) node.textContent = text;
   return node;
+}
+
+function hiddenButton(doc: Document, className: string): HTMLButtonElement {
+  const btn = el(doc, "button", className);
+  btn.type = "button";
+  btn.hidden = true;
+  return btn;
 }
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -154,8 +165,13 @@ export function createModalShell(doc: Document, tr: TranslateFn): ModalElements 
   const quickStrip = el(doc, "div", "cq-qstrip");
   quickStrip.hidden = true;
   const quickMeta = el(doc, "div", "cq-qstrip-hd");
+  const quickNotice = hiddenButton(doc, "cq-notice");
+  const quickMore = hiddenButton(doc, "cq-qstrip-more");
+  quickMore.title = tr("js.cq.quick.more");
   quickMeta.append(
     el(doc, "span", "cq-qstrip-lbl", tr("js.cq.quick.label")),
+    quickNotice,
+    quickMore,
     el(doc, "span", "cq-qstrip-hint", tr("js.cq.quick.hint")),
   );
   const quickList = el(doc, "div", "cq-qstrip-list");
@@ -180,9 +196,10 @@ export function createModalShell(doc: Document, tr: TranslateFn): ModalElements 
   const prefixStage = el(doc, "div", "cq-prefix-stage");
   prefixStage.hidden = true;
   const prefixHeader = el(doc, "div", "cq-prefix-hd");
+  const prefixNotice = hiddenButton(doc, "cq-notice");
   const resultList = el(doc, "div", "cq-res-list");
   resultList.setAttribute("role", "listbox");
-  prefixStage.append(prefixHeader, resultList);
+  prefixStage.append(prefixHeader, prefixNotice, resultList);
 
   body.append(chatStage, prefixStage);
 
@@ -209,6 +226,8 @@ export function createModalShell(doc: Document, tr: TranslateFn): ModalElements 
     composerSlot,
     pickerHost,
     quickStrip,
+    quickNotice,
+    quickMore,
     quickList,
     body,
     chatStage,
@@ -219,29 +238,87 @@ export function createModalShell(doc: Document, tr: TranslateFn): ModalElements 
     frameHost,
     prefixStage,
     prefixHeader,
+    prefixNotice,
     resultList,
     statusLive,
     footHint,
   };
 }
 
+// Rows drawn at once. Every match stays reachable: arrow keys, the strip pager
+// and the result-list scroll shift the window over the full ranked list.
+export const QUICK_WINDOW = 4;
+export const RESULT_WINDOW = 60;
+const RESULT_ROW_PITCH = 42;
+
+// Moves the window only as far as needed to contain `index`, leaving `lead`
+// rows beyond it, and clamps it to the list.
+export function windowStart(start: number, index: number, count: number, size: number, lead = 0): number {
+  let next = start;
+  if (index >= 0 && index < start) next = index - lead;
+  else if (index >= start + size) next = index - size + 1 + lead;
+  return Math.max(0, Math.min(next, count - size));
+}
+
+// A keyboard-generated click reports detail 0.
+function pickOrigin(ev?: Event): BoardPickOrigin {
+  if (!ev) return "click";
+  return ev.type === "click" && (ev as MouseEvent).detail !== 0 ? "click" : "keyboard";
+}
+
+function markOption(row: HTMLElement, id: string, index: number, count: number, selected: boolean): void {
+  row.dataset.cqKey = id;
+  row.setAttribute("role", "option");
+  row.setAttribute("aria-posinset", String(index + 1));
+  row.setAttribute("aria-setsize", String(count));
+  setRowSelected(row, selected);
+}
+
+export function setRowSelected(row: HTMLElement, selected: boolean): void {
+  row.classList.toggle("is-sel", selected);
+  row.setAttribute("aria-selected", String(selected));
+}
+
+export function setNotice(btn: HTMLButtonElement, text: string, retryable: boolean): void {
+  if (btn.textContent !== text) btn.textContent = text;
+  btn.hidden = !text;
+  btn.disabled = !retryable;
+}
+
+// Redraws rows without dropping keyboard focus: the same control of the same
+// row regains focus, and `fallback` runs when that row left the window.
+export function redrawKeepingFocus(doc: Document, draw: () => void, rows: () => readonly HTMLElement[], fallback: () => void): void {
+  const active = doc.activeElement as HTMLElement | null;
+  const key = active?.closest<HTMLElement>(".ucmd-card")?.dataset.cqKey;
+  const act = active?.getAttribute("data-act");
+  draw();
+  if (!active || key === undefined || active.isConnected) return;
+  const row = rows().find((r) => r.dataset.cqKey === key);
+  const target = row?.querySelector<HTMLElement>(act ? `[data-act="${act}"]` : ".uc-body");
+  if (target) target.focus({ preventScroll: true });
+  else fallback();
+}
+
 export function renderQuickStrip(
   els: ModalElements,
   matches: readonly RankedQuickMatch[],
+  start: number,
   selectedIndex: number,
-  onPick: (index: number) => void,
+  onPick: (index: number, origin: BoardPickOrigin) => void,
   renderer?: UcmdCardRenderer | null,
-): void {
+): HTMLElement[] {
   const doc = els.quickList.ownerDocument;
+  const rows: HTMLElement[] = [];
   els.quickList.replaceChildren();
-  if (matches.length === 0) {
-    els.quickStrip.hidden = true;
-    return;
-  }
-  els.quickStrip.hidden = false;
   els.quickList.classList.add("ucmd-list");
-  matches.forEach((m, idx) => {
-    if (!renderer) return;
+  const shown = matches.slice(start, start + QUICK_WINDOW);
+  els.quickMore.hidden = matches.length <= QUICK_WINDOW;
+  const range = els.quickMore.hidden ? "" : `${start + 1}-${start + shown.length} / ${matches.length}`;
+  els.quickMore.textContent = range;
+  els.quickMore.setAttribute("aria-label", `${els.quickMore.title} ${range}`);
+  if (!renderer) return rows;
+  shown.forEach((m, offset) => {
+    const idx = start + offset;
     const btn = renderer.renderCard({
       title: m.title,
       subtitle: m.subtitle,
@@ -250,16 +327,16 @@ export function renderQuickStrip(
     }, {
       doc,
       actions: [{ id: "go", icon: "go" }],
-      onActivate: () => onPick(idx),
-      onAction: () => onPick(idx),
+      onActivate: (_item, ev) => onPick(idx, pickOrigin(ev)),
+      onAction: (_id, _item, ev) => onPick(idx, pickOrigin(ev)),
     }).el;
     btn.classList.add("cq-qitem");
-    btn.setAttribute("role", "option");
-    btn.setAttribute("aria-selected", String(idx === selectedIndex));
-    if (idx === selectedIndex) btn.classList.add("is-sel");
+    markOption(btn, m.id, idx, matches.length, idx === selectedIndex);
     btn.dataset.qidx = String(idx);
     els.quickList.append(btn);
+    rows.push(btn);
   });
+  return rows;
 }
 
 function shortKindLabel(kind: string): string {
@@ -280,19 +357,96 @@ function shortKindLabel(kind: string): string {
 export interface PrefixRenderOptions {
   prefix: PrefixKey;
   items: readonly CommandResultItem[];
+  start: number;
   selectedIndex: number;
+  // Scroll the selected row into view; false while the user is scrolling.
+  reveal: boolean;
+  rowPitch?: number;
   loading: boolean;
   errorText: string;
   emptyText: string;
   tr: TranslateFn;
   ucmdCard?: UcmdCardRenderer | null;
-  onPick: (index: number) => void;
+  onPick: (index: number, origin: BoardPickOrigin) => void;
   onUcmdRun?: (item: UcmdItem) => void;
   onUcmdAsk?: (item: UcmdItem) => void;
   onUcmdEdit?: (item: UcmdItem) => void;
 }
 
-export function renderPrefixResults(els: ModalElements, opts: PrefixRenderOptions): void {
+// The drawn slice of the result list. Spacers stand in for undrawn rows and
+// exist only when the list is longer than one window.
+export interface ResultWindow {
+  readonly start: number;
+  readonly rows: readonly HTMLElement[];
+  readonly before: HTMLElement | null;
+  readonly after: HTMLElement | null;
+}
+
+function spacer(doc: Document, rows: number, pitch: number): HTMLElement {
+  const node = el(doc, "div", "cq-res-space");
+  node.setAttribute("aria-hidden", "true");
+  node.setAttribute("style", `height:${Math.round(rows * pitch)}px`);
+  return node;
+}
+
+export interface ResultWindowObserver {
+  watch(view: ResultWindow, count: number): void;
+  pitch(): number;
+  disconnect(): void;
+}
+
+// Shifts the result window when the user scrolls a spacer into view. Rects come
+// from the observer entries, so scrolling adds no listener or layout read.
+// Without IntersectionObserver the window still follows the keyboard.
+export function createResultWindowObserver(
+  win: Window,
+  root: HTMLElement,
+  onShift: (start: number) => void,
+): ResultWindowObserver {
+  const Observer = (win as { IntersectionObserver?: typeof IntersectionObserver }).IntersectionObserver;
+  const margin = 200;
+  let pitch = RESULT_ROW_PITCH;
+  let io: IntersectionObserver | null = null;
+
+  function disconnect(): void {
+    io?.disconnect();
+    io = null;
+  }
+
+  return {
+    disconnect,
+    pitch: () => pitch,
+    watch(view, count) {
+      disconnect();
+      const { before, after, start } = view;
+      const shown = view.rows.length;
+      if (!Observer || !before || !after || shown === 0) return;
+      io = new Observer((entries) => {
+        const top = entries.findLast((e) => e.target === before);
+        const bottom = entries.findLast((e) => e.target === after);
+        const entry = top ?? bottom;
+        if (!entry?.rootBounds) return;
+        if (top && bottom) {
+          const measured = (bottom.boundingClientRect.top - top.boundingClientRect.bottom) / shown;
+          if (measured > 0) pitch = measured;
+        }
+        if (!entries.some((e) => e.isIntersecting)) return;
+        const rootTop = entry.rootBounds.top + margin;
+        const viewRows = (entry.rootBounds.height - 2 * margin) / pitch;
+        const first = top
+          ? start + (rootTop - top.boundingClientRect.bottom) / pitch
+          : start + shown - (bottom!.boundingClientRect.top - rootTop) / pitch;
+        const centered = Math.round(first + (viewRows - RESULT_WINDOW) / 2);
+        const next = Math.max(0, Math.min(centered, count - RESULT_WINDOW));
+        if (next !== start) onShift(next);
+      }, { root, rootMargin: `${margin}px 0px` });
+      io.observe(before);
+      io.observe(after);
+    },
+  };
+}
+
+export function renderPrefixResults(els: ModalElements, opts: PrefixRenderOptions): ResultWindow {
   const doc = els.resultList.ownerDocument;
   const meta = PREFIX_TABLE.find((p) => p.key === opts.prefix) ?? PREFIX_TABLE[0];
   els.prefixHeader.replaceChildren(
@@ -303,22 +457,33 @@ export function renderPrefixResults(els: ModalElements, opts: PrefixRenderOption
 
   els.resultList.replaceChildren();
 
+  const rows: HTMLElement[] = [];
+  const count = opts.items.length;
+  const empty: ResultWindow = { start: 0, rows, before: null, after: null };
   if (opts.loading) {
     els.resultList.append(el(doc, "div", "cq-empty", opts.tr("js.cq.loading")));
-    return;
+    return empty;
   }
   if (opts.errorText) {
     els.resultList.append(el(doc, "div", "cq-empty cq-err", opts.errorText));
-    return;
+    return empty;
   }
-  if (opts.items.length === 0) {
+  if (count === 0) {
     els.resultList.append(el(doc, "div", "cq-empty", opts.emptyText));
-    return;
+    return empty;
   }
+
+  const start = opts.start;
+  const end = Math.min(count, start + RESULT_WINDOW);
+  const pitch = opts.rowPitch ?? RESULT_ROW_PITCH;
+  const before = count > RESULT_WINDOW ? spacer(doc, start, pitch) : null;
+  const after = before ? spacer(doc, count - end, pitch) : null;
+  if (before) els.resultList.append(before);
 
   let ucmdListHost: HTMLDivElement | null = null;
 
-  opts.items.forEach((item, idx) => {
+  opts.items.slice(start, end).forEach((item, offset) => {
+    const idx = start + offset;
     // Mount Contract 3: reuse shared WsUcmdCard inside .ucmd-list for > user commands.
     if (item.kind === "ucmd" && item.ucmd && opts.ucmdCard && typeof opts.ucmdCard.renderCard === "function") {
       if (!ucmdListHost) {
@@ -351,10 +516,9 @@ export function renderPrefixResults(els: ModalElements, opts: PrefixRenderOption
       const cardEl = cardHandle?.el;
       if (cardEl) {
         cardEl.dataset.ridx = String(idx);
-        cardEl.setAttribute("role", "option");
-        cardEl.setAttribute("aria-selected", String(idx === opts.selectedIndex));
-        cardEl.classList.toggle("is-sel", idx === opts.selectedIndex);
+        markOption(cardEl, item.id, idx, count, idx === opts.selectedIndex);
         ucmdListHost.append(cardEl);
+        rows.push(cardEl);
         return;
       }
     }
@@ -373,22 +537,24 @@ export function renderPrefixResults(els: ModalElements, opts: PrefixRenderOption
     }, {
       doc,
       actions: [{ id: "go", icon: "go" }],
-      onActivate: () => opts.onPick(idx),
-      onAction: () => opts.onPick(idx),
+      onActivate: (_item, ev) => opts.onPick(idx, pickOrigin(ev)),
+      onAction: (_id, _item, ev) => opts.onPick(idx, pickOrigin(ev)),
     }).el;
     row.classList.add("cq-row");
     row.dataset.ridx = String(idx);
-    row.setAttribute("role", "option");
-    row.setAttribute("aria-selected", String(idx === opts.selectedIndex));
-    if (idx === opts.selectedIndex) row.classList.add("is-sel");
+    markOption(row, item.id, idx, count, idx === opts.selectedIndex);
 
     ucmdListHost.append(row);
+    rows.push(row);
   });
 
-  const sel = els.resultList.querySelector(".is-sel") as HTMLElement | null;
-  if (sel && typeof sel.scrollIntoView === "function") {
-    sel.scrollIntoView({ block: "nearest" });
-  }
+  if (after) els.resultList.append(after);
+  if (opts.reveal) revealRow(rows[opts.selectedIndex - start]);
+  return { start, rows, before, after };
+}
+
+export function revealRow(row: HTMLElement | undefined): void {
+  if (row && typeof row.scrollIntoView === "function") row.scrollIntoView({ block: "nearest" });
 }
 
 export function renderWelcome(

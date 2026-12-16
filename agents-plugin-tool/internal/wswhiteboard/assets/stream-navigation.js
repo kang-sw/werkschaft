@@ -80,6 +80,10 @@
       }
       return null;
     }
+    return landTarget(node, opts);
+  }
+  // Disclose, flash and scroll to a mounted target.
+  function landTarget(node, opts) {
     openTarget(node, opts);
     var panel = node.matches('.wb-entry.panel') ? node.querySelector('.entry-panel') : node.matches('.entry-panel') ? node : null;
     if (panel && !(opts && opts.quiet)) { setPanelOpen(panel, true); if (panelState) panelState.opened(panel); }

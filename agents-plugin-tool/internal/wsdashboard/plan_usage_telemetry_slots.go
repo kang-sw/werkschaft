@@ -109,7 +109,7 @@ func (s *planUsageStore) telemetrySlotsLocked(entries []planUsageEntry, piSlot s
 		h := normalizeTokenMatrixHarness(entry.Harness)
 		if entry.Werk != nil && entry.Werk.clientID != "" {
 			k := telemetryKey(tokenMatrixCanonicalHarnesses[columnWerk], entry.Werk.clientID)
-			// Only entries()'s exact workspace match sets Unified.
+			// Only an exact workspace match in entriesLocked sets Unified.
 			if entry.Harness == codexOpenAIUnifiedHarness && entry.Werk.Unified {
 				slots.unifiedWerk = k
 				slots.choices[telemetryKey(h, s.gptSlotID)].Unified = true
@@ -166,20 +166,61 @@ func (slots *telemetrySlotSet) sorted() []telemetrySlot {
 	return out
 }
 
-func (s *planUsageStore) resolveTelemetrySlot(id string, now int64) (slotKey, slotKey, *telemetrySlot) {
-	// Credential detection happens outside the usage lock. A concurrent
-	// account switch would pair the outgoing identity with the new slot.
+// The caller owns the slot map and adds historical ledger choices to it.
+type telemetrySnapshot struct {
+	now     int64
+	entries []planUsageEntry
+	slots   telemetrySlotSet
+}
+
+type telemetryCredentialSlots struct {
+	codexID, claudeID   string
+	codexRev, claudeRev uint64
+}
+
+func (s *planUsageStore) telemetryCredentialSlots() (slots telemetryCredentialSlots) {
+	if s.accountSlots != nil {
+		slots.codexID, slots.codexRev = s.activeCodexSlotState()
+		slots.claudeID, slots.claudeRev = s.accountSlots.ActiveSlotState(tokenMatrixCanonicalHarnesses[columnClaude])
+	}
+	return slots
+}
+
+// Capture entries and slot choices together. AgY can switch independently of
+// detectGeneration, so a generation check alone cannot protect a later lookup.
+func (s *planUsageStore) telemetrySnapshot(now int64) telemetrySnapshot {
 	s.mu.Lock()
 	generation := s.detectGeneration
 	s.mu.Unlock()
-	entries := s.entries()
+
+	// The registry publishes a switch before its callback invalidates usage.
+	// Bracket detection with revisions to catch a switch away and back.
+	before := s.telemetryCredentialSlots()
+	creds := s.entryCredentials()
+	after := s.telemetryCredentialSlots()
 	piSlot := s.telemetryPiSlot()
 	s.mu.Lock()
-	if generation != s.detectGeneration {
-		s.mu.Unlock()
+	defer s.mu.Unlock()
+	if now == 0 {
+		now = s.nowTime().UnixMilli()
+	}
+	mismatch := s.accountSlots != nil && (after.codexID != wscred.NormalizeAccountSlotID(s.gptSlotID) ||
+		after.claudeID != wscred.NormalizeAccountSlotID(s.claudeSlotID))
+	if generation != s.detectGeneration || before != after || mismatch {
+		// Discard stale credentials without repeating disk reads. A missing
+		// slot map suppresses the matrix and rejects exact slot queries.
+		return telemetrySnapshot{now: now, entries: []planUsageEntry{}}
+	}
+	entries := s.entriesLocked(creds, now)
+	return telemetrySnapshot{now: now, entries: entries, slots: s.telemetrySlotsLocked(entries, piSlot, now)}
+}
+
+func (s *planUsageStore) resolveTelemetrySlot(id string, now int64) (slotKey, slotKey, *telemetrySlot) {
+	slots := s.telemetrySnapshot(now).slots
+	if slots.choices == nil {
 		return slotKey{}, slotKey{}, nil
 	}
-	slots := s.telemetrySlotsLocked(entries, piSlot, now)
+	s.mu.Lock()
 	cutoff := harnessTokenRetentionCutoffMs(now)
 	for _, b := range s.tokenBuckets {
 		if h := activeTokenBucketHarness(b, cutoff); h != "" {

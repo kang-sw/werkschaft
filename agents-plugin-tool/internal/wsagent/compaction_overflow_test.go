@@ -200,7 +200,14 @@ func TestSummaryFoldStopsOnContext(t *testing.T) {
 				Input: werkFoldInput(werk.CompactionSummaryRequest{Transcript: foldTranscript()}, nil, "", ""),
 				Log:   func(step, class string) { logs = append(logs, step+":"+class) },
 			})
-			if r.Accepted || r.Class != "canceled" || r.Attempts != 2 || calls != 2 || r.Outcome != "mechanical" || !reflect.DeepEqual(logs, []string{"pass1:context overflow", "pass2:stopped:" + reason}) {
+			checkFoldDriverFallback(t, r, "canceled", 2)
+			if calls != 2 || len(logs) != 4 ||
+				!strings.HasPrefix(logs[0], "attempt:pass=1 attempt=1 observed_window=0 effective_window=128000 source=fallback ") ||
+				!strings.HasSuffix(logs[0], `validation=failed rejected=false class="context overflow"`) ||
+				logs[1] != "pass1:context overflow" ||
+				!strings.HasPrefix(logs[2], "attempt:pass=2 attempt=1 observed_window=0 ") || !strings.Contains(logs[2], " source=overflow ") ||
+				!strings.HasSuffix(logs[2], `validation=failed rejected=false class="canceled"`) ||
+				logs[3] != "pass2:stopped:"+reason {
 				t.Fatalf("result=%+v logs=%v", r, logs)
 			}
 		})
@@ -222,8 +229,19 @@ func TestWerkSummaryPromptPayloadIdentity(t *testing.T) {
 		t.Fatal("no reduced window")
 	}
 	retry, stream := summaryPromptParts(t, w.Prompt)
-	if raw != retry || strings.Contains(stream, "<omitted-range>") || !strings.Contains(stream, "omitted_bytes") {
-		t.Fatal("changed fixed state or missing previews")
+	// Two previews fit together even after halving, so this is still final.
+	if !w.Final || raw != retry || strings.Contains(stream, "<omitted-range>") || !strings.Contains(stream, "omitted_bytes") {
+		t.Fatal("changed final state or missing previews")
+	}
+	window := foldAuditFixture(3)
+	input.Delta = wscompact.FlattenSpan(wscompact.FlattenInput{AuditOK: true, Audit: window.Events}).FoldInput()
+	w, ok = input.next(0, 0, 200_000, 0, 1800)
+	if !ok || w.Final {
+		t.Fatal("three oversized records should require an intermediate window")
+	}
+	retry, stream = summaryPromptParts(t, w.Prompt)
+	if retry != strings.Replace(raw, `,"state":"fixed state"`, "", 1) || !strings.Contains(stream, "omitted_bytes") {
+		t.Fatal("intermediate preview must keep the prior and task but omit fresh state")
 	}
 	if !reflect.DeepEqual(before, wsstate.FileIOCounters()) {
 		t.Fatal("render added file operations")
@@ -238,6 +256,9 @@ func TestPooledSummaryOverflowRotationLifecycle(t *testing.T) {
 				pool.err = overflowFixtureError()
 			} else {
 				pool.results = []summaryPoolResult{{err: overflowFixtureError()}}
+				for i := 1; i < summaryFoldMaxPasses; i++ {
+					pool.results = append(pool.results, summaryPoolResult{raw: fmt.Sprintf(`{"current_work":"pooled unique checkpoint %d","next_step":"continue"}`, i)})
+				}
 			}
 			r, b, id, c := pooledTestRunnerWith(t, pool, func(o *Options) { o.AuditWindow = &evidenceWindowFixture{window: foldAuditFixture(96)} }, nil)
 			logs := pooledSummaryLogs(t, c)
@@ -284,7 +305,7 @@ func TestPooledSummaryOverflowRotationLifecycle(t *testing.T) {
 				assertSummaryLog(t, logs, id, "outcome", "mechanical")
 				return
 			}
-			if len(requests) < 3 || pass != len(requests)-1 || strings.Contains(cut.Out, "<dialog>") || !strings.Contains(cut.Out, "pooled unique checkpoint") {
+			if len(requests) < 3 || pass != len(requests)-1 || strings.Contains(cut.Out, "<dialog>") || !strings.Contains(cut.Out, fmt.Sprintf("pooled unique checkpoint %d", pass)) {
 				t.Fatalf("success calls=%d pass=%v checkpoint=%.500s", len(requests), pass, cut.Out)
 			}
 			var accepted strings.Builder
