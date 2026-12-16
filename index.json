@@ -438,17 +438,7 @@
       "registered_at": "2026-12-16T13:57:14Z"
     },
     "261216-bug-board-virtual-restore-range-refetch-and-detached-stream-leak": {
-      "registered_at": "2026-12-16T00:40:08Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-16T19:15:43Z",
-        "impl": {
-          "branch": "impl/develop/hash-font-kitty"
-        }
-      }
+      "registered_at": "2026-12-16T00:40:08Z"
     },
     "261216-bug-compact-composer-outbox-recovery-grid-placement": {
       "registered_at": "2026-12-16T07:57:30Z"
