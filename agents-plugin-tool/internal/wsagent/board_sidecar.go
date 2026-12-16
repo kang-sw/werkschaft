@@ -116,6 +116,13 @@ func (p *persistentTurn) ownsInput(q QueuedInput) bool {
 	return len(q.inboxIDs) == 1 && q.inboxIDs[0] == (wsinbox.Record{Name: p.inputName}).ID()
 }
 
+// Steering promotes a held entry under a new name while preserving its old ID.
+func (p *persistentTurn) trackSteeredInput(rec wsinbox.Record) {
+	if p.inputName != "" && rec.Entry.SteeredFrom == (wsinbox.Record{Name: p.inputName}).ID() {
+		p.inputName = rec.Name
+	}
+}
+
 // A dashboard withdrawal can leave unrelated input in the same drain.
 // Settle before submitting that input so it cannot inherit this owner.
 func (c *conv) persistentInputGone(queue []QueuedInput, covered uint64) bool {
@@ -146,7 +153,23 @@ func (c *conv) withdrawPersistentInput() bool {
 			return false
 		}
 	} else {
-		if _, err := wsinbox.Cancel(c.inbox, p.inputName); err == nil {
+		original := p.inputName
+		_, err := wsinbox.Cancel(c.inbox, p.inputName)
+		if errors.Is(err, wsinbox.ErrGone) {
+			// Only a missing original needs a lookup; normal cancellation has
+			// no additional scan. Never withdraw unrelated held input.
+			held, readErr := wsinbox.Held(c.inbox)
+			if readErr != nil {
+				return false
+			}
+			for _, rec := range held {
+				p.trackSteeredInput(rec)
+			}
+			if p.inputName != original {
+				_, err = wsinbox.Cancel(c.inbox, p.inputName)
+			}
+		}
+		if err == nil {
 			c.inboxMutated(1)
 		} else if !errors.Is(err, wsinbox.ErrGone) {
 			return false

@@ -705,6 +705,9 @@ func (c *conv) kickInput() {
 	queue := slices.Clone(c.rec.Queued)
 	c.cutoverInstructionLeft(recs)
 	for _, rec := range recs {
+		if c.owned.isPersistent() {
+			c.owned.persistent.trackSteeredInput(rec)
+		}
 		operator := durable && c.rec.Lead && rec.Entry.Operator
 		var claims []string
 		if orphanClaims[rec.Name] {

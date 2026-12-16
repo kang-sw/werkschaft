@@ -243,7 +243,7 @@ func TestWhiteboardExecuteCancelAfterCommit(t *testing.T) {
 }
 
 func TestWhiteboardExecuteStartupWithdrawal(t *testing.T) {
-	for _, mode := range []string{"cancel", "interrupt", "waiter"} {
+	for _, mode := range []string{"cancel", "interrupt", "waiter", "steered waiter"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newExecuteFixture(t)
 			gate := make(chan struct{})
@@ -253,7 +253,7 @@ func TestWhiteboardExecuteStartupWithdrawal(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			args := executeArgs()
-			args["async"] = mode != "waiter"
+			args["async"] = !strings.Contains(mode, "waiter")
 			call := f.execute(t, ctx, args)
 			start := receiveMCPResearch(t, "executor entering start", f.backend.started)
 			spawn := receiveMCPResearch(t, "executor dispatch", f.host.spawned)
@@ -263,11 +263,16 @@ func TestWhiteboardExecuteStartupWithdrawal(t *testing.T) {
 			if err != nil || len(held) != 1 || !strings.Contains(held[0].Entry.Text(), spawn.req.Prompt) {
 				t.Fatalf("held dispatch = %+v, %v", held, err)
 			}
-			if mode == "waiter" {
+			if mode == "steered waiter" {
+				if _, err := wsinbox.SteerWithAdmission(inbox, held[0].Name, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if strings.Contains(mode, "waiter") {
 				cancel()
 			}
-			result := executeResult(t, call.await(t), mode == "waiter")
-			if mode == "waiter" {
+			result := executeResult(t, call.await(t), strings.Contains(mode, "waiter"))
+			if strings.Contains(mode, "waiter") {
 				if result.Status != "failed" || !strings.Contains(result.Error, "cancel") {
 					t.Fatal(result)
 				}
@@ -302,7 +307,7 @@ func TestWhiteboardExecuteStartupWithdrawal(t *testing.T) {
 			if got := executeResult(t, next.await(t), false); got.Status != "noop" || got.RequestID != w.request || w.request == result.RequestID {
 				t.Fatal(got)
 			}
-			if mode == "waiter" {
+			if strings.Contains(mode, "waiter") {
 				f.checkDelivery(t, w, 0)
 			} else {
 				w.request = result.RequestID
@@ -357,7 +362,10 @@ func TestWhiteboardExecuteWaitRaces(t *testing.T) {
 				w.interrupt()
 				wstestutil.Wait(t, "aborted turn checkpoint", func() (bool, string) {
 					rec, ok := f.owner.RecordByReplyID(w.id)
-					return ok && !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == wsagent.TurnInterrupted, "waiting for interruption"
+					f.boards.mu.Lock()
+					pending := f.boards.executions[f.key] != nil
+					f.boards.mu.Unlock()
+					return !pending && ok && !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == wsagent.TurnInterrupted, "waiting for interruption and release"
 				})
 			}
 			f.server.whiteboardExecuteTimer = f.clock.timer
@@ -370,4 +378,52 @@ func TestWhiteboardExecuteWaitRaces(t *testing.T) {
 			f.checkDelivery(t, w, 0)
 		})
 	}
+}
+
+func TestWhiteboardExecuteStartupSteer(t *testing.T) {
+	f := newExecuteFixture(t)
+	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	defer release()
+	f.backend.startGate = gate
+	call := f.execute(t, context.Background(), executeArgs())
+	start := receiveMCPResearch(t, "executor entering start", f.backend.started)
+	spawn := receiveMCPResearch(t, "executor dispatch", f.host.spawned)
+	w := &executeWorker{mcpResearchStart: start, spawn: spawn, id: strings.TrimPrefix(spawn.res.Address, "id:")}
+	inbox := wsinbox.Dir(start.spec.Dir)
+	held, err := wsinbox.Held(inbox)
+	if err != nil || len(held) != 1 {
+		t.Fatalf("held dispatch = %+v, %v", held, err)
+	}
+	if _, err := wsinbox.SteerWithAdmission(inbox, held[0].Name, nil); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	w.next(t)
+	w.key = start.spec.WSMCP.Env[wsagent.EnvAgentSessionKey]
+	w.Server = f.connect(t, w.id, start.spec.WSMCP.Env, false)
+	mcpResearchText(t, w.update("plan", executeCommands), false)
+	w.proc.reply(`{"plan":"done"}`)
+	got := executeResult(t, call.await(t), false)
+	if got.Status != "completed" || got.RequestID != w.request || len(got.Results) != 1 ||
+		!reflect.DeepEqual(got.Results["plan"].IDs, []int{41}) {
+		t.Fatal(got)
+	}
+	wstestutil.Wait(t, "steered call releases reservation", func() (bool, string) {
+		f.boards.mu.Lock()
+		pending := f.boards.executions[f.key] != nil
+		f.boards.mu.Unlock()
+		return !pending, "waiting for release"
+	})
+	next := f.execute(t, context.Background(), executeArgs())
+	previous := w.request
+	w.next(t)
+	w.proc.reply(`{"plan":"noop"}`)
+	if got := executeResult(t, next.await(t), false); got.Status != "noop" || got.RequestID != w.request || got.RequestID == previous {
+		t.Fatal(got)
+	}
+	if len(f.backend.snapshot()) != 1 || len(w.proc.sent()) != 2 || len(f.host.spawned) != 0 {
+		t.Fatal("steered follow-up replaced or duplicated executor")
+	}
+	f.checkDelivery(t, w, 0)
 }
