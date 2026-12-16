@@ -164,6 +164,46 @@ func (p *privacy) unsafeIdentity(s string) bool {
 	return p.containsToken(s) || embeddedBearer.MatchString(s)
 }
 
+// hostPreMaskID computes the userMessage identity before privacy.scrub
+// rewrites the item text. Only item/started notifications carrying a
+// userMessage item do identity work.
+func hostPreMaskID(m wire, method, key string) string {
+	if method != "item/started" || key != "" {
+		return ""
+	}
+	var p struct {
+		Item struct {
+			Type    string            `json:"type"`
+			Content []UserMessagePart `json:"content"`
+		} `json:"item"`
+	}
+	if json.Unmarshal(m["params"], &p) != nil || p.Item.Type != "userMessage" {
+		return ""
+	}
+	return PreMaskID(UserMessageText(p.Item.Content))
+}
+
+// tagPreMaskID attaches the pre-mask identity to the already scrubbed
+// notification params while preserving their other raw fields.
+func tagPreMaskID(m wire, id string) error {
+	if id == "" {
+		return nil
+	}
+	var params wire
+	if json.Unmarshal(m["params"], &params) != nil || params == nil {
+		return errProtocol
+	}
+	params["wsPreMaskID"] = quoted(id)
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(params); err != nil {
+		return errProtocol
+	}
+	m["params"] = bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+	return nil
+}
+
 // Scrub host echoes before caching or routing. Decode escaped text as well,
 // but leave opaque fields byte-for-byte intact when no edits are needed.
 func (p *privacy) scrub(m wire) error {
