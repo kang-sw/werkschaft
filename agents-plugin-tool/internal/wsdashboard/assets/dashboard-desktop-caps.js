@@ -80,7 +80,14 @@
     return !!(root && root.getAttribute && root.getAttribute("data-desktop-titlebar") === "linux");
   }
   function bindModalCaps(root, doc, desktopCaps) {
-    var modalDialogs = [];
+    var modalDialogs = [], deferred = new Set();
+    function resumeDialogs() {
+      var queued = Array.from(deferred);
+      deferred.clear();
+      queued.forEach(function (dialog) {
+        if (dialog.isConnected && !dialog.open) dialog.showModal();
+      });
+    }
     function sync() {
       if (!desktopCaps) return;
       modalDialogs = modalDialogs.filter(function (d) { return d && d.isConnected && d.open; });
@@ -119,11 +126,20 @@
         var origClose = Dialog.prototype.close;
         if (origShowModal && !origShowModal.__wsDesktopCapsWrapped) {
           var wrappedShowModal = function () {
+            // Promise-backed dialogs need a real open/close cycle. Defer
+            // only new opens while the capture dialog is actually modal.
+            var top = modalDialogs[modalDialogs.length - 1];
+            if (top && top.isConnected && top.open && top.hasAttribute("data-wcam-layer") &&
+                this !== top && this.isConnected && !this.open && this.ownerDocument === doc) {
+              deferred.add(this);
+              return;
+            }
             var res = origShowModal.apply(this, arguments);
             if (this && this.open) {
               var idx = modalDialogs.indexOf(this);
               if (idx >= 0) modalDialogs.splice(idx, 1);
               modalDialogs.push(this);
+              if (this.hasAttribute("data-wcam-layer")) this.addEventListener("close", resumeDialogs, { once: true });
               sync();
             }
             return res;
@@ -133,6 +149,7 @@
         }
         if (origClose && !origClose.__wsDesktopCapsWrapped) {
           var wrappedClose = function () {
+            deferred.delete(this);
             var idx = modalDialogs.indexOf(this);
             if (idx >= 0) modalDialogs.splice(idx, 1);
             if (desktopCaps.parentNode === this) sync();
