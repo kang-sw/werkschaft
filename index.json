@@ -478,9 +478,6 @@
     "261215-refactor-returns-go-snake-case-json-tags-and-guard": {
       "registered_at": "2026-12-14T21:49:20Z"
     },
-    "261216-bug-board-palette-hydration-and-ime-typing-jank": {
-      "registered_at": "2026-12-16T01:46:40Z"
-    },
     "261216-bug-board-virtual-restore-range-refetch-and-detached-stream-leak": {
       "registered_at": "2026-12-16T00:40:08Z"
     },
