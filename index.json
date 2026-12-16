@@ -413,7 +413,14 @@
       "registered_at": "2026-12-15T11:43:12Z"
     },
     "261215-refactor-board-rail-scroll-scheduler-migration": {
-      "registered_at": "2026-12-14T21:53:20Z"
+      "registered_at": "2026-12-14T21:53:20Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-16T23:52:18Z"
+      }
     },
     "261215-refactor-forbid-verbatim-prose-pin-tests-and-retire-locks": {
       "registered_at": "2026-12-15T13:15:42Z"
