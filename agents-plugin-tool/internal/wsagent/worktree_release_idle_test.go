@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -52,7 +53,7 @@ func TestWorktreeReleaseOwnedIdleChildren(t *testing.T) {
 					return h.runner.isParked(child) && !h.runner.residentConv(child), "loop still resident"
 				})
 			}
-			err := h.runner.CloseIdleWorktreeChildren(h.root, key)
+			err := h.runner.CloseIdleWorktreeChildren(context.Background(), h.root, key)
 			wantClose := mode == "idle" || mode == "waiting" || mode == "parked"
 			if (err == nil) != wantClose {
 				t.Fatalf("close err=%v want success=%v", err, wantClose)
@@ -102,7 +103,7 @@ func TestWorktreeReleaseBackgroundTaskSentinels(t *testing.T) {
 			c.bgTasks = tc.bgTasks
 			c.mu.Unlock()
 
-			err := h.runner.CloseIdleWorktreeChildren(h.root, h.record(parent).WSKey)
+			err := h.runner.CloseIdleWorktreeChildren(context.Background(), h.root, h.record(parent).WSKey)
 			if tc.wantError == "" {
 				if err != nil {
 					t.Fatalf("close with unknown background count: %v", err)
@@ -187,7 +188,10 @@ func TestWorktreeReleaseQuietCloseRaces(t *testing.T) {
 			result := make(chan error, 1)
 			key := h.record(parent).WSKey
 			done := make(chan struct{})
-			go func() { defer close(done); result <- h.runner.CloseIdleWorktreeChildren(h.root, key) }()
+			go func() {
+				defer close(done)
+				result <- h.runner.CloseIdleWorktreeChildren(context.Background(), h.root, key)
+			}()
 			t.Cleanup(func() { unblock(); wstestutil.WaitSignal(t, "release joined", done) })
 			wstestutil.WaitSignal(t, "closure passed initial validation", entered)
 			if mode == "wake" {

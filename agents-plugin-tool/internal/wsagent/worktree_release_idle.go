@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -10,7 +11,7 @@ import (
 // CloseIdleWorktreeChildren closes only quiet occupants owned by callerKey.
 // The release caller holds the checkout spawn reservation and exec fence.
 // No cascade is used: descendants in other checkouts remain untouched.
-func (r *Runner) CloseIdleWorktreeChildren(worktree, callerKey string) error {
+func (r *Runner) CloseIdleWorktreeChildren(ctx context.Context, worktree, callerKey string) error {
 	owned := map[string]bool{}
 	for _, id := range r.DescendantIDs(wsmailbox.ReplyID(callerKey)) {
 		owned[id] = true
