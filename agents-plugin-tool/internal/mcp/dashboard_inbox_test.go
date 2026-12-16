@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsinbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func (f liveFixture) inboxDir(replyID string) string {
@@ -369,33 +370,47 @@ func TestDashboardInboxDrainNudgesOnlyAfterClaiming(t *testing.T) {
 	t.Parallel()
 	f := newParallelLiveFixture(t, true)
 	fake := startFakeDaemon(t, f.stateDir, http.StatusNoContent, false)
-	count := func() int {
+	count := func(replyID string) int {
 		n := 0
 		for _, body := range fake.received() {
-			if body.ReplyID == f.replyA {
+			if body.ReplyID == replyID {
 				n++
 			}
 		}
 		return n
 	}
 	callToolWithKey(t, f.server, 3, f.keyA, "mailbox.lookup_peers", nil) // registers
-	waitForNudge(t, fake, f.replyA)
-	time.Sleep(100 * time.Millisecond)
-
-	base := count()
+	// The sender delivers in queue order and folds duplicate bodies. B's
+	// distinct nudge proves it has sent all earlier nudges for A.
+	flush := func() {
+		t.Helper()
+		before := count(f.replyB)
+		f.server.dashboardMailNudge(f.keyB, f.root)
+		wstestutil.Wait(t, "dashboard nudge queue drained through B", func() (bool, string) {
+			return count(f.replyB) > before, f.replyB
+		})
+	}
+	flush()
+	base := count(f.replyA)
+	if base == 0 {
+		t.Fatal("missing registration nudge")
+	}
 	if out, _ := directDrain(t, f.server, f.keyA, nil); out != "inbox empty\n" {
 		t.Fatalf("empty drain = %q", out)
 	}
-	time.Sleep(250 * time.Millisecond)
-	if count() != base {
-		t.Fatalf("an empty drain sent %d nudges", count()-base)
+	flush()
+	if got := count(f.replyA); got != base {
+		t.Fatalf("an empty drain sent %d nudges", got-base)
 	}
 
 	sendBoard(t, f.inboxDir(f.replyA), "hello")
 	if out, _ := directDrain(t, f.server, f.keyA, nil); !strings.HasPrefix(out, "drained 1\n") {
 		t.Fatalf("drain = %q", out)
 	}
-	waitFor(t, "the drain's nudge", func() bool { return count() > base })
+	flush()
+	if count(f.replyA) <= base {
+		t.Fatal("missing nudge after claiming an entry")
+	}
 }
 
 // TestDashboardSessionFingerprintTracksTheInbox pins that a send and a

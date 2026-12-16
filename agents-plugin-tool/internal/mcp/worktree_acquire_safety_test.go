@@ -6,7 +6,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
-	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestWorktreeAcquirePreservesIneligibleCandidates(t *testing.T) {
@@ -83,7 +84,7 @@ func TestWorktreeAcquireGateHook(t *testing.T) {
 	if err := os.WriteFile(gate+".held", nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	if err := acquireFileWait(ctx, gate+".resume"); err != nil {
 		t.Fatal(err)

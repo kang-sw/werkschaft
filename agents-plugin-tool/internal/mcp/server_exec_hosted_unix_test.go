@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -89,41 +90,55 @@ func TestHostedExecDetachedProcessIsOutsideTheGuarantee(t *testing.T) {
 		t.Skip("heavy fixture: subprocess or external harness")
 	}
 
-	if _, _, err := pythonresolve.ResolveWithDeadline(runtime.GOOS, os.Getenv, nil, wstestutil.WaitDeadline(t)); err != nil {
+	python, prefix, err := pythonresolve.ResolveWithDeadline(runtime.GOOS, os.Getenv, nil, wstestutil.WaitDeadline(t))
+	if err != nil {
 		t.Fatalf("python3: %v", err)
 	}
 	fx := newHostedExecFixture(t, 10*time.Second)
-	script := `import os, sys, time
+	ack := filepath.Join(fx.root, "detached-alive")
+	script := `import os, signal, sys
 pid = os.fork()
 if pid == 0:
     os.setsid()
-    print(os.getpid(), flush=True)
-    time.sleep(30)
-    sys.exit(0)
-time.sleep(30)
+    signal.alarm(int(sys.argv[2]))  # Bound an orphan if the test fails before reading its PID.
+    signal.signal(signal.SIGUSR1, lambda *_: open(sys.argv[1], "w").close())
+    print("detached:", os.getpid(), flush=True)
+    while True:
+        signal.pause()
+os.waitpid(pid, 0)
 `
-	text, isErr := fx.call("exec.run", map[string]any{"exe": "python3", "args": []string{"-c", script}, "async": true})
+	seconds := int(time.Until(wstestutil.WaitDeadline(t)).Seconds()) + 1
+	args := append(prefix, "-c", script, ack, strconv.Itoa(seconds))
+	text, isErr := fx.call("exec.run", map[string]any{"exe": python, "args": args, "async": true})
 	if isErr {
 		t.Fatal(text)
 	}
 	id := lineValue(t, execIDLine, text)
 	var detached int
-	waitExec(t, "the detached child's pid", func() bool {
+	wstestutil.Wait(t, "the detached child's PID", func() (bool, string) {
 		text, _ := fx.call("exec.tail", map[string]any{"exec_id": id})
 		for _, line := range strings.Split(text, "\n") {
-			if pid, err := strconv.Atoi(strings.TrimSpace(line)); err == nil && pid > 1 {
+			value, ok := strings.CutPrefix(strings.TrimSpace(line), "detached: ")
+			if pid, err := strconv.Atoi(value); ok && err == nil && pid > 1 {
 				detached = pid
-				return true
+				return true, line
 			}
 		}
-		return false
+		return false, text
 	})
 	t.Cleanup(func() { _ = syscall.Kill(detached, syscall.SIGKILL) })
-	if text, isErr := fx.call("exec.stop", map[string]any{"exec_id": id}); isErr {
+	if text, isErr := fx.call("exec.stop", map[string]any{"exec_id": id}); isErr || !strings.Contains(text, "status: stopped") {
 		t.Fatalf("stop = %s", text)
 	}
-	time.Sleep(300 * time.Millisecond)
-	if err := syscall.Kill(detached, 0); err != nil {
-		t.Fatalf("the detached process ended with the job (%v): the boundary test expects it outside the group", err)
+	// A zombie can pass kill(pid, 0). Require a response after the job ended.
+	if err := syscall.Kill(detached, syscall.SIGUSR1); err != nil {
+		t.Fatalf("signal detached child after stop: %v", err)
 	}
+	wstestutil.Wait(t, "detached child acknowledges signal after stop", func() (bool, string) {
+		if hostedTestProcessEnded(detached) {
+			t.Fatal("the detached process ended with the job")
+		}
+		_, err := os.Stat(ack)
+		return err == nil, ack
+	})
 }
