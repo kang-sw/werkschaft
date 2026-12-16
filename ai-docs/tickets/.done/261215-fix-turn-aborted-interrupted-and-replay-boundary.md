@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: c80c03482bd3617c
 sage-review-completeness-reviewed: c80c03482bd3617c
+completed: 2026-12-17
 ---
 
 # Settle Aborted Child Turns (TurnAborted) as TurnInterrupted and Resume Replayed Owned Continuation Cuts
@@ -152,3 +153,8 @@ Hosted child turns that abort cleanly (user/system interrupt or cancellation wit
 - ABORT-06. A second graceful restart during Agy `/compact` now matches the outstanding ACP prompt using the running command's `AfterSeq`, including the cancellation line when dispatch precedes `LineEnd`. The reportable task retains its own boundary. Bare and usage-prefixed responses disarm the watchdog, send one restore and produce one final success. Existing fields preserve T0.
 - ABORT-M5 and ABORT-M6. The fake clock advances before rejoin to expose timestamp rewrites. A buffered final reply at `TurnStartSeq` with `Replay=false` stays out of the later result and parent mail.
 - The first broad race run timed out starting Git during idle-nudge fixture setup. That test passed alone. The serial race selection passed in 184.533s and the full non-race wsagent suite passed in 373.076s. Both static guards, native and Windows wsagent vet, gofmt and whitespace checks passed with zero warnings.
+
+
+## Resolution (2026-12-17)
+
+Landed turn_aborted/interrupted settlement and replay-boundary fixes through d3206a5b90eb (Edition 94b765f816ad); R1-R3 full 4-lens review cleared ABORT-01..06 and M1..M6 with T0 intact; R3 edge-case ABORT-07 deferred as tracked follow-up per pref.lead-cut-codex-edgecase-loops.
