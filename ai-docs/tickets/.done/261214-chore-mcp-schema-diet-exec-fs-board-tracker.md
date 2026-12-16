@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 7664949fec8e0f34
 sage-review-design-reviewed: 7664949fec8e0f34
+completed: 2026-12-16
 ---
 
 # MCP Schema Diet Batch 2: Execution, Filesystem, Board, and Tracker (34 Tools)
@@ -102,3 +103,69 @@ Follows cross-child decisions `(60)`–`(74)` and `(76)` recorded in `261214-epi
 - Run `TestToolCatalogTypeScriptSyntax` with `tsc --noEmit` available and `TestToolCatalogTiersAndBudget` for all four (4211) working limits. Record before/after bytes and signed deltas for each fixture, including inputs, returns and briefs. Check (4228) against the base and recheck on integration. Verify accepted and rejected enum examples through both direct calls and `ws/do`, and measure the wire schemas in `ws` and `wsflow`.
 - `ws-toolgen -check` and `go test ./internal/mcp/... ./cmd/ws-toolgen/...` pass with zero tools from `02_execution.d.ts` or `08_board_tracker.d.ts` left in any ratchet allowlist; if Go test files are modified, `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` also pass per `ai-docs/manuals/testing.md`.
 - `### Result` reports before/after wire bytes, `<tool-catalog>` bytes, and `ws/doc` bytes for these 34 tools (noting 0 opaque Tier 1 tools in this batch).
+
+### Result (876a4753c9) - 2026-12-16
+
+Implemented all 34 declarations in `876a4753c9` and repaired caller guidance in `77b6b89c01`. Regenerated the catalog, golden definitions and return-shape baseline. No batch entries remain in any of the three ratchet allowlists. The largest wire definitions measure 1,439 B in ws and 1,443 B in wsflow.
+
+- Preserved all return types. The six filesystem tools and `whiteboard.read_referenced` still default to text and require explicit JSON for structured output. Seven new explicit shapes bring the catalog to 99 shaped tools (64 Go, 35 explicit). Factoring `tracker.query` reduced its shape from 6,329 to 5,967 B with identical TypeScript types.
+- Kept the five open format strings. Only flat `whiteboard.query` status and fields gained exact enum literals. Direct calls still accept scalar fields. Code Mode still requires flat fields arrays and accepts scalar fields within payload. Payload takes precedence over valid flat inputs. As with sibling enums, Code Mode rejects invalid flat literals even when payload is present. The lead confirmed that contradictory invalid arguments are outside the supported T0 contract.
+- Kept wiki search, recovery and Git root selection on the wire for support profiles without `ws/doc`. Corrected the outdated seven-day reference to the 180-day registry window. Verified direct grep text defaults to 100 and an explicit limit can return 101 short matches within 4 KiB.
+
+#### Catalog budgets
+
+Bytes against `a7d95a07ad`. Each cell gives before → after (signed change). This batch owns zero opaque Tier 1 tools. No return projections or budget changes. Recheck the combined fixtures during sequential integration.
+
+Fixture | Briefs | Inputs | Returns | Total | Limit
+---|---:|---:|---:|---:|---:
+Standard lead | 7220→7158 (−62) | 7433→7659 (+226) | 1668→1668 (+0) | 21484→21648 (+164) | 28000
+Full lead | 9113→9051 (−62) | 11760→11986 (+226) | 2212→2212 (+0) | 29568→29732 (+164) | 32500
+Tier 1 lead | 3734→3722 (−12) | 4095→4321 (+226) | 845→845 (+0) | 11151→11365 (+214) | 14000
+Worker Tier 1 | 2473→2473 (+0) | 2135→2135 (+0) | 509→509 (+0) | 6709→6709 (+0) | 8500
+
+#### Per-tool measurements
+
+Before → after in bytes. Wire totals fell from 34,266 to 30,350 in ws and from 34,306 to 30,470 in wsflow. The doc column measures rendered detail. Each isolated `<tool-catalog>` includes its own scaffolding, so those entries cannot be summed to obtain a fixture total.
+
+Tool | ws | wsflow | ws/doc | Isolated catalog
+---|---:|---:|---:|---:
+exec.spawn | 849→865 | 849→865 | 920→1025 | 347→295
+exec.shell | 1418→1418 | 1418→1418 | 1818→1649 | 591→422
+exec.run | 1300→1300 | 1300→1300 | 1638→1547 | 479→388
+exec.locked | 1446→1392 | 1450→1396 | 2235→3846 | 683→662
+exec.stop | 449→449 | 449→449 | 391→459 | 193→188
+exec.tail | 1107→1080 | 1107→1080 | 1166→1214 | 309→273
+exec.list | 234→275 | 234→275 | 165→261 | 150→149
+exec.write | 530→530 | 530→530 | 475→527 | 215→202
+fs.read | 2566→1356 | 2570→1372 | 2727→3017 | 264→273
+fs.grep | 2507→1431 | 2511→1443 | 2793→3271 | 433→433
+fs.glob | 2083→1344 | 2087→1356 | 2182→2360 | 274→259
+fs.list | 1251→1082 | 1255→1094 | 1276→1268 | 220→209
+fs.edit | 1110→1169 | 1110→1177 | 1244→1484 | 307→294
+fs.write | 739→733 | 739→741 | 714→872 | 256→229
+web.fetch | 347→347 | 347→347 | 380→405 | 185→210
+web.research | 739→739 | 739→739 | 789→759 | 219→189
+exec.status | 324→368 | 324→368 | 267→366 | 188→177
+exec.result | 549→530 | 549→530 | 508→580 | 284→239
+exec.abort | 332→332 | 332→332 | 274→338 | 196→185
+exec.raw.tail | 554→554 | 554→554 | 554→618 | 291→273
+exec.raw.read | 614→614 | 614→614 | 649→696 | 293→273
+exec.raw.grep | 886→886 | 886→886 | 965→1045 | 369→362
+whiteboard.update | 372→372 | 376→376 | 405→393 | 202→190
+whiteboard.query | 1388→1409 | 1392→1417 | 2061→4419 | 587→813
+whiteboard.explore | 1082→1158 | 1086→1166 | 1362→1439 | 259→264
+whiteboard.read_referenced | 967→1104 | 967→1112 | 1084→1455 | 233→227
+whiteboard.load | 487→487 | 487→487 | 484→510 | 172→198
+tracker.update | 448→448 | 452→452 | 502→479 | 223→200
+tracker.query | 522→591 | 526→599 | 6987→6660 | 255→223
+wiki.query | 1435→1418 | 1435→1422 | 2286→2456 | 429→408
+wiki.update | 1442→1439 | 1442→1443 | 1845→1986 | 457→452
+tracker.show | 477→473 | 477→473 | 418→504 | 202→206
+tracker.ui | 1896→1296 | 1896→1296 | 2058→1696 | 415→406
+git.search | 1816→1361 | 1816→1361 | 2025→1950 | 365→358
+
+#### Verification
+
+- `ws-toolgen -check`, `tsc --noEmit --strict` for old/new tracker type equality, all 25 focused MCP tests including both catalog TypeScript tests, byte caps, direct and Code Mode parity, and both wait and Windows guards passed with no skips or warnings.
+- Locked `go test -timeout 40m -json ./internal/mcp/... ./cmd/ws-toolgen/...` passed on the repaired head. 6,443 tests and subtests passed, 11 skipped (three Windows, seven opt-in, one compatibility fixture), zero warnings.
+- Full correctness, fit, test and performance review covered `a7d95a07ad..876a4753c9` and `876a4753c9..77b6b89c01`. No Critical or Important findings remain. Three Minor test suggestions concern scalar rationale output, optional scan and paging metadata, and checking the board image block alongside JSON metadata.
