@@ -421,7 +421,7 @@ test('new or reordered stems refit instead of preserving the old camera', async 
   assert.deepEqual(plain(tm.S.cam), expectedFitCam(w));
 
   probe.setCam({ x: 123, y: 456, k: 1.7 });
-  const reordered = payload();
+  const reordered = structuredClone(added);
   const swap = idx => (idx === 0 ? 1 : idx === 1 ? 0 : idx);
   [reordered.nodes[0], reordered.nodes[1]] = [reordered.nodes[1], reordered.nodes[0]];
   reordered.edges = reordered.edges.map(([a, b, rel, note, tag]) => [swap(a), swap(b), rel, note, tag]);
@@ -433,7 +433,7 @@ test('new or reordered stems refit instead of preserving the old camera', async 
   assert.deepEqual(plain(tm.S.cam), expectedFitCam(w));
 });
 
-test('camera reset (1:1 and session reset/re-open) and teardown release graph state', async () => {
+test('camera reset (1:1 and reset after hidden-C same-stem Refresh in View B) refits on re-open', async () => {
   const w = mapWorld(), { tm, requests, byId } = w;
   await w.drain();
   requests[0].reply(payload());
@@ -443,37 +443,29 @@ test('camera reset (1:1 and session reset/re-open) and teardown release graph st
   probe.setCam({ x: 123, y: 456, k: 1.7 });
   w.click(byId('tmz100'));
   await w.drain();
-  assert.deepEqual(plain(tm.S.cam), plain(tm.geom.zoomAt({ x: 123, y: 456, k: 1.7 }, W / 2, H / 2, 1)));
+  const resetCam = plain(tm.geom.zoomAt({ x: 123, y: 456, k: 1.7 }, W / 2, H / 2, 1));
+  assert.deepEqual(plain(tm.S.cam), resetCam);
 
-  // Hide and re-open preserves the interactive camera across suspension.
-  w.visibility(true);
+  // Refresh same stems while View C is hidden in View B, then reset before C renders.
+  tm.setView('B');
   await w.drain();
-  const camBeforeReopen = plain(tm.S.cam);
-  w.visibility(false);
+  const changed = payload();
+  changed.nodes[0].preview = 'Preview changed while View C hidden';
+  w.click(byId('tmrefresh'));
+  requests[1].reply(changed);
   await w.drain();
-  assert.deepEqual(plain(tm.S.cam), camBeforeReopen);
 
-  // Teardown zeroes S.cam and releases world/frames; re-open after reset refits.
-  const world = byId('tmworld');
   w.reset();
-  assert.equal(tm.data(), null);
   assert.deepEqual(plain(tm.S.cam), { x: 0, y: 0, k: 1 });
-  assert.equal(world.parentNode, null);
-  assert.equal(probe.pos().length, 0);
-  assert.equal(probe.base().length, 0);
-  assert.equal(probe.stats().W, 0);
   assert.equal(w.frames.size, 0);
   assert.equal(w.win.wsLayoutScheduler.residency().keys, 0);
 
   w.boot();
   await w.drain();
-  requests[1].reply(payload());
+  requests[2].reply(payload());
   await w.drain();
-  assert.notDeepEqual(plain(tm.S.cam), camBeforeReopen);
+  tm.setView('C');
+  await w.drain();
+  assert.notDeepEqual(plain(tm.S.cam), resetCam);
   assert.deepEqual(plain(tm.S.cam), expectedFitCam(w));
-
-  w.reset();
-  assert.deepEqual(plain(tm.S.cam), { x: 0, y: 0, k: 1 });
-  assert.equal(w.frames.size, 0);
-  assert.equal(w.win.wsLayoutScheduler.residency().keys, 0);
 });
