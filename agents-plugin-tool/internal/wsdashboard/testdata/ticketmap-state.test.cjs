@@ -582,6 +582,46 @@ test('paused selection centering supersedes unfinished Fit on same-stem Refresh'
   assert.notDeepEqual(plain(tm.S.cam), expectedFitCam(w));
 });
 
+for (const preview of ['Preview changed before deferred Enter', null]) {
+  test('deferred Enter supersedes unfinished Fit on Refresh: ' + preview, async () => {
+    const w = await settledGraph(), { tm, byId } = w;
+    assert.equal(tm.graph.key({ key: '0' }), true);
+    await refreshPreview(w, preview, () => {
+      const q = byId('tmq');
+      q.value = 'pruning';
+      q.dispatchEvent({ type: 'input' });
+      w.win.dispatchEvent({ type: 'keydown', key: 'Enter', target: q, preventDefault() {}, stopPropagation() {} });
+    });
+    assert.equal(tm.S.sel, 1);
+    const probe = w.win.__tmapc, [x, y] = probe.pos()[1], { W, H } = probe.stats();
+    assert.deepEqual(plain(tm.S.cam), { k: tm.S.cam.k, x: W / 2 - x * tm.S.cam.k, y: H / 2 - y * tm.S.cam.k });
+    assert.notDeepEqual(plain(tm.S.cam), expectedFitCam(w));
+  });
+}
+
+for (const action of ['tmz100', 'tmzin', 'select']) {
+  test('staged ' + action + ' supersedes interrupted Fit after graph replacement', async () => {
+    const w = await settledGraph(), { tm, byId } = w;
+    const { W, H } = w.win.__tmapc.stats();
+    assert.equal(tm.graph.key({ key: '0' }), true);
+    w.click(byId('tmrefresh'));
+    const changed = payload();
+    changed.nodes[0].preview = 'Replacement staged before ' + action;
+    w.requests[1].reply(changed);
+    if (action === 'select') tm.select(1); else w.click(byId(action));
+    await w.drain();
+    if (action === 'select') {
+      assert.equal(tm.S.sel, 1);
+      const probe = w.win.__tmapc, [x, y] = probe.pos()[1], size = probe.stats();
+      assert.deepEqual(plain(tm.S.cam), { k: tm.S.cam.k, x: size.W / 2 - x * tm.S.cam.k, y: size.H / 2 - y * tm.S.cam.k });
+    } else {
+      const k = action === 'tmz100' ? 1 : tm.geom.clampK(PAN_CAM.k * 1.35);
+      assert.deepEqual(plain(tm.S.cam), plain(tm.geom.zoomAt(PAN_CAM, W / 2, H / 2, k)));
+    }
+    assert.notDeepEqual(plain(tm.S.cam), expectedFitCam(w));
+  });
+}
+
 test('disposal clears unfinished Fit intent before the next session boots', async () => {
   const w = await settledGraph(), { tm, requests, byId } = w;
   assert.equal(tm.graph.key({ key: '0' }), true);

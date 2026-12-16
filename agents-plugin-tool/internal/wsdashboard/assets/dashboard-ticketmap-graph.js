@@ -234,13 +234,10 @@
       G = E = S.ego = viewport = null;
       resumeAnim = resumeTween = null;
       // S.cam is shared. Keep its fit and framed index only for matching stems.
-      if (keepCamera) {
-        if (fitAnim) { pendingFit = true; pendingReset = false; pendingZoom = 1; }
-      } else {
-        fitted = false;
+      if (!keepCamera) {
+        fitted = fitAnim = false;
         autoCam = camFor = null;
       }
-      fitAnim = false;
       lastMode = "";
       W = H = nLabels = nSoup = layoutMs = 0;
       blocks = [];
@@ -603,7 +600,9 @@
       if (animate) animTo(t, undefined, true); else setCam(t);
     }
     function applyCameraRequests() {
-      if (pendingFit) { pendingFit = false; stopCam(); fit(false); }
+      // A replaced layout discards the animation, but newer camera intent can
+      // still cancel its Fit through fitAnim before this publication.
+      if (pendingFit || (fitAnim && !resumeAnim)) { pendingFit = false; stopCam(); fit(false); }
       if (pendingReset) { pendingReset = false; stopCam(); setCam(geo.zoomAt(cam, W / 2, H / 2, 1)); }
       if (pendingZoom !== 1) { animZoom(pendingZoom); pendingZoom = 1; }
     }
