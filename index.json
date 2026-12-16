@@ -466,17 +466,7 @@
       "registered_at": "2026-12-16T12:28:11Z"
     },
     "261216-bug-whiteboard-paired-panel-note-header-row": {
-      "registered_at": "2026-12-16T11:09:22Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-16T18:15:11Z",
-        "impl": {
-          "branch": "impl/develop/poise-poser-venue"
-        }
-      }
+      "registered_at": "2026-12-16T11:09:22Z"
     },
     "261216-bug-wsagent-ephemeral-pool-containment-and-bounds": {
       "registered_at": "2026-12-16T11:09:11Z"
