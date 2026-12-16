@@ -15,6 +15,8 @@ import (
 // It is request-owned and must not be used concurrently.
 type BoardSearch struct {
 	mode, query string
+	fuzzy       *boardSearchQuery
+	jump, bare  string
 	hits        []BoardSearchHit
 	seen        map[boardSearchKey]int
 }
@@ -29,8 +31,19 @@ func boardSearchTrim(s string) string {
 	return strings.TrimFunc(s, func(r rune) bool { return r == '\uFEFF' || (unicode.IsSpace(r) && r != '\u0085') })
 }
 func boardSearchLower(s string) string {
-	// Full default casing preserves ECMAScript expansions and final sigma.
-	return cases.Lower(language.Und).String(s)
+	// ASCII and Korean syllables/Jamo need no contextual or expanding casing.
+	// Leave all other Unicode to full default casing (including final sigma).
+	upper := false
+	for _, r := range s {
+		upper = upper || r >= 'A' && r <= 'Z'
+		if r >= 128 && !(r >= 0xAC00 && r <= 0xD7A3 || r >= 0x1100 && r <= 0x11FF || r >= 0x3130 && r <= 0x318F) {
+			return cases.Lower(language.Und).String(s)
+		}
+	}
+	if !upper {
+		return s
+	}
+	return strings.ToLower(s)
 }
 func boardSearchWeight(kind string, quick bool) float64 {
 	switch kind {
@@ -95,6 +108,9 @@ func (s *BoardSearch) Add(ctx context.Context, row BoardSearchHit) error {
 	if boardSearchWeight(row.Kind, false) == 0 {
 		return nil
 	}
+	if err := s.prepare(ctx); err != nil {
+		return err
+	}
 	key := boardSearchIdentity(row)
 	row.Score = 0
 	row.Indices = nil
@@ -108,7 +124,7 @@ func (s *BoardSearch) Add(ctx context.Context, row BoardSearchHit) error {
 		if row.Kind == "board-item" && row.ID != "" {
 			row.Title = "(" + row.ID + ") " + title
 		}
-		score, indices, ok, err := boardSearchFuzzy(ctx, row.Title, q, false)
+		score, indices, ok, err := s.fuzzy.score(ctx, row.Title, false)
 		if err != nil {
 			return err
 		}
@@ -132,7 +148,7 @@ func (s *BoardSearch) Add(ctx context.Context, row BoardSearchHit) error {
 				}
 				extra = id + " " + title
 			}
-			score, _, ok, err = boardSearchFuzzy(ctx, extra, q, true)
+			score, _, ok, err = s.fuzzy.score(ctx, extra, true)
 			if err != nil {
 				return err
 			}
@@ -152,7 +168,7 @@ func (s *BoardSearch) Add(ctx context.Context, row BoardSearchHit) error {
 		if q != "" {
 			var ok bool
 			var err error
-			score, _, ok, err = boardSearchFuzzy(ctx, row.Title+" "+row.Hint+" "+row.Topic, q, row.Kind == "board-body")
+			score, _, ok, err = s.fuzzy.score(ctx, row.Title+" "+row.Hint+" "+row.Topic, row.Kind == "board-body")
 			if err != nil {
 				return err
 			}
@@ -162,45 +178,13 @@ func (s *BoardSearch) Add(ctx context.Context, row BoardSearchHit) error {
 		}
 		row.Score = boardSearchWeight(row.Kind, false) + score
 	case "jump":
-		stripped := boardSearchLower(q)
-		stripped = strings.TrimPrefix(stripped, "(")
-		stripped = strings.TrimSuffix(stripped, ")")
-		stripped = boardSearchTrim(stripped)
-		bare := boardSearchDigits(stripped)
+		row.Score = s.jumpScore(row)
 		if row.Kind == "board-item" && row.ID != "" {
-			id := boardSearchLower(row.ID)
-			switch {
-			case stripped == "":
-				row.Score = 200
-			case id == stripped || id == bare:
-				row.Score = 1000
-			case strings.HasPrefix(id, stripped) || (bare != "" && strings.HasPrefix(id, bare)):
-				row.Score = 700
-			case bare != "" && strings.Contains(id, bare):
-				row.Score = 400
-			}
 			row.Title = "(" + row.ID + ") " + title
-		} else if (row.Kind == "board-entry" || row.Kind == "board-panel") && (row.Entry != "" || row.Panel != "") {
-			tag := row.Entry
-			if tag == "" {
-				tag = row.Panel
-			}
-			entry, panel := boardSearchLower(tag), boardSearchLower(row.Panel)
-			digits := boardSearchDigits(entry)
-			switch {
-			case stripped == "":
-				if row.Kind == "board-panel" {
-					row.Score = 120
-				}
-			case entry == stripped || (panel != "" && panel == stripped) || (bare != "" && digits == bare):
-				row.Score = 950
-			case strings.HasPrefix(entry, stripped) || (panel != "" && strings.HasPrefix(panel, stripped)) || (bare != "" && strings.HasPrefix(digits, bare)):
-				row.Score = 620
-			case strings.Contains(entry, stripped) || (bare != "" && strings.Contains(digits, bare)):
-				row.Score = 320
-			}
+		} else if row.Title == "" && (row.Kind == "board-entry" || row.Kind == "board-panel") {
+			row.Title = row.Entry
 			if row.Title == "" {
-				row.Title = tag
+				row.Title = row.Panel
 			}
 		}
 		if row.Score <= 0 {
@@ -219,6 +203,45 @@ func (s *BoardSearch) Add(ctx context.Context, row BoardSearchHit) error {
 		s.hits = append(s.hits, row)
 	}
 	return nil
+}
+
+// jumpScore depends only on identities, so misses can skip text rendering.
+func (s *BoardSearch) jumpScore(row BoardSearchHit) float64 {
+	stripped, bare := s.jump, s.bare
+	row.Score = 0
+	if row.Kind == "board-item" && row.ID != "" {
+		id := boardSearchLower(row.ID)
+		switch {
+		case stripped == "":
+			row.Score = 200
+		case id == stripped || id == bare:
+			row.Score = 1000
+		case strings.HasPrefix(id, stripped) || (bare != "" && strings.HasPrefix(id, bare)):
+			row.Score = 700
+		case bare != "" && strings.Contains(id, bare):
+			row.Score = 400
+		}
+	} else if (row.Kind == "board-entry" || row.Kind == "board-panel") && (row.Entry != "" || row.Panel != "") {
+		tag := row.Entry
+		if tag == "" {
+			tag = row.Panel
+		}
+		entry, panel := boardSearchLower(tag), boardSearchLower(row.Panel)
+		digits := boardSearchDigits(entry)
+		switch {
+		case stripped == "":
+			if row.Kind == "board-panel" {
+				row.Score = 120
+			}
+		case entry == stripped || (panel != "" && panel == stripped) || (bare != "" && digits == bare):
+			row.Score = 950
+		case strings.HasPrefix(entry, stripped) || (panel != "" && strings.HasPrefix(panel, stripped)) || (bare != "" && strings.HasPrefix(digits, bare)):
+			row.Score = 620
+		case strings.Contains(entry, stripped) || (bare != "" && strings.Contains(digits, bare)):
+			row.Score = 320
+		}
+	}
+	return row.Score
 }
 func boardSearchDigits(s string) string {
 	if strings.HasPrefix(s, "e") || strings.HasPrefix(s, "p") {
@@ -286,24 +309,36 @@ func (s *BoardSearch) Results(ctx context.Context) ([]BoardSearchHit, error) {
 func boardSearchBoundary(c uint16) bool {
 	return strings.ContainsRune("/_.:(-", rune(c)) || c == 0xFEFF || (unicode.IsSpace(rune(c)) && c != 0x85)
 }
-func boardSearchFuzzy(ctx context.Context, text, query string, compact bool) (float64, []int, bool, error) {
+
+type boardSearchQuery struct {
+	units  []uint16
+	prefix []int
+}
+
+func (s *BoardSearch) prepare(ctx context.Context) error {
+	if s.fuzzy != nil {
+		return ctx.Err()
+	}
+	q, err := newBoardSearchQuery(ctx, s.query)
+	if err != nil {
+		return err
+	}
+	s.fuzzy = q
+	s.jump = boardSearchTrim(strings.TrimSuffix(strings.TrimPrefix(boardSearchLower(s.query), "("), ")"))
+	s.bare = boardSearchDigits(s.jump)
+	return ctx.Err()
+}
+func newBoardSearchQuery(ctx context.Context, query string) (*boardSearchQuery, error) {
 	if err := ctx.Err(); err != nil {
-		return 0, nil, false, err
+		return nil, err
 	}
-	q := utf16.Encode([]rune(boardSearchLower(boardSearchTrim(query))))
-	lower := utf16.Encode([]rune(boardSearchLower(text)))
-	if len(q) == 0 {
-		return 0, []int{}, true, nil
-	}
-	if len(lower) == 0 {
-		return 0, nil, false, nil
-	}
-	// Exact substring matching is linear even for long repetitive bodies.
+	lower := boardSearchLower(boardSearchTrim(query))
+	q := utf16.Encode([]rune(lower))
 	prefix := make([]int, len(q))
 	for i, j := 1, 0; i < len(q); i++ {
 		if i%256 == 0 {
 			if err := ctx.Err(); err != nil {
-				return 0, nil, false, err
+				return nil, err
 			}
 		}
 		for j > 0 && q[i] != q[j] {
@@ -314,6 +349,39 @@ func boardSearchFuzzy(ctx context.Context, text, query string, compact bool) (fl
 		}
 		prefix[i] = j
 	}
+	return &boardSearchQuery{q, prefix}, ctx.Err()
+}
+func boardSearchFuzzy(ctx context.Context, text, query string, compact bool) (float64, []int, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, nil, false, err
+	}
+	q, err := newBoardSearchQuery(ctx, query)
+	if err != nil {
+		return 0, nil, false, err
+	}
+	return q.score(ctx, text, compact)
+}
+func (query *boardSearchQuery) score(ctx context.Context, text string, compact bool) (float64, []int, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, nil, false, err
+	}
+	q, prefix := query.units, query.prefix
+	if len(q) == 0 {
+		return 0, []int{}, true, nil
+	}
+	lowerText := boardSearchLower(text)
+	// A BMP first unit must occur in any exact or subsequence match. Reject
+	// common Korean misses before allocating a UTF-16 copy of the whole body.
+	if q[0] < 0xD800 || q[0] > 0xDFFF {
+		if !strings.ContainsRune(lowerText, rune(q[0])) {
+			return 0, nil, false, ctx.Err()
+		}
+	}
+	lower := utf16.Encode([]rune(lowerText))
+	if len(lower) == 0 {
+		return 0, nil, false, nil
+	}
+
 	for i, j := 0, 0; i < len(lower); i++ {
 		if i%256 == 0 {
 			if err := ctx.Err(); err != nil {

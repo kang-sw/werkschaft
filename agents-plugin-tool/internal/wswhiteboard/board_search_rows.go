@@ -3,7 +3,9 @@ package wswhiteboard
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 )
 
@@ -117,13 +119,15 @@ func (b *BoardDB) boardSearchEntriesLocked(ctx context.Context, topicIndex, befo
 	}
 	// Never ask SQLite to measure or materialize a resident panel's large body.
 	// Only missing rows participate in the length and payload queries.
+	// octet_length reads stored byte counts without materializing overflow bodies
+	// for candidates that the byte budget will leave to a later batch.
 	lengths := map[int]int{}
 	placeholders := func(n int) string { return strings.TrimSuffix(strings.Repeat("?,", n), ",") }
 	if len(cold) > 0 {
 		if err = ctx.Err(); err != nil {
 			return nil, err
 		}
-		rows, err = b.db.Query("SELECT e.entry_seq,length(CAST(e.entry_json AS BLOB))+coalesce(length(CAST(p.body AS BLOB)),0) FROM entries e LEFT JOIN panels p ON p.entry_id=e.entry_id WHERE e.entry_seq IN ("+placeholders(len(cold))+")", cold...)
+		rows, err = b.db.Query("SELECT e.entry_seq,octet_length(e.entry_json)+coalesce(octet_length(p.body),0) FROM entries e LEFT JOIN panels p ON p.entry_id=e.entry_id WHERE e.entry_seq IN ("+placeholders(len(cold))+")", cold...)
 		if err != nil {
 			return nil, err
 		}
@@ -215,7 +219,30 @@ func (b *BoardDB) boardSearchEntriesLocked(ctx context.Context, topicIndex, befo
 
 func (row boardSearchEntry) decode() (Entry, error) {
 	if row.data != nil {
-		return decodeBoardEntry(row.data, row.body)
+		// Search reads immutable source but never round-trips it. Avoid Entry's
+		// retention decoder (and its second full unknown-field unmarshal).
+		// Keep ItemID, Text and BoardNotice for all renderableEntry filters.
+		var projected struct {
+			ID          string          `json:"id"`
+			Kind        string          `json:"kind"`
+			PanelID     string          `json:"panel_id"`
+			ItemID      int             `json:"item_id"`
+			Recap       string          `json:"recap"`
+			Text        string          `json:"text"`
+			At          string          `json:"at"`
+			BoardNotice json.RawMessage `json:"board_notice"`
+		}
+		if err := json.Unmarshal(row.data, &projected); err != nil {
+			return Entry{}, err
+		}
+		e := Entry{ID: projected.ID, Kind: projected.Kind, PanelID: projected.PanelID, ItemID: projected.ItemID, Recap: projected.Recap, Text: projected.Text, At: projected.At, BoardNotice: projected.BoardNotice}
+		if e.Kind == EntryPanel {
+			if !row.body.Valid {
+				return e, fmt.Errorf("whiteboard board DB panel %s: body missing", e.ID)
+			}
+			e.Text = row.body.String
+		}
+		return e, nil
 	}
 	return row.entry, nil
 }

@@ -27,6 +27,15 @@ func newBoardSearchText() *boardSearchTextRenderer {
 }
 
 func (r *boardSearchTextRenderer) add(ctx context.Context, search *BoardSearch, hit BoardSearchHit) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := search.prepare(ctx); err != nil {
+		return err
+	}
+	if search.mode == "jump" && search.jumpScore(hit) <= 0 {
+		return nil
+	}
 	var err error
 	hit.Title, err = r.plain(ctx, hit.Title)
 	if err != nil {
