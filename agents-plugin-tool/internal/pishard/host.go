@@ -29,6 +29,7 @@ func New(native wsholdergo.Starter, neutralDir string, _ io.Writer) wsholdergo.S
 		stopping:   make(chan struct{}),
 		drained:    make(chan struct{}),
 		killDone:   make(chan struct{}),
+		retryKill:  make(chan struct{}, 1),
 		joined:     make(chan struct{}),
 	}
 }
@@ -48,11 +49,15 @@ type Host struct {
 	proc                      wsholdergo.Process
 	profile                   [32]byte
 	children                  map[string]*virtualProcess
+	live, overdue             int             // Exclude tombstones. Overdue children still own SDK sessions.
+	localExits                []chan struct{} // unsent cancellations during drain
 	ready                     []*virtualProcess
 	wake                      chan struct{}
 	stopping, drained, joined chan struct{}
 	killDone                  chan struct{}
-	killErr                   error
+	retryKill                 chan struct{}
+	killMu                    sync.Mutex
+	killed                    bool // under killMu
 	cleanup                   *closeAttempt
 }
 
@@ -119,6 +124,7 @@ func (h *Host) Start(ctx context.Context, spec wsholdergo.SpawnSpec) (wsholdergo
 	}
 	p := newProcess(h, spec.ChildID)
 	h.children[p.id] = p
+	h.live++
 	return p, nil
 }
 
@@ -266,11 +272,24 @@ func (h *Host) stop(failed bool) {
 		h.mu.Unlock()
 		return
 	}
-	h.closed = true
-	close(h.stopping)
+	h.stopLocked()
 	failed = failed || h.fenced
 	h.mu.Unlock()
 	h.notifyDrain(failed)
+}
+
+func (h *Host) stopLocked() {
+	h.closed = true
+	close(h.stopping)
+}
+
+// The holder calls CloseHost only after every virtual Wait completes.
+// When only overdue sessions remain, we must initiate teardown ourselves.
+// The first close expiry owns the drain notification, even if we stop here.
+func (h *Host) stopIfOverdueLocked() {
+	if !h.closed && h.overdue > 0 && h.live == h.overdue {
+		h.stopLocked()
+	}
 }
 
 func (h *Host) notifyDrain(failed bool) {
@@ -281,7 +300,13 @@ func (h *Host) notifyDrain(failed bool) {
 		if failed && drain != nil {
 			drain()
 		}
+		h.mu.Lock()
 		close(h.drained)
+		for _, done := range h.localExits {
+			close(done)
+		}
+		h.localExits = nil
+		h.mu.Unlock()
 	})
 }
 
@@ -289,9 +314,11 @@ func (h *Host) run(proc wsholdergo.Process) {
 	var workers sync.WaitGroup
 	workers.Add(4)
 	outputDone := make(chan struct{})
+	waited := make(chan struct{})
 	go func() {
 		defer workers.Done()
 		_ = proc.Wait()
+		close(waited)
 		h.stop(true)
 		if f, ok := proc.(wsholdergo.ProcessOutputFinisher); ok {
 			f.FinishOutput()
@@ -314,14 +341,35 @@ func (h *Host) run(proc wsholdergo.Process) {
 	<-h.stopping
 	// Signal before closing stdin. On Windows Close can wait for a
 	// pending pipe write to return. Keep that wait off virtual exits.
-	workers.Add(1)
+	workers.Add(2)
 	go func() {
 		defer workers.Done()
-		h.killErr = proc.SignalTree("KILL")
+		err := h.kill(proc)
 		close(h.killDone)
+		// A failed signal can strand a draining shard with no attached
+		// client. Keep one retry loop, also woken by a repeated Stop.
+		for delay := time.Second; err != nil; delay = min(2*delay, 30*time.Second) {
+			timer := time.NewTimer(delay)
+			select {
+			case <-waited:
+				timer.Stop()
+				return
+			case <-h.retryKill:
+				timer.Stop()
+			case <-timer.C:
+			}
+			err = h.kill(proc)
+		}
+	}()
+	go func() {
+		defer workers.Done()
+		<-h.killDone
 		_ = proc.Stdin().Close()
 	}()
 	<-h.drained
+	// A broken pipe or even a successful signal is not proof of exit.
+	// Leave the reader running for any final SDK disposal confirmations.
+	<-waited
 	cutoff := time.NewTimer(2 * time.Second)
 	select {
 	case <-outputDone:
@@ -340,6 +388,19 @@ func (h *Host) run(proc wsholdergo.Process) {
 	_ = proc.Stderr().Close()
 	workers.Wait()
 	close(h.joined)
+}
+
+// Serialize automatic and CloseHost retries independently of virtual I/O.
+// Signal even after root exit to reach any remaining descendants.
+func (h *Host) kill(proc wsholdergo.Process) error {
+	h.killMu.Lock()
+	defer h.killMu.Unlock()
+	if h.killed {
+		return nil
+	}
+	err := proc.SignalTree("KILL")
+	h.killed = err == nil
+	return err
 }
 
 type closeAttempt struct {
@@ -381,12 +442,7 @@ func (h *Host) cleanupHost(a *closeAttempt, starting <-chan struct{}) {
 		<-h.killDone
 		// A failed signal may leave Wait blocked. Allow cleanup retries
 		// without launching a second waiter or joining a live tree.
-		if h.killErr != nil {
-			h.killErr = proc.SignalTree("KILL")
-		}
-		if h.killErr != nil {
-			a.err = h.killErr
-		} else {
+		if a.err = h.kill(proc); a.err == nil {
 			<-h.joined
 			a.err = proc.Close()
 		}

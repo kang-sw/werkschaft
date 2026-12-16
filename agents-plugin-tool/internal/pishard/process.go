@@ -32,6 +32,7 @@ type virtualProcess struct {
 	opened     bool
 	sent       bool
 	closing    *time.Timer
+	overdue    bool
 	canceled   chan struct{}
 	space      chan struct{}
 }
@@ -68,18 +69,31 @@ func (p *virtualProcess) Close() error {
 	p.stdin.writeMu.Lock()
 	p.stdin.partial = nil
 	p.stdin.writeMu.Unlock()
-	_ = p.stdout.Close()
-	_ = p.stderr.Close()
-	return nil
+	select {
+	case <-p.done:
+		_ = p.stdout.Close()
+		_ = p.stderr.Close()
+		return nil
+	default:
+		return errors.New("pishard: session cleanup pending")
+	}
 }
 
 func (p *virtualProcess) stop(exit wsholdergo.ExitStatus) {
 	h := p.host
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if !h.closed && h.children[p.id] == p {
-		p.stopLocked(exit)
+	if h.children[p.id] != p {
+		return
 	}
+	if h.closed {
+		select {
+		case h.retryKill <- struct{}{}:
+		default:
+		}
+		return
+	}
+	p.stopLocked(exit)
 }
 
 // Keep the reservation active until the SDK has disposed the session.
@@ -110,42 +124,53 @@ func (p *virtualProcess) stopLocked(exit wsholdergo.ExitStatus) {
 func (p *virtualProcess) closeExpired() {
 	h := p.host
 	h.mu.Lock()
-	if h.closed || h.children[p.id] != p {
+	if h.closed || h.children[p.id] != p || p.overdue {
 		h.mu.Unlock()
 		return
 	}
+	// Keep the child and any undelivered close until the SDK confirms
+	// disposal or native Wait returns. A healthy sibling may still use I/O.
+	p.overdue = true
+	h.overdue++
 	h.fenced = true
+	h.stopIfOverdueLocked()
 	h.mu.Unlock()
 	h.notifyDrain(true)
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if !h.closed && h.children[p.id] == p {
-		p.exit.Code = -1
-		p.exit.Reason = "close_unconfirmed"
-		p.finishLocked(p.exit)
-	}
 }
 
 // Keep a tombstone until this bounded-lifetime host retires. Late frames
 // from an asynchronously closing session can never reach another child.
 func (p *virtualProcess) finishLocked(exit wsholdergo.ExitStatus) {
-	p.host.children[p.id] = nil
+	h := p.host
+	h.children[p.id] = nil
+	h.live--
+	if p.overdue {
+		h.overdue--
+	}
+	h.stopIfOverdueLocked()
 	if p.closing != nil {
 		p.closing.Stop()
-		if p.exit.Code != 0 || exit.Code == 0 {
+		if exit.Reason == "" && (p.exit.Code != 0 || exit.Code == 0) {
 			exit = p.exit
 		}
 	} else {
 		close(p.canceled)
 	}
-	// If the pipe recovers after the deadline, still send the close.
-	if exit.Reason != "close_unconfirmed" {
-		p.input = nil
-	}
+	p.input = nil
 	p.inputBytes = 0
 	p.exit = exit
 	p.stdout.finish()
 	p.stderr.finish()
+	if !p.sent && h.fenced {
+		// Cancel queued opens immediately, even inside a drain callback.
+		// Only publication of the local exit must wait for drain.
+		select {
+		case <-h.drained:
+		default:
+			h.localExits = append(h.localExits, p.done)
+			return
+		}
+	}
 	close(p.done)
 }
 
@@ -167,6 +192,8 @@ func (s *childInput) Write(data []byte) (int, error) {
 	for len(data) > 0 {
 		select {
 		case <-s.proc.canceled:
+			return n, io.ErrClosedPipe
+		case <-s.proc.host.stopping:
 			return n, io.ErrClosedPipe
 		default:
 		}

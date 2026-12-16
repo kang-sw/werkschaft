@@ -23,16 +23,16 @@ import (
 // Synchronous pipes let the test withhold reads, delimit partial writes,
 // and acknowledge a close independently of the native process lifetime.
 type muxFixture struct {
-	host                       *Host
-	launch                     wsholdergo.SpawnSpec
-	diag                       bytes.Buffer
-	stdin, stdout, stderr      net.Conn
-	input, output, diagnostics net.Conn
-	frames                     *json.Decoder
-	exited                     chan struct{}
-	finish                     sync.Once
-	waits, kills, closes       atomic.Int32
-	failKill, failClose        atomic.Bool
+	host                          *Host
+	launch                        wsholdergo.SpawnSpec
+	diag                          bytes.Buffer
+	stdin, stdout, stderr         net.Conn
+	input, output, diagnostics    net.Conn
+	frames                        *json.Decoder
+	exited                        chan struct{}
+	finish                        sync.Once
+	waits, kills, closes          atomic.Int32
+	failKill, failClose, holdKill atomic.Bool
 }
 
 func newMux(t *testing.T) *muxFixture {
@@ -87,7 +87,9 @@ func (f *muxFixture) SignalTree(signal string) error {
 	if signal != "KILL" || f.failKill.Load() {
 		return errors.New("kill failed")
 	}
-	f.end()
+	if !f.holdKill.Load() {
+		f.end()
+	}
 	return nil
 }
 func (f *muxFixture) Close() error {
@@ -257,6 +259,20 @@ func TestMuxSlowReaderOnlyClosesOverflowingChild(t *testing.T) {
 	}
 }
 
+func requireMuxPending(t *testing.T, p *virtualProcess) {
+	t.Helper()
+	p.host.mu.Lock()
+	defer p.host.mu.Unlock()
+	if p.host.children[p.id] != p {
+		t.Fatalf("lost pending child %s", p.id)
+	}
+	select {
+	case <-p.done:
+		t.Fatalf("%s exited without confirmation", p.id)
+	default:
+	}
+}
+
 func TestMuxBlockedInputClose(t *testing.T) {
 	f := newMux(t)
 	p := f.start(t, "a")
@@ -278,14 +294,50 @@ func TestMuxBlockedInputClose(t *testing.T) {
 		defer f.host.mu.Unlock()
 		return p.sent && len(p.input) == maxInputs, fmt.Sprintf("sent=%t queued=%d", p.sent, len(p.input))
 	})
+	local := f.start(t, "local")
+	writeMux(t, local.Stdin(), "never sent\n")
+	if err := local.Close(); err != nil || muxExit(t, local).Code != 0 {
+		t.Fatalf("cancel queued open: %v", err)
+	}
+	during := f.start(t, "during-drain")
+	writeMux(t, during.Stdin(), "also never sent\n")
+	entered, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	f.host.SetDrain(func() { close(entered); <-release })
 	writeMux(t, peer.Stdin(), "second\n")
-	if e := p.Close(); e != nil {
-		t.Fatal(e)
+	if p.Close() == nil {
+		t.Fatal("close succeeded before delivery")
 	}
 	wstestutil.WaitSignal(t, "close interrupts blocked writer", done)
 	if n != len("open\n")+maxInputs*2 || !errors.Is(err, io.ErrClosedPipe) {
 		t.Fatalf("blocked write=%d err=%v", n, err)
 	}
+	wstestutil.WaitSignal(t, "undelivered close fenced admission", entered)
+	canceled := make(chan struct{})
+	var closeErr error
+	go func() {
+		closeErr = during.Close()
+		close(canceled)
+	}()
+	t.Cleanup(func() { wstestutil.WaitSignal(t, "local close joined", canceled) })
+	wstestutil.WaitSignal(t, "unsent cancellation independent of drain callback", canceled)
+	if closeErr == nil {
+		t.Fatal("local close completed before drain")
+	}
+	select {
+	case <-during.done:
+		t.Fatal("local exit bypassed drain")
+	default:
+	}
+	unblock()
+	if got := muxExit(t, during); got.Code != 0 {
+		t.Fatalf("unsent cancellation exit=%+v", got)
+	}
+	if p.Close() == nil {
+		t.Fatal("close succeeded after expiry without disposal")
+	}
+	requireMuxPending(t, p)
 	f.expect(t, "a", "open", "open")
 	f.expect(t, "a", "close", "")
 	f.expect(t, "b", "open", "second")
@@ -293,10 +345,87 @@ func TestMuxBlockedInputClose(t *testing.T) {
 	if got := muxExit(t, p); got.Code != 0 || f.kills.Load() != 0 {
 		t.Fatalf("close exit=%+v", got)
 	}
+	if err := p.Close(); err != nil {
+		t.Fatalf("close after confirmed disposal: %v", err)
+	}
+}
+
+func TestMuxOverdueTeardown(t *testing.T) {
+	for _, scenario := range []string{"alone", "last-peer-exits", "all-overdue"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := newMux(t)
+			var drains atomic.Int32
+			f.host.SetDrain(func() { drains.Add(1) })
+			f.holdKill.Store(true)
+			a := f.start(t, "a")
+			writeMux(t, a.Stdin(), "open\n")
+			f.expect(t, "a", "open", "open")
+			var b *virtualProcess
+			if scenario != "alone" {
+				b = f.start(t, "b")
+				writeMux(t, b.Stdin(), "open\n")
+				f.expect(t, "b", "open", "open")
+			}
+			expire := func(p *virtualProcess) {
+				t.Helper()
+				if err := p.Stdin().Close(); err != nil {
+					t.Fatal(err)
+				}
+				f.expect(t, p.id, "close", "")
+				p.closeExpired()
+				requireMuxPending(t, p)
+			}
+			expire(a)
+			switch scenario {
+			case "last-peer-exits":
+				writeMux(t, b.Stdin(), "still here\n")
+				f.expect(t, "b", "stdin", "still here")
+				writeMux(t, f.output, `{"vchild":"b","stream":"exit","code":0}`+"\n")
+				if got := muxExit(t, b); got.Code != 0 {
+					t.Fatalf("peer exit=%+v", got)
+				}
+			case "all-overdue":
+				expire(b)
+			}
+			wstestutil.WaitSignal(t, "physical kill accepted", f.host.killDone)
+			if drains.Load() != 1 || f.kills.Load() != 1 || a.Close() == nil {
+				t.Fatalf("before native exit: drains=%d kills=%d", drains.Load(), f.kills.Load())
+			}
+			requireMuxPending(t, a)
+			f.end()
+			if got := muxExit(t, a); got.Reason != "host_exited" {
+				t.Fatalf("unconfirmed child exit=%+v", got)
+			}
+			if scenario == "all-overdue" {
+				if got := muxExit(t, b); got.Reason != "host_exited" {
+					t.Fatalf("second overdue exit=%+v", got)
+				}
+			}
+		})
+	}
+}
+
+func TestMuxFailedSignalRetriesWithoutClient(t *testing.T) {
+	f := newMux(t)
+	f.failKill.Store(true)
+	p := f.start(t, "a")
+	writeMux(t, p.Stdin(), "open\n")
+	f.expect(t, "a", "open", "open")
+	if err := p.SignalTree("KILL"); err != nil {
+		t.Fatal(err)
+	}
+	f.expect(t, "a", "close", "")
+	p.closeExpired()
+	wstestutil.WaitSignal(t, "first signal failed", f.host.killDone)
+	requireMuxPending(t, p)
+	f.failKill.Store(false)
+	if got := muxExit(t, p); got.Reason != "host_exited" || f.kills.Load() < 2 || f.waits.Load() != 1 {
+		t.Fatalf("exit=%+v kills=%d waits=%d", got, f.kills.Load(), f.waits.Load())
+	}
 }
 
 func TestMuxFailureDrainsBeforeExitsAndRetriesCleanup(t *testing.T) {
-	for _, failure := range []string{"root", "malformed", "unknown"} {
+	for _, failure := range []string{"root", "eof", "malformed", "unknown"} {
 		t.Run(failure, func(t *testing.T) {
 			f := newMux(t)
 			entered, release := make(chan struct{}), make(chan struct{})
@@ -308,6 +437,8 @@ func TestMuxFailureDrainsBeforeExitsAndRetriesCleanup(t *testing.T) {
 			switch failure {
 			case "root":
 				f.end()
+			case "eof":
+				f.output.Close()
 			case "malformed":
 				writeMux(t, f.output, "private-invalid-frame\n")
 			case "unknown":
@@ -328,13 +459,24 @@ func TestMuxFailureDrainsBeforeExitsAndRetriesCleanup(t *testing.T) {
 			default:
 			}
 			unblock()
+			if f.host.CloseHost() == nil || f.closes.Load() != 0 {
+				t.Fatal("lost ownership on failed kill")
+			}
+			if failure != "root" {
+				requireMuxPending(t, a)
+				requireMuxPending(t, b)
+				if a.Close() == nil {
+					t.Fatal("virtual Close succeeded while the host was still alive")
+				}
+				f.failKill.Store(false)
+				if err := b.SignalTree("KILL"); err != nil {
+					t.Fatal(err)
+				}
+			}
 			for _, p := range []*virtualProcess{a, b} {
 				if got := muxExit(t, p); got.Reason != "host_exited" || got.Code != -1 {
 					t.Fatalf("exit=%+v", got)
 				}
-			}
-			if f.host.CloseHost() == nil || f.closes.Load() != 0 {
-				t.Fatal("lost ownership on failed kill")
 			}
 			f.failKill.Store(false)
 			f.failClose.Store(true)

@@ -325,12 +325,28 @@ func TestHolderPiShardDispatchReplayAndDisposal(t *testing.T) {
 	}
 
 	signal("stalled")
-	if ev := next("stalled", "exit", ""); ev.Exit == nil || ev.Exit.Reason != "close_unconfirmed" {
-		t.Fatal("missing unconfirmed-close exit")
+	// Stop's TERM and KILL budgets both expire without SDK disposal. The
+	// original attachment must remain live and retryable behind the fence.
+	err = client.Stop(ctx, ids["stalled"], epochs["stalled"])
+	var wire *wsholdergo.Error
+	if !errors.As(err, &wire) || wire.Code != "cleanup_pending" {
+		t.Fatalf("unconfirmed stop: %v", err)
+	}
+	st, err := client.Status(ctx, ids["stalled"])
+	if err != nil || st.Exit != nil || st.PID != pid || st.State == "exited" {
+		t.Fatalf("unconfirmed child state=%q pid=%d exit=%v err=%v", st.State, st.PID, st.Exit, err)
 	}
 	refuse("draining")
 	send(`{"type":"get_state"}`)
 	next("peer", "output", "state-peer")
+	send("release")
+	if ev := next("stalled", "exit", ""); ev.Exit == nil || ev.Exit.Signal != "KILL" || ev.Exit.Reason != "" {
+		t.Fatal("missing late disposal confirmation")
+	}
+	if err := client.Stop(ctx, ids["stalled"], epochs["stalled"]); err != nil {
+		t.Fatalf("retry stop after disposal: %v", err)
+	}
+	refuse("draining")
 	if _, err := client.Stdin(ctx, ids["peer"], epochs["peer"], nil, true); err != nil {
 		t.Fatal(err)
 	}
