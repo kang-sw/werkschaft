@@ -554,7 +554,17 @@
       "registered_at": "2026-12-15T15:36:41Z"
     },
     "261216-feat-whiteboard-item-right-gutter": {
-      "registered_at": "2026-12-16T02:57:44Z"
+      "registered_at": "2026-12-16T02:57:44Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-16T03:39:08Z",
+        "impl": {
+          "branch": "impl/develop/blog-class-usher"
+        }
+      }
     },
     "261216-refactor-convo-scroll-read-write-phase-split": {
       "registered_at": "2026-12-16T00:40:15Z"
