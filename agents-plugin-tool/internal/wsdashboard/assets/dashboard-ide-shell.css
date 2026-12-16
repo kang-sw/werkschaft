@@ -903,7 +903,6 @@ dialog.pv-rc-layer.wcam-layer {
   background: var(--wb-bg);
   color: var(--wb-fg);
   outline: none;
-  -webkit-app-region: no-drag;
 }
 .wcam-layer .bpc-pop { cursor: default; user-select: text; }
 .wcam-layer .wcam-feedback { color: var(--wb-warn-ink); font-weight: 600; }
