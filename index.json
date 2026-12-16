@@ -454,17 +454,7 @@
       "registered_at": "2026-12-16T07:57:30Z"
     },
     "261216-bug-desktop-capture-overlay-outer-shell-top-layer": {
-      "registered_at": "2026-12-16T11:09:28Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-16T18:14:20Z",
-        "impl": {
-          "branch": "impl/develop/empty-cider-pox"
-        }
-      }
+      "registered_at": "2026-12-16T11:09:28Z"
     },
     "261216-bug-electron-reload-will-prevent-unload-and-draft-guard": {
       "registered_at": "2026-12-16T12:53:01Z"
