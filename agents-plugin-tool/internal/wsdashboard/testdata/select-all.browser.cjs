@@ -63,6 +63,85 @@ const [base, shots] = process.argv.slice(2);
     assert.equal(await selected(tab), '', 'outer rail never selects the page');
     await tab.keyboard.press('Escape');
 
+
+    // Open rows retain native label activation while selecting their box-less text.
+    async function openRows(width) {
+      await tab.setViewportSize({ width, height: 900 });
+      await frame.locator('.dgrid').evaluate(el => el.setAttribute('data-tab', 'board'));
+      for (const id of [2, 3, 4, 5]) {
+        const row = '#item-' + id, box = frame.locator(row + ' input[type=checkbox]');
+        for (const band of ['.head', '.item-body']) {
+          await clear(frame);
+          const before = await box.isChecked();
+          await frame.locator(row + ' ' + band).click({ position: { x: 12, y: 10 } });
+          assert.equal(await box.isChecked(), !before, row + band + ': native label toggles');
+          console.log('open-row focus', width, row, band, await frame.evaluate(() => ({
+            tag: document.activeElement.tagName, type: document.activeElement.type
+          })));
+          await key('Control');
+          await assertScope(frame, row + ' .atext', false);
+          await box.evaluate((el, checked) => { el.checked = checked; el.dispatchEvent(new Event('change', { bubbles: true })); }, before);
+        }
+        const geometry = await frame.locator(row).evaluate(el => {
+          const rect = selector => el.querySelector(selector).getBoundingClientRect();
+          const body = rect('.item-body'), actions = rect('.item-actions'), head = rect('.head');
+          return { right: body.right - actions.right, below: body.top - Math.max(actions.bottom, head.bottom) };
+        });
+        assert.ok(Math.abs(geometry.right) <= 2, row + ': body reaches actions right edge ' + JSON.stringify(geometry));
+        assert.ok(geometry.below >= -1, row + ': body below header and actions');
+        const before = await box.isChecked();
+        // Prevent navigation only; native label default behavior remains intact.
+        await frame.locator(row + ' .links a').first().evaluate(el => el.addEventListener('click', e => e.preventDefault(), { once: true }));
+        await frame.locator(row + ' .links a').first().click();
+        assert.equal(await box.isChecked(), before, row + ': link does not toggle');
+        await frame.locator(row + ' .note-toggle').click();
+        assert.equal(await box.isChecked(), before, row + ': action does not toggle');
+        await tab.keyboard.press('Escape');
+      }
+      // Fill the production pill slot without coupling selection to popup persistence.
+      const pill = frame.locator('#item-5 > .bpc-pill-slot');
+      await pill.evaluate(el => { el.textContent = 'Pending row note'; });
+      const span = await pill.evaluate(el => {
+        const a = el.getBoundingClientRect(), row = el.parentElement;
+        const body = row.querySelector('.item-body').getBoundingClientRect();
+        const actions = row.querySelector('.item-actions').getBoundingClientRect();
+        const bounds = row.getBoundingClientRect(), style = getComputedStyle(el);
+        return { below: a.top - body.bottom, left: a.left - bounds.left,
+          right: a.right - actions.right, start: style.gridColumnStart, end: style.gridColumnEnd };
+      });
+      assert.equal(span.start, '1', 'pill starts at first grid column');
+      assert.equal(span.end, '-1', 'pill spans through last grid column');
+      assert.ok(span.below >= -1, 'pill follows body');
+      assert.ok(span.left >= 30 && span.left <= 44, 'pill preserves text inset');
+      assert.ok(Math.abs(span.right) <= 4, 'pill reaches actions right edge: ' + JSON.stringify(span));
+      await frame.locator('#item-2').scrollIntoViewIfNeeded();
+      await shot('open-rows-light-' + width);
+      await frame.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
+      await shot('open-rows-dark-' + width);
+      await frame.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
+      await pill.evaluate(el => { el.textContent = ''; });
+    }
+    const originalTab = await frame.locator('.dgrid').getAttribute('data-tab');
+    await openRows(1280);
+    await openRows(640);
+    await tab.setViewportSize({ width: 1280, height: 900 });
+    await clear(frame);
+    const hiddenBoxState = await frame.locator('#item-2 input').isChecked();
+    await frame.locator('#item-2 .head').click({ position: { x: 12, y: 10 } });
+    await frame.locator('#item-2').evaluate(el => el.parentElement.style.display = 'none');
+    await clear(frame);
+    await tab.mouse.move(1278, 898);
+    await key('Control');
+    assert.equal(await selected(frame), '', 'hidden open-row stale click is ignored');
+    await frame.locator('#item-2').evaluate(el => el.parentElement.style.display = '');
+    await frame.locator('#item-2 input').evaluate((el, checked) => {
+      el.checked = checked; el.dispatchEvent(new Event('change', { bubbles: true }));
+    }, hiddenBoxState);
+
+    await frame.locator('.dgrid').evaluate((el, value) => {
+      if (value === null) el.removeAttribute('data-tab'); else el.setAttribute('data-tab', value);
+    }, originalTab);
+
     // Both the backing textarea and the rich composer retain native selection.
     await uncanceled(frame, '#ctext');
     const editor = frame.locator('#composer .wsc-editor');

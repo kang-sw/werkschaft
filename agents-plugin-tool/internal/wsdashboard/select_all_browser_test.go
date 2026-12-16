@@ -47,7 +47,16 @@ func TestScopedSelectAllBrowser(t *testing.T) {
 		Name: "Plan", Body: "First **card body** paragraph.\n\nSecond paragraph with `copyable code`.", Changed: 1,
 		Entries: []wswhiteboard.Entry{{ID: "e1", Kind: "agent", Text: "A single log entry to select."}},
 	}}, Items: []wswhiteboard.Item{{ID: 1, Class: "policy", Topic: "Plan", Title: "A copyable item title", Rationale: "Only this card body.", Options: []string{"First choice", "Second choice"}, Status: "open"}}}
-	view := wswhiteboard.BuildView(state, wswhiteboard.ViewInput{Layout: wswhiteboard.LayoutFull, ReplyID: "selection-fixture",
+	for i, class := range []string{"announced", "technical", "check", "announced"} {
+		state.Items = append(state.Items, wswhiteboard.Item{
+			ID: i + 2, Class: class, Topic: "Plan", Title: "Open " + class + " title",
+			Rationale: `First rationale line with copyable text.
+Second rationale line extends across the entire row.`,
+			Links: []string{"https://example.com/"}, Status: "open",
+		})
+	}
+
+	view := wswhiteboard.BuildView(state, wswhiteboard.ViewInput{Layout: wswhiteboard.LayoutFull, Held: []int{5}, ReplyID: "selection-fixture",
 		Panels: []wswhiteboard.Panel{{ID: "notes", Title: "Notes panel", Rows: []wswhiteboard.PanelRow{{Text: "Only this panel body."}}}},
 	})
 	regions, err := wswhiteboard.RenderRegions(view)
