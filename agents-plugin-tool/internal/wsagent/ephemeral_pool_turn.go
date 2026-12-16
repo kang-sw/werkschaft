@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"context"
+	"errors"
 	"io"
 	"strings"
 	"time"
@@ -125,6 +126,11 @@ func (p *EphemeralPool) runTurn(ctx context.Context, slot *ephemeralSlot, req Ep
 			if ev.SessionID != "" {
 				slot.sessionID = ev.SessionID
 			}
+			if split := ev.acpOutput; split != nil {
+				usage.ThoughtTokens = &split.thought
+				usage.VisibleOutputTokens = &split.visible
+				hasUsage = true
+			}
 			for _, delta := range ev.TokenUsages {
 				if norm, ok := normalizeTokenUsageDelta(delta); ok {
 					usage.Input += norm.Input
@@ -174,6 +180,8 @@ func (p *EphemeralPool) runTurn(ctx context.Context, slot *ephemeralSlot, req Ep
 				switch {
 				case ev.TurnErrorVal != nil || ev.TurnError != "" || ev.ModelFailure != "":
 					terminalErr = ephemeralTurnError(ev)
+				case ev.TurnReason == wslive.TurnAborted:
+					terminalErr = errors.New("ephemeral pool: turn aborted")
 				case len(finalParts) > 0:
 					terminalReply = strings.Join(finalParts, "\n")
 				default:

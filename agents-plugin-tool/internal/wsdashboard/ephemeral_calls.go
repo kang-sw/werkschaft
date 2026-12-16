@@ -32,7 +32,7 @@ func ephemeralAuditAssetFor(snap *wsdevassets.Snapshot) (string, []byte, error) 
 	return name, data, nil
 }
 
-// EphemeralCallFlags summarizes redaction, truncation, and schema-rejection
+// EphemeralCallFlags summarizes redaction, truncation, and rejection
 // status across a call's fields.
 type EphemeralCallFlags struct {
 	Redacted  bool `json:"redacted"`
@@ -40,13 +40,15 @@ type EphemeralCallFlags struct {
 	Rejected  bool `json:"rejected"`
 }
 
-// EphemeralCallUsage holds reported per-turn token counters. Absent (zero)
-// counters are omitted from JSON.
+// EphemeralCallUsage holds aggregate counters and an optional output
+// breakdown. A reported zero in the breakdown differs from an unknown count.
 type EphemeralCallUsage struct {
-	Input      int64 `json:"input,omitempty"`
-	Output     int64 `json:"output,omitempty"`
-	CacheRead  int64 `json:"cache_read,omitempty"`
-	CacheWrite int64 `json:"cache_write,omitempty"`
+	Input               int64  `json:"input,omitempty"`
+	Output              int64  `json:"output,omitempty"`
+	CacheRead           int64  `json:"cache_read,omitempty"`
+	CacheWrite          int64  `json:"cache_write,omitempty"`
+	ThoughtTokens       *int64 `json:"thought_tokens,omitempty"`
+	VisibleOutputTokens *int64 `json:"visible_output_tokens,omitempty"`
 }
 
 // EphemeralCallBody is one redacted and capped text body field.
@@ -57,24 +59,39 @@ type EphemeralCallBody struct {
 	Redactions    int    `json:"redactions"`
 }
 
+// EphemeralFoldDiagnostics describes one attempted projection. FixedBytes
+// includes repair space even on the first attempt. No prompt text is retained.
+type EphemeralFoldDiagnostics struct {
+	ObservedWindow  int    `json:"observed_window"`
+	EffectiveWindow int    `json:"effective_window"`
+	Source          string `json:"source"`
+	FixedBytes      int    `json:"fixed_bytes"`
+	DeltaBytes      int    `json:"delta_bytes"`
+	DeltaBudget     int    `json:"delta_budget"`
+	Pass            int    `json:"pass"`
+	Attempt         int    `json:"attempt"`
+	Validation      string `json:"validation,omitempty"`
+}
+
 // EphemeralCallSummary is one row returned by GET /api/ephemeral/calls.
 type EphemeralCallSummary struct {
-	ID        string              `json:"id"`
-	Seq       uint64              `json:"seq"`
-	Status    string              `json:"status"`
-	Role      string              `json:"role"`
-	Tier      string              `json:"tier"`
-	Session   string              `json:"session"`
-	Harness   string              `json:"harness"`
-	Model     string              `json:"model"`
-	Effort    string              `json:"effort"`
-	Mode      string              `json:"mode"`
-	CreatedAt int64               `json:"created_at"`
-	StartedAt *int64              `json:"started_at"`
-	EndedAt   *int64              `json:"ended_at"`
-	Usage     *EphemeralCallUsage `json:"usage"`
-	ErrorCode *string             `json:"error_code"`
-	Flags     EphemeralCallFlags  `json:"flags"`
+	ID        string                    `json:"id"`
+	Seq       uint64                    `json:"seq"`
+	Status    string                    `json:"status"`
+	Role      string                    `json:"role"`
+	Tier      string                    `json:"tier"`
+	Session   string                    `json:"session"`
+	Harness   string                    `json:"harness"`
+	Model     string                    `json:"model"`
+	Effort    string                    `json:"effort"`
+	Mode      string                    `json:"mode"`
+	CreatedAt int64                     `json:"created_at"`
+	StartedAt *int64                    `json:"started_at"`
+	EndedAt   *int64                    `json:"ended_at"`
+	Usage     *EphemeralCallUsage       `json:"usage"`
+	Fold      *EphemeralFoldDiagnostics `json:"fold,omitempty"`
+	ErrorCode *string                   `json:"error_code"`
+	Flags     EphemeralCallFlags        `json:"flags"`
 }
 
 // EphemeralCallList is the JSON payload of GET /api/ephemeral/calls.

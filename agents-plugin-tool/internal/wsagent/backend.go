@@ -605,6 +605,9 @@ type Event struct {
 	// TokenUsages carries normalized per-model token deltas emitted during this
 	// stream event (live non-replay delivery triggers Options.OnTokenUsage).
 	TokenUsages []TokenUsageDelta
+	// An ephemeral ACP prompt has one terminal usage report. Keep its
+	// optional split separate from the deltas used for metering.
+	acpOutput *acpOutputBreakdown
 	// LiveCoalescesTurnEnd marks a live status immediately followed by this
 	// mapper's TurnEnd. File-only recovery can persist both in one snapshot.
 	LiveCoalescesTurnEnd bool

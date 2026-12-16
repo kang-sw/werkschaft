@@ -639,6 +639,9 @@ func (p *EphemeralPool) Execute(ctx context.Context, req EphemeralRequest) (stri
 	defer cancelTurn()
 	p.callLog.setStatus(callID, EphemeralStatusRunning)
 	reply, usage, modelUsage, timedOut, err := p.runTurn(callCtx, slot, req)
+	if req.captureUsage != nil {
+		req.captureUsage(cloneEphemeralUsage(usage))
+	}
 	if timedOut {
 		// Record terminal state immediately when caller returns, before the
 		// async cleanup goroutine runs.
@@ -685,37 +688,36 @@ func (p *EphemeralPool) Execute(ctx context.Context, req EphemeralRequest) (stri
 		slot.closeProcess()
 	}
 
-	if schema != nil && !req.Acquire.summaryConsumer {
-		cleaned, err := validateResponseJSON(reply, schema)
-		if err != nil {
-			code := EphemeralErrSchemaViolation
-			if errors.Is(err, ErrInvalidJSONResponse) {
-				code = EphemeralErrInvalidJSON
-			}
-			p.finishTurn(callID, slot, modelUsage, ephemeralFinishSpec{
-				status:    EphemeralStatusFailed,
-				errorCode: code,
-				output:    reply,
-				errText:   err.Error(),
-				hasError:  true,
-				usage:     usage,
-				rejected:  true,
-			})
-			return "", err
+	// Keep the original reply for the redacted audit record on rejection.
+	accepted := reply
+	code := EphemeralErrRejectedSummary
+	if req.validateReply != nil {
+		err = req.validateReply(reply)
+	} else if schema != nil && !req.Acquire.summaryConsumer {
+		accepted, err = validateResponseJSON(reply, schema)
+		code = EphemeralErrSchemaViolation
+		if errors.Is(err, ErrInvalidJSONResponse) {
+			code = EphemeralErrInvalidJSON
 		}
+	}
+	if err != nil {
 		p.finishTurn(callID, slot, modelUsage, ephemeralFinishSpec{
-			status: EphemeralStatusSucceeded,
-			output: cleaned,
-			usage:  usage,
+			status:    EphemeralStatusFailed,
+			errorCode: code,
+			output:    reply,
+			errText:   err.Error(),
+			hasError:  true,
+			usage:     usage,
+			rejected:  true,
 		})
-		return cleaned, nil
+		return "", err
 	}
 	p.finishTurn(callID, slot, modelUsage, ephemeralFinishSpec{
 		status: EphemeralStatusSucceeded,
-		output: reply,
+		output: accepted,
 		usage:  usage,
 	})
-	return reply, nil
+	return accepted, nil
 }
 
 // Reset explicitly resets the warm slot matching spec if one is running.
