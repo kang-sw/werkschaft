@@ -327,6 +327,13 @@ Lite: One pass, no re-review: fix valid in-envelope Critical/Important findings 
      - `go -C agents-plugin-tool test -race ./internal/wsrsrc/... ./internal/wsi18n/... ./internal/wspackage/... ./internal/mcp/... ./internal/wstestutil/...` (including `TestPlaybookRenderPreEditAuditAndReviewGates` and `TestHarnessWordingGolden` in `./internal/mcp`, plus `TestTestwaitRatchet` at `internal/wstestutil/testwait_guard_test.go#L98` and `TestWindowsTestStaticGuards` at `internal/wstestutil/wstestutil_test.go#L206`)
      - `go -C agents-plugin-tool vet ./...`
 
+### Result (522d2097f8) - 2026-12-16
+
+- Preserved the builtin one-pass lite default. Only automatic full review asks the lead for scope. Normalized policy stays internal to the resolver and installed todo, with mutually exclusive reply options. Updated worker, delegate, lead and four partition instructions, decline evidence, retry limits and immediate-sweep closure checks. Preserved lite, Fit's tier parent and the historical residency exception.
+- Migrated route and watermark checks to exercise installed choices and ordering. The existing resolver matrix and route-summary assertions also needed updating to cover the new handoff. A fresh-reader audit prompted clarifications on committed ranges, shared Gate 3, unresolved findings and exact-SHA suite proof.
+- Regenerated manifest, package assets and harness wording in order. Local locked asset check and inventory (96 files), Python discovery (251 tests, 5 skipped), Go vet ./... and Go 1.23.12 race tests passed for wsrsrc, wsi18n, wspackage, mcp/... and wstestutil including static guards. The first race run timed out in TestRationaleQueryDoBudgetCancelsLongScan. It passed alone and the complete suite passed with -parallel 4 -timeout 40m. No warnings or race reports.
+- Independent Lite and Performance reviews of 85f6432698..522d2097f8 were clean. T0 verified at implement_resolver.go:96-103 and session_state.go:1280-1297. No new wire or store fields.
+
 ### Phase 2: Pre-Review receipt trailer, `code-review-integration` reviewer, and clean-forward range-sweep routing
 
 Builds on Phase 1's landed Result per `(4788)=ok` and `(4791)=ok`:
