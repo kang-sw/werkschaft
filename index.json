@@ -358,17 +358,7 @@
       "registered_at": "2026-12-13T05:11:21Z"
     },
     "261213-feat-frontend-composite-accumulation-budget-gate": {
-      "registered_at": "2026-12-13T02:34:52Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-14T21:02:02Z",
-        "impl": {
-          "branch": "impl/develop/thong-line-bluff"
-        }
-      }
+      "registered_at": "2026-12-13T02:34:52Z"
     },
     "261214-bug-wsagent-held-turn-notice-and-reviewer-contract": {
       "registered_at": "2026-12-14T10:16:33Z"
