@@ -86,7 +86,15 @@ function instrument() {
   });
   const mount = WsTracker.mount;
   WsTracker.mount = function (adapter, options) {
-    const subscribe = adapter.onChange, render = options.onRender;
+    const subscribe = adapter.onChange, render = options.onRender, dispatch = adapter.dispatch;
+    adapter.dispatch = function (store, events, done) {
+      p.lastEvent = events[0];
+      return dispatch.call(this, store, events, result => {
+        done(result);
+        p.lastWrite = result.results?.[0];
+        if (p.afterWrite) p.afterWrite(result);
+      });
+    };
     adapter.onChange = function (fn) { c.subscribed++; return subscribe.call(this, fn); };
     options.onRender = function (u) { p.unread = u; return render.call(this, u); };
     p.api = mount.call(this, adapter, options);
@@ -673,6 +681,119 @@ async function exerciseTheme(context, theme) {
     await back.click();
   }
 
+  async function returnedComment() {
+    console.log(theme, 'late comment after returning to north');
+    await row.press('Enter');
+    await editor.fill('Submit once');
+    const before = state.writes.length;
+    let release;
+    state.hold = new Promise(resolve => { release = resolve; });
+    try {
+      await Promise.all([
+        page.waitForRequest(r => r.url().endsWith('/tracker/stores/north/dispatch')),
+        sheet.locator('#tkcsend').click(),
+      ]);
+      await store.selectOption('south');
+      assert.equal(await active('global', 'south'), id);
+      await store.selectOption('north');
+      assert.equal(await active('global'), id);
+      assert.equal(await editor.inputValue(), 'Submit once');
+      await editor.focus();
+      // Type during the same callback, before even one queued frame can run.
+      await editor.evaluate(box => {
+        probe.afterWrite = result => {
+          delete probe.afterWrite;
+          probe.ack = [result.results[0].status, box.isConnected, document.activeElement === box, box.value, __tracker.ui.comment];
+          box.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+          box.setRangeText('다음 댓글', 0, 0, 'end');
+          box.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }));
+          probe.api.refresh();
+          box.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+        };
+      });
+      release();
+      await frame.waitForFunction(() => probe.ack);
+      assert.deepEqual(await frame.evaluate(() => probe.ack), ['applied', true, true, '', '']);
+      await flush();
+      await frame.evaluate(() => probe.api.refresh());
+      assert.equal(await editor.inputValue(), '다음 댓글');
+      await store.selectOption('south');
+      assert.equal(await active('global', 'south'), id);
+      assert.equal(await editor.inputValue(), 'Independent south draft');
+      await store.selectOption('north');
+      assert.equal(await active('global'), id);
+      assert.equal(await editor.inputValue(), '다음 댓글');
+      assert.equal(state.writes.length, before + 1);
+      await back.click();
+    } finally {
+      release();
+      state.hold = null;
+    }
+  }
+
+  async function retargetSouth() {
+    await frame.evaluate(async id => {
+      const response = await fetch('/api/gallery/global-panels', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'update', id, data: { store_id: 'south' } }),
+      });
+      if (!response.ok) throw new Error('catalog update ' + response.status);
+    }, id);
+    await frame.waitForFunction(() => __tracker.ui.dockStore === 'south');
+    await flush();
+  }
+
+  async function lateDue() {
+    console.log(theme, 'Due Back across catalog retarget');
+    const before = state.writes.length;
+    const date = loc('#tkrd');
+    const submitted = async due => {
+      const event = await frame.evaluate(() => probe.lastEvent);
+      assert.deepEqual([event.type, event.payload], ['item.edit', { item: 'i6', due }]);
+    };
+    await row.dispatchEvent('contextmenu', { clientX: 200, clientY: 100 });
+    const due = loc('#tkmenu [data-act=due]'), apply = loc('#tkmenu [data-act=m-back]');
+    assert.ok(await due.isVisible());
+    await due.dispatchEvent('click');
+    assert.ok(await apply.isVisible());
+    await date.fill('2027-01-02');
+    assert.equal(await date.inputValue(), '2027-01-02');
+    let release;
+    state.hold = new Promise(resolve => { release = resolve; });
+    try {
+      await apply.dispatchEvent('click');
+      await submitted('2027-01-02');
+      console.log(theme, 'Due submitted, switching catalog');
+      await retargetSouth();
+      assert.equal(await active('global', 'south'), id);
+      assert.equal(await loc('#tkmenu').isVisible(), false);
+      release();
+      await frame.waitForFunction(id => probe.lastWrite?.id === id, 'ev' + before);
+      assert.equal(await frame.evaluate(() => probe.lastWrite.status), 'applied');
+      console.log(theme, 'Due applied while south active');
+    } finally {
+      release();
+      state.hold = null;
+    }
+    await store.selectOption('north');
+    assert.equal(await active('global'), id);
+    assert.equal(await loc('#tkmenu').isVisible(), false);
+    await row.focus();
+    const emptyDue = row.locator('.rpe[data-act=due]');
+    assert.ok(await emptyDue.isVisible());
+    await emptyDue.click();
+    await date.fill('2027-01-03');
+    await date.press('Enter');
+    await submitted('2027-01-03');
+    await frame.waitForFunction(id => probe.lastWrite?.id === id, 'ev' + (before + 1));
+    assert.equal(await frame.evaluate(() => probe.lastWrite.status), 'applied');
+    await loc('#tkmenu').waitFor({ state: 'hidden' });
+    assert.deepEqual(state.writes.slice(before).map(({ name, events }) => [name, events.length, events[0].type, events[0].payload]), [
+      ['north', 1, 'item.edit', { item: 'i6', due: '2027-01-02' }],
+      ['north', 1, 'item.edit', { item: 'i6', due: '2027-01-03' }],
+    ]);
+  }
+
   async function settingsOwner(org) {
     const type = org ? 'roles.org_set' : 'roles.set_priority_levels';
     console.log(theme, 'catalog change during', type);
@@ -687,15 +808,7 @@ async function exerciseTheme(context, theme) {
     const field = await input.elementHandle();
     // Another window updates persistence. Only the catalog stream can
     // select south here, while the modal still belongs to north.
-    await frame.evaluate(async id => {
-      const response = await fetch('/api/gallery/global-panels', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'update', id, data: { store_id: 'south' } }),
-      });
-      if (!response.ok) throw new Error('catalog update ' + response.status);
-    }, id);
-    await frame.waitForFunction(() => __tracker.ui.dockStore === 'south');
-    await flush();
+    await retargetSouth();
     assert.deepEqual(await field.evaluate(el => [__tracker.ui.store, __tracker.vs().store.name,
       el.isConnected && el.closest('dialog').open, el.value]), ['north', 'north', true, value]);
     const before = state.writes.length;
@@ -753,6 +866,8 @@ async function exerciseTheme(context, theme) {
   await suspendMenu('mstatus', '#tkmnote', 'Keep this note');
   await suspendMenu('due', '#tkrd', '2027-01-02');
   await lateComment();
+  await returnedComment();
+  await lateDue();
   await settingsOwner(false);
   await settingsOwner(true);
 

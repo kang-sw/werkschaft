@@ -385,13 +385,17 @@
     var thread = ui.win && ui.item, visit = ui.storeVisit;
     var note = menu && $('tkmnote') && $('tkmnote').value;
     return function () {
-      // A submitted menu may have been parked while its write was in flight.
-      var view = menu && storeViews.get(store);
-      if (view && view.menu && view.menu.state === menu && menu.step === step && step !== 'labels' && view.menu.note === note) view.menu = null;
-      return ui.storeVisit === visit && (form || viewing()) && ui.store === store && (AD.stores() || []).indexOf(store) >= 0 &&
+      var current = ui.storeVisit === visit && (form || viewing()) && ui.store === store && (AD.stores() || []).indexOf(store) >= 0 &&
         (ui.win && ui.item) === thread &&
         (dl.open && dl.querySelector('form')) === form && ui.orged === editor && PM === picker &&
         MN === menu && (!menu || (menu.step === step && (!$('tkmnote') || $('tkmnote').value === note)));
+      // A parked menu can settle even when the live visit belongs to another store.
+      if (menu && !current) {
+        var view = storeViews.get(store);
+        if (view && view.menu && view.menu.state === menu && menu.step === step && step !== 'labels' && view.menu.note === note) view.menu = null;
+        if (step === 'due') menu.rsent = false;
+      }
+      return current;
     };
   }
   function editorAvailable(store) {
@@ -404,14 +408,14 @@
   // the batch names an earlier one's id as "$N" (its 1-based position); the adapter
   // resolves it. `then(results)` runs after a written batch; a refused one keeps the
   // dialog, the menu, or the inline input open and toasts why.
-  // `prep(results)` runs on success before the re-render (the composer drafts clear only then).
+  // `prep(results)` settles the submitted draft. Returning false reports the verdict only.
   function commit(events, then, prep, fail) {
     var store = ui.store, owner = ui.docking && writeOwner();
     AD.dispatch(store, events.map(function (e) { return { type: e[0], payload: e[1], origin: e[2] || 'human' }; }), function (res) {
       if (!res || !res.ok) { toast(esc((res && ((res.refusal && res.refusal.reason) || res.error)) || wsT("js.tk.toast.refused"))); if (fail) fail(); return; }
       var results = res.results || [];
-      if (prep) prep(results);
-      var current = store === ui.store && (!owner || owner());
+      var settled = !prep || prep(results) !== false;
+      var current = settled && (owner ? owner() : store === ui.store);
       wrote(results, !current);
       if (current && then) then(results);
     });
@@ -541,18 +545,29 @@
         var cas = savedAtts('cbox', cp.body);
         if (cas.length) cp.attachments = cas;
         var store = ui.store, submitted = box.value, mentions = ui.mdraft;
+        var post = ui.commentPost = {};
         put([['comment.add', cp, origin]], function (results) {
-          if (results.some(function (r) { return r.status !== 'applied'; })) return;
-          // A late acknowledgement belongs to one composer, even across Back or a store switch.
+          if (results.length !== 1 || results[0].status !== 'applied') return false;
+          // The post follows the draft across visits. Input invalidates it even
+          // if the user replaces the text with an identical comment.
           var view = storeViews.get(store), parked = view && view.drafts.get(item);
-          if (parked && parked.mdraft === mentions && parked.comment === submitted && parked.replyTo === (cp.reply_to || null)) {
-            parked.comment = ''; parked.replyTo = null; parked.mdraft = []; parked.adraft = []; parked.uploads = null;
+          if (parked && parked.commentPost === post && parked.comment === submitted && parked.replyTo === (cp.reply_to || null)) {
+            parked.comment = ''; parked.commentPost = null; parked.replyTo = null;
+            parked.mdraft = []; parked.adraft = []; parked.uploads = null;
             if (!hasThreadDraft(parked)) view.drafts.delete(item);
+            return false;
           }
-          if (ui.store !== store || !ui.win || ui.item !== item || ui.mdraft !== mentions || ui.replyTo !== (cp.reply_to || null)) return;
-          var text = paintedStore === store && $('cbox') ? $('cbox').value : windowHold ? windowHold.draft : ui.comment;
-          if (text !== submitted) return;
-          ui.clearDraft = true; ui.comment = ''; ui.replyTo = null; ui.mdraft = []; ui.adraft = []; delete ui.eatt.cbox;
+          if (ui.store !== store || !ui.win || ui.item !== item || ui.commentPost !== post ||
+              ui.mdraft !== mentions || ui.replyTo !== (cp.reply_to || null)) return false;
+          var live = paintedStore === store && !ui.itemChanged && $('cbox');
+          var held = windowHold && windowHold.store === store && windowHold.item === item;
+          if ((live ? live.value : held ? windowHold.draft : ui.comment) !== submitted) return false;
+          // A later visit cannot run wrote's close/render path. Settle the
+          // matching field now so no deferred reset can consume the next input.
+          if (live) live.value = '';
+          if (held) windowHold.draft = '';
+          ui.comment = ''; ui.commentPost = null; ui.replyTo = null; ui.mdraft = []; ui.adraft = [];
+          delete ui.edpv.cbox; delete ui.eatt.cbox;
         });
         break;
       }

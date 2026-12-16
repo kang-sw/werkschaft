@@ -152,7 +152,7 @@ test('late comment success compares the live composer before clearing it', () =>
   assert.equal(ui.replyTo, 'first');
   const unchanged = submittedComment();
   unchanged.applied();
-  assert.equal(unchanged.ui.clearDraft, true);
+  assert.equal(unchanged.elements.cbox.value, '');
   assert.equal(unchanged.ui.replyTo, null);
   assert.equal(unchanged.ui.comment, '');
 });
@@ -293,6 +293,35 @@ test('real dispatch settles a parked reply without closing or refocusing a later
   }
 });
 
+test('returning to a submitted comment settles only the matching composer before the next paint', () => {
+  for (const mode of ['restored', 'composing', 'other thread', 'loading']) {
+    const { c, ui, elements, renderer, applied } = dockHarness();
+    ui.win = true; ui.item = '1'; ui.comment = 'first';
+    const box = elements.cbox = { id: 'cbox', value: ui.comment };
+    const mentions = ui.mdraft;
+    c.quick('comment', { getAttribute: key => key === 'data-item' ? '1' : null });
+    renderer.select('b');
+    renderer.select('a');
+    c.paintedStore = 'a';
+    assert.equal(ui.mdraft, mentions);
+    if (mode === 'composing') elements.tkwin.compositionstartHandler({ target: box });
+    if (mode === 'other thread') {
+      c.openItemWindow('a', '2');
+      ui.comment = box.value = 'first';
+    }
+    if (mode === 'loading') {
+      delete elements.cbox;
+      c.windowHold = { store: 'a', item: '1', draft: 'first' };
+    }
+    c.render = () => assert.fail('the new visit must not be redrawn by a stale dispatch');
+    applied();
+    const kept = mode === 'composing' || mode === 'other thread';
+    assert.equal(ui.comment, kept ? 'first' : '', mode);
+    assert.equal(c.windowHold ? c.windowHold.draft : box.value, ui.comment, mode);
+    assert.equal(c.storeView('a').drafts.size, 0);
+  }
+});
+
 test('a late menu completion cannot open a dialog over another store or menu', () => {
   const { c, renderer, applied, toasts } = dockHarness();
   c.MN = { kind: 'item', step: 'labels' };
@@ -389,6 +418,64 @@ test('suspending a menu parks its note or picks without applying and stops a ran
       assert.deepEqual(elements.tkmnote.selection, [2, 4]);
     } else if (step === 'labels') assert.equal(m.lset.L1, true);
     else assert.equal(m.rg.d, '2026-11-10');
+    assert.equal(pending.length, 0);
+  }
+});
+
+test('a Due Back write settles its own pick through retarget, edits and retry', () => {
+  for (const mode of ['parked', 'restored', 'edited', 'refused', 'superseded']) {
+    const { c, renderer, pending, applied, views } = dockHarness();
+    vm.runInContext(section('  function suspendMenu()', '  function drawMenu()') +
+      section('  function rangeBad(', '  function rangeHtml(') +
+      section('  function rangeInput(', '  // the month arrows') +
+      section('  function rangePending(', '  // An inverted pick') +
+      section('  function labelPending(', '  // The store label dialog'), c);
+    Object.assign(c, { drawMenu() {}, rangeDraw() {}, canEdit: () => true, today: () => '2026-12-17' });
+    views.a.items['1'].id = '1';
+    const open = () => {
+      c.MN = { kind: 'item', item: '1', step: 'due', from: 'main' };
+      c.rangeOf(c.MN);
+      return c.MN;
+    };
+    const pick = value => c.rangeInput({ getAttribute: () => 'd', value });
+    const first = open();
+    pick('2027-01-02');
+    c.menuBack();
+    assert.equal(pending.length, 1);
+    assert.equal(pending[0].events[0].payload.due, '2027-01-02');
+    renderer.select('b');
+    const view = c.storeView('a');
+    assert.equal(view.menu.state, first);
+    if (mode !== 'parked') {
+      renderer.select('a');
+      c.resumeMenu(view);
+      if (mode === 'edited' || mode === 'superseded') pick('2027-01-03');
+      if (mode === 'superseded') c.menuBack();
+    }
+    if (mode === 'refused') pending.shift().done({ ok: false, error: 'refused' });
+    else applied();
+    if (mode === 'parked') {
+      assert.equal(view.menu, null);
+      renderer.select('a');
+      open();
+    } else assert.equal(c.MN, first);
+    if (mode === 'superseded') {
+      assert.ok(first.rsent);
+      applied();
+      assert.equal(c.MN, null);
+      assert.equal(pending.length, 0);
+      continue;
+    }
+    assert.equal(first.rsent, false);
+    if (mode === 'restored') assert.equal(c.rangePending(first), null, 'no resend after success');
+    if (mode === 'parked' || mode === 'restored') pick('2027-01-03');
+    c.closeMenu(false);
+    assert.equal(pending.length, 1, mode);
+    const { store, events } = pending[0];
+    assert.equal(store, 'a');
+    assert.equal(events[0].type, 'item.edit');
+    assert.deepEqual({ ...events[0].payload }, { item: '1', due: mode === 'refused' ? '2027-01-02' : '2027-01-03' });
+    applied();
     assert.equal(pending.length, 0);
   }
 });

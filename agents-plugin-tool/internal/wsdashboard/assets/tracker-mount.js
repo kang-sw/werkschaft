@@ -442,7 +442,7 @@
     document.addEventListener('input', function (e) {
       var t = e.target;
       if (!own(t)) return;
-      if (t.id === 'cbox') ui.comment = t.value;
+      if (t.id === 'cbox') { ui.commentPost = null; ui.comment = t.value; }
       else if (t.id === 'tknew' && ui.nrow[ui.store]) ui.nrow[ui.store].val = t.value;
       else if (t.id === 'tkknew' && ui.knew[ui.store]) ui.knew[ui.store].val = t.value;
       else if (t.id === 'tksub' && ui.sub) ui.sub.val = t.value;
@@ -879,7 +879,7 @@
   function rememberField(field) {
     if (!paintedStore || !field || !field.id || !field.matches('[data-keep], #psearch, #wksearch')) return;
     var view = storeView(paintedStore);
-    if (field.id === 'cbox' && ui.win && !ui.itemChanged && !ui.clearDraft && ui.store === paintedStore) ui.comment = field.value;
+    if (field.id === 'cbox' && ui.win && !ui.itemChanged && ui.store === paintedStore) ui.comment = field.value;
     view[$('tkwin').contains(field) ? 'winField' : 'field'] = [field.id, field.selectionStart, field.selectionEnd, field.selectionDirection];
   }
   // Read only in the document scheduler. The store owning the DOM can lag
@@ -989,15 +989,15 @@
     if (!ui.win || !ui.item) return;
     rememberField(document.activeElement);
     var view = storeView(ui.store);
-    if (paintedStore === ui.store && !ui.clearDraft && !ui.itemChanged && $('cbox')) ui.comment = $('cbox').value;
+    if (paintedStore === ui.store && !ui.itemChanged && $('cbox')) ui.comment = $('cbox').value;
     var sub = ui.sub && ui.sub.rk === 'iw:' + ui.item ? ui.sub : null;
-    var draft = { comment: ui.comment || '', cedit: ui.cedit, replyTo: ui.replyTo,
+    var draft = { comment: ui.comment || '', commentPost: ui.commentPost, cedit: ui.cedit, replyTo: ui.replyTo,
       mdraft: ui.mdraft, adraft: ui.adraft, uploads: ui.eatt.cbox, edits: ui.eatt.tkcedit,
       sub: sub, field: view.winField, top: view.winTop };
     if (hasThreadDraft(draft)) view.drafts.set(ui.item, draft);
     else view.drafts.delete(ui.item);
     if (sub) ui.sub = null;
-    ui.comment = ''; ui.mdraft = []; ui.adraft = []; ui.replyTo = ui.cedit = null;
+    ui.comment = ''; ui.commentPost = null; ui.mdraft = []; ui.adraft = []; ui.replyTo = ui.cedit = null;
     delete ui.eatt.cbox; delete ui.eatt.tkcedit;
     delete ui.edpv.cbox; delete ui.edpv.tkcedit;
     windowHold = null;
@@ -1013,7 +1013,7 @@
     }
     if (!draft) return;
     view.drafts.delete(ui.item);
-    ui.comment = draft.comment; ui.cedit = draft.cedit; ui.replyTo = draft.replyTo;
+    ui.comment = draft.comment; ui.commentPost = draft.commentPost; ui.cedit = draft.cedit; ui.replyTo = draft.replyTo;
     ui.mdraft = draft.mdraft; ui.adraft = draft.adraft;
     if (draft.uploads) ui.eatt.cbox = draft.uploads;
     if (draft.edits) ui.eatt.tkcedit = draft.edits;
@@ -1051,7 +1051,7 @@
     $('tkbody').inert = $('tkwinbody').inert = true;
     ui.storeVisit = {};
     ui.store = id; ui.iedit = ui.last = null;
-    ui.itemChanged = false; ui.clearDraft = false; windowHold = null;
+    ui.itemChanged = false; windowHold = null;
     if (ui.win) {
       ui.iedit = restoreItemDraft(id, ui.item);
       resumeThread();
@@ -1076,7 +1076,7 @@
   }
   function stopTrackerView() {
     rememberField(document.activeElement);
-    if (paintedStore === ui.store && ui.win && !ui.itemChanged && !ui.clearDraft && $('cbox')) ui.comment = $('cbox').value;
+    if (paintedStore === ui.store && ui.win && !ui.itemChanged && $('cbox')) ui.comment = $('cbox').value;
     paintedStore = null;
     trackerActivity();
     pauseTrackerTabs(ui.store, null);
@@ -1119,7 +1119,10 @@
     [$('tkdlg'), $('tkorged'), $('tkpm')].forEach(function (dialog) {
       dialog.addEventListener('close', trackerModalClosed);
     });
-    function beginComposition() { ui.composing = true; }
+    function beginComposition(e) {
+      if (e.target.id === 'cbox') ui.commentPost = null;
+      ui.composing = true;
+    }
     function endComposition() {
       if (!ui.composing) return;
       ui.composing = false;

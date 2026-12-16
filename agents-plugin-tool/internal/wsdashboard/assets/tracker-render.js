@@ -105,7 +105,7 @@
     if (!ui.cedit) { delete ui.edpv.tkcedit; delete ui.eatt.tkcedit; }
     // the wiki editor's preview and uploads go when no store's wiki edit is open (another store's edit keeps them)
     if (!Object.keys(ui.wiki).some(function (k) { return !!ui.wiki[k].edit; })) { delete ui.edpv['wk-ebody']; delete ui.eatt['wk-ebody']; }
-    if (!open || (!ui.docking && ui.itemChanged) || ui.clearDraft) { delete ui.edpv.cbox; delete ui.eatt.cbox; }
+    if (!open || (!ui.docking && ui.itemChanged)) { delete ui.edpv.cbox; delete ui.eatt.cbox; }
   }
   // renderDue: a change notification asked for a render that has not run yet (see mount); any
   // render meets it, so a synchronous render() takes the pending one's place.
@@ -301,7 +301,7 @@
       dropEditorState(false);
       if (MN && MN.kind === 'sync') { $('tkmenu').innerHTML = syncPopHtml(); placeMenu(); }
       else if (MN && mnStale()) closeMenu(false, true);
-      ui.itemChanged = false; ui.clearDraft = false;
+      ui.itemChanged = false;
       afterRender(name);
       if (!ui.docking) measure();
       wkFrameSync(null);
@@ -309,8 +309,8 @@
     }
 
     if (ui.docking && sb.inert) $('tkbody').inert = sb.inert = false;
-    if (windowHold && (windowHold.store !== name || windowHold.item !== ui.item || ui.itemChanged || ui.clearDraft)) windowHold = null;
-    var draft = ui.clearDraft ? '' : windowHold ? windowHold.draft :
+    if (windowHold && (windowHold.store !== name || windowHold.item !== ui.item || ui.itemChanged)) windowHold = null;
+    var draft = windowHold ? windowHold.draft :
       !ui.itemChanged && paintedStore === name && $('cbox') ? $('cbox').value : (ui.docking || !ui.itemChanged) ? ui.comment || '' : '';
     // cards scroll inside; keep each card's scroll and the focused row across the re-render
     var scrolls = view.cards, fa = document.activeElement;
@@ -368,7 +368,7 @@
       var ready = !AD.detail || AD.detail(name, [ui.item]);
       // A summary invalidates the old detail before its replacement arrives.
       // Preserve the draft/caret/scroll across that loading gap, not just a
-      // synchronous redraw. Item switches and successful posts still clear it.
+      // synchronous redraw. A successful post clears the held text in place.
       if (!ready && !windowHold) windowHold = { store: name, item: ui.item, draft: draft, focus: focusKeep, top: top2 };
       if (ready && windowHold) { draft = windowHold.draft; focusKeep = focusKeep || windowHold.focus; top2 = windowHold.top; windowHold = null; }
       ui.comment = draft;
@@ -403,7 +403,7 @@
       $('tkmenu').innerHTML = syncPopHtml(); placeMenu();
       if (mIn) { var mf = $('tkmenu').querySelector('button'); if (mf) mf.focus({ preventScroll: true }); }
     } else if (MN && mnStale()) closeMenu(false, true);
-    ui.itemChanged = false; ui.clearDraft = false;
+    ui.itemChanged = false;
     if (ui.docking && view.menu && !MN) resumeMenu(view);
     if (tabs) observeDetails(body);
     afterRender(name);

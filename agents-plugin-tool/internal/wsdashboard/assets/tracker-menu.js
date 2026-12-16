@@ -132,8 +132,21 @@
     if (MN.step === 'due' && MN.rg) {
       var p = rangePending(MN);
       if (p && p.bad) { rangeRefused(); return; }
-      if (p && p.ev) { var m = MN; m.rsent = true; commit(p.ev, null, null, function () { m.rsent = false; }); return; }
+      if (p && p.ev) {
+        var m = MN, r = m.rg, sent = m.rsent = { s: r.s, d: r.d };
+        function release() { if (m.rsent === sent) m.rsent = false; }
+        commit(p.ev, null, function (results) {
+          if (m.rsent !== sent || m.rg !== r) return false;
+          if (results.some(function (result) { return result.status !== 'applied'; })) { release(); return false; }
+          // A restored or edited picker can outlive this write. Closing it
+          // owes only changes made after the submitted pick.
+          r.s0 = sent.s; r.d0 = sent.d;
+          if (r.s !== sent.s || r.d !== sent.d || r.drag) { release(); return false; }
+        }, release);
+        return;
+      }
     }
+    MN.rsent = false;
     MN.step = MN.from; MN.from = null; MN.op = null; MN.who = null; MN.req = null; MN.q = ''; MN.as = null; MN.mv = null; MN.rg = null;
     drawMenu();
   }
@@ -881,8 +894,7 @@
   // moved; null for nothing owed, or when the item or the viewer's edit right is gone.
   function rangePending(m) {
     var r = m && m.step === 'due' && m.rg;
-    // a back-row write in flight (rsent) already carries this pick: its own close must not resend it
-    if (!r || m.rsent) return null;
+    if (!r) return null;
     if (m.kind === 'new') {
       var n = nd();
       if (!n) return null;
@@ -892,9 +904,11 @@
     var it = m.kind === 'item' && VS && VS.items[m.item];
     if (!it || !canEdit(it)) return null;
     if (rangeBad(r)) return { bad: true };
-    var ep = { item: it.id };
-    if (r.s !== r.s0 && (r.s || null) !== (it.start || null)) ep.start = r.s || null;
-    if (r.d !== r.d0 && (r.d || null) !== (it.due || null)) ep.due = r.d || null;
+    // While Back is in flight, compare against its pick so a second
+    // close neither resends it nor drops a newer edit to either end.
+    var ep = { item: it.id }, sent = m.rsent;
+    if (sent ? r.s !== sent.s : r.s !== r.s0 && (r.s || null) !== (it.start || null)) ep.start = r.s || null;
+    if (sent ? r.d !== sent.d : r.d !== r.d0 && (r.d || null) !== (it.due || null)) ep.due = r.d || null;
     return Object.keys(ep).length > 1 ? { ev: [['item.edit', ep]] } : null;
   }
   // An inverted pick refuses a close that can stay open: the error shows and focus goes to the
