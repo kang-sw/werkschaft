@@ -110,6 +110,7 @@ test('Sleep Idle registers last activity on open, ticks it, and replaces stale r
   const c=vm.createContext({doc,window:{},Date:{now:()=>now},Map,Set,
     mk,q:(sel,root)=>Array.from((root||doc).querySelectorAll(sel)),region:()=>rail,railEl:rail,
     rpId:()=> 'sleep-title',gIcon:()=>mk('span'),rpBtn:cls=>mk('button',cls),
+    railName:r=>r?.querySelector('.rid')?.textContent || '',
     wsT:(key,n)=>key+(n===undefined?'':':'+n),wsTn:(key,n)=>key+':'+n,wsI18n:{lang:'en'},
     wsDtf:()=>({format:()=> 'date'}),docHidden:()=>false,shHidden:false,
     tkFetch:(url,opts,done)=>done(200,{sessions}),setInterval:()=>1,clearInterval:()=>{}});
@@ -118,6 +119,7 @@ test('Sleep Idle registers last activity on open, ticks it, and replaces stale r
   const actions=asset('dashboard-rail-worktree-actions.js');
   vm.runInContext(actions.slice(actions.indexOf('  function rsleepMake('),actions.indexOf('  function railSleep(')),c);
   const dialog=c.rsleepMake(),button=mk('button');dialog.open(button);
+  assert.deepEqual(Array.from(dialog.el.querySelectorAll('.nm'),el=>el.textContent),['One','unknown']);
   const age=dialog.el.querySelector('time.ago');
   assert.equal(age.textContent,'js.rel.m:5');assert.equal(c.tickSets.times.has(age),true);
   assert.equal(dialog.el.querySelectorAll('time.ago').length,1,'missing activity rows have no invented age');
