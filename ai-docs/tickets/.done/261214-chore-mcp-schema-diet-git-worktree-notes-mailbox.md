@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 222868dc15805c54
 sage-review-completeness-reviewed: 222868dc15805c54
+completed: 2026-12-16
 ---
 
 # MCP Schema Diet Batch 4: Git, Worktrees, Notes, and Mailbox (25 Tools)
@@ -106,3 +107,52 @@ Follows cross-child decisions `(60)`–`(74)` and `(76)` recorded in `261214-epi
 - Run `TestToolCatalogTypeScriptSyntax` with `tsc --noEmit` available and `TestToolCatalogTiersAndBudget` for all four (4211) working limits. Record before/after bytes and signed deltas for each fixture, including inputs, returns and briefs. Check (4228) against the base and recheck on integration. Verify accepted and rejected enum examples through both direct calls and `ws/do`, and measure the wire schemas in `ws` and `wsflow`.
 - `ws-toolgen -check` and `go test ./internal/mcp/... ./cmd/ws-toolgen/...` pass with zero tools from these 3 files left in any ratchet allowlist; if Go test files are touched, `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` also pass per `ai-docs/manuals/testing.md`.
 - `### Result` reports before/after wire bytes, `<tool-catalog>` bytes, and `ws/doc` bytes for these 25 tools (including the 19 enabled Tier 1 `CatalogReturn` projections).
+
+### Result (5d17b4f29b) - 2026-12-16
+
+Published 16 automatic and three explicit Tier 1 catalog projections across 25 tools. Kept both array branches for `note.query`, both receipt branches for `mailbox.send`, and the public audience for `mailbox.recipients`. Added optional redirect metadata to the full send receipt. Kept the pinned attachment guidance, `rationale.query` cursor and detail options, and non-null `mailbox.recv`. Removed 12 brief-size and three remaining duplication exemptions. The base already cleared the fourth (`rationale.query`). No owned exceptions remain.
+
+T0. The 175 wire schemas compare equal after removing description strings. Old and new callers use the same argument checks and JSON injection (`server_util.go:23–25`, `do_tool.go:60–70,113–126,240–253`, `git_merge_plan.go:108–119`). Catalog projections only replace brief signatures (`tool_catalog.go:358–361`). No handler, stored data or reopen behavior changed in this branch. The lead landed the separate empty tagged-note array fix on develop in `ac6b0fd6fa` (`note_tools.go:581`) before integration.
+
+Measured against `521dce3afc` with a temporary Go test overlay using the budget fixtures and renderers. All values are bytes. Input, return and brief columns show signed changes. The 25-tool catalog alone grew from 6,096 to 7,659 (+1,563).
+
+| Fixture | Before | After | Net | Inputs | Returns | Briefs | Cap |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Standard lead | 21,648 | 23,211 | +1,563 | 0 | +2,031 | −468 | 28,000 |
+| Full lead | 29,732 | 31,295 | +1,563 | 0 | +2,031 | −468 | 32,500 |
+| Tier 1 lead | 11,365 | 13,061 | +1,696 | 0 | +2,031 | −335 | 14,000 |
+| Worker Tier 1 | 6,709 | 7,672 | +963 | 0 | +1,178 | −215 | 8,500 |
+
+Wire bytes use `marshalToolDefinitionSize` in ws/wsflow order (one value if identical). Docs use `formatDocDetail` over `tools()`. Combined wire totals fell from 24,712/24,716 to 21,777/21,789. Compact docs fell from 37,136 to 34,997.
+
+| Tool | Wire before → after | ws/doc before → after |
+|---|---:|---:|
+| `git.status` | 369 → 359 | 1242 → 1202 |
+| `git.diff` | 660 → 764/768 | 903 → 1004 |
+| `git.log` | 717 → 693 | 1333 → 1254 |
+| `git.followups` | 1107 → 767 | 1439 → 1089 |
+| `rationale.query` | 1436 → 1318/1322 | 2982 → 2952 |
+| `git.merge_base` | 502 → 445 | 610 → 538 |
+| `git.merge_plan` | 780 → 844 | 2078 → 2110 |
+| `git.merge` | 1445 → 1368 | 2392 → 2870 |
+| `git.commit` | 1443 → 1382 | 2313 → 2420 |
+| `worktree.acquire` | 1231 → 1193 | 1908 → 1847 |
+| `worktree.release` | 1296 → 1297 | 1635 → 1610 |
+| `worktree.remove` | 1349 → 911 | 1671 → 1232 |
+| `worktree.list` | 990 → 700 | 2317 → 2006 |
+| `note.write` | 1448 → 1233 | 1738 → 1516 |
+| `note.erase` | 621 → 592 | 590 → 618 |
+| `note.mute` | 911 → 678 | 975 → 745 |
+| `note.unmute` | 786 → 656 | 841 → 693 |
+| `note.query` | 1281 → 1115 | 1786 → 1622 |
+| `mailbox.send` | 1255/1259 → 1413/1417 | 1963 → 2160 |
+| `mailbox.recv` | 793 → 593 | 958 → 741 |
+| `mailbox.lookup_peers` | 915 → 687 | 1298 → 1158 |
+| `mailbox.workspace_peers` | 747 → 648 | 851 → 821 |
+| `mailbox.history` | 1175 → 1043 | 1481 → 1354 |
+| `mailbox.read` | 558 → 455 | 753 → 646 |
+| `mailbox.recipients` | 897 → 623 | 1079 → 789 |
+
+Verification passed with `ws-toolgen -check`, TypeScript source and rendered catalog checks (`tsc --noEmit`), the four catalog fixtures, wire and brief ratchets, golden and return-shape parity, visible transformations, and JSON injection parity. Direct and Code Mode tests covered text, json, uppercase, padded and empty formats. Regeneration left `conv-board.txt` unchanged. Only the 25 owned tools changed in the two detail hash maps, and all return types stayed identical.
+
+The full review of `521dce3afc..a684b9614a` found missing search terms and fallback index guidance, an overly narrow commit scope and an ambiguous custom profile example. The repair in `15a851e68f` restores capability terms and first-sentence guidance, documents ticket moves and verified incoming merge paths, and shows how to pass a short profile name. Round 2 covered `a684b9614a..15a851e68f` and confirmed the original findings closed. A final response to the second review restored literal `nonblocking`, `read-only` and `body` searches. All 21 namespace and keyword checks and the fallback index test passed. The final locked `go test -timeout 40m -json ./internal/mcp/... ./cmd/ws-toolgen/...` run passed with 6,472 passing tests and subtests, 11 skips and zero warnings. Both `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` passed.
