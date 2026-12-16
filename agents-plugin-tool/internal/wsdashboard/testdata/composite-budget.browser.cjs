@@ -902,7 +902,8 @@ async function wheelTo(tab, frame, sc, dir, onStep) {
       await settle(tab, frame, sc.selector + ' stalled wheel');
       await aim(tab, frame, sc);
     } else stalls = 0;
-    if (onStep) await onStep(steps);
+    // An onStep answering true ends the walk early (expandLongTopic).
+    if (onStep && await onStep(steps) === true) return steps + 1;
   }
   // Out of steps with room left is an incomplete traversal, never an edge
   // (CB-07).
@@ -1051,24 +1052,23 @@ async function expandHistory(frame) {
 // after expandHistory's first page, a second explicit load-older page on
 // topic 01 mounts more rows than whiteboardRows, so rolling eviction fills
 // the non-droppable row cache (stream.js rowHTML) the gate checks exercised.
-// Topic 01 is old history, so it starts virtual (off the initial board
-// window): bring it into #bcol's viewport so it hydrates and fills its first
-// page, then restore the board's scroll position before measurement starts.
-async function expandLongTopic(frame) {
+// Topic 01 is old history and starts virtual off the initial board window;
+// setting scrollTop does not hydrate it, so the driver wheels #bcol (the
+// product's hydration path) until its lazy gap shows a settled first page,
+// clicks load-older once, then wheels back to the board's start, where the
+// traversal's first leg begins.
+async function expandLongTopic(tab, frame, bcol) {
   const TOPIC = '#r-board section.topic[data-topic$=" topic 01"]';
   const GAP = TOPIC + ' .history-gap[data-lazy]';
-  const home = await frame.evaluate(sel => {
-    const sc = document.querySelector('#bcol'), s = document.querySelector(sel);
-    if (!sc || !s) return null;
-    const at = sc.scrollTop;
-    sc.scrollTop += s.getBoundingClientRect().top - sc.getBoundingClientRect().top;
-    return at;
-  }, TOPIC);
-  assert.ok(home !== null, 'topic 01 section is on the board');
+  const ready = () => frame.evaluate(sel => { const g = document.querySelector(sel); return !!g && !g.hasAttribute('data-loading'); }, GAP);
+  let n = 0;
+  const look = async () => { if (++n % 4 === 0) await expandHistory(frame); return ready(); };
+  if (!(await ready())) await wheelTo(tab, frame, bcol, 1, look);
+  if (!(await ready())) await wheelTo(tab, frame, bcol, -1, look);
   await waitUntil('topic 01 first page settles', () => frame.evaluate(([topic, sel]) => {
     const s = document.querySelector(topic), g = document.querySelector(sel);
     if (g && !g.hasAttribute('data-loading')) return true;
-    return { ok: false, detail: JSON.stringify({ virtual: !!s && s.hasAttribute('data-wb-virtual'), stub: !!s && s.hasAttribute('data-wb-stub'), gap: !!g, loading: !!g && g.hasAttribute('data-loading'), gaps: s ? s.querySelectorAll('.history-gap').length : -1 }) };
+    return { ok: false, detail: JSON.stringify({ section: !!s, virtual: !!s && s.hasAttribute('data-wb-virtual'), stub: !!s && s.hasAttribute('data-wb-stub'), gap: !!g, loading: !!g && g.hasAttribute('data-loading'), gaps: s ? s.querySelectorAll('.history-gap').length : -1 }) };
   }, [TOPIC, GAP]));
   const before = await frame.evaluate(sel => {
     const g = document.querySelector(sel);
@@ -1080,7 +1080,7 @@ async function expandLongTopic(frame) {
     const g = document.querySelector(sel);
     return !g || (!g.hasAttribute('data-loading') && +g.getAttribute('data-count') < n);
   }, [GAP, before]));
-  await frame.evaluate(at => { document.querySelector('#bcol').scrollTop = at; }, home);
+  await wheelTo(tab, frame, bcol, -1);
 }
 
 async function runProfile(browser, name) {
@@ -1189,10 +1189,10 @@ async function runProfile(browser, name) {
     const bootIds = new Set(await frame.evaluate(boardEntryIds));
     await expandHistory(frame);
     await settle(tab, frame, name + ' expanded');
-    await expandLongTopic(frame);
-    await settle(tab, frame, name + ' long topic expanded');
     const bcol = await scroller(frame, '#bcol');
     const convo = await scroller(frame, '#convo');
+    await expandLongTopic(tab, frame, bcol);
+    await settle(tab, frame, name + ' long topic expanded');
     const hooked = await frame.evaluate(cacheHook);
     assert.equal(hooked, '', 'cache hook installs in the session frame');
 
