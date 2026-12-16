@@ -618,3 +618,152 @@ func TestTelemetryAccessMethodAndUnavailable(t *testing.T) {
 	}
 	fetchTelemetry(t, d, query, http.StatusServiceUnavailable)
 }
+
+type telemetryHistorySwitchStore struct {
+	*fakeOpenAIUsageStore
+	onSecond func()
+	lookups  int
+}
+
+// The second lookup is werkHistoryView's callback, after entries capture and
+// before tokenMatrixView takes the usage lock. Run the switch synchronously so
+// the interleaving has no scheduler, timer, or goroutine lifetime dependency.
+func (f *telemetryHistorySwitchStore) ActiveOpenAIUsageIdentity() wscred.OpenAIUsageIdentity {
+	f.lookups++
+	if f.lookups == 2 && f.onSecond != nil {
+		switchAccount := f.onSecond
+		f.onSecond = nil
+		switchAccount()
+	}
+	return f.fakeOpenAIUsageStore.ActiveOpenAIUsageIdentity()
+}
+
+func TestTelemetryHistoryAccountSwitchSnapshot(t *testing.T) {
+	for _, agyOnly := range []bool{false, true} {
+		name := "CodexWerk"
+		if agyOnly {
+			name = "AgyIndependent"
+		}
+		t.Run(name, func(t *testing.T) {
+			d, now := newUsageTelemetryFixture(t, wsmeta.Options{})
+			s := d.planUsage
+			registry := wscred.NewAccountSlotRegistry(filepath.Join(s.home, wscred.AccountSlotsFileName))
+			t.Cleanup(registry.Close)
+			dirs := map[string]string{}
+			for _, id := range []string{"account-a", "account-b"} {
+				dir := t.TempDir()
+				dirs[id] = dir
+				workspace := telemetryWorkspace
+				if id == "account-b" {
+					workspace = "unrelated-workspace"
+				}
+				writeCodexAuth(t, dir, workspace)
+				if _, err := registry.AddSlot(wscred.AccountSlot{Harness: "codex", ID: id, ConfigDir: dir}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := registry.SetActive("codex", "account-a"); err != nil {
+				t.Fatal(err)
+			}
+			s.accountSlots = registry
+			s.seedSlots()
+			atA, atB := now+telemetryHourMs, now+2*telemetryHourMs
+			s.gpt.Windows = []planUsageWindow{{Kind: "five_hour", Percent: 7, ResetsAt: atA}}
+			identity := &telemetryHistorySwitchStore{fakeOpenAIUsageStore: &fakeOpenAIUsageStore{
+				identity: wscred.OpenAIUsageIdentity{Configured: true, ClientID: telemetryClient,
+					MatchToken: wscred.AccountMatchToken(telemetryWorkspace)},
+			}}
+			s.credentials = identity
+			s.mu.Lock()
+			if agyOnly {
+				s.syncAgySlotLocked("account-a", dirs["account-a"])
+			}
+			s.agyGroups = []planUsageEntry{{Group: "gemini", Windows: []planUsageWindow{
+				{Kind: "five_hour", Percent: 8, ResetsAt: atA},
+			}}}
+			s.mu.Unlock()
+			recordTelemetryTurn(s, "werk", "werk", telemetryClient, "gpt-5.4", now-1, 2)
+
+			// Compare entries AND all slot identities/reset clocks from a single
+			// response against the complete before/after snapshots.
+			snapshot := func() (string, usageTelemetryHistory) {
+				t.Helper()
+				raw, err := json.Marshal(d.buildPlanUsagePayload(true))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var body struct {
+					Entries     json.RawMessage
+					TokenMatrix usageTelemetryHistory
+				}
+				if err := json.Unmarshal(raw, &body); err != nil {
+					t.Fatal(err)
+				}
+				slots, err := json.Marshal(body.TokenMatrix.Slots)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(body.Entries) + string(slots), body.TokenMatrix
+			}
+			before, initial := snapshot()
+			if slot := initial.choice(t, "codex", "account-a", false); !slot.Unified || slot.Resets["five_hour"] != atA {
+				t.Fatalf("fixture must begin unified with A reset: %+v", slot)
+			}
+			generation := s.detectGeneration
+			identity.lookups = 0
+			switched := false
+			identity.onSecond = func() {
+				switched = true
+				if agyOnly {
+					s.mu.Lock()
+					defer s.mu.Unlock()
+					s.syncAgySlotLocked("account-b", dirs["account-b"])
+					if s.detectGeneration != generation {
+						t.Fatal("independent AgY switch changed detectGeneration")
+					}
+					return
+				}
+				if err := registry.SetActive("codex", "account-b"); err != nil {
+					t.Fatal(err)
+				}
+				s.invalidateSlots()
+				s.mu.Lock()
+				s.gpt.Windows = []planUsageWindow{{Kind: "five_hour", Percent: 17, ResetsAt: atB}}
+				s.mu.Unlock()
+			}
+			t.Cleanup(func() { identity.onSecond = nil })
+			during, mixed := snapshot()
+			if !switched {
+				t.Fatal("history did not reach the controlled second credential lookup")
+			}
+			after, next := snapshot()
+			if agyOnly {
+				b := next.choice(t, "agy", "account-b", false)
+				if len(b.Resets) != 0 {
+					t.Errorf("next AgY B inherited outgoing resets: %+v", b)
+				}
+				a := next.choice(t, "agy", "account-a", true)
+				if a.Resets["gemini"] != atA {
+					t.Errorf("outgoing AgY A reset not retained: %+v", a)
+				}
+			} else {
+				b := next.choice(t, "codex", "account-b", false)
+				if b.Unified || b.Resets["five_hour"] != atB {
+					t.Errorf("next B has wrong union/reset: %+v", b)
+				}
+				separate := false
+				for _, slot := range next.Slots {
+					if slot.Harness == "werk" && !slot.Historical && !strings.Contains(slot.Label, "OpenRouter") {
+						separate = true
+					}
+				}
+				if !separate {
+					t.Errorf("next snapshot hid separate Werk option: %+v", next.Slots)
+				}
+			}
+			if during != before && during != after {
+				t.Errorf("history combined outgoing entries with incoming slot projection; slots=%+v", mixed.Slots)
+			}
+		})
+	}
+}
