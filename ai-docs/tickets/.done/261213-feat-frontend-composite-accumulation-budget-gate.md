@@ -13,6 +13,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: d2d1aa2e1fd126a7
 sage-review-completeness-reviewed: d2d1aa2e1fd126a7
+completed: 2026-12-17
 ---
 
 # Frontend Composite Long-Lived Accumulation and Budget Browser Gate
@@ -277,3 +278,39 @@ The ratchet owners are listed under `## Decisions`.
 - Swap baselines (`TestSwapForcedLayoutsBrowser` / `TestSessionSwapBrowser`) are unchanged and remain pre-existing.
 
 **Gate stability note:** optedOut boardRailForced ranged 17-28 across calibration and enforced runs (dominated by `memo/rect` and `virtualHydrate` sites in `dashboard-board-gesture.js`), so the owner cap of 26 is at the distribution's edge. Frame-ms under SwiftShader tracks host load: 835 at loadavg 12-16 in run d, 66.6 in run e. Load-aware handling is in `261216-feat-composite-budget-load-aware-frame-ms`.
+
+#### Edition (3128eda842) - 2026-12-17
+
+Post-review round 3 cleared every remaining finding (CB-01 through CB-11, plus M14). The repair commits were:
+
+- `21342c2653`: CB-10, CB-11, and CB-04. Lazy-page settles are measured in the read pass. Forced or promoted explicit loads settle without waiting for a frame. Nested gesture layouts are charged under the gesture loop.
+- `7a9bbe6272`: CB-09, CB-01, and CB-05, plus the `rangeApply.promise` post-write-read allowlist key. Warm-up traversals are held to the (3776) checks. History reads are drained after both visits. Renderer coverage must be positive: an attachment that fails differs from a frame that runs in-process.
+- `3128eda842`: CB-10 and CB-01. An unmoved first row is held through the board frame. The middle-gap row hold uses `force: false`, and a redundant set is skipped (M14). Per-document tokens plus `abortVerdict` excuse a history abort only when document teardown is proven. B is drained while it is the active document.
+
+The 4-lens `full` sign-off re-review cleared `3128eda842` with 0 Critical and 0 Important findings (`d9767fc6-01-findings.md`).
+
+**Verification at `3128eda842`**
+
+- Enforced gate run h (`ws/exec.locked`, `exclusive: true`, local, no `profile`) passed 243/243 checks. Loadavg was 7.2 before and 11.2 after.
+  - boardRailForced was 18/26 in both profiles, all from `dashboard-board-gesture.js`.
+  - Opted-in frame-ms was 94.5/300, and max frame 10.7/50.
+  - Opted-out idle bottom-bar refit rAF was 1/1.
+  - A -> B -> A forced layouts were 121 and 119 against 135.
+  - CB-01 lazy history reads had 0 errors and 0 cancelled, both after traversal and after A -> B -> A.
+  - Connected DOM peaked at 18403/22000.
+  - Renderer nodes beyond connected+ledger reached 66598 against interim 70000.
+  - Traversal took 186.6 s against 240 s.
+- All four negative controls fail as intended, each run exclusively:
+  - no-Playwright `WS_REQUIRE_BROWSER_GATE=1` stops on the missing prerequisite;
+  - forced-layout shows pure-scroll hard forced layouts of 20-22 against 0, and A -> B -> A at 141 against 135;
+  - dom-leak shows connected DOM of 40598-94358 against 22000;
+  - detached-leak shows renderer nodes beyond connected+ledger of 74734-108877 against 70000, and unexplained growth of about 13.2k-13.6k per cycle against 10000.
+- Node tests pass: `history_range_click` with `stream-hydrate` 54/54, and `composite-classify` 18/18.
+- Go checks pass: `TestFrontendSourceContract`, `TestPostWriteReadContract`, `TestPostWriteReadSchedulerAllowlistIsSymbolScoped`, the testwait/static-guard ratchets, and `TestBoardJSONGoldenParity`.
+- `scripts/generate-package-assets.py --check` exit 0.
+
+**Follow-ups, for `261216-feat-composite-budget-load-aware-frame-ms` or the backlog**
+
+- Minor M19 is a coverage gap. A regression test should cover a listener-level abort plus the B-drain (`composite-classify.test.cjs:145`).
+- The opted-out visible idle bottom-bar refit rAF check is load-sensitive. It observed 2/1 at loadavg 11-12, in run g and in the detached-leak control.
+- The opted-in renderer-beyond-ledger interim ratchet has about 5% headroom (66598/70000).
