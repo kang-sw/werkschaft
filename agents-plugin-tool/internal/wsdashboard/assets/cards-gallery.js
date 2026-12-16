@@ -527,7 +527,6 @@
     }
     if (pullEl) { pullOff(); gate.clear(); }
     paintGallery(dir === undefined ? (pos > cur ? 1 : -1) : dir);
-    if (nextGlobal) onGlobalActivated(nextGlobal);
     if (!nextGlobal && !nextSys) persist();
     notifyGalChange("show");
     return true;
