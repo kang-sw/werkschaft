@@ -100,6 +100,63 @@ test('only applied save clears draft; a later edit survives an in-flight save', 
   assert.equal(c.restoreItemDraft('a', '1'), null); assert.equal(ui.iedit, null);
 });
 
+function submittedComment() {
+  const { c, ui, elements } = harness();
+  Object.assign(ui, { win: true, item: '1', comment: 'same text', replyTo: 'first', mdraft: [], adraft: [], clearDraft: false });
+  elements.cbox = { value: ui.comment };
+  Object.assign(c, { CAPS: {}, document: { activeElement: null }, windowHold: null });
+  vm.runInContext(section('  var storeViews = ', '  function readTrackerPositions(') +
+    section('  function parkThread(', '  function changeStore(') +
+    section('  function quick(', '  function orgEdErrText('), c);
+  c.paintedStore = ui.store;
+  c.quick('comment', { getAttribute: key => key === 'data-item' ? ui.item : null });
+  assert.equal(c.events[0][0], 'comment.add');
+  assert.deepEqual({ ...c.events[0][1] }, { item: '1', body: 'same text', reply_to: 'first' });
+  return { c, ui, elements, applied: () => c.finish([{ status: 'applied' }]) };
+}
+
+test('late comment success clears the submitted store’s parked draft only', () => {
+  const { c, ui, applied } = submittedComment();
+  c.parkThread();
+  assert.equal(c.storeView('a').drafts.get('1').comment, 'same text');
+  // Both stores have the same item, reply target and text.
+  ui.store = c.paintedStore = 'b';
+  ui.comment = 'same text'; ui.replyTo = 'first';
+  const upload = ui.eatt.cbox = [{ oid: 'new' }];
+  applied();
+  assert.equal(c.storeView('a').drafts.has('1'), false);
+  assert.equal(ui.clearDraft, false);
+  assert.equal(ui.comment, 'same text');
+  assert.equal(ui.replyTo, 'first');
+  assert.equal(ui.eatt.cbox, upload);
+});
+
+test('late comment success respects a changed reply target even with identical text and mentions', () => {
+  for (const park of [false, true]) {
+    const { c, ui, applied } = submittedComment();
+    ui.replyTo = 'second';
+    if (park) c.parkThread();
+    applied();
+    if (park) c.resumeThread();
+    assert.equal(ui.clearDraft, false);
+    assert.equal(ui.replyTo, 'second');
+    assert.equal(ui.comment, 'same text');
+  }
+});
+
+test('late comment success compares the live composer before clearing it', () => {
+  const { ui, elements, applied } = submittedComment();
+  elements.cbox.value = 'newer text';
+  applied();
+  assert.equal(ui.clearDraft, false);
+  assert.equal(ui.replyTo, 'first');
+  const unchanged = submittedComment();
+  unchanged.applied();
+  assert.equal(unchanged.ui.clearDraft, true);
+  assert.equal(unchanged.ui.replyTo, null);
+  assert.equal(unchanged.ui.comment, '');
+});
+
 test('real commit passes applied results to save and retains drafts on dispatch failure', () => {
   const store = storage(), h = harness(store), { c, ui, elements } = h;
   c.AD = { dispatch: (id, events, done) => { c.done = done; } };

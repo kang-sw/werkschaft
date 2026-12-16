@@ -160,7 +160,7 @@ func TestTrackerStoreImagesReload(t *testing.T) {
 		t.Fatal("listen() does not wire imgRetry as a capture-phase error listener")
 	}
 	runTrackerNode(t, "store image reload", `
-var timers = [], bad = [];
+var timers = [], bad = [], ui = { docking: null };
 function setTimeout(fn, ms) { timers.push({ fn: fn, ms: ms }); }
 var location = { href: 'http://127.0.0.1:9/', origin: 'http://127.0.0.1:9' };
 `+retry+`

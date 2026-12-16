@@ -35,6 +35,27 @@ function bundle(version, body) {
     html: { items: { a: '<p>' + body + '</p>' }, comments: { c: body } } } };
 }
 
+test('tkMount keeps the drawer available without docking on history, remote and gallery-free dashboards', () => {
+  const palette = fs.readFileSync(__dirname + '/assets/dashboard-tracker-palette.js', 'utf8');
+  const mount = palette.slice(palette.indexOf('  function tkMount('), palette.indexOf('  function tkSearch('));
+  for (const mode of ['local', 'history', 'remote', 'no gallery']) {
+    const header = { classList: { add() {} } }, wrap = { querySelector: () => null };
+    const cards = { focusOrCreateGlobal() {}, gallery: () => mode !== 'no gallery' };
+    const calls = [];
+    const c = {
+      window: { WsCards: cards, WsTracker: { mount(adapter, options) { calls.push(options); return {}; } } },
+      doc: { querySelector: sel => sel === '.dwrap' ? wrap : header },
+      root: { hasAttribute: key => key === 'data-sysopen' && mode !== 'remote',
+        getAttribute: key => key === 'data-mode' && mode === 'history' ? 'history' : null },
+      framed: false, tkSupport: false, tkAdapter: {}, tkApi: null, drMax() {}, $: () => null
+    };
+    vm.runInNewContext(mount + '\ntkMount();', c);
+    assert.equal(calls.length, 1, mode);
+    assert.equal(calls[0].header, header, mode);
+    assert.equal(calls[0].docking, mode === 'local' ? cards : null, mode);
+  }
+});
+
 test('summary first, keyed delta, 304, seen union, removals and epoch reset', () => {
   const h = harness(), c = h.c;
   let changes = [];
