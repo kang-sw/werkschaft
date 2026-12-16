@@ -116,3 +116,96 @@ test("the settings page exposes the same ref resolver", () => {
   assert.equal(ctx.window.wsDaemonGuideRef(2, "nope").error, "ref_not_found");
   assert.equal(ctx.window.wsDaemonGuideRef(2, "g2-r2").error, "target_excluded");
 });
+
+function bridgeHarness() {
+  const bridge = read("dashboard-daemon-bridge.js");
+  const state = { cameraKey: false, cameraLayer: false };
+  const calls = { settings: [], search: 0, rail: 0, open: [] };
+  const replies = [];
+  const doc = {
+    addEventListener() {},
+    querySelector(sel) {
+      return state.cameraLayer && sel === "dialog[data-wcam-layer][open]" ? { open: true } : null;
+    }
+  };
+  const win = { addEventListener() {} };
+  const ctx = {
+    shell: true, framed: false, daemonBridgeEnabled: true, daemonTabId: "tab-1", rid: "",
+    doc, window: win,
+    location: { origin: "http://127.0.0.1", pathname: "/s/abc", search: "", hash: "" },
+    URL, URLSearchParams,
+    fetch(url, init) {
+      replies.push(JSON.parse(init.body));
+      return Promise.resolve({ ok: true });
+    },
+    shOpenSettings(url) { calls.settings.push(String(url)); return true; },
+    shSearch() { calls.search++; },
+    railOpen() { calls.rail++; },
+    shOpen(href) { calls.open.push(href); },
+    sendDaemonHeartbeat() {}
+  };
+  vm.runInNewContext(bridge + "\nthis.__handleDaemonBridgeRequest = handleDaemonBridgeRequest;", ctx);
+  async function request(op, params) {
+    replies.length = 0;
+    await ctx.__handleDaemonBridgeRequest({ request_id: "req-1", nonce: "nonce-1", tab_id: "tab-1", op, params: params || {} });
+    assert.equal(replies.length, 1, "one bridge reply for " + op);
+    return replies[0];
+  }
+  return {
+    calls, request,
+    setCameraKey(on) {
+      if (on) win.wsCameraKey = function () {};
+      else delete win.wsCameraKey;
+    },
+    setCameraLayer(on) { state.cameraLayer = on; }
+  };
+}
+
+test("camera review rejects blocked settings and search bridge opens while preserving other operations", async () => {
+  const h = bridgeHarness();
+  h.setCameraKey(true);
+  h.setCameraLayer(true);
+
+  const settings = await h.request("ui.open_settings", { section: "general" });
+  assert.equal(settings.error, "denied");
+  assert.equal(settings.payload, undefined);
+  assert.equal(h.calls.settings.length, 0, "blocked settings open does not create or queue a frame");
+
+  const search = await h.request("ui.select_panel", { panel: "search" });
+  assert.equal(search.error, "denied");
+  assert.equal(search.payload, undefined);
+  assert.equal(h.calls.search, 0, "blocked search open is not reported as success");
+
+  const rail = await h.request("ui.select_panel", { panel: "rail" });
+  assert.equal(rail.error, undefined);
+  assert.deepEqual(rail.payload, { ok: true, action: "select_panel", panel: "rail", route: "/s/abc", reply_id: "" });
+  assert.equal(h.calls.rail, 1);
+
+  const nav = await h.request("ui.navigate", { path: "/s/other" });
+  assert.equal(nav.error, undefined);
+  assert.equal(nav.payload.ok, true);
+  assert.equal(nav.payload.action, "navigate");
+  assert.deepEqual(h.calls.open, ["/s/other"]);
+});
+
+test("camera guard markers block their own targets and restore success after review closes", async () => {
+  const h = bridgeHarness();
+
+  h.setCameraKey(true);
+  assert.equal((await h.request("ui.open_settings", {})).error, "denied", "host wsCameraKey guard blocks settings");
+  h.setCameraKey(false);
+
+  h.setCameraLayer(true);
+  assert.equal((await h.request("ui.select_panel", { panel: "search" })).error, "denied", "command modal capture layer guard blocks search");
+  h.setCameraLayer(false);
+
+  const settings = await h.request("ui.open_settings", { section: "general" });
+  assert.equal(settings.error, undefined);
+  assert.deepEqual(settings.payload, { ok: true, action: "open_settings", route: "/settings?section=general" });
+  assert.equal(h.calls.settings.length, 1);
+
+  const search = await h.request("ui.select_panel", { panel: "search" });
+  assert.equal(search.error, undefined);
+  assert.deepEqual(search.payload, { ok: true, action: "select_panel", panel: "search", route: "/s/abc", reply_id: "" });
+  assert.equal(h.calls.search, 1);
+});
