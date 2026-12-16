@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 23541c34c29e2372
 sage-review-completeness-reviewed: 23541c34c29e2372
+completed: 2026-12-17
 ---
 
 # Sweep 29 Repair: Update Stale wsdashboard Test Expectations After Daemon Whiteboard Search Cutover
@@ -91,3 +92,10 @@ Immediate Review Sweep 29 over `c55dcee3a6fb86889582dfc8b91b7d0f616373d0..814a4c
   - `go test -tags browser -count=1 -run TestFrontendViewportFirstSwitchContracts ./internal/wsdashboard`
   - Run `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` to confirm zero new static-guard or wait-criteria violations.
   - Cross-OS compile check: `GOOS=windows GOARCH=amd64 go test -c ./internal/wsdashboard` (remove the generated `.test.exe` binary after check).
+
+### Result (9beaebcd90) - 2026-12-17
+
+- SW29-2 now checks that `morphBoard` clamps the remaining count before writing `String(left)` and that `palettePick` waits for a held overview to exit before loading, mounting and revealing the selection. Either landing path follows reveal.
+- SW29-1 now runs the palette and target-hold helpers in a Node VM with stubbed loading and mounting. The test checks the selected section's identity at landing, hold release, and zero near-window queries or bulk hydration calls. The `boardJump` and `anchorRestore` assertions are unchanged. In-memory probes that bypassed overview exit or added bulk hydration each failed as expected.
+- All Phase 1 checks passed with zero warnings. Both focused Go race tests passed, and the dashboard short suite passed in 216.941s. Direct Node and browser-tagged Go runs each passed 21 cases with zero skips. The Go and JS wait ratchets and Windows static guards passed. The Windows amd64 compile produced a PE32+ executable, removed after verification.
+- Lite review of `13b279ba6c05d41cc1f9666c6d0ba72c8eb1d781..9beaebcd9027010ea1e90a77c702cc9eac0cc8d6` found no issues. The diff covered only the three specified test files. Production assets and compatibility remain unchanged.
