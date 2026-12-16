@@ -158,12 +158,16 @@
               if (explicit || flight.intent !== null) rangeHandoff(key, a, b, flight.intent !== null ? flight.intent : up, explicit ? limit : RANGE_PAGE);
               return;
             }
-            var added = res && rangeApply(h, gap, up, name, state, res, explicit);
-            if (added && added.then) return added;
-            // 2 x server raw-scan budget 800 = 1,600 >= 1,000 hidden rows.
-            // Longer runs keep the count and advanced cursor for next click.
-            if (explicit && added === 0 && left > 1 && gap.isConnected && lazy(gap) && res.remaining > 0 &&
-              (up ? rangeCursor(gap, 'data-before') < b : rangeCursor(gap, 'data-after') > a)) return ask(left - 1);
+            // A queued click forces this apply too: it settles without frames.
+            var added = res && rangeApply(h, gap, up, name, state, res, explicit, explicit || flight.intent !== null);
+            function more(added) {
+              // 2 x server raw-scan budget 800 = 1,600 >= 1,000 hidden rows.
+              // Longer runs keep the count and advanced cursor for next click.
+              if (explicit && added === 0 && left > 1 && gap.isConnected && lazy(gap) && res.remaining > 0 &&
+                (up ? rangeCursor(gap, 'data-before') < b : rangeCursor(gap, 'data-after') > a)) return ask(left - 1);
+            }
+            if (added && added.then) return added.then(more);
+            return more(added);
           };
           return resume(h, flight.action, explicit || flight.intent !== null);
         });
@@ -560,7 +564,7 @@
     console.warn('History range refused', topic && topic.getAttribute('data-topic'),
       'after=' + rangeCursor(gap, 'data-after'), 'before=' + rangeCursor(gap, 'data-before'), reason);
   }
-  function rangeApply(h, gap, up, name, state, res, explicit) {
+  function rangeApply(h, gap, up, name, state, res, explicit, forced) {
     var root = document.documentElement, live = root.getAttribute('data-board-incarnation');
     if (!gap.isConnected || gap.closest('.wb-history') !== h || !lazy(gap) || rangeIdentity(gap) !== state) return;
     if (res.topic !== name || live !== null && res.incarnation !== live) return;
@@ -578,11 +582,51 @@
       return;
     }
     var added = rows.reduce(function (sum, row) { return sum + (+row.getAttribute('data-count') || 1); }, 0);
-    // Hold the first row the reader saw (the gap when no row shows) in place.
+    // An answer lands from a fetch continuation, after other writes in the
+    // same frame: its anchor and keep reads go through the session's read
+    // phase, the row insertion through its write phase and the restore
+    // through the post-write read, so none of them forces a layout of its
+    // own. A forced apply (input, possibly with frames withheld) flushes
+    // the queued phases at once; without a scheduler they run in order now.
+    var lp = window.wsLayoutScheduler;
+    if (!lp || typeof lp.readPhase !== 'function' || typeof lp.postWriteRead !== 'function') {
+      var held = pageCapture(h, gap);
+      pageInsert(h, gap, up, res, rows, added);
+      pageSettle(held);
+      return added;
+    }
+    return new Promise(function (resolve) {
+      function live() { return gap.isConnected && gap.closest('.wb-history') === h && lazy(gap) && rangeIdentity(gap) === state; }
+      lp.readPhase(function () {
+        if (!live()) { resolve(undefined); return; }
+        var held = pageCapture(h, gap);
+        lp.writePhase(function () {
+          if (!live()) { pageRelease(held); resolve(undefined); return; }
+          pageInsert(h, gap, up, res, rows, added);
+          lp.postWriteRead(function () { pageSettle(held); resolve(added); });
+        });
+      });
+      if (forced) lp.flush();
+    });
+  }
+  // Hold the first row the reader saw (the gap when no row shows) in place.
+  function pageCapture(h, gap) {
     var inspect = kit.keep(h, { capture: false }), parent = gap.parentElement;
     var anchor = Array.from(parent.children).find(function (n) { return n.matches('.timeline-row') && inspect.visible(n); }) ||
       (inspect.visible(gap) ? gap : null);
-    var pin = anchor ? kit.pin(anchor) : null, kept = kit.keep(h), top = anchor && anchor.getBoundingClientRect().top;
+    return { inspect: inspect, anchor: anchor, pin: anchor ? kit.pin(anchor) : null, kept: kit.keep(h), top: anchor && anchor.getBoundingClientRect().top };
+  }
+  function pageRelease(held) {
+    if (held.kept && held.kept.end) held.kept.end();
+    if (held.pin && held.pin.end) held.pin.end();
+  }
+  function pageSettle(held) {
+    held.kept.apply();
+    if (held.pin) held.pin.apply();
+    if (held.anchor) rangeHold(held.anchor, held.top, held.inspect && held.inspect.scroller);
+  }
+  function pageInsert(h, gap, up, res, rows, added) {
+    var after = rangeCursor(gap, 'data-after'), before = rangeCursor(gap, 'data-before'), parent = gap.parentElement;
     var seam = up ? gap.nextElementSibling : gap.previousElementSibling;
     rows.forEach(function (row) {
       rangeOwner.set(row, gap);
@@ -608,10 +652,6 @@
       syncGapAttrs(gap);
     }
     if (rows.length) admitted(h);
-    kept.apply();
-    if (pin) pin.apply();
-    if (anchor) rangeHold(anchor, top, inspect && inspect.scroller);
-    return added;
   }
   // Whatever keep/pin left: the board's center anchor holds its reading
   // entry (none at the top) and a board-only page scrolls the document, not
