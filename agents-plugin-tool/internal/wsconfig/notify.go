@@ -264,7 +264,13 @@ func resolveCanonicalNotifyKey(rawPath string) string {
 		missing = append(missing, filepath.Base(current))
 		current = parent
 	}
-	if runtime.GOOS == "windows" {
+	return normalizeNotifyKey(path, runtime.GOOS)
+}
+
+// Windows watcher names and canonical keys must fold the same spellings,
+// including capital dotted I, which EqualFold treats differently.
+func normalizeNotifyKey(path, goos string) string {
+	if goos == "windows" {
 		return strings.ToLower(path)
 	}
 	return path
