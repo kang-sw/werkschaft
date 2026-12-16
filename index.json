@@ -550,7 +550,17 @@
       }
     },
     "261216-feat-exec-lock-remote-identity-and-idle-elastic-fold": {
-      "registered_at": "2026-12-16T04:19:54Z"
+      "registered_at": "2026-12-16T04:19:54Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-16T09:09:02Z",
+        "impl": {
+          "branch": "impl/develop/pry-class-until"
+        }
+      }
     },
     "261216-feat-ext-chat-mail-hub-multi-instance-docking": {
       "registered_at": "2026-12-16T05:36:14Z"
@@ -562,7 +572,17 @@
       "registered_at": "2026-12-15T15:36:54Z"
     },
     "261216-feat-session-label-slash-folders": {
-      "registered_at": "2026-12-16T03:57:38Z"
+      "registered_at": "2026-12-16T03:57:38Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-16T09:04:02Z",
+        "impl": {
+          "branch": "impl/develop/hate-grape-purge"
+        }
+      }
     },
     "261216-feat-tier-routing-ui-rework": {
       "registered_at": "2026-12-16T02:53:17Z",
