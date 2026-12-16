@@ -61,13 +61,14 @@ func TestBoardSidecarChildRecordReopen(t *testing.T) {
 	reopen()
 	var rec Record
 	read(&rec)
-	if rec.Label != "legacy" || rec.BoardSidecarInterruption != "" || rec.BoardSidecarRequest != "" || rec.BoardSidecarMark != 0 || rec.BoardSidecarJSON || rec.BoardSidecarQuota || rec.BoardSidecarResetAt != 0 || rec.isBoardSidecar() {
+	if rec.Label != "legacy" || rec.BoardSidecarAdmissionKey != "" || rec.BoardSidecarInterruption != "" || rec.BoardSidecarRequest != "" || rec.BoardSidecarMark != 0 || rec.BoardSidecarJSON || rec.BoardSidecarQuota || rec.BoardSidecarResetAt != 0 || rec.isBoardSidecar() {
 		t.Fatal("legacy child acquired executor state")
 	}
 	// Exercise every additive member together so a dropped zero value cannot pass.
 	rec = recoveryChild(h, "owner-key", child)
 	rec.BoardSidecarRequest, rec.BoardSidecarMark, rec.BoardSidecarJSON = "request-a", 9007199254740993, true
 	rec.BoardSidecarInterruption = `{"status":"partial","request_id":"request-a","results":{"plan":{"status":"partial","ids":[41],"panels":["p1"],"entries":["e3"]}}}`
+	rec.BoardSidecarAdmissionKey = "child-" + strings.Repeat("a", 64)
 	rec.BoardSidecarQuota, rec.BoardSidecarResetAt = true, 1900000000123
 	if err := db.PutRecord(ctx, id, "", sidecarRow(t, rec)); err != nil {
 		t.Fatal(err)
@@ -82,8 +83,9 @@ func TestBoardSidecarChildRecordReopen(t *testing.T) {
 	}
 	for key, want := range map[string]string{
 		"board_sidecar_request": `"request-a"`, "board_sidecar_mark": "9007199254740993", "board_sidecar_json": "true",
-		"board_sidecar_interruption": string(sidecarRow(t, rec.BoardSidecarInterruption)),
-		"board_sidecar_quota":        "true", "board_sidecar_reset_at": "1900000000123",
+		"board_sidecar_admission_key": string(sidecarRow(t, rec.BoardSidecarAdmissionKey)),
+		"board_sidecar_interruption":  string(sidecarRow(t, rec.BoardSidecarInterruption)),
+		"board_sidecar_quota":         "true", "board_sidecar_reset_at": "1900000000123",
 	} {
 		if string(old.unknown[key]) != want || string(fields[key]) != want {
 			t.Fatalf("old codec lost %s: read %s wrote %s", key, old.unknown[key], fields[key])
@@ -100,7 +102,7 @@ func TestBoardSidecarChildRecordReopen(t *testing.T) {
 	var got Record
 	read(&got)
 	if !got.BoardSidecarFor("owner-key", child) || got.Label != old.Label || got.BoardSidecarRequest != rec.BoardSidecarRequest ||
-		boardSidecarInterruption(got) != rec.BoardSidecarInterruption ||
+		boardSidecarInterruption(got) != rec.BoardSidecarInterruption || got.BoardSidecarAdmissionKey != rec.BoardSidecarAdmissionKey ||
 		got.BoardSidecarMark != rec.BoardSidecarMark || !got.BoardSidecarJSON || !got.BoardSidecarQuota || got.BoardSidecarResetAt != rec.BoardSidecarResetAt {
 		t.Fatal("new SQLite reader lost the old edit, lineage or recovery metadata")
 	}
@@ -280,4 +282,87 @@ func TestBoardSidecarLeadRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(BackendCodex)
+}
+
+func TestBoardSidecarDurableWaitingRetry(t *testing.T) {
+	store := admissionStore(t)
+	h, fallback, submitted := durableTurnHarness(t, nil)
+	h.runner.Close()
+	h.config.ChildMailStore = func() wsmailbox.Store { return store }
+	h.config.heartbeat = time.Hour // Only the explicit heartbeat retries retirement.
+	h.start()
+	const board = "board-owner"
+	parent := ParentRef{Kind: ParentLead, ReplyID: wsmailbox.ReplyID(board)}
+	id := h.spawn("work", parent).ID
+	input := nextDurableInput(t, submitted)
+	c := h.settledLoop(id)
+	rec := c.record()
+	if rec.DurableTurn == nil || rec.DurableTurn.ID != input.ID || input.ID == "" {
+		t.Fatal("missing durable turn identity")
+	}
+	key := h.runner.childTurnKey(rec)
+	var prepared, released int
+	owner := NewPersistentTurn(false, func(res TurnResult) TurnResult {
+		prepared++
+		res.Message = "keyed result"
+		return res
+	}, func() { released++ })
+	var detached, settled bool
+	var setupErr error
+	c.do(func() {
+		c.setStatus(func() { c.turn = false })
+		c.owned = owner
+		setupErr = c.update(func(next *Record) {
+			next.Playbook = "whiteboard-executor"
+			next.PlaybookCredential = &PlaybookCredential{Scope: "lead", Parented: true, SpawnerKey: board}
+			next.BoardSidecarRequest, next.BoardSidecarMark = "pending-call", rec.TurnMark
+		})
+		c.onPersistRecord = func(next Record) error {
+			if next.LastTurn != nil {
+				if next.BoardSidecarRequest == "" {
+					return errChildCheckpoint
+				}
+				detached = owner.Detach()
+			}
+			return nil
+		}
+		settled = c.settleOrRetry(TurnDone, "", rec.TurnMark)
+		c.onPersistRecord = nil
+	})
+	if setupErr != nil || !detached || settled || prepared != 1 || released != 1 {
+		t.Fatalf("setup=%v detached=%v settled=%v prepared=%d released=%d", setupErr, detached, settled, prepared, released)
+	}
+	saved := admissionRecord(t, h, id)
+	requireChildStamp(t, saved, rec.TurnMark, TurnDone)
+	if saved.BoardSidecarAdmissionKey != key || h.runner.childSettlementKey(saved, rec.TurnMark) != key {
+		t.Fatal("lost original durable admission key after retiring input")
+	}
+	requireAdmission(t, store, key, true)
+	claim := func() []wsmailbox.Envelope {
+		t.Helper()
+		var claimed []wsmailbox.Envelope
+		if err := store.Update("claim", func(tx *wsmailbox.Tx) error {
+			var err error
+			claimed, err = tx.ClaimQueue("", parent.ReplyID, false)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return claimed
+	}
+	if got := claim(); len(got) != 1 || got[0].Content != "keyed result" {
+		t.Fatalf("claim: %+v", got)
+	}
+	c.do(c.heartbeat)
+	if after := admissionRecord(t, h, id); after.BoardSidecarAdmissionKey != "" || after.BoardSidecarRequest != "" {
+		t.Fatal("retry did not retire delivery")
+	}
+	h.runner.Close()
+	requireAdmission(t, store, key, false)
+	if prepared != 1 || released != 1 || len(owner.Done()) != 0 || len(fallback.list()) != 0 || len(submitted) != 0 {
+		t.Fatal("retry repeated delivery, callbacks or model work")
+	}
+	if got := claim(); len(got) != 0 {
+		t.Fatalf("mail after retry: %+v", got)
+	}
 }

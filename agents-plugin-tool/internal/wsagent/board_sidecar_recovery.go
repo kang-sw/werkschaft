@@ -123,7 +123,7 @@ func boardSidecarInterruption(rec Record) string {
 
 // Fold dispatch ownership and quota into the same child checkpoint that
 // consumes the turn. Interim compaction boundaries retain their owner.
-func (c *conv) checkpointBoardSidecar(next *Record, res TurnResult, interim bool) {
+func (c *conv) checkpointBoardSidecar(next *Record, res TurnResult, interim bool, pendingKey string) {
 	if interim || !next.isBoardSidecar() {
 		return
 	}
@@ -140,6 +140,46 @@ func (c *conv) checkpointBoardSidecar(next *Record, res TurnResult, interim bool
 			next.BoardSidecarResetAt = c.failure.ResetsAt
 		}
 	}
-	next.BoardSidecarRequest, next.BoardSidecarMark, next.BoardSidecarJSON = "", 0, false
-	next.BoardSidecarInterruption = ""
+	if pendingKey != "" {
+		// The deadline can still win during this write. Leave the bounded
+		// interruption report and dispatch intact for ordinary recovery.
+		next.BoardSidecarAdmissionKey = pendingKey
+		return
+	}
+	next.clearBoardSidecarDispatch()
+}
+
+func (rec *Record) clearBoardSidecarDispatch() {
+	rec.BoardSidecarRequest, rec.BoardSidecarMark, rec.BoardSidecarJSON = "", 0, false
+	rec.BoardSidecarInterruption, rec.BoardSidecarAdmissionKey = "", ""
+}
+
+// Retirement must not publish the turn twice or forget an admitted witness
+// on a failed write. Only the loop can start the next dispatch.
+func (c *conv) retireBoardSidecarDelivery() error {
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	next := c.record()
+	next.clearBoardSidecarDispatch()
+	if err := c.writeRecord(next); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.rec.clearBoardSidecarDispatch()
+	c.mu.Unlock()
+	c.recordDirty = false
+	return nil
+}
+
+// OnBoardSidecarWriteForTest lets MCP integration tests stop a specific
+// child at its record write while the waiter and its clock keep running.
+func (r *Runner) OnBoardSidecarWriteForTest(id string, hook func(Record) error) bool {
+	c := r.resident(id)
+	if c == nil {
+		return false
+	}
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	c.onPersistRecord = hook
+	return true
 }

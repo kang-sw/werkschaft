@@ -99,6 +99,9 @@ type Record struct {
 	BoardSidecarMark         uint64 `json:"board_sidecar_mark,omitempty"`
 	BoardSidecarJSON         bool   `json:"board_sidecar_json,omitempty"`
 	BoardSidecarInterruption string `json:"board_sidecar_interruption,omitempty"`
+	// The waiting checkpoint consumes the turn identity before the waiter
+	// decides delivery. Keep the original child mail key until retirement.
+	BoardSidecarAdmissionKey string `json:"board_sidecar_admission_key,omitempty"`
 	// Exhaustion belongs to this record's backend/provider/model. A known
 	// reset allows the same child to recover without changing accounts.
 	BoardSidecarQuota   bool  `json:"board_sidecar_quota,omitempty"`

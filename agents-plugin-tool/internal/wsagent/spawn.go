@@ -451,8 +451,12 @@ func (c *conv) finishTurnSettlement(status, errText string, mark uint64, decisio
 			// publish after commit, without a durable admission witness.
 			if p.checkpointKey != "" {
 				key = p.checkpointKey
-			} else if owner.state.Load() != ownedAsync || c.r.opts.ChildMailStore == nil {
-				if err := c.commitTurnHolding(res, nil, false); err != nil {
+			} else if state := owner.state.Load(); state != ownedAsync || c.r.opts.ChildMailStore == nil {
+				var pendingKey string
+				if state == ownedWaiting && c.r.opts.ChildMailStore != nil && rec.BoardSidecarRequest != "" {
+					pendingKey = key
+				}
+				if err := c.checkpointChildTurn(res, false, pendingKey); err != nil {
 					return &terminalSettlementError{err}
 				}
 				p.checkpointKey = key
@@ -495,10 +499,20 @@ func (c *conv) finishTurnSettlement(status, errText string, mark uint64, decisio
 			return &terminalSettlementError{err}
 		}
 	}
-	if !owner.isPersistent() || owner.persistent.checkpointKey == "" {
-		if owner.isPersistent() {
-			owner.persistent.admitted = mail.admitted
+	if owner.isPersistent() {
+		owner.persistent.admitted = mail.admitted
+	}
+	if owner.isPersistent() && owner.persistent.checkpointKey != "" {
+		// An inline claim publishes Done immediately. Retire on this loop
+		// before successor work or shutdown. A crash in this narrow interval
+		// can produce a duplicate interruption notice with the same request
+		// ID and board-check advice, never a replay of the board commands.
+		if c.rec.BoardSidecarAdmissionKey != "" {
+			if err := c.retireBoardSidecarDelivery(); err != nil {
+				return &terminalSettlementError{err}
+			}
 		}
+	} else {
 		if err := c.commitTurnHolding(res, nil, interim); err != nil {
 			if terminal {
 				return &terminalSettlementError{err}
@@ -684,7 +698,7 @@ func (c *conv) commitTurn(res TurnResult, also func(*Record)) error {
 // interim is captured once with the reporting decision before settlement.
 func (c *conv) commitTurnHolding(res TurnResult, also func(*Record), interim bool) error {
 	if c.rec.Parent != nil && also == nil {
-		return c.checkpointChildTurn(res, interim)
+		return c.checkpointChildTurn(res, interim, "")
 	}
 	if c.r.durableProcess(c.rec.Backend) {
 		return c.commitDurableTurn(res, also)
@@ -745,6 +759,9 @@ func (c *conv) finishSettlementAttemptLocked(err error) {
 func (r *Runner) childSettlementKey(rec Record, mark uint64) string {
 	if rec.TurnOpen {
 		return r.childTurnKey(rec)
+	}
+	if rec.BoardSidecarAdmissionKey != "" && rec.BoardSidecarRequest != "" && rec.isBoardSidecar() {
+		return rec.BoardSidecarAdmissionKey
 	}
 	// A failed launch or abandoned standalone cut can follow an already
 	// consumed boundary. Never reuse the open turn's witness.
