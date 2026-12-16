@@ -18,6 +18,7 @@ type remoteMailboxFixture struct {
 	server                   *Server
 	remote                   *wsremote.Store
 	store                    wsmailbox.Store
+	persistent               *wsmailbox.Persistent
 	root, key, otherKey, dir string
 	opts                     wsremote.Options
 	finalize                 bool
@@ -55,7 +56,7 @@ func newRemoteMailboxFixtureWithEnv(t *testing.T, class wsremote.SessionClass, e
 			t.Error(err)
 		}
 	})
-	f := &remoteMailboxFixture{root: root, store: paths.Store(), dir: t.TempDir(), finalize: true}
+	f := &remoteMailboxFixture{root: root, store: paths.Store(), persistent: persistent, dir: t.TempDir(), finalize: true}
 	f.opts = wsremote.Options{
 		Classify: func(string) wsremote.SessionClass { return class },
 		Enqueue: func(_ context.Context, d wsremote.Delivery) (bool, error) {
@@ -540,11 +541,12 @@ func TestMailboxRemoteSendFailureLeavesNoHistory(t *testing.T) {
 func TestMailboxRemoteAcceptedDespiteHistoryTransactionFailure(t *testing.T) {
 	t.Parallel()
 	f := newRemoteMailboxFixture(t, wsremote.ManualPoll)
+	sibling := newRemoteMailboxFixture(t, wsremote.ManualPoll)
 	_, admit := f.inbound(t, f.key, "dm", "one", wsremote.DirectMessage)
 	ring := f.store.RingIdentity()
 	hooks := &mailboxReadingRemoteHooks{PeerHooks: f.remote, store: f.store}
 	hooks.afterSend = func() {
-		if err := wsmailbox.ClosePersistent(); err != nil {
+		if err := f.persistent.Close(); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.Rename(ring, ring+".saved"); err != nil {
@@ -560,6 +562,16 @@ func TestMailboxRemoteAcceptedDespiteHistoryTransactionFailure(t *testing.T) {
 		})
 		if err := os.WriteFile(ring, []byte("block mailbox transaction"), 0600); err != nil {
 			t.Fatal(err)
+		}
+		reopened, err := wsmailbox.OpenPersistent(sibling.server.mailboxPaths())
+		if err != nil {
+			t.Fatal(err)
+		}
+		original := reflect.ValueOf(*sibling.persistent)
+		current := reflect.ValueOf(*reopened)
+		if !original.Comparable() || !current.Comparable() || original.Interface() != current.Interface() {
+			_ = reopened.Close()
+			t.Fatalf("sibling persistent store was reopened after disrupting %s", ring)
 		}
 	}
 	f.server.remotePeers = hooks
