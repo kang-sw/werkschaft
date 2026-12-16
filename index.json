@@ -513,7 +513,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-16T03:01:09Z"
+        "touched_at": "2026-12-16T03:01:55Z",
+        "impl": {
+          "branch": "impl/develop/briar-zips-swirl"
+        }
       }
     },
     "261216-bug-sweep27-ticketmap-camera-and-cold-keychain-owner": {
