@@ -10,37 +10,39 @@ import (
 	core "github.com/kang-sw/devenv/internal/wsholdergo"
 )
 
-// Scan runs Core discovery before the legacy scan, whose exit hooks may read
-// this hub's listing (Run).
+// Scan always performs a full census. Release both non-shard locks
+// before waiting for shard discovery, including on the first explicit scan.
 func (h *Hub) Scan() {
-	h.startupMu.Lock()
-	defer h.startupMu.Unlock()
-	h.scan()
+	h.scanNonShards(false)
+	if h.shardDiscovery != nil {
+		h.shardScanMu.Lock()
+		defer h.shardScanMu.Unlock()
+		h.scanShardsLocked()
+	}
 }
 
-func (h *Hub) scan() {
-	h.scanCore()
+// ScanForStartup waits only for the terminal and legacy startup inventory.
+func (h *Hub) ScanForStartup() {
+	h.ScanForRunnerStartup()
+}
+
+// Legacy exit hooks consult the Core listing, so Core must come first.
+func (h *Hub) scanNonShards(reuse bool) {
+	h.startupMu.Lock()
+	defer h.startupMu.Unlock()
+	if reuse {
+		h.mu.Lock()
+		complete := h.initialScanned && !h.incomplete
+		h.mu.Unlock()
+		if complete && !h.opts.Legacy.List().Incomplete {
+			return
+		}
+	}
+	h.scanCoreWithBudget(30 * time.Second)
 	h.opts.Legacy.Scan()
 	h.mu.Lock()
 	h.initialScanned = true
 	h.mu.Unlock()
-}
-
-// ScanForStartup reuses a complete census; explicit Scan always discovers anew.
-func (h *Hub) ScanForStartup() {
-	h.startupMu.Lock()
-	defer h.startupMu.Unlock()
-	h.mu.Lock()
-	complete := h.initialScanned && !h.incomplete
-	h.mu.Unlock()
-	if complete && !h.opts.Legacy.List().Incomplete {
-		return
-	}
-	h.scan()
-}
-
-func (h *Hub) scanCore() {
-	h.scanCoreWithBudget(30 * time.Second)
 }
 
 func (h *Hub) scanCoreWithBudget(budget time.Duration) {
@@ -59,7 +61,6 @@ func (h *Hub) scanCoreWithBudget(budget time.Duration) {
 	h.mu.Unlock()
 	h.scanManager(ctx, h.opts.Core, h.opts.LegacyCore, "core")
 	h.scanManager(ctx, h.opts.PTY, h.opts.LegacyPTY, "pty")
-	h.scanManager(ctx, h.shardDiscovery, nil, "shard")
 }
 
 // scanManager censuses one holder kind across its current namespace and the
@@ -71,6 +72,7 @@ func (h *Hub) scanManager(ctx context.Context, manager, drain *core.Manager, kin
 	if manager == nil && drain == nil {
 		return
 	}
+	var marked []string
 	var records []core.Discovered
 	var errs []error
 	if manager != nil {
@@ -84,17 +86,31 @@ func (h *Hub) scanManager(ctx context.Context, manager, drain *core.Manager, kin
 		for _, d := range found {
 			if d.Record.ID != "" {
 				h.drainOnly[d.Record.ID] = true
+				marked = append(marked, d.Record.ID)
 			}
 		}
 		h.mu.Unlock()
 		records = append(records, found...)
 		errs = append(errs, err)
 	}
+	if kind == "shard" {
+		for _, d := range records {
+			if d.Record.ID != "" && (d.Authenticated || !d.Dead) && !h.ownsShard(d.Record.ID) {
+				marked = append(marked, d.Record.ID)
+			}
+		}
+		h.mu.Lock()
+		for _, id := range marked {
+			h.drainOnly[id] = true
+		}
+		h.mu.Unlock()
+	}
 	h.scanRecords(ctx, records, kind, errors.Join(errs...))
 	// Forget drain marks whose records never became generations (dead or
-	// reclaimed entries). scanMu excludes retirement until this returns.
+	// reclaimed entries). Only clean up our own marks: the other namespace
+	// can be between marking and pinning its generations.
 	h.mu.Lock()
-	for id := range h.drainOnly {
+	for _, id := range marked {
 		if h.generations[id] == nil {
 			delete(h.drainOnly, id)
 		}
@@ -105,29 +121,10 @@ func (h *Hub) scanManager(ctx context.Context, manager, drain *core.Manager, kin
 func (h *Hub) scanRecords(ctx context.Context, records []core.Discovered, kind string, err error) {
 	defer h.requestRetirement()
 	completeDiscovery := err == nil
-	h.mu.Lock()
-	h.incomplete = h.incomplete || err != nil
-	h.mu.Unlock()
-	if kind == "shard" {
-		var foreign []string
-		for _, d := range records {
-			if !d.Authenticated && d.Dead {
-				continue
-			}
-			if d.Record.ID != "" && !h.ownsShard(d.Record.ID) {
-				foreign = append(foreign, d.Record.ID)
-			}
-		}
-		if len(foreign) > 0 {
-			h.mu.Lock()
-			if h.drainOnly == nil {
-				h.drainOnly = map[string]bool{}
-			}
-			for _, id := range foreign {
-				h.drainOnly[id] = true
-			}
-			h.mu.Unlock()
-		}
+	if err != nil {
+		h.mu.Lock()
+		h.markIncompleteLocked(kind)
+		h.mu.Unlock()
 	}
 	seen := map[string]bool{}
 	var wg sync.WaitGroup
@@ -135,7 +132,7 @@ func (h *Hub) scanRecords(ctx context.Context, records []core.Discovered, kind s
 	for _, d := range records {
 		if ctx.Err() != nil {
 			h.mu.Lock()
-			h.incomplete = true
+			h.markIncompleteLocked(kind)
 			h.mu.Unlock()
 			completeDiscovery = false
 			break
@@ -169,7 +166,7 @@ func (h *Hub) scanRecords(ctx context.Context, records []core.Discovered, kind s
 				h.generations[id] = g
 			}
 			g.err = d.Err
-			h.incomplete = true
+			h.markIncompleteLocked(kind)
 			h.mu.Unlock()
 			continue
 		}
@@ -188,7 +185,7 @@ func (h *Hub) scanRecords(ctx context.Context, records []core.Discovered, kind s
 				c, err = h.attachRecord(ctx, d.Record)
 				if err != nil {
 					h.mu.Lock()
-					h.incomplete = true
+					h.markIncompleteLocked(kind)
 					h.mu.Unlock()
 					return
 				}
@@ -236,7 +233,7 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 			h.mu.Lock()
 			if only == nil {
 				g.err = err
-				h.incomplete = true
+				h.markIncompleteLocked(g.record.Kind)
 			}
 			h.mu.Unlock()
 			return
@@ -274,7 +271,7 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 					e = h.newEntryLocked(g, st)
 					e.needsReattach = true
 					if only == nil {
-						h.incomplete = true
+						h.markIncompleteLocked(g.record.Kind)
 					}
 					h.mu.Unlock()
 					continue
@@ -286,7 +283,8 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 				if err != nil {
 					h.mu.Lock()
 					if only == nil {
-						g.err, h.incomplete = err, true
+						g.err = err
+						h.markIncompleteLocked(g.record.Kind)
 					}
 					h.mu.Unlock()
 					continue
@@ -303,7 +301,7 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 			if roleErr != nil {
 				e.needsReattach = true
 				if only == nil {
-					h.incomplete = true
+					h.markIncompleteLocked(g.record.Kind)
 				}
 				h.mu.Unlock()
 				continue
@@ -336,7 +334,7 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 					}
 					e.needsReattach = true
 					if only == nil {
-						h.incomplete = true
+						h.markIncompleteLocked(g.record.Kind)
 					}
 					h.mu.Unlock()
 					continue
@@ -523,10 +521,10 @@ func (h *Hub) demux(g *generation, role connectionRole, c *core.Client) {
 				cancel()
 				h.endSetup(setup)
 				if err != nil {
-					h.Scan()
+					h.scanNonShards(false)
 				}
 			} else {
-				h.Scan()
+				h.scanNonShards(false)
 			}
 			h.mu.Lock()
 			connected := h.roleConnectedLocked(g, role)
@@ -650,7 +648,7 @@ func (h *Hub) resync(e *entry) {
 		// Mark needsReattach so neither Status refreshes nor census's
 		// updateStatusLocked can hide the failed resync behind the old epoch.
 		e.needsReattach = true
-		h.incomplete = true
+		h.markIncompleteLocked(e.generation.record.Kind)
 	}
 	h.mu.Unlock()
 }

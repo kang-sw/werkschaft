@@ -473,6 +473,20 @@ func (h *Hosted) logf(format string, args ...any) {
 	fmt.Fprintf(h.opts.Log, "exec: "+format+"\n", args...)
 }
 
+// Only Core and legacy holders run hosted jobs. Keep the scan and listing
+// paired so a partial shard inventory cannot defer lost-job reconciliation.
+func (h *Hosted) scanExecHolders() wsholder.Listing {
+	if host, ok := h.opts.Holders.(interface {
+		ScanForExec()
+		ListForStartup(shards bool) wsholder.Listing
+	}); ok {
+		host.ScanForExec()
+		return host.ListForStartup(false)
+	}
+	h.opts.Holders.Scan()
+	return h.opts.Holders.List()
+}
+
 // Start settles the jobs a predecessor left: it scans the holders, so a
 // live job's holder attaches and replays its output and exit, ends a job
 // whose holder is gone with the status its exit copy kept (lost without
@@ -482,8 +496,7 @@ func (h *Hosted) logf(format string, args ...any) {
 func (h *Hosted) Start() {
 	h.syncLockJobs()
 	h.sweepScripts()
-	h.opts.Holders.Scan()
-	listing := h.opts.Holders.List()
+	listing := h.scanExecHolders()
 	// An incomplete listing may omit a holder that still runs: a job whose
 	// holder it omits is only ended by an exit copy, never lost on the
 	// listing's word, and is reconciled once a scan reads every holder.
@@ -607,11 +620,10 @@ func (h *Hosted) reconcileUnlisted(jobs []*hostedJob) {
 		if h.quitting() {
 			return
 		}
-		h.opts.Holders.Scan()
+		listing := h.scanExecHolders()
 		if h.quitting() {
 			return
 		}
-		listing := h.opts.Holders.List()
 		if listing.Incomplete {
 			delay = min(delay*2, h.opts.RetireRetryMax)
 			continue

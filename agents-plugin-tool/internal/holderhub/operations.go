@@ -18,7 +18,7 @@ func (h *Hub) target(id string) (*entry, *core.Client, uint64, error) {
 		if IsPTYID(id) {
 			return nil, nil, 0, wsholder.ErrDetached
 		}
-		if h.incomplete {
+		if h.incompleteForLocked(id) {
 			return nil, nil, 0, wsholder.ErrUnknownHolderIncomplete
 		}
 		return nil, nil, 0, wsholder.ErrUnknownHolder
@@ -36,7 +36,7 @@ func (h *Hub) stopTarget(id string) (*entry, *core.Client, uint64, error) {
 	defer h.mu.Unlock()
 	e := h.entries[id]
 	if e == nil {
-		if h.incomplete {
+		if h.incompleteForLocked(id) {
 			return nil, nil, 0, wsholder.ErrUnknownHolderIncomplete
 		}
 		return nil, nil, 0, wsholder.ErrUnknownHolder
@@ -376,15 +376,30 @@ func (h *Hub) infoLocked(id string, e *entry) wsholder.Info {
 	attached := e.clientLocked() != nil && e.clientLocked().Err() == nil && st.AttachmentEpoch != 0 && !e.needsReattach
 	return wsholder.Info{ID: id, PID: pid, Attached: attached, Protocol: 1, StartedAt: started.UnixMilli(), RestartSafe: e.generation.record.IsRestartSafe(), Session: st.Session, Child: &child}
 }
-func (h *Hub) Snapshot() wsholder.Listing { return h.list(false) }
-func (h *Hub) List() wsholder.Listing     { return h.list(true) }
-func (h *Hub) list(retryExits bool) wsholder.Listing {
-	result := h.opts.Legacy.List()
+func (h *Hub) Snapshot() wsholder.Listing { return h.list(false, nil) }
+func (h *Hub) List() wsholder.Listing     { return h.list(true, nil) }
+
+// ListForStartup scopes both absence proofs and durable-exit retries. A
+// stalled shard Ack must not hold up recovery of an unrelated Core child.
+func (h *Hub) ListForStartup(shards bool) wsholder.Listing {
+	return h.list(true, &shards)
+}
+
+func (h *Hub) list(retryExits bool, shards *bool) wsholder.Listing {
+	var result wsholder.Listing
+	if shards == nil || !*shards {
+		result = h.opts.Legacy.List()
+	}
 	h.mu.Lock()
-	result.Incomplete = result.Incomplete || h.incomplete
+	if shards == nil || !*shards {
+		result.Incomplete = result.Incomplete || h.incomplete
+	}
+	if shards == nil || *shards {
+		result.Incomplete = result.Incomplete || h.shardScanning || h.shardIncomplete
+	}
 	var retry []*entry
 	for id, e := range h.entries {
-		if e.status.Acked {
+		if e.status.Acked || (shards != nil && *shards != (e.generation.record.Kind == "shard")) {
 			continue
 		}
 		result.Holders = append(result.Holders, h.infoLocked(id, e))
@@ -397,7 +412,7 @@ func (h *Hub) list(retryExits bool) wsholder.Listing {
 		}
 	}
 	for id, g := range h.generations {
-		if g.err != nil {
+		if g.err != nil && (shards == nil || *shards == (g.record.Kind == "shard")) {
 			result.Incomplete = true
 			result.Holders = append(result.Holders, wsholder.Info{ID: id, PID: g.record.PID, RestartSafe: g.record.IsRestartSafe()})
 		}
@@ -818,31 +833,50 @@ func (h *Hub) requestRetirement() {
 	case h.retireWake <- struct{}{}:
 	default:
 	}
+	select {
+	case h.shardRetireWake <- struct{}{}:
+	default:
+	}
 }
 
-func (h *Hub) retirementWorker() {
+func (h *Hub) retirementWorker(wake <-chan struct{}, shards bool) {
 	defer h.wg.Done()
 	for {
 		select {
 		case <-h.done:
 			return
-		case <-h.retireWake:
-			h.retireOtherHashes()
+		case <-wake:
+			h.retireNamespace(shards)
 		}
 	}
 }
 
-// retireOtherHashes holds scanMu to prevent scans re-adopting a draining holder.
+// retireOtherHashes synchronously settles both namespaces. Background
+// retirement runs each independently so neither worker waits for the other.
+func (h *Hub) retireOtherHashes() {
+	h.retireNamespace(false)
+	h.retireNamespace(true)
+}
+
+// Hold only the corresponding scan lock to prevent re-adoption during shutdown.
 // Production scans/admissions begin only under StartDaemon's dashboard lock;
 // the predecessor has closed its hub before releasing that lock. Other-hash
 // generations receive no new reservations from this daemon. Drain-only
 // (pre-cutover namespace) generations never receive reservations either, so
 // they retire under the same final inventory regardless of their hash.
-func (h *Hub) retireOtherHashes() {
-	h.scanMu.Lock()
-	defer h.scanMu.Unlock()
+func (h *Hub) retireNamespace(shards bool) {
+	var managers map[string]*core.Manager
+	if shards {
+		h.shardScanMu.Lock()
+		defer h.shardScanMu.Unlock()
+		managers = map[string]*core.Manager{"shard": h.shardDiscovery}
+	} else {
+		h.scanMu.Lock()
+		defer h.scanMu.Unlock()
+		managers = map[string]*core.Manager{"core": h.opts.Core, "pty": h.opts.PTY}
+	}
 	expected := map[string]string{}
-	for kind, manager := range map[string]*core.Manager{"core": h.opts.Core, "pty": h.opts.PTY, "shard": h.shardDiscovery} {
+	for kind, manager := range managers {
 		if manager != nil {
 			identity, err := manager.ExpectedExecutable()
 			if err == nil {
@@ -857,7 +891,7 @@ func (h *Hub) retireOtherHashes() {
 	}
 	candidates := map[string]*generation{}
 	for id, g := range h.generations {
-		if g.shard.revision != 0 && !g.shard.pending() {
+		if (g.record.Kind == "shard") != shards || (g.shard.revision != 0 && !g.shard.pending()) {
 			continue
 		}
 		c := g.liveClientLocked()
