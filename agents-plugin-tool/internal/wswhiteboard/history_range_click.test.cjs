@@ -12,7 +12,7 @@ const region = fs.readFileSync(path.join(wb, 'stream_lazy_target_test.go'), 'utf
 const [head, rest] = region.split('` + formPrelude + `');
 const [mid, tail] = rest.split('` + string(encoded) + `');
 const asset = readAssetSource('wswhiteboard', 'layout-phase.js') + '\n' + readAssetSource('wswhiteboard', 'stream.js').replace('var kit = viewKit(window);', 'var kit = window.historyKit;')
-  .replace('window.wbHistory = {', `window.rangeTest = {progress:progressBatch, localLoad:load, button:gapButtonAt, load:rangeLoad, page:rangePage, fill:rangeFillGap, reset:rangeReset, entry:entryLoad, hydrate:enqueueHydrate, resume:resume, rangeHold:rangeHold, busy:function(g){return rangeBusy.has(g);}, stamp:function(s){imageStamp=s;}, epoch:function(){historyEpoch++;}, parked:function(){return resumeActions.length;}};
+  .replace('window.wbHistory = {', `window.rangeTest = {progress:progressBatch, localLoad:load, button:gapButtonAt, load:rangeLoad, page:rangePage, fill:rangeFillGap, reset:rangeReset, entry:entryLoad, hydrate:enqueueHydrate, resume:resume, rangeHold:rangeHold, pageSettle:pageSettle, busy:function(g){return rangeBusy.has(g);}, stamp:function(s){imageStamp=s;}, epoch:function(){historyEpoch++;}, parked:function(){return resumeActions.length;}};
   window.wbHistory = {`);
 const harness = head + prelude + ('window.setTimeout=function(fn){return setImmediate(fn);};window.clearTimeout=clearImmediate;\n' + mid).replace('window.historyKit = {', 'window.historyKit = {visible:function(){return false;},') + JSON.stringify(asset) + tail + `
 var ranges=[];
@@ -137,5 +137,26 @@ test('rangeHold uses scrolling injected scroller without getComputedStyle and fa
   styleCalls=0;
   hold(docAnchor,100,bcol);
   check('board-only non-scrolling bcol falls back to document',[styleCalls,bcol.scrollTop,doc.scrollTop],[0,0,35]);
+  done();`);
+});
+
+test('board pageSettle hands a board-only document hold to the caller and skips it while a landing owns the place', () => {
+  runCase('board-settle-doc-hold', `(async function(){
+  globalThis.getComputedStyle=window.getComputedStyle=function(el){return {overflowY:el&&el._oy||'visible'};};
+  var doc=document.scrollingElement||document.documentElement;
+  doc.scrollTop=0;doc.scrollHeight=2000;doc.clientHeight=800;
+  // A board-only page: #bcol does not scroll, the document does.
+  var bcol={scrollHeight:400,clientHeight:400,scrollTop:0,_oy:'auto',parentElement:doc};
+  var anchor={isConnected:true,parentElement:bcol,getBoundingClientRect:function(){return {top:120};}};
+  var dest=null,sets=0;
+  window.WsBoardScroll={owns:function(el){return el===bcol;},set:function(){sets++;},destination:function(){return dest;}};
+  window.historyKit.keep=function(){return {apply:function(){}};};
+  function held(){return {board:true,inspect:{scroller:bcol},chain:{to:0,settled:false},anchor:anchor,top:100};}
+  var w=api.pageSettle(held(),{});
+  check('board settle returns the document hold unapplied',[typeof w,doc.scrollTop,sets],['function',0,0]);
+  w();
+  check('the returned write scrolls the document by the residual',doc.scrollTop,20);
+  dest={key:'t:landed'};doc.scrollTop=0;
+  check('a landing destination skips the row hold',[api.pageSettle(held(),{}),doc.scrollTop],[null,0]);
   done();`);
 });

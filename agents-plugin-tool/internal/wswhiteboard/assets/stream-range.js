@@ -660,11 +660,13 @@
       // through later geometry until user motion: the frame above held it,
       // including growth the board had not measured before this capture, and
       // a row hold captured before that frame would drag the board back off
-      // the landed entry. Otherwise the row hold settles this page's residual.
+      // the landed entry. Otherwise the row hold settles this page's residual:
+      // through the board's writer when #bcol scrolls, else (a board-only
+      // page scrolls the document) as a write for the caller's trailing round.
       var b = window.WsBoardScroll, landing = !!(b && typeof b.destination === 'function' && b.destination());
-      if (held.anchor && !landing) rangeHold(held.anchor, held.top, scroller);
+      var hold = held.anchor && !landing ? rangeHold(held.anchor, held.top, scroller) : null;
       chain.to = scroller.scrollTop;
-      return null;
+      return hold;
     }
     held.kept.apply();
     if (held.pin) held.pin.apply();
