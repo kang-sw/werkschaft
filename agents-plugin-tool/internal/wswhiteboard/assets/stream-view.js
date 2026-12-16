@@ -392,9 +392,17 @@
     // owner so they are not taken for user input. The board's center anchor
     // already holds every change to its own scroller, so a pin there is inert.
     var pins = new Set(), PIN_MS = 1500;
+    // settleWrite reads where a scroll by delta lands (clamped to the
+    // scroller's range) and returns the write that puts it there, recording
+    // it as the owner's own write without reading geometry back.
+    function settleWrite(o, scroller, delta) {
+      var from = scroller.scrollTop, to = from;
+      if (Math.abs(delta) >= 0.5) to = Math.max(0, Math.min(from + delta, Math.max(from, scroller.scrollHeight - scroller.clientHeight)));
+      return function () { if (to !== from) scroller.scrollTop = to; o.wrote = to; };
+    }
     function pin(ref) {
       var scroller = scrollerOf(ref);
-      if (boardOwner(scroller)) return { done: true, apply: function () {}, end: function () {} };
+      if (boardOwner(scroller)) return { done: true, apply: function () {}, measure: function () { return null; }, end: function () {} };
       var o = owner(scroller), top = layoutTop(ref, scroller) - scrollerTop(scroller);
       if (o.pin) o.pin.end();
       var p = { done: false, ro: null, cap: 0 };
@@ -404,6 +412,14 @@
         var delta = layoutTop(ref, scroller) - scrollerTop(scroller) - top;
         if (Math.abs(delta) >= 0.5) scroller.scrollTop += delta;
         o.wrote = scroller.scrollTop;
+      };
+      // measure() is apply() split for a layout scheduler: it only reads, in
+      // a read phase, and returns the scroll write for a later write phase
+      // (null when the window is over or nothing is owed).
+      p.measure = function () {
+        if (p.done) return null;
+        if (!ref.isConnected) { p.end(); return null; }
+        return settleWrite(o, scroller, layoutTop(ref, scroller) - scrollerTop(scroller) - top);
       };
       p.end = function () {
         if (p.done) return;
@@ -429,7 +445,7 @@
     function keep(node, opt) {
       opt = opt || {};
       var scroller = opt.scroller || scrollerOf(node), o = owner(scroller), s = sessions.get(scroller);
-      var inspect = { scroller: scroller, visible: function (n) { return exposed(n, scroller); }, viewport: function () { return viewport(scroller); }, apply: function () {}, end: function () {} };
+      var inspect = { scroller: scroller, visible: function (n) { return exposed(n, scroller); }, viewport: function () { return viewport(scroller); }, apply: function () {}, measure: function () { return null; }, end: function () {} };
       // The board's keep is one center-anchor batch: apply() or end() closes it.
       if (boardOwner(scroller)) return boardOwner(scroller).keep(node, opt, inspect);
       if (opt.capture === false) return inspect;
@@ -460,27 +476,29 @@
         var offset = ref && (typeof opt.offset === 'number' ? opt.offset : layoutTop(ref, scroller) - scrollerTop(scroller));
         t = o.transaction = { depth: 0, done: false };
         t.cancel = function () { t.done = true; o.transaction = null; sessions.delete(scroller); };
-        t.apply = function () {
-          if (t.done || --t.depth > 0) return;
+        // measure() closes the transaction reading only and returns its
+        // scroll write; apply() runs both at once.
+        t.apply = function () { var write = t.measure(); if (write) write(); };
+        t.measure = function () {
+          if (t.done || --t.depth > 0) return null;
           t.cancel();
-          if (!o.ready() || !ref) return;
+          if (!o.ready() || !ref) return null;
           if (!ref.isConnected) {
             ref = id ? doc.getElementById(id) : null;
             if (!ref && key) ref = Array.from(doc.querySelectorAll('.doc-frame[data-doc-key]')).find(function (n) {
               var p = n.closest('.topic'); return n.getAttribute('data-doc-key') === key && p && p.getAttribute('data-topic') === name;
             });
           }
-          if (!ref || !ref.isConnected || scrollerOf(ref) !== scroller || (name && (!ref.closest('.topic') || ref.closest('.topic').getAttribute('data-topic') !== name))) return;
-          var delta = layoutTop(ref, scroller) - scrollerTop(scroller) - offset;
-          if (Math.abs(delta) >= 0.5) scroller.scrollTop += delta;
-          o.wrote = scroller.scrollTop;
-          if (opt.onEnd) opt.onEnd('settled');
+          if (!ref || !ref.isConnected || scrollerOf(ref) !== scroller || (name && (!ref.closest('.topic') || ref.closest('.topic').getAttribute('data-topic') !== name))) return null;
+          var write = settleWrite(o, scroller, layoutTop(ref, scroller) - scrollerTop(scroller) - offset);
+          return function () { write(); if (opt.onEnd) opt.onEnd('settled'); };
         };
         sessions.set(scroller, { handle: inspect });
       }
       t.depth++;
       var used = false;
       inspect.apply = function () { if (!used) { used = true; t.apply(); } };
+      inspect.measure = function () { if (used) return null; used = true; return t.measure(); };
       inspect.end = function () { if (!used) { used = true; if (!t.done && --t.depth === 0) t.cancel(); } };
       return inspect;
     }
@@ -652,7 +670,9 @@
         raf = win.requestAnimationFrame(frame);
       };
       // A swap settling on another anchor must not end explicit navigation.
-      s.handle = { scroller: scroller, apply: apply, end: function () { if (!s.follow) end("ended"); } };
+      // A following navigation re-aligns from its own observer and frames,
+      // so a scheduler settle owes it no write.
+      s.handle = { scroller: scroller, apply: apply, measure: function () { return null; }, end: function () { if (!s.follow) end("ended"); } };
       if (win.ResizeObserver) {
         s.ro = new win.ResizeObserver(function () { if (!s.done) apply(); });
         (main ? [doc.body] : Array.prototype.slice.call(scroller.children)).forEach(function (el) { if (el) s.ro.observe(el); });

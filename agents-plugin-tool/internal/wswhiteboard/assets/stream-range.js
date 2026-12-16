@@ -118,6 +118,9 @@
         var pending = rangeFlights.get(gap);
         pending.intent = up;
         if (pending.action) forceResume(h, pending.action);
+        // The answer may already have queued its layout steps (an automatic
+        // resume frame ran the action): input settles those without frames.
+        if (pending.force) pending.force();
       }
       return true;
     }
@@ -159,7 +162,7 @@
               return;
             }
             // A queued click forces this apply too: it settles without frames.
-            var added = res && rangeApply(h, gap, up, name, state, res, explicit, explicit || flight.intent !== null);
+            var added = res && rangeApply(h, gap, up, name, state, res, explicit, explicit || flight.intent !== null, flight);
             function more(added) {
               // 2 x server raw-scan budget 800 = 1,600 >= 1,000 hidden rows.
               // Longer runs keep the count and advanced cursor for next click.
@@ -570,7 +573,7 @@
     console.warn('History range refused', topic && topic.getAttribute('data-topic'),
       'after=' + rangeCursor(gap, 'data-after'), 'before=' + rangeCursor(gap, 'data-before'), reason);
   }
-  function rangeApply(h, gap, up, name, state, res, explicit, forced) {
+  function rangeApply(h, gap, up, name, state, res, explicit, forced, flight) {
     var root = document.documentElement, live = root.getAttribute('data-board-incarnation');
     if (!gap.isConnected || gap.closest('.wb-history') !== h || !lazy(gap) || rangeIdentity(gap) !== state) return;
     if (res.topic !== name || live !== null && res.incarnation !== live) return;
@@ -590,10 +593,12 @@
     var added = rows.reduce(function (sum, row) { return sum + (+row.getAttribute('data-count') || 1); }, 0);
     // An answer lands from a fetch continuation, after other writes in the
     // same frame: its anchor and keep reads go through the session's read
-    // phase, the row insertion through its write phase and the restore
-    // through the post-write read, so none of them forces a layout of its
-    // own. A forced apply (input, possibly with frames withheld) flushes
-    // the queued phases at once; without a scheduler they run in order now.
+    // phase, the row insertion through its write phase and the restore's
+    // measurement through the post-write read, whose scroll writes land in
+    // the trailing write round, so none of them forces a layout of its own.
+    // A forced apply (input, possibly with frames withheld) flushes the
+    // queued phases without waiting for a frame; without a scheduler they
+    // run in order now.
     var lp = window.wsLayoutScheduler;
     if (!lp || typeof lp.readPhase !== 'function' || typeof lp.postWriteRead !== 'function') {
       var held = pageCapture(h, gap);
@@ -602,27 +607,53 @@
       if (hold) hold();
       return check ? rangeCheck(h, gap, up, name, explicit) : added;
     }
-    return new Promise(function (resolve) {
+    var ran = false;
+    var promise = new Promise(function (resolve) {
       function live() { return gap.isConnected && gap.closest('.wb-history') === h && lazy(gap) && rangeIdentity(gap) === state; }
       // The promise settles from a write step: the read passes only measure.
       lp.readPhase(function () {
+        ran = true;
         if (!live()) { lp.writePhase(function () { resolve(undefined); }); return; }
         var held = pageCapture(h, gap);
         lp.writePhase(function () {
           if (!live()) { pageRelease(held); resolve(undefined); return; }
           var check = pageInsert(h, gap, up, res, rows, added);
-          // A scroll move the settle found lands in this flush's trailing
-          // write round, before paint.
           lp.postWriteRead(function () {
             var hold = pageSettle(held, h);
             // A sought gap counted to zero asks its one-row probe once the
             // page has settled (rangeCheck); the page's flight waits on it.
-            lp.writePhase(function () { if (hold) hold(); resolve(check ? rangeCheck(h, gap, up, name, explicit) : added); });
+            function finish() {
+              try { if (hold) hold(); }
+              finally { resolve(check ? rangeCheck(h, gap, up, name, explicit) : added); }
+            }
+            lp.writePhase(function () {
+              // The board's writers run their own measured frame
+              // (dashboard-board-gesture.js), never inside a scheduler
+              // phase: its settle runs as soon as this flush returns.
+              if (held.board) Promise.resolve().then(finish);
+              else finish();
+            });
           });
         });
       });
-      if (forced) lp.flush();
     });
+    if (flight) flight.force = function () { forceFlush(lp, function () { return ran; }); };
+    if (forced) forceFlush(lp, function () { return ran; });
+    return promise;
+  }
+  // forceFlush settles queued page steps for input without frames (a
+  // webview may withhold them): it flushes now and, while an earlier read
+  // spent the scheduler's read budget before the page's own read ran, again
+  // from later timer turns, at most RANGE_FLUSHES times and only within the
+  // session epoch. Each flush keeps the scheduler's budgets.
+  var RANGE_FLUSHES = 8;
+  function forceFlush(lp, ran) {
+    var epoch = historyEpoch, left = RANGE_FLUSHES;
+    (function next() {
+      if (ran() || epoch !== historyEpoch) return;
+      lp.flush();
+      if (!ran() && --left > 0) window.setTimeout(next, 0);
+    })();
   }
   // Hold the first row the reader saw (the gap when no row shows) in place.
   // The board's keep is one center-anchor batch that suppresses its frames
@@ -630,20 +661,13 @@
   // it would also span every other writer of the same flush (a swap's or a
   // reading restore's scroll) and close by undoing them. The board batch
   // opens and closes around this page's settle instead (pageSettle).
-  // Pages captured in one read phase at one board scroll share a chain: each
-  // settle moves the board by its own page's growth, so the next page of the
-  // chain expects the place the previous settle left, not its capture.
-  var boardChain = null;
   function pageCapture(h, gap) {
     var inspect = kit.keep(h, { capture: false }), parent = gap.parentElement, scroller = inspect && inspect.scroller;
     var b = window.WsBoardScroll, board = !!(scroller && b && b.owns && b.owns(scroller));
     var anchor = Array.from(parent.children).find(function (n) { return n.matches('.timeline-row') && inspect.visible(n); }) ||
       (inspect.visible(gap) ? gap : null);
-    var top = board ? scroller.scrollTop : null;
-    if (board && !(boardChain && !boardChain.settled && boardChain.scroller === scroller && boardChain.from === top))
-      boardChain = { scroller: scroller, from: top, to: top, settled: false };
     return {
-      inspect: inspect, anchor: anchor, board: board, chain: board ? boardChain : null,
+      inspect: inspect, anchor: anchor, board: board, from: board ? scroller.scrollTop : null,
       pin: anchor ? kit.pin(anchor) : null, kept: board ? null : kit.keep(h), top: anchor && anchor.getBoundingClientRect().top
     };
   }
@@ -651,34 +675,50 @@
     if (held.kept && held.kept.end) held.kept.end();
     if (held.pin && held.pin.end) held.pin.end();
   }
+  // measureWrite takes a keep or pin handle's measurement and returns the
+  // write it owes; a handle without the split applies in the write.
+  function measureWrite(handle) {
+    if (!handle) return null;
+    if (typeof handle.measure === 'function') return handle.measure();
+    return typeof handle.apply === 'function' ? function () { handle.apply(); } : null;
+  }
+  // pageSettle only measures: it returns the page's settle writes (null when
+  // nothing is owed). Every hold is an absolute scroll target measured from
+  // the post-insertion layout, so the writes of one flush's settles applied
+  // in order equal settling one page at a time, the last hold of a shared
+  // scroller winning.
   function pageSettle(held, h) {
     var scroller = held.inspect && held.inspect.scroller;
     if (held.board) {
       // Another writer moved the board between capture and settle (a swap
       // restore or a reading-anchor landing): it owns the place now, and a
       // hold measured from the capture would scroll it back.
-      var chain = held.chain;
-      chain.settled = true;
-      if (!scroller || Math.abs(scroller.scrollTop - chain.to) > 0.5) { pageRelease(held); return; }
-      // Unchanged scroll keeps the board's held anchor from its last frame,
-      // so closing this batch at once measures exactly this page's growth.
-      var kept = kit.keep(h);
-      if (kept && kept.apply) kept.apply();
-      // A landing destination (a reading restore, a jump) owns its offset
-      // through later geometry until user motion: the frame above held it,
-      // including growth the board had not measured before this capture, and
-      // a row hold captured before that frame would drag the board back off
-      // the landed entry. Otherwise the row hold settles this page's residual:
-      // through the board's writer when #bcol scrolls, else (a board-only
-      // page scrolls the document) as a write for the caller's trailing round.
-      var b = window.WsBoardScroll, landing = !!(b && typeof b.destination === 'function' && b.destination());
-      var hold = held.anchor && !landing ? rangeHold(held.anchor, held.top, scroller) : null;
-      chain.to = scroller.scrollTop;
-      return hold;
+      if (!scroller || Math.abs(scroller.scrollTop - held.from) > 0.5) { pageRelease(held); return null; }
+      // Measured before the board's frame: that frame moves the board by its
+      // center anchor's shift and leaves this row off by the rest, so the
+      // row's place is the board's scroll plus its whole move now.
+      var hold = held.anchor ? rangeHold(held.anchor, held.top, scroller) : null;
+      return function () {
+        // Unchanged scroll keeps the board's held anchor from its last
+        // frame, so closing this batch at once measures exactly this page's
+        // growth. A later writer of the same flush owns the place instead.
+        if (scroller.isConnected === false || Math.abs(scroller.scrollTop - held.from) > 0.5) { if (hold) hold.cancel(); return; }
+        var kept = kit.keep(h);
+        if (kept && kept.apply) kept.apply();
+        // A landing destination (a reading restore, a jump) owns its offset
+        // through later geometry until user motion: the frame above held it,
+        // including growth the board had not measured before this capture,
+        // and a row hold would drag the board back off the landed entry.
+        // Otherwise the row hold settles this page's residual: through the
+        // board's writer when #bcol scrolls, else (a board-only page scrolls
+        // the document) on the document.
+        var b = window.WsBoardScroll;
+        if (hold) { if (b && typeof b.destination === 'function' && b.destination()) hold.cancel(); else hold(); }
+      };
     }
-    held.kept.apply();
-    if (held.pin) held.pin.apply();
-    return held.anchor ? rangeHold(held.anchor, held.top, scroller) : null;
+    var writes = [measureWrite(held.kept), measureWrite(held.pin), held.anchor ? rangeHold(held.anchor, held.top, scroller) : null]
+      .filter(Boolean);
+    return writes.length ? function () { writes.forEach(function (write) { write(); }); } : null;
   }
   function pageInsert(h, gap, up, res, rows, added) {
     var after = rangeCursor(gap, 'data-after'), before = rangeCursor(gap, 'data-before'), parent = gap.parentElement;
@@ -856,10 +896,11 @@
   // entry (none at the top) and a board-only page scrolls the document, not
   // the #bcol keep and pin address. Scroll the element that does scroll by
   // the anchor's residual move, through the board's own writer when it owns it.
-  // Any other scroller's move comes back as a write for the caller (the
-  // scheduler's trailing write round). Settles of one flush all read before
-  // those writes land, so each moves its scroller by its residual past the moves
-  // already owed to it: together they equal settling one page at a time.
+  // rangeHold only measures and returns that move as a write for the caller
+  // (null when nothing moves): an absolute target from the measured scroll
+  // position. Settles of one flush all read before those writes land, so a
+  // later settle of the same scroller, even one whose own anchor stayed,
+  // owes its target: the last one wins, as when settling one at a time.
   var holdOwed = new Map();
   function rangeHold(anchor, top, scroller) {
     var d = anchor.isConnected ? anchor.getBoundingClientRect().top - top : 0, doc = document.scrollingElement || document.documentElement, s;
@@ -871,13 +912,16 @@
         if (s.scrollHeight > s.clientHeight && /auto|scroll|overlay/.test(window.getComputedStyle(s).overflowY)) break;
       s = s || doc;
     }
-    var b = window.WsBoardScroll;
-    if (b && b.owns && b.owns(s) && b.set) {
-      if (Math.abs(d) >= 0.5) b.set(s.scrollTop + d, 'geometry', { force: true });
-      return null;
-    }
-    var owed = holdOwed.get(s) || 0, rest = d - owed;
-    if (!(Math.abs(rest) >= 0.5)) return null;
-    holdOwed.set(s, d);
-    return function () { holdOwed.delete(s); s.scrollTop += rest; };
+    if (!(Math.abs(d) >= 0.5) && !holdOwed.has(s)) return null;
+    var to = s.scrollTop + d, mark = {}, b = window.WsBoardScroll, owner = !!(b && b.owns && b.owns(s) && b.set);
+    holdOwed.set(s, mark);
+    // cancel() drops a hold its caller skips (a landing took the place).
+    function cancel() { if (holdOwed.get(s) === mark) holdOwed.delete(s); }
+    var write = function () {
+      cancel();
+      if (owner) b.set(to, 'geometry', { force: true });
+      else s.scrollTop = to;
+    };
+    write.cancel = cancel;
+    return write;
   }

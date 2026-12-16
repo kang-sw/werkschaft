@@ -61,4 +61,31 @@ function schedulerBucket(phase) {
   return phase === 'read' || phase === 'post-write-read' ? 'read' : 'hard';
 }
 
-module.exports = { AMBIENT_REFIT, FLUSH_PHASE_LINES, isAmbientRefit, tallyFlushes, flushPhase, schedulerBucket };
+// (4936)=a: the deferred gesture file drives its own rAF loop; a forced
+// layout anywhere under that loop's flush/frame belongs to the ratchet even
+// when its top frame is another file.
+const GESTURE_LOOP = { rel: 'wsdashboard/assets/dashboard-board-gesture.js', fns: /^(flush|frame)$/ };
+
+// stackRoute reads one forced layout's stack (top frame first; each frame
+// { functionName, rel, scheduler, line }, scheduler set when the frame
+// resolves to layout-phase.js): whether it ran in a scheduler step, that
+// step's phase (from the scheduler flush frame's call site), and whether a
+// gesture-loop frame/flush sits above the scheduler frame. The latter is the
+// board's own frame run from inside a scheduler step: (4936)=a charges each
+// such layout to the gesture loop, never to the enclosing flush, so a whole
+// set of board layouts cannot pass as one read-pass flush.
+function stackRoute(frames) {
+  let sched = -1, phase = '', gesture = -1;
+  for (let i = 0; i < frames.length; i++) {
+    const fr = frames[i] || {}, fn = fr.functionName || '';
+    if (fr.scheduler && /^(flush|run)$/.test(fn)) {
+      if (sched < 0) sched = i;
+      if (fn === 'flush') { phase = flushPhase(fr.line); break; }
+      continue;
+    }
+    if (i > 0 && gesture < 0 && GESTURE_LOOP.fns.test(fn) && fr.rel === GESTURE_LOOP.rel) gesture = i;
+  }
+  return { sched: sched >= 0, phase, nestedGesture: sched >= 0 && gesture > 0 && gesture < sched };
+}
+
+module.exports = { AMBIENT_REFIT, FLUSH_PHASE_LINES, GESTURE_LOOP, isAmbientRefit, tallyFlushes, flushPhase, schedulerBucket, stackRoute };

@@ -141,7 +141,7 @@ test('rangeHold uses scrolling injected scroller without getComputedStyle and fa
   done();`);
 });
 
-test('board pageSettle hands a board-only document hold to the caller and skips it while a landing owns the place', () => {
+test('board pageSettle measures only and hands its frame and document hold to one later write', () => {
   runCase('board-settle-doc-hold', `(async function(){
   globalThis.getComputedStyle=window.getComputedStyle=function(el){return {overflowY:el&&el._oy||'visible'};};
   var doc=document.scrollingElement||document.documentElement;
@@ -149,16 +149,107 @@ test('board pageSettle hands a board-only document hold to the caller and skips 
   // A board-only page: #bcol does not scroll, the document does.
   var bcol={scrollHeight:400,clientHeight:400,scrollTop:0,_oy:'auto',parentElement:doc};
   var anchor={isConnected:true,parentElement:bcol,getBoundingClientRect:function(){return {top:120};}};
-  var dest=null,sets=0;
+  var dest=null,sets=0,frames=0;
   window.WsBoardScroll={owns:function(el){return el===bcol;},set:function(){sets++;},destination:function(){return dest;}};
-  window.historyKit.keep=function(){return {apply:function(){}};};
-  function held(){return {board:true,inspect:{scroller:bcol},chain:{to:0,settled:false},anchor:anchor,top:100};}
+  window.historyKit.keep=function(){return {apply:function(){frames++;}};};
+  function held(){return {board:true,inspect:{scroller:bcol},from:0,anchor:anchor,top:100};}
   var w=api.pageSettle(held(),{});
-  check('board settle returns the document hold unapplied',[typeof w,doc.scrollTop,sets],['function',0,0]);
+  check('board settle returns its writes unapplied',[typeof w,doc.scrollTop,sets,frames],['function',0,0,0]);
   w();
-  check('the returned write scrolls the document by the residual',doc.scrollTop,20);
+  check('the write closes the board batch and scrolls the document by the residual',[frames,doc.scrollTop,sets],[1,20,0]);
   dest={key:'t:landed'};doc.scrollTop=0;
-  check('a landing destination skips the row hold',[api.pageSettle(held(),{}),doc.scrollTop],[null,0]);
+  w=api.pageSettle(held(),{});w();
+  check('a landing destination keeps the board frame and skips the row hold',[frames,doc.scrollTop],[2,0]);
+  dest=null;w=api.pageSettle(held(),{});bcol.scrollTop=40;w();
+  check('a later writer of the same flush owns the place',[frames,doc.scrollTop],[2,0]);
+  check('a board moved before the settle owes nothing',api.pageSettle(held(),{})===null,true);
+  done();`);
+});
+
+// Phase probes on the real scheduler: a geometry read in a write step or a
+// write in a read step is recorded; board writers must run outside phases.
+const phasePrelude = `
+var lp=window.wsLayoutScheduler, phaseBad=[];
+function rec(kind,what){var p=lp.phase();if(kind==='read'&&p==='write'||kind==='write'&&(p==='read'||p==='post-write-read')||kind==='board'&&p!=='')phaseBad.push(kind+' '+what+' in '+p);}
+function probeScroller(o,top,height,client){o._top=top;
+  Object.defineProperty(o,'scrollTop',{configurable:true,get(){rec('read','scrollTop');return o._top;},set(v){rec('write','scrollTop');o._top=v;}});
+  Object.defineProperty(o,'scrollHeight',{configurable:true,get(){rec('read','scrollHeight');return height;}});
+  Object.defineProperty(o,'clientHeight',{configurable:true,get(){rec('read','clientHeight');return client;}});return o;}
+function growingAnchor(h){var a=h.querySelector('[data-row="e10"]');
+  a.getBoundingClientRect=function(){rec('read','rect');return {top:50+(h.querySelector('[id="e2"]')?30:0),bottom:70,height:20};};return a;}
+`;
+
+test('a growing mounted page settles keep, pin and row hold through scheduler phases', () => {
+  runCase('phased-settle', `(async function(){` + phasePrelude + `
+  var [h,g]=setup(0,10,9);await drain();
+  var S=probeScroller({},100,2000,500), anchor=growingAnchor(h), owed=[];
+  window.historyKit.keep=function(n,opt){if(opt&&opt.capture===false)return {scroller:S,visible:function(x){return x===anchor;}};
+    var k={measure:function(){var from=S.scrollTop;return function(){owed.push('keep');S.scrollTop=from+7;};},end:function(){}};k.apply=function(){k.measure()();};return k;};
+  window.historyKit.pin=function(){var p={measure:function(){var from=S.scrollTop;return function(){owed.push('pin');S.scrollTop=from+9;};},end:function(){}};p.apply=function(){p.measure()();};return p;};
+  api.load(h,g,'up');ranges[0].resolve(answer(row(2),2,2,7));await drain();
+  check('page inserted and settled',[!!root.querySelector('[id="e2"]'),api.busy(g),g.hasAttribute('data-loading')],[true,false,false]);
+  check('measured writes land in order, the row hold last',[owed,S._top],[['keep','pin'],130]);
+  check('no read in a write step and no write in a read step',phaseBad,[]);
+  done();`);
+});
+
+test('a growing board page runs its frame and board hold outside scheduler phases', () => {
+  runCase('phased-board-settle', `(async function(){` + phasePrelude + `
+  var [h,g]=setup(0,10,9);await drain();
+  var S=probeScroller({},100,2000,500), anchor=growingAnchor(h), sets=[], frames=0;
+  window.WsBoardScroll={owns:function(el){return el===S;},set:function(v,why,opt){rec('board','set');sets.push([v,why,opt]);},destination:function(){return null;}};
+  window.historyKit.keep=function(n,opt){if(opt&&opt.capture===false)return {scroller:S,visible:function(x){return x===anchor;}};
+    return {apply:function(){rec('board','frame');frames++;},end:function(){}};};
+  window.historyKit.pin=function(){return {measure:function(){return null;},end:function(){}};};
+  api.load(h,g,'up');ranges[0].resolve(answer(row(2),2,2,7));await drain();
+  check('page inserted and settled',[!!root.querySelector('[id="e2"]'),api.busy(g),g.hasAttribute('data-loading')],[true,false,false]);
+  check('one board frame, then the board writer holds the row',[frames,sets],[1,[[130,'geometry',{force:true}]]]);
+  check('phases clean',phaseBad,[]);
+  // A board-only page: #bcol does not scroll and the document holds the row.
+  [h,g]=setup(0,10,9);await drain();ranges=[];phaseBad=[];sets=[];frames=0;
+  var doc=document.scrollingElement||document.documentElement;
+  var B=probeScroller({parentElement:doc},0,400,400);probeScroller(doc,15,2000,800);anchor=growingAnchor(h);anchor.parentElement=B;
+  window.WsBoardScroll.owns=function(el){return el===B;};
+  window.historyKit.keep=function(n,opt){if(opt&&opt.capture===false)return {scroller:B,visible:function(x){return x===anchor;}};
+    return {apply:function(){rec('board','frame');frames++;},end:function(){}};};
+  api.load(h,g,'up');ranges[0].resolve(answer(row(2),2,2,7));await drain();
+  check('document hold after the board frame',[!!root.querySelector('[id="e2"]'),frames,sets.length,doc._top],[true,1,0,45]);
+  check('document hold phases clean',phaseBad,[]);
+  done();`);
+});
+
+test('forced input settles a page whose read an earlier read left over the frame budget', () => {
+  runCase('forced-budget', `(async function(){
+  var [h,g]=setup(0,10,9);await drain();
+  var timers=[], clock=1000, realNow=Date.now;
+  window.requestAnimationFrame=function(){return 900;};
+  window.setTimeout=function(fn){timers.push(fn);return timers.length;};
+  Date.now=function(){return clock;};
+  try {
+    // An earlier queued read spends the scheduler's 8 ms read budget.
+    window.wsLayoutScheduler.readPhase(function(){clock+=9;});
+    api.load(h,g,'up');ranges[0].resolve(answer(row(2),2,2,7));await drain();
+    for(var i=0;i<20&&timers.length;i++){timers.splice(0).forEach(fn=>fn());await drain();}
+  } finally { Date.now=realNow; }
+  check('applied without frames',[!!root.querySelector('[id="e2"]'),api.busy(g),g.hasAttribute('data-loading')],[true,false,false]);
+  done();`);
+});
+
+test('a click after an automatic answer queued its layout steps settles them without frames', () => {
+  runCase('promoted-queued', `(async function(){
+  var [h,g]=setup(0,10,9);await drain();
+  var frames=[], timers=[];
+  window.requestAnimationFrame=function(fn){frames.push(fn);return frames.length;};
+  window.setTimeout=function(fn){timers.push(fn);return timers.length;};
+  check('automatic page starts',api.page(h,g,true,50,null,false),true);
+  ranges[0].resolve(answer(row(2),2,2,7));await drain();
+  // The automatic resume frame runs the action, which queues layout steps
+  // for a frame that never comes.
+  frames.splice(0).forEach(fn=>fn());await drain();
+  check('queued for a layout frame',[!!root.querySelector('[id="e2"]'),window.wsLayoutScheduler.pending().reads],[false,1]);
+  check('click joins the busy flight',api.load(h,g,'up'),true);
+  for(var i=0;i<20&&timers.length;i++){timers.splice(0).forEach(fn=>fn());await drain();}
+  check('applied without frames and the click asks its own page',[!!root.querySelector('[id="e2"]'),ranges.length],[true,2]);
   done();`);
 });
 

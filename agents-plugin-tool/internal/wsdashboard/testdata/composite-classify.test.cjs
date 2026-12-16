@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const fs = require('node:fs');
 const path = require('node:path');
-const { FLUSH_PHASE_LINES, isAmbientRefit, tallyFlushes, flushPhase, schedulerBucket } = require('./composite-classify.cjs');
+const { FLUSH_PHASE_LINES, GESTURE_LOOP, isAmbientRefit, tallyFlushes, flushPhase, schedulerBucket, stackRoute } = require('./composite-classify.cjs');
 
 const RAIL = 'wsdashboard/assets/rail.js';
 const botOver = { functionName: 'botOver' };
@@ -72,4 +72,45 @@ test('every phase call site exists exactly once in layout-phase.js flush', () =>
 
 test('no scheduler layouts tally to zero', () => {
   assert.deepEqual(tallyFlushes([]), { ambientFlushes: 0, schedulerFlushes: 0, schedulerMaxPerFlush: 0 });
+});
+
+// Stacks for stackRoute, top frame first: a layout under the board's gesture
+// frame that a lazy page's settle ran from inside a scheduler post-write read.
+const G = GESTURE_LOOP.rel, RANGE = 'wswhiteboard/assets/stream-range.js', LP = 'wswhiteboard/assets/layout-phase.js';
+const post = { functionName: 'flush', rel: LP, scheduler: true, line: 'batchPostReads.forEach(run);' };
+const nested = [
+  { functionName: 'measureMounted', rel: 'wsdashboard/assets/dashboard-board-viewport-dom.js' },
+  { functionName: 'frame', rel: G }, { functionName: 'flush', rel: G },
+  { functionName: 'pageSettle', rel: RANGE },
+  { functionName: 'run', rel: LP, scheduler: true }, post,
+];
+
+test('a gesture frame nested in a scheduler step is charged per layout to the gesture loop', () => {
+  assert.deepEqual(stackRoute(nested), { sched: true, phase: 'post-write-read', nestedGesture: true });
+  // 27 such layouts in one task stay 27 gesture-loop charges: none of them
+  // reaches the scheduler's per-flush tally.
+  const layouts = Array.from({ length: 27 }, () => stackRoute(nested));
+  assert.equal(layouts.filter(r => r.nestedGesture).length, 27);
+  assert.deepEqual(tallyFlushes(layouts.filter(r => !r.nestedGesture).map(() => ({ task: 1, ambient: false }))),
+    { ambientFlushes: 0, schedulerFlushes: 0, schedulerMaxPerFlush: 0 });
+});
+
+test('a plain scheduler read, a gesture frame below the scheduler or elsewhere is not nested', () => {
+  assert.deepEqual(stackRoute([{ functionName: 'measure', rel: RANGE }, { functionName: 'run', rel: LP, scheduler: true }, post]),
+    { sched: true, phase: 'post-write-read', nestedGesture: false });
+  // The board frame calling a scheduler flush keeps the scheduler's accounting.
+  assert.deepEqual(stackRoute([{ functionName: 'read', rel: RANGE }, { functionName: 'run', rel: LP, scheduler: true }, post, { functionName: 'frame', rel: G }]),
+    { sched: true, phase: 'post-write-read', nestedGesture: false });
+  // Another file's frame/flush, or the gesture file as the top frame, is no gesture loop.
+  assert.equal(stackRoute([{ functionName: 'x' }, { functionName: 'frame', rel: RANGE }, { functionName: 'run', rel: LP, scheduler: true }, post]).nestedGesture, false);
+  assert.equal(stackRoute([{ functionName: 'frame', rel: G }, { functionName: 'run', rel: LP, scheduler: true }, post]).nestedGesture, false);
+  // A gesture stack outside any scheduler step is the driver's underGestureLoop case.
+  assert.deepEqual(stackRoute([{ functionName: 'x' }, { functionName: 'frame', rel: G }, { functionName: 'flush', rel: G }]),
+    { sched: false, phase: '', nestedGesture: false });
+});
+
+test('a mixed flush keeps its strict count once nested gesture layouts leave it', () => {
+  const plain = [{ functionName: 'measure', rel: RANGE }, { functionName: 'run', rel: LP, scheduler: true }, post];
+  const layouts = [nested, plain, nested, plain].map(st => stackRoute(st)).filter(r => !r.nestedGesture).map(() => ({ task: 5, ambient: false }));
+  assert.deepEqual(tallyFlushes(layouts), { ambientFlushes: 0, schedulerFlushes: 1, schedulerMaxPerFlush: 2 });
 });

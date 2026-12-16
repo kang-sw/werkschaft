@@ -27,7 +27,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const { applyDefaultTimeouts, suiteBudgetMs, waitUntil } = require('../../wstestutil/js/testwait.cjs');
-const { AMBIENT_REFIT, isAmbientRefit, tallyFlushes, flushPhase, schedulerBucket } = require('./composite-classify.cjs');
+const { AMBIENT_REFIT, GESTURE_LOOP, isAmbientRefit, tallyFlushes, schedulerBucket, stackRoute } = require('./composite-classify.cjs');
 
 const B = JSON.parse(fs.readFileSync(path.join(__dirname, 'composite-budget.json'), 'utf8'));
 const M = B.measurement, C = B.ceilings;
@@ -64,10 +64,7 @@ const CEILING_KEYS = ['connectedPeak', 'plateauTolerance', 'templateNodes', 'une
   'boardCacheBytes', 'boardCacheEntries', 'conversationCacheBytes', 'conversationCacheEntries', 'nonDroppableBytes', 'retraversalLoading',
   'schedulerReadPassFlush', 'bcolSchedulerFlush', 'ambientRefitFlush', 'boardRailForced', 'bcolNonDeferredForced', 'convoScrollForced', 'maxLayoutMs', 'scrollLayoutMs',
   'hiddenTimers', 'wakeFrames', 'optedInMinRaf', 'optedInMaxFrameMs', 'optedInFrameMsPerWindow', 'idleTimers', 'idleRaf', 'switchForced'];
-// (4936)=a: the deferred gesture file drives its own rAF loop; a forced
-// layout anywhere under that loop's flush/frame belongs to the ratchet even
-// when its top frame is another file.
-const GESTURE_LOOP = { rel: 'wsdashboard/assets/dashboard-board-gesture.js', fns: /^(flush|frame)$/ };
+// GESTURE_LOOP ((4936)=a) and stackRoute live in composite-classify.cjs.
 // AMBIENT_REFIT, isAmbientRefit and tallyFlushes (composite-classify.cjs):
 // a scheduler flush made only of the shell bottom-bar refit counts toward
 // ambientRefitFlush ((4985)=a), every other flush toward the strict count.
@@ -159,13 +156,26 @@ async function classify(tab, a, surface) {
   for (const key of Object.keys(RATCHETS)) out.ratchets[key] = 0;
   const schedLayouts = [];
   for (const f of a.forced) {
-    let sched = false, phase = '';
+    // Only flush/run/frame frames take part in routing: resolve just those.
+    const frames = [];
     for (const fr of f.st) {
-      if (!/^(flush|run)$/.test(fr.functionName || '')) continue;
+      const fn = fr.functionName || '';
+      if (!/^(flush|run|frame)$/.test(fn)) { frames.push({ functionName: fn }); continue; }
       const rf = await resolveFrame(tab, fr);
-      if (!/layout-phase\.js$/.test(fr.url || '') && !/layout-phase\.js$/.test(rf.file)) continue;
-      sched = true;
-      if (fr.functionName === 'flush') { phase = flushPhase(rf.line); break; }
+      frames.push({ functionName: fn, rel: relOf(rf.file), line: rf.line, scheduler: /layout-phase\.js$/.test(fr.url || '') || /layout-phase\.js$/.test(rf.file) });
+    }
+    const route = stackRoute(frames);
+    let sched = route.sched, phase = route.phase;
+    // deferredSites (diagnostics): the top three frames of each deferred layout.
+    const deferredSite = () => { const k = f.where.split(' < ').slice(0, 3).join(' < '); out.deferredSites[k] = (out.deferredSites[k] || 0) + 1; };
+    if (route.nestedGesture) {
+      out.phases['gesture-nested'] = (out.phases['gesture-nested'] || 0) + 1;
+      out.deferred[GESTURE_LOOP.rel]++; out.deferredTotal++; deferredSite();
+      for (const w of f.writers || []) {
+        const label = w.k + (w.fr ? ' :: ' + (await resolveFrame(tab, w.fr)).src.slice(0, 110) : '');
+        out.writers[label] = (out.writers[label] || 0) + 1;
+      }
+      continue;
     }
     if (sched) {
       out.phases[phase || 'unknown'] = (out.phases[phase || 'unknown'] || 0) + 1;
@@ -186,8 +196,6 @@ async function classify(tab, a, surface) {
       continue;
     }
     const r = await resolveFrame(tab, f.st[0]);
-    // deferredSites (diagnostics): the top three frames of each deferred layout.
-    const deferredSite = () => { const k = f.where.split(' < ').slice(0, 3).join(' < '); out.deferredSites[k] = (out.deferredSites[k] || 0) + 1; };
     if (r.file && DEFERRED_BY_PATH.has(r.file) && !NOT_DEFERRED.includes(r.file)) { out.deferred[DEFERRED_BY_PATH.get(r.file)]++; out.deferredTotal++; deferredSite(); continue; }
     if (await underGestureLoop(tab, f.st)) { out.deferred[GESTURE_LOOP.rel]++; out.deferredTotal++; deferredSite(); continue; }
     const rk = await ratchetOf(tab, f.st, r, surface);
