@@ -42,11 +42,13 @@ func TestWerkSummarySpanReadOutlastsDrainBudget(t *testing.T) {
 	t.Parallel()
 	at := time.Now()
 	prior := wsaudit.Envelope{ID: "cut-prev", Seq: 1, Kind: wsaudit.KindCompaction, At: at, Out: "prior cut output"}
+	big := strings.Repeat("w", 64<<10) + "WERK-WINDOW-END"
 	fixture := &slowAuditWindow{
 		slowRead: 3 * compactionCaptureDrainBudget,
 		window: wsauditstore.CompactionWindow{Available: true, Compaction: &prior, Events: []wsaudit.Envelope{
 			{ID: "e2", Seq: 2, Kind: wsaudit.KindAssistantText, At: at.Add(time.Second), Out: "werk assistant body"},
-			{ID: "e3", Seq: 3, Kind: wsaudit.KindHook, At: at.Add(2 * time.Second), Out: strings.Repeat("w", 64<<10) + "WERK-WINDOW-END"},
+			{ID: "e3", Seq: 3, Kind: wsaudit.KindToolResult, At: at.Add(2 * time.Second), Out: big},
+			{ID: "e4", Seq: 4, Kind: wsaudit.KindHook, At: at.Add(3 * time.Second), Out: "hidden hook"},
 		}},
 	}
 	r := NewRunner(Options{AuditWindow: fixture})
@@ -63,12 +65,13 @@ func TestWerkSummarySpanReadOutlastsDrainBudget(t *testing.T) {
 	if flushBudget <= 0 || flushBudget > compactionCaptureDrainBudget {
 		t.Fatalf("drain deadline %v is not bounded by the %v drain budget", flushBudget, compactionCaptureDrainBudget)
 	}
-	if len(fixture.limits) != 1 || fixture.limits[0].MaxBytes != compactionAuditReadBudget || fixture.limits[0].MaxRecords != 0 || fixture.limits[0].Kinds != nil {
+	if len(fixture.limits) != 1 {
 		t.Fatalf("full-window read limits = %+v", fixture.limits)
 	}
+	assertRotationAuditLimits(t, fixture.limits[0])
 	stream, omitted := span.Render(1)
 	if omitted != nil || span.PriorCutID() != "cut-prev" || len(span.Events()) != 2 ||
-		!strings.Contains(stream, "WERK-WINDOW-END") || strings.Contains(stream, `"type":"evidence"`) {
+		!strings.Contains(stream, big) || strings.Contains(stream, "hidden hook") || strings.Contains(stream, `"type":"evidence"`) {
 		t.Fatalf("slow read did not yield the whole available span: cut=%q events=%d omitted=%v head=%.200q",
 			span.PriorCutID(), len(span.Events()), omitted, stream)
 	}
