@@ -244,6 +244,11 @@ const BOARD_KINDS: ReadonlySet<string> = new Set([
 // Shared identity of local and daemon rows. Item, answer and panel `entry`
 // values are seek anchors, so they never distinguish two rows.
 export function boardRowIdentity(row: BoardIndexRow): string {
+  if (row.kind === "board-body") {
+    const target = row.entry ? `entry\n${row.entry}`
+      : row.panel ? `panel\n${row.panel}` : "topic";
+    return `${row.kind}\n${row.topic ?? ""}\n${target}`;
+  }
   let target = row.topic;
   if (row.kind === "board-item" || row.kind === "board-answer") target = row.id;
   else if (row.kind === "board-panel") target = row.panel;

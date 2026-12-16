@@ -129,3 +129,29 @@ test("JSON adapter preserves server scores, long deep hits, latest panel anchors
   assert.equal(boardHitToQuickMatch(results[3]!).score, 90);
   assert.deepEqual(boardHitToQuickMatch(results[3]!).indices, [3, 4]);
 });
+
+test("body target namespaces ignore mutable text and preserve ranked merge winners", () => {
+  const bodies: BoardIndexRow[] = [
+    { kind: "board-body", topic: "same", panel: "same", title: "needle" },
+    { kind: "board-body", topic: "same", panel: "other", title: "needle" },
+    { kind: "board-body", topic: "same", title: "needle" },
+    { kind: "board-body", topic: "same", entry: "same", panel: "same", title: "needle" },
+  ];
+  assert.equal(new Set(bodies.map(boardRowIdentity)).size, 4);
+  for (const body of bodies) {
+    assert.equal(boardRowIdentity(body), boardRowIdentity({ ...body, title: "edited" }));
+  }
+  for (const quick of [false, true]) {
+    const convert = (row: BoardIndexRow, score: number) => quick
+      ? boardHitToQuickMatch({ ...row, topic: row.topic!, score })
+      : boardHitToResult("@", { ...row, topic: row.topic!, score });
+    // Both adapters expose the same identity; their comparators use score/recency.
+    const local = bodies.map(body => convert(body, 100));
+    const remote = bodies.map((body, n) => convert({ ...body, title: "persisted" }, n === 0 ? 101 : 100));
+    const compare = quick ? compareQuickMatches : compareBoardResults;
+    const merged = mergeRanked(local, remote, compare as (a: typeof local[number], b: typeof local[number]) => number);
+    assert.equal(merged.length, 4);
+    assert.equal(merged.find(r => r.id === local[0]!.id), remote[0]);
+    for (let n = 1; n < 4; n++) assert.equal(merged.find(r => r.id === local[n]!.id), local[n]);
+  }
+});

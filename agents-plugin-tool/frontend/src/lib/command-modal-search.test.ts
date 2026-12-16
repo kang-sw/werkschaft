@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { setImmediate as turn } from "node:timers/promises";
 import { deferred, jsonResp, setupModalHarness } from "./command-modal-helpers.test.ts";
 import type { UcmdCardRenderer } from "./command-modal-render.ts";
-import type { BoardIndexRow, BoardPaletteBridge, BoardSearchHit } from "./command-modal-adapters.ts";
+import { boardRowIdentity, type BoardIndexRow, type BoardPaletteBridge, type BoardSearchHit } from "./command-modal-adapters.ts";
 
-function setup(t: TestContext, local: BoardIndexRow[] = []) {
+function setup(t: TestContext, local: BoardIndexRow[] = [], observer?: unknown) {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const requests: Array<{ url: string; signal: AbortSignal; gate: ReturnType<typeof deferred<Response>> }> = [];
   const urls: string[] = [];
@@ -40,6 +40,7 @@ function setup(t: TestContext, local: BoardIndexRow[] = []) {
       return { el: el as unknown as HTMLElement };
     },
   };
+  if (observer) env.win.IntersectionObserver = observer;
   env.win.WsUcmdCard = renderer;
   env.win.WsBoardPaletteBridge = bridge;
   env.api.open();
@@ -278,3 +279,64 @@ test("close cancels a not-yet-issued query and a silent DOM session change rebin
   assert.equal(env.api.activeLeadRid(), "lead-b");
   assert.equal(env.rows().length, 0, "a response cannot display the previous lead's hits");
 });
+
+for (const input of ["needle", "@needle"]) {
+  for (const targetIndex of [0, 1, 2, 3]) {
+    test(`${input} preserves duplicate private body target ${targetIndex}`, async t => {
+      const rows: BoardIndexRow[] = [
+        { kind: "board-body", topic: "cold", panel: "same", title: "needle" },
+        { kind: "board-body", topic: "cold", panel: "other", title: "needle" },
+        { kind: "board-body", topic: "cold", title: "needle" },
+        { kind: "board-body", topic: "cold", entry: "same", title: "needle" },
+      ];
+      const env = setup(t, rows);
+      env.run(input);
+      await env.respond(0, []);
+      assert.equal(env.rows().length, 4);
+      assert.equal(new Set(env.rows().map(r => r.dataset.cqKey)).size, 4);
+      const target = rows[targetIndex]!;
+      const key = boardRowIdentity(target);
+      const row = env.rows().find(r => r.dataset.cqKey === key);
+      assert(row, key);
+      row.dispatchEvent({ type: "click", detail: 1 });
+      assert.deepEqual(env.picks[0], { row: target, origin: "click", open: false });
+    });
+  }
+}
+
+for (const returnToStart of [false, true]) {
+  test(`scroll observer reaches later results and returns: ${returnToStart}`, async t => {
+    let current: FakeObserver;
+    class FakeObserver {
+      targets: Element[] = [];
+      readonly callback: IntersectionObserverCallback;
+      constructor(callback: IntersectionObserverCallback) { this.callback = callback; current = this; }
+      observe(target: Element) { this.targets.push(target); }
+      disconnect() { this.targets = []; }
+      scroll(top: number) {
+        assert.equal(this.targets.length, 2);
+        this.callback([{
+          target: this.targets[0]!, isIntersecting: true,
+          rootBounds: { top: 0, height: 800 },
+          boundingClientRect: { bottom: top },
+        } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+      }
+    }
+    const env = setup(t, [], FakeObserver);
+    env.run("@needle");
+    await env.respond(0, Array.from({ length: 85 }, (_, n) => hit(n + 1)));
+    assert.equal(env.rows().length, 60);
+    assert(!env.rows().some(r => r.dataset.cqKey === boardRowIdentity(hit(85))));
+    current!.scroll(-4000);
+    assert(env.rows().some(r => r.dataset.cqKey === boardRowIdentity(hit(85))));
+    if (returnToStart) {
+      current!.scroll(4000);
+      assert(env.rows().some(r => r.dataset.cqKey === boardRowIdentity(hit(1))));
+    }
+    const target = hit(returnToStart ? 1 : 85);
+    const row = env.rows().find(r => r.dataset.cqKey === boardRowIdentity(target));
+    assert(row);
+    row.dispatchEvent({ type: "click", detail: 1 });
+    assert.deepEqual(env.picks[0], { row: target, origin: "click", open: false });
+  });
+}
