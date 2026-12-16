@@ -967,12 +967,14 @@
     if (!viewing() || ui.composing || document.hidden) return;
     window.wsReadPhase(function () {
       if (!viewing() || ui.composing || document.hidden) return;
-      if (!window.ResizeObserver) ui.width = $(ui.page ? 'tkpage' : 'tksheet').clientWidth;
-      if (!ui.width) return; // await the current observer's initial snapshot
-      if (layoutOf() === ui.layout) readTrackerPositions();
-      var name = ui.store, h = ui.open && !ui.page ? drawerHeightRead() : null;
+      var width = window.ResizeObserver ? ui.width : $(ui.page ? 'tkpage' : 'tksheet').clientWidth;
+      if (!width && !ui.width) return; // await the current observer's initial snapshot
+      if (width && layoutOf(width) === ui.layout) readTrackerPositions();
+      var name = ui.store, h = width && ui.open && !ui.page ? drawerHeightRead() : null;
       window.wsWritePhase(function () {
         if (!viewing() || name !== ui.store || ui.composing || document.hidden) return;
+        if (!window.ResizeObserver) ui.width = width;
+        if (!width) return;
         if (h !== null && ui.open) applyDrawerHeight(h);
         render();
       }, { owner: 'tracker-view', key: 'view' });

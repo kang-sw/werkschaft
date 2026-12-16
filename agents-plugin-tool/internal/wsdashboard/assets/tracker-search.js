@@ -88,11 +88,11 @@
     tipFor = el;
     trackerActivity();
     function current() { return tipFor === el && el.isConnected && !document.hidden; }
-    function draw(up) {
+    function draw(parentTitle) {
       if (!current()) return;
       var parent = el.closest('dialog[open]') || document.body;
       if (t.parentNode !== parent) parent.appendChild(t);
-      t.textContent = el.getAttribute('data-tip') + (up ? '\n' + up : '');
+      t.textContent = el.getAttribute('data-tip') + (parentTitle == null ? '' : '\n' + wsT("js.tk.link.parent", parentTitle));
       t.style.visibility = 'hidden'; t.hidden = false;
       window.wsReadPhase(function () {
         if (!current()) return;
@@ -105,11 +105,11 @@
         }, { owner: 'tracker', key: 'tip' });
       }, { owner: 'tracker', key: 'tip' });
     }
-    if (!el.matches('.kcard, .citem')) { draw(''); return; }
+    if (!el.matches('.kcard, .citem')) { draw(); return; }
     window.wsReadPhase(function () {
       if (!current()) return;
-      var up = parentTip(el);
-      window.wsWritePhase(function () { draw(up); }, { owner: 'tracker', key: 'tip-parent' });
+      var title = parentTipTitle(el);
+      window.wsWritePhase(function () { draw(title); }, { owner: 'tracker', key: 'tip-parent' });
     }, { owner: 'tracker', key: 'tip-parent' });
   }
   function hideTip() {
@@ -136,16 +136,16 @@
   function onScreen(n) {
     var r = n.getBoundingClientRect(), v = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
     for (var p = n.parentElement; p && !p.classList.contains('card'); p = p.parentElement) {
-      if (getComputedStyle(p).overflow === 'visible') continue;
+      if (window.getComputedStyle(p).overflow === 'visible') continue;
       var q = p.getBoundingClientRect();
       v = { left: Math.max(v.left, q.left), top: Math.max(v.top, q.top), right: Math.min(v.right, q.right), bottom: Math.min(v.bottom, q.bottom) };
     }
     return r.right > v.left && r.left < v.right && r.bottom > v.top && r.top < v.bottom;
   }
-  function parentTip(card) {
+  function parentTipTitle(card) {
     var box = card.closest('.kanban, .cal'), it = box && VS && VS.items[card.getAttribute('data-item')], par = it && VS.items[it.parent];
-    if (!par || Array.prototype.some.call(linkCards(box, par.id), onScreen)) return '';
-    return wsT("js.tk.link.parent", par.title);
+    if (!par || Array.prototype.some.call(linkCards(box, par.id), onScreen)) return null;
+    return par.title;
   }
   // A row's detail overlay (the quick preview; the item window holds the full view) is
   // fixed-positioned so a short, content-height card does not clip it: below the row, or

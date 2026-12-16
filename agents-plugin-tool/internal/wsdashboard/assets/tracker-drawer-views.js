@@ -288,7 +288,7 @@
     });
   }
   function tabName(k) { return XTAB[k] ? TABS[k] : wsT(TABS[k]); }
-  function layoutOf() { var w = ui.width; return w >= 1600 ? 'd' : w < 1000 ? 'narrow' : 'a'; }
+  function layoutOf(w = ui.width) { return w >= 1600 ? 'd' : w < 1000 ? 'narrow' : 'a'; }
   function tabState() { return (ui.tab[ui.store] = ui.tab[ui.store] || { side: 'notify', narrow: 'items' }); }
   function tabSig(k, v) {
     if (k === 'items') return VS.my.badge.join(',');
