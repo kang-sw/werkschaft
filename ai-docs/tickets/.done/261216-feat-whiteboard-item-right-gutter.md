@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: a03a5c5f6cd67539
 sage-review-completeness-reviewed: a03a5c5f6cd67539
+completed: 2026-12-16
 ---
 
 # Full-Width Two-Tier Layout for Open Announced, Technical, and Check Item Cards
@@ -109,3 +110,22 @@ Verification (host-neutral):
 6. Visual / native-label click verification on a live or rendered board: open announced/technical/check items, held state (dim plus hover/focus restore), narrow viewport (control band wrapping), and answered/assumed state. Check popup pills span the full row and nested controls retain their sizing. Click title and rationale bands to verify native checkbox toggling; click a link or action to verify its own behavior. After clicking text in each open class, Ctrl+A must select that row's title/rationale/links, including held and narrow layouts; verify hidden/collapsed rows are not selected and modal, terminal, and input boundaries retain current behavior.
 7. Extend the production-rendered fixture and assertions in `wsdashboard/select_all_browser_test.go` and `wsdashboard/testdata/select-all.browser.cjs` with open announced/technical/check `.atext` Ctrl+A cases, preserving existing hidden/stale block, modal, terminal and composer assertions. Click a visible `.head` or `.item-body` band, then assert the enclosing `.atext` range separately; do not use the existing fixed-offset `clickSelect` helper unchanged on the box-less `.atext`, and account for the native checkbox toggle before later assertions. Via the same locked execution procedure, run only `go test -count=1 -tags browser -run '^TestScopedSelectAllBrowser$' ./internal/wsdashboard`. This targeted regression is explicitly in scope; no broad browser sweep. Follow the unified wait criteria for modified tests.
 8. Independent full code review per project `review_phase=full`.
+
+### Result (5e86a3bb29aa) - 2026-12-16
+
+Open announced, technical and check rows now use two tiers: checkbox, title and `.item-actions` in the first, then a full-width `.item-body` for rationale and links. Labels still toggle the native checkbox, and answered/assumed markup is unchanged. The legacy byte-oracle template mirrors both markup edits. Commits: `2add257522` (markup, CSS, oracle), `3d0b5ea750` (select-all and browser cases), `8c806e23cc` (narrow control wrapping), `0ecc416d6c` (held and 350px cases), `544449826b` and `5e86a3bb29` (golden).
+
+Decisions made during implementation:
+- The control column is capped at `fit-content(50%)`. Without the cap, a check row at 350px left the title 0.347 of the row width; with it the title gets 0.411 and the controls wrap. At 1280px they stay on one line.
+- Clicking a row label focuses its checkbox, and the old input guard then let the browser select the whole page. `select-all.js` now exempts only the clicked row's own checkbox. Other inputs, terminals and dialogs keep their previous behavior.
+- Framed topic docs embed the page stylesheet, so any page CSS edit changes the board JSON golden. It was regenerated again after the last CSS edit.
+- Two existing behaviors were kept: the pill text's 34px left inset, and ticking a held row's box releasing its hold.
+
+Verification on Linux through `ws/exec.locked`:
+- At `5e86a3bb29`: frontend build, package asset generation and `npm run verify` passed (4,267 passed, 0 failed, 3 skipped, no warnings), including the board JSON replay. The non-update `TestBoardJSONGoldenParity` passed.
+- At `0ecc416d6c` plus the regenerated golden, which is the content of `5e86a3bb29`: `TestExpandedQuietTopicCardCSS`, `TestBoardJSONParityAndLegacyBytes`, `go test -short` for `./internal/wswhiteboard/...` and `./internal/frontendcontract/...`, and a focused `wsdashboard` subset passed. The test-wait and Windows static guards also passed.
+- At `0ecc416d6c`: `TestScopedSelectAllBrowser` passed with `-tags browser`. Only the golden changed afterwards. It covers label toggling, Ctrl+A scope, links and actions not toggling, held appearance, pill span, and hidden rows at 1280, 640 and 350px.
+
+Screenshots of the production-rendered fixture were inspected in light and dark at all three widths, and the held state in light. There was no live-board swap and no broad browser sweep.
+
+Independent full review of `7724ee9cb4..5e86a3bb29` finished in one round. Correctness, test and performance were clean. Fit was clean with three Minor notes, left unfixed: a repeated label lookup in `select-all.js:58`, a duplicated checkbox-restore snippet in `select-all.browser.cjs`, and a focus `console.log` there that asserts nothing.
