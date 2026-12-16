@@ -495,6 +495,9 @@
     "261216-bug-desktop-capture-overlay-outer-shell-top-layer": {
       "registered_at": "2026-12-16T11:09:28Z"
     },
+    "261216-bug-electron-reload-will-prevent-unload-and-draft-guard": {
+      "registered_at": "2026-12-16T12:53:01Z"
+    },
     "261216-bug-scenery-main-thread-webgl-init-and-tier-stall": {
       "registered_at": "2026-12-16T12:28:04Z"
     },
