@@ -357,9 +357,6 @@
     "261213-feat-explore-one-depth-sub-delegation": {
       "registered_at": "2026-12-13T05:11:21Z"
     },
-    "261213-feat-frontend-composite-accumulation-budget-gate": {
-      "registered_at": "2026-12-13T02:34:52Z"
-    },
     "261214-bug-wsagent-held-turn-notice-and-reviewer-contract": {
       "registered_at": "2026-12-14T10:16:33Z"
     },
@@ -395,17 +392,7 @@
       }
     },
     "261214-refactor-dashboard-rail-snapshot-cache-and-spawn-tree": {
-      "registered_at": "2026-12-14T06:59:10Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "active",
-        "touched_at": "2026-12-14T12:32:11Z",
-        "impl": {
-          "branch": "impl/develop/fetal-tutor-deed"
-        }
-      }
+      "registered_at": "2026-12-14T06:59:10Z"
     },
     "261214-refactor-legacy-go-testwait-baseline-burndown": {
       "registered_at": "2026-12-14T10:47:58Z"
