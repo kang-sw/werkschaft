@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: a0ea1891d1f3011a
 sage-review-completeness-reviewed: a0ea1891d1f3011a
+completed: 2026-12-16
 ---
 
 # Fix Korean IME Typing Jank and Board Update Bottlenecks
