@@ -363,7 +363,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-14T21:02:02Z",
         "impl": {
           "branch": "impl/develop/thong-line-bluff"
@@ -390,9 +390,6 @@
     },
     "261214-epic-unified-ci-test-criteria-and-wait-ratchet": {
       "registered_at": "2026-12-14T10:47:36Z"
-    },
-    "261214-feat-pi-sdk-wsholdergo-shard-host-and-pirpc-cutover": {
-      "registered_at": "2026-12-14T13:17:37Z"
     },
     "261214-feat-sessions-sqlite-store-and-retire-non-daemon-mcp": {
       "registered_at": "2026-12-14T13:43:47Z",
