@@ -525,16 +525,9 @@ function isFallbackFocus(doc: Document, el: Element | null): boolean {
 
 function isLiveFocusTarget(doc: Document, el: Element | null, allowBody = false): el is HTMLElement {
   if (!el || (!allowBody && isFallbackFocus(doc, el))) return false;
-  if (!el.isConnected) return false;
-  if ("ownerDocument" in el && el.ownerDocument && el.ownerDocument !== doc) return false;
-  if ((el as Element & { disabled?: boolean }).disabled) return false;
-  if (typeof el.matches === "function" && el.matches(":disabled")) return false;
-  for (let cur: Element | null = el; cur; cur = cur.parentElement ?? (cur as unknown as { parent?: Element | null }).parent ?? null) {
-    if ((cur as HTMLElement).hidden || (cur as HTMLElement).inert) return false;
-    if (typeof cur.getAttribute === "function" && (cur.getAttribute("hidden") !== null || cur.getAttribute("inert") !== null)) return false;
-    if (cur.tagName === "DIALOG" && !(cur as HTMLDialogElement).open) return false;
-  }
-  return typeof (el as HTMLElement).focus === "function";
+  if (!el.isConnected || el.ownerDocument !== doc) return false;
+  if (el.matches(":disabled") || el.closest("[hidden], [inert], dialog:not([open])")) return false;
+  return typeof (el as Partial<HTMLElement>).focus === "function";
 }
 
 // openFrozenOverlay draws the frozen generation fitted (contain) over the
@@ -549,8 +542,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     if (text !== undefined) el.textContent = text;
     return el;
   };
-  const rawOpener = doc.activeElement;
-  const opener = !isFallbackFocus(doc, rawOpener) ? rawOpener : null;
+  const opener = !isFallbackFocus(doc, doc.activeElement) ? doc.activeElement : null;
   const openerFrame = opener?.tagName === "IFRAME" ? opener as HTMLIFrameElement : null;
   let innerWin: Window | null = null;
   let innerDoc: Document | null = null;
@@ -559,13 +551,13 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
   // can leave doc.activeElement on body after closing over an editable child.
   if (openerFrame) {
     try {
-      innerWin = openerFrame.contentWindow ?? null;
-      innerDoc = openerFrame.contentDocument ?? null;
+      innerWin = openerFrame.contentWindow;
+      innerDoc = openerFrame.contentDocument;
       const rawInner = innerDoc?.activeElement ?? null;
-      if (rawInner && (
-        !isFallbackFocus(innerDoc!, rawInner) ||
-        (rawInner as HTMLElement).isContentEditable ||
-        (typeof rawInner.getAttribute === "function" && rawInner.getAttribute("tabindex") !== null)
+      if (innerDoc && rawInner && (
+        !isFallbackFocus(innerDoc, rawInner) ||
+        (rawInner as Partial<HTMLElement>).isContentEditable ||
+        rawInner.hasAttribute("tabindex")
       )) {
         innerFocus = rawInner as HTMLElement;
       }
@@ -1028,13 +1020,8 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
   function sameLiveFrame(): boolean {
     if (!openerFrame) return false;
     try {
-      if (openerFrame.contentDocument !== innerDoc) return false;
-      if (innerWin && openerFrame.contentWindow !== innerWin) return false;
-      if (innerDoc) {
-        if ("defaultView" in innerDoc && innerDoc.defaultView === null) return false;
-        if (innerWin && innerDoc.defaultView !== undefined && innerDoc.defaultView !== innerWin) return false;
-      }
-      return true;
+      if (openerFrame.contentDocument !== innerDoc || openerFrame.contentWindow !== innerWin) return false;
+      return !innerDoc || (innerDoc.defaultView !== null && innerDoc.defaultView === innerWin);
     } catch {
       return false;
     }
@@ -1042,16 +1029,15 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
   function restoreFocus(): void {
     if (!opener || !isLiveFocusTarget(doc, opener)) return;
     const active = doc.activeElement;
-    const leftAtFallback = isFallbackFocus(doc, active) || active === layer ||
-      (!!active && typeof layer.contains === "function" && layer.contains(active));
+    const leftAtFallback = isFallbackFocus(doc, active) || layer.contains(active);
     if (!leftAtFallback && active !== opener) return;
     if (openerFrame) {
       if (!sameLiveFrame()) return;
-      if (innerFocus) {
+      if (innerDoc && innerFocus) {
         let innerActive: Element | null = null;
-        try { innerActive = innerDoc!.activeElement; } catch { return; }
-        if (!isFallbackFocus(innerDoc!, innerActive) && innerActive !== innerFocus) return;
-        if (isLiveFocusTarget(innerDoc!, innerFocus, true)) {
+        try { innerActive = innerDoc.activeElement; } catch { return; }
+        if (!isFallbackFocus(innerDoc, innerActive) && innerActive !== innerFocus) return;
+        if (isLiveFocusTarget(innerDoc, innerFocus, true)) {
           innerFocus.focus({ preventScroll: true });
         }
         return;
@@ -1059,7 +1045,7 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
       if (leftAtFallback) openerFrame.focus({ preventScroll: true });
       return;
     }
-    if (leftAtFallback) (opener as HTMLElement).focus({ preventScroll: true });
+    if (leftAtFallback) opener.focus({ preventScroll: true });
   }
   function close(reason: string): void {
     if (closed) return;
@@ -1073,9 +1059,9 @@ export function openFrozenOverlay(o: FrozenOverlayOptions): FrozenOverlay {
     if (frame) { view.cancelAnimationFrame(frame); frame = 0; }
     cleanups.splice(0).forEach((fn) => { try { fn(); } catch { /* ignore */ } });
     annotate.dispose();
-    if (layer.open) layer.close();
-    layer.remove();
-    restoreFocus();
+    try { if (layer.open) layer.close(); } catch { /* ignore */ }
+    try { layer.remove(); } catch { /* ignore */ }
+    try { restoreFocus(); } catch { /* ignore */ }
     URL.revokeObjectURL(pngURL);
     if (thumbURL) { URL.revokeObjectURL(thumbURL); thumbURL = ""; }
     o.onClose(reason);

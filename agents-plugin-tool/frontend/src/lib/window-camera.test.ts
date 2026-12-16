@@ -21,7 +21,8 @@ class ElementStub {
   title = "";
   src = "";
   value = "";
-  open = false;
+  get open(): boolean { return this.attrs.has("open"); }
+  set open(v: boolean) { if (v) this.attrs.set("open", ""); else this.attrs.delete("open"); }
   showModal(): void {
     assert.equal(this.tagName, "DIALOG");
     assert.equal(this.parent?.tagName, "BODY");
@@ -35,14 +36,17 @@ class ElementStub {
     return popup?.hasClass("bpc-pop") ? findByClass(popup, "bpc-input") : null;
   }
   innerHTML = "";
-  hidden = false;
-  inert = false;
-  disabled = false;
+  get hidden(): boolean { return this.attrs.has("hidden"); }
+  set hidden(v: boolean) { if (v) this.attrs.set("hidden", ""); else this.attrs.delete("hidden"); }
+  get inert(): boolean { return this.attrs.has("inert"); }
+  set inert(v: boolean) { if (v) this.attrs.set("inert", ""); else this.attrs.delete("inert"); }
+  get disabled(): boolean { return this.attrs.has("disabled"); }
+  set disabled(v: boolean) { if (v) this.attrs.set("disabled", ""); else this.attrs.delete("disabled"); }
   isContentEditable = false;
   tabIndex = 0;
   ownerDocument: unknown = null;
-  contentWindow: unknown = undefined;
-  contentDocument: unknown = undefined;
+  contentWindow: unknown = null;
+  contentDocument: unknown = null;
   focusCalls: unknown[] = [];
   onFocus?: (opts?: unknown) => void;
   onCloseDialog?: () => void;
@@ -153,19 +157,22 @@ class ElementStub {
   get lastChild(): ElementStub | undefined { return this.children.at(-1); }
   setAttribute(k: string, v: string): void { this.attrs.set(k, v); }
   getAttribute(k: string): string | null { return this.attrs.get(k) ?? null; }
+  hasAttribute(k: string): boolean { return this.attrs.has(k); }
   removeAttribute(k: string): void { this.attrs.delete(k); }
   hasClass(cls: string): boolean { return this.className.split(/\s+/).filter(Boolean).includes(cls); }
-  closest(selector: string): ElementStub | null {
+  matches(selector: string): boolean {
     if (selector.includes(",")) {
-      for (const part of selector.split(",")) {
-        const match = this.closest(part.trim());
-        if (match) return match;
-      }
-      return null;
+      return selector.split(",").some((part) => this.matches(part.trim()));
     }
-    for (let cur: ElementStub | null = this; cur; cur = cur.parent) {
-      if (selector.startsWith(".") && cur.hasClass(selector.slice(1))) return cur;
-      if (selector.startsWith("[") && selector.endsWith("]") && cur.attrs.has(selector.slice(1, -1))) return cur;
+    if (selector === ":disabled") return this.disabled;
+    if (selector === "dialog:not([open])") return this.tagName === "DIALOG" && !this.open;
+    if (selector.startsWith(".")) return this.hasClass(selector.slice(1));
+    if (selector.startsWith("[") && selector.endsWith("]")) return this.attrs.has(selector.slice(1, -1));
+    return this.tagName === selector.toUpperCase();
+  }
+  closest(selector: string): ElementStub | null {
+    for (let cur: ElementStub | null = this; cur; cur = cur.parentElement) {
+      if (cur.matches(selector)) return cur;
     }
     return null;
   }
@@ -1296,6 +1303,101 @@ test("stale opener or stale innerFocus is never restored on close", () => {
       assert.equal(keydown(h.view, "Escape"), true);
       assert.equal(fixture.innerEditor.focusCalls.length, 0);
       assert.equal(fixture.iframe.focusCalls.length, 0);
+    } finally { h.overlay.close("test-cleanup"); }
+  }
+
+  // Ancestor hidden on outer opener prevents restoration
+  {
+    let wrap!: ElementStub;
+    let btn!: ElementStub;
+    const h = createHarness({
+      setup: ({ doc, body }) => {
+        wrap = new ElementStub("div");
+        wrap.ownerDocument = doc;
+        btn = new ElementStub("button");
+        btn.ownerDocument = doc;
+        wrap.appendChild(btn);
+        body.appendChild(wrap);
+        doc.activeElement = btn;
+      },
+      onDialogClose: ({ doc, body }) => { doc.activeElement = body; },
+    });
+    try {
+      wrap.hidden = true;
+      assert.equal(keydown(h.view, "Escape"), true);
+      assert.equal(btn.focusCalls.length, 0);
+    } finally { h.overlay.close("test-cleanup"); }
+  }
+});
+
+test("editable or tabindex inner body inside live iframe restores focus on close", () => {
+  for (const mode of ["contenteditable", "tabindex"] as const) {
+    let fixture!: ReturnType<typeof createFrameFixture>;
+    const h = createHarness({
+      setup: ({ doc, body }) => {
+        fixture = createFrameFixture(doc);
+        if (mode === "contenteditable") fixture.innerBody.isContentEditable = true;
+        else fixture.innerBody.setAttribute("tabindex", "-1");
+        body.appendChild(fixture.iframe);
+        doc.activeElement = fixture.iframe;
+        fixture.innerDoc.activeElement = fixture.innerBody;
+      },
+      onDialogClose: ({ doc, body }) => {
+        doc.activeElement = body;
+      },
+    });
+    try {
+      assert.equal(keydown(h.view, "Escape"), true);
+      assert.deepEqual(fixture.innerBody.focusCalls, [{ preventScroll: true }]);
+    } finally { h.overlay.close("test-cleanup"); }
+  }
+});
+
+test("focus restoration failure does not strand onClose release or Blob URL cleanup", async () => {
+  for (const mode of ["focus-throws", "frame-getter-throws"] as const) {
+    let btn!: ElementStub;
+    let fixture!: ReturnType<typeof createFrameFixture>;
+    let throwFrameAccess = false;
+    const h = createHarness({
+      setup: ({ doc, body }) => {
+        if (mode === "focus-throws") {
+          btn = new ElementStub("button");
+          btn.ownerDocument = doc;
+          btn.onFocus = () => { throw new Error("focus failed"); };
+          body.appendChild(btn);
+          doc.activeElement = btn;
+        } else {
+          fixture = createFrameFixture(doc);
+          body.appendChild(fixture.iframe);
+          doc.activeElement = fixture.iframe;
+          fixture.innerDoc.activeElement = fixture.innerEditor;
+          const origDoc = fixture.iframe.contentDocument;
+          Object.defineProperty(fixture.iframe, "contentDocument", {
+            configurable: true,
+            get() {
+              if (throwFrameAccess) throw new Error("cross-origin");
+              return origDoc;
+            },
+          });
+        }
+      },
+      onDialogClose: ({ doc, body }) => { doc.activeElement = body; },
+    });
+    try {
+      h.loadImage();
+      const noteReady = h.waitNote();
+      clickEl(h.full);
+      const note = await noteReady;
+      const thumbURL = findByClass(note.content, "pv-rc-thumb-img")!.src;
+      const urls = [h.img.src, thumbURL];
+      for (const url of urls) assert.ok(resolveObjectURL(url));
+
+      if (mode === "frame-getter-throws") throwFrameAccess = true;
+      assert.equal(keydown(h.view, "Escape"), true);
+      assert.deepEqual(h.closedReasons, ["cancel"]);
+      assert.equal(h.layer.open, false);
+      assert.equal(h.layer.parent, null);
+      for (const url of urls) assert.equal(resolveObjectURL(url), undefined);
     } finally { h.overlay.close("test-cleanup"); }
   }
 });
