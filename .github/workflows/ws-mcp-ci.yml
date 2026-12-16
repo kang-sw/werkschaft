@@ -254,6 +254,7 @@ jobs:
           path: |
             ${{ runner.temp }}/ci-retry-logs/*.log
           if-no-files-found: ignore
+          overwrite: true
           retention-days: 7
 
   test:
@@ -415,6 +416,7 @@ jobs:
           path: |
             ${{ runner.temp }}/ci-retry-logs/*.log
           if-no-files-found: ignore
+          overwrite: true
           retention-days: 7
 
   lite:
@@ -501,6 +503,7 @@ jobs:
             ${{ runner.temp }}/ci-retry-logs/*.log
             ${{ runner.temp }}/ci-shard-logs/*.log
           if-no-files-found: ignore
+          overwrite: true
           retention-days: 7
 
 
@@ -648,6 +651,7 @@ jobs:
           path: |
             ${{ runner.temp }}/ci-retry-logs/*.log
           if-no-files-found: ignore
+          overwrite: true
           retention-days: 7
 
 
@@ -723,6 +727,7 @@ jobs:
             ${{ runner.temp }}/ci-retry-logs/*.log
             ${{ runner.temp }}/ci-shard-logs/*.log
           if-no-files-found: ignore
+          overwrite: true
           retention-days: 7
 
   long-windows:
@@ -795,6 +800,7 @@ jobs:
             ${{ runner.temp }}/ci-retry-logs/*.log
             ${{ runner.temp }}/ci-shard-logs/*.log
           if-no-files-found: ignore
+          overwrite: true
           retention-days: 7
 
 

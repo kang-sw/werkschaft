@@ -380,6 +380,7 @@ jobs:
           path: |
             ${{ runner.temp }}/ci-retry-logs/*.log
           if-no-files-found: ignore
+          overwrite: true
           retention-days: 7
 
   tauri-desktop:

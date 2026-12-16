@@ -2604,8 +2604,7 @@ func TestCIRetryDeadlinePropagationAndLogs(t *testing.T) {
 				if !strings.Contains(deadline, "WS_RETRY_INPUT: ${{ needs."+tt.source+".outputs.retry_deadline }}") {
 					t.Error("consumer lost the shared absolute cutoff")
 				}
-				// Release build publishes a cutoff but not a run-start output.
-				if tt.source != "build" && !strings.Contains(deadline, "WS_RUN_STARTED_AT: ${{ needs."+tt.source+".outputs.run_started_at }}") {
+				if !strings.Contains(deadline, "WS_RUN_STARTED_AT: ${{ needs."+tt.source+".outputs.run_started_at }}") {
 					t.Error("consumer must retain originating run start")
 				}
 			} else {
@@ -2627,7 +2626,7 @@ func TestCIRetryDeadlinePropagationAndLogs(t *testing.T) {
 				return
 			}
 			upload := ciStepBlock(t, job, "Upload retry logs")
-			for _, want := range []string{"if: always()\n", "uses: actions/upload-artifact@", "${{ runner.temp }}/ci-retry-logs/*.log", "if-no-files-found: ignore"} {
+			for _, want := range []string{"if: always()\n", "uses: actions/upload-artifact@", "${{ runner.temp }}/ci-retry-logs/*.log", "if-no-files-found: ignore", "overwrite: true\n"} {
 				if !strings.Contains(upload, want) {
 					t.Errorf("recovered runs must retain retry diagnostics: missing %q", want)
 				}
