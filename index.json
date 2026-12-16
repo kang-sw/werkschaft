@@ -489,7 +489,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-16T14:41:39Z"
+        "touched_at": "2026-12-16T14:42:49Z",
+        "impl": {
+          "branch": "impl/develop/open-cage-hush"
+        }
       }
     },
     "261216-bug-desktop-capture-overlay-outer-shell-top-layer": {
