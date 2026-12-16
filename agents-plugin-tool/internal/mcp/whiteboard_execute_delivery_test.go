@@ -1,0 +1,275 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"reflect"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsinbox"
+	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
+)
+
+func (w *executeWorker) interrupt() {
+	w.proc.mu.Lock()
+	defer w.proc.mu.Unlock()
+	w.proc.events <- wsagent.Event{Live: &wslive.Event{Kind: wslive.KindReply, Text: `{"plan":"done"}`, Final: true}}
+	w.proc.events <- wsagent.Event{TurnEnd: true, TurnReason: wslive.TurnAborted}
+}
+
+func (f *executeFixture) detach(t *testing.T, call *mcpResearchCall, w *executeWorker, expiry bool) {
+	t.Helper()
+	if expiry {
+		f.clock.fire(t, time.Minute)
+	}
+	got := executeResult(t, call.await(t), false)
+	if got.Status != "in_flight" || got.RequestID != w.request || got.AgentID != "id:"+w.id || len(got.Results) != 0 {
+		t.Fatal(got)
+	}
+	if len(f.clock.registered) > 0 {
+		t.Fatal("unexpected extra timer")
+	}
+}
+
+func (f *executeFixture) mailed(t *testing.T, w *executeWorker) boardExecuteResult {
+	t.Helper()
+	mail := f.checkDelivery(t, w, 1)
+	if len(w.spawn.req.Owned.Done()) != 0 {
+		t.Fatal("mail also delivered inline")
+	}
+	text := mail[0].Text
+	var result boardExecuteResult
+	start := strings.Index(text, "{")
+	if start < 0 || json.Unmarshal([]byte(text[start:]), &result) != nil || result.RequestID != w.request || result.AgentID != w.spawn.res.Address {
+		t.Fatalf("unmatched completion: %q", text)
+	}
+	return result
+}
+
+func TestWhiteboardExecuteProjection(t *testing.T) {
+	for _, mode := range []string{"inline", "async", "timeout", "append failure"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newExecuteFixture(t)
+			args := executeArgs()
+			if mode == "async" || mode == "append failure" {
+				args["async"] = true
+			}
+			call := f.execute(t, context.Background(), args)
+			w := f.worker(t, call)
+			if mode != "inline" {
+				f.detach(t, call, w, mode == "timeout")
+			}
+			// Intervening input is already drained when this update arrives.
+			inbox, err := f.server.sessionInboxDir(f.key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := wsinbox.Send(inbox, wsinbox.Entry{Parts: []string{"Later input"}}, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := wsinbox.Drain(inbox); err != nil {
+				t.Fatal(err)
+			}
+			parent := wsdashboard.SessionDir(f.dir, wsmailbox.ReplyID(f.key))
+			if _, ok := f.server.appendHostedRing(f.key, parent, []wslive.RingEntry{{Kind: wslive.RingUser, Text: "Later input"}}); !ok {
+				t.Fatal("write parent input")
+			}
+			var attempts atomic.Int32
+			appendRing := currentLiveSeams().appendRing
+			before := setLiveSeams(func(seam *liveSeams) {
+				seam.appendRing = func(dir string, entries []wslive.RingEntry) (int, error) {
+					for _, e := range entries {
+						if e.Kind == wslive.RingWhiteboardEffects {
+							attempts.Add(1)
+							if mode == "append failure" {
+								return 0, errors.New("projection failed")
+							}
+						}
+					}
+					return appendRing(dir, entries)
+				}
+			})
+			t.Cleanup(func() { setLiveSeams(func(seam *liveSeams) { *seam = before }) })
+			mcpResearchText(t, w.update("plan", executeCommands), false)
+			wantCards := 1
+			if mode == "append failure" {
+				wantCards = 0
+			}
+			check := func() {
+				t.Helper()
+				inputSeen := false
+				cards := 0
+				for _, row := range readLiveRing(t, parent) {
+					if row.Kind == wslive.RingUser && row.Text == "Later input" {
+						inputSeen = true
+					}
+					if row.Kind == wslive.RingWhiteboardEffects {
+						cards++
+						if _, ok := wslive.DecodeWhiteboardEffects(row.RingEntry); !ok || !inputSeen || !strings.Contains(row.Text, `"id":41`) {
+							t.Fatalf("card order or contents: %+v", row)
+						}
+					}
+				}
+				if !inputSeen || cards != wantCards || attempts.Load() != 1 {
+					t.Fatalf("input=%v cards=%d attempts=%d", inputSeen, cards, attempts.Load())
+				}
+			}
+			check() // Commit has returned, process has not yet reported.
+			for _, e := range inputEntries(t, &whiteboardFixture{s: f.server, key: f.key, root: f.root}) {
+				if len(e.Inputs) != 0 || e.InputsFloor != "" {
+					t.Fatalf("guessed input attribution: %+v", e)
+				}
+			}
+			for _, k := range f.server.sessions.listOverrideKeys(f.key) {
+				if strings.HasPrefix(k, wsconfig.ItemWorkflowWhiteboardEnabled) {
+					t.Fatal("executor enabled lead board manual")
+				}
+			}
+			w.proc.reply(`{"plan":"done"}`)
+			var result boardExecuteResult
+			if mode == "inline" {
+				result = executeResult(t, call.await(t), false)
+				f.checkDelivery(t, w, 0)
+			} else {
+				result = f.mailed(t, w)
+			}
+			if result.Status != "completed" || !reflect.DeepEqual(result.Results["plan"], boardIntentResult{Status: "completed", IDs: []int{41}, Panels: []string{"p1"}, Entries: []string{"e3"}}) {
+				t.Fatalf("commit status or IDs lost: %+v", result)
+			}
+			if !responseIsError(w.update("plan", executeCommands)) {
+				t.Fatal("late retry admitted")
+			}
+			check()
+		})
+	}
+}
+
+func TestWhiteboardExecuteInterrupted(t *testing.T) {
+	for _, mode := range []string{"inline", "async", "timeout", "async failure"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newExecuteFixture(t)
+			args := executeArgs()
+			args["async"] = strings.HasPrefix(mode, "async")
+			call := f.execute(t, context.Background(), args)
+			w := f.worker(t, call)
+			if mode != "inline" {
+				f.detach(t, call, w, mode == "timeout")
+			}
+			if mode == "async failure" {
+				w.proc.reply(`{"plan":"failed: missing context"}`)
+				got := f.mailed(t, w)
+				if got.Status != "failed" || got.Results["plan"].Error != "missing context" {
+					t.Fatal(got)
+				}
+				return
+			}
+			mcpResearchText(t, w.update("plan", executeCommands), false)
+			w.interrupt()
+			var got boardExecuteResult
+			if mode == "inline" {
+				got = executeResult(t, call.await(t), false)
+				f.checkDelivery(t, w, 0)
+			} else {
+				got = f.mailed(t, w)
+			}
+			item := got.Results["plan"]
+			if got.Status != "partial" || item.Status != "partial" || !strings.Contains(item.Error, "interrupted") ||
+				!reflect.DeepEqual(item.IDs, []int{41}) || !reflect.DeepEqual(item.Panels, []string{"p1"}) || !reflect.DeepEqual(item.Entries, []string{"e3"}) {
+				t.Fatalf("interruption after confirmed write: %+v", got)
+			}
+		})
+	}
+}
+
+func TestWhiteboardExecuteFirstUseBusy(t *testing.T) {
+	f := newExecuteFixture(t)
+	// Both contenders send before any worker has been allowed to finish.
+	args := executeArgs()
+	args["async"] = true
+	a := f.execute(t, context.Background(), args)
+	b := f.execute(t, context.Background(), args)
+	first, second := a.await(t), b.await(t)
+	if responseIsError(first) {
+		first, second = second, first
+	}
+	got := executeResult(t, first, false)
+	busy := executeResult(t, second, true)
+	w := f.worker(t, a)
+	if got.RequestID != w.request || got.Status != "in_flight" || got.AgentID != "id:"+w.id || busy.RequestID == w.request || busy.Status != "failed" || !strings.Contains(busy.Error, "busy") {
+		t.Fatalf("results=%+v %+v", got, busy)
+	}
+	w.proc.reply(`{"plan":"noop"}`)
+	if got := f.mailed(t, w); got.Status != "noop" {
+		t.Fatal(got)
+	}
+	if len(f.backend.snapshot()) != 1 || len(w.proc.sent()) != 1 || len(f.host.spawned) != 0 {
+		t.Fatal("overlap spawned or queued work")
+	}
+}
+
+func TestWhiteboardExecuteWaitRaces(t *testing.T) {
+	for _, mode := range []string{"settle then expire", "cancel and expire", "cancel after settle"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newExecuteFixture(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			release := make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(release) })
+			defer unblock()
+			f.server.whiteboardExecuteTimer = func(d time.Duration) (<-chan time.Time, func()) {
+				ch, stop := f.clock.timer(d)
+				<-release // Hold the waiter until both outcomes are ready.
+				return ch, stop
+			}
+			call := f.execute(t, ctx, executeArgs())
+			w := f.worker(t, call)
+			timer := receiveMCPResearch(t, "timer registration", f.clock.registered)
+			if mode != "cancel and expire" {
+				w.proc.reply(`{"plan":"noop"}`)
+				wstestutil.Wait(t, "runner claimed inline before expiry", func() (bool, string) { return len(w.spawn.req.Owned.Done()) == 1, "waiting for claim" })
+			}
+			cancelled := strings.HasPrefix(mode, "cancel")
+			if cancelled {
+				cancel()
+			}
+			timer.c <- time.Unix(1, 0)
+			unblock()
+			got := executeResult(t, call.await(t), cancelled)
+			if cancelled {
+				if got.Status != "failed" || !strings.Contains(got.Error, "cancel") {
+					t.Fatal(got)
+				}
+			} else if got.Status != "noop" {
+				t.Fatal(got)
+			}
+			if mode == "cancel and expire" {
+				if !responseIsError(w.update("plan", executeCommands)) {
+					t.Fatal("cancelled request still writable")
+				}
+				w.interrupt()
+				wstestutil.Wait(t, "aborted turn checkpoint", func() (bool, string) {
+					rec, ok := f.owner.RecordByReplyID(w.id)
+					return ok && !rec.TurnOpen && rec.LastTurn != nil && rec.LastTurn.Result.Status == wsagent.TurnInterrupted, "waiting for interruption"
+				})
+			}
+			f.server.whiteboardExecuteTimer = f.clock.timer
+			next := f.execute(t, context.Background(), executeArgs())
+			w.next(t)
+			w.proc.reply(`{"plan":"noop"}`)
+			if got := executeResult(t, next.await(t), false); got.Status != "noop" || got.RequestID != w.request {
+				t.Fatal(got)
+			}
+			f.checkDelivery(t, w, 0)
+		})
+	}
+}

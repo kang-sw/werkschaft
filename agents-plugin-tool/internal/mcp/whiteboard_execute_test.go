@@ -1,0 +1,375 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
+)
+
+// Only the P1 opt-in and parent binding are synthetic. The runner owns the
+// child record, credentials, turn settlement, continuation and ordinary mail.
+type executeHost struct {
+	*exploreTestHost
+	mu   sync.Mutex
+	lead wsagent.Record
+}
+
+func (h *executeHost) RecordByReplyID(id string) (wsagent.Record, bool) {
+	h.mu.Lock()
+	rec := h.lead
+	h.mu.Unlock()
+	if rec.ReplyID == id {
+		return rec, true
+	}
+	return h.Runner.RecordByReplyID(id)
+}
+
+func (h *executeHost) BindBoardSidecar(board, previous, child string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if board != h.lead.WSKey || previous != h.lead.BoardSidecarKey || !h.lead.BoardSidecarEnabled {
+		return errors.New("stale binding")
+	}
+	// Check issuance through a different store at the binding boundary.
+	if owner, ok := newSessionStore().boardSidecarBoardKey(child); !ok || owner != board {
+		return errors.New("binding before marker")
+	}
+	h.lead.BoardSidecarKey = child
+	return nil
+}
+
+type executeFixture struct {
+	*exploreTestFixture
+	owner  *executeHost
+	dir    string
+	boards *WhiteboardStores
+}
+
+func newExecuteFixture(t *testing.T) *executeFixture {
+	t.Helper()
+	base := newExploreTestFixture(t)
+	dir, err := wsdashboard.Dir("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &executeFixture{exploreTestFixture: base, dir: dir, boards: NewWhiteboardStores(dir, nil)}
+	t.Cleanup(func() {
+		f.host.Runner.Close()
+		drainMCPBackground(t)
+		if err := f.boards.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	id := wsmailbox.ReplyID(f.key)
+	f.owner = &executeHost{exploreTestHost: f.host, lead: wsagent.Record{Lead: true, WSKey: f.key, ReplyID: id, Root: f.root, Backend: wsagent.BackendClaude, BoardSidecarEnabled: true}}
+	f.server = f.connect(t, id, map[string]string{envHostedSession: "1", envHostedSessionKey: f.key}, true)
+	f.server.whiteboardExecuteTimer = f.clock.timer
+	if f.server.hostedSessionKey() != f.key {
+		t.Fatal("no authenticated hosted lead")
+	}
+	return f
+}
+
+// Match the daemon split: only the lead gets Agents. Workers have a bound
+// conversation, the process's actual MCP environment and the record reader.
+func (f *executeFixture) connect(t *testing.T, id string, env map[string]string, lead bool) *Server {
+	t.Helper()
+	opts := ServerOptions{Root: f.root, Version: "test", Harness: "claude", BoardOwner: true, Boards: f.boards,
+		Conversation: id, Env: append(os.Environ(), EnvFromMap(env)...), RecordReader: f.owner, CallerBinding: f.host.Runner}
+	if lead {
+		opts.Agents = f.owner
+	}
+	s := NewServerWithOptions(opts)
+	t.Cleanup(func() { s.Close(); joinDashboardNudges(t, s) })
+	return s
+}
+
+func executeRPC(ctx context.Context, s *Server, name string, args map[string]any) response {
+	params, err := json.Marshal(map[string]any{"name": name, "arguments": args})
+	if err != nil {
+		panic(err)
+	}
+	return s.handle(ctx, request{JSONRPC: "2.0", ID: json.RawMessage("1"), Method: "tools/call", Params: params})
+}
+
+func startExecuteRPC(t *testing.T, ctx context.Context, s *Server, name string, args map[string]any) *mcpResearchCall {
+	t.Helper()
+	ctx, cancel := context.WithCancel(ctx)
+	call := &mcpResearchCall{done: make(chan struct{})}
+	t.Cleanup(func() { cancel(); call.await(t) })
+	go func() { call.result = executeRPC(ctx, s, name, args); close(call.done) }()
+	return call
+}
+
+func (f *executeFixture) execute(t *testing.T, ctx context.Context, args map[string]any) *mcpResearchCall {
+	t.Helper()
+	return startExecuteRPC(t, ctx, f.server, whiteboardExecuteTool, args)
+}
+
+func executeResult(t *testing.T, res response, wantError bool) boardExecuteResult {
+	t.Helper()
+	text := mcpResearchText(t, res, wantError)
+	var got boardExecuteResult
+	if err := json.Unmarshal([]byte(text), &got); err != nil || got.RequestID == "" {
+		t.Fatalf("result %q: %v", text, err)
+	}
+	return got
+}
+
+type executeWorker struct {
+	*Server
+	mcpResearchStart
+	key, id, request string
+	spawn            exploreTestSpawn
+}
+
+func (f *executeFixture) worker(t *testing.T, call *mcpResearchCall) *executeWorker {
+	t.Helper()
+	var spawn exploreTestSpawn
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	select {
+	case spawn = <-f.host.spawned:
+	case <-call.done:
+		select {
+		case spawn = <-f.host.spawned:
+		default:
+			t.Fatalf("no dispatch: %+v", call.result)
+		}
+	case <-ctx.Done():
+		t.Fatal("waiting for executor spawn")
+	}
+	if spawn.err != nil {
+		t.Fatal(spawn.err)
+	}
+	start := f.process(t)
+	env := start.spec.WSMCP.Env
+	key := env[wsagent.EnvAgentSessionKey]
+	id := wsmailbox.ReplyID(key)
+	worker := &executeWorker{Server: f.connect(t, id, env, false), mcpResearchStart: start, key: key, id: id, spawn: spawn}
+	rec, ok := f.owner.RecordByReplyID(id)
+	if !ok || rec.Playbook != whiteboardExecutorPlaybook || rec.Backend != wsagent.BackendClaude || rec.Tier != "medium" ||
+		rec.Parent == nil || *rec.Parent != spawn.caller.Parent || rec.Parent.ReplyID != wsmailbox.ReplyID(f.key) || rec.CloseAfterReport ||
+		spawn.res.Address != "id:"+id || spawn.req.Authority != "read-only" || spawn.req.Owned == nil ||
+		!worker.boardSidecarCaller(key) || !worker.noDashboardMode() || !reflect.DeepEqual(start.spec.Profile.WSTools, wsagent.BoardSidecarWSTools) {
+		t.Fatalf("unexpected executor: playbook=%s backend=%s tier=%s parent=%+v tools=%v auth=%v", rec.Playbook, rec.Backend, rec.Tier, rec.Parent, start.spec.Profile.WSTools, worker.boardSidecarCaller(key))
+	}
+	worker.request = worker.latestRequest(t)
+	return worker
+}
+
+func (w *executeWorker) latestRequest(t *testing.T) string {
+	t.Helper()
+	inputs := w.proc.sent()
+	_, tail, ok := strings.Cut(inputs[len(inputs)-1], "request_id ")
+	id, _, body := strings.Cut(tail, "\nintents ")
+	if !ok || !body || id == "" || id == w.request {
+		t.Fatalf("missing fresh request ID in %q", inputs)
+	}
+	return id
+}
+
+func (w *executeWorker) next(t *testing.T) {
+	t.Helper()
+	wstestutil.WaitSignal(t, "same executor receives follow-up", w.proc.inputSent)
+	w.request = w.latestRequest(t)
+}
+
+func (w *executeWorker) rpc(name string, args map[string]any) response {
+	if _, ok := args["session_key"]; !ok {
+		args["session_key"] = w.key
+	}
+	return executeRPC(context.Background(), w.Server, name, args)
+}
+
+func (w *executeWorker) update(key, commands string) response {
+	return w.rpc("whiteboard.update", map[string]any{"commands": "intent " + w.request + " " + key + "\n" + commands})
+}
+
+func (f *executeFixture) checkDelivery(t *testing.T, w *executeWorker, count int) []wsagent.ClaimedMail {
+	t.Helper()
+	// Release follows the terminal checkpoint. Join the runner before counting
+	// negative notifications, including any second delivery after a detachment.
+	wstestutil.Wait(t, "persistent call settled", func() (bool, string) {
+		f.boards.mu.Lock()
+		pending := f.boards.executions[f.key] != nil
+		f.boards.mu.Unlock()
+		rec, ok := f.owner.RecordByReplyID(w.id)
+		return !pending && ok && !rec.TurnOpen && rec.LastTurn != nil && rec.ClosedAt == "", fmt.Sprintf("pending=%v turn=%v closed=%s", pending, rec.TurnOpen, rec.ClosedAt)
+	})
+	f.host.Runner.Close()
+	mail, err := NewLeadMailbox(f.dir).Drain(f.root, f.key, nil)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err != nil || len(mail) != count || len(f.mails) != count {
+		t.Fatalf("mail=%+v err=%v callbacks=%d want %d", mail, err, len(f.mails), count)
+	}
+	for i, m := range f.mails {
+		if m.recipient != wsmailbox.ReplyID(f.key) || m.env.ReplyTo != "id:"+w.id || mail[i].Sender != w.id || m.hold != nil {
+			t.Fatalf("incorrect completion routing: %+v", m)
+		}
+	}
+	return mail
+}
+
+const executeCommands = `<wb:floor id="40"/><wb:topic name="design"><wb:add class="check"><wb:title>First</wb:title></wb:add><wb:panel name="plan" recap="Steps">Plan</wb:panel></wb:topic>`
+
+func executeArgs() map[string]any {
+	return map[string]any{"intents": map[string]string{"plan": "Add a check and panel."}, "format": "json"}
+}
+
+func TestWhiteboardExecuteReuse(t *testing.T) {
+	f := newExecuteFixture(t)
+	args := executeArgs()
+	args["intents"] = map[string]string{"plan": "Add a check and panel.", "next": "Add another check."}
+	call := f.execute(t, context.Background(), args)
+	w := f.worker(t, call)
+	timer := receiveMCPResearch(t, "default sync timer", f.clock.registered)
+	if timer.duration != time.Minute {
+		t.Fatal(timer.duration)
+	}
+	mcpResearchText(t, w.update("plan", executeCommands), false)
+	mcpResearchText(t, w.update("next", `<wb:topic name="design"><wb:add class="check"><wb:title>Second</wb:title></wb:add></wb:topic>`), false)
+	w.proc.reply(`{"next":"done","plan":"done"}`)
+	got := executeResult(t, call.await(t), false)
+	want := boardExecuteResult{RequestID: w.request, AgentID: w.spawn.res.Address, Status: "completed", Results: map[string]boardIntentResult{
+		"plan": {Status: "completed", IDs: []int{41}, Panels: []string{"p1"}, Entries: []string{"e3"}},
+		"next": {Status: "completed", IDs: []int{42}},
+	}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v want %+v", got, want)
+	}
+	f.clock.mu.Lock()
+	stopped := timer.stopped
+	f.clock.mu.Unlock()
+	if !stopped {
+		t.Fatal("sync timer left armed")
+	}
+	prior := w.request
+	call = f.execute(t, context.Background(), map[string]any{"intents": map[string]string{"plan": "Log the follow-up."}})
+	w.next(t)
+	if !responseIsError(w.rpc("whiteboard.update", map[string]any{"commands": "intent " + prior + " plan\n" + executeCommands})) {
+		t.Fatal("stale request accepted")
+	}
+	mcpResearchText(t, w.update("plan", `<wb:topic name="design"><wb:log>Follow-up</wb:log></wb:topic>`), false)
+	w.proc.reply(`{"plan":"done"}`)
+	text := mcpResearchText(t, call.await(t), false)
+	log := lastInput(t, &whiteboardFixture{s: f.server, key: f.key, root: f.root})
+	if log.ID == "" || log.Text != "Follow-up" {
+		t.Fatalf("missing log: %+v", log)
+	}
+	if want := "status: completed\nrequest_id: " + w.request + "\nagent_id: id:" + w.id + "\nplan: completed entries=" + log.ID; text != want {
+		t.Fatalf("%q want %q", text, want)
+	}
+	if len(f.backend.snapshot()) != 1 || len(w.proc.sent()) != 2 {
+		t.Fatal("follow-up replaced the process")
+	}
+	f.checkDelivery(t, w, 0)
+}
+
+func TestWhiteboardExecutePartial(t *testing.T) {
+	for _, mode := range []string{"inline", "async"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newExecuteFixture(t)
+			args := executeArgs()
+			args["async"] = mode == "async"
+			args["intents"] = map[string]string{"plan": "Add a check and panel, then patch it.", "skip": "Leave existing work alone.", "missing": "Find the missing card."}
+			call := f.execute(t, context.Background(), args)
+			w := f.worker(t, call)
+			if mode == "async" {
+				f.detach(t, call, w, false)
+			}
+			if !responseIsError(w.update("unknown", executeCommands)) {
+				t.Fatal("undeclared key accepted")
+			}
+			mcpResearchText(t, w.update("plan", executeCommands+`<wb:patch id="41" status="invalid"/>`), true)
+			w.proc.reply(`{"plan":"done","skip":"noop"}`)
+			var got boardExecuteResult
+			if mode == "async" {
+				got = f.mailed(t, w)
+			} else {
+				got = executeResult(t, call.await(t), false)
+				f.checkDelivery(t, w, 0)
+			}
+			item := got.Results["plan"]
+			if got.RequestID != w.request || got.Status != "partial" || len(got.Results) != 3 ||
+				item.Status != "partial" || item.Error == "" || !reflect.DeepEqual(item.IDs, []int{41}) ||
+				!reflect.DeepEqual(item.Panels, []string{"p1"}) || !reflect.DeepEqual(item.Entries, []string{"e3"}) ||
+				got.Results["skip"].Status != "noop" || got.Results["missing"].Status != "failed" || !strings.Contains(got.Results["missing"].Error, "missing") {
+				t.Fatalf("accepted prefix or keyed verdicts lost: %+v", got)
+			}
+		})
+	}
+}
+
+func TestWhiteboardExecuteInvalidReports(t *testing.T) {
+	for _, tc := range []struct{ name, report, problem string }{
+		{"unknown intent", `{"plan":"noop","other":"done"}`, "invalid executor report"},
+		{"duplicate intent", `{"plan":"noop","plan":"noop"}`, "invalid executor report"},
+		{"invented IDs", `{"plan":{"ids":[100]}}`, "invalid executor verdict"},
+		{"unconfirmed change", `{"plan":"done"}`, "no committed change"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newExecuteFixture(t)
+			call := f.execute(t, context.Background(), executeArgs())
+			w := f.worker(t, call)
+			w.proc.reply(tc.report)
+			got := executeResult(t, call.await(t), false)
+			item := got.Results["plan"]
+			if got.Status != "failed" || len(got.Results) != 1 || item.Status != "failed" || len(item.IDs) != 0 || !strings.Contains(item.Error, tc.problem) {
+				t.Fatalf("report %s: %+v", tc.report, got)
+			}
+			f.checkDelivery(t, w, 0)
+		})
+	}
+}
+
+func TestWhiteboardExecuteRefused(t *testing.T) {
+	f := newExecuteFixture(t)
+	f.host.refuse = errors.New("fixture launch refused")
+	ctx := context.Background()
+	for field, value := range map[string]any{"async": "yes", "format": "html", "intents": map[string]string{"bad key": " "}} {
+		args := executeArgs()
+		args[field] = value
+		if !responseIsError(executeRPC(ctx, f.server, whiteboardExecuteTool, args)) {
+			t.Fatalf("accepted invalid %s", field)
+		}
+	}
+	dup := json.RawMessage(`{"name":"whiteboard.execute","arguments":{"intents":{"plan":"one","plan":"two"}}}`)
+	if !responseIsError(f.server.handle(ctx, request{JSONRPC: "2.0", ID: json.RawMessage("1"), Method: "tools/call", Params: dup})) {
+		t.Fatal("duplicate intent accepted")
+	}
+	if len(f.host.spawned) != 0 {
+		t.Fatal("invalid request dispatched")
+	}
+
+	args := executeArgs()
+	args["async"] = true
+	got := executeResult(t, f.execute(t, ctx, args).await(t), true)
+	if got.Status != "failed" || !strings.Contains(got.Error, f.host.refuse.Error()) || got.AgentID != "" {
+		t.Fatal(got)
+	}
+	if rejected := receiveMCPResearch(t, "refused spawn", f.host.spawned); rejected.err != f.host.refuse {
+		t.Fatal(rejected.err)
+	}
+	f.host.refuse = nil
+	call := f.execute(t, ctx, executeArgs())
+	w := f.worker(t, call)
+	w.proc.reply(`{"plan":"noop"}`)
+	if result := executeResult(t, call.await(t), false); result.Status != "noop" || result.RequestID == got.RequestID {
+		t.Fatal(result)
+	}
+	f.checkDelivery(t, w, 0)
+}
