@@ -144,12 +144,13 @@ func (p *privacy) remember(config json.RawMessage) error {
 
 // Structural keys and explicit Bearer credential echoes are private. The
 // same words in an explanation or a source file are ordinary content, so
-// free-text masking requires the unambiguous Bearer scheme; remembered
-// credential values are masked separately wherever they appear.
+// free-text masking requires the unambiguous Bearer scheme with a value that
+// starts like a bearer token; shell placeholders such as $TOKEN stay intact.
+// Remembered credential values are masked separately wherever they appear.
 var (
 	headerMarker   = regexp.MustCompile(`(?i)http[_-]?headers|authorization`)
 	headerField    = regexp.MustCompile(`(?i)(^|\.)(http[_-]?headers|authorization)$`)
-	embeddedBearer = regexp.MustCompile(`(?i)["']?authorization["']?\s*[:=]\s*["']?bearer\s+[^"'\s,;}]+["']?`)
+	embeddedBearer = regexp.MustCompile(`(?i)["']?authorization["']?\s*[:=]\s*["']?bearer\s+[A-Za-z0-9._~+/-][^"'\s,;}]*["']?`)
 	maskedBearer   = regexp.MustCompile(`(?i)bearer\s+\[redacted\]`)
 )
 

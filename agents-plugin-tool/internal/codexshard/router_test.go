@@ -419,6 +419,8 @@ func TestRouterPrivateMetadataAndPublicText(t *testing.T) {
 		{prose, prose},
 		{"Check authorization: denied on staging", "Check authorization: denied on staging"},
 		{"authorization=denied on staging", "authorization=denied on staging"},
+		{`'authorization: denied'`, `'authorization: denied'`},
+		{`Use -H "Authorization: Bearer $TOKEN"`, `Use -H "Authorization: Bearer $TOKEN"`},
 		{prose + " Authorization: Bearer private-value end", prose + " [redacted] end"},
 		{prose + " Authorization: Bearer unrelated-token end", prose + " [redacted] end"},
 		{prose + " private-value", prose + " [redacted]"},
@@ -439,6 +441,35 @@ func TestRouterPrivateMetadataAndPublicText(t *testing.T) {
 			t.Fatal("unsafe routing identity")
 		}
 	}
+}
+
+func TestRouterSteerEchoThroughTurnCompletion(t *testing.T) {
+	f := readyRouter(t, "a")
+	const config = `{"mcp_servers":{"ws":{"http_headers":{"Authorization":"Bearer private-value"}}}}`
+	id := f.one(f.child("a", `{"method":"thread/start","id":1,"params":{"config":`+config+`}}`), "", "thread/start")["id"]
+	f.one(f.opened(string(id), "A"), "a", "")
+	start := f.one(f.child("a", `{"method":"turn/start","id":"wsc/control/e/1","params":{"threadId":"A"}}`), "", "turn/start")
+	f.one(f.host(fmt.Sprintf(`{"id":%s,"result":{"turn":{"id":"t1","status":"inProgress"}}}`, start["id"])), "a", "")
+	f.one(f.host(`{"method":"turn/started","params":{"threadId":"A","turn":{"id":"t1","status":"inProgress"}}}`), "a", "turn/started")
+	const steered = `(parent) Use -H "Authorization: Bearer $TOKEN" and check 'authorization: denied'`
+	steer := f.one(f.child("a", fmt.Sprintf(`{"method":"turn/steer","id":"wsc/control/e/2","params":{"threadId":"A","expectedTurnId":"t1","input":[{"type":"text","text":%q}]}}`, steered)), "", "turn/steer")
+	f.one(f.host(fmt.Sprintf(`{"id":%s,"result":{}}`, steer["id"])), "a", "")
+	out := f.host(fmt.Sprintf(`{"method":"item/started","params":{"threadId":"A","turnId":"t1","item":{"id":"steered-user","type":"userMessage","content":[{"type":"text","text":%q}]}}}`, steered))
+	m := f.one(out, "a", "item/started")
+	var p struct {
+		Item struct {
+			Type    string `json:"type"`
+			Content []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"item"`
+	}
+	if json.Unmarshal(m["params"], &p) != nil || p.Item.Type != "userMessage" || len(p.Item.Content) != 1 || p.Item.Content[0].Type != "text" || p.Item.Content[0].Text != steered {
+		t.Fatalf("userMessage steer echo changed: %s", m["params"])
+	}
+	// Turn completion follows the echo: the accepted steer is delivered once.
+	f.one(f.host(`{"method":"turn/completed","params":{"threadId":"A","turn":{"id":"t1","status":"completed"}}}`), "a", "turn/completed")
 }
 
 func TestRouterAbandonedOpenBounds(t *testing.T) {
