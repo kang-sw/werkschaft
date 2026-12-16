@@ -345,7 +345,8 @@ func configWriterHintLocked(writer string, target wsstate.FileID) (hint string, 
 		hint = canonicalNotifyKey(writer)
 		if d := snapshots.dirs[writer]; d != nil && d.healthy.Load() && d.watchedID == target &&
 			d.canonicalDir != "" && configWatchNameEqual(d.canonicalDir, hint) {
-			return writer, true
+			// The ID was checked only for the preserved writer spelling.
+			return hint, hint == writer
 		}
 		if d := snapshots.dirs[hint]; d != nil && d.healthy.Load() && d.watchedID == target &&
 			(hint == writer || configDirectoryID(hint) == target) {
