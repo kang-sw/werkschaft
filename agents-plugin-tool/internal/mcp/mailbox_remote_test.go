@@ -567,9 +567,8 @@ func TestMailboxRemoteAcceptedDespiteHistoryTransactionFailure(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		original := reflect.ValueOf(*sibling.persistent)
-		current := reflect.ValueOf(*reopened)
-		if !original.Comparable() || !current.Comparable() || original.Interface() != current.Interface() {
+		// OpenPersistent wraps the registered instance in a new handle.
+		if *reopened != *sibling.persistent {
 			_ = reopened.Close()
 			t.Fatalf("sibling persistent store was reopened after disrupting %s", ring)
 		}
