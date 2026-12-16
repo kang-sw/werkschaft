@@ -27,6 +27,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const { applyDefaultTimeouts, suiteBudgetMs, waitUntil } = require('../../wstestutil/js/testwait.cjs');
+const { AMBIENT_REFIT, isAmbientRefit, tallyFlushes } = require('./composite-classify.cjs');
 
 const B = JSON.parse(fs.readFileSync(path.join(__dirname, 'composite-budget.json'), 'utf8'));
 const M = B.measurement, C = B.ceilings;
@@ -68,13 +69,9 @@ const CEILING_KEYS = ['connectedPeak', 'plateauTolerance', 'templateNodes', 'une
 // layout anywhere under that loop's flush/frame belongs to the ratchet even
 // when its top frame is another file.
 const GESTURE_LOOP = { rel: 'wsdashboard/assets/dashboard-board-gesture.js', fns: /^(flush|frame)$/ };
-// The shell bottom-bar refit (wsdashboard rail.js botWatch -> botOver) runs
-// in its own scheduler flush whenever the bar's labels mutate (periodic
-// relative-time relabels, companion status), independent of the traced
-// scroll: (4939)=a allows it while idle. A flush whose every layout is
-// botOver counts as ambient, against its own frozen ceiling, so the strict
-// #convo read-pass rule only counts scroll-driven flushes.
-const AMBIENT_REFIT = { rel: 'wsdashboard/assets/rail.js', fn: 'botOver', requester: 'phasedFit' };
+// AMBIENT_REFIT, isAmbientRefit and tallyFlushes (composite-classify.cjs):
+// a scheduler flush made only of the shell bottom-bar refit counts toward
+// ambientRefitFlush ((4985)=a), every other flush toward the strict count.
 // Owner-settled non-deferred sites with their own decrease-only ratchet,
 // each scoped to one pure-scroll surface ((4937)=a, (4938)=a). A site matches
 // on its top frame (resolved asset file, or url for srcdoc frames, plus the
@@ -159,7 +156,7 @@ async function classify(tab, a, surface) {
   const out = { hard: [], scheduler: [], schedulerFlushes: 0, schedulerMaxPerFlush: 0, ambientFlushes: 0, deferred: {}, deferredTotal: 0, ratchets: {}, ratchetSites: {}, writers: {}, hardWriters: {} };
   for (const rel of Object.keys(DEFERRED)) out.deferred[rel] = 0;
   for (const key of Object.keys(RATCHETS)) out.ratchets[key] = 0;
-  const perFlush = new Map();
+  const schedLayouts = [];
   for (const f of a.forced) {
     let sched = false;
     for (const fr of f.st) {
@@ -174,11 +171,10 @@ async function classify(tab, a, surface) {
     }
     if (sched) {
       out.scheduler.push(f.where);
-      const fr0 = f.st[0] || {};
-      const ambient = fr0.functionName === AMBIENT_REFIT.fn && relOf((await resolveFrame(tab, fr0)).file) === AMBIENT_REFIT.rel;
-      const pf = perFlush.get(f.task) || { n: 0, ambient: true };
-      pf.n++; pf.ambient = pf.ambient && ambient;
-      perFlush.set(f.task, pf);
+      const fr0 = f.st[0];
+      // Resolve the served source only for a botOver candidate.
+      const rel = fr0 && fr0.functionName === AMBIENT_REFIT.fn ? relOf((await resolveFrame(tab, fr0)).file) : '';
+      schedLayouts.push({ task: f.task, ambient: isAmbientRefit(fr0, rel) });
       continue;
     }
     const r = await resolveFrame(tab, f.st[0]);
@@ -195,10 +191,7 @@ async function classify(tab, a, surface) {
     const site = f.where.split(' < ')[0], hw = out.hardWriters[site] = out.hardWriters[site] || {};
     for (const l of labels) hw[l] = (hw[l] || 0) + 1;
   }
-  const flushes = [...perFlush.values()];
-  out.ambientFlushes = flushes.filter(p => p.ambient).length;
-  out.schedulerFlushes = flushes.length - out.ambientFlushes;
-  out.schedulerMaxPerFlush = Math.max(0, ...flushes.map(p => p.n));
+  Object.assign(out, tallyFlushes(schedLayouts));
   out.ratchetTotal = Object.values(out.ratchets).reduce((s, n) => s + n, 0);
   return out;
 }
