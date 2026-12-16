@@ -1,0 +1,653 @@
+package wsconfig
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
+)
+
+// Keep canonical watches healthy but deliver events only at explicit test
+// boundaries. The real writer's NotifyChanged must never refresh the reader.
+func quietSnapshotWatches(t *testing.T) map[string]func(string) {
+	t.Helper()
+	cache := wstestutil.CanonicalTempDir(t)
+	t.Setenv(wsstate.EnvCacheHome, cache)
+	t.Cleanup(RegisterInProcessNotify(filepath.Join(cache, "dashboard"), nil))
+
+	CloseWatchers()
+	original := startConfigWatch
+	t.Cleanup(func() { CloseWatchers(); startConfigWatch = original })
+	events := make(map[string]func(string))
+	startConfigWatch = func(dir string, changed func(string), _ func()) (func(), error) {
+		events[dir] = changed
+		return func() { delete(events, dir) }, nil
+	}
+	return events
+}
+
+func snapshotAlias(t *testing.T, target string) string {
+	t.Helper()
+	link := filepath.Join(wstestutil.CanonicalTempDir(t), "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("directory symlinks unavailable: %v", err)
+	}
+	return link
+}
+
+func writeSnapshotFixture(t *testing.T, path, value string) []byte {
+	t.Helper()
+	raw := []byte(`{"overrides":{"x":"` + value + `"}}`)
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func checkSnapshotValue(t *testing.T, path, want string) *fileSnapshot {
+	t.Helper()
+	snap, err := configSnapshot(path)
+	if err != nil {
+		t.Fatalf("read %q: %v", path, err)
+	}
+	if got := snap.cfg.Overrides["x"]; got != want {
+		t.Errorf("%q: x = %q, want %q", path, got, want)
+	}
+	return snap
+}
+
+// Pin both fallback clocks so a slow run cannot pass via a watch retry or
+// lease expiry. Canonical readers must still have real watch trust.
+func pinSnapshotLeases(t *testing.T, canonicalDirs ...string) {
+	t.Helper()
+	snapshots.Lock()
+	defer snapshots.Unlock()
+	for _, dir := range canonicalDirs {
+		if d := snapshots.dirs[dir]; d == nil || !d.healthy.Load() {
+			t.Fatalf("canonical watch unavailable: %s", dir)
+		}
+	}
+	future := time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)
+	for path, snap := range snapshots.files {
+		if d := snapshots.dirs[filepath.Dir(path)]; !d.healthy.Load() {
+			d.attempted, snap.checked = future, future
+		}
+	}
+}
+
+func mutateSnapshot(t *testing.T, path, operation string) {
+	t.Helper()
+	switch operation {
+	case "publish":
+		_, err := updateConfigFile(path, func(cfg *Config) error {
+			cfg.Overrides["x"] = "new"
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	case "invalidate":
+		writeSnapshotFixture(t, path, "new")
+		InvalidatePath(path)
+	default:
+		t.Fatal(operation)
+	}
+}
+
+func TestRAMSnapshotAliasVisibility(t *testing.T) {
+	testSnapshotAliasVisibility(t, snapshotAlias)
+}
+
+func testSnapshotAliasVisibility(t *testing.T, aliasFor func(*testing.T, string) string) {
+	for _, operation := range []string{"publish", "invalidate"} {
+		for _, direction := range []string{"alias-writer", "canonical-writer", "both-known"} {
+			t.Run(operation+"/"+direction, func(t *testing.T) {
+				dir := wstestutil.CanonicalTempDir(t)
+				real := filepath.Join(dir, "config.json")
+				alias := filepath.Join(aliasFor(t, dir), "config.json")
+				other := filepath.Join(wstestutil.CanonicalTempDir(t), "config.json")
+				sibling := filepath.Join(dir, "other.json")
+				quietSnapshotWatches(t)
+				writeSnapshotFixture(t, real, "old")
+				writeSnapshotFixture(t, other, "other")
+				writeSnapshotFixture(t, sibling, "sibling")
+
+				writer, reader := alias, real
+				if direction == "canonical-writer" {
+					writer, reader = real, alias
+				}
+				checkSnapshotValue(t, reader, "old")
+				if direction == "both-known" {
+					checkSnapshotValue(t, writer, "old")
+				}
+				otherBefore := checkSnapshotValue(t, other, "other")
+				siblingBefore := checkSnapshotValue(t, sibling, "sibling")
+				pinSnapshotLeases(t, dir, filepath.Dir(other))
+
+				mutateSnapshot(t, writer, operation)
+				checkSnapshotValue(t, reader, "new")
+				if direction == "both-known" {
+					checkSnapshotValue(t, writer, "new")
+				}
+				if checkSnapshotValue(t, other, "other") != otherBefore {
+					t.Error("refreshed config in an unrelated directory")
+				}
+				if checkSnapshotValue(t, sibling, "sibling") != siblingBefore {
+					t.Error("refreshed an unrelated basename")
+				}
+
+				unknown := filepath.Join(dir, "unknown.json")
+				InvalidatePath(unknown)
+				snapshots.Lock()
+				defer snapshots.Unlock()
+				if direction != "both-known" && snapshots.files[writer] != nil {
+					t.Errorf("admitted absent writer spelling %q", writer)
+				}
+				if snapshots.files[unknown] != nil {
+					t.Errorf("admitted unknown path %q", unknown)
+				}
+			})
+		}
+	}
+}
+
+func TestRAMSnapshotSteadyReadsAlias(t *testing.T) {
+	dir := wstestutil.CanonicalTempDir(t)
+	real := filepath.Join(dir, "config.json")
+	alias := filepath.Join(snapshotAlias(t, dir), "config.json")
+	quietSnapshotWatches(t)
+	advance := withNotifyCanonicalClock(t)
+	writeSnapshotFixture(t, real, "old")
+	checkSnapshotValue(t, real, "old")
+	checkSnapshotValue(t, alias, "old")
+	pinSnapshotLeases(t, dir)
+
+	advance(notifyCanonicalLease)
+	before := wsstate.FileIOCounters()
+	for range 1000 {
+		checkSnapshotValue(t, real, "old")
+		checkSnapshotValue(t, alias, "old")
+	}
+	after := wsstate.FileIOCounters()
+	for _, key := range []string{"file_io_total", "file_io_eval_symlinks"} {
+		if delta := after[key] - before[key]; delta != 0 {
+			t.Errorf("steady reads: %s increased by %d", key, delta)
+		}
+	}
+}
+
+func TestRAMSnapshotPublicationCannotSwallowExternalEventAlias(t *testing.T) {
+	for _, boundary := range []string{"event", "reopened"} {
+		t.Run(boundary, func(t *testing.T) {
+			dir := wstestutil.CanonicalTempDir(t)
+			real := filepath.Join(dir, "config.json")
+			alias := filepath.Join(snapshotAlias(t, dir), "config.json")
+			events := quietSnapshotWatches(t)
+			writeSnapshotFixture(t, real, "old")
+			checkSnapshotValue(t, real, "old")
+			checkSnapshotValue(t, alias, "old")
+			pinSnapshotLeases(t, dir)
+
+			publication := captureConfigPublication(alias)
+			raw := writeSnapshotFixture(t, alias, "writer")
+			writeSnapshotFixture(t, real, "external")
+			if boundary == "event" {
+				events[dir]("config.json")
+			} else {
+				// A replacement subscription may reuse the old revision number.
+				CloseWatchers()
+				checkSnapshotValue(t, real, "external")
+			}
+			publishConfigPath(alias, raw, publication)
+			checkSnapshotValue(t, real, "external")
+		})
+	}
+}
+
+func leasedSnapshotAlias(t *testing.T) (a, b, alias string) {
+	t.Helper()
+	first, second := wstestutil.CanonicalTempDir(t), wstestutil.CanonicalTempDir(t)
+	link := snapshotAlias(t, first)
+	quietSnapshotWatches(t)
+	withNotifyCanonicalClock(t)
+	a = filepath.Join(first, "config.json")
+	b = filepath.Join(second, "config.json")
+	alias = filepath.Join(link, "config.json")
+	writeSnapshotFixture(t, a, "A")
+	writeSnapshotFixture(t, b, "B")
+	checkSnapshotValue(t, a, "A")
+	checkSnapshotValue(t, b, "B")
+	checkSnapshotValue(t, alias, "A")
+	pinSnapshotLeases(t, first, second)
+	if canonicalNotifyKey(link) != canonicalNotifyKey(first) {
+		t.Fatal("alias did not resolve to A")
+	}
+	return a, b, alias
+}
+
+func retargetSnapshotAlias(t *testing.T, alias, target string) {
+	t.Helper()
+	link := filepath.Dir(alias)
+	leased := canonicalNotifyKey(link)
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Dir(target), link); err != nil {
+		t.Fatal(err)
+	}
+	if canonicalNotifyKey(link) != leased {
+		t.Fatal("alias lease expired before mutation")
+	}
+}
+
+func TestRAMSnapshotAliasRetarget(t *testing.T) {
+	for _, operation := range []string{"publish", "invalidate"} {
+		for _, role := range []string{"writer", "reader"} {
+			t.Run(operation+"/"+role, func(t *testing.T) {
+				a, b, alias := leasedSnapshotAlias(t)
+				secondAlias := filepath.Join(snapshotAlias(t, filepath.Dir(b)), "config.json")
+				checkSnapshotValue(t, secondAlias, "B")
+				pinSnapshotLeases(t, filepath.Dir(b))
+				retargetSnapshotAlias(t, alias, b)
+				writer := b
+				if role == "writer" {
+					writer = alias
+				}
+				mutateSnapshot(t, writer, operation)
+				checkSnapshotValue(t, a, "A")
+				checkSnapshotValue(t, b, "new")
+				checkSnapshotValue(t, alias, "new")
+				checkSnapshotValue(t, secondAlias, "new")
+			})
+		}
+	}
+}
+
+func TestRAMSnapshotAliasRetargetDuringPublication(t *testing.T) {
+	for _, when := range []string{"before-replace", "after-replace", "reader"} {
+		t.Run(when, func(t *testing.T) {
+			a, b, alias := leasedSnapshotAlias(t)
+			writer := alias
+			if when == "reader" {
+				writer = a
+			}
+			publication := captureConfigPublication(writer)
+			// The captured target, committed file and current alias may disagree.
+			// Each reader must reflect its own path even without a native event.
+			wantA, wantB := "new", "B"
+			if when == "before-replace" {
+				retargetSnapshotAlias(t, alias, b)
+				wantA, wantB = "A", "new"
+			}
+			raw := writeSnapshotFixture(t, writer, "new")
+			if when != "before-replace" {
+				retargetSnapshotAlias(t, alias, b)
+			}
+			publishConfigPath(writer, raw, publication)
+			checkSnapshotValue(t, a, wantA)
+			checkSnapshotValue(t, b, wantB)
+			checkSnapshotValue(t, alias, wantB)
+		})
+	}
+}
+
+// Mutation cost must depend on matching aliases, not every absent optional
+// config sharing the basename. Quiet watches suppress native delivery.
+func TestRAMSnapshotAliasMutationIO(t *testing.T) {
+	for _, operation := range []string{"publish", "invalidate"} {
+		spellings := []string{"exact"}
+		if runtime.GOOS == "windows" {
+			spellings = []string{"case-folded"}
+		} else if runtime.GOOS == "darwin" {
+			spellings = append(spellings, "case-folded")
+		}
+		for _, spelling := range spellings {
+			t.Run(operation+"/"+spelling, func(t *testing.T) {
+				root := filepath.Join(wstestutil.CanonicalTempDir(t), "MiXeD")
+				if err := os.Mkdir(root, 0700); err != nil {
+					t.Fatal(err)
+				}
+				quietSnapshotWatches(t)
+				withNotifyCanonicalClock(t)
+				writer := filepath.Join(root, "config.json")
+				writeSnapshotFixture(t, writer, "old")
+				checkSnapshotValue(t, writer, "old")
+				canonicalNotifyKey(root)
+				pinSnapshotLeases(t, root)
+
+				mutate := func(path, value string) {
+					t.Helper()
+					if operation == "invalidate" {
+						writeSnapshotFixture(t, path, value)
+						InvalidatePath(path)
+						return
+					}
+					_, err := updateConfigFile(path, func(cfg *Config) error {
+						if cfg.Overrides == nil {
+							cfg.Overrides = make(map[string]string)
+						}
+						cfg.Overrides["x"] = value
+						return nil
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				measure := func(value string) map[string]int64 {
+					t.Helper()
+					// Darwin accepts case-folded watch names too. Seed the leased
+					// equivalent deterministically; Windows produces it naturally.
+					if runtime.GOOS == "darwin" && spelling == "case-folded" {
+						notifyCanonicalCache.mu.Lock()
+						storeNotifyCanonicalLocked(notifyRawPath(root), strings.ToLower(root), notifyCanonicalCurrentTimeLocked())
+						notifyCanonicalCache.mu.Unlock()
+					}
+					before := wsstate.FileIOCounters()
+					mutate(writer, value)
+					after := wsstate.FileIOCounters()
+					delta := make(map[string]int64)
+					for _, key := range []string{"file_io_stat", "file_io_eval_symlinks", "file_io_total"} {
+						delta[key] = after[key] - before[key]
+					}
+					if delta["file_io_eval_symlinks"] != 0 {
+						t.Errorf("warm %s: symlink resolutions = %d, want 0", value, delta["file_io_eval_symlinks"])
+					}
+					statLimit := int64(3)
+					if operation == "invalidate" {
+						statLimit = 1
+					}
+					if delta["file_io_stat"] > statLimit {
+						t.Errorf("warm %s: stat probes = %d, want <= %d", value, delta["file_io_stat"], statLimit)
+					}
+					checkSnapshotValue(t, writer, value)
+					return delta
+				}
+				// Warm writer notification routing as well as its canonical hint.
+				mutate(writer, "warmup")
+				checkSnapshotValue(t, writer, "warmup")
+				before := measure("first")
+				for i := range 32 {
+					parent := filepath.Join(root, fmt.Sprintf("other%d", i))
+					if err := os.Mkdir(parent, 0700); err != nil {
+						t.Fatal(err)
+					}
+					dir := filepath.Join(parent, ".ws-workflow")
+					path := filepath.Join(dir, "config.json")
+					checkSnapshotValue(t, path, "")
+					canonicalNotifyKey(dir)
+					pinSnapshotLeases(t, dir)
+					snapshots.Lock()
+					id := snapshots.dirs[dir].watchedID
+					snapshots.Unlock()
+					if id != (wsstate.FileID{}) {
+						t.Fatalf("absent directory unexpectedly has a direct watch: %s", dir)
+					}
+				}
+				after := measure("second")
+				t.Logf("mutation I/O with 0 versus 32 unrelated absent configs: before=%v after=%v", before, after)
+				for _, key := range []string{"file_io_stat", "file_io_eval_symlinks", "file_io_total"} {
+					if after[key] > before[key] {
+						t.Errorf("%s grew with unrelated absent configs: %d -> %d", key, before[key], after[key])
+					}
+				}
+
+				// Creation must be visible before the parent watch event arrives.
+				dir := filepath.Join(root, "other0", ".ws-workflow")
+				if err := os.Mkdir(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				created := filepath.Join(dir, "config.json")
+				mutate(created, "created")
+				checkSnapshotValue(t, created, "created")
+			})
+		}
+	}
+}
+
+func TestRAMSnapshotAliasMissingTarget(t *testing.T) {
+	for _, operation := range []string{"publish", "invalidate"} {
+		for _, readerKind := range []string{"dangling-alias", "missing-canonical"} {
+			t.Run(operation+"/"+readerKind, func(t *testing.T) {
+				parent := wstestutil.CanonicalTempDir(t)
+				dir := filepath.Join(parent, "target")
+				if err := os.Mkdir(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				// Create while the target exists so Windows records a directory
+				// symlink, then remove only the empty target before admission.
+				link := snapshotAlias(t, dir)
+				if err := os.Remove(dir); err != nil {
+					t.Fatal(err)
+				}
+				real := filepath.Join(dir, "config.json")
+				alias := filepath.Join(link, "config.json")
+				reader, writer := alias, real
+				if readerKind == "missing-canonical" {
+					reader, writer = real, alias
+				}
+				events := quietSnapshotWatches(t)
+				withNotifyCanonicalClock(t)
+				checkSnapshotValue(t, reader, "")
+				if readerKind == "missing-canonical" {
+					pinSnapshotLeases(t, filepath.Dir(reader))
+				} else {
+					pinSnapshotLeases(t)
+				}
+
+				// Withhold the parent's creation event. The mutation alone must
+				// refresh the admitted empty reader without admitting the writer.
+				if err := os.Mkdir(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				writeSnapshotFixture(t, real, "old")
+				mutateSnapshot(t, writer, operation)
+				checkSnapshotValue(t, reader, "new")
+				snapshots.Lock()
+				admitted := snapshots.files[writer] != nil
+				snapshots.Unlock()
+				if admitted {
+					t.Errorf("admitted absent writer spelling %q", writer)
+				}
+				if readerKind == "missing-canonical" {
+					changed := events[dir]
+					if changed == nil {
+						t.Fatal("mutation did not re-arm a direct watch on the new directory")
+					}
+					writeSnapshotFixture(t, real, "external")
+					changed("config.json")
+					checkSnapshotValue(t, reader, "external")
+				}
+			})
+		}
+	}
+}
+
+func TestRAMSnapshotAliasDanglingWatchRetries(t *testing.T) {
+	parent := wstestutil.CanonicalTempDir(t)
+	target := filepath.Join(parent, "target")
+	if err := os.Mkdir(target, 0700); err != nil {
+		t.Fatal(err)
+	}
+	link := snapshotAlias(t, target)
+	if err := os.Remove(target); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(link, "config.json")
+	quietSnapshotWatches(t)
+	quietStart := startConfigWatch
+	starts := 0
+	startConfigWatch = func(dir string, changed func(string), failed func()) (func(), error) {
+		starts++
+		return quietStart(dir, changed, failed)
+	}
+	t.Cleanup(func() { startConfigWatch = quietStart })
+
+	checkSnapshotValue(t, path, "")
+	initialStarts := starts
+	expire := func() {
+		t.Helper()
+		snapshots.Lock()
+		defer snapshots.Unlock()
+		snap := snapshots.files[path]
+		d := snapshots.dirs[filepath.Dir(path)]
+		if snap == nil || d == nil {
+			t.Fatal("dangling alias snapshot was not admitted")
+		}
+		snap.checked = time.Time{}
+		d.attempted = time.Time{}
+	}
+	for range 2 {
+		expire()
+		checkSnapshotValue(t, path, "")
+	}
+	if starts != initialStarts {
+		t.Fatalf("dangling alias retried native watcher setup: started %d times after initial %d", starts, initialStarts)
+	}
+
+	if err := os.Mkdir(target, 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeSnapshotFixture(t, filepath.Join(target, "config.json"), "recovered")
+	expire()
+	checkSnapshotValue(t, path, "recovered")
+}
+
+func TestRAMSnapshotAliasMissingMutationIO(t *testing.T) {
+	for _, operation := range []string{"publish", "invalidate"} {
+		t.Run(operation, func(t *testing.T) {
+			root := wstestutil.CanonicalTempDir(t)
+			writer := filepath.Join(root, "config.json")
+			quietSnapshotWatches(t)
+			withNotifyCanonicalClock(t)
+			writeSnapshotFixture(t, writer, "old")
+			checkSnapshotValue(t, writer, "old")
+			canonicalNotifyKey(root)
+			pinSnapshotLeases(t, root)
+			mutate := func(value string) {
+				t.Helper()
+				if operation == "invalidate" {
+					writeSnapshotFixture(t, writer, value)
+					InvalidatePath(writer)
+					return
+				}
+				_, err := updateConfigFile(writer, func(cfg *Config) error {
+					cfg.Overrides["x"] = value
+					return nil
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			measure := func(value string) map[string]int64 {
+				t.Helper()
+				before := wsstate.FileIOCounters()
+				mutate(value)
+				after := wsstate.FileIOCounters()
+				delta := make(map[string]int64)
+				for _, key := range []string{"file_io_stat", "file_io_eval_symlinks", "file_io_total"} {
+					delta[key] = after[key] - before[key]
+				}
+				if delta["file_io_eval_symlinks"] != 0 {
+					t.Errorf("warm %s: symlink resolutions = %d, want 0", value, delta["file_io_eval_symlinks"])
+				}
+				checkSnapshotValue(t, writer, value)
+				return delta
+			}
+			mutate("warmup")
+			checkSnapshotValue(t, writer, "warmup")
+			before := measure("first")
+			for range 32 {
+				target := wstestutil.CanonicalTempDir(t)
+				link := snapshotAlias(t, target)
+				missing := filepath.Join(link, ".ws-workflow", "config.json")
+				checkSnapshotValue(t, missing, "")
+				canonicalNotifyKey(filepath.Dir(missing))
+			}
+			// Alias readers use fallback revalidation; pin it without requiring
+			// healthy native watches on these unresolved optional directories.
+			pinSnapshotLeases(t, root)
+			after := measure("second")
+			t.Logf("mutation I/O with 0 versus 32 missing configs under symlinked roots: before=%v after=%v", before, after)
+			if after["file_io_eval_symlinks"] > before["file_io_eval_symlinks"] {
+				t.Errorf("symlink resolutions grew with unrelated missing alias configs: %d -> %d", before["file_io_eval_symlinks"], after["file_io_eval_symlinks"])
+			}
+		})
+	}
+}
+
+func TestRAMSnapshotAliasReplacedDirectDirectory(t *testing.T) {
+	for _, operation := range []string{"publish", "invalidate"} {
+		t.Run(operation, func(t *testing.T) {
+			parent := wstestutil.CanonicalTempDir(t)
+			aDir, bDir := filepath.Join(parent, "A"), filepath.Join(parent, "B")
+			for _, dir := range []string{aDir, bDir} {
+				if err := os.Mkdir(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			snapshotAlias(t, bDir)
+			quietSnapshotWatches(t)
+			quietStart := startConfigWatch
+			var aFailed func()
+			startConfigWatch = func(dir string, changed func(string), failed func()) (func(), error) {
+				if dir == aDir {
+					aFailed = failed
+				}
+				return quietStart(dir, changed, failed)
+			}
+			t.Cleanup(func() { startConfigWatch = quietStart })
+			withNotifyCanonicalClock(t)
+			a, b := filepath.Join(aDir, "config.json"), filepath.Join(bDir, "config.json")
+			original := writeSnapshotFixture(t, a, "A")
+			writeSnapshotFixture(t, b, "B")
+			checkSnapshotValue(t, a, "A")
+			checkSnapshotValue(t, b, "B")
+			pinSnapshotLeases(t, aDir, bDir)
+			canonicalNotifyKey(aDir)
+			canonicalNotifyKey(bDir)
+			if aFailed == nil {
+				t.Fatal("A has no native failure callback")
+			}
+			failed := aFailed
+			NotifyChanged(b)
+			moved := filepath.Join(parent, "moved-A")
+			if err := os.Rename(aDir, moved); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(bDir, aDir); err != nil {
+				t.Fatal(err)
+			}
+			before := wsstate.FileIOCounters()
+			mutateSnapshot(t, b, operation)
+			after := wsstate.FileIOCounters()
+			if delta := after["file_io_eval_symlinks"] - before["file_io_eval_symlinks"]; delta != 0 {
+				t.Errorf("warm B mutation: symlink resolutions = %d, want 0", delta)
+			}
+			checkSnapshotValue(t, b, "new")
+			limit := int64(3)
+			if operation == "invalidate" {
+				limit = 1
+			}
+			if delta := after["file_io_stat"] - before["file_io_stat"]; delta > limit {
+				t.Errorf("warm B mutation probed unrelated direct watch A: stat = %d, want <= %d", delta, limit)
+			}
+			// wsdirwatch reports a watched directory rename via failed, not
+			// changed(config.json). Release that withheld event explicitly.
+			failed()
+			checkSnapshotValue(t, a, "new")
+			raw, err := os.ReadFile(filepath.Join(moved, "config.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(raw) != string(original) {
+				t.Errorf("moved A config changed: %s", raw)
+			}
+		})
+	}
+}
