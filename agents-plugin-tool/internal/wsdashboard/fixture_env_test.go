@@ -59,6 +59,8 @@ func dashboardTestControlEnv(key string) bool {
 		"WS_COMPANION_QA_SHOTS", "WS_COMPANION_RAIL_QA_SHOTS", "WS_COMPANION_SEAMLESS_QA_SHOTS",
 		"WS_COMPANION_SHOTS", "WS_COMPANION_SPEECH_QA_SHOTS", "WS_COMPANION_VARIANTS_QA_SHOTS",
 		"WS_COMPOSER_CHIP_FIXTURE", "WS_COMPOSER_EXEC_SCRIPT", "WS_COMPOSER_EXEC_SHOTS",
+		"WS_COMPOSITE_CALIBRATE", "WS_COMPOSITE_INJECT", "WS_COMPOSITE_INVALIDATIONS",
+		"WS_COMPOSITE_PROFILES", "WS_COMPOSITE_REPORT_FILE", "WS_REQUIRE_BROWSER_GATE",
 		"WS_COMPOSER_METER_SHOTS", "WS_CONFIG_SETTINGS_CAPTURES", "WS_CONVO_OVERFLOW_SHOTS",
 		"WS_CONVO_SHOTS", "WS_CONV_HISTORY_SHOTS", "WS_CTX_BAR_MOCKUP", "WS_CTX_BAR_SHOTS",
 		"WS_DASHBOARD_TEST_COOKIES", "WS_DOCKING_CAPTURES", "WS_DRAFT_CAPTURE_BEFORE", "WS_EFOLLOW_SHOTS",
@@ -110,6 +112,17 @@ func TestControlEnvPreservesMotionShotDirs(t *testing.T) {
 	}
 	if dashboardTestControlEnv("WS_MOTION_SHOT_DIR_EXTRA") {
 		t.Fatal("motion screenshot controls must match exact names")
+	}
+}
+
+// The composite browser gate's fail-closed switch and its diagnostic controls
+// must survive TestMain; a scrubbed WS_REQUIRE_BROWSER_GATE would silently
+// turn the designated gate back into a skippable sweep.
+func TestControlEnvPreservesCompositeGate(t *testing.T) {
+	for _, key := range []string{"WS_REQUIRE_BROWSER_GATE", "WS_COMPOSITE_CALIBRATE", "WS_COMPOSITE_INJECT", "WS_COMPOSITE_INVALIDATIONS", "WS_COMPOSITE_PROFILES", "WS_COMPOSITE_REPORT_FILE"} {
+		if !dashboardTestControlEnv(key) {
+			t.Errorf("dashboardTestControlEnv(%q) = false, want true", key)
+		}
 	}
 }
 

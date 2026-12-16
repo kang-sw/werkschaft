@@ -64,14 +64,23 @@
   function rowOwner(h, key) { return h._wbRollingOwner + ':' + key; }
   // The palette is one global flag: a pass reads it once, not once per row.
   function paletteOpen() { return !!(rowLedger && rowLedger.hasReason('palette')); }
-  function rowProtection(row) {
-    var reasons = [], active = document.activeElement, sel = window.getSelection && window.getSelection();
+  // Selection getters can force a layout in Chromium, so a write phase
+  // classifies rows against the snapshot its read phase took.
+  function selectionSnapshot() {
+    var sel = window.getSelection && window.getSelection();
+    if (!sel || sel.isCollapsed) return { collapsed: true, ranges: [] };
+    var ranges = [];
+    for (var i = 0; i < sel.rangeCount; i++) {
+      try { ranges.push(sel.getRangeAt(i)); } catch (_) {}
+    }
+    return { collapsed: false, anchor: sel.anchorNode, focus: sel.focusNode, ranges: ranges };
+  }
+  function rowProtection(row, snap) {
+    var reasons = [], active = document.activeElement, sel = snap || selectionSnapshot();
     var focus = active && row.contains(active) || composingRow && row.contains(composingRow);
-    var selected = sel && !sel.isCollapsed && ((sel.anchorNode && row.contains(sel.anchorNode)) || (sel.focusNode && row.contains(sel.focusNode)));
-    if (!selected && sel && !sel.isCollapsed && sel.rangeCount) {
-      for (var i = 0; i < sel.rangeCount; i++) {
-        try { if (sel.getRangeAt(i).intersectsNode(row)) { selected = true; break; } } catch (_) {}
-      }
+    var selected = !sel.collapsed && ((sel.anchor && row.contains(sel.anchor)) || (sel.focus && row.contains(sel.focus)));
+    if (!selected && !sel.collapsed) {
+      selected = sel.ranges.some(function (r) { try { return r.intersectsNode(row); } catch (_) { return false; } });
     }
     var draft = Array.from(row.querySelectorAll('input, textarea, select, [contenteditable]')).some(function (n) {
       if (n.matches('input[type="checkbox"], input[type="radio"]')) return n.checked !== n.defaultChecked;
@@ -111,7 +120,7 @@
   // (after foreign content changes) all rows are counted and classified;
   // leases sync for the rows this pass classified. Watches move only when
   // membership did.
-  function rollingAccount(h, memo) {
+  function rollingAccount(h, memo, sel) {
     var rec = rollingHosts.get(h), live = h.querySelector('.history-live');
     if (!rec || !live) return;
     var kids = [], seen = new Set(), nodes = 0, tpl = 0, all = rec.recount, moved = false;
@@ -127,7 +136,7 @@
       if (!e) rec.rows.set(n, e = { owner: rowOwner(h, n.getAttribute('data-row')), sig: '' });
       if (rowLedger && (e.count === undefined || all || rec.dirty.has(n))) {
         e.count = rowLedger.countDomNodes(n);
-        if (!memo.has(n)) memo.set(n, rowProtection(n));
+        if (!memo.has(n)) memo.set(n, rowProtection(n, sel));
       }
       nodes += e.count || 0;
     });
@@ -194,7 +203,8 @@
     var topic = h.closest('.topic'), rec = rollingHosts.get(h);
     if (!rec || pagePaused() && !opt.force || topicBlocked(topic) && !opt.offscreenTopic) return;
     var memo = new Map(), touched = rec.touched, epoch = historyEpoch, write = { owner: h._wbRollingOwner, key: 'rolling-write' };
-    function prot(row) { var r = memo.get(row); if (!r) memo.set(row, r = rowProtection(row)); return r; }
+    var sel = selectionSnapshot();
+    function prot(row) { var r = memo.get(row); if (!r) memo.set(row, r = rowProtection(row, sel)); return r; }
     // Only rows an event touched, or rows holding a lease (to see a
     // release), are re-checked; every other row keeps its classification.
     rec.touched = new Set();
@@ -247,6 +257,7 @@
     window.wsWritePhase(function () {
       if (epoch !== historyEpoch || h.isConnected === false) return;
       var batch = rollBatch(), restored = [], above = [];
+      batch.sel = sel;
       restore.forEach(function (want, sp) {
         restoreTokens(h, sp, function (token) { return want.has(token); }, batch, function (row, token) {
           var e = want.get(token);
@@ -274,7 +285,7 @@
           }, { owner: h._wbRollingOwner, key: 'anchor-write' });
         }, { owner: h._wbRollingOwner, key: 'anchor-read' });
       }
-      rollingAccount(h, memo);
+      rollingAccount(h, memo, sel);
     }, write);
   }
   // opt.lease marks a protection-only trigger; any other request in the same

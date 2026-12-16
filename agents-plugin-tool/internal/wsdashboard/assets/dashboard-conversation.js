@@ -883,6 +883,10 @@
       convoResidencyRows = rows = next; convoSpacers = spacers;
     }
     var sel = convoSelected(box), check = new Map(dirty);
+    // The write pass re-checks rows through the Selection API only while a
+    // selection is open: after each eviction or restore write, isCollapsed
+    // forces a layout. With none open, the read pass's empty set is exact.
+    var liveSel = window.getSelection && window.getSelection(), writeSel = liveSel && !liveSel.isCollapsed ? null : sel;
     sel.forEach(function (row) { check.set(row, row); });
     convoLeased.forEach(function (k) { var e = rows.get(k); if (e) check.set(e.node, e.node); });
     check.forEach(function (row) {
@@ -943,7 +947,7 @@
       }
       evict.forEach(function (item) {
         var row = item.node;
-        if (!convoEntryHTML || row.parentNode !== box || convoEntryProtection(row).length) return;
+        if (!convoEntryHTML || row.parentNode !== box || convoEntryProtection(row, writeSel).length) return;
         var html = row.outerHTML;
         convoEntryHTML.set(item.k, html, { bytes: html.length * 2 });
         convoEvictInto(box, row, item.item, gap);
@@ -963,7 +967,7 @@
         rows.set(k, { node: row, count: ledger ? ledger.countDomNodes(row) : 0, sig: "" });
         if (ledger) {
           ledger.setSurfaceItemNodes("conversation", k, rows.get(k).count);
-          var reasons = convoEntryProtection(row);
+          var reasons = convoEntryProtection(row, writeSel);
           if (reasons.length) lease(k, reasons, reasons.join(","));
         }
         if (typeof convoFrameScan === "function") convoFrameScan(row);

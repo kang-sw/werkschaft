@@ -4,6 +4,15 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const {makeEl, makeTopic, loadVirtualWorld} = require('./board-virtualize-harness.cjs');
+// Deliver selectionchange as the board's document listener does. The handler
+// queues a topic count refresh through the layout scheduler, which this harness
+// does not load; that refresh is out of scope here, so it is dropped without
+// leaving a scheduler stub behind for the code under test.
+function selectionChanged(ctx) {
+  const had = Object.prototype.hasOwnProperty.call(ctx, 'wsWritePhase'), prev = ctx.wsWritePhase;
+  ctx.wsWritePhase = () => {};
+  try { ctx.virtualSelectionChanged(); } finally { if (had) ctx.wsWritePhase = prev; else delete ctx.wsWritePhase; }
+}
 function world(nodes) {
   const w = loadVirtualWorld(nodes, true);
   w.ctx.virtualIsNearNode = () => false;
@@ -59,12 +68,17 @@ test('stale cached revision falls back to demand; selection protects an interact
   ctx.virtualHydrate(sec);
   const selected = sec.children[1];
   ctx.getSelection = () => ({isCollapsed:false,anchorNode:selected,focusNode:selected});
+  // A browser delivers selectionchange with every new selection, and the board's
+  // selection read caches between those events. This harness document dispatches
+  // no events, so deliver it the way the listener would.
+  selectionChanged(ctx);
   let evictions = 0; ctx.wbHistory.evictOffscreen = () => {evictions++;};
   ctx.virtualBatchCollapse([sec]);
   assert.equal(sec.hasAttribute('data-wb-virtual'), false);
   assert.equal(evictions,1);
   assert.equal(ctx.wsResidencyLedger.hasLease('topic:edit','selection'),true);
   ctx.getSelection = () => null;
+  selectionChanged(ctx);
   ctx.virtualBatchCollapse([sec]);
   assert.equal(ctx.wsResidencyLedger.hasLease('topic:edit','selection'),false);
   ctx.virtualReset();

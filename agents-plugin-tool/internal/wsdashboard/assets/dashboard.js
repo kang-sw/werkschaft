@@ -439,10 +439,12 @@
   // the board-first page. A pane hidden by the tabs view loses its offset, so
   // each pane's last visible offset is kept and put back when it shows again.
   var PANES = ["bcol", "r-tree", "convo"];
-  // A scroll only marks its pane; the offset is read once per frame, in a
-  // frame callback beside the board rail's. ResizeObserver caches whether
-  // each pane is laid out, so scroll callbacks never probe its geometry.
-  var paneScroll = {}, paneMoved = {}, paneVisible = {}, paneFrame = 0;
+  // A scroll only marks its pane; the offset is read once per frame, in the
+  // layout scheduler's read pass (one keyed job), so it lands before that
+  // frame's residency writes instead of after them as a forced layout.
+  // ResizeObserver caches whether each pane is laid out, so scroll callbacks
+  // never probe its geometry.
+  var paneScroll = {}, paneMoved = {}, paneVisible = {}, PANE_JOB = { owner: "pane-scroll", key: "note" };
   var paneObserver = window.ResizeObserver ? new ResizeObserver(function (entries) {
     entries.forEach(function (entry) {
       var el = entry.target, shown = entry.contentRect.width > 0 && entry.contentRect.height > 0 && !cvOff(el.id);
@@ -451,7 +453,6 @@
     });
   }) : null;
   function notePanes() {
-    paneFrame = 0;
     PANES.forEach(function (id) {
       if (!paneMoved[id]) return;
       paneMoved[id] = false;
@@ -467,7 +468,7 @@
     if (paneObserver) paneObserver.observe(el);
     el.addEventListener("scroll", function () {
       paneMoved[id] = true;
-      if (!paneFrame) paneFrame = requestAnimationFrame(notePanes);
+      wsReadPhase(notePanes, PANE_JOB);
     }, { passive: true });
   });
   if (paneObserver && $("files")) paneObserver.observe($("files"));

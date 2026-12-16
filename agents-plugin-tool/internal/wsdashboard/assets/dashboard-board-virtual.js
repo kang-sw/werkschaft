@@ -266,9 +266,23 @@
       wbUpdateMeta: typeof wbUpdateExtractScalarMeta === "function" ? wbUpdateExtractScalarMeta(roots) : null,
       ids: ids, nodeCount: count, hasAskItem: roots.some(virtualHasAskItem), hasProtectedBody: false });
   }
-  function virtualHasSelection(s) {
+  // Live Selection reads (isCollapsed/anchorNode) can force a synchronous
+  // layout, and this probe runs inside scroll-driven drains. selectionchange
+  // keeps virtualSelectionLive current: false skips the read entirely, true
+  // re-reads, null (no event yet) reads once. A stale false lasts at most until
+  // the queued selectionchange task, and only for a selection the user just made
+  // in a mounted, on-screen topic.
+  var virtualSelectionLive = null;
+  // The live non-collapsed Selection, or null without reading it when cached.
+  function virtualLiveSelection() {
+    if (virtualSelectionLive === false) return null;
     var sel = window.getSelection && window.getSelection();
-    return !!(sel && !sel.isCollapsed && ((sel.anchorNode && s.contains(sel.anchorNode)) || (sel.focusNode && s.contains(sel.focusNode))));
+    virtualSelectionLive = !!(sel && !sel.isCollapsed);
+    return virtualSelectionLive ? sel : null;
+  }
+  function virtualHasSelection(s) {
+    var sel = virtualLiveSelection();
+    return !!(sel && ((sel.anchorNode && s.contains(sel.anchorNode)) || (sel.focusNode && s.contains(sel.focusNode))));
   }
   // Keep weak host identities even before trackRolling assigns an owner.
   // A host can acquire or change owners without a child-list mutation.
@@ -435,7 +449,8 @@
     var sel = window.getSelection && window.getSelection(), touched = virtualSelectionKeys;
     virtualSelectionKeys = new Set();
     if (virtualLastEditor !== null) { touched.add(virtualLastEditor); virtualLastEditor = null; }
-    if (sel && !sel.isCollapsed) [sel.anchorNode, sel.focusNode].forEach(function (el) {
+    virtualSelectionLive = !!(sel && !sel.isCollapsed);
+    if (virtualSelectionLive) [sel.anchorNode, sel.focusNode].forEach(function (el) {
       var n = virtualTopicOf(el);
       if (n) { touched.add(topicKey(n)); virtualSelectionKeys.add(topicKey(n)); }
     });
@@ -449,7 +464,11 @@
     doc.addEventListener("compositionend", function (e) { virtualComposing = null; virtualMarkExemptDirty(e.target); });
     ["focusin", "focusout", "input", "change", "selectionchange"].forEach(function (type) {
       doc.addEventListener(type, function (e) {
-        if ((type === "input" || type === "selectionchange") && virtualTypingInLeased(e)) return;
+        if ((type === "input" || type === "selectionchange") && virtualTypingInLeased(e)) {
+          // Skipped churn still invalidates the cache; the next probe re-reads.
+          if (type === "selectionchange") virtualSelectionLive = true;
+          return;
+        }
         if (type === "selectionchange") { virtualSelectionChanged(); return; }
         var n = virtualTopicOf(e.target);
         if (n && type === "focusout") virtualLastEditor = topicKey(n);
@@ -536,9 +555,9 @@
   // Pre-loop snapshot for applyFree: resolves selection, active element,
   // composing, and held-frame topics once before iterating over cards.
   function virtualExemptSnapshot() {
-    var sel = window.getSelection && window.getSelection();
-    var selTopic = sel && !sel.isCollapsed ? virtualTopicOf(sel.anchorNode) : null;
-    var selFocusTopic = sel && !sel.isCollapsed ? virtualTopicOf(sel.focusNode) : null;
+    var sel = virtualLiveSelection();
+    var selTopic = sel ? virtualTopicOf(sel.anchorNode) : null;
+    var selFocusTopic = sel ? virtualTopicOf(sel.focusNode) : null;
     var act = doc && doc.activeElement, editTopic = null;
     if (act) {
       var actTopic = virtualTopicOf(act);
@@ -1292,7 +1311,7 @@
     anchorLast = anchorCap0 = anchorCapR0 = anchorCap1 = anchorLastNode = null; anchorBotNodes = [];
     virtualTargets = new Map();
     Array.from(virtualTransitionNodes.keys()).forEach(virtualDrainTransition);
-    virtualComposing = null; virtualSelectionKeys.clear(); virtualLastEditor = null; virtualCountQueued = virtualHasRemovals = false;
+    virtualComposing = null; virtualSelectionKeys.clear(); virtualLastEditor = null; virtualSelectionLive = null; virtualCountQueued = virtualHasRemovals = false;
     if (virtualCountObserver) virtualCountObserver.disconnect();
     if (window.wsLayoutScheduler) window.wsLayoutScheduler.cancelOwner("board-counts");
     virtualPostPending = new WeakSet(); virtualEditLeased = new WeakSet();
