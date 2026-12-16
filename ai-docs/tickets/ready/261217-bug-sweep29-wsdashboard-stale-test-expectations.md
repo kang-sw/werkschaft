@@ -2,6 +2,10 @@
 title: "스윕 29 수선: wsdashboard 화이트보드 검색 전환 후 구형 테스트 단언 3건 갱신"
 related:
   261216-feat-daemon-whiteboard-json-search-api: follow-up repair for Sweep 29 stale test findings SW29-2 and SW29-1 introduced after dc561d43dfc2
+sage-review-design: completed
+sage-review-completeness: completed
+sage-review-design-reviewed: 23541c34c29e2372
+sage-review-completeness-reviewed: 23541c34c29e2372
 ---
 
 # Sweep 29 Repair: Update Stale wsdashboard Test Expectations After Daemon Whiteboard Search Cutover
@@ -35,7 +39,9 @@ Immediate Review Sweep 29 over `c55dcee3a6fb86889582dfc8b91b7d0f616373d0..814a4c
 - Convention: ai-docs/manuals/release-compatibility.md (declared for agents-plugin-tool/internal/)
 - Convention: ai-docs/manuals/performance.md (declared for agents-plugin-tool/)
 - Convention: ai-docs/manuals/testing.md (declared for agents-plugin-tool/)
-- Convention: ai-docs/manuals/frontend-authoring.md (JS test wait-criteria and runtime contract for `frontend-viewport-first-switch.test.js`)
+- Convention: ai-docs/manuals/frontend-authoring.md (declared for agents-plugin-tool/frontend/, agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, agents-plugin-tool/internal/wsdashboard/generated_assets.go)
+- Convention: ai-docs/manuals/dashboard-style.md (declared for agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, ai-docs/assets/mockups/)
+- Convention: ai-docs/manuals/live-ui-workflow.md (declared for agents-plugin-tool/frontend/, agents-plugin-tool/internal/wsdashboard/assets/, agents-plugin-tool/internal/wswhiteboard/assets/, ai-docs/assets/mockups/)
 
 - Follow `ai-docs/manuals/testing.md` (`rule.unified-test-wait-criteria`): no new `time.Sleep`, `time.After`, raw timers, per-test JS timeout literals, or fixed sleeps; pass `TestTestwaitRatchet` and `TestWindowsTestStaticGuards`; do not introduce `exec.Command("node")` outside `//go:build browser`.
 - Preserve Go 1.23.0 module compatibility and Windows cross-compilation (`GOOS=windows GOARCH=amd64 go test -c ./internal/wsdashboard`).
@@ -43,7 +49,23 @@ Immediate Review Sweep 29 over `c55dcee3a6fb86889582dfc8b91b7d0f616373d0..814a4c
 
 ## Prior Decisions
 
-- 261216-feat-daemon-whiteboard-json-search-api (2026-12-16, commit `e5fd4b2c8023` / merge `dc561d43dfc2`): "The daemon answers board search, so the page no longer walks or hydrates its corpus on palette open. A jump holds only its target topic resident (`WsBoardVirtual.holdTarget`); every other topic stays evictable. Palette navigation exits a held overview asynchronously before mounting the selected topic. Tests tied to the removed hydration and search-lease API are a separate change." — bearing: constrains
+- 261216-feat-daemon-whiteboard-json-search-api (2026-12-16, Decisions (5010); commit e5fd4b2c8023 AI Context): "A jump holds only its target topic resident (WsBoardVirtual.holdTarget); every other topic stays evictable. … Tests are a separate change by assignment" — bearing: constrains
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | Phase 1 changes board_toolbar_test.go, overview_test.go, and frontend-viewport-first-switch.test.js under agents-plugin-tool/internal/wsdashboard/. |
+| scope.surface | internal | Test assertions within wsdashboard; Decisions exclude production assets and API changes. |
+| scope.new_public_symbol | no | Phase 1 updates existing tests only; no production exports. |
+| scope.new_type_contract | no | Existing test assertions change; no production type or signature changes. |
+| scope.test_surface | existing | agents-plugin-tool/internal/wsdashboard/board_toolbar_test.go#L31-L58; overview_test.go#L8-L25; frontend-viewport-first-switch.test.js#L271-L279. |
+| complexity.reuse_points | confirmed | Existing mustAsset and extractFunc helpers; runNodeTestSuite in agents-plugin-tool/internal/wsdashboard/board_snap_deck_test.go#L11-L26. |
+| complexity.side_effect_risk | low | Explicit three-test-file scope excludes runtime assets and shared stores. |
+| risk.correctness | moderate | Replacement assertions must preserve remaining-count computation and async exit-before-mount ordering; assets/dashboard-board.js#L589-L594 and assets/dashboard-tracker-palette.js#L159-L176 under agents-plugin-tool/internal/wsdashboard/. |
+| risk.fit | low | Decisions settle test-only alignment with the landed search cutover and preserve boardJump and anchorRestore checks. |
+| risk.test | moderate | The missing-helper case fails before navigation assertions; replacement coverage must exercise target-only navigation, and its Go wrapper skips under short mode. |
+| risk.security_or_contract | low | Only test expectations change; Decisions exclude production binaries, API surfaces, formats, and schemas. |
 
 ## Phases
 
