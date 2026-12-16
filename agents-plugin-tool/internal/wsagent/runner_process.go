@@ -387,6 +387,11 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		// saves the start time alongside it.
 		if rec.TurnStartedAt != 0 && (rec.TurnOpen || c.r.internalPrompt(rec)) {
 			startSeq := rec.TurnStartSeq
+			// The task stays open across a recovered cut, but ACP awaits
+			// the command. Its prompt starts after the task's cancellation.
+			if pc := rec.PendingCompaction; rec.TurnOpen && pc != nil && pc.Stage == compactStageRunning {
+				startSeq = max(startSeq, pc.AfterSeq)
+			}
 			spec.reattachedPromptAfter = &startSeq
 		}
 		for _, steer := range rec.Steered {

@@ -1424,7 +1424,9 @@ func (c *conv) compactIdle() bool {
 		}
 		if !c.rec.Lead && !c.r.durableProcess(c.rec.Backend) && c.compactResume {
 			if c.compacting || c.compactCommand {
-				c.persistWorkerPendingCompaction(compactStageRunning, c.seq)
+				// Dispatch can run inside the cut's TurnEnd, before LineEnd
+				// advances seq. That line cannot answer the new command.
+				c.persistWorkerPendingCompaction(compactStageRunning, max(c.seq, c.lineOpen))
 			} else {
 				c.persistWorkerPendingCompaction(compactStageCompleted, 0)
 			}

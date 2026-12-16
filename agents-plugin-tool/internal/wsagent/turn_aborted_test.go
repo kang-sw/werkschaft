@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wslive"
@@ -85,6 +86,24 @@ func TestReplayedAbortSupersededByNextTask(t *testing.T) {
 	nativeAutoChildMail(t, r, c, got, "later reply", "", TurnDone)
 }
 
+func TestRejoinBufferedFinalReplyAtTaskBoundary(t *testing.T) {
+	r, _, c, got := nativeAutoWorker(t, BackendClaude, wsconfig.CompactionModeNative)
+	c.do(func() {
+		c.replaying = true
+		c.update(func(rec *Record) {
+			rec.HolderSeq, rec.TurnStartSeq = 4, 5
+		})
+		c.seq = c.rec.HolderSeq
+		// The unflushed line is delivered as live output during replay.
+		c.handle(Event{Seq: 5, Replay: false, Live: &wslive.Event{Kind: wslive.KindReply, Final: true, Text: "old command"}})
+		c.handle(Event{Seq: 5, LineEnd: true})
+		c.replayDone(false)
+		c.handle(Event{Seq: 6, Live: &wslive.Event{Kind: wslive.KindReply, Final: true, Text: "new final"}})
+		c.handle(Event{Seq: 6, TurnEnd: true})
+	})
+	nativeAutoChildMail(t, r, c, got, "new final", "", TurnDone)
+}
+
 // Stop deletes a fake holder's history. Keep all task and command writes
 // across restart and teardown, including any unexpected restore.
 func captureCutPrompts(h *leadHarness) func() []string {
@@ -144,7 +163,7 @@ func assertCutEnded(t *testing.T, h *leadHarness, got *reports, id string, input
 }
 
 func TestHeldAgyQueuedCutRestart(t *testing.T) {
-	for _, path := range []string{"interrupt", "stop", "resume"} {
+	for _, path := range []string{"interrupt", "stop", "resume", "restart bare", "restart usage", "restart after late cancellation"} {
 		t.Run(path, func(t *testing.T) {
 			h, got := workerRecoveryHarness(t, BackendAgy)
 			resolver := wsconfig.NewResolver(h.opts.Config, nil, nil, nil)
@@ -161,12 +180,27 @@ func TestHeldAgyQueuedCutRestart(t *testing.T) {
 			}
 			h.runner.Close()
 			h.holders.restart()
+			now := h.opts.Now().Add(time.Minute)
+			h.opts.Now = func() time.Time { return now }
+			rejoin := func() {
+				t.Helper()
+				h.startAt("http://127.0.0.1:1")
+				wstestutil.WaitSignal(t, "holder scan", h.runner.rejoined)
+				waitRejoinedReplayFinished(t, h, id, "ACP compaction replay")
+			}
+			late := path == "restart after late cancellation"
+			if late {
+				rejoin()
+			}
 			h.holders.out(holder, string(agyChunkLine("partial")), jsonLine(map[string]any{
 				"jsonrpc": "2.0", "id": prompt, "result": map[string]any{"stopReason": "cancelled"},
 			}))
-			h.startAt("http://127.0.0.1:1")
-			wstestutil.WaitSignal(t, "holder scan", h.runner.rejoined)
-			waitRejoinedReplayFinished(t, h, id, "queued ACP compaction replay")
+			cancelSeq := uint64(h.holders.records(holder))
+			if late {
+				waitHolderSeqApplied(t, h, id, holder)
+			} else {
+				rejoin()
+			}
 			checkTask := func() {
 				t.Helper()
 				rec := h.record(id)
@@ -178,6 +212,20 @@ func TestHeldAgyQueuedCutRestart(t *testing.T) {
 				t.Fatalf("expected ACP command, inputs=%q pending=%+v mail=%v", in, h.record(id).PendingCompaction, got.list())
 			}
 			checkTask()
+			if strings.HasPrefix(path, "restart") {
+				rec := h.record(id)
+				pc := rec.PendingCompaction
+				if rec.TurnStartSeq != task.TurnStartSeq || pc == nil || pc.Stage != compactStageRunning || pc.AfterSeq != cancelSeq {
+					t.Fatalf("task seq=%d->%d, cancellation=%d, pending=%+v", task.TurnStartSeq, rec.TurnStartSeq, cancelSeq, pc)
+				}
+				h.runner.Close()
+				h.holders.restart()
+				rejoin()
+				checkTask()
+				if in := inputs(); len(in) != 2 {
+					t.Fatalf("redispatched before command response: %q", in)
+				}
+			}
 			switch path {
 			case "interrupt":
 				if _, _, err := h.runner.Interrupt(id); err != nil {
@@ -189,10 +237,19 @@ func TestHeldAgyQueuedCutRestart(t *testing.T) {
 					t.Fatal(err)
 				}
 				assertCutEnded(t, h, got, id, inputs, TurnFailed, "agent process stopped during compaction")
-			case "resume":
+			default:
+				if path == "restart usage" {
+					h.holders.out(holder, agyUsageLine(16352, 1048576))
+				}
 				h.holders.out(holder, agyPromptDoneLine(agyPromptIDs(h, holder)[1]))
 				waitHolderSeqApplied(t, h, id, holder)
 				checkTask()
+				c := h.runner.conv(id)
+				c.doT(t, func(failf func(string, ...any)) {
+					if c.compactC != nil || c.compactCommand || c.compacting {
+						failf("command or watchdog still active after ACP response")
+					}
+				})
 				if in := inputs(); len(in) != 3 || !strings.Contains(in[2], "Continue the work") || h.record(id).PendingCompaction != nil {
 					t.Fatalf("expected one ACP continuation: %q", in)
 				}
