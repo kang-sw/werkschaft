@@ -477,7 +477,12 @@ func (s *sessionStore) claimSession(d sessionDirs, key string, payload []byte, p
 	// Drop any answer cached for a pruned key of the same name.
 	s.sublead.Delete(key)
 	s.boardExplorer.Delete(key)
-	s.boardSidecar.Delete(key)
+	s.invalidateBoardSidecar(key)
+	if c := s.recordCache(d); c != nil && beforeClaim != nil {
+		// An external prune may have left a warm predecessor. Clear it
+		// before another connection can probe the unpublished marker.
+		c.forgetKey(key)
+	}
 	s.policyParent.Delete(key)
 	s.playbookMarker.Delete(key)
 	s.clearLastTouched(key)

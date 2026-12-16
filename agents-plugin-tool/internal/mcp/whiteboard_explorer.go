@@ -48,8 +48,10 @@ func isBoardExplorerTool(name string) bool {
 // Marker files are type-5 identity blobs, written once before handing out a key.
 // Negative entries are memoized too; transient I/O failures are retried.
 type boardExplorerCacheEntry struct {
-	boardKey string
-	ok       bool
+	generation uint64        // sidecar publication only
+	listing    *lineageStamp // sidecar listing only
+	boardKey   string
+	ok         bool
 }
 
 // Marker identity blobs remain durable; eviction only causes a lazy reread.
@@ -106,7 +108,7 @@ func (s *sessionStore) writeBoardExplorerMarker(key, boardKey string) error {
 		return err
 	}
 	boardKey = strings.TrimSpace(boardKey)
-	s.boardExplorer.Store(key, boardExplorerCacheEntry{boardKey, boardKey != ""})
+	s.boardExplorer.Store(key, boardExplorerCacheEntry{boardKey: boardKey, ok: boardKey != ""})
 	return nil
 }
 
@@ -125,7 +127,7 @@ func (s *sessionStore) boardExplorerBoardKey(key string) (string, bool) {
 	case err == nil:
 		var marker boardExplorerMarker
 		if json.Unmarshal(data, &marker) == nil && strings.TrimSpace(marker.BoardKey) != "" {
-			entry = boardExplorerCacheEntry{strings.TrimSpace(marker.BoardKey), true}
+			entry = boardExplorerCacheEntry{boardKey: strings.TrimSpace(marker.BoardKey), ok: true}
 		}
 	case !errors.Is(err, fs.ErrNotExist):
 		return "", false
