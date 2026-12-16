@@ -24,7 +24,7 @@
       "OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE",
       "SOFTWARE."
     ],
-    "bundleSha256": "b7e1e521b1220a04df781f268c70f33a01ede4c100ef79cdfd8c3fa5ff88b968",
+    "bundleSha256": "fd8e6f10fb534980bd52a1b89f0f94d3e6f477f66edae822ebbbe9bb362febe8",
     "wasmSha256": {
       "quickjs-wasi/quickjs.wasm": "d4c9375f2b1ca4dc95f72c8aa2982a7a9951ac8011490d79c6582df732b4bbd9",
       "@silvia-odwyer/photon-node/photon_rs_bg.wasm": "10468181565c56004c867f3a4af96f89a0ef5a63a72f2b5fb12c1f1992a3615c"

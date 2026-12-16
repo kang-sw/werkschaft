@@ -349,9 +349,10 @@ async function verify(binary, electron) {
     assert.ok(!secrets.some(secret => line.includes(secret)), "Private data leaked");
   }
 
-  function start(mode, extra = [], overrides = {}) {
+  function start(mode, extra = [], overrides = {}, preload) {
     const mux = mode === "--mux";
-    const host = spawn(binary, ["--no-addons", script, mode, ...extra], {
+    const flags = preload ? ["--require", preload] : [];
+    const host = spawn(binary, ["--no-addons", ...flags, script, mode, ...extra], {
       cwd: dir, env: { ...env, ...overrides }, stdio: ["pipe", "pipe", "pipe"],
     });
     running.add(host);
@@ -701,8 +702,11 @@ async function verify(binary, electron) {
             console.error("${noise}");
             if (fs.existsSync("gate")) {
               const watcher = fs.watch("gate", () => watcher.close());
-              fs.writeFileSync("probe.pid", String(process.pid));
-              if (fs.readFileSync("gate", "utf8") === "overflow") process.stdout.write("x".repeat(1024 * 1024 + 1));
+              const gate = fs.readFileSync("gate", "utf8");
+              if (gate === "release") watcher.close();
+              fs.writeFileSync("probe.tmp", String(process.pid));
+              fs.renameSync("probe.tmp", "probe.pid");
+              if (gate === "overflow") process.stdout.write("x".repeat(1024 * 1024 + 1));
             } else console.log(process.cwd());
           } else {
             console.log("${noise}");
@@ -733,18 +737,49 @@ async function verify(binary, electron) {
     // A valid legacy package must still avoid a managed install.
     fs.mkdirSync(join(a.cwd, "fixture"));
     fs.writeFileSync(join(a.cwd, "fixture/package.json"), JSON.stringify({ name: "fixture", version: "1.0.0" }));
-    const host = start("--mux");
+    // Observe the deadline armed synchronously after each root lookup. A
+    // timeout would yield the same virtual exit as cancellation or overflow.
+    const preload = join(dir, "observe-probe.cjs");
+    fs.writeFileSync(preload, `
+      const fs = require("node:fs");
+      const proto = require("node:child_process").ChildProcess.prototype;
+      const spawn = proto.spawn, schedule = global.setTimeout;
+      proto.spawn = function(options) {
+        const result = spawn.call(this, options);
+        if (this.spawnargs.includes("./fixture.cjs") && this.spawnargs.includes("root")) {
+          const pid = String(this.pid);
+          global.setTimeout = (callback, ...args) => {
+            global.setTimeout = schedule;
+            fs.writeFileSync("armed", pid);
+            return schedule((...values) => {
+              fs.writeFileSync("expired", pid);
+              callback(...values);
+            }, ...args);
+          };
+          queueMicrotask(() => { global.setTimeout = schedule; });
+        }
+        return result;
+      };
+    `);
+    const host = start("--mux", [], {}, preload);
     await host.open(a);
     assert.ok(fs.existsSync(join(a.cwd, "root")) && !fs.existsSync(join(a.cwd, "install")));
     const gate = join(b.cwd, "gate"), pidFile = join(b.cwd, "probe.pid");
+    async function probePid(owner) {
+      await waitUntil("package probe entered", () => {
+        if (owner) assert.ok(owner.exitCode === null && owner.signalCode === null, "SDK exited before lookup");
+        return fs.existsSync(pidFile);
+      });
+      const pid = Number(fs.readFileSync(pidFile, "utf8"));
+      assert.ok(Number.isSafeInteger(pid) && pid > 1);
+      return pid;
+    }
     for (const kind of ["hold", "overflow"]) {
       fs.writeFileSync(gate, kind);
       try {
         host.send(b, "open", openLine(b));
         host.command(b, "get_state");
-        await waitUntil("package probe entered", () => fs.existsSync(pidFile) && fs.statSync(pidFile).size > 0);
-        const pid = Number(fs.readFileSync(pidFile, "utf8"));
-        assert.ok(Number.isSafeInteger(pid) && pid > 0);
+        const pid = await probePid();
         if (kind === "hold") {
           assert.equal((await host.rpc(a, "get_state")).model.provider, a.provider);
           await host.close(a);
@@ -754,6 +789,8 @@ async function verify(binary, electron) {
           assert.equal((await host.next(b, "stderr")).line, "Pi RPC session failed");
           assert.equal((await host.next(b, "exit")).code, 1);
         }
+        assert.equal(fs.readFileSync(join(dir, "armed"), "utf8"), String(pid));
+        assert.ok(!fs.existsSync(join(dir, "expired")), "lookup reached its fallback deadline");
         assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
         assert.ok(!fs.existsSync(join(b.cwd, "install")));
         fs.unlinkSync(pidFile);
@@ -763,6 +800,55 @@ async function verify(binary, electron) {
     }
     await host.stop();
     console.log("PASS legacy global discovery, sibling RPC and close during gated lookup, cancellation and output cap reaping");
+
+    if (process.platform === "win32") return;
+    for (const mode of ["--mux", "--login"]) {
+      // Only this fresh SDK owns a private process group. Never use a PID
+      // from a file as a signal target. Login reuses the configured test slot.
+      fs.writeFileSync(gate, "hold");
+      const owner = spawn(binary, ["--no-addons", script, mode], {
+        cwd: mode === "--mux" ? dir : b.cwd, detached: true, stdio: ["pipe", "ignore", "ignore"],
+        env: mode === "--mux" ? env : { ...env, WS_PI_LOGIN_ACTION: "login",
+          WS_PI_LOGIN_PROVIDER: "openai", WS_PI_LOGIN_METHOD: "api_key" },
+      });
+      const exited = new Promise(resolve => owner.once("close", (...result) => resolve(result)));
+      owner.stdin.on("error", fail);
+      let pid;
+      try {
+        await once(owner, "spawn");
+        if (mode === "--mux") {
+          owner.stdin.write(JSON.stringify({ vchild: b.id, stream: "open", line: openLine(b) }) + "\n");
+        }
+        pid = await probePid(owner);
+        assert.ok(owner.pid > 1 && owner.exitCode === null && owner.signalCode === null);
+        const [parent, group] = execFileSync("ps", ["-o", "ppid=", "-o", "pgid=", "-p", String(pid)],
+          { env, encoding: "utf8" }).trim().split(/\s+/).map(Number);
+        assert.equal(parent, owner.pid);
+        process.kill(-owner.pid, "SIGKILL");
+        assert.deepEqual(await exited, [null, "SIGKILL"]);
+        assert.equal(group, owner.pid, "package lookup escaped SDK group");
+        await waitUntil("probe gone after " + mode + " group kill", () => probeGone(pid));
+      } finally {
+        // Also free a regressed detached probe, even if an assertion failed.
+        fs.writeFileSync(gate, "release");
+        if (owner.exitCode === null && owner.signalCode === null) owner.kill("SIGKILL");
+        await exited;
+        if (pid) await waitUntil("released probe exited", () => probeGone(pid));
+        fs.rmSync(pidFile, { force: true });
+      }
+      console.log("PASS", mode, "group kill reaches stalled package probe");
+    }
+
+    function probeGone(pid) {
+      try {
+        process.kill(pid, 0);
+        // A container init can leave an exited orphan waiting to be reaped.
+        return process.platform === "linux" && /\) Z /.test(fs.readFileSync("/proc/" + pid + "/stat", "utf8"));
+      } catch (error) {
+        if (error.code === "ESRCH" || error.code === "ENOENT") return true;
+        throw error;
+      }
+    }
   }
 
   async function login(action, cancel = false) {

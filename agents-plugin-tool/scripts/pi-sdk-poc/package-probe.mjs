@@ -11,7 +11,8 @@ export function probePackageCommand(command, args, cwd, env, signal, timeoutMs) 
     signal?.throwIfAborted();
     const child = spawnProcess(command, args, {
       cwd, env, stdio: ["ignore", "pipe", "pipe"],
-      detached: process.platform !== "win32", windowsHide: true,
+      // Inherit the Unix SDK group so forced teardown also reaches probes.
+      windowsHide: true,
     });
     const stdout = [], stderr = [];
     let bytes = 0, limited = false, failed = false, fallback;
@@ -19,10 +20,15 @@ export function probePackageCommand(command, args, cwd, env, signal, timeoutMs) 
       if (limited) return;
       limited = true;
       if (child.pid && child.exitCode === null && child.signalCode === null) {
-        killProcessTree(child.pid);
-        // Pi uses taskkill /T on Windows. If that utility is unavailable,
-        // still terminate the immediate child and join its close event.
-        if (process.platform === "win32") fallback = setTimeout(() => child.kill("SIGKILL"), 1000);
+        if (process.platform === "win32") {
+          // Fall back to the immediate child if taskkill /T is unavailable.
+          killProcessTree(child.pid);
+          fallback = setTimeout(() => child.kill("SIGKILL"), 1000);
+        } else {
+          // The group includes siblings. Only the owner can kill it. A wrapper's
+          // descendants may survive individual cancellation until group teardown.
+          child.kill("SIGKILL");
+        }
       }
       // A descendant may hold either pipe after the command has exited.
       child.stdout.destroy();
