@@ -117,4 +117,20 @@ function sumByIsolate(samples) {
   return acc;
 }
 
-module.exports = { AMBIENT_REFIT, FLUSH_PHASE_LINES, GESTURE_LOOP, attachOutcome, isAmbientRefit, tallyFlushes, flushPhase, schedulerBucket, stackRoute, sumByIsolate };
+// abortVerdict classifies one aborted lazy history read (CB-01) from the
+// evidence taken when it failed: { detached, requestDoc, failureDoc,
+// contextDestroyed }. The issuing document's teardown is proven when its
+// frame detached, its execution context was destroyed by the unload, or
+// the frame now holds another document (another document token). A
+// same-document URL change (a warm swap's history.replaceState) keeps the
+// token and proves nothing; an abort without a document on record is
+// unproven. Only a proven teardown is a cancellation; the rest are errors.
+function abortVerdict(ev) {
+  if (!ev) return 'error';
+  if (ev.detached) return 'cancelled';
+  if (!ev.requestDoc) return 'error';
+  if (ev.contextDestroyed) return 'cancelled';
+  return ev.failureDoc && ev.failureDoc !== ev.requestDoc ? 'cancelled' : 'error';
+}
+
+module.exports = { AMBIENT_REFIT, FLUSH_PHASE_LINES, GESTURE_LOOP, abortVerdict, attachOutcome, isAmbientRefit, tallyFlushes, flushPhase, schedulerBucket, stackRoute, sumByIsolate };

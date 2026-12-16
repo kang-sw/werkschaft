@@ -27,7 +27,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const { applyDefaultTimeouts, suiteBudgetMs, waitUntil } = require('../../wstestutil/js/testwait.cjs');
-const { AMBIENT_REFIT, GESTURE_LOOP, attachOutcome, isAmbientRefit, tallyFlushes, schedulerBucket, stackRoute, sumByIsolate } = require('./composite-classify.cjs');
+const { AMBIENT_REFIT, GESTURE_LOOP, abortVerdict, attachOutcome, isAmbientRefit, tallyFlushes, schedulerBucket, stackRoute, sumByIsolate } = require('./composite-classify.cjs');
 
 const B = JSON.parse(fs.readFileSync(path.join(__dirname, 'composite-budget.json'), 'utf8'));
 const M = B.measurement, C = B.ceilings;
@@ -313,7 +313,10 @@ const probe = inject => {
   const vis = Object.getOwnPropertyDescriptor(D, 'visibilityState');
   const hid = Object.getOwnPropertyDescriptor(D, 'hidden');
   const focus = D.hasFocus;
-  const cmp = window.__cmp = { hidden: false, mut: 0, loading: 0, loadingSeen: [], watchLoading: false, leak: [], manual: { board: 0, conversation: 0 } };
+  // doc is this document's token: a same-document URL change (a warm
+  // session swap's history.replaceState) keeps it, a new document has its own.
+  const cmp = window.__cmp = { hidden: false, mut: 0, loading: 0, loadingSeen: [], watchLoading: false, leak: [], manual: { board: 0, conversation: 0 },
+    doc: Math.random().toString(36).slice(2) + Date.now().toString(36) };
   // Each frame holds its own flag (setHidden writes every frame), so sandboxed
   // opaque-origin doc frames never reach across to window.top; a frame created
   // while hidden inherits a same-origin parent's flag.
@@ -1225,17 +1228,35 @@ async function runProfile(browser, name) {
   // delivers are what the traversal must materialize and later revisit.
   const history = R.history = { responses: 0, errors: [], cancelled: 0, lazyIds: 0 };
   const lazyIds = new Set(), bodyReads = [];
-  // Every topic read in flight with the document that issued it, and the
-  // aborted ones awaiting classification: an abort is an unload
-  // cancellation only when its document went away (frame detached or
-  // navigated); an abort in a document still standing is an error.
+  // Every topic read in flight with the frame and document token that
+  // issued it, and the aborted ones with the teardown evidence taken when
+  // they failed (abortVerdict): an abort is an unload cancellation only
+  // when its issuing frame detached or its document was replaced; a
+  // document still standing, even under another URL (a warm swap's
+  // history.replaceState), or no document on record, makes it an error.
   const inflight = new Map(), aborted = [];
+  const docToken = f => f.evaluate(() => (window.__cmp && window.__cmp.doc) || '');
+  const abortEvidence = async (origin, what) => {
+    const ev = { detached: false, requestDoc: '', failureDoc: '', contextDestroyed: false };
+    const f = origin && origin.f;
+    if (f) {
+      ev.detached = f.isDetached();
+      ev.requestDoc = await origin.doc;
+      if (!ev.detached) {
+        try { ev.failureDoc = await docToken(f); } catch (e) {
+          ev.detached = f.isDetached();
+          ev.contextDestroyed = /Execution context was destroyed/.test(String((e && e.message) || e));
+        }
+      }
+    }
+    return { what, ev, verdict: abortVerdict(ev) };
+  };
   const topicURL = r => { try { const u = new URL(r.url()); return /^\/s\/[^/]+\/topic$/.test(u.pathname) ? u : null; } catch (e) { return null; } };
   context.on('request', r => {
     if (!topicURL(r)) return;
-    let f = null, url = '';
-    try { f = r.frame(); url = f.url(); } catch (e) { /* not a frame request */ }
-    inflight.set(r, { f, url });
+    let f = null;
+    try { f = r.frame(); } catch (e) { /* not a frame request */ }
+    inflight.set(r, { f, doc: f ? docToken(f).catch(() => '') : Promise.resolve('') });
   });
   context.on('requestfinished', r => { inflight.delete(r); });
   context.on('response', r => {
@@ -1256,7 +1277,7 @@ async function runProfile(browser, name) {
     if (!u) return;
     const why = (r.failure() && r.failure().errorText) || '';
     const what = why + ' ' + u.pathname + u.search.slice(0, 100);
-    if (/ERR_ABORTED/.test(why)) { aborted.push(Object.assign({ what }, origin || { f: null, url: '' })); return; }
+    if (/ERR_ABORTED/.test(why)) { aborted.push(abortEvidence(origin, what)); return; }
     if (history.errors.length < 20) history.errors.push(what);
   });
   // drainHistory waits until no topic read is in flight and every answered
@@ -1265,12 +1286,9 @@ async function runProfile(browser, name) {
     await waitUntil(label + ': lazy history reads finish', () => inflight.size === 0 ? true
       : { ok: false, detail: inflight.size + ' topic reads in flight: ' + [...inflight.keys()].slice(0, 3).map(r => r.url().slice(-80)).join(', ') });
     await Promise.all(bodyReads.splice(0));
-    for (const a of aborted.splice(0)) {
-      // An abort with no issuing document on record cannot be shown to be
-      // an unload cancellation: it counts as an error.
-      const gone = !!a.f && (a.f.isDetached() || a.f.url() !== a.url);
-      if (gone) history.cancelled++;
-      else if (history.errors.length < 20) history.errors.push('aborted in a live document: ' + a.what);
+    for (const a of await Promise.all(aborted.splice(0))) {
+      if (a.verdict === 'cancelled') history.cancelled++;
+      else if (history.errors.length < 20) history.errors.push('aborted without document teardown: ' + a.what + ' ' + JSON.stringify(a.ev));
     }
   };
   const tab = await context.newPage();
@@ -1757,6 +1775,9 @@ async function runProfile(browser, name) {
       await switchTo(tab, 'livepeer');
       frame = await sessionFrame(tab);
       await settle(tab, frame, name + ' on B');
+      // B's own reads are answered (or proven cancelled) while B is active:
+      // the swap back to A reuses the document and proves nothing.
+      await drainHistory(name + ' on B');
       await switchTo(tab, 'livesession');
       frame = await sessionFrame(tab);
       await settle(tab, frame, name + ' back on A');

@@ -203,7 +203,7 @@ test('a growing board page runs its frame and board hold outside scheduler phase
   window.historyKit.pin=function(){return {measure:function(){return null;},end:function(){}};};
   api.load(h,g,'up');ranges[0].resolve(answer(row(2),2,2,7));await drain();
   check('page inserted and settled',[!!root.querySelector('[id="e2"]'),api.busy(g),g.hasAttribute('data-loading')],[true,false,false]);
-  check('one board frame, then the board writer holds the row',[frames,sets],[1,[[130,'geometry',{force:true}]]]);
+  check('one board frame, then the board writer holds the row',[frames,sets],[1,[[130,'geometry',{force:false}]]]);
   check('phases clean',phaseBad,[]);
   // A board-only page: #bcol does not scroll and the document holds the row.
   [h,g]=setup(0,10,9);await drain();ranges=[];phaseBad=[];sets=[];frames=0;
@@ -215,6 +215,47 @@ test('a growing board page runs its frame and board hold outside scheduler phase
   api.load(h,g,'up');ranges[0].resolve(answer(row(2),2,2,7));await drain();
   check('document hold after the board frame',[!!root.querySelector('[id="e2"]'),frames,sets.length,doc._top],[true,1,0,45]);
   check('document hold phases clean',phaseBad,[]);
+  done();`);
+});
+
+// A middle gap on a scrolled free board: rows land between the first
+// visible row (stationary) and the center reading entry below it, and the
+// board's frame follows that entry. The row hold measured before the frame
+// brings the board back to the row's place; when the center moved exactly
+// as far as the row, the frame already holds it and the unforced set writes
+// nothing. The board double models setTop: an unforced set at the board's
+// own top is a no-op.
+test('a middle-gap board page keeps the first visible row through a frame that follows the center entry', () => {
+  runCase('middle-gap-board-hold', `(async function(){` + phasePrelude + `
+  function middle(rowShift,centerShift){
+    root=templates(parse(full('a',row(1)+lgap(1,10,8)+row(10))));window.wbHistory.init(root);
+    var h=root.querySelector('.wb-history'),g=h.querySelector('.history-gap');h._wbRangeAuto=true;h._wbHistoryFilling=false;
+    var S=probeScroller({},500,4000,600), sampled=500, top0=50, st={frames:0,calls:[],writes:[]};
+    var first=h.querySelector('[data-row="e1"]');
+    // The first visible row sits above the gap: it moves by rowShift only
+    // once the page lands, and with the board's scroll.
+    first.getBoundingClientRect=function(){rec('read','rect');return {top:top0+(h.querySelector('[id="e2"]')?rowShift:0)-(S._top-500),bottom:0,height:20};};
+    window.WsBoardScroll={owns:function(el){return el===S;},destination:function(){return null;},
+      set:function(v,why,opt){rec('board','set');st.calls.push([v,why,opt]);if(!(opt&&opt.force)&&Math.abs(v-sampled)<=1)return false;S._top=sampled=v;st.writes.push(v);return true;}};
+    window.historyKit.keep=function(n,opt){if(opt&&opt.capture===false)return {scroller:S,visible:function(x){return x===first;}};
+      return {apply:function(){rec('board','frame');st.frames++;S._top=sampled=S._top+centerShift;},end:function(){}};};
+    window.historyKit.pin=function(){return {measure:function(){return null;},end:function(){}};};
+    st.h=h;st.g=g;st.S=S;st.first=first;return st;
+  }
+  // Rows land below the first row: it stays, the center moves 120 px.
+  var st=middle(0,120);ranges=[];
+  api.load(st.h,st.g,'down');ranges[0].resolve(answer(row(2),2,2,7));await drain();
+  check('middle page inserted and settled',[!!root.querySelector('[id="e2"]'),api.busy(st.g)],[true,false]);
+  check('the frame followed the center, the row hold brought the board back',[st.frames,st.writes,st.S._top],[1,[500],500]);
+  check('the first visible row keeps its place',st.first.getBoundingClientRect().top,50);
+  check('middle-gap phases clean',phaseBad,[]);
+  // The center moved exactly as far as the row: the frame holds both and
+  // the board writer writes nothing more.
+  phaseBad=[];st=middle(120,120);ranges=[];
+  api.load(st.h,st.g,'down');ranges[0].resolve(answer(row(2),2,2,7));await drain();
+  check('matching shifts: one frame write, the row hold set is a no-op',[st.frames,st.writes,st.calls,st.S._top],[1,[],[[620,'geometry',{force:false}]],620]);
+  check('matching shifts keep the row in place',st.first.getBoundingClientRect().top,50);
+  check('matching-shift phases clean',phaseBad,[]);
   done();`);
 });
 

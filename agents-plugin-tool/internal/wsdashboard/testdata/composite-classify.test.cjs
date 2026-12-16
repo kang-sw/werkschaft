@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const fs = require('node:fs');
 const path = require('node:path');
-const { FLUSH_PHASE_LINES, GESTURE_LOOP, attachOutcome, isAmbientRefit, tallyFlushes, flushPhase, schedulerBucket, stackRoute, sumByIsolate } = require('./composite-classify.cjs');
+const { FLUSH_PHASE_LINES, GESTURE_LOOP, abortVerdict, attachOutcome, isAmbientRefit, tallyFlushes, flushPhase, schedulerBucket, stackRoute, sumByIsolate } = require('./composite-classify.cjs');
 
 const RAIL = 'wsdashboard/assets/rail.js';
 const botOver = { functionName: 'botOver' };
@@ -138,4 +138,21 @@ test('renderer counters sum once per isolate, not per counter tuple', () => {
   // Two targets of one renderer count once.
   assert.deepEqual(sumByIsolate([a, Object.assign({}, a)]), { nodes: 1000, documents: 4, jsEventListeners: 50, targets: 2, renderers: 1 });
   assert.throws(() => sumByIsolate([a, { nodes: 1, documents: 1, jsEventListeners: 0 }]), /isolate/);
+});
+
+// Aborted lazy history reads (CB-01): only a proven teardown of the issuing
+// document excuses an abort.
+test('a live abort on B followed by a warm swap back to A fails loud', () => {
+  // The warm swap reuses the document (history.replaceState): its token stays.
+  assert.equal(abortVerdict({ detached: false, requestDoc: 'b1', failureDoc: 'b1', contextDestroyed: false }), 'error');
+  // No document on record, or no evidence at all, proves nothing.
+  assert.equal(abortVerdict({ detached: false, requestDoc: '', failureDoc: 'x', contextDestroyed: false }), 'error');
+  assert.equal(abortVerdict({ detached: false, requestDoc: '', failureDoc: '', contextDestroyed: true }), 'error');
+  assert.equal(abortVerdict(null), 'error');
+});
+
+test('a genuine document unload excuses its aborted reads', () => {
+  assert.equal(abortVerdict({ detached: true, requestDoc: '', failureDoc: '', contextDestroyed: false }), 'cancelled');
+  assert.equal(abortVerdict({ detached: false, requestDoc: 'b1', failureDoc: 'b2', contextDestroyed: false }), 'cancelled');
+  assert.equal(abortVerdict({ detached: false, requestDoc: 'b1', failureDoc: '', contextDestroyed: true }), 'cancelled');
 });

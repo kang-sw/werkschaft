@@ -696,8 +696,11 @@
       if (!scroller || Math.abs(scroller.scrollTop - held.from) > 0.5) { pageRelease(held); return null; }
       // Measured before the board's frame: that frame moves the board by its
       // center anchor's shift and leaves this row off by the rest, so the
-      // row's place is the board's scroll plus its whole move now.
-      var hold = held.anchor ? rangeHold(held.anchor, held.top, scroller) : null;
+      // row's place is the board's scroll plus its whole move now. A row
+      // that did not move still holds (the board's current scroll): rows
+      // landing between it and the center entry move the center, and the
+      // frame follows that entry off this row.
+      var hold = held.anchor ? rangeHold(held.anchor, held.top, scroller, true) : null;
       return function () {
         // Unchanged scroll keeps the board's held anchor from its last
         // frame, so closing this batch at once measures exactly this page's
@@ -901,10 +904,16 @@
   // position. Settles of one flush all read before those writes land, so a
   // later settle of the same scroller, even one whose own anchor stayed,
   // owes its target: the last one wins, as when settling one at a time.
+  // board marks a board page's settle: the board's frame runs between this
+  // measurement and the write and may move the board by its center
+  // anchor's shift, so a board-owned scroller holds even an unmoved row,
+  // and its write is an unforced set: the board writes nothing when its
+  // frame already put the scroll at the row's place (the center entry
+  // moved exactly as far as this row).
   var holdOwed = new Map();
-  function rangeHold(anchor, top, scroller) {
+  function rangeHold(anchor, top, scroller, board) {
     var d = anchor.isConnected ? anchor.getBoundingClientRect().top - top : 0, doc = document.scrollingElement || document.documentElement, s;
-    if (!(Math.abs(d) >= 0.5) && !holdOwed.size) return null;
+    if (!(Math.abs(d) >= 0.5) && !holdOwed.size && !board) return null;
     if (scroller && scroller.scrollHeight > scroller.clientHeight) {
       s = scroller;
     } else {
@@ -912,14 +921,15 @@
         if (s.scrollHeight > s.clientHeight && /auto|scroll|overlay/.test(window.getComputedStyle(s).overflowY)) break;
       s = s || doc;
     }
-    if (!(Math.abs(d) >= 0.5) && !holdOwed.has(s)) return null;
-    var to = s.scrollTop + d, mark = {}, b = window.WsBoardScroll, owner = !!(b && b.owns && b.owns(s) && b.set);
+    var b = window.WsBoardScroll, owner = !!(b && b.owns && b.owns(s) && b.set);
+    if (!(Math.abs(d) >= 0.5) && !holdOwed.has(s) && !(board && owner)) return null;
+    var to = s.scrollTop + d, mark = {};
     holdOwed.set(s, mark);
     // cancel() drops a hold its caller skips (a landing took the place).
     function cancel() { if (holdOwed.get(s) === mark) holdOwed.delete(s); }
     var write = function () {
       cancel();
-      if (owner) b.set(to, 'geometry', { force: true });
+      if (owner) b.set(to, 'geometry', { force: !board });
       else s.scrollTop = to;
     };
     write.cancel = cancel;
