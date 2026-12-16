@@ -70,7 +70,7 @@ func (p *EphemeralPool) probeSummaryWindow(ctx context.Context, spec AcquireSpec
 	// (including implicit default admission) and bound even a blocked Send.
 	_, err = p.Execute(ctx, EphemeralRequest{
 		Acquire:              spec,
-		Prompt:               "Reply with {} only.",
+		Prompt:               "Reply with OK only.",
 		Attribution:          EphemeralAttribution{Role: "compaction-window-probe"},
 		ResponseStartTimeout: summaryProbeTimeout,
 	})

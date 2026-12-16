@@ -36,14 +36,24 @@ func summaryFoldBudget(passes int, responseStart, inference time.Duration) time.
 type summarySnapshotFields struct {
 	PriorSummary *wscompact.SummarySnapshot `json:"prior_summary,omitempty"`
 	Task         any                        `json:"task"` // External worker task string or werkSummaryTask.
-	State        string                     `json:"state"`
+	State        string                     `json:"state,omitempty"`
 	HeldMail     *string                    `json:"held_mail,omitempty"`
 }
 
 type summaryFoldInput struct {
-	Snapshot           summarySnapshotFields
+	Snapshot           summarySnapshotFields // Final projection, including the current prior.
+	InitialTask        string                // Worker task without a later instruction, when different.
 	Delta              *wscompact.FoldInput
 	Seed, Hint, Secret string
+}
+
+func (in summaryFoldInput) intermediateSnapshot() summarySnapshotFields {
+	s := in.Snapshot
+	s.State = ""
+	if in.InitialTask != "" {
+		s.Task = in.InitialTask
+	}
+	return s
 }
 
 // The external task has an additional local frame outside the shared set.
@@ -133,15 +143,20 @@ func (in summaryFoldInput) next(start, completed, tokens, overhead, deltaCap int
 		return in.Delta.Next(start, budget)
 	}
 
-	// Measure intermediate windows independently of the hint. Even the
-	// shorter final mode label must not change their preview threshold.
+	// Final-only state, task updates and hints must not lower the intermediate
+	// preview threshold. Reject impossible final content even if a smaller
+	// intermediate snapshot would allow the first pass to run.
+	finalFixed := final + len(finalOpen)
+	if in.Delta.Len() > 0 && allowance(finalFixed) == 0 &&
+		allowance(in.minimumFinalBytes(overhead)+len(finalOpen)) == 0 {
+		return summaryFoldWindow{}, false
+	}
 	fixed := intermediate
 	var w wscompact.FoldWindow
 	var ok bool
 	// A shorter final label can fit a suffix that intermediate framing splits.
 	// Measure that candidate first, without rendering a discarded split. Keep
 	// intermediate preview thresholds when the suffix still needs more passes.
-	finalFixed := final + len(finalOpen)
 	if allowance(finalFixed) > allowance(intermediate) {
 		w, ok = in.Delta.NextSingle(start, allowance(finalFixed))
 		if ok {
@@ -153,8 +168,8 @@ func (in summaryFoldInput) next(start, completed, tokens, overhead, deltaCap int
 	}
 	if !ok || (w.End == in.Delta.Len() && fixed != finalFixed) {
 		// The final frame may fit by a few bytes even if the intermediate
-		// frame did not. A long hint can instead split the suffix again.
-		fixed = final + len(finalOpen)
+		// frame did not. Final-only fields can instead split the suffix again.
+		fixed = finalFixed
 		w, ok = plan(fixed)
 		if !ok {
 			return summaryFoldWindow{}, false
@@ -168,9 +183,9 @@ func (in summaryFoldInput) next(start, completed, tokens, overhead, deltaCap int
 		}
 	}
 
-	open, hint := finalOpen, in.Hint
+	open, snapshot, hint := finalOpen, in.Snapshot, in.Hint
 	if w.End < in.Delta.Len() {
-		hint = ""
+		snapshot, hint = in.intermediateSnapshot(), ""
 		open = foldWindowOpen(index, completed+w.Windows, false)
 		// Only totals beyond the pass cap can need more than one digit.
 		// Each replan here strictly increases the reserved header length.
@@ -187,7 +202,7 @@ func (in summaryFoldInput) next(start, completed, tokens, overhead, deltaCap int
 	if len(w.Stream) > wscompact.MaxFoldInputBytes-fixed {
 		return summaryFoldWindow{}, false
 	}
-	body := wscompact.SummaryInput(in.Snapshot, hint, in.Seed+w.Stream)
+	body := wscompact.SummaryInput(snapshot, hint, in.Seed+w.Stream)
 	prompt := open + body + foldWindowClose
 	if foldInputBytes(overhead, len(prompt), len(summaryRepairSuffix)) != fixed+len(w.Stream) {
 		return summaryFoldWindow{}, false
