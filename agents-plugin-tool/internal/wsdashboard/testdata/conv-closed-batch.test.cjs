@@ -11,7 +11,7 @@ function fixture() {
     let tree=r;while(tree.parentNode)tree=tree.parentNode;
     return Array.from(tree.querySelectorAll(s)).filter(n=>n!==r&&r.contains(n));
   };
-  Object.assign(c,{window:h.window,doc:h.document,boardSwapGen:0,rid:'r',boardPaged:{},boardSeen:{},
+  Object.assign(c,{window:h.window,doc:h.document,boardSwapGen:0,rid:'r',boardPaged:{},boardLone:{},boardSeen:{},
     q,boardQ:s=>q(s),frag:html=>h.parse(html),requestAnimationFrame:fn=>frames.push(fn),
     fetch:()=>new Promise(resolve=>requests.push(resolve)),boardKeep:()=>{calls.push('keep');return {h:{apply(){calls.push('apply');}}};},
     topicKey:n=>n.matches('section.topic[data-topic]')?n.getAttribute('data-topic'):null,
@@ -131,4 +131,35 @@ test('replacement unloaded jump waits for cancelled loader with one persistent c
     f.step();await flush();
     assert.deepEqual(navigated,['e2']);
   }
+});
+
+test('bridge selects a single closed topic beyond cap without paging or moving cursor', async () => {
+  const f = fixture(), c = f.c, holds = new Set(), focus = [];
+  let releaseCount = 0;
+  Object.assign(c, {AbortController, effectJumpEpoch:0, live:false, tkApi:null,
+    sessionCurrent:() => () => true, cancelBoardJump() {}, onSessionReset() {},
+    region:() => f.board, toast: key => assert.fail(key), wsT:key => key,
+    boardTopicFetch:async name => ({name,html:topic(name)}),
+    boardStubTarget:async name => f.q('section.topic[data-topic]').find(n => n.getAttribute('data-topic') === name)
+  });
+  f.h.window.WsBoardVirtual = {holdTarget(name) {
+    holds.add(name); return () => {holds.delete(name); releaseCount++;};
+  }};
+  f.h.window.WsCards.unfoldTopic = () => {};
+  f.h.window.wbHistory = {seekPalette:async (owner,row,opts) => {
+    assert.equal(owner.getAttribute('data-topic'),'past-cap');
+    assert.equal(opts.origin,'click');
+    assert.ok(holds.has('past-cap'));
+    return {setAttribute() {},focus() {focus.push(row.entry);}};
+  }};
+  const {readAssetSource} = require('./asset-source.cjs');
+  const source = readAssetSource('wsdashboard','dashboard-tracker-palette.js');
+  vm.runInContext(source.slice(source.indexOf('  function paletteText('),source.indexOf('  function tkMount(')), c);
+  await f.h.window.WsBoardPaletteBridge.pick({kind:'board-entry',topic:'past-cap',entry:'e7657'}, {origin:'click'});
+  assert.deepEqual(focus,['e7657']);
+  assert.equal(f.requests.length,0, 'no closed-page traversal');
+  assert.equal(f.q('section.topic').length,2, 'exactly one owner added');
+  assert.equal(f.btn.getAttribute('data-closed-next'),'30');
+  assert.equal(c.boardLone['past-cap'],true);
+  assert.equal(releaseCount,1); assert.equal(holds.size,0);
 });

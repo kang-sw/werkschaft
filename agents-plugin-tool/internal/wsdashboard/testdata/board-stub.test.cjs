@@ -446,18 +446,18 @@ test('a stream update to a stub is never dropped: far stubs stash it, and the fi
   assert.equal(w.ctx.boardStubInstall([{ name: 't9', hash: 'v1', html: '<x>' }]), 0);
 });
 
-test('search fills stubs first so their bodies are searchable; jumps wait on the fill', async () => {
+test('ordinary jumps still share the bounded stub fill', async () => {
   const w = world(names, 6);
   assert.equal(w.ctx.WsBoardVirtual.searchRoots('t7').length, 0, 'a stub has no body to search');
   const wait = w.ctx.boardStubWait();
   assert.ok(wait && typeof wait.then === 'function');
-  const searched = w.ctx.WsBoardVirtual.hydrateLazySearch();
+  const searched = w.ctx.boardStubWait();
   assert.equal(w.calls.fetches.length, 1, 'search and jump share one fill');
   assert.equal(await searched, 4);
   assert.equal(await wait, 4);
   assert.equal(w.ctx.WsBoardVirtual.searchRoots('t7').length, 1, 'filled stub body is a search root');
   assert.equal(w.ctx.boardStubWait(), null, 'no stub left: jumps do not wait');
-  assert.equal(await w.ctx.WsBoardVirtual.hydrateLazySearch(), 0);
+  assert.equal(w.ctx.boardStubWait(), null);
   // An id inside a filled far stub's body hydrates it for a jump.
   assert.equal(w.ctx.virtualHydrateForTarget('item-t9'), true);
   assert.equal(collapsed(w.nodes[9]), false);
@@ -610,30 +610,17 @@ test('a queued stub scrolled near or asked for installs at once without waiting 
   w.runFrame(); // stale frame finds nothing left to do
 });
 
-test('search flushes queued stubs incrementally so their bodies are searchable', async () => {
+test('selected queued stub mounts without draining unrelated queued bodies', async () => {
   const w = world(many(30), 4, { raf: true, parseMs: 2 });
-  w.markNear(1);
-  w.runTimers();
-  await flush();
-  assert.ok(stubsLeft(w) > 0);
-  assert.equal(w.ctx.WsBoardVirtual.searchRoots('t28').length, 0, 'a far stub has no body to search');
-  w.ctx.WsBoardVirtual.beginSearch();
-  const pending = w.ctx.WsBoardVirtual.hydrateLazySearch();
-  assert.equal(w.board.getAttribute('aria-busy'), 'true', 'loading feedback sets aria-busy while hydrating');
-  assert.ok(w.board.hasAttribute('data-wb-stub-loading'), 'loading feedback sets data-wb-stub-loading');
-  let rounds = 0;
-  let settled = false;
-  pending.then(() => { settled = true; });
-  while (!settled && rounds++ < 50) await flush();
-  const n = await pending;
-  assert.ok(n > 0);
-  assert.ok(rounds >= 2, `search flush yields across multiple slices (${rounds})`);
-  assert.equal(w.board.hasAttribute('aria-busy'), false, 'loading feedback clears on completion');
-  assert.equal(w.board.hasAttribute('data-wb-stub-loading'), false, 'data-wb-stub-loading clears on completion');
-  assert.equal(w.ctx.WsBoardVirtual.searchRoots('t28').length, 1);
-  w.ctx.WsBoardVirtual.endSearch();
-  assert.ok(w.ctx.virtualStore.size <= 20);
-  assert.ok(w.calls.fetches.length >= 2 && w.calls.fetches.length <= 3, 'search fetches remaining stubs in bounded batches');
+  w.markNear(1); w.runTimers(); await flush();
+  const before = stubsLeft(w);
+  w.ctx.boardQ = s => w.board.querySelectorAll(s);
+  const release = w.ctx.WsBoardVirtual.holdTarget('t9');
+  const owner = await w.ctx.boardStubTarget('t9', {cancelled:false});
+  assert.equal(owner, w.nodes[9]);
+  assert.equal(stub(owner) || collapsed(owner), false);
+  assert.ok(stubsLeft(w) >= before - 1, 'only selected queued body installs synchronously');
+  release();
 });
 
 test('a stream update to a queued stub wins over its stale queued body', async () => {
@@ -694,7 +681,7 @@ test('the shell frame src carries the saved board anchor as &anchor=, and nothin
   const els = [];
   const ctx2 = vm.createContext({
     window: { WsShell: { pagePath: () => '/s/abc', cacheLimit: 1, src: context.src, srcAnchor: context.srcAnchor } },
-    location: { hash: '' }, shFrames: [], shOn: null, shWant: null, shIndex: 0, doc: { title: 't', createElement: () => { const el = {}; els.push(el); return el; } },
+    rid: 'abc', location: { hash: '' }, shFrames: [], shOn: null, shWant: null, shIndex: 0, doc: { title: 't', createElement: () => { const el = {}; els.push(el); return el; } },
     shPush() {}, shHistoryIndex: () => 0, shCompanionTarget() {}, shDrop() {}, shAdd: (el, f) => ({ el, f }),
     $: () => ({ appendChild() {} }), shNative() {}, shRid() {}, shHead() {}, shLayout() {}, shScroll() {},
   });
@@ -961,77 +948,88 @@ for (const [destination, entryIds] of [[0,false], [64,false], [64,true], [999,fa
   assert.equal(c.boardJump.attempt.stubPending, 0);
 });
 
-for (const historyFetch of [false, true]) test('palette drains over 128 evictions; history=' + historyFetch, async () => {
-  const all = Array.from({length: 170}, (_, i) => `palette${i}`);
-  const w = world(all, 160, {paletteTerms:true}), c = w.ctx;
-  for (const n of w.nodes.slice(0, 160)) c.virtualCollapse(n);
-  assert.ok(c.virtualEvictedMeta.has('palette3'), 'selected hit starts LRU-evicted');
-  assert.ok(stub(w.nodes[169]), 'fixture also includes server stubs');
-  const palette = readAssetSource('wsdashboard', 'dashboard-tracker-palette.js');
+function bridge(w) {
+  const c = w.ctx, resets = [], hidden = [];
   c.boardQ = s => w.board.querySelectorAll(s);
   c.q = (s, root) => root ? root.querySelectorAll(s) : [];
-  c.framed = false;
-  c.root = w.board;
-  c.wbHistoryFetch = historyFetch;
-  vm.runInContext(palette.slice(palette.indexOf('  function paletteText('), palette.indexOf('  function tkMount(')), c);
-  c.WsBoardPaletteBridge.beginSearch?.();
-  c.WsBoardPaletteBridge.beginSearch?.();
-  const rows = await c.WsBoardPaletteBridge.hydrate();
-  const batches = w.calls.fetches.map(url => new URL(url, 'http://x').searchParams.getAll('name'));
-  assert.ok(batches.length >= 3, 'search reaches beyond two batches');
-  assert.ok(batches.every(names => names.length <= 12), 'requests stay bounded');
-  assert.equal(new Set(batches.flat()).size, batches.flat().length, 'each body fetched once');
-  for (const name of all) {
-    assert.ok(rows.some(r => r.kind === 'board-body' && r.title === `body-${name}`), `body row ${name}`);
-    assert.ok(rows.some(r => r.kind === 'board-entry' && r.title === `entry-${name}`), `entry row ${name}`);
-  }
-  assert.ok(c.virtualStore.size > 20);
-  // The modal restores focus before picking, but must keep the detached hit
-  // until palettePick hydrates it; reclaiming first would turn it into a stub.
-  const modal = fs.readFileSync(path.join(__dirname, '../../../frontend/src/command-modal.ts'), 'utf8');
-  vm.runInContext(func(modal, 'executeBoardPick').replace('row: BoardIndexRow', 'row').replace('): void', ')'), c);
-  const selected = rows.find(r => r.kind === 'board-entry' && r.topic === 'palette3');
-  assert.ok(c.virtualEvictedMeta.has('palette3') === false);
-  assert.ok(collapsed(w.nodes[3]));
-  c.paletteSearchBridge = c.WsBoardPaletteBridge;
-  c.activeSessionWin = c;
-  let closed = false, landed = null;
-  c.close = () => { closed = true; c.paletteSearchBridge?.endSearch(); };
+  c.framed = false; c.root = w.board;
+  c.onSessionReset = fn => resets.push(fn);
+  c.addEventListener = (name, fn) => { if (name === 'pagehide') hidden.push(fn); };
+  c.AbortController = AbortController;
+  c.sessionCurrent = () => { const id = c.rid; return () => c.rid === id; };
+  c.cancelBoardJump = () => {}; c.go = () => {};
+  c.effectJumpEpoch = 0; c.live = false; c.tkApi = null;
+  c.wsT = key => key; c.notices = []; c.toast = text => c.notices.push(text);
+  c.chipList = () => []; c.topicNoteEntries = () => [];
+  c.doc.body.classList = { contains: () => false };
   c.WsCards.unfoldTopic = () => {};
-  c.WsBoardAnchor = {hydrate:c.virtualHydrate};
-  c.live = false;
-  c.wbHistory.loadTarget = (owner, id, prepare) => {
-    assert.equal(closed, true, 'modal restores focus before navigation');
-    const hit = owner.querySelector(`#${id}`);
-    if (hit) { prepare(); hit.focus = () => { landed = id; }; }
-    return hit;
-  };
-  c.executeBoardPick(selected);
-  assert.equal(landed, selected.entry, 'real palettePick lands on the formerly evicted entry');
-  assert.ok(c.virtualStore.size <= 20, 'pick releases suspension after hydration');
-  c.WsBoardPaletteBridge.endSearch();
-  c.WsBoardPaletteBridge.endSearch();
-  assert.ok(c.virtualStore.size <= 20);
+  c.loadClosedTopic = () => Promise.resolve(true);
+  const palette = readAssetSource('wsdashboard', 'dashboard-tracker-palette.js');
+  vm.runInContext(palette.slice(palette.indexOf('  function paletteText('), palette.indexOf('  function tkMount(')), c);
+  return { api: c.WsBoardPaletteBridge, reset() { resets.forEach(fn => fn()); }, hide() { hidden.forEach(fn => fn()); } };
+}
+for (const origin of ['click', 'keyboard']) test('palette picks one of 170 evicted topics after close: ' + origin, async () => {
+  const all = Array.from({length:170}, (_, i) => 'palette'+i);
+  const w = world(all, 160, {paletteTerms:true}), c = w.ctx;
+  for (const n of w.nodes.slice(0,160)) c.virtualCollapse(n);
+  assert.ok(c.virtualEvictedMeta.has('palette3'));
+  const {api} = bridge(w);
   const before = w.calls.fetches.length;
-  w.runTimers(); await flush();
-  await c.boardStubLoadAll(); await flush();
-  assert.equal(w.calls.fetches.length, before, 'idle prefetch never reloads evictions');
-  const evicted = w.nodes.find(n => stub(n));
-  assert.ok(evicted);
-  c.virtualHydrate(evicted);
-  await flush();
-  const name = evicted.getAttribute('data-topic');
-  c.WsBoardVirtual.hydrateForTarget(`entry-${name}`);
-  assert.ok(w.board.querySelector(`#entry-${name}`), 'jump target lands after demand fetch, even if reconciliation collapsed it again');
-  c.WsBoardVirtual.beginSearch();
-  c.virtualReset();
-  for (const n of w.nodes) {
-    n.removeAttribute('data-wb-virtual');
-    if (n.children.length === 1) n.appendChild(makeEl('div'));
-    c.virtualCollapse(n);
-  }
-  const inUse = w.nodes.filter(n => c.virtualIsNearNode(n) || c.stubSt().want.has(c.topicKey(n))).length;
-  assert.ok(c.virtualStore.size <= 20 + inUse, 'reset ends search suspension; in-use bodies have a separate allowance');
+  const size = c.virtualStore.size;
+  assert.deepEqual(Array.from(api.rows()), []);
+  assert.equal(w.calls.fetches.length, before, 'opening local rows never hydrates board corpus');
+  assert.equal(c.virtualStore.size, size);
+  let landed, closed = false;
+  c.wbHistory.seekPalette = async (owner, row, opts) => {
+    assert.equal(closed, true, 'selection survives modal close');
+    assert.equal(owner, w.nodes[3]);
+    assert.equal(stub(owner) || collapsed(owner), false, 'owner mounts before history seek');
+    assert.equal(opts.origin, origin);
+    assert.equal(row.entry, 'e7657', 'exact historical identity passes unchanged');
+    assert.equal(row.panel, 'p12');
+    assert.equal(opts.current(), true);
+    return {setAttribute() {}, focus() { landed = row.entry; }};
+  };
+  closed = true;
+  await api.pick({kind:'board-entry',topic:'palette3',entry:'e7657',panel:'p12'}, {origin});
+  assert.equal(landed, 'e7657');
+  const requested = w.calls.fetches.slice(before).flatMap(url => new URL(url,'http://x').searchParams.getAll('name'));
+  assert.deepEqual(requested, ['palette3'], 'only the selected owner is fetched');
+  assert.ok(c.virtualStore.size <= 20);
+  assert.equal(c.virtualTargets.size, 0, 'successful pick releases scoped hold');
+});
+
+for (const stop of ['reset', 'hide', 'newer', 'session']) test('pending palette owner cancels immediately: ' + stop, async () => {
+  const w = world(names, 6), c = w.ctx, b = bridge(w);
+  let finish, entered;
+  const started = new Promise(resolve => { entered = resolve; });
+  const delayed = new Promise(resolve => { finish = resolve; });
+  let nav;
+  c.boardStubTarget = (name, attempt) => {
+    if (name !== 't9') return Promise.resolve(w.nodes[1]);
+    nav = attempt; entered(); return delayed;
+  };
+  c.wbHistory.navigate = () => {};
+  c.wbHistory.seekPalette = () => assert.fail('cancelled pick must not land');
+  const pending = b.api.pick({kind:'board-entry',topic:'t9',entry:'e9'});
+  await started;
+  assert.ok(c.virtualTargets.has('t9'));
+  if (stop === 'reset') b.reset();
+  if (stop === 'hide') b.hide();
+  if (stop === 'newer') await b.api.pick({kind:'board-topic',topic:'t1'}, {keep:true});
+  if (stop === 'session') { c.rid = 'other'; b.reset(); }
+  assert.equal(nav.controller.signal.aborted, true);
+  assert.equal(c.virtualTargets.size, 0, 'hold released before async owner settles');
+  finish(w.nodes[9]); await pending;
+  assert.deepEqual(Array.from(c.notices), [], 'cancel has no unavailable notice');
+});
+
+test('palette unavailable target releases hold and reports missing owner', async () => {
+  const w = world(names, 6), c = w.ctx, {api} = bridge(w);
+  c.boardStubTarget = () => Promise.resolve(null);
+  await api.pick({kind:'board-entry',topic:'t9',entry:'e9'});
+  assert.deepEqual(Array.from(c.notices), ['js.whiteboard.jump.missing']);
+  assert.equal(c.virtualTargets.size, 0);
 });
 
 test('stubSettleSlice budgets per-topic virtualHydrate work and coalesces full reconciliation until drained', async () => {
@@ -1533,4 +1531,12 @@ test('boardStubWait batch preserves wanted bypass when ceiling is exhausted', as
   assert.equal(stub(wanted) || collapsed(wanted), false, 'wanted target in boardStubWait settles hydrated');
   assert.equal(wanted.hasAttribute('data-wb-residency-paused'), false);
   assert.equal(c.stubSt().want.has('t4'), false, 'st.want cleared after boardStubWait');
+});
+
+test('palette unavailable historical entry reports itemmissing and releases hold', async () => {
+  const w = world(names, 6), c = w.ctx, {api} = bridge(w);
+  c.wbHistory.seekPalette = async () => null;
+  await api.pick({kind:'board-entry',topic:'t1',entry:'e999'});
+  assert.deepEqual(Array.from(c.notices), ['js.whiteboard.jump.itemmissing']);
+  assert.equal(c.virtualTargets.size, 0);
 });
