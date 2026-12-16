@@ -498,17 +498,7 @@
       "registered_at": "2026-12-16T05:45:02Z"
     },
     "261216-bug-sweep27-ticketmap-camera-and-cold-keychain-owner": {
-      "registered_at": "2026-12-16T02:40:37Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-16T03:11:18Z",
-        "impl": {
-          "branch": "impl/develop/usual-fifty-lung"
-        }
-      }
+      "registered_at": "2026-12-16T02:40:37Z"
     },
     "261216-bug-wsconfig-ram-snapshot-alias-invalidation": {
       "registered_at": "2026-12-15T23:08:47Z",
