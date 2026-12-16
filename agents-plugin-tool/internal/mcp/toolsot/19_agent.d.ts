@@ -2,10 +2,11 @@
 declare namespace ws {
   namespace agent {
     /**
-     * Spawn a child. Read-only blocks commits and ticket changes. Turn reports arrive by mail; end your turn to receive them. Mail steers running turns where supported; wakes idle children.
+     * Spawn as a lead or forwarding worker. Read-only children cannot commit or edit tickets. End your turn for completion mail. Mail steers supported turns and wakes idle children.
      * @returnsGo wsagent.AgentSpawnResult
+     * @catalogReturn auto
      * @tier 1
-     * @brief Spawn within your authority; turn-end reports; mailbox.send to follow up.
+     * @brief Spawn within your authority. Completion by mail. Follow up with mailbox.send.
      */
     function spawn(args: {
       /**
@@ -17,11 +18,11 @@ declare namespace ws {
        */
       prompt: string;
       /**
-       * Tier from agent.tiers: role:size, bundle, <harness>.<size> or @lead.<size>. Bare sizes may be refused.
+       * agent.tiers lists role:size, bundles, <harness>.<size> and @lead.<size>. Bare sizes may fail.
        */
       tier: string;
       /**
-       * Capped at your level.
+       * At most your level.
        */
       authority: "read-only" | "workdir-write" | "full";
       /**
@@ -33,19 +34,19 @@ declare namespace ws {
        */
       format?: string;
       /**
-       * User-facing label; workflow.lang or prompt line.
+       * Display label in workflow.lang or prompt line.
        */
       label?: string;
       /**
-       * Append to system prompt; excludes system_prompt_path.
+       * Append to system prompt. Excludes system_prompt_path.
        */
       system_prompt?: string;
       /**
-       * File to append; absolute or relative to session root. Excludes system_prompt.
+       * Append file (absolute or relative to session root). Excludes system_prompt.
        */
       system_prompt_path?: string;
       /**
-       * Acquired worktree as cwd+root; child key; root-relative; excludes cwd.
+       * Acquired worktree as cwd/root with child key. Root-relative. Excludes cwd.
        */
       worktree?: string;
     }): Record<string, unknown>;
@@ -55,10 +56,11 @@ declare namespace ws {
 declare namespace ws {
   namespace agent {
     /**
-     * Spawn a child with an in-memory playbook and one session key. Use playbook.render for sublead playbooks.
+     * Requires a lead or forwarding worker. Spawn from an in-memory playbook with one session key. Use playbook.render for sublead playbooks.
      * @returnsGo wsagent.AgentSpawnResult
+     * @catalogReturn auto
      * @tier 1
-     * @brief Spawn in-memory; sublead playbooks: playbook.render.
+     * @brief Spawn in memory. Use playbook.render for subleads.
      */
     function spawn_playbook(args: {
       /**
@@ -86,7 +88,7 @@ declare namespace ws {
        */
       format?: string;
       /**
-       * User-facing label; workflow.lang or prompt line.
+       * Display label in workflow.lang or prompt line.
        */
       label?: string;
       /**
@@ -100,8 +102,9 @@ declare namespace ws {
 declare namespace ws {
   namespace agent {
     /**
-     * Interrupt a direct child's running turn. The child stays; unconsumed messages return to you, and its next message starts a new turn. Refuses an address you did not spawn directly. Text by default; format=json for structured output.
+     * Requires a lead or forwarding worker. Interrupt only a direct child. Unconsumed messages return to you. The child stays and its next message starts a new turn. Direct MCP defaults to text.
      * @returnsGo wsagent.AgentInterruptResult
+     * @catalogReturn auto
      * @tier 1
      * @brief Interrupt a direct child's running turn.
      */
@@ -125,10 +128,40 @@ declare namespace ws {
 declare namespace ws {
   namespace agent {
     /**
-     * List active direct children, up to 10 recent inactive names, and counts for the rest. Send follow-ups with mailbox.send to the child's address.
-     * @returnShape ({ address: string; label?: string; tier: string; authority?: string; state: string; model?: string; effort?: string; cwd?: string; held?: number; error?: string; created_at: string; activity?: { last_active_at?: string; awaiting_report?: boolean; settled_interrupt_error?: boolean; }; grants?: ({ id: string; by: string; at: string; paths?: ({ path: string; access: string; })[]; commands?: (string)[]; authority?: string; applied?: boolean; note?: string; native?: string; })[]; subtree_grants?: ({ address: string; label?: string; grant_id: string; by: string; summary?: string; })[]; subtree_grants_more?: number; active_exec_jobs?: number; })[] | { active: ({ address: string; label?: string; tier: string; authority?: string; state: string; model?: string; effort?: string; cwd?: string; held?: number; error?: string; created_at: string; activity?: { last_active_at?: string; awaiting_report?: boolean; settled_interrupt_error?: boolean; }; grants?: ({ id: string; by: string; at: string; paths?: ({ path: string; access: string; })[]; commands?: (string)[]; authority?: string; applied?: boolean; note?: string; native?: string; })[]; subtree_grants?: ({ address: string; label?: string; grant_id: string; by: string; summary?: string; })[]; subtree_grants_more?: number; active_exec_jobs?: number; })[]; recent_inactive: { address: string; label?: string }[]; omitted_by_state?: Record<string, number>; unknown_activity?: number; hint?: string }
+     * Requires a lead or forwarding worker. List direct children. The summary includes active children, up to 10 recent inactive names and counts for the rest. Follow up with mailbox.send to the child address.
+     * @returnShape AgentChild[] | { active: AgentChild[]; recent_inactive: { address: string; label?: string }[]; omitted_by_state?: Record<string, number>; unknown_activity?: number; hint?: string };
+     *
+     * type AgentChild = {
+     *   address: string;
+     *   label?: string;
+     *   tier: string;
+     *   authority?: string;
+     *   state: string;
+     *   model?: string;
+     *   effort?: string;
+     *   cwd?: string;
+     *   held?: number;
+     *   error?: string;
+     *   created_at: string;
+     *   activity?: { last_active_at?: string; awaiting_report?: boolean; settled_interrupt_error?: boolean; };
+     *   grants?: {
+     *     id: string;
+     *     by: string;
+     *     at: string;
+     *     paths?: { path: string; access: string; }[];
+     *     commands?: string[];
+     *     authority?: string;
+     *     applied?: boolean;
+     *     note?: string;
+     *     native?: string;
+     *   }[];
+     *   subtree_grants?: { address: string; label?: string; grant_id: string; by: string; summary?: string; }[];
+     *   subtree_grants_more?: number;
+     *   active_exec_jobs?: number;
+     * };
+     * @catalogReturn { address: string; state: string; label?: string }[] | { active: { address: string; state: string; label?: string }[]; recent_inactive: { address: string; label?: string }[] }
      * @tier 1
-     * @brief List active direct children, up to 10 recent inactive names, and counts for the rest.
+     * @brief List active children, up to 10 recent inactive names and counts for the rest.
      */
     function list(args: {
       /**
@@ -136,11 +169,11 @@ declare namespace ws {
        */
       session_key: string;
       /**
-       * "json" for the full array. Set full=false for a compact JSON summary.
+       * In ws/do, omitted or blank format injects JSON and sets full=false unless supplied. Explicit "json" defaults to the full array, including on direct MCP. Direct MCP defaults to text.
        */
       format?: string;
       /**
-       * Include all child details when true.
+       * Use full=true for all children or full=false for a compact summary even with explicit JSON.
        */
       full?: boolean;
     }): Record<string, unknown>[] | Record<string, unknown>;
@@ -150,10 +183,10 @@ declare namespace ws {
 declare namespace ws {
   namespace agent {
     /**
-     * Discover role tiers, bundles, aliases, bare tiers, and explicit <harness>.<size> / @lead.<size> for agent.spawn. Bare sizes may be rejected by agent.reject_bare_spawn_tier. Unavailable routes say why. Text by default; format=json for structured output.
+     * Requires a lead or forwarding worker. Find agent.spawn role tiers, bundles, aliases and explicit <harness>.<size> or @lead.<size>. agent.reject_bare_spawn_tier can bar bare sizes. Unavailable routes explain why. Direct MCP defaults to text.
      * @returnsGo wsagent.AgentTiers
      * @tier 2
-     * @brief Discover role tiers, bundles, bare tiers, and explicit <harness>.<size> / @lead.<size>.
+     * @brief Find role, bundle, bare and explicit <harness>.<size> or @lead.<size> tiers.
      */
     function tiers(args: {
       /**
@@ -171,10 +204,10 @@ declare namespace ws {
 declare namespace ws {
   namespace agent {
     /**
-     * [Deprecated] Use agent.spawn or agent.spawn_playbook instead. Launch children in one call with ordered per-item results. Collect to hold and deliver the group's mail together (use timeout_sec for interactive children); mode "turn_done" is a deprecated alias for "any_mail".
+     * [Deprecated] Requires a lead or forwarding worker. Use agent.spawn or agent.spawn_playbook instead. Launch children with ordered results. Collect holds group mail for joint delivery. Set timeout_sec for interactive children.
      * @returnsGo wsagent.AgentBatchResult
      * @tier 2
-     * @brief [Deprecated] Use agent.spawn / agent.spawn_playbook instead. Launch an ordered batch; collect waits on mail.
+     * @brief [Deprecated] Ordered batch with mail collection. Use agent.spawn or agent.spawn_playbook.
      */
     function spawn_batch(args: {
       /**
@@ -182,6 +215,7 @@ declare namespace ws {
        */
       session_key: string;
       /**
+       * Child requests in result order.
        * @minItems 1
        * @itemDescription Use agent.spawn_playbook arguments when playbook is present, else agent.spawn arguments. Omit session_key and format.
        */
@@ -206,10 +240,10 @@ declare namespace ws {
 declare namespace ws {
   namespace agent {
     /**
-     * [Deprecated] Use agent.spawn or agent.spawn_playbook instead; child reports arrive directly by mail. Release your active collection and deliver held messages together.
+     * [Deprecated] Requires a lead or forwarding worker. Release your active collection and deliver held messages together. Use agent.spawn or agent.spawn_playbook instead for direct reports by mail.
      * @returnShape { id: string }
      * @tier 2
-     * @brief [Deprecated] Use agent.spawn / agent.spawn_playbook instead. Release a collection's held reports using the id returned by agent.spawn_batch.
+     * @brief [Deprecated] Release held mail. Prefer agent.spawn or agent.spawn_playbook.
      */
     function collection_release(args: {
       /**
@@ -228,12 +262,13 @@ declare namespace ws {
 declare namespace ws {
   namespace agent {
     /**
-     * Give an owned descendant an exception within your reach. Paths and commands apply to ws tools immediately; authority and native widening apply at its next idle restart. Text by default; format=json for structured output.
+     * Requires a lead or forwarding worker with workdir-write or full. Add paths, commands or authority to existing grants on a descendant within your reach. Paths and commands apply to ws tools immediately. Authority and native access expand at the next idle restart. Direct MCP defaults to text.
      * @returnsGo wsagent.AgentGrantResult
      * @tier 2
-     * @brief Grant a descendant extra paths, read-only commands or authority within your reach.
+     * @brief Grant a descendant paths, read-only commands or authority within your reach.
      */
     function grant(args: {
+      /** Your ws session key. */
       session_key: string;
       /** Descendant address from agent.spawn or agent.list, including subtree rows. */
       address: string;
@@ -245,24 +280,29 @@ declare namespace ws {
        * @maxItems 16
        */
       extra_commands?: Array<string>;
-      /** workdir-write or full; capped at your level and its parent's. */
+      /** Raise to workdir-write or full, capped at your level and the parent's. Empty string leaves authority unset with paths or commands. */
       authority?: string;
       /** Reason shown to the descendant and kept in audit history. */
       note?: string;
+      /** "json" for structured output. */
       format?: string;
     }): Record<string, unknown>;
     /**
-     * Revoke a grant you or a session below you made on a descendant. Ws tools narrow immediately; native narrowing restarts at its next turn boundary. Text by default; format=json for structured output.
+     * Requires a lead or forwarding worker with workdir-write or full. Revoke only grants issued by you or your descendants. Revocation applies to ws tools immediately. Native narrowing restarts at the next turn boundary. Direct MCP defaults to text.
      * @tier 2
-     * @brief Revoke one grant by id, or all grants, from a descendant.
+     * @brief Revoke one or all grants from a descendant.
      * @returnsGo wsagent.AgentRevokeResult
      */
     function revoke(args: {
+      /** Your ws session key. */
       session_key: string;
+      /** Descendant address from agent.spawn or agent.list. */
       address: string;
       /** Grant id from agent.grant or agent.list. Exactly one of grant_id or all. */
       grant_id?: string;
+      /** Revoke every active grant or fail if any is outside your scope. JSON revoked lists all removed IDs. Excludes grant_id. */
       all?: boolean;
+      /** "json" for structured output. */
       format?: string;
     }): Record<string, unknown>;
   }
