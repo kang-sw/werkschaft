@@ -524,7 +524,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-16T05:15:48Z"
+        "touched_at": "2026-12-16T05:16:34Z",
+        "impl": {
+          "branch": "impl/develop/deny-fling-arose"
+        }
       }
     },
     "261216-feat-ci-flaky-test-auto-retry": {
