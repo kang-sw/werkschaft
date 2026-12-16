@@ -1238,6 +1238,50 @@ func TestDocOverviewQueryMatchesWireDescFullProse(t *testing.T) {
 	}
 }
 
+// Parameter and return details are only visible after finding the tool.
+func TestDocCapabilityKeywords(t *testing.T) {
+	setupMailboxTestEnv(t)
+	t.Setenv(envAllowedTools, "")
+	root := t.TempDir()
+	s := newCallTestServer(root)
+	defer s.Close()
+	key, err := s.sessions.mint(root, roleLead, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ query, tool string }{
+		{"patch", "git.diff"},
+		{"snapshot OIDs", "git.merge_plan"},
+		{"read-only", "git.merge_base"},
+		{"read-only", "git.merge_plan"},
+		{"housekeeping", "worktree.acquire"},
+		{"active_jobs", "worktree.acquire"},
+		{"runtime_snapshot", "worktree.list"},
+		{"active_jobs", "worktree.list"},
+		{"glob", "note.query"},
+		{"expose_to_workers", "note.query"},
+		{"workflow_manual", "note.query"},
+		{"inbox", "mailbox.send"},
+		{"lookup_peers", "mailbox.send"},
+		{"group mail", "mailbox.recipients"},
+		{"counterparty", "mailbox.history"},
+		{"nonblocking", "mailbox.send"},
+		{"nonblocking", "mailbox.recv"},
+		{"body", "mailbox.read"},
+		{"read-only", "mailbox.history"},
+		{"read-only", "mailbox.read"},
+		{"read-only", "mailbox.recipients"},
+	} {
+		t.Run(tc.tool+"/"+tc.query, func(t *testing.T) {
+			ns, _, _ := strings.Cut(tc.tool, ".")
+			list := docList(t, s, key, map[string]any{"namespace": ns, "query": tc.query})
+			if !slices.ContainsFunc(list.Tools, func(e docEntry) bool { return e.CanonicalName == tc.tool }) {
+				t.Errorf("query %q missed %s in %v", tc.query, tc.tool, list.Tools)
+			}
+		})
+	}
+}
+
 func TestDocStudioDaemonSessionDiscoveryTerms(t *testing.T) {
 	check := func(t *testing.T, s *Server, key, tool string, terms ...string) {
 		t.Helper()

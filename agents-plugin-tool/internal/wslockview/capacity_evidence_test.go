@@ -11,9 +11,10 @@ func TestRemoteCapacityEvidenceOverridesAndRetains(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.Close()
+	p.SetProfileFingerprints(map[string]string{"builder": "generation-1"})
 	wake := func(raw string) {
 		t.Helper()
-		if err := p.Wake(WakeMeta{Profile: "builder", Domain: "job", Lane: "default", Event: "released", Remote: json.RawMessage(raw)}); err != nil {
+		if err := p.Wake(WakeMeta{ProfileFingerprint: "generation-1", Profile: "builder", Domain: "job", Lane: "default", Event: "released", Remote: json.RawMessage(raw)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -68,7 +69,8 @@ func TestRemoteCapacityEvidenceRejectsLegacyClamp(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.Close()
-	if err := p.Wake(WakeMeta{Profile: "builder", Domain: "job", Lane: "default", Event: "released", Remote: json.RawMessage(`{"declared_lanes":{"default":{"capacity":99}}}`)}); err != nil {
+	p.SetProfileFingerprints(map[string]string{"builder": "generation-1"})
+	if err := p.Wake(WakeMeta{ProfileFingerprint: "generation-1", Profile: "builder", Domain: "job", Lane: "default", Event: "released", Remote: json.RawMessage(`{"declared_lanes":{"default":{"capacity":99}}}`)}); err != nil {
 		t.Fatal(err)
 	}
 	s, _ := p.State()

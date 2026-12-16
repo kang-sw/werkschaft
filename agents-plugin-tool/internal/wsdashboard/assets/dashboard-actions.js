@@ -174,11 +174,26 @@
   // ended() runs once the input is gone.
   function labelHead(sn) {
     var nm = sn.querySelector(".snm"), pen = sn.querySelector(".sren");
+    var id = root.getAttribute("data-rid") || "";
+    // A frame has no rail of its own. Re-find the row on save in case a
+    // shell refresh replaced it or changed ownership during this edit.
+    var host = typeof framed !== "undefined" && framed ? shParentDoc() : doc;
+    function row() {
+      var key = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(id) : id;
+      return host.querySelector?.('#rail .rs[data-rid="' + key + '"]');
+    }
     return {
       box: sn, at: nm, cls: "sinp", hide: [nm, pen], route: "label",
       label: sn.getAttribute("data-label") || "", max: +sn.getAttribute("data-max") || 64,
-      ph: root.getAttribute("data-rid") || "", aria: pen.getAttribute("aria-label") || "",
-      saved: function (label) { labelShow(sn, label); },
+      ph: id, aria: pen.getAttribute("aria-label") || "",
+      child: function () { return row()?.closest(".rkids"); },
+      saved: function (label) {
+        labelShow(sn, label);
+        var r = row();
+        if (!r) return;
+        if (host === doc && typeof railSetLabel === "function") railSetLabel(r, label);
+        else host.defaultView?.WsRail?.setLabel?.(r, label);
+      },
       ended: function () {
         if (!headHeld) return;
         var d = headHeld;
@@ -218,22 +233,41 @@
     ed.box.insertBefore(inp, ed.at);
     ed.inp = inp;
     inp.addEventListener("keydown", function (e) { labelKey(ed, inp, e); });
-    inp.addEventListener("blur", function () { if (!inp.saving) labelEnd(ed); });
+    ed.valid = function (v, typing) {
+      var invalid = v !== ed.label && v.includes("/") && !!ed.child?.();
+      if (invalid && (!typing || inp.getAttribute("aria-invalid") !== "true")) toast(wsT("js.label.fail", "🚫 /"));
+      inp.setAttribute("aria-invalid", String(invalid));
+      return !invalid;
+    };
+    function validate() { if (!inp.composing) ed.valid(labelClean(inp.value, inp.maxLength), true); }
+    inp.addEventListener("input", validate);
+    inp.addEventListener("compositionstart", function () { inp.composing = true; });
+    inp.addEventListener("compositionend", function () {
+      inp.composing = false;
+      validate();
+      if (inp.blurred && inp.isConnected) inp.focus();
+      inp.blurred = false;
+    });
+    inp.addEventListener("blur", function () {
+      if (inp.composing) inp.blurred = true;
+      else if (!inp.saving) labelEnd(ed);
+    });
     inp.focus();
     inp.select();
   }
   function labelKey(ed, inp, e) {
-    if (e.isComposing || e.keyCode === 229) return;
+    if (inp.composing || e.isComposing || e.keyCode === 229) return;
     if (e.key === "Enter") { e.preventDefault(); labelSave(ed, inp); }
     else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); labelEnd(ed); }
   }
   // labelSave posts the input's value; a refusal toasts why and keeps the
   // input open. An unchanged value just closes it.
   function labelSave(ed, inp) {
-    if (inp.saving) return;
+    if (inp.saving || inp.composing) return;
     if (inp.value.indexOf('"') !== -1) { toast(wsT("js.session.label.no_double_quotes")); return; }
     var v = labelClean(inp.value, inp.maxLength);
     if (v === ed.label) { labelEnd(ed); return; }
+    if (!ed.valid(v)) return;
     inp.saving = true;
     post(ed.route, { label: v }, function (ok, ans) {
       inp.saving = false;

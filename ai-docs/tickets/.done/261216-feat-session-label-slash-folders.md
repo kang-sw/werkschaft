@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 2b34260682654673
 sage-review-completeness-reviewed: 2b34260682654673
+completed: 2026-12-16
 ---
 # Session label slash folders
 
@@ -379,3 +380,15 @@ Verification (run from `agents-plugin-tool/`; record actual commands/results):
 5. Record skips, warnings, omitted broad suites and measured interaction/DOM
    costs honestly in the implementation Result. No backend race sweep is
    required for this frontend projection.
+
+### Result (ff5c7e0fdd) - 2026-12-16
+
+- Implemented section-scoped nested slash folders in the existing rail module. The projected order keeps ownership units adjacent and preserves the authoritative order separately. Row moves keep the existing layout API. Folder moves use the reply-ID label route, and legacy-child detach follows the label write. An uncertain outcome uses a fresh shell read. No backend, entitlement, mesh, or shared storage changes (T0).
+- Both editors and hire approval reject new slashed child labels. The full label remains available to the hover, shell, palette, alerts, session actions and rename consumers. Updated isolated harnesses to provide the actual browser and rail bindings.
+- Remote verification from `agents-plugin-tool/` ran `node frontend/build.mjs --install`, `npm run --prefix frontend verify`, and `python3 scripts/generate-package-assets.py` with and without `--check`. 82 bundles, 4,295 unit passes (including 25 folder model tests), 2,249 Node passes and 3 expected Chromium skips in the Node lane. Source and wait contracts passed, as did `go test -count=1 -run 'TestPostWriteRead|TestParse' ./internal/frontendcontract`. Zero final verification warnings. Cold npm installs reported one existing esbuild install-script warning each. The build also flagged the pre-existing 1.1 MB remote-chat bundle size.
+- `go test -count=1 -timeout=20m -v -run 'Test(SearchPaletteAssets|Rail(RowsDiff|RowsRenderedParity|ViewOrder|Layout(Move|Attach|Detach|Route)|WorktreeFoldMarkup|SquadLeader|Lifecycle|RowStatus|Script|RowMenuSquad)|SessionLabelBodyFace|LabelRoute)' ./internal/wsdashboard` passed 19. Targeted `go test -tags browser -timeout=20m -run` covered TestHeadRenameScript, TestRailScript, TestRailRowMenuSquadPromotionScript, TestRailDragTrackpadRelease, TestRailRowsStructuredSignalsAndNodeCache, TestRailRowsClientRecovery, TestRailDragReorderBrowser (passed in isolation after an initial failed group run) and TestRailDragLiveBrowser (20/20 placements, zero swaps during drag).
+- `go test -count=1 -tags browser -timeout=20m -v -run '^TestRailLabelSlash' ./internal/wsdashboard` passed 15 scenarios in 78.974s with no skips or warnings. The seven test functions cover projection, rename, moves, keyboard, sections, targets and nine detach outcomes. The secondary workspace, history sources and hosted facts were synthetic. Lifecycle confirmation was cancelled and migration intercepted at the dialog boundary.
+- Inspected the 280px rail in both Chromium themes. The leader, nested folder, five subagents and two asks fit. One collapse/expand measurement took 0.9 ms dark and 0.7 ms light with 368 descendants and 12/12 keyed units retained. The fixture injected attention/ask markers and used live churn for working/subagent status. It exercised the live rail stream via WebSocket. Separate SSE transport and real call_user production were not exercised.
+- Two existing browser checks failed identically after rebuilding the original frontend files at `a7d95a07ad`. TestRailLifecycleDragBrowser timed out waiting for diagonal archive at rail-lifecycle-drag.browser.cjs:168. TestRailWorktreeFoldBrowser expected the idle new-session action hidden at rail-worktree-fold.browser.cjs:95. No changes to those expectations.
+- Omitted live daemon swap pending owner approval. The dedicated checkout was prepared with remotely built assets and the command supplied to the lead. Omitted unfiltered dashboard/whiteboard browser and backend race suites per frontend scope.
+- Full independent review covered all 27 changed files at `a7d95a07addf9b9db3701b0ae49c904b44ada703..ff5c7e0fdd74a80d4202628c9c0685641812e26c`. Correctness and performance were clean. Fit noted minor duplication in insertion boundaries and preflight. Test review noted missing dedicated typed/prefilled hire-approval slash rejection cases. No Critical or Important findings.

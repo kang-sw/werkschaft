@@ -103,3 +103,37 @@ func TestLocalLockCapacityRequiresValidatedConfig(t *testing.T) {
 		})
 	}
 }
+
+func TestLockViewIdentityJSONMixedVersions(t *testing.T) {
+	// The old view reader ignores freshness, preserving routing and capacity.
+	current := lockHostView{ID: "alias", Name: "alias", QueueID: "pool", QueueVerifiedLive: true, CapacityKnown: true,
+		Status: "idle", Slots: []lockSlotView{{Key: "default", Lane: "default", Capacity: 1, CapacityKnown: true}}}
+	raw, err := json.Marshal(current)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"queue_verified_live":true`) {
+		t.Fatal(string(raw))
+	}
+	var old struct {
+		ID      string `json:"id"`
+		QueueID string `json:"queue_id"`
+		Slots   []struct {
+			Key      string `json:"key"`
+			Capacity int    `json:"capacity"`
+		} `json:"slots"`
+	}
+	if err := json.Unmarshal(raw, &old); err != nil || old.ID != "alias" || old.QueueID != "pool" || len(old.Slots) != 1 || old.Slots[0].Key != "default" || old.Slots[0].Capacity != 1 {
+		t.Fatal(old, err)
+	}
+	// An old payload with queue_id remains cached/unknown-freshness, never live.
+	for _, legacy := range []string{
+		`{"id":"alias","queue_id":"pool","slots":[{"key":"default","capacity":1}]}`,
+		`{"id":"alias","slots":[{"key":"default","capacity":1}],"future":true}`,
+	} {
+		var next lockHostView
+		if err := json.Unmarshal([]byte(legacy), &next); err != nil || next.ID != "alias" || next.QueueVerifiedLive || len(next.Slots) != 1 || next.Slots[0].Capacity != 1 {
+			t.Fatal(next, err)
+		}
+	}
+}

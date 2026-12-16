@@ -23,27 +23,34 @@ type LockService interface {
 
 // SetLockService binds the existing hosted link without transferring ownership.
 func (d *Daemon) SetLockService(svc LockService) {
+	d.lockIdentityMu.Lock()
+	defer d.lockIdentityMu.Unlock()
 	d.lockServiceMu.Lock()
+	d.bindLockIdentity(svc)
 	if svc == nil {
 		d.lockService.Store(nil)
 	} else {
 		d.lockService.Store(&svc)
-		if p := svc.LockProjection(); p != nil {
-			if names := d.lockProfiles.Load(); names != nil {
-				p.SetConfiguredProfiles(*names)
-			}
-		}
 	}
+	d.lockIdentityEpoch.Add(1)
+	d.lockIdentityMemos = nil
 	d.wakeLockServiceLocked()
 	d.lockServiceMu.Unlock()
+	d.reconcileLockMetrics(true, nil)
 }
 
 // LockServiceChanged wakes streams waiting on lock service or projection
 // readiness when an installed service publishes its projector.
 func (d *Daemon) LockServiceChanged() {
+	d.lockIdentityMu.Lock()
+	defer d.lockIdentityMu.Unlock()
 	d.lockServiceMu.Lock()
+	d.bindLockIdentity(d.LockService())
+	d.lockIdentityMemos = nil
+	d.lockIdentityEpoch.Add(1)
 	d.wakeLockServiceLocked()
 	d.lockServiceMu.Unlock()
+	d.reconcileLockMetrics(true, nil)
 }
 
 func (d *Daemon) wakeLockServiceLocked() {
@@ -154,15 +161,16 @@ func (d *Daemon) handleLockWake(w http.ResponseWriter, r *http.Request) {
 	}
 
 	err = p.Wake(wslockview.WakeMeta{
-		Details:  wslockview.Details{RequestedLane: body.RequestedLane, LaneFallback: body.LaneFallback, Command: body.Command, Cwd: body.Cwd, EnqueuedAt: body.EnqueuedAt, StartedAt: body.StartedAt, TimeoutSec: body.TimeoutSec, SyncDirs: body.SyncDirs, FetchPaths: body.FetchPaths, JobBreakaway: body.JobBreakaway},
-		Domain:   body.Domain,
-		Lane:     body.Lane,
-		Event:    body.Event,
-		PID:      body.PID,
-		ETA:      body.ETA,
-		Profile:  body.Profile,
-		Notice:   body.Notice,
-		Capacity: body.Capacity, Tier: body.Tier, BaseCapacity: body.BaseCapacity,
+		Details:            wslockview.Details{RequestedLane: body.RequestedLane, LaneFallback: body.LaneFallback, Command: body.Command, Cwd: body.Cwd, EnqueuedAt: body.EnqueuedAt, StartedAt: body.StartedAt, TimeoutSec: body.TimeoutSec, SyncDirs: body.SyncDirs, FetchPaths: body.FetchPaths, JobBreakaway: body.JobBreakaway},
+		Domain:             body.Domain,
+		Lane:               body.Lane,
+		Event:              body.Event,
+		PID:                body.PID,
+		ETA:                body.ETA,
+		Profile:            body.Profile,
+		ProfileFingerprint: body.ProfileFingerprint,
+		Notice:             body.Notice,
+		Capacity:           body.Capacity, Tier: body.Tier, BaseCapacity: body.BaseCapacity,
 		Slot:      body.Slot,
 		Slots:     body.Slots,
 		Exclusive: body.Exclusive,

@@ -26,21 +26,9 @@ var briefByteCapAllowlist = map[string]int{
 	"conv.read":                  101,
 	"conv.reveal":                99,
 	"conv.workspace":             120,
-	"git.commit":                 95,
-	"git.followups":              87,
-	"git.log":                    92,
-	"git.merge_plan":             87,
-	"git.status":                 89,
-	"mailbox.history":            85,
-	"mailbox.read":               81,
-	"mailbox.send":               101,
 	"memo.add":                   116,
 	"memo.edit":                  133,
 	"memo.list":                  98,
-	"note.write":                 97,
-	"rationale.query":            108,
-	"worktree.acquire":           88,
-	"worktree.release":           87,
 }
 
 // Children 2-7 of epic 261214-epic-mcp-schema-diet-and-gap-audit shrink this
@@ -60,13 +48,10 @@ var briefDescDuplicationAllowlist = map[string]bool{
 	"ext.chat.propose_message":    true,
 	"ext.chat.propose_reaction":   true,
 	"ext.chat.search":             true,
-	"mailbox.lookup_peers":        true,
-	"mailbox.workspace_peers":     true,
 	"memo.add":                    true,
 	"memo.delete":                 true,
 	"memo.edit":                   true,
 	"memo.list":                   true,
-	"note.erase":                  true,
 }
 
 func briefTargetCapForTier(tier ToolTier) int {

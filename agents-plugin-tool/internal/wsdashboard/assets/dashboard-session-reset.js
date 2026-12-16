@@ -150,7 +150,7 @@
     boardReleaseFrame = swapDotFrame = boardReleaseTimer = swapDotTimer = boardReturnTimer = 0;
     boardSeen = {}; boardRendered = boardLatest = boardOffered = boardSnap = null;
     boardPending = Object.create(null); boardOwn = Object.create(null); boardImmediate = Object.create(null);
-    boardPaged = Object.create(null); swapDotPending = Object.create(null);
+    boardPaged = Object.create(null); boardLone = Object.create(null); swapDotPending = Object.create(null);
     boardAfterApply = []; boardChanges = []; boardRelease = boardReturnFresh = false;
     deferred = headHeld = boardDragHeld = null;
     openState = {};

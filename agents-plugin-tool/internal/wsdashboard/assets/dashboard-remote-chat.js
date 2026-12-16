@@ -137,8 +137,9 @@
       var id = row.getAttribute("data-rid");
       if (id && !row.classList.contains("stopped") && !row.classList.contains("ended") && !row.classList.contains("archived") && ids.indexOf(id) < 0) ids.push(id);
     });
-    var name = source.querySelector(kind === "session" ? ".rid" : kind === "branch" ? ".br" : ".nm");
-    return ids.length ? { kind: kind, label: name ? name.textContent.trim() : "", sessionIds: ids } : null;
+    var label = kind === "session" && typeof railName === "function" ? railName(source)
+      : source.querySelector(kind === "session" ? ".rid" : kind === "branch" ? ".br" : ".nm")?.textContent.trim();
+    return ids.length ? { kind: kind, label: label || "", sessionIds: ids } : null;
   }
   function rcStartRailDrag(payload) {
     remoteRailDrag = payload;

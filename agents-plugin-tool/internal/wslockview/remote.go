@@ -40,13 +40,14 @@ type RemoteAttempt struct {
 // (nil until a wake carrying declared_lanes arrives in this daemon process). A
 // profile with a retained table is emitted even with zero attempts.
 type RemoteProfile struct {
-	QueueID       string                         `json:"queue_id,omitempty"`
-	CapacityKnown bool                           `json:"capacity_known,omitempty"`
-	Profile       string                         `json:"profile"`
-	Lanes         json.RawMessage                `json:"lanes,omitempty"`
-	Attempts      []RemoteAttempt                `json:"attempts"`
-	Connected     bool                           `json:"connected"`
-	DeclaredLanes map[string]wslock.DeclaredLane `json:"declared_lanes,omitempty"`
+	QueueVerifiedLive bool                           `json:"queue_verified_live,omitempty"`
+	QueueID           string                         `json:"queue_id,omitempty"`
+	CapacityKnown     bool                           `json:"capacity_known,omitempty"`
+	Profile           string                         `json:"profile"`
+	Lanes             json.RawMessage                `json:"lanes,omitempty"`
+	Attempts          []RemoteAttempt                `json:"attempts"`
+	Connected         bool                           `json:"connected"`
+	DeclaredLanes     map[string]wslock.DeclaredLane `json:"declared_lanes,omitempty"`
 }
 
 func (p *Projector) remoteState() []RemoteProfile {
@@ -184,6 +185,7 @@ func (p *Projector) remoteState() []RemoteProfile {
 	var result []RemoteProfile
 	for _, profile := range profiles {
 		g := groups[profile]
+		g.QueueVerifiedLive = g.QueueID != "" && p.remoteIdentityLive[profile]
 		// Select the latest snapshot per lane: workers on different lanes do
 		// not erase one another's observed peer records.
 		latest := map[string]uint64{}

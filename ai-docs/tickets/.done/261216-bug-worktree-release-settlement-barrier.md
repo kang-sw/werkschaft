@@ -3,6 +3,7 @@ title: "worktree.release 유휴 검증의 정산 게시(settlement publication) 
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 019c4b0573fd27bb
+completed: 2026-12-16
 ---
 
 # Synchronize `worktree.release` Idle Validation with In-Flight Child Turn Settlement Publication
@@ -92,3 +93,14 @@ Eliminate the spurious `occupant ... is active (sends=1)` refusal when `worktree
 - Deterministic Go unit/concurrency tests covering the exact mail-before-publication and post-write/pre-publication gaps, cancellation, checkpoint failure, loop shutdown, fresh queued input (with and without active attempt), sends beyond attempt coverage, and mail racing the final atomic close predicate.
 - `go test -race -count=10 -run TestWorktreeRelease ./internal/wsagent ./internal/mcp` and full `go test -race -timeout 40m ./internal/wsagent/... ./internal/mcp/...` (run from `agents-plugin-tool/` via `ws/exec.locked`) pass cleanly, including `TestSettledPairWaitsForChildCheckpoint` mail-before-checkpoint invariants (`agents-plugin-tool/internal/wsagent/agent_tools_test.go#L153-L180`).
 - `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` pass with zero new baselined wait sites or Windows parity violations.
+
+### Result (a60e7ee914) - 2026-12-16
+
+- Local and forwarded idle closure now carry the request context. A child registers one in-memory attempt before admitting completion mail. A successful checkpoint publishes coverage before waking waiters. Failure ends that attempt even if a retry starts immediately.
+- Release waits outside both child locks only for an attempt covering all outstanding sends. Cancellation and loop exit interrupt the wait. The checkout reservation and exec fence stay in place while release waits. The final close rechecks activity and queued mail under the child mutex. Mail still precedes the checkpoint and persistence still precedes publication. No wire, disk or hot-path I/O changes (T0).
+- Added causal tests across the mail, write and publication boundaries, including the real MCP release handler, failure, cancellation, loop exit, fresh sends and the final close race. The idle fixtures now wait for published coverage. Follow-up `093565af1b` isolates cancellation after token rejoin and mailbox-only refusal at both checks, and holds publication with an unknown background count.
+- `go test -race -parallel 2 -count=10 -run TestWorktreeRelease` passed separately for `./internal/wsagent` (350 pass events, Go 1.23.12, GOMAXPROCS=2) and `./internal/mcp` (580, Go 1.26.2, GOMAXPROCS=4, `-timeout 25m`). No skips or warnings.
+- `go test -race -timeout 40m` passed separately on Go 1.23.12 for `./internal/wsagent/...` (GOMAXPROCS=2, `-parallel 1`, 6,566 pass events, six skips, two expected capped-checkpoint warnings) and `./internal/mcp/...` (GOMAXPROCS=4, 6,442 pass events, 13 skips, zero warnings). This includes `TestSettledPairWaitsForChildCheckpoint`. Earlier macOS Go 1.26.2 runs hit ThreadSanitizer subprocess crashes and timing failures. No tests were excluded on retry. The final follow-up changed only wsagent tests, so the MCP results from `a60e7ee914` still apply.
+- An earlier wsagent rerun failed two unrelated record observations. `TestAgyHeldFinalAndSuccessorPersistTogether/report=false` captured Turn 1 (`Sends=1`, `Voided=0`) at `worker_holder_recovery_test.go:690`. The same failure occurred once in five diagnostic race runs with base `4b48e51c9b` overlaid on wsagent (vet disabled only for the overlay). `TestCollectionConversationReportsDeliveredTogether` read beta with `TurnOpen=true` at `agent_collection_test.go:217` after steering but before the checkpoint. It passed five focused repeats. The lead is tracking these tests separately.
+- `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` passed with no warnings. Removed two legacy exceptions and added none. Formatting and `git diff --check` passed.
+- Full correctness, fit, test and performance review covered `4b48e51c9b..a60e7ee914` and the test repair `a60e7ee914..093565af1b`. No Critical or Important findings. Three minor test variants remain outside direct coverage — positive background count during blocked publication, a second attempt during one release, and mail still awaiting watcher claim.

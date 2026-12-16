@@ -13,14 +13,16 @@ import (
 // A cancelled stream remains registered until its transport has joined. A
 // modal reopening during teardown requests a replacement, never a second SSH.
 type lockMetricsRemote struct {
-	ctx       context.Context
-	cancel    context.CancelFunc
-	streamer  LockTelemetryStreamer
-	lastModal time.Time
-	wanted    bool
-	status    string
-	err       string
-	retry     int
+	daemon      *Daemon
+	fingerprint string
+	ctx         context.Context
+	cancel      context.CancelFunc
+	streamer    LockTelemetryStreamer
+	lastModal   time.Time
+	wanted      bool
+	status      string
+	err         string
+	retry       int
 }
 
 func (m *lockMetricsManager) invalidateModalLocked() {
@@ -53,6 +55,10 @@ func (m *lockMetricsManager) ensureRemotesLocked(d *Daemon, now time.Time) {
 	}
 	for _, profile := range profiles {
 		if remote := m.remotes[profile]; remote != nil {
+			if remote.fingerprint != d.lockFingerprint(profile) {
+				remote.cancel()
+				delete(m.hosts, profile)
+			}
 			remote.lastModal, remote.wanted, remote.streamer = now, true, streamer
 			if remote.ctx.Err() != nil {
 				remote.status, remote.err = lockHostConnecting, ""
@@ -60,13 +66,13 @@ func (m *lockMetricsManager) ensureRemotesLocked(d *Daemon, now time.Time) {
 			}
 			continue
 		}
-		m.startRemoteLocked(profile, streamer, now)
+		m.startRemoteLocked(d, profile, streamer, now)
 	}
 }
 
-func (m *lockMetricsManager) startRemoteLocked(profile string, streamer LockTelemetryStreamer, now time.Time) {
+func (m *lockMetricsManager) startRemoteLocked(d *Daemon, profile string, streamer LockTelemetryStreamer, now time.Time) {
 	ctx, cancel := context.WithCancel(context.Background())
-	remote := &lockMetricsRemote{ctx: ctx, cancel: cancel, streamer: streamer,
+	remote := &lockMetricsRemote{daemon: d, fingerprint: d.lockFingerprint(profile), ctx: ctx, cancel: cancel, streamer: streamer,
 		lastModal: now, wanted: true, status: lockHostConnecting}
 	m.remotes[profile] = remote
 	m.invalidateModalLocked()
@@ -100,7 +106,7 @@ func (m *lockMetricsManager) runRemote(profile string, remote *lockMetricsRemote
 		delete(m.remotes, profile)
 		// Reopen only after StreamRemoteTelemetry has reaped the old child.
 		if !m.closed && remote.wanted && m.clock.now().Sub(remote.lastModal) < lockMetricsIdle {
-			m.startRemoteLocked(profile, remote.streamer, remote.lastModal)
+			m.startRemoteLocked(remote.daemon, profile, remote.streamer, remote.lastModal)
 		}
 	}()
 	backoff := [...]time.Duration{2 * time.Second, 5 * time.Second, 15 * time.Second, 30 * time.Second}
@@ -117,14 +123,17 @@ func (m *lockMetricsManager) runRemote(profile string, remote *lockMetricsRemote
 		}
 		streamer := remote.streamer
 		m.mu.Unlock()
+		memo := lockIdentityMemo{}
 		err := streamer.StreamRemoteTelemetry(remote.ctx, profile, func(frame wslockremote.TelemetryFrame) {
 			m.mu.Lock()
-			defer m.mu.Unlock()
 			if m.closed || remote.ctx.Err() != nil {
+				m.mu.Unlock()
 				return
 			}
 			m.ingestRemoteLocked(LockTelemetryBody{Profile: profile, Frame: frame})
 			remote.retry, remote.status, remote.err = 0, lockHostOK, ""
+			m.mu.Unlock()
+			remote.daemon.observeLockIdentity(profile, frame, &memo)
 		})
 		m.mu.Lock()
 		if m.closed || remote.ctx.Err() != nil {

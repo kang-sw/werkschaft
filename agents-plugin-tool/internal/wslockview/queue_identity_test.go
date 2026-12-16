@@ -13,6 +13,7 @@ func TestQueueIdentityProjectionRetention(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.Close()
+	p.SetProfileFingerprints(map[string]string{"builder": "generation-1"})
 	s, err := p.State()
 	if err != nil {
 		t.Fatal(err)
@@ -22,7 +23,7 @@ func TestQueueIdentityProjectionRetention(t *testing.T) {
 	}
 	wake := func(raw string) {
 		t.Helper()
-		if err := p.Wake(WakeMeta{Domain: "job", Lane: "default", Profile: "builder", Event: "released", Remote: json.RawMessage(raw)}); err != nil {
+		if err := p.Wake(WakeMeta{ProfileFingerprint: "generation-1", Domain: "job", Lane: "default", Profile: "builder", Event: "released", Remote: json.RawMessage(raw)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -63,7 +64,8 @@ func TestQueueSnapshotCapacityIsNotDeclaration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.Close()
-	if err := p.Wake(WakeMeta{Domain: "job", Lane: "default", Profile: "builder", Event: "queued", Remote: json.RawMessage(`{"queue_id":"host-root","capacity_known":true,"capacity":6,"lanes":{"default":{"Capacity":6}}}`)}); err != nil {
+	p.SetProfileFingerprints(map[string]string{"builder": "generation-1"})
+	if err := p.Wake(WakeMeta{ProfileFingerprint: "generation-1", Domain: "job", Lane: "default", Profile: "builder", Event: "queued", Remote: json.RawMessage(`{"queue_id":"host-root","capacity_known":true,"capacity":6,"lanes":{"default":{"Capacity":6}}}`)}); err != nil {
 		t.Fatal(err)
 	}
 	s, _ := p.State()
