@@ -150,6 +150,35 @@ const QUICK_KIND_TIER: Readonly<Record<QuickMatchKind, number>> = {
   session: 260,
 };
 
+// Orders local and daemon quick matches alike: kind tier, score, then recency.
+export function compareQuickMatches(a: RankedQuickMatch, b: RankedQuickMatch): number {
+  return (QUICK_KIND_TIER[b.kind] ?? 0) - (QUICK_KIND_TIER[a.kind] ?? 0)
+    || b.score - a.score
+    || (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
+}
+
+// Merges two lists already ordered by `compare` in linear time. The first
+// occurrence of an identity wins, so the higher-ranked row survives, and local
+// rows win ties.
+export function mergeRanked<T extends { readonly id: string }>(
+  local: readonly T[],
+  remote: readonly T[],
+  compare: (a: T, b: T) => number,
+): T[] {
+  const out: T[] = [];
+  const seen = new Set<string>();
+  let i = 0;
+  let j = 0;
+  while (i < local.length || j < remote.length) {
+    const takeLocal = j >= remote.length || (i < local.length && compare(local[i]!, remote[j]!) <= 0);
+    const next = takeLocal ? local[i++]! : remote[j++]!;
+    if (seen.has(next.id)) continue;
+    seen.add(next.id);
+    out.push(next);
+  }
+  return out;
+}
+
 export function rankQuickMatches(
   query: string,
   candidates: readonly QuickMatchCandidate[],
@@ -182,12 +211,7 @@ export function rankQuickMatches(
     });
   }
 
-  scored.sort((a, b) => {
-    const tierDiff = (QUICK_KIND_TIER[b.kind] ?? 0) - (QUICK_KIND_TIER[a.kind] ?? 0);
-    if (tierDiff !== 0) return tierDiff;
-    if (b.score !== a.score) return b.score - a.score;
-    return (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
-  });
+  scored.sort(compareQuickMatches);
 
   return scored.slice(0, limit);
 }
@@ -213,7 +237,10 @@ export type KeyNavOutcome =
 //   the quick-match strip (0..N-1) where Enter jumps to the selected match;
 //   ArrowUp from 0 returns to -1.
 // - Prefix mode navigates the full-body result list with ArrowDown/ArrowUp and
-//   Enter executes/jumps to the selected (or first) match.
+//   Enter executes/jumps to the selected (or first) match. PageDown/PageUp
+//   move by RESULT_PAGE so long result lists stay reachable from the keyboard.
+const RESULT_PAGE = 10;
+
 export function stepKeyNavigation(input: KeyNavInput): KeyNavOutcome {
   const { mode, itemCount, key, text } = input;
   const cur = Math.max(-1, Math.min(input.selectedIndex, itemCount - 1));
@@ -227,6 +254,11 @@ export function stepKeyNavigation(input: KeyNavInput): KeyNavOutcome {
   if (key === "ArrowUp") {
     if (cur < 0) return { handled: false, selectedIndex: -1 };
     const next = cur === 0 ? -1 : cur - 1;
+    return { handled: true, selectedIndex: next, action: "move" };
+  }
+
+  if (mode === "prefix" && itemCount > 0 && (key === "PageDown" || key === "PageUp")) {
+    const next = key === "PageDown" ? Math.min(itemCount - 1, cur + RESULT_PAGE) : Math.max(0, cur - RESULT_PAGE);
     return { handled: true, selectedIndex: next, action: "move" };
   }
 
