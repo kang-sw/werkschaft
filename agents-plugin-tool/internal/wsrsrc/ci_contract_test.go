@@ -483,17 +483,6 @@ fi
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, guard := range []string{
-		"timeout-minutes: 18",
-		"WS_SHARD_LOG_DIR: ${{ runner.temp }}/ci-shard-logs",
-		"name: Dump shard watchdog logs on failure",
-		"if: failure() || cancelled()",
-		"timeout-minutes: 2",
-	} {
-		if !strings.Contains(string(workflow), guard) {
-			t.Errorf("missing shard watchdog guard %q", guard)
-		}
-	}
 	// The test-matrix job selects from a JSON array in full_matrix='[...]'.
 	_, matrixText, ok := strings.Cut(string(workflow), "full_matrix='")
 	if matrixText, _, ok = strings.Cut(matrixText, "'"); !ok {
@@ -725,7 +714,39 @@ func TestCIWaitBudgetTimeoutAlignment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	liteJob := ciWorkflowJobs(t, string(workflow))["lite"]
+	jobs := ciWorkflowJobs(t, string(workflow))
+	matrix := jobs["test"]
+	run := ciStepBlock(t, matrix, "Run tests")
+	runEnv := ciMappingEntry(t, run, 8, "env")
+	for _, want := range []string{
+		"          WS_SHARD_DEADLINE_SEC: \"840\"\n",
+		"          GOTRACEBACK: all\n",
+		"          WS_SHARD_LOG_DIR: ${{ runner.temp }}/ci-shard-logs\n",
+	} {
+		if !strings.Contains(runEnv, want) {
+			t.Errorf("matrix Run tests env missing %q", want)
+		}
+	}
+	if ciMappingEntry(t, run, 8, "timeout-minutes") != "        timeout-minutes: 18\n" {
+		t.Error("matrix Run tests must keep its 18-minute timeout")
+	}
+	dump := ciStepBlock(t, matrix, "Dump shard watchdog logs on failure")
+	if ciMappingEntry(t, dump, 8, "if") != "        if: failure() || cancelled()\n" ||
+		ciMappingEntry(t, dump, 8, "timeout-minutes") != "        timeout-minutes: 2\n" {
+		t.Error("matrix diagnostic dump must remain failure/cancellation-only with a 2-minute timeout")
+	}
+	upload := ciStepBlock(t, matrix, "Upload shard logs")
+	if ciMappingEntry(t, upload, 8, "if") != "        if: always()\n" {
+		t.Error("matrix shard log upload must always run")
+	}
+	if !strings.Contains(ciMappingEntry(t, upload, 8, "uses"), "actions/upload-artifact@") {
+		t.Error("matrix shard logs must use upload-artifact")
+	}
+	uploadWith := ciMappingEntry(t, upload, 8, "with")
+	if ciMappingEntry(t, uploadWith, 10, "path") != "          path: ${{ runner.temp }}/ci-shard-logs/*.log\n" {
+		t.Error("matrix upload must retain package, shard, and batch logs")
+	}
+	liteJob := jobs["lite"]
 	if !strings.Contains(liteJob, "timeout-minutes: 25") {
 		t.Error("lite job must keep its 25-minute job timeout")
 	}

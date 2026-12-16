@@ -87,6 +87,11 @@ imports and non-stdlib internal dependencies).
 - **`WaitSignal(t, condition, signal)`:** receives one `struct{}` signal (or
   channel closure) directly under the global budget with `30s` breadcrumbs.
   Starts no goroutines and makes no negative assertion about later work.
+- **`WaitSignalOr(t, condition, signal, result)`** uses `WaitContext` for the
+  global budget and `30s` breadcrumbs. It returns `(v, true)` for an early
+  typed result (`<-chan T`). Receiving a signal or observing signal closure
+  returns `(zero, false)` and leaves the result for the caller. Receiving a
+  closed result channel without a value fails the test.
 - **`WaitContext(t)`:** returns `(context.Context, context.CancelFunc)` bounded
   by the global budget. Unlike `Wait`/`WaitSignal`, it starts **one joined
   breadcrumb goroutine** that logs every `30s` until the budget ends or the
@@ -396,11 +401,18 @@ correctness evidence; they do not reproduce loaded Windows or Ubuntu CI.
 - **Whole-package and single-batch shard `-timeout` (`agents-plugin-tool/scripts/ci-test-shard.sh`):**
   `run_packages()` and the single-batch `run_pkg_shard()` call share
   `pkg_go_timeout()` for their Go `-timeout` flag. When
-  `WS_SHARD_DEADLINE_SEC` is unset, it defaults to `20m`. When
+  `WS_SHARD_DEADLINE_SEC` is unset or empty, it defaults to `20m`. When
   `WS_SHARD_DEADLINE_SEC` is set, it uses the remaining `shard_deadline` time
-  minus `60s`, clamped to at least `60s`, so Go panics with stack traces
-  before the outer watchdog kills the process (Go treats `-timeout <= 0` as no
-  timeout). `TestCITestShardSelection/deadline_override_timeout` in
+  minus `60s`, clamped to at least `60s` (Go treats `-timeout <= 0` as no
+  timeout). In `.github/workflows/ws-mcp-ci.yml`, the matrix `Run tests` step
+  sets `WS_SHARD_DEADLINE_SEC=840` and `GOTRACEBACK=all` to give Go time to
+  print goroutine stacks. Stack capture is best effort. Compilation and package
+  scheduling after the calculation can consume the margin, and the `60s` floor
+  can exceed the time left. In either case, `supervise` enforces the absolute
+  shard deadline. The `Upload shard logs` step runs with
+  `if: always()` and uploads `ci-shard-logs/*.log`, retaining `packages.log`,
+  `shard.log`, and batch logs.
+  `TestCITestShardSelection/deadline_override_timeout` in
   `internal/wsrsrc/ci_contract_test.go` verifies both the override and the
   `60s` clamp.
 - **Lite race step (`.github/workflows/ws-mcp-ci.yml`):** `"Race-check

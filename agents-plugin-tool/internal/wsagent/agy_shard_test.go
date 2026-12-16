@@ -278,7 +278,10 @@ func newDirectAgyShardFixture(t *testing.T) (AgyBackend, *shardFakeHolders, *hol
 
 func directAgyStartSpec(t *testing.T, host HolderHost, table *holderTable, workDir string, shardEnabled bool) StartSpec {
 	t.Helper()
+	identity := func(file string) (string, error) { return file, nil }
 	return StartSpec{
+		lookPath:        identity,
+		binaryResolver:  stubHarnessResolver(identity),
 		Root:            workDir,
 		Dir:             wstestutil.CanonicalTempDir(t),
 		Profile:         agentWorkerBuiltinProfile(BackendAgy, nil).Definition,
@@ -668,7 +671,13 @@ func TestAgyShardBypasses(t *testing.T) {
 		}
 		// Start clears spec.Holder and runs cmd directly (nonexistent fake binary);
 		// verify neither LaunchShard nor LaunchWith is invoked.
-		_, _ = backend.Start(context.Background(), spec)
+		proc, err := backend.Start(context.Background(), spec)
+		if proc != nil {
+			t.Cleanup(func() { _ = proc.Close() })
+		}
+		if err == nil || !strings.Contains(err.Error(), "start agy:") {
+			t.Fatalf("ephemeral Start error = %v, want start agy: wrapper", err)
+		}
 		if len(shardHost.launches()) != 0 || shardHost.opCount("launch ") != 0 {
 			t.Fatalf("ephemeral start touched holder: ops=%v launches=%d", shardHost.opList(), len(shardHost.launches()))
 		}
@@ -1015,7 +1024,12 @@ func TestAgyShardPerSlotWakeSerialization(t *testing.T) {
 			p, err := backend.Start(context.Background(), specA1)
 			resA1 <- startRes{proc: p, err: err}
 		}()
-		wstestutil.WaitSignal(t, "slot-a #1 entered session/new", slotA1Entered)
+		if r, early := wstestutil.WaitSignalOr(t, "slot-a #1 entered session/new", slotA1Entered, resA1); early {
+			if r.proc != nil {
+				t.Cleanup(func() { _ = r.proc.Close() })
+			}
+			t.Fatalf("Start completed before slot-a #1 entered session/new: proc=%v err=%v", r.proc, r.err)
+		}
 
 		// Launch slot-a #2 (must queue behind slot-a #1 before calling LaunchShard).
 		go func() {
@@ -1137,7 +1151,12 @@ func TestAgyShardPerSlotWakeSerialization(t *testing.T) {
 			p, err := backend.Start(context.Background(), spec1)
 			res1 <- startRes{proc: p, err: err}
 		}()
-		wstestutil.WaitSignal(t, "slot holder entered open", entered)
+		if r, early := wstestutil.WaitSignalOr(t, "slot holder entered open", entered, res1); early {
+			if r.proc != nil {
+				t.Cleanup(func() { _ = r.proc.Close() })
+			}
+			t.Fatalf("Start completed before slot holder entered open: proc=%v err=%v", r.proc, r.err)
+		}
 
 		ctx2, cancel2 := context.WithCancel(context.Background())
 		res2 := make(chan error, 1)
