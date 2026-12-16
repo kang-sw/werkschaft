@@ -677,3 +677,99 @@ func TestWhiteboardExecuteRecoveryWrongParent(t *testing.T) {
 	}
 	f.bound(t, w)
 }
+
+func TestWhiteboardExecuteRecoveryPrunedKeyGuards(t *testing.T) {
+	for _, mode := range []string{"stale cache", "warm key", "wrong policy", "wrong marker", "symlink", "legacy", "scope", "root", "revoked"} {
+		t.Run(mode, func(t *testing.T) {
+			lineageCacheHome(t)
+			root := t.TempDir()
+			keys := NewAgentKeyStore()
+			board, err := keys.store.mint(root, roleLead, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			child, credential, err := keys.MintBoardSidecarChild(root, board)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lead := wsagent.Record{WSKey: board, ReplyID: wsmailbox.ReplyID(board), Root: root, Lead: true,
+				BoardSidecarEnabled: true, BoardSidecarKey: child}
+			rec := wsagent.Record{WSKey: child, ReplyID: wsmailbox.ReplyID(child), Root: root,
+				Parent:   &wsagent.ParentRef{Kind: wsagent.ParentLead, ReplyID: lead.ReplyID},
+				Playbook: whiteboardExecutorPlaybook, PlaybookCredential: &credential}
+			store, d, lineage := lineageStore(t, sharedLineageRecords(t), 0)
+			if owner, ok := store.boardSidecarBoardKey(child); !ok || owner != board {
+				t.Fatal("missing sidecar marker")
+			}
+			if owner, ok := store.policyParentOf(d, child); !ok || owner != board {
+				t.Fatal("missing policy marker")
+			}
+			path := d.partPath(child, partKey)
+			if mode == "warm key" {
+				if _, found, _ := store.inspect(child); !found {
+					t.Fatal("missing original key")
+				}
+			}
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			if mode != "warm key" {
+				if _, found, transient := store.inspect(child); found || transient {
+					t.Fatal("expected missing credential")
+				}
+			}
+			marker := filepath.Join(d.keyDir(child), boardSidecarMarkerName)
+			switch mode {
+			case "stale cache":
+				store.policyParent.Store(child, policyParentEntry{})
+			case "wrong policy":
+				err = os.WriteFile(filepath.Join(d.keyDir(child), policyParentName), []byte(`{"key":"other"}`), 0600)
+			case "wrong marker":
+				err = os.WriteFile(marker, []byte(`{"child_key":"other"}`), 0600)
+			case "symlink":
+				if err := os.Rename(marker, marker+".original"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(marker+".original", marker); err != nil {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
+			case "legacy":
+				if err := os.MkdirAll(d.legacy, 0700); err != nil {
+					t.Fatal(err)
+				}
+				err = os.WriteFile(d.legacyPath(child), []byte(`{"scope":"delegate"}`), 0600)
+			case "scope":
+				credential.Scope = string(roleDelegate)
+			case "root":
+				rec.Root = t.TempDir()
+			case "revoked":
+				lead.BoardSidecarKey = "replacement"
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := &Server{sessions: store, recordReader: newTestRecordReader(lead, rec)}
+			err = s.recoverBoardExecutorKey(board, child, rec)
+			if mode == "stale cache" || mode == "warm key" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, found, _ := newSessionStore().inspect(child); !found {
+					t.Fatal("cache masked a missing credential")
+				}
+				entry, found, _ := store.inspect(child)
+				policy, ok := store.policyParentOf(d, child)
+				if !found || entry.parent != board || !ok || policy != board || !slices.Contains(lineage.childrenOf(board), child) {
+					t.Fatal("restoration left a stale record, policy or lineage cache")
+				}
+				return
+			}
+			if err != errBoardExecutorBinding {
+				t.Fatalf("expected binding refusal, got %v", err)
+			}
+			if _, err := os.Lstat(path); !os.IsNotExist(err) {
+				t.Fatal("restored a conflicting key")
+			}
+		})
+	}
+}
