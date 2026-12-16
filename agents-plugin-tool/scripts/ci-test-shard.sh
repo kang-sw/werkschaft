@@ -679,6 +679,7 @@ supervise() {
   shard_log "$label start watchdog=${budget}s"
   "$@" >"$output" 2>&1 &
   pid=$!
+  local poll_delay=0.1
   while kill -0 "$pid" 2>/dev/null; do
     if (( SECONDS - started >= budget )); then
       SUPERVISE_TIMED_OUT=1
@@ -699,7 +700,8 @@ supervise() {
       shard_log "$label end rc=124 elapsed=$((SECONDS - started))s"
       return 124
     fi
-    sleep 1
+    sleep "$poll_delay"
+    poll_delay=1
   done
   wait "$pid" || rc=$?
   shard_log "$label end rc=$rc elapsed=$((SECONDS - started))s"
