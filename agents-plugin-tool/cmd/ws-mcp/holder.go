@@ -14,12 +14,23 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/acpshard"
+	"github.com/kang-sw/devenv/internal/codexshard"
 	"github.com/kang-sw/devenv/internal/wsexecidentity"
 	"github.com/kang-sw/devenv/internal/wsholdergo"
 )
 
+type shardAdapterFactory func(wsholdergo.Starter, string, io.Writer) wsholdergo.ShardStarter
+
+var shardAdapterFactories = map[string]shardAdapterFactory{
+	"agy": acpshard.New,
+	"codex": func(native wsholdergo.Starter, neutralDir string, diagnostics io.Writer) wsholdergo.ShardStarter {
+		return codexshard.New(native, neutralDir, diagnostics, version)
+	},
+}
+
 type holderArguments struct {
 	kind, cacheDir, instanceID string
+	shardAdapter               string
 	idle, unconsumed           time.Duration
 }
 
@@ -48,6 +59,7 @@ func parseHolder(args []string, stderr io.Writer) (holderArguments, int, error) 
 	fs.Usage = usage
 	kind := fs.String("kind", "", "required holder kind: core, pty, or shard")
 	cache := fs.String("cache-dir", "", "required absolute cache root")
+	adapter := fs.String("shard-adapter", "agy", "shard adapter")
 	instanceID := fs.String("instance-id", "", "required 32-lowercase-hex holder ID for shard only")
 	idle := fs.Duration("idle-grace", wsholdergo.DefaultIdleGrace, "positive empty-holder idle grace")
 	unconsumed := fs.Duration("unconsumed-grace", wsholdergo.DefaultUnconsumedGrace, "positive unconsumed-result retention, at least idle grace")
@@ -65,14 +77,23 @@ func parseHolder(args []string, stderr io.Writer) (holderArguments, int, error) 
 	}
 	explicit := false
 	instanceSet := false
+	adapterSet := false
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "unconsumed-grace":
 			explicit = true
+		case "shard-adapter":
+			adapterSet = true
 		case "instance-id":
 			instanceSet = true
 		}
 	})
+	if adapterSet && *kind != "shard" {
+		return holderArguments{}, 2, errors.New("--shard-adapter is only supported for shard")
+	}
+	if *kind == "shard" && shardAdapterFactories[*adapter] == nil {
+		return holderArguments{}, 2, fmt.Errorf("unknown shard adapter %q", *adapter)
+	}
 	if *kind == "shard" {
 		if !validLowerHex(*instanceID, 32) {
 			return holderArguments{}, 2, errors.New("--instance-id is required for shard and must be 32 lowercase hex")
@@ -92,7 +113,7 @@ func parseHolder(args []string, stderr io.Writer) (holderArguments, int, error) 
 	if !explicit {
 		*unconsumed = max(*unconsumed, *idle)
 	}
-	return holderArguments{kind: *kind, cacheDir: *cache, instanceID: *instanceID, idle: *idle, unconsumed: *unconsumed}, 0, nil
+	return holderArguments{shardAdapter: *adapter, kind: *kind, cacheDir: *cache, instanceID: *instanceID, idle: *idle, unconsumed: *unconsumed}, 0, nil
 }
 func holderMain(args []string, stderr io.Writer) int {
 	bootstrap := wsholdergo.BootstrapFromEnvironment()
@@ -123,7 +144,7 @@ func holderMain(args []string, stderr io.Writer) int {
 		locks := verifiedHolderLockStarter()
 		starter, executable = locks, locks.identity
 	case "shard":
-		starter = acpshard.New(wsholdergo.NativeStarter(), filepath.Join(o.cacheDir, "holders-go", "shards"), stderr)
+		starter = shardAdapterFactories[o.shardAdapter](wsholdergo.NativeStarter(), filepath.Join(o.cacheDir, "holders-go", "shards"), stderr)
 	}
 	err = wsholdergo.ServeHolder(ctx, wsholdergo.ServeOptions{Executable: executable, InstanceID: o.instanceID, Starter: starter, Kind: o.kind, CacheDir: o.cacheDir, IdleGrace: o.idle, UnconsumedGrace: o.unconsumed, Bootstrap: bootstrap, RestartSafe: &restartSafe})
 	if err != nil {

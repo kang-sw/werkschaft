@@ -422,7 +422,7 @@ func (h *Hub) LaunchShard(spec wsholder.LaunchSpec, key wsholder.ShardKey) (stri
 			if err != nil {
 				return "", err
 			}
-			mgr, err := coreMgr.ShardManager(instanceID)
+			mgr, err := coreMgr.ShardManagerFor(instanceID, key.Harness)
 			if err != nil {
 				return "", err
 			}
