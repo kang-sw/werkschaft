@@ -8,8 +8,8 @@
   // without capture), and the always-on in-app freeze shortcut triggers the
   // same instant capture from idle via a host "shortcut" event. Entry pins
   // the shown session frame and its generation (camGen, bumped on every swap,
-  // load, reload or drop); the frozen generation goes only to that frame
-  // (camera-frozen), and any change cancels. The controller lives in the
+  // load, reload or drop). Review stays in the shell and only Apply goes to
+  // that frame. Any generation change cancels. The controller lives in the
   // lazily imported preview-region-capture module (mountShellCamera).
   var shCamBtn = shell ? $("camera") : null, shCamCtl = null, shCamLoading = null;
   function shCamAvail() {
@@ -34,12 +34,14 @@
   }
   function shCamPin() {
     var ent = shOn;
-    if (!ent || !ent.f || !ent.f.rid || !(ent.loaded || ent.ready) || ent.swapping || shWant || !shCamReceiver(ent)) return null;
+    if (!ent || !ent.f || !ent.f.rid || !(ent.loaded || ent.ready) || ent.swapping || ent.el.inert || ent.el.hidden || shWant || !shCamReceiver(ent)) return null;
     var lead = window.WsShellHost ? window.WsShellHost.activeLead() : null;
-    return { rid: ent.f.rid, label: (lead && lead.rid === ent.f.rid && lead.label) || ent.f.rid, ent: ent, gen: ent.camGen || 0 };
+    return { rid: ent.f.rid, label: (lead && lead.rid === ent.f.rid && lead.label) || ent.f.rid, ent: ent, gen: ent.camGen || 0, receiver: ent.el.contentDocument };
   }
   function shCamAlive(pin) {
-    return !!pin && pin.ent === shOn && shFrames.indexOf(pin.ent) >= 0 && pin.ent.f.rid === pin.rid && (pin.ent.camGen || 0) === pin.gen && !pin.ent.swapping && shCamReceiver(pin.ent);
+    return !!pin && pin.ent === shOn && !shWant && shFrames.indexOf(pin.ent) >= 0 &&
+      pin.ent.f.rid === pin.rid && (pin.ent.camGen || 0) === pin.gen && !pin.ent.swapping &&
+      !pin.ent.el.inert && !pin.ent.el.hidden && pin.ent.el.contentDocument === pin.receiver && shCamReceiver(pin.ent);
   }
   function shCamBump(ent) {
     if (ent) ent.camGen = (ent.camGen || 0) + 1;
@@ -62,6 +64,112 @@
   function shCamToast(text) {
     if (window.WsToast && typeof window.WsToast.show === "function") window.WsToast.show(text, { kind: "warn" });
   }
+  // The shell permits one Apply at a time. A queued postMessage cannot
+  // outlive this synchronous check on the same-origin frame element, even
+  // across a reload reusing its WindowProxy or a same-document session swap.
+  function shCamMatches(pin, receipt, m) {
+    return m.rid === pin.rid && m.gen === pin.gen &&
+      m.captureId === receipt.captureId && m.requestId === receipt.requestId;
+  }
+  var shCamPending = null;
+  function shCamAck(ent, m) {
+    var pending = shCamPending;
+    if (!pending || pending.pin.ent !== ent || !shCamMatches(pending.pin, pending.receipt, m)) return;
+    if (!shCamAlive(pending.pin)) { shCamSync(); return; }
+    pending.finish({ ok: m.ok, reason: m.reason });
+  }
+  function shCamAttach(pin, receipt, spec, signal) {
+    return new Promise(function (resolve) {
+      if (signal.aborted || !shCamAlive(pin)) { resolve({ ok: false, reason: "no-session" }); return; }
+      var el = pin.ent.el;
+      function finish(reply) {
+        signal.removeEventListener("abort", abort);
+        if (el.wsCameraApply === expected) delete el.wsCameraApply;
+        if (shCamPending === pending) shCamPending = null;
+        resolve(reply);
+      }
+      function abort() { finish({ ok: false, reason: "timeout" }); }
+      function expected(receiver, m) {
+        if (shCamPending !== pending || receiver !== pin.receiver || !shCamMatches(pin, receipt, m) || !shCamAlive(pin)) return null;
+        return receipt;
+      }
+      var pending = shCamPending = { pin: pin, receipt: receipt, finish: finish };
+      el.wsCameraApply = expected;
+      signal.addEventListener("abort", abort, { once: true });
+      shSend(pin.ent, "camera-attach", {
+        captureId: receipt.captureId, requestId: receipt.requestId, rid: pin.rid, gen: pin.gen, spec: spec
+      });
+    });
+  }
+  function shCamReview(mod, pin, frozen, onClose) {
+    var popup = null, receipt = null, receiver = pin.receiver.defaultView;
+    function unload() { shCamBump(pin.ent); }
+    function finish(reason) {
+      try {
+        receiver.removeEventListener("pagehide", unload);
+        if (popup) popup.destroy();
+      } finally {
+        receipt = null;
+        popup = null;
+        onClose(reason);
+      }
+    }
+    receiver.addEventListener("pagehide", unload, { once: true });
+    try {
+      return mod.openFrozenOverlay({
+        doc: doc, frozen: frozen, recipient: pin.label, t: wsT, toast: shCamToast, onClose: finish,
+        host: {
+          openCaptureNote: function (layer, target) {
+            if (!popup) {
+              popup = new window.BoardPopupComposer({
+                document: doc, window: window, t: wsT,
+                attachVoice: function (ta, button, cb) {
+                  if (!window.WsVoiceInput?.attachField) return null;
+                  return window.WsVoiceInput.attachField(ta, {
+                    // Keep voice actions inside the modal and outside the crop gesture surface.
+                    capsuleParent: popup.getElement(),
+                    button: button, onStateChange: cb.onStateChange, onEligibilityChange: cb.onEligibilityChange,
+                    onVoiceCommitted: function (text) { cb.onTranscript({ text: text }); }
+                  });
+                },
+                onSendAndSteer: function (applied) { applied.sendAndSteer = true; }
+              });
+              layer.appendChild(popup.getElement());
+            }
+            popup.open({
+              kind: "capture-note", key: target.key, title: target.title, content: target.content,
+              value: target.value, anchorRect: target.anchorRect, applyLabel: target.applyLabel,
+              placeholder: wsT("js.composer.capture.placeholder"),
+              // The popup invokes onSendAndSteer on this same target just
+              // after onApply returns. Read the intent once both hooks ran.
+              sendAndSteer: false,
+              onApply: function (state) {
+                Promise.resolve().then(function () { target.onApply(state.text, state.target.sendAndSteer); });
+              },
+              onClose: function (state) { target.onCancel(state.reason); },
+              onDiscard: function () { target.onCancel("discard"); }
+            });
+            return popup;
+          },
+          attach: function (request, signal, sendAndSteer) {
+            if (request.captureId !== frozen.id) return Promise.resolve({ ok: false, reason: "invalid" });
+            // Only the current immutable Apply can be retried. Carry its
+            // scalar verdict across a lost ack, never the Blob or note.
+            if (!receipt || receipt.requestId !== request.requestId) {
+              receipt = { captureId: frozen.id, requestId: request.requestId };
+            }
+            // Intent belongs to this attempt only, outside the message and
+            // the payload identity shared by retries.
+            receipt.sendAndSteer = sendAndSteer === true;
+            return shCamAttach(pin, receipt, request.spec, signal);
+          }
+        }
+      });
+    } catch (err) {
+      receiver.removeEventListener("pagehide", unload);
+      throw err;
+    }
+  }
   function shCamMount() {
     if (shCamCtl) return Promise.resolve(shCamCtl);
     if (shCamLoading) return shCamLoading;
@@ -76,17 +184,7 @@
         host: {
           pin: shCamPin,
           alive: shCamAlive,
-          deliver: function (pin, fz) {
-            if (!shCamAlive(pin)) return false;
-            shSend(pin.ent, "camera-frozen", {
-              id: fz.id, gen: pin.gen, rid: pin.rid, source: fz.source, label: fz.label, recipient: pin.label,
-              viewport: { width: fz.viewport.width, height: fz.viewport.height }, png: fz.png, snapshot: fz.snapshot
-            });
-            return true;
-          },
-          cancelFrame: function (pin, id) {
-            if (pin.ent && shFrames.indexOf(pin.ent) >= 0) shSend(pin.ent, "camera-cancel", { id: id, gen: pin.gen });
-          },
+          openReview: function (pin, frozen, onClose) { return shCamReview(mod, pin, frozen, onClose); },
           toast: shCamToast
         }
       });
@@ -130,10 +228,6 @@
     if (!entry) { shCamToast(wsT("js.camera.nosession")); return; }
     if (shCamCtl) { shCamCtl.capture(target, entry); return; }
     shCamMount().then(function (ctl) { if (ctl) ctl.capture(target, entry); });
-  }
-  // shCamFrameState takes the pinned frame's overlay report (camera-state).
-  function shCamFrameState(ent, m) {
-    if (shCamCtl && ent === shOn && (ent.camGen || 0) === m.gen) shCamCtl.frameState(m.id, m.state);
   }
   if (shCamBtn) {
     shCamBtn.addEventListener("click", function (e) { e.preventDefault(); shCamToggle(); });

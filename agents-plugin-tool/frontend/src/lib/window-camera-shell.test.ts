@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { getEventListeners } from "node:events";
 import test from "node:test";
-import { mountShellCamera } from "./window-camera.ts";
+import { FROZEN_MAX_PNG_BYTES, mountShellCamera, validFrozen } from "./window-camera.ts";
 import type { CameraPin, CameraState, FrozenDelivery, ShellCamera, ShellCameraHost } from "./window-camera.ts";
 import type { CaptureEvent, CaptureTarget, FrozenDOM, WindowCamera } from "./window-capture-contract.ts";
 
@@ -162,8 +163,7 @@ function createShellFixture(opts: FixtureOptions = {}) {
   let currentPin: CameraPin | null = opts.pin === undefined ? { rid: "sess-1", label: "Session 1" } : opts.pin;
   let pinAlive = true;
   const toasts: string[] = [];
-  const delivered: Array<{ pin: CameraPin; frozen: FrozenDelivery }> = [];
-  const cancelledFrames: Array<{ pin: CameraPin; id: string }> = [];
+  const reviews: Array<{ pin: CameraPin; frozen: FrozenDelivery; close(reason: string): void; reasons: string[] }> = [];
   const states: CameraState[] = [];
 
   const listCalls: number[] = [];
@@ -206,8 +206,12 @@ function createShellFixture(opts: FixtureOptions = {}) {
   const host: ShellCameraHost = {
     pin: () => currentPin,
     alive: (p) => pinAlive && currentPin !== null && p.rid === currentPin.rid,
-    deliver: (p, frozen) => { delivered.push({ pin: p, frozen }); return true; },
-    cancelFrame: (p, id) => { cancelledFrames.push({ pin: p, id }); },
+    openReview(pin, frozen, onClose) {
+      const reasons: string[] = [];
+      const close = (reason: string) => { reasons.push(reason); onClose(reason); };
+      reviews.push({ pin, frozen, close, reasons });
+      return { layer: new NodeStub("dialog") as unknown as HTMLDialogElement, close };
+    },
     toast: (text) => { toasts.push(text); },
   };
 
@@ -248,7 +252,7 @@ function createShellFixture(opts: FixtureOptions = {}) {
 
   return {
     ctl, doc, root, body, button, camera, host, rafs,
-    toasts, delivered, cancelledFrames, states,
+    toasts, reviews, states,
     listCalls, armCalls, captureCalls, cancelCalls,
     get collectCount() { return collectCount; },
     setPin(p: CameraPin | null) { currentPin = p; },
@@ -362,9 +366,9 @@ test("instant path transitions arming -> collecting (chrome-hide + 2 rAF) -> fro
     });
     assert.equal(f.ctl.state(), "review");
     assert.equal(f.root.getAttribute("data-camera-chrome"), null, "chrome restored on frozen");
-    assert.equal(f.delivered.length, 1);
-    assert.equal(f.delivered[0]!.frozen.id, id);
-    assert.equal(f.delivered[0]!.frozen.label, "Werkschaft");
+    assert.equal(f.reviews.length, 1);
+    assert.equal(f.reviews[0]!.frozen.id, id);
+    assert.equal(f.reviews[0]!.frozen.label, "Werkschaft");
 
     // Late true for the current review request must NEVER call cancel.
     capDeferred.resolve(true);
@@ -454,9 +458,10 @@ test("ShellCamera.capture resolves target via list(), preserves label/source, an
       },
     });
     assert.equal(f.ctl.state(), "review");
-    assert.equal(f.delivered.length, 1);
-    assert.equal(f.delivered[0]!.frozen.source, "secondary");
-    assert.equal(f.delivered[0]!.frozen.label, "Werkschaft #22");
+    assert.equal(f.reviews.length, 1);
+    assert.equal(f.reviews[0]!.pin, entry);
+    assert.equal(f.reviews[0]!.frozen.source, "secondary");
+    assert.equal(f.reviews[0]!.frozen.label, "Werkschaft #22");
   } finally { f.cleanup(); }
 });
 
@@ -605,5 +610,65 @@ test("controller ignores shortcut events on its own onEvent listener", async () 
     assert.equal(f.listCalls.length, 0);
     assert.equal(f.captureCalls.length, 0);
     assert.deepEqual(f.toasts, []);
+  } finally { f.cleanup(); }
+});
+
+test("validFrozen bounds the encoded host PNG at the 64 MiB base64 envelope", () => {
+  assert.equal(FROZEN_MAX_PNG_BYTES, 64 * 1024 * 1024);
+  const armed = { id: "capture", target: 10, source: "main" } as const;
+  const frame = { ...armed, viewport: { width: 800, height: 600 }, snapshot: null };
+  const max = Math.ceil(FROZEN_MAX_PNG_BYTES / 3) * 4;
+  for (const length of [0, VALID_PNG_B64.length, max, max + 4]) {
+    const raw = { ...frame, png_base64: "A".repeat(length) };
+    assert.equal(validFrozen(raw, armed) !== null, length > 0 && length <= max);
+  }
+});
+
+async function freeze(f: ReturnType<typeof createShellFixture>): Promise<string> {
+  f.ctl.capture(10);
+  await flushMicrotasks();
+  const id = f.captureCalls.at(-1)!.id;
+  f.emitEvent({
+    type: "frozen",
+    frame: { id, target: 10, source: "main", viewport: { width: 800, height: 600 }, png_base64: VALID_PNG_B64, snapshot: null },
+  });
+  return id;
+}
+
+for (const end of ["applied", "cancel", "pagehide", "dispose", "stale pin", "host cancelled"] as const) {
+  test("review releases native suppression exactly once on " + end, async () => {
+    const f = createShellFixture();
+    try {
+      const id = await freeze(f);
+      assert.equal(f.ctl.state(), "review");
+      assert.deepEqual(f.cancelCalls, []);
+      const review = f.reviews[0]!;
+      switch (end) {
+        case "applied": case "cancel": review.close(end); break;
+        case "pagehide": f.doc.defaultView.dispatchEvent(new Event("pagehide")); break;
+        case "dispose": f.ctl.dispose(); break;
+        case "stale pin": f.setAlive(false); f.ctl.check(); break;
+        case "host cancelled": f.emitEvent({ type: "cancelled", id, reason: "invalidated" }); break;
+      }
+      assert.equal(f.ctl.state(), "idle");
+      assert.deepEqual(review.reasons, [end === "applied" ? "applied" : "cancel"]);
+      assert.deepEqual(f.toasts, end === "stale pin" ? ["js.camera.cancelled"] : []);
+      f.doc.defaultView.dispatchEvent(new Event("pagehide"));
+      f.ctl.dispose();
+      assert.equal(getEventListeners(f.doc.defaultView, "pagehide").length, 0);
+      // A host cancellation has already released the frozen state.
+      assert.deepEqual(f.cancelCalls, end === "host cancelled" ? [] : [id]);
+    } finally { f.cleanup(); }
+  });
+}
+
+test("a failed dialog mount releases the frozen capture and returns to idle", async () => {
+  const f = createShellFixture();
+  try {
+    f.host.openReview = () => { throw new Error("dialog unavailable"); };
+    const id = await freeze(f);
+    assert.equal(f.ctl.state(), "idle");
+    assert.deepEqual(f.cancelCalls, [id]);
+    assert.deepEqual(f.toasts, ["js.camera.failed"]);
   } finally { f.cleanup(); }
 });

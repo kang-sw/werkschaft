@@ -39,7 +39,7 @@ const dashboard = `
   session-swap-cancel-fallback session-swap-gate session-swap-layout session-swap-slicing
   session-swap-voice-ticketmap-overlays session-switch-stale-hud session-view-anchors
   settings-shader-dev settings-side-chat settings-transfer-hooks shader-pack-feed
-  shader-pack-overlay shell-camera-shortcut shell-lifecycle shell-post-layout
+  shader-pack-overlay shell-camera shell-camera-shortcut shell-lifecycle shell-post-layout
   stream-reconnect-backoff stream-region-tasks subagent-close switch-hotfix
   terminal-lifecycle textfiles textrefs ticketmap-date ticketmap-graph ticketmap-hier
   ticketmap-state tier-routing-badges-ui tier-routing-bundle-ops tier-routing-model

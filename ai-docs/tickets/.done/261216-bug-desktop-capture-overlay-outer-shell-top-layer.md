@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: b1fce6d7e903dfc6
 sage-review-completeness-reviewed: b1fce6d7e903dfc6
+completed: 2026-12-17
 ---
 
 # Move Desktop Ctrl+Shift+A Capture and Drawing Overlay to Outer Shell Top Layer
@@ -108,3 +109,18 @@ However, `host.deliver` forwards `camera-frozen` into the pinned session iframe 
   - Browser lane (`//go:build browser` with `WS_PLAYWRIGHT_MODULE`, `NODE_PATH`, `PLAYWRIGHT_BROWSERS_PATH`): `TestWindowCameraBrowser`.
   - For local Electron acceptance when available, run `WS_ELECTRON_ACCEPTANCE=1 go test -tags browser -count=1 -timeout 6m ./internal/wsdashboard -run '^TestWindowCameraElectronAcceptance$' -v` after the frontend build and Desktop dependency install (`window_camera_electron_browser_test.go:27-36`).
   - Run `go test -count=1 ./internal/wstestutil -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$'`.
+
+### Result (c83fd91346) - 2026-12-17
+
+The outer shell now owns the full-viewport modal, crop and drawing controls, and capture note. The dialog covers the bottom bar, suspends native drag regions, and restores the prior modal and editor focus. Review blocks new settings and search opens. The daemon bridge returns denied for those requests, including navigation to `/settings`. The shared note popup supports eligible voice input and Send and Steer.
+
+Apply validates the pinned document, receiver and generation before insertion. A four-second timeout leaves the same note and image available for retry. One saved verdict for the current request prevents duplicate insertion or sending after a lost reply. Only a fresh insertion with explicit Send and Steer intent may send. The shell rejects oversized images and notes locally. Electron main and preload IPC and draft formats are unchanged (T0).
+
+- Built 86 frontend bundles and regenerated package assets. The build reported one existing size warning for `remote-chat.mjs`. Both camera animation-frame allowlist entries stayed unchanged.
+- `npm run --prefix frontend verify` passed with 6,725 passing tests and six unrelated skips. All five requested source, post-write, wait and Windows contract checks passed. Desktop Node camera tests passed 20/20. The JavaScript addendum also passed the Node suites, all affected frontend contracts, 42 focused voice checks and 12 daemon guide checks.
+- `go test -tags browser -race -count=1 ./internal/wsdashboard -run 'TestShellCameraShortcut|TestWindowCamera' -v` passed both shortcut wrappers (23 checks) and all 19 Chromium scenarios. Verified coverage of the full 26px bottom bar, settings hit testing, keyboard and focus, target-space PNG pixels at fractional DPR, stale receivers, native release and a lost reply with one persisted image and capsule. Inspected screenshots of drawing, retry feedback and the note over settings. The final Chromium test exercised the real voice field and push-to-talk handlers with a stub speech controller. Resend, Cancel, Dismiss and Keep settled remained accessible inside the note without moving the crop. The send effect was stubbed.
+- The tagged run skipped opt-in Electron. A separate Electron 45.3.2 run passed preload and eligibility checks, then timed out on native focus with the Mac screen locked. Per lead direction no more Mac GUI launches were attempted. The isolated Linux image lacked Electron dependencies. Native shortcuts, zoom and historical peer acceptance remain unverified.
+
+Independent full review covered correctness, fit, tests and performance across `b8a5e518f0..7a8c03dd9a`, the repairs in `7a8c03dd9a..eda95127c2`, and the separately reviewed voice recovery and settings navigation addendum in `eda95127c2..c83fd91346`. All Critical and Important findings are clear.
+
+Minor follow-ups include lazy loading the shared popup (the shell inlines about 117 KiB of uncompressed script), reading the draft via the popup API, and normalizing unusual navigation paths such as `/./settings` before the bridge checks them. Additional tests could exercise queued confirmation resumption, the exact decoded 64 MiB PNG limit, invalidation during insertion and preservation of live references on blocked navigation.

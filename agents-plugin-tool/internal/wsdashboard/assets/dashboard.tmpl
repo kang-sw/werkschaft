@@ -160,6 +160,8 @@ data-premark to reveal the rows. */}}
 {{if .SysOpen}}<dialog id="workflow-settings" aria-label="{{t "js.settings.title"}}"></dialog>{{end}}
 <script>{{.Assets.TextFileScript}}</script>
 <script>{{i18n}}</script>
+{{/* Capture handled keys before confirm and other window-level shortcut listeners. */}}
+<script>window.addEventListener("keydown", function (event) { window.wsCameraKey?.(event); }, true);</script>
 <script>{{.Assets.ConfirmScript}}</script>
 <script>{{.Assets.ToastScript}}</script>
 <script>{{.Assets.HoldConfirmScript}}</script>
@@ -185,6 +187,8 @@ window.wbKatexFile = "/s/{{.Assets.KaTeXFile}}";</script>
 <script>{{.Assets.SelectAllScript}}</script>
 <script>window.wsSourceMap = {{.Assets.ScriptSourceMap}};</script>
 <script>{{.Assets.InlineScript}}{{.Assets.InlineSourceURL}}</script>
+{{/* Install the popup after session composer initialization. The shell owns only its local capture note. */}}
+{{if .Assets.PreviewRegionFile}}<script>{{.Assets.AnswersScript}}</script>{{end}}
 {{with .Assets.RailFolderDropFile}}<script type="module" src="/s/{{.}}"></script>{{end}}
 {{if and .SysOpen .Assets.RailSessionMigrateFile}}<script type="module" src="/s/{{.Assets.RailSessionMigrateFile}}"></script>{{end}}
 {{with .Assets.RailHistoryFile}}<script type="module" src="/s/{{.}}"></script>{{end}}

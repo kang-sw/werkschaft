@@ -840,7 +840,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     const lead = resolveLeadFromDOM(win);
     if (lead.rid !== activeLeadRid) {
       // The row belongs to a session that is no longer shown.
-      open();
+      showForLead();
       return;
     }
     // Closing first restores focus before the landing takes it. The bridge owns
@@ -1207,7 +1207,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     }
     if (resolveLeadFromDOM(win).rid !== activeLeadRid) {
       // The shell switched sessions behind the modal: rebind to the new lead.
-      open();
+      showForLead();
       return;
     }
     search.pending = false;
@@ -1555,6 +1555,12 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   }
 
   function open(initialPrefix?: PrefixKey): void {
+    if (doc.querySelector("dialog[data-wcam-layer][open]")) return;
+    showForLead(initialPrefix);
+  }
+
+  // An already open palette still follows session changes under review.
+  function showForLead(initialPrefix?: PrefixKey): void {
     ensureMounted();
     if (!els) return;
     if (!openState) {
@@ -1631,8 +1637,9 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   }
 
   function toggle(): void {
+    if (doc.querySelector("dialog[data-wcam-layer][open]")) return;
     if (openState) close();
-    else open();
+    else showForLead();
   }
 
   function isOpen(): boolean {
@@ -1655,7 +1662,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     if (!leaving && resolveLeadFromDOM(win).rid === activeLeadRid) return;
     if (!leaving) leaveSession();
     leaving = false;
-    if (openState) open();
+    if (openState) showForLead();
   });
 
   const api = {
