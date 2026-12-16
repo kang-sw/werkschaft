@@ -202,6 +202,7 @@ module.exports = async function ({browser,base,open,seed,routeTerminal,plusDot,d
     await cdp.detach();
   }
   await host.locator('.gl-scenery-toggle').click();
+  await host.locator('.gl-scenery-bg[hidden]').waitFor({state:'attached'});
   assert.equal(await host.locator('canvas').count(),1,'OFF retains the local rendering context');
   assert.equal(await host.locator('.gl-scenery-bg').evaluate(el=>el.hidden),true);
   const offProbe=await page.evaluate(()=>new Promise(resolve=>{
