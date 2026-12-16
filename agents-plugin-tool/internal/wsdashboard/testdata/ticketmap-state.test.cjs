@@ -608,6 +608,7 @@ for (const action of ['tmz100', 'tmzin', 'select']) {
     const changed = payload();
     changed.nodes[0].preview = 'Replacement staged before ' + action;
     w.requests[1].reply(changed);
+    await w.drain(() => w.counts.layout === 2);
     if (action === 'select') tm.select(1); else w.click(byId(action));
     await w.drain();
     if (action === 'select') {
