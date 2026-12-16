@@ -38,7 +38,7 @@ function done(){scriptDone=true;if(bad.length)throw Error(bad.join('\\n'));}
 `;
 
 function runCase(name, body) {
-  const r = spawnSync(process.execPath, ['-'], { input: harness + body + '\n})().catch(e=>{console.error(e);process.exitCode=1;});', encoding: 'utf8', timeout: suiteBudgetMs() });
+  const r = spawnSync(process.execPath, ['-'], { input: harness + body + '\n})().catch(e=>{console.error(e);process.exitCode=1;});', encoding: 'utf8', cwd: __dirname, timeout: suiteBudgetMs() });
   assert.equal(r.status, 0, name + '\n' + r.stdout + r.stderr);
 }
 
