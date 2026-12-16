@@ -499,6 +499,9 @@
     "261216-feat-ci-flaky-test-auto-retry": {
       "registered_at": "2026-12-15T22:10:26Z"
     },
+    "261216-feat-daemon-whiteboard-json-search-api": {
+      "registered_at": "2026-12-16T02:12:10Z"
+    },
     "261216-feat-pirpc-openrouter-actual-cost-ledger": {
       "registered_at": "2026-12-15T15:37:04Z"
     },
