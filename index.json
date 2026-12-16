@@ -561,7 +561,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-16T15:42:48Z"
+        "touched_at": "2026-12-16T15:43:26Z",
+        "impl": {
+          "branch": "impl/develop/until-zit-flap"
+        }
       }
     }
   }
