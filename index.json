@@ -410,7 +410,14 @@
       "registered_at": "2026-12-15T02:04:11Z"
     },
     "261215-fix-turn-aborted-interrupted-and-replay-boundary": {
-      "registered_at": "2026-12-14T21:49:32Z"
+      "registered_at": "2026-12-14T21:49:32Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-16T18:13:49Z"
+      }
     },
     "261215-perf-composer-synchostmention-dom-traversal": {
       "registered_at": "2026-12-15T11:43:12Z"
