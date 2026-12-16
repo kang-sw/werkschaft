@@ -415,7 +415,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-16T18:14:23Z",
         "impl": {
           "branch": "impl/develop/cause-risk-posh"
@@ -436,9 +436,6 @@
     },
     "261216-bug-approval-spinner-binary-blink-transition": {
       "registered_at": "2026-12-16T13:57:14Z"
-    },
-    "261216-bug-board-virtual-restore-range-refetch-and-detached-stream-leak": {
-      "registered_at": "2026-12-16T00:40:08Z"
     },
     "261216-bug-compact-composer-outbox-recovery-grid-placement": {
       "registered_at": "2026-12-16T07:57:30Z"
