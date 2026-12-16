@@ -469,3 +469,135 @@ test('camera reset (1:1 and reset after hidden-C same-stem Refresh in View B) re
   assert.notDeepEqual(plain(tm.S.cam), resetCam);
   assert.deepEqual(plain(tm.S.cam), expectedFitCam(w));
 });
+
+const PAN_CAM = { x: 123, y: 456, k: 1.7 };
+
+async function settledGraph(cam = PAN_CAM) {
+  const w = mapWorld();
+  await w.drain();
+  w.requests[0].reply(payload());
+  await w.drain();
+  if (cam) w.win.__tmapc.setCam(cam);
+  return w;
+}
+
+async function refreshPreview(w, preview, beforeReply) {
+  w.click(w.byId('tmrefresh'));
+  if (beforeReply) beforeReply();
+  const changed = payload();
+  if (preview !== null) changed.nodes[0].preview = preview;
+  w.requests[1].reply(changed);
+  await w.drain();
+  return changed;
+}
+
+test('unfinished explicit Fit before same-stem Refresh re-fits against the new layout', async () => {
+  const w = await settledGraph(), { tm } = w;
+  assert.equal(tm.S.sel, null);
+  assert.equal(tm.graph.key({ key: '0' }), true);
+  const changed = await refreshPreview(w, 'Preview changed during unfinished Fit');
+  assert.equal(tm.data().nodes[0].preview, changed.nodes[0].preview);
+  assert.notDeepEqual(plain(tm.S.cam), PAN_CAM);
+  assert.deepEqual(plain(tm.S.cam), expectedFitCam(w));
+});
+
+test('mid-animation explicit Fit interrupted by same-stem Refresh re-fits against the new layout', async () => {
+  const w = await settledGraph(), { tm } = w;
+  assert.equal(tm.graph.key({ key: '0' }), true);
+  await w.drain(() => tm.S.cam.x !== PAN_CAM.x);
+  const partialCam = plain(tm.S.cam);
+  assert.notDeepEqual(partialCam, expectedFitCam(w));
+  await refreshPreview(w, 'Preview changed mid-Fit');
+  assert.notDeepEqual(plain(tm.S.cam), partialCam);
+  assert.deepEqual(plain(tm.S.cam), expectedFitCam(w));
+});
+
+test('unfinished explicit Fit before identical-payload Refresh completes the fit', async () => {
+  const w = await settledGraph(), { tm } = w;
+  assert.equal(tm.graph.key({ key: '0' }), true);
+  await refreshPreview(w, null);
+  assert.deepEqual(plain(tm.S.cam), expectedFitCam(w));
+});
+
+test('completed Fit followed by manual pan preserves the manual camera on Refresh', async () => {
+  const w = await settledGraph(), { tm } = w;
+  assert.equal(tm.graph.key({ key: '0' }), true);
+  await w.drain();
+  assert.deepEqual(plain(tm.S.cam), expectedFitCam(w));
+  w.win.__tmapc.setCam(PAN_CAM);
+  await refreshPreview(w, 'Preview changed after completed Fit');
+  assert.deepEqual(plain(tm.S.cam), PAN_CAM);
+});
+
+test('manual wheel or pointer pan cancels unfinished Fit before same-stem Refresh', async () => {
+  {
+    const w = await settledGraph(), { tm, byId } = w;
+    assert.equal(tm.graph.key({ key: '0' }), true);
+    byId('tmvp').dispatchEvent({ type: 'wheel', deltaY: -120, deltaMode: 0, clientX: 500, clientY: 350, ctrlKey: false, preventDefault() {} });
+    const manualCam = plain(tm.S.cam);
+    assert.notDeepEqual(manualCam, PAN_CAM);
+    await refreshPreview(w, 'Preview changed after manual wheel');
+    assert.deepEqual(plain(tm.S.cam), manualCam);
+  }
+  {
+    const w = await settledGraph(), { tm, byId } = w;
+    assert.equal(tm.graph.key({ key: '0' }), true);
+    const vp = byId('tmvp');
+    vp.dispatchEvent({ type: 'pointerdown', button: 0, pointerId: 1, clientX: 100, clientY: 100, target: vp, preventDefault() {} });
+    vp.dispatchEvent({ type: 'pointermove', button: 0, pointerId: 1, clientX: 140, clientY: 120, target: vp });
+    vp.dispatchEvent({ type: 'pointerup', button: 0, pointerId: 1, clientX: 140, clientY: 120, target: vp });
+    const pannedCam = plain(tm.S.cam);
+    assert.deepEqual(pannedCam, { x: 163, y: 476, k: 1.7 });
+    await refreshPreview(w, 'Preview changed after manual pan');
+    assert.deepEqual(plain(tm.S.cam), pannedCam);
+  }
+});
+
+test('superseding live 1:1 or paused 1:1/zoom prevents unfinished Fit from re-fitting', async () => {
+  {
+    const w = await settledGraph(), { tm, byId } = w;
+    assert.equal(tm.graph.key({ key: '0' }), true);
+    w.click(byId('tmz100'));
+    await refreshPreview(w, 'Preview changed after live 1:1');
+    assert.deepEqual(plain(tm.S.cam), PAN_CAM);
+  }
+  for (const btnId of ['tmz100', 'tmzin']) {
+    const w = await settledGraph(), { tm, byId } = w;
+    const { W, H } = w.win.__tmapc.stats();
+    assert.equal(tm.graph.key({ key: '0' }), true);
+    await refreshPreview(w, 'Preview changed after paused ' + btnId, () => w.click(byId(btnId)));
+    const targetK = btnId === 'tmz100' ? 1 : tm.geom.clampK(PAN_CAM.k * 1.35);
+    assert.deepEqual(plain(tm.S.cam), plain(tm.geom.zoomAt(PAN_CAM, W / 2, H / 2, targetK)));
+    assert.notDeepEqual(plain(tm.S.cam), expectedFitCam(w));
+  }
+});
+
+test('paused selection centering supersedes unfinished Fit on same-stem Refresh', async () => {
+  const w = await settledGraph(), { tm } = w;
+  assert.equal(tm.graph.key({ key: '0' }), true);
+  await refreshPreview(w, 'Preview changed after paused select', () => tm.select(2));
+  assert.equal(tm.S.sel, 2);
+  const probe = w.win.__tmapc, [x, y] = probe.pos()[2], { W, H } = probe.stats();
+  assert.deepEqual(plain(tm.S.cam), { k: tm.S.cam.k, x: W / 2 - x * tm.S.cam.k, y: H / 2 - y * tm.S.cam.k });
+  assert.notDeepEqual(plain(tm.S.cam), expectedFitCam(w));
+});
+
+test('disposal clears unfinished Fit intent before the next session boots', async () => {
+  const w = await settledGraph(), { tm, requests, byId } = w;
+  assert.equal(tm.graph.key({ key: '0' }), true);
+  w.reset();
+  assert.deepEqual(plain(tm.S.cam), { x: 0, y: 0, k: 1 });
+
+  w.boot();
+  await w.drain();
+  const q = byId('tmq');
+  q.value = 'pruning';
+  q.dispatchEvent({ type: 'input' });
+  w.win.dispatchEvent({ type: 'keydown', key: 'Enter', target: q, preventDefault() {}, stopPropagation() {} });
+  requests[1].reply(payload());
+  await w.drain();
+  assert.equal(tm.S.sel, 1);
+  const probe = w.win.__tmapc, [x, y] = probe.pos()[1], { W, H } = probe.stats();
+  assert.deepEqual(plain(tm.S.cam), { k: tm.S.cam.k, x: W / 2 - x * tm.S.cam.k, y: H / 2 - y * tm.S.cam.k });
+  assert.notDeepEqual(plain(tm.S.cam), expectedFitCam(w));
+});
