@@ -491,17 +491,7 @@
       "registered_at": "2026-12-16T00:40:08Z"
     },
     "261216-bug-ci-soak-run1-windows-shard-fixtures-and-diagnostics": {
-      "registered_at": "2026-12-15T23:08:39Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-16T00:48:08Z",
-        "impl": {
-          "branch": "impl/develop/basin-awoke-gout"
-        }
-      }
+      "registered_at": "2026-12-15T23:08:39Z"
     },
     "261216-bug-compaction-fold-native-window-and-empty-guard": {
       "registered_at": "2026-12-16T00:59:57Z"
