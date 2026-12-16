@@ -192,7 +192,9 @@ export function planLabelPlacement(
     const folder = visible[i];
     if (!folder || folder.kind !== "folder") return fail("missing-folder");
     after = target.after;
-    ref = after ? folder.members[folder.members.length - 1] : folder.members[0];
+    // The first member anchors the entire projected block, even when later
+    // members are noncontiguous in server order.
+    ref = folder.members[0];
     desired = i;
     if (after) {
       desired++;
@@ -216,12 +218,12 @@ export function planLabelPlacement(
     expected.splice(desired, 0, { kind: "row", ...source, name: parseLabel(source.label).leaf, path: parseLabel(source.label).path, depth: 0, hidden: false });
     if (expected.map(entryKey).join("\n") !== shown.map(entryKey).join("\n")) return fail("unrepresentable");
   }
-  const noop = !source.isChild && rows.every((row, i) => row.rid === next[i]?.rid);
+  const noop = !source.isChild && projectLabelFolders(rows, collapsed).filter(entry => !entry.hidden).map(entryKey).join("\n") === shown.map(entryKey).join("\n");
   const op: LabelLayoutOp = { op: source.isChild ? "detach" : "move", rid: source.rid };
   if (after) op.after = ref; else op.before = ref;
   const anchor = position >= 0 ? position : shown.indexOf(container!);
   return {
-    allowed: true, noop, op: noop ? null : op, rows: next, reason: "",
+    allowed: true, noop, op: noop ? null : op, rows: noop ? [...rows] : next, reason: "",
     boundary: {
       before: anchor > 0 ? shown[anchor - 1]! : null,
       after: anchor >= 0 ? shown[anchor + 1] || null : null,
@@ -269,9 +271,9 @@ export function planLabelDestination(
     allowed: false, noop: false, op: null, boundary: null, rows: [...rows], reason, label,
   });
   let label: string;
-  try { label = moveLabel(source.label, destinationPath, !!source.isChild); }
+  try { label = moveLabel(destinationPath ? source.label || source.rid : source.label, destinationPath, !!source.isChild); }
   catch { return fail("folder-path"); }
-  if (Array.from(label).length > 64 || !label || label.includes('"')) return fail("label", label);
+  if (Array.from(label).length > 64 || label.includes('"')) return fail("label", label);
   if (!source.isChild) {
     if (!rows.some(row => row.rid === source.rid)) return fail("missing-source", label);
     const next = rows.map(row => row.rid === source.rid ? { ...row, label } : row);
