@@ -7,7 +7,7 @@
 
   var globalPanels = [], globalPresets = [], globalRev = 0, globalWritable = false;
   var globalLoaded = false, globalFetching = null, globalDisposed = false;
-  var globalVisibilityObserver = null, globalShown = null;
+  var globalVisibilityObserver = null, globalShown = null, warmPausedGlobal = null;
   var localDockIds = new Set();
   // globalRevalidate marks a memo-seeded catalog that no server snapshot has
   // confirmed yet. It outlives session resets; only an applied server snapshot
@@ -235,7 +235,7 @@
       icon: icon, requiresLocalHost: true,
       mount: function (card) { var m = window[globalName]; return m && m.mountGlobal ? m.mountGlobal(card) : null; },
       update: function (h, _c, p) { return !!(h && h.update && h.update(p.data)); },
-      shown: function (h) { if (h && h.shown) h.shown(); },
+      shown: function (h, _c, opts) { if (h && h.shown) h.shown(opts); },
       hidden: function (h) { if (h && h.hidden) h.hidden(); },
       refreshShown: true,
       unmount: function (h) { if (h && h.unmount) h.unmount(); }
@@ -482,6 +482,7 @@
     delete globalPendingRemoteRemove[id];
     var m = globalMounts[id];
     if (m) {
+      if (warmPausedGlobal && warmPausedGlobal.entry === m) warmPausedGlobal = null;
       m.card.disposed = true;
       if (!managedGlobalKind(m.kind)) {
         hideGlobalEntry(m);
@@ -566,7 +567,9 @@
       return;
     }
     if (unavail) { renderUnavailableGlobal(m.card, panel); return; }
-    if (ad && typeof ad.update === "function") ad.update(m.handle, m.card, panel);
+    if (ad && typeof ad.update === "function" && ad.update(m.handle, m.card, panel)) {
+      if (warmPausedGlobal && warmPausedGlobal.entry === m) warmPausedGlobal = null;
+    }
   }
   function reconcileGlobalPanels() {
     var alive = Object.create(null);
@@ -611,15 +614,22 @@
     if (ad && typeof ad.hidden === "function") { try { ad.hidden(m.handle, m.card); } catch (e) {} }
   }
   function syncGlobalVisibility(refreshId) {
+    var hold = !!(galEl && galEl.hasAttribute("data-session-hold"));
+    var paused = hold ? null : warmPausedGlobal;
+    if (!hold) warmPausedGlobal = null;
     var id = visibleGlobalId(), m = id && globalMounts[id];
     if (!m || m.unavail || !m.handle || managedGlobalKind(m.kind)) m = null;
     if (globalShown !== m) hideGlobalEntry(globalShown);
     if (globalDocking) globalDocking.syncVisibility();
     if (!m) return;
     var ad = globalKinds[m.kind];
-    if (globalShown === m && !(refreshId === id && ad.refreshShown)) return;
+    var explicitRefresh = refreshId === id && !!ad.refreshShown;
+    if (globalShown === m && !explicitRefresh) return;
+    var warmResume = !!(paused && paused.entry === m && paused.handle === m.handle && !explicitRefresh);
     globalShown = m;
-    if (typeof ad.shown === "function") { try { ad.shown(m.handle, m.card); } catch (e) {} }
+    if (typeof ad.shown === "function") {
+      try { ad.shown(m.handle, m.card, warmResume ? { refresh: false } : undefined); } catch (e) {}
+    }
   }
   function onGlobalActivated(id) { syncGlobalVisibility(id); }
   function applyGlobalSnapshot(snap, fromInitialFetch) {
@@ -1062,6 +1072,7 @@
   function disposeGlobalPanels(event) {
     if (event.persisted || globalDisposed) return;
     globalDisposed = true;
+    warmPausedGlobal = null;
     if (globalVisibilityObserver) globalVisibilityObserver.disconnect();
     doc.removeEventListener("visibilitychange", syncGlobalVisibility);
     doc.removeEventListener("ws-page-visibility", syncGlobalVisibility);
@@ -1074,6 +1085,7 @@
   }
   function onCardsUnmountGlobal() {
     globalReadQueued = false;
+    warmPausedGlobal = globalShown ? { entry: globalShown, handle: globalShown.handle } : null;
     if (globalDocking) globalDocking.suspend();
     hideGlobalEntry(globalShown);
     Object.keys(globalMounts).forEach(function (id) {
