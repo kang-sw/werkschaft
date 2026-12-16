@@ -4,7 +4,7 @@ declare namespace ws {
     /**
      * Start a durable structured command job using argv, with bounded inline output when it completes quickly (unavailable to read-only workers).
      * @tier 2
-     * @brief Start a durable structured command job using argv, with bounded inline output when it completes quickly (unavailable to read-only workers).
+     * @brief Launch a durable argv job with a short inline preview. Read-only workers cannot launch.
      */
     function spawn(args: {
       /**
@@ -16,7 +16,7 @@ declare namespace ws {
        */
       session_key: string;
       /**
-       * Optional argv arguments.
+       * Arguments after argv0, passed literally.
        */
       args?: Array<string>;
       /**
@@ -40,7 +40,7 @@ declare namespace ws {
     /**
      * Run Bash via cmd. profile enables unlocked/no-sync remote inspection (existing workspace; CPU breaker); writes need authority. Heavy: exec.locked. Async completion wakes you; end your turn without polling. Windows Git Bash rewrites /flag args unless MSYS_NO_PATHCONV=1 or exec.run; read-only launches disable conversion.
      * @tier 0
-     * @brief Run Bash via cmd; optional remote profile; heavy work: exec.locked. Async completion wakes you; end your turn without polling. Windows Git Bash rewrites /flag args unless MSYS_NO_PATHCONV=1 or exec.run; read-only launches disable conversion.
+     * @brief Bash or remote probe. Use exec.locked for heavy work. End turn on async.
      */
     function shell(args: {
       /** Session key. */
@@ -69,7 +69,7 @@ declare namespace ws {
       profile?: string;
       /** Remote lane; default "default"; profile required. */
       lane?: string;
-      /** Job deadline seconds; 0 disables. */
+      /** Job deadline seconds, 0 disables. */
       timeout_sec?: int;
     }): string;
   }
@@ -80,7 +80,7 @@ declare namespace ws {
     /**
      * Run exe and args. Optional profile: unlocked/no-sync remote inspection (relative cwd: existing remote workspace) with CPU circuit breaker; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling.
      * @tier 0
-     * @brief Run exe and args. Optional profile for remote inspection; write authority required. Heavy work: exec.locked. Async completion wakes you; end your turn without polling.
+     * @brief Literal argv or remote probe. Heavy jobs use exec.locked. End turn on async.
      */
     function run(args: {
       /** Program on PATH or path. */
@@ -105,7 +105,7 @@ declare namespace ws {
       profile?: string;
       /** Remote lane; default "default". Requires profile. */
       lane?: string;
-      /** Job deadline seconds; 0 disables (no inheritance). */
+      /** Job deadline seconds, 0 disables (no inheritance). */
       timeout_sec?: int;
     }): string;
   }
@@ -114,34 +114,120 @@ declare namespace ws {
 declare namespace ws {
   namespace exec {
     /**
-     * Light:exec.shell/run. cmd=Bash(any OS) XOR exe+args. profile=exec.lock_profiles(ws/config.get); req:sync_*,fetch_*,hold(remote slot,local run;no sync/fetch/job_breakaway). fetch_dest:fetch_paths. Root-rel paths. eta=Go dur. timeout_sec:0..604800(0 off); max_bytes:4096(max 65536). exclusive=all slots(bench/OOM); priority=user first; job_breakaway=Win.
+     * Run one heavy command under a local or remote lock. The text reply includes exec_id and lock_state. Use exec.stop to cancel. Async completion wakes you, so end your turn without polling.
+     * @wireDesc Heavy jobs only. Use exec.shell or exec.run for light work. Choose cmd (Bash on any OS) or exe with args. SSH profile (exec.lock_profiles) required for sync, fetch or hold (remote slot, local run). Pass sync_dirs to upload changes. Hold forbids sync, fetch and job_breakaway. See ws/doc for limits.
      * @tier 0
-     * @brief Heavy/contending jobs only; fast/lightweight commands use exec.shell or exec.run.
+     * @brief Queue heavy jobs. Use exec.shell or exec.run for light work.
      */
     function locked(args: {
+      /**
+       * Default run. With a profile, hold runs locally while reserving a remote slot until exit or stop. Returns job status and exec_id. Omit sync, fetch and job_breakaway in hold mode.
+       * @wireOmit
+       */
       mode?: "run" | "hold";
+      /**
+       * Remote run with nonempty sync_dirs only. Incremental reuses the workspace (default). Ephemeral uses a fresh one.
+       * @wireOmit
+       */
       sync_mode?: "incremental" | "ephemeral";
+      /** Your ws session key. */
       session_key: string;
+      /**
+       * Bash command on any OS. Supply either cmd or exe.
+       * @wireOmit
+       */
       cmd?: string;
+      /**
+       * Executable path or program on PATH. Omit cmd.
+       * @wireOmit
+       */
       exe?: string;
+      /**
+       * Literal arguments for exe only.
+       * @wireOmit
+       */
       args?: string[];
+      /**
+       * Working directory relative to the session root by default. Remote runs map it into the workspace and require it inside the root.
+       * @wireOmit
+       */
       cwd?: string;
+      /**
+       * Environment overrides for the job.
+       * @wireOmit
+       */
       env?: Record<string, string>;
+      /**
+       * Send this text and close stdin.
+       * @wireOmit
+       */
       stdin?: string;
+      /**
+       * Keep stdin open for exec.write. Omit stdin.
+       * @wireOmit
+       */
       stdin_open?: boolean;
+      /**
+       * Return immediately. End your turn without polling for completion.
+       * @wireOmit
+       */
       async?: boolean;
+      /**
+       * Inline output budget in bytes, default 4096, maximum 65536.
+       * @wireOmit
+       */
       max_bytes?: int;
+      /**
+       * SSH profile from exec.lock_profiles (ws/config.get). Required for hold, sync and fetch. Omit or pass null to run locally.
+       * @wireOmit
+       */
       profile?: string | null;
+      /**
+       * Deadline in seconds, 0..604800. Zero disables it.
+       * @wireOmit
+       */
       timeout_sec?: int;
+      /**
+       * Estimated duration in Go syntax, e.g. 15m or 1h30m.
+       * @wireOmit
+       */
       eta?: string;
       /** Why this lock is needed; always pass. */
       reason?: string;
+      /**
+       * Root-relative paths to upload before a remote run. Use ["."] for the tree. Omitting or passing [] reuses possibly stale remote files without syncing.
+       * @wireOmit
+       */
       sync_dirs?: string[];
+      /**
+       * Patterns to exclude from remote sync. Use both ".git" and ".git/" to skip Git pointer files and directories.
+       * @wireOmit
+       */
       sync_excludes?: string[];
+      /**
+       * Root-relative remote outputs to copy back after the run.
+       * @wireOmit
+       */
       fetch_paths?: string[];
+      /**
+       * Local worktree-relative prefix for fetched paths. Requires profile and fetch_paths. Use "." for the root.
+       * @wireOmit
+       */
       fetch_dest?: string;
+      /**
+       * Reserve all slots for a benchmark or a job that would otherwise exhaust memory.
+       * @wireOmit
+       */
       exclusive?: boolean;
+      /**
+       * Default normal. User priority moves ahead of normal waiters without interrupting running jobs.
+       * @wireOmit
+       */
       priority?: "normal" | "user";
+      /**
+       * Windows only. Allow job breakaway when required by the tool. Escaping descendants can evade job accounting.
+       * @wireOmit
+       */
       job_breakaway?: boolean;
     }): string;
   }
@@ -152,7 +238,7 @@ declare namespace ws {
     /**
      * Stop a running exec job and its whole process group, keeping its output. Answers non-error status: stopping while cleanup still drains; check exec.tail or exec.list until stopped.
      * @tier 0
-     * @brief Stop a running exec job and its whole process group, keeping its output.
+     * @brief Stop the process group and retain output even while cleanup drains.
      */
     function stop(args: {
       /**
@@ -172,7 +258,7 @@ declare namespace ws {
     /**
      * Read an exec job's trailing output (default) or forward from optional from_byte, with status and byte offsets. Defaults to 4096 bytes; at most 65536 bytes per call.
      * @tier 0
-     * @brief Read an exec job's trailing output (default) or forward from optional from_byte, with status and byte offsets.
+     * @brief Read trailing or offset output with status, byte cursors and optional RE2.
      */
     function tail(args: {
       /**
@@ -188,15 +274,15 @@ declare namespace ws {
        */
       bytes?: int;
       /**
-       * Optional 0-based absolute byte offset (>= 0) to read forward from. Clamps to the earliest retained byte if evicted; at or beyond the output end returns empty. Omit to read the trailing slice.
+       * 0-based absolute byte offset (>= 0) to read forward from. Clamps to the earliest retained byte if evicted; at or beyond the output end returns empty. Omit to read the trailing slice.
        */
       from_byte?: int;
       /**
-       * Optional RE2 regex to search retained output lines (full retained buffer, or forward from from_byte). Omit for raw tail/slice.
+       * RE2 regex to search retained output lines (full retained buffer, or forward from from_byte). Omit for raw tail/slice.
        */
       pattern?: string;
       /**
-       * Optional context lines before/after each match (0..20, default 0; requires pattern).
+       * Context lines before/after each match (0..20, default 0; requires pattern).
        */
       context_lines?: int;
     }): string;
@@ -206,9 +292,9 @@ declare namespace ws {
 declare namespace ws {
   namespace exec {
     /**
-     * List this conversation's running and recent exec jobs.
+     * List this conversation's running and recent jobs. Use an exec_id with exec.tail to read output.
      * @tier 0
-     * @brief List this conversation's running and recent exec jobs.
+     * @brief Find running and recent job IDs in this conversation.
      */
     function list(args: {
       /**
@@ -224,7 +310,7 @@ declare namespace ws {
     /**
      * Write text to a running exec job launched with stdin_open: true. Set eof to close stdin after the text.
      * @tier 0
-     * @brief Write text to a running exec job launched with stdin_open: true.
+     * @brief Send input or EOF to a job started with stdin_open.
      */
     function write(args: {
       /**
@@ -250,9 +336,11 @@ declare namespace ws {
 declare namespace ws {
   namespace fs {
     /**
-     * Read text or a local PNG/JPEG/GIF/WebP image with matching extension and magic bytes. Images return an MCP image block plus path, mime_type, bytes and sha256 metadata; format: "json" makes the metadata a JSON object. Images are capped at 10 MiB; Claude and Pi use the Anthropic provider limit of 5 MiB base64 (3932160 raw bytes). Image pagination arguments (offset, limit, byte_offset, max_bytes) are ignored. Default text numbers lines, cuts lines at 512 bytes, and returns at most 4 KiB. Explicit JSON returns exact UTF-8 bytes (including CRLF), full-file lowercase SHA-256 and continuation cursors; files over the 64 MiB scan cap and invalid UTF-8 chunks are refused. Other binary files are refused in either format.
+     * Read text or a local PNG/JPEG/GIF/WebP image with matching extension and magic bytes. Images return an MCP image block plus path, mime_type, bytes and sha256 metadata; format: "json" makes the metadata a JSON object. Images are capped at 10 MiB; Claude and Pi use the Anthropic provider limit of 5 MiB base64 (3932160 raw bytes). Image pagination arguments (offset, limit, byte_offset, max_bytes) are ignored. Direct text numbers lines, cuts lines at 512 bytes, and returns at most 4 KiB. In ws/do text skips those cuts and fails if over budget. Explicit JSON returns exact UTF-8 bytes (including CRLF), full-file lowercase SHA-256 and continuation cursors; files over the 64 MiB scan cap and invalid UTF-8 chunks are refused. Other binary files are refused in either format. JSON paths are absolute. A final newline adds no line. next_offset appears exactly when truncated. next_byte_offset only marks a split within that line, measured from its start.
+     * @wireDesc Read numbered text (4 KiB directly) or PNG/JPEG/GIF/WebP with metadata (10 MiB, provider limits apply). Use JSON for exact UTF-8, SHA-256 and cursors. See ws/doc for limits and resume rules.
+     * @returnShape { path: string; content: string; offset: number; byte_offset: number; lines_returned: number; total_lines: number; truncated: boolean; next_offset?: number; next_byte_offset?: number; sha256: string } | { path: string; mime_type: string; bytes: number; sha256: string }
      * @tier 2
-     * @brief Read text lines or a bounded local PNG/JPEG/GIF/WebP image with metadata.
+     * @brief Read lines or image metadata and content. Request JSON for exact text and cursors.
      */
     function read(args: {
       /**
@@ -264,23 +352,22 @@ declare namespace ws {
        */
       session_key: string;
       /**
-       * Ignored for images. How many lines to return. Text: default 200, at most 2000. JSON: no line limit by default; a positive value limits lines touched, without the 2000 clamp.
+       * Lines to return. Ignored for images. Direct text defaults to 200, max 2000. In ws/do the default is all lines. JSON has no line limit by default. A positive limit caps lines touched without the 2000 clamp.
        */
       limit?: int;
       /**
-       * Ignored for images. How many lines to skip before the first returned line. Defaults to 0.
+       * Lines to skip, default 0. Ignored for images.
        */
       offset?: int;
-      /**
-       * Default text. Images return metadata {path, mime_type, bytes, sha256} plus an MCP image block. Text JSON returns {path, content, offset, byte_offset, lines_returned, total_lines, truncated, next_offset?, next_byte_offset?, sha256}. path is absolute. A trailing newline adds no line. next_offset appears iff truncated; next_byte_offset appears only for an intra-line split, relative to that line's start. Direct MCP: JSON text; ws/do: object.
-       */
+      /** Defaults to text even in ws/do. Set format: "json". Direct MCP: JSON text; ws/do: object. */
       format?: "text" | "json";
       /**
-       * Ignored for images. Text JSON only. Chunk byte budget: default 65536, clamped to [1, 262144]. Chunks end at line boundaries unless their first line segment alone exceeds the budget; that segment splits at the largest UTF-8 rune boundary within the budget. A budget too small for the next rune is refused.
+       * Ignored for images. Text JSON only. Direct chunk budget defaults to 65536 bytes, clamped to [1, 262144]. In ws/do, omit for a lossless read up to the call budget or set a positive byte limit for a slice. Chunks end at line boundaries unless their first line segment alone exceeds the budget; that segment splits at the largest UTF-8 rune boundary within the budget. A budget too small for the next rune is refused.
+       * @wireOmit
        */
       max_bytes?: int;
       /**
-       * Ignored for images. Text JSON only. Byte position within line offset; default 0. Must be nonnegative, less than that line's byte length (0 at EOF), and on a UTF-8 rune boundary. Resume with next_offset and next_byte_offset (or 0 when omitted).
+       * For text JSON only, ignored for images. Byte position within line offset, default 0. Must be nonnegative, less than that line's byte length (0 at EOF), and on a UTF-8 rune boundary. Resume with next_offset and next_byte_offset (or 0 when omitted).
        */
       byte_offset?: int;
     }): string;
@@ -290,9 +377,11 @@ declare namespace ws {
 declare namespace ws {
   namespace fs {
     /**
-     * Search text (RE2), skipping binaries and .git dirs. Legacy: path:line:text, max 100 matches/4 KiB. Scan caps: 10000 files, 256 MiB, 100000 entries, 8 MiB/file, 25s. respect_gitignore reads scoped .gitignore and repo info/exclude, not global core.excludesFile. For broad searches, narrow path/glob or use git.search when listed.
+     * Search text (RE2), skipping binaries and .git dirs. Legacy text uses path:line:text with a 100-match cap. Direct text defaults to 100 matches (max 1000) within 4 KiB. Scan caps: 10000 files, 256 MiB, 100000 entries, 8 MiB/file, 25s. respect_gitignore reads scoped .gitignore and repo info/exclude, not global core.excludesFile. For broad searches, narrow path/glob or use git.search when listed. In JSON, root is the session root. Paths are relative inside it and absolute outside. Direct JSON cuts lines at a UTF-8 boundary at 4096 bytes with a note. In ws/do lines stay intact and oversized replies fail. next_offset requires more records. Scan caps can truncate without it. Only stopped scans include scan_* fields. The frontier is slash-relative to the search path and counters include ignore reads.
+     * @wireDesc Skip binaries and .git. Direct text defaults to 100 matches (max 1000) within 4 KiB. Git ignore rules apply by default. Scan caps can truncate JSON without next_offset. Narrow path/glob or use git.search when listed. See ws/doc for limits.
+     * @returnShape { root: string; mode: "content" | "files" | "count"; matches?: { path: string; line: number; text: string; before?: GrepLine[]; after?: GrepLine[] }[]; files?: { path: string; count?: number }[]; truncated: boolean; next_offset?: number; scan_stopped?: boolean; scan_frontier?: string; scan_stats?: { bytes_read: number; files_scanned: number; entries_visited: number; stop_reason?: string }; notes?: string[] }; type GrepLine = { line: number; text: string }
      * @tier 2
-     * @brief Search text files with optional context, file/count modes, and structured paging.
+     * @brief Search text with context, per-file counts or file lists. Request JSON for paging.
      */
     function grep(args: {
       /** RE2 pattern; exact text if literal=true. */
@@ -301,26 +390,45 @@ declare namespace ws {
       path: string;
       /** Your ws session key. */
       session_key: string;
-      /** Without /: basename; with /: search-root-relative. Supports **, {a,b}, commas, !exclusions. */
+      /** Without / match basenames, with / match from the search root. Supports **, {a,b}, commas, !exclusions. */
       glob?: string;
       /** Default content; count gives matching-line counts per file. */
       mode?: "content" | "files" | "count";
       /** Lines per side, clamped 0..20; before/after override their side. */
       context_lines?: int;
+      /**
+       * Context lines before each match, clamped to 0..20. Overrides context_lines on this side.
+       * @wireOmit
+       */
       before?: int;
+      /**
+       * Context lines after each match, clamped to 0..20. Overrides context_lines on this side.
+       * @wireOmit
+       */
       after?: int;
-      /** Default false. */
+      /**
+       * Ignore case when matching. Default false.
+       * @wireOmit
+       */
       case_insensitive?: boolean;
-      /** Default false. */
+      /**
+       * Match the pattern as plain text. Default false.
+       * @wireOmit
+       */
       literal?: boolean;
-      /** Default true. Prunes ignored directories; negation cannot re-include their children. */
+      /**
+       * Default true. Prunes ignored directories; negation cannot re-include their children.
+       * @wireOmit
+       */
       respect_gitignore?: boolean;
-      /** Default 0; skips matching lines in content mode, matching files otherwise. */
+      /**
+       * Default 0; skips matching lines in content mode, matching files otherwise.
+       * @wireOmit
+       */
       offset?: int;
       /** Page size: default 100, max 1000. */
       limit?: int;
-      /** Default text (4 KiB). JSON: { root: string, mode: "content" | "files" | "count", matches?: { path: string, line: number, text: string, before?: { line: number, text: string }[], after?: { line: number, text: string }[] }[], files?: { path: string, count?: number }[], truncated: boolean, next_offset?: number, notes?: string[], scan_stopped?: boolean, scan_frontier?: string, scan_stats?: { bytes_read: number, files_scanned: number, entries_visited: number, stop_reason?: string } }. root=session root; paths relative beneath it, absolute otherwise. next_offset only when more records exist; scan caps may truncate without continuation. scan_* only on scan stops; frontier is slash-relative to search path; counters include ignore reads. Line text cut at 4096 bytes on UTF-8 boundary, noted. Direct MCP: JSON text; ws/do: object.
-       */
+      /** Defaults to text even in ws/do. Set format: "json". Direct MCP: JSON text; ws/do: object. */
       format?: "text" | "json";
     }): string;
   }
@@ -329,14 +437,20 @@ declare namespace ws {
 declare namespace ws {
   namespace fs {
     /**
-     * Recursively discover files, directories and symlinks, sorted by base-relative slash-separated path. Skips .git and never descends symlinked directories. Scoped .gitignore and repository info/exclude rules apply by default; global core.excludesFile is not read. Ignored directories are not descended, so a negation cannot re-include their children. Scans stop at 25 seconds or 100000 entries; ignore reads also consume the file/byte caps, and unreadable or >1 MiB ignore files are skipped.
+     * Recursively discover files, directories and symlinks, sorted by base-relative slash-separated path. Skips .git and never descends symlinked directories. Scoped .gitignore and repository info/exclude rules apply by default; global core.excludesFile is not read. Ignored directories are not descended, so a negation cannot re-include their children. Scans stop at 25 seconds or 100000 entries; ignore reads also consume the file/byte caps, and unreadable or >1 MiB ignore files are skipped. Text lists one path per line with / on directories (4 KiB directly, call budget in ws/do). JSON root is the resolved base. Paths have no markers. Non-directory size and mtime use Lstat (RFC3339 UTC). next_offset requires more matches. Scan stops can truncate without it.
+     * @wireDesc Find files, dirs and symlinks sorted by relative path. Skips .git and never follows directory links. Direct text up to 4 KiB. Scan caps can truncate JSON without next_offset. See ws/doc for limits.
+     * @returnShape { root: string; entries: { path: string; is_dir: boolean; is_symlink: boolean; size?: number; mtime?: string }[]; truncated: boolean; next_offset?: number; scan_stopped?: boolean; scan_frontier?: string; scan_stats?: { bytes_read: number; files_scanned: number; entries_visited: number; stop_reason?: string }; notes?: string[] }
      * @tier 2
-     * @brief Find paths recursively with glob patterns, Git ignore rules and sorted paging.
+     * @brief Find paths recursively with Git ignore rules and sorted paging.
      */
     function glob(args: {
-      /** Base-relative slash-separated pattern, with recursive ** segments and suffix alternatives such as {ts,js}. * and ? do not cross /; a whole ** segment matches zero or more segments; [...] classes and single-level {a,b} alternatives are supported (no nested braces). */
+      /**
+       * Base-relative slash-separated pattern, with recursive ** segments and suffix alternatives such as {ts,js}. * and ? do not cross /; a whole ** segment matches zero or more segments; [...] classes and single-level {a,b} alternatives are supported (no nested braces).
+       */
       pattern: string;
-      /** Base directory; defaults to the session root. Relative paths resolve beneath that root; absolute paths are used as given. Rig Studio confines this directory to its pack root. */
+      /**
+       * Base directory; defaults to the session root. Relative paths resolve beneath that root; absolute paths are used as given. Rig Studio confines this directory to its pack root.
+       */
       path?: string;
       /** Your ws session key. */
       session_key: string;
@@ -346,8 +460,7 @@ declare namespace ws {
       limit?: int;
       /** Sorted entries to skip; default 0. */
       offset?: int;
-      /** Defaults to text (one path per line, directories ending in /, at most 4 KiB). JSON returns an object string { root: string, entries: Array<{ path: string, is_dir: boolean, is_symlink: boolean, size?: number, mtime?: string }>, truncated: boolean, next_offset?: number }. root is the resolved base, paths have no markers, and size/mtime use Lstat semantics (RFC3339 UTC) for non-directories. next_offset exists only when more matches were found; scan limits may set truncated without it. Direct MCP: JSON text; ws/do: object.
-       */
+      /** Defaults to text even in ws/do. Set format: "json". Direct MCP: JSON text; ws/do: object. */
       format?: "text" | "json";
     }): string;
   }
@@ -356,9 +469,10 @@ declare namespace ws {
 declare namespace ws {
   namespace fs {
     /**
-     * List a directory's entries, sorted; glob filters names. Default text marks directories with / and symlinks with @, returning at most 500 entries and 4 KiB. Explicit JSON returns structured entries, bounded by the 10000-entry directory scan cap.
+     * List a directory's entries, sorted; glob filters names. Text marks directories with / and symlinks with @. Direct text returns at most 500 entries and 4 KiB. In ws/do the call budget replaces those limits. Explicit JSON returns structured entries, bounded by the 10000-entry directory scan cap. JSON paths are absolute, names unmarked. Non-directory size and mtime use Lstat (RFC3339 UTC), describing the link itself for symlinks. truncated reflects the scan cap alone.
+     * @returnShape { path: string; entries: { name: string; is_dir: boolean; is_symlink: boolean; size?: number; mtime?: string }[]; truncated: boolean }
      * @tier 2
-     * @brief List a directory's entries, sorted, with a trailing / on directories; glob filters names.
+     * @brief List sorted names with directory and symlink markers or request JSON metadata.
      */
     function list(args: {
       /**
@@ -373,9 +487,7 @@ declare namespace ws {
        * Optional basename glob; supports {a,b}, comma lists, and !negation.
        */
       glob?: string;
-      /**
-       * Defaults to text. format: "json" returns a JSON object string { path: string, entries: Array<{ name: string, is_dir: boolean, is_symlink: boolean, size?: number, mtime?: string }>, truncated: boolean }. path is the resolved absolute path; names have no markers; non-directory size and mtime use Lstat semantics (RFC3339 UTC; symlink size/mtime describe the link). truncated indicates the scan cap; the text reply budget does not apply. Direct MCP: JSON text; ws/do: object.
-       */
+      /** Defaults to text even in ws/do. Set format: "json". Direct MCP: JSON text; ws/do: object. */
       format?: "text" | "json";
     }): string;
   }
@@ -385,8 +497,9 @@ declare namespace ws {
   namespace fs {
     /**
      * Apply unique, non-overlapping exact text replacements to a file and return a unified diff.
+     * @returnShape { path: string; changed: boolean; replacements: number; sha256: string; diff: string }
      * @tier 0
-     * @brief Apply unique, non-overlapping exact text replacements to a file and return a unified diff.
+     * @brief Apply exact, non-overlapping edits and get a diff. Matches default to unique.
      */
     function edit(args: {
       /**
@@ -394,11 +507,12 @@ declare namespace ws {
        */
       path: string;
       /**
+       * Match all edits against the original file. Matches must not overlap.
        * @minItems 1
        */
       edits: Array<{
         /**
-         * Text to replace, occurring exactly once in the original file.
+         * Exact original text, unique unless replace_all is set.
          */
         oldText: string;
         /**
@@ -414,9 +528,7 @@ declare namespace ws {
        * Expected SHA-256 of the existing full file bytes (case-insensitive hex); a missing target or mismatch fails with conflict and writes nothing.
        */
       expected_sha256?: string;
-      /**
-       * Defaults to text. format: "json" returns a JSON object string { path, changed, replacements, sha256, diff }.
-       */
+      /** Defaults to text even in ws/do. Set format: "json". Direct MCP: JSON text; ws/do: object. */
       format?: "text" | "json";
     }): string;
   }
@@ -426,8 +538,9 @@ declare namespace ws {
   namespace fs {
     /**
      * Create a file and any missing parent directories, or replace an existing file's entire contents.
+     * @returnShape { path: string; created: boolean; bytes: number; sha256: string }
      * @tier 0
-     * @brief Create a file and any missing parent directories, or replace an existing file's entire contents.
+     * @brief Write the whole file, creating parents or replacing existing content.
      */
     function write(args: {
       /**
@@ -442,9 +555,7 @@ declare namespace ws {
        * Expected SHA-256 of the existing full file bytes (case-insensitive hex); a missing target or mismatch fails with conflict and writes nothing.
        */
       expected_sha256?: string;
-      /**
-       * Defaults to text. format: "json" returns a JSON object string { path, created, bytes, sha256 }.
-       */
+      /** Defaults to text even in ws/do. Set format: "json". Direct MCP: JSON text; ws/do: object. */
       format?: "text" | "json";
     }): string;
   }
@@ -455,7 +566,7 @@ declare namespace ws {
     /**
      * Fetch one public HTTP or HTTPS URL and return bounded readable text (HTML reduced to text, private and loopback addresses refused, no cookies or credentials sent).
      * @tier 2
-     * @brief Fetch one public HTTP or HTTPS URL and return bounded readable text.
+     * @brief Fetch readable public HTTP(S) text without credentials or cookies. Private hosts are refused.
      */
     function fetch(args: {
       /**
@@ -467,7 +578,7 @@ declare namespace ws {
     /**
      * Delegate external web research to an isolated web-only helper with no access to local files or shell. Send one self-contained research brief with exact versions, constraints, and desired citations; avoid rapid-fire keyword fragments. Returns the cited synthesis inline if completed within the sync window (default 90s), otherwise promotes to background and returns { status: "running", id: "<id>" }. On promotion, do not poll or sleep: end your turn so completion arrives automatically.
      * @tier 0
-     * @brief Delegate external web research to an isolated web-only helper, inline or promoted to background.
+     * @brief Delegate to a web-only helper. End turn if promoted to background.
      */
     function research(args: {
       /**
@@ -481,9 +592,9 @@ declare namespace ws {
 declare namespace ws {
   namespace exec {
     /**
-     * Return lifecycle status and stream sizes for a durable exec job.
+     * Get lifecycle status and stream sizes without fetching the output. Use exec.result for the terminal preview.
      * @tier 2
-     * @brief Return lifecycle status and stream sizes for a durable exec job.
+     * @brief Check durable job state and output sizes by exec_key.
      */
     function status(args: {
       /**
@@ -501,9 +612,9 @@ declare namespace ws {
 declare namespace ws {
   namespace exec {
     /**
-     * Return terminal exec job metadata and at most the fixed 4096-byte inline output budget; positive timeout_seconds waits for completion.
+     * A positive timeout_seconds waits for completion. Use exec.raw.read to page through output beyond the fixed 4096-byte inline limit.
      * @tier 2
-     * @brief Return terminal exec job metadata and at most the fixed 4096-byte inline output budget; positive timeout_seconds waits for completion.
+     * @brief Check a durable job without blocking, or wait for terminal metadata and up to 4096 bytes.
      */
     function result(args: {
       /**
@@ -514,9 +625,7 @@ declare namespace ws {
        * Your ws session key.
        */
       session_key: string;
-      /**
-       * Maximum seconds to wait for a running job to become terminal. Omit or set 0 for non-blocking behavior.
-       */
+      /** Maximum wait in seconds, including fractions. Omit or use zero for a nonblocking check. */
       timeout_seconds?: number;
     }): string;
   }
@@ -527,7 +636,7 @@ declare namespace ws {
     /**
      * Best-effort terminate a running exec job while preserving partial output.
      * @tier 2
-     * @brief Best-effort terminate a running exec job while preserving partial output.
+     * @brief Request cancellation of a durable job and keep partial output.
      */
     function abort(args: {
       /**
@@ -548,7 +657,7 @@ declare namespace ws {
       /**
        * Read bounded tail text from a persisted exec stdout, stderr, or combined stream.
        * @tier 2
-       * @brief Read bounded tail text from a persisted exec stdout, stderr, or combined stream.
+       * @brief Read the last lines of saved job output, defaulting to stdout.
        */
       function tail(args: {
         /**
@@ -578,7 +687,7 @@ declare namespace ws {
       /**
        * Read bytes from a persisted exec stream with offset continuation.
        * @tier 2
-       * @brief Read bytes from a persisted exec stream with offset continuation.
+       * @brief Page through saved job output by byte offset.
        */
       function read(args: {
         /**
@@ -612,7 +721,7 @@ declare namespace ws {
       /**
        * Search persisted exec streams with literal matching by default and opt-in regex mode.
        * @tier 2
-       * @brief Search persisted exec streams with literal matching by default and opt-in regex mode.
+       * @brief Search saved job output literally by default, with optional regex and context.
        */
       function grep(args: {
         /**
