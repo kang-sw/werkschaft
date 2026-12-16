@@ -312,3 +312,63 @@ func TestBoardSearchBatchBudgets(t *testing.T) {
 		t.Fatalf("total=%d oversized=%d full=%v", total, oversized, b.full)
 	}
 }
+
+func TestBoardSearchVisibleMarkdownDialect(t *testing.T) {
+	for _, tc := range []struct{ name, source, want string }{
+		{"CJK emphasis", "한글**(괄호)**은", "한글(괄호)은"},
+		{"table", "| 이름 | 값 |\n| --- | --- |\n| 검색 | 기능 |", "이름 값 검색 기능"},
+		{"strike", "~~삭제~~ ~유지~", "삭제 ~유지~"},
+		{"tasks", "- [x] 완료\n- [ ] 대기", "완료 대기"},
+		{"hidden noise", "표시 <span hidden>비밀</span><span aria-hidden=\"true\">잡음</span><span style=\"display: none\">숨김</span><script>scriptsecret</script><style>stylesecret</style><iframe src=\"external\">mockupsecret</iframe>", "표시"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := newBoardSearchText().plain(context.Background(), tc.source)
+			if err != nil || got != tc.want {
+				t.Fatalf("plain=%q err=%v want=%q", got, err, tc.want)
+			}
+		})
+	}
+	// Exercise the scanner too: body rows must use the same dialect and omit noise.
+	state := State{Topics: []TopicDoc{{Name: "dialect", Body: "한글**(괄호)**은\n\n~~삭제~~\n\n<span hidden>hiddennoise</span>"}}}
+	b := openTestBoardDB(t, createDisplayDB(t, state), nil, BoardDBOptions{})
+	hits := boardSearchRun(t, b, "board", "괄호")
+	if len(hits) != 1 || hits[0].Kind != "board-body" || hits[0].Title != "한글(괄호)은 삭제" {
+		t.Fatalf("body normalization: %+v", hits)
+	}
+	if hits := boardSearchRun(t, b, "board", "hiddennoise"); len(hits) != 0 {
+		t.Fatalf("hidden body: %+v", hits)
+	}
+}
+
+func TestBoardSearchCompactSpanParity(t *testing.T) {
+	ctx := context.Background()
+	for _, span := range []int{40, 41} {
+		text := "a" + strings.Repeat("x", span-2) + "b"
+		for _, tc := range []struct {
+			mode, kind, title, hint string
+			want                    bool
+			score                   float64
+		}{
+			{"quick", "board-panel", "unrelated", text, span == 40, 709.2},
+			{"board", "board-body", text, "", span == 40, 109.2},
+			{"board", "board-entry", text, "", true, 180 + max(1, 32-float64(span-2)*0.6)},
+		} {
+			t.Run(fmt.Sprintf("%s/%s/%d", tc.mode, tc.kind, span), func(t *testing.T) {
+				s := NewBoardSearch(tc.mode, "ab")
+				if err := s.Add(ctx, BoardSearchHit{Kind: tc.kind, Topic: "topic", Title: tc.title, Hint: tc.hint}); err != nil {
+					t.Fatal(err)
+				}
+				hits, err := s.Results(ctx)
+				if err != nil || (len(hits) == 1) != tc.want {
+					t.Fatalf("hits=%+v err=%v want match=%v", hits, err, tc.want)
+				}
+				if tc.want && (hits[0].Score < tc.score-0.000001 || hits[0].Score > tc.score+0.000001) {
+					t.Fatalf("score=%v want=%v", hits[0].Score, tc.score)
+				}
+				if tc.mode == "quick" && len(hits) > 0 && len(hits[0].Indices) != 0 {
+					t.Fatalf("fallback title highlights: %+v", hits[0])
+				}
+			})
+		}
+	}
+}

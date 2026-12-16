@@ -8,7 +8,10 @@ import (
 	"time"
 
 	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/extension"
+	"github.com/yuin/goldmark/parser"
 	goldhtml "github.com/yuin/goldmark/renderer/html"
+	"github.com/yuin/goldmark/util"
 	"golang.org/x/net/html"
 )
 
@@ -23,7 +26,23 @@ func boardSearchTime(s string) int64 {
 type boardSearchTextRenderer struct{ md goldmark.Markdown }
 
 func newBoardSearchText() *boardSearchTextRenderer {
-	return &boardSearchTextRenderer{md: goldmark.New(goldmark.WithRendererOptions(goldhtml.WithUnsafe()))}
+	// Match the board's visible Markdown dialect without resource, math or ws-view nodes.
+	inlines := []util.PrioritizedValue{
+		util.Prioritized(parser.NewCodeSpanParser(), 100),
+		util.Prioritized(parser.NewLinkParser(), 200),
+		util.Prioritized(parser.NewAutoLinkParser(), 300),
+		util.Prioritized(parser.NewRawHTMLParser(), 400),
+		util.Prioritized(NewCJKEmphasisParser(), 500),
+	}
+	return &boardSearchTextRenderer{md: goldmark.New(
+		goldmark.WithParser(parser.NewParser(
+			parser.WithBlockParsers(parser.DefaultBlockParsers()...),
+			parser.WithInlineParsers(inlines...),
+			parser.WithParagraphTransformers(parser.DefaultParagraphTransformers()...),
+		)),
+		goldmark.WithExtensions(extension.Table, DoubleTildeStrikethrough, extension.TaskList),
+		goldmark.WithRendererOptions(goldhtml.WithUnsafe()),
+	)}
 }
 
 func (r *boardSearchTextRenderer) add(ctx context.Context, search *BoardSearch, hit BoardSearchHit) error {

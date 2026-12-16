@@ -315,3 +315,53 @@ func TestBoardSearchColdMissingAndLazyAdmission(t *testing.T) {
 		t.Fatal("warm reopened or changed cold result")
 	}
 }
+
+func TestBoardSearchCacheRecencyAndMultipleVictims(t *testing.T) {
+	c := &boardSearchCache{}
+	defer func() { c.close() }()
+	key := func(i int) boardSearchCacheKey {
+		return boardSearchCacheKey{replyID: "session", instance: 1, revision: 1, mode: "board", query: fmt.Sprint(i)}
+	}
+	// A hit promotes the oldest entry, so inserting at capacity evicts key 1.
+	for i := 0; i < boardSearchCacheEntries; i++ {
+		c.store(key(i), []byte("{}"))
+	}
+	if c.lookup(key(0)) == nil {
+		t.Fatal("oldest entry missing")
+	}
+	c.store(key(boardSearchCacheEntries), []byte("{}"))
+	if c.lookup(key(0)) == nil || c.lookup(key(1)) != nil || c.lookup(key(2)) == nil {
+		t.Fatal("hit did not refresh recency")
+	}
+	c.close()
+	c = &boardSearchCache{}
+	for i := 0; i < 4; i++ {
+		c.store(key(i), make([]byte, boardSearchCacheBytes/5))
+	}
+	c.lookup(key(0))
+	// This insertion needs two victims: 1 and 2, leaving the refreshed 0 and 3.
+	c.store(key(4), make([]byte, boardSearchCacheBytes/2))
+	if len(c.entries) != 3 || c.lookup(key(1)) != nil || c.lookup(key(2)) != nil || c.lookup(key(0)) == nil || c.lookup(key(3)) == nil {
+		t.Fatal("multiple-victim LRU failed")
+	}
+	c.mu.Lock()
+	total := 0
+	for _, v := range c.entries {
+		total += v.size
+	}
+	bytes, count, indexed := c.bytes, len(c.entries), c.lru.Len()
+	c.mu.Unlock()
+	if total != bytes || indexed != count {
+		t.Fatalf("accounting bytes=%d want=%d lru=%d entries=%d", bytes, total, indexed, count)
+	}
+	// Invalidation removes only the changed session, including all of its queries.
+	other := key(5)
+	other.replyID = "other"
+	c.store(other, []byte("{}"))
+	changed := key(6)
+	changed.revision++
+	c.store(changed, []byte("{}"))
+	if len(c.entries) != 2 || c.lookup(other) == nil || c.lookup(changed) == nil {
+		t.Fatal("session invalidation crossed sessions or retained stale queries")
+	}
+}

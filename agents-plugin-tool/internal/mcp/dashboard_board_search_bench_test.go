@@ -86,7 +86,10 @@ func BenchmarkBoardSearch500(b *testing.B) {
 	clearCache := func() {
 		stores.search.mu.Lock()
 		clear(stores.search.entries)
+		clear(stores.search.sessions)
+		stores.search.lru.Init()
 		stores.search.bytes = 0
+		stores.search.schedule(time.Now())
 		stores.search.mu.Unlock()
 	}
 	cold := func(tb testing.TB) {
