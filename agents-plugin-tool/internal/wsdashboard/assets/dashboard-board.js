@@ -375,6 +375,16 @@
       try { apply(); } catch (error) { report(error); }
       finally { try { apply.dispose(); } catch (error) { report(error); } }
     });
+    // Equal hashes, lazy trees and JSON boards can skip the normal swap's
+    // title update. Release only their previews, keeping counts for regions
+    // that are still waiting for a later frame.
+    var recount = false;
+    updates.forEach(function (ev) {
+      if (TL_REGIONS[ev.name] && tlHeld[ev.name]) { delete tlHeld[ev.name]; recount = true; }
+    });
+    if (recount) {
+      try { tlCount(); } catch (error) { report(error); }
+    }
   }
 
   // --- board morph: unchanged topics keep their nodes -------------------------

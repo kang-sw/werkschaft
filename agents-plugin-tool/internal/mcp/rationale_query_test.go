@@ -553,11 +553,12 @@ func TestRationaleQueryDoInnerRemainingBudgetPropagation(t *testing.T) {
 }
 
 func TestRationaleQueryDoBudgetCancelsLongScan(t *testing.T) {
-	t.Parallel()
+	// Keep this real-budget test serial so parallel race tests cannot consume
+	// the soft budget during script startup before the scan is entered.
 	s, key := newParallelDoTestServer(t)
 	s.doLimits = wsdo.Limits{
-		SoftDeadline: 120 * time.Millisecond,
-		HardDeadline: 500 * time.Millisecond,
+		SoftDeadline: time.Second,
+		HardDeadline: 2 * time.Second,
 		CleanupGrace: 80 * time.Millisecond,
 	}
 	runner := &blockingRationaleStreamRunner{
@@ -573,6 +574,7 @@ func TestRationaleQueryDoBudgetCancelsLongScan(t *testing.T) {
 		respCh <- runDo(t, s, key, `return ws.rationale.query({});`)
 	}()
 
+	wstestutil.WaitSignal(t, "long rationale scan started", runner.started)
 	wstestutil.WaitSignal(t, "long rationale scan ctx canceled", runner.canceled)
 	wstestutil.WaitSignal(t, "runDo completed", done)
 

@@ -267,13 +267,15 @@ jobs:
         timeout-minutes: 18
         env:
           WS_SHARD_LOG_DIR: ${{ runner.temp }}/ci-shard-logs
+          WS_SHARD_DEADLINE_SEC: "840"
+          GOTRACEBACK: all
           WS_TEST_EMBEDDED_PACKAGES: "1"
           WS_REQUIRE_FRONTEND_BUILD: "1"
           WS_ALLOW_PLAYWRIGHT_SKIP: "1"
           CI_TEST_SHARD_PREPARED_ASSETS: "1"
           # Split Windows wsdashboard regex batches in half (~2000 B vs 4000 B)
           # while reusing one compiled test binary so batches stay well under the
-          # 6m per-batch watchdog timeout.
+          # 8m Go timeout plus 60s per-batch watchdog slack.
           CI_TEST_SHARD_MAX_RUN_BYTES: ${{ runner.os == 'Windows' && startsWith(matrix.shard, 'wsdashboard-') && '2000' || '' }}
         run: bash scripts/ci-test-shard.sh ${{ matrix.args }}
 
@@ -319,12 +321,12 @@ jobs:
             done
           fi
 
-      - name: Upload shard batch logs on failure
-        if: failure() || cancelled()
+      - name: Upload shard logs
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: ci-shard-logs-${{ matrix.os }}-${{ matrix.shard }}
-          path: ${{ runner.temp }}/ci-shard-logs/batch-*.log
+          path: ${{ runner.temp }}/ci-shard-logs/*.log
           if-no-files-found: ignore
           overwrite: true
           retention-days: 7

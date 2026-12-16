@@ -2,6 +2,7 @@ package wsdashboard
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -251,5 +252,63 @@ func TestSwitchReadEnvelopeParity(t *testing.T) {
 				t.Fatalf("direct envelope differs from full document: full=%s direct=%s", full, direct)
 			}
 		})
+	}
+}
+
+func TestSessionSwitchCancelledDuringPageRead(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var timing *ServerTiming
+	f := startPageFixture(t, func(o *DaemonOptions) {
+		o.Sessions = timingCaptureSource{SessionSource: o.Sessions, capture: &timing, work: func(*ServerTiming) { cancel() }}
+	})
+	req := httptest.NewRequest(http.MethodGet, "/s/livesession/fragment", nil).WithContext(ctx)
+	lang, _ := requestLang(req)
+	src := f.d.sessionPageSource("livesession", lang, requestTheme(req))
+	p := f.d.cache.acquire(src.key)
+	defer f.d.cache.release(src.key, p)
+	before := f.d.cache.renderFresh(p, src)
+	if !before.ok || before.view == nil || before.regions == nil {
+		t.Fatalf("initial publication: %v / %v", before.err, before.assetErr)
+	}
+	gen, checked, renders := p.generation.Load(), p.checked, f.d.stats.SessionRenders.Load()
+	w := httptest.NewRecorder()
+	f.d.handleSessionFragment(w, req, "livesession")
+	metrics := assertServerTiming(t, w.Result().Header, fragmentServerTimingNames)
+	if w.Code != http.StatusServiceUnavailable || metrics["board"].desc != "hit" || metrics["render"].desc != "fresh" {
+		t.Fatalf("cancelled switch: %d %s", w.Code, w.Header().Get("Server-Timing"))
+	}
+	for _, name := range []string{"lock", "board", "render", "total"} {
+		if !timingMetricClosed(timing, name) {
+			t.Errorf("missing %s span", name)
+		}
+	}
+	for _, name := range []string{"contacts", "mailbox", "conv", "regions", "split", "envelope"} {
+		if timingMetricClosed(timing, name) {
+			t.Errorf("%s ran after source cancellation", name)
+		}
+	}
+	if p.flight != nil || p.r.view != before.view || p.generation.Load() != gen || p.checked != checked || f.d.stats.SessionRenders.Load() != renders {
+		t.Fatal("cancelled source rendered, stranded the flight or changed the last good publication")
+	}
+}
+
+func TestSessionSwitchCancelledBeforePublication(t *testing.T) {
+	c, p, src := switchFlightFixture()
+	before, gen := p.published(), p.generation.Load()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	src.requestCtx = ctx
+	// The completion clock runs after rendering, just before finishFlight.
+	c.now = func() time.Time {
+		cancel()
+		return before.completed.Add(time.Second)
+	}
+	got := c.renderSwitch(p, src, false)
+	if !errors.Is(got.err, context.Canceled) || got.ok || got.regions != nil {
+		t.Fatalf("cancelled render returned ok=%t err=%v", got.ok, got.err)
+	}
+	if p.flight != nil || p.r.view != before.r.view || p.generation.Load() != gen || p.checked != before.checked || p.completed != before.completed {
+		t.Fatal("late cancellation changed publication or stranded the flight")
 	}
 }

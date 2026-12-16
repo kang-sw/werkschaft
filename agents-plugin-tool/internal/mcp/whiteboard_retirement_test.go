@@ -210,8 +210,14 @@ func TestWhiteboardStoresTrySweepDirSerializesAdmission(t *testing.T) {
 	dir := stores.boardDirForKey("somekey")
 
 	entered, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	defer unblock()
 	done := make(chan error, 1)
+	workers.Add(1)
 	go func() {
+		defer workers.Done()
 		ran, err := stores.trySweepDir(dir, func() error {
 			close(entered)
 			<-release
@@ -222,7 +228,7 @@ func TestWhiteboardStoresTrySweepDirSerializesAdmission(t *testing.T) {
 		}
 		done <- err
 	}()
-	<-entered
+	wstestutil.WaitSignal(t, "removal holds the board folder", entered)
 	if !stores.holdsDir(dir) {
 		t.Fatal("a removal in progress is not reported as held")
 	}
@@ -230,26 +236,33 @@ func TestWhiteboardStoresTrySweepDirSerializesAdmission(t *testing.T) {
 		t.Fatal("a concurrent removal on the same folder was admitted")
 	}
 	admitted := make(chan struct{})
+	workers.Add(1)
 	go func() {
-		_ = stores.useDirectory(dir, root, "somekey", nil, false, func(*whiteboardSlot) error {
+		defer workers.Done()
+		if err := stores.useDirectory(dir, root, "somekey", nil, false, func(*whiteboardSlot) error {
+			select {
+			case <-release:
+			default:
+				t.Error("a board was admitted during removal")
+			}
 			close(admitted)
 			return nil
-		})
+		}); err != nil {
+			t.Error(err)
+		}
 	}()
-	select {
-	case <-admitted:
-		t.Fatal("a board was admitted while its folder was being removed")
-	case <-time.After(100 * time.Millisecond):
-	}
-	close(release)
+	// useDirectory counts its user before blocking on the sweep's slot lock.
+	wstestutil.Wait(t, "board admission queued behind removal", func() (bool, string) {
+		stores.mu.Lock()
+		defer stores.mu.Unlock()
+		slot := stores.slots[dir]
+		return slot != nil && slot.users == 2, "waiting for both slot users"
+	})
+	unblock()
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	select {
-	case <-admitted:
-	case <-time.After(5 * time.Second):
-		t.Fatal("admission never resumed after the removal")
-	}
+	wstestutil.WaitSignal(t, "admission resumes after removal", admitted)
 }
 
 func ageTreeForTest(t *testing.T, path string, age time.Duration) {
@@ -540,7 +553,7 @@ func TestWhiteboardRetirementDrainOrderingAndDedup(t *testing.T) {
 		<-barrier
 		returned.Store(true)
 	}}
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 10*time.Second))
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	defer func() {
 		release.Do(func() { close(barrier) })

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -241,63 +242,114 @@ func TestShardPipeChild(t *testing.T) {
 		return
 	}
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err == nil {
-		defer ln.Close()
-		var writeMu sync.Mutex
-		emit := func(line string) {
-			writeMu.Lock()
-			fmt.Fprintln(os.Stdout, line)
-			writeMu.Unlock()
-		}
-		go func() {
-			for {
-				conn, err := ln.Accept()
-				if err != nil {
-					return
-				}
-				sc := bufio.NewScanner(conn)
-				for sc.Scan() {
-					emit("ctrl:" + sc.Text())
-				}
-				conn.Close()
-			}
-		}()
-		emit("pipe-ready:" + ln.Addr().String())
-		scanner := bufio.NewScanner(os.Stdin)
-		for scanner.Scan() {
-			text := scanner.Text()
-			if text == "exit" {
-				emit("pipe-bye")
-				os.Exit(0)
-			}
-			emit("pipe-reply:" + text)
-		}
-		os.Exit(0)
+	if err != nil {
+		fmt.Fprintf(os.Stdout, "pipe-error:%v\n", err)
+		os.Exit(1)
 	}
-	fmt.Fprintln(os.Stdout, "pipe-ready")
+	defer ln.Close()
+	var writeMu sync.Mutex
+	emit := func(line string) {
+		writeMu.Lock()
+		fmt.Fprintln(os.Stdout, line)
+		writeMu.Unlock()
+	}
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			sc := bufio.NewScanner(conn)
+			for sc.Scan() {
+				emit("ctrl:" + sc.Text())
+			}
+			conn.Close()
+		}
+	}()
+	emit("pipe-ready:" + ln.Addr().String())
+	scanner := bufio.NewScanner(os.Stdin)
+	for scanner.Scan() {
+		text := scanner.Text()
+		if text == "exit" {
+			emit("pipe-bye")
+			os.Exit(0)
+		}
+		emit("pipe-reply:" + text)
+	}
 	os.Exit(0)
 }
 
 func newRealShardHub(t *testing.T, root string, onExit func(wsholder.Descriptor, wsholder.Exit) error) *Hub {
 	t.Helper()
-	exe := shardExecutableIdentity(t)
-	mgr, err := core.NewManager(core.EnsureOptions{
-		CacheDir:   root,
-		Executable: exe,
-	})
-	if err != nil {
-		t.Fatal(err)
+	return newShardFixtureHub(t, core.EnsureOptions{CacheDir: root, Executable: shardExecutableIdentity(t)}, onExit)
+}
+
+func newShardFixtureHub(t *testing.T, opts core.EnsureOptions, onExit func(wsholder.Descriptor, wsholder.Exit) error) *Hub {
+	t.Helper()
+	open := func(o core.EnsureOptions, exit func(wsholder.Descriptor, wsholder.Exit) error) *Hub {
+		t.Helper()
+		mgr, err := core.NewManager(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return New(Options{
+			Legacy: wsholder.New(wsholder.Options{Dir: filepath.Join(o.CacheDir, "holders")}),
+			Core:   mgr,
+			OnExit: exit,
+		})
 	}
-	h := New(Options{
-		Legacy: wsholder.New(wsholder.Options{Dir: filepath.Join(root, "holders")}),
-		Core:   mgr,
-		OnExit: onExit,
-	})
+	h := open(opts, onExit)
 	wstestutil.CloseBeforeTempDir(t, func() error {
+		// Close only detaches. A replacement hub or a gate cleanup may have
+		// closed this hub already. In-process services have their own later
+		// registrations, so they have joined by now.
 		h.Close()
+		dir := filepath.Join(opts.CacheDir, "holders-go", "shards")
+		files, err := os.ReadDir(dir)
+		if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		for _, f := range files {
+			if !strings.HasSuffix(f.Name(), ".json") {
+				continue
+			}
+			// Rediscover only within this test root, without stale clients,
+			// callbacks or launch gates. Explicit StopAll may have run already.
+			cleaner := open(core.EnsureOptions{CacheDir: opts.CacheDir, Executable: opts.Executable},
+				func(wsholder.Descriptor, wsholder.Exit) error { return nil })
+			result, release := cleaner.StopAllFenced()
+			release()
+			cleaner.Close()
+			if len(result.Remaining) != 0 {
+				return fmt.Errorf("shard cleanup in %s: %+v", dir, result.Remaining)
+			}
+			break
+		}
+		// Shutdown can reply after unlinking the record but before ServeHolder
+		// closes and removes the owner lock. Windows forbids deleting it then.
+		wstestutil.Wait(t, "shard services released "+dir, func() (bool, string) {
+			files, err := os.ReadDir(dir)
+			if err != nil {
+				return os.IsNotExist(err), err.Error()
+			}
+			for _, f := range files {
+				if strings.HasSuffix(f.Name(), ".owner.lock") || strings.HasSuffix(f.Name(), ".json") {
+					return false, f.Name()
+				}
+			}
+			return true, "released"
+		})
 		return nil
 	})
 	return h
+}
+
+func shardChildEnv() map[string]string {
+	env := map[string]string{}
+	if runtime.GOOS == "windows" {
+		env["SYSTEMROOT"] = os.Getenv("SYSTEMROOT")
+	}
+	return env
 }
 
 func shardACPSpawnSpec(t *testing.T, cwd string) wsholder.SpawnSpec {
@@ -307,7 +359,7 @@ func shardACPSpawnSpec(t *testing.T, cwd string) wsholder.SpawnSpec {
 		Argv: []string{exe.Path, "-test.run=^TestShardFakeACPChild$", "--", shardFixtureACPArg},
 		Mode: "pipe",
 		Cwd:  cwd,
-		Env:  map[string]string{},
+		Env:  shardChildEnv(),
 	}
 }
 
@@ -318,7 +370,7 @@ func shardPipeSpawnSpec(t *testing.T, cwd string) wsholder.SpawnSpec {
 		Argv: []string{exe.Path, "-test.run=^TestShardPipeChild$", "--", shardFixturePipeArg},
 		Mode: "pipe",
 		Cwd:  cwd,
-		Env:  map[string]string{},
+		Env:  shardChildEnv(),
 	}
 }
 
@@ -377,6 +429,50 @@ func (s *shardRecorderSink) hasExit(id string) (wsholder.Event, bool) {
 	defer s.mu.Unlock()
 	ev, ok := s.exits[id]
 	return ev, ok
+}
+
+type shardChildSnapshot struct {
+	entry         *entry
+	client        *core.Client
+	reattached    bool
+	output, state string
+}
+
+// A fast exit may retire the entry even before Spawn's caller looks it up.
+// Sample the hub and the recorder separately and report failures outside both locks.
+func (s *shardRecorderSink) liveChild(t *testing.T, h *Hub, id, condition string) shardChildSnapshot {
+	t.Helper()
+	h.mu.Lock()
+	e := h.entries[id]
+	snap := shardChildSnapshot{entry: e, state: "entry retired"}
+	dead := e == nil
+	if e != nil {
+		g, c := e.generation, e.clientLocked()
+		snap.client = c
+		snap.reattached = c != nil && e.attachedClient == c && g.setupUsers == 0 && h.roleConnectedLocked(g, harnessRole)
+		dead = e.exitSeen || e.status.State == "exited" || e.status.Exit != nil
+		snap.state = fmt.Sprintf("entry=%p generation=%s state=%s pid=%d exitSeen=%v exit=%+v client=%p attached=%p needsReattach=%v setup=%d",
+			e, g.record.ID, e.status.State, e.status.PID, e.exitSeen, e.status.Exit, c, e.attachedClient, e.needsReattach, g.setupUsers)
+	}
+	h.mu.Unlock()
+	s.mu.Lock()
+	snap.output = s.outputs[id]
+	exit, exited := s.exits[id]
+	s.mu.Unlock()
+	if dead || exited || strings.Contains(snap.output, "pipe-error:") {
+		event, _ := json.Marshal(exit)
+		t.Fatalf("%s: child=%s %s exitEvent=%s output=%q", condition, id, snap.state, event, snap.output)
+	}
+	return snap
+}
+
+func (s *shardRecorderSink) waitOutput(t *testing.T, h *Hub, id, want string) {
+	t.Helper()
+	condition := fmt.Sprintf("child %s output containing %q", id, want)
+	wstestutil.Wait(t, condition, func() (bool, string) {
+		snap := s.liveChild(t, h, id, condition)
+		return strings.Contains(snap.output, want), fmt.Sprintf("%s output=%q", snap.state, snap.output)
+	})
 }
 
 func (s *shardRecorderSink) outputEvents(id string) []wsholder.Event {

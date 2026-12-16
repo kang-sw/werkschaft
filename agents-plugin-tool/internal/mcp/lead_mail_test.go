@@ -272,7 +272,7 @@ func TestLeadMailboxDeliversClaimedMailOnce(t *testing.T) {
 	if again, err := drainTexts(mail, root, leadKey); err != nil || len(again) != 0 {
 		t.Fatalf("a second drain returns nothing, got %q, %v", again, err)
 	}
-	if out := strings.TrimSpace(callToolWithKey(t, NewServer(root, "test"), 3, leadKey, "mailbox.recv", map[string]any{"format": "json"})); out != "null" && out != "[]" {
+	if out := strings.TrimSpace(callToolWithKey(t, NewServer(root, "test"), 3, leadKey, "mailbox.recv", map[string]any{"format": "json"})); out != "[]" {
 		t.Fatalf("the session's own recv finds nothing after the claim, got %s", out)
 	}
 

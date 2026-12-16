@@ -562,20 +562,21 @@
       return;
     }
     if (pageHidden()) { holdPendingRegions(); return; }
-    var updates = Array.from(pendingRegions.values());
     // Explicit flushes are synchronous barriers (mode, reconnect and DOM
-    // consumers). Ordinary stream bursts install one region per task. Keep
-    // the remainder in this map so hide/reset and reconnect own it as usual.
-    if (paced && updates.length > 1) updates.length = 1;
+    // consumers). Reveal and stream bursts take just the oldest region per
+    // frame. Leave the rest unprepared for coalescing, hide and reset.
+    if (!pendingRegions.size) return;
+    var updates = paced ? [pendingRegions.values().next().value] : Array.from(pendingRegions.values());
     updates.forEach(function (ev) { pendingRegions.delete(ev.name); });
-    if (updates.length) applyRegions(updates);
+    applyRegions(updates);
     if (pendingRegions.size) scheduleRegionApply();
   }
-  function queueRegionApply(ev) {
+  function queueRegionApply(ev, immediate) {
     if (typeof assetsSkewed !== "undefined" && assetsSkewed) return;
     pendingRegions.delete(ev.name);
     pendingRegions.set(ev.name, ev);
-    scheduleRegionApply();
+    if (immediate && pendingRegions.size === 1) flushRegionApplies();
+    else scheduleRegionApply();
   }
   function scheduleRegionApply() {
     if (pendingRegionScheduled) return;

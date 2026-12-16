@@ -328,3 +328,92 @@ func TestChartPanelSelectionFailureAtomicity(t *testing.T) {
 		}
 	}
 }
+
+func TestChartPanelAttributeOnlyDataSourceChange(t *testing.T) {
+	for _, missing := range []bool{false, true} {
+		t.Run(fmt.Sprintf("missing=%v", missing), func(t *testing.T) {
+			b := newSrcBoard(t)
+			if !missing {
+				b.write(t, "rows.json", `[{"x":1}]`)
+			}
+			board, err := CreateBoardDB(t.TempDir(), &State{}, BoardDBOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = board.Close() })
+			initial := chartPanelXML(`<ws:view><v:chart title="Sales">{"mark":"bar"}</v:chart></ws:view>`)
+			if _, ps, committed, err := board.Apply(initial, b.env, nil); err != nil || len(ps) != 0 || !committed {
+				t.Fatalf("seed: %v %v %v", ps, committed, err)
+			}
+			before, revision := board.State(), board.Revision()
+			patch := chartPanelXML(chartPanelChange(`title="Sales"`, `title="Sales" data-src="rows.json"`))
+			out, ps, committed, err := board.Apply(patch, b.env, nil)
+			if missing {
+				if err != nil || len(ps) == 0 || committed || out.Accepted != 0 {
+					t.Errorf("missing source admitted: %+v %v committed=%v err=%v", out, ps, committed, err)
+				}
+				if board.Revision() != revision || !reflect.DeepEqual(before, board.State()) {
+					t.Error("missing source changed revision or stored body")
+				}
+				return
+			}
+			if err != nil || len(ps) != 0 || !committed {
+				t.Fatalf("patch: %v %v %v", ps, committed, err)
+			}
+			var body string
+			for _, e := range entries(t, board.State(), "t") {
+				if e.Kind == EntryPanel {
+					body = e.Text
+				}
+			}
+			if strings.Contains(body, "data-src=") || !strings.Contains(body, `"values":[{"x":1}]`) || !strings.Contains(body, `title="Sales"`) {
+				t.Fatalf("attribute edit did not store inline snapshot: %s", body)
+			}
+		})
+	}
+}
+
+func TestChartPanelStoredEscapedDataSourceTitleChangeNoRead(t *testing.T) {
+	for _, prefix := range []string{"", "`<!--`\n\n", "`<span title=\"`\n\n", "`<v:chart title=\"`\n\n", "`<v:chartbogus title=\"`\n\n"} {
+		t.Run(prefix, func(t *testing.T) {
+			b := newSrcBoard(t)
+			var calls []string
+			env := chartPanelSpy(b, &calls)
+			st := &State{}
+			chartPanelApply(t, st, env, chartPanelXML(prefix+`<ws:view>&lt;v:chart title="Sales" data-src="absent.json"&gt;{"mark":"bar"}&lt;/v:chart&gt;</ws:view>`))
+			if len(calls) != 0 {
+				t.Fatalf("escaped seed read sources: %v", calls)
+			}
+			chartPanelApply(t, st, env, chartPanelXML(chartPanelChange(`title="Sales"`, `title="Revenue"`)))
+			if len(calls) != 0 {
+				t.Fatalf("unrelated title edit read sources: %v", calls)
+			}
+			var body string
+			for _, e := range entries(t, st, "t") {
+				if e.Kind == EntryPanel {
+					body = e.Text
+				}
+			}
+			if body != prefix+`<ws:view><v:chart title="Revenue" data-src="absent.json">{"mark":"bar"}</v:chart></ws:view>` {
+				t.Fatalf("escaped example changed unexpectedly: %s", body)
+			}
+		})
+	}
+}
+
+func TestChartPanelOpeningsAttributes(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want int
+	}{
+		{`<v:chart title="data-src='fake.json'">`, 0},
+		{`<V:CHART DATA-SRC="rows.json">`, 1},
+		{`<v:chart title=">" src="rows.json">`, 1},
+		{`<v:chartbogus src="rows.json">`, 0},
+		{strings.Repeat(`<v:chart title="`, 10000) + `<v:chart data-src="absent.json">`, 10001},
+	} {
+		if got := panelChartOpenings(tc.body); len(got) != tc.want {
+			t.Fatalf("openings count = %d, want %d", len(got), tc.want)
+		}
+	}
+}

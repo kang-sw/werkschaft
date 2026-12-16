@@ -301,10 +301,11 @@ function isEnvelope(c: unknown): c is MailboxEnvelope {
 }
 
 /**
- * Parse recv's `format: "json"` text: a bare array of envelopes, `null` when
- * empty. Recv has already removed whatever it returned, so only blank text,
- * `null`, or an empty array is an empty drain; text that is not an array, and
- * array elements that are not envelopes, come back verbatim as `raw`.
+ * Parse recv's `format: "json"` text: a bare array of envelopes (`[]` when
+ * empty; legacy `null` is also treated as empty). Recv has already removed
+ * whatever it returned, so only blank text, legacy `null`, or an empty array
+ * is an empty drain; text that is not an array, and array elements that are not
+ * envelopes, come back verbatim as `raw`.
  */
 export function parseRecvText(text: string | undefined): DrainedMail[] {
   const trimmed = text?.trim() ?? ''

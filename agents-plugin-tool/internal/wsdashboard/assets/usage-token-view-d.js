@@ -349,6 +349,7 @@
     };
 
     var TM_D_RETENTION = 35 * 86400000;
+    var TM_D_FIVE_HOURS = 5 * 3600000;
 
     function tmDLocal(ms) {
       var date = new Date(ms);
@@ -435,7 +436,7 @@
 
     function tmDMenus(toolbar, slots, change) {
       var filters = toolbar.appendChild(el("div", "up-tv-d-filters"));
-      var bySlot = new Map(), byReset = new Map();
+      var bySlot = new Map(), byReset = new Map(), extraReset = null;
       var dateTime = new Intl.DateTimeFormat(locale(), { month: "short", day: "numeric",
         hour: "2-digit", minute: "2-digit", second: "2-digit" });
       function option(menu, key, text) {
@@ -456,6 +457,18 @@
       var all = scope.appendChild(el("input", "up-tv-d-all"));
       all.type = "checkbox";
       scope.appendChild(el("span", "", tmDTr("all")));
+      function resetItem(choice, before) {
+        var stamp = choice.resetsAt > 0 ? dateTime.format(choice.resetsAt) : tmDTr("missing");
+        var item = el("option", "", choice.label + " · " + stamp);
+        item.value = choice.id;
+        item.setAttribute("data-slot", choice.slot);
+        item.setAttribute("data-group", choice.key);
+        reset.insertBefore(item, before || null);
+        var entry = { id: choice.id, slot: choice.slot, group: choice.group, key: choice.key,
+          resetsAt: choice.resetsAt, label: choice.label, item: item };
+        byReset.set(choice.id, entry);
+        return entry;
+      }
       function addSlot(choice) {
         var def = TM_HARNESSES.find(function (h) { return h.id === choice.harness; });
         var name = choice.unified ? t("codexOpenai") : def ? def.label : choice.harness;
@@ -464,15 +477,17 @@
         if (choice.historical) suffix += " · " + tmDTr("historical");
         bySlot.set(choice.id, { item: option(slot, choice.id, name + suffix), choice: choice });
         function addReset(key, family) {
-          var id = choice.id + ":" + key;
-          var label = name + (family ? " · " + family : "") + suffix;
-          var at = choice.resets && choice.resets[key];
-          var available = Number.isSafeInteger(at) && at > 0;
-          var item = option(reset, id, label + " · " + (available ? dateTime.format(at) : tmDTr("missing")));
-          item.setAttribute("data-slot", choice.id);
-          item.setAttribute("data-group", key);
-          item.disabled = !available;
-          byReset.set(id, { id: id, slot: choice.id, group: family ? key : "", label: label, item: item });
+          var raw = choice.resets && choice.resets[key];
+          var at = Number.isSafeInteger(raw) && raw > 0 ? raw : 0;
+          var entry = resetItem({
+            id: choice.id + ":" + key + ":" + at,
+            slot: choice.id,
+            group: family ? key : "",
+            key: key,
+            resetsAt: at,
+            label: name + (family ? " · " + family : "") + suffix
+          });
+          entry.item.disabled = !at;
         }
         if (choice.harness === "agy") {
           addReset("gemini", "Gemini");
@@ -486,9 +501,21 @@
         if (!choice || !choice.item.disabled) change("reset", choice);
       });
       all.addEventListener("change", function () { change("scope", all.checked); });
-      // Keep the selection tied to its original opaque ID until the user
-      // changes it, even if a history refresh removes that account.
+      // Keep the selection tied to its original opaque ID and applied reset
+      // clock until the user changes it, even if a refresh changes or drops it.
       function sync(id, windowChoice, both) {
+        if (extraReset && (!windowChoice || extraReset.id !== windowChoice.id)) {
+          if (extraReset.item.parentNode === reset) reset.removeChild(extraReset.item);
+          byReset.delete(extraReset.id);
+          extraReset = null;
+        }
+        if (windowChoice && !byReset.has(windowChoice.id)) {
+          var anchor = Array.from(reset.children).find(function (node) {
+            return node.getAttribute("data-slot") === windowChoice.slot &&
+              node.getAttribute("data-group") === windowChoice.key;
+          });
+          extraReset = resetItem(windowChoice, anchor);
+        }
         var current = bySlot.get(id);
         slot.value = id;
         slot.title = current ? current.item.textContent : tmDTr("slots");
@@ -508,6 +535,7 @@
         slot.textContent = reset.textContent = "";
         bySlot.clear();
         byReset.clear();
+        extraReset = null;
         option(slot, "", tmDTr("slots"));
         option(reset, "", tmDTr("reset"));
         slots.forEach(addSlot);
@@ -602,7 +630,8 @@
             reset = null;
             both = false;
           } else if (key === "reset") {
-            reset = value ? { id: value.id, slot: value.slot, group: value.group } : null;
+            reset = value ? { id: value.id, slot: value.slot, group: value.group,
+              key: value.key, resetsAt: value.resetsAt, label: value.label } : null;
             if (reset) slot = reset.slot;
             custom = null;
             both = false;
@@ -693,6 +722,14 @@
             if (controller !== request) return;
             if (!result || !result.harnesses || !Number.isSafeInteger(result.startMs) ||
                 !Number.isSafeInteger(result.endMs) || result.startMs >= result.endMs) throw new Error("invalid telemetry");
+            if (reset) {
+              var at = result.startMs + TM_D_FIVE_HOURS;
+              if (Number.isSafeInteger(at) && at > 0 && at !== reset.resetsAt) {
+                reset = { id: reset.slot + ":" + reset.key + ":" + at, slot: reset.slot,
+                  group: reset.group, key: reset.key, resetsAt: at, label: reset.label };
+                context = syncMenus(slot, reset, both);
+              }
+            }
             paintRange(label, result);
             showStatus("ready", context + " · [" + stamp(result.startMs) + ", " + stamp(result.endMs) +
               ") · " + Intl.DateTimeFormat().resolvedOptions().timeZone);

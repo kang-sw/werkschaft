@@ -133,57 +133,88 @@ func (s *Server) lazyPanelSourceResolver(key, root string) func(string) (string,
 	ctx := context.Background()
 	runner := s.gitRunner()
 	var candidates []panelSourceCandidate
+	var targets []string
+	var common string
 	discovered := false
+	probed := make(map[string]bool)
 	return func(src string) (string, string, func(), error) {
 		if !discovered {
 			discovered = true
 			if err == nil {
-				candidates, err = discoverPanelSourceCandidates(ctx, runner, key, root, pool.Value, isAncestor)
+				targets, common, err = listPanelSourceRoots(ctx, runner, root, pool.Value)
 			}
 		}
 		if err != nil {
 			return "", "", nil, fmt.Errorf("resolve pooled panel source: %w", err)
 		}
+		for _, target := range targets {
+			// Containment must precede all per-worktree probes under Apply's locks.
+			if !pathUnder(target, filepath.Clean(src)) || probed[target] {
+				continue
+			}
+			probed[target] = true
+			if candidate := authorizePanelSourceRoot(ctx, runner, key, target, common, isAncestor); candidate != nil {
+				candidates = append(candidates, *candidate)
+			}
+		}
 		return resolvePooledPanelSource(ctx, runner, src, candidates)
 	}
 }
 
-func discoverPanelSourceCandidates(ctx context.Context, runner wsgit.Runner, key, root, pool string, isAncestor func(string, string) bool) ([]panelSourceCandidate, error) {
-	var candidates []panelSourceCandidate
-	entries, listErr := listWorktrees(ctx, runner, root)
-	err := listErr
-	if err == nil && len(entries) > 0 {
-		roots := ownedPoolRoots(pool, entries[0].Path)
-		common, commonErr := panelCommonDir(ctx, runner, root)
-		err = commonErr
-		if err == nil {
-			for _, entry := range entries[1:] {
-				target := filepath.Clean(entry.Path)
-				if !underAnyPool(roots, target) || inPoolTrash(roots, target) {
-					continue
-				}
-				other, e := panelCommonDir(ctx, runner, target)
-				if e != nil || other != common {
-					continue
-				}
-				lease, e := readWorktreeLease(ctx, runner, target)
-				if e != nil || lease == nil || lease.SchemaVersion != worktreeLeaseSchemaVersion {
-					continue
-				}
-				owned := lease.WorkerKey == key || lease.ParentKey == key
-				if !owned && lease.ParentKey != "" {
-					owned = isAncestor(key, lease.ParentKey)
-				}
-				if !owned && lease.WorkerKey != "" {
-					owned = isAncestor(key, lease.WorkerKey)
-				}
-				if owned {
-					candidates = append(candidates, panelSourceCandidate{target, *lease})
-				}
-			}
+func listPanelSourceRoots(ctx context.Context, runner wsgit.Runner, root, pool string) ([]string, string, error) {
+	entries, err := listWorktrees(ctx, runner, root)
+	if err != nil || len(entries) == 0 {
+		return nil, "", err
+	}
+	roots := ownedPoolRoots(pool, entries[0].Path)
+	common, err := panelCommonDir(ctx, runner, root)
+	if err != nil {
+		return nil, "", err
+	}
+	var targets []string
+	for _, entry := range entries[1:] {
+		target := filepath.Clean(entry.Path)
+		if underAnyPool(roots, target) && !inPoolTrash(roots, target) {
+			targets = append(targets, target)
 		}
 	}
-	return candidates, err
+	return targets, common, nil
+}
+
+func authorizePanelSourceRoot(ctx context.Context, runner wsgit.Runner, key, target, common string, isAncestor func(string, string) bool) *panelSourceCandidate {
+	other, err := panelCommonDir(ctx, runner, target)
+	if err != nil || other != common {
+		return nil
+	}
+	lease, err := readWorktreeLease(ctx, runner, target)
+	if err != nil || lease == nil || lease.SchemaVersion != worktreeLeaseSchemaVersion {
+		return nil
+	}
+	owned := lease.WorkerKey == key || lease.ParentKey == key
+	if !owned && lease.ParentKey != "" {
+		owned = isAncestor(key, lease.ParentKey)
+	}
+	if !owned && lease.WorkerKey != "" {
+		owned = isAncestor(key, lease.WorkerKey)
+	}
+	if owned {
+		return &panelSourceCandidate{target, *lease}
+	}
+	return nil
+}
+
+func discoverPanelSourceCandidates(ctx context.Context, runner wsgit.Runner, key, root, pool string, isAncestor func(string, string) bool) ([]panelSourceCandidate, error) {
+	targets, common, err := listPanelSourceRoots(ctx, runner, root, pool)
+	if err != nil {
+		return nil, err
+	}
+	var candidates []panelSourceCandidate
+	for _, target := range targets {
+		if candidate := authorizePanelSourceRoot(ctx, runner, key, target, common, isAncestor); candidate != nil {
+			candidates = append(candidates, *candidate)
+		}
+	}
+	return candidates, nil
 }
 
 func panelCommonDir(ctx context.Context, runner wsgit.Runner, root string) (string, error) {

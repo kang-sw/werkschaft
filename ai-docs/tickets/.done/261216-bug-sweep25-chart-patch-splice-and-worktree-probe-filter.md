@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 84b2e888d75f11fe
 sage-review-completeness-reviewed: 84b2e888d75f11fe
+completed: 2026-12-16
 ---
 
 # Fix Immediate Sweep 25 chart attribute-only wb:change splice and pooled worktree Git probe filtering
@@ -99,3 +100,11 @@ Both repairs are bounded autonomous immediate-sweep bug fixes under `### Immedia
    - `go test -race -count=5 -v ./internal/mcp -run 'TestWhiteboardChart|TestWhiteboardPanel|TestWhiteboardUpdate'`.
    - `go test -count=1 ./internal/wstestutil -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$'`.
    - Obtain one clean independent `code-review-lite` pass on the complete diff before closing the ticket and reporting `done` + `next: merge`.
+
+### Result (4cc7a2e9c5) - 2026-12-16
+
+- S25-I1 now protects stored sourced and ambiguous openings in `chart_panel.go`. A title-only splice that adds `data-src` on an unsourced chart reaches the existing expansion and validation path. The panel stores inline values without the path. Missing files leave the revision and body unchanged. No changes to `entries.go` or `chart_expand.go` were needed. Disjoint tag scans keep malformed input linear and prevent unrelated Markdown from hiding escaped examples. All five escaped-example cases recorded zero source reads.
+- S25-I2 now lists pooled roots once per lazy batch and checks containment before probing and caching each matching root. The eager preflight still runs outside the session lock. Each read still reserves the worktree and rechecks the lease. In the POSIX Git spy, adding an unrelated sibling increased launches from five to six on the original code and added zero after the fix. The lineage assertions remain cross-platform.
+- The T0 snapshot and authorization contracts are unchanged. S25-M1 through S25-M5 remain outside this repair.
+- Go 1.23.0 passed native and Windows AMD64 vet for all three package trees, both static guards, and both five-run race selectors. Whiteboard recorded 3,295 passes and no skips. MCP recorded 185 passes and ten skips across the two opt-in measurement tests. No failures or diagnostic warnings. Formatting and `git diff --check` passed.
+- Independent `code-review-lite` and `code-review-performance:medium` reviews of `e8ace26dcd..4cc7a2e9c5` were clean.

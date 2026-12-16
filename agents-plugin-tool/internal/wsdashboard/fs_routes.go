@@ -271,7 +271,11 @@ func containedDir(root, dir string) (full, rel string, ok bool) {
 // no git, a timeout). It asks from dir itself, so a nested repository or
 // worktree answers by its own rules. A tracked file is never ignored.
 func gitIgnored(dir string, names []string) (ignored map[string]bool, repo bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), fsIgnoreTimeout)
+	return gitIgnoredContext(context.Background(), dir, names)
+}
+
+func gitIgnoredContext(parent context.Context, dir string, names []string) (ignored map[string]bool, repo bool) {
+	ctx, cancel := context.WithTimeout(parent, fsIgnoreTimeout)
 	defer cancel()
 	if len(names) == 0 {
 		_, err := (&gitBadgeRunner{timeout: fsIgnoreTimeout}).RunGit(ctx, dir, "rev-parse", "--is-inside-work-tree")
@@ -360,7 +364,11 @@ func statusMarks(status []byte, prefix string) (marks map[string]string, dirs, g
 // gitMarks reads the git status marks of the entries of the directory dir,
 // asked from dir itself, as gitIgnored asks; nil when git cannot tell.
 func gitMarks(dir string) (marks map[string]string, dirs, gone map[string]bool) {
-	ctx, cancel := context.WithTimeout(context.Background(), fsIgnoreTimeout)
+	return gitMarksContext(context.Background(), dir)
+}
+
+func gitMarksContext(parent context.Context, dir string) (marks map[string]string, dirs, gone map[string]bool) {
+	ctx, cancel := context.WithTimeout(parent, fsIgnoreTimeout)
 	defer cancel()
 	run := &gitBadgeRunner{timeout: fsIgnoreTimeout}
 	prefix, err := run.RunGit(ctx, dir, "rev-parse", "--show-prefix")
@@ -390,26 +398,7 @@ func listDirEntries(full string, read []os.DirEntry, allowGit bool) (entries []f
 }
 
 func listDirEntriesTimed(full string, read []os.DirEntry, allowGit bool, timing *ServerTiming) (entries []fsEntry, more, repo bool, err error) {
-	var marks map[string]string
-	var markDirs, gone map[string]bool
-	if allowGit {
-		started := timing.Start()
-		marks, markDirs, gone = gitMarks(full)
-		timing.End("gitmarks", started, "")
-	}
-	entries = make([]fsEntry, 0, len(read))
-	for _, e := range read {
-		link := e.Type()&fs.ModeSymlink != 0
-		entries = append(entries, fsEntry{Name: e.Name(), Dir: e.IsDir() && !link, Link: link})
-		delete(gone, e.Name())
-	}
-	for name := range gone {
-		entries = append(entries, fsEntry{Name: name, Dir: markDirs[name], Gone: true})
-	}
-	sortEntries(entries)
-	if len(entries) > fsListMax {
-		entries, more = entries[:fsListMax], true
-	}
+	entries, more, repo = markedDirEntries(context.Background(), full, read, allowGit, timing)
 	// Only retained entries need metadata. Info reuses directory data on
 	// Windows and bounds Unix lstat calls to fsListMax without following links.
 	kept := make(map[string]*fsEntry, len(entries))
@@ -431,6 +420,35 @@ func listDirEntriesTimed(full string, read []os.DirEntry, allowGit bool, timing 
 			}
 		}
 	}
+	return entries, more, repo, nil
+}
+
+// markedDirEntries computes the same capped, sorted listing for both routes.
+// Only the full listing needs per-entry file metadata.
+func markedDirEntries(ctx context.Context, full string, read []os.DirEntry, allowGit bool, timing *ServerTiming) (entries []fsEntry, more, repo bool) {
+	var marks map[string]string
+	var markDirs, gone map[string]bool
+	if allowGit {
+		started := timing.Start()
+		marks, markDirs, gone = gitMarksContext(ctx, full)
+		timing.End("gitmarks", started, "")
+		if ctx.Err() != nil {
+			return nil, false, false
+		}
+	}
+	entries = make([]fsEntry, 0, len(read))
+	for _, e := range read {
+		link := e.Type()&fs.ModeSymlink != 0
+		entries = append(entries, fsEntry{Name: e.Name(), Dir: e.IsDir() && !link, Link: link})
+		delete(gone, e.Name())
+	}
+	for name := range gone {
+		entries = append(entries, fsEntry{Name: name, Dir: markDirs[name], Gone: true})
+	}
+	sortEntries(entries)
+	if len(entries) > fsListMax {
+		entries, more = entries[:fsListMax], true
+	}
 	names := make([]string, 0, len(entries))
 	for _, e := range entries {
 		if e.Name != ".git" {
@@ -440,7 +458,7 @@ func listDirEntriesTimed(full string, read []os.DirEntry, allowGit bool, timing 
 	var ignored map[string]bool
 	if allowGit {
 		started := timing.Start()
-		ignored, repo = gitIgnored(full, names)
+		ignored, repo = gitIgnoredContext(ctx, full, names)
 		timing.End("gitignore", started, "")
 	}
 	for i := range entries {
@@ -460,7 +478,7 @@ func listDirEntriesTimed(full string, read []os.DirEntry, allowGit bool, timing 
 			e.Status = marks[""]
 		}
 	}
-	return entries, more, repo, nil
+	return entries, more, repo
 }
 
 func sortEntries(entries []fsEntry) {

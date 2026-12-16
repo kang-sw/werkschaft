@@ -64,6 +64,44 @@ exit 2
                     except ProcessLookupError:
                         pass
 
+    def test_package_timeout_deadline_and_logs(self):
+        # Freeze epoch reads so timeout arithmetic never depends on runner speed.
+        for deadline, expected in [(None, "20m"), ("", "20m"),
+                                   ("840", "780s"), ("30", "60s")]:
+            with self.subTest(deadline=deadline), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "scripts").mkdir()
+                target = root / "scripts/ci-test-shard.sh"
+                target.write_bytes(SCRIPT.read_bytes())
+                go = root / "go"
+                go.write_text("""#!/bin/bash
+case "$1" in
+  list) echo example/internal/pkg ;;
+  test) printf 'argv:%s\\n' "$@"; echo package-output ;;
+  *) exit 2 ;;
+esac
+""")
+                date = root / "date"
+                date.write_text("#!/bin/bash\nif [[ $1 == +%s ]]; then echo 1000; else echo fixture-date; fi\n")
+                go.chmod(0o755)
+                date.chmod(0o755)
+                env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"],
+                           PYTHON_BIN="/usr/bin/true", CI_TEST_SHARD_PREPARED_ASSETS="",
+                           WS_SHARD_LOG_DIR=str(root / "logs"))
+                env.pop("WS_SHARD_DEADLINE_SEC", None)
+                if deadline is not None:
+                    env["WS_SHARD_DEADLINE_SEC"] = deadline
+                out = subprocess.run(["/bin/bash", str(target), "all"],
+                                     env=env, capture_output=True, text=True, timeout=75)
+                self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+                log = (root / "logs/packages.log").read_text()
+                argv = [line.removeprefix("argv:") for line in log.splitlines()
+                        if line.startswith("argv:")]
+                self.assertEqual(argv.count("-timeout"), 1, argv)
+                self.assertEqual(argv[argv.index("-timeout") + 1], expected)
+                self.assertIn("package-output", log)
+                self.assertTrue((root / "logs/shard.log").exists())
+
     def test_grandchild_stdout(self):
         self.run_case('echo captured-output\nsleep 120 &\necho $! >> "$FIXTURE_ROOT/grandchild"\nexit 0\n')
 
