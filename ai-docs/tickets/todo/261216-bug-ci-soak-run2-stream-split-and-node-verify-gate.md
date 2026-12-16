@@ -14,20 +14,21 @@ CI Soak Run 2 (`https://github.com/kang-sw/werkschaft/actions/runs/49694098814` 
 2. **Cluster B (`TestSwitchHotfixClient` / `switch-hotfix.test.cjs:25-37`)**: Commit `7be699fbb1` intentionally replaced `var pendingGraph` buffering with abort-on-suspend and refetch-on-activate (`dashboard-ticketmap.js:907-926,1083-1097`), which is already verified end-to-end by `ticketmap-state.test.cjs:254-283`. In `switch-hotfix.test.cjs:30`, `s.indexOf('    var pendingGraph')` returns `-1`, producing an empty slice and leaving `c.fetchGraph` undefined.
 3. **Systemic gate gap & stale markers**: `npm run verify` executes only `frontend/src/**/*.test.ts`, two `wstestutil` suites, and `frontendcontract` Go checks (`agents-plugin-tool/frontend/package.json:7-12`). Node-only `testdata/*.test.cjs` suites under `internal/wsdashboard/` and `internal/wswhiteboard/` (~80 ms each) run only through `//go:build browser` Go wrappers (`board_snap_deck_test.go:1-25`, `frontend_node_suites_test.go:1`, `ticketmap_model_test.go:22-30`), which skip under `-short` (CI lite) and untagged `go test`. Because `TestBrowserTagGuard` forbids `exec.Command("node")` in untagged Go tests and `frontend-authoring.md` §7/§8 mandates `npm run verify` plus untagged `go test`, neither frontend workers nor CI lite ever executed these suites before merge. A static audit of 288 literal source-slice markers also found two stale unreferenced suites: `agents-plugin-tool/internal/wsdashboard/frontend-perf-1642.test.js:630` (passes vacuously via `-1 < N` against `overview.js:276`) and `agents-plugin-tool/internal/wsdashboard/testdata/files-explorer.browser.cjs:22,27` (stale marker, only referenced by `agents-plugin-tool/internal/frontendcontract/testdata/jstestwait-baseline.tsv:1016`).
 
-## Open Decision Queue
+## Decisions
 
-Last ID: (5102)
-
-- (5100) [open] [policy] Scope of `npm run verify` Node-suite gate and orphaned test cleanup before `v0.55.10`
-  Context: `internal/wsdashboard/` and `internal/wswhiteboard/` contain 388 non-`.browser.cjs` Node test files (228 under `testdata/`), of which ~136 appear unreferenced by any Go test or script. Wiring only the currently CI-executed (Go-wrapped) Node-only suites closes the exact gate gap that missed Clusters A and B without risking unknown breakage in unverified legacy orphans right before `v0.55.10`.
-  - a: (Recommended) Wire all CI-active (Go-wrapped) Node-only `testdata/*.test.cjs` suites (excluding `*.browser.cjs`) into `npm run verify` and update `ai-docs/manuals/frontend-authoring.md`; add a shared fail-loud `between(src, start, end)` helper (migrating modified/sibling marker-slicing tests); delete obsolete test 2 of `switch-hotfix.test.cjs` (`:25-37`); delete the two confirmed stale orphaned suites (`frontend-perf-1642.test.js` and `files-explorer.browser.cjs` plus its `jstestwait-baseline.tsv:1016` row); defer auditing the remaining ~136 unreferenced historical JS test files to a separate post-`v0.55.10` chore ticket.
-  - b: Wire all 388 non-browser Node tests under `internal/wsdashboard/` and `internal/wswhiteboard/` into `npm run verify` immediately and fix or retire every failing orphan before `v0.55.10`.
-  - c: Fix only Cluster A (`stream.js` split) and Cluster B (delete `switch-hotfix.test.cjs` test 2) before `v0.55.10`, deferring the `npm run verify` gate, `between()` helper, and stale orphan cleanup entirely to post-`v0.55.10`.
-  Recommended: a - closes the systemic verification gap deterministically for `v0.55.10` while keeping pre-release blast radius bounded.
-- (5101) [open] [technical] Split `stream.js` at line 742 (`// Lazy history...`) into `stream-lazy.js` immediately after `"stream.js"` in `pageStreamFiles`, retaining the `59,392` B cap entry for `stream.js`
-  Splitting at `stream.js:742` (`40,380` B remaining in `stream.js`, `19,518` B moved to `stream-lazy.js`) and registering `"stream-lazy.js"` immediately after `"stream.js"` in `pageStreamFiles` (`render_assets.go:45-54`) over cutting earlier at line 710 (to restore the `40,960` B cap) — cutting at `:710` breaks `board-scroll-update-boundary-fixture.cjs:66` (`payload`/`refresh`/`shell` at `:378/:391/:726`), whereas `:742` preserves all raw-file test targets (`stream_script_test.go:209-217`, `board-scroll-update-boundary-fixture.cjs:66`, `frontendcontract/testdata/allowlist.tsv:140-141`), stays inside the shared outer IIFE (`stream.js:5`..`stream-hydrate.js:364`), and produces a byte-identical concatenated stream script (SHA-256 unchanged).
-- (5102) [open] [announced] Compatibility Tier T0 and `stream-navigation.js` out-of-scope boundary
-  Cited: `AGENTS.md` `### Compatibility Tiers`, `ai-docs/manuals/release-compatibility.md`, `loaf-phase4-assets.test.cjs` (`stream-navigation.js` is 48,461 B / 49,152 B cap, 691 B headroom). Pure client-side asset split and test/verify tooling with zero wire, protocol, or served-byte changes (T0); `stream-navigation.js` stays untouched in this ticket and is tracked as a post-`v0.55.10` follow-up.
+- **(5100) Wire CI-active Node-only `testdata` suites into `npm run verify`, add fail-loud `between()` helper, and retire obsolete/stale tests** (Owner confirmed option `a`):
+  - Add an npm script included in `npm run verify` (`agents-plugin-tool/frontend/package.json`) that executes all **CI-active (Go-wrapped)** Node-only `testdata/*.test.cjs` suites under `internal/wsdashboard/` and `internal/wswhiteboard/` (excluding `*.browser.cjs`), and update `ai-docs/manuals/frontend-authoring.md` to document this gate.
+  - Add a shared fail-loud `between(src, start, end)` test helper that throws immediately when a start or end marker is missing (rather than silently returning an empty slice via `indexOf(...) === -1`), and migrate `switch-hotfix.test.cjs` and directly affected sibling marker-slicing tests onto it.
+  - Delete obsolete test 2 of `agents-plugin-tool/internal/wsdashboard/testdata/switch-hotfix.test.cjs` (`:25-37`), whose `pendingGraph` behavior was deliberately replaced by `7be699fbb1` and is already covered by `ticketmap-state.test.cjs:254-283`.
+  - Delete the two confirmed stale orphaned suites: `agents-plugin-tool/internal/wsdashboard/frontend-perf-1642.test.js` and `agents-plugin-tool/internal/wsdashboard/testdata/files-explorer.browser.cjs` (along with its baseline row at `agents-plugin-tool/internal/frontendcontract/testdata/jstestwait-baseline.tsv:1016`).
+  - Rejected: wiring all 388 unverified non-browser Node tests into `npm run verify` before `v0.55.10` (high risk of unverified legacy orphan failures blocking release); deferring the `npm run verify` gate, `between()` helper, and stale orphan cleanup entirely (leaves the systemic gate gap open).
+- **(5101) Split `stream.js` at line 742 (`// Lazy history...`) into `stream-lazy.js` immediately after `"stream.js"` in `pageStreamFiles`, retaining the `59,392` B cap entry for `stream.js`** (Owner confirmed):
+  - Move `agents-plugin-tool/internal/wswhiteboard/assets/stream.js` lines 742 through EOF (19,518 B: lazy history fetch, name batching, hydration helpers, image refresh, and tail listeners) into `agents-plugin-tool/internal/wswhiteboard/assets/stream-lazy.js` (`stream.js` drops to 40,380 B).
+  - Register `"stream-lazy.js"` immediately after `"stream.js"` in `pageStreamFiles` (`agents-plugin-tool/internal/wswhiteboard/render_assets.go:45-54`), update `asset_source_test.go:89` and `loaf-phase4-assets.test.cjs:8` (default 40,960 B cap for `stream-lazy.js`, retaining the 59,392 B entry for `stream.js`), and verify `jank_sourcemap_test.go:180`.
+  - Rejected: cutting earlier at line 710 to restore the 40,960 B cap for `stream.js` — breaks `board-scroll-update-boundary-fixture.cjs:66` (`payload`/`refresh`/`shell` at `:378/:391/:726`).
+- **(5102) Compatibility Tier T0 and `stream-navigation.js` out-of-scope boundary** (Owner confirmed):
+  - Pure client-side asset split and test/verify tooling with zero wire, protocol, store, or served-byte changes (T0).
+  - `stream-navigation.js` (48,461 B / 49,152 B cap, 691 B headroom) remains untouched in this ticket and is tracked as a post-`v0.55.10` follow-up.
 
 ## Constraints
 
@@ -36,7 +37,7 @@ Last ID: (5102)
 - **Raw `stream.js` consumers preserved:** `stream_script_test.go:209-217` (`readyHeight` at `:430`), `board-scroll-update-boundary-fixture.cjs:66` (`payload`/`refresh`/`shell` at `:378/:391/:726`), and `frontendcontract/testdata/allowlist.tsv:140-141` (`stream.js` + `admitted`/`resume`) MUST continue matching against `stream.js`.
 - **Asset list & sourcemap consistency:** Update `asset_source_test.go:89` and `loaf-phase4-assets.test.cjs:8`, keep LF line endings only, and verify `jank_sourcemap_test.go:180`.
 - **OS/CI parity & wait-criteria rules:** Never add `exec.Command("node")` in untagged Go test files (`TestBrowserTagGuard`, `ai-docs/manuals/testing.md`); never add new `jstestwait` baseline rows (`ai-docs/manuals/frontend-authoring.md`).
-- **Out of scope:** Do not modify `stream-navigation.js` (48,461 / 49,152 B cap).
+- **Out of scope:** Do not modify `stream-navigation.js` (48,461 / 49,152 B cap). Auditing the remaining ~136 unreferenced historical JS test files is deferred to a separate post-`v0.55.10` chore ticket per `(5100)`.
 - **Applicable manuals (`AGENTS.md` `### Implementation Conventions`):**
   - `ai-docs/manuals/shipped-surface-boundary.md`
   - `ai-docs/manuals/performance.md`
@@ -49,9 +50,20 @@ Last ID: (5102)
 
 ### Phase 1: Split `stream.js`, retire obsolete `switch-hotfix` check, and close Node-suite verify gate
 
-Implement the settled options from `(5100)`, `(5101)`, and `(5102)` once confirmed:
-
-- Split `agents-plugin-tool/internal/wswhiteboard/assets/stream.js` per settled `(5101)` and verify byte-identical assembled stream output (SHA-256 match against pre-split base), `TestFrontendLoafPhase4Contracts`, `TestPageSource*`, `TestHistoryReadyHeightAcceptsZeroHeightRows`, `jank_sourcemap_test.go`, board-scroll-boundary tests, and `frontendcontract`.
-- Retire obsolete test 2 of `agents-plugin-tool/internal/wsdashboard/testdata/switch-hotfix.test.cjs` (`:25-37`) and confirm `TestSwitchHotfixClient` and `ticketmap-state.test.cjs` pass.
-- Execute the settled `(5100)` scope for `npm run verify`, `ai-docs/manuals/frontend-authoring.md`, the fail-loud marker-slicing helper, and stale orphaned suite cleanup.
-- Verification boundary: `npm run verify`, `go test -tags browser -run 'TestFrontendLoafPhase4Contracts|TestSwitchHotfixClient|TestTicketmapModel' ./internal/wsdashboard ./internal/wswhiteboard`, untagged `go test ./internal/wswhiteboard ./internal/wsdashboard ./internal/frontendcontract`, and `TestTestwaitRatchet` / `TestBrowserTagGuard` all pass cleanly.
+- **Cluster A (`stream.js` split):**
+  - Split `agents-plugin-tool/internal/wswhiteboard/assets/stream.js` at line 742 (`// Lazy history...`) into `agents-plugin-tool/internal/wswhiteboard/assets/stream-lazy.js` (LF line endings).
+  - Register `"stream-lazy.js"` immediately after `"stream.js"` in `pageStreamFiles` (`agents-plugin-tool/internal/wswhiteboard/render_assets.go:45-54`).
+  - Update `agents-plugin-tool/internal/wswhiteboard/asset_source_test.go:89` and `agents-plugin-tool/internal/wsdashboard/testdata/loaf-phase4-assets.test.cjs:8` (default 40,960 B cap for `stream-lazy.js`; retain 59,392 B cap for `stream.js`).
+  - Prove the assembled stream script SHA-256 hash matches the pre-split base identically and verify `jank_sourcemap_test.go:180`, `TestPageSource*`, `TestHistoryReadyHeightAcceptsZeroHeightRows`, board-scroll-boundary tests, and `frontendcontract`.
+- **Cluster B (obsolete `switch-hotfix` & stale orphan cleanup):**
+  - Delete obsolete test 2 of `agents-plugin-tool/internal/wsdashboard/testdata/switch-hotfix.test.cjs` (`:25-37`).
+  - Delete `agents-plugin-tool/internal/wsdashboard/frontend-perf-1642.test.js` and `agents-plugin-tool/internal/wsdashboard/testdata/files-explorer.browser.cjs`, removing the corresponding entry from `agents-plugin-tool/internal/frontendcontract/testdata/jstestwait-baseline.tsv:1016`.
+  - Add a shared fail-loud `between(src, start, end)` helper (throwing an explicit error when either marker is missing) and adopt it in `switch-hotfix.test.cjs` and directly touched sibling marker-slicing tests.
+- **Systemic `npm run verify` Node-suite gate:**
+  - Wire all CI-active (Go-wrapped) Node-only `testdata/*.test.cjs` suites under `internal/wsdashboard/` and `internal/wswhiteboard/` (excluding `*.browser.cjs`) into `agents-plugin-tool/frontend/package.json` `verify` script so every frontend verification run catches asset-budget and source-slice regressions before merge.
+  - Update `ai-docs/manuals/frontend-authoring.md` to document the new Node-only suite inclusion in `npm run verify`.
+- **Verification boundary:**
+  - `npm run verify` (in `agents-plugin-tool/frontend`) passes including the wired Node-only `testdata/*.test.cjs` suites.
+  - `go test -tags browser -run 'TestFrontendLoafPhase4Contracts|TestSwitchHotfixClient|TestTicketmapModel' ./internal/wsdashboard ./internal/wswhiteboard` passes.
+  - Untagged `go test ./internal/wswhiteboard ./internal/wsdashboard ./internal/frontendcontract` passes, including `TestPageSource*`, `TestHistoryReadyHeightAcceptsZeroHeightRows`, `jank_sourcemap_test.go`, `TestTestwaitRatchet`, and `TestBrowserTagGuard`.
+  - Pre-split vs post-split assembled stream script SHA-256 equality verified and recorded in `### Result`.
