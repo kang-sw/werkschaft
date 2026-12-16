@@ -538,6 +538,9 @@
     "261216-feat-composite-budget-load-aware-frame-ms": {
       "registered_at": "2026-12-16T02:46:44Z"
     },
+    "261216-feat-exec-locked-exclusive-yield-and-wait-nudge": {
+      "registered_at": "2026-12-16T14:47:28Z"
+    },
     "261216-feat-ext-chat-mail-hub-multi-instance-docking": {
       "registered_at": "2026-12-16T05:36:14Z"
     },
