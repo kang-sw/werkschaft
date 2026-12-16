@@ -268,12 +268,71 @@ test('virtualReconcile while hidden and unbounded hydrates the anchor window onl
   assert.equal(shown.hydrated.length, 12, 'an unbounded page column has no windowing: all topics hydrate');
 });
 
-test('boardJump, ctrl+f and anchorRestore hydration paths do not depend on the near window', () => {
+test('boardJump, selected-topic palette navigation and anchorRestore do not depend on the near window', async () => {
   const jump = extractFunc(framesSrc, 'boardJump');
   assert.ok(jump.includes('virtualHydrateForTarget(id)') && jump.includes('virtualHydrateLazyTopics()'));
   assert.ok(!/isNear|virtualIsNearNode|frameNear/.test(jump));
-  const search = extractFunc(virtualSrc, 'virtualHydrateLazySearch');
-  assert.ok(!/isNear|virtualIsNearNode|frameNear/.test(search), 'ctrl+f hydrates every lazy-gap topic regardless of distance');
+  const paletteSrc = readAssetSource('wsdashboard', 'dashboard-tracker-palette.js');
+  const topic = 'far-selected-topic', events = [];
+  let nearQueries = 0, bulkHydrations = 0, releaseOverview = null;
+  const section = {
+    tagName: 'SECTION', parentElement: null, offsetWidth: 0,
+    classList: { remove() {}, add() {} },
+    setAttribute() {}, focus() {},
+  };
+  const ctx = {
+    doc: { body: { classList: { contains: () => false } } },
+    window: {
+      addEventListener() {},
+      WsOverview: { holding: () => true, exit(kind, done) { releaseOverview = done; } },
+      wbHistory: { navigate() { events.push('land:' + topic); } },
+      WsBoardVirtual: {
+        isNear() { nearQueries++; return true; },
+        holdTarget(k) {
+          events.push('hold:' + k);
+          const release = ctx.virtualHoldTarget(k);
+          return function () { events.push('release:' + k); release(); };
+        },
+      },
+    },
+    live: false, rid: 's1',
+    cancelBoardJump() {},
+    region: () => ({ querySelector: () => null }),
+    sessionCurrent: () => () => true,
+    toast() {}, wsT: k => k,
+    tabShown: () => true, setTab() {},
+    boardStubTarget(name) { events.push('mount:' + name); return section; },
+    loadClosedTopic(name) { events.push('load:' + name); return Promise.resolve(true); },
+    virtualFindTopic: k => (k === topic ? section : null),
+    virtualMarkExemptDirty() {}, virtualReclaim() {},
+    virtualIsNearNode() { nearQueries++; return true; },
+    boardStubWant() {},
+    virtualHydrate() { bulkHydrations++; return true; },
+    virtualHydrateForTarget() { bulkHydrations++; return true; },
+    virtualHydrateLazyTopics() { bulkHydrations++; return true; },
+    setTimeout: () => 0,
+  };
+  vm.createContext(ctx);
+  const code = 'var paletteNav = null, effectJumpEpoch = 0, virtualTargets = new Map();\n'
+    + ['paletteEnd', 'paletteCancel', 'palettePick', 'paletteLand'].map(n => extractFunc(paletteSrc, n)).join('')
+    + extractFunc(virtualSrc, 'virtualLanding')
+    + extractFunc(virtualSrc, 'virtualHoldTarget');
+  vm.runInContext(code, ctx);
+  const settle = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
+  const completion = ctx.palettePick({ kind: 'board-topic', topic });
+  assert.deepEqual(events, ['hold:' + topic], 'the selected topic is held before any exit, load, mount or landing');
+  assert.deepEqual([...ctx.virtualTargets.keys()], [topic], 'only the selected topic is held');
+  assert.equal(ctx.virtualLanding('t:' + topic), true);
+  await settle();
+  assert.deepEqual(events, ['hold:' + topic], 'mount and landing wait for the held overview to exit');
+  assert.equal(typeof releaseOverview, 'function', 'the held overview exit received its callback');
+  releaseOverview();
+  await completion;
+  assert.deepEqual(events, ['hold:' + topic, 'load:' + topic, 'mount:' + topic, 'land:' + topic, 'release:' + topic]);
+  assert.equal(ctx.virtualLanding('t:' + topic), false, 'release clears the target hold');
+  assert.equal(ctx.virtualTargets.size, 0);
+  assert.equal(nearQueries, 0, 'selected-topic navigation never queries the near window');
+  assert.equal(bulkHydrations, 0, 'selected-topic navigation never bulk-hydrates');
   const view = readAssetSource('wsdashboard', 'dashboard-session-view.js');
   assert.ok(!/isNear|virtualIsNearNode|frameNear/.test(view), 'anchorRestore / boardOffsetTake never consult the near window');
 });
