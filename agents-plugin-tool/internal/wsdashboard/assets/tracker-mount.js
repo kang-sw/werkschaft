@@ -119,13 +119,11 @@
     if (managed) imageRetries.set(img, timer);
   }
 
-  // Closed-surface gating: one activity lease (owner 'tracker') per producer. The
-  // capture scroll adapter runs while any tracker surface shows (drawer, store page,
-  // item window, tip, insertion hover, mention popup, menu); the drawer observer
-  // while the drawer, page, or window shows; the wiki frame's scroll placement
-  // while that frame has a slot. Each detaches while its surface is closed or the
-  // document is hidden. Surface changes call trackerActivity(); none of these
-  // leases cancels scheduler work, so queued cleanup writes still land.
+  // The scroll adapter follows any visible Tracker surface, including
+  // the active global card and overlays. Only an uncovered drawer needs
+  // the height observer. Wiki placement follows its live slot. These
+  // document leases leave cleanup writes intact. The separate tracker-view
+  // lease cancels pending sheet reads and writes on suspension.
   var trackerScrollLease = null, trackerDrawerLease = null, trackerWikiLease = null;
   function trackerSurfaceOpen() {
     return !!(ui.page || (ui.docking ? ui.active : ui.open || ui.win) || tipFor || HV || MP || MN);
@@ -167,7 +165,7 @@
     })) readTrackerPositions();
     var menu = MN, close = !document.hidden && menu && menu.kind === 'item' &&
       targets.some(function (target) { return !(target.nodeType === 1 && $('tkmenu').contains(target)); }) && openerMoved();
-    if (!document.hidden && (ui.page || (ui.docking ? ui.active : ui.open || ui.win))) placeShownMore();
+    if (!document.hidden && (ui.docking ? viewingTabs() : ui.page || ui.open || ui.win)) placeShownMore();
     if (!document.hidden && MP) mentionScroll();
     window.wsWritePhase(function () {
       if (tipFor) hideTip();
@@ -873,7 +871,7 @@
 
   // The dashboard core owns the sheet. These hooks only mirror the host and
   // loan the renderer to the full-page route while that route is visible.
-  var storeViews = new Map(), paintedStore = null, needsCheck = false, focusStore = null;
+  var storeViews = new Map(), paintedStore = null, paintedTabs = null, needsCheck = false, focusStore = null;
   function storeView(id) {
     if (!storeViews.has(id)) storeViews.set(id, { cards: {}, wiki: {}, top: 0, winTop: 0, drafts: new Map() });
     return storeViews.get(id);
@@ -889,8 +887,7 @@
   function readTrackerPositions() {
     if (paintedStore !== ui.store || document.hidden) return;
     if (ui.win && ui.store && !ui.itemChanged && !windowHold && (viewing() || !ui.docking)) storeView(ui.store).winTop = $('tkwinbody').scrollTop;
-    if (ui.win && ui.docking && !ui.page) return; // the list is hidden during inline drill-down
-    if (!paintedStore || !viewing()) return;
+    if (!paintedStore || !viewingTabs()) return;
     var body = $(ui.page ? 'tkpage' : 'tkbody'), view = storeView(paintedStore);
     view.top = body.scrollTop;
     Array.prototype.forEach.call(body.querySelectorAll('.card[id] > .cbody'), function (c) {
@@ -958,7 +955,11 @@
     }
     var lease = window.wsActivityLease.register({ owner: 'tracker-view', surface: 'mounted width',
       releaseCondition: 'store view hidden or closed | document hidden',
-      isActive: viewing, onActive: observe, onSuspend: release });
+      isActive: viewing, onActive: observe, onSuspend: function () {
+        // The page borrows the sheet independently of the core's card lease.
+        if (ui.docking && ui.page && document.hidden) stopTrackerView();
+        release();
+      } });
     ui.syncWidth = function () {
       lease.sync('tracker-host');
       if (target && target !== $(ui.page ? 'tkpage' : 'tksheet')) observe();
@@ -1059,19 +1060,27 @@
     focusStore = id;
     VS = id ? AD.view(id) : null;
   }
+  function pauseTrackerTabs(store, thread) {
+    paintedTabs = null;
+    if (detailObserver) detailObserver.disconnect();
+    detailObserver = null; detailNodes.clear(); visibleDetails.clear();
+    if (AD.releaseDetails) AD.releaseDetails(store, thread);
+    pauseSearch(store);
+    wkPause(store);
+    LK = null;
+    imageRetries.forEach(function (timer, img) {
+      if (thread && $('tkwin').contains(img)) return;
+      clearTimeout(timer);
+      imageRetries.delete(img);
+    });
+  }
   function stopTrackerView() {
     rememberField(document.activeElement);
     if (paintedStore === ui.store && ui.win && !ui.itemChanged && !ui.clearDraft && $('cbox')) ui.comment = $('cbox').value;
     paintedStore = null;
     trackerActivity();
-    if (detailObserver) detailObserver.disconnect();
-    detailObserver = null; detailNodes.clear(); visibleDetails.clear();
-    if (AD.releaseDetails) AD.releaseDetails(ui.store, null);
-    var search = ui.psr[ui.store];
-    if (search && search.timer) { clearTimeout(search.timer); search.timer = null; search.wantView = null; }
-    wkPause(ui.store);
-    imageRetries.forEach(function (timer) { clearTimeout(timer); });
-    imageRetries.clear();
+    pauseTrackerTabs(ui.store, null);
+    trackerScrollTargets.clear();
     hideTip(); insHide();
     if (MV) mvEnd();
     if (MP) mentionClose();
@@ -1079,12 +1088,30 @@
     wkFrameSync(null);
     if (X.rendered) X.rendered(ui.store, VS, H);
   }
+  // Final removal only. The page owns its separate body, the shared
+  // thread and the active producers until that route returns the renderer.
+  function releaseTrackerSheet() {
+    $('tkbody').replaceChildren();
+    if (ui.page) return;
+    $('tksheet').classList.remove('tk-detail');
+    $('tkwin').hidden = true;
+    $('tkwinbody').replaceChildren();
+    $('tkmpop').replaceChildren();
+    windowHold = null;
+    paintedStore = focusStore = null;
+    if (X.releaseTabs) X.releaseTabs();
+    ui.psr = {};
+    Object.keys(ui.wiki).forEach(function (id) {
+      var st = ui.wiki[id];
+      st.list = st.pages = st.doc = null;
+      st.listErr = st.pagesErr = st.docErr = null;
+    });
+  }
   function startTrackerView() {
     if (!viewing()) return;
     focusStore = ui.store;
     if (needsCheck) { needsCheck = false; bringUp(ui.store); }
     trackerActivity();
-    wkRefresh();
     queueTrackerRender();
   }
   function trackerDockRenderer() {
@@ -1161,13 +1188,18 @@
         };
       },
       hidden: function () { ui.active = false; trackerActivity(); },
-      closing: function () { return !AD.wiki || ui.page || !ui.wiki[ui.store] ? true : wkLeaveOk(document.activeElement); },
+      closing: function () { return !AD.wiki || ui.page || ui.store !== ui.dockStore || !ui.wiki[ui.store] ? true : wkLeaveOk(document.activeElement); },
       unmount: function () {
         var id = ui.dockStore;
         ui.navigation = null;
-        ui.storeVisit = {};
-        ui.active = false; ui.composing = false; focusStore = null;
+        ui.active = false;
+        if (!ui.page) {
+          if (ui.store === id && !trackerModalOpen()) ui.storeVisit = {};
+          ui.composing = false;
+          if (paintedStore || paintedTabs) stopTrackerView();
+        }
         chrome(null, null);
+        releaseTrackerSheet();
         if (id && (AD.stores() || []).indexOf(id) >= 0) syncNow(id, true);
         trackerActivity();
       }
@@ -1180,7 +1212,7 @@
     PFX = O.storagePrefix || 'ws.tracker.';
     ui.cmodes = dsLoad('card.modes'); ui.pmodes = dsLoad('panel.modes'); ui.closedOpen = dsLoad('closed'); ui.tfold = dsLoad('tree.fold');
     mergeTabs();
-    H = { viewing: viewing, esc: esc, attr: attr, btn: btn, card: card, fld: fld, fmtTs: fmtTs, fmtSize: fmtSize, nm: nm, nmo: nmo, memberOpts: memberOpts,
+    H = { viewing: viewing, viewingTabs: viewingTabs, esc: esc, attr: attr, btn: btn, card: card, fld: fld, fmtTs: fmtTs, fmtSize: fmtSize, nm: nm, nmo: nmo, memberOpts: memberOpts,
       profileFields: profileFields, profileText: profileText, asciiId: asciiId, crefHtml: crefHtml, uiCommand: uiCommand,
       openDialog: openDialog, closeDialog: closeDialog, wrote: wrote, toast: toast,
       refresh: function (forget) { if (forget) ui.last = null; render(); } };
@@ -1240,7 +1272,7 @@
             if (!ui.page && order.indexOf(id) >= 0) { ui.navigation = null; ui.docking.open(id); }
           }
         }
-        if (viewing()) wkRefresh();
+        if (viewingTabs()) wkRefresh();
         if (renderDue) render(viewing());
         openRouteItem();
       }, at - Date.now());

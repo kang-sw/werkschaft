@@ -304,11 +304,15 @@
     if (ui.page) return ui.page === ui.store;
     return ui.docking ? ui.active && ui.dockStore === ui.store : !!ui.open && ui.open === ui.store;
   }
-  function tabShown(k, v) { if (viewing()) tabSeen()[k] = tabSig(k, v); }
+  // A managed thread replaces the tab area. The page's modal leaves it mounted.
+  function viewingTabs() {
+    return viewing() && (!ui.docking || (!document.hidden && (!!ui.page || !ui.win)));
+  }
+  function tabShown(k, v) { if (viewingTabs()) tabSeen()[k] = tabSig(k, v); }
   // Unread notifications count as new on first sight; every other tab starts as seen.
   // Only an open drawer shows or records anything (a closed one is not being looked at).
   function tabDot(k, v) {
-    if (!viewing()) return false;
+    if (!viewingTabs()) return false;
     var seen = tabSeen(), sig = tabSig(k, v);
     if (!(k in seen)) seen[k] = k === 'notify' ? '' : sig;
     // notifications: only an unread entry not there when last shown (reading or answering one is not news)
@@ -344,10 +348,8 @@
       '" title="' + label + '">' + label + '</button>';
   }
   function drawerHtml(name, v) {
-    var vs = VS;
-    // the Items panel holds the items or, under the header's Items | Wiki switch, the wiki
-    var MAKE = { items: function (v) { return AD.wiki && wk().mode === 'wiki' ? cardWiki(v, false) : cardPanel(v); }, wiki: function (v) { return cardWiki(v, true); }, notify: cardNotify, org: cardTeam, activity: cardActivity };
-    var title = ui.docking && !ui.page && ui.win ?
+    var vs = VS, L = ui.layout = layoutOf(), tabsVisible = viewingTabs();
+    var title = !tabsVisible ?
       '<button type="button" class="btn tk-back" data-act="win-close"><svg class="i"><use href="#tki-back"/></svg>' + esc(wsT("js.tk.drawer.back")) + '</button>' :
       '<span class="tk-store-name">' + storeTitleHtml(vs.store) + '</span>';
     var h = '<div class="tk-title">' + title + storeMenuBtn(name) + '<span class="grow"></span>' + dockTools(name) +
@@ -355,11 +357,19 @@
       (ui.page ? '<button class="btn" data-act="page-back"' + tipAttr(wsT("js.tk.drawer.back.tip")) + '><svg class="i"><use href="#tki-back"/></svg>' + wsT("js.tk.drawer.back") + '</button>' :
         '<a class="btn ib" href="#/' + esc(encodeURIComponent(name)) + '" aria-label="' + wsT("js.tk.drawer.page") + '"' + tipAttr(wsT("js.tk.drawer.page.tip", name)) + '><svg class="i"><use href="#tki-page"/></svg></a>') + '</div>';
     if (!vs.viewer.isMember) h += '<p class="err">' + wsT("js.tk.drawer.notmember", esc(v)) + '</p>';
-    var L = ui.layout = layoutOf(), ts = tabState(), specs = {};
-    // The wide panel shares the Items/Wiki switch with the single-column tab strip.
-    if (AD.wiki && L !== 'narrow' && ts.layout === 'narrow' && (ts.narrow === 'items' || ts.narrow === 'wiki')) wk().mode = ts.narrow;
+    if (!tabsVisible) return h + '<div class="tk-zones" data-layout="' + L + '"></div>';
+    var ts = tabState(), specs = {};
+    // Narrow Items is always the list. Carry the last narrow Items/Wiki
+    // choice to the wide switch even if a side tab was selected in between.
+    var MAKE = { items: function (v) { return L !== 'narrow' && AD.wiki && wk().mode === 'wiki' ? cardWiki(v, false) : cardPanel(v); }, wiki: function (v) { return cardWiki(v, true); }, notify: cardNotify, org: cardTeam, activity: cardActivity };
+    if (AD.wiki && (L === 'narrow' || ts.layout === 'narrow') && (ts.narrow === 'items' || ts.narrow === 'wiki')) wk().mode = ts.narrow;
     if (L !== 'narrow' && ts.layout === 'narrow' && SIDE.indexOf(ts.narrow) >= 0) ts.side = ts.narrow;
     ts.layout = L;
+    if (ui.docking) {
+      var primary = L === 'narrow' ? ts.narrow : AD.wiki ? wk().mode : 'items';
+      if (primary !== 'wiki') wkPause(name);
+      if (primary !== 'items' && ui.psr[name] && ui.psr[name].wantView) pauseSearch(name);
+    }
     function make(k) { return (specs[k] = specs[k] || (MAKE[k] ? MAKE[k](v) : XTAB[k].make(name, VS, H))); }
     if (L === 'narrow') {
       var all = ['items'].concat(AD.wiki ? ['wiki'] : []).concat(SIDE), act = all.indexOf(ts.narrow) >= 0 ? ts.narrow : 'items';

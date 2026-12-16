@@ -179,11 +179,11 @@ function dockHarness() {
   }]));
   const classes = { add() {}, remove() {}, toggle() {} };
   function host() {
-    return { open: false, classList: classes, toggleAttribute() {}, focus() {}, contains: () => false,
+    return { open: false, classList: classes, toggleAttribute() {}, focus() {}, replaceChildren() {}, contains: () => false,
       addEventListener(type, fn) { this[type + 'Handler'] = fn; }, showModal() { this.open = true; },
       close() { this.open = false; }, querySelector() { return this.form; } };
   }
-  for (const id of ['tkdrawer', 'tksheet', 'tkbody', 'tkclip', 'tkpage', 'tkwin', 'tkdlg', 'tkorged', 'tkpm', 'tkmenu', 'tkcap']) elements[id] = host();
+  for (const id of ['tkdrawer', 'tksheet', 'tkbody', 'tkclip', 'tkpage', 'tkwin', 'tkwinbody', 'tkmpop', 'tkdlg', 'tkorged', 'tkpm', 'tkmenu', 'tkcap']) elements[id] = host();
   elements.tkwin.firstElementChild = host();
   Object.assign(ui, { docking: {}, host: 'global', dockStore: 'a', active: true, width: 640,
     page: null, win: false, tab: {}, wiki: {}, psr: {}, mdraft: [], adraft: [], replyTo: null });
@@ -194,6 +194,7 @@ function dockHarness() {
     window: { ResizeObserver: true, wsReadPhase: fn => fn(), wsWritePhase: fn => fn() },
     layoutOf: () => 'wide', viewing: () => ui.active && ui.store === ui.dockStore,
     detailObserver: null, detailNodes: new Set(), visibleDetails: new Set(), imageRetries: new Map(),
+    trackerScrollTargets: new Set(), LK: null, pauseSearch() {},
     renderHandles() {}, syncNow() {}, trackerActivity() {}, wkPause() {}, wkRefresh() {}, wkFrameSync() {},
     hideTip() {}, insHide() {}, bringUp() {}, returnSel: () => null, markRead: keys => reads.push([ui.store, ...keys]),
     memberOf: () => 'me', viewerOf: () => 'me.pc', profileView() {}, rtypeShow() {}, dialogHtml() { return ''; },

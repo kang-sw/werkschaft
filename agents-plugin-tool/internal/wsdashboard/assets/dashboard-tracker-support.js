@@ -1,10 +1,9 @@
   // --- tracker: the store support chat (a drawer tab) ------------------------
   // When the daemon serves the support conversations (the store list's
   // support flag), every store's drawer gets a Chat tab over the store's one
-  // ongoing runner conversation (/support/stores/<store>). The renderer
-  // redraws the drawer from HTML on every change, so each store's chat is one
-  // DOM root kept here, which rendered() moves into the tab's slot: the log,
-  // the draft, the scroll offset, and the focus survive a redraw. The log is
+  // ongoing runner conversation (/support/stores/<store>). The slot owns
+  // a live chat across redraws and transfers. Final removal keeps the draft
+  // and scroll position and releases the editor and log. The log is
   // the conversation's own session regions over its event stream (entries
   // merged by key, convlive replaced), open only while the chat shows. A
   // card line (the agent called tracker.show) becomes the item's mini card
@@ -71,6 +70,7 @@
           supChoicesBusy = false;
           if (status === 200 && v && Array.isArray(v.harnesses)) supChoices = v;
           else if (!supChoices) supChoices = { harnesses: [], error: tkErrText(status, v) };
+          if (!c.pop) return;
           if (supChoices.error) { c.err = supChoices.error; supDraw(c); }
           refresh();
           harnessPopoverDraw();
@@ -96,10 +96,11 @@
   function supExt() {
     return {
       tabs: [{ key: "chat", icon: "#tki-chat", title: wsT("js.sup.title"), tip: wsT("js.sup.tip"), after: "notify", make: function (id, view, h) {
-        return h.card(wsT("js.sup.title"), "", '<div class="supslot"' + h.attr("store", id) + "></div>",
+        return h.card(wsT("js.sup.title"), "", '<div class="supslot" data-tk-owned-subtree' + h.attr("store", id) + "></div>",
           h.btn("sup-new", supIcon("#tki-plus") + wsT("js.sup.new"), { store: id }, "supnew"), "tk-chat", "", "chat");
       } }],
       rendered: supRendered,
+      releaseTabs: supReleaseTabs,
       action: function (k, el) {
         if (k !== "sup-new" || !el) return false;
         supNew(el.getAttribute("data-store"));
@@ -109,8 +110,9 @@
   }
   // supChat returns store id's chat, building its root on first use.
   function supChat(id) {
-    if (supChats[id]) return supChats[id];
-    var c = supChats[id] = { id: id, conv: null, sel: null, loaded: false, loading: false, st: null, stFor: null, retry: null,
+    var c = supChats[id];
+    if (c && c.root) return c;
+    if (!c) c = supChats[id] = { id: id, conv: null, sel: null, loaded: false, loading: false, st: null, stFor: null, retry: null,
       stick: true, top: 0, focus: null, sending: false, pop: false, selecting: false, err: "" };
     var r = c.root = doc.createElement("div");
     r.className = "supchat";
@@ -130,7 +132,7 @@
     c.ta = cc.ta; c.chip = cc.modelBtn; c.sbadge = cc.subBtn;
     c.log.addEventListener("scroll", function () {
       window.wsReadPhase(function () {
-        if (!supShown(c.root.parentNode)) return;
+        if (c.root !== r || !supShown(r.parentNode)) return;
         c.top = c.log.scrollTop;
         c.stick = c.top + c.log.clientHeight >= c.log.scrollHeight - 24;
       }, { owner: "tracker", key: "support-scroll" });
@@ -141,7 +143,7 @@
     r.addEventListener("focusin", function (e) { c.focus = e.target; });
     r.addEventListener("focusout", function (e) {
       if (e.relatedTarget && !r.contains(e.relatedTarget)) { c.focus = null; return; }
-      setTimeout(function () { if (c.root.isConnected && !c.root.contains(doc.activeElement)) c.focus = null; }, 0);
+      setTimeout(function () { if (c.root === r && r.isConnected && !r.contains(doc.activeElement)) c.focus = null; }, 0);
     });
     if (window.WsInput) {
       c.input = window.WsInput.attach(c.ta, {
@@ -190,56 +192,92 @@
     }
     // the mic follows the field's voice (absent or queued when unavailable)
     cc.setMicAvailable(!!(c.input && c.input.voice));
+    if (c.draft) {
+      var d = c.draft;
+      c.draft = null;
+      if (c.input) {
+        c.input.setValue(d.text);
+        if (c.input.wsc) c.input.wsc.restore(d.capsules);
+        c.input.setMentions(d.mentions);
+      } else c.ta.value = d.text;
+      c.ta.setSelectionRange(d.start, d.end, d.direction);
+    }
     supDraw(c);
     return c;
   }
+  // Keep the same state object for pending user writes, without retaining
+  // their old DOM. A new root gets the current conversation on demand.
+  function supReleaseTabs() {
+    supStore = supView = null;
+    Object.keys(supChats).forEach(function (id) {
+      var c = supChats[id];
+      if (!c.root) return;
+      supClose(c);
+      if (c.pop) supPickerClose(c, false);
+      if (c.ta.value) c.draft = { text: c.ta.value, start: c.ta.selectionStart, end: c.ta.selectionEnd,
+        direction: c.ta.selectionDirection, mentions: c.input && c.input.getMentions(),
+        capsules: c.input && c.input.wsc && c.input.wsc.snapshot() };
+      if (c.input) c.input.destroy();
+      c.cc.destroy();
+      c.root.remove();
+      c.root = c.log = c.box = c.live = c.input = c.cc = c.ta = c.chip = c.sbadge = c.focus = null;
+      c.loaded = false;
+    });
+  }
   function supGrow(c) {
+    var root = c.root;
     if (c.ta.classList && c.ta.classList.contains("wsc-backing")) return;
     if (!supShown(c.root.parentNode)) return;
     c.ta.style.height = "auto";
     window.wsReadPhase(function () {
-      if (!supShown(c.root.parentNode)) return;
+      if (c.root !== root || !supShown(root.parentNode)) return;
       var height = Math.min(c.ta.scrollHeight, 160) + "px";
       window.wsWritePhase(function () {
-        if (supShown(c.root.parentNode)) c.ta.style.height = height;
+        if (c.root === root && supShown(root.parentNode)) c.ta.style.height = height;
       }, { owner: "tracker", key: "support-grow" });
     }, { owner: "tracker", key: "support-grow" });
   }
   // Only the renderer can distinguish a parked sheet from the active view.
   function supShown(slot) {
-    return !!(slot && slot.isConnected && supH && supH.viewing() && slot.getAttribute("data-store") === supStore);
+    return !!(slot && slot.isConnected && supH && supH.viewingTabs() && slot.getAttribute("data-store") === supStore);
   }
   function supRestoreScroll(c) {
+    var root = c.root;
     window.wsReadPhase(function () {
-      if (!supShown(c.root.parentNode)) return;
+      if (c.root !== root || !supShown(root.parentNode)) return;
       var top = c.stick ? c.log.scrollHeight : c.top;
       window.wsWritePhase(function () {
-        if (supShown(c.root.parentNode)) c.log.scrollTop = top;
+        if (c.root === root && supShown(root.parentNode)) c.log.scrollTop = top;
       }, { owner: "tracker", key: "support-restore" });
     }, { owner: "tracker", key: "support-restore" });
   }
   function supRendered(name, view, h) {
-    supH = h; supStore = view ? name : null; supView = view;
-    var slot = name && doc.querySelector('.supslot[data-store="' + CSS.escape(name) + '"]');
+    var visible = name && view && h.viewingTabs();
+    supH = h; supStore = visible ? name : null; supView = visible ? view : null;
+    var slot = visible && doc.querySelector('.supslot[data-store="' + CSS.escape(name) + '"]');
     Object.keys(supChats).forEach(function (id) {
       var c = supChats[id];
-      if (id !== name || !supShown(slot)) {
+      if (c.root && !c.suspended && (id !== name || !supShown(slot))) {
+        c.suspended = true;
         supClose(c);
-        if (id !== name && c.root.parentNode) c.root.remove();
-        if (c.pop) supPickerClose(c, true);
+        if (c.loading) { c.loading.abort(); c.loading = null; }
+        if (c.pop) supPickerClose(c, false);
         if (c.input) { c.input.closePopups(); c.input.clearMarkdown(); }
       }
+      // A suspended root can still be in a slot reused by another store.
+      if (c.root && c.root.parentNode && (id !== name || !c.root.isConnected)) c.root.remove();
       // a store no longer listed (hidden, or unregistered, which ended its
       // conversation) drops its chat with its draft and log
       if (tkOrder.indexOf(id) < 0) {
         if (c.input) c.input.destroy();
         if (c.cc && c.cc.destroy) c.cc.destroy();
-        if (c.root.parentNode) c.root.parentNode.removeChild(c.root);
+        if (c.root && c.root.parentNode) c.root.parentNode.removeChild(c.root);
         delete supChats[id];
       }
     });
     if (!supShown(slot)) return;
     var c = supChat(name);
+    c.suspended = false;
     if (c.root.parentNode !== slot) slot.appendChild(c.root);
     c.ta.placeholder = wsT(inputMode === "mod" ? "js.sup.hint.mod" : "js.sup.hint.enter");
     if (c.input) c.input.syncMarkdown();
@@ -256,22 +294,24 @@
   }
   // supLoad reads the store's conversation and selection.
   function supLoad(c) {
-    c.loading = true;
+    var request = c.loading = new AbortController();
     tkFetch(supUrl(c.id), undefined, function (status, v) {
-      c.loading = false;
+      if (c.loading !== request) return;
+      c.loading = null;
       if (status !== 200) { c.err = tkErrText(status, v); supDraw(c); return; }
       c.loaded = true; c.err = "";
       c.sel = v.selection || null;
       c.retiredPi = v.retired_pi === true;
       supSetConv(c, v.conversation || null);
       supDraw(c);
-    });
+    }, false, request.signal);
   }
   // supSetConv takes the store's conversation as the routes answered it; a
   // different conversation starts an empty log and its own stream.
   function supSetConv(c, conv) {
     var was = c.conv && c.conv.id, now = conv && conv.status !== "closed" ? conv : null;
     c.conv = now;
+    if (!c.root) return;
     if ((now && now.id) !== was) {
       supClose(c);
       resetEntries(c.box); c.live.innerHTML = ""; c.stick = true;
@@ -288,7 +328,7 @@
     // first open, a reload, or a reconnect alike); only the entries regions
     // after it are live, so only they act on the ui lines they bring.
     function onRegion(ev) {
-      if (c.st !== st || !ev) return;
+      if (c.st !== st || !ev || !supShown(c.root.parentNode)) return;
       var live = primed;
       if (ev.name === "entries") primed = true;
       supRegion(c, ev.name, ev.html || "", live ? st : null);
@@ -299,6 +339,7 @@
       drop: function () {
         if (c.st !== st) return;
         supClose(c);
+        if (!supShown(c.root.parentNode)) return;
         c.retry = setTimeout(function () { c.retry = null; supOpen(c); }, 2000);
       },
       events: { region: onRegion, gone: function () { if (c.st === st) supClose(c); } }
@@ -307,7 +348,7 @@
   }
   function supClose(c) {
     if (c.retry) { clearTimeout(c.retry); c.retry = null; }
-    if (c.st) { c.st.close(); c.st = null; c.stFor = null; }
+    if (c.st) { var stream = c.st; c.st = null; c.stFor = null; stream.close(); }
   }
   // supRegion applies a region of the chat's stream; st is that stream when
   // the region arrived live (see supOpen), else null. The entries merge as
@@ -391,7 +432,7 @@
     return c.sel || { harness: "", model: "", effort: "" };
   }
   function supDraw(c) {
-    c.drawPending = !supShown(c.root.parentNode);
+    c.drawPending = !c.root || !supShown(c.root.parentNode);
     if (c.drawPending) return;
     var empty = !c.box.firstElementChild && !c.live.textContent.trim();
     var e = c.root.querySelector(".supempty");
@@ -424,7 +465,8 @@
     tkFetch(supUrl(c.id, "send"), { text: text }, function (status, v) {
       c.sending = false;
       if (status !== 200) { c.err = tkErrText(status, v); supDraw(c); return; }
-      if (c.ta.value === raw) {
+      if (c.draft && c.draft.text === raw) c.draft = null;
+      if (c.ta && c.ta.value === raw) {
         if (c.input) c.input.setValue("");
         else { c.ta.value = ""; supGrow(c); }
       }
@@ -440,7 +482,7 @@
       if (status !== 200) { c.err = tkErrText(status, v); supDraw(c); return; }
       supSetConv(c, v);
       supDraw(c);
-      if (c.root.isConnected) c.ta.focus();
+      if (c.root && supShown(c.root.parentNode)) c.ta.focus();
     });
   }
   // supSelect saves a choice; a harness switch answers with a new

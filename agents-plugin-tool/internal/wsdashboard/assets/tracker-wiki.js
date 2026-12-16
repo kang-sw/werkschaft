@@ -52,9 +52,11 @@
   // whose 404 for a page not yet read would set docErr and keep wkPull from opening the new
   // page when the store shows again; what it is missing then is read by wkPull.
   function wkDone(st, store, k, fn) {
+    var visit = st.visit;
     return function (res) {
+      if (visit !== st.visit) return;
       st[k + 'Busy'] = false;
-      if (ui.wiki[store] !== st || (ui.docking && (ui.store !== store || !viewing()))) return;
+      if (ui.wiki[store] !== st || (ui.docking && (ui.store !== store || !viewingTabs()))) return;
       fn(res);
       if (st[k + 'Again']) { st[k + 'Again'] = false; if (ui.store === store) wkReread(st, store, k); }
     };
@@ -67,24 +69,27 @@
   var WK_RETRY_MS = 1000, WK_RETRIES = 5;
   function wkPause(store) {
     var st = ui.wiki[store];
-    if (!st) return;
+    if (!st || st.paused) return;
+    // A response from the last visit must not clear a new read's busy flag.
+    st.visit = {};
+    st.paused = true;
     ['list', 'pages', 'doc'].forEach(function (k) {
-      if (st[k + 'Timer']) {
-        clearTimeout(st[k + 'Timer']);
-        st[k + 'Timer'] = null;
-        st[k + 'Busy'] = false;
-      }
-      st[k + 'Again'] = false;
+      clearTimeout(st[k + 'Timer']);
+      st[k + 'Timer'] = null;
+      st[k + 'Busy'] = st[k + 'Again'] = false;
+      st[k + 'Tries'] = 0;
     });
   }
   function wkRetry(st, store, k, res, again) {
     if (res.ok || res.status !== 503 || (st[k + 'Tries'] || 0) >= WK_RETRIES) { st[k + 'Tries'] = 0; return false; }
     st[k + 'Tries'] = (st[k + 'Tries'] || 0) + 1;
     st[k + 'Busy'] = true;
+    var visit = st.visit;
     st[k + 'Timer'] = setTimeout(function () {
+      if (visit !== st.visit) return;
       st[k + 'Timer'] = null;
       st[k + 'Busy'] = false;
-      if (ui.wiki[store] === st && ui.store === store) again();
+      if (ui.wiki[store] === st && ui.store === store && (!ui.docking || viewingTabs())) again();
     }, WK_RETRY_MS);
     return true;
   }
@@ -147,7 +152,8 @@
   function wkRefresh() {
     if (!AD.wiki || !ui.store) return;
     var st = ui.wiki[ui.store], store = ui.store;
-    if (!st || st.list === null || !(st.mode === 'wiki' || (ui.layout === 'narrow' && tabState().narrow === 'wiki'))) return;
+    if (!st || st.paused || st.list === null || (ui.docking && !viewingTabs())) return;
+    if ((ui.layout === 'narrow' ? tabState().narrow : st.mode) !== 'wiki') return;
     wkReread(st, store, 'list');
     wkReread(st, store, 'pages');
     wkReread(st, store, 'doc');
@@ -361,6 +367,16 @@
   // The wiki as the Items panel's card spec (panelHtml), or the narrow layout's Wiki tab (paneHtml).
   function cardWiki(v, narrow) {
     var st = wk();
+    if (st.paused) {
+      st.paused = false;
+      // Refresh only previously loaded content. A missing page needs
+      // wkPull's initial read so a 404 can still open the new-page editor.
+      if (st.list !== null) {
+        wkReread(st, ui.store, 'list');
+        if (st.pages) wkReread(st, ui.store, 'pages');
+        if (st.doc || st.docErr) wkReread(st, ui.store, 'doc');
+      }
+    }
     wkPull(st);
     var none = st.list !== null && !st.list.length && !(st.edit && st.edit.newWiki), body;
     if (narrow) {
@@ -403,8 +419,9 @@
   // over it. The frame belongs to one key (store, wiki, path, commit): a draw that keeps the
   // key keeps the same iframe element; a draw without the slot (the item window, the editor or
   // refused-save view, the drawer closed, another panel, or the page's own menus open over it)
-  // hides the layer and keeps the frame, so coming back does not reload it; a key change
-  // empties the layer, and the new frame goes in once a slot for it shows. Nothing listens for
+  // hides the layer. Standalone keeps that frame until the key changes. A managed
+  // sheet releases the browsing context when hidden so scripts cannot outlive
+  // the visible wiki. The next visible draw uses the same host markup. Nothing listens for
   // the frame's messages: the host takes none from a wiki page.
   var WKF = { key: '', slot: null, ro: null };
   function wkFrameKey() {
@@ -416,6 +433,7 @@
     var L = $('tkframe'), key = wkFrameKey(), st = key ? wk() : null, slot = null;
     if (key && root && !ui.win && !st.more && !st.pick) slot = root.querySelector('.wk-fslot');
     if (slot && slot.getAttribute('data-fkey') !== key) slot = null;
+    if (ui.docking && !slot) key = '';
     if (WKF.key !== key && WKF.key) { L.innerHTML = ''; WKF.key = ''; }
     if (slot && !WKF.key) { L.innerHTML = st.doc.html; WKF.key = key; }
     WKF.slot = slot;
@@ -423,6 +441,7 @@
     // the slot moves and resizes with the drawer's opening, the layout, and the window
     // (an outer frame resizing this page fires its resize), not only with a draw
     if (WKF.ro) WKF.ro.disconnect();
+    if (!slot) WKF.ro = null;
     if (slot && window.ResizeObserver) {
       WKF.ro = WKF.ro || new ResizeObserver(wkFramePlace);
       for (var n = slot; n && n !== document.body; n = n.parentElement) WKF.ro.observe(n);

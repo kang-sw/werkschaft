@@ -152,7 +152,7 @@
   // above when below would leave the open drawer and above has more room.
   function placeMore(row) {
     window.wsReadPhase(function () {
-      if (!row.isConnected || document.hidden || (ui.docking && (!viewing() || (ui.win && !ui.page)))) return;
+      if (!row.isConnected || document.hidden || (ui.docking && !viewingTabs())) return;
       placeShownMore();
     }, { owner: 'tracker', key: 'preview' });
   }
@@ -170,6 +170,7 @@
   function placeShownMore() {
     var placements = Array.prototype.map.call(document.querySelectorAll('.tk .irow:hover, .tk .irow:focus-within, .tk .irow.sel'), placeMoreOnScroll);
     window.wsWritePhase(function () {
+      if (document.hidden || (ui.docking && !viewingTabs())) return;
       placements.forEach(function (p) {
         if (!p) return;
         p.el.style.left = p.left; p.el.style.width = p.width; p.el.style.top = p.top;

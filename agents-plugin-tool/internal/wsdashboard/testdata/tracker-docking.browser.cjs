@@ -212,7 +212,8 @@ async function exercise(browser, theme) {
     await frame.waitForFunction(px => Math.round(__tracker.ui.width) === px, px);
     assert.deepEqual(await sheet.evaluate(s => [innerWidth, s.clientWidth, s.scrollWidth]), [viewport, px, px]);
     assert.equal(await zones.getAttribute('data-layout'), 'narrow');
-    assert.equal(await zones.locator('.tk-col').count(), 1);
+    const detail = await sheet.evaluate(s => s.classList.contains('tk-detail'));
+    assert.equal(await zones.locator('.tk-col').count(), detail ? 0 : 1);
   }
 
   const work = sheet.locator('.tch[data-set="work"]:not(.tclr)');

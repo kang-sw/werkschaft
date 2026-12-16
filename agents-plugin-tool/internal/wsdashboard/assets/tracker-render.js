@@ -153,8 +153,8 @@
             if (old.nodeType === 1) {
               Array.prototype.slice.call(old.attributes).forEach(function (x) { if (!fresh.hasAttribute(x.name)) old.removeAttribute(x.name); });
               Array.prototype.forEach.call(fresh.attributes, function (x) { if (old.getAttribute(x.name) !== x.value) old.setAttribute(x.name, x.value); });
-              // The support extension owns its live editor and scrollback.
-              if (!old.classList.contains('supslot')) children(old, fresh);
+              // An extension can own the live children of a renderer-owned slot.
+              if (!fresh.hasAttribute('data-tk-owned-subtree')) children(old, fresh);
             } else if (old.nodeValue !== fresh.nodeValue) old.nodeValue = fresh.nodeValue;
           }
           if (rowHTML !== null) trackerRowHTML.set(old, rowHTML);
@@ -180,7 +180,7 @@
   function observeDetails(body) {
     if (!AD.detail || !VS || !VS.projection) return;
     if (!detailObserver && typeof IntersectionObserver === 'function') detailObserver = new IntersectionObserver(function (entries, observer) {
-      if (observer !== detailObserver || !viewing()) return;
+      if (observer !== detailObserver || !viewingTabs()) return;
       entries.forEach(function (entry) { if (detailNodes.has(entry.target) && entry.isIntersecting) visibleDetails.add(entry.target); else visibleDetails.delete(entry.target); });
       requestVisibleDetails();
     });
@@ -194,7 +194,7 @@
     requestVisibleDetails();
   }
   function requestVisibleDetails() {
-    if (!AD.detail || !VS || !VS.projection || !viewing()) return;
+    if (!AD.detail || !VS || !VS.projection || !viewingTabs()) return;
     var ids = {};
     visibleDetails.forEach(function (n) { if (n.isConnected) ids[n.getAttribute('data-item')] = true; });
     AD.detail(ui.store, Object.keys(ids));
@@ -328,21 +328,25 @@
     focusFk = focusFk && focusFk.getAttribute('data-fk');
     hideTip();
     insPar(null); HV = null;
-    var open = !!(ui.win && ui.item);
+    var open = !!(ui.win && ui.item), tabs = viewingTabs();
+    if (ui.docking && !tabs && paintedTabs) pauseTrackerTabs(name, ui.item);
     placeItemWindow(inline, open);
     if (viewing()) {
       var drawer = drawerHtml(name, v);
       if (VS.projection || ui.docking) patchTrackerHTML(body, drawer); else body.innerHTML = drawer;
-      if (!open) placeSub();
-      placeNew();
-      Array.prototype.forEach.call(body.querySelectorAll('.card[id] > .cbody'), function (c) {
-        var top = scrolls[c.parentNode.id] || 0;
-        if (top || paintedStore !== name) c.scrollTop = top;
-      });
-      body.scrollTop = view.top;
-      wkAfterDraw(body, wkScroll);
+      if (tabs) {
+        if (!open) placeSub();
+        placeNew();
+        Array.prototype.forEach.call(body.querySelectorAll('.card[id] > .cbody'), function (c) {
+          var top = scrolls[c.parentNode.id] || 0;
+          if (top || paintedStore !== name) c.scrollTop = top;
+        });
+        body.scrollTop = view.top;
+        wkAfterDraw(body, wkScroll);
+        restoreTrackerAnchor(view);
+        paintedTabs = name;
+      }
       paintedStore = name;
-      restoreTrackerAnchor(view);
       if (focusStore === name) {
         focusStore = null;
         var selected = document.activeElement;
@@ -401,13 +405,10 @@
     } else if (MN && mnStale()) closeMenu(false, true);
     ui.itemChanged = false; ui.clearDraft = false;
     if (ui.docking && view.menu && !MN) resumeMenu(view);
-    if (inline && open && detailObserver) {
-      detailObserver.disconnect(); detailObserver = null; detailNodes.clear(); visibleDetails.clear();
-      if (AD.releaseDetails) AD.releaseDetails(name, ui.item);
-    } else if (viewing() && !(inline && open)) observeDetails(body);
+    if (tabs) observeDetails(body);
     afterRender(name);
     measure();
-    wkFrameSync(viewing() ? body : null); // after measure: the drawer hangs where the header ends
+    wkFrameSync(tabs ? body : null); // after measure: the drawer hangs where the header ends
   }
 
   // A store comes on screen: the immediate check, then what is new is shown once. What
@@ -669,6 +670,7 @@
         ui.page = s;
         if (s) bringUp(s);
         else if (ui.active) startTrackerView();
+        else if (!ui.dockStore) releaseTrackerSheet();
       } else if (s) {
         if (ui.open) { syncNow(ui.open, true); ui.open = null; }
         if (ui.store !== s) { keepItemDraft(); ui.iedit = null; ui.item = null; ui.win = false; ui.last = null; ui.sel = null; ui.itemChanged = true; }
