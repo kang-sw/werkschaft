@@ -457,7 +457,14 @@
       "registered_at": "2026-12-15T02:04:11Z"
     },
     "261215-feat-electron-perfetto-trace-capture-toggle": {
-      "registered_at": "2026-12-15T11:42:53Z"
+      "registered_at": "2026-12-15T11:42:53Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-16T03:26:32Z"
+      }
     },
     "261215-fix-turn-aborted-interrupted-and-replay-boundary": {
       "registered_at": "2026-12-14T21:49:32Z"
