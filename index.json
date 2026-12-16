@@ -383,7 +383,14 @@
       "registered_at": "2026-12-14T08:22:44Z"
     },
     "261214-chore-mcp-schema-diet-exec-fs-board-tracker": {
-      "registered_at": "2026-12-14T08:22:38Z"
+      "registered_at": "2026-12-14T08:22:38Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-16T07:38:09Z"
+      }
     },
     "261214-chore-mcp-schema-diet-git-worktree-notes-mailbox": {
       "registered_at": "2026-12-14T08:22:50Z"
@@ -502,9 +509,6 @@
     },
     "261216-feat-bgal-global-docking-contract-and-lifecycle": {
       "registered_at": "2026-12-16T06:10:08Z"
-    },
-    "261216-feat-ci-flaky-test-auto-retry": {
-      "registered_at": "2026-12-15T22:10:26Z"
     },
     "261216-feat-composite-budget-load-aware-frame-ms": {
       "registered_at": "2026-12-16T02:46:44Z"
