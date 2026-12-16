@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 39ca7dc2f0426bfd
 sage-review-completeness-reviewed: 39ca7dc2f0426bfd
+completed: 2026-12-16
 ---
 
 # Compaction Fold Native Context Window, Strict Empty/Aborted Guard, Final-Only State, and Fold Diagnostics
@@ -198,3 +199,15 @@ Run verification via `ws/exec.locked`:
 - From the repository root regenerate the prompt manifest and embedded assets with `python3 agents-plugin-tool/scripts/generate-package-assets.py --regen-manifest`, then run `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` and `python3 -m unittest discover agents-plugin-wsflow/tests` per the linked folding ticket and `wsflow-mirroring.md`.
 - `go test -race ./internal/wscompact/... ./internal/wsagent/... ./internal/wsdashboard/... ./internal/mcp/... ./internal/werk/...` (under `agents-plugin-tool/`)
 - Existing resource parity checks: `go test ./internal/mcp -run 'TestCompactionSummary(StageLoadsSchemaAndRouting|AndManualPromptsDetailedContinuity)$'` (under `agents-plugin-tool/`; source/package checks at `agents-plugin-tool/internal/mcp/compaction_summary_test.go#L17-L102` and `#L121-L137`).
+
+### Result (37abb1984fb7) - 2026-12-16
+
+The cold probe requests OK. Intermediate folds now carry stable task identity. Only the final projection includes fresh state, the latest worker instruction and the hint. Planning accounts for final state even with an empty hint and reserves space for repair inside the Phase 1 limit.
+
+The pool validates substantive folds before marking a turn successful. Aborted turns fail. Empty, malformed, clear-only, echoed and fully masked updates cannot advance the cursor. A repair uses the same window. On exhaustion after rejection the external and Werk paths discard partial prose and link the captured span through existing omission metadata. Zero-delta handling and authoritative worker fields are preserved.
+
+T0. Optional RAM and HTTP fields expose window planning, attempts, validation and reported token breakdowns (wsagent/ephemeral_log.go:71–72,113 and wsdashboard/ephemeral_calls.go:50–51,92). Existing clients ignore additions. The checkpoint and MCP schemas are unchanged. Werk uses an in-memory flag to distinguish discarded-fold evidence from speculative failed-hook data (werk/compaction.go:57–59,222–224).
+
+Go 1.23.0 focused checks passed for the driver and framing (45 wsagent and 18 wscompact tests), real pool repair and exhaustion, masked worker repair, external and Werk callers, retained evidence, retire-first, dashboard HTTP and adapter, MCP prompt parity, TestTestwaitRatchet and TestWindowsTestStaticGuards. No focused Go skips or compiler warnings. Manifest regeneration and package checks passed. Python discovery ran 256 tests with 5 skips. Formatting and whitespace checks passed. compaction.go remained 81,248 bytes.
+
+Under the owner fast-track, verification used focused tests and one clean independent code-review-lite pass on 054aa4e37b..37abb1984fb7. The broad MCP and dashboard race runs were stopped and the remaining race packages and separate performance review were skipped. The tests cover middle-window exhaustion in the real pool and checkpoint recovery separately. They do not establish end-to-end recovery of a unique middle event after each rotation under (4957) or repeated masked rejection through worker checkpoint publication.
