@@ -463,9 +463,6 @@
     "261215-feat-composer-binary-file-drop-and-local-path-attach": {
       "registered_at": "2026-12-15T02:04:11Z"
     },
-    "261215-feat-electron-perfetto-trace-capture-toggle": {
-      "registered_at": "2026-12-15T11:42:53Z"
-    },
     "261215-fix-turn-aborted-interrupted-and-replay-boundary": {
       "registered_at": "2026-12-14T21:49:32Z"
     },
@@ -503,7 +500,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-16T03:01:55Z",
         "impl": {
           "branch": "impl/develop/briar-zips-swirl"
