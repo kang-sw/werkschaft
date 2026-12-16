@@ -104,7 +104,8 @@ type summaryFoldResult struct {
 	Err            error
 	Class, Outcome string
 	Attempts       int
-	Pass           int // Completed windows on success. Failed folds publish no progress.
+	HadRejection   bool // A substantive rejection can be followed by a different repair error.
+	Pass           int  // Completed windows on success. Failed folds publish no progress.
 }
 
 type summaryFoldWindow struct {
@@ -332,10 +333,14 @@ func runSummaryFold(ctx context.Context, f summaryFold) summaryFoldResult {
 				return insufficient()
 			}
 			r.Attempts++
+			rejected := summaryRejected(r.Class)
+			if rejected && w.End > start {
+				r.HadRejection = true
+			}
 			if stopped() {
 				return r
 			}
-			if !summaryRejected(r.Class) {
+			if !rejected {
 				break
 			}
 		}

@@ -304,7 +304,7 @@ func priorCompactionOutputBlock(span *wscompact.FlatSpan) string {
 
 // addCutLinkMeta records additive (T0) cut linkage: prev_cut_id names the
 // preceding cut, summary_pass the completed window count. Preserve omitted_*
-// when replaying a legacy cut that recorded a trimmed range.
+// for discarded folds and legacy cuts that recorded a trimmed range.
 func addCutLinkMeta(meta map[string]any, prevCutID string, pass int, omitted *wscompact.OmittedRange) {
 	if prevCutID != "" {
 		meta["prev_cut_id"] = prevCutID
@@ -353,6 +353,10 @@ func buildRotationCheckpoint(in externalRotationInput, noExplicitLead bool, work
 	if in.hasDelta && noExplicitLead && in.summaryPass == 0 {
 		dialog = in.dialog.Dialog
 	}
+	notice := wscompact.OmittedNotice
+	if in.summaryPass == 0 {
+		notice = wscompact.FailedFoldNotice
+	}
 	rereads, effectivePaths := formatRotationRereads(in.rec.Root, in.rec.WSKey, in.summary.Paths, in.autoFallback)
 	checkpoint = wscompact.BuildCheckpoint(wscompact.CheckpointInput{
 		Lead:                in.rec.Lead,
@@ -368,7 +372,7 @@ func buildRotationCheckpoint(in externalRotationInput, noExplicitLead bool, work
 		Prose:               prose,
 		Rereads:             rereads,
 		Dialog:              dialog,
-		OmittedNotice:       wscompact.OmittedNotice(in.omitted),
+		OmittedNotice:       notice(in.omitted),
 		Hint:                in.hint,
 		Secrets:             []string{in.rec.WSKey},
 	})

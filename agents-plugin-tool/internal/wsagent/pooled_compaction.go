@@ -414,7 +414,8 @@ type externalRotationInput struct {
 	// span is the unified post-cut delta (prior cut output + all audit kinds +
 	// ring-only kinds) captured once for the fold.
 	span *wscompact.FlatSpan
-	// summaryPass counts completed windows on success. New folds omit no range.
+	// summaryPass counts completed windows only on success. A discarded
+	// chain can link the entire delta through omitted instead.
 	summaryPass            int
 	omitted                *wscompact.OmittedRange
 	summaryState, heldMail string
@@ -610,8 +611,15 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 			if accepted && summary != nil {
 				in.summary = summary
 				in.summaryPass, in.omitted = result.Pass, nil
-			} else if superseded {
-				outcome = "deterministic_after_retire"
+			} else {
+				// Keep the prepared fallback or explicit worker draft. No part
+				// of a discarded chain contributes prose to the checkpoint.
+				if result.HadRejection {
+					in.omitted = in.span.FullRange()
+				}
+				if superseded {
+					outcome = "deterministic_after_retire"
+				}
 			}
 			log("outcome", outcome)
 			rotated, err := c.finishExternalSessionRotation(req, trigger, in)
