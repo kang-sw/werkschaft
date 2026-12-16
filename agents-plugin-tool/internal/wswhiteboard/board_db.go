@@ -50,6 +50,8 @@ type BoardDBOptions struct {
 	// MockupBudgetBytes overrides the per-board budget (BoardDBBudgetBytes and
 	// its env override); zero keeps both.
 	MockupBudgetBytes int64
+	// Tests can expire either startup budget for this open, including staged copies.
+	beforeSQLiteOpen func(context.Context, time.Time) (context.Context, time.Time)
 }
 
 // boardDBInstances numbers every opened board (BoardDB.Instance).
@@ -242,7 +244,7 @@ func OpenBoardDBLazy(dir string, legacy func() (*State, error), opts BoardDBOpti
 	if dbExists {
 		board, err := openBoardDBHandle(dir, opts)
 		if err != nil {
-			return nil, boardDBOpenError(path, err)
+			return nil, boardDBOpenError(path, err, true)
 		}
 		loadErr := board.openDisplayLocked()
 		if loadErr == nil {
@@ -306,7 +308,7 @@ func OpenBoardDBLazy(dir string, legacy func() (*State, error), opts BoardDBOpti
 			}
 			existing, err := openBoardDBHandle(dir, opts)
 			if err != nil {
-				return boardDBOpenError(path, err)
+				return boardDBOpenError(path, err, true)
 			}
 			empty, err := existing.uncommitted()
 			_ = existing.db.Close()
@@ -331,7 +333,7 @@ func OpenBoardDBLazy(dir string, legacy func() (*State, error), opts BoardDBOpti
 		}
 		board, err = openBoardDBHandle(dir, opts)
 		if err != nil {
-			return err
+			return boardDBOpenError(path, err, false)
 		}
 		if err := board.hit("import-schema-committed"); err != nil {
 			_ = board.db.Close()
@@ -361,9 +363,16 @@ func OpenBoardDBLazy(dir string, legacy func() (*State, error), opts BoardDBOpti
 	return board, nil
 }
 
-func boardDBOpenError(path string, err error) error {
-	if boardSQLiteBusy(err) || errors.Is(err, context.DeadlineExceeded) {
+func boardDBOpenError(path string, err error, existing bool) error {
+	// A deadline during backoff can wrap both the timeout and the last busy error.
+	if boardSQLiteBusy(err) {
 		return fmt.Errorf("whiteboard board DB %s is busy after %s; retry after the owning daemon releases it: %w", path, BoardDBOpenRetryBound, err)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("whiteboard board DB %s startup timeout after %s: %w", path, wssqlite.OpenInitializationBound, err)
+	}
+	if !existing {
+		return err
 	}
 	return boardDBRollbackError(path, err.Error())
 }
@@ -437,7 +446,7 @@ func CreateBoardDBWithBundles(dir string, initial *State, bundles []MockupBundle
 		b, err = openBoardDBHandle(dir, opts)
 		if err != nil {
 			cleanup()
-			return err
+			return boardDBOpenError(filepath.Join(dir, boardDBName), err, false)
 		}
 		tx, err := b.db.Begin()
 		if err != nil {
@@ -602,15 +611,26 @@ func openBoardDBHandle(dir string, opts BoardDBOptions) (*BoardDB, error) {
 		mockupRoots: map[string]string{},
 		mockupSizes: map[string]int64{},
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), BoardDBOpenRetryBound)
+	ctx, cancel := context.WithTimeout(context.Background(), wssqlite.OpenInitializationBound)
 	defer cancel()
+	retry := wssqlite.RetryPolicy{
+		BusyUntil:  time.Now().Add(BoardDBOpenRetryBound),
+		IsBusy:     boardSQLiteBusy,
+		FixedDelay: 25 * time.Millisecond,
+	}
+	if opts.beforeSQLiteOpen != nil {
+		ctx, retry.BusyUntil = opts.beforeSQLiteOpen(ctx, retry.BusyUntil)
+	}
 	for _, stmt := range boardDBOpenPragmas {
-		if err := boardSQLiteRetry(ctx, func() error { _, err := db.ExecContext(ctx, stmt); return err }); err != nil {
+		if err := retry.Do(ctx, func(ctx context.Context) error {
+			_, err := db.ExecContext(ctx, stmt)
+			return err
+		}); err != nil {
 			_ = db.Close()
 			return nil, fmt.Errorf("configure board sqlite %s: %w", stmt, err)
 		}
 	}
-	if err := boardSQLiteRetry(ctx, func() error {
+	if err := retry.Do(ctx, func(ctx context.Context) error {
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
 			return err

@@ -2,7 +2,6 @@
 package wswhiteboard
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -89,21 +88,6 @@ func (b *BoardDB) hit(stage string) error {
 func (b *BoardDB) logf(format string, args ...any) {
 	if b.opts.Logf != nil {
 		b.opts.Logf(format, args...)
-	}
-}
-
-func boardSQLiteRetry(ctx context.Context, fn func() error) error {
-	var err error
-	for {
-		err = fn()
-		if !boardSQLiteBusy(err) {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return err
-		case <-time.After(25 * time.Millisecond):
-		}
 	}
 }
 
