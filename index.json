@@ -487,7 +487,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-16T02:52:28Z"
+        "touched_at": "2026-12-16T02:53:20Z",
+        "impl": {
+          "branch": "impl/develop/gift-never-slit"
+        }
       }
     },
     "261216-bug-compaction-fold-native-window-and-empty-guard": {
