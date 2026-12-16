@@ -58,6 +58,9 @@ type Manager struct {
 	host     validatedHost
 	verified sdkVerification
 	startup  *desktopProbe
+	failed   []desktopFailure
+	probeMu  sync.Mutex
+	probeGen uint64
 }
 
 func NewManager(opts Options) *Manager {
@@ -82,6 +85,8 @@ func NewDaemonManager(opts Options) (m *Manager, stop func()) {
 	p := &desktopProbe{path: path, done: make(chan struct{})}
 	m.startup = p
 	ctx, cancel := context.WithCancel(context.Background())
+	p.cancel = cancel
+	gen := m.probeGen
 	go func() {
 		defer close(p.done)
 		defer cancel()
@@ -92,8 +97,12 @@ func NewDaemonManager(opts Options) (m *Manager, stop func()) {
 		p.root = root
 		p.info = hostInfo(path)
 		if p.info != nil && m.probeVersion(ctx, path, true, p.info) {
-			rememberDesktop(root, path)
-			p.valid = true
+			m.probeMu.Lock()
+			if m.probeGen == gen {
+				rememberDesktop(root, path)
+				p.valid = true
+			}
+			m.probeMu.Unlock()
 		} else {
 			p.retryAfter = time.Now().Add(statusTTL)
 		}
@@ -140,7 +149,18 @@ func (m *Manager) Invalidate() {
 	m.expires = time.Time{}
 	m.host = validatedHost{}
 	m.verified = sdkVerification{}
+	p := m.startup
 	m.startup = nil
+	m.failed = nil
+	m.probeMu.Lock()
+	m.probeGen++
+	m.probeMu.Unlock()
+	if p != nil {
+		if p.cancel != nil {
+			p.cancel()
+		}
+		<-p.done
+	}
 }
 
 func (m *Manager) refresh() RuntimeStatus {

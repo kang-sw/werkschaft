@@ -17,9 +17,10 @@ import (
 )
 
 const (
-	desktopBinaryEnv = "WS_DESKTOP_ELECTRON_BINARY"
-	desktopPathFile  = "electron-path"
-	maxPathBytes     = 32 << 10
+	desktopBinaryEnv   = "WS_DESKTOP_ELECTRON_BINARY"
+	desktopPathFile    = "electron-path"
+	maxPathBytes       = 32 << 10
+	maxDesktopFailures = 2
 )
 
 var errNoHost = errors.New("Pi requires Node.js >= 22.19.0: start the daemon from Desktop or install a supported node executable on PATH")
@@ -60,6 +61,7 @@ type validatedHost struct {
 type desktopProbe struct {
 	path       string
 	done       chan struct{}
+	cancel     context.CancelFunc
 	root       string
 	info       os.FileInfo
 	valid      bool
@@ -77,16 +79,75 @@ func (p *desktopProbe) matches(root, path string) bool {
 	return info != nil && sameFile(p.info, info)
 }
 
+// A failed Desktop probe stays cached briefly while the same file remains
+// unchanged. Identity, mode, size and mtime all invalidate it.
+type desktopFailure struct {
+	path       string
+	info       os.FileInfo
+	retryAfter time.Time
+}
+
+func (f desktopFailure) matches(path string) bool {
+	if f.path != path || f.info == nil || !time.Now().Before(f.retryAfter) {
+		return false
+	}
+	info := hostInfo(path)
+	return info != nil && sameFile(f.info, info)
+}
+
+// Keep one entry per candidate source (environment and persisted path) so
+// alternating broken binaries neither grow memory nor reprobe each other.
+func (m *Manager) rememberDesktopFailure(path string, info os.FileInfo, retryAfter time.Time) {
+	if path == "" || info == nil {
+		return
+	}
+	for i := range m.failed {
+		if m.failed[i].path == path {
+			m.failed[i] = desktopFailure{path: path, info: info, retryAfter: retryAfter}
+			return
+		}
+	}
+	if len(m.failed) >= maxDesktopFailures {
+		copy(m.failed, m.failed[1:])
+		m.failed = m.failed[:len(m.failed)-1]
+	}
+	m.failed = append(m.failed, desktopFailure{path: path, info: info, retryAfter: retryAfter})
+}
+
+func (m *Manager) desktopFailed(path string) bool {
+	for i := 0; i < len(m.failed); {
+		f := m.failed[i]
+		if f.path != path {
+			i++
+			continue
+		}
+		if f.matches(path) {
+			return true
+		}
+		m.failed = append(m.failed[:i], m.failed[i+1:]...)
+	}
+	return false
+}
+
+func (m *Manager) validateDesktop(path string) bool {
+	if path == "" || m.desktopFailed(path) {
+		return false
+	}
+	return m.validateHost(path, true)
+}
+
 func (m *Manager) selectDesktop(root, path string) bool {
 	p := m.startup
 	m.startup = nil
 	if p != nil && p.matches(root, path) {
 		if p.valid {
 			m.host = validatedHost{path: path, electron: true, info: p.info}
+			return true
 		}
-		return p.valid
+		m.rememberDesktopFailure(path, p.info, p.retryAfter)
+		return false
 	}
-	if path == "" || !m.validateHost(path, true) {
+	if !m.validateDesktop(path) {
 		return false
 	}
 	rememberDesktop(root, path)
@@ -98,7 +159,7 @@ func (m *Manager) selectHost(root string) bool {
 	if m.selectDesktop(root, desktop) {
 		return true
 	}
-	if path := readDesktop(root); path != "" && path != desktop && m.validateHost(path, true) {
+	if path := readDesktop(root); path != "" && path != desktop && m.validateDesktop(path) {
 		return true
 	}
 	if m.opts.LookPath != nil {
@@ -130,6 +191,9 @@ func (m *Manager) validateHost(path string, electron bool) bool {
 		return true
 	}
 	if !m.probeVersion(context.Background(), path, electron, info) {
+		if electron {
+			m.rememberDesktopFailure(path, info, time.Now().Add(statusTTL))
+		}
 		return false
 	}
 	m.host = validatedHost{path: path, electron: electron, info: info}

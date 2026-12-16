@@ -485,3 +485,336 @@ func TestRuntimeEnv(t *testing.T) {
 		}
 	}
 }
+
+func TestDesktopFailedProbeCache(t *testing.T) {
+	opts, node := nodeFixture(t)
+	desktop := fixtureHost(t)
+	t.Setenv(desktopBinaryEnv, desktop)
+	base := opts.Probe
+	broken := true
+	desktopProbes, nodeProbes := 0, 0
+	opts.Probe = func(ctx context.Context, path string, electron bool) (string, error) {
+		if path == desktop && electron {
+			desktopProbes++
+			if broken {
+				return "", os.ErrPermission
+			}
+			return "24.22.2", nil
+		}
+		if path == node && !electron {
+			nodeProbes++
+		}
+		return base(ctx, path, electron)
+	}
+	// The ordinary constructor probes once and caches the failure.
+	m := NewManager(opts)
+	if desktopProbes != 1 {
+		t.Fatalf("constructor Desktop probes = %d, want 1", desktopProbes)
+	}
+	requireReady(t, m.Status(), node, false)
+	// A status refresh and repeated launches reuse the cached failure.
+	m.expires = time.Time{}
+	requireReady(t, m.Status(), node, false)
+	got, err := m.Resolve()
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireReady(t, got, node, false)
+	if desktopProbes != 1 || nodeProbes != 1 {
+		t.Fatalf("unchanged fallback probed again: Desktop=%d Node=%d", desktopProbes, nodeProbes)
+	}
+	// A changed executable gets a fresh probe, and the valid host stays cached.
+	broken = false
+	if err := os.WriteFile(desktop, []byte("replacement desktop binary"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	got, err = m.Resolve()
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireReady(t, got, desktop, true)
+	got, err = m.Resolve()
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireReady(t, got, desktop, true)
+	if desktopProbes != 2 {
+		t.Fatalf("replacement Desktop probes = %d, want 2", desktopProbes)
+	}
+	// Invalidate clears the valid host and forces a fresh probe.
+	broken = true
+	m.Invalidate()
+	requireReady(t, m.Status(), node, false)
+	if desktopProbes != 3 {
+		t.Fatalf("invalidation Desktop probes = %d, want 3", desktopProbes)
+	}
+	// Expire only the cached failure TTL to force another probe.
+	m.mu.Lock()
+	if len(m.failed) != 1 {
+		m.mu.Unlock()
+		t.Fatalf("failed Desktop cache = %d entries, want 1", len(m.failed))
+	}
+	m.failed[0].retryAfter = time.Time{}
+	m.mu.Unlock()
+	got, err = m.Resolve()
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireReady(t, got, node, false)
+	if desktopProbes != 4 {
+		t.Fatalf("expired failure Desktop probes = %d, want 4", desktopProbes)
+	}
+}
+
+func TestDesktopFailedProbeReprobeOnFileChange(t *testing.T) {
+	for _, tc := range []string{"size", "identity", "mode"} {
+		t.Run(tc, func(t *testing.T) {
+			if tc == "mode" && runtime.GOOS == "windows" {
+				t.Skip("executable mode bits are not used on Windows")
+			}
+			opts, node := nodeFixture(t)
+			desktop := fixtureHost(t)
+			t.Setenv(desktopBinaryEnv, desktop)
+			base := opts.Probe
+			broken := true
+			probes := 0
+			opts.Probe = func(ctx context.Context, path string, electron bool) (string, error) {
+				if path == desktop && electron {
+					probes++
+					if broken {
+						return "", os.ErrPermission
+					}
+					return "24.22.2", nil
+				}
+				return base(ctx, path, electron)
+			}
+			m := NewManager(opts)
+			got, err := m.Resolve()
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireReady(t, got, node, false)
+			if probes != 1 {
+				t.Fatalf("initial Desktop probes = %d, want 1", probes)
+			}
+			broken = false
+			switch tc {
+			case "size":
+				if err := os.WriteFile(desktop, []byte("replacement desktop binary"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			case "identity":
+				info, err := os.Stat(desktop)
+				if err != nil {
+					t.Fatal(err)
+				}
+				replacement := desktop + ".new"
+				if err := os.WriteFile(replacement, []byte("fixture"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chtimes(replacement, info.ModTime(), info.ModTime()); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(replacement, desktop); err != nil {
+					t.Fatal(err)
+				}
+			case "mode":
+				if err := os.Chmod(desktop, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err = m.Resolve()
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireReady(t, got, desktop, true)
+			if probes != 2 {
+				t.Fatalf("%s change Desktop probes = %d, want 2", tc, probes)
+			}
+		})
+	}
+}
+
+func TestDesktopFailedProbeMultipleCandidates(t *testing.T) {
+	opts, node := nodeFixture(t)
+	desktopEnv := fixtureHost(t)
+	desktopPersisted := fixtureHost(t)
+	t.Setenv(desktopBinaryEnv, desktopEnv)
+	root := filepath.Join(opts.CacheRoot, "runtimes", "pi-sdk")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, desktopPathFile), []byte(desktopPersisted), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	base := opts.Probe
+	broken := map[string]bool{desktopEnv: true, desktopPersisted: true}
+	probes := map[string]int{}
+	opts.Probe = func(ctx context.Context, path string, electron bool) (string, error) {
+		if electron {
+			probes[path]++
+			if broken[path] {
+				return "", os.ErrPermission
+			}
+			return "24.22.2", nil
+		}
+		return base(ctx, path, electron)
+	}
+	m := NewManager(opts)
+	if probes[desktopEnv] != 1 {
+		t.Fatalf("constructor env Desktop probes = %d, want 1", probes[desktopEnv])
+	}
+	requireReady(t, m.Status(), node, false)
+	if probes[desktopEnv] != 1 || probes[desktopPersisted] != 1 {
+		t.Fatalf("candidate probes = %v, want one each", probes)
+	}
+	// Repeat Resolve and refresh do not reprobe either unchanged broken binary.
+	if _, err := m.Resolve(); err != nil {
+		t.Fatal(err)
+	}
+	m.expires = time.Time{}
+	requireReady(t, m.Status(), node, false)
+	if probes[desktopEnv] != 1 || probes[desktopPersisted] != 1 {
+		t.Fatalf("repeat candidate probes = %v, want one each", probes)
+	}
+	// Replacing the persisted binary reprobes it and selects Desktop.
+	broken[desktopPersisted] = false
+	if err := os.WriteFile(desktopPersisted, []byte("replacement persisted binary"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	got, err := m.Resolve()
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireReady(t, got, desktopPersisted, true)
+	if _, err := m.Resolve(); err != nil {
+		t.Fatal(err)
+	}
+	if probes[desktopPersisted] != 2 {
+		t.Fatalf("replacement persisted probes = %d, want 2", probes[desktopPersisted])
+	}
+	// Memory stays bounded as the environment path changes across broken files.
+	for i := 0; i < 4; i++ {
+		next := fixtureHost(t)
+		broken[next] = true
+		t.Setenv(desktopBinaryEnv, next)
+		if _, err := m.Resolve(); err != nil {
+			t.Fatal(err)
+		}
+		if probes[next] != 1 {
+			t.Fatalf("new candidate %q probes = %d, want 1", next, probes[next])
+		}
+		m.mu.Lock()
+		n := len(m.failed)
+		m.mu.Unlock()
+		if n > maxDesktopFailures {
+			t.Fatalf("failed Desktop cache grew to %d entries", n)
+		}
+	}
+}
+
+func TestDaemonDesktopFailedProbeCache(t *testing.T) {
+	t.Run("unchanged fallback", func(t *testing.T) {
+		opts, node := nodeFixture(t)
+		desktop := fixtureHost(t)
+		t.Setenv(desktopBinaryEnv, desktop)
+		base := opts.Probe
+		var probes atomic.Int32
+		opts.Probe = func(ctx context.Context, path string, electron bool) (string, error) {
+			if path == desktop && electron {
+				probes.Add(1)
+				return "", os.ErrPermission
+			}
+			return base(ctx, path, electron)
+		}
+		m, stop := NewDaemonManager(opts)
+		t.Cleanup(stop)
+		p := m.startup
+		if p == nil {
+			t.Fatal("missing startup probe")
+		}
+		wstestutil.WaitSignal(t, "failed Desktop startup probe", p.done)
+		if probes.Load() != 1 {
+			t.Fatalf("startup Desktop probes = %d, want 1", probes.Load())
+		}
+		hint := filepath.Join(opts.CacheRoot, "runtimes", "pi-sdk", desktopPathFile)
+		if _, err := os.Lstat(hint); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("failed startup probe persisted a hint: %v", err)
+		}
+		got, err := m.Resolve()
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireReady(t, got, node, false)
+		m.expires = time.Time{}
+		requireReady(t, m.Status(), node, false)
+		if _, err := m.Resolve(); err != nil {
+			t.Fatal(err)
+		}
+		if probes.Load() != 1 {
+			t.Fatalf("repeat Resolve/Status reprobed failed Desktop: %d", probes.Load())
+		}
+		m.mu.Lock()
+		if len(m.failed) != 1 {
+			m.mu.Unlock()
+			t.Fatalf("failed Desktop cache = %d entries, want 1", len(m.failed))
+		}
+		m.failed[0].retryAfter = time.Time{}
+		m.mu.Unlock()
+		if _, err := m.Resolve(); err != nil {
+			t.Fatal(err)
+		}
+		if probes.Load() != 2 {
+			t.Fatalf("expired failure Desktop probes = %d, want 2", probes.Load())
+		}
+	})
+	t.Run("invalidated startup probe", func(t *testing.T) {
+		opts, _ := nodeFixture(t)
+		desktop := fixtureHost(t)
+		t.Setenv(desktopBinaryEnv, desktop)
+		base := opts.Probe
+		entered := make(chan struct{})
+		var probes atomic.Int32
+		var valid atomic.Bool
+		opts.Probe = func(ctx context.Context, path string, electron bool) (string, error) {
+			if path == desktop && electron {
+				if probes.Add(1) == 1 {
+					close(entered)
+					<-ctx.Done()
+					return "", ctx.Err()
+				}
+				if !valid.Load() {
+					return "", os.ErrPermission
+				}
+				return "24.22.2", nil
+			}
+			return base(ctx, path, electron)
+		}
+		m, stop := NewDaemonManager(opts)
+		t.Cleanup(stop)
+		p := m.startup
+		wstestutil.WaitSignal(t, "Desktop startup probe entered", entered)
+		m.Invalidate()
+		select {
+		case <-p.done:
+		default:
+			t.Fatal("Invalidate returned before joining the startup probe")
+		}
+		hint := filepath.Join(opts.CacheRoot, "runtimes", "pi-sdk", desktopPathFile)
+		if _, err := os.Lstat(hint); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("invalidated startup probe persisted a hint: %v", err)
+		}
+		if len(m.failed) != 0 {
+			t.Fatalf("invalidated startup probe cached a failure: %d", len(m.failed))
+		}
+		valid.Store(true)
+		got, err := m.Resolve()
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireReady(t, got, desktop, true)
+		if probes.Load() != 2 {
+			t.Fatalf("post-invalidation Desktop probes = %d, want 2", probes.Load())
+		}
+	})
+}
