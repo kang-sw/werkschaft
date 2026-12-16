@@ -127,7 +127,8 @@
   },
   "measurement": {
     "cycles": 3,
-    "optedInCycles": 1,
+    "optedInCycles": 3,
+    "pressureCacheBytes": 131072,
     "wheelDeltaPx": 700,
     "maxWheelSteps": 120,
     "maxWheelStalls": 3,
@@ -148,6 +149,7 @@
     "boardCacheBytes": 20480,
     "boardCacheEntries": 3,
     "conversationCacheBytes": 620000,
+    "conversationCacheEntries": 270,
     "nonDroppableBytes": 0,
     "retraversalLoading": 8,
     "schedulerReadPassFlush": 1,

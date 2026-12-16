@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html/template"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -84,13 +85,15 @@ func compositeIdentity(t *testing.T) string {
 	return string(raw)
 }
 
-// compositeBoard renders a rich multi-topic board for id: topics of lazy
+// compositeBoard builds a rich multi-topic board for id: topics of lazy
 // whiteboard history (rolling eviction territory), one versioned panel to dock,
 // and one topic with open asks. Bodies are named after id so the A and B
-// boards never share a card key.
-func compositeBoard(t *testing.T, id string, topics, history int) wswhiteboard.Regions {
+// boards never share a card key. It returns the board state, which the page
+// fake's lazy-history routes (topic range, topic history) serve from.
+func compositeBoard(t *testing.T, id string, topics, history int) *wswhiteboard.State {
 	t.Helper()
-	st := &wswhiteboard.State{}
+	// LoadedAt is the board incarnation the range route stamps on each answer.
+	st := &wswhiteboard.State{LoadedAt: "2026-12-01T00:00:00.000Z"}
 	tick := 0
 	apply := func(xml string) {
 		tick++
@@ -116,12 +119,20 @@ func compositeBoard(t *testing.T, id string, topics, history int) wswhiteboard.R
 			}
 		}
 	}
+	return st
+}
+
+// compositePage renders st as the production board page for id, with the
+// incarnation boundary the bounded history reads check (rangeTopicPage).
+func compositePage(t *testing.T, id string, st *wswhiteboard.State, incarnation string) PageContent {
+	t.Helper()
 	view := wswhiteboard.BuildView(st, wswhiteboard.ViewInput{ReplyID: id, Location: time.UTC, LazyHistory: true, Layout: wswhiteboard.LayoutFull})
-	regions, err := wswhiteboard.RenderRegions(view)
+	regions, topics, err := wswhiteboard.RenderRegionsWithTopics(view, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return regions
+	topics.Shell += template.HTML(`<template data-history-images="fixture" data-board-incarnation="` + template.HTMLEscapeString(incarnation) + `"></template>`)
+	return PageContent{HasBoard: true, Seq: st.Seq, BoardIncarnation: incarnation, Board: regions, BoardUnits: NewBoardUnits(topics)}
 }
 
 // compositeConversation appends n ring entries (user, tool summary, reply and
@@ -248,10 +259,33 @@ func TestCompositeAccumulationBudgetBrowser(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Lazy history has a working source (CB-01): each board's state backs
+	// the topic-history route and a real board DB backs the bounded range
+	// route, with the page stamped with that DB's incarnation, as
+	// TestTopicRangeGapBrowser seeds them.
+	f.src.mu.Lock()
+	if f.src.ranges == nil {
+		f.src.ranges = map[string]*wswhiteboard.BoardDB{}
+	}
+	f.src.mu.Unlock()
 	for _, id := range []string{"livesession", "livepeer"} {
-		page := f.src.page(id)
-		page.HasBoard = true
-		page.Board = compositeBoard(t, id, budget.Fixture.Topics, budget.Fixture.History)
+		st := compositeBoard(t, id, budget.Fixture.Topics, budget.Fixture.History)
+		db, err := wswhiteboard.CreateBoardDB(t.TempDir(), st, wswhiteboard.BoardDBOptions{})
+		if err != nil {
+			t.Fatalf("CreateBoardDB(%s): %v", id, err)
+		}
+		t.Cleanup(func() { db.Close() })
+		probe, _, _, err := db.TopicRange(fmt.Sprintf("%s topic %02d", id, 0), 0, 1, false)
+		if err != nil || probe.Metadata().LoadedAt == "" {
+			t.Fatalf("board DB incarnation for %s: %v", id, err)
+		}
+		f.src.mu.Lock()
+		f.src.boards[id] = st
+		f.src.ranges[id] = db
+		f.src.mu.Unlock()
+		page := compositePage(t, id, st, probe.Metadata().LoadedAt)
+		prev := f.src.page(id)
+		page.Contacts, page.MailBodies = prev.Contacts, prev.MailBodies
 		f.src.setPage(id, page)
 		writeSnapshot(t, f.dir, id, &wslive.Snapshot{SchemaVersion: 1, Adapter: "pi", UpdatedAt: time.Now().UnixMilli(), HeartbeatMs: 3600000,
 			Lead: wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}}})
