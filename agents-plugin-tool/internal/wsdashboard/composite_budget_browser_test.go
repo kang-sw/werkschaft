@@ -91,7 +91,7 @@ func compositeIdentity(t *testing.T) string {
 // boards never share a card key. It returns the board state, which the page
 // fake's lazy-history routes (topic range, topic history) serve from.
 //
-// Topic 01 holds longHistory entries instead: automatic fill asks one lazy
+// Topic 01 holds longHistory reply entries instead: automatic fill asks one lazy
 // page per history, so only the driver's explicit load-older clicks on that
 // topic mount more rows than the whiteboard rolling cap (residency-ledger
 // whiteboardRows), and rolling eviction then fills the non-droppable row
@@ -109,12 +109,15 @@ func compositeBoard(t *testing.T, id string, topics, history, longHistory int) *
 	}
 	for i := 0; i < topics; i++ {
 		name := fmt.Sprintf("%s topic %02d", id, i)
-		n := history
+		n, tag := history, "wb:log"
 		if i == 1 && longHistory > 0 {
-			n = longHistory
+			// Replies never fold (Fold Bar B folds adjacent older logs into one
+			// .timeline-row), so each is its own row and the rolling cap is
+			// reachable.
+			n, tag = longHistory, "wb:reply"
 		}
 		for j := 0; j < n; j++ {
-			apply(fmt.Sprintf("<wb:topic name=%q><wb:log>%s history %d/%d. Retained context with **formatting**, `code` and a [link](https://example.invalid/%d) for real lazy history.</wb:log></wb:topic>", name, id, i, j, j))
+			apply(fmt.Sprintf("<wb:topic name=%q><%s>%s history %d/%d. Retained context with **formatting**, `code` and a [link](https://example.invalid/%d) for real lazy history.</%s></wb:topic>", name, tag, id, i, j, j, tag))
 		}
 		// The panel and asks live in the newest topics so they are inside the
 		// initial board window; the oldest topics stay lazy history.

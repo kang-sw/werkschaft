@@ -922,11 +922,13 @@ async function wheelBlind(tab, frame, sc, dir, n, delta) {
   for (let i = 0; i < n; i++) { await tab.mouse.wheel(0, dir * (delta || M.wheelDeltaPx)); await frame.evaluate(twoFrames); }
 }
 
-// wheelBy scrolls px downward in wheel steps of at most wheelDeltaPx.
+// wheelBy scrolls px (negative: upward) in wheel steps of at most
+// wheelDeltaPx.
 async function wheelBy(tab, frame, sc, px) {
   await aim(tab, frame, sc);
-  for (let left = Math.floor(px); left > 0; left -= M.wheelDeltaPx) {
-    await tab.mouse.wheel(0, Math.min(M.wheelDeltaPx, left));
+  const dir = px < 0 ? -1 : 1;
+  for (let left = Math.floor(Math.abs(px)); left > 0; left -= M.wheelDeltaPx) {
+    await tab.mouse.wheel(0, dir * Math.min(M.wheelDeltaPx, left));
     await frame.evaluate(twoFrames);
   }
 }
@@ -1039,6 +1041,24 @@ function topAnchor() {
   return '';
 }
 
+// boardGeometry records the board scroller and each topic's box, residency
+// state and mounted history (report diagnostics for the reading anchor).
+function boardGeometry() {
+  const sc = document.querySelector('#bcol');
+  if (!sc) return null;
+  const top = sc.getBoundingClientRect().top;
+  let stored = null;
+  try { stored = JSON.parse(window.sessionStorage.getItem('ws.dashboard.board-anchor.v1') || 'null'); } catch (e) { stored = String(e); }
+  return {
+    stored,
+    scrollTop: Math.round(sc.scrollTop), scrollHeight: sc.scrollHeight, clientHeight: sc.clientHeight,
+    topics: [...document.querySelectorAll('#r-board section.topic')].map(s => {
+      const r = s.getBoundingClientRect(), live = s.querySelector('.history-live');
+      return { topic: (s.getAttribute('data-topic') || '').slice(-8), top: Math.round(r.top - top), h: Math.round(r.height), virtual: s.hasAttribute('data-wb-virtual'), stub: s.hasAttribute('data-wb-stub'), rows: live ? live.querySelectorAll(':scope > .timeline-row').length : -1, spacers: s.querySelectorAll('.wb-history-spacer').length, gaps: [...s.querySelectorAll('.history-gap')].map(g => (g.hasAttribute('data-lazy') ? 'L' : '') + g.getAttribute('data-count')).join(',') };
+    }),
+  };
+}
+
 async function expandHistory(frame) {
   // Unfold collapsed runs and load lazy history gaps that are mounted.
   return frame.evaluate(() => {
@@ -1048,15 +1068,16 @@ async function expandHistory(frame) {
   });
 }
 
-// One history past the whiteboard rolling cap (fixture longTopicHistory):
-// after expandHistory's first page, a second explicit load-older page on
-// topic 01 mounts more rows than whiteboardRows, so rolling eviction fills
+// One history past the whiteboard rolling cap (fixture longTopicHistory, a
+// run of replies, which never fold into one row): explicit load-older pages
+// on topic 01 mount more rows than whiteboardRows, so rolling eviction fills
 // the non-droppable row cache (stream.js rowHTML) the gate checks exercised.
 // Topic 01 is old history and starts virtual off the initial board window;
 // setting scrollTop does not hydrate it, so the driver wheels #bcol (the
-// product's hydration path) until its lazy gap shows a settled first page,
-// clicks load-older once, then wheels back to the board's start, where the
-// traversal's first leg begins.
+// product's hydration path) until its lazy gap is mounted and idle, clicks
+// load-older until the mounted rows pass the cap, waits for the eviction,
+// then wheels back to the board's start, where the traversal's first leg
+// begins.
 async function expandLongTopic(tab, frame, bcol) {
   const TOPIC = '#r-board section.topic[data-topic$=" topic 01"]';
   const GAP = TOPIC + ' .history-gap[data-lazy]';
@@ -1070,16 +1091,31 @@ async function expandLongTopic(tab, frame, bcol) {
     if (g && !g.hasAttribute('data-loading')) return true;
     return { ok: false, detail: JSON.stringify({ section: !!s, virtual: !!s && s.hasAttribute('data-wb-virtual'), stub: !!s && s.hasAttribute('data-wb-stub'), gap: !!g, loading: !!g && g.hasAttribute('data-loading'), gaps: s ? s.querySelectorAll('.history-gap').length : -1 }) };
   }, [TOPIC, GAP]));
-  const before = await frame.evaluate(sel => {
-    const g = document.querySelector(sel);
-    g.querySelector('button[data-load="up"]').click();
-    return +g.getAttribute('data-count');
-  }, GAP);
-  assert.ok(before > 0, 'topic 01 keeps a lazy gap after its first page (fixture longTopicHistory)');
-  await waitUntil('topic 01 second page lands', () => frame.evaluate(([sel, n]) => {
-    const g = document.querySelector(sel);
-    return !g || (!g.hasAttribute('data-loading') && +g.getAttribute('data-count') < n);
-  }, [GAP, before]));
+  // Each click asks one page (stream-range.js RANGE_PAGE); the fixture's
+  // history bounds the loop.
+  for (let page = 0; ; page++) {
+    const st = await frame.evaluate(([topic, sel]) => {
+      const s = document.querySelector(topic), g = document.querySelector(sel), L = window.wsResidencyLedger;
+      const live = s && s.querySelector('.history-live');
+      const snap = L && L.snapshot ? L.snapshot() : null;
+      return { rows: live ? live.querySelectorAll(':scope > .timeline-row').length : 0, cap: L && L.limits ? L.limits().whiteboardRows : 80, count: g ? +g.getAttribute('data-count') : 0, nd: snap && snap.cachedBytes ? snap.cachedBytes.nonDroppable : 0 };
+    }, [TOPIC, GAP]);
+    // Rolling eviction may already hold the mounted rows at the cap.
+    if (st.rows > st.cap || st.nd > 0) break;
+    assert.ok(st.count > 0 && page * 50 < B.fixture.longTopicHistory, `topic 01 has ${st.rows} rows of cap ${st.cap} with no lazy history left to load (fixture longTopicHistory)`);
+    await frame.evaluate(sel => document.querySelector(sel).querySelector('button[data-load="up"]').click(), GAP);
+    await waitUntil('topic 01 load-older page ' + page + ' lands', () => frame.evaluate(([sel, n]) => {
+      const g = document.querySelector(sel);
+      return !g || (!g.hasAttribute('data-loading') && +g.getAttribute('data-count') < n);
+    }, [GAP, st.count]));
+  }
+  await waitUntil('topic 01 rolling eviction fills the non-droppable row cache', () => frame.evaluate(topic => {
+    const L = window.wsResidencyLedger, snap = L && L.snapshot ? L.snapshot() : null;
+    const nd = snap && snap.cachedBytes ? snap.cachedBytes.nonDroppable : -1;
+    if (nd > 0) return true;
+    const s = document.querySelector(topic), live = s && s.querySelector('.history-live');
+    return { ok: false, detail: JSON.stringify({ nd, virtual: !!s && s.hasAttribute('data-wb-virtual'), live: !!live, rows: live ? live.querySelectorAll(':scope > .timeline-row').length : -1, allRows: s ? s.querySelectorAll('.timeline-row').length : -1, spacers: s ? s.querySelectorAll('.wb-history-spacer').length : -1, gaps: s ? [...s.querySelectorAll('.history-gap')].map(g => (g.hasAttribute('data-lazy') ? 'L' : '') + g.getAttribute('data-count')).join(',') : '' }) };
+  }, TOPIC));
   await wheelTo(tab, frame, bcol, -1);
 }
 
@@ -1378,7 +1414,15 @@ async function runProfile(browser, name) {
       const want = Math.min(M.traceSteps, Math.floor((span - D) / D));
       await wheelBy(tab, frame, sc, Math.max(D / 2, Math.floor((span - want * D) / 2)));
       await settle(tab, frame, name + ' trace start');
-      const up = await room(frame, sc.selector, -1), down = await room(frame, sc.selector, 1);
+      // Virtual topics keep estimated heights, so the range can change once
+      // the scroller settles mid-board: re-centre on the settled range
+      // (bounded; the room check below reports a window that still lacks it).
+      let up = await room(frame, sc.selector, -1), down = await room(frame, sc.selector, 1);
+      for (let k = 0; k < 3 && Math.min(want, Math.floor((down - D / 2) / D)) < want && Math.abs(down - up) >= D; k++) {
+        await wheelBy(tab, frame, sc, Math.trunc((down - up) / 2));
+        await settle(tab, frame, name + ' trace re-centre');
+        up = await room(frame, sc.selector, -1); down = await room(frame, sc.selector, 1);
+      }
       const pos = { span, up, down, n: up >= D / 2 ? Math.min(want, Math.floor((down - D / 2) / D)) : -1 };
       const n = pos.n;
       check(name, `pure scroll ${sc.selector}: trace window has room`, n >= M.minTraceSteps, pos, M.minTraceSteps);
@@ -1566,6 +1610,7 @@ async function runProfile(browser, name) {
     await wheelTo(tab, frame, bcol, 1);
     await settle(tab, frame, name + ' pre-switch');
     const anchor = await frame.evaluate(topAnchor);
+    R.anchorGeometry = { before: await frame.evaluate(boardGeometry) };
     // (4274)=a: the saved draft text and the composer caret/selection come
     // back on return.
     const caretOf = () => frame.evaluate(() => { const t = document.getElementById('ctext'); return t ? { value: t.value, start: t.selectionStart, end: t.selectionEnd } : null; });
@@ -1594,6 +1639,7 @@ async function runProfile(browser, name) {
     check(name, 'docked panel survives A -> B -> A', back.docked >= 1, back.docked, '>=1');
     check(name, 'open asks survive A -> B -> A', (await asks()) === asksBefore, await asks(), asksBefore);
     const anchorBack = await frame.evaluate(topAnchor);
+    R.anchorGeometry.after = await frame.evaluate(boardGeometry);
     check(name, 'reading anchor survives A -> B -> A', anchorBack === anchor, anchorBack, anchor);
     const end = await measure(tab, cdp);
     R.end = { connected: end.connected, renderer: end.renderer, unexplained: end.unexplained, transitions: end.transitions, leakHeld: end.leakHeld };
