@@ -20,18 +20,9 @@ Werkschaft Desktop protects unsaved drafts on window close, app quit, and update
 - **(5373) Top-level reload/leave unsaved-draft warning must work in both browser and Electron:** Confirmed by Owner (`(5373)=a` / Office `(5312)=a`). Unsaved drafts surfaced by `WsRail.leaveGuard` (`beforeunload`) and `window.wsNativeCloseReady()` must warn the user before top-level reload or unload in Electron Desktop as well as in regular browsers.
 - **Clean two-part scope split with Child #3 (`261216-feat-ext-chat-mail-hub-multi-instance-docking`):** Child #3 owns renderer/browser draft registration (`WsRail.leaveGuard` + `window.wsNativeCloseReady()`) and does not touch `agents-plugin-tool/desktop/`; this ticket owns the Electron Desktop reload and `will-prevent-unload` handling.
 - **Non-overlap with `261210-feat-electron-ctrl-r-card-routing`:** That sibling `ready/` ticket owns plain `CmdOrCtrl+R` keyboard routing to focused cards, removal of the `MENU.RELOAD` accelerator (`tray-menu.cjs:102`), nested-frame handling, and preview-card reload behavior, while explicitly preserving menu-clicked `MENU.RELOAD` and `MENU.FORCE_RELOAD`. This ticket must not duplicate or alter keyboard card routing; it adds Electron-level leave/unload protection for top-level reload actions and renderer `beforeunload` events.
+- **(5394) Guard both `MENU.RELOAD` and `MENU.FORCE_RELOAD` (`CmdOrCtrl+Shift+R`) against unsaved drafts:** Confirmed by Owner (`(5394)=a`). Both `MENU.RELOAD` and `MENU.FORCE_RELOAD` must prompt with a native confirmation dialog when unsaved drafts exist; once the user confirms, immediately proceed with reload / cache-ignoring force reload. *Rejected:* leaving `MENU.FORCE_RELOAD` unguarded as an immediate bypass.
+- **(5395) Implement Electron reload guard via `webContents.on('will-prevent-unload')` + existing `close.cjs` `draftReady()`:** Confirmed by Owner (`(5395)=ok`). Attach a `webContents.on('will-prevent-unload', ...)` native confirmation dialog handler on dashboard webContents and coordinate `MENU.RELOAD` / `MENU.FORCE_RELOAD` with the existing `close.cjs` `draftReady()` (`window.wsNativeCloseReady()`) handshake so menu reloads, renderer reloads (`location.reload()`), and top-level navigations share one guard path without duplicate confirmation dialogs. *Rejected:* adding a separate custom reload-only IPC hook instead of `will-prevent-unload` + `draftReady()`.
 - **Compatibility tier: T0 (transparent):** Desktop-local main-process Electron reload/unload handling only; no MCP tool, `/mcp` hello, store schema, or wire-protocol change.
-
-## Open Decision Queue
-
-Last ID: (5395)
-
-- (5394) [open] [policy] MENU.FORCE_RELOAD (CmdOrCtrl+Shift+R) unsaved-draft confirmation behavior
-  - Context: `agents-plugin-tool/desktop/electron/main.cjs:683-699` dispatches `MENU.RELOAD` (`reload()`) and `MENU.FORCE_RELOAD` (`reloadIgnoringCache()`) through the same branch, and Chromium fires `beforeunload` on both unless bypassed.
-  - Option a (Recommended): Protect both `MENU.RELOAD` and `MENU.FORCE_RELOAD` with the same unsaved-draft confirmation dialog so accidental `Cmd/Ctrl+Shift+R` never silently discards unsaved chat/mail/extension drafts, while still allowing the user to confirm and force-reload immediately.
-  - Option b: Protect `MENU.RELOAD` and renderer-initiated reloads/navigations via `will-prevent-unload`, but allow `MENU.FORCE_RELOAD` (`CmdOrCtrl+Shift+R`) to bypass unsaved-draft confirmation as an unconditional hard-recovery escape hatch.
-- (5395) [open] [technical] Handle renderer `beforeunload` via `webContents.on('will-prevent-unload')` native confirmation dialog and coordinate with `close.cjs` `draftReady()` over custom per-action reload IPC
-  - `webContents.on('will-prevent-unload')` + `close.cjs` `draftReady()` coordination over ad-hoc IPC reload hooks — covers menu-triggered reloads (`MENU.RELOAD` / `MENU.FORCE_RELOAD`), renderer-triggered reloads (`location.reload()`), and top-level navigations uniformly, reuses the existing `window.wsNativeCloseReady()` draft handshake (`agents-plugin-tool/desktop/electron/close.cjs:143`), and avoids showing duplicate confirmation dialogs when both `draftReady()` and `beforeunload` participate.
 
 ## Constraints
 
@@ -44,14 +35,14 @@ Last ID: (5395)
 
 ### Phase 1: Guard Electron top-level reloads and renderer `beforeunload` against unsaved drafts
 
-- Add Electron-level unload confirmation handling (`will-prevent-unload` and menu-reload draft coordination per settled `(5394)` and `(5395)`) for Desktop main/secondary windows hosting Werkschaft dashboard views.
-- Ensure that when `WsRail.leaveGuard` (`beforeunload`) or `window.wsNativeCloseReady()` reports unsaved drafts (including extension dock hub drafts wired by `261216-feat-ext-chat-mail-hub-multi-instance-docking`), triggering a top-level reload or navigation prompts the user with a native confirmation dialog:
+- Add `webContents.on('will-prevent-unload', ...)` native confirmation dialog handling and coordinate `MENU.RELOAD` and `MENU.FORCE_RELOAD` with existing `close.cjs` `draftReady()` (`window.wsNativeCloseReady()`) for Desktop main/secondary windows hosting Werkschaft dashboard views, ensuring no duplicate confirmation dialogs fire when both `draftReady()` and `beforeunload` participate.
+- Ensure that when `WsRail.leaveGuard` (`beforeunload`) or `window.wsNativeCloseReady()` reports unsaved drafts (including extension dock hub drafts wired by `261216-feat-ext-chat-mail-hub-multi-instance-docking`), triggering `MENU.RELOAD`, `MENU.FORCE_RELOAD`, renderer `location.reload()`, or top-level navigation prompts the user with a native confirmation dialog:
   - Cancel keeps the current page intact and interactive (not inert) with unsaved drafts preserved.
-  - Confirm proceeds with the reload/navigation (and force-reloads when requested).
+  - Confirm proceeds immediately with the reload/navigation (`reloadIgnoringCache()` for `MENU.FORCE_RELOAD`).
 - Ensure that when no unsaved drafts exist (or when a recovery page runs `retry()`), reloads proceed immediately with no confirmation dialog.
 - Add unit tests under `agents-plugin-tool/desktop/test/` (`main.test.cjs` / `close.test.cjs`) covering:
   - `will-prevent-unload` prompt cancel vs confirm behavior (preventing vs allowing unload without duplicate dialogs).
-  - `MENU.RELOAD` (and `MENU.FORCE_RELOAD` per settled `(5394)`) with dirty drafts vs clean state vs recovery page `retry()`.
+  - `MENU.RELOAD` and `MENU.FORCE_RELOAD` with dirty drafts (cancel vs confirm) vs clean state vs recovery page `retry()`.
   - Canceling reload leaves the document interactive rather than permanently inert.
 - Verify with the Desktop test suite (`node --test` under `agents-plugin-tool/desktop/`).
 
