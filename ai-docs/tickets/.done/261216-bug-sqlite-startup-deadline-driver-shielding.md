@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 1298569130cb91c2
 sage-review-completeness-reviewed: 1298569130cb91c2
+completed: 2026-12-16
 ---
 
 # CI Soak Run 2: Shield SQLite Startup and Runtime Driver Calls in `wsext` and Sister Stores
@@ -104,3 +105,12 @@ Adversarial root-cause audit established:
   - `go test -race ./internal/wssqlite ./internal/wsext ./internal/wschat ./internal/wsdashboard ./internal/wswhiteboard` passes.
   - `go test -race -run 'TestExtChatReadsRevocationDuringAdapterRPC|TestWhiteboardRegistryDrainHandsOffHeldBoard' ./internal/mcp` passes.
   - `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` pass with zero new baseline rows.
+
+### Result (192adb68c6) - 2026-12-16
+
+- The old wiring reproduced `load cursors: context deadline exceeded` at `d068296d41` when the short budget expired before cursor restoration. The same open passed at `7fa302c98e`. Per-open hooks now exercise that case separately from an expired initialization context.
+- `wssqlite.RetryPolicy` uses an absolute contention deadline. The first uncontended attempt can proceed during the 30 s initialization window even after the 2 s cache or companion budget or the 10 s board handoff budget expires. Once admitted, SQL uses `context.WithoutCancel` through transaction callbacks. Direct and staged board opens distinguish initialization expiry from exhaustion after an actual SQLite busy error.
+- Full review covered `4ec5dd11a0..192adb68c6` and the repair `192adb68c6..dc2bf03c09` across correctness, fit, tests and performance. Under (5152) and (5154), the supervisor now checks cancellation before starting a new blob fetch or claiming a cold adapter. Existing producers continue for other waiters. If cancellation precedes send dispatch, the service skips dispatch and allows two seconds for admission and retries of the echo lookup and conditional failure update. Committed echoes win. Cancellation after dispatch leaves delivery ambiguous. All Critical and Important findings are closed.
+- T0 holds in both directions. The stores retain version 1 at `wsext/cache.go:30,296–305`, `wsdashboard/companion_episodes.go:23,267–276` and `wswhiteboard/board_db.go:23` with the existing board import path. Old and new writers preserve the same data and wire formats. Reopening needs no recovery. All 17 production files retain identical raw string literals. No changes to `wsmeta`, `wsconvidx` or the daemon's cache retry policy.
+- Go 1.23.0 on macOS arm64 passed the six-package build and the Phase 1 race gates, including both MCP selectors. The final runs counted 10,978 passing tests and subtests, 36 skips and zero warnings. Whiteboard needed `-timeout 30m` after the default 10m package timeout. Its passing result was reused after checking that the repair changed no dependencies. The other package and MCP runs used `-timeout 40m`. Both static guards passed with no baseline changes. All six Windows amd64 test binaries cross-compiled. Native Windows execution remains unverified.
+- Minor review notes cover a cursor driver probe, independent duration checks, publication after successful multi-record replay and test callback consistency. For the rare pre-dispatch cleanup, a local modernc v1.30.2 query plan showed both statements can scan a conversation. An explicit nonempty client ID predicate changed only the update to use the client ID index. No latency measurement was taken.
