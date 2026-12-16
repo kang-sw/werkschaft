@@ -880,7 +880,9 @@
     // Hash every field, including previews and links. The server fingerprint
     // is based on file metadata. Feed large arrays in bounded batches.
     function* prepare(data) {
-      if (!data || !data.nodes || !data.nodes.length) return null;
+      if (!data || !data.nodes || !data.nodes.length) return { graph: null };
+      // Camera framing follows node order even when previews change the hash.
+      var sameStems = !!G && G.nodes.length === data.nodes.length;
       var h = 2166136261, h2 = 5381;
       function mix(v) {
         var s = JSON.stringify(v);
@@ -895,15 +897,19 @@
         mix([key, Array.isArray(value) ? value.length : null]);
         if (!Array.isArray(value)) mix(value);
         else for (var i = 0; i < value.length; i += 16) {
-          mix(value.slice(i, i + 16));
+          var batch = value.slice(i, i + 16);
+          mix(batch);
+          if (key === "nodes" && sameStems) {
+            sameStems = batch.every(function (n, j) { return n.stem === G.nodes[i + j].stem; });
+          }
           yield;
         }
       }
       var hash = h + "/" + h2;
-      if (G && hash === G.hash) return G;
+      if (sameStems && hash === G.hash) return { graph: G, sameStems: true };
       var graph = yield* tmDerive(data, clusterLabel, true);
       graph.hash = hash;
-      return graph;
+      return { graph: graph, sameStems: sameStems };
     }
     function cancelLoad() {
       seq++;
@@ -959,8 +965,8 @@
         wsWritePhase(slice, { owner: loadJob, key: "prepare" });
       }).catch(failed);
     }
-    function loaded(graph, refresh) {
-      var old = G;
+    function loaded(result, refresh) {
+      var old = G, graph = result.graph;
       var oldSel = old && S.sel !== null && old.nodes[S.sel] ? old.nodes[S.sel].stem : null;
       notice(false);
       if (graph && graph === old) {
@@ -971,7 +977,7 @@
       // Drop the previous graph, including hidden views and their closures.
       if (old) {
         G = null;
-        if (api.graph) api.graph.clear();
+        if (api.graph) api.graph.clear(result.sameStems);
         if (rendered.B && (S.view !== "B" || !graph)) {
           api.viewB.unfocus();
           E.vbox.B.querySelector(".d-tm-mx")?.replaceChildren();

@@ -225,15 +225,19 @@
       lastK = -1;
       ready = moved = false;
     }
-    function clear() {
+    function clear(keepCamera) {
       pause();
       if (ready) discard();
       U.kw.hidden = true;
       U.kwt.textContent = U.kw.title = "";
       U.simn.textContent = "0";
-      G = E = S.ego = autoCam = camFor = viewport = null;
+      G = E = S.ego = viewport = null;
       resumeAnim = resumeTween = null;
-      fitted = false;
+      // S.cam is shared. Keep its fit and framed index only for matching stems.
+      if (!keepCamera) {
+        fitted = false;
+        autoCam = camFor = null;
+      }
       lastMode = "";
       W = H = nLabels = nSoup = layoutMs = 0;
       blocks = [];
@@ -247,7 +251,8 @@
     }
     function render() {
       var data = tm.data();
-      if (G && data !== G) clear();
+      // A refresh in View B can leave framing in C even after G was cleared.
+      if (!data || (G && data !== G)) clear();
       G = data;
       if (!G) { pendingFit = pendingReset = false; pendingEgo = null; pendingZoom = 1; return; }
       show();
