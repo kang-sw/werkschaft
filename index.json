@@ -410,7 +410,14 @@
       "registered_at": "2026-12-14T14:37:17Z"
     },
     "261214-feat-pi-sdk-wsholdergo-shard-host-and-pirpc-cutover": {
-      "registered_at": "2026-12-14T13:17:37Z"
+      "registered_at": "2026-12-14T13:17:37Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-16T05:15:15Z"
+      }
     },
     "261214-feat-sessions-sqlite-store-and-retire-non-daemon-mcp": {
       "registered_at": "2026-12-14T13:43:47Z",
@@ -493,9 +500,6 @@
     },
     "261216-bug-board-virtual-restore-range-refetch-and-detached-stream-leak": {
       "registered_at": "2026-12-16T00:40:08Z"
-    },
-    "261216-bug-sqlite-startup-deadline-driver-shielding": {
-      "registered_at": "2026-12-16T02:22:45Z"
     },
     "261216-bug-sweep27-ticketmap-camera-and-cold-keychain-owner": {
       "registered_at": "2026-12-16T02:40:37Z",
