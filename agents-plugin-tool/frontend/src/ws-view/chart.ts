@@ -2,7 +2,7 @@
 // layout and lifecycle. Bundled only into the lazy wb-vega-lite bundle
 // (vega-lite-classic.ts publishes it as __wbVegaLite.mountChart); the ws-view
 // bundle must not import this module at runtime.
-import type { Loader, View as VegaView } from "vega";
+import { logger, type Loader, type View as VegaView } from "vega";
 import { alpha, isDarkTheme, resolvePalette } from "./i18n-theme.ts";
 import { chartSourceRows, isPlainObject, VIEW_CHILD_LISTS } from "./chart-sources.ts";
 import { errorText } from "./feedback.ts";
@@ -538,13 +538,30 @@ type TooltipFn = (handler: unknown, event: MouseEvent, item: unknown, value: unk
  * an interpreter-driven SVG view with the rejecting loader, so Vega never
  * generates code (no Function/eval) and never fetches.
  */
-export function createChartView(bridge: VegaLiteBridge, spec: JsonObject, config: JsonObject, container: HTMLElement, tooltip: TooltipFn): VegaView {
+export function createChartView(
+  bridge: VegaLiteBridge, spec: JsonObject, config: JsonObject, container: HTMLElement, tooltip: TooltipFn,
+  onError?: (error: unknown) => void
+): VegaView {
   const compiled = bridge.compile(spec as unknown as Parameters<VegaLiteBridge["compile"]>[0], { config: config as never });
   const runtime = bridge.parse(compiled.spec, undefined, { ast: true });
+  const log = logger(bridge.warnLogLevel);
+  if (onError) {
+    // Vega can log errors and resolve runAsync. Let construction or rendering
+    // unwind before the first error triggers teardown.
+    let reported = false;
+    log.error = (error: unknown) => {
+      if (!reported) {
+        reported = true;
+        queueMicrotask(() => onError(error));
+      }
+      return log;
+    };
+  }
   const view = new bridge.View(runtime, {
     renderer: "svg",
     expr: bridge.expressionInterpreter,
     loader: rejectingLoader,
+    logger: log,
     logLevel: bridge.warnLogLevel,
     container,
     hover: true
@@ -740,7 +757,12 @@ export function createChartController(block: ChartBlockSpec, deps: ChartControll
     try {
       const prepared = prepareChartSpec(result, width, compact);
       fitsContainer = prepared.fitsContainer;
-      view = createChartView(bridge, prepared.spec, buildVegaThemeConfig(doc, compact), stage, onTooltip);
+      // A resize advances the run generation but keeps the same view and logger.
+      let current: VegaView | undefined;
+      current = createChartView(bridge, prepared.spec, buildVegaThemeConfig(doc, compact), stage, onTooltip, error => {
+        if (view === current) renderFailed(generation, error);
+      });
+      view = current;
       void view.runAsync().catch(e => renderFailed(gen, e));
     } catch (e) {
       renderFailed(gen, e);

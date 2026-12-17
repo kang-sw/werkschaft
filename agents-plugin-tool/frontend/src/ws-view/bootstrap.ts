@@ -2,10 +2,11 @@ import { createView, focusDiagram, refreshTheme } from "./compiler.ts";
 import { nextViewNumber, renderErrorReporter } from "./feedback.ts";
 import { evalExpr } from "./dsl.ts";
 import { initSharedMermaid } from "./i18n-theme.ts";
-import type { DiffPayload, WsViewGlobal } from "./types.ts";
+import type { DiffPayload, ViewInstance, WsViewGlobal } from "./types.ts";
 
 /** Synchronous classic-script initialization, kept callable for fixture tests. */
-export function bootstrapClassicViews(globalObj: WsViewGlobal, doc: Document): void {
+export function bootstrapClassicViews(globalObj: WsViewGlobal, doc: Document): ViewInstance[] {
+  const instances: ViewInstance[] = [];
   initSharedMermaid(globalObj);
   new MutationObserver(function (muts) {
     let themeChanged = false;
@@ -29,12 +30,15 @@ export function bootstrapClassicViews(globalObj: WsViewGlobal, doc: Document): v
     const onError = renderErrorReporter(doc, globalObj, view);
     try {
       const instance = createView((source.textContent || "").split(escape).join("<"), target, diffPayload, source, view);
-      if (instance) void instance.ready.catch(onError);
-      else onError("view has no root element");
+      if (instance) {
+        instances.push(instance);
+        void instance.ready.catch(onError);
+      } else onError("view has no root element");
       globalObj.wbPanelDiff?.rebind?.(source, target);
     } catch (e) {
       onError(e);
     }
   });
   globalObj.WsView = { mount: createView, refreshTheme, focusDiagram, evalExpr };
+  return instances;
 }
