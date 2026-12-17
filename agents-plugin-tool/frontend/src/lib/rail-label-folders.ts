@@ -425,12 +425,12 @@ export function planLabelPlacement(
     const position = ri + (after ? 1 : 0);
     const next = insertRow(rest, position, source.rid, candidate);
     const nextProj = projectRows(next, collapsed);
-    const shown = nextProj.shown;
-    const sourceEntry = nextProj.all.find(entry => entry.kind === "row" && entry.rid === source.rid);
-    if (!sourceEntry) return fail("unrepresentable", candidate);
-    const sourcePos = shown.findIndex(entry => entry.kind === "row" && entry.rid === source.rid);
     const parsedCandidate = parseLabel(candidate);
     if (source.kind === "restore") {
+      const shown = nextProj.shown;
+      const sourceEntry = nextProj.all.find(entry => entry.kind === "row" && entry.rid === source.rid);
+      if (!sourceEntry) return fail("unrepresentable", candidate);
+      const sourcePos = shown.findIndex(entry => entry.kind === "row" && entry.rid === source.rid);
       if (sourcePos < 0) {
         const container = shown.find(entry => entry.kind === "folder" && entry.collapsed && within(sourceEntry, entry.path));
         if (!container) return fail("unrepresentable", candidate);
@@ -447,13 +447,9 @@ export function planLabelPlacement(
       }
       return finishPlacement(next, nextProj, layoutOp(source, ref, after));
     }
-    if (sourcePos < 0) return fail("unrepresentable", candidate);
     const desired = rootInsertionIndex(rest, restProj.shown, position);
-    const expected = [...restProj.shown];
-    expected.splice(desired, 0, expectedRow(candidate, source.rid));
-    if (!sameEntries(expected, withoutNewSourceFolders(shown, candidate, restProj.shown))) {
-      return fail("unrepresentable", candidate);
-    }
+    const invalid = checkVisible(restProj.shown, nextProj, desired, "fail");
+    if (invalid) return fail(invalid, candidate);
     return finishPlacement(next, nextProj, layoutOp(source, ref, after));
   }
 
