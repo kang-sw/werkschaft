@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,15 +22,16 @@ import (
 	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wssqlite"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wsusercmd"
 )
 
 // TestUserCommandsOnTheProductionRunnerNeverReadTheKeyRecord drives the user
 // command binding over the real runner and the production key store: with the
-// lead's key record deleted from disk, the list, a page's revision read, a
+// lead's key record deleted from sessions.db, the list, a page's revision read, a
 // cold-cache list and a click's lookup still answer from the runner's memory,
-// (the production store would answer from that file, or not at all).
+// (the production store would answer from that row, or not at all).
 func TestUserCommandsOnTheProductionRunnerNeverReadTheKeyRecord(t *testing.T) {
 	f := newCallerBindingFixture(t)
 	root := f.hello.Cwd
@@ -43,28 +45,32 @@ func TestUserCommandsOnTheProductionRunnerNeverReadTheKeyRecord(t *testing.T) {
 	if err != nil {
 		t.Fatalf("register: %v", err)
 	}
-	// The key record the production store reads: remove every file under the
-	// key directory so a read of it would fail or return another root.
-	var records []string
-	_ = filepath.WalkDir(os.Getenv("WS_CACHE_HOME"), func(path string, d os.DirEntry, err error) error {
-		if err == nil && strings.Contains(path, f.leadKey) {
-			records = append(records, path)
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-		}
-		return nil
-	})
-	if len(records) == 0 {
-		t.Fatal("found no key record on disk to remove")
+	// Remove only the lead's key row from the fixture's SQLite-backed key
+	// store, after proving it is present and bound to this fixture's root.
+	db, err := sql.Open("sqlite", wssqlite.FileURI(filepath.Join(os.Getenv("WS_CACHE_HOME"), "sessions.db")))
+	if err != nil {
+		t.Fatalf("open sessions.db: %v", err)
 	}
-	for _, path := range records {
-		if err := os.RemoveAll(path); err != nil {
-			t.Fatal(err)
-		}
+	defer db.Close()
+	var storedRoot string
+	if err := db.QueryRow(`SELECT root FROM sessions WHERE key = ?`, f.leadKey).Scan(&storedRoot); err != nil {
+		t.Fatalf("query lead key record: %v", err)
 	}
-	if root, ok := mcp.NewAgentKeyStore().Root(f.leadKey); ok && root != "" {
-		t.Fatalf("the key record is still readable (%q)", root)
+	canonicalRoot := wstestutil.CanonicalPath(root)
+	if storedRoot != canonicalRoot {
+		t.Fatalf("lead key root = %q, want canonical %q", storedRoot, canonicalRoot)
+	}
+	result, err := db.Exec(`DELETE FROM sessions WHERE key = ?`, f.leadKey)
+	if err != nil {
+		t.Fatalf("remove lead key record: %v", err)
+	}
+	if affected, err := result.RowsAffected(); err != nil {
+		t.Fatalf("count removed lead key records: %v", err)
+	} else if affected != 1 {
+		t.Fatalf("removed %d lead key records, want 1", affected)
+	}
+	if gotRoot, ok := mcp.NewAgentKeyStore().Root(f.leadKey); ok {
+		t.Fatalf("the key record is still readable (%q)", gotRoot)
 	}
 	for range 25 {
 		cmds, rev, err := u.List(f.lead)
