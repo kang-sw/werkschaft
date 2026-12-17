@@ -465,19 +465,6 @@
     "261217-feat-isolated-web-research-reporting-channel": {
       "registered_at": "2026-12-17T02:53:08Z"
     },
-    "261217-feat-pi-direct-tier-alias-and-ui-label-polish": {
-      "registered_at": "2026-12-17T01:44:18Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-17T19:14:23Z",
-        "impl": {
-          "branch": "impl/develop/race-clasp-clean"
-        }
-      }
-    },
     "261217-feat-pi-sdk-openrouter-usage-and-account-integration": {
       "registered_at": "2026-12-17T00:40:29Z",
       "lease": {
@@ -511,7 +498,14 @@
       "registered_at": "2026-12-17T12:15:08Z"
     },
     "261217-feat-werkschaft-harness-disable-toggle": {
-      "registered_at": "2026-12-17T03:09:04Z"
+      "registered_at": "2026-12-17T03:09:04Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-17T20:39:59Z"
+      }
     },
     "261218-bug-sweep-board-parity-and-shutdown-usage-flush": {
       "registered_at": "2026-12-17T19:46:59Z",
