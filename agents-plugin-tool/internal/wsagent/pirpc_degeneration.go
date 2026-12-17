@@ -11,6 +11,60 @@ import (
 
 const degenerationAbortedError = "degeneration_aborted"
 
+// pirpcMessageUpdate is the shared decoding shape for Pi's message_update
+// assistantMessageEvent payload. Both the mapper and the independent audit
+// adapter decode a line once and feed the same fields into their own
+// degeneration segment state.
+type pirpcMessageUpdate struct {
+	Type    string          `json:"type"`
+	Delta   string          `json:"delta"`
+	Content string          `json:"content"`
+	Reason  string          `json:"reason"`
+	Error   json.RawMessage `json:"error"`
+}
+
+// degenerationSegments holds one adapter's own independent text/thinking
+// segment state. The mapper and audit each own a value; they never share
+// detector state, but use this helper so reset boundaries and the text_end
+// fallback cannot drift between them. textSeen mirrors whether the current
+// text segment already received text, matching the mapper's partial reply
+// buffer.
+type degenerationSegments struct {
+	text     degenerationDetector
+	thinking degenerationDetector
+	textSeen bool
+}
+
+func (s *degenerationSegments) reset() {
+	s.text.Reset()
+	s.thinking.Reset()
+	s.textSeen = false
+}
+
+// feed consumes one message_update event. It returns the text that belongs to
+// the current text segment (a delta, or the text_end content fallback) and the
+// first detector trip, if any. Empty updates do not alter the segment.
+func (s *degenerationSegments) feed(typ, delta, content string) (string, *degenerationTrip) {
+	switch typ {
+	case "text_delta":
+		if delta == "" {
+			return "", nil
+		}
+		s.textSeen = true
+		return delta, s.text.Feed(delta)
+	case "text_end":
+		if !s.textSeen && content != "" {
+			s.textSeen = true
+			return content, s.text.Feed(content)
+		}
+	case "thinking_delta":
+		if delta != "" {
+			return "", s.thinking.Feed(delta)
+		}
+	}
+	return "", nil
+}
+
 // degenerationToolStarted reports whether a tool_execution_start was observed
 // during the current logical Pi agent run. It is safe to call from the actor
 // goroutine after disposal or settlement; the latch clears only when a real
@@ -26,8 +80,7 @@ func (m *pirpcMapper) resetDegenerationSegmentsLocked() {
 	if m.degeneration != nil {
 		return
 	}
-	m.textDegeneration.Reset()
-	m.thinkingDegeneration.Reset()
+	m.segments.reset()
 }
 
 func (m *pirpcMapper) resetDegenerationForAgentStartLocked() {
@@ -38,8 +91,7 @@ func (m *pirpcMapper) resetDegenerationForAgentStartLocked() {
 	}
 	m.degeneration = nil
 	m.degenerationSettled = false
-	m.textDegeneration.Reset()
-	m.thinkingDegeneration.Reset()
+	m.segments.reset()
 	m.degenerationTool.Store(false)
 }
 
@@ -103,8 +155,7 @@ func (a *pirpcAudit) resetDegenerationSegments() {
 	if a.degeneration != nil {
 		return
 	}
-	a.textDegeneration.Reset()
-	a.thinkingDegeneration.Reset()
+	a.segments.reset()
 }
 
 func (a *pirpcAudit) resetDegenerationForAgentStart() {
@@ -113,34 +164,20 @@ func (a *pirpcAudit) resetDegenerationForAgentStart() {
 	}
 	a.degeneration = nil
 	a.degenerationSettled = false
-	a.textDegeneration.Reset()
-	a.thinkingDegeneration.Reset()
+	a.segments.reset()
 }
 
 func (a *pirpcAudit) mapMessageUpdate(raw json.RawMessage, at time.Time) (bool, []auditEvent, []auditEvent) {
-	var delta struct {
-		Type  string `json:"type"`
-		Delta string `json:"delta"`
-	}
-	if json.Unmarshal(raw, &delta) != nil {
-		return true, nil, nil
-	}
+	// A latched trip suppresses later deltas before decoding their payload.
 	if a.degeneration != nil {
 		return true, nil, nil
 	}
-	switch delta.Type {
-	case "text_delta":
-		if delta.Delta != "" {
-			if trip := a.textDegeneration.Feed(delta.Delta); trip != nil {
-				return true, nil, a.degenerationAuditTrip(at, trip)
-			}
-		}
-	case "thinking_delta":
-		if delta.Delta != "" {
-			if trip := a.thinkingDegeneration.Feed(delta.Delta); trip != nil {
-				return true, nil, a.degenerationAuditTrip(at, trip)
-			}
-		}
+	var delta pirpcMessageUpdate
+	if json.Unmarshal(raw, &delta) != nil {
+		return true, nil, nil
+	}
+	if _, trip := a.segments.feed(delta.Type, delta.Delta, delta.Content); trip != nil {
+		return true, nil, a.degenerationAuditTrip(at, trip)
 	}
 	return true, nil, nil
 }

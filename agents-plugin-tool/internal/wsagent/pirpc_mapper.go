@@ -88,6 +88,18 @@ type pirpcSessionStatsData struct {
 	} `json:"contextUsage"`
 }
 
+type pirpcUsage struct {
+	Input       int64 `json:"input"`
+	Output      int64 `json:"output"`
+	CacheRead   int64 `json:"cacheRead"`
+	CacheWrite  int64 `json:"cacheWrite"`
+	TotalTokens int64 `json:"totalTokens"`
+	Cost        *struct {
+		Total             float64 `json:"total"`
+		TotalFromProvider bool    `json:"totalFromProvider"`
+	} `json:"cost"`
+}
+
 type pirpcMessage struct {
 	Role         string          `json:"role"`
 	Provider     string          `json:"provider"`
@@ -96,17 +108,7 @@ type pirpcMessage struct {
 	Timestamp    int64           `json:"timestamp"`
 	StopReason   string          `json:"stopReason"`
 	ErrorMessage string          `json:"errorMessage"`
-	Usage        *struct {
-		Input       int64 `json:"input"`
-		Output      int64 `json:"output"`
-		CacheRead   int64 `json:"cacheRead"`
-		CacheWrite  int64 `json:"cacheWrite"`
-		TotalTokens int64 `json:"totalTokens"`
-		Cost        *struct {
-			Total             float64 `json:"total"`
-			TotalFromProvider bool    `json:"totalFromProvider"`
-		} `json:"cost"`
-	} `json:"usage"`
+	Usage        *pirpcUsage     `json:"usage"`
 }
 
 // A completed retry supersedes the failed attempt even when a later
@@ -156,15 +158,14 @@ type pirpcMapper struct {
 	now           func() int64
 
 	// Degeneration detection belongs to the logical Pi agent run, not one
-	// model step. The two segment detectors keep text and thinking separate;
+	// model step. The shared segment helper keeps text and thinking separate;
 	// a latched trip suppresses all later failed output until settlement and
 	// the next real agent_start resets it. degenerationTool is read by the
 	// actor after disposal/settlement, so it is atomic outside m.mu.
-	textDegeneration     degenerationDetector
-	thinkingDegeneration degenerationDetector
-	degeneration         *degenerationTrip
-	degenerationSettled  bool
-	degenerationTool     atomic.Bool
+	segments            degenerationSegments
+	degeneration        *degenerationTrip
+	degenerationSettled bool
+	degenerationTool    atomic.Bool
 	// sessionToken is the per-session MCP token the child was launched with
 	// (spec.MCPSession.Token); the audit adapter masks it wherever a tool or
 	// an error body echoes it. Set once before the first line is mapped.
@@ -385,12 +386,18 @@ func (m *pirpcMapper) mapPiLine(line []byte, replies lineReplies, seq uint64, ev
 	case "compaction_end":
 		return m.handleCompactionEnd(ev, replies)
 	case "auto_retry_start":
+		if m.degeneration != nil {
+			return nil
+		}
 		return []Event{{Retry: &wslive.Retry{
 			Attempt:    ev.Attempt,
 			MaxRetries: ev.MaxAttempts,
 			Error:      ev.ErrorMessage,
 		}}}
 	case "auto_retry_end":
+		if m.degeneration != nil {
+			return nil
+		}
 		if ev.Success {
 			m.clearDiagnostics()
 		}
@@ -572,6 +579,7 @@ func (m *pirpcMapper) handleMessageStart(raw json.RawMessage) []Event {
 			return []Event{{UserTaken: text}}
 		}
 	case "assistant":
+		m.resetDegenerationSegmentsLocked()
 		m.replyBuf.Reset()
 		m.msgSeq++
 	}
@@ -611,30 +619,25 @@ func (m *pirpcMapper) noteDiagnostic(text string, at int64, evidence piAbortEvid
 }
 
 func (m *pirpcMapper) handleMessageUpdate(raw json.RawMessage, evidence piAbortEvidence) []Event {
-	var delta struct {
-		Type    string          `json:"type"`
-		Delta   string          `json:"delta"`
-		Content string          `json:"content"`
-		Reason  string          `json:"reason"`
-		Error   json.RawMessage `json:"error"`
-	}
-	if json.Unmarshal(raw, &delta) != nil {
-		return nil
-	}
 	// A latched trip suppresses every later stream update, including error
-	// diagnostics and thinking. The actor decides disposal/retry from the
-	// one degeneration event and its tool latch.
+	// diagnostics and thinking, before decoding its payload. The actor decides
+	// disposal/retry from the one degeneration event and its tool latch.
 	if m.degeneration != nil {
 		return nil
 	}
+	var delta pirpcMessageUpdate
+	if json.Unmarshal(raw, &delta) != nil {
+		return nil
+	}
 	pending := len(m.pendingTools)
+	text, trip := m.segments.feed(delta.Type, delta.Delta, delta.Content)
+	if trip != nil {
+		return m.tripDegenerationLocked(trip)
+	}
 	switch delta.Type {
 	case "text_delta":
 		if delta.Delta == "" {
 			return nil
-		}
-		if trip := m.textDegeneration.Feed(delta.Delta); trip != nil {
-			return m.tripDegenerationLocked(trip)
 		}
 		m.replyBuf.WriteString(delta.Delta)
 		return []Event{
@@ -646,19 +649,11 @@ func (m *pirpcMapper) handleMessageUpdate(raw json.RawMessage, evidence piAbortE
 			},
 		}
 	case "text_end":
-		if m.replyBuf.Len() == 0 && delta.Content != "" {
-			if trip := m.textDegeneration.Feed(delta.Content); trip != nil {
-				return m.tripDegenerationLocked(trip)
-			}
-			m.replyBuf.WriteString(delta.Content)
+		if text != "" {
+			m.replyBuf.WriteString(text)
 		}
 		return []Event{{ModelActivity: &pending, ModelContent: true}}
 	case "thinking_delta":
-		if delta.Delta != "" {
-			if trip := m.thinkingDegeneration.Feed(delta.Delta); trip != nil {
-				return m.tripDegenerationLocked(trip)
-			}
-		}
 		return []Event{{ModelActivity: &pending, ModelContent: true}}
 	case "thinking_end":
 		return []Event{{ModelActivity: &pending, ModelContent: true}}
@@ -678,15 +673,33 @@ func (m *pirpcMapper) handleMessageUpdate(raw json.RawMessage, evidence piAbortE
 }
 
 func (m *pirpcMapper) handleMessageEnd(raw json.RawMessage, replaying bool, evidence piAbortEvidence) []Event {
+	// Any message_end closes the active segment, even for a malformed or
+	// non-assistant message, matching the independent audit adapter.
+	m.resetDegenerationSegmentsLocked()
+	tripped := m.degeneration != nil
 	var msg pirpcMessage
-	if json.Unmarshal(raw, &msg) != nil || msg.Role != "assistant" {
+	if tripped {
+		var meta struct {
+			Role      string      `json:"role"`
+			Provider  string      `json:"provider"`
+			Model     string      `json:"model"`
+			Timestamp int64       `json:"timestamp"`
+			Usage     *pirpcUsage `json:"usage"`
+		}
+		if json.Unmarshal(raw, &meta) != nil || meta.Role != "assistant" {
+			return nil
+		}
+		msg.Role, msg.Provider, msg.Model, msg.Timestamp, msg.Usage = meta.Role, meta.Provider, meta.Model, meta.Timestamp, meta.Usage
+	} else if json.Unmarshal(raw, &msg) != nil || msg.Role != "assistant" {
 		return nil
 	}
 	var out []Event
-	tripped := m.degeneration != nil
-	text := extractPiRPCContentText(msg.Content)
-	if strings.TrimSpace(text) == "" {
-		text = m.replyBuf.String()
+	var text string
+	if !tripped {
+		text = extractPiRPCContentText(msg.Content)
+		if strings.TrimSpace(text) == "" {
+			text = m.replyBuf.String()
+		}
 	}
 	m.replyBuf.Reset()
 	if !tripped && strings.TrimSpace(text) != "" {
@@ -705,7 +718,6 @@ func (m *pirpcMapper) handleMessageEnd(raw json.RawMessage, replaying bool, evid
 		}
 	}
 	if !tripped {
-		m.resetDegenerationSegmentsLocked()
 		if msg.successfulStep() {
 			m.clearDiagnostics()
 		}
@@ -887,6 +899,10 @@ func (m *pirpcMapper) handleCompactionEnd(ev pirpcEnvelope, replies lineReplies)
 		phase = wslive.CompactFailed
 		text = strings.TrimSpace(ev.ErrorMessage)
 	}
+	if m.degeneration != nil {
+		// Keep the compaction boundary visible without carrying failed output.
+		text = ""
+	}
 	m.requestStats(replies, false)
 	return []Event{{Live: &wslive.Event{
 		Kind:    wslive.KindCompact,
@@ -975,6 +991,21 @@ func (m *pirpcMapper) parseSessionStats(raw json.RawMessage, final bool) *Event 
 }
 
 func (m *pirpcMapper) handleExtensionUIRequest(ev pirpcEnvelope, replies lineReplies) []Event {
+	if m.degeneration != nil {
+		// Suppress post-latch notices/retries that could echo failed output;
+		// still cancel a prompt so the aborted turn does not wait on it.
+		switch ev.Method {
+		case "select", "confirm", "input", "editor":
+			if ev.ID != "" {
+				replies.send(map[string]any{
+					"type":      "extension_ui_response",
+					"id":        ev.ID,
+					"cancelled": true,
+				})
+			}
+		}
+		return nil
+	}
 	switch ev.Method {
 	case "notify":
 		var msg string
