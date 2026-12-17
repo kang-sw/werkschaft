@@ -25,7 +25,9 @@ func (s *planUsageStore) startPricing(options ...wspricingcache.Options) {
 	if s.closed || s.pricing != nil {
 		return
 	}
-	opts := wspricingcache.Options{}
+	// Production enables both background catalogs; injected options are taken
+	// explicitly as given so fixtures control their dependencies.
+	opts := wspricingcache.Options{EnableOpenRouter: true}
 	if len(options) > 0 {
 		opts = options[0]
 	}
