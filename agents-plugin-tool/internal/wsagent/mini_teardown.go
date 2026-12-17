@@ -111,6 +111,7 @@ func (r *Runner) fenceRailCloseMini(managed bool, id, expectedMiniID string) (*r
 		}
 	}
 	e.closing++
+	e.railClosing = true
 	return &railMiniCloseFence{m: m, e: e, leadID: id, expectedMiniID: expectedMiniID}, false, nil
 }
 
@@ -123,6 +124,7 @@ func (f *railMiniCloseFence) release() {
 		if f.e.closing > 0 {
 			f.e.closing--
 		}
+		f.e.railClosing = false
 		f.e.mu.Unlock()
 	})
 }

@@ -217,12 +217,17 @@ func (r *Runner) Handler() http.Handler {
 }
 
 func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
 	rest := strings.TrimPrefix(req.URL.Path, RoutePrefix)
 	rest = strings.Trim(rest, "/")
 	var id, action string
 	if rest != "" {
 		id, action, _ = strings.Cut(rest, "/")
+	}
+	// Only the additive side-channel routes (and plan-token close) carry
+	// no-store on error responses; legacy paths keep their original headers.
+	if action == "close-preview" || action == "close-outcome" ||
+		(action == "close" && len(req.Header.Values(railClosePlanHeader)) > 0) {
+		w.Header().Set("Cache-Control", "no-store")
 	}
 	if req.Method == http.MethodPost && !writeAllowed(req) {
 		http.Error(w, "agent routes take a JSON body from this machine's clients or the dashboard's own pages", http.StatusForbidden)
@@ -791,7 +796,6 @@ func decodePermissionRequest(w http.ResponseWriter, req *http.Request, v any, st
 }
 
 func writeAnswer(w http.ResponseWriter, status int, value any, err error) {
-	w.Header().Set("Cache-Control", "no-store")
 	if err != nil {
 		var re *requestError
 		if errors.As(err, &re) {
