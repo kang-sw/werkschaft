@@ -227,6 +227,9 @@ type AgentRouting struct {
 	// the trace and binding agent.spawn launches for it (Native follows it).
 	Bare       []AgentRouteEntry `json:"bare,omitempty"`
 	Collisions []string          `json:"collisions,omitempty"`
+	// hiddenBare marks bare sizes whose route ends on a disabled harness so
+	// Native follows the hidden route instead of exposing the caller slot.
+	hiddenBare map[string]bool
 }
 
 // AgentRouteEntry is one routed tier: the token, its resolution trace, and
@@ -446,6 +449,9 @@ func (r *Runner) agentTiers(caller AgentCaller, resolver *TierBindingResolver) (
 	out := AgentTiers{Harness: caller.Harness, Native: []AgentTierEntry{}, Ext: []AgentTierEntry{}, Aliases: []AgentAliasEntry{}}
 	usable := map[string]map[string]wsconfig.AgentTier{}
 	for _, h := range r.workerHarnesses() {
+		if resolver.HarnessDisabled(h) {
+			continue
+		}
 		if why := r.spawnableHarness(caller.VerifiedBackend, h); why != "" {
 			out.Unavailable = append(out.Unavailable, h+": "+why)
 			continue
@@ -498,6 +504,9 @@ func (r *Runner) agentTiers(caller AgentCaller, resolver *TierBindingResolver) (
 		}
 		h, t, _ := strings.Cut(target, ".")
 		h = TierRuntimeHarness(h)
+		if resolver.HarnessDisabled(h) {
+			continue
+		}
 		if tiers, ok := usable[h]; !ok {
 			entry.Error = r.unusableHarnessError(caller.VerifiedBackend, h)
 		} else if m, ok := tiers[t]; !ok {
@@ -537,6 +546,9 @@ func nativeThroughBare(native []AgentTierEntry, routing *AgentRouting) []AgentTi
 	}
 	out := []AgentTierEntry{}
 	for _, size := range wsconfig.TierSizes {
+		if routing.hiddenBare[size] {
+			continue
+		}
 		if route, ok := routed[size]; ok {
 			if route.Error == "" {
 				out = append(out, AgentTierEntry{Tier: size, Model: route.Model, Effort: route.Effort, Provider: route.Provider})
@@ -557,17 +569,20 @@ func (r *Runner) agentRouting(caller AgentCaller, usable map[string]map[string]w
 	if err != nil {
 		return &AgentRouting{Supported: true, Error: err.Error(), Bundles: []AgentRouteEntry{}, Routes: []AgentRouteEntry{}}, nil
 	}
-	out := &AgentRouting{Supported: true, Bundles: []AgentRouteEntry{}, Routes: []AgentRouteEntry{}, Collisions: graph.Collisions()}
+	out := &AgentRouting{Supported: true, Bundles: []AgentRouteEntry{}, Routes: []AgentRouteEntry{}, Collisions: graph.Collisions(), hiddenBare: map[string]bool{}}
 	if gerr := graph.Err(); gerr != nil {
 		out.Error = gerr.Error()
 		return out, nil
 	}
-	entry := func(token string) AgentRouteEntry {
+	entry := func(token string) (AgentRouteEntry, bool) {
 		res, err := graph.Resolve(token, caller.Harness, r.RootLeadHarness(caller))
 		if err != nil {
-			return AgentRouteEntry{Tier: token, Error: err.Error()}
+			return AgentRouteEntry{Tier: token, Error: err.Error()}, true
 		}
 		harness := TierRuntimeHarness(res.Harness)
+		if resolver.HarnessDisabled(harness) {
+			return AgentRouteEntry{Tier: token}, false
+		}
 		e := AgentRouteEntry{Tier: token, Trace: res.Trace(), Harness: harness}
 		tiers, ok := usable[harness]
 		switch {
@@ -589,16 +604,24 @@ func (r *Runner) agentRouting(caller AgentCaller, usable map[string]map[string]w
 				e.Error = fmt.Sprintf("tier %q is not set for %s", res.Size, harness)
 			}
 		}
-		return e
+		return e, true
 	}
 	for _, name := range graph.BundleTokens() {
-		out.Bundles = append(out.Bundles, entry(name))
+		if e, ok := entry(name); ok {
+			out.Bundles = append(out.Bundles, e)
+		}
 	}
 	for _, token := range graph.BareTokens() {
-		out.Bare = append(out.Bare, entry(token))
+		if e, ok := entry(token); ok {
+			out.Bare = append(out.Bare, e)
+		} else {
+			out.hiddenBare[token] = true
+		}
 	}
 	for _, token := range graph.RouteTokens() {
-		out.Routes = append(out.Routes, entry(token))
+		if e, ok := entry(token); ok {
+			out.Routes = append(out.Routes, e)
+		}
 	}
 	return out, nil
 }
@@ -700,6 +723,9 @@ func (r *Runner) resolveTierWithBundle(caller AgentCaller, tier string) (harness
 		return "", "", mapping, bundle, r.tierRefusal(caller, resolver, fmt.Sprintf("tier %q names no tier (small, medium, large, xlarge)", tier))
 	}
 	harness = TierRuntimeHarness(harness)
+	if err := resolver.CheckHarness(harness); err != nil {
+		return "", "", mapping, bundle, fmt.Errorf("tier %q: %w", tier, err)
+	}
 	if why := r.spawnableHarness(caller.VerifiedBackend, harness); why != "" {
 		return "", "", mapping, bundle, r.tierRefusal(caller, resolver, fmt.Sprintf("tier %q: %s", tier, why))
 	}
@@ -744,6 +770,9 @@ func (r *Runner) routeBare(caller AgentCaller, raw string) (res wsconfig.TierRes
 // bare bundle name.
 func (r *Runner) routedBundle(caller AgentCaller, resolver *TierBindingResolver, tier string, res wsconfig.TierResolution, graph *wsconfig.TierGraph) (harness, rank string, binding wsconfig.AgentTier, bundle bundleOrigin, err error) {
 	harness = TierRuntimeHarness(res.Harness)
+	if err := resolver.CheckHarness(harness); err != nil {
+		return "", "", binding, bundle, fmt.Errorf("tier %q (%s): %w", tier, res.Trace(), err)
+	}
 	if why := r.spawnableHarness(caller.VerifiedBackend, harness); why != "" {
 		return "", "", binding, bundle, r.tierRefusal(caller, resolver, fmt.Sprintf("tier %q (%s): %s", tier, res.Trace(), why))
 	}
@@ -801,6 +830,9 @@ func (e noTierSlotError) Error() string {
 // anthropic/claude-haiku-4.5 must not turn into claude), cannot make
 // config.resolve_agent or agent.tiers report what the spawn does not launch.
 func (r *TierBindingResolver) harnessSlot(harness, bare string) (wsconfig.AgentTier, error) {
+	if err := r.CheckHarness(harness); err != nil {
+		return wsconfig.AgentTier{}, err
+	}
 	tiers, err := r.tierBindings(harness, bare)
 	if err != nil {
 		return wsconfig.AgentTier{}, fmt.Errorf("read agents.tier: %w", err)
@@ -821,6 +853,9 @@ func (r *TierBindingResolver) harnessSlot(harness, bare string) (wsconfig.AgentT
 // Retained name check: stored tiers can still name Pi (TestRetiredPiTierRedirectsToWerk).
 func (r *TierBindingResolver) Routed(res wsconfig.TierResolution) (wsconfig.AgentTier, error) {
 	harness := TierRuntimeHarness(res.Harness)
+	if err := r.CheckHarness(harness); err != nil {
+		return wsconfig.AgentTier{}, err
+	}
 	if res.Bundle != "" {
 		if res.Harness == BackendPi && !r.hasExactModel(res.Model) {
 			return wsconfig.AgentTier{}, fmt.Errorf("bundle %q needs an exact OpenRouter model ID for werk; update its model in agent.tier_routing", res.Bundle)

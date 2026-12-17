@@ -46,6 +46,9 @@ func (s *Server) resolveAgentTier(tier, harness, sessionKey string, leadHarnesse
 		walk = "<caller>"
 	}
 	res, binding, err := s.routedBinding(tier, walk, opts, resolver, leadHarnesses...)
+	if errors.Is(err, wsconfig.ErrDisabledHarness) {
+		return resolveAgentTierResult{}, fmt.Errorf("tier must be small, medium, large, or xlarge, or a tier agent.spawn accepts: %w", err)
+	}
 	if res.CallerSink && harness == "" && s.playbookHarness() != "" {
 		res, binding, err = s.routedBinding(tier, s.playbookHarness(), opts, resolver, leadHarnesses...)
 	}

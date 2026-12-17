@@ -114,6 +114,9 @@ func (s *Server) renderTierBindingCompat(walkHarness, bareHarness, tier string, 
 		return model, effort, "", err == nil
 	}
 	res, binding, err := s.routedBinding(tier, walkHarness, configOpts, resolver, leadHarnesses...)
+	if errors.Is(err, wsconfig.ErrDisabledHarness) {
+		return "", "", "", false
+	}
 	if res.CallerFallthrough && !res.CallerSink && !resolver.RequiresOwnBinding(res.Harness) && !errors.Is(err, errCallerRefused) {
 		_, model, effort, err := wsconfig.ResolveAgentForHarnessConfig(configOpts, res.Size, "", "", bareHarness)
 		compat = res.Size
@@ -191,6 +194,9 @@ func (s *Server) routedBinding(tier, harness string, configOpts wsconfig.Options
 	}
 	caller := s.agentAdmissionBackend()
 	runtimeHarness := wsagent.TierRuntimeHarness(res.Harness)
+	if err := resolver.CheckHarness(runtimeHarness); err != nil {
+		return res, wsconfig.AgentTier{}, fmt.Errorf("tier %q (%s): %w", tier, res.Trace(), err)
+	}
 	if s.callerBinding != nil {
 		if why := s.callerBinding.CallerRefusal(caller, runtimeHarness); why != "" {
 			return res, wsconfig.AgentTier{}, callerRefusal{fmt.Sprintf("tier %q (%s): %s", tier, res.Trace(), why)}

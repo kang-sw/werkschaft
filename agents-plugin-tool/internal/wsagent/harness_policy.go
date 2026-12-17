@@ -81,6 +81,57 @@ func leadCapableHarnessNames() []string {
 	return names
 }
 
+// DisabledHarnessNames returns the built-in harness names disabled by the
+// global policy, in BuiltinHarnessNames order. It returns a non-nil empty
+// slice when no harness is disabled.
+func DisabledHarnessNames(cfg wsconfig.Options) []string {
+	policy := wsconfig.LoadHarnessPolicy(cfg)
+	names := make([]string, 0)
+	for _, name := range BuiltinHarnessNames() {
+		if policy.Disabled(name) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// concretePolicyHarness resolves stored Pi spellings to their runtime target
+// before a policy check. Fresh explicit pi arguments expand to pi-rpc at the
+// call boundary; stored pi redirects run on werk.
+func concretePolicyHarness(harness string) string {
+	return TierRuntimeHarness(strings.ToLower(strings.TrimSpace(harness)))
+}
+
+// disabledHarnessError is the global policy refusal for concrete harness.
+func disabledHarnessError(cfg wsconfig.Options, harness string) error {
+	concrete := concretePolicyHarness(harness)
+	if concrete == "" {
+		return nil
+	}
+	return wsconfig.LoadHarnessPolicy(cfg).Check(concrete)
+}
+
+// CheckHarness refuses a concrete runtime harness disabled by the global
+// policy. Callers resolve direct or stored aliases before calling.
+func (r *TierBindingResolver) CheckHarness(harness string) error {
+	return disabledHarnessError(r.config, harness)
+}
+
+// HarnessDisabled reports whether concrete harness is disabled now.
+func (r *TierBindingResolver) HarnessDisabled(harness string) bool {
+	concrete := concretePolicyHarness(harness)
+	if concrete == "" {
+		return false
+	}
+	return wsconfig.LoadHarnessPolicy(r.config).Disabled(concrete)
+}
+
+// DisabledHarnesses lists the built-in harnesses disabled by this resolver's
+// global policy.
+func (r *TierBindingResolver) DisabledHarnesses() []string {
+	return DisabledHarnessNames(r.config)
+}
+
 // invalidateHarnessPolicyCaches makes pooled compaction targets and cached
 // model listings re-read under the new policy without reloading harness
 // binaries.

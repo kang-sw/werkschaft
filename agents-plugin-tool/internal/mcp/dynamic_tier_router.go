@@ -40,6 +40,9 @@ func (s *Server) maybeRouteDynamicTier(
 	req wsagent.AgentSpawnRequest,
 	loadTiers func() (wsagent.AgentTiers, error),
 ) string {
+	if err := spawnTierPolicyError(configOpts, callerHarness, req.Tier); err != nil {
+		return req.Tier
+	}
 	strict := s.rejectBareSpawnTier(sessionKey)
 	if strict && wsconfig.NormalizedTier(req.Tier) != "" {
 		return req.Tier
@@ -145,6 +148,9 @@ func (s *Server) resolveDynamicClassifier(classifierToken, callerHarness string,
 			return wsagent.AcquireSpec{}, false
 		}
 		if found {
+			if tierResolver.HarnessDisabled(tiny.Backend) {
+				return wsagent.AcquireSpec{}, false
+			}
 			caller := s.agentAdmissionBackend()
 			if s.callerBinding != nil && s.callerBinding.CallerRefusal(caller, tiny.Backend) != "" {
 				return wsagent.AcquireSpec{}, false

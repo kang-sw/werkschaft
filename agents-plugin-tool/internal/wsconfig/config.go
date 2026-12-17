@@ -471,6 +471,13 @@ func ResolveAgentForHarnessConfig(opts Options, tier, backend, model, harness st
 	tier = normalizedTier(tier)
 	backend = strings.TrimSpace(backend)
 	model = strings.TrimSpace(model)
+	policy := LoadHarnessPolicy(opts)
+	if err := checkConfigHarnessPolicy(policy, backend, true); err != nil {
+		return "", "", "", err
+	}
+	if err := checkConfigHarnessPolicy(policy, harness, false); err != nil {
+		return "", "", "", err
+	}
 	if alias := ModelAlias(model); alias != "" {
 		tier = alias
 		model = ""
@@ -485,6 +492,9 @@ func ResolveAgentForHarnessConfig(opts Options, tier, backend, model, harness st
 		if backend == "" {
 			backend = "codex"
 		}
+		if err := checkConfigHarnessPolicy(policy, backend, true); err != nil {
+			return "", "", "", err
+		}
 		return backend, model, "", nil
 	}
 	cfg, err := LoadAgentTierConfig(opts)
@@ -492,7 +502,11 @@ func ResolveAgentForHarnessConfig(opts Options, tier, backend, model, harness st
 		return "", "", "", err
 	}
 	effort := ""
-	if mapping, source, ok := resolveAliasMapping(cfg, tier, backend, harness); ok {
+	mapping, source, ok, merr := resolveAliasMappingPolicy(cfg, tier, backend, harness, policy)
+	if merr != nil {
+		return "", "", "", merr
+	}
+	if ok {
 		if useAliasMappingForBackend(backend, mapping) {
 			if model == "" {
 				model = strings.TrimSpace(mapping.Model)
@@ -517,6 +531,9 @@ func ResolveAgentForHarnessConfig(opts Options, tier, backend, model, harness st
 	if backend == "" {
 		backend = "codex"
 	}
+	if err := checkConfigHarnessPolicy(policy, backend, false); err != nil {
+		return "", "", "", err
+	}
 	return backend, model, effort, nil
 }
 
@@ -533,11 +550,18 @@ func ResolveAgentTierForHarness(opts Options, tier, harness string) (backend, mo
 	if normalized == "" {
 		return "", "", "", "", fmt.Errorf("tier must be small, medium, large, or xlarge; got %q", tier)
 	}
+	policy := LoadHarnessPolicy(opts)
+	if err := checkConfigHarnessPolicy(policy, harness, false); err != nil {
+		return "", "", "", "", err
+	}
 	cfg, err := LoadAgentTierConfig(opts)
 	if err != nil {
 		return "", "", "", "", err
 	}
-	mapping, source, ok := resolveAliasMapping(cfg, normalized, "", harness)
+	mapping, source, ok, merr := resolveAliasMappingPolicy(cfg, normalized, "", harness, policy)
+	if merr != nil {
+		return "", "", "", "", merr
+	}
 	if !ok {
 		return "", "", "", "", fmt.Errorf("no configuration found for tier %q", normalized)
 	}
@@ -553,6 +577,9 @@ func ResolveAgentTierForHarness(opts Options, tier, harness string) (backend, mo
 		} else {
 			backend = InferBackend(model)
 		}
+	}
+	if err := checkConfigHarnessPolicy(policy, backend, false); err != nil {
+		return "", "", "", "", err
 	}
 	return backend, model, effort, source, nil
 }
@@ -734,24 +761,106 @@ func tierOrDefault(tiers map[string]AgentTier, tier string, fallback AgentTier) 
 }
 
 func resolveAliasMapping(cfg Config, alias, backend, harness string) (AgentTier, string, bool) {
+	mapping, source, ok, _ := resolveAliasMappingPolicy(cfg, alias, backend, harness, HarnessPolicy{})
+	return mapping, source, ok
+}
+
+// policyConcreteHarness names the runtime harness a disable check applies to.
+// Fresh explicit pi arguments expand to pi-rpc at their call boundary;
+// stored legacy pi redirects run on werk.
+func policyConcreteHarness(harness string, explicit bool) string {
+	name := strings.ToLower(strings.TrimSpace(harness))
+	if name == "" {
+		return ""
+	}
+	if key := normalizedHarness(name); key != "" {
+		if key == "pi" {
+			if explicit {
+				return "pi-rpc"
+			}
+			return "werk"
+		}
+		return key
+	}
+	return name
+}
+
+func checkConfigHarnessPolicy(policy HarnessPolicy, harness string, explicit bool) error {
+	concrete := policyConcreteHarness(harness, explicit)
+	if concrete == "" {
+		return nil
+	}
+	return policy.Check(concrete)
+}
+
+func aliasMappingTarget(harness, source string, mapping AgentTier) string {
+	if own, ok := ownSlotBackend(harness, source); ok {
+		return policyConcreteHarness(own, true)
+	}
+	if backend := strings.TrimSpace(mapping.Backend); backend != "" {
+		return policyConcreteHarness(backend, false)
+	}
+	if source == "pi-rpc" {
+		return "pi-rpc"
+	}
+	return policyConcreteHarness(InferBackend(mapping.Model), false)
+}
+
+func resolveAliasMappingPolicy(cfg Config, alias, backend, harness string, policy HarnessPolicy) (AgentTier, string, bool, error) {
 	value := alias
 	alias = ModelAlias(value)
 	if alias == "" {
 		alias = normalizedTier(value)
 	}
 	if alias == "" {
-		return AgentTier{}, "", false
+		return AgentTier{}, "", false, nil
 	}
+	var disabledErr error
 	byHarness := cfg.Agents.ModelAliases[alias]
 	for _, key := range aliasResolutionKeys(backend, harness) {
-		if mapping, ok := byHarness[key]; ok {
-			return mapping, key, true
+		if key != "default" && key != "tiers" {
+			if err := checkConfigHarnessPolicy(policy, key, false); err != nil {
+				if errors.Is(err, ErrDisabledHarness) {
+					if disabledErr == nil {
+						disabledErr = err
+					}
+					continue
+				}
+				return AgentTier{}, "", false, err
+			}
 		}
+		mapping, ok := byHarness[key]
+		if !ok {
+			continue
+		}
+		if err := checkConfigHarnessPolicy(policy, aliasMappingTarget(harness, key, mapping), true); err != nil {
+			if errors.Is(err, ErrDisabledHarness) {
+				if disabledErr == nil {
+					disabledErr = err
+				}
+				continue
+			}
+			return AgentTier{}, "", false, err
+		}
+		return mapping, key, true, nil
 	}
 	if mapping, ok := cfg.Agents.Tiers[alias]; ok {
-		return mapping, "tiers", true
+		if err := checkConfigHarnessPolicy(policy, aliasMappingTarget(harness, "tiers", mapping), true); err != nil {
+			if errors.Is(err, ErrDisabledHarness) {
+				if disabledErr == nil {
+					disabledErr = err
+				}
+			} else {
+				return AgentTier{}, "", false, err
+			}
+		} else {
+			return mapping, "tiers", true, nil
+		}
 	}
-	return AgentTier{}, "", false
+	if disabledErr != nil {
+		return AgentTier{}, "", false, disabledErr
+	}
+	return AgentTier{}, "", false, nil
 }
 
 func aliasResolutionKeys(backend, harness string) []string {
