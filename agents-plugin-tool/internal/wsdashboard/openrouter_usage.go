@@ -445,7 +445,9 @@ func (a *openRouterHarnessAgg) present() bool {
 }
 
 func (a *openRouterHarnessAgg) finalize(harness, model string, catalog wspricing.Catalog) usageModelHarnessBreakdown {
-	e := catalog.Estimate(model, residualCatalogTokens(a.bucket))
+	// The display key omits the provider. Restore it so an unqualified
+	// slug cannot borrow a first-party rate absent a vendor identity.
+	e := catalog.Estimate(wsmeta.ProviderOpenRouter+"/"+model, residualCatalogTokens(a.bucket))
 	sources := usageCostSources{}
 	sources.addAttribution(a.bucket.Attribution)
 	sources.PricingCatalogEstimate = usageCostSource{USD: e.PricedUSD, Tokens: e.PricedTokens}
