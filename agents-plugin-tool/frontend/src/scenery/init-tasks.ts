@@ -29,37 +29,85 @@ export function yieldInitTask(): Promise<void> {
   });
 }
 
-function advance<T>(steps: Generator<string, T, void>, tasks: InitTasks) {
-  const start = performance.now();
-  const result = steps.next();
+function recordStage<T>(tasks: InitTasks, start: number, result: IteratorResult<string, T>) {
   tasks.onStage?.({ name: result.done ? 'initialization finalize' : result.value, ms: performance.now() - start });
-  return result;
 }
 export function runInitSync<T>(steps: Generator<string, T, void>, tasks: InitTasks = {}): T {
   try {
     for (;;) {
       if (tasks.cancelled?.()) throw new InitCancelled();
-      const result = advance(steps, tasks);
+      const start = performance.now();
+      const result = steps.next();
+      recordStage(tasks, start, result);
       if (result.done) return result.value;
     }
   } finally { steps.return(undefined as T); }
 }
 export async function runInitAsync<T>(steps: Generator<string, T, void>, tasks: InitTasks = {}): Promise<T> {
+  const { signal } = tasks;
+  let advancing = false, closed = false;
+  let wake: (() => void) | undefined;
+  function close() {
+    if (closed) return;
+    closed = true;
+    steps.return(undefined as T);
+  }
+  // Dispose GL allocations before the aborting host releases the context.
+  // A suspended task or visibility waiter may never settle on its own.
+  function abort() {
+    // A builder can abort itself. Only a suspended generator accepts return().
+    if (advancing) return;
+    try { close(); } finally { wake?.(); }
+  }
+  function wait(pending: Promise<void>) {
+    if (!signal) return pending;
+    return new Promise<void>((resolve, reject) => {
+      wake = resolve;
+      pending.then(resolve, reject);
+      if (signal.aborted) resolve();
+    });
+  }
+  signal?.addEventListener('abort', abort, { once: true });
   try {
     for (;;) {
-      await (tasks.yieldTask ?? yieldInitTask)();
-      if (tasks.cancelled?.()) throw new InitCancelled();
+      if (signal?.aborted) throw new InitCancelled();
+      await wait((tasks.yieldTask ?? yieldInitTask)());
+      if (signal?.aborted || tasks.cancelled?.()) throw new InitCancelled();
       const resumed = tasks.waitUntilResumed?.();
       if (resumed) {
-        await resumed;
-        if (tasks.cancelled?.()) throw new InitCancelled();
+        await wait(resumed);
+        if (signal?.aborted || tasks.cancelled?.()) throw new InitCancelled();
         // Resume through a fresh task, then recheck a possible quick suspension.
         continue;
       }
-      const result = advance(steps, tasks);
+      if (signal?.aborted) throw new InitCancelled();
+      const start = performance.now();
+      advancing = true;
+      const result = steps.next();
+      advancing = false;
+      if (!result.done && signal?.aborted) throw new InitCancelled();
+      recordStage(tasks, start, result);
       if (result.done) return result.value;
     }
-  } finally { steps.return(undefined as T); }
+  } finally {
+    signal?.removeEventListener('abort', abort);
+    close();
+  }
+}
+
+// Element bindings belong to their VAO, but ARRAY_BUFFER is context-wide.
+export function withInitGeometry<T>(gl: WebGL2RenderingContext, staged: boolean, build: () => T): T {
+  if (!staged) return build();
+  const vao = gl.getParameter(gl.VERTEX_ARRAY_BINDING);
+  const buffer = gl.getParameter(gl.ARRAY_BUFFER_BINDING);
+  try {
+    return build();
+  } finally {
+    if (!gl.isContextLost()) {
+      gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    }
+  }
 }
 
 // Builders can fail inside a mesh helper, before it returns its buffers.
@@ -77,10 +125,16 @@ export function trackInitResources(context: WebGL2RenderingContext) {
       const value = Reflect.get(target, key, target);
       if (typeof value !== 'function') return value;
       if (!methods.has(key)) methods.set(key, (...args: unknown[]) => {
+        // Nested shader and target builders also unwind through this proxy.
+        const deleting = String(key).startsWith('delete');
+        if (deleting && target.isContextLost()) return;
         const result = Reflect.apply(value, target, args);
         const remove = pairs[String(key)];
-        if (remove && result) deletes.set(result, () => Reflect.apply(Reflect.get(target, remove), target, [result]));
-        if (String(key).startsWith('delete') && args[0]) deletes.delete(args[0] as object);
+        if (remove) {
+          if (!result) throw new Error('WebGL allocation failed: ' + String(key));
+          deletes.set(result, () => Reflect.apply(Reflect.get(target, remove), target, [result]));
+        }
+        if (deleting && args[0]) deletes.delete(args[0] as object);
         return result;
       });
       return methods.get(key);
@@ -89,6 +143,9 @@ export function trackInitResources(context: WebGL2RenderingContext) {
   return {
     gl,
     release() { deletes.clear(); },
-    dispose() { for (const remove of [...deletes.values()].reverse()) remove(); deletes.clear(); },
+    dispose() {
+      if (!context.isContextLost()) for (const remove of [...deletes.values()].reverse()) remove();
+      deletes.clear();
+    },
   };
 }
