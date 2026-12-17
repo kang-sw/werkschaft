@@ -74,7 +74,7 @@ declare namespace ws {
   namespace dashboard {
     /**
      * Adapter-only: agents must not claim messages. Atomically claim held messages, steering first then oldest. Claims cannot be cancelled or steered. Inject each ws:user envelope, scheduled-prompt (cron) envelope and background-exec completion (ws:exec) envelope as a user message. Split the batch at each command (/name args) and run it natively instead of injecting it. Full drain drops interrupts. Works with dashboard off.
-     * @returnShape { messages: { id: string; sent_at: number; text: string; parts: string[]; chips: { id: string; answer?: string; note?: string; sentAt?: number }[]; topics: { topic: string; note: string }[]; mentions: { topic: string; id?: string; entry?: string; text: string }[]; picks: { url: string; selector: string; text: string }[]; consoles: { url: string; lines: string[] | null }[]; interrupt?: boolean; command?: { name: string; args?: string } }[] }
+     * @returnShape { messages: { id: string; sent_at: number; text: string; parts: string[]; chips: { id: string; answer?: string; note?: string; sent_at?: number }[]; topics: { topic: string; note: string }[]; mentions: { topic: string; id?: string; entry?: string; text: string }[]; picks: { url: string; selector: string; text: string }[]; consoles: { url: string; lines: string[] | null }[]; interrupt?: boolean; command?: { name: string; args?: string } }[] }
      * @tier 2
      * @brief Adapters only. Agents must not claim.
      */
