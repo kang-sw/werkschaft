@@ -462,8 +462,8 @@
   // layoutSave posts a layout op the page already shows: the rail swaps
   // wait meanwhile, an applied op's generation marks every older render
   // stale and runs done, and a refused one runs undo (which puts the page
-  // back) and toasts the reason.
-  function layoutSave(body, undo, done) {
+  // back). A two-step action owns its failure toast via failed(reason).
+  function layoutSave(body, undo, done, failed) {
     railSaving++;
     layoutPost(body, function (status, v) {
       railSaving--;
@@ -472,7 +472,9 @@
         if (done) done();
       } else {
         if (undo) undo();
-        toast(status ? wsT(WsRail.layoutRefusal(v.reason)) : wsT("js.post.unreachable"));
+        var reason = status ? wsT(WsRail.layoutRefusal(v.reason)) : wsT("js.post.unreachable");
+        if (failed) failed(reason);
+        else toast(reason);
       }
       railRelease();
     });
@@ -700,6 +702,8 @@
   function railLabelDrop(item, request) {
     var busy = rdBusy(item);
     if (busy) { toast(busy); return; }
+    var folders = window.WsLabelFolders;
+    if (!folders) { toast(wsT("js.rail.layout.retry")); return; }
     var source = request.source, op = request.op;
     if (!item.isConnected || item.getAttribute("data-rid") !== source.rid ||
         (item.querySelector(".drren")?.dataset.label || "") !== source.label ||
@@ -716,7 +720,7 @@
     }
     if (op && !available()) { toast(wsT(WsRail.layoutRefusal("missing-reference"))); return; }
     railSaving++;
-    window.WsLabelFolders.commitLabelDrop(request, {
+    folders.commitLabelDrop(request, {
       timeout: LAYOUT_WAIT, post: railPost,
       layout: function (move, done) {
         // A label write can settle after the preview's reference has gone.
@@ -731,9 +735,9 @@
       retain: railGate.retain,
       apply: function (label, op) {
         if (!item.isConnected || (op && !available())) {
-          railGate.forget();
+          // Keep any matching server render retained by commitLabelDrop.
           toast(wsT(WsRail.layoutRefusal(item.isConnected ? "missing-reference" : "missing-source")));
-          return;
+          return false;
         }
         if (op) {
           WsRail.moveRow(item, ref, op.after ? "after" : "before");
@@ -743,7 +747,10 @@
       },
       reconcile: function (html) {
         railGate.forget();
+        // A hover-only patch would skip railMarks and leave local moves
+        // in place. Install the authoritative snapshot on release.
         railRendered = null;
+        railHoverUpdates = null;
         swap("rail", "reconcile:" + Date.now(), html);
       }
     }).catch(function () {

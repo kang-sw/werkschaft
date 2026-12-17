@@ -987,16 +987,22 @@
         if (heldSwap) railRelease();
         return;
       }
-      if (visibility) toast(wsT(plan.action === "archive" ? "js.rail.archive.success" : "js.rail.unarchive.success", name));
       if (plan.action === "reopen-active" || plan.action === "reopen-archive") clearRailClosed(plan.rid);
-      if (heldSwap) {
-        var moveOp = plan.restore && plan.restore.op;
-        if (moveOp) {
-          layoutSave(moveOp, function () {});
-        }
-        railSaving--;
-        if (!moveOp) railRelease();
+      function reportSuccess() {
+        toast(wsT(plan.action === "archive" ? "js.rail.archive.success" :
+          plan.action === "unarchive" ? "js.rail.unarchive.success" : "js.rail.reopen.success", name));
       }
+      // Transfer the hold to layoutSave before releasing any queued render.
+      // It can finish synchronously when the transport is unavailable.
+      if (heldSwap) railSaving--;
+      if (plan.restore?.op) {
+        layoutSave(plan.restore.op, null, reportSuccess, function (reason) {
+          toast(wsT("js.rail.drag.restore_failed_position", name, reason));
+        });
+        return;
+      }
+      reportSuccess();
+      if (heldSwap) railRelease();
     }, visibility ? 30000 : 0);
   }
   function rdDropLife(item, plan) {

@@ -1,4 +1,4 @@
-import { labelFolderDisclosure, parseLabel, projectLabelFolders } from "./rail-label-folders.ts";
+import { labelFolderDisclosure, labelViolation, parseLabel, projectLabelFolders } from "./rail-label-folders.ts";
 import { labelDrag } from "./rail-label-drag.ts";
 import { commitLabelDrop } from "./rail-label-commit.ts";
 
@@ -11,6 +11,7 @@ const hidden = "rlabel-hidden";
 
 interface Rail {
   fullName(row: HTMLElement): string;
+  foldedLabels(box: HTMLElement): Iterable<string>;
   groupKey(box: HTMLElement): string;
   wtRollup(root: HTMLElement, header: HTMLElement, rows: HTMLElement[]): void;
 }
@@ -128,6 +129,14 @@ function createView(rail: Rail, win: Window) {
     }
   }
 
+  // Cold slots belong to this list only. Once a popup has opened, the
+  // same labels live on direct rows of the corresponding hidden source.
+  function* inactiveLabels(box: HTMLElement): Iterable<string> {
+    yield* rail.foldedLabels(box);
+    const members = ':scope > .rended:is([data-k="arch"], [data-k="del"]) > .rsessions > .rs';
+    for (const row of box.querySelectorAll<HTMLElement>(members)) yield rail.fullName(row);
+  }
+
   function render(box: HTMLElement, currentID: string): string {
     const rows = serverRows(box);
     order.set(box, rows.map(id));
@@ -148,12 +157,26 @@ function createView(rail: Rail, win: Window) {
       }
     }
     const state = disclosure(box);
-    const closed = state.list();
-    const entries = projectLabelFolders(labels, new Set(closed));
+    const missing = new Set(state.list());
+    const entries = projectLabelFolders(labels, missing);
     const paths = new Set<string>();
-    for (const entry of entries) if (entry.kind === "folder") paths.add(entry.path);
+    for (const entry of entries) {
+      if (entry.kind !== "folder") continue;
+      paths.add(entry.path);
+      missing.delete(entry.path);
+    }
     for (const [path, node] of headers) if (!paths.has(path)) node.remove();
-    if (closed.some(path => !paths.has(path))) state.prune(paths);
+    if (missing.size) {
+      for (const label of inactiveLabels(box)) {
+        let path = parseLabel(label).path;
+        while (path) {
+          if (missing.delete(path)) paths.add(path);
+          path = path.substring(0, path.lastIndexOf("/"));
+        }
+        if (!missing.size) break;
+      }
+      if (missing.size) state.prune(paths);
+    }
     let cursor = box.firstElementChild;
     function place(node: HTMLElement): void {
       if (node === cursor) cursor = node.nextElementSibling;
@@ -217,7 +240,7 @@ function createView(rail: Rail, win: Window) {
     return labelDrag(item, box, serverRows);
   }
 
-  return { serverRows, reconcile, prepareMove, project, reveal, toggle, drag, commitLabelDrop };
+  return { serverRows, reconcile, prepareMove, project, reveal, toggle, drag, commitLabelDrop, labelViolation };
 }
 
 export function mountLabelFolders(doc: Document, win: Window): void {

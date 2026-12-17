@@ -9,7 +9,8 @@ interface Host {
   message(key: string, detail?: string): string;
   refusal(reason: string): string;
   toast(text: string): void;
-  apply(label: string, op?: LabelLayoutOp | null): void;
+  /** False means the live target disappeared and the host already reported it. */
+  apply(label: string, op?: LabelLayoutOp | null): void | false;
   reconcile(html: string): void;
   retain(matches: (html: RailInput) => boolean): void;
 }
@@ -84,7 +85,7 @@ export async function commitLabelDrop(request: RailLabelTransferRequest, host: H
   else if (result.status === "unknown") host.retain(() => false);
   else if (done || result.rollback === "restored") {
     host.retain(input => matches(input, rid, result.label, parent));
-    if (done) host.apply(result.label, request.op);
+    if (done && host.apply(result.label, request.op) === false) return;
   }
   if (result.status === "cancelled") return;
   if (result.status === "noop") {
@@ -95,10 +96,14 @@ export async function commitLabelDrop(request: RailLabelTransferRequest, host: H
     host.toast(host.message("js.rail.drag.success", result.label || rid));
     return;
   }
-  const detail = labelError || result.reason || host.message("js.rail.layout.retry");
-  const reason = layoutError || host.message("js.label.fail", detail);
+  // Only the label endpoint returns display text. Transfer reasons include
+  // internal reconciliation codes that must never be interpolated in a toast.
+  const detail = labelError || host.message("js.rail.layout.retry");
+  const reason = layoutError || (result.status === "invalid"
+    ? host.message(host.refusal(result.reason === "source" ? "missing-source" : result.reason))
+    : host.message("js.label.fail", detail));
   if (result.rollback !== "none" && result.rollback !== "restored") {
-    const rollback = labelError || result.reason || host.message("js.rail.layout.invalid");
+    const rollback = labelError || host.message("js.rail.layout.invalid");
     host.toast(reason + " · " + host.message("js.label.fail", "↶ " + (request.source.label || rid) + " · " + rollback));
   } else host.toast(reason);
 }

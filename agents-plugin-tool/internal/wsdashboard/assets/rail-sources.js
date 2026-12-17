@@ -10,17 +10,30 @@
     if (src.html !== undefined) return src.html;
     return src.rows.map(function (html, i) { return src.shell[i] + html; }).join("") + src.shell[src.rows.length];
   }
+  // Keep direct fold labels separate from companion signals and hover HTML.
+  // A popup will materialize these rows only on demand.
+  function storedLabel(row) {
+    return row.querySelector(".drren")?.getAttribute("data-label") || "";
+  }
+  function* foldedLabels(owner) {
+    for (var src of hoverSources.get(owner) || []) {
+      if (src.cls !== "rended" || (src.kind !== "arch" && src.kind !== "del")) continue;
+      for (var label of src.labels) if (label) yield label;
+    }
+  }
   function hoverStrip(root) {
     Array.prototype.forEach.call(root.querySelectorAll(".rended"), function (src) {
       // An outer fold owns its entire cold subtree.
       if (!root.contains(src)) return;
-      var owner = src.parentNode, saved = hoverSources.get(owner) || [], keys = [], rows = [], hovers = [];
+      var owner = src.parentNode, saved = hoverSources.get(owner) || [], keys = [], rows = [], hovers = [], labels = [];
       Array.prototype.forEach.call(src.querySelectorAll(".rs[data-rid]"), function (row) {
         keys.push(row.getAttribute("data-rid")); rows.push(row.outerHTML);
+        var list = row.parentElement;
+        labels.push(list.parentElement === src && list.classList.contains("rsessions") ? storedLabel(row) : null);
         var hover = row.querySelector(":scope > template.shp-source"); hovers.push(hover ? hover.outerHTML : null);
         row.replaceWith(root.ownerDocument.createComment("ws-rail-row"));
       });
-      saved.push({ cls: "rended", kind: src.getAttribute("data-k"), keys: keys, rows: rows, hovers: hovers, shell: src.outerHTML.split(ROW_SLOT) });
+      saved.push({ cls: "rended", kind: src.getAttribute("data-k"), keys: keys, rows: rows, hovers: hovers, labels: labels, shell: src.outerHTML.split(ROW_SLOT) });
       hoverSources.set(owner, saved); src.remove();
     });
     Array.prototype.forEach.call(root.querySelectorAll(".shp-source"), function (src) {
@@ -77,7 +90,7 @@
     var title = n.querySelector(".rl .rid") || n.querySelector(".rid"), hover = n.querySelector(":scope > template.shp-source");
     // Derived caches only: html remains authoritative for hashes/order/HTML.
     // node is pristine and single-use; bare never reads client-mutated DOM.
-    return { html: n.outerHTML, asks: n.getAttribute("data-asks"), node: n, hover: hover ? hover.outerHTML : null, bare: withoutHover(n), meta: {
+    return { html: n.outerHTML, label: storedLabel(n), asks: n.getAttribute("data-asks"), node: n, hover: hover ? hover.outerHTML : null, bare: withoutHover(n), meta: {
       rid: n.getAttribute("data-rid"), inactive: n.matches(".ended, .stopped, .archived"),
       ended: n.matches(".ended, .stopped"), ap: n.hasAttribute("data-ap"),
       busy: n.getAttribute("data-busy") === "1", top: !n.hasAttribute("data-g"),
@@ -217,6 +230,7 @@
         target.cold.keys[target.index] = next.order[i];
         target.cold.rows[target.index] = value.html;
         target.cold.hovers[target.index] = value.hover;
+        if (target.cold.labels[target.index] !== null) target.cold.labels[target.index] = value.label;
         value.node = null;
         return null;
       }
@@ -276,6 +290,7 @@
 
   Object.assign(window.WsRail, {
     hoverUpdates: hoverUpdates,
+    foldedLabels: foldedLabels,
     rowInputFull: rowInputFull,
     rowInputPatch: rowInputPatch,
     rowInputHTML: rowInputHTML,
