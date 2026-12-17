@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -247,8 +246,17 @@ func TestWhiteboardSidecarIsolation(t *testing.T) {
 	f := newExecuteFixture(t)
 	call := f.execute(t, context.Background(), executeArgs())
 	w := f.worker(t, call)
-	if err := w.sessions.writeBoardSidecarMarker(w.key, f.key); err == nil {
-		t.Fatal("reissued immutable marker")
+	identityBefore := sessionTestRow(t, w.sessions, w.key).identity
+	policyBefore, markerBefore, markerNullBefore := sidecarSQLState(t, w.sessions, w.key)
+	if policyBefore != f.key || markerNullBefore || !strings.Contains(string(markerBefore), w.key) {
+		t.Fatalf("issued sidecar state = policy %q marker %s null=%v", policyBefore, markerBefore, markerNullBefore)
+	}
+	if claimed, err := f.server.sessions.claimSession(mustSessionDirs(t, f.server.sessions), w.key, identityBefore, f.key, f.key); err != nil || claimed {
+		t.Fatalf("claimSession conflict = (%v, %v), want (false, nil)", claimed, err)
+	}
+	policyAfter, markerAfter, markerNullAfter := sidecarSQLState(t, w.sessions, w.key)
+	if after := sessionTestRow(t, w.sessions, w.key).identity; string(after) != string(identityBefore) || policyAfter != policyBefore || markerNullAfter != markerNullBefore || string(markerAfter) != string(markerBefore) {
+		t.Fatalf("conflicting claim rewrote identity/policy/marker: identity=%v policy=%q marker=%s null=%v", string(after) == string(identityBefore), policyAfter, markerAfter, markerNullAfter)
 	}
 	if children, err := f.server.sessions.children(f.key, 3); err != nil || len(children) != 0 {
 		t.Fatalf("private key exposed: %d children, %v", len(children), err)
@@ -287,10 +295,6 @@ func TestWhiteboardSidecarIsolation(t *testing.T) {
 			t.Fatal("unauthenticated connection admitted")
 		}
 	}
-	d, err := w.sessions.dirs()
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, tc := range []struct{ name, parent, markerChild string }{{"copied", f.key, w.key}, {"wrong-parent", other, ""}, {"missing", f.key, ""}} {
 		key, err := f.server.sessions.mint(f.root, roleLead, tc.parent)
 		if err != nil {
@@ -301,10 +305,11 @@ func TestWhiteboardSidecarIsolation(t *testing.T) {
 			if markerChild == "" {
 				markerChild = key
 			}
-			data, _ := json.Marshal(boardSidecarMarker{ChildKey: markerChild, BoardKey: f.key})
-			if err := os.WriteFile(filepath.Join(d.keyDir(key), boardSidecarMarkerName), data, 0600); err != nil {
+			data, err := json.Marshal(boardSidecarMarker{ChildKey: markerChild, BoardKey: f.key})
+			if err != nil {
 				t.Fatal(err)
 			}
+			sessionTestExec(t, f.server.sessions, key, `UPDATE sessions SET board_sidecar = ?, policy_parent = ? WHERE key = ?`, data, f.key, key)
 		}
 		f.owner.mu.Lock()
 		f.owner.lead.BoardSidecarKey = key

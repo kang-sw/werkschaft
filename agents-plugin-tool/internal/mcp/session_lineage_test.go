@@ -523,3 +523,126 @@ func TestLineageChildrenIncompleteImportUnionNoDuplicates(t *testing.T) {
 		}
 	}
 }
+
+func TestLineageChildrenSidecar(t *testing.T) {
+	t.Run("warm_cache_and_invalidation", func(t *testing.T) {
+		cacheRoot, _ := lineageCacheHome(t)
+		records := boundLineageRecords(t, cacheRoot)
+		store := newSessionStore()
+		store.records = records
+		keys := NewAgentKeyStore()
+		keys.ShareSessionRecords(records)
+		root := t.TempDir()
+		board, err := keys.store.mint(root, roleLead, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		executor, _, err := keys.MintBoardSidecarChild(root, board)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ordinary, err := store.mint(root, roleLead, board)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := mustSessionDirs(t, store)
+		cached := func(key string) bool {
+			_, ok := records.sidecar.load(sidecarCacheKey(d.cacheRoot(), key), sidecarGeneration(key).Load())
+			return ok
+		}
+
+		// Warm children hides the executor and caches its classification.
+		assertChildKeys(t, mustChildren(t, store, board, 0), ordinary)
+		if !cached(executor) || !cached(ordinary) {
+			t.Fatal("children did not warm sidecar classifications")
+		}
+		// A second warm walk reuses the same classification.
+		genBefore := sidecarGeneration(executor).Load()
+		assertChildKeys(t, mustChildren(t, store, board, 0), ordinary)
+		if sidecarGeneration(executor).Load() != genBefore || !cached(executor) {
+			t.Fatal("warm children did not reuse sidecar cache")
+		}
+
+		// Mutating the marker invalidates the warm cache in both directions.
+		_, marker, _ := sidecarSQLState(t, store, executor)
+		sessionTestExec(t, store, executor, `UPDATE sessions SET board_sidecar = NULL WHERE key = ?`, executor)
+		if cached(executor) {
+			t.Fatal("marker mutation left stale cache entry")
+		}
+		assertChildKeys(t, mustChildren(t, store, board, 0), executor, ordinary)
+		sessionTestExec(t, store, executor, `UPDATE sessions SET board_sidecar = ? WHERE key = ?`, marker, executor)
+		if cached(executor) {
+			t.Fatal("marker restore left stale cache entry")
+		}
+		assertChildKeys(t, mustChildren(t, store, board, 0), ordinary)
+
+		// A malformed marker is hidden just like a valid sidecar marker.
+		sessionTestExec(t, store, ordinary, `UPDATE sessions SET board_sidecar = ? WHERE key = ?`, []byte(`{bad`), ordinary)
+		assertChildKeys(t, mustChildren(t, store, board, 0))
+		sessionTestExec(t, store, ordinary, `UPDATE sessions SET board_sidecar = NULL WHERE key = ?`, ordinary)
+		assertChildKeys(t, mustChildren(t, store, board, 0), ordinary)
+
+		// A real sidecar claim fences the generation and stays hidden.
+		claimKey := "sidecar-claim-00"
+		claimPayload, err := json.Marshal(sessionKeyRecord{SchemaVersion: sessionRecordSchemaVersion, Root: root, Scope: string(roleLead), Parent: board})
+		if err != nil {
+			t.Fatal(err)
+		}
+		claimGen := sidecarGeneration(claimKey).Load()
+		if claimed, err := store.claimSession(d, claimKey, claimPayload, board, board); err != nil || !claimed {
+			t.Fatalf("claimSession = (%v, %v)", claimed, err)
+		}
+		if sidecarGeneration(claimKey).Load() == claimGen {
+			t.Fatal("sidecar claim did not invalidate generation")
+		}
+		assertChildKeys(t, mustChildren(t, store, board, 0), ordinary)
+
+		// GC deletion invalidates a warm classification for the deleted key.
+		gcChild, err := store.mint(root, roleLead, board)
+		if err != nil {
+			t.Fatal(err)
+		}
+		remaining := []string{gcChild, ordinary}
+		sort.Strings(remaining)
+		assertChildKeys(t, mustChildren(t, store, board, 0), remaining...)
+		if !cached(gcChild) {
+			t.Fatal("gc child classification was not cached")
+		}
+		now := time.Now()
+		sessionTestSetTouched(t, store, gcChild, now.Add(-2*time.Hour))
+		deleted, err := records.sessionDB.pruneSessionRows(context.Background(), records, now, time.Hour, sessionGCApprove)
+		if err != nil || len(deleted) != 1 || deleted[0] != gcChild {
+			t.Fatalf("prune = (%v, %v), want [%s]", deleted, err, gcChild)
+		}
+		if cached(gcChild) || sessionGCCount(t, records.sessionDB, gcChild) != 0 {
+			t.Fatal("GC deletion left stale sidecar cache or row")
+		}
+
+		// Closing the shared registry clears the classification cache.
+		assertChildKeys(t, mustChildren(t, store, board, 0), ordinary)
+		if !cached(ordinary) {
+			t.Fatal("ordinary classification was not cached before close")
+		}
+		if err := records.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if len(records.sidecar.entries) != 0 {
+			t.Fatalf("records.Close left %d sidecar cache entries", len(records.sidecar.entries))
+		}
+	})
+
+	t.Run("legacy_marker_hidden", func(t *testing.T) {
+		cacheRoot, d := lineageCacheHome(t)
+		root := t.TempDir()
+		board := "legacy-side-board"
+		child := "legacy-side-child"
+		mtime := time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)
+		writeSplitFixtureFile(t, d, board, "key.json", []byte(`{"schema_version":2,"root":"`+root+`","scope":"lead"}`), mtime)
+		writeSplitFixtureFile(t, d, child, "key.json", []byte(`{"schema_version":2,"root":"`+root+`","scope":"lead","parent":"`+board+`"}`), mtime)
+		writeSplitFixtureFile(t, d, child, boardSidecarMarkerName, []byte(`{"child_key":"`+child+`","board_key":"`+board+`"}`), mtime)
+		records := boundLineageRecords(t, cacheRoot)
+		store := newSessionStore()
+		store.records = records
+		assertChildKeys(t, mustChildren(t, store, board, 0))
+	})
+}

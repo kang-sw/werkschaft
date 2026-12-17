@@ -3,7 +3,6 @@ package mcp
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"strings"
 	"testing"
 )
@@ -28,16 +27,18 @@ type preExecutorSessionKey struct {
 // The key-only path through 521dce3afc session_layout.go writeParts.
 // partKey was never empty, so it always took the atomic replacement branch.
 // There is no shared reader cache between the two simulated processes.
-func editPreExecutorSessionKey(t *testing.T, d sessionDirs, key, parent string) {
+func editPreExecutorSessionKey(t *testing.T, s *sessionStore, d sessionDirs, key, parent string) {
 	t.Helper()
-	s := newSessionStore()
-	path := d.partPath(key, partKey)
-	data, err := os.ReadFile(path)
-	if err != nil {
+	var raw []byte
+	if err := s.withSessionDB(d, func(db *sessionDB) error {
+		var err error
+		raw, _, err = db.readIdentityColumn(key)
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
 	var record preExecutorSessionKey
-	if err := json.Unmarshal(data, &record); err != nil {
+	if err := json.Unmarshal(raw, &record); err != nil {
 		t.Fatal(err)
 	}
 	if record.Parent != parent || record.Scope != string(roleLead) || record.Overrides["review_phase"] != "lite" {
@@ -48,9 +49,7 @@ func editPreExecutorSessionKey(t *testing.T, d sessionDirs, key, parent string) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.writeFileAtomic(path, payload); err != nil {
-		t.Fatal(err)
-	}
+	sessionTestExec(t, s, key, `UPDATE sessions SET identity = ? WHERE key = ?`, payload, key)
 }
 
 func TestWhiteboardExecuteSessionReopen(t *testing.T) {
@@ -70,7 +69,7 @@ func TestWhiteboardExecuteSessionReopen(t *testing.T) {
 		if err := w.sessions.setOverride(key, "review_phase", "lite"); err != nil {
 			t.Fatal(err)
 		}
-		editPreExecutorSessionKey(t, d, key, parent)
+		editPreExecutorSessionKey(t, w.sessions, d, key, parent)
 	}
 	// A fresh connection has neither cached identity nor a pending request.
 	reopened := f.connect(t, w.id, w.spec.WSMCP.Env, false)
