@@ -529,7 +529,14 @@
       }
     },
     "261217-chore-codify-three-process-budget-and-exceptions": {
-      "registered_at": "2026-12-17T02:24:11Z"
+      "registered_at": "2026-12-17T02:24:11Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-17T08:10:51Z"
+      }
     },
     "261217-epic-consolidate-adapter-shards-into-core-holder": {
       "registered_at": "2026-12-17T02:24:19Z"
