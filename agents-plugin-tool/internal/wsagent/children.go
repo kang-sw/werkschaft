@@ -441,10 +441,8 @@ type steeredReport struct {
 	Seq  int    `json:"seq"`
 	Mail string `json:"mail,omitempty"`
 	Mark uint64 `json:"-"`
-	// A harness may start another turn before a receipt arrives.
-	// published is zero while open, then one plus the settled count
-	// (a restored interim has no LastTurn and starts at count zero).
-	published uint64
+	// All marked steers awaiting late receipts share one published result.
+	origin *steerOrigin
 	// Clean is the steered text without transient model-only directives (such
 	// as whiteboard-only or ambient directives), so a requeued steer never
 	// leaks stale directives into a later turn. Empty when Text has none.
@@ -506,7 +504,7 @@ func (c *conv) steerWorker() {
 	}
 	// A harness-initiated successor can bypass canKick. Never carry
 	// its receipt onto a predecessor awaiting confirmation.
-	if slices.ContainsFunc(c.steered, func(s steeredReport) bool { return s.published != 0 && s.Mark != 0 }) {
+	if c.hasPublishedSteerAfter(0) {
 		return
 	}
 	// Only entries marked Steer (user-promoted steers, daemon system and exec
@@ -681,6 +679,7 @@ func (c *conv) steerAnswered(ans SteerAnswer) {
 				// Requeue creates a hole through every later candidate.
 				for j := idx + 1; j < len(c.steered); j++ {
 					c.steered[j].Mark = 0
+					c.steered[j].origin = nil
 				}
 			}
 			fmt.Fprintf(c.r.opts.Log, "agent %s: the harness refused a steered message (%s); it goes as a turn\n", c.rec.ReplyID, ans.Refusal)
@@ -753,7 +752,7 @@ func (c *conv) steerTakenIdentity(text string, id steerIdentity, quiet bool) {
 				c.changed(quiet)
 			}
 			// Resume an idle kick or the successor's deferred steer.
-			if !c.replaying && !quiet && c.rec.Parent != nil && (!c.turn && len(c.steered) == 0 || c.turn && s.published != 0) {
+			if !c.replaying && !quiet && c.rec.Parent != nil && (!c.turn && len(c.steered) == 0 || c.turn && s.origin != nil) {
 				c.signalInbox()
 			}
 			return
@@ -866,10 +865,16 @@ func (c *conv) requeueSteerEntries(entries []steeredReport) {
 }
 
 func (c *conv) applySteeredRecord(rec *Record) {
+	// Once no published candidate remains, a receipt or requeue owns
+	// the full drain again. Partial open-turn counts stay untouched.
+	if len(rec.SteerMarks) != 0 && rec.Drained < c.drained && !c.hasPublishedSteerAfter(rec.Drained) {
+		rec.Drained = c.drained
+	}
 	rec.Steered = slices.Clone(c.steered)
 	rec.SteerSeq, rec.TurnMark = c.steerSeq, c.turnMark
 	rec.SteerMarks = nil
-	for _, s := range c.steered {
+	for i, s := range c.steered {
+		rec.Steered[i].origin = nil
 		if s.Mark != 0 {
 			if rec.SteerMarks == nil {
 				rec.SteerMarks = map[int]uint64{}

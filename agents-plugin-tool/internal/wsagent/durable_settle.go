@@ -62,7 +62,29 @@ func (c *conv) checkpointChildTurn(res TurnResult, interim bool, pendingKey stri
 	if next.TurnOpen && next.workerSteerCountAllowed() && next.Drained > c.drained {
 		next.Drained = c.drained
 	}
-	stageTurnSettlement(&next, res, now, interim)
+	// Keep the answer that covers more sends, including a predecessor
+	// still awaiting its receipt at the same boundary. Reporting and
+	// admission always use this turn's own result.
+	answer, answerInterim := res, interim
+	priorInterim := next.LastTurn == nil && next.Voided > res.mark
+	if !durable && (c.settled.mark > res.mark || priorInterim || c.hasPublishedSteerAfter(res.mark)) {
+		answerInterim = next.LastTurn == nil
+		// Restored interim coverage alone cannot supply a live answer.
+		if c.settled.Status != "" {
+			answer = c.settled
+		}
+	}
+	// A journaled candidate still belongs to this turn if a harness
+	// successor starts. Leave its unconfirmed suffix in SteerMarks alone.
+	if !durable && next.Drained > res.mark {
+		for _, mark := range next.SteerMarks {
+			if mark == next.Drained {
+				next.Drained = min(next.Drained, max(res.mark, c.settled.mark))
+				break
+			}
+		}
+	}
+	stageTurnSettlement(&next, answer, now, answerInterim)
 	c.checkpointBoardSidecar(&next, res, interim, pendingKey)
 	if durable {
 		c.stageDurableSettlement(&next, c.compactCutResume)
@@ -97,7 +119,8 @@ func (c *conv) checkpointChildTurn(res TurnResult, interim bool, pendingKey stri
 		}
 	}
 	c.recordDirty = false
-	c.publishTurn(res, interim)
+	c.markPublishedSteers(res, interim)
+	c.publishTurn(answer, answerInterim)
 	c.syncStateLocked()
 	c.mu.Unlock()
 	return nil

@@ -696,10 +696,10 @@ type conv struct {
 	loopBusy atomic.Bool
 
 	// Turn settles (spawn.go). sends counts Runner.Send's messages and
-	// settled is the last settled turn, settleC closed and replaced at each
-	// settle and at close; voided is the sends no turn will take, since
-	// the page cancelled them before a drain (voidCancelled); all four
-	// under mu. drained is the sends the last drain covered, turnMark the
+	// settled retains the covering answer and counts every publication.
+	// settleC is closed and replaced at each settle and at close. voided
+	// covers cancelled sends and interim checkpoints. All four are under
+	// mu. drained is the sends the last drain covered, turnMark the
 	// sends the running turn's messages covered, and reply its last reply
 	// text; all three loop-owned. quitting is set at the daemon's
 	// shutdown, whose cut-off turn the next daemon reports instead.

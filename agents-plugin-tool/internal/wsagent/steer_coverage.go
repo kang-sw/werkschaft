@@ -35,15 +35,29 @@ func (c *conv) restoreSendCoverage() {
 		// above the journal and turn marks is only a count, even after the
 		// receipt removed the overtaking steer. Older raw snapshots may
 		// include held sends, so never count those a second time.
-		prefix := max(rec.TurnMark, c.steerDrainMark)
+		prefix := max(rec.TurnMark, c.steerDrainMark, c.settled.mark)
 		for _, s := range rec.DurableSteers {
 			prefix = max(prefix, s.Mark)
 		}
 		c.drained = min(rec.Drained, prefix)
 		c.steerDrainMark = max(c.steerDrainMark, min(rec.Drained, limit))
 	}
-	if !rec.TurnOpen {
-		c.markPublishedSteers()
+	// An open turn journals its own full candidate in Drained. A
+	// predecessor left only the consumed prefix there at publication.
+	inherited := rec.Parent != nil && !rec.Lead && c.steerDrainMark > max(rec.Drained, rec.TurnMark)
+	if inherited {
+		c.drained = c.steerDrainMark
+	}
+	if !rec.TurnOpen || inherited {
+		origin := c.settled
+		if origin.mark > rec.TurnMark && rec.Drained >= origin.mark {
+			// T0 stores one LastTurn. A smaller successor with its own
+			// pending steer kept the prior stamp. After restart retire
+			// its receipt via Voided without borrowing that stamp.
+			origin = TurnResult{}
+		}
+		c.markPublishedSteers(origin, rec.LastTurn == nil)
+		c.steerDrainMark = 0
 	}
 }
 
@@ -92,12 +106,28 @@ func consumeSteerMark(mark uint64, pos int, at func(int) *uint64) uint64 {
 	return mark
 }
 
-func (c *conv) markPublishedSteers() {
-	c.steerDrainMark = 0
+// steerWorker defers new marked drains until the predecessor's receipts
+// arrive. One shared origin therefore suffices across harness turns.
+type steerOrigin struct {
+	result  TurnResult
+	interim bool
+}
+
+func (c *conv) hasPublishedSteerAfter(mark uint64) bool {
+	return slices.ContainsFunc(c.steered, func(s steeredReport) bool {
+		return s.origin != nil && s.Mark > mark
+	})
+}
+
+func (c *conv) markPublishedSteers(res TurnResult, interim bool) {
+	var origin *steerOrigin
 	for i := range c.steered {
 		s := &c.steered[i]
-		if s.Mark != 0 && s.published == 0 {
-			s.published = c.settled.n + 1
+		if s.Mark != 0 && s.origin == nil {
+			if origin == nil {
+				origin = &steerOrigin{result: res, interim: interim}
+			}
+			s.origin = origin
 		}
 	}
 }
@@ -106,15 +136,13 @@ func (c *conv) markPublishedSteers() {
 // the same turnMark. A published predecessor owns its late receipt even
 // when the harness has already started a successor.
 func (c *conv) recordSteerReceipt(s steeredReport, mark uint64, ids []string) {
-	if s.published == 0 {
+	if s.origin == nil {
 		c.turnMark = max(c.turnMark, mark)
 		if pending := c.pendingSettlement; pending != nil {
 			pending.taken = max(pending.taken, mark)
 		}
 	} else if mark > c.settled.mark {
-		// When the successor has already settled, only retire the
-		// consumed prefix. Its answer cannot stand in for the old one.
-		c.trySettlement(settlementRetry{decision: settlementCoverage, taken: mark, voidOnly: s.published != c.settled.n+1})
+		c.trySettlement(settlementRetry{decision: settlementCoverage, taken: mark, origin: s.origin})
 		return
 	}
 	c.saveSteeredWithInputs(ids)
@@ -123,7 +151,7 @@ func (c *conv) recordSteerReceipt(s steeredReport, mark uint64, ids []string) {
 // checkpointSteerCoverage retires the matched steer and extends the existing
 // result in one write. Like checkpointChildTurn, keep Wait behind the write.
 // A failed write retries on the heartbeat without posting or counting again.
-func (c *conv) checkpointSteerCoverage(mark uint64, voidOnly bool) error {
+func (c *conv) checkpointSteerCoverage(mark uint64, origin *steerOrigin) error {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
 	if c.deferRecordPersist {
@@ -131,13 +159,18 @@ func (c *conv) checkpointSteerCoverage(mark uint64, voidOnly bool) error {
 	}
 	next := c.record()
 	c.applySteeredRecord(&next)
-	if !voidOnly && !next.TurnOpen && !c.turn {
+	res := origin.result
+	if !next.TurnOpen && !c.turn && (origin.interim || res.Status != "") {
 		next.TurnMark = max(next.TurnMark, mark)
+		next.Drained = max(next.Drained, mark)
 	}
-	if last := next.LastTurn; !voidOnly && last != nil {
-		next.LastTurn = turnStamp(max(last.Mark, mark), last.Result.Status)
-	} else {
+	if origin.interim {
+		next.LastTurn = nil
+	}
+	if origin.interim || res.Status == "" {
 		next.Voided = max(next.Voided, mark)
+	} else {
+		next.LastTurn = turnStamp(mark, res.Status)
 	}
 	if err := c.writeRecord(next); err != nil {
 		return err
@@ -145,15 +178,17 @@ func (c *conv) checkpointSteerCoverage(mark uint64, voidOnly bool) error {
 	c.mu.Lock()
 	c.rec.Steered, c.rec.SteerMarks = next.Steered, next.SteerMarks
 	c.rec.SteerSeq, c.rec.TurnMark = next.SteerSeq, next.TurnMark
+	c.rec.Drained = next.Drained
 	c.rec.LastTurn, c.rec.Voided = next.LastTurn, next.Voided
 	c.turnMark, c.voided = next.TurnMark, max(c.voided, next.Voided)
-	if !voidOnly {
-		c.settled.mark = mark
+	if res.Status != "" {
+		res.n, res.mark = c.settled.n, mark
+		c.settled = res
 	}
 	c.recordDirty = false
 	c.syncStateLocked()
 	c.mu.Unlock()
-	if !voidOnly {
+	if res.Status != "" {
 		c.signalSettled()
 	}
 	return nil
