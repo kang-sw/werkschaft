@@ -548,6 +548,9 @@
     "261217-feat-pi-sdk-openrouter-usage-and-account-integration": {
       "registered_at": "2026-12-17T00:40:29Z"
     },
+    "261217-feat-unify-explore-web-research-mailbox-reporting": {
+      "registered_at": "2026-12-17T02:22:53Z"
+    },
     "261217-fix-ci-test-hygiene-and-flake-stabilization-batch": {
       "registered_at": "2026-12-17T00:18:12Z"
     }
