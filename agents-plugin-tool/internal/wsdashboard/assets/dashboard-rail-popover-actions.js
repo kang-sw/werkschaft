@@ -213,13 +213,16 @@
   var revBusy = "";
   function railRevive(btn) {
     var row = btn.closest(".rs"), id = row ? row.getAttribute("data-rid") || "" : "";
-    var route = WsRail.reviveRoute(btn.getAttribute("data-revive") || "", id);
+    var move = btn.getAttribute("data-revive") || "", route = WsRail.reviveRoute(move, id);
     if (!route || revBusy || btn.getAttribute("aria-disabled") === "true") return;
+    // Popup copies have a flat name and no rename button.
+    var name = row.querySelector(".rid")?.textContent || id;
     revBusy = id;
     railMarks();
     railPost(route, {}, function (status, v, s) {
       if (status === 200) {
         clearRailClosed(id);
+        toast(wsT(move === "takeover" ? "js.rail.takeover.success" : "js.rail.reopen.success", name));
         saveDraft();
         if (id === rid) { if (shell) shReload(); else window.location.reload(); }
         else go("/s/" + encodeURIComponent(id));

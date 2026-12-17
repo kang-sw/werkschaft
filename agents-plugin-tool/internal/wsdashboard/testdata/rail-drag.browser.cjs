@@ -5,6 +5,7 @@
 // during/after drag screenshots.
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const { applyDefaultTimeouts, waitUntil } = require('../../wstestutil/js/testwait.cjs');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base, mode, shots] = process.argv.slice(2);
 
@@ -26,6 +27,14 @@ async function order(page) {
     return out.join(' ');
   });
 }
+// The transfer path applies a move after parsing the response. A classic
+// attach can already be visible before the server answers.
+async function waitForOrder(page, expected, reason) {
+  await waitUntil(reason || 'rail order ' + expected, async () => {
+    const actual = await order(page);
+    return { ok: actual === expected, detail: 'got ' + actual + ', expected ' + expected };
+  });
+}
 async function post(page, body) {
   return page.evaluate(async (body) => {
     const r = await fetch('/rail/layout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -34,13 +43,13 @@ async function post(page, body) {
 }
 async function showRail(page) {
   await page.locator(row('discuss')).waitFor({ state: 'attached' });
-  await page.waitForTimeout(300);
-  // Visibility can remain true briefly while the overlay is closing.
+  await page.waitForFunction(() => !!window.WsLabelFolders);
+  // Disable transitions before checking whether the overlay needs reopening.
+  await page.addStyleTag({ content: '*{animation-play-state:paused !important; transition:none !important}' });
   if (!(await page.locator(row('discuss')).isVisible())) {
     await page.locator('#railbtn').click();
-    await page.locator(row('discuss')).waitFor();
   }
-  await page.addStyleTag({ content: '*{animation-play-state:paused !important; transition:none !important}' });
+  await page.locator(row('discuss')).waitFor();
 }
 // reset lays the group out as the owner's screenshot through the layout
 // route, then reloads: discuss, mainlead with five children, cirow, sosterm.
@@ -54,8 +63,7 @@ async function reset(page) {
   await post(page, { op: 'move', rid: 'sosterm', after: 'cirow' });
   await page.reload();
   await showRail(page);
-  await page.waitForTimeout(150);
-  assert.equal(await order(page), BASELINE, 'reset layout');
+  await waitForOrder(page, BASELINE, 'reset layout');
 }
 async function box(page, sel) {
   const b = await page.locator(sel).first().boundingBox();
@@ -73,33 +81,53 @@ async function indicator(page) {
 // (x, y) given by at() (read after the press, as rows do not move during a
 // drag), optionally holds, checks the indicator, shoots, and releases. It
 // answers the indicator and the layout post's answer (null: none posted).
-async function drag(page, from, { grip = false, at, hold = 60, shot = '', releaseMove = false, lost = false, cancel = '' }) {
+async function drag(page, from, { grip = false, at, dwell = '', noop = false, churn, shot = '', releaseMove = false, lost = false, cancel = '' }) {
   const fb = await box(page, row(from) + (grip ? ' .drgrip' : ' .rid'));
   const sx = fb.x + fb.width / 2, sy = fb.y + Math.min(fb.height / 2, 10);
   await page.mouse.move(sx, sy);
+  const noPost = noop || lost || !!cancel;
+  // The drop handler starts its first write synchronously. Watch fetch
+  // through pointerup so an absent response cannot mask an attempted write.
+  const writes = noPost && await page.evaluateHandle(() => {
+    const fetch = window.fetch, posts = [];
+    window.fetch = (url, init) => {
+      if (init?.method === 'POST' && /\/(rail\/layout|label)$/.test(url)) posts.push(url);
+      return fetch(url, init);
+    };
+    return () => { window.fetch = fetch; return posts; };
+  });
   const h0 = await page.evaluate(() => window.__swaps || 0);
   await page.mouse.down();
   const [tx, ty] = await at();
   await page.mouse.move(sx, sy + (ty > sy ? 8 : -8), { steps: 2 });
+  await page.locator('html.rdragging').waitFor({ state: 'attached' });
+  if (churn) await churn();
   await page.mouse.move(tx, ty, { steps: 10 });
-  await page.waitForTimeout(hold);
+  if (dwell) await page.locator(row(dwell) + '.rdkid').waitFor();
+  else if (noop) {
+    const unchanged = await page.locator(row(from)).evaluate(el => wsT('js.rail.drag.unchanged', window.WsRail.fullName(el)));
+    await page.locator('.drhint', { hasText: unchanged }).waitFor();
+  } else await page.locator('.rdrop').waitFor();
   const ind = await indicator(page);
   const styles = await page.evaluate(() => ['#rail', '#rlist', '#r-rail .rs'].map(s => { const c = getComputedStyle(document.querySelector(s)); return [c.touchAction, c.userSelect]; }));
   assert.deepEqual(styles, [['none', 'none'], ['none', 'none'], ['none', 'none']], 'active drag suppresses selection and touch gestures');
   if (shot && shots) await page.screenshot({ path: path.join(shots, shot) });
   const h1 = await page.evaluate(() => window.__swaps || 0);
-  const resp = page.waitForResponse((r) => r.url().endsWith('/rail/layout') && r.request().method() === 'POST', { timeout: 1500 }).then((r) => r.json()).catch(() => null);
+  const resp = !noPost && page.waitForResponse(r => r.url().endsWith('/rail/layout') && r.request().method() === 'POST');
   if (releaseMove) {
     await page.evaluate(() => document.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, pointerType: 'mouse', buttons: 0, clientX: 0, clientY: 0, bubbles: true })));
     assert.deepEqual(await indicator(page), ind, 'release transition keeps the visible target');
   }
-  if (lost) await page.waitForTimeout(180);
+  if (lost) await page.locator('html.rdragging').waitFor({ state: 'detached' });
   if (cancel === 'escape') await page.keyboard.press('Escape');
   if (cancel === 'pointercancel') await page.evaluate(() => document.dispatchEvent(new PointerEvent('pointercancel', { pointerId: 1, pointerType: 'mouse', bubbles: true })));
   await page.mouse.up();
-  const v = await resp;
-  await page.waitForTimeout(250);
-  return { ind, post: v, held: h1 - h0 };
+  await page.locator('html.rdragging').waitFor({ state: 'detached' });
+  if (noPost) {
+    assert.deepEqual(await writes.evaluate(finish => finish()), [], from + ' posts no writes');
+    await writes.dispose();
+  }
+  return { ind, post: resp ? await (await resp).json() : null, held: h1 - h0, beforeRelease: h1 };
 }
 // mid answers a point at frac of row id's height, at its middle x.
 const at = (page, id, frac) => async () => {
@@ -113,6 +141,7 @@ async function main() {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 1000 }, colorScheme: 'dark', locale: 'ko-KR' });
   await ctx.addCookies([{ name: 'ws_dashboard_lang', value: 'ko', url: base }]);
   const page = await ctx.newPage();
+  applyDefaultTimeouts(page);
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(base + '/');
@@ -122,7 +151,7 @@ async function main() {
   // A trackpad's button-up move can precede pointerup; the last line wins.
   let track = await drag(page, 'discuss', { at: at(page, 'cirow', 0.75), releaseMove: true });
   assert.equal(track.post && track.post.applied, true, 'release transition commits');
-  assert.equal(await order(page), `mainlead ${KIDS} cirow discuss sosterm`);
+  await waitForOrder(page, `mainlead ${KIDS} cirow discuss sosterm`);
   await reset(page);
   await watchSwaps(page);
   track = await drag(page, 'discuss', { at: at(page, 'cirow', 0.75), releaseMove: true, lost: true });
@@ -145,7 +174,7 @@ async function main() {
   assert.equal(r.ind.pop, false, 'no session hover card during a drag');
   assert.ok(Math.abs(r.ind.line - (cb.y + cb.height)) <= 2, `down line ${r.ind.line} at cirow's bottom ${cb.y + cb.height}`);
   assert.equal(r.post && r.post.applied, true, 'down drop posted and applied');
-  assert.equal(await order(page), `mainlead ${KIDS} cirow discuss sosterm`, 'down: first lands after the third');
+  await waitForOrder(page, `mainlead ${KIDS} cirow discuss sosterm`, 'down: first lands after the third');
   if (shots) await page.screenshot({ path: path.join(shots, 'after-drop-down.png') });
 
   if (shots) {
@@ -155,6 +184,7 @@ async function main() {
       await page.locator('#settings-close').click();
       await reset(page);
       await drag(page, 'discuss', { at: at(page, 'cirow', 0.75), shot: `drag-line-${theme}.png` });
+      await waitForOrder(page, `mainlead ${KIDS} cirow discuss sosterm`);
     }
   }
 
@@ -164,47 +194,47 @@ async function main() {
   r = await drag(page, 'sosterm', { grip: true, at: at(page, 'discuss', 0.25), shot: 'during-drag-up.png' });
   assert.ok(Math.abs(r.ind.line - db.y) <= 2, `up line ${r.ind.line} at discuss's top ${db.y}`);
   assert.equal(r.post && r.post.applied, true, 'up drop posted and applied');
-  assert.equal(await order(page), `sosterm discuss mainlead ${KIDS} cirow`, 'up: last lands first');
+  await waitForOrder(page, `sosterm discuss mainlead ${KIDS} cirow`, 'up: last lands first');
   if (shots) await page.screenshot({ path: path.join(shots, 'after-drop-up.png') });
 
   // The boundary between two rows (cirow | sosterm) is the line there.
   await reset(page);
   r = await drag(page, 'discuss', { at: async () => { const b = await box(page, row('sosterm')); return [b.x + b.width / 2, b.y + 0.5]; } });
   assert.equal(r.post && r.post.applied, true, 'boundary drop applied');
-  assert.equal(await order(page), `mainlead ${KIDS} cirow discuss sosterm`, 'boundary: lands between cirow and sosterm');
-  // Exercise an actual empty seam beneath the expanded children, rather than
-  // just a boundary pixel that still hits a row.
+  await waitForOrder(page, `mainlead ${KIDS} cirow discuss sosterm`, 'boundary: lands between cirow and sosterm');
+  // A real seam and the empty space below the last row are both root
+  // background. Neither unprefixed source has a label change to make.
   await reset(page);
   await page.addStyleTag({ content: '#r-rail .rkids { margin-bottom: 4px !important }' });
-  r = await drag(page, 'discuss', { at: async () => { const b = await box(page, row('cirow')); return [b.x + b.width / 2, b.y - 2]; } });
-  assert.notEqual(r.ind.line, null, 'gap retains a visible insertion line');
-  assert.equal(r.post && r.post.applied, true, 'gap drop applied');
-  assert.equal(await order(page), `mainlead ${KIDS} discuss cirow sosterm`, 'gap lands after the expanded unit');
-  await reset(page);
-  // Below the last row, in the group's empty space: after the last.
-  r = await drag(page, 'mainlead', { at: async () => { const b = await box(page, row('sosterm')); return [b.x + b.width / 2, b.y + b.height + 6]; } });
-  assert.equal(r.post && r.post.applied, true, 'below-last drop applied');
-  assert.equal(await order(page), `discuss cirow sosterm mainlead ${KIDS}`, 'below the last row: lands last, children along');
+  r = await drag(page, 'discuss', { noop: true, at: async () => { const b = await box(page, row('cirow')); return [b.x + b.width / 2, b.y - 2]; } });
+  assert.equal(r.ind.line, null, 'gap has no insertion line');
+  assert.equal(await order(page), BASELINE, 'gap preserves order');
 
-  // From the row body, not the grip; a drop over the row itself or its
-  // own slot (the row above's lower half) posts nothing.
   await reset(page);
-  r = await drag(page, 'cirow', { at: at(page, 'cirow', 0.3) });
+  // Reserve background inside this section, clear of the next workspace.
+  await page.addStyleTag({ content: '#r-rail .rsessions { padding-bottom: 12px }' });
+  r = await drag(page, 'mainlead', { noop: true, at: async () => { const b = await box(page, row('sosterm')); return [b.x + b.width / 2, b.y + b.height + 6]; } });
+  assert.equal(r.ind.line, null, 'below-last background has no insertion line');
+  assert.equal(await order(page), BASELINE, 'below-last preserves the parent and children in place');
+
+  // Dragging from the body onto itself or its own slot posts nothing.
+  await reset(page);
+  r = await drag(page, 'cirow', { noop: true, at: at(page, 'cirow', 0.3) });
   assert.equal(r.post, null, 'a drop on the row itself posts nothing');
-  r = await drag(page, 'cirow', { at: at(page, 'sosterm', 0.2) });
+  r = await drag(page, 'cirow', { noop: true, at: at(page, 'sosterm', 0.2) });
   assert.equal(r.post, null, 'a drop in its own slot posts nothing');
   assert.equal(await order(page), BASELINE, 'no-op drops leave the order');
   r = await drag(page, 'discuss', { at: at(page, 'cirow', 0.7) });
   assert.equal(r.post && r.post.applied, true, 'body drag applied');
-  assert.equal(await order(page), `mainlead ${KIDS} cirow discuss sosterm`, 'body drag: lands after cirow');
+  await waitForOrder(page, `mainlead ${KIDS} cirow discuss sosterm`, 'body drag: lands after cirow');
 
   // Held still in a valid parent's middle half, the child zone arms.
   await reset(page);
-  r = await drag(page, 'discuss', { at: at(page, 'cirow', 0.5), hold: 900 });
+  r = await drag(page, 'discuss', { at: at(page, 'cirow', 0.5), dwell: 'cirow' });
   assert.equal(r.ind.kid, 'cirow', 'a dwell outlines the parent');
   assert.equal(r.ind.line, null, 'no line while the child zone is armed');
   assert.equal(r.post && r.post.applied, true, 'attach applied');
-  assert.equal(await order(page), `mainlead ${KIDS} cirow [discuss] sosterm`, 'dwell: attaches as a child');
+  await waitForOrder(page, `mainlead ${KIDS} cirow [discuss] sosterm`, 'dwell: attaches as a child');
 
   // A click on a row's body opens it and moves nothing.
   await reset(page);
@@ -212,7 +242,7 @@ async function main() {
   const count = (q) => { if (q.url().endsWith('/rail/layout') && q.method() === 'POST') posted++; };
   page.on('request', count);
   await page.locator(row('cirow') + ' .rid').click();
-  await page.waitForURL(/\/s\/cirow/, { timeout: 5000 });
+  await page.waitForURL(/\/s\/cirow/);
   await showRail(page);
   page.off('request', count);
   assert.equal(posted, 0, 'a click posts no layout op');
@@ -224,10 +254,10 @@ async function main() {
     const grip = i % 2 === 0;
     r = await drag(page, 'discuss', { grip, at: at(page, 'cirow', 0.8) });
     assert.equal(r.post && r.post.applied, true, `round ${i} down applied`);
-    assert.equal(await order(page), `mainlead ${KIDS} cirow discuss sosterm`, `round ${i} down`);
+    await waitForOrder(page, `mainlead ${KIDS} cirow discuss sosterm`, `round ${i} down`);
     r = await drag(page, 'discuss', { grip: !grip, at: at(page, 'mainlead', 0.2) });
     assert.equal(r.post && r.post.applied, true, `round ${i} up applied`);
-    assert.equal(await order(page), BASELINE, `round ${i} up`);
+    await waitForOrder(page, BASELINE, `round ${i} up`);
   }
   // The server agrees with what the page showed.
   await page.goto(base + '/');
@@ -246,7 +276,7 @@ async function layTop(page, ids) {
   for (let k = 1; k < ids.length; k++) await post(page, { op: 'move', rid: ids[k], after: ids[k - 1] });
   await page.reload();
   await showRail(page);
-  await page.waitForTimeout(150);
+  await waitForOrder(page, ids.join(' ').replace('mainlead', `mainlead ${KIDS}`), 'live reset layout');
 }
 
 // watchSwaps counts the rail region's swaps (its data-h changes) in
@@ -267,17 +297,31 @@ async function live(browser) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 1000 }, colorScheme: 'dark', locale: 'ko-KR' });
   await ctx.addCookies([{ name: 'ws_dashboard_lang', value: 'ko', url: base }]);
   const page = await ctx.newPage();
+  applyDefaultTimeouts(page);
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
+  // Wait for actual rail traffic while the button is held. The swap
+  // gate defers DOM updates until the gesture and layout write settle.
+  let frames = 0;
+  page.on('websocket', socket => {
+    if (!new URL(socket.url()).pathname.endsWith('/events')) return;
+    socket.on('framereceived', ({ payload }) => {
+      const { event, data } = JSON.parse(payload);
+      if (event === 'rail-rows' || (event === 'region' && data?.name === 'rail')) frames++;
+    });
+  });
+  const churn = () => {
+    const before = frames;
+    return waitUntil('rail stream update during drag', () => frames > before);
+  };
   await page.goto(base + '/');
   await showRail(page);
   await reset(page);
   await watchSwaps(page);
-  const beforeLost = await page.evaluate(() => window.__swaps);
-  const lost = await drag(page, 'discuss', { at: at(page, 'cirow', 0.75), releaseMove: true, lost: true });
+  const lost = await drag(page, 'discuss', { at: at(page, 'cirow', 0.75), releaseMove: true, lost: true, churn });
   assert.equal(lost.post, null, 'lost release cancels under live churn');
-  await page.waitForTimeout(700);
-  assert.ok(await page.evaluate(() => window.__swaps) > beforeLost, 'fallback releases held rail swaps');
+  await page.waitForFunction(before => window.__swaps > before, lost.beforeRelease);
+  assert.equal(await order(page), BASELINE, 'fallback releases held swaps without moving the row');
   const M = `mainlead ${KIDS}`;
   // Each step aims at a place between two top-level units as the owner
   // sees it, and starts from the order the step before leaves. Steps 1 and
@@ -304,9 +348,10 @@ async function live(browser) {
     }
     const s0 = await page.evaluate(() => window.__swaps);
     const shot = shots && i < 4 ? `live-during-drag-${p.dir}-${i}.png` : '';
-    const r = await drag(page, p.from, { grip: i % 2 === 0, at: at(page, p.to, p.frac), hold: 400, shot });
+    const r = await drag(page, p.from, { grip: i % 2 === 0, at: at(page, p.to, p.frac), churn, shot });
     const s1 = await page.evaluate(() => window.__swaps);
-    await page.waitForTimeout(500);
+    await page.waitForFunction(before => window.__swaps > before, r.beforeRelease);
+    await waitForOrder(page, p.want, 'live drop ' + i);
     const got = await order(page);
     if (shots && i < 4) await page.screenshot({ path: path.join(shots, `live-after-drop-${p.dir}-${i}.png`) });
     swapsDuring += s1 - s0;

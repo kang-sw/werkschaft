@@ -235,11 +235,11 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 .drhint {
   position: fixed; z-index: 47; left: var(--hint-x); top: var(--hint-y);
   transform: translate(min(0px, 100vw - var(--hint-x) - 100% - 8px), min(0px, 100vh - var(--hint-y) - 100% - 8px));
-  width: max-content; max-width: min(344px, 100vw - 16px); box-sizing: border-box; overflow-wrap: anywhere;
+  width: max-content; max-width: min(344px, 100vw - 16px); box-sizing: border-box; overflow-wrap: anywhere; white-space: pre-wrap;
   padding: 4px 8px; border-radius: 6px; background: var(--wb-fg); color: var(--wb-bg);
   font-size: 12px; font-weight: 600; box-shadow: var(--wb-shadow-hi); pointer-events: none;
 }
-.drhint[data-life] {
+.drhint.rplacement, .drhint[data-life] {
   --hint-tone: var(--wb-primary);
   padding: 8px 10px; border-radius: 10px; line-height: 1.45;
   background: color-mix(in srgb, var(--hint-tone) 14%, var(--wb-card)); color: var(--wb-fg);
@@ -289,6 +289,16 @@ dialog.rdeldlg.ws-confirm > .rail-close {
 .rail .rs.kcol + .rkids { display: none; }
 /* Label folders share the list with real ownership units. Cap indentation
    so deep paths still leave room for the leaf and session controls. */
+/* The root action occupies the guide gutter. It must not move the hit rows. */
+.rail .rsessions:has(> .rlabel-root) { position: relative; }
+.rail .rlabel-root {
+  position: absolute; top: 0; left: -31px; width: 26px; height: 26px;
+  display: grid; place-items: center; padding: 0; border: 0; border-radius: 7px;
+  color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 13%, var(--wb-card));
+  font: 700 17px/1 var(--wb-sans); cursor: pointer;
+}
+.rail .rlabel-root:is(:hover, :focus-visible, .rdkid) { background: var(--wb-primary); color: var(--wb-primary-fg); }
+.rail .rlabel-root:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; }
 .rail .rsessions > .rlabel-hidden { display: none; }
 .rail .rsessions > :is(.rlabel-folder, .rs, .rkids) {
   --label-indent: min(calc(var(--label-depth, 0) * 10px), 20%);
