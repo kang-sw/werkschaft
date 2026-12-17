@@ -511,6 +511,19 @@ func TestOpenRouterProbeDebounceAndDelayedPiRotation(t *testing.T) {
 	}
 }
 
+type openRouterEnteredContext struct {
+	context.Context
+	once    sync.Once
+	entered chan struct{}
+}
+
+// Done signals that a coalesced recheck reached its wait on an in-flight probe
+// so the test can release that probe without racing the recheck goroutine.
+func (c *openRouterEnteredContext) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.entered) })
+	return c.Context.Done()
+}
+
 func TestOpenRouterProbeStaleCoalescedRecheckAndSharedMirrorRotation(t *testing.T) {
 	t.Run("coalesced-recheck-revalidates-after-rotation", func(t *testing.T) {
 		f := newKeyedOpenRouterFixture(t)
@@ -564,11 +577,18 @@ func TestOpenRouterProbeStaleCoalescedRecheckAndSharedMirrorRotation(t *testing.
 			err error
 		}
 		resCh := make(chan result, 1)
+		baseCtx, cancelBase := context.WithCancel(context.Background())
+		defer cancelBase()
+		coalescedCtx := &openRouterEnteredContext{Context: baseCtx, entered: make(chan struct{})}
+		var releaseOnce sync.Once
+		releaseShared := func() { releaseOnce.Do(func() { close(sharedRelease) }) }
+		t.Cleanup(releaseShared)
 		go func() {
-			sum, err := f.s.recheckPiOpenRouterProbe(context.Background(), fp1, openRouterProbeTarget{dir: dir, slotID: "a"})
+			sum, err := f.s.recheckPiOpenRouterProbe(coalescedCtx, fp1, openRouterProbeTarget{dir: dir, slotID: "a"})
 			resCh <- result{sum, err}
 		}()
-		close(sharedRelease)
+		wstestutil.WaitSignal(t, "coalesced recheck entered", coalescedCtx.entered)
+		releaseShared()
 		ctx, cancel := wstestutil.WaitContext(t)
 		defer cancel()
 		select {
@@ -867,6 +887,16 @@ func TestOpenRouterProbeLegacyStoreWireCompatibility(t *testing.T) {
 	}
 	s.credentials = legacy
 	d := &Daemon{dir: dir, log: io.Discard, planUsage: s, harnesses: testHarnessTraits(), index: NewIndex(IndexOptions{Dir: dir}), snapshots: &SnapshotCache{}}
+	first := httptest.NewRecorder()
+	d.handlePlanUsage(first, httptest.NewRequest(http.MethodGet, "/rail/usage", nil))
+	if first.Code != http.StatusOK {
+		t.Fatalf("legacy rail status=%d body=%s", first.Code, first.Body.String())
+	}
+	wstestutil.Wait(t, "legacy OpenRouter probe published", func() (bool, string) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.openRouterSnap != nil, "waiting for legacy OpenRouter snapshot"
+	})
 	rec := httptest.NewRecorder()
 	d.handlePlanUsage(rec, httptest.NewRequest(http.MethodGet, "/rail/usage", nil))
 	if rec.Code != http.StatusOK {
@@ -911,6 +941,15 @@ func TestOpenRouterProbeEpochInvalidationAndWarmDiscoveryThrottle(t *testing.T) 
 	if _, ok := openRouterSlotByFP(wire, fp1); !ok {
 		t.Fatalf("initial warm fixture missing fp1: %+v", wire.OpenRouterSlots)
 	}
+	// Warm repeated reads do not rescan disk while the cache epoch is stable.
+	// Measure before any invalidation so no async epoch rediscovery is pending.
+	readsBefore := piSlotProviders.readCount()
+	for i := 0; i < 3; i++ {
+		_, _, _ = f.rail("")
+	}
+	if got := piSlotProviders.readCount(); got != readsBefore {
+		t.Fatalf("warm rail reads performed extra disk reads: %d -> %d", readsBefore, got)
+	}
 	// primeAtEpoch must reject a stale generation.
 	rawSnap, err := wscred.ReadPiSlotSnapshot(dir)
 	if err != nil {
@@ -920,14 +959,6 @@ func TestOpenRouterProbeEpochInvalidationAndWarmDiscoveryThrottle(t *testing.T) 
 	piSlotProviders.invalidate(dir)
 	if piSlotProviders.primeAtEpoch(dir, rawSnap, staleEpoch) {
 		t.Fatal("primeAtEpoch resurrected a snapshot from an invalidated epoch")
-	}
-	// Warm repeated reads do not rescan disk while the cache epoch is stable.
-	readsBefore := piSlotProviders.readCount()
-	for i := 0; i < 3; i++ {
-		_, _, _ = f.rail("")
-	}
-	if got := piSlotProviders.readCount(); got != readsBefore {
-		t.Fatalf("warm rail reads performed extra disk reads: %d -> %d", readsBefore, got)
 	}
 	// External login/logout invalidation changes the epoch and triggers one
 	// fresh discovery read with the rotated key.
