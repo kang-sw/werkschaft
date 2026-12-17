@@ -187,7 +187,7 @@ func TestComposerExecRunsTheLinesAsTheLeadsOwnExecShell(t *testing.T) {
 	// with stdin at EOF (cat returns), and stderr joins the combined bytes.
 	// stdout and stderr reach the combined stream through separate pipes
 	// (execjob.go), so the lines are asserted without cross-stream order.
-	job, err := run("pwd\necho out\necho err 1>&2\ncat\n", 20*time.Second)
+	job, err := run("pwd\necho out\necho err 1>&2\ncat\n", time.Until(wstestutil.WaitDeadline(t)))
 	if err != nil || !job.Terminal() || job.State != "exited" || job.ExitCode == nil || *job.ExitCode != 0 {
 		t.Fatalf("job = %+v, %v", job, err)
 	}
@@ -213,7 +213,7 @@ func TestComposerExecRunsTheLinesAsTheLeadsOwnExecShell(t *testing.T) {
 		t.Fatalf("a finished run handed a receipt itself: %v", runner.hands)
 	}
 	// Big output: the raw combined bytes and the whole retained range.
-	job, err = run("head -c 10000 /dev/zero | tr '\\0' x", 20*time.Second)
+	job, err = run("head -c 10000 /dev/zero | tr '\\0' x", time.Until(wstestutil.WaitDeadline(t)))
 	if err != nil || job.Written != 10000 || len(job.Output) != 10000 || job.Start != 0 {
 		t.Fatalf("big job = written %d output %d start %d, %v", job.Written, len(job.Output), job.Start, err)
 	}
@@ -230,7 +230,7 @@ func TestComposerExecRunsTheLinesAsTheLeadsOwnExecShell(t *testing.T) {
 	if len(wantAll) != 1988895 {
 		t.Fatalf("fixture is %d bytes", len(wantAll))
 	}
-	job, err = run("seq 1 "+strconv.Itoa(lastLine), 20*time.Second)
+	job, err = run("seq 1 "+strconv.Itoa(lastLine), time.Until(wstestutil.WaitDeadline(t)))
 	if err != nil || !job.Terminal() || job.State != "exited" {
 		t.Fatalf("seq job = %+v, %v", job, err)
 	}
@@ -505,7 +505,7 @@ func TestComposerExecutableEnvironment(t *testing.T) {
 			c, runner, _, _, _, _ := openComposerFixture(t, 1)
 			runner.target.Environ = append(runner.target.Environ, "COMPOSER_KEEP=preserved")
 			c.executable = func() (string, error) { return tc.path, tc.err }
-			job, err := c.Launch(context.Background(), make(chan struct{}), wsdashboard.ComposerLaunch{ReplyID: "lead", Gen: 1, Line: `printf '%s|%s' "$WS_MCP_BIN" "$COMPOSER_KEEP"`, Window: 20 * time.Second})
+			job, err := c.Launch(context.Background(), make(chan struct{}), wsdashboard.ComposerLaunch{ReplyID: "lead", Gen: 1, Line: `printf '%s|%s' "$WS_MCP_BIN" "$COMPOSER_KEEP"`, Window: time.Until(wstestutil.WaitDeadline(t))})
 			if err != nil || string(job.Output) != tc.path+"|preserved" {
 				t.Fatalf("output %q, err %v", job.Output, err)
 			}
