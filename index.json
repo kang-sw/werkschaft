@@ -491,7 +491,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-17T05:02:34Z",
         "impl": {
           "branch": "impl/develop/tamer-herbs-flirt"
@@ -500,19 +500,6 @@
     },
     "261217-bug-locks-idle-telemetry-status-and-hello-identity": {
       "registered_at": "2026-12-17T00:55:32Z"
-    },
-    "261217-bug-pirpc-compaction-turn-cut-abort-classification-and-handoff": {
-      "registered_at": "2026-12-17T02:51:03Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-17T03:23:48Z",
-        "impl": {
-          "branch": "impl/develop/elude-kiln-false"
-        }
-      }
     },
     "261217-bug-pirpc-uncatalogued-kimi-fallback-and-dual-compaction": {
       "registered_at": "2026-12-17T02:37:16Z"
