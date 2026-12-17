@@ -575,6 +575,9 @@
     "261217-feat-unify-explore-web-research-mailbox-reporting": {
       "registered_at": "2026-12-17T02:22:53Z"
     },
+    "261217-feat-werkschaft-harness-disable-toggle": {
+      "registered_at": "2026-12-17T03:09:04Z"
+    },
     "261217-fix-ci-test-hygiene-and-flake-stabilization-batch": {
       "registered_at": "2026-12-17T00:18:12Z"
     }
