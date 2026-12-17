@@ -175,9 +175,9 @@ HUD tokens extend them in `wsdashboard/assets/dashboard.css`.
 
 ### Destructive Actions — 1.5s Hold-to-Confirm (`hold-confirm.js`)
 
-- Destructive or unsafe actions (unsafe process stop, archive, close, delete)
-  use `WsHoldConfirm` (`hold-confirm.js`, `DEFAULT_DURATION = 1500ms`) instead
-  of jarring confirmation modals:
+- Unrelated destructive or unsafe actions (such as unsafe process stops and
+  hold-to-confirm menu rows) use `WsHoldConfirm` (`hold-confirm.js`,
+  `DEFAULT_DURATION = 1500ms`) instead of jarring confirmation modals:
   - **Icon buttons (`.rail .drstop.d-stop-unsafe`):** inside-out radial red fill
     (`::before` circle scaling `0 -> 1` via `d-hold-radial`, solid `--wb-fail`
     when `.d-hold-ready`).
@@ -187,6 +187,13 @@ HUD tokens extend them in `wsdashboard/assets/dashboard.css`.
 - Honor `prefers-reduced-motion: reduce` (static translucent fill while holding,
   full opacity when ready), support keyboard `Space`/`Enter`, and cancel cleanly
   on pointer leave, `Escape`, `blur`, or tab visibility change.
+- **Session-rail close and archive exception:**
+  - **Permanent close** (including idle sessions and archived-row trash) uses
+    no hold and always invokes the shared `wsConfirm` modal via `WsRailClose`,
+    showing the target and ordered descendants.
+  - **Archive (hide)** is immediate with target preview (noting attached-child
+    retention) and feedback; child-session archive remains visible but disabled
+    with an accessible reason.
 
 ### Sticky Headers inside Rounded Containers
 
