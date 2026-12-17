@@ -5,8 +5,9 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
-const { assetBundle, pillsMarkup } = require('./composer-meter-fixture.cjs');
-const A = n => fs.readFileSync(path.join(__dirname, '../assets', n), 'utf8');
+const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
+const { option, openModel, closedModel } = require('./model-picker-browser-helpers.cjs');
+const { composerScripts, assetBundle, pillsMarkup } = require('./composer-meter-fixture.cjs');
 const B = assetBundle(), out = process.argv[2] || '/tmp/companion-choice-shots';
 const choices = { harnesses: [
   { harness: 'claude', available: true, harness_switch: true, models: [{ id: 'model-0' }, { id: 'model-1' }, { id: 'model-2', efforts: ['low'] }], efforts: ['low', 'medium', 'high'] },
@@ -19,12 +20,8 @@ const OPTIONS = [
   { value: 'brain', kind: 'alias', target: 'codex.large', harness: 'codex', model: 'target-model', effort: 'high' }
 ];
 const AUTO = { configured: 'auto', harness: 'claude', model: 'model-0', effort: 'high', available: true };
-const perm = A('dashboard-lead-permissions.js');
-const helpers = perm.slice(perm.indexOf('  function leadModelKey('), perm.indexOf('  function leadOptions('));
-const leads = A('dashboard-leads.js');
-const composer = leads.slice(leads.indexOf('  var composerTrigger'), leads.indexOf('  if (typeof onSessionReset', leads.indexOf('  var composerTrigger')));
 const prelude = (compact) => `
-var doc=document,root=document.documentElement,rid="sess1",leadActions=new Set(),supChoices=null,leadEpoch=0,compact=${compact};
+var rid="sess1",leadEpoch=0,compact=${compact};
 var lead={st:{id:rid,lead:true,can_control:true,backend:"claude",model:"model-0",effort:"high",status:"idle",companion_role:"companion-work"}};
 var seq=0,leadFetches=0;
 function $(id){return document.getElementById(id);}
@@ -33,15 +30,12 @@ function rpBtn(cls,text){var el=mk("button",cls,text);el.type="button";return el
 function rpId(){return "field-"+(++seq);}
 function gIcon(n){var svg=document.createElementNS("http://www.w3.org/2000/svg","svg"),use=document.createElementNS(svg.namespaceURI,"use");svg.setAttribute("class","i");use.setAttribute("href","#l-"+(n==="chev"?"chevron-down":n));svg.appendChild(use);return svg;}
 function luIcon(n){return gIcon(n);}
-function permHarness(k){return k;}
-function supHarness(k){return supChoices && supChoices.harnesses.find(h=>h.harness===k);}
 function leadGone(st){return st.status==="closed" || st.status==="handed_off";}
 function leadWorking(){return false;}
 function leadErr(status,txt){return txt || "HTTP "+status;}
 function toast(){}
 function leadFetch(){leadFetches++;}
 function leadDraw(){composerSync(lead.st);}
-function leadChoices(done){fetch("/support/choices").then(r=>r.json()).then(v=>{supChoices=v;done();});}
 function tkFetch(url,_o,done){fetch(url).then(async r=>{var txt=await r.text(),v=null;try{v=JSON.parse(txt);}catch(e){}done(r.status,v,txt);});}
 function railPost(url,body,done){fetch(url,{method:"POST",body:JSON.stringify(body)}).then(async r=>{var txt=await r.text(),v=null;try{v=JSON.parse(txt);}catch(e){}done(r.status,v,txt);});}
 `;
@@ -76,7 +70,8 @@ async function mount(page, theme, compact, ctl) {
   });
   await page.goto('http://selector.test/'); await page.setContent(html(theme, compact));
   await page.evaluate(en => { window.wsT = (k, ...a) => (en[k] || k).replace(/\{(\d+)\}/g, (_, i) => a[i]); }, B.en);
-  await page.addScriptTag({ content: prelude(compact) + helpers + A('dashboard-harness-switch.js') + A('dashboard-lead-hero.js') + A('dashboard-harness-popover.js') + composer });
+  await page.addScriptTag({ content: B.pickerJs });
+  await page.addScriptTag({ content: composerScripts(prelude(compact)) });
   return { posts, reads };
 }
 async function within(loc, w, h) {
@@ -93,6 +88,7 @@ function deferred() { let release; const p = new Promise(r => { release = r; });
     for (const theme of ['dark', 'light']) {
       // --- compact Companion frame ---------------------------------------
       const top = await browser.newPage({ viewport: { width: 320, height: 640 } });
+      applyDefaultTimeouts(top);
       await top.setContent('<iframe style="border:0;width:320px;height:640px;position:fixed;inset:0"></iframe>');
       const page = await (await top.locator('iframe').elementHandle()).contentFrame();
       const errors = []; top.on('pageerror', e => { errors.push(e.message); console.error('PAGE ERROR', e.message); });
@@ -150,8 +146,8 @@ function deferred() { let release; const p = new Promise(r => { release = r; });
       ctl.role = true;
 
       // The harness default is an explicit direct choice, distinct from auto.
-      await page.locator('.lmenu-model-trig').click();
-      await page.locator('[data-model-id=""]').click();
+      await openModel(page);
+      await option(page, '').click();
       await page.waitForFunction(() => lead.st.model === '');
       assert.deepEqual(posts.at(-1).body, { harness: 'claude', model: '', effort: 'high' });
       await page.waitForFunction(() => !document.querySelector('[data-hs-preset][aria-checked="true"]'));
@@ -161,8 +157,8 @@ function deferred() { let release; const p = new Promise(r => { release = r; });
       assert.deepEqual(posts.at(-1).body, { preset: 'auto' });
       await page.waitForFunction(() => document.querySelector('[data-hs-preset="auto"]').getAttribute('aria-checked') === 'true');
       // An effort the model does not take is dropped.
-      await page.locator('.lmenu-model-trig').click();
-      await page.locator('[data-model-id="model-2"]').click();
+      await openModel(page);
+      await option(page, 'model-2').click();
       await page.waitForFunction(() => lead.st.model === 'model-2');
       assert.deepEqual(posts.at(-1).body, { harness: 'claude', model: 'model-2' });
 
@@ -170,15 +166,19 @@ function deferred() { let release; const p = new Promise(r => { release = r; });
       const before = posts.length;
       await preset('brain').click();
       assert.equal(posts.length, before, 'staged, not sent');
-      assert.match(await page.locator('.lmenu-hs-flow').textContent(), /claude → codex · brain → codex\.large/);
+      assert.match(await page.locator('.lmenu-hs-flow').textContent(), /Claude → codex · brain → codex\.large/);
       await page.locator('[data-hs-submit]').click();
       await page.waitForFunction(() => lead.st.backend === 'codex');
       assert.deepEqual(posts.at(-1).body, { preset: 'brain' });
       // A concrete-model harness offers no default row.
       await page.locator('[data-hs-target="werk"]').click();
-      await page.locator('.lmenu-model-trig').click();
-      assert.equal(await page.locator('[data-model-id=""]').count(), 0);
-      await top.keyboard.press('Escape'); await top.keyboard.press('Escape'); await top.keyboard.press('Escape');
+      await openModel(page);
+      assert.equal(await option(page, '').count(), 0);
+      await top.keyboard.press('Escape');
+      await closedModel(page, page.locator('.lmenu-model-trig'));
+      assert.equal(await portal.isVisible(), true);
+      await top.keyboard.press('Escape');
+      assert.equal(await portal.isVisible(), false);
 
       // Auto resolving to another harness than the live one: saved, pending.
       ctl.work = { configured: 'auto', harness: 'claude', model: 'model-0', effort: 'high', available: true };
@@ -186,7 +186,7 @@ function deferred() { let release; const p = new Promise(r => { release = r; });
       if (!(await portal.isVisible())) await trigger.click();
       await page.evaluate(() => composerAdapter.load(() => {}));
       await page.waitForFunction(() => /still runs/.test(document.querySelector('[data-hs-status="1"]').textContent));
-      assert.match(await statusLine.textContent(), /claude · model-0 · high/);
+      assert.match(await statusLine.textContent(), /Claude · model-0 · high/);
       await within(portal, 320, 640);
       await portal.screenshot({ path: path.join(out, 'companion-auto-other-' + theme + '.png') });
       assert.ok(reads.length >= 2, 'the readback reloads after a save');
@@ -194,6 +194,7 @@ function deferred() { let release; const p = new Promise(r => { release = r; });
 
       // --- ordinary main composer ----------------------------------------
       const main = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+      applyDefaultTimeouts(main);
       const mainErrors = []; main.on('pageerror', e => { mainErrors.push(e.message); console.error('PAGE ERROR', e.message); });
       const mctl = { hold: null, status: 200, role: true, work: { ...AUTO } };
       const m = await mount(main, theme, false, mctl);
