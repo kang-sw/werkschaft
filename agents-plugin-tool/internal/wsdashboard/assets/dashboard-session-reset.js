@@ -84,6 +84,10 @@
   // viewport bands, the conversation's scroll follow, and the reveal pass.
   function resetSessionDoc() {
     if (typeof convoFramesReset === "function") convoFramesReset();
+    // The column survives a swap. Release its outgoing owners while the
+    // board is intact, before BoardViewport.reset removes their targets.
+    if (window.wbPanelDiff && window.wbPanelDiff.reset) window.wbPanelDiff.reset();
+    if (window.wbRail && window.wbRail.off) window.wbRail.off();
     if (typeof pauseDocFrames === "function") pauseDocFrames(true);
     q("iframe.doc-frame").forEach(function (f) { f.remove(); });
     if (typeof topicRO !== "undefined" && topicRO) topicRO.disconnect();
