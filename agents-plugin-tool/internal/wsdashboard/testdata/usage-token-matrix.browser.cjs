@@ -147,12 +147,58 @@ async function exerciseOpenRouter(ctx, now, out, errors) {
     assert.equal(await row('example/free').locator('.up-w-share').textContent(), '5.0%');
     assert.deepEqual(tokenRows.at(-1), ['total', '$10.00', '10K', '10', '100.0%']);
     assert.deepEqual(await chart.locator('.up-w-fchip .v').allTextContents(), ['2K']);
+    // Keep a real backward text selection and keyboard focus on a different
+    // model from the active filter. Fresh locators alone would hide replacements.
+    const retained = await row(other).evaluateHandle(group => ({
+      group, table: group.closest('table'), button: group.querySelector('.up-w-select'),
+      cost: group.querySelector('.up-w-cost').firstChild,
+      source: group.querySelector('[data-source="provider_actual"] b').firstChild
+    }));
+    const selectAmount = async () => {
+      await button(other).focus();
+      await retained.evaluate(({ cost }) => document.getSelection().setBaseAndExtent(cost, 5, cost, 1));
+    };
+    const assertRetained = async () => {
+      const state = await row(other).evaluate((group, saved) => {
+        const selection = document.getSelection();
+        return {
+          table: group.closest('table') === saved.table, row: group === saved.group,
+          button: group.querySelector('.up-w-select') === saved.button,
+          focused: document.activeElement === saved.button,
+          cost: saved.cost.nodeType === Node.TEXT_NODE && group.querySelector('.up-w-cost').firstChild === saved.cost,
+          source: saved.source.nodeType === Node.TEXT_NODE &&
+            group.querySelector('[data-source="provider_actual"] b').firstChild === saved.source,
+          anchor: selection.anchorNode === saved.cost && selection.anchorOffset === 5,
+          focus: selection.focusNode === saved.cost && selection.focusOffset === 1,
+          text: selection.toString()
+        };
+      }, retained);
+      assert.deepEqual(state, { table: true, row: true, button: true, focused: true,
+        cost: true, source: true, anchor: true, focus: true, text: '0.50' });
+    };
+    const refresh = async () => {
+      const oldSVG = await chart.locator('.up-w-svg').elementHandle();
+      const response = page.waitForResponse(r => r.url().endsWith('/rail/usage?history=1'));
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      assert.ok((await response).ok());
+      // The response precedes JSON parsing and the chart redraw.
+      await page.waitForFunction(svg => !svg.isConnected && !!document.querySelector('.up-w-chart .up-w-svg'), oldSVG);
+      await oldSVG.dispose();
+    };
+    await selectAmount();
+    await assertRetained();
+    await refresh();
+    await assertRetained();
+    await assertSelection('example/unknown', tokenRows);
+
+    const wide = await chart.locator('.up-w-svg').evaluate(svg => svg.viewBox.baseVal.width);
     await page.setViewportSize({ width: 420, height: 800 });
-    // ResizeObserver redraws the SVG and the model controls together.
-    await page.waitForFunction(() => {
+    await page.waitForFunction(previousWidth => {
       const svg = document.querySelector('.up-w-chart .up-w-svg');
-      return svg && svg.viewBox.baseVal.width === svg.closest('.up-w-cp-body').clientWidth;
-    });
+      return svg && svg.viewBox.baseVal.width !== previousWidth &&
+        svg.viewBox.baseVal.width === svg.closest('.up-w-cp-body').clientWidth;
+    }, wide);
+    await assertRetained();
     await assertSelection('example/unknown', tokenRows);
     await button(deepseek).press('Enter');
     await assertSelection(deepseek, tokenRows);
@@ -165,6 +211,18 @@ async function exerciseOpenRouter(ctx, now, out, errors) {
     await clear.press('Space');
     await assertSelection(null, tokenRows);
     await focus(deepseek);
+
+    // The extra unpriced bucket changes token rank and adds a source, but
+    // the selected cost and the provider-actual value still belong to this row.
+    await selectAmount();
+    await assertRetained();
+    payload.werkHistory.modelBuckets.find(b => b.model === 'example/unknown').model = other;
+    await refresh();
+    assert.equal(await row(other).locator('[data-source="unmatched"]').textContent(), '미산정 2K 토큰');
+    assert.deepEqual((await snapshot())[1], [other, '$0.50', '2.5K', '2', '25.0%']);
+    assert.equal(await row('example/unknown').count(), 0);
+    await assertRetained();
+    await retained.dispose();
 
     await pop.locator('[data-v="telemetry"]').click();
     const pinned = pop.locator('.up-pinned');

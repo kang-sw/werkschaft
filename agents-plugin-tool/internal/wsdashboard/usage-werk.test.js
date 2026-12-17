@@ -208,7 +208,7 @@ async function openRouterCard(t, payload, locale = 'en') {
   t.after(() => pop.close());
   pop.open();
   await flush();
-  return { card: pop.el.querySelector('.up-grp2'), env };
+  return { card: pop.el.querySelector('.up-grp2'), env, pop };
 }
 
 const modelRow = (card, id) => nodes(card, '.up-w-model').find(row => row.getAttribute('data-model') === id);
@@ -319,6 +319,80 @@ test('OpenRouter chart filter isolates an Other member and keeps full-window sha
   assert.equal(table(), tokenTable);
   assert.equal(card.querySelector('.up-w-kpi').textContent, kpi);
   assert.equal(nodes(card, '.up-w-strata-band').length, 5);
+});
+
+test('OpenRouter retains model controls across refresh and filters the latest sorted window', async t => {
+  const now = Date.UTC(2026, 10, 29, 12);
+  const { card, env } = await openRouterCard(t, openRouterPayload(now));
+  const id = 'vendor-b/shared';
+  const table = card.querySelector('.up-w-models');
+  const row = modelRow(card, id), button = row.querySelector('.up-w-select');
+  const clear = card.querySelector('.up-w-clear');
+  const stable = modelRow(card, deepseek), cost = stable.querySelector('.up-w-cost');
+  const source = stable.querySelector('.up-w-sources').querySelector('b');
+  const legend = () => nodes(card, '.up-w-lr').map(el => el.querySelector('.v').textContent);
+  async function refresh(payload) {
+    const svg = card.querySelector('.up-w-svg');
+    env.set(payload);
+    env.doc.events.visibilitychange();
+    await flush();
+    const updated = card.querySelector('.up-w-svg');
+    assert.ok(svg && updated && updated !== svg, 'chart redrawn');
+    assert.equal(card.querySelector('.up-w-models'), table);
+    assert.equal(modelRow(card, id), row);
+    assert.equal(row.querySelector('.up-w-select'), button);
+    assert.equal(env.doc.activeElement, button);
+    assert.equal(modelRow(card, deepseek), stable);
+    assert.equal(stable.querySelector('.up-w-cost'), cost);
+    assert.equal(stable.querySelector('.up-w-sources').querySelector('b'), source);
+  }
+  button.emit('click');
+  await refresh(openRouterPayload(now));
+  assert.deepEqual(legend(), ['$0.50']);
+
+  // Move two buckets to the selected model so it overtakes DeepSeek.
+  const next = openRouterPayload(now);
+  for (const bucket of next.werkHistory.modelBuckets) {
+    if (['vendor-a/shared', 'old/model'].includes(bucket.model)) bucket.model = id;
+    if (bucket.model === 'example/free') bucket.model = 'new/free';
+  }
+  await refresh(next);
+  assert.deepEqual(nodes(table, 'tbody').map(el => el.getAttribute('data-model')),
+    [id, deepseek, 'example/catalog', 'example/unknown', 'new/free']);
+  assert.deepEqual(values(row), ['$5.00', '2.5K', '3', '50.0%']);
+  assert.deepEqual(details(row, 'source'), {
+    provider_actual: 'Provider actual $3.00 · 1.5K tok', legacy: 'Historical spend (source unknown) $2.00 · 1K tok'
+  });
+  assert.equal(button.getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(legend(), ['$5.00']);
+  assert.equal(card.querySelector('.up-w-clear'), clear);
+  clear.emit('click');
+  assert.deepEqual(legend(), ['$5.00', '$4.00', '$1.00', '—', '$0.00']);
+  button.emit('click');
+  assert.deepEqual(legend(), ['$5.00']);
+  assert.deepEqual(values(table.querySelector('tfoot')), ['$10.00', '10K', '10', '100.0%']);
+});
+
+test('OpenRouter falls back to the chart tabs when the focused model disappears and releases the card on close', async t => {
+  const now = Date.UTC(2026, 10, 29, 12);
+  const { card, env, pop } = await openRouterCard(t, openRouterPayload(now));
+  const removed = modelRow(card, deepseek);
+  const button = removed.querySelector('.up-w-select');
+  button.emit('click');
+  assert.equal(env.doc.activeElement, button);
+  const next = openRouterPayload(now);
+  next.werkHistory.modelBuckets = next.werkHistory.modelBuckets.filter(b => b.model !== deepseek);
+  env.set(next);
+  env.doc.events.visibilitychange();
+  await flush();
+  assert.equal(removed.parentNode, null);
+  assert.equal(modelRow(card, deepseek), undefined);
+  assert.equal(env.doc.activeElement, card.querySelector('.up-w-tab'));
+  assert.ok(card.querySelector('.up-w-filter').hidden);
+  assert.equal(nodes(card, '.up-w-lr').length, 5);
+  assert.deepEqual(values(card.querySelector('tfoot')), ['$6.00', '6K', '6', '100.0%']);
+  pop.close();
+  assert.equal(card.children.length, 0);
 });
 
 test('OpenRouter history alone preserves pre-ledger spend without claiming verified coverage', async t => {
