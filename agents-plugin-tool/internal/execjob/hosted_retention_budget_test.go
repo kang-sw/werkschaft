@@ -17,6 +17,24 @@ func retentionBudgetJob(h *Hosted, id, owner string, ended int64) *hostedJob {
 	return j
 }
 
+// Only running jobs are admitted. Apply the same prune that follows a
+// successful terminal save after recording the holder timestamp (or Now).
+func completeRetentionJob(t *testing.T, h *Hosted, id, owner string, started int64, stoppedAt string) *hostedJob {
+	t.Helper()
+	j := &hostedJob{row: HostedJobRow{ID: id, Owner: owner, State: HostedRunning, StartedAt: started}, out: h.rings.NewJob(id), done: make(chan struct{})}
+	if err := h.admit(j); err != nil {
+		t.Fatal(err)
+	}
+	h.rings.Append(j.out, StreamStdout, []byte(id))
+	h.mu.Lock()
+	j.row.State = HostedExited
+	cleanup := h.endAtLocked(j, stoppedAt)
+	h.mu.Unlock()
+	h.finishScriptCleanup(cleanup)
+	h.pruneBeforeAdmit()
+	return j
+}
+
 func assertRetentionIndex(t *testing.T, h *Hosted) {
 	t.Helper()
 	var bytes int64
@@ -32,21 +50,34 @@ func assertRetentionIndex(t *testing.T, h *Hosted) {
 	if h.retention.bytes != bytes || h.retention.finished != finished {
 		t.Fatalf("index bytes/count=%d/%d, want %d/%d", h.retention.bytes, h.retention.finished, bytes, finished)
 	}
-	count := 0
-	for n := h.retention.jobs.head; n != nil; n = n.next {
-		count++
-	}
-	if count != finished {
-		t.Fatalf("global list length %d, want %d", count, finished)
-	}
-	for id, share := range h.retention.owners {
-		count = 0
-		for n := share.jobs.head; n != nil; n = n.next {
+	checkList := func(list retentionList, owner *retentionShare, want int) {
+		t.Helper()
+		count := 0
+		var prev *retentionLink
+		for n := list.head; n != nil; n = n.next {
+			j := n.job
+			if j == nil || h.jobs[j.row.ID] != j || n.prev != prev || (prev != nil && compareRetentionAge(prev.job, j) >= 0) {
+				t.Fatalf("broken or unordered retention list at position %d", count)
+			}
+			if owner == nil && n != &j.retentionGlobal || owner != nil && (n != &j.retentionOwner || j.row.Owner != owner.key) {
+				t.Fatalf("wrong retention link for %s", j.row.ID)
+			}
+			prev = n
 			count++
 		}
-		if count != shares[id] || share.count != count {
-			t.Fatalf("owner %s count=%d/%d, want %d", id, share.count, count, shares[id])
+		if prev != list.tail || count != want {
+			t.Fatalf("retention list length %d, want %d, tail matches=%t", count, want, prev == list.tail)
 		}
+	}
+	checkList(h.retention.jobs, nil, finished)
+	if len(h.retention.owners) != len(shares) {
+		t.Fatalf("indexed %d owners, want %d", len(h.retention.owners), len(shares))
+	}
+	for id, share := range h.retention.owners {
+		if share.count != shares[id] {
+			t.Fatalf("owner %s count=%d, want %d", id, share.count, shares[id])
+		}
+		checkList(share.jobs, share, share.count)
 	}
 	assertRetentionHeap(t, h)
 }
@@ -138,12 +169,8 @@ func TestHostedRetentionBudgetFastPathAndFairCap(t *testing.T) {
 	}
 	h.mu.Unlock()
 	h.forget(dropped, ids, claim)
-	// Admission crosses the actual 10,000-row ceiling, preserving the quiet owner.
-	j := &hostedJob{row: HostedJobRow{ID: "new", Owner: "new", State: HostedExited, EndedAt: now}, out: h.rings.NewJob("new"), done: make(chan struct{})}
-	close(j.done)
-	if err := h.admit(j); err != nil {
-		t.Fatal(err)
-	}
+	// Completion crosses the actual 10,000-row ceiling, preserving the quiet owner.
+	j := completeRetentionJob(t, h, "new", "new", now, "")
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if len(h.jobs) != 10000 || h.jobs["quiet"] == nil || h.jobs["busy-00000"] != nil {
@@ -154,9 +181,8 @@ func TestHostedRetentionBudgetFastPathAndFairCap(t *testing.T) {
 	assertRetentionIndex(t, h)
 }
 
-// retentionCapAdmission fills the real history cap with owners equal shares,
-// interleaved so every owner spans the whole history, then admits one more
-// finished row. It returns the selection visits that admission spent.
+// Fill the cap with interleaved equal shares so every owner spans the
+// history. Measure selection visits for one more admission and completion.
 func retentionCapAdmission(t *testing.T, owners int) uint64 {
 	t.Helper()
 	if HostedMaxHistoryJobs%owners != 0 {
@@ -176,11 +202,7 @@ func retentionCapAdmission(t *testing.T, owners int) uint64 {
 	assertRetentionIndex(t, h)
 	before := h.retention.visits
 	h.mu.Unlock()
-	j := &hostedJob{row: HostedJobRow{ID: "new", Owner: "new", State: HostedExited, EndedAt: now}, out: h.rings.NewJob("new"), done: make(chan struct{})}
-	close(j.done)
-	if err := h.admit(j); err != nil {
-		t.Fatal(err)
-	}
+	completeRetentionJob(t, h, "new", "new", now, "")
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	// Equal shares tie on count; the oldest retained row breaks the tie.
@@ -192,7 +214,7 @@ func retentionCapAdmission(t *testing.T, owners int) uint64 {
 }
 
 // TestHostedRetentionVictimCostIndependentOfOwners: at the 10,000-row cap,
-// one admission's victim selection examines the same bounded number of owners
+// one completion's victim selection examines the same bounded number of owners
 // and rows however many owners share the history, both when owners exceed the
 // floor and when every owner is at or below it (the hard-limit fallback).
 func TestHostedRetentionVictimCostIndependentOfOwners(t *testing.T) {
@@ -204,8 +226,8 @@ func TestHostedRetentionVictimCostIndependentOfOwners(t *testing.T) {
 	}{
 		// Heap top, then floor+1 eligible rows of that owner.
 		{"above floor", []int{20, 400}, 1 + floor + 1},
-		// Floor pass ends at the heap top; the fallback reads one owner and row.
-		{"at floor", []int{1000, 10000}, 1 + 1 + 1},
+		// The heap top rules out protection. Fallback reads the global head.
+		{"at floor", []int{1000, 10000}, 1 + 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, owners := range tc.owners {
@@ -222,8 +244,8 @@ func TestHostedRetentionVictimCostIndependentOfOwners(t *testing.T) {
 
 // TestHostedRetentionGuardedOwnerParksAndRestores: an owner whose guards keep
 // it at the floor is passed over for a smaller owner above the floor, small
-// owners stay protected, the hard limit then takes the largest share's oldest
-// eligible rows, and every passed-over owner returns to the heap.
+// owners stay protected until fallback takes the globally oldest eligible
+// rows, and every passed-over owner returns to the heap.
 func TestHostedRetentionGuardedOwnerParksAndRestores(t *testing.T) {
 	fx := newHostedFixture(t, time.Second)
 	h := fx.h
