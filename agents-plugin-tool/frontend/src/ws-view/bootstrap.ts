@@ -1,3 +1,4 @@
+import { bindContinuity } from "./continuity.ts";
 import { createView, focusDiagram, refreshTheme } from "./compiler.ts";
 import { nextViewNumber, renderErrorReporter } from "./feedback.ts";
 import { evalExpr } from "./dsl.ts";
@@ -39,6 +40,7 @@ export function bootstrapClassicViews(globalObj: WsViewGlobal, doc: Document): V
       onError(e);
     }
   });
+  if (globalObj.wbDocViews) bindContinuity(instances, globalObj.wbDocViews);
   globalObj.WsView = { mount: createView, refreshTheme, focusDiagram, evalExpr };
   return instances;
 }

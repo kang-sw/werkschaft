@@ -9,7 +9,7 @@ import (
 )
 
 func remoteWorkerFeatures(goos string) []string {
-	features := []string{wslockremote.FeatureLaneFallback, wslockremote.FeatureDeadline, wslockremote.FeatureFetchAlways, wslockremote.FeatureWave2aOptions, wslockremote.FeatureHold, wslockremote.FeatureSyncV2, wslockremote.FeatureSyncSftp, wslockremote.FeatureProbe, wslockremote.FeaturePrune, wslockremote.FeatureSyncLazyHash, wslockremote.FeatureSyncFile, wslockremote.FeatureRemoteLinks, wslockremote.FeatureGuard, wslockremote.FeatureFetchFilter, wslockremote.FeatureTransferZstd, wslockremote.FeatureBulkMuxWindow, wslockremote.FeatureTarLazyHash}
+	features := []string{wslockremote.FeatureLaneFallback, wslockremote.FeatureDeadline, wslockremote.FeatureFetchAlways, wslockremote.FeatureWave2aOptions, wslockremote.FeatureHold, wslockremote.FeatureSyncV2, wslockremote.FeatureSyncSftp, wslockremote.FeatureProbe, wslockremote.FeaturePrune, wslockremote.FeatureSyncLazyHash, wslockremote.FeatureSyncFile, wslockremote.FeatureRemoteLinks, wslockremote.FeatureGuard, wslockremote.FeatureGuardWildcards, wslockremote.FeatureFetchFilter, wslockremote.FeatureTransferZstd, wslockremote.FeatureBulkMuxWindow, wslockremote.FeatureTarLazyHash}
 	if goos == "windows" {
 		features = append(features, wslockremote.FeatureMaxCPU)
 	}
@@ -28,8 +28,13 @@ func checkWave2dRemoteFeatures(hello wslockremote.Control, profile wslockremote.
 		}
 		return requireRemoteFeature(hello.Features, wslockremote.FeatureMaxCPU)
 	}
-	if len(start.GuardProcesses) > 0 {
+	if len(start.GuardProcesses) > 0 || len(start.GuardProcessGlobs) > 0 {
 		if err := requireRemoteFeature(hello.Features, wslockremote.FeatureGuard); err != nil {
+			return err
+		}
+	}
+	if len(start.GuardProcessGlobs) > 0 {
+		if err := requireRemoteFeature(hello.Features, wslockremote.FeatureGuardWildcards); err != nil {
 			return err
 		}
 	}

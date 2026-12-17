@@ -830,7 +830,7 @@ test('deleting a bundle or resetting Global scope prunes tierBadges locally and 
   const f = await mountEditor({
     badges: {},
     tierBadges: {a: {small: {mode: 'harness'}}, b: {medium: {mode: 'custom', color: '#2457c5'}}},
-    storedGlobal: {bundles: {a: multi(slots), b: multi(slots)}}
+    storedGlobal: {nodes: {review: {'*': 'b:*'}}, bundles: {a: multi(slots), b: multi(slots)}}
   });
   const s = f.state.scopes.global;
 
@@ -845,10 +845,88 @@ test('deleting a bundle or resetting Global scope prunes tierBadges locally and 
 
   f.card.querySelector('[data-tier-reset="global"]').click();
   await tick();
-  assert.deepEqual(plain(s.tierBadges), {});
+  assert.deepEqual(plain(s.cur), {bundles: {b: multi(slots)}}, 'retained bundle survives route reset');
+  assert.deepEqual(plain(s.tierBadges), {b: {medium: {mode: 'custom', color: '#2457c5'}}}, 'retained bundle keeps its tier badges');
+  assertPainted(slotCellBadge(f, 'b', 2), 'b', {color: '#2457c5'}, 'claude', 'medium');
   req = await saveRouting(f);
-  assert.equal(Object.hasOwn(req, 'tier_badges'), false);
-  assert.deepEqual(plain(f.storedTierBadges()), {});
+  assert.equal(Object.hasOwn(req, 'tier_badges'), false, 'synchronized tier_badges stay omitted on reset save');
+  assert.deepEqual(plain(f.storedTierBadges()), {b: {medium: {mode: 'custom', color: '#2457c5'}}});
+});
+
+test('Global reset keeps retained bundle badges locally after preview and omits synchronized maps with raw fields', async () => {
+  const slots = {small: {harness: 'codex', model: 'm-s'}, medium: {harness: 'claude', model: 'm-m'}};
+  const rawBadges = {m: {text: 'MB', color: '#ABCDEF', futureBadge: 'keep'}};
+  const rawTiers = {m: {
+    small: {mode: 'harness', futureHarness: 'keep'},
+    medium: {mode: 'custom', color: '#ABCDEF', text: 'LG', futureCustom: 1}
+  }};
+  const f = await mountEditor({
+    badges: rawBadges,
+    tierBadges: rawTiers,
+    storedGlobal: {nodes: {review: {'*': 'm:*'}}, bundles: {m: multi(slots)}}
+  });
+  const s = f.state.scopes.global;
+  f.card.querySelector('[data-tier-reset="global"]').click();
+  await tick();
+  assert.deepEqual(plain(s.cur), {bundles: {m: multi(slots)}});
+  assert.deepEqual(plain(s.badges), {m: {text: 'MB', color: '#ABCDEF'}}, 'draft badge map retained');
+  assert.deepEqual(plain(s.tierBadges), {m: {
+    small: {mode: 'harness'},
+    medium: {mode: 'custom', color: '#ABCDEF'}
+  }}, 'draft tier badge map retained');
+  assertPainted(slotCellBadge(f, 'm', 1), 'm', {text: 'MB'}, 'codex', 'small');
+  assertPainted(slotCellBadge(f, 'm', 2), 'm', {text: 'MB', color: '#ABCDEF'}, 'claude', 'medium');
+  const req = await saveRouting(f);
+  assert.equal(f.savePaths[f.savePaths.length - 1], '/api/config/set');
+  assert.deepEqual(req.value, {bundles: {m: multi(slots)}});
+  assert.equal(Object.hasOwn(req, 'badges'), false, 'synchronized badges omitted');
+  assert.equal(Object.hasOwn(req, 'tier_badges'), false, 'synchronized tier_badges omitted');
+  assert.deepEqual(plain(f.storedBadges()), rawBadges, 'server raw badge fields retained');
+  assert.deepEqual(plain(f.storedTierBadges()), rawTiers, 'server raw tier badge fields retained');
+  assert.equal(f.card.querySelector('[data-tier-reset="global"]').disabled, true);
+});
+
+test('Global reset keeps an independently edited badge map and badge-only edits leave Reset disabled', async () => {
+  const slots = {small: {harness: 'codex', model: 'm-s'}, medium: {harness: 'claude', model: 'm-m'}};
+  const f = await mountEditor({
+    badges: {m: {text: 'MB', color: '#2457c5'}},
+    tierBadges: {m: {small: {mode: 'harness'}}},
+    storedGlobal: {nodes: {review: {'*': 'm:*'}}, bundles: {m: multi(slots)}}
+  });
+  const s = f.state.scopes.global;
+  const d = openBundle(f, 'm');
+  change(d.querySelector('.bm-badge-text'), 'M2');
+  await applyBundle(f);
+  assert.equal(f.card.querySelector('[data-tier-reset="global"]').disabled, false, 'route override still enables reset');
+  f.card.querySelector('[data-tier-reset="global"]').click();
+  await tick();
+  assert.deepEqual(plain(s.cur), {bundles: {m: multi(slots)}});
+  assert.deepEqual(plain(s.badges), {m: {text: 'M2', color: '#2457c5'}}, 'edited badge survives reset');
+  assert.deepEqual(plain(s.tierBadges), {m: {small: {mode: 'harness'}}});
+  const req = await saveRouting(f);
+  assert.equal(f.savePaths[f.savePaths.length - 1], '/api/config/set');
+  assert.deepEqual(req.value, {bundles: {m: multi(slots)}});
+  assert.deepEqual(req.badges, {m: {text: 'M2', color: '#2457c5'}}, 'independent dirty badge map sent complete');
+  assert.equal(Object.hasOwn(req, 'tier_badges'), false, 'synchronized tier_badges omitted');
+  assert.deepEqual(plain(f.storedBadges()), {m: {text: 'M2', color: '#2457c5'}});
+  assert.deepEqual(plain(f.storedTierBadges()), {m: {small: {mode: 'harness'}}});
+
+  const only = await mountEditor({badges: {a: {text: 'AA', color: '#2457c5'}}, storedGlobal: {bundles: {a: single()}}});
+  const os = only.state.scopes.global;
+  openBundle(only, 'a');
+  change(modal(only).querySelector('.bm-badge-text'), 'ZZ');
+  await applyBundle(only);
+  const reset = only.card.querySelector('[data-tier-reset="global"]');
+  assert.equal(reset.disabled, true, 'retained bundle with badge edit does not enable reset');
+  assert.equal(reset.title, only.win.wsT('js.settings.tier_routing.reset_all.none'));
+  assert.equal(only.card.querySelector('.tr-save').disabled, false, 'badge-only edit enables Save');
+  reset.click();
+  await tick();
+  assert.deepEqual(plain(os.badges), {a: {text: 'ZZ', color: '#2457c5'}});
+  assert.equal(os.undo.length, 1, 'disabled reset click adds no undo');
+  const save = await saveRouting(only);
+  assert.deepEqual(save.value, {bundles: {a: single()}});
+  assert.deepEqual(save.badges, {a: {text: 'ZZ', color: '#2457c5'}});
 });
 
 test('routing-only model edit and rename with uppercase #ABCDEF colors and future fields omit badges and tier_badges', async () => {
@@ -1229,10 +1307,10 @@ test('100 unrelated pointer edits cap undo at 50, reuse badge/slot maps by ident
   f.card.querySelector('[data-tier-reset="global"]').click();
   await tick();
   assert.equal(s.undo.length, 50);
-  assert.equal(s.cur, null);
+  assert.deepEqual(plain(s.cur), {bundles: {m: multi(slots), other: multi(slots)}}, 'routes clear, retained bundles stay');
   assert.equal(s.pendingRename, null);
-  assert.deepEqual(plain(s.badges), {});
-  assert.deepEqual(plain(s.tierBadges), {});
+  assert.equal(s.badges, preResetBadges, 'retained bundle badges keep identity');
+  assert.equal(s.tierBadges, preResetTiers, 'retained tier badges keep identity');
   assert.equal(s.undo[49].badges, preResetBadges, 'reset snapshot retains pre-reset badges');
   assert.equal(s.undo[49].tierBadges, preResetTiers, 'reset snapshot retains pre-reset tierBadges');
 

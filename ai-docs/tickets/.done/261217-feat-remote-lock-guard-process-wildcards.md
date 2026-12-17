@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 56471cb34a0f9ece
 sage-review-design-reviewed: 56471cb34a0f9ece
+completed: 2026-12-18
 ---
 
 # Remote Lock Guard Process Wildcard Matching and Capability-Negotiation Gate
@@ -141,3 +142,38 @@ Implement the reconciled decisions above together. No implementation phase has a
      - `go -C agents-plugin-tool test -count=1 ./internal/wstestutil -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards'`
      - `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`
      - `python3 -m unittest discover agents-plugin-wsflow/tests`
+
+### Result (30071746b579) - 2026-12-18
+
+- Added opt-in `guard_process_globs` to remote lock profiles, start controls
+  and detached prune. The matcher checks literal `guard_processes` first,
+  then case-insensitive globs in configured order, and reports the original
+  entry. Both lists share the 128-entry limit. Only globs undergo pattern
+  and catch-all validation after trailing `.exe` normalization.
+- Kept T0 compatibility and protocol 1. Nonempty glob lists require both
+  `guard_processes` and `guard_wildcards` before start or guarded mutation.
+  Legacy metacharacters stay literal. Mixed-version fixtures verify old
+  strict writers refuse a whole map containing the new field, unrelated
+  writes preserve it, and new readers recover the original lists.
+- Covered run, probe, hold, watcher, snapshot and same-binary detached
+  prune. Watcher errors produce notices and polling continues until a
+  match. A guarded prune leaves the workspace and markers unchanged.
+  Updated settings help, all 11 locales, the setup resource and its
+  generated hash, and the MCP manual.
+- All five planned Go filters passed (including subtests, 453 in
+  wslockremote, 307 in cmd/ws-mcp, 2 in wsconfig, 100 in mcp and 4 in
+  wstestutil including both static guards). Focused watcher race checks
+  (9), wsi18n (2) and wspackage (1) passed. No Go skips or warnings.
+  Cross-compiled the cmd/ws-mcp tests for Windows and Linux amd64 on
+  macOS. Heavy checks used the lead-approved local locked fallback
+  because the w5090 profile was unavailable.
+- Package asset generation check, all locale checks, shipped-surface
+  checks (11) and `git diff --check` passed. The wsflow Python suite ran
+  256 tests with 5 expected platform or opt-in skips, 0 failures and
+  0 warnings.
+- Lead R1 `pre_review: full` CLEAR across `df8d53ab7495..30071746b579`
+  (`127cbca1-01-findings.md`). All four lenses covered the 29 changed
+  files with 0 Critical and 0 Important findings. The lead deferred three
+  Minor items, G01 (settings copy scope, `config_registry.go:642`),
+  G02 (Windows-only PID exclusion qualification, `ws-mcp.md:3283`)
+  and G03 (shared case table, `lock_remote_guard_runtime_test.go:99`).

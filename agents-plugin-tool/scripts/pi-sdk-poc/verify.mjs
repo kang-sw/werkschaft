@@ -15,6 +15,7 @@ import { waitUntil } from "../../internal/wstestutil/js/testwait.mjs";
 import resolveCommand from "./resolve-command.cjs";
 import { verifyModels } from "./verify-models.mjs";
 import { verifyDegeneration } from "./verify-degeneration.mjs";
+import { SessionModels, stampUsageEvent } from "./model-metadata.mjs";
 
 // Run the Windows search algorithm against a case-insensitive file fixture
 // on every build machine. No process state changes or host PATH probes.
@@ -43,6 +44,83 @@ function checkLookup() {
   console.log("PASS Windows resolver fixtures (simulated filesystem)");
 }
 checkLookup();
+
+function checkUsageBridge() {
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  const models = new SessionModels({ getAllModels: () => [] });
+  models.active = { id: "fixture/provisional", provider: "openrouter" };
+  const cost = { input: 1, output: 2, cacheRead: 3, cacheWrite: 4, total: 0.00001126, totalFromProvider: true };
+  const message = {
+    role: "assistant", provider: "openrouter", model: models.active.id, responseId: "gen-1",
+    timestamp: 1700000000123, usage: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4, totalTokens: 10, cost },
+  };
+  const event = { type: "message_end", message };
+  const stamped = stampUsageEvent(event);
+  assert.match(stamped.wsUsageID, uuid);
+  assert.ok(Number.isSafeInteger(stamped.wsObservedAt));
+  assert.deepEqual(Object.keys(stamped).sort(), ["message", "type", "wsObservedAt", "wsUsageID"]);
+  assert.equal(stamped.message, message);
+  assert.equal(message.responseId, "gen-1");
+  assert.equal(message.timestamp, 1700000000123);
+  assert.ok(!("wsUsageID" in event) && !("wsObservedAt" in event));
+  assert.ok(!("wsUsageID" in message) && !("wsObservedAt" in message));
+  const again = stampUsageEvent({ type: "message_end", message });
+  assert.equal(again.wsUsageID, stamped.wsUsageID);
+  assert.equal(again.wsObservedAt, stamped.wsObservedAt);
+  const other = stampUsageEvent({ type: "message_end", message: { ...message } });
+  assert.notEqual(other.wsUsageID, stamped.wsUsageID);
+
+  const projected = models.filterUsage(stamped);
+  assert.deepEqual(projected.message.usage.cost, { total: 0.00001126, totalFromProvider: true });
+  assert.equal(projected.wsUsageID, stamped.wsUsageID);
+  assert.equal(projected.message.responseId, "gen-1");
+  assert.equal(projected.message.timestamp, 1700000000123);
+  const projectCost = value => {
+    const result = models.filterUsage({
+      type: "message_end",
+      message: { role: "assistant", provider: "openrouter", model: models.active.id, usage: { cost: value } },
+    });
+    return JSON.parse(JSON.stringify(result.message.usage));
+  };
+  assert.deepEqual(projectCost({ ...cost, total: 0 }).cost, { total: 0, totalFromProvider: true });
+  for (const value of [
+    { ...cost, total: 0.5, totalFromProvider: false },
+    { ...cost, total: -1 },
+    { ...cost, total: Number.NaN },
+    { ...cost, total: Number.POSITIVE_INFINITY },
+    { ...cost, totalFromProvider: "true" },
+    { ...cost, totalFromProvider: undefined },
+  ]) assert.ok(!("cost" in projectCost(value)));
+
+  const result = { summary: "s", usage: { cost: { ...cost } } };
+  const compacted = stampUsageEvent({ type: "compaction_end", reason: "manual", result });
+  assert.match(compacted.wsUsageID, uuid);
+  assert.equal(compacted.result, result);
+  assert.ok(!("wsUsageID" in result));
+  const compactedAgain = stampUsageEvent({ type: "compaction_end", reason: "auto", result });
+  assert.equal(compactedAgain.wsUsageID, compacted.wsUsageID);
+  assert.equal(compactedAgain.wsObservedAt, compacted.wsObservedAt);
+  const plain = { type: "message_end", message: { role: "assistant", content: [] } };
+  assert.equal(stampUsageEvent(plain), plain);
+
+  const cold = new SessionModels({ getAllModels: () => [] });
+  cold.active = { id: "fixture/cold", provider: "openrouter" };
+  const storedBilledCost = { ...cost };
+  const storedEstimateCost = { ...cost, total: 0.9, totalFromProvider: false };
+  cold.restoreUsage([
+    { type: "message", message: { role: "assistant", provider: "openrouter", model: "fixture/cold", usage: { cost: storedBilledCost } } },
+    { type: "message", message: { role: "assistant", provider: "openrouter", model: "fixture/cold", usage: { cost: storedEstimateCost } } },
+  ]);
+  const coldEvent = cold.filterUsage({ type: "response", command: "get_messages", data: { messages: [
+    { role: "assistant", provider: "openrouter", model: "fixture/cold", usage: { cost: storedBilledCost } },
+    { role: "assistant", provider: "openrouter", model: "fixture/cold", usage: { cost: storedEstimateCost } },
+  ] } });
+  assert.deepEqual(coldEvent.data.messages.map(m => m.usage.cost), [
+    { total: 0.00001126, totalFromProvider: true }, undefined,
+  ]);
+  console.log("PASS bridge usage stamps, WeakMap identity and provisional provider-cost projection");
+}
+checkUsageBridge();
 
 const root = resolve(import.meta.dirname, "../..");
 const dist = join(root, "dist/pi-sdk-poc");
@@ -284,6 +362,14 @@ function checkTurn(slot, events) {
     assert.ok(end?.result && !end.isError, "Failed " + name);
   }
   assert.equal(slot.calls, 1);
+  for (const event of events) {
+    const source = event.type === "message_end" && event.message?.role === "assistant" ? event.message :
+      event.type === "compaction_end" ? event.result : undefined;
+    if (!source?.usage) continue;
+    assert.match(event.wsUsageID, /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+    assert.ok(Number.isSafeInteger(event.wsObservedAt));
+    assert.ok(!("wsUsageID" in source) && !("wsObservedAt" in source));
+  }
   assert.equal(fs.readFileSync(join(slot.cwd, "out.txt"), "utf8"), "output-" + slot.tag);
   const result = name => slot.results.find(r => r.toolName === name).content[0].text;
   assert.equal(result("read").trim(), "input-" + slot.tag);

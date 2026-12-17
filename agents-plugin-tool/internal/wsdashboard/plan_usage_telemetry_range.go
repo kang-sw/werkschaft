@@ -56,6 +56,7 @@ func (s *planUsageStore) telemetryRange(ctx context.Context, startMs, endMs int6
 		b.CacheReadTokens += row.CacheReadTokens
 		b.CacheWriteTokens += row.CacheWriteTokens
 		b.Turns += row.Turns
+		b.Attribution.Add(row.Attribution)
 		aggregates[key] = b
 	}
 	for _, row := range rows {
@@ -64,7 +65,7 @@ func (s *planUsageStore) telemetryRange(ctx context.Context, startMs, endMs int6
 	for _, t := range pending {
 		if !persisted[t.EventID] {
 			persisted[t.EventID] = true
-			add(wsmeta.SessionTokenUsageRangeRow{Harness: t.Harness, AccountKey: t.AccountKey, Model: t.Model,
+			add(wsmeta.SessionTokenUsageRangeRow{Attribution: t.Attribution, Harness: t.Harness, AccountKey: t.AccountKey, Model: t.Model,
 				InputTokens: t.InputTokens, OutputTokens: t.OutputTokens, CacheReadTokens: t.CacheReadTokens, CacheWriteTokens: t.CacheWriteTokens, Turns: t.Turns})
 		}
 	}

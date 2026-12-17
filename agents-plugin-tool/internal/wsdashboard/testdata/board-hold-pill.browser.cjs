@@ -53,12 +53,19 @@ const report = {cases: [], screenshots: [], errors: []};
       const label = page.locator('.wb-oq-top .oq-updates');
       assert.equal(await page.locator('.board-viewed-pending').count(), 0, 'removed bottom bar never mounts');
       // One genuinely answered and one open item above the reading window.
-      await page.locator('.opt[data-opt]').first().click();
+      // T01 later exercises a read hold. Keep the unsent answer in T02 so
+      // the home arrow can apply T01 without discarding a draft.
+      const answer = page.locator('section[data-topic="T02"] .opt[data-opt]').first();
+      await answer.click();
+      assert.equal(await answer.getAttribute('aria-pressed'), 'true');
       async function scrollToTopic(name) {
-        await page.evaluate(name => {
+        const selected = await page.evaluate(({name, documentMode}) => {
           const s = window.__holdScroller(), n = document.querySelector(`section.topic[data-topic="${name}"]`);
+          const ok = documentMode ? window.WsBoardAnchor.select(n, {still: true}) : true;
           s.scrollTop += n.getBoundingClientRect().top - (s === document.scrollingElement ? 0 : s.getBoundingClientRect().top) - 120;
-        }, name);
+          return ok;
+        }, {name, documentMode});
+        if (documentMode) assert.equal(selected, true, `${id} scrollToTopic(${name}) selects current card`);
         await page.waitForFunction(() => window.__holdScroller().scrollTop > 4);
         await frames(20);
         await page.evaluate(() => window.wbPill.update());
@@ -166,7 +173,7 @@ const report = {cases: [], screenshots: [], errors: []};
       assert.equal(style.animation, 'none');
       assert.equal(style.duration, '0s');
       assert(await page.locator('section[data-topic="T04"] iframe.doc-frame').count() > 0, 'the static mount check includes a real hydrated panel');
-      assert.equal(await page.locator('.board-hold-nudge').first().evaluate(n => getComputedStyle(n).animationName), reduced ? 'none' : 'board-hold-nudge');
+      assert.equal(await page.locator('.board-hold-nudge .board-hold-tag').first().evaluate(n => getComputedStyle(n).animationName), reduced ? 'none' : 'board-hold-nudge');
       const mounts = await page.evaluate(() => window.__hold.mounts);
       await frames(24);
       assert.equal(await page.evaluate(() => window.__hold.mounts), mounts, 'static viewport has zero iframe mount churn');
@@ -191,7 +198,7 @@ const report = {cases: [], screenshots: [], errors: []};
       } else {
         assert.equal(homeWrites.length, 0, 'no keep compensation writer during document home navigation');
         assert(homeScrolls.length >= 1 && homeScrolls.every(s => s.args[0].top === 0), 'the navigation owner targets absolute zero');
-        assert.equal(homeScrolls[0].args[0].behavior, 'auto', 'the reduced-motion document scroll uses auto behavior');
+        assert.equal(homeScrolls[0].args[0].behavior, 'instant', 'the reduced-motion document scroll uses instant behavior');
       }
       // The home arrow hides at idle top once pending clears.
       await capture('after-click', {upd: 0, open: 0, ans: 0});
@@ -215,6 +222,7 @@ const report = {cases: [], screenshots: [], errors: []};
       await pill.locator('.oq-arr').click();
       await page.waitForFunction(() => window.wbPill.pending === 0);
       assert.equal(await page.locator('[data-board-held]').count(), 0, 'home arrow click releases held top topic');
+      assert.equal(await answer.getAttribute('aria-pressed'), 'true', 'home preserves the unrelated T02 draft');
       // Leaving a held card via board navigation releases its staged update automatically (03466dd2e).
       await scrollToTopic('T04');
       await update('T04');

@@ -604,7 +604,16 @@ func (c *conv) emitTokenUsages(seq uint64, deltas []TokenUsageDelta) {
 			norm.ParentID = c.rec.Parent.ReplyID
 		}
 		norm.RootReplyID = c.tokenUsageRootReplyID()
-		if seq > 0 {
+		sourceEventUsage := c.r.lifecycleOrDefault(norm.Harness).SourceEventTokenUsage
+		norm.SourceEventTokenUsage = sourceEventUsage
+		if sourceEventUsage {
+			// Source-event identity prefers the mapper's provider+responseId
+			// or SDK wsUsageID. Fall back to holder sequence; an unstamped
+			// seq-0 legacy delivery must not mint a process-local counter.
+			if norm.EventID == "" && seq > 0 {
+				norm.EventID = fmt.Sprintf("%s:%s:%d:%d", c.rec.ReplyID, c.rec.HolderID, seq, i)
+			}
+		} else if seq > 0 {
 			norm.EventID = fmt.Sprintf("%s:%s:%d:%d", c.rec.ReplyID, c.rec.HolderID, seq, i)
 		} else {
 			norm.EventID = fmt.Sprintf("%s:d:%d:%d", c.rec.ReplyID, norm.At.UnixMilli(), tokenUsageDeliveryCounter.Add(1))

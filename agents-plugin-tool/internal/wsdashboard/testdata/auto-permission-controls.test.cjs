@@ -12,20 +12,26 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const { readAssetSource } = require('./asset-source.cjs');
 const { region, sessMaker, gone, connected, supHarness, tierPicker, rail, Node, shown, byCls, plain, LEVELS, choices } = require('./permission-controls-fixture.cjs');
+const { installModelPicker } = require('./model-picker-fixture.cjs');
+class FakeInputElement { static [Symbol.hasInstance](obj) { return !!obj && obj.tagName === 'INPUT'; } }
 
 function world() {
   const fetches = [], posts = [], events = [];
   const body = new Node('body');
+  const doc = { body, activeElement: null, hidden: false, documentElement: new Node('html') };
+  body.ownerDocument = doc;
+  doc.documentElement.ownerDocument = doc;
   const ctx = {
-    mk: (tag, cls, text) => new Node(tag, cls, text),
+    doc, document: doc,
+    mk: (tag, cls, text) => { const n = new Node(tag, cls, text); n.ownerDocument = doc; return n; },
     wsT: (k, ...a) => a.length ? k + '(' + a.join(',') + ')' : k,
     wsTn: (k, n) => k + '#' + n,
-    rpPop: () => { const n = new Node('div', 'rpop'); n.hidden = true; return n; },
-    rpBtn: (cls, text) => new Node('button', cls, text),
+    rpPop: () => { const n = new Node('div', 'rpop'); n.ownerDocument = doc; n.hidden = true; return n; },
+    rpBtn: (cls, text) => { const n = new Node('button', cls, text); n.ownerDocument = doc; return n; },
     rpId: (() => { let i = 0; return () => 'id' + ++i; })(),
-    gIcon: () => new Node('svg', 'i'),
-    luIcon: () => new Node('svg', 'i'),
-    doc: { body }, supChoices: null,
+    gIcon: () => { const n = new Node('svg', 'i'); n.ownerDocument = doc; return n; },
+    luIcon: () => { const n = new Node('svg', 'i'); n.ownerDocument = doc; return n; },
+    supChoices: null,
     tkFetch: (route, opt, done) => fetches.push({ route, done }),
     railPost: (route, b, done, timeout) => posts.push({ route, body: plain(b), done, timeout }),
     localStorage: { getItem: () => null, setItem() {} },
@@ -38,6 +44,7 @@ function world() {
   };
   ctx.rpLive = (p, gen) => p.live !== false && p.gen === gen;
   vm.createContext(ctx);
+  installModelPicker(ctx, { classes: { Node: Node, Element: Node, HTMLInputElement: FakeInputElement } });
   vm.runInContext(rail, ctx);
   ctx.WsRail = ctx.window.WsRail;
   vm.runInContext(supHarness + tierPicker + region[0] + sessMaker[0] + gone[0] + connected[0], ctx);

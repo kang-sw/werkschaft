@@ -7,6 +7,10 @@
 .oq-pill[hidden], .oq-seg[hidden], .oq-updates[hidden] { display: none; }
 .oq-wrap.wb-oq-top .oq-pill { top: 0; }
 .oq-wrap.wb-oq-bot .oq-pill { bottom: 0; }
+.oq-unread { position: absolute; bottom: 0; left: 50%; translate: -50% 0; pointer-events: auto; height: 28px; padding: 0 12px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); color: var(--wb-fg); box-shadow: var(--wb-shadow-hi); font: 700 12.5px/1 var(--wb-sans); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
+.oq-pill:not([hidden]) + .oq-unread { bottom: 34px; }
+.oq-unread:hover { background: color-mix(in srgb, var(--wb-primary) 22%, var(--wb-card)); }
+.oq-unread:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
 /* one inset capsule per state (pill.js): open, answered, answered with a note */
 .oq-arr { color: var(--wb-muted-fg); }
 button.oq-arr { flex: none; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: transparent; font: inherit; font-size: 18px; font-weight: 400; line-height: 1; cursor: pointer; transition: color .2s, background-color .2s; }

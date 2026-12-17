@@ -583,6 +583,7 @@ test('rpSessMake uses hold-confirm for unsafe stop, archive hide, and close (no 
     leadRows: () => ({
       model: { focus: () => {} },
       effort: {},
+      picker: { close: () => {}, dispose: () => {}, refresh: () => {}, open: () => {} },
       set: () => {},
       own: () => {},
       inline: () => {},

@@ -4,7 +4,8 @@ const { mkdirSync } = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
-const { roster, total, quotaFixture, tokenFixture, telemetrySlots, pricedHistory } = require('./usage-token-fixture.cjs');
+const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
+const { costFixture, assertVisibleCosts, slotIDs, roster, total, quotaFixture, tokenFixture, telemetrySlots, pricedHistory } = require('./usage-token-fixture.cjs');
 const { exerciseHeatmap } = require('./usage-heatmap.browser.cjs');
 const { exerciseTelemetry } = require('./usage-telemetry.browser.cjs');
 const [base] = process.argv.slice(2);
@@ -52,6 +53,7 @@ async function captureReference(browser, mode, width, out) {
       colorScheme: 'dark',
       extraHTTPHeaders: { 'Accept-Language': 'ko-KR,ko;q=0.9' },
     });
+    applyDefaultTimeouts(ctx);
     await ctx.addCookies([{ name: 'ws_dashboard_lang', value: 'ko', url: base }]);
     const page = await ctx.newPage();
     const errors = [];
@@ -186,7 +188,7 @@ async function captureReference(browser, mode, width, out) {
     await lockQuotaPin();
     await select('heatmap');
     await page.keyboard.press('Escape');
-    await pop.waitFor({ state: 'hidden', timeout: 2000 });
+    await pop.waitFor({ state: 'hidden' });
     await page.locator('.usage-toggle').click();
     await select('telemetry');
     assert.equal(await pinned.locator('.up-tv-d-bar').count(), 7);
@@ -282,6 +284,7 @@ async function captureReference(browser, mode, width, out) {
     assert.match(await settingsFrame.getAttribute('src'), /\/settings\?section=account/);
     for (const lang of ['en', 'ko']) for (const theme of ['dark', 'light']) {
       const pricingCtx = await browser.newContext({ viewport: { width: 1096, height: 1000 }, locale: lang, colorScheme: theme });
+      applyDefaultTimeouts(pricingCtx);
       await pricingCtx.addCookies([{ name: 'ws_dashboard_lang', value: lang, url: base }]);
       const pricingPage = await pricingCtx.newPage();
       pricingPage.on('pageerror', e => errors.push(e.message));
@@ -351,6 +354,46 @@ async function captureReference(browser, mode, width, out) {
       }
       await pricingCtx.close();
     }
+    // The Pi slot has both reported sources and no catalog or unmatched tokens.
+    const costs = await ctx.newPage();
+    costs.on('pageerror', e => errors.push(e.message));
+    const { tokenMatrix } = costFixture(now);
+    await costs.route('**/rail/usage*', route => route.fulfill({ json: { entries: [], tokenMatrix } }));
+    const queries = [];
+    await costs.route('**/rail/usage/telemetry?*', route => {
+      queries.push(Object.fromEntries(new URL(route.request().url()).searchParams));
+      const pi = tokenMatrix.harnesses['pi-rpc'].rolling['7d'];
+      return route.fulfill({ json: { startMs: pi.startMs, endMs: pi.endMs, pricing: tokenMatrix.pricing,
+        harnesses: { 'pi-rpc': pi } } });
+    });
+    await costs.goto(base + '/s/livesession');
+    await costs.locator('.usage-toggle').click();
+    const costPop = costs.locator('.usage-pop');
+    await costPop.locator('[data-v="telemetry"]').click();
+    const controls = costPop.locator('.up-pinned');
+    await controls.locator('[data-range="7d"]').click();
+    for (const width of [1000, 420]) {
+      await costs.setViewportSize({ width: width + 16, height: 1000 });
+      await assertNoHorizontalOverflow(costs, 'cost sources', width);
+      await costs.mouse.move(0, 0);
+      await assertVisibleCosts(controls);
+      assert.equal(await controls.locator('.d-price-coverage').innerText(), '60.0%');
+      if (out) await costPop.screenshot({ path: path.join(out, 'telemetry-cost-sources-' + width + '.png') });
+    }
+    await controls.locator('[data-range="3h"]').click();
+    assert.equal(await controls.locator('.d-price-value').innerText(), '$0.00');
+    assert.equal(await controls.locator('.d-price-coverage').innerText(), '—');
+    await controls.locator('[data-range="7d"]').click();
+    const slot = controls.locator('select.up-tv-d-slot');
+    await slot.selectOption(slotIDs.pi);
+    await controls.locator('.up-tv-d-status[data-state="ready"]').waitFor();
+    assert.deepEqual(queries, [{ preset: '7d', slot: slotIDs.pi }]);
+    assert.equal(await controls.locator('.d-price-value').innerText(), '$0.025011261234');
+    assert.deepEqual(await controls.locator('.d-price-rate').allInnerTexts(), ['33.3%', '66.6%', '0.0%', '0.0%']);
+    await slot.selectOption('');
+    await costs.mouse.move(0, 0);
+    await assertVisibleCosts(controls);
+    await costs.close();
     await exerciseHeatmap(ctx, base, out);
     assert.deepEqual(errors, []);
     console.log('PASS: five exclusive usage modes, quota lock and Escape, matrix expansion, heatmap hover and pin, telemetry controls, and 1000/720/420px layout');

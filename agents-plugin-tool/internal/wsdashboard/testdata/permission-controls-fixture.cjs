@@ -32,12 +32,60 @@ const supHarness = source.match(/\n  function supHarness\(name\) \{[\s\S]*?\n  \
 const tierPicker = readAssetSource('wsdashboard', 'dashboard-tier-picker.js');
 const rail = readAssetSource('wsdashboard', 'rail.js');
 
+function matchPart(el, sel) {
+  if (!el || el.nodeType !== 1) return false;
+  let s = sel.trim();
+  if (!s) return false;
+  if (s.endsWith(':disabled')) { if (!el.disabled) return false; s = s.slice(0, -':disabled'.length).trim(); }
+  if (!s) return true;
+  const tag = /^[a-zA-Z][a-zA-Z0-9-]*/.exec(s);
+  if (tag) { if (el.tagName !== tag[0].toUpperCase()) return false; s = s.slice(tag[0].length); }
+  for (const m of s.matchAll(/#([\w-]+)/g)) if (el.id !== m[1]) return false;
+  s = s.replace(/#[\w-]+/g, '');
+  for (const m of s.matchAll(/\.([\w-]+)/g)) if (!el.classList.contains(m[1])) return false;
+  s = s.replace(/\.[\w-]+/g, '');
+  for (const m of s.matchAll(/\[([\w-]+)(?:=(?:"([^"]*)"|'([^']*)'|([^\]]*)))?\]/g)) {
+    const name = m[1], expected = m[2] !== undefined ? m[2] : (m[3] !== undefined ? m[3] : m[4]);
+    if (el.getAttribute(name) === null) return false;
+    if (expected !== undefined && el.getAttribute(name) !== expected) return false;
+  }
+  s = s.replace(/\[[^\]]*\]/g, '');
+  return s.trim() === '';
+}
+function matchesSel(el, selector) {
+  return String(selector).split(',').some((part) => {
+    const tokens = part.trim().split(/\s+/).filter(Boolean);
+    if (!tokens.length) return false;
+    if (!matchPart(el, tokens[tokens.length - 1])) return false;
+    let cur = el.parentNode;
+    for (let i = tokens.length - 2; i >= 0; i--) {
+      while (cur && !matchPart(cur, tokens[i])) cur = cur.parentNode;
+      if (!cur) return false;
+      cur = cur.parentNode;
+    }
+    return true;
+  });
+}
+
 class Node {
   constructor(tag, cls, text) {
-    this.tag = tag; this.cls = cls || ''; this.children = []; this.parentNode = null;
-    this.attrs = {}; this.listeners = {}; this.style = {}; this.hidden = false; this.disabled = false; this.value = ''; this.text = '';
+    this.tag = tag; this.tagName = String(tag).toUpperCase(); this.nodeType = 1;
+    this.cls = cls || ''; this.children = []; this.parentNode = null; this.ownerDocument = null;
+    this.attrs = {}; this.listeners = {}; this.style = {
+      _props: Object.create(null),
+      setProperty(k, v) { this._props[k] = String(v); this[k] = String(v); },
+      removeProperty(k) { this._props[k] = ''; delete this[k]; },
+      getPropertyValue(k) { return this._props[k] || this[k] || ''; }
+    };
+    this.hidden = false; this.disabled = false; this.readOnly = false; this.value = ''; this.text = '';
+    this.hidden = false; this._dataset = {};
     if (text != null) this.text = String(text);
     const self = this;
+    this.dataset = new Proxy(this._dataset, {
+      get(t, p) { return t[p]; },
+      set(t, p, v) { t[p] = String(v); self.attrs['data-' + String(p).replace(/[A-Z]/g, m => '-' + m.toLowerCase())] = String(v); return true; },
+      deleteProperty(t, p) { delete t[p]; return true; }
+    });
     this.classList = {
       toggle(k, on) { const s = new Set(self.cls.split(' ').filter(Boolean)); if (on === undefined ? !s.has(k) : on) s.add(k); else s.delete(k); self.cls = [...s].join(' '); },
       contains(k) { return self.cls.split(' ').includes(k); },
@@ -45,11 +93,24 @@ class Node {
       remove(k) { this.toggle(k, false); }
     };
   }
-  appendChild(c) { if (c.parentNode) c.parentNode.removeChild(c); c.parentNode = this; this.children.push(c); return c; }
+  get className() { return this.cls; }
+  set className(v) { this.cls = String(v || ''); }
+  get id() { return this.attrs.id || ''; }
+  set id(v) { this.attrs.id = String(v); }
+  get title() { return this.attrs.title || ''; }
+  set title(v) { this.attrs.title = String(v); }
+  get parentElement() { return this.parentNode && this.parentNode.nodeType === 1 ? this.parentNode : null; }
+  get isConnected() { return true; }
+  append(...items) { for (const c of items) this.appendChild(c); }
+  appendChild(c) {
+    if (c.parentNode) c.parentNode.removeChild(c);
+    c.parentNode = this; if (this.ownerDocument && !c.ownerDocument) c.ownerDocument = this.ownerDocument;
+    this.children.push(c); return c;
+  }
   insertBefore(c, ref) {
     if (c.parentNode) c.parentNode.removeChild(c);
     const i = ref ? this.children.indexOf(ref) : -1;
-    c.parentNode = this;
+    c.parentNode = this; if (this.ownerDocument && !c.ownerDocument) c.ownerDocument = this.ownerDocument;
     if (i < 0) this.children.push(c); else this.children.splice(i, 0, c);
     return c;
   }
@@ -57,27 +118,57 @@ class Node {
   remove() { if (this.parentNode) this.parentNode.removeChild(this); }
   get firstChild() { return this.children[0] || null; }
   get lastChild() { return this.children[this.children.length - 1] || null; }
+  get nextSibling() { if (!this.parentNode) return null; const a = this.parentNode.children; return a[a.indexOf(this) + 1] || null; }
   replaceChild(c, old) { this.insertBefore(c, old); this.removeChild(old); return old; }
   get textContent() { return this.text + this.children.map(c => c.textContent).join(''); }
-  set textContent(v) { this.children.forEach(c => { c.parentNode = null; }); this.children = []; this.text = String(v); }
-  setAttribute(k, v) { this.attrs[k] = String(v); if (k === 'class') this.cls = String(v); }
+  set textContent(v) { this.children.forEach(c => { c.parentNode = null; }); this.children = []; this.text = String(v == null ? '' : v); }
+  setAttribute(k, v) { v = String(v); this.attrs[k] = v; if (k === 'class') this.cls = v; if (k === 'id') this.id = v; if (k.startsWith('data-')) this._dataset[k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = v; }
   getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
+  hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); }
   removeAttribute(k) { delete this.attrs[k]; }
-  toggleAttribute(k, on) { if (on) this.attrs[k] = ''; else delete this.attrs[k]; }
-  addEventListener(k, f) { (this.listeners[k] = this.listeners[k] || []).push(f); }
-  fire(k, e) { (this.listeners[k] || []).forEach(f => f(Object.assign({ target: this, preventDefault() {} }, e))); }
+  toggleAttribute(k, on) { if (on === undefined ? !this.hasAttribute(k) : on) this.attrs[k] = ''; else delete this.attrs[k]; }
+  addEventListener(k, f, options) {
+    const capture = typeof options === 'boolean' ? options : !!(options && options.capture);
+    const signal = options && typeof options === 'object' ? options.signal : null;
+    if (signal && signal.aborted) return;
+    const entry = { fn: f, capture };
+    (this.listeners[k] = this.listeners[k] || []).push(entry);
+    if (signal) signal.addEventListener('abort', () => this.removeEventListener(k, f, capture));
+  }
+  removeEventListener(k, f, options) {
+    const capture = typeof options === 'boolean' ? options : !!(options && options.capture);
+    this.listeners[k] = (this.listeners[k] || []).filter(e => !((e.fn || e) === f && (e.capture || false) === capture));
+  }
+  fire(k, e) { (this.listeners[k] || []).forEach(entry => { const f = entry.fn || entry; f(Object.assign({ target: this, currentTarget: this, preventDefault() {}, stopPropagation() {} }, e)); }); }
+  dispatchEvent(ev) {
+    if (!ev.target) ev.target = this;
+    if (!ev.preventDefault) ev.preventDefault = () => { ev.defaultPrevented = true; };
+    if (!ev.stopPropagation) ev.stopPropagation = () => { ev._stopped = true; };
+    const path = [];
+    for (let n = this; n; n = n.parentNode) path.push(n);
+    for (const n of path) {
+      ev.currentTarget = n;
+      n.fire(ev.type, ev);
+      if (ev._stopped) break;
+    }
+    return !ev.defaultPrevented;
+  }
   click() { this.fire('click'); }
-  focus() { Node.focused = this; }
+  focus() { if (this.ownerDocument) this.ownerDocument.activeElement = this; Node.focused = this; }
   showModal() { this.open = true; }
   close() { this.open = false; }
-  matches(sel) {
-    const a = /^\[([a-z-]+)\]$/.exec(sel);
-    if (a) return this.getAttribute(a[1]) !== null;
-    return this.cls.split(' ').includes(sel.replace(/^\./, ''));
-  }
-  closest(sel) { for (let n = this; n; n = n.parentNode) if (n.matches(sel)) return n; return null; }
+  matches(sel) { return matchesSel(this, sel); }
+  closest(sel) { for (let n = this; n; n = n.parentNode) if (n.matches && n.matches(sel)) return n; return null; }
+  contains(n) { for (; n; n = n.parentNode) if (n === this) return true; return false; }
   all(pred) { return [...(pred(this) ? [this] : []), ...this.children.flatMap(c => c.all(pred))]; }
   find(pred) { return this.all(pred)[0]; }
+  querySelectorAll(sel) { return this.all(n => n !== this && n.nodeType === 1 && matchesSel(n, sel)); }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+  getBoundingClientRect() { return { top: 10, left: 10, bottom: 34, right: 130, width: 120, height: 24 }; }
+  getClientRects() { return [this.getBoundingClientRect()]; }
+  scrollIntoView() {}
+  showPopover() {}
+  hidePopover() {}
 }
 const shown = n => { for (; n; n = n.parentNode) if (n.hidden) return false; return true; };
 const byCls = (root, cls) => root.find(n => n.cls.split(' ').includes(cls));

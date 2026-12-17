@@ -32,7 +32,9 @@ func TestRemoteGuardRealJobSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	name := "guard-" + uuid.NewString() + ".exe"
+	id := uuid.NewString()
+	name := "guard-" + id + ".exe"
+	glob := "GUARD-" + id + "*"
 	target := filepath.Join(t.TempDir(), name)
 	if err := os.WriteFile(target, data, 0700); err != nil {
 		t.Fatal(err)
@@ -74,20 +76,31 @@ func TestRemoteGuardRealJobSnapshot(t *testing.T) {
 	if deps.SelfPIDs == nil {
 		t.Fatal("missing membership query")
 	}
-	matched, _, err := checkRemoteGuard("", []string{name}, "", deps)
-	if err != nil || matched != "" {
-		t.Fatalf("own job: matched=%q err=%v", matched, err)
+	check := func(label string, own bool) {
+		t.Helper()
+		literalWant, globWant := name, glob
+		if own {
+			literalWant, globWant = "", ""
+		}
+		for _, tc := range []struct {
+			name            string
+			literals, globs []string
+			want            string
+		}{
+			{"literal", []string{name}, nil, literalWant},
+			{"glob", nil, []string{glob}, globWant},
+		} {
+			matched, _, err := checkRemoteGuard("", tc.literals, tc.globs, "", deps)
+			if err != nil || matched != tc.want {
+				t.Fatalf("%s %s: matched=%q want=%q err=%v", label, tc.name, matched, tc.want, err)
+			}
+		}
 	}
+	check("own job", true)
 	start(false)
-	matched, _, err = checkRemoteGuard("", []string{name}, "", deps)
-	if err != nil || matched != name {
-		t.Fatalf("external: matched=%q err=%v", matched, err)
-	}
+	check("external", false)
 	if err := domain.Close(); err != nil {
 		t.Fatal(err)
 	}
-	matched, _, err = checkRemoteGuard("", []string{name}, "", deps)
-	if err != nil || matched != "" {
-		t.Fatalf("closed job: matched=%q err=%v", matched, err)
-	}
+	check("closed job", true)
 }

@@ -181,3 +181,81 @@ func TestNormalizeStartWindowsRoot(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateStartGuardProcessGlobs(t *testing.T) {
+	base := func(mode string) Control {
+		c := Control{Type: ControlStart, Mode: mode, Lane: "build", Domain: uuid.NewString(), Project: "sample", WorktreeKey: "wt-1", RemoteRoot: t.TempDir()}
+		if mode != ModeHold {
+			c.Argv = []string{"echo", "ok"}
+		}
+		return c
+	}
+	literals := []string{"*", "**", "*.exe", "?", "[", "[unclosed", "inspect*"}
+	globs := []string{"inspect*", "tgv-*.exe", "app-?", "[a-z]*", "[*]", "*??", "??*"}
+	for _, mode := range []string{ModeRun, ModeProbe, ModeHold} {
+		t.Run(mode+"/legacy literals", func(t *testing.T) {
+			s := base(mode)
+			s.GuardProcesses = append([]string(nil), literals...)
+			if err := ValidateStart(&s); err != nil {
+				t.Fatalf("ValidateStart rejected legacy literals: %v", err)
+			}
+		})
+		t.Run(mode+"/globs", func(t *testing.T) {
+			s := base(mode)
+			s.GuardProcesses = []string{"*", "[", "inspect*"}
+			s.GuardProcessGlobs = append([]string(nil), globs...)
+			if err := ValidateStart(&s); err != nil {
+				t.Fatalf("ValidateStart rejected valid globs: %v", err)
+			}
+		})
+	}
+	t.Run("combined 128", func(t *testing.T) {
+		s := base(ModeRun)
+		for i := 0; i < 64; i++ {
+			s.GuardProcesses = append(s.GuardProcesses, fmt.Sprintf("lit-%d.exe", i))
+			s.GuardProcessGlobs = append(s.GuardProcessGlobs, fmt.Sprintf("app-%d*", i))
+		}
+		if err := ValidateStart(&s); err != nil {
+			t.Fatal(err)
+		}
+	})
+	invalid := []struct {
+		name   string
+		mutate func(*Control)
+	}{
+		{"malformed open class", func(c *Control) { c.GuardProcessGlobs = []string{"inspect["} }},
+		{"malformed suffix after wildcard", func(c *Control) { c.GuardProcessGlobs = []string{"inspect*["} }},
+		{"malformed class with exe suffix", func(c *Control) { c.GuardProcessGlobs = []string{"inspect[.exe"} }},
+		{"empty normalized exe suffix", func(c *Control) { c.GuardProcessGlobs = []string{".exe"} }},
+		{"universal star", func(c *Control) { c.GuardProcessGlobs = []string{"*"} }},
+		{"universal star exe suffix", func(c *Control) { c.GuardProcessGlobs = []string{"*.exe"} }},
+		{"universal question star", func(c *Control) { c.GuardProcessGlobs = []string{"?*"} }},
+		{"universal star question", func(c *Control) { c.GuardProcessGlobs = []string{"*?"} }},
+		{"universal double star", func(c *Control) { c.GuardProcessGlobs = []string{"**"} }},
+		{"separator", func(c *Control) { c.GuardProcessGlobs = []string{"bin/app*"} }},
+		{"untrimmed", func(c *Control) { c.GuardProcessGlobs = []string{" app*"} }},
+		{"empty", func(c *Control) { c.GuardProcessGlobs = []string{""} }},
+		{"control character", func(c *Control) { c.GuardProcessGlobs = []string{"app*\n"} }},
+		{"combined 129", func(c *Control) {
+			c.GuardProcesses = make([]string, 128)
+			for i := range c.GuardProcesses {
+				c.GuardProcesses[i] = fmt.Sprintf("lit-%d.exe", i)
+			}
+			c.GuardProcessGlobs = []string{"app*"}
+		}},
+		{"globs 129", func(c *Control) {
+			for i := 0; i < 129; i++ {
+				c.GuardProcessGlobs = append(c.GuardProcessGlobs, fmt.Sprintf("app-%d*", i))
+			}
+		}},
+	}
+	for _, tc := range invalid {
+		t.Run(tc.name, func(t *testing.T) {
+			s := base(ModeRun)
+			tc.mutate(&s)
+			if err := ValidateStart(&s); err == nil {
+				t.Fatalf("ValidateStart accepted %s", tc.name)
+			}
+		})
+	}
+}

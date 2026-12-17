@@ -247,7 +247,7 @@
       !!(f.wbNext || f.wbOut) ||
       !!(f.closest && f.closest("[data-overview-live], .overview-preview-stage"));
     if (nav) reasons.push("nav-transaction");
-    var sel = !!(f.wbHoldSelection || (typeof mpend !== "undefined" && mpend && mpend.frame === f)) ||
+    var sel = !!((window.WsBoardSelection && window.WsBoardSelection.frameActive(f)) || (typeof mpend !== "undefined" && mpend && mpend.frame === f)) ||
       !!(f.closest && f.closest(".bcard[data-active], section.topic[data-active]"));
     if (sel) reasons.push("selection");
     if (f === doc.activeElement) reasons.push("focus-ime");

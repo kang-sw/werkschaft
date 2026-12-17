@@ -2,7 +2,85 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { readAssetSource } = require('./asset-source.cjs');
+const { installModelPicker } = require('./model-picker-fixture.cjs');
+const { Node: BaseNode } = require('./permission-controls-fixture.cjs');
 const vm = require('node:vm');
+class FakeInputElement { static [Symbol.hasInstance](obj) { return !!obj && obj.tagName === 'INPUT'; } }
+class LeadNode extends BaseNode {
+  constructor(tag, cls, text) {
+    super(tag, cls, text);
+    this._ev = Object.create(null);
+    const self = this;
+    Object.defineProperty(this, 'listeners', {
+      configurable: true,
+      get() {
+        return new Proxy({}, {
+          get(_, k) {
+            const list = self._ev[String(k)];
+            if (!list || !list.length) return undefined;
+            return ev => self.fire(String(k), ev);
+          }
+        });
+      },
+      set() {}
+    });
+  }
+  addEventListener(k, fn, options) {
+    const signal = options && typeof options === 'object' ? options.signal : null;
+    if (signal && signal.aborted) return;
+    (this._ev[k] = this._ev[k] || []).push({ fn });
+    if (signal) signal.addEventListener('abort', () => this.removeEventListener(k, fn));
+  }
+  removeEventListener(k, fn) {
+    this._ev[k] = (this._ev[k] || []).filter(entry => entry.fn !== fn);
+  }
+  fire(k, e) {
+    const ev = Object.assign({ target: this, currentTarget: this, preventDefault() {}, stopPropagation() {} }, e || {});
+    (this._ev[k] || []).forEach(entry => entry.fn(ev));
+  }
+  dispatchEvent(ev) {
+    if (!ev.target) ev.target = this;
+    if (!ev.preventDefault) ev.preventDefault = () => { ev.defaultPrevented = true; };
+    if (!ev.stopPropagation) ev.stopPropagation = () => { ev._stopped = true; };
+    for (let n = this; n; n = n.parentNode) {
+      ev.currentTarget = n;
+      n.fire(ev.type, ev);
+      if (ev._stopped) break;
+    }
+    return !ev.defaultPrevented;
+  }
+  append(...items) {
+    for (const item of items) {
+      if (typeof item === 'string') {
+        const t = new LeadNode('#text');
+        t.nodeType = 3; t.text = item; t.ownerDocument = this.ownerDocument;
+        this.appendChild(t);
+      } else this.appendChild(item);
+    }
+  }
+}
+function makeDoc() {
+  const doc = { activeElement: null, hidden: false, listeners: {} };
+  doc.documentElement = new LeadNode('html');
+  doc.documentElement.ownerDocument = doc;
+  doc.body = new LeadNode('body');
+  doc.body.ownerDocument = doc;
+  doc.createElement = tag => { const n = new LeadNode(tag); n.ownerDocument = doc; return n; };
+  doc.addEventListener = (type, fn) => { (doc.listeners[type] = doc.listeners[type] || []).push(fn); };
+  doc.removeEventListener = (type, fn) => {
+    doc.listeners[type] = (doc.listeners[type] || []).filter(x => x !== fn);
+  };
+  return doc;
+}
+function installPicker(ctx, doc) {
+  ctx.doc = doc;
+  ctx.document = doc;
+  ctx.CustomEvent = class CustomEvent {
+    constructor(type, init = {}) { this.type = type; this.detail = init.detail; this.bubbles = !!init.bubbles; }
+    preventDefault() {} stopPropagation() {}
+  };
+  installModelPicker(ctx, { classes: { Node: LeadNode, Element: LeadNode, HTMLInputElement: FakeInputElement } });
+}
 const source = readAssetSource('wsdashboard', 'dashboard.js');
 const tierPickerSrc = readAssetSource('wsdashboard', 'dashboard-tier-picker.js');
 // The lead choices and permission helpers live in dashboard-lead-permissions.js ahead of
@@ -23,28 +101,12 @@ const legacy = [
 
 function fixture(harness, choices = legacy, delayed = false, translate = k => k) {
   const nodes = [], events = [], requests = [], storage = {};
+  const doc = makeDoc();
+  const win = { addEventListener() {}, removeEventListener() {} };
   function mk(tag, cls, text) {
-    const n = { tag, cls: cls || '', textContent: text || '', value: '', hidden: false, disabled: false,
-      attrs: {}, children: [], listeners: {}, style: {},
-      appendChild(child) { child.parentNode = this; this.children.push(child); return child; },
-      setAttribute(k, v) { this.attrs[k] = String(v); },
-      getAttribute(k) { return this.attrs[k] || ''; },
-      removeAttribute(k) { delete this.attrs[k]; },
-      toggleAttribute(k, on) { if (on) this.attrs[k] = ''; else delete this.attrs[k]; },
-      addEventListener(k, fn) { this.listeners[k] = fn; },
-      focus() { events.push('focus'); } };
-    Object.defineProperty(n, 'textContent', {
-      get() { return this.text || ''; },
-      set(value) { this.text = value; this.children = []; }
-    });
-    n.textContent = text || '';
-    const classes = new Set((cls || '').split(' ').filter(Boolean));
-    n.classList = {
-      toggle(k, on) { if (on) classes.add(k); else classes.delete(k); },
-      add(k) { classes.add(k); },
-      remove(k) { classes.delete(k); },
-      contains(k) { return classes.has(k); }
-    };
+    const n = new LeadNode(tag, cls || '', text == null ? '' : text);
+    n.ownerDocument = doc;
+    n.focus = function () { events.push('focus'); doc.activeElement = n; };
     nodes.push(n);
     return n;
   }
@@ -54,7 +116,8 @@ function fixture(harness, choices = legacy, delayed = false, translate = k => k)
     supChoices: delayed ? null : { harnesses: choices },
     rpId: () => 'row-' + ++seq,
     tkFetch: (route, options, done) => { assert.equal(route, '/support/choices'); answerChoices = () => done(200, { harnesses: choices }); },
-    window: {},
+    window: win,
+    lmenuLayerSet() {}, lmenuLayerDrop() {},
     sessionStorage: { setItem(key, value) { storage[key] = value; events.push('rename-intent'); } },
     railOpen(open) { assert.equal(open, false); events.push('rail-close'); },
     railPopPlace() {}, notifAsk() {}, gIcon: () => mk('svg'),
@@ -64,6 +127,7 @@ function fixture(harness, choices = legacy, delayed = false, translate = k => k)
     toast: text => events.push(['toast', text]), leadErr: (st, text) => text || 'HTTP ' + st,
     railPost: (route, body, done, timeout) => requests.push({ route, body, done, timeout })
   });
+  installPicker(ctx, doc);
   vm.runInContext(rail, ctx);
   ctx.WsRail = ctx.window.WsRail;
   vm.runInContext(source.match(/\n  function supHarness\(name\) \{[\s\S]*?\n  \}\n/)[0] + tierPickerSrc + maker[0], ctx);
@@ -78,7 +142,11 @@ function fixture(harness, choices = legacy, delayed = false, translate = k => k)
   }
   if (harness) pick(harness);
   const model = nodes.find(n => n.attrs['data-model-input']);
-  const modelList = model.parentNode.parentNode.children[1];
+  function modelPopupOptions() {
+    let popup = doc.body.querySelector('.ws-model-pop');
+    if (!popup) { model.click(); popup = doc.body.querySelector('.ws-model-pop'); }
+    return popup ? popup.querySelectorAll('.ws-model-option') : [];
+  }
   const effort = nodes.find(n => n.attrs['data-effort-knob']);
   const modeCaps = nodes.find(n => n.cls.includes('ns-native-cap'));
   const modeNote = nodes.find(n => n.cls === 'ns-adv-note spdesc' && n.parentNode && n.parentNode.cls === 'ns-foot');
@@ -88,11 +156,11 @@ function fixture(harness, choices = legacy, delayed = false, translate = k => k)
   const isoSw = nodes.find(n => n.attrs['data-iso-switch']);
   const wbSw = nodes.find(n => n.attrs['data-wb-only-switch']);
   const convSw = nodes.find(n => n.attrs['data-conv-history-switch']);
-  return { p, nodes, events, requests, storage, pick, harnessGroup,
+  return { p, ctx, nodes, events, requests, storage, pick, harnessGroup,
     terms: nodes.find(n => n.cls === 'spnote spterms'),
     choicesReady() { answerChoices(); },
-    model, modelList, effort, modeCaps, modeNote, footOpts, isoSw, wbSw, convSw,
-    modelOptions() { return modelList.children.filter(li => !li.cls.includes('none')).map(li => li.attrs['data-val']); },
+    model, modelPopupOptions, effort, modeCaps, modeNote, footOpts, isoSw, wbSw, convSw,
+    modelOptions() { return modelPopupOptions().map(o => o.dataset.value).filter(Boolean); },
     pickModel(val) {
       model.value = val;
       model.listeners.input();
@@ -115,7 +183,13 @@ function fixture(harness, choices = legacy, delayed = false, translate = k => k)
       assert(b, 'mode capsule exists: ' + m);
       b.listeners.click();
     },
-    newRows(key, values) { const rows = ctx.leadRows(mk('div'), () => {}); rows.set(key, values); return rows; },
+    newRows(key, values, opts = {}) {
+      const box = mk('div');
+      doc.body.appendChild(box);
+      const rows = ctx.leadRows(box, opts.changed || (() => {}), opts.adv, opts.keep);
+      rows.set(key, values);
+      return rows;
+    },
     start, status: startLbl,
     error: nodes.find(n => n.cls === 'spnote err'),
     dismiss() { active = null; p.el.hidden = true; } };
@@ -451,6 +525,39 @@ const harnessNames = f => f.harnessGroup.children.map(n => n.attrs['data-harness
   assert.equal(rows.effort.value, 'max');
 }
 
+// Held provider-qualified values survive an empty catalog on the leadRows
+// model button and still split into provider + model for submission.
+{
+  const f = fixture(null, [{ harness: 'werk', lead: true, available: true,
+    model_providers: ['openai', 'openrouter'], models: [] }]);
+  const seen = [];
+  const rows = f.newRows('werk', { model: 'openai same', provider: 'openai', effort: '' }, {
+    keep: true, changed: sel => seen.push(sel.value)
+  });
+  assert.equal(rows.model.tag, 'button', 'leadRows model control is the shared picker button');
+  assert.equal(rows.model.value, 'openai same', 'held value is preserved without catalog choices');
+  assert.equal(rows.model.disabled, false, 'held value keeps the model button enabled');
+  assert.equal(rows.model.textContent, 'same', 'button text is the plain primary label');
+  assert.match(rows.model.title, /openai/);
+  rows.model.click();
+  const popup = rows.model.ownerDocument.body.querySelector('.ws-model-pop');
+  assert.ok(popup, 'clicking the model button opens the shared picker popup');
+  const options = popup.querySelectorAll('.ws-model-option[role="option"]');
+  const held = options.find(o => o.dataset.value === 'openai same');
+  assert.ok(held, 'held provider-qualified row is offered even with empty choices');
+  assert.equal(held.querySelector('.ws-model-check').textContent, '✓');
+  assert.match(held.querySelector('.ws-model-secondary').textContent, /openai/);
+  const submitted = f.ctx.leadModelPick(rows.model.value);
+  assert.deepEqual(JSON.parse(JSON.stringify(submitted)), { provider: 'openai', model: 'same' });
+  assert.deepEqual(seen, [], 'held value remains selected without a spurious change');
+
+  const legacy = f.newRows('werk', { model: 'same', provider: 'openai', effort: '' });
+  assert.equal(legacy.model.tag, 'button');
+  assert.equal(legacy.model.value, 'same');
+  assert.equal(legacy.model.disabled, true, 'legacy rows without keep disable an empty catalog');
+  assert.match(legacy.model.title, /openai/);
+}
+
 function tierFixture({ tiers = [], badgeResp = { badges: {}, tier_badges: {} }, badgeMod = require('../../../frontend/src/bundle-badge.ts'), harnesses = null } = {}) {
   const nodes = [], events = [], requests = [], fetchCalls = [], importEvents = [];
   let curBadgeResp = badgeResp;
@@ -459,36 +566,17 @@ function tierFixture({ tiers = [], badgeResp = { badges: {}, tier_badges: {} }, 
     { harness: 'codex', lead: true, available: true, models: [{ id: 'gpt-5' }, { id: 'o3' }], efforts: ['high', 'low'] },
     { harness: 'agy', lead: true, available: true, models: [{ id: 'gemini' }], efforts: ['high'] }
   ];
+  const doc = makeDoc();
+  doc.dispatchEvent = ev => { importEvents.push(ev); return true; };
+  const win = Object.assign(badgeMod ? { WsBundleBadge: badgeMod } : {}, {
+    addEventListener() {}, removeEventListener() {},
+    MutationObserver: class { observe() {} disconnect() {} }
+  });
   function mk(tag, cls, text) {
-    const n = {
-      tag, cls: cls || '', value: '', hidden: false, disabled: false,
-      attrs: {}, children: [], listeners: {},
-      style: {
-        setProperty(k, v) { this[k] = String(v); },
-        removeProperty(k) { delete this[k]; },
-        getPropertyValue(k) { return this[k] || ''; }
-      },
-      appendChild(child) { child.parentNode = this; this.children.push(child); return child; },
-      setAttribute(k, v) { this.attrs[k] = String(v); },
-      getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; },
-      removeAttribute(k) { delete this.attrs[k]; },
-      toggleAttribute(k, on) { if (on) this.attrs[k] = ''; else delete this.attrs[k]; },
-      addEventListener(k, fn) { this.listeners[k] = fn; },
-      focus() { events.push('focus'); },
-      blur() {}
-    };
-    Object.defineProperty(n, 'textContent', {
-      get() { return this.text || ''; },
-      set(value) { this.text = value; this.children = []; }
-    });
-    n.textContent = text || '';
-    const classes = new Set((cls || '').split(' ').filter(Boolean));
-    n.classList = {
-      toggle(k, on) { if (on) classes.add(k); else classes.delete(k); },
-      add(k) { classes.add(k); },
-      remove(k) { classes.delete(k); },
-      contains(k) { return classes.has(k); }
-    };
+    const n = new LeadNode(tag, cls || '', text == null ? '' : text);
+    n.ownerDocument = doc;
+    n.focus = function () { events.push('focus'); doc.activeElement = n; };
+    n.blur = function () {};
     nodes.push(n);
     return n;
   }
@@ -502,12 +590,8 @@ function tierFixture({ tiers = [], badgeResp = { badges: {}, tier_badges: {} }, 
       fetchCalls.push(url);
       return Promise.resolve({ ok: true, json: () => Promise.resolve(curBadgeResp) });
     },
-    window: Object.assign(badgeMod ? { WsBundleBadge: badgeMod } : {}, {
-      addEventListener() {}, removeEventListener() {},
-      MutationObserver: class { observe() {} disconnect() {} }
-    }),
-    doc: { dispatchEvent(ev) { importEvents.push(ev); return true; } },
-    document: { addEventListener() {}, removeEventListener() {}, dispatchEvent(ev) { importEvents.push(ev); return true; } },
+    window: win,
+    lmenuLayerSet() {}, lmenuLayerDrop() {},
     sessionStorage: { setItem() {} },
     railOpen() {}, railPopPlace() {}, notifAsk() {}, gIcon: () => mk('svg'),
     rpLive: (p, gen) => active === p && p.gen === gen,
@@ -515,6 +599,7 @@ function tierFixture({ tiers = [], badgeResp = { badges: {}, tier_badges: {} }, 
     saveDraft() {}, go() {}, toast() {}, leadErr: (st, text) => text || 'HTTP ' + st,
     railPost: (route, body, done, timeout) => requests.push({ route, body, done, timeout })
   });
+  installPicker(ctx, doc);
   vm.runInContext(rail, ctx);
   ctx.WsRail = ctx.window.WsRail;
   vm.runInContext(source.match(/\n  function supHarness\(name\) \{[\s\S]*?\n  \}\n/)[0] + tierPickerSrc + maker[0], ctx);

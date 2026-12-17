@@ -20,6 +20,49 @@ function events(target) {
   return target;
 }
 
+function boardSelection() {
+  const frames = new Set();
+  const disposed = [];
+  let env = null;
+  function selectedFrame(f) {
+    for (const ref of frames) {
+      const current = ref.deref();
+      if (!current || current.isConnected === false) frames.delete(ref);
+      else if (f === current) return ref;
+    }
+    return null;
+  }
+  function frameIn(root) {
+    for (const ref of frames) {
+      const current = ref.deref();
+      if (!current || current.isConnected === false) frames.delete(ref);
+      else if (root.contains(current)) return true;
+    }
+    return false;
+  }
+  return {
+    bind(context) { env = context; },
+    disposed,
+    frameActive(f) { return !!selectedFrame(f); },
+    frameIn,
+    activeIn(root) { return frameIn(root); },
+    report(f, text) {
+      const previous = selectedFrame(f);
+      if (!!previous === !!text) return;
+      if (previous) frames.delete(previous);
+      else frames.add(new WeakRef(f));
+      if (env && env.WsBoardVirtual) env.WsBoardVirtual.markExemptDirty(f);
+      if (env && env.frameCapSchedule) env.frameCapSchedule();
+      if (previous && env && env.boardSelectionReleased) env.boardSelectionReleased(f);
+    },
+    dispose(f) {
+      disposed.push(f);
+      const ref = selectedFrame(f);
+      if (ref) frames.delete(ref);
+    },
+  };
+}
+
 function dashboard() {
   const { doc, Element } = makeMiniDOM();
   const created = [], observers = [], trace = [], posts = [], watches = new Set();
@@ -76,8 +119,10 @@ function dashboard() {
     return parent.appendChild(node);
   }
   const col = add(doc.body, 'div', { id: 'bcol' });
+  const selection = boardSelection();
   const c = events({
     doc, document: doc, location: { hash: '' }, framed: true, root: doc.body,
+    WsBoardSelection: selection,
     CustomEvent: class { constructor(type) { this.type = type; } },
     q: (sel, root = doc.body) => root.querySelectorAll(sel), $: id => doc.querySelector('#' + id),
     IntersectionObserver: Observer, ResizeObserver: class Resize extends Observer {},
@@ -102,6 +147,7 @@ function dashboard() {
     BoardViewport: { reset() { trace.push('viewport'); col.replaceChildren(); } },
   });
   c.window = c;
+  selection.bind(c);
   vm.createContext(c);
   for (const file of ['dashboard-session-scope.js', 'wb/residency-ledger.js', 'dashboard-frame-cap.js',
     'dashboard-board-staging.js', 'dashboard-frames.js', 'dashboard-session-reset.js', 'rail.js']) {
@@ -120,7 +166,7 @@ function dashboard() {
     f.wbScrollCard = {};
     return f;
   }
-  return { c, col, doc, add, mount, placeholder, observers, trace, posts, watches, unbound, stopped,
+  return { c, col, doc, add, mount, placeholder, observers, trace, posts, watches, unbound, stopped, selection,
     created, frames, timers, writes, run, drain, flushWrites, get scheduled() { return scheduled; }, get paced() { return paced; },
     boot: () => c.sessionBootHooks.forEach(fn => fn()) };
 }
@@ -132,7 +178,8 @@ function assertDisposed(h, outgoing) {
     assert.equal(c.frameWins.has(f.contentWindow), false);
     assert.equal(f.wbScrollCard, null);
     assert.equal(f.wbSheetWatch, null);
-    assert.ok(!f.wbHoldSelection && !f.wbNext && !f.wbOld && !f.wbOut && !f.wbCancelReveal);
+    assert.ok(!c.WsBoardSelection.frameActive(f) && !f.wbNext && !f.wbOld && !f.wbOut && !f.wbCancelReveal);
+    assert.ok(h.selection.disposed.includes(f), 'selection disposed for ' + f.tagName);
     assert.equal(h.stopped.filter(n => n === f).length, 1);
     assert.equal(h.unbound.filter(n => n === f).length, 1);
   }
@@ -150,6 +197,21 @@ function assertDisposed(h, outgoing) {
   assert.equal(counts.mounted + counts.protected, 0);
 }
 
+test('held navigation and shell return are discarded on session reset', () => {
+  const { c } = dashboard();
+  c.resetSessionState();
+  c.anchorUserScroll = 0;
+  c.boardDragHeld = {};
+  c.boardReturnTimer = 1;
+  c.boardReturnApply();
+  const stale = () => assert.fail('navigation from a previous session');
+  assert.equal(c.boardApplyPending(stale), false);
+  assert.equal(c.boardAfterApply.length, 2);
+  c.resetSession();
+  assert.equal(c.boardAfterApply.length, 0);
+  c.boardApplied();
+});
+
 test('A/B/A resets release even detached, protected and staged frames before viewport clearing', () => {
   const h = dashboard(), { c, col, doc } = h;
   let late = () => {};
@@ -160,7 +222,7 @@ test('A/B/A resets release even detached, protected and staged frames before vie
     const old = h.mount(part), next = h.mount(part), card = h.mount(col);
     const outgoing = [mockup, focused, held, mentioned, old, next, card];
     doc.activeElement = focused;
-    held.wbHoldSelection = true;
+    h.selection.report(held, 'selected');
     c.mpend = { frame: mentioned };
     c.frameNext(next, old);
     next.dispatchEvent({ type: 'load' });
@@ -280,7 +342,7 @@ test('ordinary eviction keeps exemptions, height and anchor, hide promotes a gra
   const old = h.mount(), next = h.mount(), focused = h.mount(), held = h.mount(), mentioned = h.mount(), normal = h.mount();
   c.frameNext(next, old);
   doc.activeElement = focused;
-  held.wbHoldSelection = true;
+  h.selection.report(held, 'selected');
   c.mpend = { frame: mentioned };
   c.queueFrameHeight(normal, 52.4);
   c.unmountFrames(col);

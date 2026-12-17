@@ -4,6 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 const { readAssetSource } = require("./testdata/asset-source.cjs");
+const { installModelPicker } = require("./testdata/model-picker-fixture.cjs");
 
 function read(name) {
   return fs.readFileSync(path.join(__dirname, "assets", name), "utf8");
@@ -752,7 +753,60 @@ function createFakeDOM() {
     }
     preventDefault() { this.defaultPrevented = true; }
     stopPropagation() { this.propagationStopped = true; }
-    stopImmediatePropagation() { this.propagationStopped = true; }
+    stopImmediatePropagation() { this.propagationStopped = true; this.immediateStopped = true; }
+  }
+  function matchSelector(el, sel) {
+    return sel.split(",").some(part => {
+      const tokens = part.trim().split(/\s+/).filter(Boolean);
+      if (!tokens.length) return false;
+      if (!matchCompound(el, tokens[tokens.length - 1])) return false;
+      let cur = el.parentNode;
+      for (let i = tokens.length - 2; i >= 0; i--) {
+        while (cur && !matchCompound(cur, tokens[i])) cur = cur.parentNode;
+        if (!cur) return false;
+        cur = cur.parentNode;
+      }
+      return true;
+    });
+  }
+  function matchCompound(el, compound) {
+    if (!el || !el.tagName) return false;
+    let rest = compound.trim();
+    if (!rest) return false;
+    const nots = [];
+    rest = rest.replace(/:not\(([^)]*)\)/g, (_, inner) => { nots.push(inner); return ""; });
+    if (nots.some(n => matchSelector(el, n))) return false;
+    if (/:disabled\b/.test(rest)) {
+      if (!el.disabled) return false;
+      rest = rest.replace(/:disabled\b/g, "");
+    }
+    const attrs = [];
+    rest = rest.replace(/\[([^\]]+)\]/g, (_, inner) => { attrs.push(inner); return ""; });
+    const idm = rest.match(/#([\w-]+)/);
+    if (idm) {
+      if (el.id !== idm[1]) return false;
+      rest = rest.replace(idm[0], "");
+    }
+    const classes = [...rest.matchAll(/\.([\w-]+)/g)].map(m => m[1]);
+    if (classes.some(c => !el.classList.contains(c))) return false;
+    rest = rest.replace(/\.[\w-]+/g, "");
+    const tag = rest.trim();
+    if (tag && tag !== "*" && el.tagName !== tag.toUpperCase()) return false;
+    for (const attr of attrs) {
+      const m = attr.match(/^([^\s=~]+)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([^\]]*)))?$/);
+      if (!m) return false;
+      const name = m[1];
+      const expected = m[2] !== undefined ? m[2] : m[3] !== undefined ? m[3] : m[4];
+      let got = el.getAttribute(name);
+      if (got === null && name.startsWith("data-")) {
+        const camel = name.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+        if (Object.prototype.hasOwnProperty.call(el.dataset, camel)) got = String(el.dataset[camel]);
+      }
+      if (expected === undefined) {
+        if (got === null) return false;
+      } else if (got !== expected) return false;
+    }
+    return true;
   }
   class FakeElement {
     constructor(tag, doc) {
@@ -773,6 +827,8 @@ function createFakeDOM() {
       this.classList = new FakeClassList(this);
       this._className = "";
       this._textContent = "";
+      this.tag = String(tag || "div").toLowerCase();
+      this.nodeType = 1;
     }
     get className() { return this._className; }
     set className(v) { this.classList.setFromString(v); }
@@ -786,10 +842,42 @@ function createFakeDOM() {
       }
       return false;
     }
-    setAttribute(k, v) { this.attrs[k] = String(v); }
+    get firstChild() { return this.children[0] || null; }
+    get nextSibling() {
+      if (!this.parentNode) return null;
+      const arr = this.parentNode.children;
+      const idx = arr.indexOf(this);
+      return idx >= 0 ? arr[idx + 1] || null : null;
+    }
+    setAttribute(k, v) {
+      const val = String(v);
+      this.attrs[k] = val;
+      if (k === "class") this.className = val;
+      if (k === "id") this.id = val;
+      if (k.startsWith("data-")) {
+        const camel = k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+        this.dataset[camel] = val;
+      }
+    }
     hasAttribute(k) { return Object.hasOwn(this.attrs, k); }
-    getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
-    removeAttribute(k) { delete this.attrs[k]; }
+    getAttribute(k) {
+      if (k === "class") return this._className || null;
+      if (k === "id") return this.id || null;
+      return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null;
+    }
+    removeAttribute(k) {
+      delete this.attrs[k];
+      if (k === "class") this.className = "";
+      if (k.startsWith("data-")) {
+        const camel = k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+        delete this.dataset[camel];
+      }
+    }
+    toggleAttribute(k, force) {
+      const on = force === undefined ? !this.hasAttribute(k) : !!force;
+      if (on) this.setAttribute(k, ""); else this.removeAttribute(k);
+      return on;
+    }
     appendChild(child) {
       if (typeof child === "string") {
         const txt = this.ownerDocument.createTextNode(child);
@@ -833,30 +921,7 @@ function createFakeDOM() {
       }
       parent.children.splice(idx, 1, ...inserted);
     }
-    matches(sel) {
-      const parts = sel.split(",").map(s => s.trim()).filter(Boolean);
-      return parts.some(part => {
-        let rest = part;
-        const attrs = [];
-        rest = rest.replace(/\[([^\]=]+)(?:=([^\]]+))?\]/g, (_, k, v) => {
-          attrs.push([k.trim(), v !== undefined ? v.replace(/^["']|["']$/g, "") : null]);
-          return "";
-        });
-        const tokens = rest.split(".");
-        const tag = tokens[0] ? tokens[0].toUpperCase() : "";
-        const classes = tokens.slice(1).filter(Boolean);
-        if (tag && this.tagName !== tag) return false;
-        if (!classes.every(c => this.classList.contains(c))) return false;
-        return attrs.every(([k, v]) => {
-          let got = this.getAttribute(k);
-          if (got === null && k.startsWith("data-")) {
-            const camel = k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
-            if (Object.prototype.hasOwnProperty.call(this.dataset, camel)) got = String(this.dataset[camel]);
-          }
-          return v === null ? got !== null : got === v;
-        });
-      });
-    }
+    matches(sel) { return matchSelector(this, sel); }
     querySelectorAll(sel) {
       const out = [];
       const visit = node => {
@@ -898,39 +963,73 @@ function createFakeDOM() {
       return false;
     }
     closest(sel) {
-      const wantTag = /^[a-z]+$/i.test(sel) ? sel.toUpperCase() : null;
-      const wantCls = sel.startsWith(".") ? sel.slice(1) : (sel.includes(".") ? sel.split(".")[1] : null);
       let cur = this;
-      while (cur) {
-        if (wantTag && cur.tagName === wantTag && (!wantCls || cur.classList.contains(wantCls))) return cur;
-        if (!wantTag && wantCls && cur.classList.contains(wantCls)) return cur;
+      while (cur && cur.tagName) {
+        if (matchSelector(cur, sel)) return cur;
         cur = cur.parentNode;
       }
       return null;
     }
-    addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
-    removeEventListener(type, fn) {
+    addEventListener(type, fn, options) {
+      const capture = typeof options === "boolean" ? options : !!(options && options.capture);
+      const signal = options && typeof options === "object" ? options.signal : null;
+      if (signal && signal.aborted) return;
+      const entry = { fn, capture };
+      (this.listeners[type] ||= []).push(entry);
+      if (signal) signal.addEventListener("abort", () => this.removeEventListener(type, fn, capture));
+    }
+    removeEventListener(type, fn, options) {
       if (!this.listeners[type]) return;
-      this.listeners[type] = this.listeners[type].filter(f => f !== fn);
+      const capture = typeof options === "boolean" ? options : !!(options && options.capture);
+      this.listeners[type] = this.listeners[type].filter(e => !(e.fn === fn && e.capture === capture));
     }
     dispatchEvent(ev) {
       if (!ev.target) ev.target = this;
-      let cur = this;
-      while (cur) {
-        for (const fn of (cur.listeners[ev.type] || []).slice()) {
-          fn.call(cur, ev);
-          if (ev.propagationStopped) break;
+      if (!ev.preventDefault) ev.preventDefault = function () { this.defaultPrevented = true; };
+      if (!ev.stopPropagation) ev.stopPropagation = function () { this.propagationStopped = true; };
+      const path = [];
+      let node = this;
+      while (node) {
+        path.push(node);
+        if (node === this.ownerDocument) break;
+        node = node.parentNode;
+      }
+      if (this.ownerDocument && path[path.length - 1] !== this.ownerDocument) path.push(this.ownerDocument);
+      for (let i = path.length - 1; i >= 0 && !ev.propagationStopped; i--) {
+        const cur = path[i];
+        ev.currentTarget = cur;
+        for (const entry of (cur.listeners[ev.type] || []).slice()) {
+          if (!entry.capture) continue;
+          entry.fn.call(cur, ev);
+          if (ev.immediateStopped) break;
         }
-        if (!ev.bubbles || ev.propagationStopped) break;
-        cur = cur.parentNode;
+      }
+      ev.currentTarget = this;
+      for (const entry of (this.listeners[ev.type] || []).slice()) {
+        if (entry.capture) continue;
+        entry.fn.call(this, ev);
+        if (ev.immediateStopped) break;
+      }
+      if (ev.bubbles && !ev.propagationStopped) {
+        for (let i = 1; i < path.length && !ev.propagationStopped; i++) {
+          const cur = path[i];
+          ev.currentTarget = cur;
+          for (const entry of (cur.listeners[ev.type] || []).slice()) {
+            if (entry.capture) continue;
+            entry.fn.call(cur, ev);
+            if (ev.immediateStopped) break;
+          }
+        }
       }
       return !ev.defaultPrevented;
     }
     focus() { this.ownerDocument.activeElement = this; this.dispatchEvent(new FakeEvent("focus")); }
     click() { this.dispatchEvent(new FakeEvent("click", { bubbles: true })); }
     getBoundingClientRect() { return { left: 20, top: 100, right: 220, bottom: 130, width: 200, height: 30 }; }
+    getClientRects() { return [this.getBoundingClientRect()]; }
     scrollIntoView() {}
   }
+  class FakeInputElement { static [Symbol.hasInstance](obj) { return !!obj && obj.tagName === "INPUT"; } }
   const doc = {
     title: "Settings",
     activeElement: null,
@@ -940,15 +1039,28 @@ function createFakeDOM() {
     createTextNode: text => ({ textContent: String(text) }),
     createElement(tag) { return new FakeElement(tag, doc); },
     createElementNS(_ns, tag) { return new FakeElement(tag, doc); },
-    addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
-    removeEventListener(type, fn) {
-      if (this.listeners[type]) this.listeners[type] = this.listeners[type].filter(f => f !== fn);
+    addEventListener(type, fn, options) {
+      const capture = typeof options === "boolean" ? options : !!(options && options.capture);
+      const signal = options && typeof options === "object" ? options.signal : null;
+      if (signal && signal.aborted) return;
+      (this.listeners[type] ||= []).push({ fn, capture });
+      if (signal) signal.addEventListener("abort", () => this.removeEventListener(type, fn, capture));
+    },
+    removeEventListener(type, fn, options) {
+      if (!this.listeners[type]) return;
+      const capture = typeof options === "boolean" ? options : !!(options && options.capture);
+      this.listeners[type] = this.listeners[type].filter(e => !(e.fn === fn && e.capture === capture));
     },
     dispatchEvent(ev) {
-      for (const fn of (this.listeners[ev.type] || []).slice()) fn.call(this, ev);
+      ev.currentTarget = this;
+      for (const entry of (this.listeners[ev.type] || []).slice()) {
+        entry.fn.call(this, ev);
+        if (ev.immediateStopped) break;
+      }
       return !ev.defaultPrevented;
     }
   };
+  doc.hidden = false;
   doc.documentElement = new FakeElement("html", doc);
   doc.body = new FakeElement("body", doc);
   doc.documentElement.appendChild(doc.body);
@@ -957,17 +1069,29 @@ function createFakeDOM() {
     innerHeight: 800,
     listeners: {},
     wsT: k => k,
-    addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
-    removeEventListener(type, fn) {
-      if (this.listeners[type]) this.listeners[type] = this.listeners[type].filter(f => f !== fn);
+    addEventListener(type, fn, options) {
+      const capture = typeof options === "boolean" ? options : !!(options && options.capture);
+      const signal = options && typeof options === "object" ? options.signal : null;
+      if (signal && signal.aborted) return;
+      (this.listeners[type] ||= []).push({ fn, capture });
+      if (signal) signal.addEventListener("abort", () => this.removeEventListener(type, fn, capture));
+    },
+    removeEventListener(type, fn, options) {
+      if (!this.listeners[type]) return;
+      const capture = typeof options === "boolean" ? options : !!(options && options.capture);
+      this.listeners[type] = this.listeners[type].filter(e => !(e.fn === fn && e.capture === capture));
     },
     dispatchEvent(ev) {
-      for (const fn of (this.listeners[ev.type] || []).slice()) fn.call(this, ev);
+      ev.currentTarget = this;
+      for (const entry of (this.listeners[ev.type] || []).slice()) {
+        entry.fn.call(this, ev);
+        if (ev.immediateStopped) break;
+      }
       return !ev.defaultPrevented;
     }
   };
   doc.defaultView = win;
-  return { doc, win, FakeEvent };
+  return { doc, win, FakeEvent, classes: { Node: FakeElement, Element: FakeElement, HTMLInputElement: FakeInputElement } };
 }
 
 test("settings combobox lazy-loads /support/choices once, filters, preserves custom text, and mounts in dialog", async () => {
@@ -1003,7 +1127,7 @@ test("settings combobox lazy-loads /support/choices once, filters, preserves cus
   container.addEventListener("input", () => { dirtyCount++; });
 
   const ctrl = cb.attach(input, {
-    getOptions: () => cb.modelOptions(backendValue)
+    getOptions: () => cb.modelOptions(backendValue).map(o => ({ ...o, tag: o.thinking ? "thinking" : "" }))
   });
 
   // Concurrent opens before fetch resolves trigger only one request.
@@ -1056,7 +1180,8 @@ test("settings combobox lazy-loads /support/choices once, filters, preserves cus
   backendValue = "  PI  ";
   ctrl.button.click();
   assert.deepEqual(ctrl.popup.children.map(li => li.dataset.value), ["anthropic/claude-sonnet-4-5"]);
-  assert.equal(ctrl.popup.children[0].children.length, 2, "renders thinking tag beside model id");
+  assert.equal(ctrl.popup.children[0].children.length, 2, "renders option tag beside model id");
+  assert.equal(ctrl.popup.children[0].children[1].textContent, "thinking", "generic option tags render beside the id");
   const dirtyBeforeSelect = dirtyCount;
   input.dispatchEvent(new FakeEvent("keydown", { key: "ArrowDown" }));
   assert.equal(input.getAttribute("aria-activedescendant"), ctrl.popup.children[0].id);
@@ -1607,7 +1732,7 @@ test("lead model picks retain endpoint identity for spawning and active-lead swi
     assert.equal(chosen.provider, provider);
     assert.equal(chosen.model, "same");
     assert.deepEqual(Array.from(ctx.leadModels("werk", provider, false)), ["same"]);
-    assert.match(ctx.leadModelLabels("werk", "", true)[provider + " same"], new RegExp(provider));
+    assert.match(ctx.leadModelChoices("werk", "", true).find(m => m.value === provider + " same").provider, new RegExp(provider));
   }
 });
 
@@ -2820,7 +2945,9 @@ test("per-model efforts match provider and model, with harness fallback and reta
 });
 
 test("bundle effort options refresh after model and provider changes without dropping saved effort", async () => {
-  const {doc, win, FakeEvent} = createFakeDOM();
+  const {doc, win, FakeEvent, classes} = createFakeDOM();
+  win.window = win;
+  win.Event = FakeEvent;
   const ctx = {window: win, document: doc, Event: FakeEvent,
     fetch: async () => ({ok: true, json: async () => ({harnesses: [{harness: "werk", efforts: ["low"], models: [
       {id: "a", provider: "openai", efforts: ["none"]},
@@ -2828,6 +2955,7 @@ test("bundle effort options refresh after model and provider changes without dro
       {id: "b", provider: "openrouter", efforts: ["medium"]}
     ]}]})})};
   vm.createContext(ctx);
+  installModelPicker(ctx, { classes });
   vm.runInContext(read("dashboard-settings-combobox.js"), ctx);
   await win.WsSettingsCombobox.loadChoices();
   win.wsT = k => k;

@@ -2,6 +2,7 @@ package wslockremote
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 )
 
@@ -10,7 +11,8 @@ func TestControlWholeMessageSetRoundTrip(t *testing.T) {
 		{Type: ControlHello, Version: ProtocolVersion, Release: "1.2.3", OS: "linux", Arch: "amd64", Features: []string{"deadline", "fetch_always", "wave2a_options"}, HasRsync: true},
 		{Type: ControlHello, Version: ProtocolVersion, Release: "1.2.3", OS: "windows", Arch: "amd64", Features: []string{"deadline", "fetch_always", "wave2a_options", FeatureRemoteLinks, FeatureMaxCPU, FeatureGuard, FeatureFetchFilter}, HasRsync: false},
 		{Type: ControlStart, Lane: "heavy", Domain: "domain-id", ETA: "15m", Priority: "user", Exclusive: true, JobBreakaway: true, Project: "sample", WorktreeKey: "worktree-123", RemoteRoot: "/srv/work", KeepaliveSec: 60, Env: map[string]string{"KEY": "value"}, Cwd: "src", Argv: []string{"go", "test", "./..."}, StdinOpen: true, Sync: []string{"src"}, Fetch: []string{"out"}, Excludes: []string{".git"}, Transport: "rsync"},
-		{Type: ControlStart, Lane: "heavy", Domain: "domain-id", ETA: "15m", Priority: "user", Exclusive: true, JobBreakaway: true, Project: "sample", WorktreeKey: "worktree-123", RemoteRoot: "/srv/work", KeepaliveSec: 60, Env: map[string]string{"KEY": "value"}, Cwd: "src", Argv: []string{"go", "test", "./..."}, StdinOpen: true, Sync: []string{"src"}, Fetch: []string{"out"}, Excludes: []string{".git"}, Transport: "rsync", RemoteLinks: map[string]string{"deps/sdk": `C:\SDK`}, MaxCPUCount: 28, GuardProcesses: []string{"render.exe"}, GuardOverrideFile: ".ws-override"},
+		{Type: ControlStart, Lane: "heavy", Domain: "domain-id", ETA: "15m", Priority: "user", Exclusive: true, JobBreakaway: true, Project: "sample", WorktreeKey: "worktree-123", RemoteRoot: "/srv/work", KeepaliveSec: 60, Env: map[string]string{"KEY": "value"}, Cwd: "src", Argv: []string{"go", "test", "./..."}, StdinOpen: true, Sync: []string{"src"}, Fetch: []string{"out"}, Excludes: []string{".git"}, Transport: "rsync", RemoteLinks: map[string]string{"deps/sdk": `C:\SDK`}, MaxCPUCount: 28, GuardProcesses: []string{"render.exe"}, GuardProcessGlobs: []string{"inspect*", "tgv-*.exe"}, GuardOverrideFile: ".ws-override"},
+		{Type: ControlStart, Lane: "build", GuardProcesses: []string{"*", "[", "inspect*"}, GuardProcessGlobs: []string{"app-?", "[*]", "*??"}},
 		{Type: ControlState, State: "queued", Position: 2, Capacity: 3, Slot: 1, Slots: []int{1}, Priority: "user", Holder: json.RawMessage(`{"pid":123}`), Lanes: json.RawMessage(`[{"lane":"heavy"}]`)},
 		{Type: ControlNotice, Text: "profile clamped"},
 		{Type: ControlNotice, Text: "guard triggered", GuardReason: "guard_blocked", GuardProcess: "render.exe"},
@@ -65,5 +67,53 @@ func TestControlWholeMessageSetRoundTrip(t *testing.T) {
 	}
 	if got := result(t, "future field", b.Controls()); got.Text != "known" || b.Err() != nil {
 		t.Fatalf("%+v %v", got, b.Err())
+	}
+}
+
+func TestControlGuardProcessGlobsJSON(t *testing.T) {
+	valid := []struct {
+		name string
+		raw  string
+		want []string
+	}{
+		{"absent", `{"type":"start","lane":"build"}`, nil},
+		{"empty", `{"type":"start","lane":"build","guard_process_globs":[]}`, []string{}},
+		{"present", `{"type":"start","lane":"build","guard_process_globs":["inspect*","tgv-*.exe","[*]"]}`, []string{"inspect*", "tgv-*.exe", "[*]"}},
+		{"legacy literals", `{"type":"start","lane":"build","guard_processes":["*","[","inspect*"]}`, nil},
+		{"future field", `{"type":"start","lane":"build","guard_process_globs":["app-?"],"future":true}`, []string{"app-?"}},
+	}
+	for _, tc := range valid {
+		t.Run(tc.name, func(t *testing.T) {
+			var c Control
+			if err := json.Unmarshal([]byte(tc.raw), &c); err != nil {
+				t.Fatalf("decode rejected %s: %v", tc.raw, err)
+			}
+			if !reflect.DeepEqual(c.GuardProcessGlobs, tc.want) {
+				t.Fatalf("globs = %#v, want %#v", c.GuardProcessGlobs, tc.want)
+			}
+		})
+	}
+	invalid := []struct {
+		name string
+		raw  string
+	}{
+		{"null field", `{"type":"start","guard_process_globs":null}`},
+		{"case-folded null field", `{"type":"start","Guard_Process_Globs":null}`},
+		{"invalid raw UTF-8", "{\"type\":\"start\",\"guard_process_globs\":[\"app-\xff\"]}"},
+		{"wrong type string", `{"type":"start","guard_process_globs":"inspect*"}`},
+		{"wrong type number", `{"type":"start","guard_process_globs":1}`},
+		{"wrong type object", `{"type":"start","guard_process_globs":{}}`},
+		{"null element", `{"type":"start","guard_process_globs":["inspect*",null]}`},
+		{"number element", `{"type":"start","guard_process_globs":[1]}`},
+		{"object element", `{"type":"start","guard_process_globs":[{}]}`},
+		{"bool element", `{"type":"start","guard_process_globs":[true]}`},
+	}
+	for _, tc := range invalid {
+		t.Run(tc.name, func(t *testing.T) {
+			var c Control
+			if err := json.Unmarshal([]byte(tc.raw), &c); err == nil {
+				t.Fatalf("decoded %s", tc.raw)
+			}
+		})
 	}
 }

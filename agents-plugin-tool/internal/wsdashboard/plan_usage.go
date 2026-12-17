@@ -166,6 +166,12 @@ type planUsageStore struct {
 	sessionUsage    sessionUsageCache
 	sessionPending  map[string]wsmeta.SessionTokenUsageTurn
 	sessionWarmHook func(string)
+	// Raw admitted Pi cost events stay keyed by stable identity across pending,
+	// reservation and in-flight flushes so replay cannot cross the admission gap.
+	// Pending values carry only the raw event and whether admission was deferred.
+	costPending  map[string]pendingCostEvent
+	costInFlight map[string]pendingCostEvent
+	costReserved map[string]wsmeta.HarnessCostEvent
 	// Daily history and workspace attribution are guarded by mu. Callbacks are
 	// configured before use; flushes serialize commits and cache publication.
 	usageFlushMu          sync.Mutex

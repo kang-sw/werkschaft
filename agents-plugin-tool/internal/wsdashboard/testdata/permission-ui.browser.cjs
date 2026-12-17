@@ -1,12 +1,13 @@
 // Run by TestPermissionUIBrowser against an isolated page fixture.
 // argv: <base> <shots dir|""> <approved mockup dir|"">
-// Only /support/choices and the viewed session's /agents routes are
-// answered here (the hosted session's runner is not part of the fixture);
-// the page HTML is the daemon's own, marked data-hosted as a hosted
-// session's page is. Each view is checked, then captured in both themes at
+// Stub usage, choices and agent routes. The Go fixture marks the session
+// hosted. Let Chromium load its HTML directly because a fulfilled document
+// can block loopback WebSockets and invalidate choices on each reconnect.
+// Each view is checked, then captured in both themes at
 // 1440 and 420, and set beside the approved mockup when one is given.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const { popup, closedModel } = require('./model-picker-browser-helpers.cjs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base, shots, refs] = process.argv.slice(2);
@@ -45,7 +46,6 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
   try {
     for (const theme of ['dark', 'light']) {
       for (const width of [1440, 420]) {
-        if (process.env.PMUI_ONLY && process.env.PMUI_ONLY !== theme + ':' + width) continue;
         const S = { choices: choices(true), state: STATES.derived, posts: [], catalogAt: 0, catalogPolls: [], answer: () => ({ status: 404, body: 'not found' }) };
         const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: theme, locale: 'ko-KR', serviceWorkers: 'block' });
         await context.addInitScript(saved => {
@@ -72,56 +72,74 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
             }
             return route.fulfill({ status: 404, body: 'not found' });
           }
-          if (url.pathname === '/s/livesession' && req.resourceType() === 'document') {
-            const r = await route.fetch();
-            const html = (await r.text()).replace('<html ', '<html data-hosted="1" ');
-            return route.fulfill({ response: r, body: html });
-          }
           return route.continue();
         });
         const page = await context.newPage();
+        require('../../wstestutil/js/testwait.cjs').applyDefaultTimeouts(page);
         const errors = [];
         // Sandboxed frames (web cards) cannot read navigator.serviceWorker under
         // the blocked-worker context; that is fixture noise, not this UI.
         page.on('pageerror', e => { if (!/serviceWorker/.test(e.message)) errors.push(e.stack || e.message); });
-        const frame = () => page.frameLocator('.sframe.on');
+        const row = page.locator('#rail .rs[data-rid="livesession"]');
         async function load(state, ch) {
           S.state = state; S.choices = ch || choices(true); S.posts = [];
           await page.goto(base + '/s/livesession');
-          await frame().locator('#grid').waitFor();
+          // The frame can show its grid before the shell mirrors its header.
+          await page.waitForFunction(() => {
+            const on = window.WsShellState?.().on;
+            return on?.rid === 'livesession' && on.ready && on.shownSent && on.hasHead && !on.el.inert;
+          });
+          await page.frameLocator('.sframe.on').locator('#grid').waitFor();
           assert.equal(await page.locator('.dwrap > .top .tph-hs').count(), 0);
-          await page.waitForTimeout(250);
+          await row.waitFor({ state: 'attached' });
         }
         async function railOpen() {
           if (await page.locator('#railbtn').isVisible() && !await page.locator('html').evaluate(el => el.classList.contains('rail-open'))) {
             await page.locator('#railbtn').click();
-            await page.waitForTimeout(250);
+            await page.locator('html.rail-open').waitFor();
           }
         }
-        async function create() {
+        // Both popovers refresh on open, even when cached choices render
+        // immediately. Only the shell's read belongs to the rail.
+        async function openWithChoices(trigger, options) {
           await railOpen();
-          if (!await page.locator('#rail .rnew').count()) {
-            const dump = await page.evaluate(() => { const r = document.querySelector('#rail'); return (r ? r.outerHTML : 'no #rail').replace(/<svg[\s\S]*?<\/svg>/g, '').slice(0, 2500) + ' | sysopen=' + document.documentElement.hasAttribute('data-sysopen'); });
-            throw new Error('no new-session button: ' + dump);
-          }
-          await page.locator('#rail .rnew').first().click();
-          const pop = page.locator('.rpop:not([hidden])').filter({ has: page.locator('.pmsec') });
-          await pop.waitFor();
-          await page.waitForTimeout(200);
+          await trigger.waitFor();
+          // A rail reconnect invalidates the permission catalog.
+          await page.waitForFunction(() => {
+            const stream = window.WsStreamState();
+            return stream.connected && stream.live && !stream.retryPending;
+          });
+          const [response] = await Promise.all([
+            page.waitForResponse(r => new URL(r.url()).pathname === '/support/choices' && r.frame() === page.mainFrame()),
+            trigger.click(options)
+          ]);
+          assert.equal(response.status(), 200);
+          await response.finished();
+        }
+        async function create() {
+          // The repository worktree list populates asynchronously on cold boot.
+          // Use the session's own folder regardless of rail order.
+          await openWithChoices(page.locator('#rail .rws:has(.rs[data-rid="livesession"]) .rnew'));
+          const pop = page.locator('.rpop.ns-modal');
+          await pop.locator('.ns-cta.go:enabled').waitFor();
+          const harness = S.choices.harnesses.find(h => h.harness === SAVED.harness);
+          const control = harness.permission_levels?.length ? '.pmseg [data-level="read-only"]:enabled' : '.ns-native-cap [data-mode="plan"]';
+          await pop.locator(control).waitFor();
           return pop;
         }
         async function menu() {
-          await railOpen();
-          await page.locator('.rail .rs[data-rid="livesession"] .rl').click({ button: 'right' });
-          const pop = page.locator('.rpop:not([hidden])').filter({ has: page.locator('.pmstate') });
-          await pop.waitFor();
-          await page.waitForTimeout(200);
-          // The permission card keeps its state and native mode behind "Advanced".
-          const adv = pop.locator('.lmenu-adv-btn');
-          if (await adv.isVisible() && await adv.getAttribute('aria-expanded') !== 'true') {
-            await adv.click();
-            await page.waitForTimeout(100);
+          await openWithChoices(row.locator('.rl'), { button: 'right' });
+          const pop = page.locator('.rpop.lmenu-pop:has(.pmstate)');
+          // Wait for the rendered state as well as the catalog. Without
+          // support the note distinguishes a final answer from a pending read.
+          const harness = S.choices.harnesses.find(h => h.harness === S.state.backend);
+          if (harness?.permission_levels?.length) {
+            await pop.locator('.pmchg:not([hidden]) .lmenu-sel:enabled').waitFor();
+            await pop.locator('.lmenu-adv-btn[aria-expanded="false"]').click();
+          } else {
+            await pop.locator('.pmstate .pmnote').waitFor();
           }
+          await pop.locator('.pmstate .pmv').first().waitFor();
           return pop;
         }
         // levelPick opens the menu's level dropdown and picks level.
@@ -129,7 +147,11 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
           await pop.locator('.lmenu-sel').click();
           await pop.locator(`.lmenu-dd .pmseg [data-level="${level}"]`).click();
         }
-        async function closePop() { await page.keyboard.press('Escape'); await page.waitForTimeout(150); }
+        async function closePop() {
+          await page.keyboard.press('Escape');
+          // Returning focus to the rail may show a separate .rpop tooltip.
+          await page.locator('.rpop:visible:has(.pmsec, .pmstate)').first().waitFor({ state: 'hidden' });
+        }
         const name = n => `${n}-${theme}-${width}.png`;
         const step = async (label, fn) => {
           try { await fn(); } catch (e) { const m = `${theme}/${width} ${label}: ${e.message.split('\n').slice(0, 6).join(' | ')}`; failures.push(m); console.error(m); }
@@ -161,8 +183,7 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
           assert.equal(await dlg.locator('.pbtn.danger').isDisabled(), true);
           assert.equal(await dlg.locator('input[type=checkbox]').isChecked(), false);
           assert.equal(S.posts.length, 0, 'opening the warning sends nothing');
-          await page.waitForTimeout(150);
-          await page.screenshot({ path: out(name('full-warning')) });
+          await page.screenshot({ path: out(name('full-warning')), animations: 'disabled' });
           // Cancel keeps the popover and its full pick, and sends nothing.
           await dlg.locator('.rdrow .pbtn:not(.danger)').click();
           assert.equal(await pop.isVisible(), true, 'cancel keeps the popover');
@@ -172,8 +193,7 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
           await pop.locator('.ns-cta.go').click();
           await dlg.locator('label.pmack').click();
           await dlg.locator('.pbtn.danger').click();
-          await page.waitForFunction(() => true);
-          await page.waitForTimeout(400);
+          await pop.locator('.spnote.err:not([hidden])').waitFor();
           assert.deepEqual(S.posts.map(p => [p.path, p.body.permission_level, p.body.permission_full_ack, 'permission_mode' in p.body]), [['/agents/leads/permission', 'full', true, false]]);
           await closePop();
         });
@@ -187,29 +207,51 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
           const model = pop.locator('[data-model-input]');
           assert.equal(await pop.locator('.ns-cta.go').isDisabled(), true);
           try {
-            await page.waitForFunction(() => {
-              const inp = document.querySelector('.rpop.ns-modal [data-model-input]');
-              return !!inp && !inp.disabled;
-            }, { timeout: 10000 });
+            await pop.locator('[data-model-input]:enabled').waitFor();
           } catch (e) {
             throw new Error('model unavailable after catalog polls at offsets ' + S.catalogPolls.join(', ') + ': ' + e.message);
           }
           S.catalogAt = 0;
           await model.click();
-          const acctOpt = pop.locator('.ns-mod .ns-cb-list li[data-val="openai vendor/fixture"]');
+          const list = popup(page).locator('.ws-model-list[role="listbox"]');
+          const choice = value => list.locator(`[role="option"][data-value="${value}"]`);
+          const acctOpt = choice('openai vendor/fixture');
           await acctOpt.waitFor();
-          assert.match(await acctOpt.textContent(), /Account fixture · OpenAI/);
-          await acctOpt.dispatchEvent('mousedown');
+          assert.equal(await model.getAttribute('role'), 'combobox');
+          assert.equal(await model.getAttribute('aria-controls'), await list.getAttribute('id'));
+          assert.equal(await acctOpt.locator('.ws-model-primary').textContent(), 'Account fixture');
+          assert.equal(await acctOpt.locator('.ws-model-secondary').textContent(), 'vendor/fixture · openai');
+          if (shots) await page.screenshot({ path: out(name('new-session-model')), animations: 'disabled' });
+          await model.fill('vendor/custom-local');
+          await model.press('Enter');
+          await closedModel(page, model);
+          assert.equal(await model.inputValue(), 'vendor/custom-local', 'Enter preserves an unlisted model');
+          assert(await pop.locator('.ns-tag').isVisible());
+          assert.equal(S.posts.length, 0, 'committing a custom ID leaves Start to the user');
+          await model.fill('Account');
+          await model.press('ArrowDown');
+          assert.equal(await model.getAttribute('aria-activedescendant'), await acctOpt.getAttribute('id'));
+          await model.press('Enter');
+          await closedModel(page, model);
           assert.equal(await model.inputValue(), 'openai vendor/fixture');
           for (const name of ['office', 'home']) {
             await model.click();
-            await pop.locator(`.ns-mod .ns-cb-list li[data-val="local/${name} vendor/fixture"]`).dispatchEvent('mousedown');
+            await choice('local/' + name + ' vendor/fixture').click();
+            await closedModel(page, model);
             assert.equal(await model.inputValue(), 'local/' + name + ' vendor/fixture');
           }
           await model.click();
-          assert.equal(await pop.locator('.ns-mod .ns-cb-list li[data-val="vendor/fixture"] > span').textContent(), 'vendor/fixture');
+          assert.equal(await choice('vendor/fixture').locator('.ws-model-primary').textContent(), 'vendor/fixture');
+          assert.equal(await choice('local/home vendor/fixture').getAttribute('aria-selected'), 'true');
           await page.keyboard.press('Escape');
-          await pop.locator('.pmseg [data-level="read-only"]').click();
+          await closedModel(page, model);
+          // Blur restores the selected value and redraws the permission row.
+          // Finish that redraw before the pointer press on the row.
+          await model.press('Tab');
+          assert.equal(await model.inputValue(), 'local/home vendor/fixture');
+          const readOnly = pop.locator('.pmseg [data-level="read-only"]');
+          await readOnly.click();
+          assert.equal(await readOnly.getAttribute('aria-checked'), 'true');
           const created = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/agents/leads/permission');
           await pop.locator('.ns-cta.go').click();
           await created;
@@ -226,6 +268,9 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
           assert.equal(await pop.locator('.pmseg button[aria-checked="true"]').count(), 0);
           assert.equal(await pop.locator('.pmseg button.derived').getAttribute('data-level'), 'workdir-write');
           assert.equal(await pop.locator('.pmadv select').isDisabled(), false);
+          const legacy = pop.locator('.spopts button.spsm.mono');
+          assert.equal(await legacy.evaluate(el => el.value), STATES.derived.model);
+          assert.equal(await legacy.isHidden(), true, 'the hero remains the visible session model control');
           await page.screenshot({ path: out(name('settings')) });
           await closePop();
           await load(STATES.picked);

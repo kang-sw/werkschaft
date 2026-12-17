@@ -538,11 +538,21 @@ test('outside dismissal preserves triggers; nested combobox and Escape close one
   const { card, win, doc } = await mountEditor();
   card.querySelector('.tr-add-group').click();
   const pop = card.querySelector('[data-tier-inspector]');
-  const menu = doc.createElement('ul');
-  menu.className = 'scb-pop';
-  doc.body.append(menu);
-  doc.dispatchEvent({type: 'pointerdown', target: menu});
-  assert.equal(card.querySelector('[data-tier-inspector]'), pop);
+  // A genuine portaled model picker is owned by the trigger inside the panel.
+  const input = doc.createElement('input');
+  pop.append(input);
+  const picker = win.WsModelPicker.attach(input, {
+    label: 'Model', tr: win.wsT, choices: () => [{harness: 'codex', id: 'model-a'}], onPick() {}
+  });
+  picker.open();
+  const modelList = doc.body.querySelector('.ws-model-pop .ws-model-list');
+  assert.ok(modelList, 'model popup portals to the body');
+  assert.ok(win.WsModelPicker.owns(pop, modelList));
+  assert.equal(win.WsModelPicker.owns(pop, doc.body), false);
+  doc.dispatchEvent({type: 'pointerdown', target: modelList});
+  assert.equal(card.querySelector('[data-tier-inspector]'), pop, 'owned portal does not dismiss the panel');
+  picker.dispose();
+  input.remove();
   let comboOpen = true;
   win.WsSettingsCombobox = { closeActive() { const wasOpen = comboOpen; comboOpen = false; return wasOpen; } };
   const escape = () => win.dispatchEvent({type: 'keydown', key: 'Escape', target: pop, preventDefault() {}, stopPropagation() {}});
@@ -1402,7 +1412,10 @@ test('Escape closes combobox, badge popover, inline rename, then modal while gra
   assert.equal(chip.getAttribute('aria-expanded'), 'true');
   d.querySelector('.bm-model-wrap .scb-btn').click();
   await tick();
-  assert.ok(d.querySelector('.scb-pop'));
+  const popup = d.querySelector('.ws-model-pop');
+  assert.ok(popup);
+  assert.ok(f.win.WsModelPicker.owns(d, popup.querySelector('.ws-model-list')), 'dialog owns its portaled picker');
+  assert.equal(f.win.WsModelPicker.owns(d, f.doc.body), false);
   assert.equal(key(d.querySelector('.tr-bundle-model'), 'Escape'), false, 'Escape default prevented');
   assert.equal(f.win.WsSettingsCombobox.closeActive(), false, 'first Escape closed popup');
   assert.ok(d.querySelector('.bm-tier-badge-pop'));
@@ -1486,15 +1499,20 @@ test('dialog fixture dispatches capture before bubble, supports prevention, stop
 
 for (const action of ['discard', 'reset']) {
   test('pending rename participates in ' + action + ' and its Undo', async () => {
-    const initial = {bundles: {a: single()}};
+    const initial = {bundles: {a: single()}, nodes: {review: {'*': 'a'}}};
     const f = await mountEditor({storedGlobal: initial});
     openBundle(f, 'a');
     rename(f, 'b');
     await applyBundle(f);
     f.card.querySelector(action === 'discard' ? '.tr-discard' : '.reset-scope').click();
     await tick();
-    assert.equal(f.state.scopes.global.pendingRename, null);
-    assert.deepEqual(plain(f.state.scopes.global.cur), action === 'discard' ? initial : null);
+    if (action === 'discard') {
+      assert.equal(f.state.scopes.global.pendingRename, null);
+      assert.deepEqual(plain(f.state.scopes.global.cur), initial);
+    } else {
+      assert.deepEqual(plain(f.state.scopes.global.pendingRename), {from: 'a', to: 'b'}, 'surviving custom bundle keeps its staged rename');
+      assert.deepEqual(plain(f.state.scopes.global.cur), {bundles: {b: single()}}, 'routes clear, renamed bundle stays');
+    }
     f.card.querySelector('.tr-undo').click();
     await tick();
     assert.deepEqual(plain(f.state.scopes.global.pendingRename), {from: 'a', to: 'b'});
@@ -1502,9 +1520,14 @@ for (const action of ['discard', 'reset']) {
     f.card.querySelector('.reset-scope').click();
     await tick();
     const request = await saveRouting(f);
-    assert.equal(Object.hasOwn(request, 'bundle_rename'), false);
-    assert.equal(Object.hasOwn(request, 'value'), false, 'reset endpoint omits value');
-    assert.equal(f.state.scopes.global.saved, null);
+    assert.deepEqual(request.bundle_rename, {from: 'a', to: 'b'});
+    assert.ok(request.value.bundles.a, 'inverted payload restores the source key');
+    assert.equal(request.value.bundles.b, undefined);
+    assert.equal(request.value.nodes, undefined, 'routes are cleared');
+    assert.equal(f.state.scopes.global.saved.bundles.b.model, 'model-a', 'final name after reload');
+    assert.equal(f.state.scopes.global.saved.bundles.a, undefined);
+    assert.equal(f.state.scopes.global.pendingRename, null);
+    assert.equal(f.card.querySelector('[data-tier-reset="global"]').disabled, true, 'retained bundle alone is not reset-eligible');
   });
 }
 
@@ -1749,6 +1772,12 @@ const authorPin = async (f, selector, slot) => {
   await tick();
   if (slot.effort) { change(control(f.card, selector + ':effort'), slot.effort); await tick(); }
 };
+// rerenderHeader refreshes header controls from live state without editing the draft.
+const rerenderHeader = async f => {
+  f.card.querySelector('[data-tier-reload-models="1"]').click();
+  await tick();
+  await tick();
+};
 
 test('size exceptions wait behind an off switch, open without writing and ignore packaged size defaults', async () => {
   const f = await mountEditor({storedGlobal: {nodes: {review: {'*': 'codex.*'}}}});
@@ -1980,10 +2009,275 @@ test('undo, discard and scope reset never leave a pointer to a missing pin', asy
 
   f.card.querySelector('[data-tier-reset="global"]').click();
   await tick();
-  assert.deepEqual(draft(f), {});
+  assert.deepEqual(draft(f), {bundles: {'ws-pin-aaaaaaaa': opus}}, 'saved pin survives while its route clears');
   f.card.querySelector('.tr-undo').click();
   await tick();
   assert.deepEqual(draft(f), stored);
+});
+
+test('global reset clears routes while keeping custom bundles, saved pins and fallback bundles', async () => {
+  const savedPin = 'ws-pin-aaaaaaaa';
+  const refPin = 'ws-pin-bbbbbbbb';
+  const fallback = 'ws-pin-multi';
+  const fallbackBundle = {slots: {small: {harness: 'codex', model: 'fb-s'}, large: {harness: 'claude', model: 'fb-l'}}};
+  const stored = {
+    nodes: {
+      review: {'*': 'custom:*'},
+      'my-group': {},
+      explore: {'*': refPin}
+    },
+    bundles: {
+      custom: single('custom-model'),
+      [savedPin]: opus,
+      [refPin]: opus,
+      [fallback]: fallbackBundle
+    }
+  };
+  const f = await mountEditor({storedGlobal: stored});
+  const s = f.state.scopes.global;
+  selectNode(f.card, 'review');
+  await authorPin(f, '*', {harness: 'codex', model: 'gpt-5.5'});
+  const unsavedPins = Object.keys(s.cur.bundles).filter(name => name.startsWith('ws-pin-') && name !== savedPin && name !== refPin && name !== fallback);
+  assert.equal(unsavedPins.length, 1, 'one unsaved pin authored');
+  const reset = f.card.querySelector('[data-tier-reset="global"]');
+  assert.equal(reset.disabled, false);
+  assert.equal(reset.title, enTable['js.settings.tier_routing.reset_all.hint']);
+  reset.click();
+  await tick();
+  const kept = {
+    custom: single('custom-model'),
+    [savedPin]: opus,
+    [refPin]: opus,
+    [fallback]: fallbackBundle
+  };
+  assert.deepEqual(plain(s.cur), {bundles: kept}, 'routes, empty user node and unsaved pin removed; saved pins and fallback bundle kept');
+  assert.deepEqual(f.previews[f.previews.length - 1].value, {bundles: kept}, 'dirty draft previews retained routing');
+  assert.equal(s.label, enTable['js.settings.tier_routing.edit.reset_scope']);
+  const req = await saveRouting(f);
+  assert.equal(f.savePaths[f.savePaths.length - 1], '/api/config/set', 'surviving bundles save through set');
+  assert.deepEqual(req.value, {bundles: kept});
+  assert.equal(Object.hasOwn(req, 'bundle_rename'), false);
+  assert.deepEqual(plain(s.saved), {bundles: kept}, 'reload shows retained bundles');
+  assert.equal(f.card.querySelector('[data-tier-reset="global"]').disabled, true, 'retained bundles alone disable reset');
+  assert.equal(f.card.querySelector('[data-tier-reset="global"]').title, enTable['js.settings.tier_routing.reset_all.none']);
+});
+
+test('saved pins survive route removal even without visible references and save through set', async () => {
+  const pin = 'ws-pin-aaaaaaaa';
+  const f = await mountEditor({storedGlobal: {nodes: {review: {'*': pin}}, bundles: {[pin]: opus}}});
+  const s = f.state.scopes.global;
+  f.card.querySelector('[data-tier-reset="global"]').click();
+  await tick();
+  assert.deepEqual(plain(s.cur), {bundles: {[pin]: opus}});
+  assert.deepEqual(f.previews[f.previews.length - 1].value, {bundles: {[pin]: opus}});
+  const req = await saveRouting(f);
+  assert.equal(f.savePaths[f.savePaths.length - 1], '/api/config/set');
+  assert.deepEqual(req.value, {bundles: {[pin]: opus}});
+  assert.deepEqual(plain(s.saved), {bundles: {[pin]: opus}});
+  const reset = f.card.querySelector('[data-tier-reset="global"]');
+  assert.equal(reset.disabled, true, 'saved pin alone is retained, not reset-eligible');
+  assert.equal(reset.title, enTable['js.settings.tier_routing.reset_all.none']);
+});
+
+test('global reset with no surviving bundles previews null and saves through reset', async () => {
+  const stored = {nodes: {review: {'*': 'codex.*'}, 'my-group': {}}};
+  const f = await mountEditor({storedGlobal: stored});
+  const s = f.state.scopes.global;
+  selectNode(f.card, 'review');
+  await authorPin(f, '*', {harness: 'claude', model: 'opus'});
+  assert.ok(Object.keys(s.cur.bundles).some(name => name.startsWith('ws-pin-')));
+  f.card.querySelector('[data-tier-reset="global"]').click();
+  await tick();
+  assert.equal(s.cur, null);
+  assert.equal(f.previews[f.previews.length - 1].value, null, 'preview carries explicit null');
+  const req = await saveRouting(f);
+  assert.equal(f.savePaths[f.savePaths.length - 1], '/api/config/reset');
+  assert.equal(Object.hasOwn(req, 'value'), false, 'reset omits value');
+  assert.equal(Object.hasOwn(req, 'bundle_rename'), false);
+  assert.equal(Object.hasOwn(req, 'badges'), false);
+  assert.equal(Object.hasOwn(req, 'tier_badges'), false);
+  assert.equal(s.saved, null);
+  assert.equal(f.card.querySelector('[data-tier-reset="global"]').disabled, true);
+});
+
+test('global reset returning to the saved value reuses the base view without a write', async () => {
+  const f = await mountEditor({storedGlobal: {bundles: {a: single()}}});
+  const s = f.state.scopes.global;
+  selectNode(f.card, 'review');
+  change(control(f.card, '*:target'), 'harness:codex');
+  await tick();
+  const previewsAfterEdit = f.previews.length;
+  assert.ok(previewsAfterEdit >= 1);
+  assert.ok(s.cur.nodes.review);
+  f.card.querySelector('[data-tier-reset="global"]').click();
+  await tick();
+  assert.deepEqual(plain(s.cur), {bundles: {a: single()}});
+  assert.equal(f.previews.length, previewsAfterEdit, 'clean reset reuses the base view');
+  assert.equal(f.card.querySelector('.tr-save').disabled, true);
+  assert.equal(f.card.querySelector('[data-tier-reset="global"]').disabled, true);
+  f.card.querySelector('.tr-undo').click();
+  await tick();
+  assert.ok(s.cur.nodes.review, 'undo restores the staged route override');
+});
+
+test('global reset eligibility handles synthetic bare and unsaved-pin-only drafts without mutating ineligible clicks', async () => {
+  const pin = 'ws-pin-aaaaaaaa';
+  const bareF = await mountEditor({storedGlobal: {bundles: {a: single()}, bare: {large: 'claude.*'}}});
+  assert.equal(bareF.card.querySelector('[data-tier-reset="global"]').disabled, false);
+  bareF.card.querySelector('[data-tier-reset="global"]').click();
+  await tick();
+  assert.deepEqual(plain(bareF.state.scopes.global.cur), {bundles: {a: single()}});
+  assert.deepEqual(bareF.previews[bareF.previews.length - 1].value, {bundles: {a: single()}});
+
+  const pinF = await mountEditor({storedGlobal: null});
+  const ps = pinF.state.scopes.global;
+  ps.cur = {bundles: {[pin]: opus}};
+  await rerenderHeader(pinF);
+  const reset = pinF.card.querySelector('[data-tier-reset="global"]');
+  assert.equal(reset.disabled, false, 'unsaved pin alone enables reset');
+  assert.equal(reset.title, enTable['js.settings.tier_routing.reset_all.hint']);
+  reset.click();
+  await tick();
+  assert.equal(ps.cur, null);
+  assert.equal(ps.undo.length, 1);
+  assert.equal(pinF.card.querySelector('[data-tier-reset="global"]').disabled, true);
+  assert.equal(pinF.card.querySelector('[data-tier-reset="global"]').title, enTable['js.settings.tier_routing.reset_all.none']);
+  const undoBefore = ps.undo.length, previewsBefore = pinF.previews.length;
+  pinF.card.querySelector('[data-tier-reset="global"]').click();
+  await tick();
+  assert.equal(ps.cur, null, 'ineligible click leaves the draft untouched');
+  assert.equal(ps.undo.length, undoBefore, 'ineligible click leaves undo history untouched');
+  assert.equal(pinF.previews.length, previewsBefore, 'ineligible click issues no preview');
+
+  const emptyF = await mountEditor({storedGlobal: null});
+  const es = emptyF.state.scopes.global;
+  const emptyReset = emptyF.card.querySelector('[data-tier-reset="global"]');
+  assert.equal(emptyReset.disabled, true);
+  assert.equal(emptyReset.title, enTable['js.settings.tier_routing.reset_all.none']);
+  emptyReset.click();
+  await tick();
+  assert.equal(es.cur, null);
+  assert.equal(es.undo.length, 0);
+  assert.equal(emptyF.previews.length, 0);
+
+  const guardF = await mountEditor({storedGlobal: {bundles: {a: single()}, nodes: {review: {'*': 'a'}}}});
+  const gs = guardF.state.scopes.global;
+  const guardBtn = guardF.card.querySelector('[data-tier-reset="global"]');
+  assert.equal(guardBtn.disabled, false);
+  gs.cur = {bundles: {a: single()}};
+  const guardUndo = gs.undo.length, guardPreviews = guardF.previews.length;
+  guardBtn.click();
+  await tick();
+  assert.deepEqual(plain(gs.cur), {bundles: {a: single()}});
+  assert.equal(gs.undo.length, guardUndo);
+  assert.equal(guardF.previews.length, guardPreviews);
+});
+
+test('global reset keeps staged bundle additions, edits and deletions, and the surviving rename saves inverted', async () => {
+  const initial = {nodes: {review: {'*': 'a:*'}}, bundles: {a: single('a-m'), b: single('b-m'), drop: single('drop-m')}};
+  const f = await mountEditor({storedGlobal: initial});
+  const s = f.state.scopes.global;
+  f.card.querySelector('.addb').click();
+  rename(f, 'c');
+  change(modal(f).querySelector('.tr-bundle-model'), 'c-m');
+  await applyBundle(f);
+  openBundle(f, 'b');
+  change(modal(f).querySelector('.tr-bundle-model'), 'b-m2');
+  await applyBundle(f);
+  openBundle(f, 'drop');
+  modal(f).querySelector('.tr-delete')._holdConfirm.confirm();
+  await tick();
+  openBundle(f, 'a');
+  rename(f, 'a2');
+  await applyBundle(f);
+  assert.deepEqual(plain(s.pendingRename), {from: 'a', to: 'a2'});
+  f.card.querySelector('[data-tier-reset="global"]').click();
+  await tick();
+  assert.deepEqual(plain(s.cur), {bundles: {
+    a2: single('a-m'),
+    b: single('b-m2'),
+    c: {harness: 'claude', model: 'c-m'}
+  }}, 'staged additions and edits kept, deletion stays deleted, routes cleared');
+  assert.deepEqual(plain(s.pendingRename), {from: 'a', to: 'a2'}, 'rename survives with its bundle');
+  const req = await saveRouting(f);
+  assert.equal(f.savePaths[f.savePaths.length - 1], '/api/config/set');
+  assert.deepEqual(req.bundle_rename, {from: 'a', to: 'a2'});
+  assert.ok(req.value.bundles.a);
+  assert.equal(req.value.bundles.a2, undefined);
+  assert.equal(req.value.bundles.b.model, 'b-m2');
+  assert.equal(req.value.bundles.c.model, 'c-m');
+  assert.equal(req.value.bundles.drop, undefined);
+  assert.equal(req.value.nodes, undefined);
+  assert.deepEqual(Object.keys(s.saved.bundles).sort(), ['a2', 'b', 'c']);
+  assert.equal(s.saved.bundles.a2.model, 'a-m');
+  assert.equal(s.pendingRename, null);
+  assert.equal(f.card.querySelector('[data-tier-reset="global"]').disabled, true);
+});
+
+test('global reset clears a pending rename when its target does not survive and project reset clears rename', async () => {
+  const pin = 'ws-pin-aaaaaaaa';
+  const f = await mountEditor({storedGlobal: null});
+  const s = f.state.scopes.global;
+  s.cur = {nodes: {review: {'*': pin}}, bundles: {[pin]: opus}};
+  s.pendingRename = {from: 'a', to: pin};
+  await rerenderHeader(f);
+  f.card.querySelector('[data-tier-reset="global"]').click();
+  await tick();
+  assert.equal(s.cur, null, 'unsaved pin leaves with the routes');
+  assert.equal(s.pendingRename, null, 'rename is cleared when its target does not survive');
+
+  const proj = await mountEditor({
+    scope: 'project',
+    storedGlobal: {bundles: {a: single()}},
+    storedProject: {nodes: {review: {'*': 'a:*'}}}
+  });
+  const ps = proj.state.scopes.project;
+  ps.pendingRename = {from: 'a', to: 'b'};
+  proj.card.querySelector('[data-tier-reset="project"]').click();
+  await tick();
+  assert.equal(ps.cur, null);
+  assert.equal(ps.pendingRename, null);
+  assert.deepEqual(plain(proj.state.scopes.global.cur), {bundles: {a: single()}}, 'project reset leaves Global draft alone');
+});
+
+test('undo restores the pre-reset draft including pin and rename; discard restores saved', async () => {
+  const initial = {nodes: {review: {'*': 'a'}}, bundles: {a: single('a-m')}};
+  const f = await mountEditor({storedGlobal: initial});
+  const s = f.state.scopes.global;
+  selectNode(f.card, 'review');
+  await authorPin(f, '*', {harness: 'codex', model: 'gpt-5.5'});
+  const pin = s.cur.nodes.review['*'];
+  assert.match(pin, PIN);
+  openBundle(f, 'a');
+  rename(f, 'a2');
+  await applyBundle(f);
+  const preReset = plain(s.cur), preRename = plain(s.pendingRename);
+  f.card.querySelector('[data-tier-reset="global"]').click();
+  await tick();
+  assert.deepEqual(plain(s.cur), {bundles: {a2: single('a-m')}}, 'unsaved pin dropped, renamed bundle kept');
+  assert.deepEqual(plain(s.pendingRename), {from: 'a', to: 'a2'});
+  f.card.querySelector('.tr-undo').click();
+  await tick();
+  assert.deepEqual(plain(s.cur), preReset, 'undo restores the unsaved pin and route');
+  assert.deepEqual(plain(s.pendingRename), preRename);
+  assert.ok(s.cur.bundles[pin], 'pin restored');
+  f.card.querySelector('.tr-discard').click();
+  await tick();
+  assert.deepEqual(plain(s.cur), initial, 'discard restores the saved graph');
+  assert.equal(s.pendingRename, null);
+});
+
+test('without the pin module global reset keeps every bundle as ordinary', async () => {
+  const f = await mountEditor({storedGlobal: {nodes: {review: {'*': 'codex.*'}}, bundles: {custom: single()}}});
+  const s = f.state.scopes.global;
+  selectNode(f.card, 'review');
+  await authorPin(f, '*', {harness: 'codex', model: 'gpt-5.5'});
+  const pin = s.cur.nodes.review['*'];
+  assert.match(pin, PIN);
+  delete f.win.WsTierPins;
+  f.card.querySelector('[data-tier-reset="global"]').click();
+  await tick();
+  assert.deepEqual(plain(s.cur), {bundles: {custom: single(), [pin]: {harness: 'codex', model: 'gpt-5.5'}}}, 'without pin recognition no bundle is pruned');
 });
 
 test('a pointer whose pin is already missing reads as unresolved and keeps its stored value', async () => {

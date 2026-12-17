@@ -1,5 +1,5 @@
     // View D's harness -> model table: ten columns (harness/model, input,
-    // output, cache read, cache write, total, estimate, coverage, share, cache
+    // output, cache read, cache write, total, cost, coverage, share, cache
     // hit) with sortable headers, model and zero-row checkboxes, and a total
     // footer. The popover's telemetry view and the session telemetry modal
     // (WsUsage.tokenViewD) both draw through it, so both format identically.
@@ -9,8 +9,11 @@
       trend: "js.usage.tm_d_trend", models: "js.usage.tm_d_models",
       showZero: "js.usage.tm_d_show_zero", share: "js.usage.tm_d_share",
       zero: "js.usage.tm_d_zero", harness: "js.usage.tm_harness",
-      estimate: "js.usage.tm_d_estimate", coverage: "js.usage.tm_d_coverage",
-      unmatched: "js.usage.tm_d_unmatched_rows", unavailable: "js.usage.tm_d_price_unavailable",
+      combined: "js.usage.tm_d_combined", coverage: "js.usage.tm_d_coverage",
+      partial: "js.usage.tm_d_partial", unmatched: "js.usage.tm_d_unmatched",
+      provider_actual: "js.usage.tm_d_provider_actual", pi_estimate: "js.usage.tm_d_pi_estimate",
+      pricing_catalog_estimate: "js.usage.tm_d_pricing_catalog_estimate",
+      unmatchedRows: "js.usage.tm_d_unmatched_rows", unavailable: "js.usage.tm_d_price_unavailable",
       explanation: "js.usage.tm_d_price_explanation", fallback: "js.usage.tm_d_price_fallback",
       source: "js.usage.tm_d_price_source", covered: "js.usage.tm_d_covered",
       custom: "js.usage.tm_d_custom",
@@ -39,7 +42,7 @@
     var TM_D_COLUMNS = [
       ["input", "tmColInput", "tm-in"], ["output", "tmColOutput", "tm-out"],
       ["cacheRead", "tmColCacheRead", "tm-cr"], ["cacheWrite", "tmColCacheWrite", "tm-cw"],
-      ["total", "tmColTotal"], ["pricedUSD", "estimate"]
+      ["total", "tmColTotal"], ["pricedUSD", "combined"]
     ];
     function tmDTr(key, ...args) { return window.wsT(TM_D_COPY[key], ...args); }
     function tmDValue(totals, key) { return key === "total" ? tmSumTotals(totals) : totals[key]; }
@@ -57,7 +60,7 @@
       return sourceTitle;
     }
 
-    // tmDPriceNote appends the estimate explanation with its pricing source chip.
+    // The pricing metadata describes the catalog only.
     function tmDPriceNote(parent, pricing) {
       var note = parent.appendChild(el("p", "d-price-note", tmDTr("explanation")));
       tmDPatchSource(note.appendChild(el("span", "d-price-source")), pricing);
@@ -67,7 +70,7 @@
     function tmDPatchSource(node, pricing) {
       node.textContent = pricing && pricing.source === "builtin" ? tmDTr("fallback") :
         pricing && pricing.source === "models.dev" ? "models.dev" : tmDTr("unavailable");
-      node.title = tmDSourceTitle(pricing);
+      node.title = tmDTr("pricing_catalog_estimate") + " · " + tmDSourceTitle(pricing);
     }
 
     // tmViewDTable mounts the checkboxes in spec.checks and the table in
@@ -81,10 +84,11 @@
       var sourceTitle = tmDSourceTitle(pricing), priceRevision = 0;
       var unmatched = new WeakMap();
       var columns = TM_D_COLUMNS;
+      var formatUSD = tmCostFormatter();
       function layout() { if (spec.onLayout) spec.onLayout(); }
       function compare(a, b) {
         if (state.sortKey === "pricedUSD") {
-          var availableA = a.pricedTokens > 0, availableB = b.pricedTokens > 0;
+          var availableA = tmHasPrice(a), availableB = tmHasPrice(b);
           if (availableA !== availableB) return availableA ? -1 : 1;
         }
         return (tmDValue(a, state.sortKey) - tmDValue(b, state.sortKey)) * (state.descending ? -1 : 1);
@@ -129,7 +133,7 @@
         }));
         btn.setAttribute("data-sort", col[0]);
         if (col[2]) btn.appendChild(el("i")).style.background = "var(--" + col[2] + ")";
-        headers.set(col[0], { th: th, text: btn.appendChild(el("span")), label: col[0] === "pricedUSD" ? tmDTr("estimate") + " ($)" : t(col[1]) });
+        headers.set(col[0], { th: th, text: btn.appendChild(el("span")), label: col[0] === "pricedUSD" ? tmDTr(col[1]) + " ($)" : t(col[1]) });
       });
       head.appendChild(el("th", "d-price-heading", tmDTr("coverage")));
       head.appendChild(el("th", "up-tv-d-share-heading", tmDTr("share")));
@@ -151,32 +155,52 @@
         modelCheck.indeterminate = expanded.size > 0 && !modelCheck.checked;
       }
       function priceAvailable(subtotal) {
-        if (!pricing) return false;
-        return ["pricedUSD", "pricedTokens", "unpricedTokens", "unmatchedModelRows"].every(function (key) {
+        if (!pricing && !subtotal.costSources) return false;
+        return ["pricedUSD", "pricedTokens", "unpricedTokens"].every(function (key) {
           return typeof subtotal[key] === "number" && Number.isFinite(subtotal[key]);
         });
       }
       function priceText(subtotal, exact) {
-        if (!priceAvailable(subtotal) || !subtotal.pricedTokens) return "—";
-        var usd = subtotal.pricedUSD;
-        var format = new Intl.NumberFormat(locale(), { style: "currency", currency: "USD",
-          currencyDisplay: "narrowSymbol", maximumFractionDigits: exact ? 12 : 2 });
-        return !exact && usd > 0 && usd < 0.01 ? "<" + format.format(0.01) : format.format(usd);
+        return priceAvailable(subtotal) && tmHasPrice(subtotal) ? formatUSD(subtotal.pricedUSD, exact) : "—";
+      }
+      function fraction(tokens, total) {
+        if (!total) return "—";
+        // Preserve small positive fractions and never round partial coverage to 100%.
+        var tenths = Math.floor(tokens * 1000 / total);
+        return tokens > 0 && !tenths ? "<" + tmPercent(0.1, 1) : tmPercent(tenths / 10, 1);
       }
       function coverageText(subtotal) {
-        var count = subtotal.pricedTokens + subtotal.unpricedTokens;
-        if (!priceAvailable(subtotal) || !count) return "—";
-        // A partial estimate must never round up to 100%.
-        return tmPercent(Math.floor(subtotal.pricedTokens / count * 1000) / 10, 1);
+        return priceAvailable(subtotal) ? fraction(subtotal.pricedTokens, tmSumTotals(subtotal)) : "—";
       }
       function patchText(node, text) { if (node.textContent !== text) node.textContent = text; }
-      function patchPrice(node, subtotal) {
-        var text = priceText(subtotal, false);
-        patchText(node, text);
+      function patchPrice(node, subtotal, summary) {
+        var text = priceText(subtotal, summary);
+        var partial = text !== "—" && subtotal.unpricedTokens > 0 ? " · " + tmDTr("partial") : "";
+        patchText(node, text + (summary ? partial : ""));
         // Hosts may tint priced values; the placeholder stays neutral.
         node.classList.toggle("d-price-none", text === "—");
-        node.title = sourceTitle + " · " + tmDTr("estimate") + ": " + priceText(subtotal, true);
+        node.title = tmDTr("combined") + ": " + priceText(subtotal, true) + partial;
+        if (pricing && (!subtotal.costSources || tmSourcePresent(subtotal.costSources.pricing_catalog_estimate))) {
+          node.title += " · " + tmDTr("pricing_catalog_estimate") + " · " + sourceTitle;
+        }
       }
+      // Keep the same four rows across range changes on both surfaces.
+      var breakdown = spec.breakdown && TM_COST_SOURCES.concat("unmatched").map(function (key) {
+        var row = spec.breakdown.appendChild(el("div", "d-price-row"));
+        row.setAttribute("data-source", key);
+        var missing = key === "unmatched";
+        row.appendChild(el("span", "d-price-label", tmDTr(key) + (missing ? " · " + t("colTokens") : "")));
+        var amount = row.appendChild(el("b", "d-price-amount"));
+        var rate = row.appendChild(el("span", "d-price-rate"));
+        return function (subtotal) {
+          var source = subtotal.costSources && subtotal.costSources[key];
+          var tokens = missing ? subtotal.unpricedTokens : source ? source.tokens : 0;
+          var available = priceAvailable(subtotal);
+          var value = missing ? tmExactTitle(tokens) : tmSourcePresent(source) ? formatUSD(source.usd, true) : "—";
+          patchText(amount, available ? value : "—");
+          patchText(rate, available ? fraction(tokens, tmSumTotals(subtotal)) : "—");
+        };
+      });
       function patchCoverage(node, subtotal) {
         var available = priceAvailable(subtotal);
         if (!unmatched.has(node)) unmatched.set(node, el("span", "d-price-unmatched"));
@@ -184,7 +208,7 @@
         node.title = available ? tmDTr("covered", tmExactTitle(subtotal.pricedTokens), tmExactTitle(subtotal.unpricedTokens)) : tmDTr("unavailable");
         if (available && subtotal.unmatchedModelRows) {
           var badge = node.appendChild(unmatched.get(node));
-          patchText(badge, tmDTr("unmatched", tmExactTitle(subtotal.unmatchedModelRows)));
+          patchText(badge, tmDTr("unmatchedRows", tmExactTitle(subtotal.unmatchedModelRows)));
         }
       }
       function addValues(trEl) {
@@ -192,7 +216,7 @@
         trEl.appendChild(el("td", "d-price-coverage"));
       }
       function shareOf(subtotal) {
-        return tmSumTotals(totals) ? tmSumTotals(subtotal) / tmSumTotals(totals) * 100 : 0;
+        return tmSumTotals(totals) ? tmSumTotals(subtotal) / tmSumTotals(totals) * 100 : null;
       }
       function modelLine(group, id, model) {
         var line = group.models.get(model);
@@ -212,7 +236,7 @@
         var desired = [];
         rows.slice().sort(function (a, b) { return compare(a.window.totals, b.window.totals); }).forEach(function (row) {
           var subtotal = row.window.totals;
-          var zero = !tmSumTotals(subtotal);
+          var zero = !tmHasUsage(subtotal);
           var group = rowNodes.get(row.def.id);
           if (!group) {
             var trEl = el("tr", "up-tv-d-row");
@@ -304,7 +328,8 @@
         var share = shareOf(subtotal);
         patchText(row.shareText, tmPercent(share, 1));
         if (harness) {
-          if (row.shareFill.style.width !== share + "%") row.shareFill.style.width = share + "%";
+          var width = (share || 0) + "%";
+          if (row.shareFill.style.width !== width) row.shareFill.style.width = width;
           if (row.shareFill.style.background !== def.color) row.shareFill.style.background = def.color;
         }
         patchText(row.hit, tmPercent(tmCacheHitPercent(subtotal), 1));
@@ -322,6 +347,7 @@
           }
           rows = nextRows;
           totals = nextTotals;
+          if (breakdown) breakdown.forEach(function (patch) { patch(totals); });
           paintRows();
           patchText(footerLabel, footLabel);
           patchValues(footer, totals, false);
@@ -590,6 +616,7 @@
         }
         paintTrend(now);
 
+        var breakdown = pinTarget.appendChild(el("div", "d-price-breakdown"));
         var note = tmDPriceNote(pinTarget, payload.pricing);
         var toolbar = pinTarget.appendChild(el("div", "up-tv-d-toolbar"));
         var rangeGroup = toolbar.appendChild(el("div", "up-tv-controls"));
@@ -638,7 +665,7 @@
           } else both = value;
           selectRange();
         });
-        var spec = { host: host, checks: toolbar, defs: roster.map(function (row) { return row.def; }),
+        var spec = { host: host, checks: toolbar, breakdown: breakdown, defs: roster.map(function (row) { return row.def; }),
           presets: payload.harnesses, pricing: payload.pricing, state: state, onLayout: function () { place(); } };
         var table = tmViewDTable(spec);
         var status = pinTarget.appendChild(el("div", "up-tv-d-status"));
@@ -684,7 +711,7 @@
           status.setAttribute("data-state", stage);
           message.textContent = text;
           retry.hidden = stage !== "error";
-          kpis.hidden = note.hidden = host.querySelector(".up-tv-d-table-wrap").hidden = !ready;
+          kpis.hidden = breakdown.hidden = note.hidden = host.querySelector(".up-tv-d-table-wrap").hidden = !ready;
           host.setAttribute("aria-busy", String(stage === "loading"));
         }
         function stamp(ms) {
@@ -754,22 +781,22 @@
             return { def: row.def, window: current };
           });
           table.paint(rows, totals, t("tmTotalRow") + " · " + label);
-          var active = rows.filter(function (row) { return tmSumTotals(row.window.totals); }).length;
+          var active = rows.filter(function (row) { return tmHasUsage(row.window.totals); }).length;
           var items = [
             [tmDTr("rangeTotal", label), formatMatrixTokens(tmSumTotals(totals))],
             [tmDTr("cacheHit"), tmPercent(tmCacheHitPercent(totals), 1)],
             [tmDTr("turns"), tmExactTitle(totals.turns)],
             [tmDTr("active"), active + " / " + roster.length],
-            [tmDTr("estimate") + " ($)", table.priceText(totals, false)],
-            [tmDTr("coverage"), table.coverageText(totals)]
+            [tmDTr("combined") + " ($)"],
+            [tmDTr("coverage")]
           ];
           items.forEach(function (item, index) {
             patchText(stats[index].label, item[0]);
-            patchText(stats[index].value, item[1]);
+            if (item.length > 1) patchText(stats[index].value, item[1]);
           });
           stats[0].value.title = tmExactTitle(tmSumTotals(totals));
           stats[4].value.className = "d-price-value";
-          table.patchPrice(stats[4].value, totals);
+          table.patchPrice(stats[4].value, totals, true);
           stats[5].value.className = "d-price-coverage";
           table.patchCoverage(stats[5].value, totals);
         }

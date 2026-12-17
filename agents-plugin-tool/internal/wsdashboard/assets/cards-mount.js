@@ -545,8 +545,15 @@
     // placement, {pins, board} (every docked node, in pin order across the
     // pages, and the board region's nodes, in order); settle puts the
     // docked nodes in their panes and settles the board around the cards.
-    weave: weave,
-    settle: function (el, p) { place(p, fixedNode); persist(); },
+    // A permutation of connected topics cannot change the gallery layout.
+    // Still honor pinned and hand-moved topics and the toolbar/card slots.
+    weave: function (base, orderOnly) {
+      return orderOnly ? split(claim(base)) : weave(base);
+    },
+    settle: function (el, p, orderOnly) {
+      if (orderOnly) settle(el, p.board, fixedNode, new Set(p.pins));
+      else { place(p, fixedNode); persist(); }
+    },
     // gallery is the gallery's element (#bgal); docked is the docked units'
     // nodes in pin order; isDocked tells whether a node stands in a pane
     // now; wrap gives a topic section a docked topic's body wrapper (the

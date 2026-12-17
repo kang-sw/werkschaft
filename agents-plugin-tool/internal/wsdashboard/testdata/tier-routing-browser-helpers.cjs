@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { waitUntil } = require('../../wstestutil/js/testwait.cjs');
 
 function createTierRoutingHelpers(page, origin, frame, card, ws1ID, wt1ID) {
   const settle = ms => page.waitForTimeout(ms || 250);
@@ -159,8 +160,30 @@ async function checkPointerModes(ctx) {
   assert.equal(await panel.locator('[data-mode=concrete][aria-pressed=true]').count(), 0);
   await openEditor('[data-node=lead-explore]');
   assert.equal(await ctl('*:harness').inputValue(), 'claude', 'incomplete input survives another node');
+  const picker = frame.locator('body > .ws-model-pop[data-ready]');
+  const list = picker.getByRole('listbox');
+  await ctl('*:model').click();
+  await list.waitFor();
+  assert.equal(await ctl('*:model').getAttribute('aria-controls'), await list.getAttribute('id'));
+  const panelTop = await panel.evaluate(el => el.scrollTop);
+  await ctl('*:model').press('End');
+  // Wait for the picker scheduler to reveal the last option in its own scrollport.
+  const last = list.getByRole('option').last();
+  await waitUntil('End reveals the final model', () => last.evaluate(el => {
+    const list = el.closest('[role=listbox]');
+    return list.scrollTop > 0 && el.getBoundingClientRect().bottom <= list.getBoundingClientRect().bottom + 1;
+  }));
+  assert.equal(await ctl('*:model').getAttribute('aria-activedescendant'), await last.getAttribute('id'));
+  assert.equal(await panel.evaluate(el => el.scrollTop), panelTop, 'list scroll stays inside the picker');
+  assert.equal(await list.evaluate(el => getComputedStyle(el).overscrollBehaviorY), 'contain');
   await ctl('*:model').fill('opu');
-  await frame.locator('.scb-pop:not([hidden]) .scb-opt').first().click();
+  const opus = list.locator('.ws-model-option[role=option][data-model-id="opus"]');
+  await opus.waitFor();
+  const pickerShot = shot('concrete-inspector-model-picker.png');
+  if (pickerShot) await page.screenshot({ path: pickerShot, animations: 'disabled' });
+  await opus.click();
+  assert.equal(await picker.count(), 0);
+  await focused('*:model');
   await panel.locator('.tr-row-msg:not([hidden])').waitFor({ state: 'detached' });
   assert.equal(await ctl('*:model').inputValue(), 'opus');
   await choose(ctl('*:effort'), 'high');
@@ -172,7 +195,10 @@ async function checkPointerModes(ctx) {
   await assertFits('concrete editor with a provider');
   await choose(ctl('medium:harness'), 'codex');
   await ctl('medium:model').fill('gpt-5.6-luna');
+  await list.getByRole('option').first().waitFor();
   await page.keyboard.press('Escape');
+  assert.equal(await picker.count(), 0);
+  await focused('medium:model');
   assert.equal(await panel.count(), 1, 'Escape closes the model list first');
   await page.keyboard.press('Tab');
   await focused('medium:effort');
@@ -242,7 +268,13 @@ async function checkFloatingInspectors(ctx) {
         target.addEventListener = function(type, fn, options) {
           if (['resize','scroll','pointerdown','keydown','pagehide'].includes(type) &&
               !tracked.some(x => x.target === target && x.type === type && x.fn === fn && x.capture === capture(options))) {
-            tracked.push({target,type,fn,capture:capture(options)});
+            // AbortSignal cleanup bypasses the removeEventListener wrapper.
+            const entry = {target,type,fn,capture:capture(options)};
+            tracked.push(entry);
+            options?.signal?.addEventListener('abort', () => {
+              const i = tracked.indexOf(entry);
+              if (i >= 0) tracked.splice(i, 1);
+            }, { once: true });
           }
           return add.call(this,type,fn,options);
         };
@@ -263,6 +295,7 @@ async function checkFloatingInspectors(ctx) {
           stage:r(el.querySelector('.stage-wrap')), canvas:r(el.querySelector('.gscroll')),
           graph:r(el.querySelector('.graph')), vw:innerWidth, vh:innerHeight,
           parent:pop && pop.parentElement === el, position:pop && getComputedStyle(pop).position,
+          popoverZ:pop && getComputedStyle(pop).getPropertyValue('--z-popovers').trim(),
           z:pop && getComputedStyle(pop).zIndex, maxHeight:pop && parseFloat(getComputedStyle(pop).maxHeight)};
       }, selector);
     }
@@ -293,7 +326,7 @@ async function checkFloatingInspectors(ctx) {
         near(m.pop.left, Math.max(8, Math.min(m.anchor.left, m.vw - m.pop.width - 8)), 'horizontal clamp');
         assert.equal(m.parent, true, 'popover stays inside card');
         assert.equal(m.position, 'fixed');
-        assert.equal(m.z, '3500');
+        assert.equal(m.z, m.popoverZ || '60', 'inspector uses the popover stacking level');
         assert.ok(m.pop.bottom <= m.vh - 7 && m.pop.left >= 7 && m.pop.right <= m.vw - 7);
         if (selector === '.tr-add-group') {
           assert.equal(await card.locator('.tool-bar .grp-form').count(), 0);
@@ -330,23 +363,58 @@ async function checkFloatingInspectors(ctx) {
 
     // Bundle editors use the native dialog top layer. Its nested combobox
     // consumes the first Escape; the second closes only the bundle dialog.
+    // Hold the actual entrance halfway through, independent of runner speed.
+    await card.evaluate(el => {
+      function pauseEntrance(event) {
+        if (event.animationName !== 'bm-modal-in') return;
+        el.removeEventListener('animationstart', pauseEntrance);
+        const animation = event.target.getAnimations().find(a => a.animationName === event.animationName);
+        animation.pause();
+        animation.currentTime = animation.effect.getTiming().duration / 2;
+        event.target.dataset.entrancePaused = '1';
+      }
+      el.addEventListener('animationstart', pauseEntrance);
+    });
     await openEditor('.addb');
     const dialog = card.locator('dialog.bm-dialog[open]');
+    await card.locator('dialog[data-entrance-paused]').waitFor();
     await dialog.waitFor();
     const model = dialog.locator('.tr-bundle-model');
     await dialog.locator('.tr-bundle-harness').selectOption('claude');
     await model.fill('sonnet');
-    const menu = dialog.locator('.scb-pop:not([hidden])');
-    await menu.locator('.scb-opt').first().waitFor();
-    assert.equal(await menu.evaluate(el => el.closest('dialog').matches('.bm-dialog[open]')), true);
-    await menu.locator('.scb-opt').first().click();
+    const menu = dialog.locator('.ws-model-pop[data-ready]');
+    const suggestion = menu.locator('.ws-model-option[role=option]');
+    await suggestion.waitFor();
+    const placement = () => menu.evaluate(el => {
+      const dialog = el.closest('dialog');
+      const anchor = dialog.querySelector('.tr-bundle-model').closest('.scb').getBoundingClientRect();
+      const pop = el.getBoundingClientRect();
+      return {
+        topLayer: dialog.matches(':modal') && el.matches(':popover-open'),
+        aligned: Math.abs(pop.left - anchor.left) <= 2 &&
+          Math.min(Math.abs(pop.top - anchor.bottom - 4), Math.abs(anchor.top - pop.bottom - 4)) <= 2,
+        hit: el.contains(document.elementFromPoint(pop.left + pop.width / 2, pop.top + pop.height / 2))
+      };
+    });
+    assert.deepEqual(await placement(), { topLayer: true, aligned: true, hit: true });
+    const entranceShot = shot('bundle-modal-picker-entrance.png');
+    if (entranceShot) await page.screenshot({ path: entranceShot });
+    await dialog.evaluate(el => el.getAnimations().find(a => a.animationName === 'bm-modal-in').finish());
+    assert.deepEqual(await placement(), { topLayer: true, aligned: true, hit: true });
+    await suggestion.click();
+    assert.equal(await model.evaluate(el => el === document.activeElement), true);
     assert.equal(await dialog.count(), 1, 'model suggestion keeps bundle dialog open');
     assert.equal(await model.inputValue(), 'claude-sonnet-4-6');
     await dialog.locator('.tr-bundle-effort').selectOption('high');
     assert.equal(await dialog.count(), 1, 'effort selection keeps bundle dialog open');
     await model.fill('sonnet');
     await menu.waitFor();
+    await dialog.locator('.bm-modal-title').click();
+    assert.equal(await menu.count(), 0, 'outside click dismisses the popup inside its dialog');
+    await model.click();
+    await menu.waitFor();
     await page.keyboard.press('Escape');
+    assert.equal(await model.evaluate(el => el === document.activeElement), true);
     assert.equal(await menu.count(), 0);
     assert.equal(await dialog.count(), 1, 'first Escape closes only combobox');
     await page.keyboard.press('Escape');

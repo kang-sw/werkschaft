@@ -11,7 +11,7 @@ import { resolveModelScope } from "./node_modules/@earendil-works/pi-coding-agen
 import { runRpcMode } from "./node_modules/@earendil-works/pi-coding-agent/dist/modes/rpc/rpc-mode.js";
 import { createBridge, observeProviderErrors } from "./pirpc_bridge.mjs";
 import login from "./pi_login_bridge.mjs";
-import { SessionModels, openRouterTarget } from "./model-metadata.mjs";
+import { SessionModels, openRouterTarget, stampUsageEvent } from "./model-metadata.mjs";
 import { CompactionPolicy } from "./compaction-policy.mjs";
 import { SessionCheckpoint, RESTORE_COMMAND } from "./session-checkpoint.mjs";
 
@@ -150,7 +150,7 @@ export async function bindSession(runtime, channel, control) {
   const { handleInputLine, busy } = await runRpcMode(runtime, {
     dialogs: channel.dialogs, close: channel.close,
     send: event => {
-      const observed = checkpoint.observe(event);
+      const observed = checkpoint.observe(stampUsageEvent(event));
       return channel.send(control ? control.models.filterUsage(observed) : observed);
     },
   });

@@ -405,6 +405,7 @@
     // inert while an approve/reject is in flight: its outcome lands in the open modal
     if (!M || M.busy) return;
     hire.modal = null;
+    M.rows.picker?.dispose();
     if (M.el.parentNode) M.el.parentNode.removeChild(M.el);
     hireTickSync();
     if (M.opener && M.opener.isConnected && M.opener.focus) M.opener.focus();
@@ -441,6 +442,7 @@
   }
   function hireModalShow(i) {
     var M = hire.modal, p = hire.list[i];
+    M.rows.picker?.close();
     hireDraftSave();
     M.index = i;
     M.id = p.id;
@@ -533,7 +535,7 @@
     M.next.disabled = M.busy || !pg.hasNext;
     M.errEl.textContent = M.err;
     M.errEl.hidden = !M.err;
-    if (!ready) return;
+    if (!ready) { M.rows.picker?.close(); return; }
     var p = M.p, row = hireRow(p.requester || ""), who = hireName(p.requester);
     if (!M.touched && !M.drafts[p.id]) M.form = hirePrefill(p, "", M.label.value || p.label || "");
     M.who.textContent = who;

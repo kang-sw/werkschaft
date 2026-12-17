@@ -19,6 +19,7 @@ import (
 type remotePruneOptions struct {
 	Root, LockRoot    string
 	GuardProcesses    []string
+	GuardProcessGlobs []string
 	GuardOverrideFile string
 	Guard             remoteGuardDeps
 	TTLHours          int
@@ -225,8 +226,8 @@ func remotePruneCandidates(o remotePruneOptions, notices *remotePruneNotices) ([
 // A start with omitted fields (including Wave 2a controllers) prunes with 168h/0:
 // the worker owns its disk, independently of controller feature negotiation.
 func remotePrune(o remotePruneOptions) error {
-	if len(o.GuardProcesses) > 0 {
-		matched, _, err := checkRemoteGuard(o.Root, o.GuardProcesses, o.GuardOverrideFile, o.Guard)
+	if len(o.GuardProcesses) > 0 || len(o.GuardProcessGlobs) > 0 {
+		matched, _, err := checkRemoteGuard(o.Root, o.GuardProcesses, o.GuardProcessGlobs, o.GuardOverrideFile, o.Guard)
 		if err != nil {
 			return err
 		}

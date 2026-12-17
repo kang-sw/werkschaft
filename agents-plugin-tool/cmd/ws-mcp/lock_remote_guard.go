@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -46,25 +47,61 @@ func (e remoteGuardBlockedError) Error() string {
 }
 
 func normalizeGuardProcessName(name string) string {
-	name = strings.TrimSpace(name)
-	if at := strings.LastIndexAny(name, `/\`); at >= 0 {
-		name = name[at+1:]
-	}
-	return strings.TrimSuffix(strings.ToLower(name), ".exe")
+	return wslockremote.NormalizeGuardProcessName(name)
 }
-func matchGuardProcess(configured, running []string) string {
+
+type guardGlob struct {
+	raw, pattern string
+}
+
+func normalizeGuardGlobs(globs []string) []guardGlob {
+	if len(globs) == 0 {
+		return nil
+	}
+	normalized := make([]guardGlob, 0, len(globs))
+	for _, g := range globs {
+		if pattern := normalizeGuardProcessName(g); pattern != "" {
+			normalized = append(normalized, guardGlob{raw: g, pattern: pattern})
+		}
+	}
+	return normalized
+}
+
+func matchGuardProcess(configured, globs, running []string) (string, error) {
+	normalizedGlobs := normalizeGuardGlobs(globs)
+	normalizedRunning := make([]string, 0, len(running))
+	for _, r := range running {
+		if n := normalizeGuardProcessName(r); n != "" {
+			normalizedRunning = append(normalizedRunning, n)
+		}
+	}
+	return matchNormalizedGuardProcesses(configured, normalizedGlobs, normalizedRunning)
+}
+
+func matchNormalizedGuardProcesses(configured []string, normalizedGlobs []guardGlob, normalizedRunning []string) (string, error) {
 	for _, c := range configured {
 		n := normalizeGuardProcessName(c)
 		if n == "" {
 			continue
 		}
-		for _, r := range running {
-			if n == normalizeGuardProcessName(r) {
-				return strings.TrimSpace(c)
+		for _, r := range normalizedRunning {
+			if n == r {
+				return strings.TrimSpace(c), nil
 			}
 		}
 	}
-	return ""
+	for _, g := range normalizedGlobs {
+		for _, r := range normalizedRunning {
+			matched, err := path.Match(g.pattern, r)
+			if err != nil {
+				return "", fmt.Errorf("guard process glob %q: %w", g.raw, err)
+			}
+			if matched {
+				return strings.TrimSpace(g.raw), nil
+			}
+		}
+	}
+	return "", nil
 }
 
 func guardOverrideActive(remoteRoot, overrideFile string) (bool, string) {
@@ -121,8 +158,11 @@ func guardOverrideActive(remoteRoot, overrideFile string) (bool, string) {
 	return true, ""
 }
 
-func checkRemoteGuard(remoteRoot string, procs []string, overrideFile string, deps remoteGuardDeps) (matched, notice string, err error) {
-	if len(procs) == 0 {
+func checkRemoteGuard(remoteRoot string, procs, globs []string, overrideFile string, deps remoteGuardDeps) (matched, notice string, err error) {
+	if err := wslockremote.ValidateProcessGuards(procs, globs); err != nil {
+		return "", "", err
+	}
+	if len(procs) == 0 && len(globs) == 0 {
 		return "", "", nil
 	}
 	active, notice := guardOverrideActive(remoteRoot, overrideFile)
@@ -130,7 +170,7 @@ func checkRemoteGuard(remoteRoot string, procs []string, overrideFile string, de
 		return "", "", nil
 	}
 	if deps.SelfPIDs != nil {
-		matched, err := checkGuardSnapshot(procs, deps)
+		matched, err := checkGuardSnapshot(procs, globs, deps)
 		return matched, notice, err
 	}
 	lister := deps.Lister
@@ -141,14 +181,18 @@ func checkRemoteGuard(remoteRoot string, procs []string, overrideFile string, de
 	if err != nil {
 		return "", notice, fmt.Errorf("list guard processes: %w", err)
 	}
-	return matchGuardProcess(procs, running), notice, nil
+	matched, err = matchGuardProcess(procs, globs, running)
+	if err != nil {
+		return "", notice, err
+	}
+	return matched, notice, nil
 }
 func formatGuardNotice(reason, process string) string {
 	return fmt.Sprintf("%s: guarded process %q is active", reason, process)
 }
 
-func startRemoteGuardWatcher(ctx context.Context, remoteRoot string, procs []string, overrideFile string, deps remoteGuardDeps, onNotice func(string)) (<-chan string, func()) {
-	if len(procs) == 0 {
+func startRemoteGuardWatcher(ctx context.Context, remoteRoot string, procs, globs []string, overrideFile string, deps remoteGuardDeps, onNotice func(string)) (<-chan string, func()) {
+	if len(procs) == 0 && len(globs) == 0 {
 		return nil, func() {}
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -164,7 +208,7 @@ func startRemoteGuardWatcher(ctx context.Context, remoteRoot string, procs []str
 				return
 			case <-timer.C():
 			}
-			matched, notice, err := checkRemoteGuard(remoteRoot, procs, overrideFile, deps)
+			matched, notice, err := checkRemoteGuard(remoteRoot, procs, globs, overrideFile, deps)
 			if err != nil {
 				if notice != "" {
 					notice += "; "
@@ -200,7 +244,7 @@ func sendGuardBlocked(c *wslockremote.Conn, r *remoteRun, process string) {
 
 // Bracket the host snapshot with job membership queries. A stable job parent
 // covers children that exit before the second query without trusting stale PIDs.
-func checkGuardSnapshot(procs []string, deps remoteGuardDeps) (string, error) {
+func checkGuardSnapshot(procs, globs []string, deps remoteGuardDeps) (string, error) {
 	pre, err := deps.SelfPIDs()
 	if errors.Is(err, os.ErrClosed) {
 		return "", nil
@@ -234,9 +278,21 @@ func checkGuardSnapshot(procs []string, deps remoteGuardDeps) (string, error) {
 		}
 		return false
 	}
+	normalizedGlobs := normalizeGuardGlobs(globs)
 	var candidates []guardProcess
 	for _, entry := range entries {
-		if !contains(pre, entry.PID) && matchGuardProcess(procs, []string{entry.Name}) != "" {
+		if contains(pre, entry.PID) {
+			continue
+		}
+		name := normalizeGuardProcessName(entry.Name)
+		if name == "" {
+			continue
+		}
+		matched, err := matchNormalizedGuardProcesses(procs, normalizedGlobs, []string{name})
+		if err != nil {
+			return "", err
+		}
+		if matched != "" {
 			candidates = append(candidates, entry)
 		}
 	}
@@ -250,11 +306,15 @@ func checkGuardSnapshot(procs []string, deps remoteGuardDeps) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	eligible := make([]string, 0, len(candidates))
 	for _, entry := range candidates {
 		if contains(post, entry.PID) || (entry.ParentPID != 0 && contains(pre, entry.ParentPID) && contains(post, entry.ParentPID)) {
 			continue
 		}
-		return matchGuardProcess(procs, []string{entry.Name}), nil
+		eligible = append(eligible, entry.Name)
 	}
-	return "", nil
+	if len(eligible) == 0 {
+		return "", nil
+	}
+	return matchGuardProcess(procs, globs, eligible)
 }

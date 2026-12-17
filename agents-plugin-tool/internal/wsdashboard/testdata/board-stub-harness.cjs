@@ -78,6 +78,14 @@ function makeEl(tag, attrs = {}, children = []) {
       return null;
     },
     querySelector(sel) {
+      // Inserted-node binding uses a selector list as an existence check.
+      if (sel.includes(', ')) {
+        for (const part of sel.split(', ')) {
+          const match = el.querySelector(part);
+          if (match) return match;
+        }
+        return null;
+      }
       if (sel === ':scope > .tophead') return el.children.find(c => c.classList.contains('tophead')) || null;
       return el.querySelectorAll(sel)[0] || null;
     },

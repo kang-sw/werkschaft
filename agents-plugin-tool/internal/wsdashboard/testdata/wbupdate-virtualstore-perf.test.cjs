@@ -963,23 +963,64 @@ test('P1-6: hidden ?frame=1 and doc.hidden gate BoardViewport measurements, anch
   assert.equal(readCtx.reading(scroller), null, 'reading returns null when data-animation-paused is set');
 });
 
+test('board JSON negotiation falls back for a cached module missing either projection hook', async () => {
+  const current = require('../../../frontend/src/board-json.ts');
+  // Supply only the dynamic import result. Run the actual initialization,
+  // controller creation, capability checks and query selection in the adapter.
+  const src = readAssetSource('wsdashboard', 'dashboard-board-json.js').replace('import(url)', 'Promise.resolve(cached)');
+  for (const missing of [null, 'historyOrderChanged', 'appliedItemsChanged', 'resetProjection']) {
+    const cached = { ...current };
+    if (missing === 'resetProjection') {
+      cached.createBoardJson = opts => {
+        const ctrl = current.createBoardJson(opts);
+        delete ctrl.resetProjection;
+        return ctrl;
+      };
+    } else if (missing) delete cached[missing];
+    const ctx = vm.createContext({
+      cached, root: { dataset: { boardJsonModule: 'board-json.mjs' } },
+      window: {}, doc: new EventTarget(), onSessionReset() {}, wsT: key => key,
+      localStorage: { getItem: () => null }, shell: false, worktree: false, mode: 'session',
+      setTimeout, clearTimeout,
+    });
+    vm.runInContext(src, ctx);
+    await ctx.boardJsonStart();
+    assert.equal(ctx.boardJsonReady, true);
+    assert.equal(ctx.boardJsonQuery(false), missing ? '' : '&board_json_v1=1', missing || 'current');
+    if (missing) {
+      assert.equal(ctx.boardJsonCtrl, null);
+      assert.equal(ctx.boardJsonComposition, null);
+      assert.equal(ctx.boardJsonModule, null);
+    }
+  }
+});
+
 test('JSON retries require outstanding work and zero-mutation applies skip global reconciliation', () => {
-  const listeners = {}, calls = {};
+  const listeners = {}, calls = {}, section = {
+    getAttribute: name => name === 'data-topic' ? 'alpha' : 'th',
+    hasAttribute: () => false,
+    closest: sel => sel === 'section.topic[data-topic]' ? section : null,
+  }, other = {
+    getAttribute: name => name === 'data-topic' ? 'beta' : 'th',
+    hasAttribute: () => false,
+    closest: sel => sel === 'section.topic[data-topic]' ? other : null,
+  };
   const count = name => () => { calls[name] = (calls[name] || 0) + 1; };
-  const section = { getAttribute: () => 'th', hasAttribute: () => false };
   const el = { getAttribute: () => 'rev', setAttribute: count('attribute') };
   const ctx = vm.createContext({
-    window: { wbForm: count('form'), wbBindBoard: count('bind') }, doc: { addEventListener: (name, fn) => { listeners[name] = fn; } },
+    window: { wbForm: count('form'), wbBindBoard: count('bind'), WsBoardSelection: { activeIn: () => false } },
+    doc: { addEventListener: (name, fn) => { listeners[name] = fn; } },
     // Mirrors dashboard-board-virtual.js vpBindSec (bundled ahead of board-json).
     vpBindSec: s => { if (ctx.window.wbBindBoard) ctx.window.wbBindBoard(s); else if (ctx.window.wbForm) ctx.window.wbForm(); },
     onSessionReset: fn => { listeners.reset = fn; },
-    inBoard: target => target === section,
+    inBoard: target => target === section || target === other,
     pageHidden: () => false, queueRegionApply: count('queue'),
     boardPending: {}, boardRendered: null, boardLatest: null,
-    boardAdmitUserCloses() {}, boardReadGuards: () => ({}), boardSeen: {},
+    boardAdmitUserCloses() {}, boardSeen: {},
     anchorNode: () => section, region: () => el,
     indexFrames: count('frames'), bindCapsuleNotes: count('notes'),
     applySent: count('sent'), syncChips: count('chips'), syncWbUpdateItems: count('updates'),
+    boardPendingNames: () => Object.keys(ctx.boardPending),
     boardRecordPending: count('record'), boardPendingBadge: count('badge'),
     boardHoldIndicators: count('hold'), boardApplied: count('applied'),
   });
@@ -988,41 +1029,64 @@ test('JSON retries require outstanding work and zero-mutation applies skip globa
   ctx.boardJsonActive = true;
   ctx.boardJsonInput = input;
   ctx.boardJsonSlow = false;
-  ctx.boardJsonModule = { patchBoardShell: () => true };
+  ctx.boardJsonModule = { ...require('../../../frontend/src/board-json.ts'), patchBoardShell: () => true };
+  const topic = { th: 'th', entries_order: [], items_order: [], items: {}, settled_items: [] };
   ctx.boardJsonCtrl = {
-    applied: () => ({ th: 'th' }), topic: () => ({ th: 'th' }), adopt: () => false,
+    resetProjection: count('reset'),
+    applied: () => topic, topic: () => topic, adopt: () => false,
     patchTopic: () => ({ status: 'patched', mutations: 0, inserted: [] }),
   };
   for (const name of ['compositionend', 'focusout', 'wb:note-change']) listeners[name]({ type: name, target: section });
   assert.equal(calls.queue || 0, 0);
   assert.equal(ctx.boardJsonRetryPending, false);
   ctx.boardPending.alpha = [section];
-  listeners.compositionend({ type: 'compositionend', target: section }); listeners.focusout({ type: 'focusout', target: section });
+  listeners.compositionend({ type: 'compositionend', target: section });
+  listeners.focusout({ type: 'focusout', target: section });
   assert.equal(calls.queue, 1, 'outstanding work queues one coalesced retry');
+  ctx.boardJsonRetryPending = false;
+  listeners.focusout({ type: 'focusout', target: other });
+  assert.equal(calls.queue, 1, 'an unrelated topic target cannot retry');
+  listeners['wb:note-change']({ type: 'wb:note-change', target: ctx.doc, detail: { reason: 'input' } });
+  listeners['wb:note-change']({ type: 'wb:note-change', target: ctx.doc, detail: { topic: 'beta' } });
+  assert.equal(calls.queue, 1, 'input and unrelated note changes do not retry');
+  listeners['wb:note-change']({ type: 'wb:note-change', target: ctx.doc, detail: { topic: 'alpha' } });
+  assert.equal(calls.queue, 2, 'the pending topic note completion retries');
+  ctx.boardJsonRetryPending = false;
   ctx.boardJsonPrepare('rev', input)();
   assert.equal(ctx.boardJsonRetryPending, false);
   assert.equal(Object.keys(ctx.boardPending).length, 0);
   for (const name of ['frames', 'form', 'notes', 'sent', 'chips', 'updates']) assert.equal(calls[name] || 0, 0, name);
   for (const name of ['record', 'badge', 'hold', 'applied']) assert.equal(calls[name], 1, name);
-  listeners['wb:note-change']();
-  assert.equal(calls.queue, 1, 'successful apply clears outstanding work');
+  listeners['wb:note-change']({ type: 'wb:note-change', target: ctx.doc, detail: { topic: 'alpha' } });
+  assert.equal(calls.queue, 2, 'successful apply clears outstanding work');
   ctx.boardJsonCtrl.patchTopic = () => ({ status: 'deferred', mutations: 0, inserted: [] });
   ctx.boardJsonPrepare('rev', input)();
-  listeners['wb:note-change']();
-  assert.equal(calls.queue, 2, 'zero-mutation deferred patch still retries');
-  ctx.boardReadGuards = () => ({ alpha: [section] });
+  assert.equal(ctx.boardPending.alpha, 'edit', 'deferred work remains classified');
+  listeners['wb:note-change']({ type: 'wb:note-change', target: ctx.doc, detail: { topic: 'beta' } });
+  assert.equal(calls.queue, 2, 'unrelated note completion leaves deferred work untouched');
+  listeners['wb:note-change']({ type: 'wb:note-change', target: ctx.doc, detail: { topic: 'alpha' } });
+  assert.equal(calls.queue, 3, 'zero-mutation deferred patch still retries');
+  ctx.boardJsonRetryPending = false;
+  ctx.window.WsBoardSelection.activeIn = target => target === section;
   ctx.boardJsonPrepare('rev', input)();
-  assert.equal(Object.keys(ctx.boardPending).length, 1, 'read staging remains outstanding');
-  ctx.boardReadGuards = () => ({});
-  ctx.boardJsonCtrl.patchTopic = () => ({ status: 'patched', mutations: 1, inserted: [] });
+  assert.equal(ctx.boardPending.alpha, 'selection', 'active selection classifies deferred work');
+  ctx.window.WsBoardSelection.activeIn = () => false;
+  // Model a newly inserted control. Metadata-only mutations skip form binding.
+  const item = { nodeType: 1, isConnected: true, matches: sel => sel.includes('.card.policy[data-id]') };
+  const applied = { ...topic, items_order: ['item-1'], items: { 'item-1': { node: 'item-1', class: 'policy', status: 'open' } } };
+  ctx.boardJsonCtrl.patchTopic = () => {
+    ctx.boardJsonCtrl.applied = () => applied;
+    return { status: 'patched', mutations: 1, inserted: [item] };
+  };
   ctx.boardJsonPrepare('rev', input)();
   assert.equal(calls.form, 1, 'real mutations still reconcile forms');
   assert.equal(calls.bind, 1, 'real mutations bind the patched section');
   assert.equal(Object.keys(ctx.boardPending).length, 0);
   ctx.boardJsonModule = null;
   listeners.reset();
+  assert.equal(calls.reset, 1);
   listeners.compositionend();
-  assert.equal(calls.queue, 2, 'session reset cancels retries');
+  assert.equal(calls.queue, 3, 'session reset cancels retries');
 });
 
 test('writeAnswers restores only changed controls and scopes note reconciliation', () => {
@@ -1179,7 +1243,7 @@ function lazyStageHarness() {
     boardExposed: () => true, editing: () => false, boardSeen: {},
     topicSeen: n => n.getAttribute('data-th'), topicKey: n => n.getAttribute('data-topic'),
   });
-  vm.runInContext(['boardStageSnap', 'boardReadGuards'].map(n => extractFn(boardSrc, n)).join('\n') + extractFn(boardSrc, 'boardNodes'), ctx);
+  vm.runInContext(['boardStageSnap'].map(n => extractFn(boardSrc, n)).join('\n') + extractFn(boardSrc, 'boardNodes'), ctx);
   ctx.boardWithSnap = fn => fn();
   const node = (key, hash) => {
     const n = makeEl('section', { className: 'topic', attrs: { 'data-topic': key, 'data-th': hash } });
@@ -1236,7 +1300,6 @@ test('keyed held staging ignores inherited incoming hashes and legacy inputs fal
   ctx.boardRendered = Object.assign(Object.create(canonical), { topics: {held: displayed} });
   ctx.boardGuards = () => ['held']; ctx.anchorNode = () => displayed;
   ctx.boardRenderBlockers = () => [displayed];
-  assert.ok(ctx.boardReadGuards(canonical).held, 'inherited new hash cannot bypass read guards');
   const staged = ctx.boardStageSnap(canonical);
   assert.equal(staged.hashes.held, 'old');
   assert.equal(staged.topics.held, displayed);

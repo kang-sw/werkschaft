@@ -94,8 +94,9 @@ const plain = value => JSON.parse(JSON.stringify(value));
       }
     }
     await page.route('**/support/choices', route => route.fulfill({ json: { harnesses: [
-      { harness: 'claude', available: true, models: [{ id: 'haiku' }, { id: 'claude-sonnet-4-6' }, { id: 'opus' }], efforts: ['low', 'medium', 'high', 'max'] },
-      { harness: 'codex', available: true, models: [{ id: 'gpt-5.6-luna' }, { id: 'openai-codex/gpt-5.6-luna' }], efforts: ['low', 'medium', 'high'] },
+      { harness: 'claude', available: true, models: [{ id: 'haiku' }, { id: 'claude-sonnet-4-6' }, { id: 'opus' },
+        ...Array.from({ length: 12 }, (_, i) => ({ id: 'claude-extra-' + i }))], efforts: ['low', 'medium', 'high', 'max'] },
+      { harness: 'codex', available: true, models: [{ id: 'gpt-5.6-luna' }, { id: 'openai-codex/gpt-5.6-luna', display_name: 'Codex: Luna Pro' }], efforts: ['low', 'medium', 'high'] },
       { harness: 'pi-rpc', available: true, models: [{ id: 'openai-codex/gpt-5.6-luna' }], efforts: ['low', 'medium', 'high'] },
       { harness: 'werk', available: true, models: [{ id: 'openrouter/openai/gpt-6-luna-pro' }], efforts: ['low', 'medium', 'high'] }
     ] } }));
@@ -333,12 +334,16 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await slot('small').locator('.tr-bundle-harness').selectOption('codex');
     const longModel = 'openai-codex/gpt-5.6-luna';
     await slot('small').locator('.tr-bundle-model').fill('openai-codex');
-    const popup = modal.locator('.scb-pop:not([hidden])');
-    const longOption = popup.locator('.scb-opt-id', { hasText: longModel });
+    const popup = modal.locator('.ws-model-pop[data-ready]');
+    const longOption = popup.locator('.ws-model-option[role=option] .ws-model-secondary', { hasText: longModel });
     await longOption.waitFor();
     assert.ok(await popup.evaluate(el => el.getBoundingClientRect().width) >= 380, 'model popup is at least 380px wide');
     assert.equal(await longOption.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true, 'long model ID is not truncated');
+    assert.equal(await popup.locator('.ws-model-primary').textContent(), 'Codex: Luna Pro');
+    if (shots) await page.screenshot({ path: shot('bundle-modal-multi-picker.png'), animations: 'disabled' });
     await longOption.click();
+    await slot('small').locator('.tr-bundle-model:focus[aria-expanded=false]').waitFor();
+    assert.equal(await popup.count(), 0);
     await slot('small').locator('.tr-bundle-effort').selectOption('high');
     await slot('medium').locator('.tr-bundle-effort').selectOption('low');
     assert.equal(await modal.locator('.bm-row-paste:enabled').count(), 0, 'Paste waits for a copied row');
@@ -479,12 +484,15 @@ const plain = value => JSON.parse(JSON.stringify(value));
     assert.equal(await badge(), null);
     await slot('small').locator('.tr-bundle-harness').selectOption('claude');
     const model = slot('small').locator('.tr-bundle-model');
-    const options = modal.locator('.scb-pop:visible .scb-opt-id');
+    const options = popup.locator('.ws-model-option[role=option] .ws-model-primary');
     await model.fill('clson46');
     await options.first().waitFor();
     assert.deepEqual(await options.allTextContents(), ['claude-sonnet-4-6']);
     await model.press('ArrowDown');
+    assert.equal(await model.getAttribute('aria-activedescendant'), await popup.getByRole('option').getAttribute('id'));
     await model.press('Enter');
+    assert.equal(await popup.count(), 0);
+    assert.equal(await model.evaluate(el => el === document.activeElement), true);
     await apply();
     await save();
     assert.equal((await view('global')).stored.bundles['cost-saver'].slots.small.model, 'claude-sonnet-4-6');
@@ -612,6 +620,61 @@ const plain = value => JSON.parse(JSON.stringify(value));
 
     await checkFloatingInspectors({ page, frame, card, panel, slot, settle, openEditor, openSettings, theme, shot });
     await checkPointerModes({ page, frame, card, panel, origin, view, save, setScope, openEditor, openSettings, openExceptions, pickTier, theme, shot });
+
+    // 7b. Global reset restores packaged routes while keeping custom bundles:
+    // preview, undo, save via set, and persistence after a full reload; project
+    // inheritance stays untouched.
+    await setScope('global');
+    const beforeReset = plain((await view('global')).stored);
+    assert.ok(beforeReset.nodes && Object.keys(beforeReset.nodes).length, 'seed has route overrides');
+    const globalReset = card.locator('[data-tier-reset=global]');
+    assert.equal(await globalReset.isDisabled(), false);
+    assert.match(await globalReset.getAttribute('title'), /custom bundles/i);
+    const previewReset = page.waitForResponse(r => new URL(r.url()).pathname === '/api/config/tier-routing/preview' && r.request().method() === 'POST');
+    await globalReset.click();
+    assert.equal((await previewReset).status(), 200);
+    await dirtyOn().waitFor();
+    assert.equal(await badge(), null);
+    await card.locator('.tr-undo').click();
+    await dirtyOn().waitFor({ state: 'detached' });
+    assert.equal(await dirtyOn().count(), 0, 'undo restores the saved routes');
+    assert.deepEqual(plain((await view('global')).stored), beforeReset, 'undo wrote nothing');
+    await globalReset.click();
+    await dirtyOn().waitFor();
+    const setReset = page.waitForResponse(r => /\/api\/config\/set$/.test(new URL(r.url()).pathname));
+    const rereadReset = page.waitForResponse(r => new URL(r.url()).pathname === '/api/config/tier-routing' && r.request().method() === 'GET');
+    await card.locator('.dock .tr-save').click();
+    const resetResponse = await setReset;
+    assert.equal(resetResponse.status(), 200, await resetResponse.text());
+    await rereadReset;
+    await dirtyOn().waitFor({ state: 'detached' });
+    const afterReset = plain((await view('global')).stored);
+    assert.deepEqual(Object.keys(afterReset), ['bundles'], 'routes cleared, bundles kept');
+    assert.deepEqual(afterReset.bundles, beforeReset.bundles, 'custom bundles retained exactly');
+    assert.equal(await card.locator('[data-tier-reset=global]').isDisabled(), true, 'retained bundles alone disable reset');
+    assert.match(await card.locator('[data-tier-reset=global]').getAttribute('title'), /already use the packaged defaults/i);
+    await page.reload();
+    await openSettings();
+    const reloadedReset = plain((await view('global')).stored);
+    assert.deepEqual(reloadedReset, afterReset, 'retained bundles persist after reload');
+    assert.equal(await matrix.locator('[data-bundle="cost-saver"]').count(), 1, 'custom bundle remains in the matrix');
+    await setScope('project');
+    assert.equal(await badge(), null, 'project still inherits global routing');
+    assert.equal(await card.locator('[data-tier-reset=project]').isDisabled(), true, 'nothing to reset while inheriting');
+    const projectAfterReset = await view('project');
+    assert.equal(projectAfterReset.inherits, true);
+    assert.equal(projectAfterReset.stored, undefined, 'global reset creates no project override');
+    await setScope('global');
+    // Restore the pre-reset graph so the remaining cases keep their seed routes.
+    const restoreReset = await page.request.post(origin + '/api/config/set', {
+      headers: { Origin: origin },
+      data: { scope: 'global', key: 'agent.tier_routing', selectors: {}, revision: (await view('global')).revision, value: beforeReset }
+    });
+    assert.equal(restoreReset.status(), 200, await restoreReset.text());
+    await page.reload();
+    await openSettings();
+    assert.deepEqual(plain((await view('global')).stored), beforeReset, 'seed routes restored for later cases');
+    console.log('reset: global clears routes, keeps custom bundles, previews, undoes, saves via set, persists after reload; project still inherits');
 
     // 8. Dark theme: both scopes render without console errors.
     await theme('dark');

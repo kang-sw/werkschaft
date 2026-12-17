@@ -519,6 +519,12 @@ test('companion hooks reset #apbox, #qcbox, handedEl, composerPop, Workpanel, an
         activeSys: () => activeSys,
         onGalleryChange() {},
       },
+      // The hero opens the shared model picker; this suite exercises session
+      // reset, not picker interaction, so the public contract is stubbed.
+      WsModelPicker: {
+        owns: () => false,
+        attach: () => ({ open() {}, close: () => false, refresh() {}, dispose() {} }),
+      },
     },
     fetch: (url, opts) => new Promise((resolve, reject) => fetches.push({ url, opts, resolve, reject })),
   };

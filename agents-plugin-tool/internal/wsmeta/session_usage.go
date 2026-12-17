@@ -12,6 +12,7 @@ const SessionTokenUsageCarryPrefix = "carry:"
 
 // SessionTokenUsageTurn is one append-only per-session ledger row.
 type SessionTokenUsageTurn struct {
+	Attribution      CostAttribution
 	EventID          string
 	TsMs             int64
 	RootReplyID      string
@@ -37,6 +38,11 @@ func (t SessionTokenUsageTurn) IsCarry() bool {
 
 // HarnessTokenUsageFlush is one debounced flush, written in one relaxed-WAL transaction.
 type HarnessTokenUsageFlush struct {
+	// CostEvents generate their own bucket, daily and session writes after admission.
+	CostEvents []HarnessCostEvent
+	// AcceptedCostIDs, when non-nil, receives the IDs newly accepted by this
+	// flush only after the transaction commits; a failed flush leaves it untouched.
+	AcceptedCostIDs      map[string]bool
 	Buckets              []HarnessTokenUsageBucket
 	PruneBeforeMs        int64
 	Daily                []HarnessTokenUsageDaily
@@ -163,14 +169,17 @@ func (s *Store) LoadSessionTokenUsageTurns(ctx context.Context, q SessionTokenUs
 		args = append(args, q.SinceMs)
 	}
 	var out []SessionTokenUsageTurn
-	err := s.read(ctx, func(r querier) error {
-		rows, err := r.QueryContext(driverCtx(ctx), "SELECT "+sessionUsageColumns+" FROM session_token_usage_turns WHERE "+where+" ORDER BY ts_ms, event_id", args...)
+	err := s.read(ctx, func(q querier) error {
+		rows, err := q.QueryContext(driverCtx(ctx), "SELECT "+sessionUsageColumns+" FROM session_token_usage_turns WHERE "+where+" ORDER BY ts_ms, event_id", args...)
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
 		out, err = scanSessionUsageTurns(rows)
-		return err
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		return attachSessionTurnAttribution(ctx, q, out)
 	})
 	return out, err
 }
@@ -261,6 +270,9 @@ func (s *Store) LoadSessionTokenUsageSnapshot(ctx context.Context, replyID strin
 		}
 		if len(out.Rows) > SessionTokenUsageWindowRowCap {
 			return ErrSessionTokenUsageWindowLimit
+		}
+		if err := attachSessionSnapshotAttribution(ctx, q, replyID, &out); err != nil {
+			return err
 		}
 		return s.hit("session-usage-snapshot-loaded")
 	})

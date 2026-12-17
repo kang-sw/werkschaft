@@ -461,7 +461,7 @@
     // The full-permission warning a popover opened closes first, as its
     // cancel: the popover stays.
     window.addEventListener("keydown", function (e) {
-      if (e.key !== "Escape" || !rp.P) return;
+      if (e.key !== "Escape" || !rp.P || window.WsModelPicker?.owns(rp.P.el, e.target)) return;
       if (doc.querySelector(".ci-scrim:not([hidden])")) return;
       e.preventDefault();
       e.stopPropagation();
@@ -475,7 +475,7 @@
       var t = e.target;
       if (rdrag || rdragged || !rp.P || !t || !t.closest) return;
       if (window.WsHoldConfirm && (window.WsHoldConfirm.isHolding() || window.WsHoldConfirm.wasJustCancelled())) return;
-      if (rp.P.el.contains(t) || t.closest(".radd, .rnew, .rfh, .usage-toggle, .settings-toggle, .ep-trigger, .hd-trigger, .pmdlg, .ci-scrim, #ep-au-win")) return;
+      if (rp.P.el.contains(t) || window.WsModelPicker?.owns(rp.P.el, t) || t.closest(".radd, .rnew, .rfh, .usage-toggle, .settings-toggle, .ep-trigger, .hd-trigger, .pmdlg, .ci-scrim, #ep-au-win")) return;
       railPopClose(false);
     }, true);
     // A press inside an iframe never reaches the listener above (the shell's

@@ -206,8 +206,8 @@
     if (window.WsBoardNotes) window.WsBoardNotes.syncPills(region("board"));
   }
   function focusTopicNote(ref) {
-    if (window.wbPill && window.wbPill.apply && !window.wbPill.apply(function () { focusTopicNote(ref); })) return;
     var meta = boardNoteMeta(ref);
+    if (window.wbPill && window.wbPill.apply && !window.wbPill.apply(function () { focusTopicNote(ref); }, { topic: meta.topic })) return;
     var topic = boardQ("section.topic[data-topic]").filter(function (el) { return el.getAttribute("data-topic") === meta.topic; })[0] || null;
     if (!topic) return;
     if (live && !tabShown("board")) setTab("board");
@@ -216,7 +216,11 @@
     var anchor = window.WsBoardAnchor, card = anchor && anchor.owner && anchor.owner(topic);
     if (card) anchor.select(card, { smooth: false });
     else topic.scrollIntoView({ block: "nearest", behavior: "instant" });
-    if (window.BoardPopupComposer) ensureBoardPopup();
+    var popup = window.BoardPopupComposer && ensureBoardPopup();
+    if (popup && popup.isOpen() && popup.currentTarget()?.key === meta.key) {
+      popup.getEditorElement().focus({ preventScroll: true });
+      return;
+    }
     var pen = meta.kind === "panel" ? Array.from(topic.querySelectorAll("button.pfmention")).find(function (el) { return el.getAttribute("data-bpc-key") === meta.key; }) : topic.querySelector(".tnote-toggle");
     if (pen) pen.click();
     else { topic.setAttribute("tabindex", "-1"); topic.focus({ preventScroll: true }); }

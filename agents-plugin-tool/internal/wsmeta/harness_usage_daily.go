@@ -18,6 +18,7 @@ type HarnessTokenUsageDailyKey struct {
 // HarnessTokenUsageDaily holds cumulative daily usage or an additive delta.
 // ProjectRoot is normalized by the caller.
 type HarnessTokenUsageDaily struct {
+	Attribution      CostAttribution
 	DayStart         int64
 	Harness          string
 	AccountKey       string
@@ -135,7 +136,6 @@ func loadHarnessTokenUsageDaily(ctx context.Context, q querier, sinceMs int64) (
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	var out []HarnessTokenUsageDaily
 	for rows.Next() {
 		var d HarnessTokenUsageDaily
@@ -143,9 +143,25 @@ func loadHarnessTokenUsageDaily(ctx context.Context, q querier, sinceMs int64) (
 			&d.DayStart, &d.Harness, &d.AccountKey, &d.Model, &d.ProjectRoot,
 			&d.InputTokens, &d.OutputTokens, &d.CacheReadTokens, &d.CacheWriteTokens, &d.Turns, &d.UpdatedAt,
 		); err != nil {
+			rows.Close()
 			return nil, err
 		}
 		out = append(out, d)
 	}
-	return out, rows.Err()
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		return out, nil
+	}
+	attrs, err := loadHarnessDailyCostAttribution(ctx, q, sinceMs)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].Attribution = attrs[out[i].Key()]
+	}
+	return out, nil
 }

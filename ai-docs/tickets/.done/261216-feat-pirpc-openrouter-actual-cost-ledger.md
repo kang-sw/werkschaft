@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 25f8c4acc6b3fa37
 sage-review-completeness-reviewed: 25f8c4acc6b3fa37
+completed: 2026-12-18
 ---
 
 # Persist Pi-RPC and OpenRouter Provider-Reported Spend with Provenance Separation
@@ -113,3 +114,22 @@ Verification boundary:
 - Under (5547), verify the combined amount from disjoint sources, provider-total preference including explicit zero, no double counting, source fractions summing with unmatched to the full token denominator, partial catalog dimensions, fully unmatched and empty windows. Assert the breakdown and unmatched token count/rate are visible without hover in both session and telemetry layouts; exercise existing range/scope controls. These checks cover the combined amount and unmatched coverage/rate required by (5542).
 - Verify atomic event/seen/daily/carry writes, mixed provenance partitioning, unchanged legacy tables and reimport survival; exercise durable replay after restart and detail pruning using original event identity/time. Extend all locale tables required by the existing key-parity contract. Compare any subsequently approved visual reference side by side with a result capture.
 - Test (5548)/(5549) across live duplicate delivery, flush retries, restart and detail pruning: both token denominators and costs remain unchanged on replay; compaction is counted exactly once; missing-timestamp replay retains original time even after seen-ID expiry; cost-only events including explicit zero survive normalization and display available amounts with unavailable token coverage.
+
+### Result (c0d75771e89a) - 2026-12-18
+
+Pi message and compaction events retain source identity, original time, nullable costs and provenance. Provider totals, including explicit zero, take precedence. Components remain informational and cumulative session statistics never enter the ledger. The same event admission governs token and cost projections through pending writes, retries, restart and replay. Indexed pruning retains 35 days of detail, all-time carry and at least 180 days of daily totals and seen IDs.
+
+The three additive tables remain outside `keyedTables` with schema version 1 and unchanged legacy token columns (T0, `wsmeta/store.go:43,234–251,665–721,901–910` and `wsmeta/import.go:128–132`). Session and telemetry views share the combined amount, three source amounts and token fractions, and unmatched coverage. Catalog pricing applies only to residual dimensions. Expanded OpenRouter catalog support remains in stage 2.
+
+**Verification**
+
+- SDK verification passed on Node and Electron. The daemon compiled. Focused mapper, admission, projection, retention and compatibility tests passed, as did the short dashboard suite (1,319 unrelated skips), Go and JS wait ratchets, Windows static guards and locale parity across 11 tables.
+- Frontend build, asset check and verification passed (6,848 tests passed, 6 optional skips). Both Chromium usage tests passed without skips. Inspected desktop and narrow captures for the partial total and visible 10/20/30/40% source and unmatched split. No approved visual reference was linked.
+- After FIT-01, daemon compilation, focused tests and five race runs across `wsagent`, `wsmeta` and `wsdashboard`, both Go static guards and diff checks passed with zero warnings or skips.
+- The earlier short core run passed for `wsmeta`, `wspricing` and `wspiruntime` but failed in `wsagent` (61 skips and 33 expected compaction warnings across the run). The lead excluded pre-existing harness-name findings in `compaction_window.go` and `runner_create.go`, two archive discovery timeouts in `shard_scan_test.go` and unused `js.settings.appearance.badge.s0` through `s7` keys on the base.
+
+**Independent review**
+
+`pre_review: full` CLEAR across `6662f796075f..c0d75771e89a`. Lead R1 (`bdff01fa-01-findings.md`, through `be35489ffdde`) requested FIT-01. Commit `c0d75771e89a3ea3f970fcbe08803d1ce41e43c3` propagates the registered source-event policy through the runner and dashboard bridge, preserves normalized harness identity and uses the resolved slot policy for ephemeral delivery and completion. Lead R2 (`f61efcbb-01-findings.md`) covered all 11 repair files and confirmed closure with zero Critical or Important findings.
+
+The lead deferred six Minor follow-ups. FIT-02 covers shared cost normalization, FIT-03 covers frontend reducer parity, FIT-04 covers SQL plan helper reuse, TEST-01 covers expiry while pending, TEST-R2-01 covers a bridge conversion test and FIT-05 covers the shared fake-process fixture.

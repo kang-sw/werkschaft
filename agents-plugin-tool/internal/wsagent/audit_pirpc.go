@@ -373,17 +373,7 @@ func (a *pirpcAudit) assistantEnd(raw json.RawMessage, msg pirpcMessage, at time
 	// The slots past the content blocks are the message's own system events.
 	next := len(full.Content)
 	if u := msg.Usage; u != nil {
-		total := u.TotalTokens
-		if total == 0 {
-			total = u.Input + u.Output + u.CacheRead + u.CacheWrite
-		}
-		body := map[string]any{
-			"input": u.Input, "output": u.Output, "cache_read": u.CacheRead, "cache_write": u.CacheWrite,
-			"total_tokens": total,
-		}
-		if u.Cost != nil {
-			body["cost_usd"] = u.Cost.Total
-		}
+		body := piUsageAuditBody(u)
 		if full.Provider != "" {
 			body["provider"] = full.Provider
 		}
@@ -461,17 +451,21 @@ func (a *pirpcAudit) toolEnd(ev pirpcEnvelope, at time.Time) []auditEvent {
 
 func (a *pirpcAudit) compactionEnd(ev pirpcEnvelope, at time.Time) []auditEvent {
 	trigger := pirpcCompactionTrigger(ev.Reason)
+	var res struct {
+		Summary      string      `json:"summary"`
+		TokensBefore int64       `json:"tokensBefore"`
+		Usage        *pirpcUsage `json:"usage"`
+	}
+	_ = json.Unmarshal(ev.Result, &res)
 	if ev.Aborted || strings.TrimSpace(ev.ErrorMessage) != "" {
 		evs := a.system(at, "compaction_failed", ev.ErrorMessage)
 		setMeta(&evs[0].ev, "aborted", ev.Aborted)
 		setMeta(&evs[0].ev, "trigger", trigger)
+		if body := piUsageAuditBody(res.Usage); body != nil {
+			setMeta(&evs[0].ev, "usage", body)
+		}
 		return evs
 	}
-	var res struct {
-		Summary      string `json:"summary"`
-		TokensBefore int64  `json:"tokensBefore"`
-	}
-	_ = json.Unmarshal(ev.Result, &res)
 	e := a.env(wsaudit.KindCompaction, at)
 	e.Out = a.scrub(res.Summary)
 	setMeta(&e, "trigger", trigger)
@@ -479,6 +473,9 @@ func (a *pirpcAudit) compactionEnd(ev pirpcEnvelope, at time.Time) []auditEvent 
 	setMeta(&e, "will_retry", ev.WillRetry)
 	if res.TokensBefore > 0 {
 		setMeta(&e, "tokens_before", res.TokensBefore)
+	}
+	if body := piUsageAuditBody(res.Usage); body != nil {
+		setMeta(&e, "usage", body)
 	}
 	return slotted([]wsaudit.Envelope{e})
 }
