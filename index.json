@@ -485,7 +485,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-17T12:52:04Z"
+        "touched_at": "2026-12-17T12:53:33Z",
+        "impl": {
+          "branch": "impl/develop/alto-rely-line"
+        }
       }
     },
     "261217-epic-consolidate-adapter-shards-into-core-holder": {
