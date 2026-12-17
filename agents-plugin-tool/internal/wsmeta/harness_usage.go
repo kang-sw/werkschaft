@@ -155,10 +155,9 @@ func (s *Store) FlushHarnessTokenUsage(ctx context.Context, f HarnessTokenUsageF
 	cleanDaily := sanitizeHarnessTokenUsageDaily(daily, dailyPruneBeforeMs)
 	cleanWorkspaces := sanitizeUsageProjectWorkspaces(workspaces)
 	cleanCost := sanitizeHarnessCostEvents(f.CostEvents, dailyPruneBeforeMs)
-	detailCutoff := pruneBeforeMs
-	if detailCutoff <= 0 {
-		detailCutoff = f.SessionPruneBeforeMs
-	}
+	// Cost detail follows session turns. The legacy bucket-only writer can
+	// prune hours independently while callers still need per-turn attribution.
+	detailCutoff := f.SessionPruneBeforeMs
 	if len(clean) == 0 && len(cleanDaily) == 0 && len(cleanWorkspaces) == 0 && len(cleanCost) == 0 && pruneBeforeMs <= 0 && dailyPruneBeforeMs <= 0 && len(turns) == 0 && f.SessionPruneBeforeMs <= 0 {
 		settleHarnessCostAcceptedIDs(f.AcceptedCostIDs, nil)
 		return nil
