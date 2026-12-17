@@ -51,7 +51,7 @@ type lockControllerOptions struct {
 	Stdout, Stderr                           io.Writer
 	Timeout                                  time.Duration
 	MaxCPUCount                              int
-	// clock drives the BeforeRun guard and the separate payload timer.
+	// clock drives the queue drain, BeforeRun guard and separate payload timer.
 	clock wslockremote.Clock
 	// admitContext bounds each anchor admission independently of the payload
 	// timer. Nil uses context.WithTimeout with lockAdmitTimeout; tests may
@@ -363,8 +363,9 @@ type lockControllerHooks struct {
 	Event      func(wslock.Event)
 	Configured func(capacity, baseCapacity int, jobBreakaway bool, declared map[string]wslock.DeclaredLane)
 	Acquired   func(*wslock.Lease)
-	Waiting    func(context.Context, *wslock.Lock) func()
-	BeforeRun  func(context.Context) error
+	// Waiting returns a join that reports only internal drain expiry.
+	Waiting   func(context.Context, *wslock.Lock, wslockremote.Clock) func() error
+	BeforeRun func(context.Context) error
 	// syncTransport names the initial remote driver and is empty for ordinary hooks.
 	syncTransport string
 	// Resolved runs once right after lane resolution, before the supervisor
@@ -619,9 +620,9 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 		return fail(2, err)
 	}
 	defer l.Close()
-	stopWaiting := func() {}
+	stopWaiting := func() error { return nil }
 	if hooks.Waiting != nil {
-		stopWaiting = hooks.Waiting(ctx, l)
+		stopWaiting = hooks.Waiting(ctx, l, opts.clock)
 	}
 	lease, err := l.AcquireWithOptions(ctx, d, wslock.AcquireOptions{
 		Capacity:  effective.Capacity(),
@@ -631,7 +632,7 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 		Priority:  opts.Priority,
 		Owner:     opts.Owner,
 	})
-	stopWaiting()
+	hookErr := stopWaiting()
 	if err != nil {
 		fenceErr := drain()
 		_, waitErr := join()
@@ -667,7 +668,7 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 		defer done()
 		return lockReleaseLease(bounded, lease)
 	}
-	if hooks.Hold != nil {
+	if hooks.Hold != nil && hookErr == nil {
 		code, outcome = hooks.Hold(ctx)
 		fenceErr := drain()
 		_, waitErr := join()
@@ -685,13 +686,12 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 	var payloadErr error
 	var gateErr error
 	joined := false
-	var hookErr error
-	var syncExpired bool
+	hookExpired := hookErr != nil
 	timedOut := false
 	started := false
 	guardProcess := ""
-	if ctx.Err() == nil && hooks.BeforeRun != nil {
-		hookErr, syncExpired = runLockSyncStage(ctx, opts.clock, hooks.syncTransport, hooks.BeforeRun)
+	if hookErr == nil && ctx.Err() == nil && hooks.BeforeRun != nil {
+		hookErr, hookExpired = runLockSyncStage(ctx, opts.clock, hooks.syncTransport, hooks.BeforeRun)
 	}
 	if ctx.Err() == nil && hookErr == nil {
 		startPayload := lockStartPayload(lease, effective.SlotNice(lease.Slot))
@@ -757,7 +757,7 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 		outcome, code = wslock.OutcomeFenced, wslock.GuardTerminatedExitCode
 	case timedOut:
 		outcome, code = wslock.OutcomeTimeout, wslock.TimeoutExitCode
-	case syncExpired:
+	case hookExpired:
 		code = fail(3, hookErr)
 	case ctx.Err() != nil:
 		outcome, code = wslock.OutcomeStopped, lockStopCode(ctx)

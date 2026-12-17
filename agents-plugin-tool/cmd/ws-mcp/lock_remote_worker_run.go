@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"runtime"
 	"sync"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wslock"
 	"github.com/kang-sw/devenv/internal/wslockremote"
@@ -375,21 +376,22 @@ func (r *remoteRun) hooks() lockControllerHooks {
 	}
 }
 
-func (r *remoteRun) waiting(ctx context.Context, l *wslock.Lock) func() {
+const remoteWaitingDrainTimeout = 3 * time.Second
+
+func (r *remoteRun) waiting(parent context.Context, l *wslock.Lock, clock wslockremote.Clock) func() error {
 	// The existing lock open has created the root. Resolve identity once, before
 	// publication; state and queue wake paths subsequently use only memory.
 	queueID := wslock.QueueID(r.lockRoot)
 	r.mu.Lock()
 	r.queueID = queueID
 	r.mu.Unlock()
-	done, stop := make(chan struct{}), make(chan struct{})
+	ctx, stop := context.WithCancel(parent)
+	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		var last []byte
 		for {
 			select {
-			case <-stop:
-				return
 			case <-ctx.Done():
 				return
 			case <-r.events:
@@ -433,7 +435,33 @@ func (r *remoteRun) waiting(ctx context.Context, l *wslock.Lock) func() {
 			}
 		}
 	}()
-	return func() { close(stop); <-done }
+	return func() error {
+		// Queue time is unlimited. Only a writer still draining after Acquire
+		// returns can exhaust this budget, even if inbound pings continue.
+		stop()
+		timer := wslockremote.NewTimer(clock, remoteWaitingDrainTimeout)
+		defer timer.Stop()
+		select {
+		case <-done:
+			return nil
+		case <-timer.C():
+		}
+		// Closing the mux can itself cancel the parent. Preserve a caller
+		// stop that won first, including one still pending in the router.
+		var err error
+		select {
+		case <-done:
+			return nil
+		case <-parent.Done():
+		case <-r.stop:
+			r.cancel()
+		default:
+			err = fmt.Errorf("draining queued snapshot: %w", context.DeadlineExceeded)
+		}
+		_ = r.c.Close()
+		<-done
+		return err
+	}
 }
 
 func (r *remoteRun) close() {

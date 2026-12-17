@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/wslock"
+	"github.com/kang-sw/devenv/internal/wslockremote"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -46,9 +47,9 @@ func TestLockControllerAbnormalExitClosesLockHandles(t *testing.T) {
 
 	code := runLockControllerCore(ctx, opts, nil, lockControllerHooks{
 		RetainResult: true,
-		Waiting: func(_ context.Context, l *wslock.Lock) func() {
+		Waiting: func(_ context.Context, l *wslock.Lock, _ wslockremote.Clock) func() error {
 			lock = l
-			return func() {}
+			return func() error { return nil }
 		},
 		Acquired: func(l *wslock.Lease) { lease = l },
 	})
