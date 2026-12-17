@@ -533,6 +533,9 @@
     "261217-bug-execjob-retention-fallback-global-oldest-and-endseq": {
       "registered_at": "2026-12-17T00:16:45Z"
     },
+    "261217-bug-locks-idle-telemetry-status-and-hello-identity": {
+      "registered_at": "2026-12-17T00:55:32Z"
+    },
     "261217-bug-wsagent-nonreportable-compaction-holding-drops-parent-mail": {
       "registered_at": "2026-12-17T00:47:46Z"
     },
