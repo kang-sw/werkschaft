@@ -256,8 +256,8 @@
       return;
     }
     cancelComposerFlush();
-    if (pending.steerDeclined || (pending.routed && !pending.steerFallback && !pending.steerSent)) return;
-    if (pending.steerSent && !pending.steerFallback) {
+    if (pending.steerDeclined) return;
+    if ((pending.routed || pending.steerSent) && !pending.steerFallback) {
       if (Array.prototype.some.call(doc.querySelectorAll("#r-convlive [data-steer]"), function (btn) { return !pending.preSteered || pending.preSteered.indexOf(btn) < 0; })) steerAllHeld(steerAllBtn);
       return;
     }
@@ -817,7 +817,7 @@
         outboxUnrow(m);
         outboxDrop(m);
         releaseTopics(m);
-        if (composerFlush) {
+        if (typeof composerFlush !== "undefined" && composerFlush && (typeof rid === "undefined" || composerFlush.rid === rid)) {
           composerFlush.routed = true;
           composerFlush.heldBefore = composerFlush.steerFallback;
         }

@@ -445,6 +445,33 @@ test("empty flush is silent, steers held directly, and waits for client outbox",
   assert.deepEqual(calls, ["steer-all", "steer-all"]);
   assert.deepEqual(warnings, []);
 });
+test("routed flush skips steer-all without held, promotes un-pre-steered held once, and never double-promotes", () => {
+  const { ctx, calls } = flushHarness();
+  ctx.outbox.push({ acked: false });
+  ctx.sendAndSteerAll();
+  ctx.composerFlush.routed = true;
+  ctx.outbox[0].acked = true;
+  ctx.pumpComposerFlush();
+  assert.deepEqual(calls, []);
+
+  ctx.held = 1;
+  ctx.outbox.push({ acked: false });
+  ctx.sendAndSteerAll();
+  assert.deepEqual(calls, []);
+  ctx.composerFlush.routed = true;
+  ctx.outbox[1].acked = true;
+  ctx.pumpComposerFlush();
+  assert.deepEqual(calls, ["steer-all"]);
+
+  ctx.ctext.value = "draft";
+  ctx.sendAndSteerAll();
+  assert.deepEqual(calls, ["steer-all", "steer-all", { kind: "message", steer: true }]);
+  ctx.composerFlush.routed = true;
+  ctx.completeSend();
+  ctx.outbox[2].acked = true;
+  ctx.pumpComposerFlush();
+  assert.deepEqual(calls, ["steer-all", "steer-all", { kind: "message", steer: true }]);
+});
 for (const cancel of ["reset", "rid", "failure", "paused"]) {
   test("flush cancels on " + cancel, () => {
     const { ctx, calls, reset } = flushHarness();

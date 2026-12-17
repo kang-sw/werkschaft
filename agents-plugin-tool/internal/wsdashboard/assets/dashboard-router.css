@@ -17,7 +17,7 @@
 .erouter-scroll { display: flex; flex-direction: column; gap: 7px; max-height: min(312px, 50dvh); overflow-y: auto; overscroll-behavior: contain; padding: 2px 2px 4px; pointer-events: auto; min-height: 0; }
 
 /* Floating Card (pure borderless Material tonal surface; no outer borders or side stripes) */
-.ecard { pointer-events: auto; flex: none; border-radius: 10px; background: var(--wb-card); box-shadow: var(--wb-shadow); overflow: hidden; transition: opacity 180ms ease, transform 180ms ease, background-color 140ms ease, box-shadow 140ms ease; }
+.ecard { pointer-events: auto; flex: none; border-radius: 10px; background: var(--wb-card); box-shadow: var(--wb-shadow); overflow: hidden; transition: opacity 180ms ease, transform 180ms ease, background-color 140ms ease; }
 .ecard:not(.is-collapsed) { background: color-mix(in srgb, var(--wb-card) 84%, var(--wb-muted)); box-shadow: var(--wb-shadow-hi); }
 .ecard.is-entering { animation: ecard-in 180ms cubic-bezier(.22, 1, .36, 1); }
 @keyframes ecard-in {
