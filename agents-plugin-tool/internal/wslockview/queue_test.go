@@ -319,3 +319,64 @@ func TestExclusiveWaitRemoteAdmissionEvidence(t *testing.T) {
 		})
 	}
 }
+
+func TestExclusiveWaitRetainedLaneEvidence(t *testing.T) {
+	p, _ := fixture(t)
+	self, peer := uuid.NewString(), uuid.NewString()
+	p.Track(self, execjob.LockMeta{Profile: "target", Lane: "build", Exclusive: true})
+	observe := func() execjob.LockQueueObservation { return p.CachedLockQueue("target", "build", self) }
+	laneBytes := func(attempts ...wslock.Attempt) json.RawMessage {
+		raw, err := json.Marshal(wslock.Snapshot{Capacity: 1, Attempts: attempts})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	report := func(reporter, event, state string, lanes map[string]json.RawMessage) {
+		remote, err := json.Marshal(map[string]any{"state": state, "lanes": lanes})
+		if err != nil {
+			t.Fatal(err)
+		}
+		queueWake(t, p, WakeMeta{Domain: reporter, Profile: "target", Lane: "build", Event: event, Remote: remote})
+	}
+	preSync := laneBytes(wslock.Attempt{ID: peer, Phase: "waiting", Position: 1, Liveness: wslock.Alive})
+	positive := laneBytes(wslock.Attempt{ID: self, Phase: "waiting", Position: 3, Exclusive: true, Liveness: wslock.Alive})
+	changedOmit := laneBytes(wslock.Attempt{ID: peer, Phase: "waiting", Position: 2, Liveness: wslock.Alive})
+	other := laneBytes(wslock.Attempt{ID: uuid.NewString(), Phase: "waiting", Liveness: wslock.Alive})
+
+	report("old", "queued", "queued", map[string]json.RawMessage{"build": preSync})
+	if got := observe(); got.ObservedWaiting {
+		t.Fatalf("pre-sync snapshot omits self: %+v", got)
+	}
+	report("new", "queued", "queued", map[string]json.RawMessage{"build": positive})
+	if got := observe(); !got.ObservedWaiting || got.Position != 3 {
+		t.Fatalf("newer positive snapshot = %+v", got)
+	}
+	// A phase change that retains identical lane bytes, even with another
+	// lane changed, must not age the unchanged lane past the positive proof.
+	report("old", "running", "running", map[string]json.RawMessage{"build": preSync, "other": other})
+	if got := observe(); !got.ObservedWaiting || got.Position != 3 {
+		t.Fatalf("retained pre-sync snapshot after phase or other-lane change = %+v", got)
+	}
+	// Genuinely changed bytes omitting self are newer and suppress waiting.
+	report("old", "running", "running", map[string]json.RawMessage{"build": changedOmit})
+	if got := observe(); got.ObservedWaiting {
+		t.Fatalf("genuine newer omission = %+v", got)
+	}
+	// The older reporter's positive bytes are retained at their old age, so
+	// they cannot override the newer omission.
+	report("new", "running", "running", map[string]json.RawMessage{"build": positive})
+	if got := observe(); got.ObservedWaiting {
+		t.Fatalf("older retained positive proof after newer omission = %+v", got)
+	}
+	// Removing the omission reporter still leaves the newer evidence age in
+	// force; an older retained positive update stays suppressed.
+	p.Untrack("old")
+	if got := observe(); got.ObservedWaiting {
+		t.Fatalf("older positive proof after removal of the newer omission reporter = %+v", got)
+	}
+	report("new", "fetching", "fetching", map[string]json.RawMessage{"build": positive})
+	if got := observe(); got.ObservedWaiting {
+		t.Fatalf("retained positive update after removal of the newer omission reporter = %+v", got)
+	}
+}
