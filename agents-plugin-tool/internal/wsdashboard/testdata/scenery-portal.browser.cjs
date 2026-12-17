@@ -361,6 +361,7 @@ async function standaloneRun(browser, render) {
 (async () => {
   const browser = await chromium.launch({headless:true, args:['--enable-unsafe-swiftshader']});
   try {
+    if (process.env.SCENERY_TRACE === '1') await require('./scenery-trace.browser.cjs')(browser,base,probe,rendererMode);
     for (const render of ['worker','main']) {
       await shellRun(browser, render);
       await standaloneRun(browser, render);
