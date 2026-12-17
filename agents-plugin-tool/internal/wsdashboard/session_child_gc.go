@@ -135,11 +135,25 @@ func (d *Daemon) pruneClosedChildren(ctx context.Context, now time.Time) (remove
 		var commit ChildGCCommit
 		var finish func()
 		var dest string
-		if runtime[id].Known {
-			if planner == nil {
+		// A child in a closed lead group follows the archive's atomic group
+		// expiry path; cache GC must not detach one member independently.
+		parentID := runtime[id].Parent
+		if parentID == "" {
+			if rec, _, ok := parseRawRecordClock(records[id]); ok && rec.Parent != nil {
+				parentID = rec.Parent.ReplyID
+			}
+		}
+		if parentID != "" {
+			if lead, closed := a.closedLeadStatus(ctx, parentID); lead && closed {
 				continue
 			}
-			commit = planner.PrepareChildGC(ctx, id)
+		}
+		if runtime[id].Known {
+			if groupPlanner, ok := d.agents.(ChildGCGroupPlanner); ok {
+				commit = groupPlanner.PrepareChildGCGroup(ctx, []string{id})
+			} else if planner != nil {
+				commit = planner.PrepareChildGC(ctx, id)
+			}
 			if commit == nil {
 				continue
 			}
@@ -168,7 +182,14 @@ func (d *Daemon) pruneClosedChildren(ctx context.Context, now time.Time) (remove
 			}
 			rec, agent := d.agentRecord(id)
 			row := rows[id]
-			if !r.Known && !indexed && !agent && len(records[id]) == 0 && absent[id] {
+			marked, markErr := d.meta.ExpiryMarked(ctx, []string{id})
+			if markErr != nil {
+				return false, false, markErr
+			}
+			if len(marked) > 0 {
+				return false, false, nil
+			}
+			if !r.Known && !indexed && !agent && len(records[id]) == 0 && !durable[id] && !sup[id] && absent[id] {
 				if _, e := os.Lstat(SessionDir(d.dir, id)); !os.IsNotExist(e) {
 					return false, false, nil
 				}

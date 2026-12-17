@@ -168,6 +168,12 @@ type AgentForgetChecker interface {
 	CanForgetClosed(replyID string) bool
 }
 
+// ChildGCGroupPlanner binds one runner-generation proof to every child rename
+// in a group, retaining the single-child API for older callers and fakes.
+type ChildGCGroupPlanner interface {
+	PrepareChildGCGroup(ctx context.Context, ids []string) ChildGCCommit
+}
+
 // ChildGCPlanner checks a closed worker's entire family in bounded steps
 // outside the archive lock and lane. Missing support or a nil plan vetoes GC.
 type ChildGCPlanner interface {

@@ -148,7 +148,7 @@ func (s *Store) SessionGCChildPage(ctx context.Context, after int64) (ids []stri
 }
 
 // Recheck mutable Type 2 metadata inside the destructive transaction.
-const childExpiryProof = `reply_id=? AND location='hot' AND expiry_class='closed_subagent'
+const childExpiryProof = `reply_id=? AND location IN ('hot','pending-hot','archive') AND expiry_class='closed_subagent'
  AND expiry_basis_at>0 AND expiry_basis_at<=? AND promoted_at<=?
  AND unread_mail=0 AND open_asks=0 AND open_acks=0
  AND NOT EXISTS (SELECT 1 FROM durable_agent_records d WHERE d.reply_id=session_archive_catalog.reply_id)
@@ -195,7 +195,7 @@ func (s *Store) childExpiry(ctx context.Context, id string, basis int64, release
 			return errArchiveUnchanged
 		}
 		if release {
-			return deleteArchiveIDsTx(ctx, tx, []string{id}, "session_layout_shadow", "session_archive_intents", "session_index_acks", "session_index", "session_archive_hot_due")
+			return deleteArchiveIDsTx(ctx, tx, []string{id}, "session_layout_shadow", "session_archive_intents", "session_index_acks", "session_index", "session_archive_hot_due", "session_archive_expiry")
 		}
 		return nil
 	})

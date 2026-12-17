@@ -15,7 +15,7 @@ import (
 func (d *Daemon) childExpiryBasis(now time.Time, row wsmeta.CatalogRow, reg Registration, session Session, rec AgentRecordSnapshot, runtime ArchiveRuntimeFacts, raw json.RawMessage) (int64, bool) {
 	id := row.ReplyID
 	r := runtime
-	if !ValidReplyID(id) || row.Location != wsmeta.ArchiveHot || row.ExpiryClass != "closed_subagent" || row.ExpiryBasisAt <= 0 || row.UnreadMail > 0 || row.OpenAsks > 0 || row.OpenAcks > 0 {
+	if !ValidReplyID(id) || (row.Location != wsmeta.ArchiveHot && row.Location != wsmeta.ArchivePendingHot && row.Location != wsmeta.ArchiveArchived) || row.ExpiryClass != "closed_subagent" || row.ExpiryBasisAt <= 0 || row.UnreadMail > 0 || row.OpenAsks > 0 || row.OpenAcks > 0 {
 		return 0, false
 	}
 	if rec.ReplyID != id || rec.Lead || rec.Parent == nil || rec.Parent.ReplyID == "" || (rec.ClosedAt == "" && rec.HandedOffAt == "") ||
@@ -41,6 +41,7 @@ func (d *Daemon) childExpiryBasis(now time.Time, row wsmeta.CatalogRow, reg Regi
 	if json.Unmarshal(raw, &record) != nil || record.ReplyID != "" && record.ReplyID != id ||
 		record.Lead || record.Parent == nil || record.Parent.ReplyID != rec.Parent.ReplyID ||
 		record.Backend != rec.Backend || (record.ClosedAt == "" && record.HandedOffAt == "") ||
+		record.Alive || record.Holding || record.UnreadMail > 0 ||
 		record.CompanionRole != "" || record.MiniOwnerReplyID != "" || record.HostPID != 0 || record.HolderID != "" || record.TurnOpen ||
 		len(record.Mail) > 0 || len(record.Queued) > 0 || len(record.PendingReports) > 0 || len(record.Reports) > 0 ||
 		record.HeldTurn != nil || record.QuotaContinuation != nil || record.PendingCompaction != nil || record.DurableTurn != nil {

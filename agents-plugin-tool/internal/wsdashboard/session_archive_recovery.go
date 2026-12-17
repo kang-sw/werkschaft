@@ -318,9 +318,11 @@ func (a *sessionArchive) reconcileOne(ctx context.Context, id string, listed boo
 	if a.daemon != nil {
 		retention = a.daemon.sessionRetention()
 	}
-	// The background child pass checks retention and key absence in batches.
-	// Startup cannot wait for the importer or query sessions.db under a.mu.
-	if a.daemon != nil && a.daemon.onSessionGC != nil && r.Location == wsmeta.ArchiveHot && r.ExpiryClass == "closed_subagent" && r.ExpiryBasisAt > 0 {
+	// Child and lead-group expiry evidence is released only by the coordinated
+	// child proof path after key GC proves absence and durable/support/record
+	// vetoes are resolved. Startup must never CatalogDelete it.
+	if r.ExpiryClass == "closed_subagent" || r.ExpiryClass == "retired_lead" {
+		_ = retention
 		return nil
 	}
 	if r.ExpiryClass != "" && r.ExpiryBasisAt > 0 && time.UnixMilli(r.ExpiryBasisAt).Add(retention).Before(a.now()) {
