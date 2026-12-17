@@ -499,7 +499,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-17T02:20:04Z"
+        "touched_at": "2026-12-17T02:20:56Z",
+        "impl": {
+          "branch": "impl/develop/boat-xbox-putt"
+        }
       }
     },
     "261216-feat-whiteboard-realtime-inplace-update-and-motion": {
