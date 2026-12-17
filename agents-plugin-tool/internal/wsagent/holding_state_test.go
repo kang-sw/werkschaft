@@ -370,8 +370,34 @@ func TestDerivedHoldingEdges(t *testing.T) {
 			wantShell: false,
 		},
 		{
-			name:      "summaryPending sets non-shell holding",
+			name:      "summaryPending without resume does not hold",
 			setup:     func(_ *testing.T, _ *Runner, c *conv, _ *fakeExecJobs) { c.summaryPending = &pendingRotation{} },
+			wantHold:  false,
+			wantShell: false,
+		},
+		{
+			name: "resume summaryPending sets non-shell holding",
+			setup: func(_ *testing.T, _ *Runner, c *conv, _ *fakeExecJobs) {
+				c.compactResume = true
+				c.summaryPending = &pendingRotation{}
+			},
+			wantHold:  true,
+			wantShell: false,
+		},
+		{
+			name: "advisory-origin internal resume sets non-shell holding",
+			setup: func(_ *testing.T, _ *Runner, c *conv, _ *fakeExecJobs) {
+				c.compactResume = true
+				c.compactResumeInternal = true
+				c.compactOrigin = wslive.TriggerAuto
+				c.summaryPending = &pendingRotation{}
+			},
+			wantHold:  true,
+			wantShell: false,
+		},
+		{
+			name:      "compactCutResume sets non-shell holding",
+			setup:     func(_ *testing.T, _ *Runner, c *conv, _ *fakeExecJobs) { c.compactCutResume = true },
 			wantHold:  true,
 			wantShell: false,
 		},
@@ -411,6 +437,26 @@ func TestDerivedHoldingEdges(t *testing.T) {
 			setup: func(_ *testing.T, _ *Runner, c *conv, _ *fakeExecJobs) {
 				c.compactCommand = true
 				c.compactResume = true
+			},
+			wantHold:  true,
+			wantShell: false,
+		},
+		{
+			name: "resuming command with daemon provenance sets non-shell holding",
+			setup: func(_ *testing.T, _ *Runner, c *conv, _ *fakeExecJobs) {
+				c.turnDaemonInternal = true
+				c.compactCommand = true
+				c.compactResume = true
+			},
+			wantHold:  true,
+			wantShell: false,
+		},
+		{
+			name: "true continuation with daemon provenance sets non-shell holding",
+			setup: func(_ *testing.T, _ *Runner, c *conv, _ *fakeExecJobs) {
+				c.turnDaemonInternal = true
+				c.compactResume = true
+				c.compactNote = "summary"
 			},
 			wantHold:  true,
 			wantShell: false,
@@ -480,11 +526,12 @@ func TestDerivedHoldingEdges(t *testing.T) {
 
 	// Open direct child (ParentConversation) edges and parent shellOnly suppression.
 	childCases := []struct {
-		name      string
-		parentBG  int
-		setupKid  func(kid *conv, jobs *fakeExecJobs)
-		wantHold  bool
-		wantShell bool
+		name       string
+		parentBG   int
+		setupKid   func(kid *conv, jobs *fakeExecJobs)
+		refreshKid bool
+		wantHold   bool
+		wantShell  bool
 	}{
 		{
 			name:      "child TurnOpen",
@@ -494,9 +541,46 @@ func TestDerivedHoldingEdges(t *testing.T) {
 			wantShell: false,
 		},
 		{
-			name:     "child live turn",
-			setupKid: func(kid *conv, _ *fakeExecJobs) { kid.turn = true },
+			name:      "child bare live turn",
+			setupKid:  func(kid *conv, _ *fakeExecJobs) { kid.turn = true },
+			wantHold:  false,
+			wantShell: false,
+		},
+		{
+			name: "child live turn with TurnOpen",
+			setupKid: func(kid *conv, _ *fakeExecJobs) {
+				kid.turn = true
+				kid.rec.TurnOpen = true
+			},
 			wantHold: true,
+		},
+		{
+			name: "child true continuation despite daemon provenance",
+			setupKid: func(kid *conv, _ *fakeExecJobs) {
+				kid.turn = true
+				kid.rec.TurnOpen = true
+				kid.turnDaemonInternal = true
+			},
+			wantHold: true,
+		},
+		{
+			name: "child resuming command during turn",
+			setupKid: func(kid *conv, _ *fakeExecJobs) {
+				kid.turn = true
+				kid.compactCommand = true
+				kid.compactResume = true
+			},
+			refreshKid: true,
+			wantHold:   true,
+		},
+		{
+			name: "child resuming cut during turn",
+			setupKid: func(kid *conv, _ *fakeExecJobs) {
+				kid.turn = true
+				kid.compactCutResume = true
+			},
+			refreshKid: true,
+			wantHold:   true,
 		},
 		{
 			name:     "child bgTasks",
@@ -607,6 +691,9 @@ func TestDerivedHoldingEdges(t *testing.T) {
 			r.indexChildLocked(kid.rec)
 			tc.setupKid(kid, jobs)
 			r.ExecJobsChanged()
+			if tc.refreshKid {
+				kid.refreshHolding()
+			}
 			parent.refreshHolding()
 			if parent.holding != tc.wantHold || parent.holdingShell != tc.wantShell {
 				t.Fatalf("parent holding=%v holdingShell=%v, want %v/%v",
