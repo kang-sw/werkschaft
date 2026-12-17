@@ -3,17 +3,23 @@ package wsdashboard
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html"
 	"io/fs"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // labelPost posts a label body to session id's label route with the
@@ -129,6 +135,159 @@ func TestLabelRouteImmediatePublish(t *testing.T) {
 	}
 	if after := f.src.readCounts(); after["livesession"] != readsBefore["livesession"] || after["boardsession"] != readsBefore["boardsession"] || len(after) != len(readsBefore) {
 		t.Fatalf("label publication triggered session reads: before %v after %v", readsBefore, after)
+	}
+}
+
+// TestLabelRouteSerializesInFlightRereadWithPublication pins the label
+// route's lane ordering against a concurrent re-read: publication holds the
+// session lane from persistence through the indexed update and change hook, so
+// an older re-read that already sampled the old label cannot overwrite it.
+func TestLabelRouteSerializesInFlightRereadWithPublication(t *testing.T) {
+	var armed atomic.Bool
+	lookupEntered := make(chan struct{})
+	releaseLookup := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseLookup) }) }
+	var noticesMu sync.Mutex
+	var notices []string
+	var goroutines sync.WaitGroup
+
+	f := startStoredRailFixture(t, func(o *DaemonOptions) {
+		o.OnMetaReady = func(d *Daemon, _ *wsmeta.Store, _ *wsmeta.Snapshot) {
+			if d.index == nil || d.index.opts.LabelLookup == nil {
+				t.Fatal("fixture index lacks the SQLite label lookup")
+			}
+			baseLookup := d.index.opts.LabelLookup
+			d.index.opts.LabelLookup = func(id string) string {
+				if id != "livesession" || !armed.CompareAndSwap(true, false) {
+					return baseLookup(id)
+				}
+				stale := baseLookup(id)
+				close(lookupEntered)
+				<-releaseLookup
+				return stale
+			}
+			baseOnChange := d.index.opts.OnChange
+			d.index.opts.OnChange = func(id string) {
+				noticesMu.Lock()
+				notices = append(notices, id)
+				noticesMu.Unlock()
+				if baseOnChange != nil {
+					baseOnChange(id)
+				}
+			}
+		}
+	})
+	t.Cleanup(func() {
+		release()
+		goroutines.Wait()
+	})
+	wstestutil.WaitSignal(t, "the initial session refresh", f.d.InitialRefreshDone())
+
+	idx := f.d.index
+	live, ok := idx.Session("livesession")
+	if !ok || live.Label != "" {
+		t.Fatalf("initial livesession = %+v, ok=%v, want no label", live, ok)
+	}
+	board, ok := idx.Session("boardsession")
+	if !ok {
+		t.Fatal("boardsession missing from the index")
+	}
+	noticesMu.Lock()
+	notices = nil
+	noticesMu.Unlock()
+
+	// The older re-read samples the old label and waits inside the label
+	// callback, still holding the session lane.
+	armed.Store(true)
+	rereadDone := make(chan struct{})
+	goroutines.Add(1)
+	go func() {
+		defer goroutines.Done()
+		defer close(rereadDone)
+		idx.RefreshSession("livesession")
+	}()
+	wstestutil.WaitSignal(t, "the older re-read to reach the label lookup", lookupEntered)
+
+	// Publish through the label route while the older re-read is in flight.
+	req := httptest.NewRequest(http.MethodPost, f.base+"/s/livesession/label", strings.NewReader(`{"label":"fresh"}`))
+	req.RemoteAddr = "127.0.0.1:50000"
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", f.base)
+	addLocalhostTestCookie(t, f.d, req)
+	rec := httptest.NewRecorder()
+	writerDone := make(chan struct{})
+	goroutines.Add(1)
+	go func() {
+		defer goroutines.Done()
+		defer close(writerDone)
+		f.d.Handler().ServeHTTP(rec, req)
+	}()
+
+	wstestutil.Wait(t, "the label writer to wait on the session lane", func() (bool, string) {
+		idx.lanesMu.Lock()
+		l := idx.lanes["livesession"]
+		refs := 0
+		if l != nil {
+			refs = l.refs
+		}
+		idx.lanesMu.Unlock()
+		if refs >= 2 {
+			return true, ""
+		}
+		select {
+		case <-writerDone:
+			return true, "label writer returned without taking the lane"
+		default:
+			return false, fmt.Sprintf("livesession lane refs = %d, want 2", refs)
+		}
+	})
+	select {
+	case <-writerDone:
+		t.Fatal("label publication returned while the older reread still held the lane")
+	default:
+	}
+	if got := f.d.sessionLabel("livesession"); got != "" {
+		t.Fatalf("label writer stored %q before the older reread released the lane", got)
+	}
+	release()
+	wstestutil.WaitSignal(t, "the older re-read to finish", rereadDone)
+	wstestutil.WaitSignal(t, "the label publication to finish", writerDone)
+	idx.Settle()
+
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"label":"fresh"}` {
+		t.Fatalf("label publication = %d %q, want 200 fresh", rec.Code, rec.Body.String())
+	}
+	if got := f.d.sessionLabel("livesession"); got != "fresh" {
+		t.Fatalf("stored label = %q, want fresh", got)
+	}
+	got, ok := idx.Session("livesession")
+	if !ok || got.Label != "fresh" || got.Rev != live.Rev+1 {
+		t.Fatalf("indexed livesession = %+v, ok=%v; want label fresh rev %d", got, ok, live.Rev+1)
+	}
+	published := false
+	for _, s := range idx.Sessions() {
+		switch s.ReplyID {
+		case "livesession":
+			published = s.Label == "fresh" && s.Rev == live.Rev+1
+		case "boardsession":
+			if s.Label != board.Label || s.Rev != board.Rev {
+				t.Fatalf("unrelated boardsession changed: got %+v, want label %q rev %d", s, board.Label, board.Rev)
+			}
+		}
+	}
+	if !published {
+		t.Fatal("published session list lacks livesession label fresh at the expected revision")
+	}
+	boardAfter, ok := idx.Session("boardsession")
+	if !ok || boardAfter.Label != board.Label || boardAfter.Rev != board.Rev {
+		t.Fatalf("unrelated boardsession changed: got %+v, ok=%v, want %+v", boardAfter, ok, board)
+	}
+	noticesMu.Lock()
+	gotNotices := append([]string(nil), notices...)
+	noticesMu.Unlock()
+	if len(gotNotices) != 1 || gotNotices[0] != "livesession" {
+		t.Fatalf("change notifications = %v, want [livesession]", gotNotices)
 	}
 }
 
