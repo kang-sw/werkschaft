@@ -451,7 +451,14 @@
       "registered_at": "2026-12-16T05:36:14Z"
     },
     "261216-feat-harness-badge-shading-appearance-preset": {
-      "registered_at": "2026-12-16T13:45:07Z"
+      "registered_at": "2026-12-16T13:45:07Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-17T10:11:09Z"
+      }
     },
     "261216-feat-interrupt-button-hold-guard-and-reject-feedback": {
       "registered_at": "2026-12-16T13:39:25Z",
