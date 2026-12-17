@@ -102,6 +102,8 @@
       var banner = $("dash-banner");
       if (banner) { banner.hidden = true; banner.textContent = ""; }
     }
+    var mmwbox = $("mmwbox");
+    if (mmwbox) { mmwbox.hidden = true; mmwbox.textContent = ""; }
     var apbox = $("apbox");
     if (apbox) { apbox.hidden = true; apbox.textContent = ""; }
     var qcbox = $("qcbox");

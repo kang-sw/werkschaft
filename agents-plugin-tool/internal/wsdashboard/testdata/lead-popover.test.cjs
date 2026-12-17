@@ -773,3 +773,386 @@ test('tier picker falls back cleanly with legacy WsBundleBadge or missing module
   fNone.openTierList();
   assert.equal(fNone.tierItem('review-small').children.find(c => c.cls.includes('hb')), undefined);
 });
+
+function modelMetadataWarningFixture({ lang = 'en', isChild = false, rid = isChild ? 'worker-1' : 'lead-1' } = {}) {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const tablePath = path.resolve(__dirname, '../../wsi18n/tables', lang + '.json');
+  const table = JSON.parse(fs.readFileSync(tablePath, 'utf8'));
+  const wsT = (k, ...args) => {
+    let s = table[k] || k;
+    args.forEach((v, i) => { s = s.replaceAll('{' + i + '}', String(v)); });
+    return s;
+  };
+  function el(tag, cls, text) {
+    const classes = new Set((cls || '').split(' ').filter(Boolean));
+    const n = {
+      tag,
+      tagName: tag.toUpperCase(),
+      cls: cls || '',
+      className: cls || '',
+      hidden: false,
+      disabled: false,
+      title: '',
+      value: '',
+      attrs: {},
+      children: [],
+      listeners: {},
+      style: {},
+      parentNode: null,
+      appendChild(child) {
+        if (child.parentNode) child.parentNode.removeChild(child);
+        child.parentNode = this;
+        this.children.push(child);
+        return child;
+      },
+      insertBefore(child, before) {
+        if (child.parentNode) child.parentNode.removeChild(child);
+        const idx = before ? this.children.indexOf(before) : -1;
+        if (idx >= 0) this.children.splice(idx, 0, child);
+        else this.children.push(child);
+        child.parentNode = this;
+        return child;
+      },
+      removeChild(child) {
+        const idx = this.children.indexOf(child);
+        if (idx >= 0) this.children.splice(idx, 1);
+        child.parentNode = null;
+      },
+      remove() {
+        if (this.parentNode) this.parentNode.removeChild(this);
+      },
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      getAttribute(k) { return Object.hasOwn(this.attrs, k) ? this.attrs[k] : null; },
+      hasAttribute(k) { return Object.hasOwn(this.attrs, k); },
+      removeAttribute(k) { delete this.attrs[k]; },
+      toggleAttribute(k, on) { if (on) this.attrs[k] = ''; else delete this.attrs[k]; },
+      addEventListener(k, fn) { this.listeners[k] = fn; },
+      querySelector(sel) {
+        const check = node => {
+          if (sel.startsWith('.')) return node.classList.contains(sel.slice(1));
+          return false;
+        };
+        for (const c of this.children) {
+          if (check(c)) return c;
+          const nested = c.querySelector(sel);
+          if (nested) return nested;
+        }
+        return null;
+      },
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = node => {
+          for (const c of node.children) {
+            if (sel === 'button' && c.tag === 'button') out.push(c);
+            walk(c);
+          }
+        };
+        walk(this);
+        return out;
+      },
+      classList: {
+        toggle(k, on) {
+          const next = on === undefined ? !classes.has(k) : !!on;
+          if (next) classes.add(k); else classes.delete(k);
+          n.className = n.cls = [...classes].join(' ');
+        },
+        add(k) { classes.add(k); n.className = n.cls = [...classes].join(' '); },
+        remove(k) { classes.delete(k); n.className = n.cls = [...classes].join(' '); },
+        contains(k) { return classes.has(k); }
+      }
+    };
+    Object.defineProperty(n, 'textContent', {
+      get() {
+        if (this.children.length) return this.children.map(c => c.textContent).join('');
+        return this._text || '';
+      },
+      set(v) {
+        this._text = v == null ? '' : String(v);
+        this.children.forEach(c => { c.parentNode = null; });
+        this.children = [];
+      }
+    });
+    Object.defineProperty(n, 'childNodes', { get() { return this.children; } });
+    Object.defineProperty(n, 'firstElementChild', { get() { return this.children[0] || null; } });
+    Object.defineProperty(n, 'nextSibling', {
+      get() {
+        if (!this.parentNode) return null;
+        const i = this.parentNode.children.indexOf(this);
+        return i >= 0 ? (this.parentNode.children[i + 1] || null) : null;
+      }
+    });
+    n.textContent = text || '';
+    return n;
+  }
+
+  const convo = el('div', 'convo');
+  const entries = convo.appendChild(el('div', 'centries'));
+  const mmwbox = convo.appendChild(el('div', 'mmwbox')); mmwbox.hidden = true;
+  const qcbox = convo.appendChild(el('div', 'qcbox')); qcbox.hidden = true;
+  const apbox = convo.appendChild(el('div', 'apbox')); apbox.hidden = true;
+  const rootEl = el('html');
+  rootEl.setAttribute('data-hosted', '1');
+  if (isChild) rootEl.setAttribute('data-child', '1');
+
+  const resets = [], fetches = [], posts = [], pinCalls = [];
+  let epoch = 1, isPinned = true;
+  const doc = {
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent() { return true; },
+    querySelector: () => null,
+    querySelectorAll: () => []
+  };
+  const win = { fetch: true, addEventListener() {}, removeEventListener() {}, parent: null };
+  win.parent = win;
+  const ctx = vm.createContext({
+    mode: 'live',
+    framed: false,
+    compact: false,
+    rid,
+    root: rootEl,
+    doc,
+    document: doc,
+    window: win,
+    location: { origin: 'http://127.0.0.1:8080' },
+    convo,
+    rp: { P: null, kind: '' },
+    leadActions: new Set(),
+    harnessSwitchingIds: new Set(),
+    boardSwapGen: 0,
+    sessionEpoch: 1,
+    boardReleaseFrame: 0,
+    swapDotFrame: 0,
+    boardReleaseTimer: 0,
+    swapDotTimer: 0,
+    boardReturnTimer: 0,
+    sessionResetHooks: resets,
+    wsI18n: { lang },
+    wsT,
+    wsTn: k => k,
+    $: id => ({ convo, mmwbox, qcbox, apbox }[id] || null),
+    q: () => [],
+    mk: (tag, cls, text) => el(tag, cls, text),
+    gIcon: name => { const s = el('svg', 'i'); s.setAttribute('data-icon', name); return s; },
+    luIcon: name => { const s = el('svg', 'i li'); s.setAttribute('data-icon', name); return s; },
+    rpBtn: (cls, text) => el('button', cls, text),
+    WsRail: { handedNotice: () => null, approvalText: () => '' },
+    hostedHarnessAdapter: () => ({
+      models: () => [], efforts: () => [], gates: () => ({}),
+      selection: () => ({}), targets: () => [], load() {}, commit() {}, apply() {}
+    }),
+    harnessPopoverDraw() {},
+    harnessPopoverClose() {},
+    harnessPopoverPlace() {},
+    railPopSync() {},
+    railPopClose() {},
+    fmtTimes() {},
+    notifAsk() {},
+    toast() {},
+    leadWorking: () => false,
+    pinned: () => isPinned,
+    queuePinConvo: () => pinCalls.push('queue'),
+    pinConvo: () => pinCalls.push('pin'),
+    sessionCurrent: () => { const myEpoch = epoch; return () => myEpoch === epoch; },
+    onSessionReset: fn => resets.push(fn),
+    onSessionBoot() {},
+    sessionDispose() {},
+    sessionRun: hooks => hooks.forEach(fn => fn()),
+    resetBoardCards() {},
+    BoardViewport: { reset() {} },
+    region: () => null,
+    tkFetch(url, opts, done) { fetches.push({ url, opts, done }); },
+    railPost(url, body, done) { posts.push({ url, body, done }); },
+    clearTimeout() {},
+    CustomEvent: class { constructor(type) { this.type = type; } }
+  });
+  const permSrc = readAssetSource('wsdashboard', 'dashboard-lead-permissions.js');
+  const permHeadEnd = permSrc.indexOf('\n', permSrc.indexOf('  var lead = ')) + 1;
+  vm.runInContext(permSrc.slice(0, permHeadEnd), ctx);
+  vm.runInContext(readAssetSource('wsdashboard', 'dashboard-leads.js'), ctx);
+  vm.runInContext(readAssetSource('wsdashboard', 'dashboard-session-reset.js'), ctx);
+  return {
+    ctx, mmwbox, qcbox, apbox, entries, fetches, posts, pinCalls,
+    resetSession() { epoch++; ctx.resetSession(); },
+    setPinned(v) { isPinned = v; },
+    setLang(next) {
+      const nextTable = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../wsi18n/tables', next + '.json'), 'utf8'));
+      ctx.wsI18n.lang = next;
+      ctx.wsT = (k, ...args) => {
+        let s = nextTable[k] || k;
+        args.forEach((v, i) => { s = s.replaceAll('{' + i + '}', String(v)); });
+        return s;
+      };
+    }
+  };
+}
+
+test('dashboard template, scroll watcher, reset, and CSS wire mmwbox cleanly', () => {
+  const tmpl = readAssetSource('wsdashboard', 'dashboard.tmpl');
+  assert.match(tmpl, /\{\{if \.Hosted\}\}<div class="mmwbox" id="mmwbox" hidden><\/div><div class="qcbox" id="qcbox" hidden><\/div>/);
+  const scrollSrc = readAssetSource('wsdashboard', 'dashboard-convo-scroll.js');
+  assert.match(scrollSrc, /new Set\(\[convo,\s*\$\("mmwbox"\),\s*\$\("qcbox"\),\s*\$\("apbox"\)\]\)/);
+  const css = readAssetSource('wsdashboard', 'dashboard-rail-leads.css');
+  assert.ok(Buffer.byteLength(css, 'utf8') < 40960, 'dashboard-rail-leads.css must stay under 40960 bytes');
+  assert.match(css, /\.mmwrow\b[^}]*--wb-warn/);
+  assert.equal(/\.mmw[a-z-]*\b[^}]*--wb-fail/.test(css), false, 'model metadata warning must not use failure tone');
+});
+
+test('model metadata warning renders, deduplicates, updates, and clears for both hosted lead and hosted worker', () => {
+  for (const isChild of [false, true]) {
+    const rid = isChild ? 'worker-abc' : 'lead-xyz';
+    const f = modelMetadataWarningFixture({ lang: 'en', isChild, rid });
+    f.ctx.leadFetch();
+    assert.equal(f.fetches.length, 1);
+    assert.equal(f.fetches[0].url, '/agents/' + rid);
+
+    // 1. Provisional warning arrives over /agents/<id>.
+    f.fetches[0].done(200, {
+      id: rid,
+      lead: !isChild,
+      is_child: isChild,
+      status: 'running',
+      can_control: !isChild,
+      model_metadata_warning: {
+        model: 'openrouter/deepseek/deepseek-v4.1-flash-1214',
+        source: 'provisional',
+        contextWindow: 128000,
+        maxTokens: 8192,
+        pricingKnown: false
+      }
+    });
+    assert.equal(f.mmwbox.hidden, false);
+    assert.equal(f.mmwbox.children.length, 1);
+    assert.equal(f.qcbox.hidden, true, 'warning row stays separated from quota box');
+    assert.equal(f.apbox.hidden, true, 'warning row stays separated from approval box');
+    assert.equal(f.entries.children.length, 0, 'warning row is never appended as a historical transcript row');
+    assert.equal(f.posts.length, 0, 'warning renders with zero steer/mail/action posts');
+
+    const firstRow = f.mmwbox.children[0];
+    assert.equal(firstRow.getAttribute('role'), 'status');
+    assert.equal(firstRow.getAttribute('aria-live'), 'polite');
+    assert.equal(firstRow.getAttribute('data-mmw-source'), 'provisional');
+    assert.equal(firstRow.querySelectorAll('button').length, 0, 'nonfatal warning row has no action buttons');
+    assert.equal(firstRow.querySelector('.mmwtitle').textContent, 'Provisional model limits');
+    assert.equal(firstRow.querySelector('.mmwmodel').textContent, 'openrouter/deepseek/deepseek-v4.1-flash-1214');
+    assert.equal(firstRow.querySelector('.mmwprice').textContent, 'Pricing unknown');
+    assert.ok(firstRow.querySelector('.mmwdesc').textContent.includes('128,000'));
+    assert.ok(firstRow.querySelector('.mmwdesc').textContent.includes('8,192'));
+    assert.ok(f.pinCalls.length >= 1, 'pinned conversation scrolls to keep bottom in view');
+    const pinsBeforeDedup = f.pinCalls.length;
+
+    // 2. Repeated identical leadDraw calls deduplicate without recreating the DOM row.
+    f.ctx.leadDraw();
+    assert.equal(f.mmwbox.children.length, 1);
+    assert.equal(f.mmwbox.children[0], firstRow);
+    assert.equal(f.pinCalls.length, pinsBeforeDedup + 1, 'dedup skips extra warning pin call');
+
+    // 3. Updating from provisional to stale replaces the single row in place.
+    f.ctx.lead.st = {
+      id: rid,
+      lead: !isChild,
+      is_child: isChild,
+      status: 'idle',
+      can_control: !isChild,
+      model_metadata_warning: {
+        model: 'openrouter/deepseek/deepseek-v4.1-flash-1214',
+        source: 'stale',
+        contextWindow: 1000000,
+        maxTokens: 65536,
+        pricingKnown: true
+      }
+    };
+    f.ctx.leadDraw();
+    assert.equal(f.mmwbox.hidden, false);
+    assert.equal(f.mmwbox.children.length, 1);
+    const secondRow = f.mmwbox.children[0];
+    assert.notEqual(secondRow, firstRow);
+    assert.equal(secondRow.getAttribute('data-mmw-source'), 'stale');
+    assert.equal(secondRow.querySelector('.mmwtitle').textContent, 'Cached model limits (stale)');
+    assert.equal(secondRow.querySelector('.mmwprice').textContent, 'Cached pricing');
+    assert.ok(secondRow.querySelector('.mmwdesc').textContent.includes('1,000,000'));
+    assert.ok(secondRow.querySelector('.mmwdesc').textContent.includes('65,536'));
+
+    // 4. Authoritative recovery (omitted model_metadata_warning) clears and hides the row.
+    f.ctx.lead.st = { id: rid, lead: !isChild, is_child: isChild, status: 'idle', can_control: !isChild };
+    f.ctx.leadDraw();
+    assert.equal(f.mmwbox.hidden, true);
+    assert.equal(f.mmwbox.children.length, 0);
+
+    // 5. Reappearing warning after recovery renders again cleanly.
+    f.ctx.lead.st.model_metadata_warning = {
+      model: 'openrouter/vendor/other',
+      source: 'provisional',
+      contextWindow: 128000,
+      maxTokens: 8192,
+      pricingKnown: false
+    };
+    f.ctx.leadDraw();
+    assert.equal(f.mmwbox.hidden, false);
+    assert.equal(f.mmwbox.children.length, 1);
+
+    // 6. Session switch / teardown clears the row and resets deduplication state.
+    f.resetSession();
+    assert.equal(f.mmwbox.hidden, true);
+    assert.equal(f.mmwbox.children.length, 0);
+    assert.equal(f.ctx.lead.st, null);
+
+    // 7. Closed / handed_off / 404 clears any warning.
+    f.ctx.lead.st = {
+      id: rid,
+      lead: !isChild,
+      is_child: isChild,
+      status: 'running',
+      model_metadata_warning: {
+        model: 'openrouter/vendor/other',
+        source: 'provisional',
+        contextWindow: 128000,
+        maxTokens: 8192,
+        pricingKnown: false
+      }
+    };
+    f.ctx.leadDraw();
+    assert.equal(f.mmwbox.hidden, false);
+    f.ctx.lead.st.status = 'closed';
+    f.ctx.leadDraw();
+    assert.equal(f.mmwbox.hidden, true);
+    assert.equal(f.mmwbox.children.length, 0);
+  }
+});
+
+test('model metadata warning renders localized copy and escapes malicious model IDs safely', () => {
+  const f = modelMetadataWarningFixture({ lang: 'ko', isChild: true, rid: 'worker-ko' });
+  const maliciousModel = 'openrouter/<img src=x onerror="alert(1)">/<script>evil()</script>';
+  f.ctx.lead.st = {
+    id: 'worker-ko',
+    lead: false,
+    is_child: true,
+    status: 'running',
+    model_metadata_warning: {
+      model: maliciousModel,
+      source: 'provisional',
+      contextWindow: 128000,
+      maxTokens: 8192,
+      pricingKnown: false
+    }
+  };
+  f.ctx.leadDraw();
+  assert.equal(f.mmwbox.hidden, false);
+  const row = f.mmwbox.children[0];
+  assert.equal(row.querySelector('.mmwtitle').textContent, '임시 모델 제한');
+  assert.equal(row.querySelector('.mmwprice').textContent, '요금 정보 없음');
+  assert.equal(row.querySelector('.mmwdesc').textContent, '실시간 카탈로그를 불러오지 못해 임시 컨텍스트 128,000 및 최대 출력 8,192 토큰 제한을 사용 중입니다.');
+  const modelEl = row.querySelector('.mmwmodel');
+  assert.equal(modelEl.textContent, maliciousModel);
+  assert.equal(modelEl.children.length, 0, 'malicious model ID must be plain textContent, never parsed as HTML');
+
+  // Locale change updates existing warning without duplicating rows.
+  f.setLang('ja');
+  f.ctx.lead.st.model_metadata_warning.source = 'stale';
+  f.ctx.lead.st.model_metadata_warning.pricingKnown = true;
+  f.ctx.leadDraw();
+  assert.equal(f.mmwbox.children.length, 1);
+  assert.equal(f.mmwbox.children[0].querySelector('.mmwtitle').textContent, 'キャッシュ済みモデル制限 (古い情報)');
+  assert.equal(f.mmwbox.children[0].querySelector('.mmwprice').textContent, 'キャッシュ済み料金');
+});
