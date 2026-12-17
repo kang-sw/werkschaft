@@ -248,31 +248,53 @@ func (s *Store) LoadHarnessTokenUsage(ctx context.Context, sinceMs int64) ([]Har
 	}
 	var out []HarnessTokenUsageBucket
 	err := s.read(ctx, func(q querier) error {
-		rows, err := q.QueryContext(driverCtx(ctx), `
+		var err error
+		out, err = loadHarnessTokenUsageBuckets(ctx, q, sinceMs)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func loadHarnessTokenUsageBuckets(ctx context.Context, q querier, sinceMs int64) ([]HarnessTokenUsageBucket, error) {
+	rows, err := q.QueryContext(driverCtx(ctx), `
 			SELECT bucket_start, harness, account_key, model,
 			       input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, turns, updated_at
 			FROM harness_token_usage_buckets
 			WHERE bucket_start >= ?
 			ORDER BY bucket_start ASC, harness ASC, account_key ASC, model ASC
 		`, sinceMs)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var b HarnessTokenUsageBucket
-			if err := rows.Scan(
-				&b.BucketStart, &b.Harness, &b.AccountKey, &b.Model,
-				&b.InputTokens, &b.OutputTokens, &b.CacheReadTokens, &b.CacheWriteTokens, &b.Turns, &b.UpdatedAt,
-			); err != nil {
-				return err
-			}
-			out = append(out, b)
-		}
-		return rows.Err()
-	})
 	if err != nil {
 		return nil, err
+	}
+	var out []HarnessTokenUsageBucket
+	for rows.Next() {
+		var b HarnessTokenUsageBucket
+		if err := rows.Scan(
+			&b.BucketStart, &b.Harness, &b.AccountKey, &b.Model,
+			&b.InputTokens, &b.OutputTokens, &b.CacheReadTokens, &b.CacheWriteTokens, &b.Turns, &b.UpdatedAt,
+		); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		out = append(out, b)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		return out, nil
+	}
+	attrs, err := loadHarnessBucketCostAttribution(ctx, q, sinceMs)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].Attribution = attrs[out[i].Key()]
 	}
 	return out, nil
 }

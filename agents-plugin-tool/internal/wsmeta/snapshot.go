@@ -260,6 +260,9 @@ func loadSnapshot(ctx context.Context, q querier, snap *Snapshot) error {
 	if err := loadUsageDailySnapshot(ctx, q, snap); err != nil {
 		return err
 	}
+	if err := loadHarnessTokenUsageSnapshot(ctx, q, snap); err != nil {
+		return err
+	}
 	if err := loadWerkEfforts(ctx, q, snap); err != nil {
 		return err
 	}
@@ -494,17 +497,6 @@ func loadSnapshot(ctx context.Context, q querier, snap *Snapshot) error {
 				return err
 			}
 			snap.WerkModelUsageBuckets[b.Key()] = b
-			return nil
-		}},
-		{`SELECT bucket_start, harness, account_key, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, turns, updated_at FROM harness_token_usage_buckets`, func(r scanner) error {
-			var b HarnessTokenUsageBucket
-			if err := r.Scan(
-				&b.BucketStart, &b.Harness, &b.AccountKey, &b.Model,
-				&b.InputTokens, &b.OutputTokens, &b.CacheReadTokens, &b.CacheWriteTokens, &b.Turns, &b.UpdatedAt,
-			); err != nil {
-				return err
-			}
-			snap.HarnessTokenUsageBuckets[b.Key()] = b
 			return nil
 		}},
 		{`SELECT bucket_start, balance_usd, total_credits, total_usage, topup_usd, updated_at FROM openrouter_balance_buckets`, func(r scanner) error {

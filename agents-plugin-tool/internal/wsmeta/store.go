@@ -695,6 +695,8 @@ var schema = []string{
 		event_count INTEGER NOT NULL DEFAULT 1
 	)`,
 	`CREATE INDEX IF NOT EXISTS idx_harness_cost_events_expiry ON harness_cost_events (ts_ms) WHERE ` + harnessCostNonCarry,
+	`CREATE INDEX IF NOT EXISTS idx_harness_cost_events_reply_ts ON harness_cost_events (reply_id, ts_ms)`,
+	`CREATE INDEX IF NOT EXISTS idx_harness_cost_events_root_ts ON harness_cost_events (root_reply_id, ts_ms)`,
 	`CREATE TABLE IF NOT EXISTS harness_cost_seen (
 		event_id TEXT PRIMARY KEY,
 		ts_ms INTEGER NOT NULL

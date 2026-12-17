@@ -169,14 +169,17 @@ func (s *Store) LoadSessionTokenUsageTurns(ctx context.Context, q SessionTokenUs
 		args = append(args, q.SinceMs)
 	}
 	var out []SessionTokenUsageTurn
-	err := s.read(ctx, func(r querier) error {
-		rows, err := r.QueryContext(driverCtx(ctx), "SELECT "+sessionUsageColumns+" FROM session_token_usage_turns WHERE "+where+" ORDER BY ts_ms, event_id", args...)
+	err := s.read(ctx, func(q querier) error {
+		rows, err := q.QueryContext(driverCtx(ctx), "SELECT "+sessionUsageColumns+" FROM session_token_usage_turns WHERE "+where+" ORDER BY ts_ms, event_id", args...)
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
 		out, err = scanSessionUsageTurns(rows)
-		return err
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		return attachSessionTurnAttribution(ctx, q, out)
 	})
 	return out, err
 }
@@ -267,6 +270,9 @@ func (s *Store) LoadSessionTokenUsageSnapshot(ctx context.Context, replyID strin
 		}
 		if len(out.Rows) > SessionTokenUsageWindowRowCap {
 			return ErrSessionTokenUsageWindowLimit
+		}
+		if err := attachSessionSnapshotAttribution(ctx, q, replyID, &out); err != nil {
+			return err
 		}
 		return s.hit("session-usage-snapshot-loaded")
 	})
