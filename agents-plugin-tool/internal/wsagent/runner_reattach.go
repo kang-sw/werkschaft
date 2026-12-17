@@ -195,6 +195,7 @@ func (c *conv) reattach() {
 				c.live.applyQuiet(wslive.Event{Kind: wslive.KindTurnEnd})
 			}
 			c.dropFailedRejoinLeadQueuedCompaction(true)
+			c.settleNativeUnanswered(false)
 			if c.requeueSteered() && !c.closed && !c.quitting {
 				c.signalInbox()
 			}
@@ -521,6 +522,9 @@ func (c *conv) replayDone(lost bool) {
 		}
 	}
 	defer c.clearReplayTurn()
+	if c.rec.Lead && (!lost || boundary) {
+		c.reconcileLeadUnanswered(boundary)
+	}
 	if worker {
 		if c.rec.TurnOpen && c.turn && c.compactCommand && c.replayAbort != nil {
 			// The command spans replay completion. Restore its failure
@@ -555,6 +559,9 @@ func (c *conv) replayDone(lost bool) {
 		if !attributed && c.rec.TurnOpen && c.turn && c.compactPending != nil && c.rec.PendingCompaction != nil &&
 			c.rec.PendingCompaction.Stage == compactStageQueued && c.hasReplayContinuation() {
 			c.compactCut.recovered = c.compactPending
+		}
+		if c.compactCutResume {
+			c.settleNativeUnanswered(true)
 		}
 		c.unsteer(true)
 		if c.refreshHolding() {

@@ -128,6 +128,9 @@ func (c *conv) handle(ev Event) {
 		}
 		if ev.Live.Kind == wslive.KindReply && ev.Live.Final && !c.openCutCommand() &&
 			!beforeTask {
+			if !quiet && !c.replaying && len(ev.answeredSteers) != 0 {
+				c.answerDurableSteers(ev.TurnID, ev.answeredSteers)
+			}
 			c.accumulateFinalReply(ev.Live.Text)
 		}
 		if quiet && c.replaying && ev.Live.Kind == wslive.KindCompact {
@@ -761,6 +764,11 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 	internalPrompt := c.clearAgyInternalPrompt()
 	if c.replaying && c.rec.Parent != nil {
 		c.recordReplayTurn(turnErr, reason, ran)
+	} else if c.replaying && c.rec.Lead && c.rec.UnansweredInputs != nil {
+		// A replayed historical end cannot acknowledge a later interrupt.
+		if pc := c.rec.PendingCompaction; pc != nil && c.eventSeq > max(c.rec.TurnStartSeq, pc.AfterSeq) {
+			c.replayTurnError, c.replayTurnReason = turnErr, reason
+		}
 	}
 	if quiet {
 		if internalPrompt {
@@ -801,6 +809,16 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 			}
 		}
 
+		resumeCut := turnErr == "" && c.compactPending != nil && c.compactPending.resume &&
+			(cut || hardInt && !hardAbort && c.compactContinueAtIdle)
+		if resumeCut && hardInt && c.rec.DurableTurn != nil {
+			c.compactCutResume = true
+		}
+		// A reportable child's ordinary checkpoint clears the journal
+		// together with its result, including on a settlement retry.
+		if resumeCut || c.rec.Parent == nil || !c.rec.TurnOpen || c.compactInternalTurn {
+			c.settleNativeUnanswered(resumeCut)
+		}
 	}
 	// Even an interim checkpoint closes TurnOpen. Keep the original task
 	// through an attributed self-queued cut, just as for a replayed acknowledgement.
@@ -864,6 +882,12 @@ func (c *conv) finishEndedTurn(turnErr, reason string, ran, compactCommand, wasC
 			turnErr = ""
 		}
 		if !c.settleOrRetry(status, turnErr, c.turnMark) && c.pendingSettlement == nil {
+			// The durable loop replays this same admitted turn's end after
+			// a failed checkpoint. Keep its original cut acknowledgement
+			// eligible for consumeCompactCut until that transaction commits.
+			if status == TurnDone && c.compactCutResume && c.rec.DurableTurn != nil {
+				c.compactCut.issued = c.compactPending
+			}
 			return // durable journal recovery owns the next step
 		}
 		// A non-durable failure still needs the turn's cleanup below.
@@ -1120,6 +1144,7 @@ func (c *conv) closeIf(done func() bool) bool {
 	c.rec.OpenGen++
 	c.rec.QuotaContinuation = nil
 	c.rec.PendingCompaction = nil
+	c.rec.UnansweredInputs = nil
 	c.closed = true
 	c.syncStateLocked()
 	rec := c.rec

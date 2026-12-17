@@ -678,10 +678,12 @@ type Event struct {
 	// steer command (a child's report, children.go), in the order they
 	// were written; UserTaken is the text of a user message its run took
 	// (a prompt, or a steered message it worked in).
-	SteerAnswer       *SteerAnswer
-	UserTaken         string
-	userTakenID       steerIdentity // nil keeps exact UserTaken text matching
-	durableSteerID    string
+	SteerAnswer    *SteerAnswer
+	UserTaken      string
+	userTakenID    steerIdentity // nil keeps exact UserTaken text matching
+	durableSteerID string
+	// answeredSteers identifies durable receipts included in this model request.
+	answeredSteers    []string
 	compactSteerReply *compactSteerReply
 }
 

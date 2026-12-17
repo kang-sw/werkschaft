@@ -572,6 +572,8 @@ type conv struct {
 	compactCut        compactTurnCut
 	compactCutResume  bool
 	compactCutRetried bool
+	// Do not retire a holder until its cut checkpoint has reached disk.
+	unansweredSavePending bool
 	// The process's MCP recovery (runner_recovery.go). mcpSeen are the
 	// servers it reported connected; mcpBroken (above) are those that broke
 	// and did not come back in-stream, and a restart is due at the next
@@ -1113,6 +1115,14 @@ func (c *conv) heartbeat() {
 		}
 	}
 	c.persistSeq()
+	if c.unansweredSavePending || len(c.pendingSteerClaims) != 0 || len(c.pendingSteerLive) != 0 {
+		c.flushRecord()
+		c.retrySteerClaims()
+		if c.unansweredSavePending && c.unansweredSaved() {
+			c.unansweredSavePending = false
+			c.signalInbox()
+		}
+	}
 	if c.replaying {
 		// A holder that attached late (a rescan) is found here.
 		c.checkReattach()

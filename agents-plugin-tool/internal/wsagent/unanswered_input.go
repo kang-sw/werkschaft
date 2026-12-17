@@ -15,6 +15,8 @@ type unansweredJournal struct {
 	Sends     uint64            `json:"sends,omitempty"`
 	RequestID string            `json:"request_id,omitempty"`
 	Stage     string            `json:"stage,omitempty"`
+	Fence     string            `json:"fence,omitempty"`
+	IssuedFor string            `json:"issued_for,omitempty"`
 	Entries   []unansweredInput `json:"entries"`
 }
 
@@ -103,7 +105,7 @@ func (rec *Record) settleUnanswered(pos, count, accepted int) {
 		entry := &next.Entries[start+i]
 		entry.Accepted, entry.Published = last+uint64(i)+1, true
 	}
-	if next.StartedAt == 0 {
+	if next.StartedAt == 0 || next.StartSeq == 0 && next.StartedAt == rec.TurnStartedAt {
 		// A genuine steer can promote an internal turn after staging.
 		next.StartedAt, next.StartSeq = rec.TurnStartedAt, rec.TurnStartSeq
 	}

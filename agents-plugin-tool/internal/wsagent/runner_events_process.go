@@ -125,7 +125,7 @@ func (c *conv) processGone() {
 		if !rec.Lead {
 			rec.HandedOffAt = ""
 		} else if dropQueued {
-			rec.PendingCompaction = nil
+			rec.cancelPendingCompaction()
 		}
 	})
 	c.writeRegistration()
@@ -155,7 +155,7 @@ func (c *conv) dropFailedRejoinLeadQueuedCompaction(persistClear bool) bool {
 		c.compactOrigin = ""
 	}
 	if persistClear {
-		c.update(func(rec *Record) { rec.PendingCompaction = nil })
+		c.update((*Record).cancelPendingCompaction)
 	}
 	c.publishCompaction(false)
 	if c.compactNote == "" {
@@ -191,6 +191,9 @@ func (c *conv) processEnded() {
 	internal := c.compactInternalTurn
 	c.compactInternalTurn = false
 	c.clearAgyInternalPrompt()
+	if !c.quitting {
+		c.settleNativeUnanswered(false)
+	}
 	if c.turn {
 		var reason string
 		c.setStatus(func() {
@@ -328,6 +331,7 @@ func (c *conv) interruptRetiredSummary() {
 			cp := clonePendingCompaction(rec.PendingCompaction)
 			cp.Resume, cp.ResumeInternal = false, false
 			rec.PendingCompaction = cp
+			rec.rebindUnanswered()
 		})
 	}
 	if interruptCut {

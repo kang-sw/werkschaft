@@ -201,7 +201,7 @@ func (c *conv) clearPendingCompactionResume() {
 			return
 		}
 	} else if !c.rec.Lead && pc.Stage != compactStageCompleted {
-		c.update(func(rec *Record) { rec.PendingCompaction = nil })
+		c.update((*Record).cancelPendingCompaction)
 		return
 	}
 	if !pc.Resume && !pc.ResumeInternal {
@@ -214,6 +214,7 @@ func (c *conv) clearPendingCompactionResume() {
 		cp := clonePendingCompaction(rec.PendingCompaction)
 		cp.Resume, cp.ResumeInternal = false, false
 		rec.PendingCompaction = cp
+		rec.rebindUnanswered()
 	})
 }
 
@@ -226,7 +227,7 @@ func (c *conv) clearQueuedPendingCompaction() bool {
 		return false
 	}
 	if c.compactPending == nil {
-		c.update(func(rec *Record) { rec.PendingCompaction = nil })
+		c.update((*Record).cancelPendingCompaction)
 	}
 	return true
 }
@@ -238,7 +239,7 @@ func (c *conv) clearDroppedPendingCompaction() {
 	if c.rec.PendingCompaction == nil || c.clearQueuedPendingCompaction() || c.rec.Lead || c.quitKeepsRetiredHandoff() {
 		return
 	}
-	c.update(func(rec *Record) { rec.PendingCompaction = nil })
+	c.update((*Record).cancelPendingCompaction)
 }
 
 func (c *conv) persistWorkerPendingCompaction(stage string, afterSeq uint64) {
@@ -673,7 +674,7 @@ func (c *conv) clearRetiredSummaryHandoff() {
 		return
 	}
 	if pc := c.rec.PendingCompaction; pc != nil && pc.Stage == compactStageRetired {
-		c.update(func(rec *Record) { rec.PendingCompaction = nil })
+		c.update((*Record).cancelPendingCompaction)
 	}
 }
 
@@ -1181,7 +1182,7 @@ func (c *conv) recordInferredCompaction(trigger, inferredBy string, preTokens, p
 // compactIdle precedes inbox reads. Crossing and request-only flags stay in
 // memory; queued/retired/completed handoffs mirror PendingCompaction until dispatched or dropped.
 func (c *conv) compactIdle() bool {
-	if c.pendingSettlement != nil {
+	if c.pendingSettlement != nil || c.unansweredSavePending {
 		return true
 	}
 	// Ordinary kick probes do not change pending work. Retain refreshes on
@@ -1434,7 +1435,7 @@ func (c *conv) compactIdle() bool {
 			} else {
 				c.persistWorkerPendingCompaction(compactStageCompleted, 0)
 			}
-		} else {
+		} else if !c.rec.matchesUnanswered() {
 			c.clearQueuedPendingCompaction()
 		}
 		return true
@@ -2140,7 +2141,7 @@ func (c *conv) compactEvent(ev wslive.Event) {
 			nonDurableQueued := pc.Stage == compactStageQueued && !c.r.durableProcess(c.rec.Backend)
 			clearNonCut := !c.replaying && ((nonDurableQueued && c.compactPending == nil) || (!nonDurableQueued && !c.rec.Lead))
 			if (cut || clearNonCut) && !c.quitKeepsRetiredHandoff() {
-				c.update(func(rec *Record) { rec.PendingCompaction = nil })
+				c.update((*Record).cancelPendingCompaction)
 			}
 		}
 	case wslive.CompactEnd:
