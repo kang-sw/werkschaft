@@ -146,38 +146,54 @@ before table creation, `PRAGMA locking_mode=EXCLUSIVE`, `PRAGMA journal_mode=WAL
 `dashboard.lock`, `wsdashboard.StartDaemon` opens and binds the daemon's single
 persistent `EXCLUSIVE` handle via `SessionRecordCaches.BindSessions`, shares it
 across daemon consumers (`DashboardSessionSource`, `WhiteboardStores`,
-`WhiteboardNudges`, `AgentKeyStore`, `LeadMailbox`, `proxyHost`), starts
-background legacy import post-`Serve` (`servingListener.first`), and
-`BeforeUnlock` joins import and calls `SessionRecordCaches.Close()` before
-releasing `dashboard.lock`. Unbound callers (`SessionRecordCaches == nil` or
-unbound, such as in-process unit tests) serialize per canonical cache root across
-64 mutex shards (`unboundSessionDBMu`), open `sessions.db` per operation in
-non-exclusive WAL mode (`PRAGMA busy_timeout=5000`) without the in-memory
-identity cache, and close before returning.
+`WhiteboardNudges`, `AgentKeyStore`, `LeadMailbox`, `SessionMigrationStores` in
+`cmd/ws-mcp/dashboard_runner.go`, `proxyHost`), starts background legacy
+import post-`Serve` (`servingListener.first`), and `BeforeUnlock` joins import
+and calls `SessionRecordCaches.Close()` before releasing `dashboard.lock`.
+Unbound callers (`SessionRecordCaches == nil` or unbound, such as in-process
+unit tests) serialize per canonical cache root across 64 mutex shards
+(`unboundSessionDBMu`), open `sessions.db` per operation in non-exclusive WAL
+mode (`PRAGMA busy_timeout=5000`) without the in-memory identity cache, and
+close before returning (standalone `sessionStore` instances retain a per-store
+`boardSidecarCache`).
 
 - **Ownership and lock boundaries:** `SessionRecordCaches.BindSessions` and
   `Close` serialize on `sessionMu` and drain `activeDBOps`. Inside `sessionDB`,
   `db.mu` serializes SQLite statements with the in-memory identity cache
   (`db.identity`). Across `sessionStore` instances in-process, `lockSessionKey`
   (64 mutex shards keyed by canonical cache root and key) serializes
-  read-modify-write sequences (`claimKeyWithPolicyParent`,
+  read-modify-write sequences (`claimSession`, `claimKeyWithPolicyParent`,
   `mutateRecordPartsObserved`, `writePlaybookColumnMarker`, `writePolicyParent`,
-  `writeBoardExplorerMarker`) outside `withSessionDB`/`db.mu`, and board
-  callbacks (`openWhiteboard` / `mutateWhiteboard`) run only after `db.mu` and
-  SQLite handles are released.
-- **Schema, indexes, and identity cache:** `sessions` stores `key`
+  `writeBoardExplorerMarker`, `CopyAgenda`, `PublishCloneStores`, `discardAgenda`)
+  outside `withSessionDB`/`db.mu`, and board callbacks (`openWhiteboard` /
+  `mutateWhiteboard`) run only after `db.mu` and SQLite handles are released.
+  `invalidateSidecar` / `invalidateBoardSidecar` bump `sidecarGeneration(key)`
+  and evict `boardSidecarCache` without holding cache locks across SQL or
+  filesystem work.
+- **Schema, indexes, and caches:** `sessions` stores `key`
   (`PRIMARY KEY`), `reply_id`, `parent`, `policy_parent`, `scope`, `root`,
   `last_touched_at`, `identity` (`sessionKeyRecord` JSON at `schema_version: 2`
   holding root, scope, parent, overrides, child note, once-only flags, harness
   resume metadata, and `companion_role`), plus optional blobs `agenda`, `todos`,
-  `whiteboard` (legacy snapshot), `sublead`, `playbook`, and `board_explorer`.
-  Secondary indexes cover `sessions_reply(reply_id, key)`,
+  `whiteboard` (legacy snapshot), `sublead`, `playbook`, `board_explorer`, and
+  `board_sidecar`. Opening an existing version-1 database runs
+  `upgradeSessionSidecarColumn` -> `ensureSessionSidecarColumn` in one
+  idempotent transaction (`PRAGMA table_info(sessions)` +
+  `ALTER TABLE sessions ADD COLUMN board_sidecar BLOB` when absent), leaving
+  `schema_version = 1`, `import_cursor`, and `import_complete` untouched so v1
+  openers remain compatible. Secondary indexes cover `sessions_reply(reply_id, key)`,
   `sessions_parent(parent, key)`, `sessions_policy(policy_parent, key)`,
   `sessions_scope(scope)`, `sessions_root(root)`, and
   `sessions_activity(last_touched_at, key)`. On the daemon's bound `EXCLUSIVE`
   handle, `db.identity` caches up to 2048 entries / 4 MiB of raw `identity`
   blobs under `db.mu` (updated on reads, claims, and `partKey` writes;
-  invalidated on missing rows or errors). `intakeCache` (used only by
+  invalidated on missing rows or errors). `boardSidecarCache` (on
+  `SessionRecordCaches.sidecar` or standalone `sessionStore.boardSidecar`)
+  caches up to `256` definitive sidecar classifications (`<= 1024` key+owner
+  bytes) fenced by a `4096`-slot atomic `sidecarGeneration(key)` counter and
+  invalidated on `claimSession`, `writeParts`, `writeMarker`, `ensureKey`,
+  `importSessions`, `gcDelete`, and `Close` (missing publication and transient
+  read errors are never cached). `intakeCache` (used only by
   `dashboard.intake` and the live snapshot writer's activity check) holds
   `{root, scope, parent, companionRole}` in memory and re-queries
   `last_touched_at` in `sessions.db` at most every 10 s (`intakeRecheck`), while
@@ -190,15 +206,39 @@ identity cache, and close before returning.
   still at or above `4096`, trims entries down to `3584` (`4096 - 512`,
   `touchGuardEvictChunk = 512`). `pruneSessionRows` removes deleted keys from
   `lastTouched`, and `inspect` and `recordMtime` do not touch.
-- **Independent part and marker authority:** `readParts` and `writeParts`
-  selectively read and atomically update only the requested `recordPart` columns
-  (`partKey` -> `identity` + `parent`/`scope`/`root`, `partAgenda` -> `agenda`,
-  `partTodos` -> `todos`, `partWhiteboard` -> `whiteboard`) plus
-  `last_touched_at`; an absent `agenda` or `todos` is empty (`NULL`). The four
-  marker columns (`policy_parent`, `sublead`, `playbook`, `board_explorer`) sit
-  outside `recordParts` (`writeParts` never modifies them) and are read/written
+- **Independent part and marker authority, plus sidecar live proof:**
+  `readParts` and `writeParts` selectively read and atomically update only the
+  requested `recordPart` columns (`partKey` -> `identity` +
+  `parent`/`scope`/`root`, `partAgenda` -> `agenda`, `partTodos` -> `todos`,
+  `partWhiteboard` -> `whiteboard`) plus `last_touched_at`; an absent `agenda`
+  or `todos` is empty (`NULL`). The four mutable marker columns
+  (`policy_parent`, `sublead`, `playbook`, `board_explorer`) sit outside
+  `recordParts` (`writeParts` never modifies them) and are read/written
   independently via `readMarker` / `writeMarker` without modifying `identity` or
-  `last_touched_at`.
+  `last_touched_at`. `board_sidecar` likewise sits outside `recordParts` and is
+  immutable/write-once: `AgentKeyStore.MintBoardSidecarChild` issues the
+  executor key via `claimSession`, which atomically inserts the row (`roleLead`,
+  `parent == policy_parent == sidecarOwner`, empty `companion_role`) and writes
+  `boardSidecarMarker{ChildKey, BoardKey}` into `board_sidecar` in one SQLite
+  transaction before publication. `readBoardSidecarColumn` (`SELECT
+  board_sidecar, board_sidecar IS NULL`) and `lookupBoardSidecar` /
+  `lookupBoardSidecarDB` treat `NULL` as unmarked while treating both valid and
+  malformed bytes (plus read errors and listing-time vanished rows) as
+  `marked=true` without caching absence, hiding executor subtrees in
+  `session.children` and `boardDiscoveryFor`. Admission (`boundBoardSidecar`,
+  `boardSidecarFor`) and recovery (`recoverBoardExecutorKey`,
+  `validBoardExecutorParent`) never rely on caches alone: `boardSidecarProof` /
+  `boardSidecarProofIn` reads fresh `identity`, `policy_parent`, and
+  `board_sidecar` (`IS NULL`) for both child and board from `sessions.db`
+  (returning `boardSidecarProofMissing`, `boardSidecarProofInvalid`, or
+  `boardSidecarProofValid`), and callers pair that SQL proof outside `db.mu`
+  with independent live proof via `boardSidecarLead` (live open, non-child,
+  non-retired, non-incomplete-clone lead record with `BoardSidecarEnabled`),
+  `validBoardExecutorLive` (`lead.BoardSidecarKey == child`, matching `Root`,
+  parent `ReplyID`), `boardSidecarFor`, and `boardSidecarCaller` (open child
+  record and authenticated read-only worker MCP connection). Missing durable
+  credentials return `wsagent.ErrBoardSidecarUnavailable` so replacement runs
+  only through the unavailable-child path without restoring missing keys.
 
 Active whiteboards live in the daemon cache at
 `<cache root>/dashboard/whiteboards/<reply-id>/.board.sqlite` (SQLite-only
@@ -240,11 +280,14 @@ and key expiry does not delete active board databases.
   `<cache root>/sessions/` and `<cache root>/keys/` in sorted lexicographic
   order, skips keys `<= import_cursor`, loads legacy files outside SQL
   transactions in `64`-key batches (`sessionImportBatchSize = 64`) using
-  split-over-legacy precedence (`sessions/<key>/key.json` + split parts/markers
-  falling back to `keys/<key>.json`'s `whiteboard` field when split
-  `whiteboard.json` is absent, else `keys/<key>.json`; `last_touched_at` from
-  `key.json` mtime, else `keyDir` mtime, else `<key>.json` mtime), inserts via
-  `INSERT OR IGNORE`, advances `import_cursor` per batch transaction with
+  split-over-legacy precedence (`sessions/<key>/key.json` + split parts and
+  markers including optional `board-sidecar.json`, falling back to
+  `keys/<key>.json`'s `whiteboard` field when split `whiteboard.json` is
+  absent, else `keys/<key>.json`; `last_touched_at` from `key.json` mtime, else
+  `keyDir` mtime, else `<key>.json` mtime), inserts via `INSERT OR IGNORE`
+  (importing `board_sidecar` only when inserting a new row and calling
+  `invalidateSidecar` on insert, never overlaying legacy markers onto existing
+  `sessions.db` rows), advances `import_cursor` per batch transaction with
   `runtime.Gosched()` yield and context-cancel stop/resume (exponential backoff
   100 ms..30 s on transient error), and commits `import_complete = 1` on the
   final batch before calling `WhiteboardNudges.RefreshSessions()`. Batch import
@@ -253,17 +296,18 @@ and key expiry does not delete active board databases.
   records.
 - **Incomplete-import fallback and authority after completion.** While
   `!import_complete`, on-demand per-key read-through (`ensureKey` on DB miss
-  before reads, writes, markers, or `touch`) imports that key through
-  `INSERT OR IGNORE` so legacy files never overwrite `0.56+` rows. `claimKey`
-  checks `legacyKeyExists` (`Lstat`) to avoid colliding with unimported legacy
-  keys, `listKeys` unions `sessions.db` with `legacyKeys`, `keysForReply`
-  (`DashboardSessionSource.keysFor`, `AgentKeyStore.LeadSession`) queries
-  indexed `reply_id` first and falls back to `legacyKeys` + `ensureKey` on miss,
-  and `session.children` merges `sessions.db` (`childrenOf`) with
-  `legacyChildren`. While import is incomplete, `listLiveReplyIDsInCache` and
-  `liveReplyIDsInCache` report unknown (`(nil, false)`), and
-  `SessionRecordCaches.PruneSessions` skips the entire retention cleanup.
-  `WhiteboardNudges` (`internal/mcp/whiteboard_nudges.go`,
+  before reads, writes, markers, `readBoardSidecarColumn`, `boardSidecarProofIn`,
+  or `touch`) imports that key through `INSERT OR IGNORE` (again importing
+  `board-sidecar.json` only with a newly inserted row) so legacy files never
+  overwrite `0.56+` rows. `claimKey` and `claimSession` check `legacyKeyExists`
+  (`Lstat`) to avoid colliding with unimported legacy keys, `listKeys` unions
+  `sessions.db` with `legacyKeys`, `keysForReply` (`DashboardSessionSource.keysFor`,
+  `AgentKeyStore.LeadSession`) queries indexed `reply_id` first and falls back to
+  `legacyKeys` + `ensureKey` on miss, and `session.children` merges
+  `sessions.db` (`childrenOf`) with `legacyChildren`. While import is
+  incomplete, `listLiveReplyIDsInCache` and `liveReplyIDsInCache` report unknown
+  (`(nil, false)`), and `SessionRecordCaches.PruneSessions` skips the entire
+  retention cleanup. `WhiteboardNudges` (`internal/mcp/whiteboard_nudges.go`,
   `whiteboard_nudges_records.go`) binds `SetSessionRoster(d.InitialRefreshDone(),
   d.index.memberIDs)` in `wsdashboard.StartDaemon`, waits asynchronously for
   `InitialRefreshDone()` before its first discovery scan, queries `sessions
@@ -272,25 +316,56 @@ and key expiry does not delete active board databases.
   JSON validation (`parseLeadNudgeIdentity` / `parseSessionIdentity`, caching
   validated identities in `n.known`) and duplicate-`reply_id` suppression, and
   triggers a one-shot refresh once `import_complete = 1` commits. Once
-  `import_complete = 1` commits, `sessions.db` is the sole authority with zero
-  legacy filesystem scans.
+  `import_complete = 1` commits, `ensureKey` returns immediately and
+  `sessions.db` is the sole authority with zero legacy filesystem reads or scans.
 - **Preserved legacy files and direct SQLite lineage.** No operation ever
   writes, mutates, or deletes `<cache root>/sessions/<key>/*` or
   `<cache root>/keys/<key>.json`, keeping legacy files untouched on disk.
   `session.children`, `isAncestor`, and `walkLineage` query `sessions.db`
   directly.
+- **SQL Move/Clone staging and rollback (`internal/mcp/session_migration_stores.go`,
+  `session_migration_clone.go`, `internal/wsagent/session_migration_clone.go`).**
+  `cmd/ws-mcp/dashboard_runner.go` wires `SessionMigrationStores` with the
+  daemon's shared `SessionRecordCaches`, `WhiteboardStores`, and `LeadMailbox`.
+  For Move, `CopyAgenda` reads `srcKey`'s `partAgenda` from `sessions.db` under
+  `lockSessionKey(d, srcKey)` via `loadRecordWithBoard` (missing source keys and
+  empty agendas are no-ops; `todos`, `identity`, and `whiteboard` are never
+  copied) and updates `dstKey`'s `agenda` via `mutateRecord`, keeping
+  `SessionRecordCaches` and primed compaction summaries coherent. For Clone,
+  when `wsagent.CloneStageFromContext(ctx)` is active, `CopyAgenda`,
+  `CopyWhiteboard`, and `CopyAttachments` write private staged blobs
+  (`"agenda"`, `"board"`, `"attachment/<name>"`) into `CloneStage` without
+  mutating destination SQL or final paths. `PublishCloneStores` checks directory
+  preconditions and absent `inbox`/`board` paths (`requireAbsentClonePath`),
+  holds `lockSessionKey(d, dst.WSKey)` across a cache-bypassed SQL read
+  (`loadCloneDestinationLocked` -> `removeIdentityLocked` + `readParts(key,
+  partKey|partAgenda, nil)`), validates fresh ownership (`Root == dst.Root`,
+  `roleLead`, empty `Parent` and `CompanionRole`, empty `Agenda`), and runs
+  `stage.Install` under that key lock—writing staged `agenda` via
+  `writeAgendaLocked` (`writeParts` + `cacheCompactionSummary`, without
+  re-entering `lockSessionKey`), loading staged `board` via
+  `wswhiteboard.LoadNewBoardDB`, and hard-linking attachments. On Move rollback,
+  `DiscardDestination` evicts/removes `dst`'s board directory, removes `dst`'s
+  attachments directory, and clears only `dst`'s SQL `agenda` (`discardAgenda`
+  -> `writeAgendaLocked(..., nil)` when non-empty), preserving source state and
+  destination identity/`todos`. On Clone abort (`wsagent.Runner.abortClone`),
+  `s.discard()` discards the private stage only before `s.markPublishing()`;
+  once publication begins (`s.publishing`), `PublishCloneStores` leaves final
+  paths intact on error and `abortClone` defers recovery
+  (`deferMigrationRecovery`) instead of running Move's destructive rollback.
 - **Session retention GC (`sessions.db`, local `do-state.db`, `mailbox-history/`).**
   Retention cleanup runs asynchronously inside `cacheGCLoop`
   (`internal/wsdashboard/cache_gc.go`, `session_gc.go`, `session_child_gc.go`,
-  `session_child_policy.go`, `session_child_reap.go`, `agent_sessions.go`,
-  `meta_routes.go`, `session_archive_recovery.go`, `session_archive_hot.go`,
+  `session_child_policy.go`, `session_child_reap.go`, `session_archive_expiry.go`,
+  `session_archive_child_expiry.go`, `agent_sessions.go`, `meta_routes.go`,
+  `session_archive_recovery.go`, `session_archive_hot.go`,
   `internal/mcp/session_db_gc.go`, `session_gc.go`, `session_gc_side.go`,
   `internal/wsdostate/session_gc.go`, `session_gc_stat_other.go`,
   `session_gc_stat_windows.go`, `internal/wsmeta/session_gc.go`,
-  `internal/wsinbox/inbox_empty.go`, `internal/wsagent/support.go`,
-  `runner_child_gc.go`, `runner_closed_cache.go`, `agent_admission.go`,
-  `runner.go`, `cmd/ws-mcp/dashboard.go`, `cmd/ws-mcp/dashboard_archive.go`),
-  starting after `45 s`
+  `session_archive_expiry.go`, `internal/wsinbox/inbox_empty.go`,
+  `internal/wsagent/support.go`, `runner_child_gc.go`, `runner_closed_cache.go`,
+  `agent_admission.go`, `runner.go`, `cmd/ws-mcp/dashboard.go`,
+  `cmd/ws-mcp/dashboard_archive.go`), starting after `45 s`
   (`cacheGCStartDelay`) and repeating every `6 h` (`cacheGCInterval`, or
   `WS_CACHE_GC_INTERVAL` floored at `1 m`, disabled when `WS_CACHE_GC=off`).
   When `onSessionGC` is set, `PruneRegistrationsFor` coalesces startup prune
@@ -325,11 +400,16 @@ and key expiry does not delete active board databases.
     `agent_holder_cursors`), and `durable_agent_records` in three queries under
     one shared metadata lock (`Store.read`), then decodes and merges after
     releasing the lock. Durable and common-record vetoes run before probing
-    `ReadRegistrationFresh` on disk. Any candidate with unread mail, open
-    asks/acks, pending reports, active runner/exec/cron state, `HostPID != 0` or
-    `HolderID != ""`, unparseable non-empty timestamps in registration, runtime,
-    or merged common records, unknown harnesses, or `conflict`/`missing` catalog
-    status is preserved.
+    `ReadRegistrationFresh` on disk. Any candidate with unread mail
+    (`UnreadMail > 0`), `Alive`, `Holding`, open asks/acks, pending reports,
+    active runner/exec/cron state, `HostPID != 0` or `HolderID != ""`,
+    unparseable non-empty timestamps in registration, runtime, or merged common
+    records, unknown harnesses, or `conflict`/`missing` catalog status is
+    preserved. `runSessionGC` also checks `childKVGroupBlocked` and
+    `ExpiryMarked` (`childKVGroupMarkedAllowed`) so no `sessions.db` key in a
+    closed lead group is deleted unless the whole group satisfies the shared
+    child proof (or post-quarantine proof under a surviving claim, leaving
+    catalog/marks for coordinated expiry release).
   - **Retention classes, clock parity, and closed-worker proof (`dashboard.session_retention_days`, `180 d` default).**
     Candidates selected by `last_touched_at < now - retention` expire only when
     every valid timestamp (`last_touched_at`, catalog `ExpiryBasisAt`/`PromotedAt`,
@@ -369,11 +449,19 @@ and key expiry does not delete active board databases.
     non-regular files, unparseable or noninterrupt entries, or budget
     exhaustion and returning a `fresh()` predicate. After skipping durable
     members from the `SessionGCRecords` batch, candidates with
-    `runtime[id].Known` prepare outside `a.mu` and `a.lane`.
-    `pruneClosedChildren` calls `ChildGCPlanner.PrepareChildGC` and skips the
-    candidate if the planner is absent or returns `nil`. Under `r.mu`,
-    `PrepareChildGC` snapshots the edge-only `descendantRev` and the liveness
-    and pending-spawn `childGCRev`, which increments on `indexClosedLocked`,
+    `runtime[id].Known` prepare outside `a.mu` and `a.lane`. Before preparing,
+    `pruneClosedChildren` checks `closedLeadStatus`, `childMarkGroup`, and
+    `ExpiryMarked` (and rechecks under `a.mu` and `a.lane`): closed lead groups,
+    multi-member groups (`len(group) != 1`), `ExpiryMarked` rows, and ambiguous
+    discovery defer to `sessionArchive`'s coordinated expiry path
+    (`expireChildGroup` / `retryChildExpiryMark`) so no member detaches
+    independently. For standalone hot children, `pruneClosedChildren` calls
+    `ChildGCGroupPlanner.PrepareChildGCGroup` (falling back to
+    `ChildGCPlanner.PrepareChildGC`) and skips the candidate if the planner is
+    absent or returns `nil`. Under `r.mu`, `PrepareChildGC` /
+    `PrepareChildGCGroup` snapshots the edge-only `descendantRev` and the
+    liveness and pending-spawn `childGCRev`, which increments on
+    `indexClosedLocked`,
     `removeClosedLocked`, `reserveParentSlot`, and `releasePendingSpawnLocked`.
     It reads only in-memory `closed` and `closedIndex` summaries via
     `childGCRecordLocked` without hydrating cold records, requiring
@@ -388,9 +476,10 @@ and key expiry does not delete active board databases.
     and runs one of two paths. For gone workers absent from runtime, index,
     agent records, common records, and `sessions.db` whose session directory is
     missing on `Lstat`, `ReleaseChildExpiry` deletes the hot `closed_subagent`
-    row and archive side rows while `agent_records`, `durable_agent_records`,
-    and `session_archive_intents` remain absent. For closed workers still
-    backed by agent, runtime, and inbox proof, `ReadRegistrationFresh` and
+    row and archive side rows (including `session_archive_expiry`) while
+    `agent_records`, `durable_agent_records`, and `session_archive_intents`
+    remain absent. For closed workers still backed by agent, runtime, and inbox
+    proof, `ReadRegistrationFresh` and
     `childExpiryBasis` validate merged common records, rejecting malformed or
     active records and malformed non-empty stamps, along with raw
     registration, record, and runtime clocks before cutoff and `closed_subagent`
@@ -453,6 +542,37 @@ and key expiry does not delete active board databases.
     prior hot `closed_subagent` proof only for an inactive, still-indexed
     non-lead agent (`f.Session.Agent`) without index uncertainty, support
     ownership, companion role, or Pi-history retention.
+    For gradual archive expiry (`session_archive_expiry.go`,
+    `session_archive_child_expiry.go`), `expireCandidate` routes
+    `closed_subagent` seeds and non-lead child records through
+    `childExpiryGroup` (climbing non-lead ancestors up to a closed lead or
+    stopping below an open lead, then expanding `ArchiveRelatedIDs`) and
+    `expireChildGroup`. When all group directories are already absent
+    (`childGroupDirsAbsent`), `expireChildGroup` jumps straight to
+    `releaseQuarantinedChildGroup`; otherwise `proveChildGroup` collects
+    `CatalogGet`, `ArchiveFacts`, `wsinbox.ProbeHeldEmpty` (hot and archived),
+    `SessionGCRecords`, `ArchiveSupportMembership`, and batched
+    `childKeyAbsence` (`AbsentSessionKeys`) outside `archive.mu` and `a.lane`,
+    binds all hot children with `ChildGCGroupPlanner.PrepareChildGCGroup` (or
+    `ChildGCPlanner.PrepareChildGC`), checks `CanForgetClosed`, revalidates
+    non-key evidence under `a.mu` and `a.lane` (`revalidateChildGroupLocked`),
+    runs `ConfirmChildExpiry` and `MarkExpiry(pending)`, and atomically moves
+    every member into `sessions-expiring/` inside `commit(detach)` (rolling back
+    renames and clearing safe marks on failure). After `runnerFinish`,
+    `reconcileExpiredOwner`, and `removeTrash` (rotating partial marks via
+    `rotateExpiryPartial` on error), `releaseQuarantinedChildGroup` re-collects
+    `childKeyAbsence` outside locks and atomically deletes all `closed_subagent`
+    and `retired_lead` catalog rows plus `session_layout_shadow`,
+    `session_archive_intents`, `session_index_acks`, `session_index`,
+    `session_archive_hot_due`, and `session_archive_expiry` via
+    `wsmeta.Store.ReleaseChildExpiryGroup` (refusing release unless every key is
+    absent, records/durable/support/intents/inboxes are clear, and all session
+    and quarantine directories are gone). Interrupted or restarted marks route
+    via `retryExpiryMark` -> `childMarkGroup` -> `retryChildExpiryMark` (never
+    falling back to unconditional `ExpireCommit`), clearing `ExpiryPending` when
+    original directories survive without trash, rotating partial marks when both
+    original and trash exist or `childGroupRetryFreshLocked` fails, and
+    releasing only through `childGroupReleaseVeto` and `releaseChildGroupCore`.
   - **Bounded pagination, `12 h` backoff, maintenance debt, and orphan safety.**
     Each pass inspects at most `512` `sessions.db` rows (`8` × `64`-row SQL
     pages via `(last_touched_at, key)` keyset cursor on `sessions_activity` so
