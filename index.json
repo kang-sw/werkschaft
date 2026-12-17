@@ -503,7 +503,14 @@
       "registered_at": "2026-12-17T00:55:32Z"
     },
     "261217-bug-pirpc-uncatalogued-kimi-fallback-and-dual-compaction": {
-      "registered_at": "2026-12-17T02:37:16Z"
+      "registered_at": "2026-12-17T02:37:16Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-17T08:08:19Z"
+      }
     },
     "261217-bug-session-swap-detached-docframe-and-observer-retention": {
       "registered_at": "2026-12-17T05:51:31Z",
