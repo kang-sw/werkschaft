@@ -491,13 +491,15 @@
       } else {
         // A direct top-level hit retains that row's path, even above a
         // visible children box. Actual child hits keep the ownership rules.
-        if (d.labels && !tf0.parent) tf0.first = "";
+        if (!tf0.parent) tf0.first = "";
         z = WsRail.dropZone(df, tf0, frac, true);
       }
       ref = row;
       if (z && z.ref !== row.getAttribute("data-rid")) ref = row.nextElementSibling && row.nextElementSibling.firstElementChild;
-      if (d.labels && z?.op && z.zone !== "child" && (z.op.op === "detach" || (!df.parent && z.op.op === "move"))) {
-        z = d.labels.place(z.ref, z.zone === "after");
+      // A nested child can have no home list. Only top-level placement
+      // needs a label plan, so sibling moves and attaches still work.
+      if (z?.op && z.zone !== "child" && (z.op.op === "detach" || (!df.parent && z.op.op === "move"))) {
+        z = d.labels ? d.labels.place(z.ref, z.zone === "after") : { refusal: "hidden-target" };
       }
     } else {
       rdDwell(d, "");
@@ -710,9 +712,6 @@
       rdLifeMark(null);
       d.life = null;
       if (rdMig(d, over, x, y, dm)) { rdDwell(d, ""); return; }
-      if (!d.labels && window.WsLabelFolders) {
-        rdDwell(d, ""); rdLine(null); rdHint("hidden-target", x, y); return;
-      }
       if (over.closest(".rended, .ended, .archived, .rfpop, .rpend, .rrej, .d-pend")) {
         rdDwell(d, ""); rdLine(null);
         rdHint(over.closest(".rpend, .rrej, .d-pend") ? "group" : "ended", x, y);

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
+import { labelDrag } from "./rail-label-drag.ts";
 import { labelViolation } from "./rail-label-folders.ts";
 
 type Ctx = Record<string, any>;
@@ -93,6 +94,12 @@ class FakeElement {
   }
   get className(): string { return [...this.classes].join(" "); }
   set className(value: string) { this.classes = new Set(value.split(/\s+/).filter(Boolean)); }
+  get nextSibling(): FakeElement | null {
+    const siblings = this.parentNode?.children;
+    return siblings ? siblings[siblings.indexOf(this) + 1] ?? null : null;
+  }
+  get nextElementSibling(): FakeElement | null { return this.nextSibling; }
+  get firstElementChild(): FakeElement | null { return this.children[0] ?? null; }
   get isConnected(): boolean {
     for (let node: FakeElement | null = this; node; node = node.parentNode) {
       if (node.tag === "body") return true;
@@ -336,6 +343,78 @@ test("hover, keyboard and noop feedback show the exact localized reason instead 
   assert.deepEqual(toasts, [t("js.rail.drag.unchanged", "Row Name")]);
   assert.equal(ctx.rliveEl.textContent, t("js.rail.drag.unchanged", "Row Name"));
   assert.equal(layouts.length, 0);
+});
+
+function ownershipDrag() {
+  const { ctx, body, layouts, toasts, t } = feedbackWorld();
+  const source = asset("dashboard-rail-interactions.js");
+  const start = source.indexOf("  var RD_SLOP");
+  const end = source.indexOf("  if (railEl && WsRail)", start);
+  assert.ok(start >= 0 && end > start);
+  vm.runInContext(asset("rail.js") + "\n" + source.slice(start, end), ctx);
+  ctx.WsRail = ctx.window.WsRail;
+  ctx.window.WsLabelFolders = { drag: labelDrag, prepareMove() {} };
+  ctx.railMarks = ctx.railRelease = ctx.clearTimeout = () => {};
+  ctx.setTimeout = (callback: () => void) => callback;
+  const labels: unknown[] = [];
+  ctx.railLabelDrop = (...args: unknown[]) => labels.push(args);
+
+  const add = (parent: FakeElement, cls: string, attrs: Record<string, string> = {}) =>
+    parent.appendChild(new FakeElement("div", cls, attrs));
+  const ws = add(add(body.appendChild(ctx.railEl), "rws", { "data-ws": "ws" }), "wsbody");
+  const rows = add(add(ws, "rwt", { "data-g": "A" }), "rsessions");
+  const p = add(rows, "rs", { "data-rid": "p", "data-kids": "1" });
+  const kids = add(rows, "rkids", { "data-parent": "p" });
+  const k1 = add(kids, "rs", { "data-rid": "k1", "data-g": "A" });
+  const k2 = add(kids, "rs", { "data-rid": "k2", "data-g": "B" });
+  const q = add(rows, "rs", { "data-rid": "q" });
+  const header = add(add(ws, "rwt", { "data-g": "B" }), "wthd");
+  assert.equal(ctx.WsRail.homeRows(k2), null);
+
+  function hover(item: FakeElement, target: FakeElement, y: number) {
+    ctx.doc.elementFromPoint = () => target;
+    ctx.rdrag = { item, on: true, id: 1 };
+    ctx.rdOver(100, y);
+    assert.equal(ctx.rdrag.labels, null);
+  }
+  function drop() {
+    ctx.rdEnd({ type: "pointerup", pointerId: 1 });
+    assert.deepEqual(labels, []);
+    return layouts.map(([op]) => structuredClone(op));
+  }
+  return { ctx, hover, drop, toasts, t, p, k1, k2, q, header };
+}
+
+test("a child without a home list can reorder siblings and dwell to attach without label writes", () => {
+  const move = ownershipDrag();
+  move.hover(move.k2, move.k1, 60);
+  assert.deepEqual(move.drop(), [{ op: "move", rid: "k2", before: "k1" }]);
+
+  const attach = ownershipDrag();
+  attach.hover(attach.k2, attach.q, 150);
+  assert.equal(attach.ctx.rdrag.noop, true, "a pass alone cannot attach");
+  attach.ctx.rdrag.dwellTimer();
+  assert.deepEqual(attach.drop(), [{ op: "attach", rid: "k2", parent: "q" }]);
+});
+
+test("missing label plans visibly refuse root, detach and top-level placement without writes", () => {
+  for (const [item, target, key] of [
+    ["k2", "header", "js.rail.layout.hidden-target"],
+    ["k2", "k1", "js.rail.drag.unchanged"],
+    ["k2", "p", "js.rail.layout.group"],
+    ["k1", "q", "js.rail.layout.hidden-target"],
+    ["p", "q", "js.rail.layout.hidden-target"],
+  ] as const) {
+    const h = ownershipDrag();
+    // Force a missing planner even for same-group row edges accepted by dropZone.
+    if (item !== "k2") h.ctx.window.WsLabelFolders.drag = () => undefined;
+    h.hover(h[item], h[target], 240);
+    const reason = h.t(key, item);
+    assert.equal(h.ctx.rdHintEl.hidden, false);
+    assert.equal(h.ctx.rdHintEl.textContent, reason);
+    assert.deepEqual(h.drop(), []);
+    assert.deepEqual(h.toasts, [reason]);
+  }
 });
 
 test("label validation keeps slash paths verbatim, reports localized rules, and frames use the parent bridge", () => {
