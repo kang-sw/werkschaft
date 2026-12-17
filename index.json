@@ -504,7 +504,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-17T18:52:16Z"
+        "touched_at": "2026-12-17T18:52:51Z",
+        "impl": {
+          "branch": "impl/develop/shut-rinse-kelp"
+        }
       }
     },
     "261217-feat-three-process-guards-and-standalone-shard-cleanup": {
