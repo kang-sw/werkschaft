@@ -14,7 +14,7 @@ import { gunzipSync } from "node:zlib";
 import { waitUntil } from "../../internal/wstestutil/js/testwait.mjs";
 import resolveCommand from "./resolve-command.cjs";
 import { verifyModels } from "./verify-models.mjs";
-import { SessionModels, stampUsageEvent } from "./model-metadata.mjs";
+import { SessionModels, installOpenRouterIdentity, stampUsageEvent } from "./model-metadata.mjs";
 
 // Run the Windows search algorithm against a case-insensitive file fixture
 // on every build machine. No process state changes or host PATH probes.
@@ -44,7 +44,7 @@ function checkLookup() {
 }
 checkLookup();
 
-function checkUsageBridge() {
+async function checkUsageBridge() {
   const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   const models = new SessionModels({ getAllModels: () => [] });
   models.active = { id: "fixture/provisional", provider: "openrouter" };
@@ -117,9 +117,74 @@ function checkUsageBridge() {
   assert.deepEqual(coldEvent.data.messages.map(m => m.usage.cost), [
     { total: 0.00001126, totalFromProvider: true }, undefined,
   ]);
+
+  // Credential-at-consumption identity: stamp only the stored OpenRouter key
+  // actually consumed by the request, never OAuth/env or caller overrides, and
+  // keep repeated event stamps stable after rotation.
+  const digest = key => createHash("sha256").update(key.trim()).digest("hex");
+  let authState = { source: "stored credential", key: "  stored-key-fixture  " };
+  const runtime = {
+    async getAuth() { return { source: authState.source, auth: { apiKey: authState.key } }; },
+    streamSimple(model, context, options) {
+      const response = (async () => {
+        await this.getAuth(model, { apiKey: options?.apiKey, env: options?.env });
+        return { role: "assistant", provider: model.provider, model: model.id,
+          content: [{ type: "text", text: "ok" }], responseId: "identity-resp",
+          usage: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0, totalTokens: 3 } };
+      })();
+      return { result: () => response };
+    },
+  };
+  const identityModel = { provider: "openrouter", id: "fixture/identity" };
+  const identitySession = {
+    async _runDefaultCompaction() {
+      const first = await runtime.streamSimple(identityModel, {}, {}).result();
+      const second = await runtime.streamSimple(identityModel, {}, {}).result();
+      return { summary: "combined", usage: {
+        input: first.usage.input + second.usage.input, output: first.usage.output + second.usage.output,
+        cacheRead: 0, cacheWrite: 0, totalTokens: first.usage.totalTokens + second.usage.totalTokens,
+      } };
+    },
+  };
+  installOpenRouterIdentity(runtime, identitySession);
+  const stampedIdentity = async (options = {}) => {
+    const message = await runtime.streamSimple(identityModel, {}, options).result();
+    return stampUsageEvent({ type: "message_end", message });
+  };
+  const storedEvent = await stampedIdentity();
+  assert.equal(storedEvent.wsOpenRouterFingerprint, digest(authState.key));
+  assert.deepEqual(Object.keys(storedEvent).sort(), ["message", "type", "wsObservedAt", "wsOpenRouterFingerprint", "wsUsageID"]);
+  assert.ok(!JSON.stringify(storedEvent).includes(authState.key.trim()));
+  assert.ok(!("wsOpenRouterFingerprint" in storedEvent.message));
+  authState = { source: "stored credential", key: "rotated-key-fixture" };
+  const stableEvent = stampUsageEvent({ type: "message_end", message: storedEvent.message });
+  assert.equal(stableEvent.wsUsageID, storedEvent.wsUsageID);
+  assert.equal(stableEvent.wsOpenRouterFingerprint, storedEvent.wsOpenRouterFingerprint);
+  const rotatedEvent = await stampedIdentity();
+  assert.equal(rotatedEvent.wsOpenRouterFingerprint, digest(authState.key));
+  assert.notEqual(rotatedEvent.wsUsageID, storedEvent.wsUsageID);
+  for (const excluded of [
+    { source: "OAuth", key: "oauth-token-fixture" },
+    { source: "OPENROUTER_API_KEY", key: "env-key-fixture" },
+  ]) {
+    authState = excluded;
+    const event = await stampedIdentity();
+    assert.ok(!("wsOpenRouterFingerprint" in event));
+    assert.ok(!JSON.stringify(event).includes(excluded.key));
+  }
+  authState = { source: "stored credential", key: "stored-key-fixture" };
+  assert.ok(!("wsOpenRouterFingerprint" in await stampedIdentity({ apiKey: "caller-supplied" })));
+  const otherModel = { provider: "openai", id: "fixture/other" };
+  const otherMessage = await runtime.streamSimple(otherModel, {}, {}).result();
+  assert.ok(!("wsOpenRouterFingerprint" in stampUsageEvent({ type: "message_end", message: otherMessage })));
+  const combinedResult = await identitySession._runDefaultCompaction();
+  assert.equal(stampUsageEvent({ type: "compaction_end", result: combinedResult }).wsOpenRouterFingerprint, digest(authState.key));
+  authState = { source: "OAuth", key: "oauth-compaction" };
+  const excludedResult = await identitySession._runDefaultCompaction();
+  assert.ok(!("wsOpenRouterFingerprint" in stampUsageEvent({ type: "compaction_end", result: excludedResult })));
   console.log("PASS bridge usage stamps, WeakMap identity and provisional provider-cost projection");
 }
-checkUsageBridge();
+await checkUsageBridge();
 
 const root = resolve(import.meta.dirname, "../..");
 const dist = join(root, "dist/pi-sdk-poc");

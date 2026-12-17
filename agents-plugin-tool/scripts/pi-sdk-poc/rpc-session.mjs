@@ -11,7 +11,7 @@ import { resolveModelScope } from "./node_modules/@earendil-works/pi-coding-agen
 import { runRpcMode } from "./node_modules/@earendil-works/pi-coding-agent/dist/modes/rpc/rpc-mode.js";
 import { createBridge, observeProviderErrors } from "./pirpc_bridge.mjs";
 import login from "./pi_login_bridge.mjs";
-import { SessionModels, openRouterTarget, stampUsageEvent } from "./model-metadata.mjs";
+import { SessionModels, installOpenRouterIdentity, openRouterTarget, stampUsageEvent } from "./model-metadata.mjs";
 import { CompactionPolicy } from "./compaction-policy.mjs";
 
 export class SessionNotFound extends Error {}
@@ -108,6 +108,7 @@ async function createRuntime(cwd, agentDir, parsed, extensions, probeSignal, con
     }
     observeProviderErrors(modelRuntime);
     const created = await createAgentSessionFromServices({ ...target, services, ...selection.options });
+    installOpenRouterIdentity(modelRuntime, created.session);
     if (control) {
       control.policy.apply(created.session);
       control.models = models;
