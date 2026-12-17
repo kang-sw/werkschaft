@@ -66,6 +66,12 @@ func runBoardJSONRichBrowser(t *testing.T, gapRewrite bool) {
 			op = "gap-rewrite"
 		}
 		switch op {
+		case "selection":
+			// Keep e1 (reply or panel) keyed while changing its body and a
+			// sibling in the same publication. Panel versioning is tested separately.
+			revision := st.Seq + 1
+			st.Topics[0].Entries[0].Text = fmt.Sprintf("Replacement %d.", revision)
+			apply(fmt.Sprintf(`<wb:topic name="alpha"><wb:log>Sibling %d.</wb:log></wb:topic>`, revision))
 		case "metadata":
 			st.Seq++
 			st.Topics[0].Recap = "Metadata changed"

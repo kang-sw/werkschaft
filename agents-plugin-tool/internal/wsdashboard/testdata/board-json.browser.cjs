@@ -66,7 +66,10 @@ const [baseUrl, modulePath] = process.argv.slice(2);
       const TRANSLATIONS = {
         'wb.csr.conflict_settled': 'This item was already settled.',
         'wb.csr.conflict_deleted': 'This item was removed from the board.',
-        'wb.csr.conflict_dismiss': 'Dismiss',
+        'js.wb.diff.modified': 'Modified',
+        'js.wb.copy': 'Copy',
+        'js.delivery.discard': 'Discard',
+        'js.xhud.pk.copyfail': 'Copy failed',
       };
       function wsT(key) {
         if (!(key in TRANSLATIONS)) fail(`unexpected i18n key: ${key}`);
@@ -90,7 +93,7 @@ const [baseUrl, modulePath] = process.argv.slice(2);
 
       const ctrl = mod.createBoardJson({
         hydrate,
-        composing: () => tracker.isComposing(),
+        composing: tracker.isComposing,
         wsT,
         replaceSlot(host, newFrag, oldFrag, defaultReplace) {
           replaceSlotCalls.push({
@@ -337,14 +340,18 @@ const [baseUrl, modulePath] = process.argv.slice(2);
         conflictBar.querySelector('.wb-csr-conflict-text')?.textContent === TRANSLATIONS['wb.csr.conflict_settled'],
         'conflict banner text must match wb.csr.conflict_settled',
       );
+      expect(conflictBar.querySelector('.wb-csr-conflict-copy')?.textContent === TRANSLATIONS['js.wb.copy'],
+        'copy action must use js.wb.copy');
       const dismissBtn = conflictBar.querySelector('.wb-csr-conflict-dismiss');
       expect(dismissBtn, 'dismiss button .wb-csr-conflict-dismiss must exist');
       expect(
-        dismissBtn.textContent === TRANSLATIONS['wb.csr.conflict_dismiss'],
-        'dismiss button label must match wb.csr.conflict_dismiss',
+        dismissBtn.textContent === TRANSLATIONS['js.delivery.discard'],
+        'discard button label must match js.delivery.discard',
       );
 
-      // Click dismiss while draft is STILL dirty -> applies canonical state!
+      savedInput.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '한글' }));
+      expect(!tracker.isComposing(), 'composition tracker must clear after compositionend');
+      // Explicit Discard releases the dirty draft and applies the canonical state.
       withNoLayoutReads('conflictDismissClick', () => {
         dismissBtn.click();
       });
@@ -355,11 +362,7 @@ const [baseUrl, modulePath] = process.argv.slice(2);
       expect(savedSection.querySelector('.tdoc iframe.doc-frame') === liveIframe, 'iframe identity must survive dismiss');
       assertTopicParity('focused_item_settle_after_dismiss', alphaSection, step5.expected_topic_html.alpha, false);
 
-      // End IME composition cleanly.
-      document.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '한글' }));
-      expect(tracker.isComposing() === false, 'composition tracker must clear after compositionend');
-
-      // Test deleted-item conflict (wb.csr.conflict_deleted) + retryDeferred once protection clears.
+      // An open, empty pen holds a deletion until closed. There is no draft to discard.
       const canonAlpha = ctrl.topic('alpha');
       const deleteKey = Object.keys(canonAlpha.items).find((k) => canonAlpha.items[k].status === 'open');
       expect(deleteKey, 'alpha must still have an open item for deleted-conflict check');
@@ -390,15 +393,8 @@ const [baseUrl, modulePath] = process.argv.slice(2);
         ctrl.patchTopic(alphaSection, 'alpha'),
       );
       expect(pDel.status === 'deferred', `expected deferred on deleted item, got ${JSON.stringify(pDel)}`);
-      expect(
-        pDel.conflicts.some((c) => c.key === deleteKey && c.kind === 'deleted'),
-        `conflicts must include deleted for ${deleteKey}: ${JSON.stringify(pDel.conflicts)}`,
-      );
-      expect(
-        deleteCard.querySelector(':scope > .wb-csr-conflict .wb-csr-conflict-text')?.textContent ===
-          TRANSLATIONS['wb.csr.conflict_deleted'],
-        'deleted conflict banner must use wb.csr.conflict_deleted',
-      );
+      expect(pDel.deferred.includes(deleteKey) && deleteCard.isConnected, 'empty editor must protect the deleted item');
+      expect(!pDel.conflicts.length && !deleteCard.querySelector('.wb-csr-conflict'), 'empty editor creates no draft conflict');
 
       // Clear protection and call retryDeferred() -> canonical state applies!
       penBtn.setAttribute('aria-expanded', 'false');

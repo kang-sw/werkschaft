@@ -5,6 +5,7 @@ const [base, controls] = process.argv.slice(2);
   const browser = await chromium.launch({headless: true});
   try {
     const tab = await browser.newPage({viewport:{width:1440,height:1000},reducedMotion:'reduce'});
+    require('../../wstestutil/js/testwait.cjs').applyDefaultTimeouts(tab);
     const errors = [], consoleErrors = [];
     tab.on('pageerror', e => { errors.push(e.stack || e.message); console.error('pageerror',e.stack || e.message); });
     tab.on('console', m => { if (m.type() === 'error') { consoleErrors.push({text:m.text(),location:m.location()}); console.error('console error',m.text(),m.location()); } });
@@ -105,36 +106,106 @@ const [base, controls] = process.argv.slice(2);
     assert(legacyModes.every(mode => mode.staged === legacyModes[0].staged), 'invalid-module fallback stages identically to opt-out');
     console.log('module skew: empty and throwing modules keep legacy updates streaming');
 
-    // A changed exposed row keeps its displayed bytes until the reader applies
-    // the pill. Repeated canonical deltas retain that displayed baseline.
+    // Drag across real glyphs. The panel's sandbox reports the selection to
+    // the dashboard through wbDoc, even on a session without a composer.
+    async function selectedUpdate(panel) {
+      await open(panel ? 'sheet' : 'reset');
+      const host = page.locator('#p1 iframe.doc-frame');
+      const reader = panel ? await (await host.elementHandle()).contentFrame() : page;
+      const target = reader.locator(panel ? '.doc-body p' : '#e1 strong').first();
+      await target.scrollIntoViewIfNeeded();
+      await page.evaluate(() => {
+        window.held = {section:document.querySelector('section.topic[data-topic="alpha"]'),
+          entry:document.querySelector('#e1'),frame:document.querySelector('#p1 iframe'),
+          slow:__wsBoardJsonStats.slow, deferred:__wsBoardJsonStats.deferred};
+        held.th = held.section.dataset.th;
+        held.advances = 0;
+        new MutationObserver(records => held.advances += records.length)
+          .observe(held.section, {attributes:true,attributeFilter:['data-th']});
+        if (held.frame) addEventListener('message', e => {
+          if (e.source === held.frame.contentWindow && e.data?.wbDoc === 'sel') held.report = e.data.text;
+        });
+      });
+      const expected = panel ? 'Version one' : 'reply';
+      const points = await target.evaluate((el, text) => {
+        const node = el.firstChild, range = document.createRange(), box = el.getBoundingClientRect();
+        if (!node.data.startsWith(text)) throw Error('unexpected drag source: '+el.textContent);
+        range.setStart(node, 0);
+        range.setEnd(node, text.length);
+        const rect = range.getBoundingClientRect();
+        window.selectedNode = node;
+        return [rect.left-box.left+0.5, rect.right-box.left-0.5, rect.top-box.top+rect.height/2];
+      }, expected);
+      const box = await target.boundingBox();
+      await tab.mouse.move(box.x+points[0], box.y+points[2]);
+      await tab.mouse.down();
+      await tab.mouse.move(box.x+points[1], box.y+points[2], {steps:8});
+      await tab.mouse.up();
+      if (panel) await page.waitForFunction(text => held.report === text && WsBoardSelection.frameActive(held.frame), expected);
+      await reader.evaluate(() => {
+        const s = getSelection();
+        if (!s.rangeCount || !s.getRangeAt(0).intersectsNode(selectedNode)) throw Error('drag missed its source');
+        window.endpoints = [s.anchorNode, s.focusNode];
+      });
+      const selection = () => reader.evaluate(() => {
+        const s = getSelection();
+        return [s.isCollapsed, s.toString(), s.anchorNode === endpoints[0], s.focusNode === endpoints[1]];
+      });
+      assert.deepEqual(await selection(), [false,expected,true,true]);
+      // Both fixtures start at Seq=1. Each publication replaces e1 and
+      // appends a numbered log. Only the latter may appear before collapse.
+      const last = 6;
+      for (let i=2;i<=last;i++) {
+        await delta('selection', false);
+        await page.waitForFunction(i => held.section.textContent.includes('Sibling '+i+'.'), i);
+        assert.deepEqual(await selection(), [false,expected,true,true], 'original text and endpoints survive '+i);
+        assert.deepEqual(await page.evaluate(() => [
+          document.querySelector('section.topic[data-topic="alpha"]') === held.section,
+          document.querySelector('#e1') === held.entry, held.section.dataset.th === held.th,
+          document.querySelector('#p1 iframe') === held.frame, !!document.querySelector('.doc-frame-next,.wb-csr-conflict'),
+          __wsBoardJsonStats.slow-held.slow, __wsBoardJsonStats.deferred-held.deferred, wbPill.pending
+        ]), [true,true,true,true,false,0,i-1,1], 'one held topic, immediate sibling, no replacement or draft');
+      }
+      const shots = process.env.WS_BOARD_HOLD_SHOTS;
+      if (shots) await tab.screenshot({path:require('node:path').join(shots, panel?'board-panel-selection.png':'board-host-selection.png')});
+      // No new event or pill action may be needed to flush the newest body.
+      await reader.evaluate(() => getSelection().collapseToEnd());
+      await page.waitForFunction(() => !wbPill.pending && held.section.dataset.th !== held.th);
+      if (panel) {
+        await page.waitForFunction(() => held.report === '' && !held.frame.isConnected && !document.querySelector('.doc-frame-next'));
+        const current = await (await host.elementHandle()).contentFrame();
+        assert.equal(await current.locator('.doc-body p').first().textContent(), 'Replacement '+last+'.');
+      } else {
+        assert((await page.locator('#e1').textContent()).includes('Replacement '+last+'.'));
+      }
+      assert.deepEqual(await page.evaluate(() => [__wsBoardJsonStats.slow-held.slow, held.advances]),
+        [0,1], 'collapse advances directly to the latest revision once');
+      await unique();
+    }
+    await selectedUpdate(false);
+    await selectedUpdate(true);
+
+    // With no selection, even consecutive rewrites of an exposed row are immediate.
     await open('reset');
     await page.locator('#e2').scrollIntoViewIfNeeded();
-    await page.evaluate(() => {
-      window.stagedRow = {section:document.querySelector('section.topic[data-topic="alpha"]'),
-        row:document.querySelector('#e2'),html:document.querySelector('#e2').outerHTML,
-        th:document.querySelector('section.topic[data-topic="alpha"]').dataset.th,
-        slow:__wsBoardJsonStats.slow,patched:__wsBoardJsonStats.patched};
-    });
     for (let i=0;i<2;i++) {
+      await page.evaluate(() => {
+        const section = document.querySelector('section.topic[data-topic="alpha"]');
+        window.exposed = {section,th:section.dataset.th,text:document.querySelector('#e2').textContent,
+          sibling:document.querySelector('#e1 strong'),slow:__wsBoardJsonStats.slow,patched:__wsBoardJsonStats.patched};
+      });
       await delta('rewrite', false);
-      await page.waitForFunction(() => window.wbPill?.pending > 0);
+      await page.waitForFunction(() => {
+        const text = document.querySelector('#e2')?.textContent;
+        return text !== exposed.text && text?.includes('Rewritten exposed row');
+      });
       assert.deepEqual(await page.evaluate(() => [
-        stagedRow.section === document.querySelector('section.topic[data-topic="alpha"]'),
-        stagedRow.section.dataset.th === stagedRow.th,
-        stagedRow.row === document.querySelector('#e2'),
-        document.querySelector('#e2').outerHTML === stagedRow.html,
-        __wsBoardJsonStats.slow === stagedRow.slow
-      ]), [true,true,true,true,true], 'exposed changed rows retain displayed bytes behind the pill');
+        exposed.section === document.querySelector('section.topic[data-topic="alpha"]'),
+        exposed.section.dataset.th !== exposed.th, exposed.sibling === document.querySelector('#e1 strong'),
+        __wsBoardJsonStats.slow === exposed.slow, __wsBoardJsonStats.patched > exposed.patched, wbPill.pending
+      ]), [true,true,true,true,true,0], 'exposed rewrite advances in place without the pill');
     }
-    await page.evaluate(() => window.wbPill.apply());
-    await page.waitForFunction(() => document.querySelector('#e2')?.textContent.includes('Rewritten exposed row'));
-    assert.deepEqual(await page.evaluate(() => [
-      stagedRow.section === document.querySelector('section.topic[data-topic="alpha"]'),
-      __wsBoardJsonStats.slow === stagedRow.slow,
-      __wsBoardJsonStats.patched > stagedRow.patched,
-      window.wbPill.pending
-    ]), [true,true,true,0], 'pill apply converges in place without a legacy swap');
-    console.log('read-state staging: repeated exposed-row rewrites held; pill applies through keyed patch');
+    console.log('host and frame selection held through churn, latest release and immediate unselected rewrites');
     await open('reset');
     await page.evaluate(() => window.replyBody = document.querySelector('#e1 strong'));
     await delta('repeat');
@@ -252,6 +323,19 @@ const [base, controls] = process.argv.slice(2);
       return !fold || fold.getAttribute('data-sys') !== '0';
     }), true, 'deep link unfolds the deferred system event');
     await unique();
+    // Attachment precedes landTarget, rolling history reads, and the
+    // IntersectionObserver callbacks caused by the jump. Start counting
+    // geometry only after navigation and its follow-up frames are idle.
+    await page.locator('#e1.flash').waitFor({state:'visible'});
+    await page.waitForFunction(() => {
+      const h = document.querySelector('#e1')?.closest('.wb-history');
+      const p = wsLayoutScheduler.pending();
+      const idle = h && !h._wbHistoryPending?.length && !h._wbHistoryFilling &&
+        !wbHistory.pinning() && WsBoardScroll.ready() && !WsBoardScroll.scrolling() &&
+        !p.reads && !p.writes && !p.postReads && !p.trailingWrites && !p.frame && !p.holds && !p.flushing;
+      window.historyIdleFrames = idle ? (window.historyIdleFrames || 0) + 1 : 0;
+      return window.historyIdleFrames >= 3;
+    });
     await page.evaluate(() => {
       window.historyNode = document.querySelector('#e1');
       window.historyBefore = {entries:document.querySelectorAll('.wb-history .wb-entry').length,
