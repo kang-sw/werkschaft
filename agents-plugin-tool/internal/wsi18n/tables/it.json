@@ -5550,6 +5550,7 @@
   "js.tiers.playbook.ticket-selector.description": "Select the next executable ready ticket for a run cycle.",
   "js.tiers.playbook.ticket-worker-elevated.description": "Coordinate implementation, review, and verification across remaining ticket phases.",
   "js.tiers.playbook.ticket-worker.description": "Implement and verify the earliest unfinished ticket phase.",
+  "js.tiers.playbook.whiteboard-executor.description": "Esegue in modo persistente le intenzioni della lavagna con chiave sulla lavagna del responsabile proprietario.",
   "js.tiers.playbook.worker-supervisor-alert.description": "Review a flagged worker turn and assess whether intervention is warranted.",
   "js.tiers.playbook.worker-supervisor-triage.description": "Triage a long-running worker turn for signs of stalled or repeated work.",
   "js.tiers.playbook.wsflow-guide.description": "Rispondere a domande su installazione, configurazione e funzionalità usando docs in sola lettura e individuazione della configurazione in tempo reale.",
