@@ -222,7 +222,9 @@
     if (sumi === "wb" || sumi === "send" || sumi === "recv") return sumi;
     var tn = row.querySelector ? row.querySelector(".au-tool") : null;
     var raw = tn ? String((tn.getAttribute && tn.getAttribute("title")) || tn.textContent || "") : "";
-    var norm = raw.trim().toLowerCase()
+    // Validate the hashed alias on the original spelling before case folding.
+    var unaliased = raw.trim().replace(/^mcp_ws(?:flow)?(?:_[0-9a-f]{8})?_/, "");
+    var norm = unaliased.toLowerCase()
       .replace(/^mcp__[^_]+__/, "")
       .replace(/^mcp_ws(?:flow)?_/, "")
       .replace(/^ws(?:flow)?[./]/, "")

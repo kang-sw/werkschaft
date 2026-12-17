@@ -220,9 +220,78 @@ func TestFlatDoRowsAndSumi(t *testing.T) {
 	if len(rows) != 1 || rows[0].DoHead || rows[0].DoID != "" {
 		t.Fatal("outer fallback")
 	}
-	for name, want := range map[string]string{"mcp__ws__whiteboard.update": "wb", " wb:topic ": "wb", "wsflow/mailbox.recv": "recv", "ws/mail.read": "recv", "ws/mailbox.send": "send", "spawn_agent": "spawn", "ws/agent.spawn_playbook": "spawn", "ws/do": "wsdo", "Read": "tool"} {
+	for name, want := range map[string]string{
+		"mcp__ws__whiteboard.update":        "wb",
+		" wb:topic ":                        "wb",
+		"wsflow/mailbox.recv":               "recv",
+		"ws/mail.read":                      "recv",
+		"ws/mailbox.send":                   "send",
+		"spawn_agent":                       "spawn",
+		"ws/agent.spawn_playbook":           "spawn",
+		"ws/do":                             "wsdo",
+		"mcp_ws_whiteboard_update":          "wb",
+		"mcp_ws_e9b3c778_whiteboard_update": "wb",
+		"mcp_wsflow_e9b3c778_mailbox_send":  "send",
+		"mcp_ws_e9b3c778_mailbox_recv":      "recv",
+		"mcp_ws_do":                         "wsdo",
+		"mcp_ws_e9b3c778_do":                "wsdo",
+		"mcp_ws_e9b3c778_agent_spawn":       "spawn",
+		"mcp_ws_nothex99_do":                "tool",
+		"mcp_ws_e9b3c77_do":                 "tool",
+		"mcp_ws_e9b3c7780_do":               "tool",
+		"mcp_ws_E9B3C778_do":                "tool",
+		"mcp_other_e9b3c778_do":             "tool",
+		"mcp_ws_E9B3C778_whiteboard_update": "tool",
+		"mcp_ws_nothex99_whiteboard_update": "tool",
+		"mcp_ws_e9b3c77_whiteboard_update":  "tool",
+		"Read":                              "tool",
+	} {
 		if got := callSumi(name); got != want {
 			t.Errorf("%s=%s want %s", name, got, want)
+		}
+	}
+}
+
+func TestToolFamilyCategoryAGYAliases(t *testing.T) {
+	for name, want := range map[string]string{
+		"mcp__ws__whiteboard_update":           "tickets",
+		"mcp_ws_whiteboard_update":             "tickets",
+		"mcp_ws_e9b3c778_whiteboard_update":    "tickets",
+		"mcp_wsflow_e9b3c778_tickets_query":    "tickets",
+		"mcp_ws_e9b3c778_git_status":           "git",
+		"mcp_ws_e9b3c778_exec_shell":           "exec",
+		"mcp_ws_e9b3c778_agent_list":           "agent",
+		"mcp_ws_nothex99_whiteboard_update":    "think",
+		"mcp_ws_e9b3c77_whiteboard_update":     "think",
+		"mcp_ws_e9b3c7780_whiteboard_update":   "think",
+		"mcp_ws_E9B3C778_whiteboard_update":    "think",
+		"mcp_other_e9b3c778_whiteboard_update": "think",
+	} {
+		if got := toolFamilyCategory(name); got != want {
+			t.Errorf("toolFamilyCategory(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
+
+func TestAuditToolRowKeepsRawAliasedNameInTitle(t *testing.T) {
+	calls := []wslive.ToolCallArgs{{ID: "a1", Name: "mcp_ws_e9b3c778_do"}}
+	rows := buildAuditCallRows("en", flatSummary(calls...), nil)
+	if len(rows) != 1 || rows[0].Name != "mcp_ws_e9b3c778_do" || rows[0].ShortName != "do" || rows[0].Sumi != "wsdo" {
+		t.Fatalf("row = %+v", rows)
+	}
+	a, err := loadDashboardAssets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	ctx := makeAuditToolsCtx("e1", 0, "", flatSummary(calls...), nil)
+	if err := a.templateFor("en").ExecuteTemplate(&buf, "audittools", ctx); err != nil {
+		t.Fatal(err)
+	}
+	raw := buf.String()
+	for _, want := range []string{`title="mcp_ws_e9b3c778_do"`, `>do</span>`, `data-sumi="wsdo"`} {
+		if !strings.Contains(raw, want) {
+			t.Errorf("rendered row lacks %q: %s", want, raw)
 		}
 	}
 }

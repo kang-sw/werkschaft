@@ -56,7 +56,11 @@ func sortedDoSeqs(a map[string]string) []string {
 	return keys
 }
 func callSumi(name string) string {
-	tool := strings.ToLower(strings.TrimSpace(name))
+	trimmed := strings.TrimSpace(name)
+	if suffix, ok := agyMCPToolSuffix(trimmed); ok {
+		trimmed = suffix
+	}
+	tool := strings.ToLower(trimmed)
 	tool = sumiMCP.ReplaceAllString(tool, "")
 	tool = sumiWS.ReplaceAllString(tool, "")
 	tool = sumiSeparators.Replace(tool)

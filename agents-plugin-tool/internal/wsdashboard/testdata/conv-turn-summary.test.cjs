@@ -391,6 +391,13 @@ test("syncPairedToolRows demotes redundant whiteboard and mail wrappers across a
       '<li><details class="au-call-details"><summary class="conv-row au-row au-fail" data-sumi="tool" data-call="c3"><span class="au-tool" title="mcp_ws_whiteboard_update">mcp_ws_whiteboard_update</span></summary></details></li>' +
       '<li><details class="au-call-details"><summary class="conv-row au-row au-done" data-sumi="tool" data-call="c4"><span class="au-tool" title="mcp_ws_do">mcp_ws_do</span></summary></details></li>' +
       '<li><details class="au-call-details"><summary class="conv-row au-row au-done" data-sumi="tool" data-call="c5"><span class="au-tool" title="mcp_ws_mailbox_send">mcp_ws_mailbox_send</span></summary></details></li>' +
+      '<li><details class="au-call-details"><summary class="conv-row au-row au-done" data-sumi="tool" data-call="c7"><span class="au-tool" title="mcp_ws_e9b3c778_whiteboard_update">mcp_ws_e9b3c778_whiteboard_update</span></summary></details></li>' +
+      '<li><details class="au-call-details"><summary class="conv-row au-row au-done" data-sumi="tool" data-call="c8"><span class="au-tool" title="mcp_wsflow_e9b3c778_mailbox_send">mcp_wsflow_e9b3c778_mailbox_send</span></summary></details></li>' +
+      '<li><details class="au-call-details"><summary class="conv-row au-row au-done" data-sumi="tool" data-call="c9"><span class="au-tool" title="mcp_ws_nothex99_whiteboard_update">mcp_ws_nothex99_whiteboard_update</span></summary></details></li>' +
+      '<li><details class="au-call-details"><summary class="conv-row au-row au-done" data-sumi="tool" data-call="c10"><span class="au-tool" title="mcp_ws_e9b3c77_whiteboard_update">mcp_ws_e9b3c77_whiteboard_update</span></summary></details></li>' +
+      '<li><details class="au-call-details"><summary class="conv-row au-row au-done" data-sumi="tool" data-call="c11"><span class="au-tool" title="mcp_ws_e9b3c7780_whiteboard_update">mcp_ws_e9b3c7780_whiteboard_update</span></summary></details></li>' +
+      '<li><details class="au-call-details"><summary class="conv-row au-row au-done" data-sumi="tool" data-call="c12"><span class="au-tool" title="mcp_ws_E9B3C778_whiteboard_update">mcp_ws_E9B3C778_whiteboard_update</span></summary></details></li>' +
+      '<li><details class="au-call-details"><summary class="conv-row au-row au-done" data-sumi="tool" data-call="c13"><span class="au-tool" title="mcp_other_e9b3c778_whiteboard_update">mcp_other_e9b3c778_whiteboard_update</span></summary></details></li>' +
     '</ol></div>' +
     '<details class="mailline turn-trigger sent" data-entry="003"></details>' +
     '<details class="turnline" data-entry="004" data-conv-turn="1"></details>' +
@@ -404,5 +411,12 @@ test("syncPairedToolRows demotes redundant whiteboard and mail wrappers across a
   assert.equal(byCall("c3").classList.contains("au-paired"), false, "failed whiteboard call stays prominent");
   assert.equal(byCall("c4").classList.contains("au-paired"), false, "unrelated mcp_ws_do is not paired");
   assert.equal(byCall("c5").classList.contains("au-paired"), true, "agy mcp_ws_mailbox_send pairs with sent mail row");
+  assert.equal(byCall("c7").classList.contains("au-paired"), true, "agy aliased mcp_ws_e9b3c778_whiteboard_update pairs with wbupdate card");
+  assert.equal(byCall("c8").classList.contains("au-paired"), true, "agy aliased mcp_wsflow_e9b3c778_mailbox_send pairs with sent mail row");
+  assert.equal(byCall("c9").classList.contains("au-paired"), false, "non-hex alias segment is not paired");
+  assert.equal(byCall("c10").classList.contains("au-paired"), false, "7-hex alias segment is not paired");
+  assert.equal(byCall("c11").classList.contains("au-paired"), false, "9-hex alias segment is not paired");
+  assert.equal(byCall("c12").classList.contains("au-paired"), false, "uppercase hex alias segment is not paired");
+  assert.equal(byCall("c13").classList.contains("au-paired"), false, "other-server prefix is not paired");
   assert.equal(byCall("c6").classList.contains("au-paired"), false, "next turn without wbupdate card stays prominent");
 });

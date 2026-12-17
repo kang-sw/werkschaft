@@ -215,14 +215,57 @@ func clockText(ms int64) string {
 	return time.UnixMilli(ms).UTC().Format("15:04:05Z")
 }
 
-// toolName is a tool's display name: an MCP tool, mcp__<server>__<tool>, shows
-// as <tool> (the server name may itself hold single underscores). The full
-// name stays in a title attribute where the page shows it.
+// agyLowerHex8 reports whether s is exactly eight lowercase hex characters.
+func agyLowerHex8(s string) bool {
+	if len(s) != 8 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// agyMCPToolSuffix strips agy's single-underscore ws MCP server prefix and
+// optional session alias from name. The alias is validated on the original
+// spelling before any case folding, and malformed segments stay in the suffix.
+func agyMCPToolSuffix(name string) (string, bool) {
+	rest, ok := strings.CutPrefix(name, "mcp_")
+	if !ok {
+		return "", false
+	}
+	switch {
+	case strings.HasPrefix(rest, "wsflow_"):
+		rest = rest[len("wsflow_"):]
+	case strings.HasPrefix(rest, "ws_"):
+		rest = rest[len("ws_"):]
+	default:
+		return "", false
+	}
+	if len(rest) >= 9 && rest[8] == '_' && agyLowerHex8(rest[:8]) {
+		rest = rest[9:]
+	}
+	if rest == "" {
+		return "", false
+	}
+	return rest, true
+}
+
+// toolName is a tool's display name: an MCP tool, mcp__<server>__<tool> or
+// agy's mcp_<server>[_<8hex>]_<tool>, shows as <tool> (the server name may
+// itself hold single underscores). The full name stays in a title attribute
+// where the page shows it.
 func toolName(name string) string {
 	if rest, ok := strings.CutPrefix(name, "mcp__"); ok {
 		if _, tool, found := strings.Cut(rest, "__"); found && tool != "" {
 			return tool
 		}
+	}
+	if suffix, ok := agyMCPToolSuffix(name); ok {
+		return suffix
 	}
 	return name
 }

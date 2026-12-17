@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { createConvMotionCore, isToolInk, PALETTES, MOTION_REGISTRY, evalHermite2D } from "./core.ts";
+import { classifyTool, createConvMotionCore, isToolInk, PALETTES, MOTION_REGISTRY, evalHermite2D } from "./core.ts";
 import { CONV_MOTION_INBOUND_TYPES, CONV_MOTION_OUTBOUND_TYPES } from "./protocol.ts";
 import { fakeCanvas, outbox, recordingContext } from "./test-fakes.ts";
 
@@ -35,6 +35,22 @@ function geometryFor(id: number, label: string) {
     spawnFx: [],
   };
 }
+
+test("classifyTool normalizes agy literal and 8-hex aliased ws MCP names", () => {
+  const cases: [string, string][] = [
+    ["mcp_ws_exec_shell", "exec"],
+    ["mcp_ws_e9b3c778_exec_shell", "exec"],
+    ["mcp_ws_e9b3c778_git_status", "git"],
+    ["mcp_wsflow_e9b3c778_whiteboard_update", "tickets"],
+    ["mcp_ws_e9b3c778_agent_list", "agent"],
+    ["mcp_ws_nothex99_git_status", "file"],
+    ["mcp_ws_e9b3c77_git_status", "file"],
+    ["mcp_ws_e9b3c7780_git_status", "file"],
+    ["mcp_ws_E9B3C778_git_status", "file"],
+    ["mcp_other_e9b3c778_git_status", "file"],
+  ];
+  for (const [name, want] of cases) assert.equal(classifyTool(name), want, name);
+});
 
 test("canvas message resolves the surface context once and sizes the backing store", () => {
   const { rec, canvas, surfaces, core } = attached();
