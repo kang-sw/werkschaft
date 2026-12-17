@@ -66,7 +66,7 @@
   // layout generation the last one applied answered (a rail render below
   // it is stale); railGate holds the rail swaps back while a press lasts,
   // a row's rename is open, or an op posts.
-  var rdrag = null, railSaving = 0, railMinGen = 0;
+  var rdrag = null, railRootKey = null, railSaving = 0, railMinGen = 0;
   function boardScrolling() {
     if (window.WsBoardAnchor && window.WsBoardAnchor.scrolling && window.WsBoardAnchor.scrolling()) return true;
     try {
@@ -75,7 +75,7 @@
     } catch (_) {}
     return false;
   }
-  var railGate = WsRail ? WsRail.swapGate(function () { return !!rdrag || (typeof remoteRailDrag !== "undefined" && !!remoteRailDrag) || railEditing() || railSaving > 0 || !!(window.WsHoldConfirm && window.WsHoldConfirm.isHolding()) || boardScrolling(); }) : null;
+  var railGate = WsRail ? WsRail.swapGate(function () { return !!rdrag || !!railRootKey || (typeof remoteRailDrag !== "undefined" && !!remoteRailDrag) || railEditing() || railSaving > 0 || !!(window.WsHoldConfirm && window.WsHoldConfirm.isHolding()) || boardScrolling(); }) : null;
   var RAIL_WIDE = window.matchMedia ? window.matchMedia("(min-width: 1600px)") : null;
   var RAIL_SCROLL_KEY = "ws.dashboard.railscroll";
   // rp is the open rail popover (the next blocks): its controller P, kind,
@@ -697,24 +697,47 @@
     var list = $("rlist"), body = list && WsRail.legacyImport(railStore, list.hasAttribute("data-layout-empty"));
     if (body) layoutPost(body, function (status, v) { WsRail.legacyDone(railStore, v); });
   }
-  function rdLabelError(label) {
-    return label.includes('"') ? wsT("js.session.label.no_double_quotes") : wsT("js.label.fail", Array.from(label).length + " > 64");
-  }
   function railLabelDrop(item, request) {
-    if (railSaving || railEditing()) return;
+    var busy = rdBusy(item);
+    if (busy) { toast(busy); return; }
+    var source = request.source, op = request.op;
+    if (!item.isConnected || item.getAttribute("data-rid") !== source.rid ||
+        (item.querySelector(".drren")?.dataset.label || "") !== source.label ||
+        (item.closest(".rkids")?.dataset.parent || "") !== (source.parentRid || "")) {
+      toast(wsT(WsRail.layoutRefusal("missing-source")));
+      return;
+    }
+    if (!op && source.label === request.label) { toast(wsT("js.rail.drag.unchanged", railName(item))); return; }
+    var refID = op && (op.after || op.before);
+    var ref = refID && WsRail.refind(railEl, { cls: "rs", attr: "data-rid", val: refID });
+    function available() {
+      return ref && ref.isConnected && ref.parentNode === WsRail.homeRows(item) &&
+        ref.getAttribute("data-rid") === refID && WsRail.rowSection(ref) === "active";
+    }
+    if (op && !available()) { toast(wsT(WsRail.layoutRefusal("missing-reference"))); return; }
     railSaving++;
     window.WsLabelFolders.commitLabelDrop(request, {
-      timeout: LAYOUT_WAIT, post: railPost, layout: layoutPost,
+      timeout: LAYOUT_WAIT, post: railPost,
+      layout: function (move, done) {
+        // A label write can settle after the preview's reference has gone.
+        if (!item.isConnected || !available()) {
+          done(409, { reason: item.isConnected ? "missing-reference" : "missing-source" });
+          return;
+        }
+        layoutPost(move, done);
+      },
       message: wsT, refusal: WsRail.layoutRefusal, toast: toast,
       generation: function (gen) { railMinGen = Math.max(railMinGen, gen); },
       retain: railGate.retain,
       apply: function (label, op) {
+        if (!item.isConnected || (op && !available())) {
+          railGate.forget();
+          toast(wsT(WsRail.layoutRefusal(item.isConnected ? "missing-reference" : "missing-source")));
+          return;
+        }
         if (op) {
-          var ref = WsRail.refind(railEl, { cls: "rs", attr: "data-rid", val: op.after || op.before });
-          if (ref) {
-            WsRail.moveRow(item, ref, op.after ? "after" : "before");
-            item.removeAttribute("data-g");
-          }
+          WsRail.moveRow(item, ref, op.after ? "after" : "before");
+          item.removeAttribute("data-g");
         }
         railSetLabel(item, label);
       },
