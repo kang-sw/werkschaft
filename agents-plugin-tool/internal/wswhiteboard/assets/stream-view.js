@@ -182,13 +182,14 @@
     function isOverviewClippedTopic(p, overview) {
       return !!(overview && p && p.classList && p.classList.contains("topic") && p.hasAttribute && p.hasAttribute("data-topic") && !p.hasAttribute("data-overview-live") && !p.hasAttribute("data-max"));
     }
+    var SCROLLER_FAST = 1, SCROLLER_DOCUMENT_FLOW = 16;
     function isDocumentFlowColumn(p) {
       if (!p || p.id !== "bcol") return false;
       var host = p.parentElement, cl = host && host.classList;
       return !!(cl && cl.contains("dgrid") && cl.contains("board"));
     }
     function isFastScrollOwner(p, overview) {
-      if (!p || isDocumentFlowColumn(p) || !p.wbScrollOwner || isOverviewClippedTopic(p, overview)) return false;
+      if (!p || !p.wbScrollOwner || isOverviewClippedTopic(p, overview)) return false;
       if (p.id === "bcol") return true;
       var cl = p.classList;
       if (!cl) return false;
@@ -197,8 +198,7 @@
         (p.hasAttribute("data-max") || p.hasAttribute("data-overview-live"));
     }
     function scrollerAncestorState(p, overview) {
-      var st = isFastScrollOwner(p, overview) ? 1 : 0;
-      if (isDocumentFlowColumn(p)) st |= 16;
+      var st = isDocumentFlowColumn(p) ? SCROLLER_DOCUMENT_FLOW : isFastScrollOwner(p, overview) ? SCROLLER_FAST : 0;
       if (p.hasAttribute) {
         if (p.hasAttribute("data-max")) st |= 2;
         if (p.hasAttribute("data-overview-live")) st |= 4;
@@ -217,7 +217,7 @@
     if (win.addEventListener) win.addEventListener('resize', invalidate, { passive: true });
     if (win.MutationObserver && doc.documentElement) {
       new win.MutationObserver(invalidate).observe(doc.documentElement, { attributes: true, subtree: true,
-        attributeFilter: ['class', 'data-max', 'data-overview', 'data-overview-live', 'data-docked', 'data-board-free'] });
+        attributeFilter: ['data-max', 'data-overview', 'data-overview-live', 'data-docked', 'data-board-free'] });
     }
     function scrollerCacheLookup(node, overview) {
       if (!scrollerCache || !node || typeof node !== "object") return null;
@@ -235,10 +235,11 @@
       if (cached) return cached.scroller;
       var parents = [], states = [], found = null, speculative = false, hitTerminal = false;
       for (var p = node && node.parentElement; p && p !== doc.body && p !== doc.documentElement; p = p.parentElement) {
+        var state = scrollerAncestorState(p, overview);
         parents.push(p);
-        states.push(scrollerAncestorState(p, overview));
-        if (isDocumentFlowColumn(p)) { found = docScroller(); hitTerminal = true; break; }
-        if (isFastScrollOwner(p, overview)) { found = p; hitTerminal = true; break; }
+        states.push(state);
+        if (state & SCROLLER_DOCUMENT_FLOW) { found = docScroller(); hitTerminal = true; break; }
+        if (state & SCROLLER_FAST) { found = p; hitTerminal = true; break; }
         if (isNonScrollWrapper(p) || isOverviewClippedTopic(p, overview)) continue;
         var oy = overflowYOf(p);
         if (oy === "auto" || oy === "scroll" || oy === "overlay") {
@@ -769,11 +770,12 @@
             if (hit.hitTerminal) hitTerminal = true;
             break;
           }
+          var state = scrollerAncestorState(p, overview);
           chain.push(p);
           parents.push(p);
-          states.push(scrollerAncestorState(p, overview));
-          if (isDocumentFlowColumn(p)) { found = docScroller(); hitTerminal = true; break; }
-          if (isFastScrollOwner(p, overview)) { found = p; hitTerminal = true; break; }
+          states.push(state);
+          if (state & SCROLLER_DOCUMENT_FLOW) { found = docScroller(); hitTerminal = true; break; }
+          if (state & SCROLLER_FAST) { found = p; hitTerminal = true; break; }
           if (isNonScrollWrapper(p) || isOverviewClippedTopic(p, overview)) continue;
           var oy = overflowYOf(p);
           if (oy === "auto" || oy === "scroll" || oy === "overlay") {

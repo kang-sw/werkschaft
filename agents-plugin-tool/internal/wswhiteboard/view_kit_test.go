@@ -72,8 +72,7 @@ var win = {
   removeEventListener: function (t, f) { var l = winOn[t] || [], i = l.indexOf(f); if (i >= 0) l.splice(i, 1); }
 };
 function winFire(t, e) { (winOn[t] || []).slice().forEach(function (f) { f(e || {}); }); }
-var grid = body.add(new El('grid')); grid.mode = 'live'; grid.classList = { contains: function (c) { return c === 'dgrid' || c === grid.mode; } };
-var bcol = grid.add(new El('bcol')); bcol.oy = 'auto'; bcol.scrollHeight = 4000; bcol.clientHeight = 500; bcol.top = 50;
+var bcol = body.add(new El('bcol')); bcol.oy = 'auto'; bcol.scrollHeight = 4000; bcol.clientHeight = 500; bcol.top = 50;
 var board = bcol.add(new El('board'));
 var bpins = body.add(new El('bpins')); bpins.oy = 'auto'; bpins.scrollHeight = 2000; bpins.clientHeight = 400; bpins.top = 60;
 var plain = body.add(new El('plain'));
@@ -449,7 +448,7 @@ box.attrs.style = 'overflow-y:auto'; discover(); check('style change', reads, 5)
 var mutation, options;
 win.MutationObserver = function (cb) { mutation = cb; this.observe = function (node, opt) { check('observer root', node === html, true); options = opt; }; };
 k = viewKit(win); discover();
-check('observer attributes', options, { attributes:true, subtree:true, attributeFilter:['class','data-max','data-overview','data-overview-live','data-docked','data-board-free'] });
+check('observer attributes', options, { attributes:true, subtree:true, attributeFilter:['data-max','data-overview','data-overview-live','data-docked','data-board-free'] });
 mutation(); discover(); check('attribute generation', reads, 7);
 `)
 }
@@ -474,6 +473,8 @@ var bcItem = bc.add(new El('bcItem'));
 instrumentGeom(bcol, 4000, 500);
 var rboard = bcol.add(new El('r-board'));
 var bItem = rboard.add(new El('bItem'));
+var grid = body.add(new El('grid')); grid.mode = 'live'; grid.classList = { contains: function (c) { return c === 'dgrid' || c === grid.mode; } };
+grid.add(bcol);
 
 var k = viewKit(win);
 // 1) Before wbScrollOwner is set, ownsBody(p) is checked before scrollHeight/clientHeight.
@@ -503,7 +504,6 @@ check('fast scroll owners perform zero scrollHeight/clientHeight reads', geomRea
 // actual scroller. The shared cache must follow the live/board transition
 // without probing styles or geometry on either known path.
 grid.mode = 'board';
-k.invalidate();
 styleReads = 0; geomReads = 0;
 snap = k.snapshot();
 check('document-flow board uses document scroller', snap.scroller(bItem) === html, true);
@@ -512,7 +512,6 @@ check('document-flow fast path performs zero getComputedStyle reads', styleReads
 check('document-flow fast path performs zero scrollHeight/clientHeight reads', geomReads, 0);
 
 grid.mode = 'live';
-k.invalidate();
 styleReads = 0; geomReads = 0;
 check('live transition restores bounded column', k.snapshot().scroller(bItem) === bcol, true);
 check('live transition keeps zero fast-path reads', [styleReads, geomReads], [0, 0]);
