@@ -462,19 +462,6 @@
     "261217-feat-isolated-web-research-reporting-channel": {
       "registered_at": "2026-12-17T02:53:08Z"
     },
-    "261217-feat-pi-sdk-openrouter-usage-and-account-integration": {
-      "registered_at": "2026-12-17T00:40:29Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-17T19:15:48Z",
-        "impl": {
-          "branch": "impl/develop/lark-game-sage"
-        }
-      }
-    },
     "261217-feat-three-process-guards-and-standalone-shard-cleanup": {
       "registered_at": "2026-12-17T02:49:30Z"
     },
@@ -505,7 +492,14 @@
       }
     },
     "261218-chore-locks-remote-telemetry-live-copy-i18n": {
-      "registered_at": "2026-12-17T22:13:25Z"
+      "registered_at": "2026-12-17T22:13:25Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-17T22:41:55Z"
+      }
     },
     "261218-refactor-split-dashboard-locks-view-asset": {
       "registered_at": "2026-12-17T22:13:30Z"
