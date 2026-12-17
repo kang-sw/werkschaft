@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: fdeed19d0186af37
 sage-review-completeness-reviewed: fdeed19d0186af37
+completed: 2026-12-18
 ---
 
 # Update Locks Remote Telemetry Copy (`js.lk.tele.jobs.only`) Across All Locales
@@ -73,3 +74,16 @@ Update the `js.lk.tele.jobs.only` value in all 11 locale tables under `agents-pl
   - `go -C agents-plugin-tool test -count=1 ./internal/wsi18n`
   - `go -C agents-plugin-tool test -count=1 ./internal/wsdashboard -run 'TestI18n|TestClientTable|TestLocks'`; the Node helper suite is excluded by this filter and its browser build tag. Run it explicitly with `go -C agents-plugin-tool test -tags browser -count=1 ./internal/wsdashboard -run '^TestFrontendLocksNodeSuite$'` (agents-plugin-tool/internal/wsdashboard/locks_timeline_browser_test.go#L1-L33).
   - Verify all 11 locale JSON files parse cleanly, retain identical key sets, and contain no remaining `"Collected during jobs only"` or equivalent jobs-only phrasing for `js.lk.tele.jobs.only`.
+
+### Result (79e8edf691) - 2026-12-18
+
+Updated `js.lk.tele.jobs.only` in all 11 locale tables (`de`, `en`, `es`, `fr`, `it`, `ja`, `ko`, `pt-BR`, `ru`, `zh-Hans`, `zh-Hant`) to modal-demand wording covering collection while viewing Locks across idle and active jobs, without implying continuous background collection or current host health. Key name `js.lk.tele.jobs.only` and `agents-plugin-tool/internal/wsdashboard/assets/dashboard-locks-view.js` remain unchanged; no stale test literal referenced `"Collected during jobs only"`.
+
+Verification:
+- `go -C agents-plugin-tool test -count=1 ./internal/wsi18n` — PASS
+- `go -C agents-plugin-tool test -count=1 ./internal/wsdashboard -run 'TestI18n|TestClientTable|TestLocks'` — PASS
+- `go -C agents-plugin-tool test -tags browser -count=1 ./internal/wsdashboard -run '^TestFrontendLocksNodeSuite$'` — PASS
+- `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` — exit 0
+- All 11 locale JSON files parse cleanly, share identical key sets (8507 keys each), and contain no remaining `"Collected during jobs only"`.
+
+Review: Lead independent full 4-lens review (review-handler `id:manlyastrologybadgewool`, Mode: full) CLEAR with 0 findings over `6061e7a382114f78597056e34025c48918faa2f1..79e8edf691e7b6acfe00335e2cb3a38e88e794fe` (consolidated findings `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@58c41341/review-paths/ce80e798-01-findings.md`).

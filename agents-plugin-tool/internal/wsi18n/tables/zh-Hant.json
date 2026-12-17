@@ -2474,7 +2474,7 @@
   "js.lk.tele.breakaway.tip": "工作已脫離 JobObject，無法收集各插槽的指標。",
   "js.lk.tele.procs": "{0}個",
   "js.lk.tele.slot.tip": "CPU · 記憶體 · 磁碟 IO：CPU {0} · RAM {1} GiB · {2} · 程序數：{3}",
-  "js.lk.tele.jobs.only": "僅在工作執行時收集",
+  "js.lk.tele.jobs.only": "檢視執行鎖時收集（閒置或工作執行時）",
   "js.lk.tele.hover": "CPU {0}% · 記憶體 {1}% · 磁碟 {2}",
   "js.lk.tele.disconnected": "未連線（無工作）",
   "js.lk.tele.connected_idle": "已連線（無工作）",
