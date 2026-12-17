@@ -25,6 +25,11 @@ func (p *EphemeralPool) finishTurn(callID string, slot *ephemeralSlot, modelUsag
 	if p.onTokenUsage == nil || len(modelUsage) == 0 {
 		return
 	}
+	// Pi usage was already delivered at event granularity; never add a
+	// second per-model aggregate for the same call.
+	if slot.key.harness == BackendPiRPC {
+		return
+	}
 	at := p.now()
 	for model, usage := range modelUsage {
 		p.onTokenUsage(TokenUsageDelta{
@@ -37,6 +42,34 @@ func (p *EphemeralPool) finishTurn(callID string, slot *ephemeralSlot, modelUsag
 			CacheRead:  usage.CacheRead,
 			CacheWrite: usage.CacheWrite,
 		})
+	}
+}
+
+// emitEphemeralPiTokenUsage delivers one Pi event's usage through the pool's
+// callback. It builds identity only from slot metadata so mapper reply/session
+// and project identity cannot leak out of an isolated ephemeral call.
+func (p *EphemeralPool) emitEphemeralPiTokenUsage(slot *ephemeralSlot, d TokenUsageDelta) {
+	if p.onTokenUsage == nil {
+		return
+	}
+	d.ProjectRoot = ""
+	d.ReplyID = ""
+	d.RootReplyID = ""
+	d.AgentID = ""
+	d.ParentID = ""
+	d.Harness = slot.key.harness
+	d.AccountKey = storedAccountSlotID(slot.key.accountSlotID)
+	if strings.TrimSpace(d.Model) == "" {
+		d.Model = slot.key.model
+	}
+	if strings.TrimSpace(d.Provider) == "" {
+		d.Provider = slot.key.provider
+	}
+	if d.At.IsZero() {
+		d.At = p.now()
+	}
+	if norm, ok := normalizeTokenUsageDelta(d); ok {
+		p.onTokenUsage(norm)
 	}
 }
 
@@ -67,6 +100,8 @@ func (p *EphemeralPool) runTurn(ctx context.Context, slot *ephemeralSlot, req Ep
 		}
 	}()
 	proc := slot.proc
+	_, piProcess := proc.(*pirpcProcess)
+	piEvents := piProcess || slot.key.harness == BackendPiRPC
 	var events <-chan Event
 	if twoPhase {
 		// Activity may precede the transport's return. Single-phase calls
@@ -139,7 +174,9 @@ func (p *EphemeralPool) runTurn(ctx context.Context, slot *ephemeralSlot, req Ep
 					usage.CacheRead += norm.CacheRead
 					usage.CacheWrite += norm.CacheWrite
 					hasUsage = true
-					if modelUsage != nil {
+					if piEvents {
+						p.emitEphemeralPiTokenUsage(slot, norm)
+					} else if modelUsage != nil {
 						model := norm.Model
 						if model == "" {
 							model = slot.key.model

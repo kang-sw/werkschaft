@@ -729,6 +729,8 @@ func normalizeTokenUsageDelta(d TokenUsageDelta) (TokenUsageDelta, bool) {
 	if d.CacheWrite < 0 {
 		d.CacheWrite = 0
 	}
+	d.Provider = strings.TrimSpace(d.Provider)
+	d.EventKind = strings.TrimSpace(d.EventKind)
 	d.Harness = strings.TrimSpace(d.Harness)
 	d.AccountKey = strings.TrimSpace(d.AccountKey)
 	d.Model = strings.TrimSpace(d.Model)
@@ -737,10 +739,17 @@ func normalizeTokenUsageDelta(d TokenUsageDelta) (TokenUsageDelta, bool) {
 	d.RootReplyID = strings.TrimSpace(d.RootReplyID)
 	d.AgentID = strings.TrimSpace(d.AgentID)
 	d.ParentID = strings.TrimSpace(d.ParentID)
-	if d.Input == 0 && d.Output == 0 && d.CacheRead == 0 && d.CacheWrite == 0 {
+	if d.Input == 0 && d.Output == 0 && d.CacheRead == 0 && d.CacheWrite == 0 && !hasReportedCost(d.Cost) {
 		return TokenUsageDelta{}, false
 	}
 	return d, true
+}
+
+// hasReportedCost distinguishes a cost-bearing observation (including an
+// explicit zero total) from one that reported no cost fields at all.
+func hasReportedCost(c wsmeta.ReportedCost) bool {
+	return c.Total != nil || c.Input != nil || c.Output != nil || c.CacheRead != nil ||
+		c.CacheWrite != nil || c.TotalFromProvider != nil
 }
 
 // SteerAnswer is how the harness answered a steer command: Refusal is

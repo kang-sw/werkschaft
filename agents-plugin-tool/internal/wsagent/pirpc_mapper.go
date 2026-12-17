@@ -39,6 +39,11 @@ type pirpcEnvelope struct {
 	Messages  []json.RawMessage `json:"messages"`
 	WillRetry bool              `json:"willRetry"`
 	Aborted   bool              `json:"aborted"`
+	// SDK usage stamps applied before output buffering/replay. They keep
+	// identity and original observation time stable across replay.
+	WsUsageID    string `json:"wsUsageID"`
+	WsObservedAt int64  `json:"wsObservedAt"`
+	Timestamp    int64  `json:"timestamp"`
 	// compaction events
 	Reason       string `json:"reason"`
 	ErrorMessage string `json:"errorMessage"`
@@ -90,23 +95,14 @@ type pirpcSessionStatsData struct {
 
 type pirpcMessage struct {
 	Role         string          `json:"role"`
+	ResponseID   string          `json:"responseId"`
 	Provider     string          `json:"provider"`
 	Model        string          `json:"model"`
 	Content      json.RawMessage `json:"content"`
 	Timestamp    int64           `json:"timestamp"`
 	StopReason   string          `json:"stopReason"`
 	ErrorMessage string          `json:"errorMessage"`
-	Usage        *struct {
-		Input       int64 `json:"input"`
-		Output      int64 `json:"output"`
-		CacheRead   int64 `json:"cacheRead"`
-		CacheWrite  int64 `json:"cacheWrite"`
-		TotalTokens int64 `json:"totalTokens"`
-		Cost        *struct {
-			Total             float64 `json:"total"`
-			TotalFromProvider bool    `json:"totalFromProvider"`
-		} `json:"cost"`
-	} `json:"usage"`
+	Usage        *pirpcUsage     `json:"usage"`
 }
 
 // A completed retry supersedes the failed attempt even when a later
@@ -346,7 +342,7 @@ func (m *pirpcMapper) mapPiLine(line []byte, replies lineReplies, seq uint64, ev
 	case "message_update":
 		return m.handleMessageUpdate(ev.AssistantMessageEvent, evidence)
 	case "message_end":
-		return m.handleMessageEnd(ev.Message, replaying, evidence)
+		return m.handleMessageEnd(ev, replaying, evidence)
 	case "tool_execution_start":
 		return m.handleToolStart(ev, now)
 	case "tool_execution_end":
@@ -368,7 +364,7 @@ func (m *pirpcMapper) mapPiLine(line []byte, replies lineReplies, seq uint64, ev
 			Trigger: trigger,
 		}}}
 	case "compaction_end":
-		return m.handleCompactionEnd(ev, replies)
+		return m.handleCompactionEnd(ev, replies, replaying)
 	case "auto_retry_start":
 		return []Event{{Retry: &wslive.Retry{
 			Attempt:    ev.Attempt,
@@ -643,9 +639,9 @@ func (m *pirpcMapper) handleMessageUpdate(raw json.RawMessage, evidence piAbortE
 	return nil
 }
 
-func (m *pirpcMapper) handleMessageEnd(raw json.RawMessage, replaying bool, evidence piAbortEvidence) []Event {
+func (m *pirpcMapper) handleMessageEnd(env pirpcEnvelope, replaying bool, evidence piAbortEvidence) []Event {
 	var msg pirpcMessage
-	if json.Unmarshal(raw, &msg) != nil || msg.Role != "assistant" {
+	if json.Unmarshal(env.Message, &msg) != nil || msg.Role != "assistant" {
 		return nil
 	}
 	var out []Event
@@ -685,18 +681,15 @@ func (m *pirpcMapper) handleMessageEnd(raw json.RawMessage, replaying bool, evid
 		} else if match && m.provider != "openrouter" {
 			m.model = model
 		}
-		var at time.Time
-		if m.now != nil {
-			at = time.UnixMilli(m.now())
+		provider, deltaModel := piUsageIdentity(m.provider, m.model, msg.Provider, msg.Model)
+		wireTime := msg.Timestamp
+		if wireTime == 0 {
+			wireTime = env.Timestamp
 		}
-		td, hasTD := normalizeTokenUsageDelta(TokenUsageDelta{
-			At:         at,
-			Model:      model,
-			Input:      u.Input,
-			Output:     u.Output,
-			CacheRead:  u.CacheRead,
-			CacheWrite: u.CacheWrite,
-		})
+		at := m.piUsageAt(wireTime, env.WsObservedAt, replaying)
+		td, hasTD := normalizeTokenUsageDelta(u.tokenDelta(
+			provider, deltaModel, piUsageEventMessage,
+			piUsageStableEventID(provider, msg.ResponseID, env.WsUsageID), at))
 		total := u.TotalTokens
 		if total == 0 {
 			total = u.Input + u.Output + u.CacheRead + u.CacheWrite
@@ -722,11 +715,7 @@ func (m *pirpcMapper) handleMessageEnd(raw json.RawMessage, replaying bool, evid
 				hit := float64(u.CacheRead) * 100 / float64(denom)
 				ctxUsage.CacheHit = &hit
 			}
-			var usd float64
-			if u.Cost != nil {
-				usd = u.Cost.Total
-			}
-			cost := m.usageCost(u.Input, u.Output, u.CacheRead, u.CacheWrite, usd, u.Cost != nil && u.Cost.TotalFromProvider)
+			cost := m.messageUsageCost(u)
 			ev := Event{Live: &wslive.Event{
 				Kind:    wslive.KindStatus,
 				Context: ctxUsage,
@@ -823,7 +812,7 @@ func (m *pirpcMapper) handleAgentSettled(ev pirpcEnvelope, replies lineReplies, 
 	return out
 }
 
-func (m *pirpcMapper) handleCompactionEnd(ev pirpcEnvelope, replies lineReplies) []Event {
+func (m *pirpcMapper) handleCompactionEnd(ev pirpcEnvelope, replies lineReplies, replaying bool) []Event {
 	trigger := pirpcCompactionTrigger(ev.Reason)
 	phase := wslive.CompactEnd
 	var text string
@@ -831,13 +820,26 @@ func (m *pirpcMapper) handleCompactionEnd(ev pirpcEnvelope, replies lineReplies)
 		phase = wslive.CompactFailed
 		text = strings.TrimSpace(ev.ErrorMessage)
 	}
-	m.requestStats(replies, false)
-	return []Event{{Live: &wslive.Event{
+	out := Event{Live: &wslive.Event{
 		Kind:    wslive.KindCompact,
 		Phase:   phase,
 		Trigger: trigger,
 		Text:    text,
-	}}}
+	}}
+	var result struct {
+		Usage *pirpcUsage `json:"usage"`
+	}
+	if len(ev.Result) > 0 && json.Unmarshal(ev.Result, &result) == nil && result.Usage != nil {
+		provider, model := piUsageIdentity(m.provider, m.model, "", "")
+		at := m.piUsageAt(ev.Timestamp, ev.WsObservedAt, replaying)
+		td, ok := normalizeTokenUsageDelta(result.Usage.tokenDelta(
+			provider, model, piUsageEventCompaction, strings.TrimSpace(ev.WsUsageID), at))
+		if ok {
+			out.TokenUsages = []TokenUsageDelta{td}
+		}
+	}
+	m.requestStats(replies, false)
+	return []Event{out}
 }
 
 func (m *pirpcMapper) requestStats(replies lineReplies, final bool) {
