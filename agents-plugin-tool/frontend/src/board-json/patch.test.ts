@@ -220,6 +220,12 @@ function patcherDocument() {
       },
     }) });
     Object.defineProperty(el, "localName", { configurable: true, get: () => el.tagName.toLowerCase() });
+    Object.defineProperty(el, "outerHTML", { get() {
+      const tag = el.dom.localName;
+      const attributes = Array.from(attrs, ([name, value]) => ` ${name}="${value}"`).join("");
+      const body = el.children.length ? el.children.map(child => child.dom.outerHTML).join("") : el.textContent;
+      return `<${tag}${attributes}>${body}</${tag}>`;
+    } });
     const baseMatches = el.matches.bind(el);
     el.matches = (selector: string): boolean => selector.split(",").some(raw => {
       let s = raw.trim();
@@ -585,6 +591,80 @@ test("partial retry applies safe siblings and latest-only updates for changed an
   assert.equal(conflictBars(originalI1).length, 1);
   assert.equal(conflictBars(originalD1).length, 1);
 });
+
+for (const existing of [true, false]) {
+  test(`protected settlement keeps one item anchor with a ${existing ? "previous" : "new"} history question`, () => {
+    const question = (rev: string) => `<article class="timeline-ask" data-history-item="1"><div class="srow" data-rev="${rev}"${rev === "open" ? "" : ' id="item-1"'}></div></article>`;
+    const f = boardFixture([{ key: "item-1", id: "item-1", html: leafMarkup("item-1", "open") }]);
+    const card = f.byKey.get("item-1")!;
+    f.prev.nodes["item-1"]!.kind = "card";
+    f.prev.items["item-1"]!.class = "policy";
+    setDraft(card.querySelector(".reply-input")!, "unsent");
+    const ask = { kind: "ask" as const, match: 'article.timeline-ask[data-history-item="1"]', ref: "open" };
+    if (existing) {
+      putFragment(f.dict, "open", question("open"));
+      f.prev.nodes["ask:1"] = ask;
+      f.prev.nodes.live!.children!.unshift("ask:1");
+      f.host.insertBefore(parseRoot(f.doc, question("open")), card);
+    }
+
+    const next = structuredClone(f.prev);
+    next.th = "0000000000000002";
+    delete next.nodes["item-1"];
+    next.items = {};
+    next.items_order = [];
+    next.settled_items = [{ id: "item-1", node: "ask:1", class: "policy", status: "answered" }];
+    next.nodes.live!.children = ["ask:1", "ask:10"];
+    if (!existing) {
+      putFragment(f.dict, "row", '<div class="timeline-row"><wb-children></wb-children></div>');
+      next.nodes.row = { kind: "row", ref: "row", match: ".timeline-row", children: next.nodes.live!.children };
+      next.nodes.live!.children = ["row"];
+    }
+    next.nodes["ask:1"] = { ...ask, ref: "settled" };
+    next.nodes["ask:10"] = { kind: "ask", match: 'article.timeline-ask[data-history-item="10"]', ref: "other" };
+    putFragment(f.dict, "settled", question("settled"));
+    putFragment(f.dict, "other", '<article class="timeline-ask" data-history-item="10"><div id="item-10"></div></article>');
+    const opts = { isProtected: defaultIsProtected, wsT: (key: string) => key };
+    const first = patchTopicDOM(f.section.dom, f.prev, next, f.dict, opts);
+    assert.equal(first.status, "deferred");
+    assert.deepEqual(first.conflicts.map(c => c.kind), ["settled"]);
+    assert.equal(f.section.querySelectorAll("#item-1").length, 1);
+    assert.equal(elementById(f.section, "item-1"), card);
+    assert.equal(first.appliedProjection!.nodes["ask:1"]?.ref, existing ? "open" : undefined);
+    const sibling = elementById(f.section, "item-10");
+
+    const latest = structuredClone(next);
+    latest.th = "0000000000000003";
+    latest.nodes["ask:1"]!.ref = "latest";
+    putFragment(f.dict, "latest", question("latest"));
+    const retry = patchTopicDOM(f.section.dom, first.appliedProjection!, latest, f.dict, opts);
+    assert.equal(retry.status, "deferred");
+    assert.equal(retry.mutations, 0);
+    assert.equal(elementById(f.section, "item-10"), sibling);
+    // Reopening before explicit resolution must leave no stale settled question.
+    const reopened = structuredClone(f.prev);
+    reopened.nodes["ask:10"] = next.nodes["ask:10"]!;
+    if (existing) reopened.nodes.live!.children!.push("ask:10");
+    else {
+      reopened.nodes.row = { ...next.nodes.row!, children: ["ask:10"] };
+      reopened.nodes.live!.children!.push("row");
+    }
+    const revert = patchTopicDOM(f.section.dom, retry.appliedProjection!, reopened, f.dict, opts);
+    assert.equal(revert.status, "deferred");
+    assert.equal(f.section.querySelectorAll("#item-1").length, 1);
+    assert.equal(elementById(f.section, "item-1"), card);
+    assert.equal(f.section.querySelector(".srow")?.getAttribute("data-rev"), existing ? "open" : undefined);
+    const release = patchTopicDOM(f.section.dom, revert.appliedProjection!, latest, f.dict, {
+      ...opts, forceKeys: new Set(["item-1"]),
+    });
+    assert.equal(release.status, "patched");
+    assert.equal(release.appliedProjection, latest);
+    assert.equal(f.section.querySelectorAll("#item-1").length, 1);
+    assert.equal(elementById(f.section, "item-1").getAttribute("data-rev"), "latest");
+    assert.equal(elementById(f.section, "item-10"), sibling);
+    assert.equal(f.section.contains(card), false);
+  });
+}
 
 test("partial retry preserves displayed hash and slots across a remote revert", () => {
   const slotHtml = (rev: string) => `

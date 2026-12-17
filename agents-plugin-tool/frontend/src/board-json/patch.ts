@@ -1028,7 +1028,7 @@ export function patchTopicDOM(
   // Group identities can change when their first item disappears. Keep a
   // protected child in its old group and omit it from the new parent until
   // release, otherwise an insertion would duplicate the same live item.
-  const heldMoves = new Set<string>();
+  const heldInsertions = new Set<string>();
   for (const key of Object.keys(prev.items)) {
     const el = located.nodes.get(key);
     if (!el || isForced(key)) continue;
@@ -1039,19 +1039,33 @@ export function patchTopicDOM(
         owner = parents.get(owner);
       }
     }
+    // Settlement transfers item-N from the card to a child of ask:N.
+    // Keep the open question as displayed, or omit a newly arriving one
+    // even when its whole row is assembled in a single insertion.
+    if (!next.nodes[key] && key.startsWith("item-") && el.id === key) {
+      const question = "ask:" + key.slice("item-".length);
+      if (next.nodes[question]?.kind === "ask" && checkProtected(key, el)) {
+        protectedKeys.add(key);
+        if (prev.nodes[question]) protectedKeys.add(question);
+        else heldInsertions.add(question);
+      }
+    }
   }
   for (const [key, node] of Object.entries(next.nodes)) {
     for (const child of node.children ?? []) {
       if (parents.get(child) === key) continue;
       const el = located.nodes.get(child);
-      if (el && checkProtected(child, el)) heldMoves.add(child);
+      if (el && checkProtected(child, el)) heldInsertions.add(child);
     }
   }
-  if (heldMoves.size) {
+  if (heldInsertions.size) {
     const nodes = { ...next.nodes };
+    for (const key of heldInsertions) {
+      if (!prev.nodes[key]) delete nodes[key];
+    }
     for (const [key, node] of Object.entries(nodes)) {
-      if (node.children?.some(child => heldMoves.has(child))) {
-        nodes[key] = { ...node, children: node.children.filter(child => !heldMoves.has(child)) };
+      if (node.children?.some(child => heldInsertions.has(child))) {
+        nodes[key] = { ...node, children: node.children.filter(child => !heldInsertions.has(child)) };
       }
     }
     next = { ...next, nodes };
@@ -1128,7 +1142,7 @@ export function patchTopicDOM(
     // prune non-protected children and keep the shell only if at least one child stays.
     const loc = located.shells.get(key);
     const prevChildren = prevNode.children ?? [];
-    if (!loc && heldMoves.has(key)) {
+    if (!loc && heldInsertions.has(key)) {
       // An unchanged shell was deliberately skipped during lookup.
       deferredSet.add(key);
       cloneNodeSubtreeInto(prev, appliedNodes, key);

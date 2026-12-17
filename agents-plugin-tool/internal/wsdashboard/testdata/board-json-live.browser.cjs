@@ -683,6 +683,10 @@ function focusedHooks() {
 
     await update('settle');
     await page.locator('[data-wb-csr-conflict-kind="settled"]').waitFor({state:'attached'});
+    const heldAnchor=()=>page.evaluate(()=>[
+      document.querySelectorAll('#item-1').length, document.getElementById('item-1')===__identity.card
+    ]);
+    assert.deepEqual(await heldAnchor(),[1,true],'the protected card owns the only item anchor');
     assert.equal(await page.evaluate(()=>window.BoardPopupComposer.shared().getValue()),'unsent IME draft');
     // Blur/compositionend retries must preserve a remaining pressed draft.
     const retries=await page.evaluate(()=>window.__wsBoardJsonStats.retries);
@@ -696,9 +700,15 @@ function focusedHooks() {
     await page.evaluate(()=>document.dispatchEvent(new Event('wb:note-change',{bubbles:true})));
     await page.waitForFunction(n=>window.__wsBoardJsonStats.retries>n,noteRetries);
     await closeDraft(tab,page,'settled');
+    assert.deepEqual(await heldAnchor(),[1,true],'retries preserve the original navigation target');
     const dismissCalls=await page.evaluate(()=>({...window.__jsonTest.calls}));
     await page.locator('.wb-csr-conflict-dismiss').click();
     await page.waitForFunction(()=>!document.querySelector('.wb-csr-conflict') && !window.__jsonTest.state().retry);
+    assert.deepEqual(await page.evaluate(()=>{
+      const question=__identity.section.querySelector('.timeline-ask[data-history-item="1"] .original-question.policy');
+      return [document.querySelectorAll('#item-1').length, document.getElementById('item-1')===question,
+        __identity.card.isConnected];
+    }),[1,true,false],'Discard transfers the unique item anchor to the settled history question');
     assert.equal(await page.evaluate(()=>WsBoardNotes.has('item:'+__identity.card.dataset.id)),false,'Discard clears the saved note');
     for(const name of ['bindCapsuleNotes','applySent','syncChips','syncWbUpdateItems']) {
       assert(await page.evaluate(({name,before})=>(window.__jsonTest.calls[name]||0)>(before[name]||0),{name,before:dismissCalls}),name+' reconciles after synchronous dismissal');
