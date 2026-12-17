@@ -202,6 +202,7 @@ func applyHarnessCostEvents(
 	events []HarnessCostEvent,
 	detailCutoff, dailyCutoff int64,
 	pruneDetail bool,
+	werkPruneBefore int64,
 ) (accepted []string, derivedBuckets []HarnessTokenUsageBucket, derivedDaily []HarnessTokenUsageDaily, derivedTurns []SessionTokenUsageTurn, err error) {
 	var acceptedEvents []HarnessCostEvent
 	if len(events) > 0 {
@@ -242,6 +243,10 @@ func applyHarnessCostEvents(
 	}
 
 	var lateSessionTurns []SessionTokenUsageTurn
+	var werkLifetime []WerkModelUsage
+	var werkBuckets []WerkModelUsageBucket
+	var werkDaily []WerkModelUsageDaily
+	var maxWerkTs int64
 	if len(acceptedEvents) > 0 {
 		detailStmt, e := tx.PrepareContext(driverCtx(ctx), `INSERT INTO harness_cost_events (`+harnessCostEventColumns+`) VALUES (`+harnessCostEventPlaceholders+`)`)
 		if e != nil {
@@ -345,7 +350,81 @@ func applyHarnessCostEvents(
 					derivedTurns = append(derivedTurns, turn)
 				}
 			}
+			if usage, ok := ev.WerkUsage(); ok {
+				werkLifetime = append(werkLifetime, usage)
+				if bucketStart := FloorWerkBucketStart(ev.TsMs); bucketStart > 0 {
+					werkBuckets = append(werkBuckets, WerkModelUsageBucket{
+						BucketStart:      bucketStart,
+						Provider:         usage.Provider,
+						AccountKey:       usage.AccountKey,
+						Model:            usage.Model,
+						Requests:         usage.Requests,
+						InputTokens:      usage.InputTokens,
+						OutputTokens:     usage.OutputTokens,
+						CachedTokens:     usage.CachedTokens,
+						CacheWriteTokens: usage.CacheWriteTokens,
+						ReasoningTokens:  usage.ReasoningTokens,
+						CostUSD:          usage.CostUSD,
+						UpdatedAt:        usage.UpdatedAt,
+					})
+				}
+				if dayStart := FloorUTCDayStart(ev.TsMs); dayStart > 0 && (dailyCutoff <= 0 || dayStart >= dailyCutoff) {
+					werkDaily = append(werkDaily, WerkModelUsageDaily{
+						DayStart:         dayStart,
+						Provider:         usage.Provider,
+						AccountKey:       usage.AccountKey,
+						Model:            usage.Model,
+						ProjectRoot:      strings.TrimSpace(ev.ProjectRoot),
+						Requests:         usage.Requests,
+						InputTokens:      usage.InputTokens,
+						OutputTokens:     usage.OutputTokens,
+						CachedTokens:     usage.CachedTokens,
+						CacheWriteTokens: usage.CacheWriteTokens,
+						ReasoningTokens:  usage.ReasoningTokens,
+						CostUSD:          usage.CostUSD,
+						UpdatedAt:        usage.UpdatedAt,
+					})
+				}
+				if ev.TsMs > maxWerkTs {
+					maxWerkTs = ev.TsMs
+				}
+			}
 		}
+	}
+
+	werkCutoff := werkPruneBefore
+	if werkCutoff <= 0 && len(werkLifetime) > 0 {
+		var existingMax int64
+		if e := tx.QueryRowContext(driverCtx(ctx), `SELECT COALESCE(MAX(bucket_start),0) FROM werk_model_usage_buckets`).Scan(&existingMax); e != nil {
+			return nil, nil, nil, nil, e
+		}
+		if existingMax > maxWerkTs {
+			maxWerkTs = existingMax
+		}
+	}
+	if werkCutoff <= 0 && maxWerkTs > WerkUsageRetentionMs {
+		werkCutoff = FloorWerkBucketStart(maxWerkTs - WerkUsageRetentionMs)
+	}
+	if werkCutoff > 0 && len(werkBuckets) > 0 {
+		kept := werkBuckets[:0]
+		for _, b := range werkBuckets {
+			if b.BucketStart >= werkCutoff {
+				kept = append(kept, b)
+			}
+		}
+		werkBuckets = kept
+	}
+	if err := upsertWerkModelUsageTx(ctx, tx, werkLifetime); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	if err := upsertWerkModelUsageBucketsTx(ctx, tx, werkBuckets); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	if err := addWerkModelUsageDaily(ctx, tx, werkDaily); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	if err := pruneWerkModelUsageBucketsTx(ctx, tx, werkCutoff); err != nil {
+		return nil, nil, nil, nil, err
 	}
 
 	if len(lateSessionTurns) > 0 {

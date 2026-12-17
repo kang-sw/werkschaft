@@ -50,6 +50,11 @@ type HarnessTokenUsageFlush struct {
 	Workspaces           []UsageProjectWorkspace
 	SessionTurns         []SessionTokenUsageTurn
 	SessionPruneBeforeMs int64 // >0: fold then delete non-carry rows older than this.
+	// WerkPruneBeforeMs, when >0, is an explicit legacy 14-day cutoff for
+	// derived Werk compatibility buckets. Zero derives the cutoff from the
+	// latest accepted event's original time so historical fixture reloads do
+	// not depend on wall-clock now.
+	WerkPruneBeforeMs int64
 }
 
 func sanitizeSessionTokenUsageTurns(turns []SessionTokenUsageTurn) []SessionTokenUsageTurn {
