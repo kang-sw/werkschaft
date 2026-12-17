@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -282,6 +284,107 @@ func TestLockRemoteControllerEmptySyncNotice(t *testing.T) {
 					t.Fatalf("got=%v want=%v stderr=%q", got, tc.want, buf.String())
 				}
 			})
+		}
+	})
+}
+
+func TestLockRemoteControllerProtocolGuardMixedVersion(t *testing.T) {
+	if wslockremote.ProtocolVersion != 1 {
+		t.Fatalf("ProtocolVersion=%d want 1", wslockremote.ProtocolVersion)
+	}
+	var oldStart wslockremote.Control
+	if err := json.Unmarshal([]byte(`{"type":"start","guard_processes":["inspect*","*","["]}`), &oldStart); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(oldStart.GuardProcesses, []string{"inspect*", "*", "["}) || oldStart.GuardProcessGlobs != nil {
+		t.Fatalf("old start decoded=%+v", oldStart)
+	}
+	for _, raw := range []string{
+		`{"type":"start","guard_process_globs":null}`,
+		`{"type":"start","guard_process_globs":"app-*"}`,
+		`{"type":"start","guard_process_globs":{}}`,
+		`{"type":"start","guard_process_globs":[null]}`,
+		`{"type":"start","guard_process_globs":[7]}`,
+	} {
+		var c wslockremote.Control
+		if err := json.Unmarshal([]byte(raw), &c); err == nil {
+			t.Fatalf("accepted invalid guard_process_globs %s", raw)
+		}
+	}
+	for _, globs := range [][]string{nil, {}} {
+		raw, err := json.Marshal(wslockremote.Control{Type: wslockremote.ControlStart, GuardProcesses: []string{"inspect*", "*", "["}, GuardProcessGlobs: globs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), "guard_process_globs") {
+			t.Fatalf("empty globs encoded: %s", raw)
+		}
+	}
+	t.Run("old worker refuses explicit globs before start", func(t *testing.T) {
+		f := newControllerFixture(t)
+		f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: f.self, SyncDriver: wslockremote.SyncDriverNone, GuardProcessGlobs: []string{"app-*"}}})
+		opts := f.opts
+		opts.Env = remoteTestEnv(f, "native-exit", "LOCK_REMOTE_TEST_CODE=0", "LOCK_REMOTE_TEST_FEATURES="+wslockremote.FeatureGuard)
+		sentStart := false
+		a := f.start(t, opts, lockRemoteControllerDeps{SendControl: func(c *wslockremote.Conn, m wslockremote.Control) error {
+			if m.Type == wslockremote.ControlStart {
+				sentStart = true
+			}
+			return c.SendControl(m)
+		}})
+		a.wait(t, 3)
+		if stderr := a.stderr.String(); sentStart || !strings.Contains(stderr, wslockremote.FeatureGuardWildcards) || !strings.Contains(stderr, "upgrade remote_bin_path") {
+			t.Fatalf("sent=%v stderr=%s", sentStart, stderr)
+		}
+	})
+	t.Run("old worker keeps literal metacharacters and omits globs", func(t *testing.T) {
+		f := newControllerFixture(t)
+		literals := []string{"inspect*", "*", "["}
+		f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: f.self, SyncDriver: wslockremote.SyncDriverNone, GuardProcesses: literals}})
+		opts := f.opts
+		opts.Env = remoteTestEnv(f, "native-exit", "LOCK_REMOTE_TEST_CODE=0", "LOCK_REMOTE_TEST_FEATURES="+wslockremote.FeatureGuard)
+		var startRaw []byte
+		a := f.start(t, opts, lockRemoteControllerDeps{SendControl: func(c *wslockremote.Conn, m wslockremote.Control) error {
+			if m.Type == wslockremote.ControlStart {
+				startRaw, _ = json.Marshal(m)
+			}
+			return c.SendControl(m)
+		}})
+		a.wait(t, 0)
+		if startRaw == nil {
+			t.Fatal("start was not sent")
+		}
+		var start wslockremote.Control
+		if err := json.Unmarshal(startRaw, &start); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(start.GuardProcesses, literals) || len(start.GuardProcessGlobs) != 0 || strings.Contains(string(startRaw), "guard_process_globs") {
+			t.Fatalf("start=%+v raw=%s", start, startRaw)
+		}
+	})
+	t.Run("both tokens propagate globs", func(t *testing.T) {
+		f := newControllerFixture(t)
+		globs := []string{"app-*", "TOOL-?.EXE"}
+		f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: f.self, SyncDriver: wslockremote.SyncDriverNone, GuardProcessGlobs: globs}})
+		opts := f.opts
+		opts.Env = remoteTestEnv(f, "native-exit", "LOCK_REMOTE_TEST_CODE=0", "LOCK_REMOTE_TEST_FEATURES="+wslockremote.FeatureGuard+","+wslockremote.FeatureGuardWildcards)
+		var startRaw []byte
+		a := f.start(t, opts, lockRemoteControllerDeps{SendControl: func(c *wslockremote.Conn, m wslockremote.Control) error {
+			if m.Type == wslockremote.ControlStart {
+				startRaw, _ = json.Marshal(m)
+			}
+			return c.SendControl(m)
+		}})
+		a.wait(t, 0)
+		if startRaw == nil {
+			t.Fatal("start was not sent")
+		}
+		var start wslockremote.Control
+		if err := json.Unmarshal(startRaw, &start); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(start.GuardProcessGlobs, globs) || !strings.Contains(string(startRaw), `"guard_process_globs":["app-*","TOOL-?.EXE"]`) {
+			t.Fatalf("start=%+v raw=%s", start, startRaw)
 		}
 	})
 }
