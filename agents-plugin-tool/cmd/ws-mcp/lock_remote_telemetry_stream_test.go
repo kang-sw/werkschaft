@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslockremote"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -37,7 +38,7 @@ func TestLockRemoteTelemetryStreamFramesAndCancellation(t *testing.T) {
 	frames := make(chan wslockremote.TelemetryFrame, 4)
 	var streamErr error
 	go func() {
-		streamErr = streamRemoteTelemetry(ctx, "build", func(frame wslockremote.TelemetryFrame) { frames <- frame }, f.opts.Remote)
+		streamErr = streamRemoteTelemetry(ctx, "build", wsdashboard.LockTelemetryCallbacks{Frame: func(frame wslockremote.TelemetryFrame) { frames <- frame }}, f.opts.Remote)
 		close(done)
 	}()
 	t.Cleanup(func() {
@@ -110,9 +111,9 @@ func TestLockRemoteTelemetryStreamUnsupported(t *testing.T) {
 			} else {
 				t.Setenv("LOCK_CONTROLLER_PROTOCOL", "old-worker-no-wave2a")
 			}
-			err := streamRemoteTelemetry(context.Background(), "build", func(wslockremote.TelemetryFrame) {
+			err := streamRemoteTelemetry(context.Background(), "build", wsdashboard.LockTelemetryCallbacks{Frame: func(wslockremote.TelemetryFrame) {
 				t.Error("unsupported stream delivered a frame")
-			}, f.opts.Remote)
+			}}, f.opts.Remote)
 			if !errors.Is(err, wslockremote.ErrRemoteTelemetryUnsupported) {
 				t.Fatal(err)
 			}
@@ -128,7 +129,7 @@ func TestLockRemoteTelemetryStreamUnknownProfile(t *testing.T) {
 	f := telemetryStreamFixture(t)
 	link := &hostedExecLink{}
 	for _, profile := range []string{"missing", "", "local", "../unsafe"} {
-		err := link.StreamRemoteTelemetry(context.Background(), profile, func(wslockremote.TelemetryFrame) {})
+		err := link.StreamRemoteTelemetry(context.Background(), profile, wsdashboard.LockTelemetryCallbacks{Frame: func(wslockremote.TelemetryFrame) {}})
 		if err == nil {
 			t.Fatalf("accepted %q", profile)
 		}
@@ -204,10 +205,10 @@ func TestLockRemoteTelemetryStreamBootstrapRetry(t *testing.T) {
 	t.Setenv("LOCK_CONTROLLER_FAKE_SFTP", "1")
 	t.Setenv("LOCK_CONTROLLER_UPLOAD", upload)
 	count := 0
-	err = streamRemoteTelemetry(ctx, "build", func(wslockremote.TelemetryFrame) {
+	err = streamRemoteTelemetry(ctx, "build", wsdashboard.LockTelemetryCallbacks{Frame: func(wslockremote.TelemetryFrame) {
 		count++
 		cancel()
-	}, remote)
+	}}, remote)
 	if !errors.Is(err, context.Canceled) || count == 0 {
 		t.Fatalf("frames=%d err=%v", count, err)
 	}
@@ -261,7 +262,7 @@ func TestTelemetryWindowsCachedBinary(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			count := 0
-			err := streamRemoteTelemetry(ctx, "build", func(wslockremote.TelemetryFrame) { count++; cancel() }, remote)
+			err := streamRemoteTelemetry(ctx, "build", wsdashboard.LockTelemetryCallbacks{Frame: func(wslockremote.TelemetryFrame) { count++; cancel() }}, remote)
 			if !errors.Is(err, context.Canceled) || count == 0 {
 				t.Fatalf("frames=%d err=%v", count, err)
 			}
@@ -320,7 +321,7 @@ func TestLockRemoteTelemetryStreamIdentityFingerprint(t *testing.T) {
 			done := make(chan struct{})
 			var streamErr error
 			go func() {
-				_, streamErr = attemptRemoteTelemetry(ctx, profile, opts, func(frame wslockremote.TelemetryFrame) { frames <- frame })
+				_, streamErr = attemptRemoteTelemetry(ctx, profile, opts, wsdashboard.LockTelemetryCallbacks{Frame: func(frame wslockremote.TelemetryFrame) { frames <- frame }})
 				close(done)
 			}()
 			t.Cleanup(func() { cancel(); wstestutil.WaitSignal(t, "identity stream joined", done) })

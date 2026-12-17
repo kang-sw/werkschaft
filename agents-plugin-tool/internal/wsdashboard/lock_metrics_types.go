@@ -103,8 +103,8 @@ type LockTelemetryCallbacks struct {
 
 // LockTelemetryStreamer is an optional LockService capability. It runs one
 // remote telemetry stream for profile until ctx ends or the stream fails,
-// calling frame for each frame received, and returns why the stream ended.
+// calling callbacks for each event received, and returns why the stream ended.
 // Cancelling ctx must terminate the transport child before it returns.
 type LockTelemetryStreamer interface {
-	StreamRemoteTelemetry(ctx context.Context, profile string, frame func(wslockremote.TelemetryFrame)) error
+	StreamRemoteTelemetry(ctx context.Context, profile string, callbacks LockTelemetryCallbacks) error
 }

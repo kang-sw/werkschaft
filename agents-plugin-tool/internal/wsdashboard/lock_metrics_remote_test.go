@@ -98,6 +98,7 @@ type remoteMetricsFrame struct {
 }
 type remoteMetricsCall struct {
 	profile   string
+	hello     func(fingerprint, queueID string, lanes map[string]wslockremote.DeclaredLane)
 	callback  func(wslockremote.TelemetryFrame)
 	ctx       context.Context
 	frames    chan remoteMetricsFrame
@@ -117,8 +118,8 @@ type remoteMetricsService struct {
 func newRemoteMetricsService() *remoteMetricsService {
 	return &remoteMetricsService{starts: make(chan *remoteMetricsCall, 100)}
 }
-func (s *remoteMetricsService) StreamRemoteTelemetry(ctx context.Context, profile string, frame func(wslockremote.TelemetryFrame)) error {
-	call := &remoteMetricsCall{callback: frame, profile: profile, ctx: ctx, frames: make(chan remoteMetricsFrame), fail: make(chan error, 1),
+func (s *remoteMetricsService) StreamRemoteTelemetry(ctx context.Context, profile string, callbacks LockTelemetryCallbacks) error {
+	call := &remoteMetricsCall{hello: callbacks.Hello, callback: callbacks.Frame, profile: profile, ctx: ctx, frames: make(chan remoteMetricsFrame), fail: make(chan error, 1),
 		cancelled: make(chan struct{}), done: make(chan struct{}), release: make(chan struct{})}
 	s.mu.Lock()
 	s.total++
@@ -144,7 +145,7 @@ func (s *remoteMetricsService) StreamRemoteTelemetry(ctx context.Context, profil
 		case err := <-call.fail:
 			return err
 		case f := <-call.frames:
-			frame(f.frame)
+			callbacks.Frame(f.frame)
 			close(f.ack)
 		}
 	}

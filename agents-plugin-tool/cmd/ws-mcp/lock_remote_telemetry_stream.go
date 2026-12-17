@@ -17,11 +17,11 @@ import (
 var _ wsdashboard.LockTelemetryStreamer = (*hostedExecLink)(nil)
 
 // StreamRemoteTelemetry owns one SSH child until cancellation or stream loss.
-func (l *hostedExecLink) StreamRemoteTelemetry(ctx context.Context, profile string, frame func(wslockremote.TelemetryFrame)) error {
-	return streamRemoteTelemetry(ctx, profile, frame, lockRemoteOptions{})
+func (l *hostedExecLink) StreamRemoteTelemetry(ctx context.Context, profile string, callbacks wsdashboard.LockTelemetryCallbacks) error {
+	return streamRemoteTelemetry(ctx, profile, callbacks, lockRemoteOptions{})
 }
 
-func streamRemoteTelemetry(ctx context.Context, name string, frame func(wslockremote.TelemetryFrame), remote lockRemoteOptions, rts ...*lockRuntime) error {
+func streamRemoteTelemetry(ctx context.Context, name string, callbacks wsdashboard.LockTelemetryCallbacks, remote lockRemoteOptions, rts ...*lockRuntime) error {
 	rt := selectLockRuntime(rts...)
 	if err := wslockremote.ValidateProfileName(name); err != nil {
 		return err
@@ -47,7 +47,7 @@ func streamRemoteTelemetry(ctx context.Context, name string, frame func(wslockre
 	opts.Remote.Binary = bin
 	needsBootstrap := prepareLockRemoteAttemptBinary(p, &opts.Remote, rt)
 	if !needsBootstrap {
-		miss, err := attemptRemoteTelemetry(ctx, p, opts, frame)
+		miss, err := attemptRemoteTelemetry(ctx, p, opts, callbacks)
 		if !miss || ctx.Err() != nil {
 			return err
 		}
@@ -57,7 +57,7 @@ func streamRemoteTelemetry(ctx context.Context, name string, frame func(wslockre
 	if err = bootstrapLockRemote(ctx, &opts, p); err != nil {
 		return err
 	}
-	_, err = attemptRemoteTelemetry(ctx, p, opts, frame)
+	_, err = attemptRemoteTelemetry(ctx, p, opts, callbacks)
 	return err
 }
 
@@ -77,7 +77,7 @@ func remoteTelemetryHello(p wslockremote.Profile, opts lockControllerOptions, he
 	return false, nil
 }
 
-func attemptRemoteTelemetry(ctx context.Context, p wslockremote.Profile, opts lockControllerOptions, frame func(wslockremote.TelemetryFrame)) (miss bool, err error) {
+func attemptRemoteTelemetry(ctx context.Context, p wslockremote.Profile, opts lockControllerOptions, callbacks wsdashboard.LockTelemetryCallbacks) (miss bool, err error) {
 	childCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	nonce, err := wslockremote.NewNonce()
@@ -154,6 +154,9 @@ func attemptRemoteTelemetry(ctx context.Context, p wslockremote.Profile, opts lo
 		return miss, err
 	}
 	fingerprint := p.IdentityFingerprint()
+	if callbacks.Hello != nil && hello.QueueID != "" {
+		callbacks.Hello(fingerprint, hello.QueueID, hello.DeclaredLanes)
+	}
 	for {
 		m, e := receive()
 		if e != nil {
@@ -161,7 +164,7 @@ func attemptRemoteTelemetry(ctx context.Context, p wslockremote.Profile, opts lo
 		}
 		if m.Type == wslockremote.ControlTelemetry && m.Telemetry != nil {
 			m.Telemetry.ProfileFingerprint = fingerprint
-			frame(*m.Telemetry)
+			callbacks.Frame(*m.Telemetry)
 		}
 	}
 }
