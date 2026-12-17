@@ -45,14 +45,16 @@ func (d *Daemon) handleAccountPiOpenRouterRecheck(w http.ResponseWriter, r *http
 			!errors.Is(err, context.DeadlineExceeded) {
 			piSlotProviders.invalidate(dir)
 		}
-		d.accountChanged()
+		d.refreshAccountView()
 		piOpenRouterRecheckError(w, err)
 		return
 	}
 	if summary == nil {
 		summary = &wscred.PiOpenRouterSummary{Verification: openRouterVerificationUnverified}
 	}
-	d.accountChanged()
+	// Recheck verifies existing credentials without mutating them, so refresh
+	// account views without invalidating warm workers.
+	d.refreshAccountView()
 	writeJSON(w, http.StatusOK, piOpenRouterRecheckResponse{SlotID: slotID, OpenRouter: summary})
 }
 

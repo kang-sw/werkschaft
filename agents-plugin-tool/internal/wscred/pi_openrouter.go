@@ -30,6 +30,16 @@ func readPiOpenRouterLiteralKey(dir string) (string, error) {
 	if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
 		return "", errors.New("parse pi auth.json: invalid credential file")
 	}
+	return piOpenRouterLiteralKeyFromDoc(doc)
+}
+
+// piOpenRouterLiteralKeyFromDoc extracts only the literal OpenRouter api_key
+// from an already-decoded auth.json document. It shares the literal-key rules
+// with readPiOpenRouterLiteralKey without opening the credential file again.
+func piOpenRouterLiteralKeyFromDoc(doc map[string]json.RawMessage) (string, error) {
+	if doc == nil {
+		return "", errors.New("parse pi auth.json: invalid credential file")
+	}
 	rawEntry, ok := doc["openrouter"]
 	if !ok || len(rawEntry) == 0 || string(rawEntry) == "null" {
 		return "", nil

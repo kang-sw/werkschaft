@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -239,16 +241,54 @@ func openRouterSlotByFP(wire openRouterRailWire, fp string) (openRouterKeySlot, 
 	return openRouterKeySlot{}, false
 }
 
-func (f *openRouterTestFixture) refreshAndWait(t *testing.T, slots int, sharedCalls, piCalls int) openRouterRailWire {
+type openRouterSlotWant struct {
+	fp         string
+	shared     bool
+	piSlots    []string
+	balance    *float64
+	remaining  *float64
+	restricted bool
+	status     string
+}
+
+func openRouterFloatMatches(got, want *float64) bool {
+	if got == nil || want == nil {
+		return got == nil && want == nil
+	}
+	return *got == *want
+}
+
+func (f *openRouterTestFixture) refreshAndWait(t *testing.T, wants []openRouterSlotWant, sharedCalls, piCalls int) openRouterRailWire {
 	t.Helper()
 	f.d.refreshPiOpenRouterWithRefresh(true)
 	var last openRouterRailWire
-	wstestutil.Wait(t, "keyed OpenRouter slots and probes", func() (bool, string) {
+	wstestutil.Wait(t, "expected keyed OpenRouter slot states", func() (bool, string) {
 		wire, _, _ := f.rail("")
 		last = wire
 		sc, pc, _ := f.store.calls()
-		ok := len(wire.OpenRouterSlots) == slots && sc >= sharedCalls && pc >= piCalls
-		return ok, "waiting for slots/probes"
+		if len(wire.OpenRouterSlots) != len(wants) {
+			return false, fmt.Sprintf("slots=%d want=%d", len(wire.OpenRouterSlots), len(wants))
+		}
+		if sc < sharedCalls || pc < piCalls {
+			return false, fmt.Sprintf("probes shared=%d/%d pi=%d/%d", sc, sharedCalls, pc, piCalls)
+		}
+		for _, want := range wants {
+			slot, ok := openRouterSlotByFP(wire, want.fp)
+			if !ok {
+				return false, "expected keyed slot missing"
+			}
+			if slot.Shared != want.shared || !slices.Equal(slot.PiSlots, want.piSlots) {
+				return false, fmt.Sprintf("slot identity mismatch: shared=%t piSlots=%v", slot.Shared, slot.PiSlots)
+			}
+			entry := slot.Entry
+			if entry.Status != want.status || entry.OpenRouter == nil ||
+				entry.OpenRouter.CreditsRestricted != want.restricted ||
+				!openRouterFloatMatches(entry.OpenRouter.Balance, want.balance) ||
+				!openRouterFloatMatches(entry.OpenRouter.LimitRemaining, want.remaining) {
+				return false, fmt.Sprintf("slot state pending: status=%q openrouter=%+v", entry.Status, entry.OpenRouter)
+			}
+		}
+		return true, ""
 	})
 	return last
 }
@@ -266,7 +306,9 @@ func TestOpenRouterProbeSharedOnlyAndPiOnlyIdentity(t *testing.T) {
 			}
 			return openRouterProbeSnapshot(asOf, 100, 22.5, 37.5), nil
 		})
-		wire := f.refreshAndWait(t, 1, 1, 0)
+		wire := f.refreshAndWait(t, []openRouterSlotWant{{
+			fp: fp, shared: true, balance: openRouterFloat(77.5), remaining: openRouterFloat(37.5),
+		}}, 1, 0)
 		slot, ok := openRouterSlotByFP(wire, fp)
 		if !ok || !slot.Shared || len(slot.PiSlots) != 0 || slot.ID == fp {
 			t.Fatalf("shared-only slot = %+v, ok=%v", slot, ok)
@@ -304,7 +346,9 @@ func TestOpenRouterProbeSharedOnlyAndPiOnlyIdentity(t *testing.T) {
 			}
 			return openRouterProbeSnapshot(asOf, 50, 10, 7), nil
 		})
-		wire := f.refreshAndWait(t, 1, 0, 1)
+		wire := f.refreshAndWait(t, []openRouterSlotWant{{
+			fp: fp, piSlots: []string{"work"}, balance: openRouterFloat(40), remaining: openRouterFloat(7),
+		}}, 0, 1)
 		slot, ok := openRouterSlotByFP(wire, fp)
 		if !ok || slot.Shared || len(slot.PiSlots) != 1 || slot.PiSlots[0] != "work" {
 			t.Fatalf("pi-only slot = %+v, ok=%v", slot, ok)
@@ -342,7 +386,10 @@ func TestOpenRouterProbeDedupActiveSwitchAndRestrictedRejected(t *testing.T) {
 			}
 			return openRouterProbeSnapshot(asOf, 60, 5, 12), nil
 		})
-		wire := f.refreshAndWait(t, 2, 1, 1)
+		wire := f.refreshAndWait(t, []openRouterSlotWant{
+			{fp: fpShared, shared: true, piSlots: []string{"p1", "p2"}, balance: openRouterFloat(80), remaining: openRouterFloat(30)},
+			{fp: fpOther, piSlots: []string{"p3"}, balance: openRouterFloat(55), remaining: openRouterFloat(12)},
+		}, 1, 1)
 		sharedSlot, ok := openRouterSlotByFP(wire, fpShared)
 		if !ok || !sharedSlot.Shared || len(sharedSlot.PiSlots) != 2 ||
 			sharedSlot.PiSlots[0] != "p1" || sharedSlot.PiSlots[1] != "p2" ||
@@ -404,7 +451,10 @@ func TestOpenRouterProbeDedupActiveSwitchAndRestrictedRejected(t *testing.T) {
 		f.store.setPiFn(func(context.Context, string, string) (wscred.OpenRouterUsageSnapshot, error) {
 			return wscred.OpenRouterUsageSnapshot{AsOf: asOf}, wscred.ErrOpenRouterKeyRejected
 		})
-		wire := f.refreshAndWait(t, 2, 1, 1)
+		wire := f.refreshAndWait(t, []openRouterSlotWant{
+			{fp: fpShared, shared: true, remaining: openRouterFloat(9), restricted: true},
+			{fp: fpRejected, piSlots: []string{"rej"}, status: "key rejected"},
+		}, 1, 1)
 		sharedSlot, _ := openRouterSlotByFP(wire, fpShared)
 		if sharedSlot.Entry.OpenRouter == nil || sharedSlot.Entry.OpenRouter.Balance != nil ||
 			!sharedSlot.Entry.OpenRouter.CreditsRestricted ||
@@ -455,7 +505,9 @@ func TestOpenRouterProbeDebounceAndDelayedPiRotation(t *testing.T) {
 		}
 		return openRouterProbeSnapshot(f.clock.Load(), 80, 25, 5), nil
 	})
-	f.refreshAndWait(t, 1, 0, 1)
+	f.refreshAndWait(t, []openRouterSlotWant{{
+		fp: fp1, piSlots: []string{"a"}, balance: openRouterFloat(90), remaining: openRouterFloat(20),
+	}}, 0, 1)
 
 	f.clock.Add(int64(time.Minute))
 	f.s.refreshOpenRouter()
@@ -544,7 +596,9 @@ func TestOpenRouterProbeStaleCoalescedRecheckAndSharedMirrorRotation(t *testing.
 		f.store.setPiFn(func(context.Context, string, string) (wscred.OpenRouterUsageSnapshot, error) {
 			return wscred.OpenRouterUsageSnapshot{}, errors.New("unexpected Pi probe")
 		})
-		f.refreshAndWait(t, 1, 1, 0)
+		f.refreshAndWait(t, []openRouterSlotWant{{
+			fp: fp1, shared: true, piSlots: []string{"a"}, balance: openRouterFloat(80), remaining: openRouterFloat(30),
+		}}, 1, 0)
 		wstestutil.Wait(t, "initial unified slot includes Pi slot A", func() (bool, string) {
 			wire, _, _ := f.rail("")
 			slot, ok := openRouterSlotByFP(wire, fp1)
@@ -615,7 +669,9 @@ func TestOpenRouterProbeStaleCoalescedRecheckAndSharedMirrorRotation(t *testing.
 		f.store.setPiFn(func(context.Context, string, string) (wscred.OpenRouterUsageSnapshot, error) {
 			return wscred.OpenRouterUsageSnapshot{}, errors.New("unexpected Pi probe")
 		})
-		f.refreshAndWait(t, 1, 1, 0)
+		f.refreshAndWait(t, []openRouterSlotWant{{
+			fp: fpShared, shared: true, piSlots: []string{"a"}, balance: openRouterFloat(80), remaining: openRouterFloat(30),
+		}}, 1, 0)
 		// Capture shared legacy bucket from the shared probe.
 		f.s.mu.Lock()
 		beforeLegacy := map[int64]float64{}
@@ -937,7 +993,9 @@ func TestOpenRouterProbeEpochInvalidationAndWarmDiscoveryThrottle(t *testing.T) 
 	f.store.setPiFn(func(_ context.Context, _ string, expected string) (wscred.OpenRouterUsageSnapshot, error) {
 		return openRouterProbeSnapshot(f.clock.Load(), 90, 10, 20), nil
 	})
-	wire := f.refreshAndWait(t, 1, 0, 1)
+	wire := f.refreshAndWait(t, []openRouterSlotWant{{
+		fp: fp1, piSlots: []string{"a"}, balance: openRouterFloat(80), remaining: openRouterFloat(20),
+	}}, 0, 1)
 	if _, ok := openRouterSlotByFP(wire, fp1); !ok {
 		t.Fatalf("initial warm fixture missing fp1: %+v", wire.OpenRouterSlots)
 	}

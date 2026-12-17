@@ -13,12 +13,20 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 const (
 	openRouterIdentityFixtureKeyA = "fixture-openrouter-key-alpha"
 	openRouterIdentityFixtureKeyB = "fixture-openrouter-key-beta"
 )
+
+func redactOpenRouterIdentitySecrets(text string) string {
+	for _, secret := range []string{openRouterIdentityFixtureKeyA, openRouterIdentityFixtureKeyB} {
+		text = strings.ReplaceAll(text, secret, "[redacted]")
+	}
+	return text
+}
 
 func openRouterIdentityStream(id string, input, output int) string {
 	item := `{"type":"message","id":"msg_` + id + `","role":"assistant","content":[{"type":"output_text","text":"ok"}]}`
@@ -55,11 +63,11 @@ func TestRespondOpenRouterFingerprintActualTokenRotation(t *testing.T) {
 	req := Request{Model: "deepseek/deepseek-v4.1-flash-1214"}
 	first, err := client.Respond(context.Background(), req, StreamHandler{})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(redactOpenRouterIdentitySecrets(err.Error()))
 	}
 	second, err := client.Respond(context.Background(), req, StreamHandler{})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(redactOpenRouterIdentitySecrets(err.Error()))
 	}
 	fpA := wscred.OpenRouterFingerprint(openRouterIdentityFixtureKeyA)
 	fpB := wscred.OpenRouterFingerprint(openRouterIdentityFixtureKeyB)
@@ -77,19 +85,21 @@ func TestRespondOpenRouterFingerprintActualTokenRotation(t *testing.T) {
 	gotAuths := append([]string(nil), auths...)
 	mu.Unlock()
 	if len(gotAuths) != 2 || gotAuths[0] != "Bearer "+openRouterIdentityFixtureKeyA || gotAuths[1] != "Bearer "+openRouterIdentityFixtureKeyB {
-		t.Fatalf("sent authorizations = %v", gotAuths)
+		t.Fatalf("sent authorizations = %s", redactOpenRouterIdentitySecrets(strings.Join(gotAuths, ", ")))
 	}
 	for _, resp := range []*Response{first, second} {
 		raw, err := json.Marshal(resp)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, banned := range []string{
-			openRouterIdentityFixtureKeyA, openRouterIdentityFixtureKeyB,
-			"OpenRouterFingerprint", "openrouter_fingerprint",
+		for _, banned := range []struct{ name, value string }{
+			{"fixture key alpha", openRouterIdentityFixtureKeyA},
+			{"fixture key beta", openRouterIdentityFixtureKeyB},
+			{"response field", "OpenRouterFingerprint"},
+			{"wire field", "openrouter_fingerprint"},
 		} {
-			if strings.Contains(string(raw), banned) {
-				t.Fatalf("serialized response leaks %q: %s", banned, raw)
+			if strings.Contains(string(raw), banned.value) {
+				t.Fatalf("serialized response leaks %s: %s", banned.name, redactOpenRouterIdentitySecrets(string(raw)))
 			}
 		}
 	}
@@ -109,7 +119,7 @@ func TestRespondOpenRouterFingerprintTrimsToken(t *testing.T) {
 	}
 	resp, err := client.Respond(context.Background(), Request{Model: "deepseek/deepseek-v4.1-flash-1214"}, StreamHandler{})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(redactOpenRouterIdentitySecrets(err.Error()))
 	}
 	if resp.OpenRouterFingerprint != wscred.OpenRouterFingerprint(openRouterIdentityFixtureKeyA) {
 		t.Fatalf("trimmed token fingerprint = %q", resp.OpenRouterFingerprint)
@@ -134,7 +144,7 @@ func TestRespondOpenRouterFingerprintOnlyForOpenRouter(t *testing.T) {
 		}
 		resp, err := client.Respond(context.Background(), Request{Model: "gpt-5.4"}, StreamHandler{})
 		if err != nil {
-			t.Fatal(err)
+			t.Fatal(redactOpenRouterIdentitySecrets(err.Error()))
 		}
 		if resp.OpenRouterFingerprint != "" {
 			t.Fatalf("provider %q carried OpenRouter fingerprint %q", provider, resp.OpenRouterFingerprint)
@@ -172,14 +182,14 @@ func TestRespondOpenRouterFingerprintFailureAndRotationIsolation(t *testing.T) {
 	req := Request{Model: "deepseek/deepseek-v4.1-flash-1214"}
 	resp, err := client.Respond(context.Background(), req, StreamHandler{})
 	if err == nil || resp != nil {
-		t.Fatalf("refused request returned response=%+v err=%v", resp, err)
+		t.Fatalf("refused request returned response=%+v err=%s", resp, redactOpenRouterIdentitySecrets(fmt.Sprint(err)))
 	}
 	if strings.Contains(err.Error(), openRouterIdentityFixtureKeyA) {
-		t.Fatalf("refused request error leaks token: %v", err)
+		t.Fatal("refused request error leaks raw token material")
 	}
 	nextResp, err := client.Respond(context.Background(), req, StreamHandler{})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(redactOpenRouterIdentitySecrets(err.Error()))
 	}
 	if nextResp.OpenRouterFingerprint != wscred.OpenRouterFingerprint(openRouterIdentityFixtureKeyB) {
 		t.Fatalf("response after failure fingerprint = %q", nextResp.OpenRouterFingerprint)
@@ -188,20 +198,34 @@ func TestRespondOpenRouterFingerprintFailureAndRotationIsolation(t *testing.T) {
 	gotAuths := append([]string(nil), auths...)
 	mu.Unlock()
 	if len(gotAuths) != 2 || gotAuths[0] != "Bearer "+openRouterIdentityFixtureKeyA || gotAuths[1] != "Bearer "+openRouterIdentityFixtureKeyB {
-		t.Fatalf("sent authorizations = %v", gotAuths)
+		t.Fatalf("sent authorizations = %s", redactOpenRouterIdentitySecrets(strings.Join(gotAuths, ", ")))
 	}
 }
 
 func TestRespondOpenRouterFingerprintConcurrentIsolation(t *testing.T) {
 	t.Parallel()
-	arrived := make(chan string, 2)
+	arrived := make(chan struct{}, 2)
 	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		arrived <- strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		<-release
+		arrived <- struct{}{}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			return
+		}
 		streamOK(w, openRouterIdentityStream("resp-concurrent", 10, 2))
 	}))
 	t.Cleanup(srv.Close)
+
+	reqCtx, cancelReq := context.WithCancel(context.Background())
+	var releaseOnce sync.Once
+	releaseAll := func() { releaseOnce.Do(func() { close(release) }) }
+	var wg sync.WaitGroup
+	t.Cleanup(func() {
+		releaseAll()
+		cancelReq()
+		wg.Wait()
+	})
 
 	type outcome struct {
 		key  string
@@ -210,26 +234,39 @@ func TestRespondOpenRouterFingerprintConcurrentIsolation(t *testing.T) {
 	}
 	results := make(chan outcome, 2)
 	start := func(key string) {
+		defer wg.Done()
 		client := &Client{
 			BaseURL: srv.URL, Provider: wscred.ProviderOpenRouter, HTTP: srv.Client(),
 			Token: func(context.Context) (string, error) { return key, nil },
 		}
-		resp, err := client.Respond(context.Background(), Request{Model: "deepseek/deepseek-v4.1-flash-1214"}, StreamHandler{})
+		resp, err := client.Respond(reqCtx, Request{Model: "deepseek/deepseek-v4.1-flash-1214"}, StreamHandler{})
 		results <- outcome{key: key, resp: resp, err: err}
 	}
+	wg.Add(2)
 	go start(openRouterIdentityFixtureKeyA)
 	go start(openRouterIdentityFixtureKeyB)
-	<-arrived
-	<-arrived
-	close(release)
+	wstestutil.WaitSignal(t, "first concurrent OpenRouter request arrived", arrived)
+	wstestutil.WaitSignal(t, "second concurrent OpenRouter request arrived", arrived)
+	releaseAll()
+	waitCtx, cancelWait := wstestutil.WaitContext(t)
+	defer cancelWait()
 	for i := 0; i < 2; i++ {
-		got := <-results
+		var got outcome
+		select {
+		case got = <-results:
+		case <-waitCtx.Done():
+			t.Fatal("concurrent OpenRouter responses did not finish")
+		}
 		if got.err != nil {
-			t.Fatal(got.err)
+			t.Fatal(redactOpenRouterIdentitySecrets(got.err.Error()))
 		}
 		want := wscred.OpenRouterFingerprint(got.key)
-		if got.resp.OpenRouterFingerprint != want {
-			t.Fatalf("concurrent response for %q got fingerprint %q, want %q", got.key, got.resp.OpenRouterFingerprint, want)
+		gotFP := ""
+		if got.resp != nil {
+			gotFP = got.resp.OpenRouterFingerprint
+		}
+		if got.resp == nil || gotFP != want {
+			t.Fatalf("concurrent response fingerprint = %q, want %q", gotFP, want)
 		}
 	}
 }
@@ -254,11 +291,14 @@ func TestRespondOpenRouterFingerprintTransientAndLegacyLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, banned := range []string{
-		fp, openRouterIdentityFixtureKeyA, "OpenRouterFingerprint", "openrouter_fingerprint",
+	for _, banned := range []struct{ name, value string }{
+		{"fingerprint", fp},
+		{"fixture key alpha", openRouterIdentityFixtureKeyA},
+		{"response field", "OpenRouterFingerprint"},
+		{"wire field", "openrouter_fingerprint"},
 	} {
-		if strings.Contains(string(rawLine), banned) {
-			t.Fatalf("serialized usage line leaks %q: %s", banned, rawLine)
+		if strings.Contains(string(rawLine), banned.value) {
+			t.Fatalf("serialized usage line leaks %s: %s", banned.name, redactOpenRouterIdentitySecrets(string(rawLine)))
 		}
 	}
 	parsedLine, err := ParseLine(rawLine)

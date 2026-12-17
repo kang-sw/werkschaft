@@ -97,7 +97,12 @@ func ReadPiSlotSnapshot(dir string) (PiSlotSnapshot, error) {
 	sort.Slice(providers, func(i, j int) bool { return providers[i].ID < providers[j].ID })
 	// Provider listing preserves the pre-existing contract for every stored
 	// credential type; an unreadable or non-literal OpenRouter key simply
-	// yields an empty fingerprint instead of hiding unrelated providers.
-	fingerprint, _ := ReadPiOpenRouterFingerprint(dir)
+	// yields an empty fingerprint instead of hiding unrelated providers. Parse
+	// the literal OpenRouter entry from the already-decoded document so one
+	// snapshot never pairs two auth.json revisions.
+	fingerprint := ""
+	if key, err := piOpenRouterLiteralKeyFromDoc(doc); err == nil {
+		fingerprint = OpenRouterFingerprint(key)
+	}
 	return PiSlotSnapshot{Providers: providers, Fingerprint: fingerprint}, nil
 }

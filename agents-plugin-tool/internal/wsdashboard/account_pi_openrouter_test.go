@@ -197,8 +197,9 @@ func TestPiNativeOpenRouterRecheckRouteGuardsAndBodyValidation(t *testing.T) {
 
 	// A trimmed valid slot id reaches the real handler and returns the additive
 	// recheck DTO without key or fingerprint material.
-	changes := 0
-	f.d.accountChangedHook = func() { changes++ }
+	invalidations := 0
+	f.d.accountChangedHook = func() { invalidations++ }
+	revBefore := f.d.accountRev.Load()
 	rec = piOpenRouterRoutePost(t, f.openRouterTestFixture, `{"slot_id":"  a  "}`)
 	wire := decodePiOpenRouterRecheck(t, rec)
 	if wire.SlotID != "a" || wire.OpenRouter == nil || wire.OpenRouter.Verification != "verified" ||
@@ -206,8 +207,10 @@ func TestPiNativeOpenRouterRecheckRouteGuardsAndBodyValidation(t *testing.T) {
 		wire.OpenRouter.LimitRemaining == nil || *wire.OpenRouter.LimitRemaining != 12 {
 		t.Fatalf("verified recheck = %+v", wire)
 	}
-	if rec.Header().Get("Cache-Control") != "no-store" || changes != 1 {
-		t.Fatalf("recheck headers=%q changes=%d", rec.Header().Get("Cache-Control"), changes)
+	if rec.Header().Get("Cache-Control") != "no-store" || invalidations != 0 ||
+		f.d.accountRev.Load() <= revBefore {
+		t.Fatalf("recheck headers=%q invalidations=%d rev=%d->%d", rec.Header().Get("Cache-Control"),
+			invalidations, revBefore, f.d.accountRev.Load())
 	}
 	requireNoOpenRouterSecrets(t, "recheck response", rec.Body.String(), key, fp)
 	if sc, pc, _ := f.store.calls(); sc != 0 || pc != 1 {
@@ -432,6 +435,49 @@ func TestPiNativeOpenRouterRouteSummaryStatesAndFailures(t *testing.T) {
 	}
 }
 
+func TestPiNativeOpenRouterRecheckVerificationOnlyRefreshesAccountView(t *testing.T) {
+	f := newPiOpenRouterRouteFixture(t)
+	const key = "fixture-recheck-verify-key"
+	fp := wscred.OpenRouterFingerprint(key)
+	dir := f.addSlot("a")
+	openRouterWriteKey(t, dir, key)
+	oauthDir := f.addSlot("oauth")
+	openRouterWriteOAuth(t, oauthDir)
+	f.addSlot("missing")
+	asOf := f.clock.Load()
+	f.store.setPiFn(func(_ context.Context, gotDir, expected string) (wscred.OpenRouterUsageSnapshot, error) {
+		if gotDir != dir || expected != fp {
+			return wscred.OpenRouterUsageSnapshot{}, wscred.ErrOpenRouterFingerprintMismatch
+		}
+		return openRouterProbeSnapshot(asOf, 100, 20, 12), nil
+	})
+
+	invalidations := 0
+	f.d.accountChangedHook = func() { invalidations++ }
+	check := func(name, body string, wantCode int, wantError string) {
+		t.Helper()
+		revBefore := f.d.accountRev.Load()
+		rec := piOpenRouterRoutePost(t, f.openRouterTestFixture, body)
+		if rec.Code != wantCode {
+			t.Fatalf("%s recheck status=%d body=%s", name, rec.Code, rec.Body.String())
+		}
+		if wantError != "" {
+			if got := piOpenRouterErrorCode(t, rec); got != wantError {
+				t.Fatalf("%s recheck error=%q, want %q", name, got, wantError)
+			}
+		}
+		if invalidations != 0 {
+			t.Fatalf("%s recheck invalidated warm workers: %d", name, invalidations)
+		}
+		if got := f.d.accountRev.Load(); got <= revBefore {
+			t.Fatalf("%s recheck did not refresh account view: rev %d -> %d", name, revBefore, got)
+		}
+	}
+	check("same-key success", `{"slot_id":"a"}`, http.StatusOK, "")
+	check("missing credential", `{"slot_id":"missing"}`, http.StatusNotFound, "credential_missing")
+	check("oauth credential", `{"slot_id":"oauth"}`, http.StatusNotFound, "credential_missing")
+}
+
 func TestPiNativeOpenRouterStaleInvalidationAcrossCredentialTransitions(t *testing.T) {
 	f := newPiOpenRouterRouteFixture(t)
 	const key1, key2 = "fixture-transition-key1", "fixture-transition-key2"
@@ -573,7 +619,10 @@ func TestPiNativeOpenRouterCoalescedRecheckUsesRotatedKey(t *testing.T) {
 		}
 		return wscred.OpenRouterUsageSnapshot{}, wscred.ErrOpenRouterFingerprintMismatch
 	})
-	f.refreshAndWait(t, 1, 1, 0)
+	f.refreshAndWait(t, []openRouterSlotWant{{
+		fp: fpShared, shared: true, piSlots: []string{"a"},
+		balance: openRouterFloat(80), remaining: openRouterFloat(80),
+	}}, 1, 0)
 	wstestutil.Wait(t, "initial unified slot includes slot A", func() (bool, string) {
 		railWire, _, _ := f.rail("")
 		slot, ok := openRouterSlotByFP(railWire, fpShared)

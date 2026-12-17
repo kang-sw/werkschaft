@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -430,6 +431,112 @@ func TestProbePiOpenRouterUsageRejectionAndSecrecy(t *testing.T) {
 		raw, _ := json.Marshal(snap)
 		if strings.Contains(string(raw), fixtureKey) {
 			t.Fatalf("failed snapshot leaks key: %s", raw)
+		}
+	})
+}
+
+func TestReadPiSlotProviderSnapshotReusesDecodedDocument(t *testing.T) {
+	t.Run("missing file", func(t *testing.T) {
+		snap, err := ReadPiSlotSnapshot(t.TempDir())
+		if err != nil || snap.Fingerprint != "" || len(snap.Providers) != 0 {
+			t.Fatalf("missing auth.json snapshot = %+v, %v", snap, err)
+		}
+	})
+	t.Run("valid literal key", func(t *testing.T) {
+		dir := t.TempDir()
+		writePiAuthFile(t, dir, `{
+		  "openai": {"type": "api_key", "key": "`+fixtureKey2+`"},
+		  "openrouter": {"type": "api_key", "key": "  `+fixtureKey+`  "}
+		}`)
+		snap, err := ReadPiSlotSnapshot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantProviders := []PiSlotProvider{
+			{ID: "openai", Type: "api_key"},
+			{ID: "openrouter", Type: "api_key"},
+		}
+		if !reflect.DeepEqual(snap.Providers, wantProviders) {
+			t.Fatalf("providers = %+v, want %+v", snap.Providers, wantProviders)
+		}
+		if want := OpenRouterFingerprint(fixtureKey); snap.Fingerprint != want {
+			t.Fatalf("snapshot fingerprint = %q, want %q", snap.Fingerprint, want)
+		}
+		raw, _ := json.Marshal(snap)
+		if strings.Contains(string(raw), fixtureKey) || strings.Contains(string(raw), fixtureKey2) {
+			t.Fatal("snapshot leaks raw key material")
+		}
+	})
+	for _, tc := range []struct {
+		name          string
+		body          string
+		wantProviders []PiSlotProvider
+	}{
+		{
+			name: "oauth",
+			body: `{"openrouter":{"type":"oauth","access":"access-secret","refresh":"refresh-secret"},"openai":{"type":"api_key","key":"` + fixtureKey2 + `"}}`,
+			wantProviders: []PiSlotProvider{
+				{ID: "openai", Type: "api_key"},
+				{ID: "openrouter", Type: "oauth"},
+			},
+		},
+		{
+			name: "command key",
+			body: `{"openrouter":{"type":"api_key","key":"!echo ` + fixtureKey + `"},"openai":{"type":"api_key","key":"` + fixtureKey2 + `"}}`,
+			wantProviders: []PiSlotProvider{
+				{ID: "openai", Type: "api_key"},
+				{ID: "openrouter", Type: "api_key"},
+			},
+		},
+		{
+			name: "env key",
+			body: `{"openrouter":{"type":"api_key","key":"$OPENROUTER_API_KEY"},"openai":{"type":"api_key","key":"` + fixtureKey2 + `"}}`,
+			wantProviders: []PiSlotProvider{
+				{ID: "openai", Type: "api_key"},
+				{ID: "openrouter", Type: "api_key"},
+			},
+		},
+		{
+			name: "malformed openrouter entry",
+			body: `{"openrouter":{"type":"api_key","key":42},"openai":{"type":"api_key","key":"` + fixtureKey2 + `"}}`,
+			wantProviders: []PiSlotProvider{
+				{ID: "openai", Type: "api_key"},
+				{ID: "openrouter", Type: "api_key"},
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writePiAuthFile(t, dir, tc.body)
+			snap, err := ReadPiSlotSnapshot(dir)
+			if err != nil {
+				t.Fatalf("snapshot error = %v", err)
+			}
+			if snap.Fingerprint != "" {
+				t.Fatalf("fingerprint = %q, want empty", snap.Fingerprint)
+			}
+			if !reflect.DeepEqual(snap.Providers, tc.wantProviders) {
+				t.Fatalf("providers = %+v, want %+v", snap.Providers, tc.wantProviders)
+			}
+		})
+	}
+	t.Run("null root preserves empty snapshot", func(t *testing.T) {
+		dir := t.TempDir()
+		writePiAuthFile(t, dir, `null`)
+		snap, err := ReadPiSlotSnapshot(dir)
+		if err != nil || snap.Fingerprint != "" || len(snap.Providers) != 0 {
+			t.Fatalf("null root snapshot = %+v, %v", snap, err)
+		}
+	})
+	t.Run("malformed root error sanitized", func(t *testing.T) {
+		dir := t.TempDir()
+		writePiAuthFile(t, dir, `{not json `+fixtureKey)
+		_, err := ReadPiSlotSnapshot(dir)
+		if err == nil {
+			t.Fatal("malformed root returned no error")
+		}
+		if strings.Contains(err.Error(), fixtureKey) {
+			t.Fatalf("malformed error leaks key: %v", err)
 		}
 	})
 }
