@@ -70,6 +70,8 @@ func (a refreshInputs) equal(b refreshInputs) bool {
 
 // pageRender is one render of a page.
 type pageRender struct {
+	// row identifies the registration that supplied the stored session reads.
+	row fragmentRow
 	// regions are the rendered regions; nil with ok skips a round (a
 	// render error). They are shared by every stream of the page: a stream
 	// never modifies them (regionFilter.apply copies).
@@ -119,6 +121,10 @@ type liveRender struct {
 
 // pageSource renders one page and computes its refresh stamp.
 type pageSource struct {
+	// Only fragment requests gate a miss. The cache sets admitted on its
+	// invocation's copy, never on a shared source or its render closure.
+	fragment *Index
+	admitted *fragmentRow
 	// requestCtx belongs to the requesting viewer. Never store it in
 	// a flight or publication. Stream sources leave it nil.
 	requestCtx context.Context

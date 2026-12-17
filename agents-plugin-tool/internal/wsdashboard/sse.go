@@ -413,9 +413,14 @@ func (d *Daemon) sessionPageSourceModeFor(captured *wsdevassets.Snapshot, assets
 		timing = timings[0]
 	}
 	pages.timing = timing
+	return d.sessionPageSourceForReader(captured, assets, replyID, theme, pages)
+}
+
+func (d *Daemon) sessionPageSourceForReader(captured *wsdevassets.Snapshot, assets *dashboardAssets, replyID, theme string, pages pageReader) pageSource {
+	lang, timing := pages.lang, pages.timing
 	return pageSource{
 		timing: timing,
-		key:    pageKey{replyID: replyID, lang: lang, theme: theme, boardJSON: boardJSON},
+		key:    pageKey{replyID: replyID, lang: lang, theme: theme, boardJSON: pages.boardJSON},
 		render: func(live *liveRender) pageRender {
 			snap := captured
 			if snap == nil {
@@ -428,6 +433,13 @@ func (d *Daemon) sessionPageSourceModeFor(captured *wsdevassets.Snapshot, assets
 				ringChanged = live.changed(ringDep(replyID))
 				inboxChanged = live.changed(inboxDep(replyID))
 			}
+			var row fragmentRow
+			if prev != nil {
+				row = live.prev.row
+			} else if pages.index != nil && pages.coldID == "" {
+				row = pages.index.fragmentRow(replyID)
+			}
+			pages := pages.forFragmentRead(replyID)
 			view, inputs, reads, ok, err := pages.readSessionWith(replyID, prev, ringChanged, inboxChanged)
 			if err != nil || !ok {
 				return pageRender{deps: []string{replyID}, err: err}
@@ -450,7 +462,7 @@ func (d *Daemon) sessionPageSourceModeFor(captured *wsdevassets.Snapshot, assets
 			if d.git != nil && view.Project != "" {
 				deps = append(deps, gitDep(view.Project))
 			}
-			pr := pageRender{ok: true, deps: deps, inputs: inputs, reads: reads}
+			pr := pageRender{row: row, ok: true, deps: deps, inputs: inputs, reads: reads}
 			view.Lang, view.Theme = lang, theme
 			view.Git = d.git.badge(view.Project)
 			pr.view = &view
