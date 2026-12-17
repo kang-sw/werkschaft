@@ -75,12 +75,16 @@ func protectSelectionMarkers(text string) string {
 // recovered from it. Legacy leading mention parsing is unchanged.
 func ParseSelections(text string) []SelectionPart {
 	var parts []SelectionPart
+	pos := 0
 	appendPart := func(raw string, s *Selection) {
 		if raw == "" {
 			return
 		}
+		start := pos
+		pos += len(raw)
 		if s == nil && len(parts) > 0 && parts[len(parts)-1].Selection == nil {
-			parts[len(parts)-1].Text += raw
+			prev := &parts[len(parts)-1]
+			prev.Text = text[start-len(prev.Text) : pos]
 			return
 		}
 		parts = append(parts, SelectionPart{Text: raw, Selection: s})
@@ -182,14 +186,12 @@ func envelopeTags(text string, prefix *regexp.Regexp) [][2]int {
 	return tags
 }
 
-// walkSelections keeps failed envelopes and length-framed <textref> /
-// <textfile> bodies opaque instead of recovering nested children. Extraction
-// runs first so pasted <wb:selection> content inside a text attachment is
-// never rewritten or counted toward selection mentions or image ownership.
+// walkSelections keeps failed envelopes and attachment blocks opaque so
+// they cannot contribute selection mentions or image ownership.
 func walkSelections(text string, visit func(raw string, group bool, s *Selection)) {
-	if strings.Contains(text, textRefOpenPrefix) || strings.Contains(text, textFileOpenPrefix) {
+	if hasAttachmentPrefix(text) {
 		for _, part := range ParseTextBlocks(text) {
-			if part.TextRef != nil || part.TextFile != nil {
+			if part.isAttachment() {
 				visit(part.Text, true, nil)
 				continue
 			}
@@ -285,8 +287,7 @@ func parseSelection(raw string) *Selection {
 }
 
 // Excerpt is free owner text, without serialized selection/mention groups,
-// length-framed <textref>/<textfile> bodies, or attachment markers. Malformed
-// groups remain opaque, literal text.
+// attachment blocks, or image markers. Malformed groups remain literal.
 func (e Entry) Excerpt() string {
 	var parts []string
 	for _, text := range e.Parts {
