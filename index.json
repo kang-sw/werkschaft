@@ -527,7 +527,14 @@
       "registered_at": "2026-12-17T00:55:32Z"
     },
     "261217-bug-wsagent-nonreportable-compaction-holding-drops-parent-mail": {
-      "registered_at": "2026-12-17T00:47:46Z"
+      "registered_at": "2026-12-17T00:47:46Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-17T02:19:16Z"
+      }
     },
     "261217-bug-wslock-pre-admission-timeout-and-bounded-admit": {
       "registered_at": "2026-12-17T00:18:23Z"
