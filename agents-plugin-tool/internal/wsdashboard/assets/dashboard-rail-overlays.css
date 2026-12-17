@@ -80,11 +80,6 @@
 .rail .b-tok.sub { color: color-mix(in srgb, var(--wb-muted-fg) 78%, transparent); gap: 2.5px; margin-left: 1px; }
 .rail .b-tok.sub .i { width: 10.5px; height: 10.5px; opacity: .85; }
 
-:root[data-animation-paused] .rail .hb.perm { animation-play-state: paused !important; }
-@media (prefers-reduced-motion: reduce) { .rail .hb.perm { animation-play-state: paused !important; } }
-
-@media (prefers-reduced-motion: reduce) { .rail .hb.perm::after {  animation-play-state: paused !important;  --ws-chase-rotation: 360deg; } }
-
 .rail-session-panel { container-type: inline-size; }
 .rail .rhd .radd { width:auto; display:inline-flex; align-items:center; gap:3px; height:20px; flex:0 1 auto; min-width:0; padding:0 7px 0 5px; border:0; border-radius:5px; background:transparent; color:var(--wb-muted-fg); font-size:11px; font-weight:600; opacity:.85; cursor:pointer; transition:opacity .12s, background .12s, color .12s; white-space:nowrap; overflow:hidden; }
 .rail .rhd .radd .i { width:12px; height:12px; }

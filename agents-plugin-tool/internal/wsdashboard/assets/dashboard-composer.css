@@ -125,10 +125,10 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 .hud-node[data-state="holding"] .hud-ring { --ws-ring-c: var(--ring-hold); box-shadow: 0 0 7px color-mix(in srgb, var(--ring-hold) 45%, transparent); }
 .hud-node:is([data-state="holding"], [data-state="permission"], [data-state="failed"]) .ws-ring-trk { opacity: 1; }
 .hud-node[data-state="permission"] .hud-ring { --ws-ring-c: var(--ring-perm); }
-.hud-node[data-state="permission"] .ws-ring-trk { stroke-dasharray: 20 60; }
 .hud-node[data-state="idle"] .ws-ring-trk { opacity: .5; stroke-dasharray: 2.5 2.5; }
 .hud-node[data-state="failed"] .hud-ring { --ws-ring-c: var(--ring-fail); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring-fail) 24%, transparent); }
 .hud-node[data-native] .ws-ring-trk { stroke-dasharray: 2.5 2.5; }
+.hud-node[data-state="permission"] .ws-ring-trk { stroke-dasharray: none; stroke-width: 1.75; }
 .hud-node[data-state="idle"] { opacity: .42; }
 .hud-node[data-state="idle"]:is(:hover, :focus-visible, .is-hovered) { opacity: .8; }
 .hud-badge { position: absolute; top: -3px; right: -3px; z-index: 4; width: 11px; height: 11px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; font: 900 8px/1 var(--wb-sans); color: #fff; box-shadow: 0 0 0 1.5px var(--wb-card); pointer-events: none; }
@@ -215,15 +215,8 @@ button.sbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-of
 @media (prefers-reduced-motion: reduce) {
   .spin, .istop { animation-play-state: paused !important; }
 }
-
-
-
-:root[data-animation-paused] .hud-node[data-state="permission"] .ws-ring-trk { animation-play-state: paused !important; }
-@media (prefers-reduced-motion: reduce) { .hud-node[data-state="permission"] .ws-ring-trk { animation-play-state: paused !important; } }
-
 @media (prefers-reduced-motion: reduce) {
   .ibadge.busy .istop,
-  .hud-node[data-state="permission"] .ws-ring-trk,
   .tt-cmp .d-now::before { animation-play-state: paused !important; }
 }
 

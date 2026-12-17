@@ -314,6 +314,6 @@ const { readAssetSource } = require('./asset-source.cjs');
 const railCss = readAssetSource('wsdashboard', 'dashboard.css');
 assert.doesNotMatch(railCss, /@keyframes attn-(?:breathe|flash)/, 'attention has no perpetual or arrival loop');
 assert.match(railCss, /\.rail \.rs\.attn::before\s*\{[^}]*background: var\(--ring-perm\);[^}]*opacity:\s*\.16;/s, 'static amber attention wash remains visible');
-assert.match(railCss, /\.rail \.rs\.attn \.hb::after\s*\{[^}]*box-shadow:\s*0 0 0 2px var\(--ring-perm\)/s, 'static amber attention outline remains visible');
+assert.match(railCss, /\.rail \.rs\.attn \.hb:not\(\.perm\)::after\s*\{[^}]*box-shadow:\s*0 0 0 2px var\(--ring-perm\)/s, 'static amber attention outline remains visible');
 
 console.log('PASS: rail attention phase preservation, pause/resume, reorder resync, 30s absent grace, reconnect baseline, CSS rules');

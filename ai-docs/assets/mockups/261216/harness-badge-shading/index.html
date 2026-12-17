@@ -975,22 +975,49 @@
 
   .hbr {
     position: absolute;
-    inset: -3px;
-    border-radius: 7px;
+    inset: -2px;
+    border-radius: 6.5px;
     pointer-events: none;
     color: var(--wb-primary);
-    background: conic-gradient(currentColor 0 100deg, color-mix(in srgb, currentColor 22%, transparent) 100deg);
-    -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.4px));
-    mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.4px));
-    animation: ws-spin 1s linear infinite;
   }
 
+  /* Clip the moving arcs to a stationary rounded perimeter. */
+  .hbr:not(.perm) {
+    padding: 2px;
+    overflow: hidden;
+    background: color-mix(in srgb, currentColor 30%, transparent);
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask-composite: exclude;
+  }
+  .hbr:not(.perm)::before, .hbr:not(.perm)::after {
+    content: "";
+    position: absolute;
+    inset: -50%;
+    background: conic-gradient(from 45deg, currentColor 0 45deg, transparent 45deg);
+    animation: ws-ring-chase 1s steps(8, end) infinite;
+  }
+  .hbr:not(.perm)::before {
+    background: conic-gradient(from 45deg, currentColor 0 135deg, transparent 135deg);
+    opacity: .5;
+    animation-delay: -.75s;
+  }
   .hbr.perm {
-    color: var(--ring-perm);
+    inset: -2.5px;
+    border-radius: 7px;
+    border: 1.75px solid var(--ring-perm);
+    animation: ws-perm-blink 1.0s steps(1, end) infinite;
   }
 
-  @keyframes ws-spin { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) { .hbr { animation: none; } }
+  @keyframes ws-ring-chase { to { transform: rotate(360deg); } }
+  @keyframes ws-perm-blink {
+    0%   { opacity: 1; }
+    50%  { opacity: 0.18; }
+    100% { opacity: 1; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .hbr:not(.perm)::before, .hbr:not(.perm)::after { animation-play-state: paused; }
+    .hbr.perm { animation: none; opacity: 1; }
+  }
 
   .sq-ov {
     position: absolute;
