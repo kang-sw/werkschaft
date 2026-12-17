@@ -580,6 +580,15 @@ func finishActiveTurn(rec *Record, now int64) {
 	rec.TurnStartedAt = 0
 }
 
+// compactionWillResume runs on the conversation loop. A summary can rotate
+// an idle session without scheduling any turn. Even an advisory-originated
+// resume, however, opens a normal reportable continuation.
+func (c *conv) compactionWillResume() bool {
+	return c.compactCutResume ||
+		(c.compactPending != nil && c.compactPending.resume) ||
+		(c.compactResume && (c.summaryPending != nil || c.compacting || c.compactCommand || c.compactNote != ""))
+}
+
 // refreshHolding recomputes the derived holding and holdingShell flags for an
 // idle non-lead conversation and reports whether either changed. Never acquires
 // r.mu while holding c.mu. The loop calls it.
@@ -605,13 +614,10 @@ func (c *conv) refreshHolding() bool {
 	otherHold := (!wakeRefused && (c.heldExec > 0 || queuedExec || len(c.rec.Mail) > 0 || c.mailDebounce.armed.Load())) ||
 		len(c.steered) > 0 ||
 		len(c.rec.DurableSteers) > 0 ||
-		c.compactCutResume ||
+		c.compactionWillResume() ||
 		hasReports ||
 		c.cutoverNudge != "" ||
-		c.cutoverInstructing ||
-		c.summaryPending != nil ||
-		(c.compactPending != nil && c.compactPending.resume) ||
-		((c.compacting || c.compactCommand || c.compactNote != "") && c.compactResume)
+		c.cutoverInstructing
 	c.mu.Unlock()
 
 	if !otherHold && c.r != nil {
