@@ -428,7 +428,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-17T05:33:16Z"
+        "touched_at": "2026-12-17T05:33:50Z",
+        "impl": {
+          "branch": "impl/develop/crane-pecan-ramp"
+        }
       }
     },
     "261216-bug-session-switch-fresh-read-hydration-503": {
