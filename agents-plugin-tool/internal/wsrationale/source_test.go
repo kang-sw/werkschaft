@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"reflect"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -310,6 +311,112 @@ func TestQueryScanReportsCommitSourceTruncatedAt(t *testing.T) {
 			defer runner.mu.Unlock()
 			if runner.streamCalled || runner.runGitCalled {
 				t.Fatalf("unexpected git fallback (stream=%v run=%v)", runner.streamCalled, runner.runGitCalled)
+			}
+		})
+	}
+}
+
+func TestLiteralPathScanCap(t *testing.T) {
+	oldCap := scanCap
+	scanCap = 2
+	t.Cleanup(func() { scanCap = oldCap })
+	root := initRepo(t)
+	for i, path := range []string{"src/a.go", "src/b.go", "src/note.txt", "src-old/c.go", "other"} {
+		commitFixture(t, root, "2026-01-0"+strconv.Itoa(i+1), map[string]string{path: "x"},
+			path+"\n\n## AI Context\n- decision "+path+"\n")
+	}
+	log := gitOutput(t, root, nil, append([]string{"log"}, CommitLogArgs()...)...)
+	src := &fakeCommitSource{}
+	if err := ParseCommitLog(strings.NewReader(log), func(c Commit) error {
+		src.set.Commits = append(src.set.Commits, c)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Force different source and selection orders to catch accidental reuse.
+	slices.Reverse(src.set.Commits)
+	for _, tc := range []struct {
+		name      string
+		paths     []string
+		scanned   int
+		truncated bool
+	}{
+		{"below", []string{"src/a.go"}, 1, false},
+		{"at", []string{"src/a.go", "src/b.go"}, 2, false},
+		{"above", []string{"src"}, 2, true},
+		{"before_glob", []string{"src/*.go"}, 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := Options{Paths: tc.paths, Detail: DetailFull}
+			want := query(t, root, opts)
+			if want.ScannedCommits != tc.scanned || want.Truncated != tc.truncated {
+				t.Fatalf("bad raw scan: %+v", want)
+			}
+			opts.CommitSource = src
+			got := query(t, root, opts)
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("cached %+v, want %+v", got, want)
+			}
+			specs := scanPathspecs(opts)
+			raw, _, err := scanCommits(context.Background(), wsgit.ExecRunner{}, root, "", "", specs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			selected, window, served := sourceCommits(context.Background(), src, wsgit.ExecRunner{}, root, "", specs)
+			if !served || !reflect.DeepEqual(selected, raw) || (window != 0) != tc.truncated {
+				t.Fatalf("selected %+v window=%d served=%v, want %+v", selected, window, served, raw)
+			}
+		})
+	}
+}
+
+func TestLiteralPathSourceContextDone(t *testing.T) {
+	// Let the source end the caller's fake context at a known checkpoint.
+	prev := scanTimeout
+	scanTimeout = 0
+	t.Cleanup(func() { scanTimeout = prev })
+	for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
+		t.Run(cause.Error(), func(t *testing.T) {
+			ctx := newCountdownContext(1, cause)
+			defer ctx.cancel()
+			src := postLoadCancelingSource{cancel: func() {
+				ctx.remaining = 0
+				ctx.cancel()
+			}}
+			runner := &blockingMockRunner{}
+			_, err := Query(ctx, runner, t.TempDir(), Options{Paths: []string{"src"}, CommitSource: src})
+			if !errors.Is(err, cause) || runner.streamCalled || runner.runGitCalled {
+				t.Fatalf("err=%v stream=%v run=%v, want %v without Git", err, runner.streamCalled, runner.runGitCalled, cause)
+			}
+		})
+	}
+}
+
+func TestPathScanTimeoutAdvice(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		opts      Options
+		wantSince string
+	}{
+		{"default", Options{}, ""},
+		{"commit", Options{Kinds: []string{"commit"}}, "2026-02-01"},
+		{"text", Options{Kinds: []string{"commit"}, Query: "ranking"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := tc.opts
+			opts.Paths = []string{"src"}
+			opts.Since = "2026-02-01"
+			if got := scanSince(opts, opts.Since, true); got != tc.wantSince {
+				t.Fatalf("scanSince=%q, want %q", got, tc.wantSince)
+			}
+			_, err := Query(context.Background(), plainLogRunner{err: context.DeadlineExceeded}, t.TempDir(), opts)
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("expected deadline, got %v", err)
+			}
+			for _, part := range []string{"narrow paths", "since", "without a tokenized text query", "exclude ticket", `kinds: ["commit"]`} {
+				if !strings.Contains(err.Error(), part) {
+					t.Fatalf("missing %q in %v", part, err)
+				}
 			}
 		})
 	}

@@ -17,10 +17,8 @@ import (
 // already enforce a tighter deadline.
 var scanTimeout = 20 * time.Second
 
-// scanCap bounds a full-history or pickaxe scan. A repository longer than this
-// reports truncation rather than paying an unbounded scan cost. v1 has no
-// cache; a downstream repository that measures above 2s is the follow-up
-// trigger.
+// scanCap bounds Git scans, including OID selection for cached pathspecs.
+// Pathless cache hits use the source's own history window.
 var scanCap = 20000
 
 // commitSections are the two commit-body blocks whose bullets and paragraphs
@@ -58,14 +56,16 @@ type rawCommit struct {
 // parses the sentinel stream into raw commits, newest first. truncated is true
 // when history exceeds the scan cap.
 func scanCommits(ctx context.Context, runner wsgit.Runner, root, pickaxe, since string, pathspecs []string) (commits []rawCommit, truncated bool, err error) {
-	args := []string{
-		"log",
-		"--date=short",
-		"--diff-merges=first-parent",
-		"--name-only",
-		logFormat(),
-		"-n", strconv.Itoa(scanCap + 1),
+	args, err := scanLogArgs([]string{"log", "--date=short", "--diff-merges=first-parent", "--name-only", logFormat()}, pickaxe, since, pathspecs)
+	if err != nil {
+		return nil, false, err
 	}
+	return runCommitStream(ctx, runner, root, scanCap, args...)
+}
+
+// scanLogArgs keeps selection identical for full payloads and OIDs alone.
+func scanLogArgs(args []string, pickaxe, since string, pathspecs []string) ([]string, error) {
+	args = append(args, "-n", strconv.Itoa(scanCap+1))
 	// Both normal and pickaxe scans use the same seven-day cushion: git filters
 	// committer timestamps, while records expose author-local dates. This covers
 	// timezone offsets and minor date skew, not arbitrarily backdated commits.
@@ -75,7 +75,7 @@ func scanCommits(ctx context.Context, runner wsgit.Runner, root, pickaxe, since 
 	if since != "" {
 		date, parseErr := time.Parse("2006-01-02", since)
 		if parseErr != nil {
-			return nil, false, parseErr
+			return nil, parseErr
 		}
 		args = append(args, "--since-as-filter="+date.AddDate(0, 0, -7).Format("2006-01-02"))
 	}
@@ -87,7 +87,7 @@ func scanCommits(ctx context.Context, runner wsgit.Runner, root, pickaxe, since 
 		args = append(args, "--full-history", "--full-diff", "--")
 		args = append(args, pathspecs...)
 	}
-	return runCommitStream(ctx, runner, root, scanCap, args...)
+	return args, nil
 }
 
 // runCommitStream executes a sentinel-formatted git log command, streaming

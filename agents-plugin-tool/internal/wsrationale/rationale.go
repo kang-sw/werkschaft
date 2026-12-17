@@ -5,7 +5,7 @@
 // query. It writes nothing: every source it reads (commit bodies, ticket files)
 // is ground truth that does not rot. An optional CommitSource (implemented by
 // the SQLite-backed internal/wsrationalecache; this package stays SQLite-free)
-// may serve pathless scans from immutable per-commit records.
+// may supply immutable commit records for pathless and literal-prefix scans.
 package wsrationale
 
 import (
@@ -71,9 +71,9 @@ type Options struct {
 	// Detail is "" / DetailCompact (default) or DetailFull.
 	Detail string
 
-	// CommitSource serves pathless scans and reports a history window via
-	// CommitSet.TruncatedAt. On failure queryScan falls back to the
-	// bounded git scan. Pickaxe, site, and literal-pathspec scans ignore it.
+	// CommitSource supplies pathless history. Literal pathspecs can reuse
+	// complete history with Git selecting the matching OIDs. Failure falls
+	// back to bounded Git scanning. Pickaxe and site scans ignore it.
 	CommitSource CommitSource
 }
 
@@ -232,14 +232,15 @@ func classifyScanError(parentCtx, scanCtx context.Context, timeout time.Duration
 		}
 		return err
 	}
+	const advice = `narrow paths. The since filter reduces commit scanning only without a tokenized text query. For paths, also exclude ticket from kinds (use kinds: ["commit"])`
 	if errors.Is(parentCtx.Err(), context.DeadlineExceeded) {
-		return fmt.Errorf("rationale scan exceeded deadline; narrow the query with since or paths: %w", context.DeadlineExceeded)
+		return fmt.Errorf("rationale scan exceeded deadline. %s: %w", advice, context.DeadlineExceeded)
 	}
 	if errors.Is(scanCtx.Err(), context.DeadlineExceeded) {
-		return fmt.Errorf("rationale scan timed out after %s; narrow the query with since or paths: %w", timeout, context.DeadlineExceeded)
+		return fmt.Errorf("rationale scan timed out after %s. %s: %w", timeout, advice, context.DeadlineExceeded)
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Errorf("rationale scan timed out; narrow the query with since or paths: %w", err)
+		return fmt.Errorf("rationale scan timed out. %s: %w", advice, err)
 	}
 	return err
 }
@@ -310,8 +311,8 @@ func queryScan(ctx context.Context, runner wsgit.Runner, root string, opts Optio
 		truncatedAt int
 		served      bool
 	)
-	if opts.CommitSource != nil && len(pathspecs) == 0 {
-		commits, truncatedAt, served = sourceCommits(ctx, opts.CommitSource, root, scanFrom)
+	if opts.CommitSource != nil {
+		commits, truncatedAt, served = sourceCommits(ctx, opts.CommitSource, runner, root, scanFrom, pathspecs)
 	}
 	if !served {
 		// A source that failed because ctx ended must not start the git

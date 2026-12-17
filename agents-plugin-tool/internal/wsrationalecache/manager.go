@@ -1,5 +1,5 @@
 // Package wsrationalecache is the clone-shared SQLite commit cache behind
-// rationale.query's pathless scans. It implements wsrationale.CommitSource
+// rationale.query's pathless and literal-prefix scans. It implements wsrationale.CommitSource
 // (wsrationale itself stays SQLite-free) over <CloneProjectDir>/rationale-cache-v2.db.
 //
 // Contract summary (ticket 261214-feat-rationale-query-bound-and-sqlite-cache,
@@ -10,7 +10,8 @@
 //   - Completeness is per queried HEAD, up to MaxHistoryCommits newest commits:
 //     every OID of `git rev-list --max-count=<MaxHistoryCommits+1> HEAD` (or
 //     full history when within MaxHistoryCommits) is present, and that
-//     rev-list order is the result order. A per-HEAD known-complete tip table
+//     rev-list order is the source order. For literal prefixes the caller
+//     selects and orders OIDs separately. A per-HEAD known-complete tip table
 //     is only an uncapped fast-path hint; capped windows never read or write
 //     it, and background trims clear it.
 //   - Missing OIDs are fetched with `git log --no-walk=sorted --stdin` (OIDs on
