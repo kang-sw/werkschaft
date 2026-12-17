@@ -301,8 +301,10 @@ func TestScriptLineStartMetadata(t *testing.T) {
 		t.Fatal("served inline bytes do not match their identity")
 	}
 	t.Logf("compact source map: %d bytes", len(a.data.ScriptSourceMap))
-	if len(a.data.ScriptSourceMap) > 450000 {
-		t.Fatalf("compact source map grew to %d bytes", len(a.data.ScriptSourceMap))
+	// 21f8288be8d9 added the model-picker module, bringing the compact map to
+	// approximately 450.3 KiB while retaining the metadata checks above.
+	if len(a.data.ScriptSourceMap) > 500000 {
+		t.Fatalf("compact source map grew to %d bytes after the 21f8288be8d9 model-picker addition (expected ~450.3 KiB)", len(a.data.ScriptSourceMap))
 	}
 	if sm.InlineHash == sm.BundleHash && len(sm.InlineFiles) != 0 {
 		t.Fatal("duplicate inline line metadata")
