@@ -158,37 +158,31 @@ func stopHangTransports(t *testing.T, stop string) {
 	}
 }
 
-// A4 (library level): with a cache ref and a hanging remote, the read path
-// returns within its bound serving the stale cache, and a mutating write
-// returns within the write timeout with its registration in the pending log.
-func TestA4UnreachableWithCacheIsBoundedAndPending(t *testing.T) {
+// newA4UnreachableFixture initializes the index under the normal write
+// timeout, then shortens the write timeout for the hanging-remote scenario.
+func newA4UnreachableFixture(t *testing.T) (*harness, *Client) {
+	t.Helper()
 	h := newHarness(t)
 	c := h.clone("x", "x@example.com")
-	c.opts.WriteTimeout = 1500 * time.Millisecond
 	h.initIndex(c)
+	c.opts.WriteTimeout = 1500 * time.Millisecond
 	h.clock.Advance(2 * DefaultReadTTL)
 	hangingSSH(t, c)
-	cl := c.client()
+	return h, c.client()
+}
 
-	start := time.Now()
-	view, err := cl.Read(bg)
-	// The read bound: the 1.5 s read timeout plus local work (~2.5 s).
-	if elapsed := time.Since(start); elapsed > boundSlack*2500*time.Millisecond {
-		t.Fatalf("Read took %v, want under the read bound", elapsed)
-	}
+func assertA4StaleRead(t *testing.T, view View, err error) {
+	t.Helper()
 	if err != nil || view.State != ViewStale || view.Index == nil {
 		t.Fatalf("Read = %+v, %v; want stale cache", view, err)
 	}
 	if view.TimedOut != DefaultReadTimeout {
 		t.Fatalf("TimedOut = %v, want the read timeout: a slow origin is not refreshed, not unreachable", view.TimedOut)
 	}
+}
 
-	start = time.Now()
-	res, _, err := cl.Submit(bg, &Submission{Entry: registerEntry("260924-feat-offline"), Applier: &Applier{Now: h.clock.Now()}})
-	// The write bound: the 1.5 s write timeout plus local work (~4 s).
-	if elapsed := time.Since(start); elapsed > boundSlack*4*time.Second {
-		t.Fatalf("Submit took %v, want within the write timeout", elapsed)
-	}
+func assertA4PendingSubmit(t *testing.T, cl *Client, res WriteResult, err error) {
+	t.Helper()
 	if err != nil || res.Status != WritePending {
 		t.Fatalf("Submit = %+v, %v; want pending", res, err)
 	}
@@ -196,6 +190,18 @@ func TestA4UnreachableWithCacheIsBoundedAndPending(t *testing.T) {
 	if err != nil || len(pending) != 1 || pending[0].Stem != "260924-feat-offline" {
 		t.Fatalf("pending = %+v, %v", pending, err)
 	}
+}
+
+// A4 (library level): with a cache ref and a hanging remote, the read path
+// serves the stale cache and a mutating write records its pending registration.
+// The elapsed-time bounds live in storage_timing_test.go.
+func TestA4UnreachableWithCacheIsBoundedAndPending(t *testing.T) {
+	h, cl := newA4UnreachableFixture(t)
+	view, err := cl.Read(bg)
+	assertA4StaleRead(t, view, err)
+
+	res, _, err := cl.Submit(bg, &Submission{Entry: registerEntry("260924-feat-offline"), Applier: &Applier{Now: h.clock.Now()}})
+	assertA4PendingSubmit(t, cl, res, err)
 }
 
 // A5: a credential-requiring remote never prompts and fails fast.
