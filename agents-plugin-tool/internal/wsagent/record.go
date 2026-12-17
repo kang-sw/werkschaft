@@ -345,6 +345,9 @@ type Record struct {
 	TurnStartSeq uint64          `json:"turn_start_seq,omitempty"`
 	Voided       uint64          `json:"voided,omitempty"`
 	Steered      []steeredReport `json:"steered_reports,omitempty"`
+	// UnansweredInputs is a separate top-level member so older writers
+	// preserve the entire journal when rebuilding their steer queues.
+	UnansweredInputs *unansweredJournal `json:"unanswered_inputs,omitempty"`
 	// SteerMarks holds Send coverage by steer sequence. Keep this optional
 	// metadata top-level so an older Record writer preserves it as unknown.
 	SteerMarks     map[int]uint64 `json:"steer_marks,omitempty"`
