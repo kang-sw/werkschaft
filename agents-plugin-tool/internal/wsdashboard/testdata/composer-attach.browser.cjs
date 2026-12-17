@@ -258,6 +258,86 @@ async function grow(page, card, label, capsules, programmatic) {
   console.log(label, 'heights', start, grown, capped, 30, 'scrollTop', scroll.top);
 }
 
+// Run last in a fresh context. Only this case writes to the fixture inbox.
+async function binaryAttachment(browser) {
+  const bytes = Buffer.from([0x41, 0x00, 0xff, 0x80, 0x0d, 0x0a, 0x42]);
+  const output = process.env.BINARY_ATTACH_SHOTS;
+  const page = await browser.newPage({ reducedMotion: 'reduce' });
+  applyDefaultTimeouts(page);
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'composer-binary-'));
+  const name = 'sample.bin', file = path.join(dir, name);
+  try {
+    fs.writeFileSync(file, bytes);
+    await page.goto(session);
+    const view = await page.locator('html').getAttribute('data-mode') === 'shell'
+      ? page.frameLocator('iframe.sframe.on') : page;
+    const card = view.locator('#composer');
+    await view.locator('#grid:not([inert]) #composer .crow .wsc-editor').waitFor();
+    const [picker] = await Promise.all([page.waitForEvent('filechooser'), card.locator('#cattach').click()]);
+    assert.equal(await picker.element().getAttribute('id'), 'cfile');
+    await picker.setFiles(file);
+
+    async function checkTile(tile) {
+      await tile.waitFor();
+      assert.equal(await tile.getAttribute('data-binfile-n'), '1');
+      assert.equal(await tile.getAttribute('data-binfile-bytes'), String(bytes.length));
+      assert.equal(await tile.locator('.txtfile-label').innerText(), name);
+      assert.equal(await tile.locator('.txtfile-meta').innerText(), bytes.length + ' B');
+    }
+    async function clickPost(button, route) {
+      const [response] = await Promise.all([
+        page.waitForResponse(r => r.url() === session + '/' + route && r.request().method() === 'POST'),
+        button.click()
+      ]);
+      if (response.status() !== 200) assert.fail(route + ' returned ' + response.status() + ' ' + await response.text());
+      return { body: response.request().postDataJSON(), ack: await response.json() };
+    }
+
+    const chip = card.locator('#cimgs .txtchip[data-binfile-n]');
+    async function send(ref) {
+      await checkTile(chip);
+      assert.equal((await card.locator('#ctext').inputValue()).trim(), '[File #1]');
+      if (!ref && output) await card.screenshot({ path: path.join(output, 'binary-chip.png') });
+      const { body, ack } = await clickPost(card.locator('#csend'), 'message');
+      assert.equal(body.text.trim(), '[File #1]');
+      assert.deepEqual(body.files, ref ? undefined : [{ name, data: bytes.toString('base64'), n: 1 }]);
+      assert.deepEqual(body.fileRefs, ref ? [{ ref, name, n: 1 }] : undefined);
+      assert.equal(ack.files, 1);
+      assert.equal(ack.textFiles, 0);
+      assert.ok(ack.id);
+      await chip.waitFor({ state: 'hidden' });
+
+      // The temporary outbox tile has no download until the server supplies a basename.
+      const held = view.locator('#r-convlive .msg.user.held[data-entry="' + ack.id + '"]');
+      const link = held.locator('.thumbs a[data-binfile-n]');
+      await checkTile(link);
+      assert.equal(await link.getAttribute('download'), name);
+      const href = await link.getAttribute('href');
+      assert.match(href, /^\/s\/livesession\/attachment\/[0-9a-f]{16}-[1-9][0-9]?\.bin$/);
+      assert.equal(await link.getAttribute('data-binfile-src'), href);
+      if (ref) assert.equal(path.posix.basename(href), ref);
+      if (!ref && output) await held.screenshot({ path: path.join(output, 'binary-held.png') });
+      const download = await page.request.get(new URL(href, session).href);
+      assert.equal(download.status(), 200);
+      assert.equal(download.headers()['content-type'], 'application/octet-stream');
+      assert.equal(download.headers()['content-disposition'], 'attachment');
+      assert.deepEqual(await download.body(), bytes);
+      return { held, id: ack.id, ref: path.posix.basename(href) };
+    }
+
+    const first = await send();
+    const cancel = await clickPost(first.held.locator('[data-cancel]'), 'cancel');
+    assert.equal(cancel.body.id, first.id);
+    assert.ok(cancel.ack.text.includes('<file id="#1" bytes="' + bytes.length + '" name="' + name + '" path="'));
+    assert.ok(cancel.ack.text.includes(first.ref + '"/>'));
+    await first.held.waitFor({ state: 'detached' });
+    const second = await send(first.ref);
+    assert.notEqual(second.id, first.id);
+  } finally {
+    try { await page.close(); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+}
+
 async function secondary(browser, mode) {
   const page = await browser.newPage({ reducedMotion: 'reduce' });
   applyDefaultTimeouts(page);
@@ -333,6 +413,7 @@ async function secondary(browser, mode) {
     await tab.close();
     for (const mode of ['capsules', 'plain', 'raw-native', 'raw-mirror']) await secondary(browser, mode);
     await references(browser);
+    await binaryAttachment(browser);
   } finally {
     await browser.close();
   }

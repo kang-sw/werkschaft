@@ -203,7 +203,7 @@
     return !!(ctext.value.trim() || cmdSel || chipList().length || topicNotes().length ||
       bselections.length || bmentions.length || closeRequests.length || wpicks.length ||
       wconsoles.length || imgs.length || (typeof textRefs !== "undefined" && textRefs.length) ||
-      (typeof textFiles !== "undefined" && textFiles.length));
+      (typeof textFiles !== "undefined" && textFiles.length) || binFiles.length);
   }
   function sendAndSteerAll() {
     if (composerFlush) return;
@@ -308,6 +308,13 @@
     if (windowError) { noteWarn(windowError); return; }
     if (!opts || !opts.computerUsePlain) {
     var sleepInline = !cmdSel && window.WsCapsules && window.WsCapsules.command(ctext);
+    if (binFiles.length) {
+      if (sleepInline || cmdSel && typeof cmdSel.args !== "string" ||
+          /^(?:sleep|insights|alarm|computer-use)$/.test(cmdSel && cmdSel.name) ||
+          /^\s*\/(?:sleep|insights|alarm|computer-use)(?:\s|$)/i.test(ctext.value)) {
+        noteWarn(wsT("js.cmd.files")); return;
+      }
+    }
     if (composerComputerUseIntercept(sleepInline, opts)) return;
     if ((!cmdSel && ctext.value.trim() === "/sleep") ||
         (cmdSel && cmdSel.name === "sleep" && !(cmdSel.args || ctext.value).trim()) ||
@@ -357,12 +364,11 @@
     var wp = inlineData ? inlineData.picks : wpicks.slice(), wc = inlineData ? inlineData.consoles : wconsoles.slice();
     var closing = closeRequests.map(function (r) { return { ref: r, topic: r.topic, reason: strip && r.mentions && r.mentions.length ? strip(r.reason, r.mentions) : r.reason }; });
     var txtAttachments = typeof textRefs !== "undefined" ? textRefs.slice() : [];
-    var txtFiles = typeof textFiles !== "undefined" ? textFiles.slice() : [];
-    if (!t && !list.length && !pics.length && !txtAttachments.length && !txtFiles.length && !notes.length && !said.length && !wp.length && !wc.length && !closing.length) { noteWarn(wsT("js.send.empty")); return; }
+    var sendFiles = textFiles.concat(binFiles);
+    if (!t && !list.length && !pics.length && !txtAttachments.length && !sendFiles.length && !notes.length && !said.length && !wp.length && !wc.length && !closing.length) { noteWarn(wsT("js.send.empty")); return; }
     if (pics.some(function (p) { return !p.ref && !p.blob && p.data === null; })) { noteWarn(wsT("js.send.reading")); return; }
-    var sendTextFiles = txtFiles.slice();
     if (typeof planSendTextBudget === "function") {
-      var budget = planSendTextBudget(t, said, closing, txtAttachments, txtFiles.length, pics.length);
+      var budget = planSendTextBudget(t, said, closing, txtAttachments, sendFiles.length, pics.length);
       if (!budget.ok) {
         if (budget.reason === "slots") {
           noteWarn(wsT("js.textfile.max", IMG_MAX));
@@ -376,13 +382,13 @@
         budget.promoted.forEach(function (r) {
           var raw = encodeUTF8(String(r.body || ""));
           var blob = new Blob([raw], { type: "text/plain;charset=utf-8" });
-          sendTextFiles.push({ id: "", n: r.n, name: "", bytes: raw.length, lines: countTextFileLines(raw), ref: "", blob: blob });
+          sendFiles.push({ id: "", n: r.n, name: "", bytes: raw.length, lines: countTextFileLines(raw), ref: "", blob: blob });
         });
-        sendTextFiles.sort(function (a, b) { return a.n - b.n; });
+        sendFiles.sort(function (a, b) { return Number(!!a.binary) - Number(!!b.binary) || a.n - b.n; });
       }
     }
-    if (sendTextFiles.length && typeof assetsSkewed !== "undefined" && assetsSkewed) {
-      noteWarn(wsT("js.textfile.skew.reload"));
+    if (sendFiles.length && assetsSkewed) {
+      noteWarn(wsT(binFiles.length ? "js.binfile.skew.reload" : "js.textfile.skew.reload"));
       return;
     }
     if (txtAttachments.length && typeof serializeTextRefs === "function") t = serializeTextRefs(t, txtAttachments);
@@ -409,14 +415,12 @@
       body.refs = refs.map(function (p) { return p.ref; });
       body.refNums = refs.map(function (p) { return p.n; });
     }
-    var tfRefs = sendTextFiles.filter(function (f) { return !!f.ref; });
-    if (tfRefs.length) {
-      body.textFileRefs = tfRefs.map(function (f) {
-        var o = { ref: f.ref, n: f.n };
-        if (f.name) o.name = f.name;
-        return o;
-      });
-    }
+    sendFiles.forEach(function (f) {
+      if (!f.ref) return;
+      var key = f.binary ? "fileRefs" : "textFileRefs";
+      if (!body[key]) body[key] = [];
+      body[key].push({ ref: f.ref, n: f.n, name: f.name || undefined });
+    });
     // A send arms only receipt matching for its topics, never a blanket
     // exemption for a concurrent external panel rewrite.
     var ownTopics = [];
@@ -429,7 +433,8 @@
     var inlineBack = inlineEditor() ? { text: ctext.value, capsules: inlineEditor().snapshot(), selections: bselections.map(function (s) { return { key: s.key, mentions: s.mentions, comment: s.comment, images: s.images, voiceInput: !!s.voiceInput }; }) } : null;
     pics.forEach(dropImg);
     if (typeof textRefs !== "undefined") textRefs = [];
-    if (typeof textFiles !== "undefined") textFiles = [];
+    textFiles = [];
+    binFiles = [];
     ctext.value = ""; grow(); clearMentions();
     if (typeof resetAutoMultiline === "function") resetAutoMultiline();
     var sentIds = [], sentHints = Object.create(null);
@@ -450,7 +455,7 @@
     // No toast on success: the held bubble in the conversation, shown on
     // the daemon's OK, is the confirmation.
     outboxAdd({
-      body: body, pics: pics, tfiles: sendTextFiles, own: ownTopics, user: lastUserEntry(),
+      body: body, pics: pics, tfiles: sendFiles, own: ownTopics, user: lastUserEntry(),
       back: {
         text: t, chips: list, topics: body.topics,
         noteEntries: notes.map(function (n) { return { key: n.key || "", kind: n.kind || "topic", topic: n.topic, boardTopic: n.boardTopic || n.topic, id: n.id || "", note: n.value.trim(), voiceInput: !!n.voiceInput }; }),
@@ -562,6 +567,8 @@
     while (pos < text.length) {
       var start = text.indexOf("<", pos);
       if (start < 0) break;
+      var opaqueEnd = window.WsCapsules.skipAttachment(text, start);
+      if (opaqueEnd > start) { pos = opaqueEnd; continue; }
       var body = text.slice(start);
       var term = body.indexOf("<!--") === 0 ? "-->" : body.indexOf("<![CDATA[") === 0 ? "]]>" : body.indexOf("<?") === 0 ? "?>" : "";
       if (!term && body.indexOf("<!") === 0) break;
@@ -633,7 +640,7 @@
     text.className = "d-outbox-text";
     var rowSummary = typeof stripTextBlocks === "function" ? stripTextBlocks(m.back.text || "").text : (typeof stripTextRefs === "function" ? stripTextRefs(m.back.text || "").text : (m.back.text || ""));
     rowSummary = formatUcmdPreview(rowSummary);
-    text.textContent = rowSummary || m.pics.map(function (p) { return marker(p.n); }).join(" ") || (m.tfiles || []).map(function (f) { return textMarker(f.n); }).join(" ");
+    text.textContent = rowSummary || outboxAttachmentSummary(m);
     el.appendChild(spin);
     el.appendChild(text);
     if (cancel) {
@@ -677,7 +684,10 @@
       m.pics = (m.pics || []).map(loadDraftImage);
       m.pics.forEach(function (p) { imgSeq = Math.max(imgSeq, p.n); });
       m.tfiles = (m.tfiles || []).map(loadDraftTextFile);
-      if (typeof txtSeq === "number") m.tfiles.forEach(function (f) { txtSeq = Math.max(txtSeq, f.n); });
+      m.tfiles.forEach(function (f) {
+        if (f.binary) binSeq = Math.max(binSeq, f.n);
+        else txtSeq = Math.max(txtSeq, f.n);
+      });
       outbox.push({ id: m.entryID, recoveryID: m.id, recoveryState: m.state, body: m.body,
         pics: m.pics, tfiles: m.tfiles, back: m.back, own: [], user: lastUserEntry(), paused: true, recoveryRestored: true, row: outboxRow(m) });
     });
@@ -702,8 +712,7 @@
       text.className = "d-outbox-text";
       var recSummary = typeof stripTextBlocks === "function" ? stripTextBlocks(m.back.text || "").text : (typeof stripTextRefs === "function" ? stripTextRefs(m.back.text || "").text : (m.back.text || ""));
       recSummary = formatUcmdPreview(recSummary);
-      text.textContent = recSummary || m.pics.map(function (p) { return marker(p.n); }).join(" ") ||
-        (m.tfiles || []).map(function (f) { return textMarker(f.n); }).join(" ") ||
+      text.textContent = recSummary || outboxAttachmentSummary(m) ||
         (m.back.chips || []).map(function (c) { return c.note || c.answer || c.id; }).join(" · ") ||
         (m.back.topics || []).map(function (n) { return n.note || n.topic; }).join(" · ");
       row.append(title, text);
@@ -759,25 +768,29 @@
     saveDraft();
   }
   function prepareDelivery(m, submit, fail) {
-    var tfAll = m.tfiles || [];
-    if ((tfAll.length || (m.body && m.body.textFileRefs && m.body.textFileRefs.length)) && typeof assetsSkewed !== "undefined" && assetsSkewed) {
-      fail(false, wsT("js.textfile.skew.reload"));
+    var files = m.tfiles || [];
+    if ((files.length || m.body.textFileRefs || m.body.fileRefs) && assetsSkewed) {
+      fail(false, wsT(m.body.fileRefs || files.some(function (f) { return f.binary; }) ? "js.binfile.skew.reload" : "js.textfile.skew.reload"));
       return;
     }
     var uploads = m.pics.filter(function (p) { return !p.ref; });
-    var tfUploads = tfAll.filter(function (f) { return !f.ref; });
-    if (!uploads.length && !tfUploads.length) { submit(m.body); return; }
+    var pending = files.filter(function (f) { return !f.ref; });
+    if (!uploads.length && !pending.length) { submit(m.body); return; }
     Promise.all([
       Promise.all(uploads.map(async function (p) {
         return { name: p.name, data: p.data === null ? await imageData(p.blob) : p.data, n: p.n };
       })),
-      Promise.all(tfUploads.map(async function (f) {
+      Promise.all(pending.map(async function (f) {
         return { name: f.name || "", data: await textFileBase64(f.blob), n: f.n };
       }))
     ]).then(function (res) {
       var patch = {};
       if (res[0].length) patch.images = res[0];
-      if (res[1].length) patch.textFiles = res[1];
+      res[1].forEach(function (file, i) {
+        var key = pending[i].binary ? "files" : "textFiles";
+        if (!patch[key]) patch[key] = [];
+        patch[key].push(file);
+      });
       submit(Object.assign({}, m.body, patch));
     }, function () { fail(false, wsT("js.send.reading")); });
   }
@@ -825,9 +838,10 @@
         outboxPump();
         return;
       }
-      var expectedTextFiles = (m.tfiles || []).length;
-      if (expectedTextFiles > 0 && res.textFiles !== expectedTextFiles) {
-        cancelSkewedTextFileEntry(m, res.id);
+      var files = m.tfiles || [], binary = files.filter(function (f) { return f.binary; }).length;
+      var missing = binary > 0 && res.files !== binary;
+      if (missing || files.length > binary && res.textFiles !== files.length - binary) {
+        cancelSkewedFileEntry(m, res.id, missing);
         return;
       }
       outboxAcked(m, res.id, res.steered);
@@ -846,13 +860,19 @@
         if (settled || !current()) return;
         function submit() {
           if (settled || !current()) return;
+          // A reload can become necessary during encoding or the claim check.
+          if ((body.files || body.fileRefs || body.textFiles || body.textFileRefs) && assetsSkewed) {
+            settle(false, wsT(body.files || body.fileRefs ? "js.binfile.skew.reload" : "js.textfile.skew.reload"));
+            return;
+          }
           m.sent = true;
           m.live = doc.querySelector("#r-convlive .clive");
           wait = setTimeout(function () { settle(false, wsT("js.post.unreachable"), true); }, OUTBOX_WAIT);
-          post("message", body, settle, true);
+          // A daemon unaware of binary fields must never route just the prose.
+          post("message", body, settle, !body.files && !body.fileRefs);
         }
         if (!m.recoveryClaimed && !(m.recoveryRestored && previous === "queued")) { submit(); return; }
-        // Encoding PNG/text uploads can yield. Recheck the acquired ID only
+        // Encoding uploads can yield. Recheck the acquired ID only
         // at final submission, even if the draft save used its no-op cache.
         verifyRecoveryClaim(m).then(function (owned) {
           if (settled || !current()) return;
@@ -917,9 +937,9 @@
       }
       // A fresh draft numbers its images from 1 again once nothing, sent or
       // not, could name a number.
-      if (!outboxUnsent() && !imgs.length && !(typeof textRefs !== "undefined" && textRefs.length) && !(typeof textFiles !== "undefined" && textFiles.length) && !ctext.value && !chipList().length && !topicNotes().length) {
+      if (!outboxUnsent() && !imgs.length && !(typeof textRefs !== "undefined" && textRefs.length) && !textFiles.length && !binFiles.length && !ctext.value && !chipList().length && !topicNotes().length) {
         imgSeq = 0;
-        if (typeof txtSeq === "number") txtSeq = 0;
+        txtSeq = binSeq = 0;
       }
       saveDraft();
       outboxSync();
@@ -949,7 +969,7 @@
   function releaseTopics(m) {
     m.own.forEach(function (k) { if (!outbox.some(function (o) { return o.own.indexOf(k) >= 0; })) delete boardOwn[k]; });
   }
-  function cancelSkewedTextFileEntry(m, id) {
+  function cancelSkewedFileEntry(m, id, binary) {
     cancelComposerFlush();
     var originRid = typeof rid === "undefined" ? null : rid;
     var url = originRid === null ? "cancel" : "/s/" + originRid + "/cancel";
@@ -960,6 +980,7 @@
     saveDraft();
     post(url, { id: id }, function (ok, res) {
       m.skewCancelling = false;
+      if (outbox.indexOf(m) < 0) return;
       if (!ok) {
         outboxUnrow(m);
         showRecoveredDeliveries();
@@ -968,25 +989,40 @@
         outboxPump();
         return;
       }
-      if (outbox.indexOf(m) >= 0) outboxReturn([m]);
-      noteWarn(wsT("js.textfile.skew.missing"));
+      outboxReturn([m]);
+      if (!outbox.includes(m)) noteWarn(wsT(binary ? "js.binfile.skew.missing" : "js.textfile.skew.missing"));
       outboxPump();
     });
   }
   function outboxReturn(back) {
-    back.forEach(function (m) {
-      var idx = outbox.indexOf(m);
-      if (idx >= 0) outbox.splice(idx, 1);
-    });
-    back.forEach(function (m) {
-      outboxUnrow(m);
-      // A topic a send still in the outbox names stays its own.
-      releaseTopics(m);
+    var previous = imgs.length;
+    var restored = restoreHeld(back.map(function (m) {
       m.pics.forEach(function (p) { if (imgs.indexOf(p) < 0) imgs.push(p); });
-    });
-    restoreHeld(back.map(function (m) {
-      return (m.tfiles && m.tfiles.length) ? Object.assign({}, m.back, { textFiles: m.tfiles }) : m.back;
+      // Keep provenance on the restore copy only. Even a text-only send
+      // can quote a valid file tag for this session.
+      var files = m.tfiles || [];
+      return Object.assign({}, m.back, {
+        fromOutbox: true,
+        textFiles: files.filter(function (f) { return !f.binary; }),
+        binFiles: files.filter(function (f) { return f.binary; })
+      });
     }));
+    if (restored === false) {
+      imgs.length = previous;
+      back.forEach(function (m) {
+        m.paused = true;
+        m.recoveryState = "queued";
+        outboxUnrow(m);
+      });
+      showRecoveredDeliveries();
+    } else {
+      back.forEach(function (m) {
+        var idx = outbox.indexOf(m);
+        if (idx >= 0) outbox.splice(idx, 1);
+        outboxUnrow(m);
+        releaseTopics(m);
+      });
+    }
     return Promise.resolve(saveDraft());
   }
   function outboxCancel(m) {
@@ -995,7 +1031,7 @@
     if (m.sent) { m.cancel = true; outboxUnrow(m); return; }
     outboxReturn([m]);
     if (m.cancelPreparation) m.cancelPreparation();
-    noteOk(wsT("js.cancel.ok"));
+    if (!outbox.includes(m)) noteOk(wsT("js.cancel.ok"));
     ctext.focus();
   }
   function cancelEntry(id, failed) {
@@ -1014,7 +1050,7 @@
         return;
       }
       outbox.filter(function (m) { return m.acked && m.id === id; }).forEach(outboxDrop);
-      restoreHeld([res]);
+      if (restoreHeld([res]) === false) { queueCancelRestore(originRid, id, res, originals); return; }
       noteOk(wsT("js.cancel.ok"));
       ctext.focus();
     }));

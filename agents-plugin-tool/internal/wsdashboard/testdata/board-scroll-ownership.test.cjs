@@ -30,6 +30,63 @@ function bridge() {
   return c;
 }
 
+test('watch defers skipped streams until visible and installs the nested owner in the write phase', () => {
+  const c = bridge();
+  vm.runInContext(require('./scheduler-source.cjs')(), c);
+  vm.runInContext(`
+    var inner=board.add(new El('inner')), item=topic(inner,'item',inner,60);
+    inner.oy='auto'; inner.clientHeight=100; inner.scrollHeight=1000; inner.scrollTop=30;
+    var skipped=true, probes=[], phases=[];
+    item.checkVisibility=function(opt){
+      probes.push([opt.visibilityProperty, opt.contentVisibilityAuto]);
+      return !skipped || !opt.contentVisibilityAuto;
+    };
+    Object.defineProperty(document,'scrollingElement',{get:function(){
+      phases.push(win.wsLayoutScheduler.phase()); return html;
+    }});
+    var first=k.watch(item), second=k.watch(item,{margin:'800px'});
+    wsLayoutFlush();
+    assert.deepEqual(probes,[[true,true]]);
+    assert.equal(inner.wbViewOwner,undefined);
+    assert.equal(bcol.wbViewOwner,undefined);
+    assert.equal(k.rendered(item),true,'explicit navigation still sees skipped targets');
+    ios[0].report(item,0);
+    assert.equal(win.wsLayoutScheduler.pending().reads,0);
+    skipped=false;
+    ios[0].report(item,1); first.unwatch();
+    assert.equal(inner.wbViewOwner,undefined);
+    assert.equal(win.wsLayoutScheduler.pending().reads,1);
+    wsLayoutFlush();
+    assert.equal(inner.wbViewOwner.wrote,30);
+    assert.equal(inner.style.overflowAnchor,'none');
+    assert.equal(bcol.wbViewOwner,undefined);
+    assert.deepEqual(phases,['read']);
+    ios[1].report(item,1);
+    assert.equal(win.wsLayoutScheduler.pending().reads,0,'ownership already installed');
+    second.unwatch(); inner.connected=false; k.sweep();
+    assert.equal(inner.wbViewOwner,undefined);
+    assert.equal(winOn.keydown.length,0);
+  `, c);
+});
+
+test('unwatch cancels deferred ownership before the visible report is measured', () => {
+  const c = bridge();
+  vm.runInContext(require('./scheduler-source.cjs')(), c);
+  vm.runInContext(`
+    var item=topic(plain,'item',html,90), shown=false;
+    item.checkVisibility=function(){return shown;};
+    var sub=k.watch(item);
+    wsLayoutFlush();
+    shown=true; ios[0].report(item,1);
+    assert.equal(win.wsLayoutScheduler.pending().reads,1);
+    sub.unwatch(); wsLayoutFlush();
+    assert.equal(html.wbViewOwner,undefined);
+    k.watch(item); wsLayoutFlush();
+    assert.ok(html.wbViewOwner);
+    assert.equal(winOn.scroll.length,1);
+  `, c);
+});
+
 test('viewKit adoption retires old keep/jump/off handles without releasing native-anchor exclusion', () => {
   const c = bridge();
   vm.runInContext(`

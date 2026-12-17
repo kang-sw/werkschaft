@@ -3,7 +3,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { waitUntil } = require('../../wstestutil/js/testwait.cjs');
 const { between } = require('./between.cjs');
+const { heldFilesSource } = require('./composer-files-harness.cjs');
 
 const source = name => fs.readFileSync(path.join(__dirname, '../assets', name + '.js'), 'utf8');
 const fn = (source, name) => {
@@ -98,6 +100,7 @@ function storage(protectedDB = false) {
   state.indexedDB = { open(name) {
     if (name === 'ws.dashboard.recovery.capture') {
       protectedState ||= storage(true);
+      state.protectedRows = protectedState.rows;
       return protectedState.indexedDB.open('protected-fixture');
     }
     if (state.refusal === 'throw') throw new Error('SecurityError');
@@ -149,7 +152,7 @@ function page(state, rid = 'A') {
     location: { replace: path => navigation.push(path), reload: () => navigation.push('reload') },
     boardIncarnation: null, inlineRows: () => [], inlineEditor: () => null, region: name => name === 'board' ? topic : null, openState: {},
     cchips: {}, ccmd: {}, restoreDeliveries: noop,
-    IMG_MAX: 16, allNums: () => c.markerNums(c.ctext.value),
+    holdSync: false, allNums: () => c.markerNums(c.ctext.value),
     MARKER: '\\[Image #([0-9]+)\\]', marker: n => `[Image #${n}]`,
     markerNums: text => Object.fromEntries([...text.matchAll(/\[Image #(\d+)\]/g)].map(m => [m[1], true])),
     nextNum: () => ++c.imgSeq, insertMarkers: nums => { c.ctext.value += ' ' + nums.map(c.marker).join(' '); },
@@ -191,6 +194,8 @@ function page(state, rid = 'A') {
   const dashboard = source('dashboard');
   run(dashboard.slice(dashboard.indexOf('  var store = null;'), dashboard.indexOf('  var STAGE_FILL_KEY')) +
     '\nvar railStore = { load: load, save: save };');
+  run(heldFilesSource(c.window));
+  run(fn(source('dashboard-composer-textrefs'), 'textMarkerNums'));
   for (const name of ['rail', 'dashboard-bundles', 'dashboard-composer-references', 'dashboard-composer-restore', 'dashboard-cancel-journal', 'dashboard-drafts']) {
     // Rail state is loaded without a mounted document; references need its listener stub.
     if (name === 'dashboard-composer-references') c.document = c.doc;
@@ -222,6 +227,228 @@ function page(state, rid = 'A') {
     queue(id, payload) { this.cancel(id)(payload); }
   };
 }
+
+const binaryRow = 'abc123';
+function binaryMessage(id, label, first, count) {
+  const refs = Array.from({ length: count }, (_, i) => '0123456789abcdef-' + (first + i) + '.bin');
+  const prose = label + ' ' + refs.map((_, i) => '[File #' + (i + 1) + ']').join(' ');
+  const tags = refs.map((ref, i) => '<file id="#' + (i + 1) + '" bytes="3" path="/cache/sessions/' +
+    binaryRow + '/inbox/attachments/' + ref + '"/>');
+  return { refs, label, held: { id, images: [], nums: [], text: [prose, ...tags].join('\n\n') } };
+}
+function interruptedPair() {
+  // The steered message precedes the older message, opposite IDB key order.
+  return [
+    binaryMessage('20261201T000000.000000002Z-abcdef02', 'steered', 1, 5),
+    binaryMessage('20261201T000000.000000001Z-abcdef01', 'older', 6, 4),
+  ];
+}
+const binaryRefs = c => Array.from(c.binFiles, file => file.ref);
+function checkBinaryDraft(c, message) {
+  assert.deepEqual(binaryRefs(c), message.refs);
+  const numbers = Array.from(c.binFiles, file => file.n);
+  assert.equal(new Set(numbers).size, message.refs.length);
+  assert.equal(c.ctext.value, message.label + ' ' + numbers.map(n => '[File #' + n + ']').join(' '));
+}
+async function interruptPage(state, protectedGroup = false) {
+  const p = page(state, binaryRow), { c } = p, notices = [];
+  Object.assign(c, {
+    leadTurn: () => 'working', syncBadge() {}, interrupting: false,
+    wsT: (...args) => args, noteOk: args => notices.push({ args, refs: binaryRefs(c) }),
+  });
+  vm.runInContext(fn(source('dashboard-composer-status'), 'interruptTurn'), c);
+  if (protectedGroup) {
+    c.WsCaptureSerialization = c.draftCaptureModule = require('../../../frontend/src/preview-region-capture.ts');
+    const delivery = source('dashboard-composer-delivery');
+    c.deliverySequence = 0;
+    vm.runInContext(['windowCaptureProtectionReady', 'restoreWindowCaptureHeld', 'nextDeliveryID']
+      .map(name => fn(delivery, name)).join('\n'), c);
+  }
+  await p.open();
+  async function interrupt(messages) {
+    const held = messages.map(m => m.held);
+    c.fetch = async (url, opts) => {
+      assert.equal(url, '/s/' + binaryRow + '/interrupt');
+      assert.equal(opts.method, 'POST');
+      return { ok: true, text: async () => JSON.stringify({ held }) };
+    };
+    const done = deferred();
+    c.interruptTurn(ok => done.resolve({ ok, notices: notices.slice() }));
+    const result = await done.promise;
+    assert.equal(result.ok, true);
+    await Promise.all([...c.cancelWrites.values(), ...c.cancelHydrations.values()]);
+    return result.notices;
+  }
+  return { c, notices, interrupt };
+}
+async function clearBinaryDraft(c) {
+  c.ctext.value = '';
+  c.syncBinFileMarkers();
+  assert.equal(c.sharedAttachmentCount(), 0);
+  assert.equal(await c.saveDraft(), true);
+}
+
+test('interrupt restores whole messages in response order and retries the durable remainder after clearing', async () => {
+  const state = storage(), [first, second] = interruptedPair();
+  const origin = await interruptPage(state);
+  // Simulate the response arriving between reset and boot. A denied local
+  // write forces both rows through IDB's lexical ordering on cold recovery.
+  origin.c.cancelRestoreBooted = false;
+  state.denyLocal = true;
+  assert.deepEqual(await origin.interrupt([first, second]), []);
+  state.denyLocal = false;
+  const key = m => cancelKey(binaryRow, m.held.id);
+  for (const m of [first, second]) {
+    const record = state.rows.get(key(m));
+    assert.equal(record.id, m.held.id);
+    assert.equal(record.payload.text, m.held.text);
+  }
+  const partial = await interruptPage(state);
+  checkBinaryDraft(partial.c, first);
+  assert.deepEqual(partial.notices, [{ args: ['js.interrupt.partial', 1, 2], refs: first.refs }]);
+  assert.equal(state.rows.has(key(first)), false);
+  assert.equal(state.rows.get(key(second)).payload.text, second.held.text);
+  const cold = await interruptPage(state);
+  checkBinaryDraft(cold.c, first);
+  assert.deepEqual([...cold.c.pendingCancelRestores.get(binaryRow).keys()], [second.held.id]);
+  assert.deepEqual(cold.notices, []);
+  await clearBinaryDraft(cold.c);
+  await waitUntil('remaining message saved and its IDB journal entry retired', () =>
+    !state.rows.has(key(second)) && !cold.c.retiringCancelReceipts);
+  checkBinaryDraft(cold.c, second);
+  assert.deepEqual(cold.notices, [{ args: ['js.interrupt.restored'], refs: second.refs }]);
+  assert.equal(cold.c.pendingCancelRestores.has(binaryRow), false);
+  await cold.c.flushCancelRestores();
+  checkBinaryDraft(cold.c, second);
+  assert.equal(cold.notices.length, 1);
+  const final = await interruptPage(state);
+  checkBinaryDraft(final.c, second);
+  assert.deepEqual(final.notices, []);
+  assert.equal(final.c.pendingCancelRestores.has(binaryRow), false);
+});
+
+for (const count of [1, 2]) {
+  test('full composer defers ' + count + ' interrupted message(s) without a success notice', async () => {
+    const state = storage(), { c, notices, interrupt } = await interruptPage(state);
+    const full = binaryMessage('current', 'current', 10, 8);
+    assert.equal(c.restoreHeld([full.held]), true);
+    assert.equal(await c.saveDraft(), true);
+    const messages = interruptedPair().slice(0, count);
+    assert.deepEqual(await interrupt(messages), []);
+    await c.flushCancelRestores();
+    checkBinaryDraft(c, full);
+    assert.deepEqual(notices, []);
+    assert.deepEqual([...c.pendingCancelRestores.get(binaryRow).keys()], messages.map(m => m.held.id));
+    for (const m of messages) {
+      assert.equal(JSON.parse(state.local.get(localCancelKey(binaryRow, m.held.id))).text, m.held.text);
+    }
+    await clearBinaryDraft(c);
+    await waitUntil('first interrupt row retired after slots opened', () =>
+      !state.local.has(localCancelKey(binaryRow, messages[0].held.id)) && !c.retiringCancelReceipts);
+    checkBinaryDraft(c, messages[0]);
+    const args = count === 1 ? ['js.interrupt.restored'] : ['js.interrupt.partial', 1, 2];
+    assert.deepEqual(notices, [{ args, refs: messages[0].refs }]);
+    if (count === 2) assert.ok(state.local.has(localCancelKey(binaryRow, messages[1].held.id)));
+  });
+}
+
+test('live interrupt defers the second message without splitting its four file refs', async () => {
+  const state = storage(), [first, second] = interruptedPair();
+  first.held.sentAt = 100; first.held.chips = [{ id: '7', answer: 'a' }];
+  second.held.sentAt = 200; second.held.chips = [{ id: '7', answer: 'b' }];
+  const { c, notices, interrupt } = await interruptPage(state), secondKey = localCancelKey(binaryRow, second.held.id);
+  assert.deepEqual(await interrupt([first, second]), []);
+  await waitUntil('first committed', () =>
+    !state.local.has(localCancelKey(binaryRow, first.held.id)) && !c.retiringCancelReceipts && !c.draftWrite);
+  checkBinaryDraft(c, first);
+  assert.equal(c.chips['7'].answer, 'a');
+  assert.deepEqual(notices, [{ args: ['js.interrupt.partial', 1, 2], refs: first.refs }]);
+  assert.deepEqual([...c.pendingCancelRestores.get(binaryRow).keys()], [second.held.id]);
+  const saved = JSON.parse(state.local.get(secondKey));
+  assert.equal(saved.id, second.held.id);
+  assert.equal(saved.text, second.held.text);
+  assert.equal(saved.chips[0].answer, 'b');
+  const four = { ...first, refs: first.refs.slice(0, 4) };
+  c.ctext.value = c.ctext.value.replace(' [File #5]', '');
+  c.syncBinFileMarkers();
+  assert.equal(await c.saveDraft(), true);
+  await c.flushCancelRestores();
+  checkBinaryDraft(c, four);
+  assert.equal(c.chips['7'].answer, 'a');
+  assert.equal(notices.length, 1);
+  assert.ok(state.local.has(secondKey));
+  const cold = await interruptPage(state), p = cold.c;
+  checkBinaryDraft(p, four);
+  assert.equal(p.chips['7'].answer, 'a');
+  assert.deepEqual(cold.notices, []);
+  assert.equal(JSON.parse(state.local.get(secondKey)).chips[0].answer, 'b');
+  p.ctext.value = '';
+  p.syncBinFileMarkers();
+  assert.equal(await p.saveDraft(), true);
+  await p.flushCancelRestores();
+  assert.ok(!p.ctext.value);
+  assert.equal(p.chips['7'].answer, 'a');
+  assert.ok(p.pendingCancelRestores.get(binaryRow).size);
+  p.chips = {};
+  p.chipOrder = [];
+  assert.equal(await p.saveDraft(), true);
+  await waitUntil('second restored', () =>
+    !state.local.has(secondKey) && !p.retiringCancelReceipts && !p.draftWrite);
+  checkBinaryDraft(p, second);
+  assert.equal(p.chips['7'].answer, 'b');
+  assert.deepEqual(cold.notices, [{ args: ['js.interrupt.restored'], refs: second.refs }]);
+  assert.ok(!p.pendingCancelRestores.has(binaryRow));
+  const left = p.draftStore.load(binaryRow);
+  assert.ok(!left.cancelDeferred && !left.cancelReceipts);
+  const q = await interruptPage(storage());
+  q.c.ctext.value = 'user prose';
+  assert.deepEqual(await q.interrupt([first]), [{ args: ['js.interrupt.restored'], refs: first.refs }]);
+  assert.equal(q.c.ctext.value.split('\n\n').pop(), 'user prose');
+  assert.deepEqual(binaryRefs(q.c), first.refs);
+});
+
+test('live interrupt only announces the applied prefix and keeps the protected remainder intact', async () => {
+  const state = storage(), [first, second] = interruptedPair();
+  const { c, notices, interrupt } = await interruptPage(state, true);
+  const capture = c.WsCaptureSerialization.windowCaptureBlock({
+    card: 'window', rect: { x: 0, y: 0, width: 100, height: 100 }, image: null, raster: 'image-removed',
+    lineage: null, lineageState: 'none', note: 'protected',
+    context: { v: 1, source: 'main', hits: [], nodes: [], partial: false, truncated: false },
+  });
+  second.held.text = capture + '\n' + second.held.text;
+  second.label = capture + '\n' + second.label;
+  assert.ok(c.hasWindowCapture(second.held));
+  const key = m => cancelKey(binaryRow, m.held.id);
+  assert.deepEqual(await interrupt([first, second]), [], 'queuing alone cannot announce restoration');
+  await waitUntil('protected prefix retired', () => !state.protectedRows.has(key(first)) && !c.retiringCancelReceipts);
+  checkBinaryDraft(c, first);
+  assert.deepEqual(notices, [{ args: ['js.interrupt.partial', 1, 2], refs: first.refs }]);
+  const remainder = state.protectedRows.get(key(second)).payload;
+  assert.equal(remainder.text, second.held.text);
+  assert.deepEqual(remainder.windowCaptureCancelGroup, [second.held.id]);
+  assert.equal(remainder.windowCaptureCancelOrder, 0);
+  const cold = await interruptPage(state, true);
+  checkBinaryDraft(cold.c, first);
+  assert.deepEqual(cold.notices, []);
+  await clearBinaryDraft(cold.c);
+  await waitUntil('shortened protected group restored and saved', () =>
+    !state.protectedRows.has(key(second)) && !cold.c.retiringCancelReceipts && !cold.c.draftWrite);
+  checkBinaryDraft(cold.c, second);
+  assert.deepEqual(cold.notices, [{ args: ['js.interrupt.restored'], refs: second.refs }]);
+  const final = await interruptPage(state, true);
+  checkBinaryDraft(final.c, second);
+  assert.deepEqual(final.notices, []);
+});
+
+test('a protected group fitting an empty composer stays atomic until enough slots open', async () => {
+  const { c } = await interruptPage(storage());
+  const first = binaryMessage('z', 'first', 1, 3), second = binaryMessage('a', 'second', 4, 4);
+  const group = [first.held, second.held].map(payload => ({ ...payload, windowCaptureCancelGroup: ['z', 'a'] }));
+  assert.equal(c.restoreHeld([binaryMessage('draft', 'active', 10, 2).held]), true);
+  assert.equal(c.heldFilePrefix(group), 0);
+  await clearBinaryDraft(c);
+  assert.equal(c.heldFilePrefix(group), 2);
+});
 
 const rich = {
   text: 'cancelled [Image #1]', images: ['held.png'], nums: [1], sentAt: Date.now(),

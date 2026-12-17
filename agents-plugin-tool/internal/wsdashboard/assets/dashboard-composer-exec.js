@@ -154,12 +154,13 @@
     return why ? wsT("js.post.unreachable.why", why) : wsT("js.post.unreachable");
   }
   // cexecAttached reports whether the draft carries any composer state beyond
-  // its plain text: images, answer chips, topic notes, board selections,
+  // its plain text: images, binary files, answer chips, topic notes, board selections,
   // mentions, picks, console references, close requests, a selected command, or
   // an inline capsule. A command takes none of it; a regular send does.
   function cexecAttached() {
     try {
       if (typeof imgs !== "undefined" && imgs.length) return true;
+      if (binFiles.length) return true;
       if (typeof chipList === "function" && chipList().length) return true;
       if (typeof topicNotes === "function" && topicNotes().length) return true;
       if (typeof bmentions !== "undefined" && bmentions && bmentions.length) return true;

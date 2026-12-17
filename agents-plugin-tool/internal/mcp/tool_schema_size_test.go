@@ -222,10 +222,6 @@ func TestListedToolSchemasFitByteCap(t *testing.T) {
 	}
 }
 
-// Children 2-7 of epic 261214-epic-mcp-schema-diet-and-gap-audit shrink this
-// allowlist to zero. Entries may only be lowered or removed.
-var allToolSchemaByteCapAllowlist = map[string]int{}
-
 func maxToolSchemaDefinitionSize(tool map[string]any) (int, string, error) {
 	name, _ := tool["name"].(string)
 	variants := []struct {
@@ -268,8 +264,7 @@ func maxToolSchemaDefinitionSize(tool map[string]any) (int, string, error) {
 // TestAllToolSchemasFitByteCapRatchet checks every generated tool in tools()
 // (including gated/direct tools not in ordinary tools/list) across ws and
 // wsflow namespace rewrites (plus agentWorkerTool rewrites for agent.* tools)
-// against toolSchemaByteCap, using a strictly shrinking allowlist for existing
-// offenders.
+// against toolSchemaByteCap without exceptions.
 func TestAllToolSchemasFitByteCapRatchet(t *testing.T) {
 	t.Parallel()
 
@@ -294,7 +289,7 @@ func TestAllToolSchemasFitByteCapRatchet(t *testing.T) {
 		}
 	}
 
-	violations = append(violations, evaluateShrinkingCeilingRatchet(measured, allToolSchemaByteCapAllowlist, "schema")...)
+	violations = append(violations, evaluateShrinkingCeilingRatchet(measured, nil, "schema")...)
 	sort.Strings(violations)
 	if len(violations) > 0 {
 		t.Fatalf("%d schema byte cap ratchet violation(s):\n%s", len(violations), strings.Join(violations, "\n"))

@@ -93,13 +93,19 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 		}
 		defer tunnelConn.Close()
 		controlInput, controlOutput = tunnelConn, tunnelConn
+	} else {
+		controlInput, controlOutput, err = remoteWorkerStdio(stdin, stdout)
+		if err != nil {
+			fmt.Fprintln(stderr, "remote worker stdio:", err)
+			return 1
+		}
 	}
 	c := wslockremote.NewConn(controlInput, controlOutput, nonce, wslockremote.ConnOptions{Keepalive: budget, Clock: clock})
+	defer c.Close()
 	if err = c.Start(context.Background()); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	defer c.Close()
 	go func() {
 		select {
 		case <-c.Done():
@@ -349,8 +355,8 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 	}
 	defer session.close()
 	opts := lockControllerOptions{DisableLaneFallback: !wslockremote.HasFeature(start.Features, wslockremote.FeatureLaneFallback), MaxCPUCount: start.MaxCPUCount, Workspace: remoteWorkspaceIdentity(start), Lane: start.Lane, Domain: start.Domain, ETA: start.ETA, Priority: start.Priority, Owner: start.Owner, Exclusive: start.Exclusive, JobBreakaway: start.JobBreakaway, LockRoot: root, ProfileFile: profile, Executable: self,
-		Timeout: time.Duration(start.TimeoutSec) * time.Second, Payload: argvPayload, Cwd: work, Env: env, Stdin: input, Stdout: outWriter, Stderr: errWriter}
-	failed := false
+		clock: clock, Timeout: time.Duration(start.TimeoutSec) * time.Second, Payload: argvPayload, Cwd: work, Env: env, Stdin: input, Stdout: outWriter, Stderr: errWriter}
+	var failure error
 	hooks := session.hooks()
 	hooks.RetainResult = wslockremote.HasFeature(start.Features, wslockremote.FeatureResultRetained)
 	var retainedCause error
@@ -374,10 +380,14 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 	stopTelemetry := func() {}
 	defer func() { stopTelemetry() }()
 	beforeRun := hooks.BeforeRun
-	hooks.BeforeRun = func(ctx context.Context) error {
-		if err := beforeRun(ctx); err != nil {
+	hooks.BeforeRun = func(syncCtx context.Context) error {
+		if err := beforeRun(syncCtx); err != nil {
 			return err
 		}
+		if err := syncCtx.Err(); err != nil {
+			return err
+		}
+		// The sync guard ends before admission. Telemetry lives through execution.
 		stopTelemetry = startRemoteWorkerTelemetry(ctx, c, start, root, clock)
 		return nil
 	}
@@ -421,19 +431,25 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 		_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlNotice, Text: text})
 	}
 	hooks.Fail = func(_ int, err error) {
-		failed = true
-		name := remoteLockCode(err)
-		var typed remoteWorkerError
-		if errors.As(err, &typed) {
-			name = typed.code
+		// Preserve the first error even if cleanup also fails. Report it after
+		// cleanup so a blocked control write cannot hold a slot past expiry.
+		if failure == nil {
+			failure = err
 		}
-		remoteError(c, name, err)
 	}
 	code := runLockControllerCore(ctx, opts, nil, hooks)
+	if failure != nil {
+		name := remoteLockCode(failure)
+		var typed remoteWorkerError
+		if errors.As(failure, &typed) {
+			name = typed.code
+		}
+		remoteError(c, name, failure)
+	}
 	stopTelemetry()
 	_ = outWriter.Close()
 	_ = errWriter.Close()
-	if failed || ctx.Err() != nil {
+	if failure != nil || ctx.Err() != nil {
 		_ = outReader.Close()
 		_ = errReader.Close()
 		c.Channel(wslockremote.ChanStdout).Reset("worker failed")
@@ -447,7 +463,7 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 		c.Channel(wslockremote.ChanStdin).Reset("payload stdin closed")
 	}
 	<-inputDone
-	if failed || session.hasProtocolFailure() {
+	if failure != nil || session.hasProtocolFailure() {
 		return 1
 	}
 	if retainedCause != nil {

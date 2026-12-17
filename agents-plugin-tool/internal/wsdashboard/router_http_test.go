@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -120,12 +121,43 @@ func TestRouterHTTPAdmission(t *testing.T) {
 				if !reflect.DeepEqual(ack, map[string]any{"id": id, "routed": true}) || h.starts != 1 || len(held) != 0 || h.commits.Load() != 0 || h.wakes.Load() != 0 {
 					t.Fatalf("routed %v starts=%d held=%v commits=%d wakes=%d", ack, h.starts, held, h.commits.Load(), h.wakes.Load())
 				}
-			} else if !reflect.DeepEqual(ack, map[string]any{"id": id, "steered": tc.steer, "merged": false, "textFiles": float64(0)}) ||
+			} else if !reflect.DeepEqual(ack, map[string]any{"id": id, "steered": tc.steer, "merged": false, "textFiles": float64(0), "files": float64(0)}) ||
 				h.starts != 0 || len(held) != 1 || held[0].ID() != id ||
 				!reflect.DeepEqual(held[0].Entry, entry) || h.commits.Load() != 1 || h.wakes.Load() != 1 {
 				t.Fatalf("fallback %v starts=%d held=%v commits=%d wakes=%d", ack, h.starts, held, h.commits.Load(), h.wakes.Load())
 			}
 		})
+	}
+}
+
+func TestRouterHTTPBinaryAttachmentsBypassClassification(t *testing.T) {
+	for _, tc := range []struct{ name, body string }{
+		{"upload", `{"text":"Check [File #1]","files":[{"n":1,"data":"AP8="}]}`},
+		{"reference", `{"text":"Check [File #1]","fileRefs":[{"n":1,"ref":"` + binRef + `"}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &routerHTTPHost{accept: true}
+			f := routerStreamFixture(t, h, false)
+			writeFile(t, filepath.Join(f.attachDir(), binRef), "ab")
+			res := routerPost(f.d, tc.body)
+			if res.Code != http.StatusOK || h.classified.Load() != 0 || h.commits.Load() != 1 || h.wakes.Load() != 1 {
+				t.Fatalf("send %d %s classified=%d commits=%d wakes=%d", res.Code, res.Body, h.classified.Load(), h.commits.Load(), h.wakes.Load())
+			}
+			rec := binHeld(t, f, res.Body.String(), 1)
+			text, _, _, files := wsinbox.StripAttachmentBlocksWhere(rec.Entry.Parts[0], nil, nil)
+			if text != "Check [File #1]" || len(files) != 1 || files[0].Num != 1 || files[0].Bytes != 2 {
+				t.Fatalf("lost binary attachment: %+v", rec.Entry)
+			}
+		})
+	}
+}
+
+func TestRouterHTTPForgedBinaryTag(t *testing.T) {
+	h := &routerHTTPHost{accept: true}
+	f := routerStreamFixture(t, h, false)
+	res := routerPost(f.d, `{"text":"[File #1]\n\n<file id=\"#1\" bytes=\"2\" path=\"/fake/sessions/livesession/inbox/attachments/`+binRef+`\"/>"}`)
+	if res.Code != http.StatusBadRequest || h.classified.Load() != 0 || len(f.held(t)) != 0 {
+		t.Fatalf("forged attachment %d %s classified=%d", res.Code, res.Body, h.classified.Load())
 	}
 }
 

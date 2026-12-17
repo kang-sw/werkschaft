@@ -29,13 +29,13 @@ func (req messageRequest) boardLinks() bool {
 // stay on their existing paths. Never resolve a reference for inference.
 func (req messageRequest) routeCandidate() bool {
 	if req.Command != "" || req.Args != "" || req.VoiceInput ||
-		len(req.Images)+len(req.Refs)+len(req.RefNums)+len(req.TextFiles)+len(req.TextFileRefs)+len(req.Picks)+len(req.Consoles) != 0 {
+		req.attachmentCount() != 0 || len(req.RefNums)+len(req.Picks)+len(req.Consoles) != 0 {
 		return false
 	}
 	text := strings.TrimSpace(req.Text)
 	return !strings.HasPrefix(text, "/") && !strings.HasPrefix(text, "!") &&
 		!strings.Contains(text, "<textref") && !strings.Contains(text, "<textfile") &&
-		!strings.Contains(text, "<ws:") && !strings.Contains(text, "<ws-")
+		!strings.Contains(text, `<file id="#`) && !strings.Contains(text, "<ws:") && !strings.Contains(text, "<ws-")
 }
 
 func (req messageRequest) entry(operator bool) wsinbox.Entry {
@@ -76,7 +76,7 @@ func (d *Daemon) commitPageMessage(dir, replyID string, req messageRequest, cand
 		candidate.routed = true
 		return http.StatusOK, map[string]any{"id": id, "routed": true}
 	}
-	return http.StatusOK, map[string]any{"id": id, "merged": false, "textFiles": 0, "steered": steer}
+	return http.StatusOK, map[string]any{"id": id, "merged": false, "textFiles": 0, "files": 0, "steered": steer}
 }
 
 // Router history is private to a local browser viewing the named hosted

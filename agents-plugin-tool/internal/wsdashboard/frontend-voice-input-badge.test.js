@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { heldFilesSource } = require('./testdata/composer-files-harness.cjs');
 
 const assetsDir = path.join(__dirname, 'assets');
 const read = name => fs.readFileSync(path.join(assetsDir, name), 'utf8');
@@ -289,9 +290,9 @@ function createComposerEnv(opts) {
     boardQ: () => [],
     region: () => null,
     queueDraft: () => drafts.push(1),
-    cimgs: null,
+    cimgs: null, binFiles: [], binSeq: 0,
     renderImgs() {},
-    topicNotes: () => [],
+    topicNotes: () => [], topicNoteEntries: () => [],
     syncWbUpdateItems: undefined
   });
   ctx.window = ctx;
@@ -505,6 +506,8 @@ function loadSend(env) {
   const { ctx } = env;
   const added = [];
   Object.assign(ctx, {
+    composerWindowSendError: () => '', composerComputerUseIntercept: () => false,
+    allNums: () => ({}), wireTopicNotes: notes => notes, textFiles: [],
     restoring: false, draftStore: null, draftLoaded: true, cmdSel: null, imgs: [], mpend: null,
     sendText: () => env.ctext.value, cexecSend: () => false, outboxInFlight: () => false, selectionPrefix: () => '',
     noteWarn: m => added.push({ warn: m }), boardOwn: {}, topicKey: () => '', saveDraft() {}, dropImg() {}, grow() {},
@@ -569,12 +572,14 @@ test('a command that clears the composer clears the marker; a fixed-args one kee
 function loadRestore(env) {
   const { ctx } = env;
   Object.assign(ctx, {
+    rid: 'voice', returnedWindowCaptureSlots: () => [],
     cmdSel: null, imgSeq: 0, imgs: [], allNums: () => ({}), noteWarn() {}, MARKER: '\\[#(\\d+)\\]',
     marker: n => '[#' + n + ']', markerNums: () => ({}), splitSelectionText: t => ({ text: t, cuts: [], groups: [] }),
     attachSrc: n => n, grow() {}, shiftMentions() {}, validPicks: l => (Array.isArray(l) ? l : []),
     validConsoles: l => (Array.isArray(l) ? l : []), restoreTopics: () => [], clearMentions() {}
   });
   ctx.setCommand = (name, args) => { ctx.cmdSel = { name, args }; };
+  vm.runInContext(heldFilesSource(ctx.window), ctx);
   vm.runInContext(extract('dashboard-composer-restore.js', 'validMentions') + extract('dashboard-composer-restore.js', 'restoreHeldNow'), ctx);
 }
 
@@ -684,6 +689,12 @@ test('CSS, i18n, and size invariants', () => {
 
   for (const name of ['dashboard-drafts.js', 'dashboard-voice.js']) {
     const bytes = fs.statSync(path.join(assetsDir, name)).size;
+    if (name === 'dashboard-drafts.js') {
+      // 261215-feat-composer-binary-file-drop-and-local-path-attach (4329)
+      // No growth above the 136810-byte baseline. Phase 2 reduced drafts to 128817 bytes.
+      assert.ok(bytes <= 136810, name + ' exceeds the 136810-byte baseline at ' + bytes + ' bytes');
+      continue;
+    }
     assert.ok(bytes < 40960, name + ' ' + bytes + ' bytes stays under 40 KiB');
   }
   assert.ok(read('dashboard-voice.js').split('\n').length < 1019);

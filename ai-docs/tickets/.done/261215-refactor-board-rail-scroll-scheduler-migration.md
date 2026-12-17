@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: c62ae8296bf505b7
 sage-review-completeness-reviewed: c62ae8296bf505b7
+completed: 2026-12-17
 ---
 
 # Migrate board and whiteboard rail scroll paths to `wsLayoutScheduler` and retire `#bcol` ratchets
@@ -108,3 +109,22 @@ The parent of the scheduler and composite tickets is `261213-epic-frontend-struc
    - Follow the FE-first live-source workflow for visual verification, obtaining explicit approval before a swap. Record commands, observed metrics and any unrun gates under `omitted:`.
    - Require `boardRailForced=0`, `bcolNonDeferredForced=0`, `bcolSchedulerFlush <= 1` and `ambientRefitFlush=0`. Preserve `schedulerReadPassFlush=1`, `convoScrollForced=14` or stricter landed values and hard zero for other layouts. Keep classifier coverage for pure and mixed refits and nested gestures. Exercise `TestCompositeClassifierCases`, `TestBoardScrollUpdateBoundaryBrowser` and `TestBoardScrollStabilityBrowser` in `./internal/wsdashboard` and `TestRailScrollDeferralBrowser` in `./internal/wswhiteboard` with focused `-tags browser -run` filters. Update `internal/wswhiteboard/testdata/rail-scroll-deferral.browser.cjs:76-105` to replace the same-pump completion assertion. Check one probe pair for the changed header, stable cached sticky geometry through the extra measurement frame, and no pending callbacks or further probes after cleanup. Preserve same-frame placement during steady scroll. Run `TestRailLayoutReadsBeforeWrites` in `./internal/wswhiteboard` and `TestBoardIdlePanelBrowser` in `./internal/wsdashboard` with the applicable targeted filters. Verify anchor stability, gestures, frame sizing and bottom-bar fit.
    - Independent `code-review-lite` and `code-review-performance`.
+
+### Result (3ab1686832) - 2026-12-17
+
+The board now schedules geometry and gesture work through the document layout queue. It preserves same-task batches, synchronous nested boot, the no-rAF fallback, zero versus padded boxes, and absolute page-settle holds. The sticky rail stages invalidated probes outside the topic, reuses cached positions through measurement and updates steady scroll in the same frame. Shell usage labels fit from observed widths.
+
+History height and refill work use visible rolling reads, retaining pending cached heights through hidden boot. Passive scroll ownership waits for skipped streams to render. Loading gutters keep their boxes through request completion. The rendered `about:srcdoc:4746` stack matched `panel-diff.js:360`. Diff gutters and document frame sizing now follow resize observation. This is T0 and leaves storage, wire formats, frame sandboxing, and the board virtualizer unchanged.
+
+- Removed nine debt rows from the landed ceiling of 277 (the background's 278 predates `a2ef229e51`). The new ceiling is 268. `stream-navigation.js` is 48,344 bytes against 49,152.
+- Enforced hard board, rail, non-gesture and ambient limits of zero and one scheduled read-pass flush per surface. Preserved nested gesture and mixed refit attribution, the conversation limit of 14, zero re-traversal loading and the 12,200 unexplained-node bound. With lead approval, warm-up expands only closed runs so it cannot close open history. Every lazy load, measured cycle, pressure step and budget remains enforced.
+
+Verification on `3ab1686832` from `agents-plugin-tool/` used isolated Chromium and the frontend build. No live-source swap was authorized or performed.
+
+- `node frontend/build.mjs --install`, `npm run --prefix frontend verify`, `python3 scripts/generate-package-assets.py` and its `--check` passed. Frontend tests recorded 6,743 passes, three unrelated composer Chromium cases skipped by the Node harness, and one existing 1.1 MB remote-chat bundle warning.
+- `go test -count=1 -run 'TestPostWriteRead|TestParse' ./internal/frontendcontract`, `go test -count=1 ./internal/wstestutil/...`, focused whiteboard contracts including `TestRailLayoutReadsBeforeWrites`, 134 Node cases, and 16 targeted Go browser tests passed. These include the composite classifier, board update boundary, stability, center anchor, idle panel, Quick Look sizing, bottom-bar fit, rail deferral, panel diff and history anchors. No additional warnings or skips.
+- Exclusive `WS_REQUIRE_BROWSER_GATE=1 go test -tags browser -count=1 -timeout 25m -run '^TestCompositeAccumulationBudgetBrowser$' ./internal/wsdashboard` failed two idle timing checks out of 275 checks. In both profiles hard, board/rail, non-gesture and ambient counts were zero. Board scheduler flushes were 1/1, conversation scheduler flushes 0/0 and conversation forced counts 4/0. Loading was zero in all six cycles with connected peaks 15,717/15,806/15,809 and 15,902/15,991/15,994.
+- Opted-in idle callback time reached 590.6 ms against 300 ms and the slowest callback took 77.6 ms against 50 ms. Host load averages went from 11.71/10.22/10.56 to 13.22/11.94/11.06. The companion accounted for 125 of 127 animation callbacks. The report does not attribute the maximum to a specific callback. The lead requires independent quiet-host verification before integration. Both ceilings remain enforced.
+- Supplemental SnapDeck 0512, Feel and P4 checks and history auto-fold row counts also failed with the original assets from `19f17cbae1`. Auto-fold anchors moved zero pixels in both versions. No constraints were relaxed.
+
+Full independent correctness, fit, test and performance review covered all 57 files in `19f17cbae1..3ab1686832`. No Critical or Important findings remained. Minor notes covered the tray clip-path transition, shared Playwright timeout setup in two fixtures and the lack of a committed loading-toggle regression. A separate Chromium probe observed no additional layouts on the loading transition. Per lead direction the two timing failures remain open for verification before integration.

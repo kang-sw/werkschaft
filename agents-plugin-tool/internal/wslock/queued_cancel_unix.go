@@ -2,12 +2,21 @@
 
 package wslock
 
-import "os"
+import (
+	"context"
+	"os"
+)
 
-func renameQueueFile(from, to string) error {
+func renameQueueFile(ctx context.Context, from, to string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	return os.Rename(from, to)
 }
 
-func withQueueGateOS(_ string, fn func() error) error {
+func withQueueGateOS(ctx context.Context, _ string, fn func() error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	return fn()
 }

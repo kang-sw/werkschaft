@@ -72,7 +72,7 @@ func TestComposerRestoredAnswerIncarnation(t *testing.T) {
 	}
 
 	src := mustAsset(t, "dashboard.js")
-	runNode(t, "restored answer incarnation", composerToastPrelude+composerFunc(t, src, "restoreHeldNow")+`
+	runNode(t, "restored answer incarnation", composerToastPrelude+composerFilePrelude+composerFunc(t, src, "restoreHeldNow")+`
 var boardIncarnation = "2026-11-18T00:00:00.000Z", MARKER = "image ([0-9]+)";
 function inlineEditor() { return null; }
 function inlineRows(kind) { var edit = inlineEditor(); return edit ? edit.ordered().filter(function (r) { return r.kind === kind; }) : []; }

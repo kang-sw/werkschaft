@@ -301,9 +301,26 @@ func agyMCPToolName(server, tool string) string {
 }
 
 // agyMCPToolNameMatches also accepts the dotted spelling reported by agy
-// connections created before ws began advertising sanitized aliases.
+// connections created before ws began advertising sanitized aliases, and an
+// exact lowercase 8-hex session alias between the server and tool names.
 func agyMCPToolNameMatches(name, server, tool string) bool {
-	return name == agyMCPToolName(server, tool) || name == "mcp_"+server+"_"+tool
+	prefix := "mcp_" + server + "_"
+	sanitized, _ := ApplyToolNameScheme(ToolNameSchemeSanitize, tool)
+	if name == prefix+sanitized || name == prefix+tool {
+		return true
+	}
+	rest, ok := strings.CutPrefix(name, prefix)
+	if !ok || len(rest) < 10 || rest[8] != '_' {
+		return false
+	}
+	for i := 0; i < 8; i++ {
+		c := rest[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	tail := rest[9:]
+	return tail == sanitized || tail == tool
 }
 
 // agyInvokeSubagentTool is agy's native subagent launch tool. It stays an

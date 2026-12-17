@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
+const {applyDefaultTimeouts} = require('../../wstestutil/js/testwait.cjs');
 const asset = name => fs.readFileSync(path.join(__dirname, '../assets', name), 'utf8');
 const phase = fs.readFileSync(path.join(__dirname, '../assets/layout-phase.js'), 'utf8');
 
@@ -12,6 +13,7 @@ const phase = fs.readFileSync(path.join(__dirname, '../assets/layout-phase.js'),
   try {
     for (const doubleInstall of [false, true]) {
       const page = await browser.newPage({viewport: {width: 1000, height: 700}});
+      applyDefaultTimeouts(page);
       const errors = [];
       page.on('pageerror', e => errors.push(String(e)));
       await page.setContent(`<!doctype html><html data-rid="deferral"><style>
@@ -21,6 +23,7 @@ const phase = fs.readFileSync(path.join(__dirname, '../assets/layout-phase.js'),
         .tbody{padding:18px 20px}.card.policy{height:64px;margin-bottom:24px}
         details.entry-panel{margin-top:12px}
         summary{height:54px;padding:12px;box-sizing:border-box}
+        summary.wb-panel-stuck{height:48px}
         details.entry-panel>div{height:650px}
         .oq-wrap{position:sticky;height:0}
       </style><body><div id="bcol"><section class="topic" data-topic="first">
@@ -51,59 +54,103 @@ const phase = fs.readFileSync(path.join(__dirname, '../assets/layout-phase.js'),
         };
         for (let i = 0; i < 4; i++) pump(false);
         const panel = board.querySelector('.entry-panel'), head = panel.querySelector('summary');
+        const second = board.querySelectorAll('.entry-panel > summary')[1];
         const pillNode = board.querySelector('.wb-oq-top > .oq-pill');
         const state = () => ({stuck: head.classList.contains('wb-panel-stuck'),
+          second: second.classList.contains('wb-panel-stuck'),
           comp: panel.style.getPropertyValue('--wb-stuck-comp'),
           clearance: pillNode.parentElement.style.getPropertyValue('--wb-rail-h'),
           pillVisible: !pillNode.hidden && pillNode.isConnected});
         const initial = state();
-        let reads = 0;
+        let reads = 0, probeReads = 0;
         const rect = Element.prototype.getBoundingClientRect;
         Element.prototype.getBoundingClientRect = function () {
           if (this.matches('.entry-panel')) reads++;
+          if (this.matches('[data-wb-rail-probe] > summary')) probeReads++;
           return rect.call(this);
         };
         const observer = new MutationObserver(() => {});
         observer.observe(board, {subtree: true, childList: true});
         const frame = scroll => {
-          reads = 0;
+          reads = probeReads = 0;
           pump(scroll);
-          const probes = observer.takeRecords().flatMap(r => Array.from(r.addedNodes))
-            .filter(n => n.nodeType === 1 && n.matches('.entry-panel') && n.style.position === 'absolute');
-          return {reads, probes: probes.length, state: state(), queued: queue.size};
+          const added = observer.takeRecords().flatMap(r => Array.from(r.addedNodes))
+            .filter(n => n.nodeType === 1 && n.matches('[data-wb-rail-probe]'));
+          const live = board.querySelectorAll(':scope > div > [data-wb-rail-probe]');
+          return {reads, probeReads, probes: added.map(n => n.textContent), live: live.length,
+            state: state(), queued: queue.size};
         };
         const cases = [];
         for (const count of [3, 6]) {
-          head.textContent = 'Changed header ' + count;
+          const label = 'Changed header ' + count;
+          head.textContent = label;
           window.wbRail.refresh();
           observer.takeRecords();
           const deferred = [];
           for (let i = 0; i < count; i++) deferred.push(frame(true));
-          const measured = frame(count === 6);
+          // Either an idle frame or the seventh scroll ends deferral. Only
+          // the following frame can measure and retire the inserted pair.
+          const staged = frame(count === 6);
+          const measured = frame(false);
           const idle = frame(false);
-          cases.push({deferred, measured, idle});
+          cases.push({label, deferred, staged, measured, idle});
         }
+        board.scrollTop = 980;
+        const forward = frame(true);
+        board.scrollTop = 130;
+        const back = frame(true);
+
+        head.textContent = 'Retired header';
+        window.wbRail.refresh();
+        const retiring = frame(false);
+        window.wbRail.off();
+        const cancelled = {queued: queue.size, live: board.querySelectorAll('[data-wb-rail-probe]').length};
+        const afterOff = frame(false);
         observer.disconnect();
-        return {initial, cases};
+        return {initial, cases, forward, back, retiring, cancelled, afterOff};
       }, {pill: asset('pill.js'), rail: asset('rail.js'), phase, doubleInstall});
       assert.equal(result.initial.stuck, true, 'initial header is stuck');
-      assert.notEqual(result.initial.comp, '');
+      assert.equal(result.initial.second, false);
+      assert.equal(result.initial.comp, '6px');
       assert.notEqual(result.initial.clearance, '');
       assert.equal(result.initial.pillVisible, true);
+      function checkCached(f) {
+        assert.deepEqual(f.probes, [], 'cached frame inserts no probes');
+        assert.equal(f.live, 0);
+        assert.equal(f.probeReads, 0);
+        assert.equal(f.reads, 0, 'cached frame skips panel inventory');
+      }
       for (const c of result.cases) {
         for (const f of c.deferred) {
-          assert.equal(f.probes, 0, 'dirty scroll frame defers probes');
-          assert.equal(f.reads, 0, 'dirty scroll frame defers panel inventory');
+          checkCached(f);
           assert.deepEqual(f.state, result.initial, 'stuck geometry survives deferral');
         }
-        assert.equal(c.measured.probes, 2, 'only changed header gets one probe pair');
+        assert.deepEqual(c.staged.probes, [c.label, c.label], 'only the changed header gets a pair');
+        assert.equal(c.staged.live, 2, 'both copies are staged under #bcol outside topics');
+        assert.equal(c.staged.probeReads, 0);
+        assert.equal(c.staged.queued, 1);
+        assert.deepEqual(c.staged.state, result.initial, 'cached compensation and clearance survive staging');
+        assert.equal(c.measured.probeReads, 2, 'next frame measures both copies');
+        assert.deepEqual(c.measured.probes, []);
+        assert.equal(c.measured.live, 0);
         assert.deepEqual(c.measured.state, result.initial);
-        assert.equal(c.measured.queued, 0, 'measurement settles without another frame');
-        assert.equal(c.idle.probes, 0);
-        assert.equal(c.idle.reads, 0);
+        assert.equal(c.measured.queued, 0);
+        checkCached(c.idle);
         assert.equal(c.idle.queued, 0);
         assert.deepEqual(c.idle.state, result.initial);
       }
+      checkCached(result.forward);
+      checkCached(result.back);
+      assert.deepEqual(result.forward.state, {...result.initial, stuck: false, second: true, comp: ''},
+        'one steady scroll frame transfers sticky placement to the second header');
+      assert.deepEqual(result.back.state, result.initial, 'one frame restores the first header');
+      assert.equal(result.retiring.live, 2);
+      assert.equal(result.retiring.queued, 1);
+      assert.deepEqual(result.cancelled, {queued: 0, live: 0}, 'teardown cancels the pending measurement');
+      checkCached(result.afterOff);
+      assert.equal(result.afterOff.queued, 0);
+      assert.equal(result.afterOff.state.stuck, false);
+      assert.equal(result.afterOff.state.comp, '');
       assert.deepEqual(errors, []);
       console.log('rail scroll deferral: PASS doubleInstall=' + doubleInstall);
       await page.close();

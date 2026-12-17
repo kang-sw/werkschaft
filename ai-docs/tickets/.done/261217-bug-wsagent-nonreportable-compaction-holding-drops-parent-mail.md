@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: dbf7c87c3d6c6ed1
 sage-review-completeness-reviewed: dbf7c87c3d6c6ed1
+completed: 2026-12-17
 ---
 
 # Fix non-reportable grandchild compaction holding that drops a child's terminal parent mail
@@ -87,3 +88,31 @@ Paths below are relative to `agents-plugin-tool/internal/wsagent/`; line referen
 - From `agents-plugin-tool/`, run `go test -race -count=1 ./internal/wsagent/...` and `GOOS=windows go vet ./...`.
 - Run `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` using their owning package commands from `ai-docs/manuals/testing.md`.
 - Confirm all new regressions are independently runnable with self-contained setup and no shared-state/order dependence.
+
+### Result (18d5be9e66) - 2026-12-17
+
+The first review candidate was `18d5be9e66`. The lead cleared the repaired range
+`f8bd93e23d5f09cff8dd29bb4d3a825595c24f6f..24095e1df1b99686ef31686a89e2983d56b8c9e7`.
+
+- `677fa0c233` and `201c611eb1` distinguish open tasks and genuine continuations from silent advisory turns and summary-only rotations. The owning loop publishes resume intent and independent pending work under the conversation lock. `b158cd5303` revalidates a worker's hold after a successful empty mail drain.
+- `46829d2669` and `18d5be9e66` cover holding, coverage marks, cuts, promotion and three-generation settlement. The Claude and Codex mapper cases verify actual task boundaries, one terminal mail and no duplicate after cleanup.
+- `8a46a71230` and `7877a55fc3` keep incoming mail visible across watch receipt and claim. A successful empty peek covers only the observed signal generation. Peeks run outside runner and conversation locks. The threshold summary test now requires holding to clear after the worker has already reported without a continuation.
+- `24095e1df1` covers the transfer from queued mail through confirmed steering, promotion or rollback. The regression reproduced premature terminal settlement on `7877a55fc3` while the native write was blocked after approval. Both queued and fresh delivery now suppress interim mail until the follow-up completes.
+- T0. Only in-memory state changed. Record, LastTurn, Voided, parking coverage and wire formats remain compatible. Previously discarded replies cannot be recovered.
+
+#### Verification
+
+- On the cleared head, `go test -race -count=1 ./internal/wsagent/...` passed across 16 disjoint groups verified against `go test -race -list .` on darwin/arm64. Six groups contained 255 tests each, six contained 254 each, three contained one each and one contained two. All 3,059 top-level tests were accounted for. 3,053 passed, six skipped and zero failed. All 3,830 subtests passed, for 6,883 passes including subtests, zero data races and 33 expected compaction fixture warnings. No package or selector was omitted.
+- Group 7 initially failed when `git rev-parse --show-toplevel` received SIGSEGV during AgentSpawn setup. The full group rerun on the unchanged head passed all 254 top-level tests (551 including subtests). `go test -race -count=10 -run '^TestMailDebounceRefreshHoldingMailRevalidation$' ./internal/wsagent` passed. Both reruns had zero warnings. The totals above use the successful group 7 run once.
+- Helper-only skips were `TestCodexShardLiveMCPHelper`, `TestOneShotHelperProcess` and `TestStreamBlockingChild`. Live probes requiring opt-in or supervision were `TestCodexInstalledAcceptance`, `TestCodexShardLiveProbe` and `TestEphemeralPoolRealCLIProbe`. Groups 13–15 independently passed the sidecar HTTP, capability grant notice and `TestSessionMigrationReadinessEligibilityCodes` tests. Both real-holder audit tests passed in group 16 with Python 3.15.2.
+- Focused race coverage passed 292 top-level tests (775 including subtests, zero skips, 28 expected compaction fixture warnings). All nine changed tests passed in independent race processes (116 passes including subtests). The focused `GOMAXPROCS=2` race run passed five repetitions.
+- Native and Windows `go vet ./internal/wsagent/...`, `GOOS=windows go vet ./...`, `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` in `./internal/wstestutil`, `gofmt -l` and `git diff --check` passed. Zero warnings outside the noted fixture output.
+
+#### Review and follow-up
+
+The lead's independent full four-lens review covered R1, R2 and R3. Final sign-off
+`ed9099be-01-findings.md` cleared HOLD-1, HOLD-3, HOLD-4 and HOLD-5. The lead
+skipped duplicate worker review and accepted HOLD-2 as a separate baseline
+follow-up. In `compaction_native_reconcile.go:18–58`, WS-managed reconciliation
+can still withdraw a provisional resume after a nonempty advisory reply, leaving
+an earlier suppressed result without a replacement. That path remains unchanged.

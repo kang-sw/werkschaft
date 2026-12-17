@@ -428,8 +428,10 @@ test('optimistic held outboxBubble hydrates <ws:ucmd> cards adjacent to <wb:sele
     createTextNode: t => ({ nodeType: 3, textContent: String(t) }),
     querySelector: () => null
   };
+  const window = {};
+  vm.runInNewContext(readAssetSource('wsdashboard', 'capsules.js'), { window, document: {} });
   const ctx = vm.createContext({
-    window: {},
+    window,
     doc,
     TextEncoder,
     Object,

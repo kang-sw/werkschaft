@@ -416,6 +416,7 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 				startSeq = max(startSeq, pc.AfterSeq)
 			}
 			spec.reattachedPromptAfter = &startSeq
+			spec.reattachedPiCut = c.queuedPiCut()
 		}
 		for _, steer := range rec.Steered {
 			spec.RecoveredSteers = append(spec.RecoveredSteers, steer.Text)

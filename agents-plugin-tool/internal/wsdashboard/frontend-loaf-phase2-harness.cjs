@@ -144,6 +144,10 @@ function createHarness(bundleSource) {
   proto.matches = function (s) {
     return s.split(',').some(p => one(this, p.trim()));
   };
+  const origQueryAll = proto.querySelectorAll;
+  proto.querySelectorAll = function (s) {
+    return s === '*' ? ctx.desc(this, []) : origQueryAll.call(this, s);
+  };
   const origClosest = proto.closest;
   proto.closest = function (s) {
     return origClosest.call(this, s[0] === '#' ? '[id="' + s.slice(1) + '"]' : s);
@@ -312,7 +316,9 @@ function createHarness(bundleSource) {
   const seenMap = new WeakMap();
   const visibleMap = new WeakMap();
   const scrollerMap = new WeakMap();
-  const defaultScroller = { id: 'bcol', scrollTop: 120, style: {} };
+  const defaultScroller = new E('div', { id: 'bcol' });
+  defaultScroller.scrollTop = 120;
+  defaultScroller._rectHeight = 600;
   const keepEvents = [];
 
   const ownedScrollers = new WeakSet();
@@ -369,7 +375,7 @@ function createHarness(bundleSource) {
     keep(node, opt) {
       const scroller = (opt && opt.scroller) || scrollerMap.get(node) || defaultScroller;
       if (opt && opt.capture === false) {
-        return { scroller, visible: visibleMap.has(node) ? !!visibleMap.get(node) : true, apply() {}, end() {} };
+        return { scroller, visible: historyKit.snapshot().visible, apply() {}, end() {} };
       }
       stat.keepCount++;
       const live = node && node.querySelector && node.querySelector('.history-live');
@@ -399,6 +405,7 @@ function createHarness(bundleSource) {
   const requests = [];
   ctx.window = {
     document: ctx.document,
+    innerHeight: defaultScroller._rectHeight,
     performance: {now: () => 0},
     historyKit,
     wbHistoryFetch(query) {
@@ -420,7 +427,13 @@ function createHarness(bundleSource) {
   ctx.cancelIdleCallback = cancelIdleCallback;
   ctx.requestAnimationFrame = requestAnimationFrame;
   ctx.cancelAnimationFrame = cancelAnimationFrame;
-  ctx.setTimeout = setTimeoutFake;
+  // layout-phase.js reports caught job failures through a zero-delay global
+  // timer. Surface them at the flush even when tests never advance watchdogs.
+  // Stream timers use window.setTimeout and stay under the test's control.
+  ctx.setTimeout = (fn, delay) => {
+    if (!delay && ctx.window.wsLayoutScheduler?.phase()) return fn();
+    return setTimeoutFake(fn);
+  };
   ctx.clearTimeout = clearTimeoutFake;
 
   vm.runInContext(fs.readFileSync(path.join(wbDir, 'assets/layout-phase.js'), 'utf8'), ctx);

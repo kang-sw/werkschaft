@@ -65,8 +65,8 @@ function loadController(heights, opts = {}) {
     Math, Map, Set, WeakMap, WeakSet, Array, Object, Number, Date, isFinite, isNaN, parseFloat,
     setTimeout(fn) { timers.push(fn); return timers.length; }, clearTimeout() {},
     queueMicrotask(fn) { rafs.push(fn); },
-    requestAnimationFrame(fn) { rafs.push(fn); return rafs.length; },
-    cancelAnimationFrame() {},
+    requestAnimationFrame(fn) { rafs.push(fn); return fn; },
+    cancelAnimationFrame(fn) { const i = rafs.indexOf(fn); if (i >= 0) rafs.splice(i, 1); },
     getComputedStyle() { return { overflowY: 'auto', paddingTop: '0px' }; },
     location: { pathname: '/s/a/', search: '' },
     ANCHOR_STORE: '', anchorUserScroll: 0,
@@ -94,7 +94,8 @@ function loadController(heights, opts = {}) {
       measureMounted() {}, applyFree() {}, applyFlow() {}, reset() {}, release() {}
     }
   });
-  vm.runInContext(read('dashboard-board-gesture.js') + '\n' + read('dashboard-board-scroll.js'), ctx);
+  Object.assign(ctx.window, { requestAnimationFrame: ctx.requestAnimationFrame, cancelAnimationFrame: ctx.cancelAnimationFrame });
+  vm.runInContext(read('wb/layout-phase.js') + read('dashboard-board-gesture.js') + '\n' + read('dashboard-board-scroll.js'), ctx);
   return { ctx, vp: ctx.BoardViewport, col, cards, rafs, stored };
 }
 

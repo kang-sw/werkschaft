@@ -24,6 +24,20 @@ func (c *conv) steerQueuedMail() {
 	if len(c.rec.Mail) == 0 || c.mailDebounce.noKick || !c.steersMail() || c.released() != "" {
 		return
 	}
+	if !c.rec.Lead {
+		// Confirmed and durable steers remove Mail before the native write.
+		// Keep it visible to the parent through promotion or rollback, then
+		// restore any fresh claim that mailChanged is still delivering.
+		c.mu.Lock()
+		claimed := c.mailClaimed
+		c.mailClaimed = true
+		c.mu.Unlock()
+		defer func() {
+			c.mu.Lock()
+			c.mailClaimed = claimed
+			c.mu.Unlock()
+		}()
+	}
 	mail := make([]ClaimedMail, len(c.rec.Mail))
 	offset := len(mail) - len(c.heldSenders)
 	for i, text := range c.rec.Mail {

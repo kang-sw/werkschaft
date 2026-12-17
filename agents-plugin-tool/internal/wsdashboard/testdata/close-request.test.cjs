@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { heldFilesSource } = require('./composer-files-harness.cjs');
 const { readAssetSource } = require('./asset-source.cjs');
 const root = path.join(__dirname, '../assets');
 const dash = readAssetSource('wsdashboard', 'dashboard.js');
@@ -40,6 +41,7 @@ const context = vm.createContext({ auditUI: null, cancelComposerFlush() {}, pump
 const noop = () => {};
 Object.assign(context, {
   // Close-request fixtures isolate sends from the Computer Use picker.
+  rid: 'close-request',
   composerComputerUseIntercept: () => false,
   wsT: (k, topic) => topic === undefined ? k : `${k}:${topic}`,
   q: (s, n) => n ? n.querySelectorAll(s) : [], dropImg: noop, release: noop, imgTrash: {},
@@ -53,6 +55,7 @@ Object.assign(context, {
   allNums: () => ({}), markerNums: () => ({}), shiftMentions: noop, restoreTopics: () => [], validMentions: () => [], validPicks: () => [], validConsoles: () => [], imgSeq: 0,
   holdSync: false, syncMarkers: noop, MARKER: '\\[Image #([1-9][0-9]{0,5})\\]'
 });
+vm.runInContext(heldFilesSource(context.window), context);
 vm.runInContext(fs.readFileSync(path.join(root, 'dashboard-bundles.js'), 'utf8'), context);
 const docked = cards.match(/\n  function docked\(u\) \{[^\n]+\}/);
 assert.ok(docked, 'docked sibling for decorate');

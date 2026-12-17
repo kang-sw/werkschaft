@@ -3,14 +3,23 @@
 // composite-classify.test.cjs can pin them.
 'use strict';
 
-// The shell bottom-bar refit (wsdashboard rail.js botWatch -> botOver) runs
-// in its own scheduler flush whenever the bar's labels mutate (periodic
-// relative-time relabels, companion status), independent of the traced
-// scroll: (4939)=a allows it while idle, and (4985)=a gives such flushes their
-// own decrease-only ceiling (ambientRefitFlush, 2 -> 0 when
-// 261215-refactor-board-rail-scroll-scheduler-migration lands). A flush is
-// ambient only when every forced layout in it is botOver; the strict #convo
-// read-pass rule counts every other flush.
+const assert = require('node:assert/strict');
+
+// Reject relaxed budgets before launching Chromium. Only the named #convo
+// sites still have a decrease-only forced-layout allowance.
+function assertScrollCeilings(c) {
+  for (const key of ['boardRailForced', 'bcolNonDeferredForced', 'ambientRefitFlush']) {
+    assert.equal(c[key], 0, 'frozen composite ceiling ' + key);
+  }
+  assert.equal(c.schedulerReadPassFlush, 1, 'frozen composite ceiling schedulerReadPassFlush');
+  for (const [key, max] of Object.entries({ bcolSchedulerFlush: 1, convoScrollForced: 14 })) {
+    assert.ok(Number.isSafeInteger(c[key]) && c[key] >= 0 && c[key] <= max, key + ' must be between 0 and ' + max);
+  }
+}
+
+// A pure-scroll flush made entirely of shell botOver layouts fails the
+// zero ambientRefitFlush limit (4985). Mixed flushes count toward the
+// surface's scheduler limit. The visible idle rAF allowance (4939) is separate.
 const AMBIENT_REFIT = { rel: 'wsdashboard/assets/rail.js', fn: 'botOver', requester: 'phasedFit' };
 
 // isAmbientRefit reports whether one scheduler forced layout is the bottom-bar
@@ -61,9 +70,8 @@ function schedulerBucket(phase) {
   return phase === 'read' || phase === 'post-write-read' ? 'read' : 'hard';
 }
 
-// (4936)=a: the deferred gesture file drives its own rAF loop; a forced
-// layout anywhere under that loop's flush/frame belongs to the ratchet even
-// when its top frame is another file.
+// (4936)=a: charge each forced layout under a gesture flush/frame to
+// boardRailForced even when the top frame belongs to another file.
 const GESTURE_LOOP = { rel: 'wsdashboard/assets/dashboard-board-gesture.js', fns: /^(flush|frame)$/ };
 
 // stackRoute reads one forced layout's stack (top frame first; each frame
@@ -156,4 +164,4 @@ function retentionChecks(first, current) {
   }));
 }
 
-module.exports = { rangeVerdict, retentionChecks, AMBIENT_REFIT, FLUSH_PHASE_LINES, GESTURE_LOOP, abortVerdict, attachOutcome, isAmbientRefit, tallyFlushes, flushPhase, schedulerBucket, stackRoute, sumByIsolate };
+module.exports = { assertScrollCeilings, rangeVerdict, retentionChecks, AMBIENT_REFIT, FLUSH_PHASE_LINES, GESTURE_LOOP, abortVerdict, attachOutcome, isAmbientRefit, tallyFlushes, flushPhase, schedulerBucket, stackRoute, sumByIsolate };

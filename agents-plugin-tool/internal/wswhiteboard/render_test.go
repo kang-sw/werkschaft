@@ -637,12 +637,16 @@ func TestTopicRailStickyHead(t *testing.T) {
 		`stuck: cur >= 0 && rects[cur].top < vt - 0.5`,
 		`if (shadow) shadow.classList.add("wb-stuck");`,
 		`found.forEach(function (t) { put(stickOf(t), "--wb-rail-top", vals.top); });`,
-		"if (stuck) stuck.classList.remove(\"wb-stuck\");\n    stuck = null;\n  };",
+		`window.wsLayoutScheduler.cancelOwner(job.owner);`,
+		"clearPanel(panelStuck);\n    if (stuck) stuck.classList.remove(\"wb-stuck\");\n    stuck = null;",
 		`var OPEN_PANELS = 'details.entry-panel[open]:not([data-max]), div.entry-panel[data-open]:not([data-max]):not(.msg)';`,
 		`function headOf(p) { return p.querySelector(p.tagName === 'DETAILS' ? ':scope > summary' : ':scope > .entry-panel-head'); }`,
 		`if (item.tools) probe.appendChild(item.tools.cloneNode(true));`,
 		`put(r.tools, '--wb-rail-top', inset + 'px');`,
-		`if (panelOpen(candidate.panel) && candidate.start`,
+		`candidate.start + candidate.comp > line + candidate.headH`,
+		`candidate.end <= line + candidate.headH`,
+		`candidate.sum.parentElement === candidate.panel && host.contains(candidate.panel)`,
+		`!candidate.panel.hasAttribute('data-max') && panelOpen(candidate.panel)`,
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("the rail script lacks %q", want)
@@ -682,10 +686,12 @@ func TestTopicRailHasNoCapsules(t *testing.T) {
 		`put(host.querySelector(".oq-wrap.wb-oq-top"), "--wb-rail-h", vals.h);`,
 		`put(host.querySelector(".oq-wrap.wb-oq-bot"), "--wb-rail-bot", vals.bot);`,
 		`st.refresh = function () {`,
-		`found = [];`,
-		`panelRows = [];`,
-		`reflow();`,
-		`st.off = function () {`,
+		`st.host !== host || host.isConnected === false || st.sessionID !== sessionID`,
+		"fresh = true;\n    last = null;\n    reflow();",
+		`panelDirty = true; dirty = true; insetDirty = true;`,
+		`if (revision !== stamp) return;`,
+		`panelRows = pass.rows;`,
+		`st.off = off;`,
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("the rail script lacks %q", want)

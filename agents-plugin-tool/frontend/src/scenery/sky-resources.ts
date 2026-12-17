@@ -1,10 +1,10 @@
 import {compileProgramSteps, mulberry32} from './math-utils.ts';
-import {trackInitResources} from './init-tasks.ts';
+import {trackInitResources, withInitGeometry} from './init-tasks.ts';
 import type {InitTasks} from './init-tasks.ts';
-import {makeSolid, buildNoiseSteps, saveGL, restoreGL} from './sky-gl.ts';
+import {makeSolid, buildNoiseSteps, saveGL, restoreGL, withInitTexture, withInitTargets} from './sky-gl.ts';
 import {makeAtmosphere} from './sky-atmosphere.ts';
 import {TRANSMITTANCE_FRAGMENT, MULTIPLE_FRAGMENT, VIEW_FRAGMENT} from './sky-shaders-air.ts';
-import {allocatedProfile, createUnitTargets} from './sky-tier.ts';
+import {allocatedProfile, createUnitTargets, supportsHalfFloatTargets} from './sky-tier.ts';
 import {SHADOW_UNIT} from './sky-presets.ts';
 import type {SkyOptions, SkyResources} from './sky-engine-types.ts';
 import type {resolveSkyProfile} from './sky-profile.ts';
@@ -16,14 +16,19 @@ export function* buildSkyResources(context: WebGL2RenderingContext, profile: Ret
     throw new Error('sky-base.js requires a WebGL2 context');
   }
   const resources = trackInitResources(context), gl = resources.gl;
-  const saved = saveGL(gl);
+  const staged = !!tasks.signal;
+  const saved = staged ? null : saveGL(gl);
   const made = { targets: [], programs: [], units: [], profile, noiseSize: profile.noiseSize, precipCount: profile.precipCount } as unknown as SkyResources;
   let complete = false;
   try {
-    gl.activeTexture(gl.TEXTURE0);
+    // Enabling a format extension after the noise draws can drain the GPU queue.
+    const halfFloat = staged ? supportsHalfFloatTargets(gl) : undefined;
+    if (!staged) gl.activeTexture(gl.TEXTURE0);
     made.vao = gl.createVertexArray();
-    made.fallbackLayer = makeSolid(gl, [0, 0, 0, 255], gl.CLAMP_TO_EDGE);
-    made.fallbackShadow = makeSolid(gl, [255, 255, 255, 255], gl.REPEAT);
+    withInitTexture(gl, staged, gl.TEXTURE_2D, () => {
+      made.fallbackLayer = makeSolid(gl, [0, 0, 0, 255], gl.CLAMP_TO_EDGE);
+      made.fallbackShadow = makeSolid(gl, [255, 255, 255, 255], gl.REPEAT);
+    });
     yield 'sky context prep';
     for (const [key, vs, fs] of [
       ['transmittance', FULLSCREEN_VERTEX, TRANSMITTANCE_FRAGMENT],
@@ -41,7 +46,7 @@ export function* buildSkyResources(context: WebGL2RenderingContext, profile: Ret
       made.programs.push(made[key]!);
     }
 
-    made.noise = yield* buildNoiseSteps(gl, made.vao, tasks.parallelCompile, profile.noiseSize);
+    made.noise = yield* buildNoiseSteps(gl, made.vao, tasks.parallelCompile, profile.noiseSize, staged);
     const quad = new Float32Array([
       -1, -1, 1, -1, 1, 1,
       -1, -1, 1, 1, -1, 1,
@@ -55,29 +60,31 @@ export function* buildSkyResources(context: WebGL2RenderingContext, profile: Ret
 
       drops[i * 4 + 3]! = (i + prng()) / profile.precipCount;
     }
-    made.precipVao = gl.createVertexArray();
-    gl.bindVertexArray(made.precipVao);
-    made.precipQuadBuf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, made.precipQuadBuf);
-    gl.bufferData(gl.ARRAY_BUFFER, quad, gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    made.precipInstBuf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, made.precipInstBuf);
-    gl.bufferData(gl.ARRAY_BUFFER, drops, gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(1);
-    gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 0, 0);
-    gl.vertexAttribDivisor(1, 1);
-    gl.bindVertexArray(null);
+    withInitGeometry(gl, staged, () => {
+      made.precipVao = gl.createVertexArray();
+      gl.bindVertexArray(made.precipVao);
+      made.precipQuadBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, made.precipQuadBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, quad, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      made.precipInstBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, made.precipInstBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, drops, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 0, 0);
+      gl.vertexAttribDivisor(1, 1);
+      gl.bindVertexArray(null);
+    });
     yield 'sky precipitation geometry';
     for (let i = 0; i <= SHADOW_UNIT; i++) {
       if (i === 2 || !profile.enabledMask[i]) { made.units.push(null); continue; }
-      const unit = createUnitTargets(gl, profile, i);
+      const unit = withInitTargets(gl, staged, () => createUnitTargets(gl, profile, i, halfFloat));
       made.units.push(unit);
       made.targets.push(unit.A, unit.B, unit.S);
       yield 'sky render targets';
     }
-    made.air = makeAtmosphere(gl);
+    made.air = withInitTargets(gl, staged, () => makeAtmosphere(gl));
     made.profile = allocatedProfile(profile, made);
     complete = true;
     return made;

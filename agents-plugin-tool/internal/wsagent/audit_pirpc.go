@@ -22,8 +22,11 @@ import (
 //	                                    redacted block: signature_only);
 //	                                    then system "usage" (tokens, cost, the
 //	                                    response id) and, for a failed turn,
-//	                                    system "error". The toolCall blocks are
-//	                                    not repeated: tool_execution_start
+//	                                    system "error"; a daemon-owned abort
+//	                                    is system "interrupted" with
+//	                                    daemon_owned and abort_attribution.
+//	                                    The toolCall blocks are not repeated:
+//	                                    tool_execution_start
 //	                                    records each call as it ran.
 //	tool_execution_start             -> tool_call (subkind the tool name,
 //	                                    call_id Pi's call id, in the arguments)
@@ -115,6 +118,10 @@ func (a *pirpcAudit) markLoss(uint64, string) bool { return false }
 func (a *pirpcAudit) flush(time.Time) []auditEvent { return nil }
 
 func (a *pirpcAudit) mapLine(raw []byte, at time.Time) (bool, []auditEvent, []auditEvent) {
+	return a.mapLineWithEvidence(raw, at, piAbortEvidence{})
+}
+
+func (a *pirpcAudit) mapLineWithEvidence(raw []byte, at time.Time, evidence piAbortEvidence) (bool, []auditEvent, []auditEvent) {
 	raw = bytes.TrimSpace(raw)
 	var ev pirpcEnvelope
 	if len(raw) == 0 || json.Unmarshal(raw, &ev) != nil || ev.Type == "" {
@@ -125,7 +132,7 @@ func (a *pirpcAudit) mapLine(raw []byte, at time.Time) (bool, []auditEvent, []au
 		"queue_update", "entry_appended":
 		return true, nil, nil
 	case "message_end":
-		return true, nil, a.messageEnd(ev.Message, at)
+		return true, nil, a.messageEnd(ev.Message, at, evidence)
 	case "tool_execution_start":
 		return true, nil, a.toolStart(ev, at)
 	case "tool_execution_end":
@@ -199,7 +206,7 @@ func (a *pirpcAudit) extensionRequest(ev pirpcEnvelope, at time.Time) []auditEve
 	return nil
 }
 
-func (a *pirpcAudit) messageEnd(raw json.RawMessage, at time.Time) []auditEvent {
+func (a *pirpcAudit) messageEnd(raw json.RawMessage, at time.Time, evidence piAbortEvidence) []auditEvent {
 	var msg pirpcMessage
 	if json.Unmarshal(raw, &msg) != nil {
 		return nil
@@ -217,7 +224,7 @@ func (a *pirpcAudit) messageEnd(raw json.RawMessage, at time.Time) []auditEvent 
 		}
 		return slotted([]wsaudit.Envelope{ev})
 	case "assistant":
-		return a.assistantEnd(raw, msg, at)
+		return a.assistantEnd(raw, msg, at, evidence)
 	}
 	return nil
 }
@@ -235,7 +242,7 @@ type pirpcAuditMessage struct {
 	} `json:"content"`
 }
 
-func (a *pirpcAudit) assistantEnd(raw json.RawMessage, msg pirpcMessage, at time.Time) []auditEvent {
+func (a *pirpcAudit) assistantEnd(raw json.RawMessage, msg pirpcMessage, at time.Time, evidence piAbortEvidence) []auditEvent {
 	var full pirpcAuditMessage
 	_ = json.Unmarshal(raw, &full)
 	if msg.Timestamp > 0 {
@@ -312,10 +319,19 @@ func (a *pirpcAudit) assistantEnd(raw json.RawMessage, msg pirpcMessage, at time
 		if text == "" {
 			text = "assistant turn ended with error"
 		}
-		evs := a.system(at, "error", text)
-		setMeta(&evs[0].ev, "stop_reason", msg.StopReason)
-		withRequest(&evs[0].ev, request)
-		out = append(out, auditEvent{slot: next, ev: evs[0].ev})
+		if attribution := piAbortAttribution(text, evidence.observed, evidence.replay); attribution != "" {
+			evs := a.system(at, "interrupted", text)
+			setMeta(&evs[0].ev, "daemon_owned", true)
+			setMeta(&evs[0].ev, "abort_attribution", attribution)
+			setMeta(&evs[0].ev, "stop_reason", msg.StopReason)
+			withRequest(&evs[0].ev, request)
+			out = append(out, auditEvent{slot: next, ev: evs[0].ev})
+		} else {
+			evs := a.system(at, "error", text)
+			setMeta(&evs[0].ev, "stop_reason", msg.StopReason)
+			withRequest(&evs[0].ev, request)
+			out = append(out, auditEvent{slot: next, ev: evs[0].ev})
+		}
 	}
 	return out
 }

@@ -317,3 +317,86 @@ for(const [cost,limit] of [[0,64],[2,2],[7,1]]) test('fill probes leave no secon
   assert.equal(op.done,true);
   assert.equal(a._wbHistoryFilling,false);
 });
+
+test('cached lazy history fills once on reveal and only a matching admitted page suppresses a refill', async () => {
+  const h = createHarness(), history = h.window.wbHistory, queries = [];
+  h.window.wbHistoryRange = query => {
+    queries.push(query);
+    return {topic:'cached', rows_html:rowHtml(2, 400), first_seq:2, last_seq:2, remaining:1};
+  };
+  const prior = h.mount(topicHtml('cached', {noGap:true, anchor:3, anchorH:420}));
+  history.init(prior);
+  h.stepFrame();
+  const initial = history.capture(prior);
+
+  function segment(revision, before, binding) {
+    const html = topicHtml('cached', {th:revision, lazy:true, gapCount:before-1, anchor:3})
+      .replace(rowHtml(3), makeRowsRange(before, 3));
+    const topic = h.mount(html).querySelector('.topic'), host = topic.querySelector('.wb-history');
+    const gap = host.querySelector('.history-gap');
+    gap.setAttribute('data-after', '0');
+    gap.setAttribute('data-before', String(before));
+    host._wbCachedHeightPending = true;
+    host._wbRangeSettled = binding;
+    return {topic, host, gap, live:host.querySelector('.history-live')};
+  }
+  const first = segment('v1', 3);
+  h.seenMap.set(first.topic, {visible:false});
+  history.restore(first.topic, initial);
+  h.stepFrame();
+  assert.equal(first.host._wbHistoryFilling, true);
+  assert.equal(first.host._wbCachedHeightPending, true);
+  assert.equal(h.rafQueue.size, 0);
+  assert.deepEqual(queries, []);
+  const watch = h.watches.find(w => !w.unwatched && w.node === first.topic && w.opt.margin === '800px');
+  assert.ok(watch);
+  h.resetCounters();
+  h.seenMap.set(first.topic, {visible:true});
+  watch.opt.onChange({visible:true});
+  assert.equal(h.stat.reads, 0);
+  h.stepFrame();
+  assert.deepEqual(queries, ['name=cached&before=3&limit=50']);
+  assert.equal(first.live.style.minHeight, '420px', 'the short lazy shell cannot replace the prior reservation');
+  assert.ok(first.host.querySelector('[data-wb-history-placeholder]'));
+  await h.drainMicrotasks();
+  assert.equal(first.live.querySelectorAll('.timeline-row').length, 1, 'no insertion in the fetch task');
+  let frames = 0;
+  while (h.rafQueue.size) {
+    assert.ok(++frames < 10, 'page settlement and placeholder removal converge');
+    h.stepFrame();
+    await h.drainMicrotasks();
+  }
+  assert.equal(h.stat.readTasks.promise || 0, 0);
+  assert.equal(first.host._wbHistoryFilling, false);
+  assert.equal(first.live.style.minHeight, '');
+  assert.equal(first.live.hasAttribute('data-wb-reserved-h'), false);
+  assert.equal(first.host.querySelector('[data-wb-history-placeholder]'), null);
+  assert.equal(first.gap.getAttribute('data-before'), '2');
+  assert.deepEqual(h.stat.scrollJumps, [], 'page keeps the reserved height through settlement');
+  const saved = history.capture(first.topic), binding = first.host._wbRangeSettled;
+  assert.ok(binding);
+  assert.deepEqual(Array.from(saved[0].rows), ['e2', 'e3']);
+
+  const restored = segment('v1', 2, binding);
+  restored.live._rectHeight = 78;
+  h.resetCounters();
+  history.restore(restored.topic, saved);
+  assert.equal(h.stat.reads, 0);
+  assert.equal(restored.host._wbHistoryFilling, false, 'admitted page keeps the manual gap');
+  h.stepFrame();
+  assert.equal(restored.host._wbHistoryHeight, 78);
+  assert.equal(restored.gap.hasAttribute('data-lazy'), true);
+  assert.equal(h.rafQueue.size, 0);
+  assert.deepEqual(queries, ['name=cached&before=3&limit=50']);
+
+  const changed = segment('v2', 2, binding);
+  history.restore(changed.topic, saved);
+  assert.equal(changed.host._wbHistoryFilling, true);
+  h.stepFrame();
+  assert.deepEqual(queries, ['name=cached&before=3&limit=50', 'name=cached&before=2&limit=50']);
+  assert.equal(h.requests.length, 0, 'bounded restores never hydrate the whole topic');
+  history.reset();
+  await h.drainMicrotasks();
+  assert.equal(h.rafQueue.size, 0);
+  assert.equal(changed.host.hasAttribute('data-loading'), false);
+});

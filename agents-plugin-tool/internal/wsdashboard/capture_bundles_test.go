@@ -201,8 +201,9 @@ func TestCaptureClientRestoreAllCards(t *testing.T) {
 	runNode(t, "capture restore all cards", captureDeliveryCodecSource(t)+composerFunc(t, src, "restoreHeldNow")+`
 const assert = require('node:assert/strict');
 var window = {}, crypto = require('node:crypto'), rows = [];
+`+composerFilePrelude+`
 var ctext={value:''}, imgSeq=8, imgs=[], bselections=[], bmentions=[], closeRequests=[], wpicks=[], wconsoles=[];
-var chips={}, chipOrder=[], textRefs=[], textFiles=[], txtSeq=0, cmdSel=null, voiceInput=false;
+var chips={}, chipOrder=[], cmdSel=null, voiceInput=false;
 var composerVoiceInput=false,voiceInputDismissed=false;
 var MARKER='\\[Image #([1-9][0-9]{0,5})\\]';
 function inlineRows(){return [];}

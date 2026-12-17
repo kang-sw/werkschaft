@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 40f986c8fcb0f07a
 sage-review-completeness-reviewed: 40f986c8fcb0f07a
+completed: 2026-12-17
 ---
 
 # Bound ws/exec.locked admission and reclaim stalled elastic slots
@@ -299,6 +300,22 @@ and reclaim the slot once containment is proven.
   hooks hit the 30-minute ceiling, and shorter driver safeguards still win.
   Include CLI fallback and check cancellation, cleanup and slot reuse.
 
+### Result (f085650a14) - 2026-12-17
+
+- Each tentative claim gets 10 seconds and each Admit gets 5 seconds.
+  Queue wait stays unlimited. Transfer progress renews a 5-minute idle
+  limit. Opaque sync has a fixed 30-minute ceiling. Shorter driver limits
+  still apply. Only payload expiry yields timeout/124.
+- Remote hold can withdraw local admission before acknowledging release.
+  One waiter joins the anchor. Failed proof retains the record. Gate and
+  hold tests verified slot reuse after proof and failure on internal expiry.
+- R1 repairs `0ba86f3826` and `be9e4d9fb2` made inherited Unix worker
+  pipes and sockets interruptible (I1) and forwarded the hold clock (M1).
+  Both queued and syncing writes stalled on the original worker. Both
+  now fence and allow a same-slot successor before any peer drain.
+  M2 (`1e783d70a2`) verified a zero SFTP plan deadline and full 7-second
+  explicit and 11-second profile budgets after 20 simulated sync seconds.
+
 ### Phase 2: Unix anchor bounded, cancellable, non-deadlocking admission
 
 Depends on the Phase 1 context contract.
@@ -334,6 +351,14 @@ Depends on the Phase 1 context contract.
   `G\n` handoff with deterministic barriers. Assert no execution before
   commitment when cancellation wins, and successful admission, PID and
   controller fencing when the write wins.
+
+### Result (f729ce144b) - 2026-12-17
+
+The Unix gate validates the entire 16 KiB frame before writing. Polling
+runs outside the mutex. The final nonblocking `G` write commits admission
+and preserves the PID. Darwin race tests covered real pipe backpressure,
+oversize rejection without partial delivery, descriptor inheritance,
+withdrawal on both sides of commit, and fencing.
 
 ### Phase 3: Windows anchor parity
 
@@ -372,6 +397,15 @@ Depends on the Phase 1 context contract.
   the `Close`/`Admit` handle race and suspended payload cleanup. Keep Unix test
   behavior unchanged.
 
+### Result (f19fa04b45) - 2026-12-17
+
+Windows pins handles across admission, waiting and fencing. A single resume
+and PID publication share the lock. Suspended cleanup uses a finite wait.
+Withdrawal, resume, cleanup timeout and concurrent close tests compiled for
+Windows amd64. Native execution remains for the Office PC. The lead accepted
+A1, the existing risk that undrained external stderr blocks Windows launch
+diagnostics (`internal/wslock/anchor_windows.go:323,354`).
+
 ### Phase 4: Focused verification and platform parity gates
 
 - After Phases 1-3, run focused Unix unit tests with `-race` in
@@ -392,3 +426,24 @@ Depends on the Phase 1 context contract.
   full payload budget after queue wait, sync and admission. Confirm fetch
   remains exempt and elastic-slot recovery after a proven drain
   is covered on both platforms.
+
+### Result (1e783d70a2) - 2026-12-17
+
+- Independent four-lens review covered `d9455dfd94..f19fa04b45` and
+  `f19fa04b45..1e783d70a2`. R2 cleared I1, M1 and M2 with no Critical or
+  Important findings. Deferred Minor M3 concerns the fixture at
+  `cmd/ws-mcp/lock_remote_worker_stdio_unix_test.go:166`, which adapts
+  stdio itself. Add direct entry-point coverage. Separate production
+  checks passed on an undrained pipe and socket.
+- Darwin arm64 race suites passed across the five named packages after
+  a transient nice=0 assertion passed 70 isolated repeats and a full
+  wslock rerun. After repair, targeted race runs across wslock,
+  wslockremote and ws-mcp passed 1,344 cases with five Linux or rsync
+  skips and zero warnings. Both static guards passed with ten obsolete
+  exceptions removed and none added. CountFileIO stayed at 20 per normal
+  acquisition, 28 for an acquisition win and 31 for a dequeue win.
+- Windows amd64 module vet and six test builds passed. Linux amd64
+  wslock, wslockremote and ws-mcp test builds passed. T0 holds. The v1
+  record is byte-identical in source, with unchanged reads and writes at
+  `internal/wslock/lock.go:136-151,365,557-559`. Frame v1 and controls
+  remain interoperable. No MCP, configuration or store schema changed.

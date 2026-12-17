@@ -47,7 +47,7 @@ function readAsset(dir, name) {
 }
 
 function buildDocFrameSrcdoc(docKey, title, bodyHtml) {
-  const docFrameJs = readAsset(WSW, 'doc-frame.js');
+  const docFrameJs = ['layout-phase.js', 'doc-frame.js'].map(f => readAsset(WSW, f)).join('\n');
   const html = `<!doctype html>
 <html>
 <head>

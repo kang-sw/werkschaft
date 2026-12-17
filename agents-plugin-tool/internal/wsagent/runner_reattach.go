@@ -419,13 +419,16 @@ func (c *conv) clearReplayTurn() {
 	c.replayTurnError, c.replayTurnReason, c.replayAbort = "", "", nil
 }
 
+func (c *conv) hasQueuedTaskResume() bool {
+	pc := c.rec.PendingCompaction
+	return pc != nil && pc.Stage == compactStageQueued && pc.Resume &&
+		c.compactPending != nil && c.compactPending.resume
+}
+
 func (c *conv) settleReplayedTurn() {
 	// A terminal abort (including a provider failure) must not leave
 	// another continuation for the replay tail's kick.
-	pc := c.rec.PendingCompaction
-	failedQueuedTask := c.replayTurnError != "" && pc != nil && pc.Stage == compactStageQueued && pc.Resume &&
-		c.compactPending != nil && c.compactPending.resume
-	if c.replayTurnReason == wslive.TurnAborted || failedQueuedTask {
+	if c.replayTurnReason == wslive.TurnAborted || c.replayTurnError != "" && c.hasQueuedTaskResume() {
 		c.dropTaskContinuation()
 	}
 	status, errText := classifyTurnEnd(c.replayTurnError, c.replayTurnReason)
@@ -454,6 +457,9 @@ func (c *conv) hasReplayContinuation() bool {
 	}
 	switch pc.Stage {
 	case compactStageQueued:
+		if c.compactCutAttributor() != nil {
+			return c.restoredCompactCut() != nil
+		}
 		return c.compactPending != nil && c.compactPending.resume
 	case compactStageRunning:
 		return c.compactResume && c.compacting && c.compactCommand
@@ -471,7 +477,6 @@ func (c *conv) hasReplayContinuation() bool {
 // nothing is submitted until the harness ends one (wrapHold), since a
 // message sent into a running turn may be refused.
 func (c *conv) replayDone(lost bool) {
-	defer c.clearReplayTurn()
 	lost = lost || c.replayGap
 	boundary := c.replayBoundary
 	// A saved boundary alone cannot prove the process is still on that
@@ -494,14 +499,29 @@ func (c *conv) replayDone(lost bool) {
 	c.finishAgyNativeReplay(false)
 	c.queryRecoveryUsage()
 	c.reconcileCompactionReplay()
-	if !c.rec.Lead && c.rec.Parent != nil {
+	worker := !c.rec.Lead && c.rec.Parent != nil
+	attributed := worker && c.compactCutAttributor() != nil
+	if worker {
+		// A lost replay also needs the restored request before its idle
+		// probe, even when the tail already showed the turn ending.
+		if attributed && (lost || c.turn) && c.hasQueuedTaskResume() && c.hasReplayContinuation() {
+			c.compactCut.recovered = c.compactPending
+		}
 		if lost && c.rec.TurnOpen && deadACPFailure(c.proc) == nil {
+			// Keep only a terminal result after the last gap. A newer
+			// TurnStart or an incomplete replay cannot identify its owner.
+			if !attributed || !boundary || c.turn {
+				c.clearReplayTurn()
+			}
 			c.wrapHold = true
 			c.setStatus(func() { c.turn = true })
 			c.refreshHolding()
 			c.probeWorkerRecovery()
 			return
 		}
+	}
+	defer c.clearReplayTurn()
+	if worker {
 		if c.rec.TurnOpen && c.turn && c.compactCommand && c.replayAbort != nil {
 			// The command spans replay completion. Restore its failure
 			// owner too, so a watchdog timeout can settle the task.
@@ -532,7 +552,7 @@ func (c *conv) replayDone(lost bool) {
 		}
 		// The holder snapshot may precede the old interrupt's response.
 		// Match only this restored request until the next task boundary.
-		if c.rec.TurnOpen && c.turn && c.compactPending != nil && c.rec.PendingCompaction != nil &&
+		if !attributed && c.rec.TurnOpen && c.turn && c.compactPending != nil && c.rec.PendingCompaction != nil &&
 			c.rec.PendingCompaction.Stage == compactStageQueued && c.hasReplayContinuation() {
 			c.compactCut.recovered = c.compactPending
 		}
@@ -632,23 +652,59 @@ func (c *conv) recoveryFailed(reason string) {
 	c.replaying, c.wrapHold = false, false
 }
 
+func (c *conv) queuedPiCut() piReattachedCut {
+	pc, req := c.rec.PendingCompaction, c.compactPending
+	if c.compactCutAttributor() == nil || !c.rec.TurnOpen || c.rec.TurnStartedAt == 0 || c.interruptAsked ||
+		pc == nil || pc.Stage != compactStageQueued || !pc.Resume || pc.AfterSeq < c.rec.TurnStartSeq ||
+		req == nil || !req.resume || req.selfQueued {
+		return piReattachedCut{}
+	}
+	return piReattachedCut{request: req, afterSeq: pc.AfterSeq}
+}
+
+// A recoverer with native turn evidence can invalidate a queued cut when
+// the process starts a newer turn while the original task is still open.
+type compactCutRecoverer interface {
+	matchesCompactCut(req *compactRequest, afterSeq uint64) bool
+	recoveryTurn(startedAt int64) (string, Event, []string, error)
+}
+
+func (c *conv) restoredCompactCut() *compactRequest {
+	cut := c.queuedPiCut()
+	if p, ok := controlsFor(c.proc).recovery.(compactCutRecoverer); ok && !p.matchesCompactCut(cut.request, cut.afterSeq) {
+		return nil
+	}
+	return cut.request
+}
+
 func (c *conv) probeWorkerRecovery() {
 	p := controlsFor(c.proc).recovery
 	if p == nil {
 		c.recoveryFailed("the held process cannot reconcile RPC messages")
 		return
 	}
-	proc, startedAt := c.proc, c.rec.TurnStartedAt
+	proc, startedAt, startSeq := c.proc, c.rec.TurnStartedAt, c.rec.TurnStartSeq
+	req := c.compactCut.recovered
+	if c.compactCutAttributor() != nil && req != c.restoredCompactCut() {
+		req = nil
+	}
 	c.wrapTurnSeen = false
 	go func() {
 		running, err := p.TurnRunning()
-		message, turnErr := "", ""
+		var message string
+		var end Event
 		var taken []string
 		if err == nil && !running {
-			message, turnErr, taken, err = p.recoveryReply(startedAt)
+			if native, ok := p.(compactCutRecoverer); ok {
+				message, end, taken, err = native.recoveryTurn(startedAt)
+			} else {
+				message, end.TurnError, taken, err = p.recoveryReply(startedAt)
+			}
 		}
 		c.do(func() {
-			if c.proc != proc || !c.wrapHold || c.wrapTurnSeen {
+			a := c.compactCutAttributor()
+			if c.proc != proc || !c.wrapHold || c.wrapTurnSeen ||
+				a != nil && (c.rec.TurnStartedAt != startedAt || c.rec.TurnStartSeq != startSeq || !c.rec.TurnOpen) {
 				return
 			}
 			if err != nil {
@@ -667,7 +723,27 @@ func (c *conv) probeWorkerRecovery() {
 			c.update(func(rec *Record) { rec.SteerAnswers = c.steerAnswers })
 			c.reply = message
 			c.wrapHold = false
-			c.endTurn(turnErr, false)
+			terminalErr := c.replayTurnError
+			c.clearReplayTurn()
+			if a != nil {
+				matched := req != nil && req == c.compactCut.recovered && req == c.restoredCompactCut()
+				if !matched {
+					c.compactCut.recovered = nil
+				}
+				// Cancellation can arrive during either RPC. It acknowledges
+				// an abort independently, but never restores a continuation.
+				if a.ownsCompactAbort(end.TurnError, c.interruptAsked, matched) {
+					end.TurnReason, end.TurnError = wslive.TurnAborted, ""
+				}
+				// A saved abort cannot erase an actual terminal failure.
+				if end.TurnError == "" && terminalErr != "" && !a.ownsCompactAbort(terminalErr, c.interruptAsked, matched) {
+					end.TurnReason, end.TurnError = "", terminalErr
+				}
+				c.interruptAsked = false
+				c.summaryReason = end.TurnReason
+				defer func() { c.summaryReason = "" }()
+			}
+			c.endTurn(end.TurnError, false)
 		})
 	}()
 }

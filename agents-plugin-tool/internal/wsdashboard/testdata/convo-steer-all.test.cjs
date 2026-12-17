@@ -189,7 +189,7 @@ function flushHarness() {
   const ctx = {
     rid: "one", liveMode: true, outbox: [], ctext: { value: "" }, cmdSel: null,
     bselections: [], bmentions: [], closeRequests: [], wpicks: [], wconsoles: [], voiceInput: false, imgs: [],
-    textRefs: [], textFiles: [], chipList: () => [], topicNotes: () => [],
+    textRefs: [], textFiles: [], binFiles: [], chipList: () => [], topicNotes: () => [],
     held: 0, heldButton: {}, doc: { querySelector: () => null, querySelectorAll() { return Array(ctx.held).fill(ctx.heldButton); } },
     steerAllBtn: {}, steerAllHeld(btn, done) { calls.push("steer-all"); if (done) done(true); },
     onSessionReset(fn) { resets.push(fn); },
@@ -274,8 +274,8 @@ test("real outboxAcked sets steerFallback when an un-steered in-flight entry ack
   const ctx = {
     rid: "one", liveMode: true, outbox: [], ctext: { value: "" }, cmdSel: null,
     bselections: [], bmentions: [], closeRequests: [], wpicks: [], wconsoles: [], voiceInput: false, imgs: [],
-    textRefs: [], textFiles: [], chipList: () => [], topicNotes: () => [],
-    imgSeq: 0, txtSeq: 0, imgTrash: {}, OUTBOX_LINGER: 30000, Date, Array, setTimeout: () => 1, clearTimeout() {},
+    textRefs: [], textFiles: [], binFiles: [], chipList: () => [], topicNotes: () => [],
+    imgSeq: 0, txtSeq: 0, binSeq: 0, imgTrash: {}, OUTBOX_LINGER: 30000, Date, Array, setTimeout: () => 1, clearTimeout() {},
     doc: { querySelector: () => null, querySelectorAll: () => [] },
     steerAllBtn: {}, steerAllHeld(btn, done) { calls.push("steer-all"); if (done) done(true); },
     onSessionReset() {}, outboxUnrow() {}, outboxSync() {}, followConvo() {},

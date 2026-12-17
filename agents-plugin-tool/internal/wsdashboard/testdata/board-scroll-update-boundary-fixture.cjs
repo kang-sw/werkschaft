@@ -6,6 +6,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
+const { readAssetSource } = require('./asset-source.cjs');
 
 
 const DEFAULT_PW = 'C:\\Users\\user\\AppData\\Local\\npm-cache\\_npx\\e41f203b7505f1fb\\node_modules\\playwright';
@@ -53,20 +54,33 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: var(--wb-bg)
 .dbody { flex: 1 1 0; min-height: 0; display: flex; }
 .dgrid { width: 100%; }
 #bcol { height: 100%; min-height: 0; overflow-y: auto; padding: 2px 12px 0 12px; }
+/* A tall tail fills the initial 1000px window without separating the
+   preceding entries that must be read together during a log update. */
+.history-live > .timeline-row:last-child { min-height: 850px; }
 section.topic { background: var(--wb-card); border-radius: var(--wb-radius); margin-bottom: 16px; }
 </style></head><body class="dash live"><div class="dwrap"><div class="dbody"><main id="grid" class="dgrid live" data-tab="board"><header class="chead">Conversation</header><div class="convo">Conversation pane</div><footer class="composer">Composer</footer>
 <div id="bcol" class="bcol"><div id="r-board" class="r-board" data-region="board">${topics}</div></div></main></div></div></body></html>`;
 }
 
-// opts.history ships the real auto-fold (arm/collapse/refold and the gap
-// helpers it calls) instead of the inert adapters.
+// History tests need the complete stream closure: a fold queues a rolling
+// read and write on the same host that admitted the owner's rows.
 function historySource(on) {
-  if (!on) return `var foldEpoch = 0, gaps = function () { return []; }, arm = function () {};`;
-  return `function gaps(root) { return Array.from(root.querySelectorAll('.history-gap')); }
-    ${['payload', 'refresh', 'shell'].map(n => shipped(WSW, 'stream.js', n)).join('\n')}
-  var foldEpoch = 0, loadedRows = new WeakSet(), FOLD_RETRY_MS = 250, trackWatch = function (h) { return h; };
-    ${shipped(WSW, 'stream-hold.js', 'foldProtected')}
-    ${['arm', 'collapse', 'refold'].map(n => shipped(WSW, 'stream-navigation.js', n)).join('\n')}`;
+  if (on) return `
+    window.wbForm = function () {
+      if (!BoardScroll.owns($('bcol'))) throw Error('history before owner');
+      if (window.wbHistory) return window.wbHistory.init(doc);
+      ${readAssetSource('wswhiteboard', 'stream.js')}
+    };`;
+  return `
+    var foldEpoch = 0, gaps = function () { return []; }, arm = function () {};
+    var histories = function () { return q('.wb-history'); };
+    var syncGapAttrs = function () {}, panelState = null, initialOps = null;
+    var resume = function () {}, fillLater = function () {};
+    function trackRolling() {} function rollingSweep() {}
+    function queueRolling() {} function releasePending() {}
+    var topicVisible = function () { return true; };
+    ${shipped(WSW, 'stream-navigation.js', 'init')}
+    window.wbForm = function () { init(doc); };`;
 }
 
 function bootstrap(opts = {}) {
@@ -97,20 +111,14 @@ function bootstrap(opts = {}) {
     ${read(WSW, 'stream-view.js')}
     var board = region('board');
     var kit = viewKit(window);
-    var histories = function () { return q('.wb-history'); };
-    var syncGapAttrs = function () {}, panelState = null, initialOps = null;
-    var resume = function () {}, bandBoard = function () {};
-    var topicVisible = function () { return true; }, fillLater = function () {};
-    var fill = function () {}, progressBatch = function () {};
+    var bandBoard = function () {};
     ${historySource(opts.history)}
-    ${shipped(WSW, 'stream-navigation.js', 'init')}
     var keeps = 0, keep = kit.keep;
     kit.keep = function (n, opt) {
       if (!BoardScroll.owns($('bcol')) || kit.owner($('bcol')) !== BoardScroll) throw Error('history before owner');
       keeps++;
       return keep(n, Object.assign({}, opt, {scroller: $('bcol')}));
     };
-    window.wbForm = function () { init(doc); };
     var cardBoard = null, bootingPanes = false, live = false, worktree = false, gmenu = null;
     var mode = 'live', hostedPage = false, handedPage = false, swapBoot = false;
     var swapStep = function (_, f) { return f(); };
@@ -194,9 +202,11 @@ function boundarySource(opts = {}) {
     ${read(WSD,'dashboard-frames.js')}
     boardBoxes=function(){return [region('board')];};
     kit.keep=keep;
-    window.wbHistory=Object.assign({},kit,{
+    // Keep board snapshot replay separate from the server-window morph.
+    var stream=window.wbHistory;
+    window.wbHistory=Object.assign({},stream||kit,{
       capture:function(){return {};}, prepare:function(){}, restore:function(){},
-      init:function(){window.wbForm();}, refreshImages:function(){}
+      init:stream ? stream.init : function(){window.wbForm();}, refreshImages:function(){}
     });
     ${opts.navigation ? `
     ${shipped(WSW,'stream-navigation.js','resolveTarget')}
@@ -244,11 +254,29 @@ function boundarySource(opts = {}) {
       // Replay a stale negative IO report before reclamation, as on first landing.
       reclaimFrames:function(){frameCap.forEach(function(r){r.visible=false;});frameCapReclaim();return frameCap.size;},
       capSize:function(){return frameCap.size;},
-      reclaimRecords:function(keys){
+      reclaimRecords:function(){
+        // Seed a single LRU batch, oldest landing records first. This board
+        // has no drafts, asks or outstanding loads to exempt other cold bodies.
+        var input=boardLatest.html,landing=boardLandingState().keys.map(function(k){return k.slice(2);});
+        var rest=input.order.filter(function(k){return !landing.includes(k);});
+        var idle=rest.filter(function(k){return $(k).hasAttribute('data-wb-virtual')&&!virtualIsNearNode($(k));});
         virtualStore.clear();
-        keys.forEach(function(k){var n=$(k);virtualStore.set(k,{children:[],stashed:n.cloneNode(true),history:null});});
-        var before=virtualStore.size;virtualReclaim();
-        return {before:before,after:virtualStore.size,retained:Array.from(virtualStore.keys())};
+        landing.concat(rest).forEach(function(k){
+          var n=$(k),body=input.topics[k];
+          n.removeAttribute('data-wb-stub');virtualEvictedMeta.delete(k);
+          virtualStore.set(k,virtualScalarMeta(k,[body],{},n));
+          boardBodyCache.set(k,{html:body.outerHTML,isFullSection:true});
+        });
+        // Replay a stale cold classification during this synchronous reclaim.
+        // Otherwise mounted proximity alone would save every landing record.
+        var before=virtualStore.size;
+        landing.forEach(function(k){$(k).setAttribute('data-wb-virtual','1');$(k).setAttribute('data-state-filtered','');});
+        try {virtualReclaim();} finally {
+          landing.forEach(function(k){$(k).removeAttribute('data-wb-virtual');$(k).removeAttribute('data-state-filtered');});
+        }
+        return {before:before,idle:idle,
+          retained:Array.from(virtualStore.keys()).filter(function(k){return boardBodyCache.has(k);}),
+          evicted:idle.filter(function(k){return !virtualStore.has(k)&&!boardBodyCache.has(k)&&$(k).hasAttribute('data-wb-stub');})};
       },
       replace:function(i,height,stub){
         var old=$('topic-'+i),n=old.cloneNode(true),tok=BoardViewport.beginUpdate('fixture-replace');
@@ -271,8 +299,7 @@ function boundarySource(opts = {}) {
       saveReading:function(){boardReadingSave();return boardReadingStore(null);},
       readingSaved:function(){return boardReadingStore(null);},
       restoreReading:function(){return boardReadingRestore();},
-      // An owner load admitted n (history mode): the fold may return it.
-      admitRow:function(n){loadedRows.add(n);},
+      historySnapshot:function(n){return stream.capture(n)[0];},
       reset:function(){
         var fresh=boardInputFragment(boardLatest.html);
         cleanups.splice(0).forEach(function(f){f();});resets.forEach(function(f){f();});

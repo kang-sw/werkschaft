@@ -12,48 +12,6 @@ const (
 	briefByteCapTier2  = 96
 )
 
-// Children 2-7 of epic 261214-epic-mcp-schema-diet-and-gap-audit shrink this
-// allowlist to zero. Entries may only be lowered or removed.
-var briefByteCapAllowlist = map[string]int{
-	"companion.act":              132,
-	"companion.delegate_work":    162,
-	"companion.phone_pickup":     118,
-	"companion.phone_putdown":    167,
-	"companion.phone_read":       148,
-	"companion.phone_send":       156,
-	"companion.remember_episode": 119,
-	"companion.remember_soul":    133,
-	"conv.read":                  101,
-	"conv.reveal":                99,
-	"conv.workspace":             120,
-	"memo.add":                   116,
-	"memo.edit":                  133,
-	"memo.list":                  98,
-}
-
-// Children 2-7 of epic 261214-epic-mcp-schema-diet-and-gap-audit shrink this
-// allowlist to zero. Entries may only be removed.
-var briefDescDuplicationAllowlist = map[string]bool{
-	"companion.delegate_work":     true,
-	"companion.phone_putdown":     true,
-	"companion.phone_read":        true,
-	"companion.phone_send":        true,
-	"companion.recall_memory":     true,
-	"companion.remember_episode":  true,
-	"companion.speak":             true,
-	"conv.search":                 true,
-	"conv.sessions":               true,
-	"ext.chat.get_messages":       true,
-	"ext.chat.list_conversations": true,
-	"ext.chat.propose_message":    true,
-	"ext.chat.propose_reaction":   true,
-	"ext.chat.search":             true,
-	"memo.add":                    true,
-	"memo.delete":                 true,
-	"memo.edit":                   true,
-	"memo.list":                   true,
-}
-
 func briefTargetCapForTier(tier ToolTier) int {
 	switch tier {
 	case ToolTierDirect, ToolTierCore:
@@ -120,7 +78,7 @@ func TestToolBriefByteCapRatchet(t *testing.T) {
 		}
 	}
 
-	violations = append(violations, evaluateShrinkingCeilingRatchet(measured, briefByteCapAllowlist, "brief")...)
+	violations = append(violations, evaluateShrinkingCeilingRatchet(measured, nil, "brief")...)
 	sort.Strings(violations)
 	if len(violations) > 0 {
 		t.Fatalf("%d brief byte cap ratchet violation(s):\n%s", len(violations), strings.Join(violations, "\n"))
@@ -146,7 +104,7 @@ func evaluateBriefDescNonDuplicationRatchet(entries []ToolCatalogEntry, wireDesc
 		switch {
 		case desc == entry.Brief:
 			kind = "exact"
-		case entry.Brief != "" && strings.HasPrefix(desc, entry.Brief+" "):
+		case entry.Brief != "" && strings.HasPrefix(desc, entry.Brief):
 			kind = "prefix"
 		}
 
@@ -179,7 +137,7 @@ func TestToolBriefDescriptionNonDuplicationRatchet(t *testing.T) {
 		wireDescByName[name] = desc
 	}
 
-	violations := evaluateBriefDescNonDuplicationRatchet(AllToolCatalogMetadata(), wireDescByName, briefDescDuplicationAllowlist)
+	violations := evaluateBriefDescNonDuplicationRatchet(AllToolCatalogMetadata(), wireDescByName, nil)
 	if len(violations) > 0 {
 		t.Fatalf("%d brief/description duplication ratchet violation(s):\n%s", len(violations), strings.Join(violations, "\n"))
 	}
@@ -225,7 +183,7 @@ func TestShrinkingRatchetEvaluator(t *testing.T) {
 	wireDesc := map[string]string{
 		"clean.tool":    "Different full description.",
 		"exact.new":     "Exact brief.",
-		"prefix.new":    "Prefix brief. More details.",
+		"prefix.new":    "Prefix brief.\nMore details.",
 		"wiredesc.dup":  "Compact wire.",
 		"stale.cleaned": "No longer duplicates.",
 	}

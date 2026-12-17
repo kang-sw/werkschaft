@@ -351,8 +351,17 @@ func (p *streamProcess) feed(line []byte, seq uint64, replay bool) {
 	if p.finished {
 		return
 	}
+	var piEvidence piAbortEvidence
+	piMapper, isPi := p.mapper.(*pirpcMapper)
+	if isPi {
+		piEvidence = piMapper.abortEvidence(seq)
+	}
 	if p.audit != nil {
-		p.audit.line(line, seq, replay)
+		if isPi {
+			p.audit.lineWithEvidence(line, seq, replay, piEvidence)
+		} else {
+			p.audit.line(line, seq, replay)
+		}
 	}
 	var replies lineReplies = p
 	if replay {
@@ -362,6 +371,8 @@ func (p *streamProcess) feed(line []byte, seq uint64, replay bool) {
 	buffered := p.holder != nil && p.holder.buffered(seq)
 	if m, ok := p.mapper.(*claudeMapper); ok && (replay || buffered) {
 		evs = m.mapClaudeLine(line, replies, false, buffered)
+	} else if isPi {
+		evs = piMapper.mapPiLine(line, replies, seq, piEvidence)
 	} else if m, ok := p.mapper.(seqLineMapper); ok {
 		evs = m.mapLineSeq(line, replies, seq)
 	} else {

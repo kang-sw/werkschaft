@@ -1,20 +1,21 @@
-import { runInitSync, runInitAsync } from './init-tasks.ts';
+import { InitCancelled, runInitSync, runInitAsync } from './init-tasks.ts';
 import type { InitTasks } from './init-tasks.ts';
 import {buildSkyResources, destroySkyResources} from './sky-resources.ts';
-import {createSkyBakeSetup, createSkySnapshots} from './sky-bake-setup.ts';
+import {createSkyBakeSetup, createSkySnapshots, withSkyBake} from './sky-bake-setup.ts';
 import {clamp, lerp, mod, smoothstep, DEG} from './math-utils.ts';
 import {matchesAtmosphere, updateAtmosphere} from './sky-atmosphere.ts';
 import {LAYER_COUNT} from './sky-shaders.ts';
 
 import {SKY_STYLES, SKY_ARCHETYPES, defaultDailySeed, normalizeSeed, hashSeed, resolveArchetype, WEATHER_MODES, SEASONS, TOD_MODES, wmoToWeatherState, PRESET_DATA, QUALITY, MORPH_MODES, SHADOW_UNIT, RISE_SPEED, SWEEP_REF_M, SUN_REBAKE_RAD, STATS_WINDOW, computeSunDirection, computeMoonLighting, gradePalette} from './sky-presets.ts';
 import type {RuntimeBlendFrame, WeatherStatePayload, SkyPalette, Vec3, EnvironmentState, SkyEnvironmentFrame, ConcreteSkyArchetypeId, WeatherModeId, SeasonId, TodId, SkyStyleId, SkyArchetypeId, PrecipType} from './types.ts';
-import {saveGL, restoreGL, SAVE_CAPS, dropDeletedTextureBindings} from './sky-gl.ts';
+import {saveGL, restoreGL, dropDeletedTextureBindings} from './sky-gl.ts';
 import {createSkyDraw} from './sky-draw.ts';
 import type {SkyOptions, SkyParams, SkyResources, SkySnapshot, SkyUnit} from './sky-engine-types.ts';
 import {resolveSkyProfile} from './sky-profile.ts';
 import type {SkyTier} from './sky-profile.ts';
-import {reallocateUnitTargets, warmUpUnit} from './sky-tier.ts';
+import {allocatedProfile, createTierBank, deleteUnitTargets, reallocateUnitTargets, warmUpUnit} from './sky-tier.ts';
 import {createSkyFade, createSkyFrameClock} from './sky-fade.ts';
+import type {SkyStageContext} from './sky-fade.ts';
 const nowMs = () => performance.now();
 function angleBetween(a: number[], b: number[]) {
   return Math.acos(clamp(a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!, -1, 1));
@@ -31,6 +32,7 @@ export async function createSkyBaseAsync(gl: WebGL2RenderingContext, options: Sk
 
 function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profile: ReturnType<typeof resolveSkyProfile>, initialResources: SkyResources) {
   let pendingPreviews: number[] = [];
+  let pendingTier: SkyResources | null = null;
   let res: SkyResources | null = initialResources;
   let contextDirty = false;
   let disposed = false;
@@ -115,12 +117,24 @@ function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profil
   let pxHead = 0, pxFilled = 0, pxSum = 0;
 
   const canvas = gl.canvas;
-  const onLost = (event: Event) => { event.preventDefault(); contextDirty = true; };
+  const onLost = (event: Event) => {
+    event.preventDefault();
+    // A synthetic loss can leave a valid context. Release its resources now,
+    // before a later restore makes the old handles unsafe to touch.
+    destroyResources();
+    contextDirty = true;
+  };
   if (canvas && typeof canvas.addEventListener === 'function') {
     canvas.addEventListener('webglcontextlost', onLost);
   }
 
+  function discardTier() {
+    if (pendingTier) deleteUnitTargets(gl, pendingTier.targets);
+    pendingTier = null;
+  }
+
   function destroyResources() {
+    discardTier();
     if (!res) return;
     if (!contextDirty && !gl.isContextLost()) {
       destroySkyResources(gl, res);
@@ -452,7 +466,7 @@ function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profil
 
   const layerShift = (i: number) => mod(-theta[i]! / profile.layers[i]!.period, 1);
 
-  const {compFor, makeSnap} = createSkySnapshots({
+  const {compFor, makeSnap, capture} = createSkySnapshots({
     params, theta,
     get timestamp() { return simTime; },
     get light() { return moonLighting().keyDir; },
@@ -471,17 +485,25 @@ function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profil
     return unit.stage!.done - before;
   }
 
-  function previewUnit(unit: SkyUnit) {
-    const snap = makeSnap(unit.index, params.quality, 0);
-    bakePxThisFrame += warmUpUnit(gl, unit, snap, setupUnit);
+  const liveFrame = {
+    get profile() { return profile; },
+    get frameDt() { return frameClock.frameDt; },
+    get units() { return res?.units ?? []; },
+    params, makeSnap, differs, bakeStage,
+  };
+
+  function warmPreview(unit: SkyUnit, source: SkyStageContext = liveFrame, setup = setupUnit) {
+    const snap = source.makeSnap(unit.index, source.params.quality, 0);
+    const pixels = warmUpUnit(gl, unit, snap, setup);
     unit.snap = { ...snap, quality: 'preview' };
     unit.fade = 1;
     unit.burstFade = false;
-    unit.stage = null;
-    unit.pendingBurst = false;
-    unit.pendingPromote = false;
-    unit.pendingSnap = null;
-    fades.startStage(unit, true);
+    fades.startStage(unit, true, source);
+    return pixels;
+  }
+
+  function previewUnit(unit: SkyUnit) {
+    bakePxThisFrame += warmPreview(unit);
     activeBakeLayer = unit.index;
   }
 
@@ -494,7 +516,14 @@ function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profil
     } else if (pendingPreviews.length) {
       previewUnit(res!.units[pendingPreviews.shift()!]!);
     }
+    markPreviewReady();
+  }
+
+  function markPreviewReady() {
     ready = true;
+    cold = false;
+    presetChanged = false;
+    compositionDirty = false;
   }
 
   function differs(unit: SkyUnit, snap: SkySnapshot) {
@@ -508,29 +537,113 @@ function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profil
       || Math.abs(snap.atmosphere[0] - (params.haze + 2 * params.fogBoost)) > 0.02;
   }
 
-  const fades = createSkyFade({
-    get profile() { return profile; },
-    get units() { return res?.units ?? []; },
-    params,
-    get frameDt() { return frameClock.frameDt; },
-    makeSnap, differs, bakeStage,
-  });
+  const fades = createSkyFade(liveFrame);
+
+  function checkBank(bank: SkyResources) {
+    if (disposed || contextDirty || (bank !== res && bank !== pendingTier) || gl.isContextLost()) {
+      throw new InitCancelled();
+    }
+  }
+
+  function* previewBank(bank: SkyResources) {
+    checkBank(bank);
+    const source = {...capture(bank.profile), frameDt: frameClock.frameDt};
+    const setup = createSkyBakeSetup(gl, {res: bank, compFor});
+    let pixels = 0, lastLayer = -1, ms = 0;
+    const air = source.makeSnap(0, source.params.quality, 0);
+    {
+      const start = nowMs();
+      // A replacement can use the scratch LUT without changing the displayed sky.
+      withSkyBake(gl, bank, () => updateAtmosphere(gl, bank, air, bank !== res && ready));
+      ms += nowMs() - start;
+    }
+    yield 'sky preview atmosphere';
+    for (const unit of bank.units) {
+      if (!unit) continue;
+      checkBank(bank);
+      const start = nowMs();
+      // setupUnit's updateAtmosphere(..., true) refreshes a displaced scratch LUT atomically before drawing.
+      pixels += withSkyBake(gl, bank, () => {
+        setup.bindNoise();
+        return warmPreview(unit, source, setup.setupUnit);
+      });
+      ms += nowMs() - start;
+      lastLayer = unit.index;
+      yield 'sky preview unit ' + unit.index;
+    }
+    // The final resume is a separate task, after the last warm-up and GL restore.
+    checkBank(bank);
+    return {pixels, lastLayer, ms};
+  }
+
+  function finishPreview(stats: {pixels: number; lastLayer: number; ms: number}) {
+    pendingPreviews = [];
+    fades.reset();
+    markPreviewReady();
+    activeBakeLayer = stats.lastLayer;
+    bakePxThisFrame = stats.pixels;
+    compositePxThisFrame = 0;
+    bakeMs = stats.ms;
+    recordStats();
+  }
+
+  function* previewSteps(): Generator<string, void, void> {
+    if (!res) throw new InitCancelled();
+    ready = false;
+    cold = true;
+    updateWind();
+    advanceClocks(frameClock.frameDelta(0, 0));
+    finishPreview(yield* previewBank(res));
+  }
+
+  function* tierSteps(tier: SkyTier): Generator<string, void, void> {
+    if (!res || disposed) return;
+    const next = resolveSkyProfile(options.profile, tier, options.enabledLayers);
+    discardTier();
+    if (next.tier === profile.tier) return;
+    const live = res;
+    checkBank(live);
+    const {bank, allocate} = createTierBank(gl, live, next);
+    pendingTier = bank;
+    try {
+      for (const unit of live.units) {
+        if (!unit) continue;
+        checkBank(bank);
+        allocate(unit.index, true);
+        yield 'sky tier targets ' + unit.index;
+      }
+      bank.profile = allocatedProfile(next, bank);
+      const stats = yield* previewBank(bank);
+      res = bank;
+      profile = bank.profile;
+      pendingTier = null;
+      updateWind();
+      advanceClocks(frameClock.frameDelta(0, Number.NaN));
+      finishPreview(stats);
+      // No saved bindings cross publication. Deleting a bound target unbinds it.
+      deleteUnitTargets(gl, live.targets);
+    } finally {
+      if (pendingTier === bank) discardTier();
+    }
+  }
 
   function setTier(tier: SkyTier) {
     if (disposed) return;
     const next = resolveSkyProfile(options.profile, tier, options.enabledLayers);
+    discardTier();
     if (next.tier === profile.tier) return;
     if (res && !contextDirty && !gl.isContextLost()) {
       const saved = saveGL(gl);
-      // reallocateUnitTargets deletes every old target texture on success;
-      // null those snapshot bindings so restoreGL binds null instead of a
-      // deleted handle. On failure the old textures survive, so the snapshot
-      // is left untouched for the rollback restore.
-      const doomed = new Set(res.targets.map(t => t.tex));
+      // Only a successful replacement invalidates saved bindings.
+      const retired = res.targets;
       try {
         gl.activeTexture(gl.TEXTURE0);
         reallocateUnitTargets(gl, res, next);
-        dropDeletedTextureBindings(saved, doomed);
+        dropDeletedTextureBindings(saved, new Set(retired.map(t => t.tex)));
+        for (const target of retired) {
+          if (saved.drawFb === target.fbo) saved.drawFb = null;
+          if (saved.readFb === target.fbo) saved.readFb = null;
+        }
       } finally { restoreGL(gl, saved); }
     }
     profile = next;
@@ -572,23 +685,13 @@ function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profil
     const dt = frameClock.frameDelta(dtSec, nowSec);
     advanceClocks(dt);
 
-    let saved = null;
-    try {
-      saved = saveGL(gl);
-      for (const c of SAVE_CAPS) gl.disable(gl[c]!);
-      gl.colorMask(true, true, true, true);
-      gl.bindVertexArray(res!.vao);
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, null);
+    withSkyBake(gl, res!, () => {
       if (!matchesAtmosphere(res!.air.view, sunW[1]!, params.haze + 2 * params.fogBoost, params.overcast, params.nightFactor)) {
         updateAtmosphere(gl, res!, makeSnap(0, params.quality, 0), false);
       }
       bindNoise();
       if (cold || presetChanged || compositionDirty) {
         previewAll();
-        cold = false;
-        presetChanged = false;
-        compositionDirty = false;
       } else if (pendingPreviews.length) {
         previewUnit(res!.units[pendingPreviews.shift()!]!);
       } else if (params.cloudsEnabled || fades.isTransitioning()) {
@@ -596,9 +699,7 @@ function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profil
         fades.scheduleChanges();
         fades.runBakes(dt);
       }
-    } finally {
-      restoreGL(gl, saved);
-    }
+    });
     recordStats();
     bakeMs = nowMs() - started;
   }
@@ -747,6 +848,8 @@ get ready() {return ready;}, get contextDirty() {return contextDirty;}, get laye
 
   return {
     setRuntimeBlend,
+    previewSteps,
+    tierSteps,
     setTier,
     setReducedMotion: fades.setReducedMotion,
     setParams,

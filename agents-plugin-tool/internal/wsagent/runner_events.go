@@ -218,7 +218,10 @@ func (c *conv) handle(ev Event) {
 			return
 		}
 		c.replayBoundary = c.replayBoundary || c.replaying
-		c.wrapTurnSeen = c.wrapTurnSeen || (c.wrapHold && !quiet)
+		if c.wrapHold && !quiet {
+			c.wrapTurnSeen = true
+			c.clearReplayTurn()
+		}
 		c.beginTurn(quiet)
 	case ev.TurnEnd:
 		if !c.replaying {
@@ -238,7 +241,11 @@ func (c *conv) handle(ev Event) {
 			c.disarmModelWait()
 			// Every turn end lifts an earlier hold; a lever turn arms anew.
 			c.holdForLever(ev.CompactRequested && !c.interruptAsked && c.compactPending == nil)
-			c.interruptAsked = false
+			// A wrapped worker may settle from saved messages. Keep explicit
+			// cancellation evidence until the idle probe consumes it.
+			if !c.wrapHold || c.compactCutAttributor() == nil || c.rec.Parent == nil {
+				c.interruptAsked = false
+			}
 		}
 		if ev.ModelFailure != "" {
 			ev.TurnError = agyTerminalFailureError(ev.ModelFailure, ev.TurnError)
@@ -614,13 +621,21 @@ func (c *conv) beginTurn(quiet bool) {
 	c.onIdleCompactionTurnBegin()
 	c.stopIdle()
 	c.stopBgGrace()
+	// A harness start is visible before apply and the task checkpoint.
+	// Bridge that interval only for a turn that will open a parent result.
+	opensTask := !quiet && !c.compactCommand && !c.compactInternalTurn &&
+		c.rec.Parent != nil && (!c.rec.TurnOpen || c.rec.TurnStartedAt == 0)
 	c.setStatus(func() {
 		c.turn = true
+		c.pendingDuringTurn = opensTask || c.holding
+		c.holding, c.holdingShell = false, false
 		if !quiet {
 			c.lastErr = ""
 		}
 	})
-	c.refreshHolding()
+	if !opensTask {
+		c.refreshHolding()
+	}
 	c.apply(wslive.Event{Kind: wslive.KindTurnStart}, quiet)
 	c.replayAbort = nil
 	if c.replaying && c.replayTurnReason == wslive.TurnAborted {
@@ -641,15 +656,14 @@ func (c *conv) beginTurn(quiet bool) {
 		c.turnDaemonInternal = c.turnDaemonInternal || c.compactInternalTurn || c.compactCommand || c.compacting
 		c.notifyLeadBusy()
 		// There is no newly drained input, so the turn keeps the last mark.
-		if !c.compactCommand && !c.compactInternalTurn {
-			if c.rec.Parent != nil && (!c.rec.TurnOpen || c.rec.TurnStartedAt == 0) {
-				c.update(func(rec *Record) {
-					if !rec.TurnOpen || rec.TurnStartedAt == 0 {
-						rec.TurnStartSeq = c.seq
-					}
-					rec.TurnOpen = true
-				})
-			}
+		if opensTask {
+			c.update(func(rec *Record) {
+				if !rec.TurnOpen || rec.TurnStartedAt == 0 {
+					rec.TurnStartSeq = c.seq
+				}
+				rec.TurnOpen = true
+				c.pendingDuringTurn = false
+			})
 		}
 		c.started()
 	}
@@ -709,6 +723,10 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 	if c.wrapHold && !c.rec.Lead && c.rec.Parent != nil && !quiet {
 		// A gap while streaming is reconciled at agent_settled, not left
 		// dependent on acknowledgements that may have left the ring.
+		// Either this probe or the original replay probe may return first.
+		if c.compactCutAttributor() != nil {
+			c.replayTurnError = turnErr
+		}
 		c.probeWorkerRecovery()
 		return
 	}
@@ -727,6 +745,12 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 	}
 	reason := c.summaryReason
 	recovered := c.compactCut.recovered != nil && c.compactCut.recovered == c.compactPending
+	attributedWorker := c.compactCutAttributor() != nil && c.rec.Parent != nil
+	attributedSelfCut := attributedWorker && c.compactPending != nil && c.compactPending.selfQueued
+	if recovered && attributedWorker && c.restoredCompactCut() != c.compactPending {
+		// A later agent_start invalidates even a native aborted flag.
+		c.compactCut.recovered = nil
+	}
 	cut := c.consumeCompactCut(turnErr, quiet)
 	if cut {
 		// Cancellation diagnostics acknowledge our own cut, not a failed task.
@@ -765,8 +789,8 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 			c.compactHardForce = hardInt
 			c.stageHardCompaction(c.compactContinueAtIdle, c.compactIdleInternal)
 			c.compactHardForce = false
-			// Keep the existing interim checkpoint for owned cuts. Only
-			// genuine child aborts bypass holding and notify the parent.
+			// The native abort acknowledges the cut. Only an unrelated
+			// child abort should interrupt the parent task.
 			if cut || hardInt && c.compactContinueAtIdle {
 				reason = ""
 			}
@@ -778,13 +802,14 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 		}
 
 	}
-	// A cut acknowledged just after replay has the same open task as
-	// one acknowledged during replay. Skip even the interim checkpoint.
-	keepOpen := recovered && cut && turnErr == ""
-	// A failed task can still have an independent account-slot rotation.
-	// Revoke only a terminal abort or the failed recovered continuation.
+	// Even an interim checkpoint closes TurnOpen. Keep the original task
+	// through an attributed self-queued cut, just as for a replayed acknowledgement.
+	keepOpen := cut && c.compactCutResume && turnErr == "" && (recovered || attributedSelfCut)
+	// A provider failure need not carry an abort flag. Drop this task's
+	// continuation while leaving independent account-slot rotations alone.
+	failedCut := turnErr != "" && (recovered || attributedSelfCut || attributedWorker && c.hasQueuedTaskResume())
 	if !c.replaying && c.rec.Parent != nil && c.rec.TurnOpen && !compactCommand &&
-		(reason == wslive.TurnAborted || recovered && turnErr != "") &&
+		(reason == wslive.TurnAborted || failedCut) &&
 		c.compactPending != nil && c.compactPending.resume && !c.r.durableProcess(c.rec.Backend) {
 		c.dropTaskContinuation()
 	}

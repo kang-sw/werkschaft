@@ -575,6 +575,8 @@ test('P0-3: outboxAcked defers boardFlushViewed onto rAF or hidden setTimeout an
       q: () => [],
       ctext: { value: '', closest: () => null },
       imgs: [],
+      textFiles: [],
+      binFiles: [],
       imgTrash: {},
       imgSeq: 0,
       Date, Math,
@@ -905,6 +907,7 @@ test('P1-6: hidden ?frame=1 and doc.hidden gate BoardViewport measurements, anch
     getComputedStyle: () => ({ overflowY: 'auto', paddingTop: '0px' }),
   });
   anchorCtx.window = anchorCtx;
+  vm.runInContext(readAssetSource('wswhiteboard', 'layout-phase.js'), anchorCtx);
   for (const f of ['dashboard-board-virtual.js', 'dashboard-board-gesture.js', 'dashboard-board-free-canvas.js', 'dashboard-board-scroll.js', 'dashboard-board-anchor.js']) {
     vm.runInContext(readAssetSource('wsdashboard', f), anchorCtx);
   }

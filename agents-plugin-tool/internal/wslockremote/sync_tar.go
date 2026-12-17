@@ -61,6 +61,8 @@ type SyncOptions struct {
 }
 
 func PushSync(ctx context.Context, op Opener, opts SyncOptions) error {
+	// Both legacy transports stream over the mux, including legacy rsync.
+	guardFrom(ctx).observable()
 	if err := validateExcludes(opts.Excludes); err != nil {
 		return err
 	}
@@ -155,7 +157,7 @@ func pushTar(ctx context.Context, op Opener, item scannedSyncDir, opts SyncOptio
 	if err != nil {
 		return err
 	}
-	defer abortOnCancel(ctx, ch)()
+	defer ch.abortSync(ctx)()
 	defer func() {
 		if err != nil {
 			ch.Reset(err.Error())
@@ -174,6 +176,8 @@ func pushTar(ctx context.Context, op Opener, item scannedSyncDir, opts SyncOptio
 	if err = writeMessage(ch, header); err != nil {
 		return err
 	}
+	stopProgress := ch.trackSync(ctx)
+	defer stopProgress()
 	local := make(map[string]entry, len(item.entries))
 	bumped := make(map[string]bool)
 	for _, e := range item.entries {
@@ -260,6 +264,7 @@ func pushTar(ctx context.Context, op Opener, item scannedSyncDir, opts SyncOptio
 			return err
 		}
 	}
+	stopProgress()
 	if err = ch.CloseWrite(); err != nil {
 		return err
 	}
@@ -295,6 +300,8 @@ func serveTarPush(ctx context.Context, ch *Channel, root string, workerExcludes 
 		return err
 	}
 	excludes := combineExcludes(workerExcludes, header.Excludes)
+	stopProgress := ch.trackSync(ctx)
+	defer stopProgress()
 	local := make(map[string]entry)
 	racy := make(map[string]bool)
 	for {
@@ -408,6 +415,7 @@ func serveTarPush(ctx context.Context, ch *Channel, root string, workerExcludes 
 			return err
 		}
 	}
+	stopProgress()
 	if _, err := io.Copy(io.Discard, ch); err != nil {
 		return err
 	}
@@ -415,6 +423,9 @@ func serveTarPush(ctx context.Context, ch *Channel, root string, workerExcludes 
 		// Deep paths first; protected descendants keep their parent directory alive.
 		sort.Slice(remote, func(i, j int) bool { return len(remote[i].Path) > len(remote[j].Path) })
 		for _, e := range remote {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			if _, ok := local[e.Path]; !ok {
 				// A newly received non-directory already replaced this subtree.
 				// Do not try to traverse the old descendants through that file.
@@ -435,6 +446,9 @@ func serveTarPush(ctx context.Context, ch *Channel, root string, workerExcludes 
 		}
 		sort.Slice(keys, func(i, j int) bool { return len(keys[i]) > len(keys[j]) })
 		for _, name := range keys {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			e := local[name]
 			if e.Type == "dir" {
 				p, err := checkedPath(root, name, false)

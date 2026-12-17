@@ -75,7 +75,7 @@ function setup(opts = {}) {
     chipList: () => [],
     topicNotes: () => [],
     bmentions: [],
-    imgs: [],
+    imgs: [], textFiles: [], binFiles: [],
     mpend: null,
     wpicks: [],
     wconsoles: [],

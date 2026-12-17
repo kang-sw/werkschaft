@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: a4451b6784c38269
 sage-review-completeness-reviewed: a4451b6784c38269
+completed: 2026-12-17
 ---
 
 # Fix execjob retention fallback to evict globally oldest terminal rows, order equal-millisecond completions by endSeq, and stop admission overflow from deleting a freshly admitted running job
@@ -95,3 +96,12 @@ Verification expectations:
 - **Guarded-overflow admission safety.** Use `MaxHistoryJobs + 1` guarded terminal jobs below other caps. A running job adds no finished row (`hosted_retention.go:185-204`), so exactly at the ceiling admission must succeed. Above it require the existing backpressure error, unchanged guarded rows, indexes, charges and running counts, and no rejected ID in jobs or HUD upserts/removals. Verify unchanged HUD journal sequence with no actual drops. Release guards and retry successfully, evicting the oldest eligible history. Also cover partial pruning that still leaves guarded overflow, with only real removals recorded and their delete claims settled.
 - **Bounded cost.** In `TestHostedRetentionVictimCostIndependentOfOwners` expect one heap-top visit plus one global candidate at or below the floor, unchanged protected lookahead above it, and no growth with owner count. Add a guarded-prefix multi-victim case counting each skipped row once in fallback. Check index integrity after removals and guard release.
 - From `agents-plugin-tool/`, run `go test -count=1 ./internal/execjob -run 'TestHosted(Retention|HUD|RefusedLaunch|.*Evicted)'` and `go test -count=1 ./internal/wstestutil -run '^Test(TestwaitRatchet|WindowsTestStaticGuards)$'`. Include all new cases and require no new warnings.
+
+### Result (3addfe167a) - 2026-12-17
+
+- Both retention lists now use `(EndedAt, endSeq, StartedAt, ID)`. The protected owner heap retains its eligible floor. Under count or byte pressure, fallback walks the global list once and skips guarded rows. A late holder exit is inserted in timestamp order.
+- Admission includes the prospective metadata bytes in a single prune before registration. Guarded overflow preserves the old eviction diagnostic and produces no rejected-ID HUD events. Actual drops publish and settle even on refusal. The T0 verdict stands. SQLite load, put and delete paths remain unchanged (`hosted_store.go:232,345,413`), as do notice retry semantics.
+- The old runtime evicted `active-1` on completion 4. With 10,000 rows and 3,900 owners, the fixed runtime preserved readable active output through completion 10, evicted `active-1` at 11, and kept all 20 at the test floor of 20. Unguarded fallback used two visits at both 1,000 and 10,000 owners. Three guards and three victims took seven visits including the heap check, down from sixteen.
+- The HUD identity reuse fixture now pins its companion row. Later lifetimes at a frozen clock follow completion sequence, so alphabetical ID order no longer forces the intended repeated removal.
+- Both Phase 1 test commands passed, along with `go vet ./internal/execjob`, `go test -race -count=1 ./internal/execjob` (155.008s), formatting and `git diff --check`. Zero warnings.
+- Full correctness, fit, test and performance review covered `b10e2281543a0f34da5e6c51423812124757b366..3addfe167a65a7a9cc028a0497950df2277b05de`. No Critical or Important findings. One minor naming note remains for `TestHostedHUDChangesRejectedAdmissionByteBudgetSuccess`, which exercises successful admission.

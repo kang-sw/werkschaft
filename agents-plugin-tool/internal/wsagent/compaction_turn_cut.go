@@ -160,18 +160,36 @@ func (c *conv) cutAtToolBoundary(ev Event) bool {
 
 func (c *conv) consumeCompactCut(turnErr string, quiet bool) bool {
 	req := c.compactCut.issued
-	if req == nil && turnErr == "" {
+	issued := req != nil
+	if !issued {
 		req = c.compactCut.recovered
 	}
 	if c.compactCut.attempted || c.compactPending != nil && c.compactPending.selfQueued {
 		c.armCompactBoundary(false)
 	}
 	c.compactCut = compactTurnCut{}
-	cut := !quiet && req != nil && req == c.compactPending && c.summaryReason == wslive.TurnAborted && compactCutCancellation(turnErr)
-	if cut {
-		c.compactCutResume, c.compactCutRetried = req.resume, false
+	if quiet || req == nil || req != c.compactPending || c.summaryReason != wslive.TurnAborted {
+		return false
 	}
-	return cut
+	if a := c.compactCutAttributor(); a != nil {
+		if c.interruptAsked || turnErr != "" && !a.ownsCompactAbort(turnErr, issued, !issued) {
+			return false
+		}
+	} else if !compactCutCancellation(turnErr) || !issued && turnErr != "" {
+		return false
+	}
+	c.compactCutResume, c.compactCutRetried = req.resume, false
+	return true
+}
+
+// Only a validated retired handoff can bridge a holderless daemon restart.
+// The restored request owns a rotation, never another boundary interrupt.
+func (c *conv) canResumeRetiredPiCut() bool {
+	pc, req := c.rec.PendingCompaction, c.compactPending
+	return c.compactCutAttributor() != nil && !c.rec.Lead && c.rec.TurnOpen && c.rec.TurnStartedAt != 0 &&
+		pc != nil && pc.Stage == compactStageRetired && pc.Resume && !pc.ResumeInternal &&
+		req != nil && req.triggerPath == retiredSummaryTriggerPath && req.resume &&
+		!c.closed && !c.hidden && c.released() == "" && c.r.admitWorkerRecord(c.record()) == nil
 }
 
 // The durable record carries an existing queued/completed handoff from the

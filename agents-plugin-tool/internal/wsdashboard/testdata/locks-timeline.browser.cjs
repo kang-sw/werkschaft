@@ -244,7 +244,7 @@ async function checkConversationShortcut(page) {
   const session = page.frames().find(f => f !== page.mainFrame() && new URL(f.url()).pathname === '/s/livesession');
   assert.ok(session, 'session iframe mounted');
   const wbAssets = path.join(__dirname, '../../wswhiteboard/assets');
-  const runtime = ['svg-view.js','ago.js','chg.js','code.js','panel-diff.js','doc-frame.js']
+  const runtime = ['layout-phase.js','svg-view.js','ago.js','chg.js','code.js','panel-diff.js','doc-frame.js']
     .map(name => fs.readFileSync(path.join(wbAssets,name),'utf8')).join('\n');
   await session.evaluate(runtime => {
     const box = document.querySelector('.centries');

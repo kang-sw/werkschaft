@@ -588,12 +588,23 @@ func finishActiveTurn(rec *Record, now int64) {
 	rec.TurnStartedAt = 0
 }
 
-// refreshHolding recomputes the derived holding and holdingShell flags for an
-// idle non-lead conversation and reports whether either changed. Never acquires
-// r.mu while holding c.mu. The loop calls it.
+// compactionWillResume runs on the conversation loop. A summary can rotate
+// an idle session without scheduling any turn. Even an advisory-originated
+// resume, however, opens a normal reportable continuation.
+func (c *conv) compactionWillResume() bool {
+	return c.compactCutResume ||
+		(c.compactPending != nil && c.compactPending.resume) ||
+		(c.compactResume && (c.summaryPending != nil || c.compacting || c.compactCommand || c.compactNote != ""))
+}
+
+// refreshHolding reports changes to idle holding and holdingShell. During a
+// turn without an open task, the loop still publishes independent work to
+// resident parents. Never acquires r.mu while holding c.mu.
 func (c *conv) refreshHolding() bool {
 	c.mu.Lock()
-	if c.rec.Lead || c.closed || c.turn {
+	c.cmpWillResume = c.compactionWillResume()
+	if c.rec.Lead || c.closed || c.turn && c.rec.TurnOpen {
+		c.pendingDuringTurn = false
 		changed := c.holding || c.holdingShell
 		c.holding, c.holdingShell = false, false
 		if changed {
@@ -605,21 +616,18 @@ func (c *conv) refreshHolding() bool {
 	replyID := c.rec.ReplyID
 	root, key := c.rec.Root, c.rec.WSKey
 	wakeRefused := c.wakeRefused
-	queuedExec := slices.ContainsFunc(c.rec.Queued, func(q QueuedInput) bool { return q.Exec })
-	// A cap-abort fence retains reports solely for genuine future recovery
-	// (kickInput sets reportsWake=false); do not treat them as runnable work.
-	hasReports := len(c.rec.Reports) > 0 && c.compactCapAborted == nil
-	shellHold := c.bgTasks > 0 || c.bgGraceTimer != nil || c.ownsLiveExec()
-	otherHold := (!wakeRefused && (c.heldExec > 0 || queuedExec || len(c.rec.Mail) > 0 || c.mailDebounce.armed.Load())) ||
-		len(c.steered) > 0 ||
-		len(c.rec.DurableSteers) > 0 ||
-		c.compactCutResume ||
-		hasReports ||
-		c.cutoverNudge != "" ||
-		c.cutoverInstructing ||
-		c.summaryPending != nil ||
-		(c.compactPending != nil && c.compactPending.resume) ||
-		((c.compacting || c.compactCommand || c.compactNote != "") && c.compactResume)
+	// During internal turns the parent checks the queue, jobs, reports and
+	// resume intent directly. Caching those here could outlive cancellation.
+	shellHold := c.bgGraceTimer != nil
+	otherHold := len(c.steered) > 0 || len(c.rec.DurableSteers) > 0 || c.cutoverNudge != "" || c.cutoverInstructing
+	if !c.turn {
+		queuedExec := slices.ContainsFunc(c.rec.Queued, func(q QueuedInput) bool { return q.Exec })
+		// A cap-abort fence retains reports solely for future recovery.
+		hasReports := len(c.rec.Reports) > 0 && c.compactCapAborted == nil
+		shellHold = shellHold || c.bgTasks > 0 || c.ownsLiveExec()
+		otherHold = otherHold || c.cmpWillResume || hasReports ||
+			(!wakeRefused && (c.heldExec > 0 || queuedExec || len(c.rec.Mail) > 0 || c.mailDebounce.armed.Load()))
+	}
 	c.mu.Unlock()
 
 	if !otherHold && c.r != nil {
@@ -632,7 +640,7 @@ func (c *conv) refreshHolding() bool {
 		otherHold = true
 		if c.r != nil {
 			if peeker, ok := c.r.opts.Mail.(MailPeeker); ok {
-				senders, err := peeker.PeekMailSenders(root, key)
+				senders, err := c.peekMail(peeker, root, key)
 				otherHold = err != nil || len(senders) > 0
 			}
 		}
@@ -642,6 +650,9 @@ func (c *conv) refreshHolding() bool {
 	shellOnly := shellHold && !otherHold
 
 	c.mu.Lock()
+	pending := c.turn && !c.rec.TurnOpen && !c.rec.Lead && !c.closed && holding
+	pendingChanged := c.pendingDuringTurn != pending
+	c.pendingDuringTurn = pending
 	if c.rec.Lead || c.closed || c.turn {
 		holding, shellOnly = false, false
 	}
@@ -651,7 +662,72 @@ func (c *conv) refreshHolding() bool {
 		c.syncStateLocked()
 	}
 	c.mu.Unlock()
+	// A descendant's wake may already have reached the parent. Recheck
+	// after publishing a change that doesn't trigger a holding event.
+	if pendingChanged && !changed && c.r != nil {
+		c.r.releaseParent(replyID)
+	}
 	return changed
+}
+
+// residentWorkLocked checks work that can still wake the parent. TurnOpen
+// includes promoted advisories and commands borrowing a task. A harness
+// turn alone can end silently. Only the owning loop reads compaction flags.
+func (c *conv) residentWorkLocked() bool {
+	if c.rec.TurnOpen || c.pendingDuringTurn || c.cmpWillResume || c.bgTasks > 0 || c.holding || c.spawnPending {
+		return true
+	}
+	if c.wakeRefused {
+		return false
+	}
+	// A cap-fenced child retains reports only for future recovery.
+	hasReports := len(c.rec.Reports) > 0 && c.compactCapAborted == nil
+	return c.heldExec > 0 || len(c.rec.Queued) > 0 || len(c.rec.Mail) > 0 || c.mailDebounce.armed.Load() ||
+		c.mailClaimed || hasReports || c.sends > max(c.settled.mark, c.voided)
+}
+
+// activeForParent never waits for the child's loop. A watch signal can
+// precede its next refresh, or already have been taken from mailC. Only
+// peek while the mailbox still owns the delivery.
+func (c *conv) activeForParent(ref ParentRef) bool {
+	var peeked uint64
+	var empty bool
+	for {
+		c.mu.Lock()
+		if c.closed || c.parkedOut || c.rec.Parent == nil || *c.rec.Parent != ref {
+			c.mu.Unlock()
+			return false
+		}
+		if c.residentWorkLocked() || c.ownsLiveExec() {
+			c.mu.Unlock()
+			return true
+		}
+		signal := c.mailSignal.Load()
+		if c.wakeRefused || signal == c.mailChecked {
+			c.mu.Unlock()
+			return false
+		}
+		// Drain may itself have emptied the mailbox. Otherwise the peek
+		// proves only the generation captured before it began was stale.
+		if !c.mailDraining && empty && peeked == signal {
+			c.mailChecked = signal
+			c.mu.Unlock()
+			return false
+		}
+		peeker, ok := c.r.opts.Mail.(MailPeeker)
+		if c.mailDraining || !ok || peeked != 0 {
+			c.mailObserved = true
+			c.mu.Unlock()
+			return true
+		}
+		root, key := c.rec.Root, c.rec.WSKey
+		c.mu.Unlock()
+
+		// One peek per scan. Recheck for claim, queueing or promotion
+		// under mu even when the mailbox now looks empty.
+		senders, err := peeker.PeekMailSenders(root, key)
+		peeked, empty = signal, err == nil && len(senders) == 0
+	}
 }
 
 // Snapshot resident pointers under r.mu, then inspect each child under its
@@ -673,14 +749,7 @@ func (c *conv) hasActiveResidentChild(ref ParentRef) bool {
 	r.mu.Unlock()
 
 	for _, k := range kids {
-		k.mu.Lock()
-		isChild := !k.closed && !k.parkedOut && k.rec.Parent != nil && *k.rec.Parent == ref
-		// A cap-fenced child retains reports only for future recovery.
-		hasReports := len(k.rec.Reports) > 0 && k.compactCapAborted == nil
-		active := isChild && (k.rec.TurnOpen || k.turn || k.bgTasks > 0 || k.holding || k.spawnPending ||
-			(!k.wakeRefused && (len(k.rec.Queued) > 0 || len(k.rec.Mail) > 0 || hasReports || k.sends > max(k.settled.mark, k.voided))))
-		k.mu.Unlock()
-		if active || (isChild && k.ownsLiveExec()) {
+		if k.activeForParent(ref) {
 			return true
 		}
 	}

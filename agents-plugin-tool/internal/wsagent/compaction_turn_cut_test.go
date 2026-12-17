@@ -394,6 +394,15 @@ func cutMappedTools(name string) func(bool, ...string) []Event {
 
 func TestCompactCutOwnershipAndAttribution(t *testing.T) {
 	t.Parallel()
+	pi := func(c *conv, _ *fakeProc) {
+		c.rec.Backend = BackendPiRPC
+		c.r.opts.Backends = BuiltinBackendRegistrations()
+	}
+	restoredPi := func(c *conv, p *fakeProc) {
+		pi(c, p)
+		c.compactPending.selfQueued = false
+		c.compactCut.recovered = c.compactPending
+	}
 	for _, tc := range []struct {
 		name         string
 		setup        func(*conv, *fakeProc)
@@ -406,6 +415,12 @@ func TestCompactCutOwnershipAndAttribution(t *testing.T) {
 		{name: "cut", wantAttempts: 1, wantClaim: true, endReason: wslive.TurnAborted},
 		{name: "cancel diagnostic", wantAttempts: 1, wantClaim: true, endReason: wslive.TurnAborted, endErr: "context canceled"},
 		{name: "abort diagnostic", wantAttempts: 1, wantClaim: true, endReason: wslive.TurnAborted, endErr: "Operation aborted"},
+		{name: "Pi request", setup: pi, wantAttempts: 1, wantClaim: true, endReason: wslive.TurnAborted, endErr: "Request aborted"},
+		{name: "Pi operation", setup: pi, wantAttempts: 1, wantClaim: true, endReason: wslive.TurnAborted, endErr: "This operation was aborted"},
+		{name: "Pi provider failure", setup: pi, wantAttempts: 1, endReason: wslive.TurnAborted, endErr: "Request aborted by provider"},
+		{name: "Pi restored without new interrupt", setup: restoredPi, wantClaim: true, endReason: wslive.TurnAborted, endErr: " REQUEST Aborted "},
+		{name: "Pi restored generic cancellation", setup: restoredPi, endReason: wslive.TurnAborted, endErr: "context canceled"},
+		{name: "non-Pi request", wantAttempts: 1, endReason: wslive.TurnAborted, endErr: "Request aborted"},
 		{name: "manual cancel", setup: func(c *conv, _ *fakeProc) { c.interruptAsked = true }},
 		{name: "watchdog cancel", setup: func(c *conv, _ *fakeProc) { c.modelWaitCancelling = true }},
 		{name: "hard-cap cancel", setup: func(c *conv, _ *fakeProc) { c.compactHardInterrupt = true }},
@@ -449,6 +464,9 @@ func TestCompactCutOwnershipAndAttribution(t *testing.T) {
 			c.summaryReason = tc.endReason
 			if got := c.consumeCompactCut(tc.endErr, false); got != tc.wantClaim {
 				t.Fatalf("cut attribution=%v want %v", got, tc.wantClaim)
+			}
+			if c.compactCutResume != tc.wantClaim {
+				t.Fatalf("cut resume=%v want %v", c.compactCutResume, tc.wantClaim)
 			}
 			if c.compactPending != req || !req.resume || c.compactCut != (compactTurnCut{}) {
 				t.Fatal("settlement changed the request or left an old cut latched")
