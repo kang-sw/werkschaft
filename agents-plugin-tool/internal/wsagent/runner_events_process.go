@@ -601,7 +601,11 @@ func (c *conv) sleepAtShutdown(hp holderProcess) bool {
 // wrote and the next daemon's replay writes none of them again. The line's
 // events are already on their way; a stream that stalls is not waited for.
 func (c *conv) finishLine() {
-	wait := time.After(time.Second)
+	timeout := c.finishLineTimeout
+	if timeout <= 0 {
+		timeout = time.Second
+	}
+	wait := time.After(timeout)
 	for c.lineOpen != 0 && c.events != nil && c.pendingSettlement == nil {
 		select {
 		case ev, ok := <-c.events:

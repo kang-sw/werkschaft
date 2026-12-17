@@ -556,6 +556,8 @@ type conv struct {
 	// lineOpen is the holder record sequence of a line some of whose events
 	// are applied and whose LineEnd is not; 0 between lines.
 	lineOpen uint64
+	// Tests can extend the drain on this loop without affecting parallel runners.
+	finishLineTimeout time.Duration
 	// harnessState is the state the harness last reported; actionTimer runs
 	// while it waits on the user with no prompt to show (checkAction).
 	harnessState string
