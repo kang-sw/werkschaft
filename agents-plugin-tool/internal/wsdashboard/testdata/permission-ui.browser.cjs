@@ -1,9 +1,9 @@
 // Run by TestPermissionUIBrowser against an isolated page fixture.
 // argv: <base> <shots dir|""> <approved mockup dir|"">
-// Only /support/choices and the viewed session's /agents routes are
-// answered here (the hosted session's runner is not part of the fixture);
-// the page HTML is the daemon's own, marked data-hosted as a hosted
-// session's page is. Each view is checked, then captured in both themes at
+// Stub usage, choices and agent routes. The Go fixture marks the session
+// hosted. Let Chromium load its HTML directly because a fulfilled document
+// can block loopback WebSockets and invalidate choices on each reconnect.
+// Each view is checked, then captured in both themes at
 // 1440 and 420, and set beside the approved mockup when one is given.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -46,7 +46,6 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
   try {
     for (const theme of ['dark', 'light']) {
       for (const width of [1440, 420]) {
-        if (process.env.PMUI_ONLY && process.env.PMUI_ONLY !== theme + ':' + width) continue;
         const S = { choices: choices(true), state: STATES.derived, posts: [], catalogAt: 0, catalogPolls: [], answer: () => ({ status: 404, body: 'not found' }) };
         const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: theme, locale: 'ko-KR', serviceWorkers: 'block' });
         await context.addInitScript(saved => {
@@ -73,11 +72,6 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
             }
             return route.fulfill({ status: 404, body: 'not found' });
           }
-          if (url.pathname === '/s/livesession' && req.resourceType() === 'document') {
-            const r = await route.fetch();
-            const html = (await r.text()).replace('<html ', '<html data-hosted="1" ');
-            return route.fulfill({ response: r, body: html });
-          }
           return route.continue();
         });
         const page = await context.newPage();
@@ -86,13 +80,18 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
         // Sandboxed frames (web cards) cannot read navigator.serviceWorker under
         // the blocked-worker context; that is fixture noise, not this UI.
         page.on('pageerror', e => { if (!/serviceWorker/.test(e.message)) errors.push(e.stack || e.message); });
-        const frame = () => page.frameLocator('.sframe.on');
+        const row = page.locator('#rail .rs[data-rid="livesession"]');
         async function load(state, ch) {
           S.state = state; S.choices = ch || choices(true); S.posts = [];
           await page.goto(base + '/s/livesession');
-          await frame().locator('#grid').waitFor();
+          // The frame can show its grid before the shell mirrors its header.
+          await page.waitForFunction(() => {
+            const on = window.WsShellState?.().on;
+            return on?.rid === 'livesession' && on.ready && on.shownSent && on.hasHead && !on.el.inert;
+          });
+          await page.frameLocator('.sframe.on').locator('#grid').waitFor();
           assert.equal(await page.locator('.dwrap > .top .tph-hs').count(), 0);
-          await page.locator('#rail .rs[data-rid="livesession"]').waitFor({ state: 'attached' });
+          await row.waitFor({ state: 'attached' });
         }
         async function railOpen() {
           if (await page.locator('#railbtn').isVisible() && !await page.locator('html').evaluate(el => el.classList.contains('rail-open'))) {
@@ -100,31 +99,47 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
             await page.locator('html.rail-open').waitFor();
           }
         }
-        async function create() {
+        // Both popovers refresh on open, even when cached choices render
+        // immediately. Only the shell's read belongs to the rail.
+        async function openWithChoices(trigger, options) {
           await railOpen();
-          if (!await page.locator('#rail .rnew').count()) {
-            const dump = await page.evaluate(() => { const r = document.querySelector('#rail'); return (r ? r.outerHTML : 'no #rail').replace(/<svg[\s\S]*?<\/svg>/g, '').slice(0, 2500) + ' | sysopen=' + document.documentElement.hasAttribute('data-sysopen'); });
-            throw new Error('no new-session button: ' + dump);
-          }
-          await page.locator('#rail .rnew').first().click();
-          const pop = page.locator('.rpop:not([hidden])').filter({ has: page.locator('.pmsec') });
-          await pop.waitFor();
+          await trigger.waitFor();
+          // A rail reconnect invalidates the permission catalog.
+          await page.waitForFunction(() => {
+            const stream = window.WsStreamState();
+            return stream.connected && stream.live && !stream.retryPending;
+          });
+          const [response] = await Promise.all([
+            page.waitForResponse(r => new URL(r.url()).pathname === '/support/choices' && r.frame() === page.mainFrame()),
+            trigger.click(options)
+          ]);
+          assert.equal(response.status(), 200);
+          await response.finished();
+        }
+        async function create() {
+          // The repository worktree list populates asynchronously on cold boot.
+          // Use the session's own folder regardless of rail order.
+          await openWithChoices(page.locator('#rail .rws:has(.rs[data-rid="livesession"]) .rnew'));
+          const pop = page.locator('.rpop.ns-modal');
           await pop.locator('.ns-cta.go:enabled').waitFor();
+          const harness = S.choices.harnesses.find(h => h.harness === SAVED.harness);
+          const control = harness.permission_levels?.length ? '.pmseg [data-level="read-only"]:enabled' : '.ns-native-cap [data-mode="plan"]';
+          await pop.locator(control).waitFor();
           return pop;
         }
         async function menu() {
-          await railOpen();
-          await page.locator('.rail .rs[data-rid="livesession"] .rl').click({ button: 'right' });
-          const pop = page.locator('.rpop:not([hidden])').filter({ has: page.locator('.pmstate') });
-          await pop.waitFor();
-          // Only harnesses with permission levels put state behind Advanced.
+          await openWithChoices(row.locator('.rl'), { button: 'right' });
+          const pop = page.locator('.rpop.lmenu-pop:has(.pmstate)');
+          // Wait for the rendered state as well as the catalog. Without
+          // support the note distinguishes a final answer from a pending read.
           const harness = S.choices.harnesses.find(h => h.harness === S.state.backend);
           if (harness?.permission_levels?.length) {
-            const adv = pop.locator('.lmenu-adv-btn');
-            await adv.waitFor();
-            if (await adv.getAttribute('aria-expanded') !== 'true') await adv.click();
+            await pop.locator('.pmchg:not([hidden]) .lmenu-sel:enabled').waitFor();
+            await pop.locator('.lmenu-adv-btn[aria-expanded="false"]').click();
+          } else {
+            await pop.locator('.pmstate .pmnote').waitFor();
           }
-          await pop.locator('.pmstate').waitFor();
+          await pop.locator('.pmstate .pmv').first().waitFor();
           return pop;
         }
         // levelPick opens the menu's level dropdown and picks level.
@@ -134,7 +149,8 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
         }
         async function closePop() {
           await page.keyboard.press('Escape');
-          await page.locator('.rpop:visible').first().waitFor({ state: 'hidden' });
+          // Returning focus to the rail may show a separate .rpop tooltip.
+          await page.locator('.rpop:visible:has(.pmsec, .pmstate)').first().waitFor({ state: 'hidden' });
         }
         const name = n => `${n}-${theme}-${width}.png`;
         const step = async (label, fn) => {
@@ -229,7 +245,13 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
           assert.equal(await choice('local/home vendor/fixture').getAttribute('aria-selected'), 'true');
           await page.keyboard.press('Escape');
           await closedModel(page, model);
-          await pop.locator('.pmseg [data-level="read-only"]').click();
+          // Blur restores the selected value and redraws the permission row.
+          // Finish that redraw before the pointer press on the row.
+          await model.press('Tab');
+          assert.equal(await model.inputValue(), 'local/home vendor/fixture');
+          const readOnly = pop.locator('.pmseg [data-level="read-only"]');
+          await readOnly.click();
+          assert.equal(await readOnly.getAttribute('aria-checked'), 'true');
           const created = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/agents/leads/permission');
           await pop.locator('.ns-cta.go').click();
           await created;
