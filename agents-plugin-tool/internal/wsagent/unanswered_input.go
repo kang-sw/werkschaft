@@ -29,6 +29,8 @@ type unansweredInput struct {
 	Accepted  uint64 `json:"accepted,omitempty"`
 	Published bool   `json:"published,omitempty"`
 	Sends     uint64 `json:"sends,omitempty"`
+	// BodyKey is set only on the wire. Older nested entries omit it.
+	BodyKey string `json:"body_key,omitempty"`
 	// QueuedInput.inboxIDs is process-local. Preserve the original ID for
 	// each nonempty input even if empty claims were folded into its batch.
 	InboxIDs []string      `json:"inbox_ids,omitempty"`

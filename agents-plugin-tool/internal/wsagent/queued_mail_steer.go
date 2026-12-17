@@ -53,7 +53,7 @@ func (c *conv) steerQueuedMail() {
 // A nil backlog is a fresh claim. Its caller holds the unsubmitted suffix.
 // Queued claims instead remove their prefix in the same record transaction.
 func (c *conv) steerMailBatch(mail []ClaimedMail, backlog []string) int {
-	if !c.steersMail() || c.released() != "" {
+	if len(mail) == 0 || !c.steersMail() || c.released() != "" {
 		return 0
 	}
 	if p, ok := c.proc.(durableSteerProcess); ok && c.rec.DurableTurn != nil {
@@ -75,23 +75,26 @@ func (c *conv) steerMailBatch(mail []ClaimedMail, backlog []string) int {
 		text := c.mailLegend([]string{m.Text}, []string{m.Sender})[0]
 		batch[i] = unansweredInput{ID: newReportID(), Text: text, Mail: m.Text}
 	}
-	sent := 0
-	if err := c.update(func(rec *Record) { rec.stageUnanswered(batch) }); err == nil {
-		for _, in := range batch {
-			directed := c.steerWithDirective(in.Text, nil)
-			if err := c.submitNativeSteer(st, directed); err != nil {
-				c.compactionAmbientSettled(false)
-				fmt.Fprintf(c.r.opts.Log, "agent %s: steer a mail: %v\n", c.rec.ReplyID, err)
-				break
-			}
-			sent++
-			c.compactionAmbientSettled(true)
-			c.submittedRemoteMail(in.Mail)
-			c.noteGenuineSteer()
-			c.modelWaitExternalSteered()
-			c.apply(*wakeEvent("mail", "mailbox", "", directed).Live)
-		}
+	if !c.commitMailSteers(backlog, batch, false) {
+		return 0
 	}
+	sent := 0
+	for _, in := range batch {
+		directed := c.steerWithDirective(in.Text, nil)
+		if err := c.submitNativeSteer(st, directed); err != nil {
+			c.compactionAmbientSettled(false)
+			fmt.Fprintf(c.r.opts.Log, "agent %s: steer a mail: %v\n", c.rec.ReplyID, err)
+			break
+		}
+		sent++
+		c.compactionAmbientSettled(true)
+		c.submittedRemoteMail(in.Mail)
+		c.noteGenuineSteer()
+		c.modelWaitExternalSteered()
+		c.apply(*wakeEvent("mail", "mailbox", "", directed).Live)
+	}
+	// Commit the successful prefix and any refusal together. A failed
+	// acceptance write leaves the accepted snapshot dirty for retry.
 	c.update(func(rec *Record) {
 		rec.settleUnanswered(len(rec.UnansweredInputs.Entries)-len(batch), len(batch), sent)
 		if backlog != nil && sent > 0 {
@@ -143,31 +146,36 @@ func (c *conv) prepareMailSteers(mail []ClaimedMail) []durableSteer {
 	return batch
 }
 
-// commitMailSteers publishes the transfer only after the holder recovery
-// record is written. A deferred harness switch cannot admit a steer yet.
-func (c *conv) commitMailSteers(backlog []string, batch []unansweredInput) bool {
+// commitMailSteers stages the entire batch before the first submission.
+// Only a confirmed transport transfers backlog ownership to Steered now.
+// A failed or deferred write leaves the live queues and journal untouched.
+func (c *conv) commitMailSteers(backlog []string, batch []unansweredInput, confirmed bool) bool {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
 	if c.deferRecordPersist {
 		return false
 	}
 	next := c.record()
-	if len(backlog) > 0 {
-		if !slices.Equal(next.Mail, backlog) {
-			return false
-		}
-		next.Mail = nil
+	if len(backlog) > 0 && !slices.Equal(next.Mail, backlog) {
+		return false
 	}
 	next.stageUnanswered(batch)
-	c.applySteeredRecord(&next)
+	if confirmed {
+		if len(backlog) > 0 {
+			next.Mail = nil
+		}
+		c.applySteeredRecord(&next)
+	}
 	if err := c.writeRecord(next); err != nil {
 		return false
 	}
 	c.mu.Lock()
-	c.rec.Mail = next.Mail
 	c.rec.UnansweredInputs = next.UnansweredInputs
-	c.rec.Steered, c.rec.SteerMarks = next.Steered, next.SteerMarks
-	c.rec.SteerSeq, c.rec.TurnMark = next.SteerSeq, next.TurnMark
+	if confirmed {
+		c.rec.Mail = next.Mail
+		c.rec.Steered, c.rec.SteerMarks = next.Steered, next.SteerMarks
+		c.rec.SteerSeq, c.rec.TurnMark = next.SteerSeq, next.TurnMark
+	}
 	c.recordDirty = false
 	c.syncStateLocked()
 	c.mu.Unlock()
@@ -195,7 +203,7 @@ func (c *conv) steerConfirmedMail(ctl processControls, mail []ClaimedMail, backl
 			return s.Seq > c.steerSeq && s.Seq <= seq+len(batch)
 		})
 	}
-	if !c.commitMailSteers(backlog, mailCandidates(batch, seq+1)) {
+	if !c.commitMailSteers(backlog, mailCandidates(batch, seq+1), true) {
 		discard(0)
 		c.steered = prior
 		return 0
