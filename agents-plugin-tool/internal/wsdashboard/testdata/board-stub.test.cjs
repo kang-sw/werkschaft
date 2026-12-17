@@ -1214,6 +1214,7 @@ test('incremental panel insertion binds eagerly even when another topic triggers
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../assets/dashboard-board-json.js'), 'utf8'), c);
   const topic = {entries_order:[], entries:{}};
   const input = {boardJson:true, order:['patch', 'missing'], hashes:{patch:'v2', missing:'v2'}, topics:{patch:sec, missing:w.nodes[1]}, shellHTML:''};
+  c.boardJsonModule = require('../../../frontend/src/board-json.ts');
   c.boardJsonActive = true; c.boardJsonInput = input; c.boardJsonSlow = false;
   c.boardJsonComposition = {isComposing() {return false;}};
   c.boardJsonAdopt = () => false;
