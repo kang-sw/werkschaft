@@ -1,6 +1,64 @@
 package wsagent
 
-import "errors"
+import (
+	"errors"
+	"slices"
+)
+
+// restoreSendCoverage runs after the startup inbox snapshot, before replay.
+func (c *conv) restoreSendCoverage() {
+	rec := &c.rec
+	c.sends, c.drained, c.turnMark, c.voided = rec.Sends, rec.Drained, rec.TurnMark, rec.Voided
+	c.steerSeq, c.steerAnswers = rec.SteerSeq, rec.SteerAnswers
+	if last := rec.LastTurn; last != nil {
+		// Persisted coverage keeps a wait for queued input from taking a
+		// prior settlement. Legacy records retain their zero-count behavior.
+		c.settled = TurnResult{ID: rec.ReplyID, Status: last.Result.Status, n: 1, mark: last.Mark}
+	}
+	limit := rec.Sends - min(rec.Sends, uint64(c.held))
+	c.steered = slices.Clone(rec.Steered)
+	for i := range c.steered {
+		s := &c.steered[i]
+		s.Mark = min(rec.SteerMarks[s.Seq], rec.Sends)
+		// Older snapshots could include a held or queued send in the
+		// steer watermark. A later send above the mark stays separate.
+		if len(rec.Queued) > 0 || s.Mark > limit {
+			s.Mark = min(s.Mark, rec.TurnMark)
+		}
+		c.steerDrainMark = max(c.steerDrainMark, s.Mark)
+	}
+	// Retirement can close a worker without a settlement checkpoint.
+	// Discard its partial count too, but preserve a requeued full drain.
+	partial := rec.Drained < rec.Sends || c.held > 0
+	if rec.workerSteerCountAllowed() && partial && rec.Drained > rec.TurnMark && (rec.TurnOpen || len(rec.Reports) == 0) {
+		// A pending batch can still carry the full drain prefix. Anything
+		// above the journal and turn marks is only a count, even after the
+		// receipt removed the overtaking steer. Older raw snapshots may
+		// include held sends, so never count those a second time.
+		prefix := max(rec.TurnMark, c.steerDrainMark)
+		for _, s := range rec.DurableSteers {
+			prefix = max(prefix, s.Mark)
+		}
+		c.drained = min(rec.Drained, prefix)
+		c.steerDrainMark = max(c.steerDrainMark, min(rec.Drained, limit))
+	}
+	if !rec.TurnOpen {
+		c.markPublishedSteers()
+	}
+}
+
+// A queued batch owns its own drain boundary. With a zero turn mark,
+// downgrade retirement uses Drained itself as proof of consumption.
+func (rec *Record) workerSteerCountAllowed() bool {
+	return !rec.Lead && rec.Parent != nil && rec.TurnMark != 0 && len(rec.Queued) == 0
+}
+
+func (rec *Record) saveSteerDrain(drained, candidate uint64) {
+	rec.Drained = drained
+	if rec.TurnOpen && rec.workerSteerCountAllowed() && candidate < rec.Sends {
+		rec.Drained = max(drained, candidate)
+	}
+}
 
 // steerPrefixLocked counts drained inbox entries across batches in this
 // turn. A steer can overtake an older send, and cancellation can leave an

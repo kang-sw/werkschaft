@@ -551,7 +551,8 @@ func (c *conv) steerWorker() {
 	// A holder needs its drain before submission. Plain stdin has no
 	// receipt, so checkpoint the successful write with the drain instead.
 	save := func(rec *Record) {
-		rec.Drained, rec.TurnMark = c.drained, c.turnMark
+		rec.TurnMark = c.turnMark
+		rec.saveSteerDrain(c.drained, candidate)
 		recordWorkerInstruction(rec, workerInstruction)
 	}
 	if confirmed {
@@ -587,7 +588,7 @@ func (c *conv) takeSteerLiveWith(text string, mark uint64, live []wslive.Event, 
 			!c.turnAlarmCheckOnly && (genuine || !c.compactInternalTurn) {
 			queued := false
 			c.admitInput(func() {
-				queued = c.queueDurableSteer(p, durableSteer{Text: text, Mark: mark}, nil, live)
+				queued = c.queueDurableSteer(p, durableSteer{Text: text, Mark: mark}, nil, 0, live)
 			})
 			if queued {
 				if genuine {

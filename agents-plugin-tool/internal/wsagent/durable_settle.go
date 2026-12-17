@@ -57,6 +57,11 @@ func (c *conv) checkpointChildTurn(res TurnResult, interim bool, pendingKey stri
 	}
 	durable := c.r.durableProcess(next.Backend)
 	hadSteers := len(next.DurableSteers) > 0
+	// The count belongs only to the open turn. Carry the safe drain
+	// boundary into the next kick, including an ordinary requeue.
+	if next.TurnOpen && next.workerSteerCountAllowed() && next.Drained > c.drained {
+		next.Drained = c.drained
+	}
 	stageTurnSettlement(&next, res, now, interim)
 	c.checkpointBoardSidecar(&next, res, interim, pendingKey)
 	if durable {
@@ -71,6 +76,7 @@ func (c *conv) checkpointChildTurn(res TurnResult, interim bool, pendingKey stri
 		return err
 	}
 	c.mu.Lock()
+	c.rec.Drained = next.Drained
 	c.rec.ActiveMs, c.rec.TurnStartedAt, c.rec.TurnOpen = next.ActiveMs, next.TurnStartedAt, next.TurnOpen
 	if next.isBoardSidecar() {
 		if !interim {

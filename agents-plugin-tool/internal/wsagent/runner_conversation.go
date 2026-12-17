@@ -425,27 +425,7 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 		c.live.applyQuiet(wslive.Event{Kind: wslive.KindCommands, Commands: seed})
 	}
 	c.offeredCommands = slices.Clone(c.live.st.Snapshot(r.opts.Now().UnixMilli()).Commands)
-	c.sends, c.drained, c.turnMark, c.voided = rec.Sends, rec.Drained, rec.TurnMark, rec.Voided
-	c.steerSeq, c.steerAnswers = rec.SteerSeq, rec.SteerAnswers
-	if last := rec.LastTurn; last != nil {
-		// Persisted coverage keeps a wait for queued input from taking a
-		// prior settlement. Legacy records retain their zero-count behavior.
-		c.settled = TurnResult{ID: rec.ReplyID, Status: last.Result.Status, n: 1, mark: last.Mark}
-	}
-	c.steered = slices.Clone(rec.Steered)
-	for i := range c.steered {
-		s := &c.steered[i]
-		s.Mark = min(rec.SteerMarks[s.Seq], rec.Sends)
-		// Older snapshots could include a held or queued send in the
-		// steer watermark. A later send above the mark stays separate.
-		if len(rec.Queued) > 0 || c.held > 0 && s.Mark == rec.Sends {
-			s.Mark = min(s.Mark, rec.TurnMark)
-		}
-		c.steerDrainMark = max(c.steerDrainMark, s.Mark)
-	}
-	if !rec.TurnOpen {
-		c.markPublishedSteers()
-	}
+	c.restoreSendCoverage()
 	if refusal != nil {
 		// A cross-harness worker shows why it does not run,
 		// whatever its last turn says (interrupted settles a turn left

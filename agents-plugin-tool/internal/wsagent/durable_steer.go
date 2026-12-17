@@ -96,11 +96,9 @@ func (c *conv) steerDurableInbox(p durableSteerProcess) {
 		if ids := c.boardSteerIDs(recs); len(ids) > 0 {
 			steer.board = &boardSteerStamp{IDs: ids, WhiteboardFirst: c.rec.WhiteboardOnly}
 		}
-		if !c.queueDurableSteer(p, steer, names, liveEvents(parts)) {
+		if !c.queueDurableSteer(p, steer, names, candidate, liveEvents(parts)) {
 			return
 		}
-		// A failed commit leaves the same claims pending for the next drain.
-		c.steerDrainMark = candidate
 		if steeredGenuine(recs) {
 			c.noteGenuineSteer()
 		}
@@ -173,17 +171,20 @@ func (c *conv) steerQueuedDurableMail(p durableSteerProcess, mail []ClaimedMail)
 
 // queueDurableSteer records input before it can enter the session loop.
 // Claims belong to the same commit, so recovery never admits them twice.
-func (c *conv) queueDurableSteer(p durableSteerProcess, steer durableSteer, claims []string, live []wslive.Event) bool {
+func (c *conv) queueDurableSteer(p durableSteerProcess, steer durableSteer, claims []string, candidate uint64, live []wslive.Event) bool {
 	steer.ID = newReportID()
 	err := c.commitDurableRecord(func(rec *Record) {
 		if steer.Text != "" {
 			rec.DurableSteers = append(slices.Clone(rec.DurableSteers), steer)
 		}
 		if len(claims) > 0 {
-			rec.Drained, rec.DurableInboxClaims = max(rec.Drained, steer.Mark), claims
+			rec.saveSteerDrain(max(c.drained, steer.Mark), candidate)
+			rec.DurableInboxClaims = claims
 		}
 	}, func() {
 		if len(claims) > 0 {
+			// A failed commit leaves the same claims pending for the next drain.
+			c.steerDrainMark = candidate
 			c.drained, c.inboxClaimsAcked = max(c.drained, steer.Mark), false
 		}
 	})
