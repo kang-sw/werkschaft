@@ -1,0 +1,74 @@
+/* class prefix: d */
+/* Only feedback-enabled gestures opt in. Whiteboard only has its own bar
+   for both directions, driven by the same per-gesture duration. */
+.d-hold-progress:not(.wbonly-btn) {
+  position: relative;
+  isolation: isolate;
+}
+.d-hold-progress:not(.wbonly-btn)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--wb-fail, var(--rs-err)) 35%, transparent);
+  transform-origin: left;
+}
+.d-hold-progress:not(.wbonly-btn)[data-hold-state="holding"]::before {
+  animation: d-hold-progress var(--d-hold-dur) linear both;
+  opacity: .7;
+}
+@keyframes d-hold-progress {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+.d-hold-rejected { anchor-name: --d-hold-rejected; }
+@media (prefers-reduced-motion: no-preference) {
+  button.d-hold-rejected:not([hidden]) { animation: d-hold-shake 360ms ease-out; }
+  /* Keep the composer's entrance animation in the list so dismissing the
+     warning never restarts it. */
+  .ibadge.d-hold-rejected:not([hidden]) {
+    animation: ibadge-rise .16s ease-out, d-hold-shake 360ms ease-out;
+  }
+}
+@keyframes d-hold-shake {
+  0%, 100% { translate: 0; }
+  12%, 36% { translate: -7px; }
+  24%, 48% { translate: 7px; }
+  62% { translate: -4px; }
+  76% { translate: 4px; }
+  88% { translate: -2px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .d-hold-progress:not(.wbonly-btn)[data-hold-state="holding"]::before { animation: none; }
+}
+
+/* Outside clipped popovers. Anchor-center shifts inward at viewport edges,
+   and flip-block keeps the warning readable in a topmost header. */
+.d-hold-reject-badge {
+  position: fixed;
+  z-index: calc(var(--z-modal, 70) + 1);
+  pointer-events: none;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: calc(100vw - 12px);
+  overflow-wrap: anywhere;
+  padding: 5px 10px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--wb-warn, var(--rs-warn)) 16%, var(--wb-card));
+  color: var(--wb-fg, var(--rs-fg));
+  box-shadow: var(--wb-shadow-hi, 0 2px 8px rgb(0 0 0 / .24));
+  font: 700 11.5px/1.35 var(--wb-sans, var(--rs-sans, system-ui));
+  text-align: center;
+}
+@supports (position-area: top span-all) and (justify-self: anchor-center) {
+  .d-hold-reject-badge {
+    position-anchor: --d-hold-rejected;
+    position-area: top span-all;
+    justify-self: anchor-center;
+    margin: 6px;
+    position-try-fallbacks: flip-block;
+  }
+}
