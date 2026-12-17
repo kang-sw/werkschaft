@@ -54,11 +54,11 @@ anything unsettled. Edit only the assigned ticket file; do not commit.
 
 Place immediately before `## Route Facts`. Query
 `{{.McpNamespace}}/rationale.query` with `exclude_stem: <this stem>` and
-modest `limit` values (at most 6 calls total, following continuation only when
-more evidence is needed):
-1. `paths:` specific files or narrow subtrees covering the paths the ticket
-   names, narrowing broad directories or globs first (no `query`, `limit: 12`).
-2. `query:` distinctive terms of the ticket title (no `paths`, `limit: 12`).
+`limit: 12` for all calls. Use at most six calls in total, including any
+continuation requests. Check for a continuation if evidence is incomplete.
+1. `paths:` cover the paths the ticket names, narrowing broad globs or
+   directories to relevant files (no `query`).
+2. `query:` distinctive terms of the ticket title (no `paths`).
 3. `site:` up to 4 anchors edited by unfinished phases, using
    `<path>#Lstart-Lend` or `<path>:/<regex>/,+N`.
 
