@@ -421,9 +421,6 @@
     "261216-bug-electron-reload-will-prevent-unload-and-draft-guard": {
       "registered_at": "2026-12-16T12:53:01Z"
     },
-    "261216-bug-session-switch-fresh-read-hydration-503": {
-      "registered_at": "2026-12-16T12:28:11Z"
-    },
     "261216-bug-wsview-katex-dollar-boundary-and-chart-feedback": {
       "registered_at": "2026-12-16T13:54:43Z",
       "lease": {
@@ -450,7 +447,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-17T07:17:00Z"
+        "touched_at": "2026-12-17T07:19:24Z",
+        "impl": {
+          "branch": "impl/develop/shelf-grime-most"
+        }
       }
     },
     "261216-feat-ext-chat-mail-hub-multi-instance-docking": {
