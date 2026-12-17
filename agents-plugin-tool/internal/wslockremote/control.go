@@ -302,7 +302,7 @@ func (c *Control) UnmarshalJSON(data []byte) error {
 	if aux.GuardProcessGlobs == nil {
 		return nil
 	}
-	globs, err := decodeGuardProcessGlobsJSON(aux.GuardProcessGlobs)
+	globs, err := DecodeGuardProcessGlobsJSON(aux.GuardProcessGlobs)
 	if err != nil {
 		return err
 	}

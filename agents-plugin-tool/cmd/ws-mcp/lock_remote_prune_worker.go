@@ -1,14 +1,12 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/gofrs/flock"
@@ -127,56 +125,21 @@ type remotePrunePayload struct {
 // decoding them into a zero value that would silently disable the opt-in guard.
 func (p *remotePrunePayload) UnmarshalJSON(data []byte) error {
 	type payloadAlias remotePrunePayload
-	var values payloadAlias
-	if err := json.Unmarshal(data, &values); err != nil {
+	aux := struct {
+		*payloadAlias
+		GuardProcessGlobs json.RawMessage `json:"GuardProcessGlobs,omitempty"`
+	}{payloadAlias: (*payloadAlias)(p)}
+	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
 	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(data, &fields); err != nil {
-		return err
-	}
-	raw, present := fields["GuardProcessGlobs"]
-	if !present {
-		for key, value := range fields {
-			if strings.EqualFold(key, "GuardProcessGlobs") {
-				raw, present = value, true
-				break
-			}
-		}
-	}
-	*p = remotePrunePayload(values)
-	if !present {
+	if aux.GuardProcessGlobs == nil {
 		p.GuardProcessGlobs = nil
 		return nil
 	}
-	globs, err := decodePruneGuardProcessGlobs(raw)
+	globs, err := wslockremote.DecodeGuardProcessGlobsJSON(aux.GuardProcessGlobs)
 	if err != nil {
 		return err
 	}
 	p.GuardProcessGlobs = globs
 	return nil
-}
-
-func decodePruneGuardProcessGlobs(raw json.RawMessage) ([]string, error) {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return nil, fmt.Errorf("GuardProcessGlobs must not be null")
-	}
-	var items []json.RawMessage
-	if err := json.Unmarshal(trimmed, &items); err != nil {
-		return nil, fmt.Errorf("GuardProcessGlobs must be an array of strings: %w", err)
-	}
-	globs := make([]string, 0, len(items))
-	for _, item := range items {
-		elem := bytes.TrimSpace(item)
-		if bytes.Equal(elem, []byte("null")) {
-			return nil, fmt.Errorf("GuardProcessGlobs entries must be strings, not null")
-		}
-		var glob string
-		if err := json.Unmarshal(elem, &glob); err != nil {
-			return nil, fmt.Errorf("GuardProcessGlobs entries must be strings: %w", err)
-		}
-		globs = append(globs, glob)
-	}
-	return globs, nil
 }

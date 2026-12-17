@@ -191,6 +191,23 @@ func ParseProfiles(raw string) (map[string]Profile, error) { return parseProfile
 
 // ValidateProfilesJSON rejects unknown fields on writes.
 func ValidateProfilesJSON(raw string) error { _, err := parseProfiles(raw, true); return err }
+
+var profileFields = []string{
+	"host", "user", "port", "identity_file", "remote_root", "keepalive_sec", "default_timeout_sec", "remote_bin_path", "sync_excludes", "os_hint",
+	"sync_driver", "sync_external_cmd", "symlink_policy", "prune_ttl_hours", "prune_max_bytes", "probe_cpu_percent", "probe_cpu_window_sec",
+	"control_transport", "remote_links", "remote_env", "max_cpu_count", "guard_processes", "guard_process_globs", "guard_override_file", "fetch_excludes", "fetch_includes", "prune_gocache_max_bytes", "prune_gocache_protect_hours", "compression",
+	"prune_min_free_bytes", "warn_free_bytes", "prune_cache_subpaths", "prune_cache_max_bytes",
+}
+
+func canonicalProfileField(field string) string {
+	for _, known := range profileFields {
+		if strings.EqualFold(field, known) {
+			return known
+		}
+	}
+	return ""
+}
+
 func parseProfiles(raw string, strict bool) (map[string]Profile, error) {
 	if !strings.HasPrefix(strings.TrimSpace(raw), "{") {
 		return nil, fmt.Errorf("%s must be a JSON object", ProfilesConfigKey)
@@ -212,24 +229,20 @@ func parseProfiles(raw string, strict bool) (map[string]Profile, error) {
 			return nil, err
 		}
 		for field, value := range fields {
-			switch field {
-			case "host", "user", "port", "identity_file", "remote_root", "keepalive_sec", "default_timeout_sec", "remote_bin_path", "sync_excludes", "os_hint",
-				"sync_driver", "sync_external_cmd", "symlink_policy", "prune_ttl_hours", "prune_max_bytes", "probe_cpu_percent", "probe_cpu_window_sec",
-				"control_transport", "remote_links", "remote_env", "max_cpu_count", "guard_processes", "guard_process_globs", "guard_override_file", "fetch_excludes", "fetch_includes", "prune_gocache_max_bytes", "prune_gocache_protect_hours", "compression",
-				"prune_min_free_bytes", "warn_free_bytes", "prune_cache_subpaths", "prune_cache_max_bytes":
-				if string(bytes.TrimSpace(value)) == "null" {
-					return nil, fmt.Errorf("profile %q: %s must not be null", name, field)
+			canonical := canonicalProfileField(field)
+			if canonical == "" {
+				continue
+			}
+			if string(bytes.TrimSpace(value)) == "null" {
+				return nil, fmt.Errorf("profile %q: %s must not be null", name, field)
+			}
+			if canonical == "remote_links" || canonical == "remote_env" {
+				if err := rejectNullMapValues(canonical, value); err != nil {
+					return nil, fmt.Errorf("profile %q: %w", name, err)
 				}
-				if field == "remote_links" || field == "remote_env" {
-					if err := rejectNullMapValues(field, value); err != nil {
-						return nil, fmt.Errorf("profile %q: %w", name, err)
-					}
-				}
-				if field == "guard_process_globs" {
-					if _, err := decodeGuardProcessGlobsJSON(value); err != nil {
-						return nil, fmt.Errorf("profile %q: %w", name, err)
-					}
-				}
+			}
+			if canonical == "guard_process_globs" && !utf8.Valid(value) {
+				return nil, fmt.Errorf("profile %q: %s must be valid UTF-8", name, field)
 			}
 		}
 		var p Profile

@@ -82,28 +82,26 @@ func isUniversalGuardGlob(pattern string) bool {
 	return stars > 0 && questions <= 1
 }
 
-// decodeGuardProcessGlobsJSON rejects null and non-string values, including
-// null elements, that encoding/json would otherwise coerce to zero values.
-func decodeGuardProcessGlobsJSON(raw json.RawMessage) ([]string, error) {
+// DecodeGuardProcessGlobsJSON rejects null, wrong-type values, null elements,
+// and invalid raw UTF-8 that encoding/json would otherwise coerce or replace.
+func DecodeGuardProcessGlobsJSON(raw json.RawMessage) ([]string, error) {
+	if !utf8.Valid(raw) {
+		return nil, fmt.Errorf("guard_process_globs must be valid UTF-8")
+	}
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return nil, fmt.Errorf("guard_process_globs must not be null")
 	}
-	var items []json.RawMessage
+	var items []*string
 	if err := json.Unmarshal(trimmed, &items); err != nil {
 		return nil, fmt.Errorf("guard_process_globs must be an array of strings: %w", err)
 	}
 	globs := make([]string, 0, len(items))
 	for _, item := range items {
-		elem := bytes.TrimSpace(item)
-		if bytes.Equal(elem, []byte("null")) {
+		if item == nil {
 			return nil, fmt.Errorf("guard_process_globs entries must be strings, not null")
 		}
-		var glob string
-		if err := json.Unmarshal(elem, &glob); err != nil {
-			return nil, fmt.Errorf("guard_process_globs entries must be strings: %w", err)
-		}
-		globs = append(globs, glob)
+		globs = append(globs, *item)
 	}
 	return globs, nil
 }
