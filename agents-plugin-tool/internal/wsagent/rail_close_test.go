@@ -313,6 +313,86 @@ func TestRailCascadePreviewAndOutcomeContract(t *testing.T) {
 	}
 }
 
+func TestRailCascadePreviewLiveStates(t *testing.T) {
+	h, _ := newRailCascadeHarness(t, nil)
+	root := railSpawnRoot(t, h)
+	child := railSpawnChild(t, h, root.ID, "child")
+	c := h.runner.conv(child.ID)
+	cases := []struct {
+		name   string
+		mutate func(*conv)
+		want   string
+	}{
+		{"holding", func(c *conv) { c.holding = true }, "holding"},
+		{"holding shell", func(c *conv) { c.holdingShell = true }, "holding"},
+		{"approval", func(c *conv) {
+			c.approvals = []ApprovalRequest{{ID: "approval-1", Tool: "exec_shell"}}
+		}, "permission"},
+		{"folded approval", func(c *conv) {
+			c.foldedApprovals = map[string]ApprovalRequest{"approval-2": {ID: "approval-2", Tool: "exec_shell"}}
+		}, "permission"},
+		{"action needed", func(c *conv) { c.actionNeeded = actionNeededText }, "permission"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if !c.do(func() {
+				c.mu.Lock()
+				defer c.mu.Unlock()
+				c.turn = false
+				c.cmpActive = false
+				c.hidden = false
+				c.holding = false
+				c.holdingShell = false
+				c.approvals = nil
+				c.foldedApprovals = nil
+				c.actionNeeded = ""
+				tc.mutate(c)
+			}) {
+				t.Fatal("child conversation loop ended")
+			}
+			p := railPreviewOK(t, h.runner, root.ID)
+			node, ok := railNodeByID(p.Affected, child.ID)
+			if !ok || node.State != tc.want {
+				t.Fatalf("preview node = %+v ok=%v, want state %q", node, ok, tc.want)
+			}
+		})
+	}
+}
+
+func TestRailCascadePreviewLiveLabelPrecedence(t *testing.T) {
+	liveLabel := func(label string) func(*Options) {
+		return func(o *Options) {
+			o.SessionAddressContext = func(_, root, got string) (string, string, string) {
+				if got == label {
+					return root, "main", "live:" + got
+				}
+				return root, "main", got
+			}
+		}
+	}
+	t.Run("target", func(t *testing.T) {
+		h, _ := newRailCascadeHarness(t, liveLabel("root-label"))
+		lead := h.lead(BackendClaude, LeadOptions{Label: "root-label"})
+		if err := h.runner.conv(lead.ID).update(func(rec *Record) { rec.Label = "root-label" }); err != nil {
+			t.Fatalf("set lead Record.Label: %v", err)
+		}
+		p := railPreviewOK(t, h.runner, lead.ID)
+		if p.Target.Label != "live:root-label" {
+			t.Fatalf("target label = %q, want live full label precedence over Record.Label %q", p.Target.Label, "root-label")
+		}
+	})
+	t.Run("affected child", func(t *testing.T) {
+		h, _ := newRailCascadeHarness(t, liveLabel("child-label"))
+		root := railSpawnRoot(t, h)
+		child := railSpawnChild(t, h, root.ID, "child-label")
+		p := railPreviewOK(t, h.runner, root.ID)
+		childNode, ok := railNodeByID(p.Affected, child.ID)
+		if !ok || childNode.Label != "live:child-label" {
+			t.Fatalf("child node = %+v ok=%v, want live full label precedence over Record.Label %q", childNode, ok, "child-label")
+		}
+	})
+}
+
 func TestRailCascadeIncompletePreviewNeverIssuesToken(t *testing.T) {
 	t.Run("closed target", func(t *testing.T) {
 		h, _ := newRailCascadeHarness(t, nil)
@@ -477,6 +557,86 @@ func TestRailCascadeSingleUseStaleAndNoWrites(t *testing.T) {
 		if !slices.Equal(o.Unattempted, []string{child.ID, root.ID}) {
 			t.Fatalf("stale unattempted = %v", o.Unattempted)
 		}
+	})
+
+	t.Run("ParentLead edge changed in place", func(t *testing.T) {
+		t.Run("live profile", func(t *testing.T) {
+			h, _ := newRailCascadeHarness(t, nil)
+			root := railSpawnRoot(t, h)
+			child, err := h.runner.Spawn(SpawnSpec{
+				Profile: AgentWorkerProfile(BackendClaude), PermissionLevel: PermissionWorkdirWrite,
+				delegatedAuthority: true, Root: h.root, Prompt: "work", Label: "live-edge-child", Tier: "small",
+				Parent: &ParentRef{Kind: ParentLead, ReplyID: root.ID},
+			})
+			if err != nil {
+				t.Fatalf("spawn ParentLead child: %v", err)
+			}
+			h.holder(child.ID)
+			p := railPreviewOK(t, h.runner, root.ID)
+			if !slices.Contains(railIDs(p.Affected), child.ID) {
+				t.Fatalf("live ParentLead worker edge missing from affected: %v", railIDs(p.Affected))
+			}
+			c := h.runner.conv(child.ID)
+			if c == nil || !c.do(func() {
+				c.mu.Lock()
+				c.rec.Profile = "chat"
+				c.mu.Unlock()
+			}) {
+				t.Fatal("could not change live edge profile in place")
+			}
+			if r := railCloseReq(h.runner, localBrowser, root.ID, railPlanHeader(p.Token)); r.status != http.StatusConflict {
+				t.Fatalf("changed live edge close = %d %s, want 409", r.status, r.body)
+			}
+			if railState(t, h.runner, root.ID).Status == StatusClosed || railState(t, h.runner, child.ID).Status == StatusClosed {
+				t.Fatal("stale live edge close wrote to the tree")
+			}
+			o := railDecodeOutcome(t, railOutcomeReq(h.runner, localBrowser, root.ID, railPlanHeader(p.Token)), "live edge outcome")
+			if !o.Stale || o.PreCascadeFailure || len(o.Closed) != 0 || len(o.Failed) != 0 {
+				t.Fatalf("live edge stale outcome = %+v", o)
+			}
+			if !slices.Equal(o.Unattempted, []string{child.ID, root.ID}) {
+				t.Fatalf("live edge unattempted = %v", o.Unattempted)
+			}
+		})
+
+		t.Run("parked backend", func(t *testing.T) {
+			h, _ := newRailCascadeHarness(t, nil)
+			root := railSpawnRoot(t, h)
+			childID := "parked-edge-child"
+			h.runner.loadParked(railParkedRec(h, childID, &ParentRef{Kind: ParentLead, ReplyID: root.ID}, "parked-edge-child"))
+			p := railPreviewOK(t, h.runner, root.ID)
+			if !slices.Contains(railIDs(p.Affected), childID) {
+				t.Fatalf("parked ParentLead worker edge missing from affected: %v", railIDs(p.Affected))
+			}
+			h.runner.mu.Lock()
+			rec, ok := h.runner.closed[childID]
+			if !ok {
+				h.runner.mu.Unlock()
+				t.Fatalf("parked edge record %s missing", childID)
+			}
+			rec.Backend = BackendCodex
+			h.runner.closed[childID] = rec
+			h.runner.mu.Unlock()
+			if r := railCloseReq(h.runner, localBrowser, root.ID, railPlanHeader(p.Token)); r.status != http.StatusConflict {
+				t.Fatalf("changed parked edge close = %d %s, want 409", r.status, r.body)
+			}
+			if railState(t, h.runner, root.ID).Status == StatusClosed {
+				t.Fatal("stale parked edge close closed the target")
+			}
+			if state := railState(t, h.runner, childID); state.Status == StatusClosed || state.ClosedAt != "" {
+				t.Fatalf("stale parked edge close wrote to child: %+v", state)
+			}
+			if h.runner.resident(childID) != nil || !h.runner.isParked(childID) {
+				t.Fatal("stale parked edge close unparked the child")
+			}
+			o := railDecodeOutcome(t, railOutcomeReq(h.runner, localBrowser, root.ID, railPlanHeader(p.Token)), "parked edge outcome")
+			if !o.Stale || o.PreCascadeFailure || len(o.Closed) != 0 || len(o.Failed) != 0 {
+				t.Fatalf("parked edge stale outcome = %+v", o)
+			}
+			if !slices.Equal(o.Unattempted, []string{childID, root.ID}) {
+				t.Fatalf("parked edge unattempted = %v", o.Unattempted)
+			}
+		})
 	})
 
 	t.Run("added node", func(t *testing.T) {
@@ -653,6 +813,53 @@ func TestRailCascadeOwnedMini(t *testing.T) {
 	}
 }
 
+func TestRailCascadeOwnedMiniStaleNoWrites(t *testing.T) {
+	f := newMiniFixture(t)
+	f.r.SetMiniManager(f.manager)
+	lead := f.lead(t, BackendClaude)
+	mini := f.ensure(t, lead)
+	p := railPreviewOK(t, f.r, lead)
+	if len(p.Affected) != 1 || p.Affected[0].ID != mini.MiniReplyID {
+		t.Fatalf("mini preview affected = %+v, want %s", p.Affected, mini.MiniReplyID)
+	}
+	railWaitClose(t, f.r, mini.MiniReplyID)
+	closedMini := miniRecord(t, f.r, mini.MiniReplyID).ClosedAt
+	if closedMini == "" {
+		t.Fatal("mini closed outside the plan stayed open")
+	}
+	if r := railCloseReq(f.r, localBrowser, lead, railPlanHeader(p.Token)); r.status != http.StatusConflict {
+		t.Fatalf("stale mini close = %d %s, want 409", r.status, r.body)
+	}
+	if st := miniRecord(t, f.r, lead); st.ClosedAt != "" {
+		t.Fatalf("stale mini close wrote to owner: %+v", st)
+	}
+	if st := miniRecord(t, f.r, mini.MiniReplyID); st.ClosedAt != closedMini {
+		t.Fatalf("stale mini close changed closed mini: %+v", st)
+	}
+	snap, err := f.store.Load(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mapping, ok := snap.MiniAssistants[lead]
+	if !ok || mapping.MiniReplyID != mini.MiniReplyID {
+		t.Fatalf("stale mini close changed mapping: %+v ok=%v", mapping, ok)
+	}
+	e := f.manager.entry(lead)
+	e.mu.Lock()
+	closing := e.closing
+	e.mu.Unlock()
+	if closing != 0 {
+		t.Fatalf("stale mini close left %d ownership fences", closing)
+	}
+	o := railDecodeOutcome(t, railOutcomeReq(f.r, localBrowser, lead, railPlanHeader(p.Token)), "stale mini outcome")
+	if !o.Stale || o.PreCascadeFailure || len(o.Closed) != 0 || len(o.Failed) != 0 {
+		t.Fatalf("stale mini outcome = %+v", o)
+	}
+	if !slices.Equal(o.Unattempted, []string{mini.MiniReplyID, lead}) {
+		t.Fatalf("stale mini unattempted = %v", o.Unattempted)
+	}
+}
+
 func TestRailCascadeOutcomeAttribution(t *testing.T) {
 	t.Run("fatal exec stop", func(t *testing.T) {
 		h, _ := newRailCascadeHarness(t, nil)
@@ -729,29 +936,42 @@ func TestRailCascadeOutcomeAttribution(t *testing.T) {
 	})
 
 	t.Run("pre-cascade failure", func(t *testing.T) {
-		h, _ := configureHeldWorkerHarness(t)
-		h.opts.heartbeat = time.Hour
-		h.runner = NewRunner(h.opts)
-		h.runner.SetEndpoint(h.endpoint)
-		h.runner.ExpectExecJobs()
-		h.runner.Start(func(string, string) { h.notes.Add(1) })
-		t.Cleanup(h.runner.Close)
-		t.Cleanup(h.holders.drain)
-		old := execBindWait
-		execBindWait = 50 * time.Millisecond
-		t.Cleanup(func() { execBindWait = old })
-		root := railSpawnRoot(t, h)
-		p := railPreviewOK(t, h.runner, root.ID)
-		r := railCloseReq(h.runner, localBrowser, root.ID, railPlanHeader(p.Token))
+		f := newMiniFixture(t)
+		f.r.SetMiniManager(f.manager)
+		lead := f.lead(t, BackendClaude)
+		mini := f.ensure(t, lead)
+		p := railPreviewOK(t, f.r, lead)
+		f.manager.mu.Lock()
+		saved := f.manager.store
+		f.manager.store = nil
+		f.manager.mu.Unlock()
+		t.Cleanup(func() {
+			f.manager.mu.Lock()
+			f.manager.store = saved
+			f.manager.mu.Unlock()
+		})
+		r := railCloseReq(f.r, localBrowser, lead, railPlanHeader(p.Token))
 		if r.status < 400 || !strings.HasPrefix(r.header.Get("Content-Type"), "text/plain") {
 			t.Fatalf("pre-cascade close = %d %q %s", r.status, r.header.Get("Content-Type"), r.body)
 		}
-		if railState(t, h.runner, root.ID).Status == StatusClosed {
-			t.Fatal("pre-cascade failure closed the target")
+		if st := miniRecord(t, f.r, lead); st.ClosedAt != "" {
+			t.Fatalf("pre-cascade failure closed the target: %+v", st)
 		}
-		o := railDecodeOutcome(t, railOutcomeReq(h.runner, localBrowser, root.ID, railPlanHeader(p.Token)), "pre-cascade outcome")
-		if !o.PreCascadeFailure || o.Stale || len(o.Closed) != 0 || len(o.Failed) != 0 || !slices.Equal(o.Unattempted, []string{root.ID}) {
-			t.Fatalf("pre-cascade outcome = %+v", o)
+		if st := miniRecord(t, f.r, mini.MiniReplyID); st.ClosedAt != "" {
+			t.Fatalf("pre-cascade failure closed the mini: %+v", st)
+		}
+		wantUnattempted := []string{mini.MiniReplyID, lead}
+		o := railDecodeOutcome(t, railOutcomeReq(f.r, localBrowser, lead, railPlanHeader(p.Token)), "pre-cascade outcome")
+		if !o.PreCascadeFailure || o.Stale || len(o.Closed) != 0 || len(o.Failed) != 0 || !slices.Equal(o.Unattempted, wantUnattempted) {
+			t.Fatalf("pre-cascade outcome = %+v, want unattempted %v", o, wantUnattempted)
+		}
+		snap, err := saved.Load(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		mapping, ok := snap.MiniAssistants[lead]
+		if !ok || mapping.MiniReplyID != mini.MiniReplyID {
+			t.Fatalf("pre-cascade failure changed mapping: %+v ok=%v", mapping, ok)
 		}
 	})
 }
@@ -780,20 +1000,28 @@ func TestRailCascadeOutcomeUnavailableBeforeAndDuringClose(t *testing.T) {
 				<-release
 			}
 		}
-		closeDone := make(chan railReply, 1)
+		var done railReply
+		closed := make(chan struct{})
 		go func() {
-			closeDone <- railCloseReq(h.runner, localBrowser, root.ID, railPlanHeader(p.Token))
+			done = railCloseReq(h.runner, localBrowser, root.ID, railPlanHeader(p.Token))
+			close(closed)
 		}()
+		var joinOnce sync.Once
+		join := func() {
+			joinOnce.Do(func() {
+				wstestutil.WaitSignal(t, "in-flight close complete", closed)
+			})
+		}
 		t.Cleanup(func() {
 			releaseFn()
-			<-closeDone
+			join()
 		})
 		wstestutil.WaitSignal(t, "close paused before cascade", entered)
 		if r := railOutcomeReq(h.runner, localBrowser, root.ID, railPlanHeader(p.Token)); r.status == http.StatusOK {
 			t.Fatalf("outcome during in-flight close = %d %s, want non-200", r.status, r.body)
 		}
 		releaseFn()
-		done := <-closeDone
+		join()
 		if done.status != http.StatusOK {
 			t.Fatalf("in-flight close = %d %s", done.status, done.body)
 		}
