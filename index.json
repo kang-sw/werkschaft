@@ -504,7 +504,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-17T20:39:59Z"
+        "touched_at": "2026-12-17T20:40:27Z",
+        "impl": {
+          "branch": "impl/develop/bunny-oops-mango"
+        }
       }
     },
     "261218-bug-sweep-board-parity-and-shutdown-usage-flush": {
