@@ -341,7 +341,9 @@ const [base, controls] = process.argv.slice(2);
       const h = document.querySelector('#e1')?.closest('.wb-history');
       const p = wsLayoutScheduler.pending();
       const idle = h && !h._wbHistoryPending?.length && !h._wbHistoryFilling &&
-        !wbHistory.pinning() && WsBoardScroll.ready() && !WsBoardScroll.scrolling() &&
+        !wbHistory.pinning() && !WsBoardScroll.active() && !WsBoardScroll.scrolling() &&
+        // A static history fixture can settle in IDLE without a reading anchor.
+        (WsBoardScroll.ready() || WsBoardScroll.state() === 'IDLE') &&
         !p.reads && !p.writes && !p.postReads && !p.trailingWrites && !p.frame && !p.holds && !p.flushing;
       window.historyIdleFrames = idle ? (window.historyIdleFrames || 0) + 1 : 0;
       return window.historyIdleFrames >= 3;
