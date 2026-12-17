@@ -1,13 +1,16 @@
 package wsdashboard
 
 import (
+	"context"
 	"net"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -201,4 +204,100 @@ func TestDaemonCloseWithoutAgentShutdownHost(t *testing.T) {
 	if agents.closes != 1 {
 		t.Fatalf("agent host Close calls = %d, want 1", agents.closes)
 	}
+}
+
+// shutdownUsageAgents emits a provider-priced late Werk source event from Close,
+// the agent teardown phase after beginClose/waitClose and before finishClose.
+type shutdownUsageAgents struct {
+	startOrderAgents
+	d  *Daemon
+	at int64
+
+	emitted       bool
+	closedAtClose bool
+	sealedAtClose bool
+	timersRunning bool
+	deferredLate  bool
+	lateTimer     bool
+}
+
+func (a *shutdownUsageAgents) Close() {
+	if a.d == nil || a.d.planUsage == nil {
+		return
+	}
+	s := a.d.planUsage
+	s.mu.Lock()
+	a.closedAtClose, a.sealedAtClose = s.closed, s.sealed
+	a.timersRunning = s.tokenFlushTimer != nil || s.werkFlushTimer != nil
+	s.mu.Unlock()
+	a.d.RecordHarnessTokenUsage(usageCostLateDelta(usageCostLateEventID, a.at))
+	s.mu.Lock()
+	row, pending := s.costPending[usageCostLateEventID]
+	a.deferredLate = pending && row.deferred
+	a.lateTimer = s.tokenFlushTimer != nil || s.werkFlushTimer != nil
+	s.mu.Unlock()
+	a.emitted = true
+}
+
+// TestDaemonCloseFlushesLateWerkUsageDuringAgentTeardown: an event emitted from
+// AgentHost.Close is deferred during the drain, persisted once by finishClose
+// before SQLite closes, and remains exact-once across reopen and replay.
+func TestDaemonCloseFlushesLateWerkUsageDuringAgentTeardown(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts a disk-backed dashboard daemon with a real listener")
+	}
+	ctx := context.Background()
+	dir := t.TempDir()
+	agents := &shutdownUsageAgents{startOrderAgents: startOrderAgents{dir: dir}}
+	d, err := startDaemonWithPricing(DaemonOptions{
+		Dir: dir, Home: t.TempDir(), Port: 0, Version: "1.0.0", LockWait: 200 * time.Millisecond,
+		Harnesses: testHarnessTraits(), Agents: agents,
+	}, func(*planUsageStore) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
+	at := time.Now().UnixMilli() - 1000
+	agents.d, agents.at = d, at
+	dbPath := filepath.Join(dir, wsmeta.DBName)
+
+	d.Close()
+	waitDone(t, d)
+	if !agents.emitted {
+		t.Fatal("agent host Close did not emit the late Werk event")
+	}
+	if !agents.closedAtClose || agents.sealedAtClose || agents.timersRunning {
+		t.Fatalf("agent Close ran outside the open drain: closed=%v sealed=%v timers=%v",
+			agents.closedAtClose, agents.sealedAtClose, agents.timersRunning)
+	}
+	if !agents.deferredLate || agents.lateTimer {
+		t.Fatalf("late event was not deferred without a timer: deferred=%v timer=%v", agents.deferredLate, agents.lateTimer)
+	}
+	d.planUsage.mu.Lock()
+	sealed := d.planUsage.sealed
+	d.planUsage.mu.Unlock()
+	if !sealed {
+		t.Fatal("daemon Close did not seal usage admission")
+	}
+
+	late := usageCostLateDelta(usageCostLateEventID, at)
+	meta := usageCostReopenMeta(t, dir, wsmeta.Options{})
+	usageCostAssertDurableExactOnce(t, meta, late)
+	s2, err := newPlanUsageStoreFromMeta(dir, t.TempDir(), func(string) string { return "" }, meta,
+		mustLoadUsageCostSnapshot(t, meta, ctx), planUsageStoreOptions{now: func() time.Time { return time.UnixMilli(at + 1000) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2.tokenFlushDebounce, s2.werkFlushDebounce = time.Hour, time.Hour
+	t.Cleanup(func() { s2.close(ctx) })
+	s2.recordTokenUsage(late)
+	if err := s2.flushTokenUsage(ctx); err != nil {
+		t.Fatalf("replay flush: %v", err)
+	}
+	usageCostAssertDurableExactOnce(t, meta, late)
+	s2.close(ctx)
+	if err := meta.Close(); err != nil {
+		t.Fatal(err)
+	}
+	usageCostAssertRawCostEventOnce(t, dbPath, late)
 }
