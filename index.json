@@ -556,7 +556,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-17T10:50:26Z"
+        "touched_at": "2026-12-17T10:51:00Z",
+        "impl": {
+          "branch": "impl/develop/petal-voter-elope"
+        }
       }
     },
     "261217-fix-ci-test-hygiene-and-flake-stabilization-batch": {
