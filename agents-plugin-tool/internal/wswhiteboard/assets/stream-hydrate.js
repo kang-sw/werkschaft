@@ -63,6 +63,64 @@
     }
     return { h: h, kids: kids, heights: heights, bounds: bounds, resumeFolds: resumeFolds, lower: lower, edge: kids[j] };
   }
+  function clearPlaceholder(h, inKeep, keepReserved) {
+    if (!h) return;
+    var live = h.querySelector && h.querySelector('.history-live');
+    var ph = h.querySelector && h.querySelector('[data-wb-history-placeholder]');
+    var hadReserved = !!(live && (live.hasAttribute('data-wb-reserved-h') || (live.style && live.style.minHeight)));
+    if (!ph && !hadReserved && !(h.hasAttribute && h.hasAttribute('data-loading'))) return;
+    function capture() {
+      if (inKeep || !hadReserved || h.isConnected === false) return null;
+      var topic = h.closest && h.closest('section.topic');
+      var seen = kit.seen && kit.seen(topic || h, '0px');
+      return (seen ? seen.visible : topicVisible(h)) ? kit.keep(h) : null;
+    }
+    function remove() {
+      if (ph) {
+        if (ph.remove) ph.remove();
+        else if (ph.parentNode) ph.parentNode.removeChild(ph);
+      }
+      if (live && hadReserved && !keepReserved) {
+        if (live.style) live.style.minHeight = '';
+        if (live.removeAttribute) live.removeAttribute('data-wb-reserved-h');
+      }
+      if (h.removeAttribute) h.removeAttribute('data-loading');
+    }
+    var rec = rollingHosts.get(h);
+    if (rec) rec.clear = null;
+    if (!inKeep && rec && rec.deferred && h.isConnected !== false) {
+      // The range continuation runs after insertion. Capture on the next
+      // clean pass and close the board batch in that pass's write.
+      var job = rec.clear = { owner: h._wbRollingOwner, key: 'placeholder' };
+      window.wsReadPhase(function () {
+        if (rec.clear !== job || h.isConnected === false) return;
+        var kept = rec.placeholderKeep = rec.skipped ? null : capture();
+        window.wsWritePhase(function () {
+          rec.placeholderKeep = null;
+          if (rec.clear !== job || h.isConnected === false) {
+            if (kept) kept.end();
+            return;
+          }
+          rec.clear = null;
+          remove();
+          if (!kept) return;
+          var board = window.WsBoardScroll;
+          if (!kept.measure || board && board.owns(kept.scroller)) { kept.apply(); return; }
+          // Standalone keeps also measure the resulting reading offset.
+          rec.placeholderKeep = kept;
+          window.wsReadPhase(function () {
+            rec.placeholderKeep = null;
+            var write = kept.measure();
+            if (write) window.wsWritePhase(write, job);
+          }, job);
+        }, job);
+      }, job);
+      return;
+    }
+    var kept = capture();
+    remove();
+    if (kept) kept.apply();
+  }
   function dropFillProbe(rec) {
     if (!rec.probe) return;
     rec.probe.box.remove();
@@ -76,9 +134,23 @@
     box.className = 'history-live';
     box.inert = true;
     box.style.cssText = 'position:fixed;top:0;left:0;height:0;overflow:hidden;visibility:hidden;contain:strict;width:' + width + 'px';
+    // Cloning directly into the live document can fetch even before
+    // append. Strip resource owners in the template's inert document.
+    var inert = document.createElement('template').content.ownerDocument;
     rows.forEach(function (item) {
-      var copy = item.row.cloneNode(true);
-      copy.querySelectorAll('[id]').forEach(function (n) { n.removeAttribute('id'); });
+      var copy = inert.importNode(item.row, true);
+      copy.querySelectorAll('iframe, frame, object, embed, .doc-frame').forEach(function (n) {
+        var stand = inert.createElement('div');
+        stand.style.height = n.style.height;
+        n.replaceWith(stand);
+      });
+      copy.querySelectorAll('script, style, link, source, track, image, use').forEach(function (n) { n.remove(); });
+      copy.querySelectorAll('*').forEach(function (n) {
+        ['id', 'src', 'srcset', 'poster', 'background', 'data-srcdoc', 'data-mockup-src'].forEach(function (a) {
+          if (n.hasAttribute(a)) n.removeAttribute(a);
+        });
+        if (/url\s*\(/i.test(n.getAttribute('style'))) n.removeAttribute('style');
+      });
       copy.querySelectorAll('details.wb-lfold:not([open])').forEach(function (f) { f._wbMeasureCopy = true; f.open = true; });
       box.appendChild(copy);
     });

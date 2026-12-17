@@ -266,11 +266,15 @@
     // Resolve and own every scroller before capturing any reading anchor.
     var snap = kit.snapshot ? kit.snapshot() : null, scrollers = new Set();
     resolved.forEach(function (item) {
+      // The board owns the insertion of its serialized segments. They
+      // already contain the captured rows and need no nested anchor read.
+      if (item.h._wbCachedHeightPending) return;
       item.scroller = snap && snap.scroller ? snap.scroller(item.h) : kit.keep(item.h, { capture: false }).scroller;
       if (item.scroller) scrollers.add(item.scroller);
     });
     if (kit.own && scrollers.size) kit.own(Array.from(scrollers));
     resolved.forEach(function (item) {
+      if (item.h._wbCachedHeightPending) return;
       item.kept = kit.keep(item.h, item.scroller ? { scroller: item.scroller } : undefined);
     });
     resolved.forEach(function (item) {
@@ -310,12 +314,14 @@
         var fallback = gaps(h).find(function (g) { return Array.from(payload(g).children).some(function (n) { return n.getAttribute('data-row') === p.before; }); });
         var op = { row: row, gap: gap, fallback: fallback, direction: p.direction, height: p.height, loaded: !!p.loaded };
         if (op.loaded && !row.hasAttribute('data-wb-held')) loadedRows.add(row);
-        h._wbHistoryPending.push(op); items.push({ h: h, op: op });
+        h._wbHistoryPending.push(op);
+        if (h._wbCachedHeightPending) resume(h);
+        else items.push({ h: h, op: op });
       });
     });
     if (initialOps) Array.prototype.push.apply(initialOps, items);
     else progressBatch(items);
-    resolved.forEach(function (item) { item.kept.apply(); });
+    resolved.forEach(function (item) { if (item.kept) item.kept.apply(); });
   }
   // Whole rows through the bottom WINDOW_PX, including the crossing row.
   function fill(h) { fillBatch([h]); }
@@ -323,7 +329,7 @@
   // it mounts a reserved-height spinner placeholder strictly inside
   // section.topic (.wb-history), hydrates lazy gaps over sliced tasks, and
   // fills the bottom WINDOW_PX before clearing the placeholder.
-  function fillLater(h) {
+  function fillLater(h, measureOnly) {
     if (h._wbFillWatch) return;
     var topic = h.closest('section.topic') || h;
     var epoch = historyEpoch;
@@ -334,6 +340,7 @@
       h._wbFillWatch = null;
       h._wbRevealed = true;
       if (h.isConnected === false) return;
+      if (measureOnly && !h._wbHistoryFilling) { queueRolling(h); return; }
       if (lazyIn(topic) && !bounded()) {
         h._wbFillPending = true;
         hydrateTopic(topic).then(function () {
@@ -475,6 +482,12 @@
       if (typeof recordLastHeight === 'function' && !h.querySelector('.history-gap[data-lazy]')) recordLastHeight(h, h._wbHistoryHeight);
     });
     fresh.forEach(function (h) {
+      // The rolling read still refreshes the live height. A complete
+      // segment or admitted page has no automatic window left to fill.
+      if (h._wbCachedHeightPending && (!h._wbGapShell || h._wbRangeAuto)) {
+        h._wbHistoryFilling = h._wbFillPending = false;
+        return;
+      }
       h._wbHistoryFilling = true;
       if (h._wbMeasureLive || topicVisible(h, snap)) resume(h);
       else fillLater(h);
@@ -859,6 +872,8 @@
     if (!topic || topic.isConnected === false || topicBlocked(topic)) return;
     var live = h.querySelector && h.querySelector('.history-live');
     if (!live) return;
+    var rec = rollingHosts.get(h);
+    if (rec) rec.clear = null;
     var reserved = lastHeights.get(topicKeyOf(h)) || 0;
     if (reserved > 0) {
       live.style.minHeight = reserved + 'px';
@@ -876,27 +891,6 @@
       ph.appendChild(sp);
       h.appendChild(ph);
     }
-  }
-  function clearPlaceholder(h, inKeep, keepReserved) {
-    if (!h) return;
-    var live = h.querySelector && h.querySelector('.history-live');
-    var ph = h.querySelector && h.querySelector('[data-wb-history-placeholder]');
-    var hadReserved = !!(live && (live.hasAttribute('data-wb-reserved-h') || (live.style && live.style.minHeight)));
-    if (!ph && !hadReserved && !(h.hasAttribute && h.hasAttribute('data-loading'))) return;
-    var topic = h.closest && h.closest('section.topic');
-    var seen = kit.seen && kit.seen(topic || h, '0px');
-    var visible = !inKeep && hadReserved && h.isConnected !== false && (seen ? seen.visible : topicVisible(h));
-    var kept = visible ? kit.keep(h) : null;
-    if (ph) {
-      if (ph.remove) ph.remove();
-      else if (ph.parentNode) ph.parentNode.removeChild(ph);
-    }
-    if (live && hadReserved && !keepReserved) {
-      if (live.style) live.style.minHeight = '';
-      if (live.removeAttribute) live.removeAttribute('data-wb-reserved-h');
-    }
-    if (h.removeAttribute) h.removeAttribute('data-loading');
-    if (kept) kept.apply();
   }
   function resetHistory() {
     resetRolling();

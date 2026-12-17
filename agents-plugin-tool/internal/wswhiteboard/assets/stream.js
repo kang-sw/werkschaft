@@ -152,7 +152,7 @@
       if (tpl !== rec.tpl) rowLedger.setTemplateNodes(h._wbRollingOwner, rec.tpl = tpl);
     }
     rec.held = rec.leased.size > 0;
-    if (moved || rec.watches.size !== kids.length) rollingWatch(h, kids);
+    if (moved || rec.watches.size !== kids.length || rec.skipped && rec.watches.size) rollingWatch(h, kids);
   }
   // A focus, input, selection or composition change only moves protection.
   function rollingLeases(h, memo) {
@@ -164,7 +164,7 @@
   function rollingWatch(h, kids) {
     var rec = rollingHosts.get(h), present = new Set(kids);
     rec.watches.forEach(function (handle, node) {
-      if (!present.has(node)) { dropWatch(handle); rec.watches.delete(node); }
+      if (rec.skipped || !present.has(node)) { dropWatch(handle); rec.watches.delete(node); }
     });
     if (rec.skipped) return;
     kids.forEach(function (node) {
@@ -232,21 +232,17 @@
     if (opt.fill && !near) rec.waitingFill = true;
     if (near && rec.waitingFill) { opt.fill = true; rec.waitingFill = false; }
     // The topic header can be visible while the history body is display-locked.
-    // Keep accounting and protection live, but don't force its layout or arm
-    // descendant watches before the browser has rendered the body.
-    var wasSkipped = rec.skipped;
+    // Keep accounting and protection live, but defer automatic fill,
+    // spacer restoration and descendant watches until it renders.
+    var wasSkipped = rec.skipped, cap = rowLedger ? rowLedger.limits().whiteboardRows : 80;
     rec.skipped = !!(live && live.checkVisibility && !live.checkVisibility({ contentVisibilityAuto: true }));
     if (rec.skipped) {
       rec.plan = null;
       if (h._wbHistoryFilling) rec.deferred = rec.waitingFill = true;
-      window.wsWritePhase(function () {
-        if (rollingHosts.get(h) !== rec || h.isConnected === false) return;
-        dropFillProbe(rec);
-        rollingAccount(h, memo, sel);
-      }, write);
-      return;
-    }
-    if (wasSkipped && h._wbHistoryPending && h._wbHistoryPending.length) {
+      // Display locking suspends automatic expansion, never the row cap.
+      // Only an eviction needs exact edge heights for its scalar spacers.
+      near = false;
+    } else if (wasSkipped && h._wbHistoryPending && h._wbHistoryPending.length) {
       window.wsWritePhase(function () {
         if (rollingHosts.get(h) === rec && h._wbHistoryPending.length) resume(h);
       }, { owner: h._wbRollingOwner, key: 'pending-resume' });
@@ -258,7 +254,7 @@
         window.wsWritePhase(function () {
           if (rollingHosts.get(h) !== rec || h.isConnected === false) return;
           dropFillProbe(rec);
-          if (h._wbHistoryFilling) fillLater(h);
+          if (h._wbHistoryFilling || h._wbMeasureLive) fillLater(h, !h._wbHistoryFilling);
         }, { owner: h._wbRollingOwner, key: 'fill-watch' });
       } else {
         if (h._wbMeasureLive) {
@@ -271,7 +267,7 @@
         if (fill) readRollingFill(h, live, rec);
       }
     }
-    var view = rollingView(h), cap = rowLedger ? rowLedger.limits().whiteboardRows : 80, palette = paletteOpen();
+    var view = near ? rollingView(h) : null, palette = paletteOpen();
     Array.from(live ? live.children : []).forEach(function (n) {
       if (n.matches('.timeline-row')) seq.push({ node: n, at: seq.length });
       else if (near && isSpacer(n)) nearTokens(n, view, seq);
@@ -286,13 +282,14 @@
       while (up ? !upDone && (i < j || i === j && !b) : !downDone && (j > i || i === j && !a)) {
         var e = seq[up ? i : j];
         if (e.node && e.top === undefined) { var r = e.node.getBoundingClientRect(); e.top = r.top; e.bottom = r.bottom; }
-        if (!opt.offscreenTopic && (up ? e.bottom > view.top : e.top < view.bottom)) { if (up) upDone = true; else downDone = true; return null; }
+        if (!rec.skipped && !opt.offscreenTopic && (up ? e.bottom > view.top : e.top < view.bottom)) { if (up) upDone = true; else downDone = true; return null; }
         if (e.node && (palette || prot(e.node).length)) { if (up) i++; else j--; continue; }
         e.distance = Math.max(0, view.anchor - e.bottom, e.top - view.anchor);
         return e;
       }
       return null;
     }
+    if (!view && count > limit) view = rollingView(h);
     while (count > limit) {
       a = a || edge(true); b = b || edge(false);
       if (!a && !b) break;
@@ -430,6 +427,7 @@
   function forgetTopic(key, opts) { collectRowCache(key, key !== undefined && !!(opts && opts.force)); }
   function dropHost(rec, h) {
     rollingHosts.delete(h);
+    if (rec.placeholderKeep) rec.placeholderKeep.end();
     dropFillProbe(rec);
     // Both watches observe the topic, which may outlive this history.
     dropWatch(h._wbFoldWatch); dropWatch(h._wbFillWatch);
