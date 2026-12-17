@@ -135,6 +135,11 @@ func smcEvalWait(st smcState, cfg smcConfig, self int, listing uint64, staleMask
 				before = ahead&(1<<j) != 0
 			}
 			if before {
+				// Exclusive eligibility depends on the blocker set, not
+				// on how many slots those waiters would consume.
+				if role.isExclusive() {
+					return false, smcClaim{}, false
+				}
 				if role == smcRoleNormal && jRole.isUser() {
 					sawUserAhead = true
 				}
@@ -158,7 +163,7 @@ func smcEvalWait(st smcState, cfg smcConfig, self int, listing uint64, staleMask
 	}
 
 	if role.isExclusive() {
-		if heldCount == 0 && aheadDemand == 0 {
+		if heldCount == 0 {
 			return true, smcClaim{mask: fullMask}, sawUserAhead
 		}
 		return false, smcClaim{}, sawUserAhead
@@ -326,7 +331,7 @@ func smcIsTerminalState(st smcState, cfg smcConfig) bool {
 			continue
 		}
 		c := st.contenders[i]
-		if c.pc != smcPCDone && !(c.pc == smcPCCrashed && !c.osDomainNonEmpty()) {
+		if c.pc != smcPCDone && !(cfg.stopArrivals && c.pc == smcPCInit) && !(c.pc == smcPCCrashed && !c.osDomainNonEmpty()) {
 			return false
 		}
 		if st.dir&smcProcAllBits(i) != 0 {
@@ -347,7 +352,7 @@ func smcRunModelCheck(cfg smcConfig) smcStats {
 	if maxStates <= 0 {
 		maxStates = 2_000_000
 	}
-	recordEdges := cfg.checkLiveness || cfg.checkTargetStarve
+	recordEdges := cfg.checkLiveness || cfg.checkTargetStarve || cfg.checkRecurringNormal
 
 	start := smcInitialState(cfg)
 	smcCanonicalize(&start, cfg)
@@ -412,6 +417,12 @@ func smcRunModelCheck(cfg smcConfig) smcStats {
 			}
 		}
 		if recordEdges {
+			// Keep the entire BFS for safety and every possible prefix.
+			// Once arrivals cease, unpublished actors are idle. Exclude both
+			// entry steps from reverse reachability and weak fairness.
+			if cfg.stopArrivals && (act.kind == smcActPublishWaiting || act.kind == smcActReacquireNormal) {
+				isFault = true
+			}
 			edges[parentIdx] = append(edges[parentIdx], smcEdge{
 				to:      toIdx,
 				actor:   edgeActor,
@@ -1148,6 +1159,27 @@ func smcRunModelCheck(cfg smcConfig) smcStats {
 					len(fairSCC), smcFormatState(queue[fairSCC[0]].state, cfg))
 				stats.witness = smcFormatSCCWitness(queue, fairSCC, cfg)
 				return stats
+			}
+		}
+
+		if cfg.checkRecurringNormal {
+			// A fair infinite run with only finitely many entries by P has
+			// a suffix avoiding P's critical section, even after reacquisition.
+			for i := 0; i < cfg.numContenders; i++ {
+				if cfg.roles[i] != smcRoleNormal {
+					continue
+				}
+				inBad := make([]bool, len(queue))
+				for u := range queue {
+					inBad[u] = !queue[u].state.contenders[i].criticalDomainNonEmpty()
+				}
+				if fairSCC := smcFindFairBadSCC(edges, inBad); len(fairSCC) > 0 {
+					stats.fairBadSCCs = 1
+					stats.violationKind = "RECURRING_NORMAL_STARVATION"
+					stats.violationDetail = fmt.Sprintf("fair cycle excludes P%d", i)
+					stats.witness = smcFormatSCCWitness(queue, fairSCC, cfg)
+					return stats
+				}
 			}
 		}
 

@@ -11,6 +11,7 @@ import (
 // segment a contender pays for all its owner's held slots across both bands,
 // plus one round per earlier same-owner waiter. Actor index models UUID order.
 func smcAheadMask(st smcState, cfg smcConfig, self int, listing uint64, stale uint8) uint8 {
+	yield := !cfg.restoreNormalDrain
 	var waiting, boundary, low [smcMaxContenders]bool
 	var held, segment, weight [smcMaxContenders]int
 	less := func(i, j int) bool {
@@ -20,6 +21,9 @@ func smcAheadMask(st smcState, cfg smcConfig, self int, listing uint64, stale ui
 		g, phase := smcObservedGen(listing, i)
 		waiting[i] = i == self || phase == smcPhaseWaiting
 		if waiting[i] {
+			if cfg.roles[i].isLegacy() || !cfg.schedulers[i].yieldCapable {
+				yield = false
+			}
 			low[i] = st.contenders[i].ticket < smcNormalBase
 			if cfg.priorityFromRole {
 				low[i] = cfg.roles[i].isUser()
@@ -30,6 +34,43 @@ func smcAheadMask(st smcState, cfg smcConfig, self int, listing uint64, stale ui
 			held[i] = 1
 			if stale&(1<<i) == 0 {
 				held[i] = max(1, bits.OnesCount8(st.contenders[i].heldMask[smcHeldSlotIdx(g)]))
+			}
+		}
+	}
+	// Normal exclusives defer to earlier exclusives in filename order.
+	// An ordinary waiter can delay self only if no intervening drain
+	// barrier requires self to go first. Test this pairwise so the model
+	// does not depend on a sorted scan or the production queue.
+	if yield && cfg.roles[self] == smcRoleExclusive {
+		var blockers uint8
+		for i := 0; i < cfg.numContenders; i++ {
+			if !waiting[i] || i == self {
+				continue
+			}
+			if cfg.roles[i].isExclusive() {
+				if less(i, self) {
+					blockers |= 1 << i
+				}
+				continue
+			}
+			trapped := false
+			for j := 0; j < cfg.numContenders; j++ {
+				if waiting[j] && cfg.roles[j] == smcRoleUserExclusive && less(self, j) && less(j, i) {
+					trapped = true
+				}
+			}
+			if !trapped || cfg.yieldToTrapped {
+				blockers |= 1 << i
+			}
+		}
+		return blockers
+	}
+	// User exclusives still see all preceding work, even on overflow.
+	// Ordinary ranks omit yielding peers from boundaries and owner rounds.
+	if yield && !cfg.roles[self].isExclusive() {
+		for i := 0; i < cfg.numContenders; i++ {
+			if cfg.roles[i] == smcRoleExclusive {
+				waiting[i], boundary[i] = false, false
 			}
 		}
 	}
@@ -387,6 +428,20 @@ func TestModelCheckSlots_DRROwnerOrder(t *testing.T) {
 			roles:      [smcMaxContenders]smcRole{smcRoleNormal, smcRoleNormal, smcRoleExclusive, smcRoleNormal},
 			initial:    [smcMaxContenders]smcInitialContender{held, w, w, w},
 			order:      []int{1, 2, 3}, eligible: 0b0010,
+		},
+		{
+			name:       "yieldNoOwnerRound",
+			schedulers: [smcMaxContenders]smcScheduler{smcCapable('A'), smcCapable('A'), smcCapable('B'), smcCapable('A')},
+			roles:      [smcMaxContenders]smcRole{smcRoleExclusive, smcRoleNormal, smcRoleNormal, smcRoleNormal},
+			initial:    [smcMaxContenders]smcInitialContender{w, w, w, w},
+			order:      []int{1, 2, 3, 0}, eligible: 0b0110,
+		},
+		{
+			name:       "anonymousYieldNoBoundary",
+			schedulers: [smcMaxContenders]smcScheduler{a, smcCapable('A'), smcCapable(0), smcCapable('B')},
+			roles:      [smcMaxContenders]smcRole{smcRoleNormal, smcRoleNormal, smcRoleExclusive, smcRoleNormal},
+			initial:    [smcMaxContenders]smcInitialContender{held, w, w, w},
+			order:      []int{3, 1, 2}, eligible: 0b1000,
 		},
 		{
 			name:       "oneSlotBoundaryAndRoundReset",
