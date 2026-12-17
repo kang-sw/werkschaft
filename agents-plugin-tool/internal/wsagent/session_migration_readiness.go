@@ -369,15 +369,24 @@ func pendingCompactionInFlight(pc *PendingCompaction) bool {
 	return pc.Stage == compactStageQueued || pc.Stage == compactStageRunning || pc.Stage == compactStageRetired
 }
 
-// leadLabelOf resolves a conversation's display label from RAM without holding
-// r.mu or c.mu: live dashboard label first, then Record.Label, then the
-// runner's createdLeadLabels map.
+// leadLabelOf resolves a conversation's display label without holding r.mu or
+// c.mu. It prefers SessionAddressContext's live label (which may consult the
+// daemon's cached label and bounded worktree HEAD evidence), then falls back
+// to Record.Label and the runner's createdLeadLabels map. It returns "" when
+// no label was found so migration callers keep their empty-label behavior.
 func (r *Runner) leadLabelOf(rec Record) string {
 	if r != nil && r.opts.SessionAddressContext != nil && rec.ReplyID != "" {
 		if _, _, live := r.opts.SessionAddressContext(rec.ReplyID, rec.Root, rec.Label); live != "" {
 			return live
 		}
 	}
+	return r.leadLabelFallback(rec, "")
+}
+
+// leadLabelFallback shares the Record.Label -> createdLeadLabels -> fallbackID
+// chain without holding r.mu or c.mu. A caller with an ID fallback supplies it;
+// migration callers pass "" to preserve an empty label.
+func (r *Runner) leadLabelFallback(rec Record, fallbackID string) string {
 	if rec.Label != "" {
 		return rec.Label
 	}
@@ -389,7 +398,7 @@ func (r *Runner) leadLabelOf(rec Record) string {
 			return lbl
 		}
 	}
-	return ""
+	return fallbackID
 }
 
 // activeCollectionHoldCount counts unreleased collection holds belonging to id.

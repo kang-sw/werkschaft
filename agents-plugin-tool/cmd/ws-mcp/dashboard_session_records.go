@@ -79,6 +79,9 @@ func (r *daemonReaders) runnerHooks(records *mcp.SessionRecordCaches, hooks comp
 	hooks.sessionAddressContext = func(id, root, label string) (string, string, string) {
 		return r.live.Load().SessionAddressContext(id, root, label)
 	}
+	hooks.cachedSessionLabel = func(id string) string {
+		return r.live.Load().CachedSessionLabel(id)
+	}
 	hooks.squadContext = func(id string) (wsdashboard.SquadView, bool) {
 		return r.live.Load().SquadFor(id)
 	}

@@ -197,6 +197,17 @@
       restoreRailTop($("rlist"), target);
     });
   }
+  // Only streamed swaps change data-h. Client-side moves, folds and
+  // permission redraws also call railMarks, but cannot establish a reopen.
+  var railCloseHash = region("rail")?.getAttribute("data-h");
+  function railCloseRows(r, rows, cold) {
+    var hash = r.getAttribute("data-h");
+    if (!hash || (!cold && hash === railCloseHash) || streamBaselines.rail?.hash !== hash) return;
+    if (!cold) railCloseHash = hash;
+    reconcileRailClosed(rows, cold && hash);
+    var frame = shell && shOn && shOn.el.contentDocument;
+    if (frame) frame.dispatchEvent(new CustomEvent("ws:rail-close-rows", { detail: { rows: rows, coldHash: cold && hash } }));
+  }
   // railMarks applies the page's marks to the rail as rendered: after
   // load and after every rail swap.
   function railMarks() {
@@ -204,7 +215,9 @@
     if (!r || !WsRail) return;
     WsRail.marks(r, railSets, rid);
     if (typeof applyRailRemoteMarks === "function") applyRailRemoteMarks();
-    railAttention.mark(q(".rs", r), rid, wsT("js.rail.attention"));
+    var rows = q(".rs", r);
+    railCloseRows(r, rows);
+    railAttention.mark(rows, rid, wsT("js.rail.attention"));
     window.WsLabelFolders?.project(r, rid);
     WsRail.wtRollup(r);
     var selectedPath = location.pathname.indexOf("/w/") === 0 ? decodeURIComponent(location.pathname.slice(3)) : "";
@@ -215,11 +228,8 @@
     railSettingsMark();
     if (memoPad) memoPad.sync(rid);
     WsRail.markRevive(q(".rs", r), revBusy);
-    q(".d-rarchive-trash", r).forEach(function (b) { b.disabled = !!closeArchiveBusy || !!archBusy; });
-    q(".drarch", r).forEach(function (b) {
-      var row = b.closest(".rs");
-      b.classList.toggle("busy", !!archBusy && !!row && row.getAttribute("data-rid") === archBusy);
-    });
+    q(".d-rarchive-trash", r).forEach(markArchiveTrash);
+    q(".drarch", r).forEach(markArchiveButton);
     q(".drstop", r).forEach(function (b) {
       var row = b.closest(".rs");
       var id = row && row.getAttribute("data-rid");

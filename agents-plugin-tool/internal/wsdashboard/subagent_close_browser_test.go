@@ -3,12 +3,10 @@
 package wsdashboard
 
 import (
-	"context"
 	"net/http"
 	"os"
 	"os/exec"
 	"testing"
-	"time"
 
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -36,7 +34,7 @@ func TestSubagentChildCloseBrowser(t *testing.T) {
 		t.Skip("node not installed")
 	}
 	f := startPageFixture(t, func(o *DaemonOptions) { o.Agents = &closeCaptureAgents{} })
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, node, "testdata/subagent-child-close.browser.cjs")
 	cmd.Env = append(os.Environ(), "CHILD_BASE="+f.base)

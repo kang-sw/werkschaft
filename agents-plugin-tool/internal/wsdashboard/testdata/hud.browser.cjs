@@ -2,6 +2,7 @@
 // env: HUD_BASE, HUD_MOCKUP (path to roster-hud-v2.html), HUD_SHOTS (optional dir).
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const { closeFixture, preview } = require('./rail-close-browser-helpers.cjs');
 const base = process.env.HUD_BASE;
 const switcher = process.env.HUD_SWITCH;
 const mockup = process.env.HUD_MOCKUP;
@@ -388,48 +389,41 @@ async function checkTierOverflow(b) {
       assert.equal(await frame.locator('#agpop details[data-key="agent-h3"]').evaluate(el => el.open), true);
       await frame.click('#agclose');
       await frame.locator('#agisland[data-mode="compact"]').waitFor();
-      await frame.locator('#agcompact .hud-node[data-id="h2"]').hover();
-      await frame.locator('#agcompact .node-slot:has(.hud-node[data-id="h2"]) .hud-close').click();
-      const closeDialog = frame.locator('dialog.rdeldlg[open]');
-      await closeDialog.waitFor();
-      assert.equal(await frame.getAttribute('#agisland', 'data-mode'), 'compact');
-      await closeDialog.locator('.pbtn:not(.danger)').click();
+      const plan = { target: { id: 'boardsession', label: 'ast-scanner', state: 'holding' } };
+      const calls = await closeFixture(tab, { boardsession: plan });
+      const node = frame.locator('#agcompact .hud-node[data-id="h2"]');
+      const close = frame.locator('#agcompact .node-slot:has(.hud-node[data-id="h2"]) .hud-close');
+      async function cancelHudClose(shot) {
+        await node.hover();
+        await close.click();
+        const dialog = await preview(frame, plan);
+        assert.equal(await frame.getAttribute('#agisland', 'data-mode'), 'compact');
+        if (shot) await tab.screenshot({ path: shot });
+        await dialog.locator('.pbtn:not(.danger)').click();
+        await dialog.waitFor({ state: 'detached' });
+      }
+      await cancelHudClose();
+      assert.deepEqual(calls, ['boardsession/close-preview'], 'cancel sends no close');
 
       if (process.env.WS_SUBAGENT_SHOTS) {
         const dir = process.env.WS_SUBAGENT_SHOTS;
-        let closes = 0;
-        await tab.route('**/agents/boardsession/close', async route => {
-          closes++;
-          await route.fulfill({ status: 200, body: '{}' });
-        });
-        const node = frame.locator('#agcompact .hud-node[data-id="h2"]');
         await node.hover();
-        const close = frame.locator('#agcompact .node-slot:has(.hud-node[data-id="h2"]) .hud-close');
         await close.waitFor({ state: 'visible' });
-        await frame.waitForTimeout(250);
-        await tab.screenshot({ path: `${dir}/hud-hover-${scheme}.png` });
+        await tab.screenshot({ path: `${dir}/hud-hover-${scheme}.png`, animations: 'disabled' });
         for (const [id, state] of [['h11', 'failed'], ['h8', 'idle']]) {
           const target = frame.locator(`#agcompact .hud-node[data-id="${id}"]`);
           assert.equal(await target.getAttribute('data-state'), state);
           await target.hover();
           await frame.locator(`#agcompact .node-slot:has(.hud-node[data-id="${id}"]) .hud-close`).waitFor({ state: 'visible' });
-          await frame.waitForTimeout(250);
-          await tab.screenshot({ path: `${dir}/hud-${state}-hover-${scheme}.png` });
+          await tab.screenshot({ path: `${dir}/hud-${state}-hover-${scheme}.png`, animations: 'disabled' });
         }
-        await node.hover();
-        await close.click();
-        const dialog = frame.locator('dialog.rdeldlg[open]');
-        await dialog.waitFor();
-        assert.equal(closes, 0, 'active child waits for confirmation');
-        await tab.screenshot({ path: `${dir}/close-modal-${scheme}.png` });
-        await dialog.locator('.pbtn:not(.danger)').click();
-        assert.equal(closes, 0, 'cancel sends no request');
+        await cancelHudClose(`${dir}/close-modal-${scheme}.png`);
+        assert.deepEqual(calls, ['boardsession/close-preview', 'boardsession/close-preview'], 'cancel sends no close');
         // The agents panel's two-step stop sits on direct cards only
         // (agent-popover.browser.cjs); h2 is a grandchild card without one.
         await frame.click('#agcompact', { position: { x: 4, y: 14 } });
         await frame.locator('#agpop .agp-hd').waitFor();
         assert.equal(await frame.locator('#agpop .agent:has(> details[data-key="agent-h2"]) .aclose').count(), 0, 'a grandchild card has no stop');
-        await tab.unroute('**/agents/boardsession/close');
         if (await frame.locator('#agclose').isVisible()) await frame.locator('#agclose').click();
       }
 

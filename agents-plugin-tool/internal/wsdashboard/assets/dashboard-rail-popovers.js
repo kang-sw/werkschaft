@@ -396,7 +396,7 @@
         var info = railHeaderInfo(h);
         if (info && info.kind === rp.kind && info.path === rp.ws) found = h;
       });
-    } else if (rp.kind === "row" || rp.kind === "confirm") {
+    } else if (rp.kind === "row") {
       var row = r && WsRail.refind(r, { cls: "rs", attr: "data-rid", val: rp.ws });
       found = row && row.querySelector(rp.more ? ".rc-rail-more" : ".rl");
     } else if (rp.kind === "fold") {
@@ -567,17 +567,19 @@
     var b = railPopBtn();
     if (!b) { railPopClose(false); return; }
     var dirty = !rp.placeClean || b !== prevBtn;
+    if (rp.kind === "row") rp.P.sess?.syncArchive();
+    if (rp.kind === "sess") rp.P.syncArchive();
     if (rp.P.sync) {
       b = rp.P.sync(b);
       if (!b) { railPopClose(false); return; }
       dirty = true;
     }
-    if ((rp.more || (rp.kind !== "row" && rp.kind !== "confirm" && rp.kind !== "repoHeader" && rp.kind !== "wtHeader")) && b.getAttribute("aria-expanded") !== "true") {
+    if ((rp.more || (rp.kind !== "row" && rp.kind !== "repoHeader" && rp.kind !== "wtHeader")) && b.getAttribute("aria-expanded") !== "true") {
       b.setAttribute("aria-expanded", "true");
     }
     function measure() {
       if (rp !== state || b.isConnected === false) return;
-      if ((rp.kind === "row" || rp.kind === "confirm" || rp.kind === "fold" || rp.kind === "repoHeader" || rp.kind === "wtHeader") && !b.getClientRects().length) {
+      if ((rp.kind === "row" || rp.kind === "fold" || rp.kind === "repoHeader" || rp.kind === "wtHeader") && !b.getClientRects().length) {
         if (phased) wsWritePhase(function () { if (rp === state) railPopClose(false); });
         else railPopClose(false);
         return;
@@ -591,7 +593,7 @@
   function railPopClose(refocus) {
     if (!rp.P) return;
     if (window.WsHoldConfirm) window.WsHoldConfirm.cancelAll();
-    var P = rp.P, b = railPopBtn(), row = rp.kind === "row" || rp.kind === "confirm" || rp.kind === "repoHeader" || rp.kind === "wtHeader";
+    var P = rp.P, b = railPopBtn(), row = rp.kind === "row" || rp.kind === "repoHeader" || rp.kind === "wtHeader";
     railPopScrim(false);
     railPopRootState(false);
     P.close();

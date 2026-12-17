@@ -397,6 +397,7 @@ function makeEnv(opts = {}) {
     railMarks() {},
     rpLive: (p, gen) => ctx.rp.P === p && p.gen === gen,
     subagentClosing: {},
+    railArchiveTarget: (id, st) => { const child = !!(st && st.is_child); return { dm: { rid: id, section: st && st.hidden ? 'arch' : 'active', hosted: !!(st && st.lead), child }, name: (st && (st.label || st.id)) || id, child, reason: child ? 'js.rail.archive.child' : '', busy: false }; },
     stopNeedsHold: new Set(),
     leadDrawCalls: 0,
     leadFetchCalls: 0,
@@ -427,7 +428,7 @@ function makeEnv(opts = {}) {
   installModelPicker(ctx);
   const sessAndGone =
     extractSlice(leadPermSrc, '  var LEAD_MODES =', '  // lead is the viewed hosted session') +
-    extractSlice(leadPermSrc, '  function leadErr(', '  // Shared by the child header') +
+    extractSlice(leadPermSrc, '  function leadErr(', '  // Preserve the overview') +
     leadPermSrc.slice(leadPermSrc.indexOf('  function leadChoices(')) +
     heroSrc + popoverSrc +
     leadMenuSrc.slice(leadMenuSrc.indexOf('  var leadActions = new Set();')) +

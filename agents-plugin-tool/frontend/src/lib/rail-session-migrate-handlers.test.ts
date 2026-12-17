@@ -23,7 +23,7 @@ class Element {
   children: Element[] = [];
   hidden = false;
   open = false;
-  style = {};
+  style = { setProperty(name: string, value: string) { Object.assign(this, { [name]: value }); } };
   attrs = new Map<string, string>();
   events = new Map<string, Array<(e: unknown) => void>>();
   classes = new Set<string>();

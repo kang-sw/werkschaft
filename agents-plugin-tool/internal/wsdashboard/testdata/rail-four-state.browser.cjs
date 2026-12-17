@@ -2,6 +2,7 @@
 // argv: the fixture daemon's base URL, and an optional absolute directory
 // for the mockup-matched screenshots.
 const assert = require('node:assert/strict');
+const { applyDefaultTimeouts, waitUntil } = require('../../wstestutil/js/testwait.cjs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base, shots] = process.argv.slice(2);
@@ -22,31 +23,12 @@ async function where(page, id) {
     return fold ? fold.getAttribute('data-k') : 'live';
   }, id);
 }
-// holdAction presses and holds a button for holdMs, then releases inside it.
-async function holdAction(page, locator, holdMs) {
-  await locator.waitFor();
-  const box = await locator.boundingBox();
-  assert(box && box.width > 0 && box.height > 0, 'action button has bounds');
-  const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
-  await page.mouse.move(cx, cy);
-  await page.mouse.down();
-  await page.waitForTimeout(holdMs);
-  await page.mouse.up();
-}
 async function openRowArchive(page, id) {
   await page.mouse.move(5, 5);
   await page.locator(row(id) + ' .rl').click({ button: 'right' });
-  const item = page.locator('.rpop.rmenu .lmenu-life .spact', { hasText: '보관' }).first();
+  const item = page.locator('.rpop.rmenu .lmenu-life .spact[data-hidden="false"]');
   await item.waitFor();
   return item;
-}
-async function until(page, what, fn, ms = 8000) {
-  const end = Date.now() + ms;
-  for (;;) {
-    if (await fn()) return;
-    if (Date.now() > end) throw new Error('timed out waiting for ' + what);
-    await page.waitForTimeout(60);
-  }
 }
 const BULK = '#r-rail .rws[data-ws$="/long-history"]';
 const POP = '.rfpop:not([hidden])';
@@ -69,14 +51,14 @@ async function popRows(page) {
   return page.evaluate(() => [...document.querySelectorAll('.rfpop .rflist .rs')].filter((r) => !r.hidden).map((r) => r.getAttribute('data-rid')));
 }
 async function popClosed(page, what) {
-  await until(page, what, async () => (await page.locator(POP).count()) === 0);
+  await waitUntil(what, async () => (await page.locator(POP).count()) === 0);
 }
 
 // showRail opens the rail where it is the overlay (below the pinned-rail
 // width), which the top-left button opens.
 async function showRail(page) {
   await page.locator(row('mainlead')).waitFor({ state: 'attached' });
-  await page.waitForTimeout(300);
+  await page.waitForFunction(() => !!window.WsRailClose);
   if (!(await page.locator(row('mainlead')).isVisible())) {
     await page.locator('#railbtn').click();
     await page.locator(row('mainlead')).waitFor();
@@ -88,13 +70,13 @@ async function openPage(browser, scheme, width) {
   // The rail is one server render per language; the cookie picks Korean.
   await ctx.addCookies([{ name: 'ws_dashboard_lang', value: 'ko', url: base }]);
   const page = await ctx.newPage();
+  applyDefaultTimeouts(page);
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto(base + '/');
   await page.locator(row('mainlead')).waitFor({ state: 'attached' });
-  await page.addStyleTag({ content: '*{animation-play-state:paused !important; transition:none !important}' });
+  await page.addStyleTag({ content: '*{animation:none !important; transition:none !important}' });
   await showRail(page);
-  await page.waitForTimeout(300);
   return { ctx, page, errors };
 }
 
@@ -140,14 +122,13 @@ async function behaviour(browser) {
     assert.equal(await page.locator(row('reviewer') + ' .drstop').count(), 0, 'asleep hosted row has no hover stop');
     assert.equal(await page.locator(row('reviewer') + ' .drarch').count(), 0, 'asleep hosted row has no hover archive');
 
-    // Archive from the row menu uses a 1.5s press-and-hold (early release cancels
-    // and keeps the menu open; holding 1.5s confirms and closes the menu).
+    // Menu Archive is immediate for an asleep lead.
     const archItem = await openRowArchive(page, 'reviewer');
-    await holdAction(page, archItem, 300);
-    await page.waitForTimeout(400);
-    assert.equal(await where(page, 'reviewer'), 'live', 'early release does not archive');
-    await holdAction(page, archItem, 1650);
-    await until(page, 'reviewer archived', async () => (await where(page, 'reviewer')) === 'arch');
+    assert.match(await archItem.getAttribute('aria-description'), /리뷰어.*하위 세션/);
+    await archItem.click();
+    await page.locator('#wstoasts .wstoast', { hasText: /리뷰어.*보관했습니다.*하위 세션/ }).waitFor();
+    assert.equal(await page.locator('dialog.ws-confirm[open]').count(), 0);
+    await waitUntil('reviewer archived', async () => (await where(page, 'reviewer')) === 'arch');
     assert.equal(await page.locator(`${DEVENV} .rfh[data-k="arch"]`).getAttribute("data-count"), '4', 'the archived count');
     await half(page, 'arch');
     await page.locator(POP + ' .rs[data-rid="reviewer"]').waitFor({state: 'visible'});
@@ -162,8 +143,10 @@ async function behaviour(browser) {
     const popRow = '.rfpop .rs[data-rid="reviewer"]';
     await page.locator(popRow).hover();
     await page.locator(popRow + ' .drarch.unarch').click();
-    await until(page, 'reviewer back', async () => (await where(page, 'reviewer')) === 'live');
-    await until(page, 'the popup drops the unarchived row', async () => !(await popRows(page)).includes('reviewer'));
+    await page.locator('#wstoasts .wstoast', { hasText: /리뷰어.*보관 해제했습니다/ }).waitFor();
+    assert.equal(await page.locator('dialog.ws-confirm[open]').count(), 0);
+    await waitUntil('reviewer back', async () => (await where(page, 'reviewer')) === 'live');
+    await waitUntil('the popup drops the unarchived row', async () => !(await popRows(page)).includes('reviewer'));
     assert.equal((await openState(page)).tab, 'arch', 'popup stays open on archived after unarchive');
     await page.keyboard.press('Escape');
     await popClosed(page, 'Escape closes the popup');
@@ -171,31 +154,28 @@ async function behaviour(browser) {
 
     // A 409 archive leaves the row put, says why, and is not retried.
     const busyArch = await openRowArchive(page, 'assettidy');
-    await holdAction(page, busyArch, 1650);
+    await busyArch.click();
     await page.locator('#wstoasts .wstoast', { hasText: '아직 세션 확인 중이라 보관할 수 없습니다' }).waitFor();
-    await page.waitForTimeout(1200);
     assert.equal(await where(page, 'assettidy'), 'live', 'a refused archive leaves the row in place');
     // A 500 archive (the holder refused to stop; the runner rolled back)
     // likewise leaves the row put with a short message, and no retry.
     const failArch = await openRowArchive(page, 'renderer');
-    await holdAction(page, failArch, 1650);
+    await failArch.click();
     await page.locator('#wstoasts .wstoast', { hasText: '세션을 멈추지 못해 보관하지 못했습니다' }).waitFor();
-    await page.waitForTimeout(1200);
     assert.equal(await where(page, 'renderer'), 'live', 'a failed archive leaves the row in place');
 
-    // Re-archive via menu hold, then unarchive from the popup row's button;
+    // Re-archive via the menu, then unarchive from the popup row's button;
     // a right-click on a popup row opens no row menu (it has no menu).
     const menuArch = await openRowArchive(page, 'reviewer');
-    await holdAction(page, menuArch, 1650);
-    await until(page, 'reviewer archived from the menu', async () => (await where(page, 'reviewer')) === 'arch');
+    await menuArch.click();
+    await waitUntil('reviewer archived from the menu', async () => (await where(page, 'reviewer')) === 'arch');
     await half(page, 'arch');
     await page.locator(popRow + ' .rl').click({ button: 'right' });
-    await page.waitForTimeout(150);
     assert.equal(await page.locator('.rpop.rmenu:not([hidden])').count(), 0, 'a popup row has no row menu');
     assert.equal(await page.locator(POP).count(), 1, 'the popup stays open after the right-click');
     await page.locator(popRow).hover();
     await page.locator(popRow + ' .drarch.unarch').click();
-    await until(page, 'reviewer unarchived from the popup', async () => (await where(page, 'reviewer')) === 'live');
+    await waitUntil('reviewer unarchived from the popup', async () => (await where(page, 'reviewer')) === 'live');
     await page.keyboard.press('Escape');
     await popClosed(page, 'Escape closes the popup');
     assert.deepEqual(errors, [], 'no page errors');
@@ -269,7 +249,10 @@ async function popup(browser) {
     await page.evaluate(() => { window.__swapTag = document.querySelector('#r-rail .rs[data-rid="bulklive"]'); });
     const star = await page.evaluate(async () => (await fetch('/rail/layout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ op: 'star', rid: 'mainlead' }) })).status);
     assert.equal(star, 200);
-    await until(page, 'a rail swap', async () => page.evaluate(() => { const n = document.querySelector('#r-rail .rs[data-rid="bulklive"]'); return !!n && n !== window.__swapTag; }));
+    await page.waitForFunction(() => {
+      const current = document.querySelector('#r-rail .rs[data-rid="bulklive"]');
+      return current && current !== window.__swapTag;
+    });
     assert.equal(await qin.inputValue(), '보관 기록', 'the query survives a swap');
     assert.ok(Math.abs((await list.evaluate((e) => e.scrollTop)) - top) <= 2, 'the scroll position survives a swap');
     assert.equal(await page.locator(POP).count(), 1, 'the popup survives a swap');
@@ -331,19 +314,19 @@ async function capture(browser) {
         await shoot('rail-default');
         await half(page, 'arch');
         await page.mouse.move(5, 999);
-        await page.waitForTimeout(150);
+        await page.locator(POP).waitFor();
         await shootPop('rail-archive-open');
         await page.locator('.rfpop .rs[data-rid="docaudit"]').hover();
-        await page.waitForTimeout(150);
+        await page.locator(POP).waitFor();
         await shootPop('row-unarchive');
         await half(page, 'del');
         await page.mouse.move(5, 999);
-        await page.waitForTimeout(150);
+        await page.locator(POP).waitFor();
         await shootPop('rail-stopped-open');
         await half(page, 'del');
         await half(page, 'arch', BULK);
         await page.mouse.move(5, 999);
-        await page.waitForTimeout(150);
+        await page.locator(POP).waitFor();
         await shootPop('rail-archive-long');
         await page.locator('.rfpop .rfq').fill('bulkarch3');
         await shootPop('rail-archive-search');
@@ -351,12 +334,10 @@ async function capture(browser) {
         await shootPop('rail-archive-nomatch');
         await page.keyboard.press('Escape');
         await page.locator(row('mainlead')).hover();
-        await page.waitForTimeout(150);
         await shoot('row-hover-archive-action');
         await page.mouse.move(5, 999);
         await page.locator(row('reviewer') + ' .rl').click({ button: 'right' });
         await page.locator('.rpop.rmenu .lmenu-setup:not([hidden])').waitFor();
-        await page.waitForTimeout(200);
         const a = await rail.boundingBox(), m = await page.locator('.rpop.rmenu').boundingBox();
         const x = Math.max(0, Math.min(a.x, m.x) - 8), y = Math.max(0, Math.min(a.y, m.y) - 8);
         const clip = { x, y, width: Math.max(a.x + a.width, m.x + m.width) + 8 - x, height: Math.min(1000, Math.max(a.y + a.height, m.y + m.height) + 8) - y };

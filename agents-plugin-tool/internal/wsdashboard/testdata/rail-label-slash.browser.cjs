@@ -3,6 +3,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { closeFixture, preview } = require('./rail-close-browser-helpers.cjs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
@@ -572,7 +573,15 @@ async function targets(page) {
 
 async function precedence(page, bar) {
   // The disposable sessions have no hosted process. Supply its DOM facts
-  // and cancel the real confirmation before it would issue a lifecycle POST.
+  // and intercept Archive so the same row can still be dragged to Delete.
+  const plan = { target: { id: 'sosterm', label: 'g/review', state: 'running' } };
+  const calls = await closeFixture(page, { sosterm: plan });
+  const hides = [];
+  await page.route('**/agents/sosterm/hide', async route => {
+    assert.equal(route.request().method(), 'POST');
+    hides.push(route.request().postDataJSON());
+    await route.fulfill({ json: { id: 'sosterm', hidden: true, can_control: true, lead: true } });
+  });
   await page.locator(row('sosterm')).evaluate(node => {
     document.documentElement.setAttribute('data-can-control', '1');
     document.documentElement.setAttribute('data-sysopen', '1');
@@ -580,15 +589,24 @@ async function precedence(page, bar) {
   });
   for (const k of ['arch', 'del']) {
     await drag(page, 'sosterm', bar + ' .rfh[data-k="' + k + '"]', async target => {
+      const hint = page.locator('.drhint[data-life="' + k + '"]');
+      await hint.waitFor();
+      assert.ok((await hint.innerText()).includes('g/review'));
       assert.ok(await target.evaluate((el, k) => el.classList.contains('d-rdrop-' + k), k));
       assert.equal(await page.locator('.rdkid').count(), 0);
     });
-    const confirm = page.locator('.d-rconf');
-    await confirm.waitFor();
-    assert.equal(await confirm.locator('.spctx').textContent(), 'g/review');
-    assert.equal(await confirm.locator('.d-rconf-danger').count(), Number(k === 'del'));
-    await confirm.locator('.d-rconf-btn').first().click();
-    await confirm.waitFor({ state: 'hidden' });
+    if (k === 'arch') {
+      const toast = await page.evaluate(() => wsT('js.rail.archive.success', 'g/review'));
+      await page.locator('.wstoast', { hasText: toast }).waitFor();
+      assert.deepEqual(hides, [{}]);
+      assert.deepEqual(calls, []);
+      assert.equal(await page.locator('dialog.ws-confirm[open]').count(), 0);
+    } else {
+      const dialog = await preview(page, plan);
+      await dialog.locator('.pbtn:not(.danger)').click();
+      await dialog.waitFor({ state: 'detached' });
+      assert.deepEqual(calls, ['sosterm/close-preview']);
+    }
   }
   await addWorkspace(page);
   await page.evaluate(() => {

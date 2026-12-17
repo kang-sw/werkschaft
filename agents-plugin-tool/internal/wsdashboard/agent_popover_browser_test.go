@@ -27,7 +27,7 @@ import (
 // its reload persistence, the panel's default width and its persisted
 // left-edge resize, the group order (lead, running, ended, background,
 // peers), a row's recent output and its full output action, expand-all, the
-// two-step stop, the reply-id copy, the narrow fit, the board tab hiding the island with the
+// permanent close action, the reply-id copy, the narrow fit, the board tab hiding the island with the
 // conversation cell in the one-column layout, the muted zero-running badge
 // (including a non-live page retained for a draft), and that every row the
 // agents region renders is inside the full view. WS_AGPOP_SHOTS=<dir> saves
@@ -97,7 +97,7 @@ func TestAgentBadgePopoverBrowser(t *testing.T) {
 	}
 	snap.Agents[3].Harness = "claude"
 	// A running hosted worker without a session page: its card carries the
-	// copy and the two-step stop, and its summary toggles its batches.
+	// copy and the permanent close action, and its summary toggles its batches.
 	snap.Agents[1].ReplyID = "csschild"
 	f.d.snapshots.SetLive(f.dir, "livesession", snap)
 	f.d.broker.wake(liveDep("livesession"))
@@ -148,7 +148,7 @@ func TestAgentBadgePopoverBrowser(t *testing.T) {
 		t.Fatalf("fixture rendered %v, want the lead, seven agents and a peer", rows)
 	}
 	want, _ := json.Marshal(rows)
-	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, node, "testdata/agent-popover.browser.cjs")
 	cmd.Env = append(os.Environ(), "AGPOP_BASE="+f.base, "AGPOP_UPDATES="+updates.URL, "AGPOP_ROWS="+string(want), "AGPOP_SHOTS="+os.Getenv("WS_AGPOP_SHOTS"))

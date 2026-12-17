@@ -227,21 +227,36 @@
     var stop = actBtn("stop", "", wsT("js.lead.stop"), true), restart = actBtn("reload", "", wsT("js.lead.restart"));
     // archive hides the session from the rail (no process, mail held until
     // unarchive); on an archived session it is unarchive (back to asleep).
-    var archive = actBtn("archive", "", wsT("js.lead.archive"), true), archT = archive.b.lastChild.firstChild;
-    var close = actBtn("power", " danger", wsT("js.lead.close"), true);
+    var archive = actBtn("archive", "", wsT("js.lead.archive")), archT = archive.b.lastChild.firstChild;
+    var close = actBtn("power", " danger", wsT("js.rail.close.accept"));
     function holdHintNote(base) { return base + " · " + wsT("js.hold.hint"); }
     function canClickStop(st) { return st && st.safe_stop && !stopNeedsHold.has(P.rid); }
     function drawStopNote(st) {
       if (!st || !st.process) { stop.note.textContent = wsT("js.lead.stopped"); return; }
       stop.note.textContent = canClickStop(st) ? wsT("js.lead.stop.note") : holdHintNote(wsT("js.lead.stop.note"));
     }
-    function drawArchiveNote(st) {
-      archive.note.textContent = st && st.hidden ? wsT("js.lead.unarchive.note") : holdHintNote(wsT("js.lead.archive.note"));
-    }
-    function drawCloseNote() {
-      close.note.textContent = holdHintNote(wsT("js.lead.close.note"));
-    }
-    drawCloseNote();
+    P.syncArchive = function () {
+      var st = state();
+      if (!st) return;
+      var target = railArchiveTarget(P.rid, st, inRow), hidden = !target.child && !!st.hidden;
+      var note = target.reason ? wsT(target.reason) : wsT(hidden ? "js.lead.unarchive.note" : "js.lead.archive.note", target.name);
+      archive.b.disabled = !!target.reason || P.busy || !st.can_control || leadGone(st) || st.id !== P.rid ||
+        target.busy || !!subagentClosing[P.rid] || leadActions.has(P.rid);
+      if (archive.b.title !== note) {
+        archive.b.setAttribute("aria-description", note);
+        archive.b.title = note;
+      }
+      archive.b.classList.toggle("archive-child", target.child);
+      if (archive.b.getAttribute("data-hidden") !== String(hidden)) {
+        archive.b.setAttribute("data-hidden", String(hidden));
+        archive.b.replaceChild(gIcon(hidden ? "archive-restore" : "archive"), archive.b.firstChild);
+        archT.textContent = wsT(hidden ? "js.lead.unarchive" : "js.lead.archive");
+        archive.b.setAttribute("aria-label", archT.textContent);
+      }
+      setText(archive.note, note);
+      setText(close.note, wsT("js.lead.close.note", target.name));
+      close.b.disabled = P.busy || !!subagentClosing[P.rid] || leadActions.has(P.rid);
+    };
     // state is the session's last read state.
     function state() { return inRow ? P.st : lead.st; }
     // bgTasks is the background task count of the last read state.
@@ -337,7 +352,7 @@
           else toast(wsT("js.hold.hint"));
           return;
         }
-        var msg = action === "hide" || action === "unhide" ? archErr(action, st, s) : leadErr(st, s);
+        var msg = leadErr(st, s);
         // A daemon without the selection route changed nothing; its support
         // is read again, and nothing is resent on the legacy route.
         var refused = (action === "settings/permission" || action === "settings/dashboard-control") && permRefused(st);
@@ -409,11 +424,11 @@
       railPopClose(false);
       var gen = P.gen;
       if (message) {
-        if (!(await window.wsConfirm(message, { opener: opener, accept: action === "close" ? wsT("js.lead.close") : undefined }))) return;
+        if (!(await window.wsConfirm(message, { opener: opener }))) return;
         st = state();
         if (P.gen !== gen || P.rid !== target || rid !== page || !opener.isConnected ||
             leadGone(st) || !st.can_control || bgTasks() > n || (action === "stop" && !st.process) ||
-            (action === "close" && st.is_child) || (action === "auth-refresh" && !authStale(st)) ||
+            (action === "auth-refresh" && !authStale(st)) ||
             (action === "restart" && (!Array.isArray(st.mcp_broken) || !st.mcp_broken.length || authStale(st)))) return;
         if (action === "auth-refresh" && body) {
           var q = authBusy(st);
@@ -461,26 +476,23 @@
         act("stop", held ? {} : { safe_only: true });
       }
     });
-    var archiveHold = bindHold(archive, drawArchiveNote, {
-      shouldHold: function () { var st = state(); return !(st && st.hidden); },
-      canStart: function () { return canActOn(archive.b); },
-      onConfirm: function () {
-        var st = state();
-        if (!canActOn(archive.b)) return;
-        railPopClose(false);
-        act(st && st.hidden ? "unhide" : "hide", {});
-      }
+    archive.b.addEventListener("click", function () {
+      if (!canActOn(archive.b, function (st) { return st.id === P.rid && st.lead && !st.is_child; })) return;
+      var target = railArchiveTarget(P.rid, state(), inRow);
+      if (target.reason || target.busy || archive.b.getAttribute("data-hidden") !== String(!!state().hidden)) { P.syncArchive(); return; }
+      railPopClose(true);
+      railToggleArchive(target.dm, target.name);
     });
-    var closeHold = bindHold(close, drawCloseNote, {
-      shouldHold: function () { return true; },
-      canStart: function () { return canActOn(close.b); },
-      onConfirm: function () {
-        var st = state(), target = P.rid;
-        if (!canActOn(close.b)) return;
-        railPopClose(false);
-        if (st && st.is_child) subagentCloseDirect(target, close.b);
-        else act("close", {});
-      }
+    close.b.addEventListener("click", function () {
+      if (!canActOn(close.b)) return;
+      var target = P.rid, opener = railPopBtn();
+      railPopClose(false);
+      var gen = P.gen;
+      requestRailClose(target, opener, function (id) {
+        var st = state();
+        return P.gen === gen && P.rid === id && (inRow || rid === id) && !P.busy &&
+          !leadGone(st) && !!st.can_control;
+      });
     });
     convSw.addEventListener("click", function () {
       var st = state();
@@ -763,22 +775,10 @@
       var stale = authStale(st);
       restart.b.hidden = !broken.length && !stale;
       restart.b.disabled = P.busy;
-      archive.b.hidden = !!st.is_child;
-      archive.b.disabled = P.busy;
-      if (archive.b.getAttribute("data-hidden") !== String(!!st.hidden)) {
-        archive.b.setAttribute("data-hidden", String(!!st.hidden));
-        archive.b.replaceChild(gIcon(st.hidden ? "archive-restore" : "archive"), archive.b.firstChild);
-        archT.textContent = wsT(st.hidden ? "js.lead.unarchive" : "js.lead.archive");
-        archiveHold.sync();
-      }
-      if (archive.b.getAttribute("data-hold-state") !== "ready") drawArchiveNote(st);
-      if (archive.b.disabled || archive.b.hidden) archiveHold.cancel();
+      P.syncArchive();
       restart.note.textContent = stale
         ? wsT(st.auth_refresh_queued ? "js.lead.restart.auth_queued" : authBusy(st) ? "js.lead.restart.auth_busy" : "js.lead.restart.auth_note")
         : broken.length ? wsT("js.lead.restart.note", broken.join(", ")) : "";
-      close.b.disabled = P.busy || subagentClosing[P.rid] === "closed";
-      if (close.b.getAttribute("data-hold-state") !== "ready") drawCloseNote();
-      if (close.b.disabled) closeHold.cancel();
       err.textContent = text;
       err.hidden = !text;
     };
@@ -795,10 +795,8 @@
       extChatListSig = "";
       extChatRows = [];
       if (extChatList.children.length) extChatList.textContent = "";
-      if (inRow) {
-        P.rid = id;
-        P.st = null;
-      }
+      P.rid = inRow ? id : rid;
+      if (inRow) P.st = null;
       if (hero) hero.reset();
       P.draw();
       var redraw = function () { if (P.live(gen)) { P.draw(); railPopPlace(); } };
@@ -879,8 +877,6 @@
       rows.picker?.close();
       if (hireCard) hireCard.close();
       stopHold.cancel();
-      archiveHold.cancel();
-      closeHold.cancel();
       convStopHold.cancel();
       extChatStopHold.cancel();
       permFullDrop();

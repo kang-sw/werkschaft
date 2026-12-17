@@ -480,14 +480,6 @@
       wt: attr(up(row, "rwt"), "data-g") || ""
     };
   }
-  function rowRisks(dm) {
-    var out = [];
-    if (!dm) return out;
-    if (dm.hasProcess) out.push("proc");
-    if (dm.hasKids) out.push("kids");
-    if (dm.hasBg) out.push("bg");
-    return out;
-  }
   function lifecycleEligibility(dm, canControl) {
     if (!dm) return { eligible: false, refusal: "unknown" };
     if (dm.child) return { eligible: false, refusal: "child_life" };
@@ -559,19 +551,19 @@
     var enc = encodeURIComponent(dm.rid);
     if (target.section === "arch") {
       if (dm.section === "del") {
-        return { action: "reopen-archive", rid: dm.rid, url: "/agents/" + enc + "/reopen", body: { hidden: true }, targetSection: "arch", risks: [] };
+        return { action: "reopen-archive", rid: dm.rid, url: "/agents/" + enc + "/reopen", body: { hidden: true }, targetSection: "arch" };
       }
-      return { action: "archive", rid: dm.rid, url: "/agents/" + enc + "/hide", body: {}, targetSection: "arch", risks: rowRisks(dm) };
+      return { action: "archive", rid: dm.rid, url: "/agents/" + enc + "/hide", body: {}, targetSection: "arch" };
     }
     if (target.section === "del") {
-      return { action: "delete", rid: dm.rid, url: "/agents/" + enc + "/close", body: {}, targetSection: "del", risks: rowRisks(dm) };
+      return { action: "delete", rid: dm.rid, targetSection: "del" };
     }
     if (target.section === "active") {
       var rp = restoreOp(dm, target.targetRow, target.frac, opts.activeRows);
       if (dm.section === "arch") {
-        return { action: "unarchive", rid: dm.rid, url: "/agents/" + enc + "/unhide", body: {}, targetSection: "active", risks: [], restore: rp };
+        return { action: "unarchive", rid: dm.rid, url: "/agents/" + enc + "/unhide", body: {}, targetSection: "active", restore: rp };
       }
-      return { action: "reopen-active", rid: dm.rid, url: "/agents/" + enc + "/reopen", body: { hidden: false }, targetSection: "active", risks: [], restore: rp };
+      return { action: "reopen-active", rid: dm.rid, url: "/agents/" + enc + "/reopen", body: { hidden: false }, targetSection: "active", restore: rp };
     }
     return { refusal: "unknown" };
   }
@@ -1631,7 +1623,6 @@
     activeTopRows: activeTopRows,
     rowSection: rowSection,
     rowMeta: rowMeta,
-    rowRisks: rowRisks,
     lifecycleEligibility: lifecycleEligibility,
     restoreOp: restoreOp,
     lifecycleDrop: lifecycleDrop,

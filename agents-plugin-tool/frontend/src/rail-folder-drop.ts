@@ -2,6 +2,7 @@
 // Runs in forwarder mode inside framed session documents and in drop-zone host
 // mode in top-level documents that hold #rail and pass Desktop capability gates.
 
+import { installRailClose } from "./lib/rail-close.ts";
 import { mountLabelFolders } from "./lib/rail-label-view.ts";
 
 export const MAX_DROP_PATHS = 100;
@@ -1005,6 +1006,7 @@ export function mount(
 }
 
 if (typeof document !== "undefined" && typeof window !== "undefined") {
+  installRailClose(window);
   mountLabelFolders(document, window);
   mount(document, window);
 }

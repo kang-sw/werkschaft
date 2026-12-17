@@ -85,7 +85,6 @@ raf	internal/wsdashboard/assets/dashboard-locks-view.js	lkFlingFrame	debt	Existi
 raf	internal/wsdashboard/assets/dashboard-locks-view.js	lkFlingStart	debt	Existing frame acquisition in lkFlingStart	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-locks-view.js	lkSchedule	debt	Existing frame acquisition in lkSchedule	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-rail-interactions.js	rdOverAt	debt	Existing frame acquisition in rdOverAt (the body of rdOver)	migrate this component to the document scheduler in follow-up work
-raf	internal/wsdashboard/assets/dashboard-rail-popover-actions.js	rpConfMake.P.focus	debt	Existing frame acquisition in rpConfMake.P.focus	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-rail-popover-actions.js	rpFoldMake.P.focus	debt	Existing frame acquisition in rpFoldMake.P.focus	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-rail.js	railBarQueue	debt	Existing frame acquisition in railBarQueue	migrate this component to the document scheduler in follow-up work
 raf	internal/wsdashboard/assets/dashboard-rail.js	railMarks	debt	Existing frame acquisition in railMarks	migrate this component to the document scheduler in follow-up work
