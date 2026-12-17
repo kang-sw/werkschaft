@@ -211,7 +211,11 @@
 
   // ---- the project's bare sizes
   function harnessNames(view) {
-    return M.layout(view).terms.filter(function (id) { return id.indexOf("h:") === 0; }).map(function (id) { return id.slice(2); });
+    return M.layout(view).terms.filter(function (id) { return id.indexOf("h:") === 0 && id.slice(2) !== "pi"; }).map(function (id) { return id.slice(2); });
+  }
+  function legacyPiToken(pointer) {
+    const token = String(pointer || "");
+    return token === "pi.*" || M.SIZES.some(function (size) { return token === "pi." + size; }) ? token : "";
   }
   function bareOptions(host, select, size) {
     const view = host.S.view;
@@ -264,7 +268,9 @@
       select.setAttribute("aria-label", tr("js.settings.tier_routing.bare.target", b.size));
       bareOptions(host, select, b.size);
       if (b.pointer && !Array.from(select.options).some(function (o) { return o.value === b.pointer; })) {
-        const o = el("option", "", bundleOptionText(b));
+        const legacy = legacyPiToken(b.pointer);
+        const label = legacy ? tr("js.settings.tier_routing.retired_pi") + " (" + legacy + ")" : bundleOptionText(b);
+        const o = el("option", "", label);
         o.value = b.pointer;
         select.append(o);
       }
