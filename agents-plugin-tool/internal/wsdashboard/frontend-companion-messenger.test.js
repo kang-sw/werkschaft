@@ -40,6 +40,11 @@ function makeFakeElement(tag, doc) {
         names.forEach(n => cur.delete(n));
         el.className = [...cur].join(" ");
       },
+      toggle(name, on) {
+        const enabled = on ?? !this.contains(name);
+        if (enabled) this.add(name); else this.remove(name);
+        return enabled;
+      },
       contains(n) { return el.className.split(/\s+/).includes(n); }
     },
     ownerDocument: doc,
@@ -71,6 +76,9 @@ function makeFakeElement(tag, doc) {
           this.listeners[type] = (this.listeners[type] || []).filter(f => f !== fn);
         });
       }
+    },
+    removeEventListener(type, fn) {
+      this.listeners[type] = (this.listeners[type] || []).filter(listener => listener !== fn);
     },
     dispatchEvent(event) {
       for (const fn of [...(this.listeners[event.type] || [])]) fn(event);
@@ -1644,7 +1652,7 @@ test('queued compact shown and focus messages cannot revive a closed messenger',
 const settleMessenger = () => new Promise(resolve => setImmediate(resolve));
 
 function lifecycleHarness({ iframe = true, confirm, state = {}, request, agents } = {}) {
-  const listeners = {}, timers = new Map(), posted = [], calls = [];
+  const listeners = {}, timers = new Map(), posted = [], calls = [], vibrations = [];
   let nextTimer = 0, nextRid = "brain-one";
   const doc = {
     documentElement: { getAttribute: () => agents ?? null },
@@ -1658,6 +1666,11 @@ function lifecycleHarness({ iframe = true, confirm, state = {}, request, agents 
     addEventListener() {}
   };
   doc.body = makeFakeElement("body", doc);
+  doc.body.appendChild = child => {
+    doc.body.append(child);
+    child.remove = () => { doc.body.children = doc.body.children.filter(el => el !== child); };
+    return child;
+  };
   const response = (data, status = 200) => ({ ok: status < 400, status, json: async () => data });
   const { M, context } = loadCompanionWithMessenger({
     document: doc,
@@ -1665,12 +1678,15 @@ function lifecycleHarness({ iframe = true, confirm, state = {}, request, agents 
     clearTimeout(id) { timers.delete(id); },
     window: {
       location: { origin: "http://localhost:1234" }, wsConfirm: confirm,
+      navigator: { vibrate: ms => vibrations.push(ms) },
+      wsT: key => key === "js.interrupt.hold.reject" ? "Localized interrupt warning" : key,
       addEventListener(type, fn, options) {
         (listeners[type] ||= []).push(fn);
         options?.signal?.addEventListener("abort", () => { listeners[type] = listeners[type].filter(f => f !== fn); });
       }
     }
   });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "hold-confirm.js"), "utf8"), context);
   M.mount({ document: doc, openSettings() {}, fetch: async (url, init) => {
     calls.push({ url, init });
     const custom = request && await request(url, init, response);
@@ -1687,8 +1703,24 @@ function lifecycleHarness({ iframe = true, confirm, state = {}, request, agents 
   const frame = () => find("ws-cm-brain-wrap").children.find(el => !el.removed);
   const dispatch = (type, data) => (listeners[type] || []).forEach(fn => fn(data));
   const message = (data, extra = {}) => dispatch("message", { origin: "http://localhost:1234", source: frame()?.contentWindow, data: { rid: nextRid, ...data }, ...extra });
-  return { M, context, timers, calls, posted, popup, find, button, frame, message, dispatch,
-    click: name => button(name).dispatchEvent({ type: "click" }),
+  const interrupt = button("interrupt-brain");
+  Object.defineProperty(interrupt, "isConnected", { get: () => !popup.removed && popup.contains(interrupt) });
+  const click = name => button(name).dispatchEvent({ type: "click", preventDefault() {}, stopPropagation() {} });
+  const start = () => interrupt.dispatchEvent({ type: "keydown", key: "Enter", preventDefault() {} });
+  const release = () => {
+    dispatch("keyup", { key: "Enter", preventDefault() {} });
+    click("interrupt-brain");
+  };
+  return { M, context, timers, calls, posted, popup, find, button, frame, message, dispatch, click,
+    start, release, vibrations, badge: () => doc.body.querySelector(".d-hold-reject-badge"),
+    holdInterrupt() {
+      const before = [calls.length, posted.length];
+      start();
+      this.fireTimer(500);
+      assert.equal(interrupt.getAttribute("data-hold-state"), "ready");
+      assert.deepEqual([calls.length, posted.length], before);
+      release();
+    },
     setRid: rid => { nextRid = rid; },
     fireTimer(ms) { const [id, timer] = [...timers].find(([, v]) => v.ms === ms) || []; assert.ok(timer, `timer ${ms}`); timers.delete(id); timer.fn(); }
   };
@@ -1730,12 +1762,38 @@ test("Messenger process badge stays separate from persona presence and gates eve
   assert.equal(h.timers.size, 0);
 });
 
+test("Messenger rejects a tap, cancels on close and destroys active holds with or without a frame", async () => {
+  for (const iframe of [true, false]) {
+    const h = lifecycleHarness({ iframe });
+    h.M.open(); await settleMessenger();
+    const btn = h.button("interrupt-brain");
+    h.click("interrupt-brain");
+    h.start(); h.release();
+    assert.equal(h.badge().textContent, "Localized interrupt warning");
+    assert.equal(btn.classList.contains("d-hold-rejected"), true);
+    assert.deepEqual(h.vibrations, [40]);
+    h.M.close();
+    assert.equal(h.badge(), null);
+    assert.equal(h.timers.size, 0);
+    h.M.open(); await settleMessenger();
+    h.start();
+    assert.equal(btn.getAttribute("data-hold-state"), "holding");
+    h.M.dispose();
+    assert.equal(btn.getAttribute("data-hold-state"), null);
+    assert.equal(h.timers.size, 0);
+    assert.equal(h.calls.some(c => c.url.endsWith("/interrupt")), false);
+    assert.equal(h.posted.some(p => p.payload.wsCompanionCompact === "interrupt"), false);
+  }
+});
+
 test("Messenger delegates Interrupt, validates source/origin/rid, and clears bounded busy state on result, idle, timeout and dispose", async () => {
   const h = lifecycleHarness(); h.M.open(); await settleMessenger();
   const running = { wsCompanionCompact: "agent-state", status: "running", process: true, running: true, canControl: true };
   assert.equal(h.timers.size, 0, "no idle timers");
-  h.click("interrupt-brain");
+  h.holdInterrupt();
   assert.equal(h.button("stop-brain").disabled, true);
+  h.start(); h.release();
+  assert.equal(h.posted.filter(p => p.payload.wsCompanionCompact === "interrupt").length, 1);
   assert.deepEqual(JSON.parse(JSON.stringify(h.posted.at(-1))), { payload: { wsCompanionCompact: "interrupt" }, origin: "http://localhost:1234" });
   for (const extra of [{ origin: "https://other" }, { source: {} }, { data: { wsCompanionCompact: "interrupt-result", rid: "old", ok: true } }]) {
     h.message({ wsCompanionCompact: "interrupt-result", ok: true }, extra);
@@ -1744,25 +1802,29 @@ test("Messenger delegates Interrupt, validates source/origin/rid, and clears bou
   h.message({ wsCompanionCompact: "interrupt-result", ok: true, pending: true });
   assert.equal(h.button("interrupt-brain").disabled, false);
   assert.equal(h.timers.size, 0);
-  h.click("interrupt-brain");
+  h.holdInterrupt();
   h.message({ ...running, status: "idle", running: false });
   assert.equal(h.button("close-brain").disabled, false);
   assert.equal(h.timers.size, 0);
-  h.message(running); h.click("interrupt-brain");
+  h.message(running); h.holdInterrupt();
   h.message({ wsCompanionCompact: "interrupt-result", ok: false, error: "Interrupt refused" });
   assert.equal(h.find("ws-cm-action-error").textContent, "Interrupt refused");
-  h.click("interrupt-brain"); h.fireTimer(10000);
+  h.holdInterrupt(); h.fireTimer(10000);
   assert.equal(h.button("interrupt-brain").disabled, false);
   assert.match(h.find("ws-cm-action-error").textContent, /did not respond/);
   await settleMessenger();
-  h.click("interrupt-brain"); h.M.dispose();
+  h.holdInterrupt(); h.M.dispose();
   assert.equal(h.timers.size, 0);
   assert.equal(h.calls.some(c => c.url.endsWith("/interrupt")), false);
 });
 
 test("Messenger no-frame Interrupt fallback uses agent route; Stop retains the iframe and history", async () => {
   const fallback = lifecycleHarness({ iframe: false }); fallback.M.open(); await settleMessenger();
-  fallback.click("interrupt-brain"); await settleMessenger();
+  fallback.holdInterrupt();
+  assert.equal(fallback.button("interrupt-brain").disabled, true);
+  fallback.start(); fallback.release();
+  assert.equal(fallback.calls.filter(c => c.url.endsWith("/interrupt")).length, 1);
+  await settleMessenger();
   const call = fallback.calls.find(c => c.url === "/agents/brain-one/interrupt");
   assert.equal(call.init.body, "{}"); assert.equal(call.init.method, "POST");
   assert.equal(fallback.button("close-brain").disabled, false);
@@ -1881,7 +1943,7 @@ test("Messenger clears transport failures without removing chat or retaining a t
   assert.equal(frame.removed, undefined); assert.equal(h.button("stop-brain").disabled, false);
   assert.match(h.find("ws-cm-action-error").textContent, /Could not update/);
   frame.contentWindow.postMessage = () => { throw new Error("navigated"); };
-  h.click("interrupt-brain"); await settleMessenger();
+  h.holdInterrupt(); await settleMessenger();
   assert.equal(h.button("interrupt-brain").disabled, false); assert.equal(h.timers.size, 0);
   h.M.dispose();
 });
