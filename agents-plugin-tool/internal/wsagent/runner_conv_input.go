@@ -65,6 +65,17 @@ func (c *conv) mailChanged() {
 	if err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: mailbox: %v\n", rec.ReplyID, err)
 	}
+	// A successful empty drain proves a transient peek failure or stale watch
+	// signal no longer represents pending worker mail. Revalidate a hold the
+	// failed peek or signal published so a resident parent can settle again.
+	if err == nil && len(mail) == 0 && !rec.Lead {
+		c.mu.Lock()
+		refresh := c.holding || c.pendingDuringTurn
+		c.mu.Unlock()
+		if refresh && c.refreshHolding() {
+			c.watched()
+		}
+	}
 	if len(mail) > 0 {
 		c.stopIdleCompactionNudgeTimer()
 	}

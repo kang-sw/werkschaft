@@ -339,3 +339,180 @@ func TestHoldingCompactionSelfTurnDone(t *testing.T) {
 		})
 	}
 }
+
+func newHoldingGrandchild(t *testing.T, mail LeadMail) (*Runner, *conv, *conv, *conv) {
+	t.Helper()
+	r, parent, child, _ := newHoldingPair(t, mail)
+	childRef := ParentRef{Kind: ParentConversation, ReplyID: child.rec.ReplyID}
+	grandchild := &conv{
+		r:     r,
+		rec:   Record{ReplyID: "grand-1", WSKey: "grand-key", Root: r.opts.Dir, Parent: &childRef},
+		mailC: make(chan struct{}, 1),
+	}
+	r.convs[grandchild.rec.ReplyID] = grandchild
+	r.indexChildLocked(grandchild.rec)
+	return r, parent, child, grandchild
+}
+
+type drainErrMail struct {
+	*guardedPeekMail
+	drainErr error
+}
+
+func (m *drainErrMail) Drain(root, key string, relation func(string) string) ([]ClaimedMail, error) {
+	if m.drainErr != nil {
+		return nil, m.drainErr
+	}
+	return m.guardedPeekMail.Drain(root, key, relation)
+}
+
+func TestHoldingCompactionMailDrainRevalidates(t *testing.T) {
+	failPeek := func(mail *guardedPeekMail, fail bool) {
+		mail.mu.Lock()
+		defer mail.mu.Unlock()
+		if !fail {
+			mail.peekHook = nil
+			return
+		}
+		mail.peekHook = func(string, string) (bool, []string, error) {
+			return true, nil, errors.New("peek failed")
+		}
+	}
+	consumeMailSignal := func(t *testing.T, k *conv) {
+		t.Helper()
+		if len(k.mailC) != 1 {
+			t.Fatalf("mail signal len=%d, want 1", len(k.mailC))
+		}
+		<-k.mailC
+		k.mailChanged()
+	}
+
+	t.Run("advisory pendingDuringTurn clears after empty drain", func(t *testing.T) {
+		mail := newGuardedPeekMail()
+		_, parent, child, kid := newHoldingGrandchild(t, mail)
+		kid.turn = true
+		kid.compactInternalTurn = true
+		failPeek(mail, true)
+		kid.signalMail()
+		kid.refreshHolding()
+		kid.mu.Lock()
+		pending := kid.pendingDuringTurn
+		kid.mu.Unlock()
+		if !pending {
+			t.Fatal("peek failure did not publish pendingDuringTurn")
+		}
+		child.refreshHolding()
+		requireHoldingState(t, "child while advisory pending", child, true, false)
+		parent.refreshHolding()
+		requireHoldingState(t, "parent while advisory pending", parent, true, false)
+		if len(kid.mailC) != 1 {
+			t.Fatalf("peek failure consumed original mail signal: len=%d", len(kid.mailC))
+		}
+
+		failPeek(mail, false)
+		consumeMailSignal(t, kid)
+		kid.mu.Lock()
+		pending = kid.pendingDuringTurn
+		kid.mu.Unlock()
+		if pending {
+			t.Fatal("empty successful drain left stale pendingDuringTurn")
+		}
+		child.refreshHolding()
+		if child.holding {
+			t.Fatal("child still holds after advisory mail revalidated, losing TurnDone")
+		}
+		parent.refreshHolding()
+		requireHoldingState(t, "parent after advisory revalidated", parent, false, false)
+	})
+
+	t.Run("idle stale holding clears and notifies", func(t *testing.T) {
+		mail := newGuardedPeekMail()
+		r, _, child, kid := newHoldingGrandchild(t, mail)
+		failPeek(mail, true)
+		kid.signalMail()
+		kid.refreshHolding()
+		requireHoldingState(t, "idle kid after peek failure", kid, true, false)
+		child.refreshHolding()
+		requireHoldingState(t, "child with stale idle hold", child, true, false)
+		if len(kid.mailC) != 1 {
+			t.Fatalf("peek failure consumed original mail signal: len=%d", len(kid.mailC))
+		}
+
+		var emitted []State
+		stop := r.Watch(func(st State) { emitted = append(emitted, st) })
+		defer stop()
+		failPeek(mail, false)
+		consumeMailSignal(t, kid)
+		requireHoldingState(t, "idle kid after empty drain", kid, false, false)
+		child.refreshHolding()
+		requireHoldingState(t, "child after idle hold cleared", child, false, false)
+		if len(emitted) != 1 || emitted[0].ID != kid.rec.ReplyID || emitted[0].Holding {
+			t.Fatalf("watched emissions = %+v, want one cleared state for %s", emitted, kid.rec.ReplyID)
+		}
+	})
+
+	t.Run("drain error retains hold", func(t *testing.T) {
+		mail := &drainErrMail{guardedPeekMail: newGuardedPeekMail(), drainErr: errors.New("drain failed")}
+		_, _, child, kid := newHoldingGrandchild(t, mail)
+		kid.turn = true
+		kid.compactInternalTurn = true
+		failPeek(mail.guardedPeekMail, true)
+		kid.signalMail()
+		kid.refreshHolding()
+		child.refreshHolding()
+		requireHoldingState(t, "child before failed drain", child, true, false)
+
+		failPeek(mail.guardedPeekMail, false)
+		consumeMailSignal(t, kid)
+		kid.mu.Lock()
+		pending := kid.pendingDuringTurn
+		kid.mu.Unlock()
+		if !pending {
+			t.Fatal("failed drain cleared pendingDuringTurn")
+		}
+		child.refreshHolding()
+		requireHoldingState(t, "child after failed drain", child, true, false)
+	})
+
+	t.Run("real pending work stays held", func(t *testing.T) {
+		mail := newGuardedPeekMail()
+		_, _, child, kid := newHoldingGrandchild(t, mail)
+		kid.bgTasks = 1
+		failPeek(mail, true)
+		kid.signalMail()
+		kid.refreshHolding()
+		requireHoldingState(t, "kid with bg work and peek failure", kid, true, false)
+		child.refreshHolding()
+		requireHoldingState(t, "child with kid bg work", child, true, false)
+
+		failPeek(mail, false)
+		consumeMailSignal(t, kid)
+		requireHoldingState(t, "kid with bg work after drain", kid, true, true)
+		child.refreshHolding()
+		requireHoldingState(t, "child with kid bg work after drain", child, true, false)
+	})
+
+	t.Run("lead skips derived refresh", func(t *testing.T) {
+		mail := newGuardedPeekMail()
+		r, parent, _, _ := newHoldingGrandchild(t, mail)
+		leadRef := ParentRef{Kind: ParentConversation, ReplyID: parent.rec.ReplyID}
+		lead := &conv{
+			r:       r,
+			rec:     Record{ReplyID: "lead-hosted", WSKey: "lead-key", Root: r.opts.Dir, Lead: true, Parent: &leadRef},
+			mailC:   make(chan struct{}, 1),
+			holding: true,
+		}
+		r.convs[lead.rec.ReplyID] = lead
+		var emitted []State
+		stop := r.Watch(func(st State) { emitted = append(emitted, st) })
+		defer stop()
+		lead.signalMail()
+		consumeMailSignal(t, lead)
+		if !lead.holding {
+			t.Fatal("lead was refreshed by empty worker drain")
+		}
+		if len(emitted) != 0 {
+			t.Fatalf("lead emitted watched states: %+v", emitted)
+		}
+	})
+}
