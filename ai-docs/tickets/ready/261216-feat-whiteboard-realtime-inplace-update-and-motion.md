@@ -112,6 +112,15 @@ Preserve bounded coalescing and guaranteed release on selection collapse, compos
 
 Verify isolated unit and focused browser cases for live WebSocket topic/panel updates during selections, same-item versus sibling edits, IME, note/draft conflicts, collapse/release, latest-revision flush, and no-selection behavior. Assert node identity, exact draft/selection text and no unbounded pending growth. Do not add motion in this phase.
 
+### Result (149d97be85) - 2026-12-17
+
+The keyed patcher retains the affected interaction and coalesces its latest revision. Frame and host selections, composition, open notes and drafts share protection with eviction and frame-cap checks. A changed or settled draft requires explicit Copy or Discard. The item anchor stays unique until settlement. Metadata no longer rebinds hydrated history.
+
+- Verification from `agents-plugin-tool/` exited 0. `npm run --prefix frontend typecheck` and `node --test frontend/src/board-json/*.test.ts internal/wsdashboard/testdata/{board-home-ack,board-anchor,board-stub,board-scroll-update-boundary,frame-cap,session-reset-retention,board-virtualize,wbupdate-virtualstore-perf}.test.cjs` passed with 262 tests, zero skips and zero warnings. `node frontend/build.mjs --install` built 88 bundles with one existing remote-chat.mjs size warning.
+- `go test -v -tags browser -count=1 -timeout 25m -run '^(TestBoardJSONRichBrowser|TestBoardJSONLiveBrowser|TestBoardJSONPatcherBrowser|TestSelectionCaptureBrowser)$' ./internal/wsdashboard` passed with no skips or warnings on the isolated dashboard at 149d97be85. Rich logged 54 fixture HTTP errors across ancillary routes and one topic request, no page error. Host and panel selections survived five updates with one pending topic and one release. Both transports showed one composition commit retry, no submissions and zero held/release reads. The deep-link fixture waits for quiet navigation including IDLE, then asserts zero metadata layout reads. Panel version baseline was one counted fallback.
+- Visual evidence in `/var/folders/qz/mxbhy9fs5zq_ymx5vr1_ztv80000gn/T/wb-realtime-kugjkhr0/board-{host-selection,panel-selection,korean-ime,conflict,copy-denied,copy-applied}.png`. The test server uses worktree assets without a shared daemon swap.
+- omitted: Integrated package parity, static checks, composite gate and independent review run after all four phases.
+
 ### Phase 2: Immediate keyed updates and reduced legacy replacement
 
 Depends on Phase 1's landed protection contract. Apply non-protected logs, replies, items, answers, and headers on arrival through the existing keyed patcher, without waiting for the pending pill. Extend existing panel-version transitions, topic reorder, and virtual topic-header updates in place; maintain canonical/displayed revisions correctly when only some nodes are held. Preserve connected frame lifecycle, loaded ranges, and detached-flight disposal from the D1/D2 prerequisite.
