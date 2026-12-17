@@ -166,6 +166,7 @@
     rec.watches.forEach(function (handle, node) {
       if (!present.has(node)) { dropWatch(handle); rec.watches.delete(node); }
     });
+    if (rec.skipped) return;
     kids.forEach(function (node) {
       if (rec.watches.has(node)) return;
       rec.watches.set(node, trackWatch(kit.watch(node, { margin: isSpacer(node) ? ROLL_MARGIN + 'px' : '0px', onChange: function () { queueRolling(h); } })));
@@ -201,7 +202,18 @@
   function rollingRead(h, opt) {
     if (h.isConnected === false) { window.wsWritePhase(rollingSweep); return; }
     var topic = h.closest('.topic'), rec = rollingHosts.get(h);
-    if (!rec || pagePaused() && !opt.force || topicBlocked(topic) && !opt.offscreenTopic) return;
+    if (!rec) return;
+    var paused = pagePaused() && !opt.force, blocked = topicBlocked(topic) && !opt.offscreenTopic;
+    if (paused || blocked) {
+      if (rec.probe || opt.fill) window.wsWritePhase(function () {
+        if (rollingHosts.get(h) !== rec) return;
+        dropFillProbe(rec);
+        if (!h._wbHistoryFilling) return;
+        if (blocked) fillLater(h);
+        else if (opt.fill) resume(h);
+      }, { owner: h._wbRollingOwner, key: 'fill-watch' });
+      return;
+    }
     var memo = new Map(), touched = rec.touched, epoch = historyEpoch, write = { owner: h._wbRollingOwner, key: 'rolling-write' };
     var sel = selectionSnapshot();
     function prot(row) { var r = memo.get(row); if (!r) memo.set(row, r = rowProtection(row, sel)); return r; }
@@ -216,14 +228,50 @@
       window.wsWritePhase(function () { if (epoch === historyEpoch && h.isConnected !== false) rollingLeases(h, memo); }, write);
       return;
     }
-    var view = rollingView(h), cap = rowLedger ? rowLedger.limits().whiteboardRows : 80, palette = paletteOpen();
     var live = h.querySelector('.history-live'), seq = [], near = !opt.force && !opt.offscreenTopic;
-    // Sample each restored host once, after the board has inserted all its segments.
-    if (near && live && h._wbCachedHeightPending) {
-      h._wbCachedHeightPending = false;
-      h._wbHistoryHeight = Math.ceil(live.getBoundingClientRect().height);
-      if (!h.querySelector('.history-gap[data-lazy]')) recordLastHeight(h, h._wbHistoryHeight);
+    if (opt.fill && !near) rec.waitingFill = true;
+    if (near && rec.waitingFill) { opt.fill = true; rec.waitingFill = false; }
+    // The topic header can be visible while the history body is display-locked.
+    // Keep accounting and protection live, but don't force its layout or arm
+    // descendant watches before the browser has rendered the body.
+    var wasSkipped = rec.skipped;
+    rec.skipped = !!(live && live.checkVisibility && !live.checkVisibility({ contentVisibilityAuto: true }));
+    if (rec.skipped) {
+      rec.plan = null;
+      if (h._wbHistoryFilling) rec.deferred = rec.waitingFill = true;
+      window.wsWritePhase(function () {
+        if (rollingHosts.get(h) !== rec || h.isConnected === false) return;
+        dropFillProbe(rec);
+        rollingAccount(h, memo, sel);
+      }, write);
+      return;
     }
+    if (wasSkipped && h._wbHistoryPending && h._wbHistoryPending.length) {
+      window.wsWritePhase(function () {
+        if (rollingHosts.get(h) === rec && h._wbHistoryPending.length) resume(h);
+      }, { owner: h._wbRollingOwner, key: 'pending-resume' });
+    }
+    var fill = near && opt.fill && h._wbHistoryFilling && !h._wbHistoryPending.length && autoHistory();
+    if (rec.probe && !fill) window.wsWritePhase(function () { dropFillProbe(rec); }, { owner: h._wbRollingOwner, key: 'fold-probe' });
+    if (near && live && (h._wbMeasureLive || fill)) {
+      if (!topicVisible(h, kit.snapshot())) {
+        window.wsWritePhase(function () {
+          if (rollingHosts.get(h) !== rec || h.isConnected === false) return;
+          dropFillProbe(rec);
+          if (h._wbHistoryFilling) fillLater(h);
+        }, { owner: h._wbRollingOwner, key: 'fill-watch' });
+      } else {
+        if (h._wbMeasureLive) {
+          var rect = live.getBoundingClientRect();
+          h._wbLiveW = rect.width;
+          h._wbHistoryHeight = Math.ceil(rect.height);
+          h._wbMeasureLive = h._wbCachedHeightPending = false;
+          if (!h.querySelector('.history-gap[data-lazy]')) recordLastHeight(h, h._wbHistoryHeight);
+        }
+        if (fill) readRollingFill(h, live, rec);
+      }
+    }
+    var view = rollingView(h), cap = rowLedger ? rowLedger.limits().whiteboardRows : 80, palette = paletteOpen();
     Array.from(live ? live.children : []).forEach(function (n) {
       if (n.matches('.timeline-row')) seq.push({ node: n, at: seq.length });
       else if (near && isSpacer(n)) nearTokens(n, view, seq);
@@ -354,6 +402,15 @@
     rollingHosts.set(h, { rows: new Map(), leased: new Set(), touched: new Set(), dirty: new Set(), watches: new Map(), anchors: new Set(), held: false });
     queueRolling(h);
   }
+  // A skipped subtree may render again at exactly its old size, with no resize.
+  document.addEventListener('contentvisibilityautostatechange', function (e) {
+    if (e.skipped) return;
+    histories(e.target).forEach(function (h) {
+      var rec = rollingHosts.get(h);
+      if (!rec || !rec.skipped) return;
+      queueRolling(h);
+    });
+  }, true);
   function collapsedTopics() {
     return new Set(Array.from(document.querySelectorAll('section.topic[data-wb-virtual]')).map(function (n) { return n.getAttribute('data-topic'); }));
   }
@@ -373,6 +430,7 @@
   function forgetTopic(key, opts) { collectRowCache(key, key !== undefined && !!(opts && opts.force)); }
   function dropHost(rec, h) {
     rollingHosts.delete(h);
+    dropFillProbe(rec);
     // Both watches observe the topic, which may outlive this history.
     dropWatch(h._wbFoldWatch); dropWatch(h._wbFillWatch);
     h._wbFoldWatch = h._wbFillWatch = null;
@@ -540,6 +598,7 @@
   window.addEventListener('resize', function () { foldEpoch++; }, { passive: true });
   window.addEventListener('toggle', function (e) {
     var f = e.target;
+    if (f && f._wbMeasureCopy) { e.stopImmediatePropagation(); return; }
     if (!f || !f._wbMeasure) return;
     if (!f.open) e.stopImmediatePropagation();
     if (f.open || e.newState !== 'open') f._wbMeasure = false;
@@ -563,7 +622,16 @@
     }
     var result;
     if (action) result = new Promise(function (resolve, reject) { resumeActions.push({ h: h, run: action, resolve: resolve, reject: reject }); });
-    else if (h) resumeHistories.add(h);
+    else if (h) {
+      var rec = rollingHosts.get(h);
+      // Unbounded template reveals keep their single admission round. Board
+      // restores and range-backed reveals share the rolling measurement.
+      if (rec && (h._wbMeasureLive || rec.skipped || h._wbRevealed && bounded())) rec.deferred = true;
+      if (rec && rec.deferred && h._wbHistoryFilling && !h._wbHistoryPending.length && !rec.plan && !pagePaused()) {
+        queueRolling(h, { fill: true });
+      }
+      resumeHistories.add(h);
+    }
     if (force && action) { forceResume(h, action); return result; }
     if (resumeFrame || pagePaused()) return result;
     resumeFrame = true;
@@ -622,6 +690,8 @@
       seen.add(item.op);
       if (item.h.isConnected === false) { releasePending(item.h); return false; }
       if (!historyOpLive(item.h, item.op) || item.op.busy) return false;
+      var rec = rollingHosts.get(item.h);
+      if (rec && rec.skipped && !ownerLoad(item.op)) return false;
       if (!ownerLoad(item.op) && !measureAvailable()) { resume(item.h); return false; }
       return true;
     });

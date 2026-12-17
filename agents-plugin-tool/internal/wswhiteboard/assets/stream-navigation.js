@@ -317,11 +317,7 @@
     else progressBatch(items);
     resolved.forEach(function (item) { item.kept.apply(); });
   }
-  // The initial view always holds at least the bottom WINDOW_PX of history,
-  // cut like the expand button: whole rows from the bottom up, including the
-  // row that crosses the line. Server folds mark where a gap may start; only
-  // this client-side measure decides how much below it stays visible. Offscreen
-  // topics defer via fillLater instead of speculatively inserting rows.
+  // Whole rows through the bottom WINDOW_PX, including the crossing row.
   function fill(h) { fillBatch([h]); }
   // fillLater watches a topic via the shared 800px visibility band: on reveal
   // it mounts a reserved-height spinner placeholder strictly inside
@@ -457,11 +453,15 @@
       h._wbGapShell = first ? shell(first) : null;
       fresh.push(h);
     });
-    // The server folds every row except the current state and latest batch;
-    // fill() then cuts the visible bottom window client-side. Batch disclosure
-    // writes before any result reads and share one capture per scroller.
+    // Cold binding owns its scrollers synchronously. A restored segment or
+    // scheduler insertion first needs a laid-out column in the rolling read.
     var snap = fresh.length && kit.snapshot ? kit.snapshot() : null;
-    var visibleFresh = fresh.filter(function (h) { return typeof topicVisible === 'function' ? topicVisible(h, snap) : true; });
+    var visibleFresh = fresh.filter(function (h) {
+      var live = h.querySelector('.history-live');
+      h._wbMeasureLive = !!(h._wbCachedHeightPending || window.wsLayoutScheduler.phase() ||
+        live && live.checkVisibility && !live.checkVisibility({ contentVisibilityAuto: true }));
+      return !h._wbMeasureLive && topicVisible(h, snap);
+    });
     var scrollerFirst = new Map(), kept = new Map();
     visibleFresh.forEach(function (h) {
       var scroller = snap && snap.scroller ? snap.scroller(h) : kit.keep(h, { capture: false }).scroller;
@@ -471,16 +471,13 @@
     scrollerFirst.forEach(function (h, scroller) { kept.set(scroller, kit.keep(h, scroller ? { scroller: scroller } : undefined)); });
     if (panelState) fresh.forEach(function (h) { h.querySelectorAll('.entry-panel[data-key]').forEach(panelState.restore); });
     visibleFresh.forEach(function (h) {
-      if (h._wbCachedHeightPending) return;
       h._wbHistoryHeight = Math.ceil(h.querySelector('.history-live').getBoundingClientRect().height);
       if (typeof recordLastHeight === 'function' && !h.querySelector('.history-gap[data-lazy]')) recordLastHeight(h, h._wbHistoryHeight);
     });
-    // Binding during a swap must not fill history in the swap's own frame.
-    // Offscreen histories can arm their visibility watch without geometry.
     fresh.forEach(function (h) {
       h._wbHistoryFilling = true;
-      if (topicVisible(h, snap)) resume(h);
-      else { h._wbCachedHeightPending = false; fillLater(h); }
+      if (h._wbMeasureLive || topicVisible(h, snap)) resume(h);
+      else fillLater(h);
     });
     kept.forEach(function (k) { k.apply(); });
     if (typeof watchDeferred === 'function') watchDeferred(root || document);
@@ -678,7 +675,8 @@
   }
   function flushPausedSlices() {
     if (pagePaused()) return;
-    if (resumeHistories.size || resumeActions.length) resume();
+    resumeHistories.forEach(function (h) { resume(h); });
+    if (resumeActions.length) resume();
     var list = pausedSlices.splice(0);
     list.forEach(function (item) { if (item.epoch === historyEpoch) scheduleSlice(item.fn, { label: item.label }); });
   }

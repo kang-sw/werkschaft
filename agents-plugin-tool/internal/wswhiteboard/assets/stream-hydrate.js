@@ -28,53 +28,138 @@
     var handle = scheduleSlice(run, { label: 'wb-history:fill-loaded' });
     window.setTimeout(function () { if (pending) { cancelSlice(handle); run(); } }, 0);
   }
+  function readFillRows(h, live, rows, resumeFolds, staged) {
+    var kids = Array.from(live.children), heights = new Map(), lower = 0;
+    // A slow closed probe can consume a whole frame. Keep just this fill's
+    // lower bounds across yields so even a long plain tail makes progress.
+    var bounds = h._wbFillBounds || new WeakMap();
+    h._wbFillBounds = null;
+    for (var j = kids.length - 1; j >= 0 && lower < WINDOW_PX; j--) {
+      var row = kids[j];
+      if (row.matches('.history-gap')) break;
+      if (isSpacer(row)) { lower += spState(row).h; continue; }
+      if (!row.matches('.timeline-row')) continue;
+      var k = row._wbFoldKey = foldKey(row), c = row._wbFullH;
+      var exact = !k || foldFresh(c, k);
+      var height, prior = bounds.get(row);
+      if (k && exact) height = c.h;
+      else if (foldFresh(prior, k)) {
+        height = prior.h;
+        if (k && !staged) resumeFolds = true;
+      } else {
+        // Finish interrupted disclosures before probing another closed
+        // tail. Otherwise a slow discovery pass can starve expansion.
+        if (resumeFolds || !beginMeasure()) break;
+        height = readyHeight(row);
+        if (height !== null) bounds.set(row, { k: k, e: foldEpoch, h: height });
+      }
+      if (exact || height === null) heights.set(row, height);
+      else {
+        if (rows.length >= MEASURE_BUDGET) break;
+        rows.push({ row: row, heights: heights });
+      }
+      if (height === null) break;
+      lower += height;
+    }
+    return { h: h, kids: kids, heights: heights, bounds: bounds, resumeFolds: resumeFolds, lower: lower, edge: kids[j] };
+  }
+  function dropFillProbe(rec) {
+    if (!rec.probe) return;
+    rec.probe.box.remove();
+    rec.probe = null;
+  }
+  // Only an uncovered, loadable gap needs a folded row's expanded height.
+  // Measure inert copies outside the board so live disclosures never open,
+  // even across a frame boundary or when a topic collapses mid-probe.
+  function stageFillProbe(h, rec, rows, width) {
+    var box = document.createElement('div');
+    box.className = 'history-live';
+    box.inert = true;
+    box.style.cssText = 'position:fixed;top:0;left:0;height:0;overflow:hidden;visibility:hidden;contain:strict;width:' + width + 'px';
+    rows.forEach(function (item) {
+      var copy = item.row.cloneNode(true);
+      copy.querySelectorAll('[id]').forEach(function (n) { n.removeAttribute('id'); });
+      copy.querySelectorAll('details.wb-lfold:not([open])').forEach(function (f) { f._wbMeasureCopy = true; f.open = true; });
+      box.appendChild(copy);
+    });
+    document.body.appendChild(box);
+    rec.probe = { box: box, rows: rows, epoch: foldEpoch, width: width };
+    resume(h);
+  }
+  function readRollingFill(h, live, rec) {
+    var frame = document.timeline && document.timeline.currentTime;
+    if (frame != null && frame !== measureFrame) { measureStart = null; measureSpent = 0; }
+    var rows = [], probe = rec.probe, width = h._wbLiveW, waiting = null;
+    if (probe && probe.epoch === foldEpoch && probe.width === width) {
+      for (var i = 0; i < probe.rows.length && beginMeasure(); i++) {
+        var item = probe.rows[i], row = item.row;
+        if (row.parentElement !== live || item.key !== foldKey(row)) continue;
+        var height = readyHeight(probe.box.children[i]);
+        if (height === null) { waiting = row; break; }
+        row._wbFullH = { k: item.key, h: height, e: foldEpoch };
+      }
+    }
+    var plan = readFillRows(h, live, rows, false, true);
+    var gap = plan.edge && plan.edge.matches('.history-gap') && plan.edge;
+    var expand = !waiting && rows.length && plan.lower < WINDOW_PX &&
+      (rows.length === MEASURE_BUDGET || gap && !(lazy(gap) && bounded() && h._wbRangeAuto));
+    if (probe || expand) {
+      if (expand) {
+        if (!width) width = h._wbLiveW = live.getBoundingClientRect().width;
+        rows.forEach(function (item) { item.key = item.row._wbFoldKey; });
+        h._wbFillBounds = plan.bounds;
+      }
+      window.wsWritePhase(function () {
+        dropFillProbe(rec);
+        if (expand && rollingHosts.get(h) === rec && h.isConnected !== false && h._wbHistoryFilling &&
+            !h._wbHistoryPending.length && !pagePaused()) stageFillProbe(h, rec, rows, width);
+      }, { owner: h._wbRollingOwner, key: 'fold-probe' });
+      if (expand) return;
+    }
+    // A sufficient closed lower bound already covers the window. A complete
+    // tail or an already admitted bounded page has nothing more to request.
+    rows.forEach(function (item) { plan.heights.set(item.row, plan.bounds.get(item.row).h); });
+    if (waiting) plan.heights.set(waiting, null);
+    plan.epoch = foldEpoch;
+    rec.plan = plan;
+    if (!resumeHistories.has(h)) window.wsWritePhase(function () {
+      if (rollingHosts.get(h) === rec && h.isConnected !== false && h._wbHistoryFilling) resume(h);
+    }, { owner: h._wbRollingOwner, key: 'fill-resume' });
+  }
   function fillBatch(list) {
     var plans = [], rows = [], items = [], resumeFolds = false;
     // Closed heights are lower bounds: the expanded cut cannot lie above
     // the last row discovered here. Cache hits need no disclosure writes.
     (list || []).forEach(function (h) {
-      if (h._wbHistoryPending.length || !autoHistory()) return;
+      var rec = rollingHosts.get(h), plan, live;
+      if (h._wbHistoryPending.length || !autoHistory()) {
+        if (rec) rec.plan = null;
+        return;
+      }
+      if (rec && rec.deferred) {
+        plan = rec.plan;
+        rec.plan = null;
+        if (!plan) return;
+        live = h.querySelector('.history-live');
+        if (plan.epoch !== foldEpoch || !live || live.children.length !== plan.kids.length ||
+            plan.kids.some(function (n, i) { return n !== live.children[i]; })) {
+          resume(h);
+          return;
+        }
+        plans.push(plan);
+        return;
+      }
       if (!measureAvailable()) { h._wbHistoryFilling = true; resume(h); return; }
-      var live = h.querySelector('.history-live');
+      live = h.querySelector('.history-live');
       if (!live) return;
       if (!topicVisible(h, initialSnap)) {
         h._wbHistoryFilling = true;
         fillLater(h);
         return;
       }
-      var kids = Array.from(live.children), heights = new Map(), lower = 0;
-      // A slow closed probe can consume a whole frame. Keep just this fill's
-      // lower bounds across yields so even a long plain tail makes progress.
-      var bounds = h._wbFillBounds || new WeakMap();
-      h._wbFillBounds = null;
-      for (var j = kids.length - 1; j >= 0 && lower < WINDOW_PX; j--) {
-        var row = kids[j];
-        if (row.matches('.history-gap')) break;
-        if (isSpacer(row)) { lower += spState(row).h; continue; }
-        if (!row.matches('.timeline-row')) continue;
-        var k = row._wbFoldKey = foldKey(row), c = row._wbFullH;
-        var exact = !k || foldFresh(c, k);
-        var height, prior = bounds.get(row);
-        if (k && exact) height = c.h;
-        else if (foldFresh(prior, k)) {
-          height = prior.h;
-          if (k) resumeFolds = true;
-        } else {
-          // Finish interrupted disclosures before probing another closed
-          // tail. Otherwise a slow discovery pass can starve expansion.
-          if (resumeFolds || !beginMeasure()) break;
-          height = readyHeight(row);
-          if (height !== null) bounds.set(row, { k: k, e: foldEpoch, h: height });
-        }
-        if (exact || height === null) heights.set(row, height);
-        else {
-          if (rows.length >= MEASURE_BUDGET) break;
-          rows.push({ row: row, heights: heights });
-        }
-        if (height === null) break;
-        lower += height;
-      }
-      plans.push({ h: h, kids: kids, heights: heights, bounds: bounds });
+      plan = readFillRows(h, live, rows, resumeFolds);
+      resumeFolds = plan.resumeFolds;
+      plans.push(plan);
     });
     var measured = [];
     try {
