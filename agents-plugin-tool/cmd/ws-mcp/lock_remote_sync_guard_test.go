@@ -258,3 +258,62 @@ func TestLockRemoteSyncGuardController(t *testing.T) {
 	}
 	remoteEmpty(t, f.root, opts.Lane, opts.Domain)
 }
+
+func TestLockRemoteSyncGuardControllerPayloadBudget(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		timeout time.Duration
+		wantSec int
+	}{
+		{"explicit", 7 * time.Second, 7},
+		{"profile-default", 0, 11},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newControllerFixture(t)
+			f.storeProfiles(t, map[string]wslockremote.Profile{"build": {
+				Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: f.self,
+				SyncDriver: wslockremote.SyncDriverSftp, DefaultTimeoutSec: 11,
+			}})
+			controllerPut(t, filepath.Join(f.work, "tree", "input"), "input")
+			opts := f.opts
+			opts.Timeout = tc.timeout
+			opts.Remote.Sync, opts.Remote.SFTPProgram = []string{"tree"}, f.self
+			opts.Env = append(opts.Env, "LOCK_CONTROLLER_FAKE_SFTP=1", "LOCK_CONTROLLER_UPLOAD="+filepath.Join(f.work, "upload"))
+
+			clock := newControllerTimerClock(time.Unix(20, 0))
+			syncing, resume := make(chan struct{}), make(chan struct{})
+			var timeoutSec int
+			a := f.start(t, opts, lockRemoteControllerDeps{
+				Clock: clock, LookRsync: func() string { return "" },
+				SendControl: func(c *wslockremote.Conn, m wslockremote.Control) error {
+					if m.Type == wslockremote.ControlStart {
+						timeoutSec = m.TimeoutSec
+					}
+					return c.SendControl(m)
+				},
+				PushSyncDrivers: func(ctx context.Context, drivers []wslockremote.SyncDriver, plan wslockremote.SyncPlan) error {
+					if len(drivers) != 1 || drivers[0].Name() != wslockremote.SyncDriverSftp || !plan.Deadline.IsZero() {
+						return fmt.Errorf("want direct sftp without a deadline, got drivers=%v deadline=%v", drivers, plan.Deadline)
+					}
+					close(syncing)
+					select {
+					case <-resume:
+						return wslockremote.PushSyncDrivers(ctx, drivers, plan)
+					case <-ctx.Done():
+						return ctx.Err()
+					}
+				},
+			})
+			if code, exited := wstestutil.WaitSignalOr(t, "controller entered direct sync", syncing, a.result); exited {
+				t.Fatalf("exit before sync=%d: %s", code, a.stderr.String())
+			}
+			clock.advanceTimers(t, a.done, 20*time.Second)
+			close(resume)
+			a.wait(t, 0)
+			if timeoutSec != tc.wantSec {
+				t.Fatalf("worker start timeout=%d want %d", timeoutSec, tc.wantSec)
+			}
+			remoteEmpty(t, f.root, opts.Lane, opts.Domain)
+		})
+	}
+}

@@ -27,6 +27,7 @@ type lockRemoteControllerDeps struct {
 	Clock           wslockremote.Clock
 	Keepalive       time.Duration
 	LookRsync       func() string
+	PushSyncDrivers func(context.Context, []wslockremote.SyncDriver, wslockremote.SyncPlan) error
 	Started         func(*exec.Cmd)
 	SendControl     func(*wslockremote.Conn, wslockremote.Control) error
 	Wakes           func(lockControllerOptions) *lockWakes
@@ -267,6 +268,10 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 	fetches, cancelFetches := context.WithCancel(context.Background())
 	defer cancelFetches()
 	transfers, cancelTransfers := context.WithCancel(ctx)
+	pushSync := deps.PushSyncDrivers
+	if pushSync == nil {
+		pushSync = wslockremote.PushSyncDrivers
+	}
 	var syncDrivers []wslockremote.SyncDriver
 	var syncPlan wslockremote.SyncPlan
 	type transferResult struct {
@@ -729,7 +734,7 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 					go func() {
 						defer active.Done()
 						err, _ := runLockSyncStage(transfers, deps.Clock, start.Transport, func(syncCtx context.Context) error {
-							return wslockremote.PushSyncDrivers(syncCtx, syncDrivers, syncPlan)
+							return pushSync(syncCtx, syncDrivers, syncPlan)
 						})
 						completed <- transferResult{next: wslockremote.ControlRun, err: err}
 					}()
