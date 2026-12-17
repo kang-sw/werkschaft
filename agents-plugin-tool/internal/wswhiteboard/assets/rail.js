@@ -7,7 +7,6 @@
   // The rail also publishes the offsets the open-question pill clears
   // (offsets, below).
   var d = document;
-  if (!window.requestAnimationFrame) return;
   // host carries the rail class and holds the topics. The rail's offsets go
   // on the elements that read them, not on host (offsets, below).
   var host = d.getElementById("bcol"), box = host;
@@ -34,36 +33,24 @@
   } else if (st.off) st.off();
   st.host = host;
   st.sessionID = sessionID;
-  host.classList.add("wb-rail");
-
-  // The box scrolls on its own in the dashboard's board column; otherwise
-  // (the board-first page, the full page) the window scrolls.
-  var setupCancelled = false;
-  st.off = function () {
-    setupCancelled = true;
-
-  };
-  function setup() {
-    if (setupCancelled) return;
-  var root = /auto|scroll/.test(getComputedStyle(box).overflowY) ? box : null;
-  var scroller = root || window;
-  // A sticky inset counts from the scroll container's padding edge.
-  var padTop = root ? parseFloat(getComputedStyle(root).paddingTop) || 0 : 0;
+  var job = { owner: {}, key: "sticky-rail" }, stopped = false, revision = 0;
+  var root = null, scroller = null, padTop = 0;
 
   // inset is the room the host keeps at the top of its scroll area for a
   // sticky row of its own (--wb-rail-inset on the host, in px; the
   // dashboard's board header row): the current head sticks below it. Cache it
   // between size/input changes; the host can publish it after the rail has
   // started.
-  var topics = [], found = [], dirty = true, fresh = false, last = "", stuck = null, raf = 0, inset = 0, insetDirty = true, stopped = false;
+  var topics = [], found = [], dirty = true, fresh = false, last = "", stuck = null, inset = 0, insetDirty = true;
   function readInset() {
     if (!insetDirty) return;
-    var cs = getComputedStyle(host);
+    var cs = globalThis.getComputedStyle(host);
+    // The dashboard column scrolls locally. Board-first and full pages scroll the window.
+    if (!scroller) root = /auto|scroll/.test(cs.overflowY) ? box : null;
     inset = parseFloat(cs.getPropertyValue("--wb-rail-inset")) || 0;
-    padTop = root ? parseFloat((root === host ? cs : getComputedStyle(root)).paddingTop) || 0 : 0;
+    padTop = root ? parseFloat(cs.paddingTop) || 0 : 0;
     insetDirty = false;
   }
-  function viewTop() { return (root ? root.getBoundingClientRect().top + padTop : 0) + inset; }
 
   // The rail's items are the board's topics and any other node the host
   // marks with data-rail (its key, unique among the marked nodes), in board
@@ -84,51 +71,70 @@
   function headOf(p) { return p.querySelector(p.tagName === 'DETAILS' ? ':scope > summary' : ':scope > .entry-panel-head'); }
   function toolsOf(p) { return p.tagName === 'DETAILS' ? null : p.querySelector(':scope > .entry-panel-tools'); }
   function panelOpen(p) { return p.tagName === 'DETAILS' ? p.open : p.hasAttribute('data-open'); }
-  // Capture the complete inventory before inserting any header probes.
-  function readPanels() {
-    var scroll = root ? root.scrollTop : window.scrollY;
-    var origin = root ? root.getBoundingClientRect().top : 0;
-    var pending = [], inventory = [];
+  // A pair lives for one frame. Reconcile it against the live inventory so
+  // refreshes can reuse matching probes and discard changed or removed heads.
+  var probing = new Map();
+  function rowH(probe, paired) {
+    return (paired ? probe : probe.firstElementChild).getBoundingClientRect().height;
+  }
+  function readPanels(scroll, origin) {
+    var pending = [], rows = [];
     Array.prototype.forEach.call(host.querySelectorAll(OPEN_PANELS), function (p) {
+      if (p.hasAttribute('data-wb-rail-probe') || p.isConnected === false) return;
       var sum = headOf(p), tools = toolsOf(p);
-      if (!sum || p.isConnected === false) return;
-      if (p.checkVisibility && !p.checkVisibility({ contentVisibilityAuto: true })) return;
+      if (!sum || (p.checkVisibility && !p.checkVisibility({ contentVisibilityAuto: true }))) return;
       var r = p.getBoundingClientRect(), a = p.parentElement.getBoundingClientRect();
       var topic = p.closest('section.topic'), head = topic && topic.querySelector(':scope > .tophead');
-      var key = sum.innerHTML + '\n' + p.className + '\n' + sum.className.replace(/\bwb-panel-stuck\b/g, '').trim() +
-        (tools ? '\n' + tools.innerHTML : '');
-      var cached = panelSizeCache.get(p);
-      inventory.push({ panel: p, sum: sum, tools: tools, start: a.top - origin + scroll,
-        end: r.bottom - origin + scroll, headH: head ? head.offsetHeight : 0 });
-      if (!cached || cached.width !== r.width || cached.key !== key)
-        pending.push({ panel: p, sum: sum, tools: tools, width: r.width, key: key });
+      var classes = sum.className.split(/\s+/).filter(function (c) { return c && c !== 'wb-panel-stuck'; });
+      var key = sum.innerHTML + '\n' + p.className + '\n' + classes.join(' ') + (tools ? '\n' + tools.innerHTML : '');
+      var sizes = panelSizeCache.get(p), pair = probing.get(p);
+      if (!sizes || sizes.width !== r.width || sizes.key !== key) {
+        if (pair && pair.width === r.width && pair.key === key &&
+            pair.rest.parentElement === p.parentElement && pair.compact.parentElement === p.parentElement) {
+          var resting = rowH(pair.rest, !!tools), compact = rowH(pair.compact, !!tools);
+          sizes = { width: r.width, key: key, comp: Math.max(0, resting - compact), compact: compact };
+          panelSizeCache.set(p, sizes);
+        } else {
+          pending.push({ panel: p, sum: sum, tools: tools, width: r.width, key: key });
+        }
+      }
+      // Retain the last measured heights during replacement, including the
+      // panel's contribution to pill clearance, at the current scroll position.
+      if (sizes && r.bottom > a.top) rows.push({ panel: p, sum: sum, tools: tools,
+        start: a.top - origin + scroll, end: r.bottom - origin + scroll,
+        headH: head ? head.offsetHeight : 0, comp: sizes.comp, compact: sizes.compact });
     });
-    return { pending: pending, inventory: inventory };
+    rows.sort(function (a, b) { return (a.start - a.headH) - (b.start - b.headH); });
+    return { pending: pending, rows: rows };
   }
-  function measurePanels(pending) {
-    pending.forEach(function (item) {
-      item.probes = [false, true].map(function (compact) {
-        var probe = item.panel.cloneNode(false), copy = item.sum.cloneNode(true);
-        probe.removeAttribute('id');
-        probe.style.cssText = 'position:absolute;visibility:hidden;pointer-events:none;box-sizing:border-box;margin:0;width:' + item.width + 'px';
-        copy.classList.toggle('wb-panel-stuck', compact);
-        probe.appendChild(copy);
-        if (item.tools) probe.appendChild(item.tools.cloneNode(true));
-        item.panel.parentElement.appendChild(probe);
-        return probe;
-      });
-    });
-    // A paired probe holds the whole head row (head and tools), so its own
-    // height is the row's; a details probe measures its summary.
-    function rowH(probe, paired) { return (paired ? probe : probe.firstElementChild).getBoundingClientRect().height; }
-    pending.forEach(function (item) {
-      var resting = rowH(item.probes[0], !!item.tools);
-      var compact = rowH(item.probes[1], !!item.tools);
-      panelSizeCache.set(item.panel, { width: item.width, key: item.key,
-        comp: Math.max(0, resting - compact), compact: compact });
-    });
-    pending.forEach(function (item) {
-      item.probes.forEach(function (probe) { probe.remove(); });
+  function makeProbe(item, compact) {
+    var probe = item.panel.cloneNode(false), copy = item.sum.cloneNode(true);
+    probe.removeAttribute('id');
+    probe.removeAttribute('name');
+    probe.setAttribute('data-wb-rail-probe', '');
+    probe.inert = true;
+    probe.style.cssText = 'position:absolute;top:0;left:0;visibility:hidden;pointer-events:none;box-sizing:border-box;margin:0;width:' + item.width + 'px';
+    copy.classList.toggle('wb-panel-stuck', compact);
+    probe.appendChild(copy);
+    if (item.tools) probe.appendChild(item.tools.cloneNode(true));
+    probe.querySelectorAll('[id]').forEach(function (el) { el.removeAttribute('id'); });
+    item.panel.parentElement.appendChild(probe);
+    return probe;
+  }
+  function clearProbes() {
+    probing.forEach(function (pair) { pair.rest.remove(); pair.compact.remove(); });
+    probing.clear();
+  }
+  function finishPanels(pass) {
+    clearProbes();
+    panelRows = pass.rows;
+    // Register only real panels, before appending the next temporary pairs.
+    observeLayoutTargets();
+    pass.pending.forEach(function (item) {
+      if (!item.panel.isConnected || !host.contains(item.panel) || !panelOpen(item.panel) ||
+          item.sum.parentElement !== item.panel) return;
+      probing.set(item.panel, { width: item.width, key: item.key,
+        rest: makeProbe(item, false), compact: makeProbe(item, true) });
     });
   }
   function clearPanel(sum) {
@@ -136,18 +142,7 @@
     sum.classList.remove('wb-panel-stuck');
     if (sum.parentElement) sum.parentElement.style.removeProperty('--wb-stuck-comp');
   }
-  function finishPanels(pass) {
-    measurePanels(pass.pending);
-    panelRows = pass.inventory.filter(function (r) {
-      var sizes = panelSizeCache.get(r.panel);
-      if (!sizes || r.panel.isConnected === false || r.end <= r.start) return false;
-      r.comp = sizes.comp; r.compact = sizes.compact;
-      return true;
-    });
-    panelRows.sort(function (a, b) { return (a.start - a.headH) - (b.start - b.headH); });
-    observeLayoutTargets();
-  }
-  function drawPanels(line, publishOffsets, deferred) {
+  function drawPanels(line, publishOffsets) {
     var lo = 0, hi = panelRows.length;
     while (lo < hi) {
       var mid = (lo + hi) >>> 1;
@@ -159,64 +154,66 @@
     var row = null, next = null;
     while (lo > 0) {
       var candidate = panelRows[--lo];
-      if (candidate.panel.isConnected === false) continue;
-      if (panelOpen(candidate.panel) && candidate.start + candidate.comp <= line + candidate.headH &&
-          candidate.end > candidate.start + candidate.comp + candidate.compact && candidate.end > line + candidate.headH) {
+      if (candidate.start + candidate.comp > line + candidate.headH ||
+          candidate.end <= candidate.start + candidate.comp + candidate.compact ||
+          candidate.end <= line + candidate.headH) continue;
+      if (candidate.sum.parentElement === candidate.panel && host.contains(candidate.panel) &&
+          !candidate.panel.hasAttribute('data-max') && panelOpen(candidate.panel)) {
         row = candidate; next = row.sum; break;
       }
     }
-    // Refresh may clear the inventory while the connected stuck head survives.
-    var keepStuck = deferred && !row && panelStuck && panelStuck.isConnected !== false &&
-      (!host.contains || host.contains(panelStuck)) &&
-      !panelRows.some(function (r) { return r.sum === panelStuck; });
-    if (keepStuck) next = panelStuck;
-    else panelHeadH = row ? row.compact : 0;
-    window.wsWritePhase(function () {
-      if (stopped) return;
-      if (publishOffsets) panelRows.forEach(function (r) {
-        put(r.sum, '--wb-rail-top', inset + 'px');
-        put(r.sum, '--wb-topic-head-h', r.headH + 'px');
-        if (r.tools) {
-          put(r.tools, '--wb-rail-top', inset + 'px');
-          put(r.tools, '--wb-topic-head-h', r.headH + 'px');
-        }
-      });
-      if (next && !keepStuck) next.parentElement.style.setProperty('--wb-stuck-comp', row.comp + 'px');
-      if (panelStuck !== next) {
-        clearPanel(panelStuck);
-        if (next) next.classList.add('wb-panel-stuck');
-        panelStuck = next;
+    panelHeadH = row ? row.compact : 0;
+    if (publishOffsets) panelRows.forEach(function (r) {
+      put(r.sum, '--wb-rail-top', inset + 'px');
+      put(r.sum, '--wb-topic-head-h', r.headH + 'px');
+      if (r.tools) {
+        put(r.tools, '--wb-rail-top', inset + 'px');
+        put(r.tools, '--wb-topic-head-h', r.headH + 'px');
       }
-      if (panelDirty && !stopped) kick();
     });
+    if (panelStuck !== next) {
+      clearPanel(panelStuck);
+      if (next) next.classList.add('wb-panel-stuck');
+      panelStuck = next;
+    }
+    if (next) {
+      var style = next.parentElement.style, comp = row.comp + 'px';
+      if (style.getPropertyValue('--wb-stuck-comp') !== comp) style.setProperty('--wb-stuck-comp', comp);
+    }
   }
   var freeWinKey = "", freeWinChanged = false;
   function run() {
-    var scrollFrame = scrollSeen; scrollSeen = false;
-    raf = 0;
     if (stopped) return;
+    if (host.isConnected === false) { window.wsWritePhase(off, job); return; }
+    var stamp = revision, scrollFrame = scrollSeen;
+    scrollSeen = false;
     readInset();
-    var deferred = panelDirty && scrollFrame && deferredFrames < DEFER_FRAMES;
+    var scroll = root ? root.scrollTop : window.scrollY;
+    var origin = root ? root.getBoundingClientRect().top : 0;
+    var deferred = !probing.size && panelDirty && scrollFrame && deferredFrames < DEFER_FRAMES;
     var pass = null;
     if (deferred) deferredFrames++;
-    else if (panelDirty) {
+    else if (panelDirty || probing.size) {
       deferredFrames = 0;
-      panelDirty = false;
-      pass = readPanels();
+      pass = readPanels(scroll, origin);
     }
-    var line = (root ? root.scrollTop : window.scrollY) + padTop + inset;
-    var state = readTopics();
-    function finish() {
+    var line = scroll + padTop + inset, state = readTopics(origin + padTop + inset);
+    window.wsWritePhase(function () {
       if (stopped) return;
-      if (pass) finishPanels(pass);
-      drawPanels(line, !!pass, deferred);
-      draw(state);
-    }
-    // Probes run after this round's other readers, before sticky writes publish.
-    if (pass && pass.pending.length) window.wsReadPhase(finish);
-    else finish();
+      if (host.isConnected === false) { off(); return; }
+      if (revision !== stamp) return;
+      if (!scroller) install();
+      if (pass) {
+        panelDirty = false;
+        finishPanels(pass);
+      }
+      drawPanels(line, !!pass);
+      publish(state);
+      // Reads requested here run in the next frame, after the probe write.
+      if (panelDirty || probing.size) kick();
+    }, job);
   }
-  function readTopics() {
+  function readTopics(vt) {
     var freeInfo = (host.hasAttribute && host.hasAttribute("data-board-free") && window.WsBoardAnchor && window.WsBoardAnchor.windowInfo) ? window.WsBoardAnchor.windowInfo() : null;
     if (freeInfo && !freeInfo.active) freeInfo = null;
     if (freeInfo) {
@@ -238,18 +235,18 @@
       topics = railList;
       var wn = winTopics.length;
       if (!wn || !railList.length) return null;
-      var fvt = viewTop(), fi = -1;
-      for (var fk = 0; fk < wn && winRects[fk].top <= fvt + 1; fk++) fi = fk;
-      var curLocal = fi >= 0 && winRects[fi].bottom > fvt + 1 ? fi : -1;
+      var fi = -1;
+      for (var fk = 0; fk < wn && winRects[fk].top <= vt + 1; fk++) fi = fk;
+      var curLocal = fi >= 0 && winRects[fi].bottom > vt + 1 ? fi : -1;
       var fcur = curLocal >= 0 ? winRailIdx[curLocal] : -1;
       var fabove = fcur >= 0 ? fcur : (fi >= 0 ? winRailIdx[fi] + 1 : offBefore);
       var fbar = curLocal >= 0 ? stickOf(winTopics[curLocal]) : null;
       var fbarOff = 0;
-      if (!fbar && fabove === 0 && winRects[0].top > fvt + 1) {
+      if (!fbar && fabove === 0 && winRects[0].top > vt + 1) {
         var fcap0 = winTopics[0].getAttribute && winTopics[0].getAttribute("data-anchor-cap");
-        if (fcap0 !== "rail0" && (fcap0 === "0" || winRects[0].top <= fvt + 16)) {
+        if (fcap0 !== "rail0" && (fcap0 === "0" || winRects[0].top <= vt + 16)) {
           fbar = stickOf(winTopics[0]);
-          fbarOff = Math.max(0, Math.round(winRects[0].top - fvt));
+          fbarOff = Math.max(0, Math.round(winRects[0].top - vt));
         }
       }
       return {
@@ -257,7 +254,7 @@
         bar: fbar,
         barH: fbar ? fbar.offsetHeight : 0,
         barOff: fbarOff,
-        stuck: curLocal >= 0 && winRects[curLocal].top < fvt - 0.5
+        stuck: curLocal >= 0 && winRects[curLocal].top < vt - 0.5
       };
     }
     freeWinKey = "";
@@ -268,7 +265,6 @@
     var n = topics.length;
     // Nothing rendered (the board tab is hidden) or nothing to rail.
     if (!n) return null;
-    var vt = viewTop();
     // i is the last topic whose top has reached where its head sticks; it is
     // current while its card still spans that line, and otherwise (the gap
     // after it, or past the last topic) every topic up to it is above.
@@ -296,18 +292,6 @@
     };
   }
 
-  var drawState = null, drawQueued = false;
-  function draw(s) {
-    // Measurements above share the session's read pass; sticky classes and
-    // offsets publish only after the remaining geometry readers have run.
-    drawState = s;
-    if (drawQueued) return;
-    drawQueued = true;
-    window.wsWritePhase(function () {
-      drawQueued = false;
-      if (!stopped) publish(drawState);
-    });
-  }
   function publish(s) {
     var key = s ? [inset, s.stuck, names([s.cur])].join("|") : "" + inset;
     var nextH = inset + (s ? (s.barOff || 0) + (s.barH || 0) : 0) + panelHeadH + "px";
@@ -361,21 +345,32 @@
   function names(list) { return list.map(function (i) { return topics[i] ? keyOf(topics[i]) : ""; }).join("\u0000"); }
 
   function kick() {
-    if (stopped || raf) return;
-    raf = -1; window.wsReadPhase(run);
+    if (!stopped) window.wsReadPhase(run, job);
   }
-  // A size change inside the board (a topic swapped, a body or settled list
-  // opened, closed topics fetched in) can change the topic list and every
-  // position; the box's own size changes when its tab shows or the window
-  // resizes.
-  function reflow() { panelDirty = true; dirty = true; insetDirty = true; kick(); }
-  // The dashboard writes --wb-rail-inset on the host as its toolbar changes.
-  // Observe only host inputs, not the offset writes below it.
-  var mo = window.MutationObserver ? new window.MutationObserver(reflow) : null;
-  if (mo) mo.observe(host, { attributes: true, attributeFilter: ["style", "class"] });
+  function reflow(event) {
+    // Cloning an open details can dispatch a toggle after insertion.
+    if (event && event.target && event.target.closest && event.target.closest('[data-wb-rail-probe]')) return;
+    revision++;
+    panelDirty = true; dirty = true; insetDirty = true;
+    kick();
+  }
   function onScroll() { scrollSeen = true; kick(); }
-  scroller.addEventListener("scroll", onScroll, { passive: true });
-  window.addEventListener("resize", reflow);
+  var mo = null, ro = null;
+  function install() {
+    host.classList.add("wb-rail");
+    scroller = root || window;
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", reflow);
+    host.addEventListener("toggle", reflow, true);
+    host.addEventListener("wbhistoryload", reflow);
+    host.addEventListener("contentvisibilityautostatechange", reflow, true);
+    // Only the host publishes inset changes. Descendant offsets are outputs.
+    if (window.MutationObserver) {
+      mo = new window.MutationObserver(reflow);
+      mo.observe(host, { attributes: true, attributeFilter: ["style", "class"] });
+    }
+    if (window.ResizeObserver) ro = new ResizeObserver(onResize);
+  }
   var boardWidth = -1;
   function onResize(entries) {
     if (entries && entries.length && host.hasAttribute && host.hasAttribute("data-board-free")) {
@@ -392,20 +387,12 @@
     }
     reflow();
   }
-  var ro = window.ResizeObserver ? new ResizeObserver(onResize) : null;
   // ResizeObserver delivers an initial entry for every newly observed target.
   // Keep the registration set stable so that delivery causes one reflow for
   // new geometry, not a disconnect/reobserve loop on every dirty pass.
-  var observedLayoutTargets = typeof Set === "function" ? new Set() : null;
+  var observedLayoutTargets = new Set();
   function observeLayoutTargets() {
     if (!ro) return;
-    if (!observedLayoutTargets) {
-      ro.disconnect();
-      ro.observe(box);
-      host.querySelectorAll('.entry-panel, .tophead').forEach(function (p) { ro.observe(p); });
-      Array.prototype.forEach.call(box.children, function (c) { if (!c.classList.contains("oq-wrap")) ro.observe(c); });
-      return;
-    }
     var next = new Set([box]);
     host.querySelectorAll('.entry-panel, .tophead').forEach(function (p) { next.add(p); });
     Array.prototype.forEach.call(box.children, function (c) { if (!c.classList.contains("oq-wrap")) next.add(c); });
@@ -421,53 +408,39 @@
     }
     observedLayoutTargets = next;
   }
-  observeLayoutTargets();
-
-  host.addEventListener('toggle', reflow, true);
-  host.addEventListener('wbhistoryload', reflow);
-  host.addEventListener('contentvisibilityautostatechange', reflow, true);
-  kick();
-
   st.refresh = function () {
     if (stopped) return;
     if (st.host !== host || host.isConnected === false || st.sessionID !== sessionID) {
-      st.off();
+      off();
       return;
     }
-    if (panelStuck && (panelStuck.isConnected === false || (host.contains && !host.contains(panelStuck)))) {
-      clearPanel(panelStuck);
-      panelStuck = null;
-    }
-    found = [];
-    topics = [];
-    panelRows = [];
-    dirty = true;
+    // Keep the last panel intervals usable by scrolls during deferral.
     fresh = true;
-    panelDirty = true;
-    insetDirty = true;
     last = null;
     reflow();
   };
-  st.off = function () {
+  function off() {
     if (stopped) return;
     stopped = true;
-    st.refresh = null;
-    if (raf > 0) cancelAnimationFrame(raf);
-    raf = 0;
+    window.wsLayoutScheduler.cancelOwner(job.owner);
+    clearProbes();
     if (ro) ro.disconnect();
-    if (observedLayoutTargets) observedLayoutTargets.clear();
+    observedLayoutTargets.clear();
     if (mo) mo.disconnect();
-    host.removeEventListener("toggle", reflow, true);
-    host.removeEventListener("wbhistoryload", reflow);
-    host.removeEventListener("contentvisibilityautostatechange", reflow, true);
+    if (scroller) {
+      host.removeEventListener("toggle", reflow, true);
+      host.removeEventListener("wbhistoryload", reflow);
+      host.removeEventListener("contentvisibilityautostatechange", reflow, true);
+      scroller.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", reflow);
+    }
+    st.refresh = null;
     st.host = null;
     st.sessionID = null;
     clearPanel(panelStuck);
-    scroller.removeEventListener("scroll", onScroll);
-    window.removeEventListener("resize", reflow);
     if (stuck) stuck.classList.remove("wb-stuck");
     stuck = null;
-  };
   }
-  window.wsReadPhase(setup);
+  st.off = off;
+  kick();
 })();
