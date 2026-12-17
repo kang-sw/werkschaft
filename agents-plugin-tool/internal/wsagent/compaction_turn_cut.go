@@ -160,18 +160,26 @@ func (c *conv) cutAtToolBoundary(ev Event) bool {
 
 func (c *conv) consumeCompactCut(turnErr string, quiet bool) bool {
 	req := c.compactCut.issued
-	if req == nil && turnErr == "" {
+	issued := req != nil
+	if !issued {
 		req = c.compactCut.recovered
 	}
 	if c.compactCut.attempted || c.compactPending != nil && c.compactPending.selfQueued {
 		c.armCompactBoundary(false)
 	}
 	c.compactCut = compactTurnCut{}
-	cut := !quiet && req != nil && req == c.compactPending && c.summaryReason == wslive.TurnAborted && compactCutCancellation(turnErr)
-	if cut {
-		c.compactCutResume, c.compactCutRetried = req.resume, false
+	if quiet || req == nil || req != c.compactPending || c.summaryReason != wslive.TurnAborted {
+		return false
 	}
-	return cut
+	if c.rec.Backend == BackendPiRPC {
+		if c.interruptAsked || turnErr != "" && piAbortAttribution(turnErr, issued, !issued) == "" {
+			return false
+		}
+	} else if !compactCutCancellation(turnErr) || !issued && turnErr != "" {
+		return false
+	}
+	c.compactCutResume, c.compactCutRetried = req.resume, false
+	return true
 }
 
 // The durable record carries an existing queued/completed handoff from the

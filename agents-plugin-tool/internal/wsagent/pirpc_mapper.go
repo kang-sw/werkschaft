@@ -137,6 +137,11 @@ type pirpcMapper struct {
 	model         string
 	replyBuf      strings.Builder
 	turnErr       string
+	turnAbort     string
+	deltaReason   string
+	abortIDs      map[string]struct{}
+	reattachedCut piReattachedCut
+	cutSettled    bool
 	batches       batchTracker
 	pendingTools  map[string]string
 	finalStatsIDs map[string]struct{}
@@ -271,6 +276,23 @@ func (m *pirpcMapper) clock() int64 {
 }
 
 func (m *pirpcMapper) mapLine(line []byte, replies lineReplies) []Event {
+	return m.mapLineSeq(line, replies, 0)
+}
+
+func (m *pirpcMapper) abortEvidence(seq uint64) piAbortEvidence {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return piAbortEvidence{
+		observed: len(m.abortIDs) != 0,
+		replay:   m.reattachedCut.request != nil && !m.cutSettled && seq > m.reattachedCut.afterSeq,
+	}
+}
+
+func (m *pirpcMapper) mapLineSeq(line []byte, replies lineReplies, seq uint64) []Event {
+	return m.mapPiLine(line, replies, seq, m.abortEvidence(seq))
+}
+
+func (m *pirpcMapper) mapPiLine(line []byte, replies lineReplies, seq uint64, evidence piAbortEvidence) []Event {
 	line = bytes.TrimSpace(line)
 	if len(line) == 0 {
 		return nil
@@ -292,7 +314,13 @@ func (m *pirpcMapper) mapLine(line []byte, replies lineReplies) []Event {
 		m.inTurn = true
 		m.turnSeq++
 		m.replyBuf.Reset()
-		m.turnErr = ""
+		m.turnErr, m.turnAbort, m.deltaReason = "", "", ""
+		clear(m.abortIDs)
+		// A queued tool call belongs to an agent that already started.
+		// Pi turn_start alone just starts its next model step.
+		if seq == 0 || seq > m.reattachedCut.afterSeq {
+			m.reattachedCut = piReattachedCut{}
+		}
 		clear(m.pendingTools)
 		return []Event{{TurnStart: true, HarnessState: HarnessRunning}}
 	case "turn_start":
@@ -301,9 +329,9 @@ func (m *pirpcMapper) mapLine(line []byte, replies lineReplies) []Event {
 	case "message_start":
 		return m.handleMessageStart(ev.Message)
 	case "message_update":
-		return m.handleMessageUpdate(ev.AssistantMessageEvent)
+		return m.handleMessageUpdate(ev.AssistantMessageEvent, evidence)
 	case "message_end":
-		return m.handleMessageEnd(ev.Message, replaying)
+		return m.handleMessageEnd(ev.Message, replaying, evidence)
 	case "tool_execution_start":
 		return m.handleToolStart(ev, now)
 	case "tool_execution_end":
@@ -314,9 +342,9 @@ func (m *pirpcMapper) mapLine(line []byte, replies lineReplies) []Event {
 		}
 		return nil
 	case "agent_end":
-		return m.handleAgentEnd(ev)
+		return m.handleAgentEnd(ev, evidence)
 	case "agent_settled":
-		return m.handleAgentSettled(ev, replies, now)
+		return m.handleAgentSettled(ev, replies, now, evidence)
 	case "compaction_start":
 		trigger := pirpcCompactionTrigger(ev.Reason)
 		return []Event{{Live: &wslive.Event{
@@ -343,6 +371,10 @@ func (m *pirpcMapper) mapLine(line []byte, replies lineReplies) []Event {
 func (m *pirpcMapper) handleResponse(ev pirpcEnvelope, replies lineReplies) []Event {
 	var out []Event
 	kind := pirpcIDKind(ev.ID)
+	if !ev.Success && kind == "abort" {
+		// The next line can arrive before Interrupt wakes up.
+		delete(m.abortIDs, ev.ID)
+	}
 
 	_, isFinalStats := m.finalStatsIDs[ev.ID]
 	if isFinalStats {
@@ -447,12 +479,26 @@ func (m *pirpcMapper) handleMessageStart(raw json.RawMessage) []Event {
 	return nil
 }
 
-func (m *pirpcMapper) handleMessageUpdate(raw json.RawMessage) []Event {
+// An attributed cancellation never replaces a provider failure, even if
+// agent_end repeats a different last message or agent_settled flags abort.
+func (m *pirpcMapper) noteDiagnostic(text string, evidence piAbortEvidence) {
+	if text == "" {
+		return
+	}
+	if piAbortAttribution(text, evidence.observed, evidence.replay) != "" {
+		m.turnAbort = text
+	} else if m.turnErr == "" {
+		m.turnErr = text
+	}
+}
+
+func (m *pirpcMapper) handleMessageUpdate(raw json.RawMessage, evidence piAbortEvidence) []Event {
 	var delta struct {
-		Type    string `json:"type"`
-		Delta   string `json:"delta"`
-		Content string `json:"content"`
-		Reason  string `json:"reason"`
+		Type    string          `json:"type"`
+		Delta   string          `json:"delta"`
+		Content string          `json:"content"`
+		Reason  string          `json:"reason"`
+		Error   json.RawMessage `json:"error"`
 	}
 	if json.Unmarshal(raw, &delta) != nil {
 		return nil
@@ -480,14 +526,21 @@ func (m *pirpcMapper) handleMessageUpdate(raw json.RawMessage) []Event {
 	case "thinking_delta", "thinking_end":
 		return []Event{{ModelActivity: &pending, ModelContent: true}}
 	case "error":
-		if delta.Reason != "" && m.turnErr == "" {
-			m.turnErr = delta.Reason
+		// Pi's reason can be just the stop category. Prefer the detailed
+		// diagnostic from the delta or the subsequent assistant message.
+		var msg pirpcMessage
+		if json.Unmarshal(delta.Error, &msg) == nil && msg.ErrorMessage != "" {
+			m.noteDiagnostic(msg.ErrorMessage, evidence)
+		} else if delta.Reason == "error" || delta.Reason == "aborted" && !evidence.observed {
+			m.deltaReason = delta.Reason
+		} else {
+			m.noteDiagnostic(delta.Reason, evidence)
 		}
 	}
 	return nil
 }
 
-func (m *pirpcMapper) handleMessageEnd(raw json.RawMessage, replaying bool) []Event {
+func (m *pirpcMapper) handleMessageEnd(raw json.RawMessage, replaying bool, evidence piAbortEvidence) []Event {
 	var msg pirpcMessage
 	if json.Unmarshal(raw, &msg) != nil || msg.Role != "assistant" {
 		return nil
@@ -513,10 +566,9 @@ func (m *pirpcMapper) handleMessageEnd(raw json.RawMessage, replaying bool) []Ev
 			)
 		}
 	}
-	if msg.ErrorMessage != "" {
-		m.turnErr = msg.ErrorMessage
-	} else if msg.StopReason == "error" && m.turnErr == "" {
-		m.turnErr = "assistant turn ended with error"
+	m.noteDiagnostic(msg.ErrorMessage, evidence)
+	if msg.StopReason == "error" && m.turnErr == "" && m.turnAbort == "" && m.deltaReason == "" {
+		m.deltaReason = "assistant turn ended with error"
 	}
 	if msg.Usage != nil {
 		u := msg.Usage
@@ -612,24 +664,31 @@ func (m *pirpcMapper) handleToolEnd(ev pirpcEnvelope, now int64) []Event {
 	return out
 }
 
-func (m *pirpcMapper) handleAgentEnd(ev pirpcEnvelope) []Event {
-	if m.turnErr == "" {
-		for i := len(ev.Messages) - 1; i >= 0; i-- {
-			var msg pirpcMessage
-			if json.Unmarshal(ev.Messages[i], &msg) == nil && msg.Role == "assistant" {
-				if msg.ErrorMessage != "" {
-					m.turnErr = msg.ErrorMessage
-				}
-				break
-			}
+func (m *pirpcMapper) handleAgentEnd(ev pirpcEnvelope, evidence piAbortEvidence) []Event {
+	if m.turnErr != "" {
+		return nil
+	}
+	for i := len(ev.Messages) - 1; i >= 0; i-- {
+		var msg pirpcMessage
+		if json.Unmarshal(ev.Messages[i], &msg) == nil && msg.Role == "assistant" {
+			m.noteDiagnostic(msg.ErrorMessage, evidence)
+			break
 		}
 	}
 	return nil
 }
 
-func (m *pirpcMapper) handleAgentSettled(ev pirpcEnvelope, replies lineReplies, now int64) []Event {
+func (m *pirpcMapper) handleAgentSettled(ev pirpcEnvelope, replies lineReplies, now int64, evidence piAbortEvidence) []Event {
+	if m.turnErr == "" && m.turnAbort == "" {
+		m.turnErr = m.deltaReason
+	}
+	if m.turnErr == "" && m.turnAbort != "" && piAbortAttribution(m.turnAbort, evidence.observed, evidence.replay) == "" {
+		// A failed dispatch was withdrawn before settlement.
+		m.turnErr = m.turnAbort
+	}
+	aborted := m.turnErr == "" && (ev.Aborted || m.turnAbort != "")
 	var out []Event
-	if batchEv := m.batches.finish(now, ev.Aborted); batchEv != nil {
+	if batchEv := m.batches.finish(now, aborted); batchEv != nil {
 		out = append(out, *batchEv)
 	}
 	clear(m.pendingTools)
@@ -642,10 +701,14 @@ func (m *pirpcMapper) handleAgentSettled(ev pirpcEnvelope, replies lineReplies, 
 		HarnessState: HarnessIdle,
 		RetryEnd:     true,
 	}
-	if ev.Aborted {
+	if aborted {
 		turnEnd.TurnReason = wslive.TurnAborted
 	}
-	m.turnErr = ""
+	if evidence.replay {
+		m.cutSettled = true
+	}
+	clear(m.abortIDs)
+	m.turnErr, m.turnAbort, m.deltaReason = "", "", ""
 	out = append(out, turnEnd)
 
 	m.requestStats(replies, true)
