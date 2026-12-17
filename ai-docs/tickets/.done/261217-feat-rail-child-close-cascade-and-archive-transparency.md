@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 0fb4fe07a9edc39b
 sage-review-completeness-reviewed: 0fb4fe07a9edc39b
+completed: 2026-12-18
 ---
 # Rail child close cascade, permanent delete, and archive transparency
 
@@ -123,6 +124,22 @@ Acceptance for Phase 1:
 - Existing close suppression prevents duplicate posts; focus returns to the opener after modal close/cancel; keyboard escape/cancel is safe.
 - Archive/unarchive remains a separate non-permanent action and is not made into a permanent-close confirmation.
 
+### Result (85ac95697e) - 2026-12-18
+
+Every permanent close now opens the shared confirmation dialog. The lead and child menus, HUD, drag target and archived-row button show the target separately from the deepest-first cascade, with labels, reply IDs and states. This includes idle leaves. Cancellation restores focus and sends no close. The archived-row hold is gone. Unsafe process-stop holds remain.
+
+The runner previews indexed ownership, distinguishes excluded history, accounts for the owned mini and revalidates the plan before closing. Incomplete previews cannot submit. A stale plan returns 409 without destructive work. The caller-scoped outcome records closed, failed and unattempted nodes and distinguishes pre-cascade failure. Missing detail triggers refresh and an explicit unknown result without an automatic retry.
+
+Compatibility remains T0. The new client uses `close-preview`, `X-WS-Close-Plan` and `close-outcome`. Old clients still take the original `CloseConversation` and `writeAnswer` path with the same request, status and error bytes (`internal/wsagent/http.go:388-419`). Plans and outcomes are bounded, expiring, in-memory data. Neither version needs a store migration. The label lookup uses only cached labels with record, creation-label and ID fallbacks. It shares the existing descendant eligibility predicate (`rail_close_plan.go:82,139`).
+
+Verification ran from `agents-plugin-tool/` on the reviewed implementation.
+
+- `go test -race -v -count=1 -timeout=15m -run 'TestClosingAWorkerClosesItsSubtreeDeepestFirst|TestExecClose|TestRailCascade|TestMini.*OwnerClose|TestSessionMigrationReadinessEligibilityCodes' ./internal/wsagent` passed all 29 top-level tests, including legacy responses, stale plans, partial outcomes, cold ownership and zero session-address calls for live, parked and excluded nodes.
+- Five targeted `./cmd/ws-mcp` and `./internal/wsdashboard` tests passed, including `TestRailClosePreviewCachedSessionLabelProductionWiring` and `TestCachedSessionLabelNilAndLegacy`.
+- `node --test frontend/src/lib/rail-close.test.ts internal/wsdashboard/testdata/{hold-confirm,subagent-close}.test.cjs` passed 41/41. The two-document case covers stale rows and streamed reopening. A temporary Go overlay isolated the HUD close block in Chromium. Both themes passed cancellation and screenshot paths. A wider extract without the preceding HUD setup stopped at the unrelated h3 expansion assertion. The full HUD suite remains subject to BASE-01 below.
+
+Full review covered both phases. The first four-lens pass over `d74991555df5..963917b9762d` (`604c6dc1-01-findings.md`) requested repairs. The lead's targeted four-lens pass over `963917b9762d..85ac95697e` (`e36e4928-01-findings.md`) cleared R1-01 through R1-04 and R1-06 with no new findings. The lead deferred Minor R1-05, duplicate DOM test scaffolding.
+
 ### Phase 2: Archive target preview, child archive explanation, and archive/close transparency
 
 Make Archive versus permanent Close explicit in drag targets and menu/archived rows, and stop silently hiding Archive on child sessions.
@@ -147,3 +164,19 @@ Verification (run from `agents-plugin-tool/`; record actual commands/results and
 4. Opt-in targeted browser tests only for this interaction: run `go test -count=1 -tags browser -timeout=20m -run '^(TestRailLifecycleDragBrowser|TestRailArchiveTrashBrowser|TestSubagentChildCloseBrowser)$' ./internal/wsdashboard`. These functions are at `rail_lifecycle_drag_browser_test.go:250`, `rail_archive_trash_browser_test.go:122`, and `subagent_close_browser_test.go:28`. Never run unfiltered `go test -tags browser ./internal/wsdashboard` or `./internal/wswhiteboard`.
 5. Follow `live-ui-workflow.md` for a dedicated live-source worktree visual peek/look in both themes: confirm modal listing actual target/descendants, idle-leaf close confirmation, drag Archive vs Close previews, archived-row permanent delete modal, child-disabled Archive tooltip, and toast feedback. Trigger live-source swap only under the manual's explicit owner-approval rule; otherwise provide the exact prepared command for the owner. Capture observed evidence and use EMS if needed.
 6. Record skips, warnings, omitted broad suites, and any measured DOM/interaction costs in the implementation Result. Run focused wsagent race coverage if backend cascade/outcome shared state changes; omit unrelated broad sweeps explicitly.
+
+### Result (85ac95697e) - 2026-12-18
+
+Archive and restore remain immediate. The drag target and toast identify the session and explain retention of attached children. Child Archive stays visible and disabled with an accessible reason. Lifecycle and cross-group drops take precedence over folder placement. The archived-row button names permanent close and uses the Phase 1 dialog. Updated all 11 locale tables and the rail exception in `dashboard-style.md`.
+
+A streamed active, asleep or archived row can restore actions for the same ID after an external reopen. The coordinator checks the stream hash and pre-close row identity, retains pending and duplicate-click protection and caps recent IDs at 1,024. It reuses rows collected during rail updates. The browser regression archives, restores and confirms a second close after an API reopen.
+
+Integrated verification from `agents-plugin-tool/` passed at `85ac95697e` under the full review recorded in Phase 1.
+
+- `node frontend/build.mjs --install` built 90 bundles with one existing size warning for `remote-chat.mjs` (1.1 MB). `python3 scripts/generate-package-assets.py` and its `--check` passed. `npm run --prefix frontend verify` passed 6,898 tests with six unrelated skips for optional Chromium and delayed SSE coverage. No other verification warnings.
+- `go test -count=1 ./internal/frontendcontract/... ./internal/wsi18n` passed, including locale parity. `TestJSTestwaitRatchet`, `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` passed. Removed two obsolete HUD wait exceptions. `node --check` on the repaired dashboard and browser scripts and `git diff --check` passed.
+- `go test -count=1 -run 'TestRail(Lifecycle|Script|RowMenu|ArchivedHiddenStoppedHostedLeadMovesToEndedNotArchived)|TestSubagentClose|TestRailArchive|TestAuthRefreshLeadMenu' ./internal/wsdashboard` passed.
+- `go test -v -count=1 -tags browser -timeout=20m -run '^(TestRailLifecycleDragBrowser|TestRailArchiveTrashBrowser|TestSubagentChildCloseBrowser|TestHarnessPopoverBrowser|TestSubagentCloseClient|TestAgentBadgePopoverBrowser|TestRailFourStateBrowser|TestRailLabelSlashTargetsBrowser)$' ./internal/wsdashboard` passed all eight cases with zero skips using local Playwright and the required frontend build. Fixtures supplied preview and outcome responses. Runner coverage is recorded in Phase 1.
+- Inspected 14 dark/light captures in `/private/tmp/rail-close-261217-0e5be627` for parent ordering, idle child, archived trash, both drag targets, child explanation and archive toast. Labels and states were readable, and lifecycle targets had no insertion line. The shell theme changed independently of the embedded frame. The drag-close captures also showed an unrelated `js.remote.error.init` toast.
+
+The lead accepted two untouched baselines. BASE-01 (#93) is the HUD compacting assertion. BASE-02 (#89) is the backdrop-filter assertion in `usage-render-perf.test.js` Item 1, reproduced on the base commit. Item 2 passed. No unfiltered browser or race suite, interaction timing benchmark or live daemon swap ran. The frontend swap command for use with owner approval from the repo root is `python3 scripts/dev.py live-source swap /Users/kang-sw/.ws-worktrees/devenv/arrogant-entrench-jaybird`. The new runner endpoints require the matching backend build.
