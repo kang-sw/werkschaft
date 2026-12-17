@@ -333,10 +333,6 @@ func (m *werkMapper) lineTokenDelta(l werk.Line, atMs int64) (TokenUsageDelta, b
 	return werkTokenUsageDelta(l, provider, m.usageModel, m.usageEphemeral, atMs)
 }
 
-func werkLineTokenDelta(l werk.Line) (TokenUsageDelta, bool) {
-	return werkTokenUsageDelta(l, "", "", false, lineTime(l))
-}
-
 func werkTokenUsageDelta(l werk.Line, provider, activeModel string, ephemeral bool, atMs int64) (TokenUsageDelta, bool) {
 	var cacheWrite int64
 	if l.CacheWriteTokens != nil {

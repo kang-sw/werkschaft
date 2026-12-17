@@ -61,6 +61,19 @@ func werkCostMessageResponse(id, model string, usage werk.Usage) *werk.Response 
 
 func werkCostF(v float64) *float64 { return &v }
 
+// nextWerkCostEvent asserts that emit delivered its event synchronously into
+// the buffered channel instead of blocking on a raw receive.
+func nextWerkCostEvent(t *testing.T, p *werkLoop) Event {
+	t.Helper()
+	select {
+	case ev := <-p.events:
+		return ev
+	default:
+		t.Fatal("emit did not deliver an event synchronously")
+		return Event{}
+	}
+}
+
 func newWerkCostManualLoop(root string, onUsage func(wsdashboard.WerkUsageDelta)) *werkLoop {
 	p := &werkLoop{
 		ctx:         context.Background(),
@@ -193,7 +206,7 @@ func TestWerkCostUsageLoopRegularCompactionThroughRegisteredRunner(t *testing.T)
 		InputTokens: 500, CachedTokens: 400, CacheWriteTokens: &compCW, OutputTokens: 80,
 		ReasoningTokens: 9, CostUSD: &compCost, At: compAt,
 	})
-	compEvent := <-p.events
+	compEvent := nextWerkCostEvent(t, p)
 	if len(compEvent.TokenUsages) != 1 {
 		t.Fatalf("compaction emit deltas = %+v", compEvent.TokenUsages)
 	}
@@ -248,7 +261,7 @@ func TestWerkUsageStableReplayIDsFallbackAndCostPresence(t *testing.T) {
 	compLoop := newWerkCostManualLoop("/root", nil)
 	compEmit := func(line werk.Line) []TokenUsageDelta {
 		compLoop.emit(line)
-		return collectTokenUsages([]Event{<-compLoop.events})
+		return collectTokenUsages([]Event{nextWerkCostEvent(t, compLoop)})
 	}
 	if legacy := collectTokenUsages(m.mapEvent(compLine)); len(legacy) != 0 {
 		t.Fatalf("mapper compaction emitted token deltas: %+v", legacy)
@@ -319,7 +332,7 @@ func TestWerkUsageStableReplayIDsFallbackAndCostPresence(t *testing.T) {
 	var collected []TokenUsageDelta
 	for _, line := range lines {
 		p.emit(line)
-		ev := <-p.events
+		ev := nextWerkCostEvent(t, p)
 		if len(ev.TokenUsages) != 1 {
 			t.Fatalf("cost presence line %q deltas = %+v", line.Response, ev.TokenUsages)
 		}

@@ -54,33 +54,6 @@ func openRouterWireHarness(canonical string) string {
 	}
 }
 
-func foldOpenRouterBucket(dst *wsmeta.HarnessTokenUsageBucket, add wsmeta.HarnessTokenUsageBucket) {
-	if dst.Harness == "" {
-		dst.BucketStart = add.BucketStart
-		dst.Harness = add.Harness
-		dst.AccountKey = add.AccountKey
-		dst.Model = add.Model
-	}
-	dst.InputTokens += add.InputTokens
-	dst.OutputTokens += add.OutputTokens
-	dst.CacheReadTokens += add.CacheReadTokens
-	dst.CacheWriteTokens += add.CacheWriteTokens
-	dst.Turns += add.Turns
-	dst.Attribution.Add(add.Attribution)
-	if add.UpdatedAt > dst.UpdatedAt {
-		dst.UpdatedAt = add.UpdatedAt
-	}
-}
-
-func subtractOpenRouterBucket(dst *wsmeta.HarnessTokenUsageBucket, sub wsmeta.HarnessTokenUsageBucket) {
-	dst.InputTokens = clampNonNegative(dst.InputTokens - sub.InputTokens)
-	dst.OutputTokens = clampNonNegative(dst.OutputTokens - sub.OutputTokens)
-	dst.CacheReadTokens = clampNonNegative(dst.CacheReadTokens - sub.CacheReadTokens)
-	dst.CacheWriteTokens = clampNonNegative(dst.CacheWriteTokens - sub.CacheWriteTokens)
-	dst.Turns = clampNonNegative(dst.Turns - sub.Turns)
-	dst.Attribution = subCostAttribution(dst.Attribution, sub.Attribution)
-}
-
 // loadOpenRouterUsageFromMetaLocked hydrates the RAM OpenRouter projection from
 // the startup SQLite snapshot.
 func (s *planUsageStore) loadOpenRouterUsageFromMetaLocked(snap *wsmeta.Snapshot) {
@@ -112,7 +85,7 @@ func (s *planUsageStore) loadOpenRouterUsageFromMetaLocked(snap *wsmeta.Snapshot
 		row.Model = model
 		key := openRouterUsageKey{BucketStart: bucketStart, Harness: harness, Model: model}
 		cur := s.openRouterUsage[key]
-		foldOpenRouterBucket(&cur, row)
+		foldHarnessTokenBucket(&cur, row)
 		s.openRouterUsage[key] = cur
 	}
 }
@@ -143,7 +116,7 @@ func (s *planUsageStore) applyOpenRouterUsageLocked(ev wsmeta.HarnessCostEvent, 
 	}
 	lifeKey := openRouterUsageKey{Harness: harness, Model: model}
 	cur := s.openRouterUsage[lifeKey]
-	foldOpenRouterBucket(&cur, base)
+	foldHarnessTokenBucket(&cur, base)
 	s.openRouterUsage[lifeKey] = cur
 
 	if bucketStart := wsmeta.FloorWerkBucketStart(ev.TsMs); bucketStart > 0 && (werkCutoff <= 0 || bucketStart >= werkCutoff) {
@@ -151,7 +124,7 @@ func (s *planUsageStore) applyOpenRouterUsageLocked(ev wsmeta.HarnessCostEvent, 
 		detail.BucketStart = bucketStart
 		detailKey := openRouterUsageKey{BucketStart: bucketStart, Harness: harness, Model: model}
 		dcur := s.openRouterUsage[detailKey]
-		foldOpenRouterBucket(&dcur, detail)
+		foldHarnessTokenBucket(&dcur, detail)
 		s.openRouterUsage[detailKey] = dcur
 	}
 }
@@ -177,7 +150,7 @@ func (s *planUsageStore) rollbackOpenRouterUsageLocked(ev wsmeta.HarnessCostEven
 	}
 	lifeKey := openRouterUsageKey{Harness: harness, Model: model}
 	if cur, ok := s.openRouterUsage[lifeKey]; ok {
-		subtractOpenRouterBucket(&cur, base)
+		subtractBucket(&cur, base)
 		if bucketEmpty(cur) {
 			delete(s.openRouterUsage, lifeKey)
 		} else {
@@ -189,7 +162,7 @@ func (s *planUsageStore) rollbackOpenRouterUsageLocked(ev wsmeta.HarnessCostEven
 		detail.BucketStart = bucketStart
 		detailKey := openRouterUsageKey{BucketStart: bucketStart, Harness: harness, Model: model}
 		if cur, ok := s.openRouterUsage[detailKey]; ok {
-			subtractOpenRouterBucket(&cur, detail)
+			subtractBucket(&cur, detail)
 			if bucketEmpty(cur) {
 				delete(s.openRouterUsage, detailKey)
 			} else {

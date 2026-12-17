@@ -14,8 +14,6 @@ import (
 
 const (
 	defaultWerkUsageFlushDebounce = 30 * time.Second
-	werkUsageRetentionDays        = 14
-	werkUsageRetentionMs          = int64(werkUsageRetentionDays) * 24 * int64(time.Hour/time.Millisecond)
 	werkHistoryWindowDays         = 8
 	werkHistoryWindowMs           = int64(werkHistoryWindowDays) * 24 * int64(time.Hour/time.Millisecond)
 )
@@ -330,10 +328,10 @@ func (s *planUsageStore) stopWerkFlushLocked() {
 }
 
 func werkRetentionCutoffMs(nowMs int64) int64 {
-	if nowMs <= werkUsageRetentionMs {
+	if nowMs <= wsmeta.WerkUsageRetentionMs {
 		return 0
 	}
-	return wsmeta.FloorWerkBucketStart(nowMs - werkUsageRetentionMs)
+	return wsmeta.FloorWerkBucketStart(nowMs - wsmeta.WerkUsageRetentionMs)
 }
 
 // flushWerkUsage drains accumulated in-memory per-model lifetime and 3-hour
@@ -555,7 +553,7 @@ func (s *planUsageStore) werkHistoryView(nowMs int64) *werkHistoryPayload {
 		SchemaVersion:  1,
 		BucketMs:       wsmeta.WerkUsageBucketMs,
 		WindowEnd:      windowEnd,
-		RetentionDays:  werkUsageRetentionDays,
+		RetentionDays:  wsmeta.WerkUsageRetentionDays,
 		ModelBuckets:   modelBuckets,
 		BalanceBuckets: balanceBuckets,
 	}
