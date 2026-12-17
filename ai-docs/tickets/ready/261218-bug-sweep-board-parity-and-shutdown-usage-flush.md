@@ -4,6 +4,9 @@ related:
   261216-feat-whiteboard-realtime-inplace-update-and-motion: introduced frame asset changes (SUITE-1) and boardStageInput null-guard refactor (SUITE-2)
   261216-feat-pirpc-openrouter-actual-cost-ledger: introduced shared SourceEventTokenUsage ledger admission (INT-1)
   261216-feat-openrouter-usage-aggregation-and-pricing-catalog: migrated production Werk callback to shared source-event admission (INT-1)
+sage-review-design: skipped
+sage-review-completeness: completed
+sage-review-completeness-reviewed: 49e58863ab5430cf
 ---
 
 # Immediate Sweep Repair: Board Golden/Wiring Parity and Graceful-Shutdown Usage Flush
@@ -12,9 +15,9 @@ related:
 
 Immediate watermark review sweep `21f8288be8d9ff93baa495e639543c52ef799497..cdd7d0bd086a179cf54c8ab25ba75d5009f3a595` (`598b818a-01-findings.md`, integration artifact `01c9c896-01-findings.md`) returned `outcome: fix` with three bounded, in-envelope findings blocking slice closure:
 
-1. **SUITE-1 (Critical) — `TestBoardJSONGoldenParity` stale golden**: `a32c6bb969ca` updated whiteboard frame inputs (`doc-frame.js`, `page-sticky.css`, `page-stream.css`), deterministically rotating the framed-document content-hash filenames embedded in rendered iframe HTML (`wswhiteboard/render.go` `newFrameFile`), without regenerating `agents-plugin-tool/frontend/src/board-json/testdata/golden-steps.json`.
-2. **SUITE-2 (Critical) — `TestBoardKeepWiring` stale static assertion**: `7e8b2eae37` (merged in `a32c6bb969ca`) changed `dashboard-board.js` from `html = boardStageInput(boardLatest.html || html);` to `var staged = boardStageInput(boardLatest.html || html);` with explicit `staged === null && typeof html === "string"` pending preservation before `html = staged;`, without updating the static order check in `internal/wsdashboard/board_keep_test.go`.
-3. **INT-1 (Important) — Late Werk/Pi source-event usage dropped during graceful daemon shutdown**: `cdd7d0bd086a` removed the legacy production `RecordWerkUsage` callback (`cmd/ws-mcp/dashboard.go`) in favor of `SourceEventTokenUsage` routed through `Daemon.RecordHarnessTokenUsage` -> `recordTokenUsage` -> `recordPiTokenUsage`. However, `Daemon.Close` (`internal/wsdashboard/daemon_runtime.go`) calls `d.planUsage.beginClose()` (setting `s.closed = true`) and `d.planUsage.waitClose(ctx)` before `d.agents.Close()` drains active agents/conversations, and afterwards flushes only legacy `flushWerkUsage`. Because `usage_cost_ingest.go` drops events when `s.closed` is true and no post-drain `flushTokenUsage` runs, live Werk/Pi responses completing during graceful shutdown are lost from both the shared cost ledger and derived Werk compatibility aggregates.
+1. **SUITE-1 (Critical) — `TestBoardJSONGoldenParity` stale golden**: `a32c6bb969ca` updated whiteboard frame inputs (`doc-frame.js`, `page-sticky.css`, `page-stream.css`), deterministically rotating the framed-document content-hash filenames embedded in rendered iframe HTML (`wswhiteboard/render.go` `newFrameFile`), without regenerating `agents-plugin-tool/frontend/src/board-json/testdata/golden-steps.json`. Evidence: `agents-plugin-tool/internal/wswhiteboard/render.go#L394-L397`; `git diff a32c6bb969ca^1 a32c6bb969ca -- agents-plugin-tool/internal/wswhiteboard/assets/{doc-frame.js,page-sticky.css,page-stream.css}`.
+2. **SUITE-2 (Critical) — `TestBoardKeepWiring` stale static assertion**: `7e8b2eae37` (merged in `a32c6bb969ca`) changed `dashboard-board.js` from `html = boardStageInput(boardLatest.html || html);` to `var staged = boardStageInput(boardLatest.html || html);` with explicit `staged === null && typeof html === "string"` pending preservation before `html = staged;`, without updating the static order check in `internal/wsdashboard/board_keep_test.go`. Evidence: `agents-plugin-tool/internal/wsdashboard/board_keep_test.go#L11-L40` and `agents-plugin-tool/internal/wsdashboard/assets/dashboard-board.js#L121-L130`.
+3. **INT-1 (Important) — Late Werk/Pi source-event usage dropped during graceful daemon shutdown**: `cdd7d0bd086a` removed the legacy production `RecordWerkUsage` callback (`cmd/ws-mcp/dashboard.go`) in favor of `SourceEventTokenUsage` routed through `Daemon.RecordHarnessTokenUsage` -> `recordTokenUsage` -> `recordPiTokenUsage`. However, `Daemon.Close` (`internal/wsdashboard/daemon_runtime.go:461-475`) calls `d.planUsage.beginClose()` (setting `s.closed = true`) and `d.planUsage.waitClose(ctx)` before `d.agents.Close()` drains active agents/conversations, and afterwards flushes only legacy `flushWerkUsage`. Because `usage_cost_ingest.go` drops events when `s.closed` is true and no post-drain `flushTokenUsage` runs, live Werk/Pi responses completing during graceful shutdown are lost from both the shared cost ledger and derived Werk compatibility aggregates. Evidence: `agents-plugin-tool/internal/wsdashboard/usage_cost_ingest.go#L427-L452`, `agents-plugin-tool/internal/wsdashboard/plan_usage.go#L568-L608`, and `agents-plugin-tool/internal/wsdashboard/daemon_runtime.go#L510-L582`.
 
 ## Decisions
 
@@ -22,7 +25,7 @@ All choices below are settled under standing Owner directive `pref.low-risk-auto
 
 1. **Compatibility tier: T0 transparent (0.55.x, schema 1 unchanged).**
    - `SUITE-1` and `SUITE-2` touch test fixtures and test assertions only.
-   - `INT-1` changes only in-process `wsdashboard` shutdown state/flush ordering; SQLite `wsmeta` schema 1, table columns, MCP wire payloads, and `wsmeta.FlushHarnessTokenUsage` transactional event-ID deduplication (`internal/wsmeta/harness_usage.go`, `internal/wsmeta/werk_usage.go`) are unchanged. Old and new binaries read and write identical on-disk shapes.
+   - `INT-1` changes only in-process `wsdashboard` shutdown state/flush ordering; SQLite `wsmeta` schema 1, table columns, MCP wire payloads, and `wsmeta.FlushHarnessTokenUsage` transactional event-ID deduplication (`internal/wsmeta/harness_usage.go`, `internal/wsmeta/werk_usage.go`) are unchanged. Both versions read and write the same schema-1 rows. Reopening after either version uses the same readers, with no migration or unknown fields to recover (`agents-plugin-tool/internal/wsmeta/store.go:41-43,243-252,540-576,609-721`, `harness_usage.go:145-249`, `harness_usage_daily.go:116`, `werk_usage_daily.go:123`).
 2. **`SUITE-1`: Regenerate `golden-steps.json` after confirming cache-busting-only diff.**
    - Regenerate `agents-plugin-tool/frontend/src/board-json/testdata/golden-steps.json` via `TestBoardJSONGoldenParity`'s golden update flag (`WS_UPDATE_BOARD_JSON_GOLDEN=1`) and inspect the diff to confirm only the intended frame content-hash filenames (`wb-frame-*.{css,js}`) and derived hashes/lengths/revs changed (zero unintended DOM/markup regressions).
    - *Rejected:* weakening `TestBoardJSONGoldenParity` or stripping frame asset names from golden output (would mask real whiteboard frame-asset drift).
@@ -43,23 +46,49 @@ All choices below are settled under standing Owner directive `pref.low-risk-auto
 
 ## Constraints
 
-- Applicable implementation convention manuals:
-  - `ai-docs/manuals/shipped-surface-boundary.md`
-  - `ai-docs/manuals/release-compatibility.md`
-  - `ai-docs/manuals/performance.md`
-  - `ai-docs/manuals/testing.md`
-  - `ai-docs/manuals/frontend-authoring.md`
-  - `ai-docs/manuals/live-ui-workflow.md`
+- Convention: ai-docs/manuals/shipped-surface-boundary.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/release-compatibility.md (declared for agents-plugin-tool/internal/)
+- Convention: ai-docs/manuals/performance.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/testing.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/frontend-authoring.md (declared for agents-plugin-tool/frontend/)
+- Convention: ai-docs/manuals/live-ui-workflow.md (declared for agents-plugin-tool/frontend/)
+
 - Strict adherence to `rule.unified-test-wait-criteria`: no new `time.Sleep`, `time.After`, raw timers/tickers, or non-browser `context.WithTimeout` in new/modified tests; `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` must pass with 0 baseline additions.
 - Production whiteboard/dashboard JS files (`dashboard-board.js`, `dashboard-board-staging.js`, `wswhiteboard/assets/*`) are NOT modified by this ticket.
 - Out of scope: `FLAKE-1` (`internal/wsagent/whiteboard_only_test.go:331` rerun-only failure — tracked separately as a minor review follow-up).
+
+## Prior Decisions
+
+- 261216-feat-openrouter-usage-aggregation-and-pricing-catalog (2026-12-18, commit): "T0 / schema 1 compatibility on 0.55.x." — bearing: constrains
+- c0d75771e89a (2026-12-17, commit): "route source-event admission through resolved registration lifecycle instead of comparing harness labels to the Pi column or concrete *pirpcProcess type" — bearing: constrains
+- 261216-feat-whiteboard-realtime-inplace-update-and-motion (2026-12-17, commit): "Integration owns test fixture migration, generated parity, browser and composite gates. No generated bundles or motion changes." — bearing: supports
+- aef072b1a08c (2026-12-17, commit): "Pi ingest refuses after close and counts in-flight held lookups through probes while holding mu, with Done after staging so waitClose drains the pending event transactionally." — bearing: constrains. Decision 4 moves the refusal boundary to sealing and preserves the pre-close lookup join before the final flush.
+- ebc7c34ad40a (2026-12-17, commit): "Regenerated via WS_UPDATE_BOARD_JSON_GOLDEN=1 go test -count=1 -run '^TestBoardJSONGoldenParity$' ./internal/wsdashboard from agents-plugin-tool" — bearing: supports
+- aa9fb93106a9 (2026-12-01, commit): "An always-running catalog loop cannot join the one-shot probe WaitGroup: existing callers wait for probes without closing the daemon." — bearing: constrains
+- 261127-feat-ws-werk-usage-metrics-and-openai-codex-unification (2026-11-28, commit): "30s debounce + shutdown flush" — bearing: supports
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | Phase 1 names the golden fixture, board_keep_test.go and five shutdown/usage Go files |
+| scope.surface | internal | Existing Daemon.RecordHarnessTokenUsage entry point; changes stay inside wsdashboard shutdown/admission and tests |
+| scope.new_public_symbol | no | Proposed finishClose and sealed are unexported; no new exported entry point |
+| scope.new_type_contract | no | Existing HarnessTokenUsageDelta and wsmeta flush signatures retained; sealed is private lifecycle state |
+| scope.test_surface | existing | agents-plugin-tool/internal/wsdashboard/{board_keep_test.go,board_json_golden_test.go,usage_cost_ingest_test.go,daemon_shutdown_order_test.go} |
+| complexity.reuse_points | confirmed | usage_cost_ingest.go#L369-L403 deferred/verified staging; plan_usage_token_matrix.go#L369-L374 and plan_usage_werk.go#L341-L346 already serialize flushes |
+| complexity.side_effect_risk | high | Admission, probe waiting, timer shutdown and SQLite close ordering interact with concurrent producer drain |
+| risk.correctness | high | Missing or repeated final admission loses or double-counts durable cost and token aggregates |
+| risk.fit | moderate | Reuses existing deferred admission and joint transaction while adding a second lifecycle boundary |
+| risk.test | high | Requires causal shutdown ordering plus exact-once SQLite reopen/replay assertions across derived aggregates |
+| risk.security_or_contract | moderate | Durable usage accounting and T0 schema-1 reader/writer compatibility must remain intact |
 
 ## Phases
 
 ### Phase 1: Reconcile board golden/wiring tests and preserve late source-event usage across graceful daemon shutdown
 
 #### Goals
-1. **SUITE-1**: Regenerate `agents-plugin-tool/frontend/src/board-json/testdata/golden-steps.json` via `WS_UPDATE_BOARD_JSON_GOLDEN=1 go test ./internal/wsdashboard -run TestBoardJSONGoldenParity`, verify the golden diff contains only expected frame asset content-hash updates from `a32c6bb969ca`, and confirm `TestBoardJSONGoldenParity` passes cleanly without the update flag.
+1. **SUITE-1**: Regenerate `agents-plugin-tool/frontend/src/board-json/testdata/golden-steps.json` via `WS_UPDATE_BOARD_JSON_GOLDEN=1 go test -count=1 ./internal/wsdashboard -run TestBoardJSONGoldenParity`, verify the golden diff contains only expected frame asset content-hash updates from `a32c6bb969ca`, and confirm `TestBoardJSONGoldenParity` passes cleanly without the update flag.
 2. **SUITE-2**: Update `agents-plugin-tool/internal/wsdashboard/board_keep_test.go` (`TestBoardKeepWiring`) to assert the merged `var staged = boardStageInput(boardLatest.html || html);` + null-pending guard + `html = staged;` sequence before `morphBoard`, and confirm `TestBoardKeepWiring` passes.
 3. **INT-1**: Implement the `closed` vs `sealed` two-phase close lifecycle and post-drain `finishClose(ctx)` across `agents-plugin-tool/internal/wsdashboard/{plan_usage.go,usage_cost_ingest.go,plan_usage_token_matrix.go,plan_usage_werk.go,daemon_runtime.go}` so late source-event Werk/Pi usage arriving after `beginClose()` and during producer drain is deferred-staged without starting probes/timers, persisted once by `finishClose` strictly after `teardownWG.Wait()`/`flushWG.Wait()` and before `d.meta.Close()`, and rejected once `sealed` is true.
 4. **Deterministic regressions for INT-1**:
@@ -67,7 +96,9 @@ All choices below are settled under standing Owner directive `pref.low-risk-auto
    - Daemon-level shutdown ordering regression (real `wsmeta` + fake `AgentHost` whose `Close()` emits `Daemon.RecordHarnessTokenUsage` with a nonzero Werk source-event delta during teardown): call `Daemon.Close()`, reopen SQLite, and assert exact-once persistence of the late Werk cost event and compatibility aggregates.
 
 #### Verification
+
+Run Go commands from `agents-plugin-tool/` (the Go module); run the root-relative npm command from the repository root. Evidence: `agents-plugin-tool/go.mod`, `agents-plugin-tool/frontend/package.json`.
 - `go test -race -count=1 -run '^(TestBoardJSONGoldenParity|TestBoardKeepWiring|TestUsageCost|TestPlanUsage|TestWerk|TestDaemonClose|TestOpenRouterUsage)' ./internal/wsdashboard` (plus exact new regression test names with `-count=5`).
-- `go test -race -count=1 ./internal/wsdashboard` (or focused full package `-race` via `ws/exec.locked`) and `go test ./internal/wstestutil -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$'`.
+- `go test -race -count=1 ./internal/wsdashboard` via `ws/exec.locked` and `go test ./internal/wstestutil -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$'`.
 - `GOOS=windows go vet ./internal/wsdashboard/... ./cmd/ws-mcp/...` and `git diff --check`.
-- `npm run --prefix agents-plugin-tool/frontend verify` (or board-json parity tests consuming `golden-steps.json` to confirm TS/Node golden consumers also pass cleanly!).
+- `npm run --prefix agents-plugin-tool/frontend verify` (or `node --test agents-plugin-tool/frontend/src/board-json/board-json.test.ts` for the golden consumer).
