@@ -492,7 +492,14 @@
       }
     },
     "261217-feat-pi-sdk-openrouter-usage-and-account-integration": {
-      "registered_at": "2026-12-17T00:40:29Z"
+      "registered_at": "2026-12-17T00:40:29Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-17T19:15:13Z"
+      }
     },
     "261217-feat-rail-slash-folder-free-drag-and-refusal-transparency": {
       "registered_at": "2026-12-17T08:17:33Z",
