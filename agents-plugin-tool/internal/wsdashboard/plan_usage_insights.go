@@ -25,7 +25,6 @@ func (s *planUsageStore) InsightsDailyUsage() InsightsDailyUsageSnapshot {
 	// dimensions before preferring the provider rows. OpenRouter Werk rows also
 	// reconcile the provider-qualified and raw vendor/slug model spellings.
 	werkKeys := make(map[wsmeta.HarnessTokenUsageDailyKey]bool, len(s.werkDaily))
-	openRouterWerkKeys := make(map[wsmeta.HarnessTokenUsageDailyKey]bool, len(s.werkDaily))
 	for _, row := range s.werkDaily {
 		key := wsmeta.HarnessTokenUsageDailyKey{
 			DayStart: row.DayStart, Harness: "werk", AccountKey: row.AccountKey,
@@ -35,7 +34,9 @@ func (s *planUsageStore) InsightsDailyUsage() InsightsDailyUsageSnapshot {
 		if strings.TrimSpace(row.Provider) == wsmeta.ProviderOpenRouter {
 			if model := normalizeOpenRouterModel(row.Model); model != "" {
 				key.Model = model
-				openRouterWerkKeys[key] = true
+				werkKeys[key] = true
+				key.Model = wsmeta.ProviderOpenRouter + "/" + model
+				werkKeys[key] = true
 			}
 		}
 	}
@@ -43,17 +44,8 @@ func (s *planUsageStore) InsightsDailyUsage() InsightsDailyUsageSnapshot {
 		// Werk emits both provider usage and normalized harness telemetry for
 		// the same response. Prefer matching provider rows, retaining historical
 		// harness-only rows when no provider row exists.
-		key := row.Key()
-		if werkKeys[key] {
+		if werkKeys[row.Key()] {
 			continue
-		}
-		if key.Harness == "werk" {
-			if model := normalizeOpenRouterModel(key.Model); model != "" {
-				key.Model = model
-				if openRouterWerkKeys[key] {
-					continue
-				}
-			}
 		}
 		snapshot.Rows = append(snapshot.Rows, InsightsDailyUsageRow{
 			ProjectRoot: row.ProjectRoot,
@@ -70,13 +62,12 @@ func (s *planUsageStore) InsightsDailyUsage() InsightsDailyUsageSnapshot {
 		// Match the persisted Werk provider row shape: provider input includes
 		// cached input and reasoning is already part of output. CostUSD is
 		// provider-reported, while Insights estimates API-equivalent cost from
-		// these token units. OpenRouter rows keep the vendor/slug identity used
-		// by pricing after reconciling any provider-qualified alias.
+		// these token units. OpenRouter rows carry the explicit provider-qualified
+		// identity so vendorless slugs stay unpriced and catalog fallback priority
+		// matches the OpenRouter ledger projection.
 		model := row.Model
 		if strings.TrimSpace(row.Provider) == wsmeta.ProviderOpenRouter {
-			if normalized := normalizeOpenRouterModel(row.Model); normalized != "" {
-				model = normalized
-			}
+			model = wsmeta.ProviderOpenRouter + "/" + normalizeOpenRouterModel(row.Model)
 		}
 		snapshot.Rows = append(snapshot.Rows, InsightsDailyUsageRow{
 			ProjectRoot: row.ProjectRoot,

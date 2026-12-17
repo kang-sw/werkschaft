@@ -369,3 +369,61 @@ func TestInsightsDailyPlanUsageOpenRouterWerkIdentityReconciliation(t *testing.T
 	s2.pricing = openRouterUsagePricingManager(t, meta2)
 	check("flush/reopen", s2)
 }
+
+func TestInsightsDailyPlanUsageOpenRouterWerkVendorlessUnpriced(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC()
+	day := wsmeta.FloorUTCDayStart(now.UnixMilli())
+	at := now.UnixMilli()
+	openRouterRoot := normalizeUsageProjectRoot(t.TempDir())
+	openAIRoot := normalizeUsageProjectRoot(t.TempDir())
+	const accountOpenRouter, accountOpenAI = "acct-openrouter", "acct-openai"
+	meta := openUsageDailyMeta(t, wsmeta.Options{})
+	harness := []wsmeta.HarnessTokenUsageDaily{
+		// Both admitted OpenRouter Werk spellings reconcile to the provider row.
+		{DayStart: day, Harness: "werk", AccountKey: accountOpenRouter, Model: "openrouter/gpt-5", ProjectRoot: openRouterRoot, InputTokens: 70},
+		{DayStart: day, Harness: "werk", AccountKey: accountOpenRouter, Model: "gpt-5", ProjectRoot: openRouterRoot, InputTokens: 70},
+		// OpenAI keeps exact matching and builtin pricing.
+		{DayStart: day, Harness: "werk", AccountKey: accountOpenAI, Model: "gpt-5", ProjectRoot: openAIRoot, InputTokens: 40},
+	}
+	werkDaily := []wsmeta.WerkModelUsageDaily{
+		{DayStart: day, Provider: wsmeta.ProviderOpenRouter, AccountKey: accountOpenRouter, Model: "gpt-5", ProjectRoot: openRouterRoot,
+			Requests: 1, InputTokens: 70, UpdatedAt: at},
+		{DayStart: day, Provider: "openai", AccountKey: accountOpenAI, Model: "gpt-5", ProjectRoot: openAIRoot,
+			Requests: 1, InputTokens: 40, UpdatedAt: at},
+	}
+	workspaces := []wsmeta.UsageProjectWorkspace{
+		{ProjectRoot: openRouterRoot, Workspace: openRouterRoot, UpdatedAt: at},
+		{ProjectRoot: openAIRoot, Workspace: openAIRoot, UpdatedAt: at},
+	}
+	if err := meta.AddHarnessTokenUsageBuckets(ctx, nil, 0, harness, 0, workspaces); err != nil {
+		t.Fatal(err)
+	}
+	if err := meta.AddWerkModelUsageAndBucketDeltas(ctx, nil, nil, 0, werkDaily, 0, nil); err != nil {
+		t.Fatal(err)
+	}
+	s := newUsageDailyPlan(t, meta, now, planUsageStoreOptions{})
+	d := insightsTestDaemon(t, nil)
+	d.planUsage = s
+	d.SetInsightsDailyUsageSource(s)
+	d.refreshInsightsProjects(ctx, now)
+
+	openRouter := d.insightsOverview("all", "all", openRouterRoot, now).Usage
+	if openRouter.Tokens == nil || *openRouter.Tokens != 70 || openRouter.PricedTokens != 0 ||
+		openRouter.UnpricedTokens != 70 || openRouter.UnmatchedModelRows != 1 || openRouter.EstimatedUSD != nil {
+		t.Fatalf("OpenRouter vendorless gpt-5 usage = %+v, want 70 once and unpriced", openRouter)
+	}
+	openAI := d.insightsOverview("all", "all", openAIRoot, now).Usage
+	openAIUSD := wspricing.Builtin().Estimate("gpt-5", wspricing.Tokens{Input: 40}).PricedUSD
+	if openAI.Tokens == nil || *openAI.Tokens != 40 || openAI.PricedTokens != 40 ||
+		openAI.UnpricedTokens != 0 || openAI.UnmatchedModelRows != 0 ||
+		openAI.EstimatedUSD == nil || math.Abs(*openAI.EstimatedUSD-openAIUSD) > 1e-12 {
+		t.Fatalf("OpenAI gpt-5 usage = %+v, want builtin priced %v", openAI, openAIUSD)
+	}
+	total := d.insightsOverview("all", "all", "", now).Usage
+	if total.Tokens == nil || *total.Tokens != 110 || total.PricedTokens != 40 ||
+		total.UnpricedTokens != 70 || total.UnmatchedModelRows != 1 ||
+		total.EstimatedUSD == nil || math.Abs(*total.EstimatedUSD-openAIUSD) > 1e-12 {
+		t.Fatalf("combined usage = %+v, want 110 tokens/40 priced/70 unpriced", total)
+	}
+}
