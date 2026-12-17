@@ -93,6 +93,10 @@ type tokenMatrixModelTotals struct {
 	CacheRead          int64            `json:"cacheRead"`
 	CacheWrite         int64            `json:"cacheWrite"`
 	Turns              int64            `json:"turns"`
+	InputSource        string           `json:"inputSource,omitempty"`
+	OutputSource       string           `json:"outputSource,omitempty"`
+	CacheReadSource    string           `json:"cacheReadSource,omitempty"`
+	CacheWriteSource   string           `json:"cacheWriteSource,omitempty"`
 }
 
 type tokenMatrixWeeklyWindow struct {
@@ -397,6 +401,7 @@ func (s *planUsageStore) flushTokenUsage(ctx context.Context) error {
 	now := s.nowTime()
 	nowMs := now.UnixMilli()
 	pruneBefore := harnessTokenRetentionCutoffMs(nowMs)
+	werkPruneBefore := werkRetentionCutoffMs(nowMs)
 	dailyPruneBefore := s.dailyRetentionCutoffMs(now)
 	s.mu.Unlock()
 
@@ -438,6 +443,7 @@ func (s *planUsageStore) flushTokenUsage(ctx context.Context) error {
 		Daily: dailyBatch, DailyPruneBeforeMs: dailyPruneBefore,
 		Workspaces:   workspaces,
 		SessionTurns: sessionBatch, SessionPruneBeforeMs: pruneBefore,
+		WerkPruneBeforeMs: werkPruneBefore,
 	})
 	if err != nil {
 		s.mu.Lock()
@@ -501,7 +507,7 @@ func (s *planUsageStore) flushTokenUsage(ctx context.Context) error {
 		} else if row.deferred {
 			s.sessionUsage.remember(id)
 		} else {
-			s.rollbackCostEventLocked(ev, pruneBefore, dailyPruneBefore)
+			s.rollbackCostEventLocked(ev, pruneBefore, dailyPruneBefore, werkPruneBefore)
 		}
 	}
 	if len(s.costInFlight) == 0 {
@@ -512,12 +518,23 @@ func (s *planUsageStore) flushTokenUsage(ctx context.Context) error {
 			delete(s.harnessDaily, k)
 		}
 	}
+	for k := range s.werkDaily {
+		if k.DayStart < dailyPruneBefore {
+			delete(s.werkDaily, k)
+		}
+	}
 	s.pruneUsageWorkspacesLocked()
 	for k := range s.tokenBuckets {
 		if k.BucketStart < pruneBefore {
 			delete(s.tokenBuckets, k)
 		}
 	}
+	for k := range s.werkBuckets {
+		if k.BucketStart < werkPruneBefore {
+			delete(s.werkBuckets, k)
+		}
+	}
+	pruneOpenRouterUsageLocked(s.openRouterUsage, werkPruneBefore)
 	s.mu.Unlock()
 	return nil
 }
@@ -629,6 +646,10 @@ func (a *tokenMatrixModelAgg) finalize() {
 		m.PricedTokens = m.CostSources.combinedTokens()
 		m.UnpricedTokens = e.UnpricedTokens
 		m.UnmatchedModelRows = 0
+		m.InputSource = e.InputSource
+		m.OutputSource = e.OutputSource
+		m.CacheReadSource = e.CacheReadSource
+		m.CacheWriteSource = e.CacheWriteSource
 		// Count unmatched model rows once, only when residual tokens need a rate.
 		if !e.Matched && residualTokensPresent(residual) {
 			m.UnmatchedModelRows = 1

@@ -280,9 +280,12 @@ func (s *planUsageStore) applyCostEventLocked(ev wsmeta.HarnessCostEvent, now, p
 		}
 		s.sessionUsage.bound(now, "")
 	}
+	werkCutoff := werkRetentionCutoffMs(now)
+	s.applyWerkCompatibilityLocked(ev, dailyCutoff, werkCutoff)
+	s.applyOpenRouterUsageLocked(ev, werkCutoff)
 }
 
-func (s *planUsageStore) rollbackCostEventLocked(ev wsmeta.HarnessCostEvent, pruneBefore, dailyCutoff int64) {
+func (s *planUsageStore) rollbackCostEventLocked(ev wsmeta.HarnessCostEvent, pruneBefore, dailyCutoff, werkCutoff int64) {
 	attr := ev.Attributed()
 	detail := pruneBefore <= 0 || ev.TsMs >= pruneBefore
 	if detail {
@@ -314,6 +317,8 @@ func (s *planUsageStore) rollbackCostEventLocked(ev wsmeta.HarnessCostEvent, pru
 	if ev.ReplyID != "" {
 		s.invalidateWarmSessionUsageLocked(ev.ReplyID)
 	}
+	s.rollbackWerkCompatibilityLocked(ev, dailyCutoff, werkCutoff)
+	s.rollbackOpenRouterUsageLocked(ev, werkCutoff)
 }
 
 // invalidateWarmSessionUsageLocked drops the projected warm view so the next

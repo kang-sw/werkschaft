@@ -40,15 +40,25 @@ type WerkUsageDelta struct {
 // werkModelUsageRow is the JSON-projected per-model breakdown embedded in
 // werk usage cards (OpenRouter and OpenAI SIWC).
 type werkModelUsageRow struct {
-	Model            string  `json:"model"`
-	Requests         int64   `json:"requests,omitempty"`
-	InputTokens      int64   `json:"inputTokens"`
-	OutputTokens     int64   `json:"outputTokens"`
-	CachedTokens     int64   `json:"cachedTokens,omitempty"`
-	CacheWriteTokens int64   `json:"cacheWriteTokens,omitempty"`
-	ReasoningTokens  int64   `json:"reasoningTokens,omitempty"`
-	CostUSD          float64 `json:"costUsd,omitempty"`
-	UpdatedAt        int64   `json:"updatedAt,omitempty"`
+	Model            string                       `json:"model"`
+	Requests         int64                        `json:"requests,omitempty"`
+	InputTokens      int64                        `json:"inputTokens"`
+	OutputTokens     int64                        `json:"outputTokens"`
+	CachedTokens     int64                        `json:"cachedTokens,omitempty"`
+	CacheWriteTokens int64                        `json:"cacheWriteTokens,omitempty"`
+	ReasoningTokens  int64                        `json:"reasoningTokens,omitempty"`
+	Tokens           int64                        `json:"tokens,omitempty"`
+	CostUSD          float64                      `json:"costUsd,omitempty"`
+	CostSources      usageCostSources             `json:"costSources"`
+	UnpricedTokens   int64                        `json:"unpricedTokens,omitempty"`
+	LegacyCostUSD    float64                      `json:"legacyCostUsd,omitempty"`
+	LegacyTokens     int64                        `json:"legacyTokens,omitempty"`
+	Harnesses        []usageModelHarnessBreakdown `json:"harnesses,omitempty"`
+	InputSource      string                       `json:"inputSource,omitempty"`
+	OutputSource     string                       `json:"outputSource,omitempty"`
+	CacheReadSource  string                       `json:"cacheReadSource,omitempty"`
+	CacheWriteSource string                       `json:"cacheWriteSource,omitempty"`
+	UpdatedAt        int64                        `json:"updatedAt,omitempty"`
 }
 
 // werkHistoryPayload is the additive /rail/usage?history=1 werkHistory payload.
@@ -62,16 +72,26 @@ type werkHistoryPayload struct {
 }
 
 type werkModelBucketView struct {
-	BucketStart      int64   `json:"bucketStart"`
-	Provider         string  `json:"provider"`
-	Model            string  `json:"model"`
-	Requests         int64   `json:"requests,omitempty"`
-	InputTokens      int64   `json:"inputTokens"`
-	OutputTokens     int64   `json:"outputTokens"`
-	CachedTokens     int64   `json:"cachedTokens,omitempty"`
-	CacheWriteTokens int64   `json:"cacheWriteTokens,omitempty"`
-	ReasoningTokens  int64   `json:"reasoningTokens,omitempty"`
-	CostUSD          float64 `json:"costUsd,omitempty"`
+	BucketStart      int64                        `json:"bucketStart"`
+	Provider         string                       `json:"provider"`
+	Model            string                       `json:"model"`
+	Requests         int64                        `json:"requests,omitempty"`
+	InputTokens      int64                        `json:"inputTokens"`
+	OutputTokens     int64                        `json:"outputTokens"`
+	CachedTokens     int64                        `json:"cachedTokens,omitempty"`
+	CacheWriteTokens int64                        `json:"cacheWriteTokens,omitempty"`
+	ReasoningTokens  int64                        `json:"reasoningTokens,omitempty"`
+	Tokens           int64                        `json:"tokens,omitempty"`
+	CostUSD          float64                      `json:"costUsd,omitempty"`
+	CostSources      usageCostSources             `json:"costSources"`
+	UnpricedTokens   int64                        `json:"unpricedTokens,omitempty"`
+	LegacyCostUSD    float64                      `json:"legacyCostUsd,omitempty"`
+	LegacyTokens     int64                        `json:"legacyTokens,omitempty"`
+	Harnesses        []usageModelHarnessBreakdown `json:"harnesses,omitempty"`
+	InputSource      string                       `json:"inputSource,omitempty"`
+	OutputSource     string                       `json:"outputSource,omitempty"`
+	CacheReadSource  string                       `json:"cacheReadSource,omitempty"`
+	CacheWriteSource string                       `json:"cacheWriteSource,omitempty"`
 }
 
 type openRouterBalanceViewRow struct {
@@ -412,6 +432,7 @@ func (s *planUsageStore) flushWerkUsage(ctx context.Context) error {
 				delete(s.werkBuckets, k)
 			}
 		}
+		pruneOpenRouterUsageLocked(s.openRouterUsage, pruneBefore)
 		s.mu.Unlock()
 	}
 	return err
@@ -438,6 +459,8 @@ func (s *planUsageStore) werkHistoryView(nowMs int64) *werkHistoryPayload {
 		}
 	}
 
+	catalog := s.pricingCatalog()
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if activeOpenAIClientID == "" && openAIStore == nil {
@@ -459,6 +482,9 @@ func (s *planUsageStore) werkHistoryView(nowMs int64) *werkHistoryPayload {
 		}
 		switch b.Provider {
 		case openRouterProvider:
+			// OpenRouter legacy rows are folded by openRouterUnifiedHistoryLocked
+			// so admitted ledger detail and legacy overlap stay deduplicated.
+			continue
 		case openAIProvider:
 			if activeOpenAIClientID == "" || b.AccountKey != activeOpenAIClientID {
 				continue
@@ -493,6 +519,7 @@ func (s *planUsageStore) werkHistoryView(nowMs int64) *werkHistoryPayload {
 	for _, row := range agg {
 		modelBuckets = append(modelBuckets, *row)
 	}
+	modelBuckets = append(modelBuckets, s.openRouterUnifiedHistoryLocked(catalog, cutoff)...)
 	sort.Slice(modelBuckets, func(i, j int) bool {
 		if modelBuckets[i].BucketStart != modelBuckets[j].BucketStart {
 			return modelBuckets[i].BucketStart < modelBuckets[j].BucketStart
@@ -539,6 +566,20 @@ func (s *planUsageStore) werkHistoryView(nowMs int64) *werkHistoryPayload {
 // accountKey are included; otherwise all account keys for provider are folded
 // by model.
 func (s *planUsageStore) werkModelRowsLocked(provider string, filterAccount bool, accountKey string, tokenFirst bool) ([]werkModelUsageRow, int64, int64, float64, int64) {
+	if provider == string(wscred.ProviderOpenRouter) {
+		rows, totalIn, totalOut, totalCost, latestAt := s.openRouterUnifiedModelsLocked(s.pricingCatalog())
+		if tokenFirst && len(rows) > 1 {
+			sort.Slice(rows, func(i, j int) bool {
+				ti := rows[i].InputTokens + rows[i].OutputTokens
+				tj := rows[j].InputTokens + rows[j].OutputTokens
+				if ti != tj {
+					return ti > tj
+				}
+				return rows[i].Model < rows[j].Model
+			})
+		}
+		return rows, totalIn, totalOut, totalCost, latestAt
+	}
 	if len(s.werkUsage) == 0 {
 		return nil, 0, 0, 0, 0
 	}

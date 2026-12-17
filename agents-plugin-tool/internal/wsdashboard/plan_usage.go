@@ -186,13 +186,16 @@ type planUsageStore struct {
 	// OpenRouter and OpenAI SIWC usage probes. Set before use, read-only.
 	credentials any
 	// OpenRouter /key + /credits probe cache, 3h balance buckets, and 10m debounce. Guarded by mu.
-	openRouterSnap        *wscred.OpenRouterUsageSnapshot
-	openRouterStatus      string
-	openRouterLastProbe   time.Time
-	openRouterProbing     bool
-	openRouterGen         uint64
-	openRouterDebounce    time.Duration
-	openRouterBuckets     map[int64]wsmeta.OpenRouterBalanceBucket
+	openRouterSnap      *wscred.OpenRouterUsageSnapshot
+	openRouterStatus    string
+	openRouterLastProbe time.Time
+	openRouterProbing   bool
+	openRouterGen       uint64
+	openRouterDebounce  time.Duration
+	openRouterBuckets   map[int64]wsmeta.OpenRouterBalanceBucket
+	// Unified admitted OpenRouter ledger projection loaded from the wsmeta
+	// snapshot and updated from accepted cost events in RAM. Guarded by mu.
+	openRouterUsage       map[openRouterUsageKey]wsmeta.HarnessTokenUsageBucket
 	openRouterPrevCredits float64
 	openRouterHasPrevCred bool
 	// Werk OpenAI SIWC conservative wham/usage probe cache and 10m debounce.
@@ -556,6 +559,7 @@ func (s *planUsageStore) loadFromMetaLocked(snap *wsmeta.Snapshot) {
 	s.loadHistoryFromMetaLocked(&s.agyHist, agyHistorySpec, snap)
 	s.loadWerkUsageFromMetaLocked(snap)
 	s.loadTokenUsageFromMetaLocked(snap)
+	s.loadOpenRouterUsageFromMetaLocked(snap)
 	s.loadUsageDailyFromMetaLocked(snap)
 }
 
