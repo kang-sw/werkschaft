@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { makeEnv, flush, nodes, open, modeButtons, modeButton } = require('./testdata/usage-token-env.cjs');
 const { roster, total, quotaFixture, tokenFixture, telemetrySlots, costFixture } = require('./testdata/usage-token-fixture.cjs');
+const { openRouterMatrix, deepseek } = require('./testdata/usage-werk-fixture.cjs');
 const now = Date.UTC(2026, 10, 30, 12);
 
 function selected(pop) {
@@ -422,6 +423,38 @@ for (const locale of ['en', 'ko']) {
     }
   });
 }
+
+test('OpenRouter telemetry separates catalog metadata, dimension sources and reported coverage', async t => {
+  const pop = await open(makeEnv({ now }), [], openRouterMatrix(now));
+  t.after(() => pop.close());
+  modeButton(pop, 'telemetry').emit('click');
+  const pinned = pop.el.querySelector('.up-pinned');
+  const source = pinned.querySelector('.d-price-source');
+  assert.equal(source.textContent, 'models.dev · OpenRouter');
+  assert.match(source.title, /models\.dev.*Nov 1, 2026.*https:\/\/models\.dev\/api\.json/);
+  assert.match(source.title, /OpenRouter.*Dec 2, 2026.*https:\/\/openrouter\.ai\/api\/v1\/models/);
+  assert.equal(pinned.querySelector('.d-price-value').textContent, '$3.00 · Partial');
+  assert.equal(pinned.querySelector('.d-price-coverage').title, '8,000 priced tokens · 2,000 unpriced tokens');
+  assert.deepEqual(nodes(pinned, '.d-price-row').map(row => [
+    row.getAttribute('data-source'), row.querySelector('.d-price-amount').textContent, row.querySelector('.d-price-rate').textContent
+  ]), [
+    ['provider_actual', '$1.50', '10.0%'], ['pi_estimate', '$1.00', '20.0%'],
+    ['pricing_catalog_estimate', '$0.50', '50.0%'], ['unmatched', '2,000', '20.0%']
+  ]);
+  const model = id => nodes(pop.el, '.up-tv-d-model').find(row => row.getAttribute('data-model') === 'openrouter/' + id);
+  const priced = model(deepseek);
+  const cost = priced.querySelector('.d-price-value');
+  assert.equal(cost.textContent, '$0.50');
+  assert.match(cost.title, /Pricing-catalog estimate.*Input · Pricing: OpenRouter.*openrouter\.ai/);
+  assert.match(cost.title, /Output · Pricing: models\.dev.*models\.dev\/api\.json/);
+  assert.equal(priced.querySelector('.d-price-coverage').textContent, '100.0%');
+  assert.equal(priced.querySelector('.d-price-unmatched'), null);
+  const reported = model('vendor-a/shared').querySelector('.d-price-value');
+  assert.equal(reported.textContent, '$2.50');
+  assert.doesNotMatch(reported.title, /catalog|OpenRouter|models\.dev/);
+  assert.equal(model('example/unknown').querySelector('.d-price-value').textContent, '—');
+  assert.ok(model('example/unknown').querySelector('.d-price-unmatched'));
+});
 
 test('telemetry partitions cost and token coverage as the range changes', async () => {
   const { tokenMatrix } = costFixture(now);
