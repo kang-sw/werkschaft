@@ -12,7 +12,7 @@ const (
 	railClosePlanTTL           = 2 * time.Minute
 	railClosePlanMaxEntries    = 128
 	railClosePlanMaxBytes      = 1 << 20
-	railClosePlanEntryOverhead = 512
+	railClosePlanEntryOverhead = 1024
 )
 
 type railCloseLookupError int
@@ -32,7 +32,6 @@ type railCloseStoredPlan struct {
 	caller    [32]byte
 	targetID  string
 	plan      *railClosePlan
-	order     []string
 	createdAt time.Time
 	expiresAt time.Time
 	consumed  bool
@@ -47,6 +46,7 @@ type railClosePlanStore struct {
 	entries map[[32]byte]*railCloseStoredPlan
 	order   *list.List
 	bytes   int
+	closed  bool
 }
 
 type railCloseConsumedPlan struct {
@@ -91,36 +91,132 @@ func railClosePlanSize(plan *railClosePlan) int {
 	if plan == nil {
 		return size
 	}
-	addNode := func(n railCloseNode) {
-		size += len(n.ID) + len(n.Label) + len(n.State) + 16
+	addStr := func(s string) {
+		if s != "" {
+			size += len(s) + 8
+		}
 	}
-	size += len(plan.targetID)
+	addNode := func(n railCloseNode) {
+		addStr(n.ID)
+		addStr(n.Label)
+		addStr(n.State)
+		size += 24
+	}
+	// Account for the preview DTO even though the stored plan drops it: the
+	// caller's plan may be arbitrarily large, and refusing/evicting on it is
+	// conservative and keeps the bound independent of which fields are retained.
+	addNode(plan.preview.Target)
 	for _, n := range plan.preview.Affected {
 		addNode(n)
 	}
 	for _, n := range plan.preview.Excluded {
 		addNode(n)
 	}
-	addNode(plan.preview.Target)
-	size += len(plan.order) * 16
+	addStr(plan.targetID)
+	addStr(plan.miniID)
+	sliceCount := len(plan.order) * 4 // order + three outcome partitions
+	sliceCount += len(plan.targetOrder) + len(plan.miniOrder) + len(plan.roots)
+	size += sliceCount * 24
+	for _, id := range plan.order {
+		addStr(id)
+	}
+	for _, id := range plan.targetOrder {
+		addStr(id)
+	}
+	for _, id := range plan.miniOrder {
+		addStr(id)
+	}
+	for _, id := range plan.roots {
+		addStr(id)
+	}
+	for id, node := range plan.nodes {
+		addStr(id)
+		inc := node.inc
+		addStr(inc.kind)
+		addStr(inc.closedAt)
+		addStr(inc.handedOffAt)
+		addStr(inc.parentKind)
+		addStr(inc.parentID)
+		addStr(inc.backend)
+		addStr(inc.profile)
+		addStr(inc.label)
+		addStr(inc.state)
+		size += 96
+	}
+	for parent, set := range plan.children {
+		addStr(parent)
+		size += 64
+		for cid := range set {
+			addStr(cid)
+			size += 24
+		}
+	}
 	return size
 }
 
-func (s *railClosePlanStore) put(now time.Time, token string, caller [32]byte, plan *railClosePlan) bool {
-	if s.entries == nil {
-		s.entries = map[[32]byte]*railCloseStoredPlan{}
+// railCloseStoredCopy drops the caller's preview DTO (including the raw plan
+// token) and all runtime pointers; only scalar admission metadata and ordering
+// survive in memory.
+func railCloseStoredCopy(plan *railClosePlan) *railClosePlan {
+	if plan == nil {
+		return nil
 	}
-	if s.order == nil {
-		s.order = list.New()
+	cp := &railClosePlan{
+		complete:    plan.complete,
+		targetID:    plan.targetID,
+		managedMini: plan.managedMini,
+		miniID:      plan.miniID,
+		silent:      plan.silent,
+		order:       slices.Clone(plan.order),
+		targetOrder: slices.Clone(plan.targetOrder),
+		miniOrder:   slices.Clone(plan.miniOrder),
+		roots:       slices.Clone(plan.roots),
+	}
+	if plan.nodes != nil {
+		cp.nodes = make(map[string]railClosePlanNode, len(plan.nodes))
+		for id, node := range plan.nodes {
+			inc := node.inc
+			inc.label, inc.state = "", ""
+			cp.nodes[id] = railClosePlanNode{inc: inc}
+		}
+	}
+	if plan.children != nil {
+		cp.children = make(map[string]map[string]bool, len(plan.children))
+		for parent, set := range plan.children {
+			if set == nil {
+				continue
+			}
+			cloned := make(map[string]bool, len(set))
+			for cid := range set {
+				cloned[cid] = true
+			}
+			cp.children[parent] = cloned
+		}
+	}
+	return cp
+}
+
+func (s *railClosePlanStore) put(now time.Time, token string, caller [32]byte, plan *railClosePlan) bool {
+	if plan == nil {
+		return false
 	}
 	size := railClosePlanSize(plan)
 	if size > railClosePlanMaxBytes {
 		return false
 	}
 	key := sha256.Sum256([]byte(token))
-	order := slices.Clone(plan.order)
+	stored := railCloseStoredCopy(plan)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return false
+	}
+	if s.entries == nil {
+		s.entries = map[[32]byte]*railCloseStoredPlan{}
+	}
+	if s.order == nil {
+		s.order = list.New()
+	}
 	s.expireFrontLocked(now)
 	for len(s.entries) >= railClosePlanMaxEntries || (len(s.entries) > 0 && s.bytes+size > railClosePlanMaxBytes) {
 		front := s.order.Front()
@@ -137,9 +233,8 @@ func (s *railClosePlanStore) put(now time.Time, token string, caller [32]byte, p
 	e := &railCloseStoredPlan{
 		key:       key,
 		caller:    caller,
-		targetID:  plan.targetID,
-		plan:      plan,
-		order:     order,
+		targetID:  stored.targetID,
+		plan:      stored,
 		createdAt: now,
 		expiresAt: now.Add(railClosePlanTTL),
 		size:      size,
@@ -154,6 +249,9 @@ func (s *railClosePlanStore) consume(now time.Time, token string, caller [32]byt
 	key := sha256.Sum256([]byte(token))
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed || s.entries == nil {
+		return railCloseConsumedPlan{}, railClosePlanMissing
+	}
 	e := s.entries[key]
 	if e == nil {
 		return railCloseConsumedPlan{}, railClosePlanMissing
@@ -184,6 +282,9 @@ func (s *railClosePlanStore) recordOutcome(key [32]byte, outcome railCloseOutcom
 	outcome.Unattempted = railCloseNonNilStrings(outcome.Unattempted)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed || s.entries == nil {
+		return
+	}
 	e := s.entries[key]
 	if e == nil {
 		return
@@ -196,6 +297,9 @@ func (s *railClosePlanStore) outcome(now time.Time, token string, caller [32]byt
 	key := sha256.Sum256([]byte(token))
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed || s.entries == nil {
+		return railCloseOutcome{}, railClosePlanMissing
+	}
 	e := s.entries[key]
 	if e == nil {
 		return railCloseOutcome{}, railClosePlanMissing
@@ -211,7 +315,9 @@ func (s *railClosePlanStore) outcome(now time.Time, token string, caller [32]byt
 		return railCloseOutcome{}, railClosePlanWrongTarget
 	}
 	if !e.done {
-		return railCloseOutcome{Closed: []string{}, Failed: []string{}, Unattempted: slices.Clone(e.order)}, railClosePlanOK
+		// Unsubmitted or in-flight outcomes are unavailable; never fabricate
+		// unattempted success.
+		return railCloseOutcome{}, railClosePlanMissing
 	}
 	return railCloseCopyOutcome(e.outcome), railClosePlanOK
 }
@@ -236,6 +342,7 @@ func railCloseCopyOutcome(in railCloseOutcome) railCloseOutcome {
 func (s *railClosePlanStore) clear() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.closed = true
 	s.entries = nil
 	s.order = nil
 	s.bytes = 0

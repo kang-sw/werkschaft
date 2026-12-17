@@ -217,6 +217,7 @@ func (r *Runner) Handler() http.Handler {
 }
 
 func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	rest := strings.TrimPrefix(req.URL.Path, RoutePrefix)
 	rest = strings.Trim(rest, "/")
 	var id, action string
@@ -790,6 +791,7 @@ func decodePermissionRequest(w http.ResponseWriter, req *http.Request, v any, st
 }
 
 func writeAnswer(w http.ResponseWriter, status int, value any, err error) {
+	w.Header().Set("Cache-Control", "no-store")
 	if err != nil {
 		var re *requestError
 		if errors.As(err, &re) {

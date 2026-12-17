@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"runtime"
-	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -13,15 +12,16 @@ import (
 
 type railCloseIncarnation struct {
 	kind        string // live, parked, closed, missing
-	conv        *conv
-	gen         uint64
+	gen         uint64 // runner convGen for live/parked incarnations
 	open        bool
 	silent      bool
 	closedAt    string
 	handedOffAt string
 	openGen     uint64
 	parked      bool
-	parent      *ParentRef
+	hasParent   bool
+	parentKind  string
+	parentID    string
 	backend     string
 	profile     string
 	label       string
@@ -59,12 +59,24 @@ type railCloseRaw struct {
 	missing   bool
 }
 
-func copyParentRef(p *ParentRef) *ParentRef {
+func railCloseSetParent(inc *railCloseIncarnation, p *ParentRef) {
 	if p == nil {
-		return nil
+		return
 	}
-	cp := *p
-	return &cp
+	inc.hasParent = true
+	inc.parentKind, inc.parentID = p.Kind, p.ReplyID
+}
+
+func railCloseParentMatches(inc railCloseIncarnation, p *ParentRef) bool {
+	if !inc.hasParent {
+		return p == nil
+	}
+	return p != nil && inc.parentKind == p.Kind && inc.parentID == p.ReplyID
+}
+
+func railCloseDescends(inc railCloseIncarnation) bool {
+	return inc.hasParent && (inc.parentKind == ParentConversation ||
+		inc.parentKind == ParentLead && (inc.backend == BackendPi || isAgentWorkerProfile(inc.profile)))
 }
 
 func (r *Runner) railCloseRawLocked(id string) railCloseRaw {
@@ -81,67 +93,75 @@ func (r *Runner) railCloseRawLocked(id string) railCloseRaw {
 	return railCloseRaw{missing: true}
 }
 
+// railCloseLiveStateLocked projects the live row state from conversation
+// state under c.mu: holding and pending approval/action waits must never look
+// idle, and a hidden idle lead is reported as archived.
+func railCloseLiveStateLocked(c *conv) string {
+	rec := &c.rec
+	switch {
+	case c.closed || c.parkedOut || rec.ClosedAt != "" || rec.handedOff():
+		if rec.ClosedAt == "" && rec.handedOff() {
+			return StatusHandedOff
+		}
+		return StatusClosed
+	case len(c.approvals) > 0 || len(c.foldedApprovals) > 0 || c.actionNeeded != "":
+		return "permission"
+	case c.cmpActive:
+		return "compacting"
+	case c.turn:
+		return StatusRunning
+	case c.holding || c.holdingShell:
+		return "holding"
+	case c.hidden:
+		return "archived"
+	default:
+		return StatusIdle
+	}
+}
+
 func railCloseLiveMeta(c *conv, rawGen uint64) railCloseIncarnation {
 	c.mu.Lock()
 	rec := c.rec
-	parent := copyParentRef(rec.Parent)
-	backend, profile, label := rec.Backend, rec.Profile, rec.Label
-	closed, parkedOut := c.closed, c.parkedOut
-	silent, turn := c.silent != nil, c.turn
-	closedAt, handedOffAt, openGen := rec.ClosedAt, rec.HandedOffAt, rec.OpenGen
-	open := !closed && !parkedOut && closedAt == "" && !rec.handedOff()
+	inc := railCloseIncarnation{
+		kind: "live", gen: rawGen, open: !c.closed && !c.parkedOut && rec.ClosedAt == "" && !rec.handedOff(),
+		silent: c.silent != nil, closedAt: rec.ClosedAt, handedOffAt: rec.HandedOffAt, openGen: rec.OpenGen,
+		backend: rec.Backend, profile: rec.Profile, label: rec.Label, state: railCloseLiveStateLocked(c), hasRecord: true,
+	}
+	railCloseSetParent(&inc, rec.Parent)
 	c.mu.Unlock()
-	state := StatusIdle
-	if turn {
-		state = StatusRunning
+	if inc.label == "" {
+		inc.label = c.id
 	}
-	if closed || parkedOut || closedAt != "" || rec.handedOff() {
-		state = StatusClosed
-		if closedAt == "" && rec.handedOff() {
-			state = StatusHandedOff
-		}
-	}
-	if label == "" {
-		label = c.id
-	}
-	return railCloseIncarnation{
-		kind: "live", conv: c, gen: rawGen, open: open, silent: silent,
-		closedAt: closedAt, handedOffAt: handedOffAt, openGen: openGen,
-		parent: parent, backend: backend, profile: profile, label: label, state: state,
-		hasRecord: true,
-	}
+	return inc
 }
 
 func railCloseRecordMeta(raw railCloseRaw) railCloseIncarnation {
 	rec := raw.rec
-	label := rec.Label
-	if label == "" {
-		label = rec.ReplyID
+	inc := railCloseIncarnation{
+		gen: raw.gen, closedAt: rec.ClosedAt, handedOffAt: rec.HandedOffAt, openGen: rec.OpenGen,
+		parked: raw.parked, backend: rec.Backend, profile: rec.Profile, label: rec.Label, hasRecord: true,
 	}
-	state := raw.stateHint
+	railCloseSetParent(&inc, rec.Parent)
+	if inc.label == "" {
+		inc.label = rec.ReplyID
+	}
 	if raw.parked {
 		if rec.ClosedAt == "" && !rec.handedOff() {
-			return railCloseIncarnation{
-				kind: "parked", gen: raw.gen, open: true, parked: true,
-				closedAt: rec.ClosedAt, handedOffAt: rec.HandedOffAt, openGen: rec.OpenGen,
-				parent: copyParentRef(rec.Parent), backend: rec.Backend, profile: rec.Profile,
-				label: label, state: "parked", hasRecord: true,
-			}
+			inc.kind, inc.open, inc.state = "parked", true, "parked"
+			return inc
 		}
+		inc.kind = "closed"
 		if rec.ClosedAt != "" {
-			state = StatusClosed
+			inc.state = StatusClosed
 		} else if rec.handedOff() {
-			state = StatusHandedOff
+			inc.state = StatusHandedOff
 		} else {
-			state = StatusClosed
+			inc.state = StatusClosed
 		}
-		return railCloseIncarnation{
-			kind: "closed", gen: raw.gen, open: false, parked: true,
-			closedAt: rec.ClosedAt, handedOffAt: rec.HandedOffAt, openGen: rec.OpenGen,
-			parent: copyParentRef(rec.Parent), backend: rec.Backend, profile: rec.Profile,
-			label: label, state: state, hasRecord: true,
-		}
+		return inc
 	}
+	inc.kind = "closed"
+	state := raw.stateHint
 	if rec.ClosedAt != "" {
 		state = StatusClosed
 	} else if rec.handedOff() {
@@ -149,12 +169,8 @@ func railCloseRecordMeta(raw railCloseRaw) railCloseIncarnation {
 	} else if state == "" || state == StatusIdle || state == StatusRunning {
 		state = StatusClosed
 	}
-	return railCloseIncarnation{
-		kind: "closed", gen: raw.gen, open: false,
-		closedAt: rec.ClosedAt, handedOffAt: rec.HandedOffAt, openGen: rec.OpenGen,
-		parent: copyParentRef(rec.Parent), backend: rec.Backend, profile: rec.Profile,
-		label: label, state: state, hasRecord: true,
-	}
+	inc.state = state
+	return inc
 }
 
 func (r *Runner) buildRailClosePlan(id string) (*railClosePlan, error) {
@@ -177,7 +193,7 @@ func (r *Runner) buildRailClosePlan(id string) (*railClosePlan, error) {
 		roots    []string
 	}
 	trav := rawTraversal{raw: map[string]railCloseRaw{}, children: map[string]map[string]bool{}}
-	incomplete := !miniComplete
+	incomplete := !miniComplete || !r.startupReady()
 
 	r.mu.Lock()
 	r.ensureChildrenIndexLocked()
@@ -226,8 +242,7 @@ func (r *Runner) buildRailClosePlan(id string) (*railClosePlan, error) {
 	for nodeID, raw := range trav.raw {
 		switch {
 		case raw.missing:
-			label := nodeID
-			metas[nodeID] = railCloseIncarnation{kind: "missing", label: label, state: "unknown"}
+			metas[nodeID] = railCloseIncarnation{kind: "missing", label: nodeID, state: "unknown"}
 		case raw.live:
 			metas[nodeID] = railCloseLiveMeta(raw.conv, raw.gen)
 		case raw.hasRec:
@@ -261,7 +276,12 @@ func (r *Runner) buildRailClosePlan(id string) (*railClosePlan, error) {
 				meta = railCloseIncarnation{kind: "missing", label: cid, state: "unknown"}
 				incomplete = true
 			}
-			cascade := reachable && meta.open && descendsFrom(meta.parent, meta.backend, meta.profile)
+			edgeOK := meta.hasParent && meta.parentID == parent &&
+				(meta.parentKind == ParentLead || meta.parentKind == ParentConversation)
+			if !edgeOK {
+				incomplete = true
+			}
+			cascade := reachable && edgeOK && meta.open && railCloseDescends(meta)
 			walk(cid, cascade, aff, exc, ord)
 			n := railCloseNode{ID: cid, Label: meta.label, State: meta.state}
 			if n.Label == "" {
@@ -303,39 +323,7 @@ func (r *Runner) buildRailClosePlan(id string) (*railClosePlan, error) {
 				miniNode.Label = miniID
 			}
 			if miniMeta.open {
-				miniReachable := true
-				// Mini closes as its own cascade root before the owner tree.
-				walkMiniChildren := func() {
-					childIDs := make([]string, 0, len(trav.children[miniID]))
-					for cid := range trav.children[miniID] {
-						childIDs = append(childIDs, cid)
-					}
-					sort.Strings(childIDs)
-					for _, cid := range childIDs {
-						if walkVisited[cid] {
-							continue
-						}
-						walkVisited[cid] = true
-						meta, ok := metas[cid]
-						if !ok {
-							meta = railCloseIncarnation{kind: "missing", label: cid, state: "unknown"}
-							incomplete = true
-						}
-						cascade := miniReachable && meta.open && descendsFrom(meta.parent, meta.backend, meta.profile)
-						walk(cid, cascade, &miniAffected, &excluded, &miniOrder)
-						n := railCloseNode{ID: cid, Label: meta.label, State: meta.state}
-						if n.Label == "" {
-							n.Label = cid
-						}
-						if cascade {
-							miniAffected = append(miniAffected, n)
-							miniOrder = append(miniOrder, cid)
-						} else {
-							excluded = append(excluded, n)
-						}
-					}
-				}
-				walkMiniChildren()
+				walk(miniID, true, &miniAffected, &excluded, &miniOrder)
 				miniAffected = append(miniAffected, miniNode)
 				miniOrder = append(miniOrder, miniID)
 			} else {
@@ -372,7 +360,11 @@ func (r *Runner) buildRailClosePlan(id string) (*railClosePlan, error) {
 	if targetOrder == nil {
 		targetOrder = []string{}
 	}
-	targetOrder = append(targetOrder, id)
+	if !silent {
+		targetOrder = append(targetOrder, id)
+	} else {
+		targetOrder = []string{id}
+	}
 	if miniOrder == nil {
 		miniOrder = []string{}
 	}
@@ -422,23 +414,34 @@ type railCloseAdmission struct {
 	r      *Runner
 	plan   *railClosePlan
 	done   chan struct{}
-	marked []*conv
+	pinned map[*conv]bool
 	once   sync.Once
 }
 
+func (a *railCloseAdmission) pinLocked(c *conv) {
+	if c == nil || a.pinned[c] {
+		return
+	}
+	a.pinned[c] = true
+	c.noPark++
+}
+
 func (a *railCloseAdmission) release() {
+	if a == nil {
+		return
+	}
 	a.once.Do(func() {
 		a.r.mu.Lock()
-		for id := range a.plan.nodes {
+		for _, id := range a.plan.order {
 			if a.r.expiring[id] == a.done {
 				delete(a.r.expiring, id)
 			}
 		}
 		a.r.mu.Unlock()
-		for _, c := range a.marked {
+		for c := range a.pinned {
 			c.mu.Lock()
-			if c.expiring {
-				c.expiring = false
+			if c.noPark > 0 {
+				c.noPark--
 			}
 			c.mu.Unlock()
 		}
@@ -447,9 +450,12 @@ func (a *railCloseAdmission) release() {
 }
 
 func (r *Runner) admitRailClosePlan(plan *railClosePlan) (*railCloseAdmission, bool) {
+	if r == nil || plan == nil || !plan.complete || plan.targetID == "" || !r.startupReady() {
+		return nil, false
+	}
 	const maxAttempts = 16
 	for attempt := 0; attempt < maxAttempts; attempt++ {
-		adm, ok, contended := r.admitRailClosePlanOnce(plan)
+		adm, ok, contended := r.admitRailClosePlanOnce(plan, nil)
 		if !contended {
 			return adm, ok
 		}
@@ -462,7 +468,26 @@ func (r *Runner) admitRailClosePlan(plan *railClosePlan) (*railCloseAdmission, b
 	return nil, false
 }
 
-func (r *Runner) admitRailClosePlanOnce(plan *railClosePlan) (*railCloseAdmission, bool, bool) {
+func (r *Runner) revalidateRailClosePlan(plan *railClosePlan, adm *railCloseAdmission) bool {
+	if r == nil || plan == nil || adm == nil || !r.startupReady() {
+		return false
+	}
+	const maxAttempts = 16
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		_, ok, contended := r.admitRailClosePlanOnce(plan, adm)
+		if !contended {
+			return ok
+		}
+		if attempt < 8 {
+			runtime.Gosched()
+		} else {
+			time.Sleep(time.Millisecond)
+		}
+	}
+	return false
+}
+
+func (r *Runner) admitRailClosePlanOnce(plan *railClosePlan, prior *railCloseAdmission) (*railCloseAdmission, bool, bool) {
 	r.mu.Lock()
 	var locked []*conv
 	defer func() {
@@ -471,9 +496,32 @@ func (r *Runner) admitRailClosePlanOnce(plan *railClosePlan) (*railCloseAdmissio
 		}
 		r.mu.Unlock()
 	}()
+	if r.closing || !r.startupReady() {
+		return nil, false, false
+	}
+	r.ensureChildrenIndexLocked()
+
+	ownDone := (<-chan struct{})(nil)
+	if prior != nil {
+		ownDone = prior.done
+	}
+	for nodeID := range plan.nodes {
+		if r.unparking[nodeID] != nil {
+			return nil, false, false
+		}
+		if ch := r.expiring[nodeID]; ch != nil && (ownDone == nil || ch != ownDone) {
+			return nil, false, false
+		}
+		for _, kind := range parentKinds {
+			if r.pendingSpawns[ParentRef{Kind: kind, ReplyID: nodeID}] > 0 {
+				return nil, false, false
+			}
+		}
+	}
 
 	// Every ownership edge under any planned node must still match the
-	// previewed membership exactly (no added or removed children).
+	// previewed membership exactly (no added or removed children), including
+	// the actual ParentRef kind/ID for each node.
 	for parentID := range plan.nodes {
 		expected := plan.children[parentID]
 		current := map[string]bool{}
@@ -495,19 +543,39 @@ func (r *Runner) admitRailClosePlanOnce(plan *railClosePlan) (*railCloseAdmissio
 				return nil, false, false
 			}
 		}
-		if r.unparking[parentID] != nil {
-			return nil, false, false
-		}
-		for _, kind := range parentKinds {
-			if r.pendingSpawns[ParentRef{Kind: kind, ReplyID: parentID}] > 0 {
+		for cid := range expected {
+			node, ok := plan.nodes[cid]
+			if !ok {
+				return nil, false, false
+			}
+			inc := node.inc
+			if !inc.hasParent || inc.parentID != parentID ||
+				(inc.parentKind != ParentLead && inc.parentKind != ParentConversation) {
+				return nil, false, false
+			}
+			if !r.childrenIndex[ParentRef{Kind: inc.parentKind, ReplyID: parentID}][cid] {
 				return nil, false, false
 			}
 		}
-		if r.expiring[parentID] != nil {
-			return nil, false, false
-		}
 	}
 
+	for nodeID, node := range plan.nodes {
+		if node.inc.kind != "live" {
+			continue
+		}
+		c := r.convs[nodeID]
+		if c == nil || r.convGen[nodeID] != node.inc.gen {
+			return nil, false, false
+		}
+		if !c.mu.TryLock() {
+			return nil, false, true
+		}
+		locked = append(locked, c)
+	}
+
+	if !railsClosePlanEligible(plan) {
+		return nil, false, false
+	}
 	for nodeID, node := range plan.nodes {
 		inc := node.inc
 		switch inc.kind {
@@ -517,35 +585,23 @@ func (r *Runner) admitRailClosePlanOnce(plan *railClosePlan) (*railCloseAdmissio
 			}
 		case "live":
 			c := r.convs[nodeID]
-			if c == nil || c != inc.conv || r.convGen[nodeID] != inc.gen {
-				return nil, false, false
-			}
-			if !c.mu.TryLock() {
-				return nil, false, true
-			}
-			locked = append(locked, c)
-			if c.expiring {
-				return nil, false, false
-			}
-			open := !c.closed && !c.parkedOut && c.rec.ClosedAt == "" && !c.rec.handedOff()
-			silent := c.silent != nil
-			if open != inc.open || silent != inc.silent {
+			if c == nil || r.convGen[nodeID] != inc.gen || !railCloseLiveMatchesLocked(c, inc) {
 				return nil, false, false
 			}
 		case "parked":
-			if r.convs[nodeID] != nil || !r.parked[nodeID] || r.convGen[nodeID] != inc.gen {
+			if r.convs[nodeID] != nil || !r.parked[nodeID] || r.convGen[nodeID] != inc.gen || !inc.open || !inc.parked {
 				return nil, false, false
 			}
 			rec, ok := r.closedRecordLocked(nodeID)
-			if !ok || rec.ClosedAt != "" || rec.handedOff() {
+			if !ok || rec.ClosedAt != "" || rec.handedOff() || !railCloseRecordMatches(rec, inc) {
 				return nil, false, false
 			}
 		case "closed":
-			if r.convs[nodeID] != nil || r.parked[nodeID] {
+			if r.convs[nodeID] != nil || r.parked[nodeID] != inc.parked {
 				return nil, false, false
 			}
 			rec, ok := r.closedRecordLocked(nodeID)
-			if !ok || rec.ClosedAt != inc.closedAt || rec.HandedOffAt != inc.handedOffAt || rec.OpenGen != inc.openGen {
+			if !ok || !railCloseRecordMatches(rec, inc) {
 				return nil, false, false
 			}
 		default:
@@ -553,42 +609,151 @@ func (r *Runner) admitRailClosePlanOnce(plan *railClosePlan) (*railCloseAdmissio
 		}
 	}
 
-	done := make(chan struct{})
-	if r.expiring == nil {
-		r.expiring = map[string]chan struct{}{}
+	var adm *railCloseAdmission
+	if prior == nil {
+		done := make(chan struct{})
+		adm = &railCloseAdmission{r: r, plan: plan, done: done, pinned: map[*conv]bool{}}
+		if r.expiring == nil {
+			r.expiring = map[string]chan struct{}{}
+		}
+		for _, id := range plan.order {
+			if id != "" {
+				r.expiring[id] = done
+			}
+		}
+	} else {
+		adm = prior
 	}
-	var marked []*conv
-	for _, c := range locked {
-		if c.expiring {
-			return nil, false, false
+	executable := make(map[string]bool, len(plan.order))
+	for _, id := range plan.order {
+		executable[id] = true
+	}
+	for nodeID, node := range plan.nodes {
+		if node.inc.kind != "live" || !executable[nodeID] {
+			continue
+		}
+		adm.pinLocked(r.convs[nodeID])
+	}
+	return adm, true, false
+}
+
+func railsClosePlanEligible(plan *railClosePlan) bool {
+	if plan == nil || !plan.complete || plan.targetID == "" || len(plan.nodes) == 0 || len(plan.order) == 0 {
+		return false
+	}
+	if plan.order[len(plan.order)-1] != plan.targetID {
+		return false
+	}
+	target, ok := plan.nodes[plan.targetID]
+	if !ok || !target.inc.open || target.inc.kind == "missing" || target.inc.kind == "closed" {
+		return false
+	}
+	if plan.silent && (target.inc.kind != "live" || !target.inc.silent) {
+		return false
+	}
+	roots := make(map[string]bool, len(plan.roots))
+	for _, id := range plan.roots {
+		roots[id] = true
+	}
+	for _, id := range plan.order {
+		if id == plan.targetID {
+			continue
+		}
+		node, ok := plan.nodes[id]
+		if !ok || !node.inc.open || node.inc.kind == "missing" || node.inc.kind == "closed" {
+			return false
+		}
+		if !roots[id] && !railCloseDescends(node.inc) {
+			return false
 		}
 	}
-	for _, c := range locked {
-		c.expiring = true
-		marked = append(marked, c)
-	}
-	for nodeID := range plan.nodes {
-		r.expiring[nodeID] = done
-	}
-	return &railCloseAdmission{r: r, plan: plan, done: done, marked: marked}, true, false
+	return true
 }
 
-func railCloseStaleOutcome(plan *railClosePlan) railCloseOutcome {
-	return railCloseOutcome{
-		Closed:      []string{},
-		Failed:      []string{},
-		Unattempted: railCloseNonNilStrings(slices.Clone(plan.order)),
-		Stale:       true,
-	}
+func railCloseRecordMatches(rec Record, inc railCloseIncarnation) bool {
+	return rec.OpenGen == inc.openGen && rec.ClosedAt == inc.closedAt && rec.HandedOffAt == inc.handedOffAt &&
+		rec.Backend == inc.backend && rec.Profile == inc.profile && railCloseParentMatches(inc, rec.Parent)
 }
 
-func railClosePreCascadeOutcome(plan *railClosePlan) railCloseOutcome {
-	return railCloseOutcome{
-		Closed:            []string{},
-		Failed:            []string{},
-		Unattempted:       railCloseNonNilStrings(slices.Clone(plan.order)),
-		PreCascadeFailure: true,
+func railCloseLiveMatchesLocked(c *conv, inc railCloseIncarnation) bool {
+	if c == nil || inc.kind != "live" {
+		return false
 	}
+	rec := c.rec
+	open := !c.closed && !c.parkedOut && rec.ClosedAt == "" && !rec.handedOff()
+	if open != inc.open || (c.silent != nil) != inc.silent {
+		return false
+	}
+	return railCloseRecordMatches(rec, inc)
+}
+
+func (r *Runner) railCloseSilentTargetOK(plan *railClosePlan) (*conv, bool) {
+	if r == nil || plan == nil || !plan.complete || !plan.silent || plan.targetID == "" || !r.startupReady() {
+		return nil, false
+	}
+	node, ok := plan.nodes[plan.targetID]
+	if !ok {
+		return nil, false
+	}
+	inc := node.inc
+	if inc.kind != "live" || !inc.open || !inc.silent {
+		return nil, false
+	}
+	r.mu.Lock()
+	if r.closing {
+		r.mu.Unlock()
+		return nil, false
+	}
+	c := r.convs[plan.targetID]
+	if c == nil || r.convGen[plan.targetID] != inc.gen || r.unparking[plan.targetID] != nil || r.expiring[plan.targetID] != nil {
+		r.mu.Unlock()
+		return nil, false
+	}
+	c.mu.Lock()
+	ok = railCloseLiveMatchesLocked(c, inc)
+	c.mu.Unlock()
+	r.mu.Unlock()
+	return c, ok
+}
+
+// unparkRailClosePlanned rehydrates only the admitted affected/target parked
+// nodes at their exact previewed generation, in target-first then execution
+// order. Excluded parked nodes are never touched.
+func (r *Runner) unparkRailClosePlanned(plan *railClosePlan) bool {
+	unparkOne := func(id string) bool {
+		node, ok := plan.nodes[id]
+		if !ok || node.inc.kind != "parked" {
+			return true
+		}
+		gen := node.inc.gen
+		c := r.unparkIfGen(id, gen)
+		if c == nil {
+			return false
+		}
+		r.mu.Lock()
+		ok = r.convs[id] == c && r.convGen[id] == gen+1
+		r.mu.Unlock()
+		if !ok {
+			return false
+		}
+		node.inc.kind = "live"
+		node.inc.gen = gen + 1
+		node.inc.parked = false
+		plan.nodes[id] = node
+		return true
+	}
+	if !unparkOne(plan.targetID) {
+		return false
+	}
+	for _, id := range plan.order {
+		if id == plan.targetID {
+			continue
+		}
+		if !unparkOne(id) {
+			return false
+		}
+	}
+	return true
 }
 
 var errRailCloseStale = &requestError{status: 409, msg: "the close preview is stale; preview again before closing"}

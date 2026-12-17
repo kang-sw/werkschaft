@@ -164,16 +164,7 @@ func (r *Runner) closeConversationWithRailPlan(req *http.Request, id, token stri
 	}
 
 	if plan.silent {
-		inc, ok := plan.nodes[id]
-		r.mu.Lock()
-		c := r.convs[id]
-		ok = ok && c != nil && c == inc.inc.conv && r.convGen[id] == inc.inc.gen && r.unparking[id] == nil
-		r.mu.Unlock()
-		if ok {
-			c.mu.Lock()
-			ok = !c.closed && !c.parkedOut && c.silent != nil
-			c.mu.Unlock()
-		}
+		c, ok := r.railCloseSilentTargetOK(plan)
 		if !ok {
 			record(false, true)
 			return State{}, errRailCloseStale
@@ -223,25 +214,13 @@ func (r *Runner) closeConversationWithRailPlan(req *http.Request, id, token stri
 		return State{}, errRailCloseStale
 	}
 	defer adm.release()
-
-	// Rehydrate planned parked nodes before any destructive action. Target
-	// first, then descendants in execution order (legacy open + descendants).
-	if inc, ok := plan.nodes[id]; ok && inc.inc.kind == "parked" {
-		if r.unpark(id) == nil {
-			record(false, true)
-			return State{}, errRailCloseStale
-		}
+	if !r.unparkRailClosePlanned(plan) {
+		record(false, true)
+		return State{}, errRailCloseStale
 	}
-	for _, nid := range plan.order {
-		if nid == id {
-			continue
-		}
-		if inc, ok := plan.nodes[nid]; ok && inc.inc.kind == "parked" {
-			if r.unpark(nid) == nil {
-				record(false, true)
-				return State{}, errRailCloseStale
-			}
-		}
+	if !r.revalidateRailClosePlan(plan, adm) {
+		record(false, true)
+		return State{}, errRailCloseStale
 	}
 
 	if fence != nil {

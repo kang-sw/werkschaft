@@ -450,9 +450,6 @@ func (m *MiniManager) beginOwnerClose(ctx context.Context, leadReplyID string) (
 }
 
 func (m *MiniManager) closeForLeadLocked(ctx context.Context, e *miniEntry, leadReplyID string) error {
-	if e.closing > 0 {
-		return errClosed
-	}
 	if _, err := m.lead(leadReplyID, true); err != nil {
 		return err
 	}
