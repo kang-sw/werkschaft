@@ -364,7 +364,14 @@
       "registered_at": "2026-12-14T14:14:06Z"
     },
     "261214-chore-pi-sdk-ui-label-and-runtime-copy-cleanup": {
-      "registered_at": "2026-12-14T13:17:43Z"
+      "registered_at": "2026-12-14T13:17:43Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-17T13:28:30Z"
+      }
     },
     "261214-epic-pi-sdk-multiplexer-bundle-and-pirpc-replacement": {
       "registered_at": "2026-12-14T13:17:26Z"
@@ -477,19 +484,6 @@
     },
     "261216-refactor-convo-scroll-read-write-phase-split": {
       "registered_at": "2026-12-16T00:40:15Z"
-    },
-    "261217-bug-locks-idle-telemetry-status-and-hello-identity": {
-      "registered_at": "2026-12-17T00:55:32Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-17T12:53:33Z",
-        "impl": {
-          "branch": "impl/develop/alto-rely-line"
-        }
-      }
     },
     "261217-chore-sync-develop-into-track-056": {
       "registered_at": "2026-12-17T12:53:59Z",
