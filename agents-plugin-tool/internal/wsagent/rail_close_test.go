@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -360,37 +361,165 @@ func TestRailCascadePreviewLiveStates(t *testing.T) {
 }
 
 func TestRailCascadePreviewLiveLabelPrecedence(t *testing.T) {
-	liveLabel := func(label string) func(*Options) {
-		return func(o *Options) {
-			o.SessionAddressContext = func(_, root, got string) (string, string, string) {
-				if got == label {
-					return root, "main", "live:" + got
-				}
-				return root, "main", got
+	newHarness := func(t *testing.T, cached map[string]string) (*leadHarness, *atomic.Int32) {
+		t.Helper()
+		var lookups atomic.Int32
+		h, _ := newRailCascadeHarness(t, func(o *Options) {
+			o.CachedSessionLabel = func(id string) string { return cached[id] }
+			o.SessionAddressContext = func(_, root, _ string) (string, string, string) {
+				lookups.Add(1)
+				return "sentinel-repo", "sentinel-branch", "sentinel-label:" + root
 			}
+		})
+		return h, &lookups
+	}
+	assertNoSessionLookup := func(t *testing.T, lookups *atomic.Int32, before int32, what string) {
+		t.Helper()
+		if delta := lookups.Load() - before; delta != 0 {
+			t.Fatalf("%s invoked SessionAddressContext %d times, want 0", what, delta)
 		}
 	}
+
 	t.Run("target", func(t *testing.T) {
-		h, _ := newRailCascadeHarness(t, liveLabel("root-label"))
+		cached := map[string]string{}
+		h, lookups := newHarness(t, cached)
 		lead := h.lead(BackendClaude, LeadOptions{Label: "root-label"})
 		if err := h.runner.conv(lead.ID).update(func(rec *Record) { rec.Label = "root-label" }); err != nil {
 			t.Fatalf("set lead Record.Label: %v", err)
 		}
+		cached[lead.ID] = "cached-root-label"
+		before := lookups.Load()
 		p := railPreviewOK(t, h.runner, lead.ID)
-		if p.Target.Label != "live:root-label" {
-			t.Fatalf("target label = %q, want live full label precedence over Record.Label %q", p.Target.Label, "root-label")
+		if p.Target.Label != "cached-root-label" {
+			t.Fatalf("target label = %q, want cached full label over Record.Label %q", p.Target.Label, "root-label")
 		}
+		assertNoSessionLookup(t, lookups, before, "target preview")
 	})
+
 	t.Run("affected child", func(t *testing.T) {
-		h, _ := newRailCascadeHarness(t, liveLabel("child-label"))
+		cached := map[string]string{}
+		h, lookups := newHarness(t, cached)
 		root := railSpawnRoot(t, h)
 		child := railSpawnChild(t, h, root.ID, "child-label")
+		cached[child.ID] = "cached-child-label"
+		before := lookups.Load()
 		p := railPreviewOK(t, h.runner, root.ID)
 		childNode, ok := railNodeByID(p.Affected, child.ID)
-		if !ok || childNode.Label != "live:child-label" {
-			t.Fatalf("child node = %+v ok=%v, want live full label precedence over Record.Label %q", childNode, ok, "child-label")
+		if !ok || childNode.Label != "cached-child-label" {
+			t.Fatalf("child node = %+v ok=%v, want cached full label over Record.Label %q", childNode, ok, "child-label")
+		}
+		assertNoSessionLookup(t, lookups, before, "affected preview")
+	})
+
+	t.Run("parked child", func(t *testing.T) {
+		cached := map[string]string{}
+		h, lookups := newHarness(t, cached)
+		root := railSpawnRoot(t, h)
+		const parkedID = "parked-label-child"
+		h.runner.loadParked(railParkedRec(h, parkedID, &ParentRef{Kind: ParentConversation, ReplyID: root.ID}, "parked-record-label"))
+		cached[parkedID] = "cached-parked-label"
+		before := lookups.Load()
+		p := railPreviewOK(t, h.runner, root.ID)
+		node, ok := railNodeByID(p.Affected, parkedID)
+		if !ok || node.Label != "cached-parked-label" {
+			t.Fatalf("parked node = %+v ok=%v, want cached full label over Record.Label %q", node, ok, "parked-record-label")
+		}
+		assertNoSessionLookup(t, lookups, before, "parked preview")
+	})
+
+	t.Run("excluded nodes", func(t *testing.T) {
+		cached := map[string]string{}
+		h, lookups := newHarness(t, cached)
+		root := railSpawnRoot(t, h)
+		excluded := railParkedRec(h, "excluded-parked", &ParentRef{Kind: ParentLead, ReplyID: root.ID}, "excluded-record-label")
+		excluded.Profile = "chat"
+		h.runner.loadParked(excluded)
+		closed := railClosedRec(h, "excluded-closed", &ParentRef{Kind: ParentConversation, ReplyID: root.ID}, "closed-record-label", time.Now().Add(-time.Hour))
+		h.runner.loadClosed(closed)
+		cached["excluded-parked"] = "cached-excluded-parked"
+		cached["excluded-closed"] = "cached-excluded-closed"
+		before := lookups.Load()
+		p := railPreviewOK(t, h.runner, root.ID)
+		parkedNode, ok := railNodeByID(p.Excluded, "excluded-parked")
+		if !ok || parkedNode.Label != "cached-excluded-parked" {
+			t.Fatalf("excluded parked node = %+v ok=%v, want cached label", parkedNode, ok)
+		}
+		closedNode, ok := railNodeByID(p.Excluded, "excluded-closed")
+		if !ok || closedNode.Label != "cached-excluded-closed" {
+			t.Fatalf("excluded closed node = %+v ok=%v, want cached label", closedNode, ok)
+		}
+		assertNoSessionLookup(t, lookups, before, "excluded preview")
+	})
+
+	t.Run("nil cached label falls back", func(t *testing.T) {
+		h, _ := newRailCascadeHarness(t, func(o *Options) {
+			o.CachedSessionLabel = nil
+			o.SessionAddressContext = func(_, root, label string) (string, string, string) {
+				return "sentinel-repo", "sentinel-branch", "sentinel-label:" + label
+			}
+		})
+		lead := h.lead(BackendClaude, LeadOptions{Label: "record-lead"})
+		if err := h.runner.conv(lead.ID).update(func(rec *Record) { rec.Label = "record-lead" }); err != nil {
+			t.Fatalf("set lead Record.Label: %v", err)
+		}
+		p := railPreviewOK(t, h.runner, lead.ID)
+		if p.Target.Label != "record-lead" {
+			t.Fatalf("target label = %q, want legacy Record.Label fallback", p.Target.Label)
+		}
+		if err := h.runner.conv(lead.ID).update(func(rec *Record) { rec.Label = "" }); err != nil {
+			t.Fatalf("clear lead Record.Label: %v", err)
+		}
+		h.runner.leadLabelMu.Lock()
+		created := h.runner.createdLeadLabels[lead.ID]
+		h.runner.leadLabelMu.Unlock()
+		p = railPreviewOK(t, h.runner, lead.ID)
+		if created == "" || p.Target.Label != created {
+			t.Fatalf("target label = %q, want created label %q", p.Target.Label, created)
+		}
+		h.runner.leadLabelMu.Lock()
+		delete(h.runner.createdLeadLabels, lead.ID)
+		h.runner.leadLabelMu.Unlock()
+		p = railPreviewOK(t, h.runner, lead.ID)
+		if p.Target.Label != lead.ID {
+			t.Fatalf("target label = %q, want reply-ID fallback %q", p.Target.Label, lead.ID)
 		}
 	})
+}
+
+func TestRailCascadePreviewDescendantEligibility(t *testing.T) {
+	cases := []struct {
+		name       string
+		namespace  string
+		parentKind string
+		backend    string
+		profile    string
+		descendant bool
+	}{
+		{"conversation parent", "conv-child", ParentConversation, BackendCodex, "chat", true},
+		{"lead parent pi backend", "pi-child", ParentLead, BackendPi, "chat", true},
+		{"lead parent worker profile", "worker-child", ParentLead, BackendClaude, AgentWorkerProfile(BackendClaude), true},
+		{"lead parent plain claude", "plain-child", ParentLead, BackendClaude, "chat", false},
+		{"lead parent plain codex", "codex-child", ParentLead, BackendCodex, "chat", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _ := newRailCascadeHarness(t, nil)
+			root := railSpawnRoot(t, h)
+			rec := railParkedRec(h, tc.namespace, &ParentRef{Kind: tc.parentKind, ReplyID: root.ID}, tc.namespace)
+			rec.Backend = tc.backend
+			rec.Profile = tc.profile
+			h.runner.loadParked(rec)
+			p := railPreviewOK(t, h.runner, root.ID)
+			_, inAffected := railNodeByID(p.Affected, tc.namespace)
+			_, inExcluded := railNodeByID(p.Excluded, tc.namespace)
+			if tc.descendant != inAffected || tc.descendant == inExcluded {
+				t.Fatalf("affected=%v excluded=%v, want descendant=%v (affected=%+v excluded=%+v)", inAffected, inExcluded, tc.descendant, p.Affected, p.Excluded)
+			}
+		})
+	}
+	if descendsFrom(&ParentRef{Kind: "other", ReplyID: "parent"}, BackendPi, AgentWorkerProfile(BackendPi)) {
+		t.Fatal("unknown parent kind must not descend")
+	}
 }
 
 func TestRailCascadeIncompletePreviewNeverIssuesToken(t *testing.T) {

@@ -164,6 +164,11 @@ type Options struct {
 	// bounded: at most a direct <admin>/HEAD read through a cached admin path,
 	// never full git metadata walks or fingerprinting.
 	SessionAddressContext func(replyID, root, label string) (repo, branch, liveLabel string)
+	// CachedSessionLabel reads the daemon's cached display label from memory
+	// only. It runs while a rail close preview resolves each node's label, so
+	// it must not touch files, job maps, session indexes or Git evidence. Nil
+	// leaves preview labels to Record.Label, createdLeadLabels and the reply ID.
+	CachedSessionLabel func(replyID string) string
 	// SquadContext reads the current worktree projection from RAM.
 	SquadContext func(replyID string) (wsdashboard.SquadView, bool)
 

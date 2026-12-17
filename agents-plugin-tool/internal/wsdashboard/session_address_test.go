@@ -11,6 +11,37 @@ import (
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
+func TestCachedSessionLabelNilAndLegacy(t *testing.T) {
+	var nilDaemon *Daemon
+	if got := nilDaemon.CachedSessionLabel("any"); got != "" {
+		t.Fatalf("nil daemon CachedSessionLabel = %q, want empty", got)
+	}
+
+	dir := t.TempDir()
+	legacy := &Daemon{dir: dir}
+	if err := os.MkdirAll(SessionDir(dir, "legacy"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeSessionLabel(SessionDir(dir, "legacy"), "legacy label"); err != nil {
+		t.Fatal(err)
+	}
+	if got := legacy.sessionLabel("legacy"); got != "legacy label" {
+		t.Fatalf("legacy sessionLabel = %q, want legacy label", got)
+	}
+	if got := legacy.CachedSessionLabel("legacy"); got != "" {
+		t.Fatalf("CachedSessionLabel read the legacy label file: %q", got)
+	}
+	legacy.labelMu.Lock()
+	legacy.labels = map[string]string{"cached": "cached label"}
+	legacy.labelMu.Unlock()
+	if got := legacy.CachedSessionLabel("cached"); got != "cached label" {
+		t.Fatalf("CachedSessionLabel = %q, want cached label", got)
+	}
+	if got := legacy.CachedSessionLabel("missing"); got != "" {
+		t.Fatalf("CachedSessionLabel missing = %q, want empty", got)
+	}
+}
+
 func TestSessionAddressContextLiveMetadata(t *testing.T) {
 	d := sessionPeersFixture(t)
 	d.index.sessions["caller"].raw = d.index.sessions["caller"].session.Registration

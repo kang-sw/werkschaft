@@ -51,6 +51,20 @@ func (d *Daemon) SessionAddressContext(id, root, label string) (string, string, 
 	return repo, branch, label
 }
 
+// CachedSessionLabel returns id's cached dashboard display label from the
+// in-memory label map only. It is nil-safe, holds only labelMu, and never
+// falls back to metadata, session files, session index lookups or Git
+// evidence; rail close previews use it so label resolution stays memory-only.
+func (d *Daemon) CachedSessionLabel(id string) string {
+	if d == nil {
+		return ""
+	}
+	d.labelMu.RLock()
+	label := d.labels[id]
+	d.labelMu.RUnlock()
+	return label
+}
+
 // liveWorktreeBranch reports the worktree's live branch. A readable detached or
 // non-branch HEAD reports ("", true) so it overrides a stale rail branch; only
 // unknown HEAD evidence (missing, unreadable, empty, or the reftable

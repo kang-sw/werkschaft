@@ -76,8 +76,10 @@ func railCloseParentMatches(inc railCloseIncarnation, p *ParentRef) bool {
 }
 
 func railCloseDescends(inc railCloseIncarnation) bool {
-	return inc.hasParent && (inc.parentKind == ParentConversation ||
-		inc.parentKind == ParentLead && (inc.backend == BackendPi || isAgentWorkerProfile(inc.profile)))
+	if !inc.hasParent {
+		return false
+	}
+	return descendsFrom(&ParentRef{Kind: inc.parentKind, ReplyID: inc.parentID}, inc.backend, inc.profile)
 }
 
 func (r *Runner) railCloseRawLocked(id string) railCloseRaw {
@@ -130,11 +132,17 @@ func (r *Runner) railCloseLiveMeta(c *conv, rawGen uint64) railCloseIncarnation 
 	}
 	railCloseSetParent(&inc, rec.Parent)
 	c.mu.Unlock()
-	inc.label = r.leadLabelOf(rec)
-	if inc.label == "" {
-		inc.label = c.id
-	}
+	inc.label = r.railCloseLabelOf(rec, c.id)
 	return inc
+}
+
+func (r *Runner) railCloseLabelOf(rec Record, fallbackID string) string {
+	if r != nil && r.opts.CachedSessionLabel != nil && rec.ReplyID != "" {
+		if label := r.opts.CachedSessionLabel(rec.ReplyID); label != "" {
+			return label
+		}
+	}
+	return r.leadLabelFallback(rec, fallbackID)
 }
 
 func (r *Runner) railCloseRecordMeta(raw railCloseRaw) railCloseIncarnation {
@@ -144,10 +152,7 @@ func (r *Runner) railCloseRecordMeta(raw railCloseRaw) railCloseIncarnation {
 		parked: raw.parked, backend: rec.Backend, profile: rec.Profile, hasRecord: true,
 	}
 	railCloseSetParent(&inc, rec.Parent)
-	inc.label = r.leadLabelOf(rec)
-	if inc.label == "" {
-		inc.label = rec.ReplyID
-	}
+	inc.label = r.railCloseLabelOf(rec, rec.ReplyID)
 	if raw.parked {
 		if rec.ClosedAt == "" && !rec.handedOff() {
 			inc.kind, inc.open, inc.state = "parked", true, "parked"
