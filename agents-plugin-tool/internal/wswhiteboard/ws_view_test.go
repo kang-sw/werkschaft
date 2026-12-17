@@ -471,7 +471,7 @@ func TestWSViewArticleLiteralCodePreMathWrefAndIndent(t *testing.T) {
 	wantAll(t, got,
 		`Inline literal <code>*not em* $x$ `+ref+`</code> stays raw.`,
 		`<pre>*not em* $y$ `+ref+`</pre>`,
-		`<span class="ws-math ws-math-inline" data-ws-math="inline">x + &lt;ws:wref q=&quot;123&quot;/&gt;</span>`,
+		`Math ref $x + `+chip+`$ and block:`,
 		`<div class="ws-math ws-math-block" data-ws-math="block">z = &lt;ws:wref q=&quot;123&quot;/&gt;</div>`,
 		`Prose ref `+chip+` and <v:term label="T">Term ref `+chip+`</v:term>.`,
 		`Deep `+chip,
@@ -480,7 +480,80 @@ func TestWSViewArticleLiteralCodePreMathWrefAndIndent(t *testing.T) {
 	)
 	// Reply views must never leak data-wbref trust attributes, <pre> must not
 	// be wrapped in <p>, and 4-space indentation must not produce <pre><code>.
-	wantNone(t, got, `data-wbref=`, `<p><pre>`, `<pre><code>`)
+	wantNone(t, got, `data-wbref=`, `<p><pre>`, `<pre><code>`, `data-ws-math="inline"`)
+}
+
+func TestWSViewArticleCurrencyDollarBoundaries(t *testing.T) {
+	t.Run("currency preserves article markup and chart", func(t *testing.T) {
+		source := `<ws:view>
+  <v:article title="Pricing">
+    <v:beat num="01" title="Cost">
+      <v:em>$1.26</v:em> per request, <v:metric label="Unit" value="$0.268"/> and <v:metric label="Tier" value="$1,000"/>.
+      <v:chart title="Spend">{"$schema":"https://vega.github.io/schema/vega-lite/v5.json","data":{"values":[{"x":"A","y":1.26}]},"mark":"bar"}</v:chart>
+    </v:beat>
+  </v:article>
+</ws:view>`
+		p := &pageData{}
+		got := capturedView(t, string(p.renderPanel(EntryView{Entry: Entry{ID: "e1", Text: source}})))
+		wantAll(t, got,
+			`<v:em>$1.26</v:em>`,
+			`<v:metric label="Unit" value="$0.268"/>`,
+			`<v:metric label="Tier" value="$1,000"/>`,
+			`<v:chart title="Spend">{"$schema":"https://vega.github.io/schema/vega-lite/v5.json","data":{"values":[{"x":"A","y":1.26}]},"mark":"bar"}</v:chart>`,
+		)
+		wantNone(t, got, `ws-math`, `data-ws-math=`, `&lt;v:em`, `&lt;v:metric`, `&lt;v:chart`)
+		if p.viewMath || !p.viewChart || p.viewMermaid {
+			t.Fatalf("flags math=%t chart=%t mermaid=%t", p.viewMath, p.viewChart, p.viewMermaid)
+		}
+		if warnings := viewSchemaWarnings(source); len(warnings) != 0 {
+			t.Fatalf("valid currency article chart warnings = %v", warnings)
+		}
+	})
+
+	t.Run("article masks do not create math", func(t *testing.T) {
+		const ref = `<ws:wref q="123"/>`
+		source := `<ws:view><v:article><v:beat num="01" title="Masks">` +
+			`<v:em>$1.26</v:em> $<v:em>wrapped</v:em>$ $` + ref + `$` +
+			`</v:beat></v:article></ws:view>`
+		p := &pageData{View: View{References: NewReferenceLookup(wrefState())}}
+		got := capturedView(t, string(p.renderPanel(EntryView{Entry: Entry{ID: "e2", Text: source}})))
+		chip := wrefQ(123, "plan")
+		wantAll(t, got,
+			`<v:em>$1.26</v:em>`,
+			`$<v:em>wrapped</v:em>$`,
+			`$`+chip+`$`,
+		)
+		wantNone(t, got, `ws-math`, `data-ws-math=`, `WSVMASK`, `WSWREFTOKEN`)
+		if p.viewMath {
+			t.Fatal("masked article tags set viewMath")
+		}
+	})
+
+	t.Run("inline action mask does not create math", func(t *testing.T) {
+		const act = `<ws:act name="demo.item.focus" label="Focus"/>`
+		source := `<ws:view><v:article><v:beat num="01" title="Action">$` + act + `$</v:beat></v:article></ws:view>`
+		p := &pageData{allowActions: true}
+		got := capturedView(t, string(p.renderPanel(EntryView{Entry: Entry{ID: "e3", Text: source}})))
+		wantAll(t, got, `$<span`, `data-ws-act="demo.item.focus"`, `$`)
+		wantNone(t, got, `ws-math`, `data-ws-math=`, `WSWACTTOKEN`)
+		if p.viewMath {
+			t.Fatal("masked action tag set viewMath")
+		}
+	})
+
+	t.Run("valid math next to currency renders", func(t *testing.T) {
+		source := `<ws:view><v:article><v:beat num="01" title="Math"><v:em>$1.26</v:em> and $1 + 2 = 3$ and $0 < x < 1$.</v:beat></v:article></ws:view>`
+		p := &pageData{}
+		got := capturedView(t, string(p.renderPanel(EntryView{Entry: Entry{ID: "e4", Text: source}})))
+		wantAll(t, got,
+			`<v:em>$1.26</v:em>`,
+			`<span class="ws-math ws-math-inline" data-ws-math="inline">1 + 2 = 3</span>`,
+			`<span class="ws-math ws-math-inline" data-ws-math="inline">0 &lt; x &lt; 1</span>`,
+		)
+		if !p.viewMath {
+			t.Fatal("valid arithmetic did not set viewMath")
+		}
+	})
 }
 
 func TestWSViewArticleHTMLBlockBoundaries(t *testing.T) {

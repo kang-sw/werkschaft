@@ -2,6 +2,7 @@ package wswhiteboard
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"regexp"
 	"strconv"
@@ -72,16 +73,19 @@ func viewVisibleContent(tag string, ancestors []string) (string, bool) {
 }
 
 func viewSchemaWarnings(source string) []string {
-	if !strings.Contains(strings.ToLower(source), "<ws:view") {
+	lower := strings.ToLower(source)
+	if !strings.Contains(lower, "<ws:view") {
 		return nil
 	}
 	src := []byte(source)
 	p := &pageData{}
 	doc := p.panelMarkdown().Parser().Parse(text.NewReader(src))
+	// Number actual charts across the entry when more than one is possible.
+	charts := chartLintContext{numbered: strings.Count(lower, "<v:chart") > 1}
 	var warnings []string
 	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if v, ok := n.(*wsViewBlock); ok && entering {
-			warnings = append(warnings, lintViewMarkup(v.source(src))...)
+			warnings = append(warnings, charts.lintViewMarkup(v.source(src))...)
 			if len(warnings) >= 16 {
 				warnings = warnings[:16]
 				return ast.WalkStop, nil
@@ -100,7 +104,12 @@ type viewLintFrame struct {
 	bodyStart int
 }
 
-func lintViewMarkup(source string) []string {
+type chartLintContext struct {
+	numbered bool
+	ordinal  int
+}
+
+func (charts *chartLintContext) lintViewMarkup(source string) []string {
 	var warnings []string
 	warn := func(s string) {
 		if len(warnings) < 16 {
@@ -119,6 +128,10 @@ func lintViewMarkup(source string) []string {
 		}
 		return a
 	}
+	// Chart bodies are opaque, so all warnings since the opening tag
+	// (including attributes before title) belong to this chart.
+	var chartWarningStart int
+	var chartTitle string
 	finish := func(f viewLintFrame, endPos int) {
 		if f.tag == "v:row" && !f.content {
 			warn("<v:row> is empty; add body children")
@@ -132,6 +145,15 @@ func lintViewMarkup(source string) []string {
 				body = source[f.bodyStart:endPos]
 			}
 			lintChartBody(body, warn)
+			if len(warnings) > chartWarningStart && (charts.numbered || chartTitle != "") {
+				label := "chart " + strconv.Itoa(charts.ordinal)
+				if chartTitle != "" {
+					label += fmt.Sprintf(" %.64q", chartTitle)
+				}
+				for i := chartWarningStart; i < len(warnings); i++ {
+					warnings[i] += " (" + label + ")"
+				}
+			}
 		}
 	}
 	for i := 0; i < len(source); {
@@ -279,6 +301,10 @@ func lintViewMarkup(source string) []string {
 			i += size
 			continue
 		}
+		if tag == "v:chart" {
+			charts.ordinal++
+			chartWarningStart, chartTitle = len(warnings), ""
+		}
 		visible, headerContent := viewVisibleContent(tag, ns)
 		if strings.HasPrefix(tag, "v:") {
 			attrs, known := viewSchema[tag]
@@ -315,6 +341,8 @@ func lintViewMarkup(source string) []string {
 							hint = "; use tone"
 						}
 						warn("<" + tag + "> ignores attribute " + k + hint)
+					} else if tag == "v:chart" && k == "title" {
+						chartTitle = strings.TrimSpace(string(value))
 					} else if tag == "v:chart" && k == "height" && !isValidChartHeight(strings.TrimSpace(string(value))) {
 						warn(`<v:chart> height must be "auto" or a positive integer`)
 					}
@@ -407,18 +435,18 @@ func lintChartBody(body string, warn func(string)) {
 	}
 	var raw any
 	if err := json.Unmarshal([]byte(trimmed), &raw); err != nil {
-		warn("<v:chart> has invalid JSON: " + err.Error())
+		warn("<v:chart> has invalid JSON: " + err.Error() + ". Fix the chart body and resubmit one Vega-Lite JSON object.")
 		return
 	}
 	spec, ok := raw.(map[string]any)
 	if !ok || spec == nil {
-		warn("<v:chart> JSON must be a top-level object")
+		warn("<v:chart> JSON must be a top-level object. Put rows in data.values inside a Vega-Lite specification.")
 		return
 	}
 	if schemaVal, hasSchema := spec["$schema"]; hasSchema {
 		schemaStr, ok := schemaVal.(string)
 		if !ok || !vegaLiteSchemaRE.MatchString(schemaStr) {
-			warn("<v:chart> $schema must be a Vega-Lite v4/v5/v6 schema URL")
+			warn("<v:chart> $schema must be a Vega-Lite v4/v5/v6 schema URL. Use https://vega.github.io/schema/vega-lite/v5.json or omit $schema.")
 		}
 	}
 	var seen chartLintSeen

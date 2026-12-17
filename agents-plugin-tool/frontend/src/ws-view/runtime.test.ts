@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import { waitUntil } from "../../../internal/wstestutil/js/testwait.mjs";
 import { bootstrapClassicViews } from "./bootstrap.ts";
 import { buildInteractiveCanvas } from "./canvas.ts";
 import { createView, focusDiagram, refreshTheme } from "./compiler.ts";
@@ -267,7 +268,12 @@ function fixture(t: TestContext) {
     views.push(view);
     return { target, view, root: view.el as unknown as FixtureNode };
   }
-  return { doc, global, frames, timers, observations, mount };
+  function bootstrap() {
+    const mounted = bootstrapClassicViews(global, doc.doc);
+    views.push(...mounted);
+    return mounted;
+  }
+  return { doc, global, frames, timers, observations, mount, bootstrap };
 }
 
 function requireNode(parent: FixtureNode, selector: string): FixtureNode {
@@ -682,6 +688,50 @@ test("inline canvas preserves wheel and chip/link gestures while preventing nati
   assert.equal(shell.focusCount, 1);
 });
 
+function classicScript(doc: FixtureDocument, raw: string) {
+  const source = doc.body.appendChild(doc.createElement("script"));
+  source.setAttribute("type", "text/ws-view");
+  source.setAttribute("data-wsv-escape", "WSVEND");
+  source.textContent = raw.replace(/</g, "WSVEND");
+  return source;
+}
+
+test("classic bootstrap isolates failed views and preserves source numbers through the next mount", async t => {
+  const f = fixture(t);
+  const meta = f.doc.doc.createElement("meta");
+  meta.setAttribute("name", "wb-doc-key");
+  meta.content = "entry:e4";
+  f.doc.doc.documentElement.appendChild(meta);
+  const reports: unknown[] = [];
+  f.global.parent = { ...f.global, postMessage(message) { reports.push(message); } };
+
+  const broken = classicScript(f.doc, "<ws:view><p>broken</p></ws:view>");
+  classicScript(f.doc, "");
+  const late = classicScript(f.doc, "<ws:view><p>late</p></ws:view>");
+  classicScript(f.doc, '<ws:view><v:chart>{"mark":"bar"}</v:chart></ws:view>');
+  const good = classicScript(f.doc, "<ws:view><p>still mounted</p></ws:view>");
+  let layouts = 0;
+  f.global.wbPanelDiff = {
+    relayout(target) {
+      if (target === broken.nextSibling?.dom) throw new Error("mount failed\nstack detail");
+      if (target === late.nextSibling?.dom && ++layouts === 2) throw new Error("ready failed\rstack detail");
+    }
+  };
+  const mounted = f.bootstrap();
+  assert.equal(mounted.length, 3, "teardown includes the view whose ready promise rejects");
+  await assert.rejects(mounted[0]!.ready, /ready failed/);
+  assert.equal(requireNode(good.nextSibling!, "p").textContent, "still mounted");
+  assert.equal(f.global.WsView!.mount, createView);
+  await waitUntil("classic mount and ready errors reported", () => reports.length >= 4);
+  const report = { wbDoc: "render-error", docKey: "entry:e4", kind: "view" };
+  assert.deepEqual(reports, [
+    { ...report, view: 1, error: "mount failed" },
+    { ...report, view: 2, error: "view has no root element" },
+    { ...report, kind: "chart", view: 4, chart: 1, error: "chart renderer is not loaded" },
+    { ...report, view: 3, error: "ready failed" }
+  ]);
+});
+
 test("classic bootstrap exposes exactly four keys, shares Mermaid queue and consumes only script diff before rebind", async t => {
   const f = fixture(t);
   let initializes = 0;
@@ -700,18 +750,15 @@ test("classic bootstrap exposes exactly four keys, shares Mermaid queue and cons
   };
   const raw = '<ws:view data-wsv-diff=\'{"items":[{"k":"new","loc":""}]}\'><p data-wsv-diff="spoof">text</p></ws:view>';
   const scripts = ["server", "spoof", "malformed"].map(kind => {
-    const source = f.doc.body.appendChild(f.doc.createElement("script"));
-    source.setAttribute("type", "text/ws-view");
-    source.setAttribute("data-wsv-escape", "WSVEND");
+    const source = classicScript(f.doc, raw);
     if (kind === "server") source.setAttribute("data-wsv-diff", '{"items":[{"k":"mod","loc":"p[0]"}]}');
     if (kind === "malformed") source.setAttribute("data-wsv-diff", "{bad");
-    source.textContent = raw.replace(/</g, "WSVEND");
     return source;
   });
   const ignored = f.doc.body.appendChild(f.doc.createElement("script"));
   ignored.setAttribute("type", "text/ws-view");
   ignored.textContent = raw;
-  bootstrapClassicViews(f.global, f.doc.doc);
+  assert.equal(f.bootstrap().length, scripts.length);
   assert.deepEqual(Object.keys(f.global.WsView!).sort(), ["evalExpr", "focusDiagram", "mount", "refreshTheme"]);
   assert.equal(f.global.WsView!.mount, createView);
   assert.equal(f.global.WsView!.focusDiagram, focusDiagram);

@@ -1229,34 +1229,11 @@ func scanInlineCode(s string, i, end int) int {
 }
 
 func scanInlineMath(s string, i, end int) int {
-	if i+1 >= end || s[i] != '$' || s[i+1] == '$' {
+	if i >= end || isEscapedAt(s, i) {
 		return 0
 	}
-	if isEscapedAt([]byte(s), i) || util.IsSpace(s[i+1]) {
-		return 0
-	}
-	for j := i + 1; j < end; j++ {
-		if s[j] == '\\' {
-			j++
-			continue
-		}
-		if s[j] == '\n' {
-			nextEOL := lineEnd(s, j+1, end)
-			if isBlankLineStr(s[j+1 : nextEOL]) {
-				return 0
-			}
-			continue
-		}
-		if s[j] != '$' {
-			continue
-		}
-		if j == i+1 || s[j-1] == '\n' || util.IsSpace(s[j-1]) {
-			continue
-		}
-		if j+1 < end && s[j+1] >= '0' && s[j+1] <= '9' {
-			continue
-		}
-		return j + 1
+	if n := inlineMathSpan(s[i:end]); n > 0 {
+		return i + n
 	}
 	return 0
 }

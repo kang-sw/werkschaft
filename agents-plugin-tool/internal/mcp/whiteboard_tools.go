@@ -299,19 +299,20 @@ func (s *Server) handleWhiteboardUpdate(id json.RawMessage, args map[string]any,
 		text += whiteboardFailedRetry(outcome)
 		return toolErrorTextResponse(id, text)
 	}
-	if sidecar {
-		text := whiteboardAcceptedResult(outcome)
-		if len(problems) != 0 {
-			return toolErrorTextResponse(id, text+strings.Join(problems, "\n")+whiteboardFailedRetry(outcome))
-		}
-		return toolTextResponse(id, text, nil)
-	}
-	if sublead != nil {
+	if sublead != nil && !sidecar {
 		return s.subleadWhiteboardResult(id, outcome, problems)
 	}
+	// Dispatch has already resolved executor calls to the board owner's key.
 	var sb strings.Builder
-	for _, warning := range append(outcome.Warnings, wswhiteboard.TakeMermaidErrors(wsmailbox.ReplyID(key))...) {
+	for _, warning := range append(outcome.Warnings, wswhiteboard.TakeRenderErrors(wsmailbox.ReplyID(key))...) {
 		sb.WriteString("warning: " + warning + "\n")
+	}
+	if sidecar {
+		sb.WriteString(whiteboardAcceptedResult(outcome))
+		if len(problems) != 0 {
+			return toolErrorTextResponse(id, sb.String()+strings.Join(problems, "\n")+whiteboardFailedRetry(outcome))
+		}
+		return toolTextResponse(id, sb.String(), nil)
 	}
 	if len(problems) > 0 {
 		fmt.Fprintf(&sb, "applied: %d accepted commands committed; failed commands were not applied.\n", outcome.Accepted)

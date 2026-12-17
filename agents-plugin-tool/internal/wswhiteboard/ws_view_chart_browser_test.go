@@ -47,7 +47,18 @@ func TestWSViewChartBrowser(t *testing.T) {
 		}
 		t.Skip("ws-view-classic.mjs / ws-view-vega-lite-classic.mjs not built; frontend build has not run")
 	}
+	// Both formats pass schema validation. Vega logs the spreadsheet format
+	// error at runtime even when runAsync resolves.
+	const axisSpec = `{"$schema":"https://vega.github.io/schema/vega-lite/v5.json","data":{"values":[{"k":"A","v":1.5},{"k":"B","v":2.5}]},"mark":"bar","encoding":{"x":{"field":"v","type":"quantitative","axis":{"format":".2f"}},"y":{"field":"k","type":"nominal"}}}`
 	cases := map[string]string{
+		"axis": `<ws:view>
+<v:chart title="Valid axis">` + axisSpec + `</v:chart>
+<v:chart title="Invalid axis">` + strings.Replace(axisSpec, ".2f", "#,##0.00", 1) + `</v:chart>
+</ws:view>`,
+		"currency": `<ws:view><v:article title="Pricing"><v:beat num="01" title="Cost">
+<v:em>$1.26</v:em> per request, <v:metric label="Unit" value="$0.268"/>
+<v:chart title="Spend">` + chartBarSpec + `</v:chart>
+</v:beat></v:article></ws:view>`,
 		"charts": "<ws:view>\n<v:chart title=\"Latency by phase\">\n" + chartBarSpec + "\n</v:chart>\n" +
 			"<v:chart title=\"Daily p50\">\n" + chartLineSpec + "\n</v:chart>\n" +
 			"<v:chart title=\"p50 vs p95\" height=\"260\">\n" + chartLayeredSpec + "\n</v:chart>\n</ws:view>",
@@ -96,6 +107,8 @@ frame.id = "frame";
 frame.setAttribute("sandbox", "allow-scripts");
 frame.srcdoc = build(` + string(remoteSource) + `, { theme: "dark", lang: "en" });
 window.remoteCSP = csp;
+window.events = [];
+window.addEventListener("message", e => { if (e.source === frame.contentWindow) events.push(e.data); });
 document.body.appendChild(frame);
 window.frameMounted = true;
 </script></body></html>`

@@ -128,7 +128,7 @@ function parseHtml(parent: TestElement, markup: string): void {
   }
 }
 
-function fixture(t: TestContext) {
+function fixture(t: TestContext, docKey?: string) {
   const doc = new MountDoc();
   const views: ViewInstance[] = [];
   const timers = new Map<number, () => void>();
@@ -145,6 +145,14 @@ function fixture(t: TestContext) {
     removeEventListener() {}
   };
   doc.defaultView = global;
+  const reports: unknown[] = [];
+  global.parent = { ...global, postMessage(message) { reports.push(message); } };
+  if (docKey) {
+    const meta = doc.doc.createElement("meta");
+    meta.setAttribute("name", "wb-doc-key");
+    meta.content = docKey;
+    doc.doc.documentElement.appendChild(meta);
+  }
   const replacements: Record<string, unknown> = {
     DOMParser: class {
       parseFromString(html: string) {
@@ -176,7 +184,7 @@ function fixture(t: TestContext) {
     views.push(view);
     return { target, view, root: view.el as unknown as TestElement };
   }
-  return { doc, global, mount, lastTarget: () => lastTarget };
+  return { doc, global, reports, mount, lastTarget: () => lastTarget };
 }
 
 const CARD_WITH_CHART =
@@ -185,7 +193,7 @@ const CARD_WITH_CHART =
   '<v:badge tone="green">Live</v:badge></v:card></ws:view>';
 
 test("absent __wbVegaLite renders missing-renderer error card and keeps sibling card content", async t => {
-  const f = fixture(t);
+  const f = fixture(t, "entry:e7");
   const { root, view } = f.mount(CARD_WITH_CHART);
   await view.ready;
 
@@ -199,6 +207,9 @@ test("absent __wbVegaLite renders missing-renderer error card and keeps sibling 
   assert.ok(errCard);
   assert.equal(errCard.querySelector(".wsv-chart-err-title")!.textContent, "Chart unavailable: Latency");
   assert.equal(errCard.querySelector(".wsv-chart-err-reason")!.textContent, "chart renderer is not loaded");
+  assert.deepEqual(f.reports, [
+    { wbDoc: "render-error", docKey: "entry:e7", kind: "chart", view: 1, chart: 1, error: "chart renderer is not loaded" }
+  ]);
   assert.equal(errCard.querySelector("code")!.textContent, '{"mark":"bar"}');
 });
 
@@ -219,7 +230,28 @@ test("throwing mountChart renders error card, preserves siblings, and never esca
   assert.ok(errCard);
   assert.equal(errCard.querySelector(".wsv-chart-err-title")!.textContent, "Chart unavailable: Latency");
   assert.equal(errCard.querySelector(".wsv-chart-err-reason")!.textContent, "render failed: bridge exploded");
+  assert.deepEqual(f.reports, [], "unkeyed frames keep the error local");
   assert.equal(errCard.querySelector("code")!.textContent, '{"mark":"bar"}');
+});
+
+test("a bridge reporting then throwing sends one sanitized error per chart and view", async t => {
+  const f = fixture(t, "entry:e8");
+  f.global.__wbVegaLite = {
+    mountChart(block: ChartBlockSpec, deps: ChartMountDeps) {
+      deps.onError?.("Invalid spec " + block.source + "\nstack detail");
+      throw new Error("bridge exploded");
+    }
+  } as unknown as VegaLiteBridge;
+  const first = f.mount('<ws:view><v:chart>{"x":1}</v:chart><v:chart>{"x":2}</v:chart></ws:view>');
+  const second = f.mount(CARD_WITH_CHART);
+  await Promise.all([first.view.ready, second.view.ready]);
+  assert.equal(first.root.querySelectorAll(".wsv-chart-err").length, 2);
+  const report = { wbDoc: "render-error", docKey: "entry:e8", kind: "chart", error: "Invalid spec" };
+  assert.deepEqual(f.reports, [
+    { ...report, view: 1, chart: 1 },
+    { ...report, view: 1, chart: 2 },
+    { ...report, view: 2, chart: 1 }
+  ]);
 });
 
 test("recording mountChart stub verifies post-insert render, refreshTheme forwarding, and destroy cleanup", async t => {

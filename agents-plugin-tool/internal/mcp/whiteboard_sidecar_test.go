@@ -15,6 +15,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 func sidecarListed(t *testing.T, s *Server) map[string]bool {
@@ -323,6 +324,44 @@ func TestWhiteboardSidecarIsolation(t *testing.T) {
 	w.proc.reply(`{"plan":"noop"}`)
 	if got := executeResult(t, call.await(t), false); got.Status != "noop" {
 		t.Fatal(got)
+	}
+	f.checkDelivery(t, w, 0)
+}
+
+func TestWhiteboardSidecarRenderFeedback(t *testing.T) {
+	f := newExecuteFixture(t)
+	call := f.execute(t, context.Background(), executeArgs())
+	w := f.worker(t, call)
+	owner := wsmailbox.ReplyID(f.key)
+	wswhiteboard.RecordRenderError(owner, "p41", "e42", "chart", 1, 2, "owner chart failure")
+	wswhiteboard.RecordRenderError(owner, "p41", "e42", "view", 1, 0, "owner view failure")
+	wswhiteboard.RecordRenderError(w.id, "p51", "e52", "view", 1, 0, "worker-only failure")
+	commands := `<wb:topic name="feedback"><wb:panel name="diagram" recap="Feedback"><wb:raw><ws:view><v:article><v:chart title="Spend">{bad json</v:chart></v:article></ws:view></wb:raw></wb:panel></wb:topic>`
+	first := mcpResearchText(t, w.update("plan", commands), false)
+	for _, want := range []string{
+		`warning: p41 (e42), view 1, chart 2 failed in the browser: owner chart failure. Correct the <v:chart> Vega-Lite specification in a new panel version.`,
+		`warning: p41 (e42), view 1 failed in the browser: owner view failure. Correct the <ws:view> markup in a new panel version.`,
+		`warning: ws:view <v:chart> has invalid JSON`,
+		`Fix the chart body and resubmit one Vega-Lite JSON object.`,
+		`applied:`,
+	} {
+		if !strings.Contains(first, want) {
+			t.Fatalf("sidecar update missing %q:\n%s", want, first)
+		}
+	}
+	if strings.Contains(first, "worker-only failure") || strings.Count(first, "owner chart failure") != 1 {
+		t.Fatalf("sidecar feedback routing/dedup:\n%s", first)
+	}
+	second := mcpResearchText(t, w.update("plan", `<wb:topic name="feedback" label="feedback"/>`), false)
+	if strings.Contains(second, "owner chart failure") || strings.Contains(second, "owner view failure") {
+		t.Fatalf("sidecar feedback repeated:\n%s", second)
+	}
+	if got := wswhiteboard.TakeRenderErrors(w.id); len(got) != 1 || !strings.Contains(got[0], "worker-only failure") {
+		t.Fatalf("worker-key feedback = %v", got)
+	}
+	w.proc.reply(`{"plan":"done"}`)
+	if got := executeResult(t, call.await(t), false); got.Status != "completed" {
+		t.Fatalf("execution result = %+v", got)
 	}
 	f.checkDelivery(t, w, 0)
 }

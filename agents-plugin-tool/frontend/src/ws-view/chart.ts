@@ -2,9 +2,10 @@
 // layout and lifecycle. Bundled only into the lazy wb-vega-lite bundle
 // (vega-lite-classic.ts publishes it as __wbVegaLite.mountChart); the ws-view
 // bundle must not import this module at runtime.
-import type { Loader, View as VegaView } from "vega";
+import { logger, type Loader, type View as VegaView } from "vega";
 import { alpha, isDarkTheme, resolvePalette } from "./i18n-theme.ts";
 import { chartSourceRows, isPlainObject, VIEW_CHILD_LISTS } from "./chart-sources.ts";
+import { errorText } from "./feedback.ts";
 import { safeURL } from "./sanitize.ts";
 import type { ChartBlockSpec, ChartController, ChartMountDeps, VegaLiteBridge } from "./types.ts";
 
@@ -537,24 +538,36 @@ type TooltipFn = (handler: unknown, event: MouseEvent, item: unknown, value: unk
  * an interpreter-driven SVG view with the rejecting loader, so Vega never
  * generates code (no Function/eval) and never fetches.
  */
-export function createChartView(bridge: VegaLiteBridge, spec: JsonObject, config: JsonObject, container: HTMLElement, tooltip: TooltipFn): VegaView {
+export function createChartView(
+  bridge: VegaLiteBridge, spec: JsonObject, config: JsonObject, container: HTMLElement, tooltip: TooltipFn,
+  onError?: (error: unknown) => void
+): VegaView {
   const compiled = bridge.compile(spec as unknown as Parameters<VegaLiteBridge["compile"]>[0], { config: config as never });
   const runtime = bridge.parse(compiled.spec, undefined, { ast: true });
+  const log = logger(bridge.warnLogLevel);
+  if (onError) {
+    // Vega can log errors and resolve runAsync. Let construction or rendering
+    // unwind before the first error triggers teardown.
+    let reported = false;
+    log.error = (error: unknown) => {
+      if (!reported) {
+        reported = true;
+        queueMicrotask(() => onError(error));
+      }
+      return log;
+    };
+  }
   const view = new bridge.View(runtime, {
     renderer: "svg",
     expr: bridge.expressionInterpreter,
     loader: rejectingLoader,
+    logger: log,
     logLevel: bridge.warnLogLevel,
     container,
     hover: true
   });
   view.tooltip(tooltip);
   return view;
-}
-
-function errorText(e: unknown): string {
-  const msg = e instanceof Error ? e.message : String(e);
-  return msg.split("\n")[0]!.slice(0, 240) || "unknown error";
 }
 
 function clip(s: string, n: number): string {
@@ -668,6 +681,7 @@ export function createChartController(block: ChartBlockSpec, deps: ChartControll
       card.appendChild(details);
     }
     shell.appendChild(card);
+    try { deps.onError?.(reason); } catch { /* Feedback must not break rendering. */ }
   }
 
   function ensureTip(): HTMLDivElement {
@@ -728,6 +742,10 @@ export function createChartController(block: ChartBlockSpec, deps: ChartControll
   const result = validateAndSanitizeChartSpec(source, attrs);
   const bridge = deps.bridge !== undefined ? deps.bridge : (global.__wbVegaLite || null);
 
+  function renderFailed(gen: number, error: unknown) {
+    if (live && gen === generation) showError("render failed: " + errorText(error));
+  }
+
   function renderFull(width: number, compact: boolean) {
     if (!result.ok || !bridge) return;
     const gen = ++generation;
@@ -736,32 +754,30 @@ export function createChartController(block: ChartBlockSpec, deps: ChartControll
     themeDirty = false;
     renderedWidth = width;
     renderedCompact = compact;
-    let next: VegaView;
     try {
       const prepared = prepareChartSpec(result, width, compact);
       fitsContainer = prepared.fitsContainer;
-      next = createChartView(bridge, prepared.spec, buildVegaThemeConfig(doc, compact), stage, onTooltip);
+      // A resize advances the run generation but keeps the same view and logger.
+      let current: VegaView | undefined;
+      current = createChartView(bridge, prepared.spec, buildVegaThemeConfig(doc, compact), stage, onTooltip, error => {
+        if (view === current) renderFailed(generation, error);
+      });
+      view = current;
+      void view.runAsync().catch(e => renderFailed(gen, e));
     } catch (e) {
-      showError("render failed: " + errorText(e));
-      return;
+      renderFailed(gen, e);
     }
-    view = next;
-    next.runAsync().then(undefined, function (e: unknown) {
-      if (live && gen === generation) showError("render failed: " + errorText(e));
-    });
   }
 
   function resizeView(width: number) {
     renderedWidth = width;
     if (!fitsContainer || !view) return;
-    const gen = generation;
+    const gen = ++generation;
     try {
       view.width(width);
-      view.runAsync().then(undefined, function (e: unknown) {
-        if (live && gen === generation) showError("render failed: " + errorText(e));
-      });
+      void view.runAsync().catch(e => renderFailed(gen, e));
     } catch (e) {
-      showError("render failed: " + errorText(e));
+      renderFailed(gen, e);
     }
   }
 

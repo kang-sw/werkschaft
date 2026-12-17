@@ -15,6 +15,6 @@ installExpressionBarrier(expressionFunction);
 
 const bridge: VegaLiteBridge = {
   compile, parse, View, expressionInterpreter, warnLogLevel: Warn,
-  mountChart(block, deps) { return createChartController(block, { doc: deps.doc, global: deps.global, bridge }); }
+  mountChart(block, deps) { return createChartController(block, { ...deps, bridge }); }
 };
 (window as unknown as { __wbVegaLite?: VegaLiteBridge }).__wbVegaLite = bridge;

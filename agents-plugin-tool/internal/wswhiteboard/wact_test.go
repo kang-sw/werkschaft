@@ -109,7 +109,6 @@ func TestActionProtectedSpans(t *testing.T) {
 	for name, source := range map[string]string{
 		"inline":     "`" + demoAction + "`",
 		"fenced":     "```html\n" + demoAction + "\n```",
-		"math":       "$" + demoAction + "$",
 		"block math": "$$\n" + demoAction + "\n$$",
 		"escape":     `\` + demoAction,
 		"entity":     strings.ReplaceAll(strings.ReplaceAll(demoAction, "<", "&lt;"), ">", "&gt;"),
@@ -138,6 +137,30 @@ func TestActionProtectedSpans(t *testing.T) {
 	source := `<ws:act name="demo.item.focus">WSWACT&#84;OKEN1END</ws:act> ` + demoAction
 	if got := PrepareActionText(source).Plain(); got != "WSWACTTOKEN1END Focus & inspect" {
 		t.Fatalf("marker collision: %s", got)
+	}
+}
+
+func TestActionInlineDollarBoundary(t *testing.T) {
+	source := "$" + demoAction + "$"
+	out := string(RenderText(source, TextTargets{HTML: true}))
+	if strings.Contains(out, "ws-math") {
+		t.Errorf("inline dollar-wrapped action unexpectedly parsed as math: %s", out)
+	}
+	if strings.Contains(out, "WSWACTTOKEN") {
+		t.Errorf("action token leaked: %s", out)
+	}
+	if strings.Count(out, "$") != 2 || !strings.HasPrefix(out, "$") || !strings.HasSuffix(out, "$") {
+		t.Errorf("inline dollar delimiters not both preserved: %s", out)
+	}
+	wantAll(t, out,
+		`$<span role="button" tabindex="0"`,
+		`data-ws-act="demo.item.focus"`,
+		`data-ws-act-params="{&#34;item&#34;:&#34;12&#34;}"`,
+		`class="wsact-lbl">`+"\u2060"+`Focus &amp; inspect</span>`,
+		`</span>$`,
+	)
+	if got := PrepareActionText(source).Plain(); got != "$Focus & inspect$" {
+		t.Errorf("plain projection = %q, want %q", got, "$Focus & inspect$")
 	}
 }
 

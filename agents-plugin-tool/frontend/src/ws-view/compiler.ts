@@ -1,6 +1,7 @@
 import { assignSourceLocators, evalExpr, expandSelfClosing, exprReferencesStateKey, extractPrimaryKey, extractTermBodies, parseStateSpec, preprocessDsl, stripQuotes } from "./dsl.ts";
 import { DANGEROUS_TAGS, EMBED_BLOCK_TAGS, SAFE_TAGS, SVG_SAFE_ATTRS, SVG_SAFE_TAGS, isChipEvent, normalizeTone, safeClasses, safeURL, toneClass, validAct, validChip } from "./sanitize.ts";
 import { enhanceCodeBlocks, preserveCodeBinding } from "./code-blocks.ts";
+import { errorText, nextViewNumber, renderErrorReporter } from "./feedback.ts";
 import { viewT } from "./i18n-theme.ts";
 import { createTermController } from "./terms.ts";
 import { buildInteractiveCanvas } from "./canvas.ts";
@@ -23,7 +24,6 @@ export interface MountTargetWithDiff extends HTMLElement {
   __wsvPanelDiff?: { source: Element | null; items: ResolvedDiffItem[] };
 }
 const activeViews: ViewInstance[] = [];
-let nextViewSeq = 0;
 const CHART_FALLBACK_PREVIEW_CHARS = 4000;
 
 // The chart runtime lives in the lazy wb-vega-lite bundle (bridge.mountChart),
@@ -63,15 +63,19 @@ function chartFallback(doc: Document, block: ChartBlockSpec, reason: string): Ch
   return { el: shell, render() {}, refreshTheme() {}, destroy() {} };
 }
 
-function mountChart(doc: Document, global: WsViewGlobal, block: ChartBlockSpec): ChartController {
+function mountChart(doc: Document, global: WsViewGlobal, block: ChartBlockSpec, view: number, chart: number): ChartController {
+  const onError = renderErrorReporter(doc, global, view, chart);
   const bridge = global.__wbVegaLite;
-  if (!bridge || typeof bridge.mountChart !== "function") return chartFallback(doc, block, "chart renderer is not loaded");
-  try {
-    return bridge.mountChart(block, { doc, global });
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    return chartFallback(doc, block, "render failed: " + (msg.split("\n")[0]!.slice(0, 240) || "unknown error"));
+  let reason = "chart renderer is not loaded";
+  if (bridge && typeof bridge.mountChart === "function") {
+    try {
+      return bridge.mountChart(block, { doc, global, onError });
+    } catch (e) {
+      reason = "render failed: " + errorText(e);
+    }
   }
+  onError(reason);
+  return chartFallback(doc, block, reason);
 }
 
 function collectAttachedWhenNodes(nodes: Node[], startIdx: number, stateKey: string): Array<{ index: number; el: Element }> {
@@ -94,7 +98,10 @@ function collectAttachedWhenNodes(nodes: Node[], startIdx: number, stateKey: str
   return matched;
 }
 
-export function createView(rawDsl: string, mountTarget: HTMLElement, diffPayload?: DiffPayload | null, sourceEl?: Element | null): ViewInstance | null {
+export function createView(
+  rawDsl: string, mountTarget: HTMLElement, diffPayload?: DiffPayload | null, sourceEl?: Element | null,
+  viewSeq = nextViewNumber(mountTarget.ownerDocument)
+): ViewInstance | null {
   const doc = mountTarget.ownerDocument;
   const global = (doc.defaultView || globalThis) as unknown as WsViewGlobal;
   let actToken = sourceEl && sourceEl.getAttribute ? (sourceEl.getAttribute("data-wsv-act-token") || "") : "";
@@ -103,7 +110,6 @@ export function createView(rawDsl: string, mountTarget: HTMLElement, diffPayload
   let srcRoot = parsed.body.querySelector("ws\\:view") || parsed.body.firstElementChild;
   if (!srcRoot) return null;
 
-  const viewSeq = ++nextViewSeq;
   let tabGroupSeq = 0;
   const tabGroupMeta = new WeakMap<HTMLElement, TabGroupMeta>();
   let state = parseStateSpec(srcRoot.getAttribute("state"));
@@ -990,9 +996,11 @@ export function createView(rawDsl: string, mountTarget: HTMLElement, diffPayload
     }
     if (tag === "v:chart") {
       // The JSON body never reaches the HTML parser; an index-less chart is unclosed.
-      let chartIdx = parseInt(el.getAttribute("data-wsv-chart-idx") || "", 10);
-      let block = prep.chartBlocks[chartIdx] || { attrs: { title: el.getAttribute("title") || "" }, source: el.textContent || "" };
-      let chart = mountChart(doc, global, block);
+      const chartIdx = parseInt(el.getAttribute("data-wsv-chart-idx") || "", 10);
+      const extracted = prep.chartBlocks[chartIdx];
+      const block = extracted || { attrs: { title: el.getAttribute("title") || "" }, source: el.textContent || "" };
+      const ordinal = extracted ? chartIdx + 1 : prep.chartBlocks.length + 1;
+      const chart = mountChart(doc, global, block, viewSeq, ordinal);
       chartControllers.push(chart);
       cleanups.push(function () { chart.destroy(); });
       recordLocator(el, chart.el);

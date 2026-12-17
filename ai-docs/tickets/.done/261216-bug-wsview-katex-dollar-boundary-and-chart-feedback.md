@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: ba7539a408d8358d
 sage-review-completeness-reviewed: ba7539a408d8358d
+completed: 2026-12-17
 ---
 
 # Fix ws:view inline KaTeX currency boundary overflow and strengthen chart/view warning & browser error feedback
@@ -121,3 +122,10 @@ Code audit confirmed two compounding defects under `agents-plugin-tool/internal/
    - Replace the obsolete multiline-inline success expectation in `math_test.go:53-57` with a single-line enforcement regression; retain multiline display-math assertions (5490).
    - Verify frontend-to-daemon forwarding, `createView` failure reporting, distinct errors within one entry, and next-update warning delivery including sidecar updates (5491).
    - Frontend build + relevant `go test` suites (`./internal/wswhiteboard/...`, `./internal/mcp/...`, and any affected dashboard route package).
+
+### Result (c04f6af366) - 2026-12-17
+
+- `797cede721` and `937adcc4b4` unified the Markdown and view scanners and made inline chart warnings identify the chart and remedy. Currency stays literal next to markup. Inline lint findings allow the write, while invalid active snapshot sources still reject it. The lead confirmed (5400) also covers `<ws:act>`. In `c04f6af366`, `wact_test.go` verifies normal action rendering between literal dollar signs and retains code and display-math protection, consistent with (5488) and (5489).
+- `0974544fd8`, `097833db90`, `50bad2d743` and `7cd04fe591` added keyed browser feedback, bounded per-session deduplication and warning delivery on the next accepted ordinary or sidecar update. Compatibility remains T0. Older clients can omit reports and older hosts can ignore them. The Mermaid route remains available (`internal/wsdashboard/page_routes.go:78–80`). Diagnostics stay in memory (`internal/wswhiteboard/mermaid_feedback.go:93–149`) and appear only in responses (`internal/mcp/whiteboard_tools.go:305–316`). Both versions read and write the same board data. MCP schemas and hello are unchanged.
+- Independent full four-lens R1 (`ac3137f9-01-findings.md`) requested repairs. `f5b7b76d24`, `c6b41988a0` and `562b85742b` preserved numeric formulas and stopped a failed price candidate from exposing a later code example to snapshot reads. `0ff8f28d3a` and `5832524d3f22` handled Vega errors even when `runAsync` fulfills and ensured bootstrap fixtures destroy every mounted view. R2 (`b9584ca1-01-findings.md`) cleared `9812df182563..5832524d3f22`, resolving F1–F3 and M1 with no Critical or Important findings left. The lead deferred optional Minor M2 to keep the reviewed head exact. The resolver spies at `chart_expand_test.go:193,210` could reuse `chartPanelSpy`.
+- The full whiteboard race suite passed 1,060 tests with six opt-in skips. Targeted MCP and dashboard race runs passed 299 and 41 tests respectively, with six MCP opt-in skips. Both Go static guards passed. Frontend verification passed 6,830 tests with six unrelated skips. The source and wait contract checks also passed. The build and check covered 86 bundles. Package asset checks passed and R2 confirmed byte parity for both tested bundles. Chromium with Vega 5.33.1 showed one chart-specific warning and fallback for the invalid axis format while the valid sibling drew both bars. Final checks emitted zero warnings and two existing bundle-size notices.

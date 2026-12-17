@@ -875,6 +875,20 @@
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ panel: panel.id, entry: entry, error: m.error.split("\n")[0].slice(0, 240) })
       }).catch(function () {});
+    } else if (m.wbDoc === "render-error") {
+      var renderPanel = f.closest(".entry-panel"), renderEntry = f.getAttribute("data-entry");
+      if (!rid || !renderPanel || !/^p[1-9][0-9]{0,15}$/.test(renderPanel.id) || !/^e[1-9][0-9]{0,15}$/.test(renderEntry || "")) return;
+      if (typeof m.error !== "string" || !Number.isInteger(m.view) || m.view < 1 || m.view > 1000000) return;
+      var reason = m.error.slice(0, 240).split(/[\r\n\u0085\u2028\u2029]/, 1)[0].trim();
+      if (!reason) return;
+      var report = { panel: renderPanel.id, entry: renderEntry, kind: m.kind, view: m.view, error: reason };
+      if (m.kind === "chart") {
+        if (!Number.isInteger(m.chart) || m.chart < 1 || m.chart > 1000000) return;
+        report.chart = m.chart;
+      } else if (m.kind !== "view" || "chart" in m) return;
+      fetch("/s/" + encodeURIComponent(rid) + "/board/render-error", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(report)
+      }).catch(function () {});
     } else if (m.wbDoc === "jump") {
       if (typeof m.topic === "string") effectJump(m.topic, str(m.id));
       else boardJump(str(m.id));
