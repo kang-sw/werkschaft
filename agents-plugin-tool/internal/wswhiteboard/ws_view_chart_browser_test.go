@@ -48,6 +48,10 @@ func TestWSViewChartBrowser(t *testing.T) {
 		t.Skip("ws-view-classic.mjs / ws-view-vega-lite-classic.mjs not built; frontend build has not run")
 	}
 	cases := map[string]string{
+		"currency": `<ws:view><v:article title="Pricing"><v:beat num="01" title="Cost">
+<v:em>$1.26</v:em> per request, <v:metric label="Unit" value="$0.268"/>
+<v:chart title="Spend">` + chartBarSpec + `</v:chart>
+</v:beat></v:article></ws:view>`,
 		"charts": "<ws:view>\n<v:chart title=\"Latency by phase\">\n" + chartBarSpec + "\n</v:chart>\n" +
 			"<v:chart title=\"Daily p50\">\n" + chartLineSpec + "\n</v:chart>\n" +
 			"<v:chart title=\"p50 vs p95\" height=\"260\">\n" + chartLayeredSpec + "\n</v:chart>\n</ws:view>",
@@ -96,6 +100,8 @@ frame.id = "frame";
 frame.setAttribute("sandbox", "allow-scripts");
 frame.srcdoc = build(` + string(remoteSource) + `, { theme: "dark", lang: "en" });
 window.remoteCSP = csp;
+window.events = [];
+window.addEventListener("message", e => { if (e.source === frame.contentWindow) events.push(e.data); });
 document.body.appendChild(frame);
 window.frameMounted = true;
 </script></body></html>`

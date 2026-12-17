@@ -428,13 +428,15 @@ function controllerFixture(t: TestContext, source: string, attrs: Record<string,
     clearTimeout(id: number) { timers.cleared.push(id); }
   } as unknown as WsViewGlobal;
   const { bridge, log } = fakeBridge();
+  const errors: string[] = [];
   const chart = createChartController({ attrs, source }, {
+    onError: reason => errors.push(reason),
     doc: doc.doc, global, bridge: bridgeOverride === undefined ? bridge : bridgeOverride,
     ResizeObserver: FakeResizeObserver as unknown as typeof ResizeObserver
   });
   doc.body.appendChild(chart.el as unknown as TestElement);
   const shell = chart.el as unknown as TestElement;
-  return { doc, chart, log, shell, ro: FakeResizeObserver.all[0] };
+  return { doc, chart, log, shell, errors, ro: FakeResizeObserver.all[0] };
 }
 
 test("sandbox rejections render an error card without Vega work", t => {
@@ -452,6 +454,7 @@ test("sandbox rejections render an error card without Vega work", t => {
   rejected.chart.render();
   rejected.chart.refreshTheme();
   rejected.chart.destroy();
+  assert.deepEqual(rejected.errors, [card.querySelector(".wsv-chart-err-reason")!.textContent]);
 
   const titled = controllerFixture(t, '{"mark":"image"}', { title: "Latency" });
   assert.equal(titled.shell.getAttribute("aria-label"), "Latency");
@@ -573,6 +576,7 @@ test("compile and run failures turn into an error card and stop observing", asyn
   assert.equal(f.shell.querySelector(".wsv-chart-err-reason")!.textContent, "render failed: Invalid spec");
   assert.equal(f.shell.querySelector(".wsv-chart-stage")!.hidden, true);
   assert.equal(f.ro!.disconnected, true);
+  assert.deepEqual(f.errors, ["render failed: Invalid spec"]);
 
   const failing = fakeBridge();
   const rejectRun = {
@@ -584,4 +588,28 @@ test("compile and run failures turn into an error card and stop observing", asyn
   await new Promise<void>(resolve => queueMicrotask(resolve));
   await Promise.resolve();
   assert.equal(g.shell.querySelector(".wsv-chart-err-reason")!.textContent, "render failed: boom");
+  assert.deepEqual(g.errors, ["render failed: boom"]);
+});
+
+test("late render failures after resize or teardown stay silent", async t => {
+  const { bridge } = fakeBridge();
+  const runs: Array<(err: Error) => void> = [];
+  const deferred = {
+    ...bridge,
+    View: class extends FakeView {
+      override runAsync() { return new Promise<never>((_, reject) => runs.push(reject)); }
+    }
+  } as unknown as VegaLiteBridge;
+  const f = controllerFixture(t, JSON.stringify(BAR), {}, deferred);
+  f.ro!.fire(600);
+  f.ro!.fire(620);
+  assert.equal(runs.length, 2);
+  runs[0]!(new Error("obsolete"));
+  await Promise.resolve();
+  assert.deepEqual(f.errors, []);
+  f.chart.destroy();
+  runs[1]!(new Error("detached"));
+  await Promise.resolve();
+  assert.deepEqual(f.errors, []);
+  assert.equal(f.shell.querySelector(".wsv-chart-err"), null);
 });
