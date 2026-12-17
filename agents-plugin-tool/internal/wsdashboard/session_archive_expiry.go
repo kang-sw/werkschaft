@@ -300,7 +300,8 @@ func (a *sessionArchive) retryExpiryMark(ctx context.Context, mark wsmeta.Expiry
 			// ExpireCommit path.
 			return false, nil
 		}
-		if isChild {
+		standaloneLead := row.ExpiryClass == "retired_lead" && leadID == id && len(groupIDs) == 1 && groupIDs[0] == id
+		if isChild || standaloneLead {
 			return a.retryChildExpiryMark(ctx, mark, row, leadID, groupIDs, a.now(), a.retention())
 		}
 	}
@@ -772,6 +773,22 @@ func (a *sessionArchive) expireCandidate(ctx context.Context, cand wsmeta.Expiry
 	if hasChildGroup {
 		deleted, deferred, err := a.expireChildGroup(ctx, groupIDs, leadID, now, retention)
 		return deleted, deferred, err
+	}
+	if len(groupIDs) == 1 && groupIDs[0] == cand.ReplyID && leadID == cand.ReplyID && row.ExpiryClass == "retired_lead" &&
+		(row.Location == wsmeta.ArchiveHot || row.Location == wsmeta.ArchivePendingHot) {
+		hot := SessionDir(a.dir, cand.ReplyID)
+		a.expiryDirsTouched.Add(1)
+		st, statErr := os.Lstat(hot)
+		switch {
+		case statErr == nil && st.IsDir():
+			// Normal hot flow handles present directories.
+		case statErr == nil:
+			return 0, false, nil
+		case errors.Is(statErr, os.ErrNotExist):
+			return a.expireAbsentHotRetiredLead(ctx, cand.ReplyID, now, retention)
+		default:
+			return 0, false, nil
+		}
 	}
 	var checker AgentForgetChecker
 	var forgetter AgentForgetter

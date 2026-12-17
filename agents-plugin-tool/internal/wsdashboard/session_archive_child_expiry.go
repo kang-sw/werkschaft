@@ -501,6 +501,10 @@ type childGroupProof struct {
 	sessions map[string]Session
 	indexed  map[string]bool
 	certain  map[string]bool
+	// recheckRetiredLead marks the singleton absent-hot-dir retired_lead seam:
+	// release revalidates recovery, marks, intent, relations and runtime under
+	// the archive lock.
+	recheckRetiredLead bool
 }
 
 func (p *childGroupProof) hasChild() bool {
@@ -971,6 +975,85 @@ func (a *sessionArchive) childGroupDirsAbsent(rows map[string]wsmeta.CatalogRow,
 	return true
 }
 
+// expireAbsentHotRetiredLead routes a singleton expired retired_lead whose hot
+// directory is already gone (for example after an older binary pruned it)
+// through the shared quarantined-child release proof. Missing directories are
+// never deletion authority by themselves.
+func (a *sessionArchive) expireAbsentHotRetiredLead(ctx context.Context, id string, now time.Time, retention time.Duration) (int, bool, error) {
+	if a == nil || a.meta == nil || a.daemon == nil || a.rt == nil || !ValidReplyID(id) {
+		return 0, false, nil
+	}
+	rows, err := a.meta.CatalogGet(ctx, []string{id})
+	if err != nil {
+		return 0, false, err
+	}
+	row, ok := rows[id]
+	if !ok || row.ExpiryClass != "retired_lead" || (row.Location != wsmeta.ArchiveHot && row.Location != wsmeta.ArchivePendingHot) {
+		return 0, false, nil
+	}
+	probes := a.daemon.childInboxProbes(rows, []string{id}, true)
+	if len(probes) != 1 || probes[id] == nil || !probes[id]() {
+		return 0, false, nil
+	}
+	p := &childGroupProof{
+		ids:                []string{id},
+		leadID:             id,
+		rows:               rows,
+		probes:             probes,
+		recheckRetiredLead: true,
+	}
+	deleted, ready, err := a.releaseQuarantinedChildGroup(ctx, p, now, retention, "", false)
+	if errors.Is(err, errChildExpiryClaimChanged) || errors.Is(err, wsmeta.ErrIntentPending) {
+		return 0, false, nil
+	}
+	if err != nil || !ready {
+		return deleted, false, err
+	}
+	return deleted, false, nil
+}
+
+// revalidateRetiredLeadReleaseLocked rechecks the singleton retired_lead claim
+// under archive.mu and its lane: recovery/intent state, fresh row, admission,
+// runtime record, and ownership relations. Key absence stays the outside-lock
+// probe taken before this lock.
+func (a *sessionArchive) revalidateRetiredLeadReleaseLocked(ctx context.Context, p *childGroupProof, now time.Time) error {
+	if p == nil || len(p.ids) != 1 || p.leadID == "" || p.leadID != p.ids[0] || !ValidReplyID(p.leadID) {
+		return errChildExpiryClaimChanged
+	}
+	id := p.ids[0]
+	if err := a.recoverID(ctx, id); err != nil {
+		return err
+	}
+	if err := a.refreshChildGroupEvidenceLocked(ctx, p); err != nil {
+		return err
+	}
+	row, ok := p.rows[id]
+	if !ok || row.ExpiryClass != "retired_lead" || (row.Location != wsmeta.ArchiveHot && row.Location != wsmeta.ArchivePendingHot) {
+		return errChildExpiryClaimChanged
+	}
+	if a.recentAdmission(id) {
+		return errChildExpiryClaimChanged
+	}
+	if row.PromotedAt > 0 && now.Sub(time.UnixMilli(row.PromotedAt)) < 24*time.Hour {
+		return errChildExpiryClaimChanged
+	}
+	if _, hasIntent, err := a.meta.IntentFor(ctx, id); err != nil {
+		return err
+	} else if hasIntent {
+		return errChildExpiryClaimChanged
+	}
+	if a.daemon != nil {
+		if _, ok := a.daemon.agentRecord(id); ok {
+			return errChildExpiryClaimChanged
+		}
+	}
+	group, freshLead, isChild, classified := a.childMarkGroup(ctx, id, row)
+	if !classified || isChild || freshLead != p.leadID || len(group) != 1 || group[0] != id {
+		return errChildExpiryClaimChanged
+	}
+	return nil
+}
+
 func (a *sessionArchive) releaseQuarantinedChildGroup(ctx context.Context, p *childGroupProof, now time.Time, retention time.Duration, requireMark string, requireAll bool) (int, bool, error) {
 	if p == nil || len(p.ids) == 0 {
 		return 0, false, nil
@@ -1008,6 +1091,19 @@ func (a *sessionArchive) releaseQuarantinedChildGroup(ctx context.Context, p *ch
 		} else if len(marks) > 0 {
 			err = errChildExpiryClaimChanged
 			return
+		}
+		if p.recheckRetiredLead {
+			if err = a.revalidateRetiredLeadReleaseLocked(ctx, p, now); err != nil {
+				return
+			}
+			if p.probes != nil {
+				for _, id := range p.ids {
+					probe := p.probes[id]
+					if probe == nil || !probe() {
+						return
+					}
+				}
+			}
 		}
 		var bases map[string]int64
 		ready, bases = a.childGroupReleaseVeto(p, p.evidence, now, retention)
@@ -1651,7 +1747,8 @@ func (a *sessionArchive) retryChildExpiryMark(ctx context.Context, mark wsmeta.E
 			return
 		}
 		freshGroup, freshLead, isChild, classified := a.childMarkGroup(ctx, mark.ReplyID, row)
-		if !classified || !isChild || freshLead != leadID || !sameReplyIDSet(freshGroup, groupIDs) {
+		standaloneLead := row.ExpiryClass == "retired_lead" && leadID == mark.ReplyID && len(groupIDs) == 1 && groupIDs[0] == mark.ReplyID
+		if !classified || freshLead != leadID || !sameReplyIDSet(freshGroup, groupIDs) || isChild == standaloneLead {
 			// Stale group membership or ambiguous discovery vetoes the claim.
 			rotate()
 			return

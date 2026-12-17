@@ -322,7 +322,6 @@ func (a *sessionArchive) reconcileOne(ctx context.Context, id string, listed boo
 	// child proof path after key GC proves absence and durable/support/record
 	// vetoes are resolved. Startup must never CatalogDelete it.
 	if r.ExpiryClass == "closed_subagent" || r.ExpiryClass == "retired_lead" {
-		_ = retention
 		return nil
 	}
 	if r.ExpiryClass != "" && r.ExpiryBasisAt > 0 && time.UnixMilli(r.ExpiryBasisAt).Add(retention).Before(a.now()) {
