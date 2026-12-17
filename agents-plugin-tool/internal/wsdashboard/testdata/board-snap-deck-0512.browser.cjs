@@ -41,7 +41,7 @@ function topicHexId(i) {
 }
 
 function buildDocFrameSrcdoc(docKey, title, bodyHtml) {
-  const docFrameJs = readAsset(WSW, 'doc-frame.js');
+  const docFrameJs = ['layout-phase.js', 'doc-frame.js'].map(f => readAsset(WSW, f)).join('\n');
   const html = `<!doctype html>
 <html>
 <head>
@@ -307,6 +307,9 @@ function buildBootstrapScript(savedCards) {
       function convoFrameNear() { return false; }
       function convoFrameAllowed() { return false; }
       function syncChips() {}
+      // This fixture has no composer chips or topic-note drafts.
+      function chipList() { return []; }
+      function topicNoteEntries() { return []; }
       ${boardItemMatch[0]}
       ${applySentMatch[0]}
       function outboxSync() {}

@@ -38,7 +38,7 @@ function readAsset(dir, name) {
 }
 
 function buildDocFrameSrcdoc(docKey, title, bodyHtml) {
-  const docFrameJs = readAsset(WSW, 'doc-frame.js');
+  const docFrameJs = ['layout-phase.js', 'doc-frame.js'].map(f => readAsset(WSW, f)).join('\n');
   const html = `<!doctype html>
 <html>
 <head>
@@ -386,21 +386,48 @@ async function openFixture(browser, opts = {}) {
   return { context, page, errors };
 }
 
+test('sandboxed document reports its initial border box and late content growth to the board', async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const { page, errors } = await openFixture(browser);
+    // Chromium throttles resize delivery in offscreen sandboxed frames.
+    await page.evaluate(() => window.WsBoardAnchor.select(document.querySelector('#topic-2'), { smooth: false }));
+    const selector = '#topic-2 iframe.doc-frame';
+    const body = page.frameLocator(selector).locator('.doc-body');
+    const initial = await body.evaluate(el => Math.ceil(el.getBoundingClientRect().height));
+    assert.ok(initial > 180, 'initial height includes text and padding');
+    async function checkHeight(height) {
+      await page.waitForFunction(({ selector, height }) => {
+        const f = document.querySelector(selector);
+        return f && f.style.height === height + 'px' && f.clientHeight === height;
+      }, { selector, height });
+    }
+    await checkHeight(initial);
+    await body.evaluate(el => {
+      const late = document.createElement('div');
+      late.style.height = '73px';
+      el.append(late);
+    });
+    await checkHeight(initial + 73);
+    assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});
+
 test('Phase 3: middle-click toggle, autoscroll suppression, exclusions & doc-frame relay', async () => {
   const browser = await chromium.launch({ headless: true });
   try {
     const { context, page, errors } = await openFixture(browser, { viewport: { width: 1280, height: 900 } });
 
-    // Select Topic 2 as the active Hero Panel before opening Overview.
-    await page.evaluate(() => {
-      const t2 = document.querySelector('section.topic[data-topic="topic-2"]');
-      window.WsBoardAnchor.select(t2, { keep: true, still: false, smooth: false });
-    });
-
     // Wait for topic-2 iframe.doc-frame to mount and size.
     await page.waitForFunction(() => {
       const f = document.querySelector('section.topic[data-topic="topic-2"] iframe.doc-frame');
       return f && parseFloat(f.style.height) > 50;
+    });
+
+    // Select after the first height commit so the header lands inside the viewport.
+    await page.evaluate(() => {
+      const t2 = document.querySelector('section.topic[data-topic="topic-2"]');
+      window.WsBoardAnchor.select(t2, { keep: true, still: false, smooth: false });
     });
 
     // 1. Middle-click on #bcol topic header opens Overview and suppresses autoscroll on both mousedown & auxclick.

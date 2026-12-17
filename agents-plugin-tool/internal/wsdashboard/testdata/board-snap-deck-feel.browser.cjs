@@ -35,6 +35,7 @@ const anchorJs = [
   'dashboard-board-anchor.js',
 ].map(f => readAssetSource('wsdashboard', f)).join('');
 const dialJs = readAssetSource('wsdashboard', 'dashboard-board-dial.js');
+const frameCapJs = readAssetSource('wsdashboard', 'dashboard-frame-cap.js');
 const framesJs = readAssetSource('wsdashboard', 'dashboard-frames.js');
 
 function buildFixtureHtml(opts = {}) {
@@ -99,6 +100,7 @@ function buildScripts() {
   const harness = `
     window.wsT = function (k) { return k; };
     window.wbHistory = {
+      init: function () {},
       keep: function (n) { return { apply: function () {}, end: function () {} }; },
       place: function () {},
       rendered: function () { return true; }
@@ -114,6 +116,9 @@ function buildScripts() {
       function boardKeep() { return null; }
       function postTheme() {}
       function convoFrameHeights() {}
+      function onSessionBoot(fn) { window.addEventListener("load", fn); }
+      function q(selector, box) { return Array.from((box || doc).querySelectorAll(selector)); }
+      ${frameCapJs}
       ${anchorJs}
       ${dialJs}
       window.__anchorInit = anchorInit;
