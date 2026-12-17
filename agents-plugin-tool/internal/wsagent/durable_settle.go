@@ -50,6 +50,11 @@ func (c *conv) checkpointChildTurn(res TurnResult, interim bool, pendingKey stri
 		return errors.New("child settlement deferred during record transition")
 	}
 	next := c.record()
+	// Retry keeps the original admission key, reply and decision. Only
+	// the checkpoint and Wait may include subsequent receipts.
+	if pending := c.pendingSettlement; pending != nil {
+		res.mark = max(res.mark, pending.taken)
+	}
 	durable := c.r.durableProcess(next.Backend)
 	hadSteers := len(next.DurableSteers) > 0
 	stageTurnSettlement(&next, res, now, interim)
@@ -80,7 +85,7 @@ func (c *conv) checkpointChildTurn(res TurnResult, interim bool, pendingKey stri
 	c.rec.LastTurn, c.rec.Voided, c.rec.LastActiveAt = next.LastTurn, next.Voided, next.LastActiveAt
 	if durable {
 		c.rec.DurableTurn, c.rec.DurableSteers = next.DurableTurn, next.DurableSteers
-		c.rec.Reports, c.rec.PendingCompaction = next.Reports, next.PendingCompaction
+		c.rec.Queued, c.rec.Reports, c.rec.PendingCompaction = next.Queued, next.Reports, next.PendingCompaction
 		if hadSteers {
 			c.parkedReports = 0
 		}

@@ -1,0 +1,96 @@
+package wsagent
+
+import "errors"
+
+// steerPrefixLocked bounds this drain against Send. A promoted entry may
+// overtake an older message. Until the remaining inputs are admitted the
+// only proven prefix is the one the turn already owns.
+func (c *conv) steerPrefixLocked(complete bool) uint64 {
+	if !complete || c.held != 0 || len(c.rec.Queued) != 0 {
+		return c.turnMark
+	}
+	return c.sends
+}
+
+// consumeSteerMark carries an out-of-order receipt on the nearest earlier
+// unresolved send. The existing journal thus retains the proof across
+// recovery. Reports and mail with no Send mark never block the prefix.
+func consumeSteerMark(mark uint64, pos int, at func(int) *uint64) uint64 {
+	if mark == 0 {
+		return 0
+	}
+	for i := pos - 1; i >= 0; i-- {
+		if prior := at(i); *prior != 0 {
+			*prior = max(*prior, mark)
+			return 0
+		}
+	}
+	return mark
+}
+
+func (c *conv) markPublishedSteers() {
+	c.steerDrainMark = 0
+	for i := range c.steered {
+		s := &c.steered[i]
+		if s.Mark != 0 && s.published == 0 {
+			s.published = c.settled.n + 1
+		}
+	}
+}
+
+// Fold proof as it arrives so TurnEnd, replay and process loss all see
+// the same turnMark. A published predecessor owns its late receipt even
+// when the harness has already started a successor.
+func (c *conv) recordSteerReceipt(s steeredReport, mark uint64, ids []string) {
+	if s.published == 0 {
+		c.turnMark = max(c.turnMark, mark)
+		if pending := c.pendingSettlement; pending != nil {
+			pending.taken = max(pending.taken, mark)
+		}
+	} else if mark > c.settled.mark {
+		// When the successor has already settled, only retire the
+		// consumed prefix. Its answer cannot stand in for the old one.
+		c.trySettlement(settlementRetry{decision: settlementCoverage, taken: mark, voidOnly: s.published != c.settled.n+1})
+		return
+	}
+	c.saveSteeredWithInputs(ids)
+}
+
+// checkpointSteerCoverage retires the matched steer and extends the existing
+// result in one write. Like checkpointChildTurn, keep Wait behind the write.
+// A failed write retries on the heartbeat without posting or counting again.
+func (c *conv) checkpointSteerCoverage(mark uint64, voidOnly bool) error {
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	if c.deferRecordPersist {
+		return errors.New("steer coverage deferred during record transition")
+	}
+	next := c.record()
+	c.applySteeredRecord(&next)
+	if !voidOnly && !next.TurnOpen && !c.turn {
+		next.TurnMark = max(next.TurnMark, mark)
+	}
+	if last := next.LastTurn; !voidOnly && last != nil {
+		next.LastTurn = turnStamp(max(last.Mark, mark), last.Result.Status)
+	} else {
+		next.Voided = max(next.Voided, mark)
+	}
+	if err := c.writeRecord(next); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.rec.Steered, c.rec.SteerMarks = next.Steered, next.SteerMarks
+	c.rec.SteerSeq, c.rec.TurnMark = next.SteerSeq, next.TurnMark
+	c.rec.LastTurn, c.rec.Voided = next.LastTurn, next.Voided
+	c.turnMark, c.voided = next.TurnMark, max(c.voided, next.Voided)
+	if !voidOnly {
+		c.settled.mark = mark
+	}
+	c.recordDirty = false
+	c.syncStateLocked()
+	c.mu.Unlock()
+	if !voidOnly {
+		c.signalSettled()
+	}
+	return nil
+}

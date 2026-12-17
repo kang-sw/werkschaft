@@ -430,7 +430,7 @@ func newReportID() string {
 
 // steeredReport is a report or user message steered into the running turn:
 // seq is its steer command's place among the process's (steerSeq). Mark is
-// the Send coverage of a user message, applied only once Pi takes it.
+// the candidate Send coverage, applied only once the harness takes it.
 // Text is exactly what was steered, which the harness's taken messages
 // match (steerTaken, RecoveredSteers). Mail is a steered mail's text as
 // Drain gave it, set when its steer carried a sender legend: one requeued
@@ -441,6 +441,10 @@ type steeredReport struct {
 	Seq  int    `json:"seq"`
 	Mail string `json:"mail,omitempty"`
 	Mark uint64 `json:"-"`
+	// A harness may start another turn before a receipt arrives.
+	// published is zero while open, then one plus the settled count
+	// (a restored interim has no LastTurn and starts at count zero).
+	published uint64
 	// Clean is the steered text without transient model-only directives (such
 	// as whiteboard-only or ambient directives), so a requeued steer never
 	// leaks stale directives into a later turn. Empty when Text has none.
@@ -480,17 +484,15 @@ func (c *conv) steerWorker() {
 		return
 	}
 	ctl := controlsFor(c.proc)
-	st, _ := ctl.steerTransport(false)
+	st, confirmed := ctl.steerTransport(false)
 	c.mu.Lock()
 	caps := c.caps
 	c.mu.Unlock()
 	if st == nil || (caps != nil && !caps.Allows(ItemSteer)) {
 		return
 	}
-	// A worker's drain covers every send so far (Drained), so it cannot
-	// leave a held notice behind: while notices wait (holdsNotices), a
-	// permission/question prompt is pending (holdsSteer), or unconsumed
-	// steers/notices remain in Record.Reports, steered messages wait.
+	// A refused steer in Reports must run before a later drain can
+	// advance the prefix. Respect prompt and notice holds too.
 	if c.holdsNotices(ctl) || c.holdsSteer(ctl) || len(c.rec.Reports) > 0 {
 		return
 	}
@@ -502,14 +504,30 @@ func (c *conv) steerWorker() {
 		c.steerDurableInbox(p)
 		return
 	}
+	// A harness-initiated successor can bypass canKick. Never carry
+	// its receipt onto a predecessor awaiting confirmation.
+	if slices.ContainsFunc(c.steered, func(s steeredReport) bool { return s.published != 0 && s.Mark != 0 }) {
+		return
+	}
 	// Only entries marked Steer (user-promoted steers, daemon system and exec
 	// notices) are drained mid-turn; ordinary sends wait for the turn end.
 	// Serialize the drain and its coverage against Send, as kick does for
 	// prompts.
 	c.mu.Lock()
-	recs, _ := wsinbox.DrainSteer(c.inbox)
-	c.consumeHeldRecordsLocked(recs)
-	covered := c.sends
+	recs, err := wsinbox.DrainSteer(c.inbox)
+	if len(recs) > c.held && c.sends > c.turnMark {
+		// Another writer added entries after the last snapshot. Refresh
+		// only when subtraction cannot account for what the drain took.
+		held, readErr := wsinbox.Held(c.inbox)
+		if readErr == nil {
+			c.syncHeldSnapshotLocked(held)
+		} else {
+			err = readErr
+		}
+	} else {
+		c.consumeHeldRecordsLocked(recs)
+	}
+	covered := c.steerPrefixLocked(err == nil)
 	c.mu.Unlock()
 	c.inboxMutated(len(recs))
 	c.cutoverInstructionLeft(recs)
@@ -517,7 +535,8 @@ func (c *conv) steerWorker() {
 	if len(parts) == 0 {
 		return
 	}
-	c.drained = covered
+	c.steerDrainMark = covered
+	c.drained = max(c.drained, covered)
 	var workerInstructionParts []string
 	if !c.rec.Lead {
 		for _, p := range parts {
@@ -529,11 +548,19 @@ func (c *conv) steerWorker() {
 		}
 	}
 	workerInstruction := strings.Join(workerInstructionParts, "\n\n")
-	c.update(func(rec *Record) {
-		rec.Drained = covered
+	// A holder needs its drain before submission. Plain stdin has no
+	// receipt, so checkpoint the successful write with the drain instead.
+	save := func(rec *Record) {
+		rec.Drained, rec.TurnMark = c.drained, c.turnMark
 		recordWorkerInstruction(rec, workerInstruction)
-	})
-	c.takeSteerLiveWith(partsText(parts), covered, liveEvents(parts), steeredGenuine(recs))
+	}
+	if confirmed {
+		c.update(save)
+	}
+	c.takeSteerLiveWith(partsText(parts), c.steerDrainMark, liveEvents(parts), steeredGenuine(recs))
+	if !confirmed {
+		c.update(save)
+	}
 }
 
 // takeReport takes a report or notice into the conversation: steered into
@@ -600,6 +627,9 @@ func (c *conv) takeSteerLiveWith(text string, mark uint64, live []wslive.Event, 
 			err = checkoutReleasedRefusal(refusedBy)
 		}
 		if err == nil {
+			if !confirmed {
+				c.turnMark = max(c.turnMark, mark)
+			}
 			if genuine {
 				c.noteGenuineSteer()
 			}
@@ -636,7 +666,7 @@ func (c *conv) steerAnswered(ans SteerAnswer) {
 				}
 			}
 		}
-		if idx < 0 {
+		if ans.Text == "" {
 			for i, s := range c.steered {
 				if s.Seq == c.steerAnswers {
 					idx = i
@@ -646,6 +676,12 @@ func (c *conv) steerAnswered(ans SteerAnswer) {
 		}
 		if idx >= 0 {
 			s := c.steered[idx]
+			if s.Mark != 0 {
+				// Requeue creates a hole through every later candidate.
+				for j := idx + 1; j < len(c.steered); j++ {
+					c.steered[j].Mark = 0
+				}
+			}
 			fmt.Fprintf(c.r.opts.Log, "agent %s: the harness refused a steered message (%s); it goes as a turn\n", c.rec.ReplyID, ans.Refusal)
 			c.steered = slices.Delete(c.steered, idx, idx+1)
 			delete(c.steerLive, s.Seq)
@@ -682,7 +718,7 @@ func (c *conv) steerTakenIdentity(text string, id steerIdentity, quiet bool) {
 		}
 		if matched {
 			c.submittedRemoteMail(s.Mail)
-			c.turnMark = max(c.turnMark, s.Mark)
+			mark := consumeSteerMark(s.Mark, i, func(j int) *uint64 { return &c.steered[j].Mark })
 			c.steered = slices.Delete(c.steered, i, i+1)
 			live := c.steerLive[s.Seq]
 			delete(c.steerLive, s.Seq)
@@ -690,7 +726,7 @@ func (c *conv) steerTakenIdentity(text string, id steerIdentity, quiet bool) {
 			if c.rec.BoardSidecarEnabled {
 				ids, _ = boardUserInputs(s.Queued)
 			}
-			c.saveSteeredWithInputs(ids)
+			c.recordSteerReceipt(s, mark, ids)
 			if s.AmbientID != "" {
 				c.compactionAmbientSteerAccepted(s.AmbientID)
 			}
@@ -714,6 +750,10 @@ func (c *conv) steerTakenIdentity(text string, id steerIdentity, quiet bool) {
 			}
 			if len(live) > 0 || len(s.InboxClaims) > 0 {
 				c.changed(quiet)
+			}
+			// Resume an idle kick or the successor's deferred steer.
+			if !c.replaying && !quiet && c.rec.Parent != nil && (!c.turn && len(c.steered) == 0 || c.turn && s.published != 0) {
+				c.signalInbox()
 			}
 			return
 		}
