@@ -5658,7 +5658,7 @@
     "name": "conv.search"
   },
   {
-    "description": "Hosted leads need a history host and history opt-in. Open top-level companion-work and mini-assistant guests can read listed sessions without opting in. Mini-assistants can only use conv.history, conv.read, conv.board and conv.workspace in this group. Returns chronological entry IDs, timestamps, kinds, previews, byte sizes and truncation flags without full bodies.",
+    "description": "Hosted leads need a history host and history opt-in. Open top-level companion-work and mini-assistant guests can read listed sessions without opting in. Mini-assistants can only use conv.history, conv.read, conv.board and conv.workspace in this group. Lists one session's conversation ring entries in time order with IDs, timestamps, kinds, previews, byte sizes and truncation flags, without full bodies.",
     "inputSchema": {
       "properties": {
         "after": {
@@ -5711,7 +5711,7 @@
     "name": "conv.history"
   },
   {
-    "description": "Hosted leads need a history host and history opt-in. Open top-level companion-work and mini-assistant guests can read listed sessions without opting in. Use entry_id for byte paging or around_entry_id for a window. Prose is verbatim. Entry IDs accept unique prefixes.",
+    "description": "Hosted leads need a history host and history opt-in. Open top-level companion-work and mini-assistant guests can read listed sessions without opting in. Use entry_id to page through a ring entry's display text by byte or around_entry_id for a window. Prose is verbatim. Entry IDs accept unique prefixes.",
     "inputSchema": {
       "properties": {
         "around_entry_id": {

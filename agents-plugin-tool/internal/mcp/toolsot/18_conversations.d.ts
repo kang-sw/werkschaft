@@ -122,10 +122,10 @@ declare namespace ws {
 declare namespace ws {
   namespace conv {
     /**
-     * Hosted leads need a history host and history opt-in. Open top-level companion-work and mini-assistant guests can read listed sessions without opting in. Mini-assistants can only use conv.history, conv.read, conv.board and conv.workspace in this group. Returns chronological entry IDs, timestamps, kinds, previews, byte sizes and truncation flags without full bodies.
+     * Hosted leads need a history host and history opt-in. Open top-level companion-work and mini-assistant guests can read listed sessions without opting in. Mini-assistants can only use conv.history, conv.read, conv.board and conv.workspace in this group. Lists one session's conversation ring entries in time order with IDs, timestamps, kinds, previews, byte sizes and truncation flags, without full bodies.
      * @returnsGo wsdashboard.ConvHistoryResponse
      * @tier 2
-     * @brief Browse a session in time order with previews and byte counts, without full messages.
+     * @brief Preview a session's conversation ring entries in time order with byte counts, no full bodies.
      */
     function history(args: {
       /**
@@ -177,10 +177,10 @@ declare namespace ws {
 declare namespace ws {
   namespace conv {
     /**
-     * Hosted leads need a history host and history opt-in. Open top-level companion-work and mini-assistant guests can read listed sessions without opting in. Use entry_id for byte paging or around_entry_id for a window. Prose is verbatim. Entry IDs accept unique prefixes.
+     * Hosted leads need a history host and history opt-in. Open top-level companion-work and mini-assistant guests can read listed sessions without opting in. Use entry_id to page through a ring entry's display text by byte or around_entry_id for a window. Prose is verbatim. Entry IDs accept unique prefixes.
      * @returnsGo wsdashboard.ConvReadResponse
      * @tier 2
-     * @brief Read a ring entry by byte range or window. Guests omit tool and mail content by default.
+     * @brief Read an entry's display text by byte range or window. Guests omit tool and mail text by default.
      */
     function read(args: {
       /**

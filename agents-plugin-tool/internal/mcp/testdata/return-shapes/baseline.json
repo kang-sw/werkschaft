@@ -1,5 +1,5 @@
 {
-  "brief_sha256": "7c1afda0bde1d976197438561952f2a2001b1556df6539fdcd808f41a0a8404c",
+  "brief_sha256": "49e35eca970d76d37bb09f43ce2623fd644ab3cb85cbeefdd80071194cc845b7",
   "detail_json_sha256": {
     "agenda.clear": "64f6b90eb015a63cfa525aea013d76cd96be4e521ff9c7713f098a1efe637217",
     "agenda.list": "ffda1f4d57e848705bfed145d37476b4e2ff5aaeecb7cf4509a109a2eb3b59ff",
@@ -34,8 +34,8 @@
     "config.resolve_agent": "593abc499760d34f4566e1c3f1838c105bcf7532bd80c6c2290a6373f62c1d7d",
     "config.tune": "7e4df44b6d2cfdc88ca39439a35839d15886ffac1be2c0f9512f74ef5c419f63",
     "conv.board": "47cd04a4eaa0f86648f22ec78fbb364b7152d2bcee2cd2e50331cb9ee40e5eb9",
-    "conv.history": "53c4833aeaa86f15aced2802ece8cff59df2cd6f45479b5bcac30863f45a4a64",
-    "conv.read": "403776648240c5875f2ffc4f077bb86d846dce9b6bbae54635ae6ef74f82f382",
+    "conv.history": "8483df27c03e543dc9a494b07f856127dc28374fcd8cb5425ec88e1c791292fc",
+    "conv.read": "45d69fe5238c55cf50b3cd4572c7e3b80030470177cebda5bcadfafbc29a3164",
     "conv.reveal": "0d988f7e3775cb81e1cd6fb520d8191b2423e855929a020d4598dcb83caaa41c",
     "conv.search": "f4af8fd63b8ef6e0d695bcc000af20d26ed1558366760e3ce2cfb0ad51b81fd8",
     "conv.sessions": "c9e4451ab3e8fd77329888f1bfaea3778a4a11a53e2bf9d8fa057a75721ce61a",
@@ -212,8 +212,8 @@
     "config.resolve_agent": "6e6f417198296e73d554047e8b246f30cf5fbe1bfb8a197ced2feee79449553e",
     "config.tune": "747f0102ef5a6f9c93dd8bb97ff5d17ef745b3b22590673e28eb3dbac77aadbc",
     "conv.board": "3ae651a6ecd844fd58273b03ed5cb05f01bce9959797d6a412a4779bed9b0304",
-    "conv.history": "c49981a36e05c8c078f96e681c8f05bcc3be90537618022681284c717f2ed762",
-    "conv.read": "684b2bc86558400be617cf6c46e900458c02886bb2e502f533a75377d9d89198",
+    "conv.history": "71fb0d9c87c18beb217c7b644908aeb093a8dbd3328947cc329bebe3fd359b96",
+    "conv.read": "77615c8871940ab9215335e4b85b72242ca87de90452ebf238dc18590f4a282d",
     "conv.reveal": "6ca7a74fb4bd07bcf11cf1a4b8a61a7eaf7d26b242055dee761176fc280aa857",
     "conv.search": "19de73b0cafa292c43c28abcf6969b902f530b7bc3e39282d85d09f61be02b3e",
     "conv.sessions": "3af5628bc5ac6542f16a0a150e31c4c5a4420152d4f081aa446d81596ecf45e3",
