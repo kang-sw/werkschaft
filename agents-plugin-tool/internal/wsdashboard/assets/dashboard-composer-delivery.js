@@ -231,7 +231,7 @@
       return;
     }
     if (pending.sending || outboxUnsent()) return;
-    if (pending.draft && !pending.preSteered && (pending.heldBefore || doc.querySelectorAll("#r-convlive [data-steer]").length)) {
+    if (pending.draft && !pending.preSteered && (pending.heldBefore || pending.steerFallback || doc.querySelectorAll("#r-convlive [data-steer]").length)) {
       // Promotion rewrites inbox timestamps, so older held sends must settle first.
       pending.preSteered = Array.prototype.slice.call(doc.querySelectorAll("#r-convlive [data-steer]"));
       pending.sending = true;
@@ -256,7 +256,7 @@
       return;
     }
     cancelComposerFlush();
-    if (pending.steerDeclined) return;
+    if (pending.steerDeclined || (pending.routed && !pending.steerFallback && !pending.steerSent)) return;
     if (pending.steerSent && !pending.steerFallback) {
       if (Array.prototype.some.call(doc.querySelectorAll("#r-convlive [data-steer]"), function (btn) { return !pending.preSteered || pending.preSteered.indexOf(btn) < 0; })) steerAllHeld(steerAllBtn);
       return;
@@ -811,6 +811,20 @@
         pauseDeliveries(m, "unknown");
         return;
       }
+      if (res.routed === true) {
+        // The auxiliary slot owns this ID. There is no Lead inbox entry
+        // to echo, promote, or cancel even if cancel raced the response.
+        outboxUnrow(m);
+        outboxDrop(m);
+        releaseTopics(m);
+        if (composerFlush) {
+          composerFlush.routed = true;
+          composerFlush.heldBefore = composerFlush.steerFallback;
+        }
+        saveDraft();
+        outboxPump();
+        return;
+      }
       var expectedTextFiles = (m.tfiles || []).length;
       if (expectedTextFiles > 0 && res.textFiles !== expectedTextFiles) {
         cancelSkewedTextFileEntry(m, res.id);
@@ -835,7 +849,7 @@
           m.sent = true;
           m.live = doc.querySelector("#r-convlive .clive");
           wait = setTimeout(function () { settle(false, wsT("js.post.unreachable"), true); }, OUTBOX_WAIT);
-          post("message", body, settle);
+          post("message", body, settle, true);
         }
         if (!m.recoveryClaimed && !(m.recoveryRestored && previous === "queued")) { submit(); return; }
         // Encoding PNG/text uploads can yield. Recheck the acquired ID only

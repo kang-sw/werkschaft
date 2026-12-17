@@ -1,0 +1,572 @@
+// Local Lead only. The stream sends opaque invalidations, never Q&A content.
+// Keep the server's bounded snapshot for one session, with no browser storage.
+import { layoutSchedulerFor } from "./lib/layout-scheduler.ts";
+
+type Card = {
+  id: string;
+  route: string;
+  agent: string;
+  query: string;
+  sent_at: number;
+  status: "running" | "done" | "failed" | "interrupted";
+  dismissed?: boolean;
+  answer?: string;
+  citations?: string[];
+};
+type Snapshot = { generation: string; revision: number; cards: Card[] };
+type Update = { generation: string; id: string; dismissed: boolean };
+type Bridge = {
+  rid: string;
+  hidden(): boolean;
+  t(key: string, ...args: (string | number)[]): string;
+  pin(): void;
+  warn(message: string): void;
+  prefill(prefix: string): boolean;
+};
+
+function validSnapshot(value: unknown): value is Snapshot {
+  const s = value as Snapshot;
+  if (!s || typeof s.generation !== "string" || !s.generation ||
+      !Number.isSafeInteger(s.revision) || s.revision < 0 || !Array.isArray(s.cards)) return false;
+  const seen = new Set<string>();
+  for (const c of s.cards) {
+    if (!c || !c.id || typeof c.id !== "string" || seen.has(c.id) ||
+        typeof c.agent !== "string" || typeof c.route !== "string" || typeof c.query !== "string" ||
+        !Number.isFinite(new Date(c.sent_at).valueOf()) || typeof c.sent_at !== "number" || !["running", "done", "failed", "interrupted"].includes(c.status) ||
+        (c.dismissed !== undefined && typeof c.dismissed !== "boolean") ||
+        (c.answer !== undefined && typeof c.answer !== "string") ||
+        (c.citations !== undefined && (!Array.isArray(c.citations) || c.citations.some(v => typeof v !== "string")))) return false;
+    seen.add(c.id);
+  }
+  return true;
+}
+
+const glyphs = {
+  explore: "M4 3.2v9.6M4 5.5h5a2.5 2.5 0 0 1 2.5 2.5v4.5m-1.8-1.8 1.8 1.8 1.8-1.8",
+  star: "M8 2.2 9.4 6l3.8 1.4-3.8 1.4L8 12.6 6.6 8.8 2.8 7.4 6.6 6z",
+  sidecar: "M4 2.6h8q2 0 2 2v6.8q0 2-2 2H4q-2 0-2-2V4.6q0-2 2-2ZM9.4 2.6v10.8",
+  arrow: "M3 8h9.5m-3.7-3.8 3.7 3.8-3.7 3.8",
+  restore: "M3.5 7.5A4.8 4.8 0 1 1 5 11.2M3.2 4.2v3.3h3.3",
+  chevron: "m4.2 6.2 3.8 3.8 3.8-3.8",
+  dismiss: "M4.5 4.5 11.5 11.5M11.5 4.5 4.5 11.5",
+  cite: "M6 4H3v9h9v-3M9 2h5v5M14 2 7 9",
+};
+function icon(kind: keyof typeof glyphs) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("aria-hidden", "true");
+  svg.classList.add("i");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", glyphs[kind]);
+  svg.append(path);
+  return svg;
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string) {
+  const node = document.createElement(tag);
+  node.className = cls;
+  if (text) node.textContent = text;
+  return node;
+}
+function text(node: HTMLElement, value: string) {
+  if (node.textContent !== value) node.textContent = value;
+}
+function button(cls: string, id: string, action: string, glyph: keyof typeof glyphs, label?: string) {
+  const btn = el("button", cls);
+  btn.type = "button";
+  btn.dataset.id = id;
+  btn.dataset[cls.startsWith("hact") ? "hact" : "act"] = action;
+  btn.append(icon(glyph));
+  if (label) btn.append(el("span", "", label));
+  return btn;
+}
+function spinner() {
+  const node = el("span", "spin");
+  node.setAttribute("aria-hidden", "true");
+  return node;
+}
+function sidecar(c: Card) {
+  return c.route.startsWith("sidecar-");
+}
+function gist(value: string) {
+  const excerpt = value.slice(0, 240).replace(/\s+/g, " ").trim();
+  return value.length > 240 ? excerpt + "…" : excerpt;
+}
+
+// Snapshots are in send order. Insert new slots newest first, leaving
+// unchanged siblings (including focused controls and text selection) alone.
+function reconcile(root: HTMLElement, nodes: HTMLElement[]) {
+  const keep = new Set(nodes);
+  for (const child of Array.from(root.children)) {
+    if (!keep.has(child as HTMLElement)) child.remove();
+  }
+  let next = root.firstElementChild;
+  for (const node of nodes) {
+    if (node === next) next = next.nextElementSibling;
+    else root.insertBefore(node, next);
+  }
+}
+
+type Row = { node: HTMLElement; card: Card; toggle: HTMLButtonElement; body: HTMLElement; expanded: boolean };
+
+export function mount(bridge: Bridge) {
+  const byId = (id: string) => document.getElementById(id);
+  const dock = byId("erouter-dock"), scroll = byId("erouter-scroll"), badge = byId("scbadge");
+  const pop = byId("sidecar-hist-pop"), list = byId("spop-list"), close = byId("spop-close");
+  const count = byId("scbadge-cnt"), activeCount = byId("stack-active-cnt"), stats = byId("spop-stats");
+  const convo = byId("convo"), shell = byId("convo-shell"), composer = byId("composer");
+  const scheduler = layoutSchedulerFor(window);
+  if (!bridge.rid || !dock || !scroll || !badge || !pop || !list || !close || !count || !activeCount ||
+      !stats || !convo || !shell || !composer || !byId("ctext") || !scheduler ||
+      !window.ResizeObserver || !window.AbortController || !window.WebSocket || !window.fetch) return null;
+
+  const owner = "router-stack";
+  const life = new AbortController();
+  const opts = { signal: life.signal };
+  const t = (key: string, ...args: (string | number)[]) => bridge.t("js.router." + key, ...args);
+  const path = "/s/" + encodeURIComponent(bridge.rid) + "/router";
+  const rows = new Map<string, Row>(), history = new Map<string, Row>();
+  const slots = new Map<string, number>();
+  const expanded = new Set<string>(), previews = new Set<string>();
+  const pending = new Map<string, Update>();
+  const tabs = Array.from(pop.querySelectorAll<HTMLButtonElement>("[data-filter]"));
+  const clock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  let snapshot: Snapshot | undefined, filter = "all";
+  let wanted = "", fetched = "", readPending = false;
+  let request: AbortController | undefined;
+  let observing = false;
+  const visible = () => !life.signal.aborted && !bridge.hidden();
+  const write = (key: string, fn: () => void) => scheduler.writePhase(fn, { owner, key });
+
+  const setOffset = (height: number) => {
+    const offset = height ? Math.ceil(height + 34) + "px" : "";
+    if (convo.style.paddingBottom === offset) return;
+    convo.style.paddingBottom = offset;
+    shell.style.setProperty("--router-offset", offset);
+    bridge.pin();
+  };
+  const observer = new ResizeObserver(entries => {
+    if (!observing || !visible()) return;
+    for (const entry of entries) {
+      if (entry.target === dock) {
+        const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height + 24;
+        write("offset", () => { if (observing && visible() && !dock.hidden) setOffset(height); });
+      } else {
+        const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height;
+        write("menu", () => {
+          if (observing && visible()) composer.style.setProperty("--router-room", Math.max(0, height - 18) + "px");
+        });
+      }
+    }
+  });
+  const observe = (on: boolean) => {
+    if (on === observing) return;
+    observing = on;
+    if (!on) observer.disconnect();
+    else {
+      observer.observe(dock, { box: "border-box" });
+      observer.observe(convo, { box: "border-box" });
+    }
+  };
+
+  const label = (c: Card) => {
+    if (sidecar(c)) return t("board");
+    const index = slots.get(c.agent) ?? 0;
+    return t(c.route.startsWith("explore_reuse(") ? "reuse" : "new", String.fromCharCode(65 + index % 26) + (index >= 26 ? Math.floor(index / 26) + 1 : ""));
+  };
+  const route = (c: Card, node: HTMLElement) => {
+    const slot = slots.get(c.agent) ?? 0;
+    const kind = sidecar(c) ? "sidecar" : slot % 2 ? "star" : "explore";
+    node.dataset.route = kind === "sidecar" ? "sidecar" : kind === "star" ? "explore-b" : "explore-a";
+    node.dataset.agent = c.agent;
+    const chip = el("span", "route-badge");
+    chip.title = c.agent + " · " + c.route;
+    chip.append(icon(kind), el("span", "", label(c)));
+    return chip;
+  };
+  const state = (c: Card, archive: boolean) => {
+    const running = c.status === "running";
+    const node = el("span", running ? "ecard-state state-t1" : archive ? "hrow-time" : "ecard-state state-t2-quiet");
+    node.title = t(c.status);
+    node.setAttribute("aria-label", node.title);
+    if (running) node.append(spinner(), el("span", "router-working", node.title));
+    else {
+      const dot = el("span", "t2-dot");
+      if (c.status !== "done") dot.classList.add("is-error");
+      node.append(dot);
+    }
+    if (archive || !running) node.append(el("time", "", clock.format(c.sent_at)));
+    return node;
+  };
+
+  const fillBody = (body: HTMLElement, c: Card, archive: boolean) => {
+    if (c.status === "running") {
+      const loading = el("div", "ecard-loading-box");
+      loading.append(spinner(), el("span", "", t("loading", label(c))));
+      body.append(loading);
+      return;
+    }
+    if (c.status !== "done") body.append(el("strong", "router-error", t(c.status)));
+    body.append(el("div", "ecard-answer", c.answer));
+    const foot = el("div", "ecard-foot");
+    if (c.citations?.length) {
+      const chips = el("div", "cite-chips");
+      for (const citation of c.citations) {
+        const chip = el("span", "cite-chip");
+        chip.append(icon("cite"), el("span", "", citation));
+        chips.append(chip);
+      }
+      foot.append(chips);
+    }
+    if (!archive) foot.append(button("lead-handoff-btn", c.id, "handoff", "arrow", t("handoff")));
+    body.append(foot);
+  };
+
+  const makeRow = (c: Card, archive: boolean): Row => {
+    const node = el("article", archive ? "hrow" : "ecard is-entering");
+    node.dataset.id = c.id;
+    const head = el("div", archive ? "hrow-top" : "ecard-bar");
+    head.append(route(c, node));
+    const body = el("div", archive ? "hrow-preview" : "ecard-body");
+    const acts = el("div", archive ? "hrow-acts" : "ecard-acts");
+    const toggle = archive ? button("hact-btn", c.id, "preview", "chevron") :
+      button("eact-btn is-toggle", c.id, "toggle", "chevron");
+    acts.append(toggle);
+    node.append(head);
+    if (archive) {
+      head.append(el("span", "hrow-status"), state(c, true));
+      node.append(el("div", "hrow-q", c.query), el("div", "hrow-gist"), body, acts);
+    } else {
+      const summary = el("div", "ecard-summary-text");
+      const query = el("span", "ecard-query", c.query);
+      query.title = c.query;
+      summary.append(query, el("span", "ecard-gist"));
+      const dismiss = button("eact-btn is-dismiss", c.id, "dismiss", "dismiss");
+      dismiss.title = t("dismiss");
+      dismiss.setAttribute("aria-label", dismiss.title);
+      acts.append(dismiss);
+      head.append(summary, state(c, false), acts);
+      node.append(body);
+    }
+    return { node, toggle, body, card: c, expanded: false };
+  };
+
+  const patch = (c: Card, archive: boolean) => {
+    const map = archive ? history : rows;
+    const open = (archive ? previews : expanded).has(c.id);
+    const old = map.get(c.id);
+    const row = old ?? makeRow(c, archive);
+    const { node, toggle, body } = row;
+    // Router slots have immutable identity, route, query and sent time.
+    // Only settlement can change the answer, citations and terminal state.
+    const settled = !old || old.card.status !== c.status;
+    if (settled) {
+      if (old) node.querySelector(".ecard-state, .hrow-time")!.replaceWith(state(c, archive));
+      text(node.querySelector<HTMLElement>(archive ? ".hrow-gist" : ".ecard-gist")!, gist(c.answer || t(c.status)));
+    }
+    if (archive && (!old || !!old.card.dismissed !== !!c.dismissed)) {
+      const status = node.querySelector<HTMLElement>(".hrow-status")!;
+      status.className = "hrow-status " + (c.dismissed ? "is-archived" : "is-pinned");
+      text(status, t(c.dismissed ? "archived" : "pinned"));
+      const action = c.dismissed ? button("hact-btn is-restore", c.id, "restore", "restore", t("restore")) :
+        button("hact-btn", c.id, "focus", "arrow", t("focus"));
+      const acts = node.querySelector(".hrow-acts")!;
+      acts.querySelector("[data-hact=focus], [data-hact=restore]")?.remove();
+      acts.append(action);
+    }
+    if (!old || row.expanded !== open) {
+      toggle.setAttribute("aria-expanded", String(open));
+      toggle.title = t(archive ? open ? "fold" : "preview" : open ? "collapse" : "expand");
+      if (archive) toggle.replaceChildren(icon("chevron"), el("span", "", toggle.title));
+      else toggle.setAttribute("aria-label", toggle.title);
+      node.classList.toggle("is-collapsed", !archive && !open);
+      body.hidden = !open;
+    }
+    if (settled || row.expanded !== open) {
+      body.replaceChildren();
+      if (open) fillBody(body, c, archive);
+    }
+    row.expanded = open;
+    row.card = c;
+    map.set(c.id, row);
+    return node;
+  };
+
+  const newestFirst = () => snapshot?.cards.slice().reverse() ?? [];
+  const renderHistory = () => {
+    if (pop.hidden) return;
+    const nodes: HTMLElement[] = [];
+    for (const c of newestFirst()) {
+      if (filter === "all" || filter === (sidecar(c) ? "sidecar" : "explore")) nodes.push(patch(c, true));
+      else history.delete(c.id);
+    }
+    if (!nodes.length) nodes.push(el("div", "spop-empty", t("empty")));
+    reconcile(list, nodes);
+  };
+  const setOpen = (open: boolean, returnFocus = true) => {
+    pop.hidden = !open;
+    badge.setAttribute("aria-expanded", String(open));
+    if (open) {
+      renderHistory();
+      tabs.find(tab => tab.dataset.filter === filter)?.focus();
+    } else {
+      history.clear();
+      list.replaceChildren();
+      if (returnFocus) badge.focus();
+    }
+  };
+  const render = () => {
+    const cards = newestFirst();
+    const active = cards.filter(c => !c.dismissed);
+    const board = cards.filter(sidecar).length;
+    const counts = { all: cards.length, explore: cards.length - board, sidecar: board };
+    text(stats, t("stats", cards.length, cards.length - active.length));
+    text(activeCount, t("count", active.length));
+    text(count, active.length + "/" + cards.length);
+    const title = t("badge", active.length, cards.length);
+    if (badge.title !== title) {
+      badge.title = title;
+      badge.setAttribute("aria-label", title);
+    }
+    for (const tab of tabs) {
+      const key = tab.dataset.filter as keyof typeof counts;
+      text(tab.querySelector<HTMLElement>(".cnt")!, String(counts[key]));
+      const pressed = String(filter === key);
+      if (tab.getAttribute("aria-pressed") !== pressed) tab.setAttribute("aria-pressed", pressed);
+    }
+    badge.hidden = !cards.length;
+    badge.classList.toggle("is-empty", !active.length);
+    dock.hidden = !active.length;
+    if (badge.hidden && !pop.hidden) setOpen(false, false);
+    reconcile(scroll, active.map(c => patch(c, false)));
+    renderHistory();
+    observe(cards.length > 0 && visible());
+    if (dock.hidden) setOffset(0);
+  };
+  const clear = () => {
+    snapshot = undefined;
+    pending.clear();
+    rows.clear();
+    slots.clear();
+    expanded.clear();
+    previews.clear();
+    filter = "all";
+    setOpen(false, false);
+    scroll.replaceChildren();
+    dock.hidden = badge.hidden = true;
+    observe(false);
+    setOffset(0);
+    composer.style.removeProperty("--router-room");
+  };
+  const focusCard = (id: string) => {
+    if (!rows.has(id)) return;
+    setOpen(false, false);
+    expanded.clear();
+    expanded.add(id);
+    render();
+    const row = rows.get(id)!;
+    row.toggle.focus({ preventScroll: true });
+    row.node.scrollIntoView({ block: "nearest", inline: "nearest" });
+  };
+
+  const apply = (next: Snapshot, update?: Update) => {
+    if (snapshot && snapshot.generation !== next.generation) clear();
+    if (snapshot && next.revision < snapshot.revision) return false;
+    if (snapshot?.revision !== next.revision) {
+      const previous = newestFirst().find(c => !c.dismissed);
+      const ids = new Set(next.cards.map(c => c.id));
+      const active = next.cards.filter(c => !c.dismissed);
+      const activeIDs = new Set(active.map(c => c.id));
+      const agents = new Set(next.cards.filter(c => !sidecar(c)).map(c => c.agent));
+      for (const agent of slots.keys()) if (!agents.has(agent)) slots.delete(agent);
+      const taken = new Set(slots.values());
+      let free = 0;
+      for (const agent of agents) {
+        if (slots.has(agent)) continue;
+        while (taken.has(free)) free++;
+        slots.set(agent, free++);
+      }
+      for (const id of rows.keys()) {
+        if (!activeIDs.has(id)) {
+          expanded.delete(id);
+          rows.delete(id);
+        }
+      }
+      for (const id of history.keys()) if (!ids.has(id)) history.delete(id);
+      for (const id of previews) if (!ids.has(id)) previews.delete(id);
+      const newest = active.at(-1);
+      if (newest && newest.id !== previous?.id) {
+        expanded.clear();
+        expanded.add(newest.id);
+        scroll.scrollTop = 0;
+      }
+      const lostFocus = scroll.contains(document.activeElement);
+      snapshot = next;
+      render();
+      if (lostFocus && document.activeElement === document.body) badge.focus();
+    }
+    if (update?.generation === next.generation) {
+      if (!update.dismissed && !pop.hidden) focusCard(update.id);
+      if (update.dismissed) badge.classList.add("is-bumped");
+    }
+    return true;
+  };
+
+  // Serialize reads and writes so a delayed GET cannot undo a dismissal.
+  // Coalesce wake bursts per frame, and remember a wake only after success.
+  const schedule = () => {
+    if (!request && visible() && (readPending || pending.size)) write("request", pump);
+  };
+  async function pump() {
+    if (request || !visible()) return;
+    const update = pending.values().next().value;
+    if (!update && !readPending) return;
+    const rev = wanted;
+    if (!update) readPending = false;
+    const ctl = request = new AbortController();
+    try {
+      const response = await fetch(path, {
+        credentials: "same-origin", cache: "no-store", signal: ctl.signal,
+        ...(update ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(update) } : {}),
+      });
+      if (ctl.signal.aborted) return;
+      if (response.status === 404 || response.status === 409) {
+        fetched = "";
+        if (response.status === 404) clear();
+        else readPending = true;
+        return;
+      }
+      if (!response.ok) throw new Error();
+      const result: unknown = await response.json();
+      if (ctl.signal.aborted || (!update && rev !== wanted)) return;
+      if (!validSnapshot(result) || !apply(result, update)) throw new Error();
+      if (!update) fetched = rev;
+    } catch {
+      if (!ctl.signal.aborted) {
+        if (update) readPending = true;
+        bridge.warn(t("error"));
+      }
+    } finally {
+      if (request === ctl) {
+        request = undefined;
+        if (update) pending.delete(update.id);
+        schedule();
+      }
+    }
+  }
+  const mutate = (id: string, dismissed: boolean) => {
+    if (!snapshot || pending.has(id)) return;
+    pending.set(id, { generation: snapshot.generation, id, dismissed });
+    schedule();
+  };
+  const suspend = () => {
+    scheduler.cancelOwner(owner);
+    observe(false);
+    if (request || pending.size) {
+      request?.abort();
+      request = undefined;
+      pending.clear();
+      fetched = "";
+      readPending = true;
+    }
+  };
+  const reset = () => {
+    suspend();
+    wanted = fetched = "";
+    readPending = false;
+    clear();
+  };
+  const visibility = () => {
+    if (!visible()) suspend();
+    else {
+      observe(!!snapshot?.cards.length);
+      schedule();
+    }
+  };
+  document.addEventListener("visibilitychange", visibility, opts);
+  document.addEventListener("ws-page-visibility", visibility, opts);
+  window.addEventListener("pagehide", suspend, opts);
+  window.addEventListener("pageshow", visibility, opts);
+
+  scroll.addEventListener("click", event => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const id = target.closest<HTMLElement>(".ecard")?.dataset.id;
+    const row = id && rows.get(id);
+    if (!row || !id) return;
+    const action = target.closest<HTMLElement>("[data-act]")?.dataset.act;
+    if (action === "dismiss") mutate(id, true);
+    else if (action === "handoff") {
+      const c = row.card;
+      const prefix = "@lead " + t("prompt", label(c), gist(c.query), gist(c.answer || t(c.status))) + " ";
+      if (!bridge.prefill(prefix)) bridge.warn(t("draft"));
+    } else if (target.closest(".ecard-bar")) {
+      if (expanded.has(id)) expanded.delete(id);
+      else expanded.add(id);
+      patch(row.card, false);
+    }
+  }, opts);
+  badge.addEventListener("click", () => setOpen(!!pop.hidden), opts);
+  badge.addEventListener("animationend", () => badge.classList.remove("is-bumped"), opts);
+  close.addEventListener("click", () => setOpen(false), opts);
+  const select = (tab: HTMLButtonElement) => {
+    filter = tab.dataset.filter!;
+    list.scrollTop = 0;
+    render();
+    tab.focus();
+  };
+  pop.addEventListener("click", event => {
+    if (!(event.target instanceof Element)) return;
+    const btn = event.target.closest("button");
+    if (!btn) return;
+    if (btn.dataset.filter) return select(btn);
+    const id = btn.dataset.id;
+    if (!id) return;
+    if (btn.dataset.hact === "restore") mutate(id, false);
+    else if (btn.dataset.hact === "focus") focusCard(id);
+    else if (btn.dataset.hact === "preview") {
+      if (previews.has(id)) previews.delete(id);
+      else previews.add(id);
+      renderHistory();
+    }
+  }, opts);
+  document.addEventListener("click", event => {
+    const path = event.composedPath();
+    if (!pop.hidden && !path.includes(pop) && !path.includes(badge)) setOpen(false, false);
+  }, opts);
+  document.addEventListener("keydown", event => {
+    if (pop.hidden || event.isComposing || event.defaultPrevented) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      return;
+    }
+    const index = tabs.indexOf(document.activeElement as HTMLButtonElement);
+    if (index < 0) return;
+    const next = event.key === "ArrowLeft" ? index - 1 : event.key === "ArrowRight" ? index + 1 :
+      event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : undefined;
+    if (next !== undefined) {
+      event.preventDefault();
+      select(tabs[(next + tabs.length) % tabs.length]!);
+    }
+  }, { ...opts, capture: true });
+
+  return {
+    available: (rid: string) => rid === bridge.rid && !life.signal.aborted && dock.isConnected &&
+      badge.isConnected && pop.isConnected && composer.isConnected,
+    wake(rev: unknown) {
+      if (typeof rev !== "string" || !rev || life.signal.aborted) return;
+      if (request && rev === wanted) return;
+      wanted = rev;
+      readPending = wanted !== fetched;
+      schedule();
+    },
+    reset,
+    dispose() {
+      life.abort();
+      reset();
+    },
+  };
+}
