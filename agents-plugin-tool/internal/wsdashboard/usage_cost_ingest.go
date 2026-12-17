@@ -68,9 +68,6 @@ func newAnonymousCostEventID(at int64) (string, bool) {
 }
 
 func (s *planUsageStore) buildPiCostEvent(d HarnessTokenUsageDelta, at int64) (wsmeta.HarnessCostEvent, bool) {
-	if normalizeTokenMatrixHarness(d.Harness) != "pi-rpc" {
-		return wsmeta.HarnessCostEvent{}, false
-	}
 	in := clampNonNegative(d.Input)
 	out := clampNonNegative(d.Output)
 	cr := clampNonNegative(d.CacheRead)
@@ -122,7 +119,7 @@ func (s *planUsageStore) buildPiCostEvent(d HarnessTokenUsageDelta, at int64) (w
 			ReplyID:          reply,
 			AgentID:          agent,
 			ParentID:         strings.TrimSpace(d.ParentID),
-			Harness:          "pi-rpc",
+			Harness:          tokenMatrixCanonicalHarnesses[columnPi],
 			AccountKey:       strings.TrimSpace(d.AccountKey),
 			Model:            model,
 			InputTokens:      in,

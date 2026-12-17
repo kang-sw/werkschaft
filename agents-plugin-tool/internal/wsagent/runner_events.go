@@ -569,8 +569,8 @@ func (c *conv) emitTokenUsages(seq uint64, deltas []TokenUsageDelta) {
 			norm.ParentID = c.rec.Parent.ReplyID
 		}
 		norm.RootReplyID = c.tokenUsageRootReplyID()
-		if norm.Harness == BackendPiRPC {
-			// Pi source identity prefers the mapper's provider+responseId
+		if c.r.lifecycleOrDefault(norm.Harness).SourceEventTokenUsage {
+			// Source-event identity prefers the mapper's provider+responseId
 			// or SDK wsUsageID. Fall back to holder sequence; an unstamped
 			// seq-0 legacy delivery must not mint a process-local counter.
 			if norm.EventID == "" && seq > 0 {

@@ -25,9 +25,9 @@ func (p *EphemeralPool) finishTurn(callID string, slot *ephemeralSlot, modelUsag
 	if p.onTokenUsage == nil || len(modelUsage) == 0 {
 		return
 	}
-	// Pi usage was already delivered at event granularity; never add a
-	// second per-model aggregate for the same call.
-	if slot.key.harness == BackendPiRPC {
+	// Source-event usage was already delivered at event granularity; never
+	// add a second per-model aggregate for the same call.
+	if BuiltinLifecycle(slot.key.harness).SourceEventTokenUsage {
 		return
 	}
 	at := p.now()
@@ -101,7 +101,7 @@ func (p *EphemeralPool) runTurn(ctx context.Context, slot *ephemeralSlot, req Ep
 	}()
 	proc := slot.proc
 	_, piProcess := proc.(*pirpcProcess)
-	piEvents := piProcess || slot.key.harness == BackendPiRPC
+	sourceEventUsage := piProcess || BuiltinLifecycle(slot.key.harness).SourceEventTokenUsage
 	var events <-chan Event
 	if twoPhase {
 		// Activity may precede the transport's return. Single-phase calls
@@ -174,7 +174,7 @@ func (p *EphemeralPool) runTurn(ctx context.Context, slot *ephemeralSlot, req Ep
 					usage.CacheRead += norm.CacheRead
 					usage.CacheWrite += norm.CacheWrite
 					hasUsage = true
-					if piEvents {
+					if sourceEventUsage {
 						p.emitEphemeralPiTokenUsage(slot, norm)
 					} else if modelUsage != nil {
 						model := norm.Model

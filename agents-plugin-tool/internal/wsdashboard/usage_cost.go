@@ -23,6 +23,8 @@ func (s usageCostSource) present() bool {
 	return s.USD != 0 || s.Tokens != 0 || s.Events != 0
 }
 
+// Retained name check: external usage API JSON fields read by dashboard
+// clients (provider_actual, pi_estimate, pricing_catalog_estimate).
 type usageCostSources struct {
 	ProviderActual         usageCostSource `json:"provider_actual"`
 	PiEstimate             usageCostSource `json:"pi_estimate"`

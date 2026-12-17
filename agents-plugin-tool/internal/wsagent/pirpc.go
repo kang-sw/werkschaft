@@ -162,6 +162,7 @@ func (b PiRPCBackend) registration() (string, BackendRegistration) {
 			// neutral one) and writes no state worth isolating.
 			EphemeralNoScratchCwd:     true,
 			EphemeralIsolatedStateDir: false,
+			SourceEventTokenUsage:     true,
 		},
 		// One-shot probe, 2026-11-29, pi 1.5.2: `pi -p --no-session -ne
 		// --no-mcp -nt -ns -np --no-themes -na -nc [--provider P --model M]

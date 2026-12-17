@@ -68,7 +68,7 @@ func TestBuiltinBackendPolicyTable(t *testing.T) {
 		{backend: BackendAgy, terminal: true, admitter: true,
 			lifecycle: LifecyclePolicy{ComposedLeadInstructions: true, LeadHTTPMCP: true, FileWriteTools: true, TurnActivity: true, InternalTurns: true, WorkerLog: true, SingleHardCompactionSteer: true, EphemeralIsolatedStateDir: true, DefaultSlotUsesKeychain: true}},
 		{backend: BackendPiRPC, attributedCuts: true,
-			lifecycle: LifecyclePolicy{ComposedLeadInstructions: true, LeadHTTPMCP: true, FileWriteTools: true, ExecReadTools: true, ReadOnlyRemovesNativeReads: true, RestartLeadOnPermissionChange: true, EphemeralNoScratchCwd: true, AsyncResumeErrors: true, ResumeReappliesInstructions: true},
+			lifecycle: LifecyclePolicy{ComposedLeadInstructions: true, LeadHTTPMCP: true, FileWriteTools: true, ExecReadTools: true, ReadOnlyRemovesNativeReads: true, RestartLeadOnPermissionChange: true, EphemeralNoScratchCwd: true, SourceEventTokenUsage: true, AsyncResumeErrors: true, ResumeReappliesInstructions: true},
 			fallback:  PermissionWorkdirWrite},
 	} {
 		t.Run(tc.backend, func(t *testing.T) {

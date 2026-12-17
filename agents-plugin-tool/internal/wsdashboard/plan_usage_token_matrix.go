@@ -284,7 +284,7 @@ func (s *planUsageStore) recordTokenUsage(d HarnessTokenUsageDelta) {
 		return
 	}
 	d.ProjectRoot = normalizeUsageProjectRoot(d.ProjectRoot)
-	if normalizeTokenMatrixHarness(d.Harness) == "pi-rpc" {
+	if normalizeTokenMatrixHarness(d.Harness) == tokenMatrixCanonicalHarnesses[columnPi] {
 		s.recordPiTokenUsage(d)
 		return
 	}
