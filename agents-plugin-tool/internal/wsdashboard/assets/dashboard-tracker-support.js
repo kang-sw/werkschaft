@@ -35,6 +35,13 @@
   function trackerHarnessAdapter(c) {
     function gates() { return { canControl: c.loaded, isChild: false, inFlight: !!c.selecting, turnBusy: false }; }
     function allowed() { return c.loaded && !c.selecting; }
+    // /select cannot change provider. Resolve both IDs and effort levels
+    // within the current conversation's route, or the target's default.
+    function models(key, provider) {
+      var h = supHarness(key);
+      if (!h || h.available === false) return [];
+      return Array.isArray(h.model_providers) ? leadModelEntries(key, provider, false) : h.models || [];
+    }
     return {
       selection: function () { return supCur(c); },
       gates: gates,
@@ -44,10 +51,10 @@
             tooltip: h.available === false ? wsT("js.sup.unavail", h.harness, h.error || "") : "" };
         });
       },
-      models: function (key) { var h = supHarness(key); return (h && h.models) || []; },
-      efforts: function (key, model) {
-        var h = supHarness(key), levels = (h && h.efforts) || [];
-        var m = ((h && h.models) || []).filter(function (m) { return m.id === model; })[0];
+      models: models,
+      efforts: function (key, model, provider) {
+        var h = supHarness(key), levels = (h && h.available !== false && h.efforts) || [];
+        var m = models(key, provider).find(function (m) { return m.id === model; });
         if (!levels.length || (m && m.thinking === false)) return [];
         return m && Array.isArray(m.efforts) ? m.efforts.map(String) : levels;
       },
@@ -438,7 +445,7 @@
   // supCur is the selection the next message goes with: the open
   // conversation's own settings, else the remembered choice.
   function supCur(c) {
-    if (c.conv) return { harness: c.conv.backend, model: c.conv.model || "", effort: c.conv.effort || "" };
+    if (c.conv) return { harness: c.conv.backend, provider: c.conv.provider || "", model: c.conv.model || "", effort: c.conv.effort || "" };
     return c.sel || { harness: "", model: "", effort: "" };
   }
   function supDraw(c) {

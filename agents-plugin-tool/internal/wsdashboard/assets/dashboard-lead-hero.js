@@ -6,55 +6,9 @@
   // harness_switch flag, and no target, model, or effort is ever preselected)
   // turns it into the harness switch: the same model and effort fields then
   // describe the target, and the switch is posted to /agents/<id>/harness
-  // only from its own button. Its popups (model list, tooltips) stay inside
-  // the menu's element, fixed to the viewport, so the menu's outside click and
-  // Escape (P.back) treat them as part of the menu.
-
-  // lmenuFuzzy scores text against query as an in-order subsequence (null
-  // when it is not one): runs and word starts score higher, longer text a
-  // little lower; indices are the matched characters.
-  function lmenuFuzzy(text, query) {
-    var q = String(query || "").toLowerCase().replace(/\s+/g, "");
-    if (!q) return { score: 0, indices: [] };
-    var s = String(text || "").toLowerCase(), at = -1, score = 0, run = 0, indices = [];
-    for (var i = 0; i < q.length; i++) {
-      var j = s.indexOf(q[i], at + 1);
-      if (j < 0) return null;
-      run = j === at + 1 ? run + 1 : 0;
-      score += 1 + run * 2 + (j === 0 || /[^a-z0-9]/.test(s[j - 1]) ? 3 : 0);
-      indices.push(j);
-      at = j;
-    }
-    return { score: score - s.length / 100, indices: indices };
-  }
-  // lmenuFilter keeps the items ({id, label, sub}) query matches, best
-  // first: a label match ranks above a match on the sub line alone, which
-  // is listed without highlights. An empty query keeps them all, in order.
-  function lmenuFilter(items, query) {
-    if (!String(query || "").trim()) return items.map(function (it) { return { item: it, indices: [] }; });
-    var out = [];
-    items.forEach(function (it, idx) {
-      var m = lmenuFuzzy(it.label, query);
-      if (m) out.push({ item: it, indices: m.indices, score: m.score + 10, idx: idx });
-      else if (it.sub && (m = lmenuFuzzy(it.sub, query))) out.push({ item: it, indices: [], score: m.score, idx: idx });
-    });
-    out.sort(function (a, b) { return b.score - a.score || a.idx - b.idx; });
-    return out;
-  }
-  // lmenuMark writes text under box with the characters at indices marked.
-  function lmenuMark(box, text, indices) {
-    var str = String(text || ""), hit = Object.create(null), buf = "", on = false;
-    (indices || []).forEach(function (i) { hit[i] = true; });
-    function flush() {
-      if (buf) box.appendChild(mk(on ? "mark" : "span", on ? "lmenu-hit" : null, buf));
-      buf = "";
-    }
-    for (var i = 0; i < str.length; i++) {
-      if (!!hit[i] !== on) { flush(); on = !on; }
-      buf += str[i];
-    }
-    flush();
-  }
+  // only from its own button.
+  // The model popup is portaled. Register it with the menu so Back and
+  // permission list interactions still unwind one layer at a time.
 
   // One floating layer (the model list or the permission list) is open at
   // a time; a press outside it and its anchor, a scroll outside it, or a
@@ -164,169 +118,6 @@
       T.pinned = true;
     });
     return T;
-  }
-
-  // lmenuPicker is the model field's searchable list: a trigger showing the
-  // pick and a popup with a fuzzy search box (arrows, Enter, Escape) over
-  // the items ({id, label, sub, isDefault}); onPick(id) runs on a pick.
-  function lmenuPicker(onPick) {
-    var C = { items: [], value: "", off: true, open: false, q: "", hi: -1, shown: [], sig: null };
-    var el = mk("div", "lmenu-model-cb");
-    var trig = el.appendChild(rpBtn("lmenu-model-trig"));
-    trig.setAttribute("data-hs-model", "1");
-    trig.setAttribute("aria-haspopup", "listbox");
-    trig.setAttribute("aria-expanded", "false");
-    var tName = trig.appendChild(mk("span", "lmenu-model-name"));
-    var tSub = trig.appendChild(mk("span", "lmenu-model-sub"));
-    trig.appendChild(gIcon("chev")).setAttribute("class", "i lmenu-model-chev");
-    var pop = el.appendChild(mk("div", "lmenu-model-pop"));
-    pop.hidden = true;
-    var sw = pop.appendChild(mk("div", "lmenu-model-search-wrap"));
-    sw.appendChild(luIcon("search"));
-    var input = sw.appendChild(mk("input", "lmenu-model-search"));
-    input.type = "text";
-    input.autocomplete = "off";
-    input.spellcheck = false;
-    input.placeholder = wsT("js.lmenu.model.search");
-    input.setAttribute("aria-label", wsT("js.lmenu.model.search"));
-    var list = pop.appendChild(mk("ul", "lmenu-model-list"));
-    list.id = rpId();
-    list.setAttribute("role", "listbox");
-    list.setAttribute("aria-label", wsT("js.sup.model"));
-    input.setAttribute("aria-controls", list.id);
-    C.el = el;
-    C.trig = trig;
-    function hiShow() {
-      Array.prototype.forEach.call(list.children, function (li, i) { lmenuClass(li, "is-hi", i === C.hi); });
-      var li = C.hi >= 0 ? list.children[C.hi] : null;
-      if (li) {
-        input.setAttribute("aria-activedescendant", li.id);
-        if (li.scrollIntoView) li.scrollIntoView({ block: "nearest" });
-      } else input.removeAttribute("aria-activedescendant");
-    }
-    function render() {
-      list.textContent = "";
-      C.shown = lmenuFilter(C.items, C.q);
-      if (!C.shown.length) {
-        C.hi = -1;
-        list.appendChild(mk("li", "lmenu-model-empty", wsT("js.lead.ns.nomatch")));
-        hiShow();
-        return;
-      }
-      if (C.hi >= C.shown.length) C.hi = C.shown.length - 1;
-      C.shown.forEach(function (en, i) {
-        var it = en.item, sel = it.id === C.value;
-        var li = list.appendChild(mk("li", "lmenu-model-opt"));
-        li.id = list.id + "-" + i;
-        li.setAttribute("role", "option");
-        li.setAttribute("aria-selected", String(sel));
-        li.setAttribute("data-model-id", it.id);
-        var nm = li.appendChild(mk("span", "lmenu-model-oname" + (it.isDefault ? " is-default" : "")));
-        if (en.indices.length) lmenuMark(nm, it.label, en.indices);
-        else nm.textContent = it.label;
-        if (it.sub) li.appendChild(mk("small", "lmenu-model-osub", it.sub));
-        // No sprite carries a check; the tick is drawn by the stylesheet.
-        if (sel) li.appendChild(mk("span", "lmenu-model-chk")).setAttribute("aria-hidden", "true");
-        // The press keeps the focus in the search box; the click picks.
-        li.addEventListener("mousedown", function (e) { e.preventDefault(); });
-        li.addEventListener("click", function () { pick(it.id); });
-      });
-      hiShow();
-    }
-    function drawTrig() {
-      var cur = null;
-      C.items.forEach(function (it) { if (it.id === C.value) cur = it; });
-      var name = cur ? cur.label : C.value || wsT("js.sup.default"), sub = cur ? cur.sub || "" : "";
-      if (tName.textContent !== name) tName.textContent = name;
-      lmenuClass(tName, "is-default", !C.value);
-      if (tSub.textContent !== sub) tSub.textContent = sub;
-      lmenuHide(tSub, !sub);
-      var label = wsT("js.sup.model") + ": " + name + (sub ? " · " + sub : "");
-      if (trig.getAttribute("aria-label") !== label) {
-        trig.setAttribute("aria-label", label);
-        trig.title = name + (sub ? " · " + sub : "");
-      }
-    }
-    function pick(id) {
-      C.close(true);
-      onPick(id);
-    }
-    // set shows items with value picked; an open list follows a change.
-    C.set = function (items, value, off) {
-      var sig = JSON.stringify(items.map(function (it) { return [it.id, it.label, it.sub || ""]; }));
-      var changed = sig !== C.sig || value !== C.value;
-      C.items = items;
-      C.sig = sig;
-      C.value = value;
-      C.off = !!off;
-      if (trig.disabled !== C.off) trig.disabled = C.off;
-      if (C.off) C.close(false);
-      drawTrig();
-      if (C.open && changed) render();
-    };
-    C.show = function () {
-      if (C.off || C.open) return;
-      C.open = true;
-      C.q = "";
-      input.value = "";
-      C.hi = -1;
-      C.items.forEach(function (it, i) { if (it.id === C.value) C.hi = i; });
-      render();
-      pop.hidden = false;
-      trig.setAttribute("aria-expanded", "true");
-      lmenuFloat(pop, trig, 0);
-      // render ran while the list was hidden; scroll the pick into view now.
-      hiShow();
-      lmenuLayerSet({ el: pop, anchor: trig, close: C.close });
-      if (input.focus) input.focus({ preventScroll: true });
-    };
-    // close hides the list, the focus back on the trigger with focus;
-    // false when it was not open.
-    C.close = function (focus) {
-      if (!C.open) return false;
-      C.open = false;
-      pop.hidden = true;
-      trig.setAttribute("aria-expanded", "false");
-      lmenuLayerDrop(pop);
-      if (focus && trig.focus) trig.focus();
-      return true;
-    };
-    trig.addEventListener("click", function () {
-      if (C.open) C.close(true);
-      else C.show();
-    });
-    trig.addEventListener("keydown", function (e) {
-      if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !C.open) {
-        e.preventDefault();
-        C.show();
-      }
-    });
-    input.addEventListener("input", function () {
-      C.q = input.value;
-      C.hi = String(C.q).trim() ? 0 : -1;
-      render();
-    });
-    input.addEventListener("keydown", function (e) {
-      var n = C.shown.length;
-      if (e.isComposing) return;
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-        e.preventDefault();
-        if (!n) return;
-        if (e.key === "ArrowDown") C.hi = C.hi < 0 ? 0 : (C.hi + 1) % n;
-        else C.hi = C.hi <= 0 ? n - 1 : C.hi - 1;
-        hiShow();
-      } else if (e.key === "Enter") {
-        e.preventDefault();
-        if (n) pick(C.shown[C.hi >= 0 ? C.hi : 0].item.id);
-      } else if (e.key === "Escape") {
-        // In the rail the popover's capture listener takes Escape first and
-        // closes the list through P.back; this serves any other host.
-        e.preventDefault();
-        e.stopPropagation();
-        C.close(true);
-      } else if (e.key === "Tab") C.close(false);
-    });
-    return C;
   }
 
   // lmenuEffort is the effort field's track: dots on a line with a thumb
@@ -458,18 +249,18 @@
 
   // lmenuHero owns presentation and staging; its adapter owns choices, gates,
   // immediate picks, and confirmed changes. It returns
-  // {el, draw, open(focus), reset, back, focus}.
+  // {el, draw, open(focus), reset, back, focus, dispose}.
   // Optional adapter capabilities (absent for ordinary sessions):
   // requiresModel(harness) refuses the harness-default row (else the choices'
-  // model_providers say so); presets() lists {value,label,sub,harness,model,
+  // model_providers say so); presets() lists {value,label,sub,harness,provider,model,
   // effort,available} rows shown inside the card, presetCurrent() names the
   // saved one ("" for a direct choice), choosePreset(value, done) saves one;
   // isDirect() false lets the saved model or effort be re-picked as a direct
   // choice; status() answers {pending, error, note} for the saved choice.
-  // commit's fifth argument {explicitModel} tells a picked model (the
+  // commit's fifth argument {explicitModel, provider} tells a picked model (the
   // harness default included) from the target profile's fallback.
   function lmenuHero(o) {
-    var H = { backend: "", target: "", tModel: "", tEffort: "", tPicked: false, preset: "", err: "", pillSig: null, preSig: null, mOff: true, eOff: true };
+    var H = { backend: "", target: "", tProvider: "", tModel: "", tEffort: "", tPicked: false, preset: "", err: "", pillSig: null, preSig: null, mOff: true, eOff: true };
     function hname(k) { return typeof permHarness === "function" ? permHarness(k) : k; }
     function text(node, t) { if (node.textContent !== t) node.textContent = t; }
     var el = mk("section", "lmenu-card lmenu-hero");
@@ -501,8 +292,22 @@
     mfl.appendChild(mk("span", "lmenu-flbl", wsT("js.sup.model")));
     var mTag = mfl.appendChild(mk("span", "lmenu-model-tag", wsT("js.lmenu.target_model")));
     mTag.hidden = true;
-    var picker = lmenuPicker(pickModel);
-    mf.appendChild(picker.el);
+    var model = mf.appendChild(rpBtn("lmenu-model-trig"));
+    model.setAttribute("data-hs-model", "1");
+    var items = [], disposed = false, restoreModelFocus = false;
+    var initial = o.selection();
+    model.value = String(initial && initial.model || "");
+    model.disabled = true;
+    var picker = window.WsModelPicker.attach(model, {
+      label: wsT("js.sup.model"),
+      tr: wsT,
+      choices: function () { return items; },
+      onPick: pickModel,
+      onOpen: function (popup) {
+        lmenuLayerSet({ el: popup, anchor: model, close: picker.close });
+      },
+      onClose: lmenuLayerDrop
+    });
     var ef = stack.appendChild(mk("div", "lmenu-field"));
     var efl = ef.appendChild(mk("div", "lmenu-flbl-row"));
     var efll = efl.appendChild(mk("div", "lmenu-flbl-l"));
@@ -536,7 +341,7 @@
     stLine.hidden = true;
 
     function clearTarget() {
-      H.target = H.tModel = H.tEffort = H.preset = "";
+      H.target = H.tProvider = H.tModel = H.tEffort = H.preset = "";
       H.tPicked = false;
     }
     function needsModel(harness) {
@@ -619,6 +424,7 @@
       });
     }
     function draw() {
+      if (disposed) return;
       var st = o.selection();
       if (!st) return;
       var cur = String(st.harness || ""), gates = o.gates(), targets = o.targets(), sw = targets.length > 0;
@@ -628,7 +434,10 @@
         H.err = "";
         picker.close(false);
       }
-      if (H.target && !targets.some(function (h) { return String(h.harness) === H.target; })) clearTarget();
+      if (H.target && !targets.some(function (h) { return String(h.harness) === H.target; })) {
+        picker.close(false);
+        clearTarget();
+      }
       var busy = !!gates.inFlight, off = busy || !gates.canControl || gates.isChild;
       var hasT = sw && !!H.target;
       if (hs.hidden !== !sw) hs.hidden = !sw;
@@ -644,24 +453,36 @@
       lmenuClass(chip, "is-switch", hasT);
       lmenuHide(chip, !cur);
       var harness = hasT ? H.target : cur;
-      var provider = hasT ? "" : String(st.provider || "");
-      var entries = o.models(harness, provider), models = entries.map(function (m) { return String(m.id); });
+      var provider = hasT ? H.tProvider : String(st.provider || "");
+      var entries = o.models(harness, provider);
       var mval = hasT ? H.tModel : String(st.model || ""), evalue = hasT ? H.tEffort : String(st.effort || "");
       var efforts = o.efforts(harness, mval, provider);
       // A staged preset keeps its server-resolved effort as listed.
       if (hasT && !H.preset && H.tEffort && efforts.indexOf(H.tEffort) < 0) H.tEffort = evalue = "";
       if (hasT && H.preset && H.tEffort && efforts.length && efforts.indexOf(H.tEffort) < 0) efforts = efforts.concat([H.tEffort]);
-      H.mOff = off || !models.length;
+      H.mOff = off || !entries.length;
       H.eOff = off || !efforts.length;
-      var items = needsModel(harness) ? [] : [{ id: "", label: wsT("js.sup.default"), sub: wsT("js.lmenu.model.harness_default"), isDefault: true }];
-      models.forEach(function (m) {
-        var entry = entries.filter(function (en) { return String(en.id) === m; })[0];
-        var lbl = entry && entry.display_name || "";
-        items.push({ id: m, label: m, sub: lbl && lbl !== m ? lbl : "" });
+      items = needsModel(harness) ? [] : [{ harness: harness, id: "", isDefault: true }];
+      var found = !mval;
+      entries.forEach(function (entry) {
+        var id = String(entry.id);
+        if (id === mval) found = true;
+        items.push({
+          harness: harness, provider: entry.provider, id: id, label: entry.display_name,
+          thinking: entry.thinking, available: entry.available, isDefault: entry.is_default
+        });
       });
-      if (mval && models.indexOf(mval) < 0) items.push({ id: mval, label: mval, sub: "" });
+      if (!found) items.push({ harness: harness, provider: provider, id: mval });
       lmenuHide(mTag, !hasT);
-      picker.set(items, mval, H.mOff);
+      if (model.value !== mval) model.value = mval;
+      if (model.disabled !== H.mOff) model.disabled = H.mOff;
+      picker.refresh();
+      // A synchronous save disables the newly focused button. Restore it
+      // only if the user has not moved focus elsewhere during the request.
+      if (restoreModelFocus && !busy) {
+        restoreModelFocus = false;
+        if (!model.disabled && document.activeElement === document.body) model.focus({ preventScroll: true });
+      }
       var levels = efforts.slice();
       if (levels.length && !hasT && evalue && levels.indexOf(evalue) < 0) levels.push(evalue);
       // An adapter that cannot tell the running level apart from an
@@ -716,6 +537,7 @@
       clearTarget();
       H.target = h;
       H.preset = value;
+      H.tProvider = String(p.provider || "");
       H.tModel = String(p.model || "");
       H.tEffort = String(p.effort || "");
       draw();
@@ -736,17 +558,21 @@
       draw();
       if (o.onResize) o.onResize();
     }
-    function pickModel(id) {
+    function pickModel(id, choice) {
       var st = o.selection();
       if (!st || H.mOff) return;
       if (H.target) {
+        H.tProvider = choice.provider || "";
         H.tModel = id;
         H.tPicked = true;
         H.preset = "";
         draw();
         return;
       }
-      if (id !== String(st.model || "") || !direct()) o.apply({ model: id });
+      if (id !== String(st.model || "") || !direct()) {
+        restoreModelFocus = document.activeElement === model;
+        o.apply({ model: id }, choice);
+      }
     }
     function pickEffort(v) {
       var st = o.selection();
@@ -771,7 +597,7 @@
       b.click();
     });
     function completed(msg, live) {
-      if (live === false) return;
+      if (disposed || live === false) return;
       if (!msg) clearTarget();
       H.err = msg || "";
       draw();
@@ -781,8 +607,11 @@
       draw();
       if (go.disabled) return;
       picker.close(false);
+      // An empty refresh disables new picks but leaves the staged choice intact.
       if (H.preset && o.choosePreset) o.choosePreset(H.preset, completed);
-      else o.commit(H.target, H.mOff ? "" : H.tModel, H.eOff ? "" : H.tEffort, completed, { explicitModel: H.tPicked && !H.mOff });
+      else o.commit(H.target, H.tModel, H.eOff ? "" : H.tEffort, completed, {
+        explicitModel: H.tPicked, provider: H.tProvider
+      });
       draw();
     });
     // open starts the harness switch afresh (no target picked), the focus
@@ -792,7 +621,11 @@
       clearTarget();
       H.err = "";
       draw();
-      o.load(function () { draw(); if (o.onResize) o.onResize(); });
+      o.load(function () {
+        if (disposed) return;
+        draw();
+        if (o.onResize) o.onResize();
+      });
       if (o.onResize) o.onResize();
       if (!focus || hs.hidden) return;
       var bs = Array.prototype.filter.call(bar.children, function (b) { return !b.disabled; });
@@ -800,11 +633,19 @@
       if (f && f.focus) f.focus();
     }
     function reset() {
+      restoreModelFocus = false;
       picker.close(false);
+      items = [];
+      if (!model.disabled) model.disabled = true;
       if (lmenuTipOn === tTip) tTip.hide();
       clearTarget();
       H.err = "";
       H.backend = "";
+    }
+    function dispose() {
+      disposed = true;
+      reset();
+      picker.dispose();
     }
     // back closes the open model list (the focus back on its trigger);
     // false when none is open.
@@ -812,9 +653,9 @@
       return picker.close(true);
     }
     function focus() {
-      if (!picker.trig.disabled && picker.trig.focus) { picker.trig.focus(); return; }
+      if (!model.disabled) { model.focus(); return; }
       var f = Array.prototype.filter.call(bar.children, function (b) { return !b.disabled; })[0];
       if (f && !hs.hidden && f.focus) f.focus();
     }
-    return { el: el, draw: draw, open: open, reset: reset, back: back, focus: focus };
+    return { el: el, draw: draw, open: open, reset: reset, back: back, focus: focus, dispose: dispose };
   }

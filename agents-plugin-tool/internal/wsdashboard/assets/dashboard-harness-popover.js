@@ -35,7 +35,7 @@
       },
       pickTarget: function () { return "stage"; },
       apply: function (body) { var g = gates(); if (!g.inFlight && g.canControl && !g.isChild) o.apply(body); },
-      commit: function (target, model, effort, done) {
+      commit: function (target, model, effort, done, extra) {
         var g = gates(), st = state(), id = o.getId();
         if (!g.canControl || g.isChild || g.inFlight || g.turnBusy || !st.lead ||
             !harnessSwitchCurrentSupported(st.backend) ||
@@ -43,9 +43,8 @@
         var gen = o.getGen ? o.getGen() : 0, payload = { harness: target };
         if (model) {
           payload.model = model;
-          var h = supHarness(target), entries = (h && h.models) || [];
-          var m = entries.filter(function (en) { return String(en.id) === model; })[0];
-          if (m && m.provider) payload.provider = String(m.provider);
+          // The same ID can occur on another provider in the raw catalog.
+          if (extra && extra.provider) payload.provider = extra.provider;
         }
         if (effort) payload.effort = effort;
         leadActions.add(id);
@@ -71,7 +70,12 @@
           }
         });
       },
-      load: function (refresh) { var gen = o.getGen ? o.getGen() : 0; leadChoices(refresh, refresh, function () { return !o.isLive || o.isLive(gen); }); },
+      load: function (refresh) {
+        var gen = o.getGen ? o.getGen() : 0;
+        function live() { return !o.isLive || o.isLive(gen); }
+        function redraw() { if (live()) refresh(); }
+        leadChoices(redraw, redraw, live);
+      },
       strings: { title: wsT("js.hswitch.title"), confirm: wsT("js.hswitch.go"), cue: wsT("js.lead.menu.note") },
       onResize: o.onResize
     };
@@ -83,11 +87,14 @@
   function harnessPopoverClose(focus) {
     var p = harnessPopover;
     if (!p || p.el.hidden) return;
-    p.card.reset();
+    var trigger = p.trigger, onClose = p.onClose;
     p.el.hidden = true;
-    p.trigger.setAttribute("aria-expanded", "false");
-    if (p.onClose) p.onClose();
-    if (focus && p.trigger.isConnected) p.trigger.focus({ preventScroll: true });
+    p.card.dispose();
+    p.el.textContent = "";
+    p.card = p.trigger = p.onClose = null;
+    trigger.setAttribute("aria-expanded", "false");
+    if (onClose) onClose();
+    if (focus && trigger.isConnected) trigger.focus({ preventScroll: true });
   }
   function harnessPopoverPlace() {
     var p = harnessPopover;
@@ -110,24 +117,26 @@
       el.setAttribute("aria-label", wsT("js.lmenu.hero.model"));
       document.body.appendChild(el);
       p = harnessPopover = { el: el };
+      function outside(target) {
+        return !p.el.hidden && !p.trigger.contains(target) && !p.el.contains(target) && !window.WsModelPicker.owns(p.el, target);
+      }
       document.addEventListener("pointerdown", function (e) {
-        if (!p.el.hidden && !p.el.contains(e.target) && !p.trigger.contains(e.target)) { e.preventDefault(); harnessPopoverClose(true); }
+        if (outside(e.target)) { e.preventDefault(); harnessPopoverClose(true); }
       }, true);
       document.addEventListener("keydown", function (e) {
-        if (p.el.hidden || e.key !== "Escape") return;
+        if (p.el.hidden || e.key !== "Escape" || window.WsModelPicker.owns(p.el, e.target)) return;
         e.preventDefault(); e.stopPropagation();
         if (lmenuTipHide() || p.card.back()) return;
         harnessPopoverClose(true);
       }, true);
       document.addEventListener("focusin", function (e) {
-        if (!p.el.hidden && e.target !== p.trigger && !p.el.contains(e.target)) harnessPopoverClose(false);
+        if (outside(e.target)) harnessPopoverClose(false);
       });
       window.addEventListener("resize", harnessPopoverPlace);
     }
     p.trigger = trigger;
     p.onClose = onClose;
     p.card = lmenuHero(adapter);
-    p.el.textContent = "";
     p.el.appendChild(p.card.el);
     p.el.hidden = false;
     trigger.setAttribute("aria-expanded", "true");
