@@ -185,7 +185,8 @@ export function attach(trigger: Trigger, options: ModelPickerOptions): ModelPick
     function keydown(event: KeyboardEvent) {
       if (event.isComposing || event.keyCode === 229) return;
       const key = event.key;
-      if (key === "Tab") {
+      // Let the browser commit typed IDs when no suggestion is highlighted.
+      if (key === "Tab" || (key === "Enter" && input && !current)) {
         close(!input);
         return;
       }
