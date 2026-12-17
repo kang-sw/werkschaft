@@ -451,10 +451,10 @@ function assertDefault(c, h, label, native = null) {
     assert.equal(await modal.locator('.bm-tier-badge-text').count(), 0);
     await tierChip('small').waitFor();
     await tierChip('large').waitFor();
-    assertDefault(await carrier(tierPreview('small')), 'pi-rpc', 'pi-fast-mix small initial native ring', native['pi-rpc']);
     const piPreview = await carrier(tierPreview('small'));
-    if (piPreview.title !== null) assert.equal(piPreview.title, 'Pi', 'pi-fast-mix native preview title');
-    if (piPreview.aria !== null) assert.equal(piPreview.aria, 'Pi', 'pi-fast-mix native preview aria-label');
+    assertDefault(piPreview, 'pi-rpc', 'pi-fast-mix small initial native ring', native['pi-rpc']);
+    assert.equal(piPreview.title, 'Pi', 'pi-fast-mix native preview title');
+    assert.equal(piPreview.aria, 'Pi', 'pi-fast-mix native preview aria-label');
     await editor.locator('.bm-badge-text').fill('PF');
     await editor.locator('.bm-badge-swatch[data-color="#2457c5"]').click();
     await (await tierPop('small')).locator('.bm-tier-badge-mode').selectOption('harness');
