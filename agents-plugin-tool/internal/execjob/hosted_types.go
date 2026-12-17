@@ -239,8 +239,8 @@ type HostedSessions interface {
 	Immediate(id string) (bool, error)
 	// LockExecAuthority holds the owner's posture stable through process spawn.
 	LockExecAuthority(id string) (release func(), err error)
-	// Notify admits the completion notice text of event eventID for id
-	// under generation gen, once per event.
+	// Notify admits a completion, user stop or exclusive wait reminder for
+	// id under generation gen, once per event.
 	Notify(id string, gen uint64, eventID, text string) (NoticeOutcome, error)
 	// StopNote is the sentence a user-stop notice carries, in id's
 	// language: the stop was deliberate, do not relaunch unless the user
