@@ -71,6 +71,9 @@ func settingsTestBackend(t *testing.T) *ConfigBackend {
 			},
 		),
 		{Key: "preference.*"},
+		{Key: wsconfig.ItemAgentTierRoutingDynamicClassifier, GlobalOnly: true},
+		{Key: wsconfig.ItemCompanionWorkTier, GlobalOnly: true},
+		{Key: "dashboard.companion_body_tier", GlobalOnly: true},
 		{Key: wsconfig.ItemAgentTierRouting, Type: "object", Structured: true, GlobalOnly: true, Editable: true, ProjectStored: true,
 			NormalizeObject: func(value any, _ wsconfig.Scope) (json.RawMessage, error) { return json.Marshal(value) }},
 	})
@@ -150,6 +153,41 @@ func TestSettingsRoutesAuthorizationAndWrites(t *testing.T) {
 		if got := settingsRequest(t, d, http.MethodPost, tc.path, tc.body, own); got.Code != tc.status || !strings.Contains(got.Body.String(), tc.code) {
 			t.Errorf("%s %s = %d %s", tc.path, tc.body, got.Code, got.Body)
 		}
+	}
+}
+
+func TestSettingsDirectPiSelectorWritesCanonicalize(t *testing.T) {
+	backend := settingsTestBackend(t)
+	d := authFixture(t)
+	d.config = backend
+	own := "http://127.0.0.1:43210"
+	for _, key := range []string{
+		wsconfig.ItemAgentTierRoutingDynamicClassifier,
+		wsconfig.ItemCompanionWorkTier,
+		"dashboard.companion_body_tier",
+	} {
+		body := fmt.Sprintf(`{"scope":"global","key":%q,"value":"pi.small"}`, key)
+		if got := settingsRequest(t, d, http.MethodPost, "/api/config/set", body, own); got.Code != 200 {
+			t.Fatalf("set %s = %d %s", key, got.Code, got.Body)
+		}
+		stored, _, err := wsconfig.ReadStoredConfig(backend.Options, wsconfig.ScopeGlobal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := stored.Overrides[key]; got != "pi-rpc.small" {
+			t.Fatalf("%s stored = %q, want canonical pi-rpc.small", key, got)
+		}
+	}
+	body := `{"scope":"global","key":"global.test","value":"pi.small"}`
+	if got := settingsRequest(t, d, http.MethodPost, "/api/config/set", body, own); got.Code != 200 {
+		t.Fatalf("set non-selector = %d %s", got.Code, got.Body)
+	}
+	stored, _, err := wsconfig.ReadStoredConfig(backend.Options, wsconfig.ScopeGlobal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := stored.Overrides["global.test"]; got != "pi.small" {
+		t.Fatalf("non-selector stored = %q, want raw pi.small", got)
 	}
 }
 

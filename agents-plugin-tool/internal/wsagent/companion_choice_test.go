@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -288,6 +289,51 @@ type choiceReportedBackend struct {
 
 func (b *choiceReportedBackend) sessionChoices() ([]ModelChoice, []string) {
 	return b.models, b.efforts
+}
+
+func TestCompanionChoiceFreshPiPresetCanonicalizesAndResolves(t *testing.T) {
+	env, st, src := newChoiceTestWith(t, func(regs map[string]BackendRegistration) {
+		reg := BuiltinBackendRegistrations()[BackendPiRPC]
+		reg.Backend = &switchTestBackend{}
+		regs[BackendPiRPC] = reg
+	})
+	if _, err := wsconfig.SetGlobalAgentsTierForHarness(env.runner.opts.Config, "small", "", "pi-rpc-small", BackendPiRPC, "low"); err != nil {
+		t.Fatal(err)
+	}
+	w := choicePost(t, env, st.ID, "companion-choice", `{"preset":"pi.small"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("fresh pi.small preset = %d %s", w.Code, w.Body.String())
+	}
+	var got State
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Model != "pi-rpc-small" || got.Effort != "low" {
+		t.Fatalf("fresh preset state = %+v, want canonical pi-rpc small binding", got)
+	}
+	selector, _, active, err := wsconfig.CompanionWorkSelection(src.opts)
+	if err != nil || selector != "pi-rpc.small" || active || src.saves != 1 {
+		t.Fatalf("selector=%q active=%v saves=%d err=%v, want canonical pi-rpc.small preset", selector, active, src.saves, err)
+	}
+}
+
+func TestCompanionChoiceMalformedPiPresetRejected(t *testing.T) {
+	env, st, src := newChoiceTest(t)
+	before, _, _, err := wsconfig.CompanionWorkSelection(src.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := choicePost(t, env, st.ID, "companion-choice", `{"preset":"pi. small"}`)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "invalid companion preset") {
+		t.Fatalf("malformed pi. small preset = %d %s, want invalid companion preset", w.Code, w.Body.String())
+	}
+	if src.saves != 0 {
+		t.Fatalf("malformed preset saved %d times", src.saves)
+	}
+	after, _, _, err := wsconfig.CompanionWorkSelection(src.opts)
+	if err != nil || after != before {
+		t.Fatalf("malformed preset changed selector %q -> %q (%v)", before, after, err)
+	}
 }
 
 func TestCompanionChoiceUnknownReadKeepsAdmittedChoice(t *testing.T) {

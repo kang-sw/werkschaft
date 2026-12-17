@@ -553,8 +553,8 @@ func TestLegacyWerkTierResolutionRequiresItsProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	setRouting(t, f.s, `{"nodes":{"legacy-role":{"*":"pi.*"}}}`)
-	if res, err := f.s.resolveAgentTier("pi.small", "claude", ""); err == nil || !strings.Contains(err.Error(), `harness "pi" is not registered in this daemon`) || res.Model != "" {
-		t.Errorf("direct pi.small should be refused: %+v, %v", res, err)
+	if res, err := f.s.resolveAgentTier("pi.small", "claude", ""); err == nil || !strings.Contains(err.Error(), "pi-rpc.small") || res.Model != "" {
+		t.Errorf("direct pi.small should resolve to canonical pi-rpc.small and refuse its unset slot: %+v, %v", res, err)
 	}
 	if model, _, ok := f.s.renderTierBinding("claude", "claude", "pi.small", opts); ok || model != "" {
 		t.Errorf("render direct pi.small supplied %q", model)
@@ -581,6 +581,91 @@ func TestLegacyWerkTierResolutionRequiresItsProvider(t *testing.T) {
 	route := tierViewRoute(t, tierViewNode(t, view, "legacy-role"), "small")
 	if !strings.Contains(route.BindingError, reason) || route.Model != "" {
 		t.Fatalf("config preview = %+v", route)
+	}
+}
+
+func TestDirectPiConfigResolveAgentHarnessAlias(t *testing.T) {
+	f := roleRenderFixture(t)
+	opts := f.s.sessionConfigOptions(f.leadKey)
+	for _, harness := range []string{"claude", "codex", "pi-rpc", "werk"} {
+		for _, size := range wsconfig.TierSizes {
+			if _, err := wsconfig.SetGlobalAgentsTierForHarness(opts, size, "", harness+"-"+size, harness, "low"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	setRouting(t, f.s, `{"nodes":{"implement":{"*":"@lead.*"}}}`)
+	resolve := func(args map[string]any) resolveAgentTierResult {
+		t.Helper()
+		args["format"] = "json"
+		resp := callToolOnce(t, f.s, 4, "config.resolve_agent", args)
+		if toolIsError(t, resp) {
+			t.Fatalf("resolve %+v: %s", args, toolText(t, resp))
+		}
+		var got resolveAgentTierResult
+		if err := json.Unmarshal([]byte(toolText(t, resp)), &got); err != nil {
+			t.Fatalf("decode %s: %v", toolText(t, resp), err)
+		}
+		return got
+	}
+
+	// Fresh explicit harness "pi" expands to pi-rpc, both as a bare tier and as
+	// an explicit pi.<size> token.
+	for _, args := range []map[string]any{
+		{"tier": "small", "harness": "pi"},
+		{"tier": "small", "harness": "PI"},
+		{"tier": "pi.small", "harness": "claude"},
+	} {
+		got := resolve(args)
+		if got.Backend != wsagent.BackendPiRPC || got.Model != "pi-rpc-small" || got.ResolvedFrom != wsagent.BackendPiRPC {
+			t.Errorf("%+v = %+v, want canonical pi-rpc.small", args, got)
+		}
+	}
+
+	// Explicit lead_harness "pi" expands to pi-rpc for @lead routing; omitting
+	// it keeps the caller harness.
+	got := resolve(map[string]any{"tier": "implement:medium", "harness": "codex", "lead_harness": "pi"})
+	if got.Backend != wsagent.BackendPiRPC || got.Model != "pi-rpc-medium" || !strings.Contains(got.Trace, "[@lead]") {
+		t.Fatalf("explicit lead pi = %+v, want pi-rpc.medium", got)
+	}
+	got = resolve(map[string]any{"tier": "implement:medium", "harness": "codex"})
+	if got.Backend != wsagent.BackendCodex || got.Model != "codex-medium" {
+		t.Fatalf("omitted lead = %+v, want caller codex.medium", got)
+	}
+
+	// An inferred Pi caller context is not rewritten: stored Pi resolution keeps
+	// its werk alias instead of activating pi-rpc.
+	f.s.sessionHarness = wsagent.BackendPi
+	got = resolve(map[string]any{"tier": "small"})
+	if got.Backend != wsagent.BackendWerk || got.Model != "werk-small" {
+		t.Fatalf("inferred pi = %+v, want stored werk fallback", got)
+	}
+	got = resolve(map[string]any{"tier": "implement:medium"})
+	if got.Backend != wsagent.BackendWerk || got.Model != "werk-medium" {
+		t.Fatalf("inferred pi lead = %+v, want stored werk fallback", got)
+	}
+}
+
+func TestDirectPiConfigTuneSelectorWritesCanonicalize(t *testing.T) {
+	f := agentLeadFixture(t, wsManifests(), newFakePiAgents())
+	for _, key := range []string{
+		wsconfig.ItemAgentTierRoutingDynamicClassifier,
+		wsconfig.ItemCompanionWorkTier,
+		"dashboard.companion_body_tier",
+	} {
+		if out := callToolWithKey(t, f.server, 2, f.key, "config.tune", map[string]any{"key": key, "value": "pi.small"}); strings.Contains(out, "error") {
+			t.Fatalf("config.tune %s = %q", key, out)
+		}
+		res := f.server.sessionResolver(f.key, builtinConfigDefaults())
+		if got, err := res.Get(f.key, key); err != nil || got.Value != "pi-rpc.small" {
+			t.Fatalf("%s stored = %+v, %v; want canonical pi-rpc.small", key, got, err)
+		}
+	}
+	// Raw stored selector bytes are not rewritten when read back.
+	setGlobalConfigForTest(t, f.server, f.key, wsconfig.ItemCompanionWorkTier, "pi.small")
+	res := f.server.sessionResolver(f.key, builtinConfigDefaults())
+	if got, err := res.Get(f.key, wsconfig.ItemCompanionWorkTier); err != nil || got.Value != "pi.small" {
+		t.Fatalf("raw stored selector read = %+v, %v; want raw pi.small", got, err)
 	}
 }
 

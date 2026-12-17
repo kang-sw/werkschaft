@@ -141,8 +141,10 @@ type dynamicRouterSpawnFixture struct {
 	cfg        wsconfig.Options
 	claudeWork *routeBackend
 	codexWork  *routeBackend
+	piRPCWork  *routeBackend
 	claudePool *dynamicRouterFakeBackend
 	codexPool  *dynamicRouterFakeBackend
+	piRPCPool  *dynamicRouterFakeBackend
 }
 
 func newDynamicRouterSpawnFixture(t *testing.T, configure ...func(*wsagent.Options)) *dynamicRouterSpawnFixture {
@@ -155,6 +157,7 @@ func newDynamicRouterSpawnFixture(t *testing.T, configure ...func(*wsagent.Optio
 
 	claudeWork := &routeBackend{}
 	codexWork := &routeBackend{}
+	piRPCWork := &routeBackend{}
 	regs := map[string]wsagent.BackendRegistration{}
 	builtin := wsagent.BuiltinBackendRegistrations()
 	claudeReg := builtin[wsagent.BackendClaude]
@@ -169,12 +172,20 @@ func newDynamicRouterSpawnFixture(t *testing.T, configure ...func(*wsagent.Optio
 	codexReg.ExecCutover = nil
 	regs[wsagent.BackendCodex] = codexReg
 
+	piRPCReg := builtin[wsagent.BackendPiRPC]
+	piRPCReg.Backend = piRPCWork
+	piRPCReg.WorkerHTTPMCP = false
+	piRPCReg.ExecCutover = nil
+	regs[wsagent.BackendPiRPC] = piRPCReg
+
 	claudePool := &dynamicRouterFakeBackend{}
 	codexPool := &dynamicRouterFakeBackend{}
+	piRPCPool := &dynamicRouterFakeBackend{}
 	pool := wsagent.NewEphemeralPool(wsagent.EphemeralPoolOptions{
 		Backends: map[string]wsagent.Backend{
 			wsagent.BackendClaude: claudePool,
 			wsagent.BackendCodex:  codexPool,
+			wsagent.BackendPiRPC:  piRPCPool,
 		},
 		ScratchRoot:   t.TempDir(),
 		SweepInterval: -1,
@@ -227,9 +238,9 @@ func newDynamicRouterSpawnFixture(t *testing.T, configure ...func(*wsagent.Optio
 		ExplicitHome:      t.TempDir(),
 		SlotAuthPreflight: func(string, string) error { return nil },
 		Backends:          regs,
-		Keys:      &routeKeys{},
-		Config:    cfg,
-		TierRoles: PackagedTierRoles,
+		Keys:              &routeKeys{},
+		Config:            cfg,
+		TierRoles:         PackagedTierRoles,
 		WSMCP: func(root string) (wsagent.MCPCommand, error) {
 			return wsagent.MCPCommand{Command: "/bin/ws-mcp", Args: []string{"serve", "--stdio", "--root", root}}, nil
 		},
@@ -259,8 +270,10 @@ func newDynamicRouterSpawnFixture(t *testing.T, configure ...func(*wsagent.Optio
 		cfg:        cfg,
 		claudeWork: claudeWork,
 		codexWork:  codexWork,
+		piRPCWork:  piRPCWork,
 		claudePool: claudePool,
 		codexPool:  codexPool,
+		piRPCPool:  piRPCPool,
 	}
 }
 
@@ -451,6 +464,100 @@ func TestDynamicTierRouterRejectsRetiredDirectTierHarness(t *testing.T) {
 	}
 	if f.server.validateDynamicTierChoice("pi.small", wsagent.BackendClaude, f.cfg) {
 		t.Fatal("validateDynamicTierChoice accepted retired direct tier token pi.small")
+	}
+}
+
+func TestDirectPiAliasClassifierCanonicalResolutionAndNoncanonicalOutput(t *testing.T) {
+	f := newDynamicRouterSpawnFixture(t)
+	setGlobalConfigForTest(t, f.server, f.key, wsconfig.ItemAgentTierRoutingDynamic, "true")
+	if _, err := wsconfig.SetGlobalAgentsTierForHarness(f.cfg, "small", "", "pi-rpc-mini-test", wsagent.BackendPiRPC, "high"); err != nil {
+		t.Fatal(err)
+	}
+	// A fresh selector write through config.tune canonicalizes before storage.
+	if out := callToolWithKey(t, f.server, 2, f.key, "config.tune", map[string]any{
+		"key": wsconfig.ItemAgentTierRoutingDynamicClassifier, "value": "pi.small",
+	}); strings.Contains(out, "error") {
+		t.Fatalf("tune classifier = %q", out)
+	}
+	res := f.server.sessionResolver(f.key, builtinConfigDefaults())
+	if got, err := res.Get(f.key, wsconfig.ItemAgentTierRoutingDynamicClassifier); err != nil || got.Value != "pi-rpc.small" {
+		t.Fatalf("stored classifier = %+v, %v; want canonical pi-rpc.small", got, err)
+	}
+	f.piRPCPool.replyFn = func(string) (string, error) { return `{"tier":"claude.small"}`, nil }
+	raw := callToolWithKey(t, f.server, 3, f.key, "agent.spawn", map[string]any{
+		"prompt": "classify canonical pi", "tier": "medium", "authority": "read-only", "format": "json",
+	})
+	var spawned wsagent.AgentSpawnResult
+	if err := json.Unmarshal([]byte(raw), &spawned); err != nil || spawned.Address == "" {
+		t.Fatalf("agent.spawn with canonical pi-rpc classifier = %q (%v)", raw, err)
+	}
+	if f.piRPCPool.callCount() != 1 || f.piRPCPool.startCount() != 1 {
+		t.Fatalf("pi-rpc pool calls=%d starts=%d, want 1/1", f.piRPCPool.callCount(), f.piRPCPool.startCount())
+	}
+	if spec := f.piRPCPool.specs[0]; !spec.Ephemeral || spec.Model != "pi-rpc-mini-test" {
+		t.Fatalf("classifier StartSpec = %+v, want Ephemeral pi-rpc-mini-test", spec)
+	}
+	if f.claudePool.callCount() != 0 || f.codexPool.callCount() != 0 {
+		t.Fatalf("unexpected classifier pool calls: claude=%d codex=%d", f.claudePool.callCount(), f.codexPool.callCount())
+	}
+	spec, _ := f.claudeWork.waitStart(t, 0)
+	if spec.Model != "claude-haiku-test" {
+		t.Fatalf("spawned spec = %+v, want classifier-selected small model", spec)
+	}
+	if !f.server.validateDynamicTierChoice("pi-rpc.small", wsagent.BackendClaude, f.cfg) {
+		t.Fatal("validateDynamicTierChoice rejected canonical pi-rpc.small")
+	}
+	if f.server.validateDynamicTierChoice("pi.small", wsagent.BackendClaude, f.cfg) {
+		t.Fatal("validateDynamicTierChoice accepted noncanonical classifier output pi.small")
+	}
+
+	// A classifier reply naming noncanonical pi.small is not accepted; static
+	// medium resolution remains the authority.
+	n := newDynamicRouterSpawnFixture(t)
+	setGlobalConfigForTest(t, n.server, n.key, wsconfig.ItemAgentTierRoutingDynamic, "true")
+	setGlobalConfigForTest(t, n.server, n.key, wsconfig.ItemAgentTierRoutingDynamicClassifier, "pi-rpc.small")
+	if _, err := wsconfig.SetGlobalAgentsTierForHarness(n.cfg, "small", "", "pi-rpc-mini-test", wsagent.BackendPiRPC, "high"); err != nil {
+		t.Fatal(err)
+	}
+	n.piRPCPool.replyFn = func(string) (string, error) { return `{"tier":"pi.small"}`, nil }
+	raw = callToolWithKey(t, n.server, 2, n.key, "agent.spawn", map[string]any{
+		"prompt": "noncanonical classifier output", "tier": "medium", "authority": "read-only", "format": "json",
+	})
+	if err := json.Unmarshal([]byte(raw), &spawned); err != nil || spawned.Address == "" {
+		t.Fatalf("agent.spawn with noncanonical classifier reply = %q (%v)", raw, err)
+	}
+	if n.piRPCPool.callCount() != 1 {
+		t.Fatalf("canonical classifier selector was not invoked: calls=%d", n.piRPCPool.callCount())
+	}
+	spec, _ = n.claudeWork.waitStart(t, 0)
+	if spec.Model != "claude-sonnet-test" {
+		t.Fatalf("noncanonical classifier output spawned %+v, want static medium fallback", spec)
+	}
+
+	// Raw stored pi.small is never rewritten on read and keeps its legacy
+	// fallback; pi-rpc is not activated by the stored selector.
+	g := newDynamicRouterSpawnFixture(t)
+	setGlobalConfigForTest(t, g.server, g.key, wsconfig.ItemAgentTierRoutingDynamic, "true")
+	setGlobalConfigForTest(t, g.server, g.key, wsconfig.ItemAgentTierRoutingDynamicClassifier, "pi.small")
+	if _, err := wsconfig.SetGlobalAgentsTierForHarness(g.cfg, "small", "", "pi-rpc-mini-test", wsagent.BackendPiRPC, "high"); err != nil {
+		t.Fatal(err)
+	}
+	raw = callToolWithKey(t, g.server, 2, g.key, "agent.spawn", map[string]any{
+		"prompt": "stored legacy selector", "tier": "medium", "authority": "read-only", "format": "json",
+	})
+	if err := json.Unmarshal([]byte(raw), &spawned); err != nil || spawned.Address == "" {
+		t.Fatalf("agent.spawn with stored pi.small classifier = %q (%v)", raw, err)
+	}
+	if g.piRPCPool.startCount() != 0 {
+		t.Fatalf("stored pi.small activated pi-rpc pool: %d starts", g.piRPCPool.startCount())
+	}
+	spec, _ = g.claudeWork.waitStart(t, 0)
+	if spec.Model != "claude-sonnet-test" {
+		t.Fatalf("stored selector spawned %+v, want static medium fallback", spec)
+	}
+	gres := g.server.sessionResolver(g.key, builtinConfigDefaults())
+	if got, err := gres.Get(g.key, wsconfig.ItemAgentTierRoutingDynamicClassifier); err != nil || got.Value != "pi.small" {
+		t.Fatalf("stored selector rewritten: %+v, %v", got, err)
 	}
 }
 
