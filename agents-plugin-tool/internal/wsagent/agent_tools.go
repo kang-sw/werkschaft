@@ -537,7 +537,7 @@ func nativeThroughBare(native []AgentTierEntry, routing *AgentRouting) []AgentTi
 	for _, route := range routing.Bare {
 		routed[route.Tier] = route
 	}
-	if len(routed) == 0 {
+	if len(routed) == 0 && len(routing.hiddenBare) == 0 {
 		return native
 	}
 	own := map[string]AgentTierEntry{}
