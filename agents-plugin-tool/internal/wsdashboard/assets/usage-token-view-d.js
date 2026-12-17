@@ -47,17 +47,38 @@
     function tmDTr(key, ...args) { return window.wsT(TM_D_COPY[key], ...args); }
     function tmDValue(totals, key) { return key === "total" ? tmSumTotals(totals) : totals[key]; }
 
-    function tmDSourceTitle(pricing) {
-      var sourceTitle = tmDTr("unavailable");
-      if (pricing && (pricing.source === "models.dev" || pricing.source === "builtin") && pricing.asOf) {
-        var date = new Date(pricing.asOf);
-        if (Number.isFinite(date.getTime())) {
-          sourceTitle = tmDTr("source", pricing.source === "builtin" ? tmDTr("fallback") : "models.dev",
+    function tmDCatalogs(pricing) {
+      var catalogs = new Map();
+      if (!pricing) return catalogs;
+      function add(id, asOf, url) {
+        var label = id === "builtin" ? tmDTr("fallback") : id === "models.dev" ? id :
+          id === "openrouter" ? t("openrouter") : "";
+        if (!label) return;
+        var date = new Date(asOf);
+        var title = label;
+        if (asOf && Number.isFinite(date.getTime())) {
+          title = tmDTr("source", label,
             new Intl.DateTimeFormat(locale(), { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" }).format(date));
-          if (pricing.url) sourceTitle += " · " + pricing.url;
         }
+        catalogs.set(id, { label: label, title: title + (url ? " · " + url : "") });
       }
-      return sourceTitle;
+      add(pricing.source, pricing.asOf, pricing.url);
+      if (pricing.openRouterSource === "openrouter") add("openrouter", pricing.openRouterAsOf, pricing.openRouterURL);
+      return catalogs;
+    }
+
+    // Rate sources belong to dimensions. The catalog may offer rates even
+    // when a provider covered all the tokens in a particular dimension.
+    function tmDRateTitle(catalogs, subtotal) {
+      var lines = [];
+      if (subtotal.model) {
+        TM_STACK_KEYS.forEach(function (dim) {
+          var id = subtotal[dim.key + "Source"], catalog = catalogs.get(id);
+          if (id && subtotal[dim.key] > 0) lines.push(t(dim.i18n) + " · " + (catalog ? catalog.title : tmDTr("unavailable")));
+        });
+      }
+      if (!lines.length && catalogs.size === 1) lines.push(catalogs.values().next().value.title);
+      return lines.join("\n");
     }
 
     // The pricing metadata describes the catalog only.
@@ -68,9 +89,10 @@
     }
 
     function tmDPatchSource(node, pricing) {
-      node.textContent = pricing && pricing.source === "builtin" ? tmDTr("fallback") :
-        pricing && pricing.source === "models.dev" ? "models.dev" : tmDTr("unavailable");
-      node.title = tmDTr("pricing_catalog_estimate") + " · " + tmDSourceTitle(pricing);
+      var sources = Array.from(tmDCatalogs(pricing).values());
+      node.textContent = sources.map(function (source) { return source.label; }).join(" · ") || tmDTr("unavailable");
+      node.title = tmDTr("pricing_catalog_estimate") + " · " +
+        (sources.map(function (source) { return source.title; }).join("\n") || tmDTr("unavailable"));
     }
 
     // tmViewDTable mounts the checkboxes in spec.checks and the table in
@@ -81,7 +103,7 @@
     // { def, window: { totals, models } }.
     function tmViewDTable(spec) {
       var state = spec.state, expanded = state.expanded, defs = spec.defs, pricing = spec.pricing;
-      var sourceTitle = tmDSourceTitle(pricing), priceRevision = 0;
+      var catalogs = tmDCatalogs(pricing), priceRevision = 0;
       var unmatched = new WeakMap();
       var columns = TM_D_COLUMNS;
       var formatUSD = tmCostFormatter();
@@ -180,8 +202,9 @@
         // Hosts may tint priced values; the placeholder stays neutral.
         node.classList.toggle("d-price-none", text === "—");
         node.title = tmDTr("combined") + ": " + priceText(subtotal, true) + partial;
-        if (pricing && (!subtotal.costSources || tmSourcePresent(subtotal.costSources.pricing_catalog_estimate))) {
-          node.title += " · " + tmDTr("pricing_catalog_estimate") + " · " + sourceTitle;
+        if (text !== "—" && (!subtotal.costSources || tmSourcePresent(subtotal.costSources.pricing_catalog_estimate))) {
+          var rates = tmDRateTitle(catalogs, subtotal);
+          node.title += " · " + tmDTr("pricing_catalog_estimate") + (rates ? " · " + rates : "");
         }
       }
       // Keep the same four rows across range changes on both surfaces.
@@ -342,7 +365,7 @@
         paint: function (nextRows, nextTotals, footLabel) {
           if (pricing !== spec.pricing) {
             pricing = spec.pricing;
-            sourceTitle = tmDSourceTitle(pricing);
+            catalogs = tmDCatalogs(pricing);
             priceRevision++;
           }
           rows = nextRows;

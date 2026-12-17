@@ -198,6 +198,8 @@
       var rawLayout = computePopoverLayout();
       var layout = rawLayout === "tabbed" ? "wide" : rawLayout;
       werkLastLayout = layout;
+      if (werkFilter !== null && !werkHasHistory(werkFilter)) werkFilter = null;
+      if (layout === "empty" || layout === "single" || layout === "matrix-only") werkPinKey = null;
       if (layout === "empty") {
         syncWerkSlimLayout(false, false);
         chartCache = null;

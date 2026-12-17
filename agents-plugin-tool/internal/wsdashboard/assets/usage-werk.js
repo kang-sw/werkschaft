@@ -1,7 +1,7 @@
     /* ---- Group 2 Werk v3 renderer (56 x 3h buckets, Tab 1 bars+burn+donut, Tab 2 strata, Bundle A-2 GPU-safe) ---- */
     var WERK_WARN_PATH = ["M12 8v5", "M12 16.5v.5"], WERK_BUCKET_MS = 3 * 3600000;
     var werkTab = "tab1", werkMetric = "cost", werkMetricUserSet = false, werkAxis = "dyn";
-    var werkPinModel = null, werkHoverModel = null, werkGroupTab = "g1", werkLastLayout = "";
+    var werkFilter = null, werkPinKey = null, werkHoverModel = null, werkLastLayout = "";
     var werkChartRaf = null, werkPendingDraw = null;
 
     function cancelWerkRaf() {
@@ -12,6 +12,7 @@
     function werkUsd(n, d) {
       if (typeof n !== "number" || !Number.isFinite(n)) return "—";
       if (d === undefined) {
+        if (n > 0 && n < 0.0001) return "<$0.0001";
         if (Math.abs(n) > 0 && Math.abs(n) < 0.01) return (n < 0 ? "-" : "") + "$" + Math.abs(n).toFixed(4);
         d = 2;
       }
@@ -65,7 +66,16 @@
       for (var i = 0; i < list.length; i++) if (list[i] && (list[i].harness === "werk_openai" || (list[i].harness === "codex_openai" && !!list[i].werk))) return list[i];
       return null;
     }
-    function hasGroup2Data() { return !!(werkOpenRouterEntry() || werkOpenAIEntry()); }
+    function werkHasHistory(model) {
+      var wh = data.werkHistory;
+      if (!wh || !Array.isArray(wh.modelBuckets)) return false;
+      var ms = wh.bucketMs || WERK_BUCKET_MS, end = wh.windowEnd || (Math.floor(Date.now() / ms) + 1) * ms;
+      return wh.modelBuckets.some(function (row) {
+        return row && row.provider === "openrouter" && row.bucketStart >= end - 56 * ms && row.bucketStart < end &&
+          (model == null || (row.model || "unknown") === model);
+      });
+    }
+    function hasGroup2Data() { return !!(werkOpenRouterEntry() || werkOpenAIEntry() || werkHasHistory()); }
     function hasGroup1Data() {
       if (activeGroupDefs().length > 0) return true;
       var entries = data.entries || [];
@@ -86,6 +96,77 @@
       return (g1 && g2) ? (currentViewportW() >= 1240 ? "wide" : "tabbed") : (g1 ? "single" : "werk-only");
     }
 
+    function werkTotals() {
+      return { cost: 0, tok: 0, requests: 0, known: false, sources: {}, unpriced: 0,
+        legacyCost: 0, legacyTokens: 0, harnesses: Object.create(null) };
+    }
+
+    // costUsd already includes all three sources and historical spend. Only
+    // source presence can distinguish reported zero from an empty wire field.
+    function werkAdd(sum, row) {
+      var tokens = Number.isFinite(row.tokens) ? row.tokens :
+        (row.inputTokens || 0) + (row.outputTokens || 0) + (row.cacheWriteTokens || 0);
+      var legacy = !row.costSources && !row.harnesses && row.unpricedTokens == null;
+      var legacyCost = row.legacyCostUsd || (legacy ? row.costUsd : 0) || 0;
+      var cost = legacyCost, known = false;
+      sum.tok += tokens;
+      sum.requests += row.requests || 0;
+      sum.unpriced += row.unpricedTokens || 0;
+      sum.legacyCost += legacyCost;
+      sum.legacyTokens += row.legacyTokens || (legacy ? tokens : 0);
+      TM_COST_SOURCES.forEach(function (key) {
+        var part = row.costSources && row.costSources[key];
+        if (!tmSourcePresent(part)) return;
+        var source = sum.sources[key] || (sum.sources[key] = { usd: 0, tokens: 0 });
+        source.usd += part.usd || 0;
+        source.tokens += part.tokens || 0;
+        cost += part.usd || 0;
+        known = true;
+      });
+      if (Number.isFinite(row.costUsd)) cost = row.costUsd;
+      sum.cost += cost;
+      known = known || cost > 0;
+      if (known) sum.known = true;
+      (row.harnesses || []).forEach(function (h) {
+        var sub = sum.harnesses[h.harness] || (sum.harnesses[h.harness] = werkTotals());
+        werkAdd(sub, h);
+      });
+      return { cost: cost, tok: tokens, known: known };
+    }
+
+    function werkShare(value, total) {
+      if (!total || value == null) return "—";
+      if (value > 0 && value < total * 0.001) return "<0.1%";
+      if (value < total && value > total * 0.9995) return ">99.9%";
+      return werkPct(value / total, 1);
+    }
+    function werkCostText(sum) { return sum.known ? werkUsd(sum.cost) : "—"; }
+    function werkHarnessRows(sum) {
+      return Object.keys(sum.harnesses).sort().map(function (id) {
+        var h = sum.harnesses[id], name = id === "pi" ? "Pi" : id === "werk" ? "Werk" : id;
+        return { id: id, l: name, v: werkCostText(h) + " (" + werkShare(h.known ? h.cost : null, sum.cost) +
+          ") · " + formatMatrixTokens(h.tok) + " " + t("keyTok") + " (" + werkShare(h.tok, sum.tok) + ")" };
+      });
+    }
+    function werkBucketHarnessRows(sum) {
+      return werkHarnessRows(sum).map(function (row) {
+        row.l += " · " + t("werkTip3hInc");
+        return row;
+      });
+    }
+    function werkSourceRows(sum) {
+      var rows = [];
+      TM_COST_SOURCES.forEach(function (id) {
+        var part = sum.sources[id];
+        if (part) rows.push({ id: id, l: tmDTr(id), v: werkUsd(part.usd) + " · " + formatMatrixTokens(part.tokens) + " " + t("keyTok") });
+      });
+      if (sum.legacyCost || sum.legacyTokens) rows.push({ id: "legacy", l: t("werkLegacy"),
+        v: (sum.legacyCost ? werkUsd(sum.legacyCost) : "—") + " · " + formatMatrixTokens(sum.legacyTokens) + " " + t("keyTok") });
+      if (sum.unpriced || (!sum.known && !sum.legacyTokens)) rows.push({ id: "unmatched", l: tmDTr("unmatched"),
+        v: formatMatrixTokens(sum.unpriced) + " " + t("keyTok") });
+      return rows;
+    }
+
     function buildWerkViewModel(now) {
       var orEntry = werkOpenRouterEntry(), woEntry = werkOpenAIEntry();
       var or = (orEntry && orEntry.openrouter) || null, wk = (woEntry && woEntry.werk) || null;
@@ -99,7 +180,7 @@
       var todayStartMs = todayMid.getTime(), wdFmt;
       try { wdFmt = new Intl.DateTimeFormat(locale(), { weekday: "short" }); }
       catch (_) { wdFmt = { format: function (dt) { return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][dt.getDay()]; } }; }
-      var days = [], curDay = new Date(windowStart), d, i, b, m;
+      var days = [], curDay = new Date(windowStart), i, b;
       curDay.setHours(0, 0, 0, 0);
       while (curDay.getTime() < windowEnd) {
         var nextDt = new Date(curDay.getFullYear(), curDay.getMonth(), curDay.getDate() + 1);
@@ -108,41 +189,40 @@
         if (vEnd > vStart) days.push({ m: curDay.getMonth() + 1, d: curDay.getDate(), wd: wdFmt.format(curDay), startMs: sMs, endMs: eMs, visStart: vStart, visEnd: vEnd, isToday: sMs === todayStartMs });
         curDay = nextDt;
       }
-      var D = days.length;
 
-      var rawModels = Object.create(null), rawList = [];
-      function ensureModel(id) {
-        if (!rawModels[id]) {
-          var pretty = werkPrettyModel(id);
-          rawModels[id] = { id: id, name: pretty, short: werkShortModel(pretty), cost: 0, tok: 0, bCost: new Array(56).fill(0), bTok: new Array(56).fill(0), dCost: new Array(D).fill(0), dTok: new Array(D).fill(0) };
-          rawList.push(rawModels[id]);
-        }
-        return rawModels[id];
-      }
-
+      var rawModels = new Map(), total = werkTotals(), windowCosts = new Array(56).fill(0);
       var mbRows = (wh && Array.isArray(wh.modelBuckets)) ? wh.modelBuckets : [];
-      var targetProvider = orEntry ? "openrouter" : "openai";
+      var targetProvider = orEntry || werkHasHistory() ? "openrouter" : "openai";
       for (i = 0; i < mbRows.length; i++) {
         var row = mbRows[i];
         if (!row || row.provider !== targetProvider) continue;
-        var bs = Number(row.bucketStart) || 0, cost = Number(row.costUsd) || 0;
-        var toks = (Number(row.inputTokens) || 0) + (Number(row.outputTokens) || 0);
-        if (cost <= 0 && toks <= 0) continue;
-        var bIdx = Math.floor((bs - windowStart) / bMs);
+        var bs = Number(row.bucketStart) || 0, bIdx = Math.floor((bs - windowStart) / bMs);
         if (bIdx < 0 || bIdx >= 56) continue;
-        var dIdx = -1;
-        for (var di = 0; di < D; di++) if (bs >= days[di].startMs && bs < days[di].endMs) { dIdx = di; break; }
-        var rec = ensureModel(row.model || "unknown");
-        rec.bCost[bIdx] += cost; rec.bTok[bIdx] += toks; rec.cost += cost; rec.tok += toks;
-        if (dIdx >= 0) { rec.dCost[dIdx] += cost; rec.dTok[dIdx] += toks; }
+        var dIdx = days.findIndex(function (day) { return bs >= day.startMs && bs < day.endMs; });
+        var id = row.model || "unknown", rec = rawModels.get(id);
+        if (!rec) {
+          rec = werkTotals();
+          rec.id = id;
+          rec.name = werkPrettyModel(id);
+          rec.short = werkShortModel(rec.name);
+          rec.rows = [];
+          rawModels.set(id, rec);
+        }
+        var part = werkAdd(rec, row);
+        rec.rows.push({ row: row, b: bIdx, d: dIdx, part: part });
+        werkAdd(total, row);
+        windowCosts[bIdx] += part.cost;
       }
-
-      if (!werkMetricUserSet) {
-        var rawCost = 0, rawTok = 0;
-        for (i = 0; i < rawList.length; i++) { rawCost += rawList[i].cost; rawTok += rawList[i].tok; }
-        werkMetric = (rawCost === 0 && rawTok > 0) ? "tok" : "cost";
-      }
-
+      if (!werkMetricUserSet) werkMetric = total.cost === 0 && total.tok > 0 ? "tok" : "cost";
+      var rawList = Array.from(rawModels.values());
+      var shortNames = new Set(), ambiguous = new Set();
+      rawList.forEach(function (rec) {
+        if (shortNames.has(rec.short)) ambiguous.add(rec.short);
+        shortNames.add(rec.short);
+      });
+      rawList.forEach(function (rec) {
+        if (ambiguous.has(rec.short)) rec.short = werkShortModel(rec.id);
+      });
       rawList.sort(function (a, c) {
         var va = werkMetric === "tok" ? a.tok : a.cost, vc = werkMetric === "tok" ? c.tok : c.cost;
         if (vc !== va) return vc - va;
@@ -151,42 +231,7 @@
         return a.id < c.id ? -1 : a.id > c.id ? 1 : 0;
       });
 
-      var models = [], cap = rawList.length <= 4 ? rawList.length : 4;
-      for (i = 0; i < cap; i++) models.push({ k: "m" + i, id: rawList[i].id, name: rawList[i].name, short: rawList[i].short, src: [rawList[i]] });
-      if (rawList.length > 4) models.push({ k: "m4", id: "__other__", name: t("werkOther"), short: t("werkOther"), src: rawList.slice(4) });
-      var M = models.length;
-      if (werkPinModel !== null && werkPinModel >= M) werkPinModel = null;
-      if (werkHoverModel !== null && werkHoverModel >= M) werkHoverModel = null;
-
-      var buckets = [], btok = [], btot = [], btokTot = [];
-      var perDay = [], dtok = [], dayCostTot = [], dayTokTot = [];
-      var mcost = new Array(M).fill(0), mtok = new Array(M).fill(0);
-      for (b = 0; b < 56; b++) {
-        var bc = new Array(M).fill(0), bt = new Array(M).fill(0);
-        for (m = 0; m < M; m++) {
-          for (var si = 0; si < models[m].src.length; si++) { bc[m] += models[m].src[si].bCost[b]; bt[m] += models[m].src[si].bTok[b]; }
-          mcost[m] += bc[m]; mtok[m] += bt[m];
-        }
-        buckets.push(bc); btok.push(bt);
-        btot.push(werkSum(bc)); btokTot.push(werkSum(bt));
-      }
-      for (d = 0; d < D; d++) {
-        var dc = new Array(M).fill(0), dtArr = new Array(M).fill(0);
-        for (m = 0; m < M; m++) {
-          for (var dsi = 0; dsi < models[m].src.length; dsi++) { dc[m] += models[m].src[dsi].dCost[d]; dtArr[m] += models[m].src[dsi].dTok[d]; }
-        }
-        perDay.push(dc); dtok.push(dtArr);
-        dayCostTot.push(werkSum(dc)); dayTokTot.push(werkSum(dtArr));
-      }
-
-      var cumCost = [new Array(M).fill(0)], cumTok = [new Array(M).fill(0)];
-      for (b = 0; b < 56; b++) {
-        var nextC = new Array(M), nextT = new Array(M);
-        for (m = 0; m < M; m++) { nextC[m] = cumCost[b][m] + buckets[b][m]; nextT[m] = cumTok[b][m] + btok[b][m]; }
-        cumCost.push(nextC); cumTok.push(nextT);
-      }
-
-      var weeklyCost = werkSum(btot), weeklyTok = werkSum(btokTot), avgDaily = weeklyCost > 0 ? weeklyCost / 7 : 0;
+      var weeklyCost = total.cost, weeklyTok = total.tok, avgDaily = weeklyCost / 7;
 
       var creditsRestricted = !!(or && or.creditsRestricted);
       var hasLiveBalance = !!(orEntry && or && typeof or.balance === "number" && Number.isFinite(or.balance) && !creditsRestricted);
@@ -219,7 +264,7 @@
           var obs = obsByB[b], hasObs = b < 55 && obs && typeof obs.balance === "number" && Number.isFinite(obs.balance);
           var endBal = hasObs ? obs.balance : bpts[b + 1];
           if (hasObs) bpts[b + 1] = obs.balance;
-          var balBeforeSpend = endBal + btot[b], tu = topupByB[b] || 0;
+          var balBeforeSpend = endBal + windowCosts[b], tu = topupByB[b] || 0;
           if (tu > 1e-6) {
             var before = Math.max(0, balBeforeSpend - tu);
             topups.push({ b: b, amt: tu, before: before, after: balBeforeSpend });
@@ -236,16 +281,68 @@
         paused: !!wk.planPaused, tokens: (Number(wk.totalInputTokens) || 0) + (Number(wk.totalOutputTokens) || 0), cost: Number(wk.totalCostUsd) || 0,
         models: (wk.models || []).map(function (r) { return [werkPrettyModel(r.model), (Number(r.inputTokens) || 0) + (Number(r.outputTokens) || 0), Number(r.costUsd) || 0]; })
       } : null;
-      var order = []; for (m = 0; m < M; m++) order.push(m);
       return {
-        orEntry: orEntry, woEntry: woEntry, or: or, oai: oai, hasOpenRouter: !!orEntry, hasLiveBalance: hasLiveBalance,
+        orEntry: orEntry, oai: oai, hasOpenRouter: targetProvider === "openrouter", hasLiveBalance: hasLiveBalance,
         creditsRestricted: creditsRestricted, keyRejected: !!(orEntry && orEntry.status === "key rejected"), keyPending: !!(orEntry && orEntry.pending),
         balance: balance, totalCredits: totalCredits, limitRemaining: limitRemaining, runway: runway, tone: tone,
-        windowStart: windowStart, windowEnd: windowEnd, bucketMs: bMs, days: days, models: models, order: order,
-        buckets: buckets, btok: btok, btot: btot, btokTot: btokTot, perDay: perDay, dtok: dtok,
-        dayCostTot: dayCostTot, dayTokTot: dayTokTot, cumCost: cumCost, cumTok: cumTok, mcost: mcost, mtok: mtok,
+        windowStart: windowStart, windowEnd: windowEnd, bucketMs: bMs, days: days, rawModels: rawModels, rawList: rawList, total: total,
         weeklyCost: weeklyCost, weeklyTok: weeklyTok, avgDaily: avgDaily, bpts: bpts, topups: topups, totalTopup7d: totalTopup7d
       };
+    }
+
+    // Project only the charts. The KPI, reconstructed balance and model table
+    // keep the complete window even when an individual Other member is selected.
+    function werkChartView(full) {
+      var selected = full.rawModels.get(werkFilter), list = selected ? [selected] : full.rawList;
+      var models = [], D = full.days.length;
+      var byBucket = Array.from({ length: 56 }, werkTotals), dayKnown = new Array(D).fill(false);
+      var cumKnown = [false];
+      function addModel(src, other) {
+        var first = src[0], summary = other ? werkTotals() : first;
+        var model = { k: "m" + models.length, name: other ? t("werkOther") : first.name,
+          short: other ? t("werkOther") : first.short, title: other ? t("werkOther") : first.id,
+          key: JSON.stringify([full.hasOpenRouter, other, src.map(function (r) { return r.id; }).sort()]),
+          summary: summary, firstKnown: Infinity, known: new Array(56).fill(false),
+          bCost: new Array(56).fill(0), bTok: new Array(56).fill(0), dCost: new Array(D).fill(0), dTok: new Array(D).fill(0) };
+        src.forEach(function (rec) {
+          rec.rows.forEach(function (item) {
+            var b = item.b, d = item.d, row = item.row, part = item.part;
+            werkAdd(byBucket[b], row);
+            if (other) werkAdd(summary, row);
+            model.bCost[b] += part.cost; model.bTok[b] += part.tok;
+            if (d >= 0) { model.dCost[d] += part.cost; model.dTok[d] += part.tok; }
+            if (part.known) {
+              model.known[b] = true;
+              model.firstKnown = Math.min(model.firstKnown, b);
+              if (d >= 0) dayKnown[d] = true;
+            }
+          });
+        });
+        models.push(model);
+      }
+      list.slice(0, 4).forEach(function (rec) { addModel([rec], false); });
+      if (list.length > 4) addModel(list.slice(4), true);
+      function series(key, count) {
+        return Array.from({ length: count }, function (_, index) {
+          return models.map(function (model) { return model[key][index]; });
+        });
+      }
+      var buckets = series("bCost", 56), btok = series("bTok", 56);
+      var perDay = series("dCost", D), dtok = series("dTok", D);
+      var cumCost = [new Array(models.length).fill(0)], cumTok = [new Array(models.length).fill(0)];
+      for (var b = 0; b < 56; b++) {
+        cumKnown.push(cumKnown[b] || byBucket[b].known);
+        cumCost.push(buckets[b].map(function (v, m) { return cumCost[b][m] + v; }));
+        cumTok.push(btok[b].map(function (v, m) { return cumTok[b][m] + v; }));
+      }
+      return Object.assign({}, full, {
+        chartTotal: selected || full.total, models: models, order: models.map(function (_, index) { return index; }),
+        byBucket: byBucket, dayKnown: dayKnown, cumKnown: cumKnown,
+        buckets: buckets, btok: btok, btot: buckets.map(werkSum), btokTot: btok.map(werkSum),
+        perDay: perDay, dtok: dtok, dayCostTot: perDay.map(werkSum), dayTokTot: dtok.map(werkSum),
+        cumCost: cumCost, cumTok: cumTok, mcost: cumCost[56], mtok: cumTok[56],
+        weeklyCost: (selected || full.total).cost, weeklyTok: (selected || full.total).tok
+      });
     }
 
     function werkRunwayText(sc) {
@@ -343,8 +440,8 @@
       var seg = el("div", cls);
       seg.setAttribute("role", "tablist"); seg.setAttribute("aria-label", ariaLabel);
       items.forEach(function (cfg) {
-        var on = activeVal === cfg[0], b = el("button", btnCls + (on ? " is-on" : ""), t(cfg[1]));
-        b.type = "button"; b.setAttribute("role", "tab"); b.setAttribute(attrName, cfg[0]); b.setAttribute("aria-selected", String(on));
+        var on = activeVal === cfg[0], b = el("button", btnCls + " up-w-focus" + (on ? " is-on" : ""), t(cfg[1]));
+        b.type = "button"; b.setAttribute("role", "tab"); b.setAttribute(attrName, cfg[0]); b.setAttribute("data-werk-focus", attrName + cfg[0]); b.setAttribute("aria-selected", String(on));
         b.addEventListener("click", function (ev) { if (ev && ev.stopPropagation) ev.stopPropagation(); onPick(cfg[0]); });
         seg.appendChild(b);
       });
@@ -358,6 +455,21 @@
       var s0 = p(r1, a0), e0 = p(r1, a1), s1 = p(r0, a1), e1 = p(r0, a0);
       return "M" + f(s0[0]) + " " + f(s0[1]) + "A" + r1 + " " + r1 + " 0 " + large + " 1 " + f(e0[0]) + " " + f(e0[1]) +
         "L" + f(s1[0]) + " " + f(s1[1]) + "A" + r0 + " " + r0 + " 0 " + large + " 0 " + f(e1[0]) + " " + f(e1[1]) + "Z";
+    }
+
+    function werkModelValue(model) {
+      return werkMetric === "cost" ? werkCostText(model.summary) : werkTok(model.summary.tok);
+    }
+    function werkModelShare(model, total) {
+      return werkShare(werkMetric === "tok" ? model.summary.tok : model.summary.known ? model.summary.cost : null, total);
+    }
+    function werkModelTitle(model) {
+      return [t("werkChipHint", model.title)].concat(werkHarnessRows(model.summary), werkSourceRows(model.summary))
+        .map(function (r) { return typeof r === "string" ? r : r.l + " " + r.v; }).join("\n");
+    }
+    function werkEmptyLabel(sc) {
+      if (!sc.models.length) return t("werkNoSpend");
+      return werkMetric === "tok" ? t("colTokens") + " 0" : t("colCost") + " " + werkCostText(sc.chartTotal);
     }
 
     function buildWerkDonut(sc, vals, tipEl, panelEl, onHover, onPin) {
@@ -379,11 +491,10 @@
         p.addEventListener("pointerenter", function (ev) {
           var pr = panelEl.getBoundingClientRect ? panelEl.getBoundingClientRect() : null;
           onHover(idx);
-          var v = vals[idx];
-          fillWerkTip(tipEl, M.name, [
-            { mk: M.k, l: werkMetric === "cost" ? t("colCost") : t("colTokens"), v: werkMetric === "cost" ? werkUsd(v) : werkTok(v) },
-            { l: t("werkDonutShare"), v: werkPct(tot > 0 ? v / tot : 0, 1) }
-          ]);
+          fillWerkTip(tipEl, M.title, [
+            { mk: M.k, l: werkMetric === "cost" ? t("colCost") : t("colTokens"), v: werkModelValue(M) },
+            { l: t("werkDonutShare"), v: werkModelShare(M, tot) }
+          ].concat(werkHarnessRows(M.summary), werkSourceRows(M.summary)));
           var cw = (pr && pr.width) || panelEl.clientWidth || 260, ch = (pr && pr.height) || panelEl.clientHeight || 220;
           positionWerkTip(tipEl, cw, ch, (ev && pr && pr.width) ? (ev.clientX - pr.left) : cw / 2, (ev && pr && pr.height) ? (ev.clientY - pr.top) : 60);
         });
@@ -397,7 +508,12 @@
       svg.appendChild(t1); svg.appendChild(t2);
       return {
         svg: svg,
-        center: function (a, b) { t1.textContent = a; t2.textContent = b; },
+        center: function (a, b) {
+          t1.textContent = a;
+          t2.textContent = b;
+          t1.style.fontSize = Math.min(9, 90 / a.length) + "px";
+          t2.style.fontSize = Math.min(13.5, 94 / b.length) + "px";
+        },
         setHi: function (k) {
           paths.forEach(function (p, idx) { toggleCls(p, "is-dim", k !== null && idx !== k); toggleCls(p, "is-hi", k !== null && idx === k); });
         }
@@ -460,7 +576,7 @@
       var hasBars = sc.models.length > 0 && (werkMetric === "cost" ? sc.weeklyCost > 0 : sc.weeklyTok > 0);
       var hasCurve = sc.hasLiveBalance && Array.isArray(sc.bpts);
       if (!hasBars && !hasCurve) {
-        bodyEl.appendChild(el("div", "up-w-empty", t("werkNoSpend")));
+        bodyEl.appendChild(el("div", "up-w-empty", werkEmptyLabel(sc)));
         return { applyModelHi: function () {} };
       }
       var W = Math.max(240, Math.round(bodyEl.clientWidth || 340)), H = W < 360 ? 188 : 182;
@@ -589,21 +705,22 @@
           anchorY = yCss;
           rows.push({ l: t("werkTipBal"), v: werkUsd(balVal) });
         }
-        rows.push({ l: t("werkTip3hSpend"), v: werkMetric === "cost" ? ("\u2212" + werkUsd(sc.btot[b])) : werkTok(sc.btokTot[b]), c: (werkMetric === "cost" ? sc.btot[b] : sc.btokTot[b]) > 0 ? "neg" : "" });
+        rows.push({ l: t("werkTip3hSpend"), v: werkMetric === "cost" ? (sc.byBucket[b].known ? "\u2212" + werkUsd(sc.btot[b]) : "—") : werkTok(sc.btokTot[b]), c: (werkMetric === "cost" ? sc.btot[b] : sc.btokTot[b]) > 0 ? "neg" : "" });
         sc.topups.forEach(function (tu) { if (tu.b === b) rows.push({ l: t("werkTipTopup"), v: "+" + werkUsd(tu.amt, 0), c: "pos" }); });
         var modelRows = [];
         sc.order.forEach(function (m) {
           var v = werkMetric === "cost" ? sc.buckets[b][m] : sc.btok[b][m];
-          if (v > 0) modelRows.push({ mk: sc.models[m].k, l: sc.models[m].short, v: werkMetric === "cost" ? werkUsd(v) : werkTok(v) });
+          if (v > 0 || (werkMetric === "cost" && sc.models[m].known[b])) modelRows.push({ mk: sc.models[m].k, l: sc.models[m].short, v: werkMetric === "cost" ? werkUsd(v) : werkTok(v) });
         });
         if (modelRows.length) { rows.push({ div: true }); rows = rows.concat(modelRows); }
         var bTs = sc.windowStart + b * sc.bucketMs, foot = "";
         for (var di = 0; di < sc.days.length; di++) {
           if (bTs >= sc.days[di].startMs && bTs < sc.days[di].endMs) {
-            foot = t("werkTipDayTotal", sc.days[di].m + "/" + sc.days[di].d + " " + sc.days[di].wd, werkMetric === "cost" ? werkUsd(sc.dayCostTot[di]) : werkTok(sc.dayTokTot[di]));
+            foot = t("werkTipDayTotal", sc.days[di].m + "/" + sc.days[di].d + " " + sc.days[di].wd, werkMetric === "cost" ? (sc.dayKnown[di] ? werkUsd(sc.dayCostTot[di]) : "—") : werkTok(sc.dayTokTot[di]));
             break;
           }
         }
+        rows = rows.concat(werkBucketHarnessRows(sc.byBucket[b]));
         fillWerkTip(tipEl, werkBucketLabel(sc, b) + (b === 55 ? " · " + t("now") : ""), rows, foot);
         var cw = (panelRect && panelRect.width) || sw, ch = (panelRect && panelRect.height) || (sh + 36);
         var offX = (stageRect && panelRect) ? (stageRect.left - panelRect.left) : 0;
@@ -627,7 +744,7 @@
       var cumSeries = werkMetric === "cost" ? sc.cumCost : sc.cumTok;
       var finalTotal = sc.models.length ? werkSum(cumSeries[56]) : 0;
       if (!sc.models.length || finalTotal <= 0) {
-        bodyEl.appendChild(el("div", "up-w-empty", t("werkNoSpend")));
+        bodyEl.appendChild(el("div", "up-w-empty", werkEmptyLabel(sc)));
         return { applyModelHi: function () {} };
       }
       var W = Math.max(240, Math.round(bodyEl.clientWidth || 560)), H = W < 440 ? 190 : 182;
@@ -711,14 +828,17 @@
           sDots[uk].style.transform = "translate3d(" + xCss.toFixed(1) + "px, " + (Y(u.vals[idx]) * scaleY).toFixed(1) + "px, 0)";
         });
         var rows = [
-          { l: t("werkTipCumTotal"), v: fmtV(cumTotAt, false) },
-          { l: t("werkTip3hInc"), v: "+" + fmtV(burstAt, false), c: burstAt > 0 ? "pos" : "" },
+          { l: t("werkTipCumTotal"), v: werkMetric === "cost" && !sc.cumKnown[b + 1] ? "—" : fmtV(cumTotAt, false) },
+          { l: t("werkTip3hInc"), v: werkMetric === "cost" && !sc.byBucket[b].known ? "—" : "+" + fmtV(burstAt, false), c: burstAt > 0 ? "pos" : "" },
           { div: true }
         ];
         sc.order.forEach(function (m) {
           var mv = cumSeries[idx][m], mb = werkMetric === "cost" ? sc.buckets[b][m] : sc.btok[b][m];
-          rows.push({ mk: sc.models[m].k, l: sc.models[m].short + " (" + (cumTotAt > 0 ? werkPct(mv / cumTotAt) : "0%") + ")", v: fmtV(mv, false) + (mb > 0 ? " (+" + fmtV(mb, false) + ")" : "") });
+          var known = werkMetric === "tok" || sc.models[m].firstKnown <= b;
+          rows.push({ mk: sc.models[m].k, l: sc.models[m].short + " (" + werkShare(known ? mv : null, cumTotAt) + ")",
+            v: known ? fmtV(mv, false) + (mb > 0 ? " (+" + fmtV(mb, false) + ")" : "") : "—" });
         });
+        rows = rows.concat(werkBucketHarnessRows(sc.byBucket[b]));
         fillWerkTip(tipEl, werkBucketLabel(sc, b) + (b === 55 ? " · " + t("now") : ""), rows);
         var cw = (panelRect && panelRect.width) || sw, ch = (panelRect && panelRect.height) || (sh + 52);
         var offX = (stageRect && panelRect) ? (stageRect.left - panelRect.left) : 0;
@@ -768,12 +888,91 @@
       if (typeof werkPendingDraw === "function") { var fn = werkPendingDraw; werkPendingDraw = null; fn(); }
     }
 
+    function buildWerkTable(root, chartRoot, sc) {
+      var buttons = new Map(), formatUSD = tmCostFormatter();
+      var filter = el("div", "up-w-filter"), label = filter.appendChild(el("b"));
+      var clear = filter.appendChild(tmButton("up-w-ghost up-w-clear up-w-focus", t("werkClearFilter"), function (ev) {
+        if (ev && ev.stopPropagation) ev.stopPropagation();
+        choose(null);
+      }));
+      clear.setAttribute("data-werk-focus", "clear");
+      root.appendChild(filter);
+      root.appendChild(chartRoot);
+      function syncFilter() {
+        filter.hidden = werkFilter === null;
+        label.textContent = werkFilter || "";
+        if (werkFilter !== null) buttons.get(werkFilter).setAttribute("aria-pressed", "true");
+      }
+      function choose(id) {
+        var old = buttons.get(werkFilter);
+        if (old) old.setAttribute("aria-pressed", "false");
+        werkFilter = werkFilter === id ? null : id;
+        werkPinKey = null;
+        syncFilter();
+        drawWerkCharts(chartRoot, sc, false);
+        (buttons.get(werkFilter) || old).focus({ preventScroll: true });
+        place();
+      }
+      var table = root.appendChild(el("table", "up-w-models"));
+      var caption = table.appendChild(el("caption", "", t("werkModels")));
+      caption.appendChild(el("small", "", t("werkHarnessShare")));
+      var head = table.appendChild(el("thead")).appendChild(el("tr"));
+      var metric = werkMetric === "cost" ? t("colCost") : t("colTokens");
+      [t("tmColModel"), t("colCost"), t("colTokens"), t("werkRequests"), metric + " · " + tmDTr("share")].forEach(function (name) {
+        head.appendChild(el("th", "", name)).setAttribute("scope", "col");
+      });
+      function addRow(sum, total) {
+        var group = table.appendChild(el(total ? "tfoot" : "tbody", total ? "up-w-total" : "up-w-model"));
+        var tr = group.appendChild(el("tr", "up-w-values"));
+        var th = tr.appendChild(el("th"));
+        th.setAttribute("scope", "row");
+        if (total) th.textContent = t("werkDonutTotal");
+        else {
+          function select(ev) {
+            if (ev && ev.stopPropagation) ev.stopPropagation();
+            choose(sum.id);
+          }
+          var button = th.appendChild(tmButton("up-w-select up-w-focus", sum.id, select));
+          button.setAttribute("data-model", sum.id);
+          button.setAttribute("data-werk-focus", "model:" + sum.id);
+          button.setAttribute("aria-pressed", "false");
+          button.setAttribute("aria-label", t("werkFilterModel", sum.id));
+          buttons.set(sum.id, button);
+          group.setAttribute("data-model", sum.id);
+          group.addEventListener("click", select);
+        }
+        tr.appendChild(el("td", "up-w-cost", werkCostText(sum))).title = sum.known ? formatUSD(sum.cost, true) : "—";
+        tr.appendChild(el("td", "up-w-tokens", formatMatrixTokens(sum.tok))).title = tmExactTitle(sum.tok);
+        tr.appendChild(el("td", "up-w-requests", tmExactTitle(sum.requests)));
+        var share = werkMetric === "cost" ? werkShare(sum.known ? sum.cost : null, sc.total.cost) : werkShare(sum.tok, sc.total.tok);
+        tr.appendChild(el("td", "up-w-share", share));
+        var detail = group.appendChild(el("tr")).appendChild(el("td", "up-w-detail"));
+        detail.setAttribute("colspan", "5");
+        function appendRows(kind, rows) {
+          if (!rows.length) return;
+          var line = detail.appendChild(el("div", kind === "harness" ? "up-w-harnesses" : "up-w-sources"));
+          rows.forEach(function (row) {
+            var span = line.appendChild(el("span", "", row.l + " "));
+            span.setAttribute("data-" + kind, row.id);
+            span.appendChild(el("b", "", row.v));
+          });
+        }
+        appendRows("harness", werkHarnessRows(sum));
+        appendRows("source", werkSourceRows(sum));
+      }
+      sc.rawList.forEach(function (rec) { addRow(rec, false); });
+      addRow(sc.total, true);
+      syncFilter();
+    }
+
     function drawGroup2(now, deferCharts) {
       if (!popover) return;
       cancelWerkRaf();
       werkPendingDraw = null;
       var g = popover.querySelector(".up-grp2");
       if (!g) return;
+      var focused = doc.activeElement;
+      var focusId = getAttr(focused, "data-werk-focus");
       g.textContent = "";
 
       var hd = el("div", "up-grp-h");
@@ -785,9 +984,8 @@
       if (!hasGroup2Data()) { g.appendChild(buildWerkPlaceholder()); return; }
 
       var sc = buildWerkViewModel(now || Date.now()), root = el("div", "up-w-root");
-      var activeChart = null, syncHiFn = null;
-      function effModel() { return werkHoverModel !== null ? werkHoverModel : werkPinModel; }
 
+      if (!sc.hasOpenRouter || !sc.rawModels.has(werkFilter)) werkFilter = null;
       // Low-balance alert banner (dynamic warn vs fail)
       if (sc.hasLiveBalance && (sc.tone === "warn" || sc.tone === "fail")) {
         var ab = el("div", "up-w-banner " + sc.tone);
@@ -812,12 +1010,13 @@
         else if (sc.keyRejected) kpi.appendChild(el("span", "up-pill fail sm", t("keyRejected")));
         else if (sc.keyPending) kpi.appendChild(el("span", "up-pill sm", t("pending")));
         else if (sc.creditsRestricted) kpi.appendChild(el("span", "up-pill warn sm", t("werkCreditsRestricted")));
-        else kpi.appendChild(el("span", "up-pill sm", t("unavailable")));
-        if (sc.weeklyCost > 0) kpi.appendChild(el("span", "up-w-delta", t("werk7dSpend", werkUsd(sc.weeklyCost))));
+        else kpi.appendChild(el("span", "up-pill sm", t("werkTipBal") + " —"));
+        if (sc.total.known) kpi.appendChild(el("span", "up-w-delta", t("werk7dSpend", werkUsd(sc.weeklyCost)) +
+          (sc.total.unpriced ? " · " + tmDTr("partial") : "")));
         if (sc.totalTopup7d > 0) kpi.appendChild(el("span", "up-pill sm ok", t("werkTopupBadge", werkUsd(sc.totalTopup7d, 0))));
         if (sc.hasLiveBalance && sc.runway !== null) kpi.appendChild(el("span", "up-w-rw" + (sc.tone !== "ok" ? " " + sc.tone : ""), t("werkRunway", werkUsd(sc.avgDaily), werkRunwayText(sc))));
         kpi.appendChild(el("span", "up-rsp"));
-        if (!sc.keyRejected && !sc.keyPending) kpi.appendChild(el("span", "up-pill sm", sc.limitRemaining === null ? t("werkNoLimit") : t("werkLimitRem", werkUsd(sc.limitRemaining))));
+        if (sc.orEntry && !sc.keyRejected && !sc.keyPending) kpi.appendChild(el("span", "up-pill sm", sc.limitRemaining === null ? t("werkNoLimit") : t("werkLimitRem", werkUsd(sc.limitRemaining))));
       } else if (sc.oai) {
         var woB = el("span", "up-w-hb", "WO"); woB.setAttribute("data-k", "wo"); kpi.appendChild(woB);
         kpi.appendChild(el("span", "up-w-oai-hd", t("werkOpenai")));
@@ -881,6 +1080,42 @@
       }
       root.appendChild(topCard);
 
+      var chartRoot = el("div", "up-w-chart");
+      if (sc.hasOpenRouter && sc.rawList.length) buildWerkTable(root, chartRoot, sc);
+      else root.appendChild(chartRoot);
+
+      // 4. Bottom Footer
+      var foot = el("div", "up-w-foot"), kbBtn = el("button", "up-w-ghost up-w-focus", t("werkManageKey"));
+      kbBtn.type = "button"; kbBtn.setAttribute("data-werk-focus", "manage");
+      kbBtn.addEventListener("click", function (ev) { if (ev && ev.stopPropagation) ev.stopPropagation(); openAccountSettings(kbBtn); });
+      foot.appendChild(el("span", "", t("werkFootSummary")));
+      foot.appendChild(el("span", "up-rsp"));
+      foot.appendChild(kbBtn);
+      root.appendChild(foot);
+      g.appendChild(root);
+      drawWerkCharts(chartRoot, sc, deferCharts);
+      if (focusId) {
+        var target = queryAll(root, "up-w-focus").find(function (button) {
+          return getAttr(button, "data-werk-focus") === focusId;
+        });
+        (target || root.querySelector(".up-w-tab")).focus({ preventScroll: true });
+      }
+    }
+
+    function drawWerkCharts(root, full, deferCharts) {
+      cancelWerkRaf();
+      werkPendingDraw = null;
+      werkHoverModel = null;
+      root.textContent = "";
+      var sc = werkChartView(full), activeChart = null, syncHiFn = null;
+      var werkPinModel = sc.models.findIndex(function (model) { return model.key === werkPinKey; });
+      if (werkPinModel < 0) werkPinModel = werkPinKey = null;
+      function effModel() { return werkHoverModel !== null ? werkHoverModel : werkPinModel; }
+      function pin(idx) {
+        werkPinModel = werkPinModel === idx ? null : idx;
+        werkPinKey = werkPinModel === null ? null : sc.models[idx].key;
+        syncHiFn();
+      }
       // 3. Tab Page Content
       var vals = sc.models.map(function (_, i) { return werkMetric === "cost" ? sc.mcost[i] : sc.mtok[i]; }), totVals = werkSum(vals);
       if (werkTab === "tab1") {
@@ -911,24 +1146,26 @@
         if (sc.models.length > 0 && totVals > 0) {
           donut = buildWerkDonut(sc, vals, rightTip, rightPanel,
             function (idx) { werkHoverModel = idx; if (syncHiFn) syncHiFn(); },
-            function (idx) { werkPinModel = werkPinModel === idx ? null : idx; if (syncHiFn) syncHiFn(); }
+            pin
           );
           dwrap.appendChild(donut.svg);
           var lg = el("div", "up-w-lg");
           sc.order.forEach(function (i) {
-            var r = el("button", "up-w-lr"); r.type = "button"; r.setAttribute("data-m", i);
+            var r = el("button", "up-w-lr up-w-focus"); r.type = "button"; r.setAttribute("data-m", i);
             var dot = el("i", "up-w-mdot"); dot.style.background = "var(--" + sc.models[i].k + ")";
+            r.setAttribute("data-werk-focus", sc.models[i].key);
+            r.title = werkModelTitle(sc.models[i]);
             r.appendChild(dot); r.appendChild(el("span", "n", sc.models[i].short));
-            r.appendChild(el("span", "v", werkMetric === "cost" ? werkUsd(vals[i]) : werkTok(vals[i])));
-            r.appendChild(el("span", "p", werkPct(totVals > 0 ? vals[i] / totVals : 0)));
+            r.appendChild(el("span", "v", werkModelValue(sc.models[i])));
+            r.appendChild(el("span", "p", werkModelShare(sc.models[i], totVals)));
             r.addEventListener("pointerenter", function () { werkHoverModel = i; if (syncHiFn) syncHiFn(); });
             r.addEventListener("pointerleave", function () { werkHoverModel = null; if (syncHiFn) syncHiFn(); });
-            r.addEventListener("click", function (ev) { if (ev && ev.stopPropagation) ev.stopPropagation(); werkPinModel = werkPinModel === i ? null : i; if (syncHiFn) syncHiFn(); });
+            r.addEventListener("click", function (ev) { if (ev && ev.stopPropagation) ev.stopPropagation(); pin(i); });
             lg.appendChild(r); legRows.push({ i: i, el: r });
           });
           dwrap.appendChild(lg);
         } else {
-          dwrap.appendChild(el("div", "up-w-empty", t("werkNoSpend")));
+          dwrap.appendChild(el("div", "up-w-empty", werkEmptyLabel(sc)));
         }
         rightPanel.appendChild(dwrap); rightPanel.appendChild(rightTip);
         grid.appendChild(leftPanel); grid.appendChild(rightPanel); root.appendChild(grid);
@@ -938,14 +1175,14 @@
           if (donut) {
             donut.setHi(k);
             if (k === null) donut.center(t("werkDonutTotal"), werkMetric === "cost" ? werkUsd(sc.weeklyCost) : werkTok(sc.weeklyTok));
-            else donut.center(sc.models[k].short, werkMetric === "cost" ? werkUsd(vals[k]) : werkTok(vals[k]));
+            else donut.center(sc.models[k].short, werkModelValue(sc.models[k]));
           }
-          legRows.forEach(function (r) { toggleCls(r.el, "is-hi", k === r.i); toggleCls(r.el, "is-pin", werkPinModel === r.i); toggleCls(r.el, "is-dim", k !== null && k !== r.i); });
+          legRows.forEach(function (r) { r.el.setAttribute("aria-pressed", String(werkPinModel === r.i)); toggleCls(r.el, "is-hi", k === r.i); toggleCls(r.el, "is-pin", werkPinModel === r.i); toggleCls(r.el, "is-dim", k !== null && k !== r.i); });
           if (activeChart) activeChart.applyModelHi(k);
         };
         var paintTab1 = function () { activeChart = renderWerkTab1Chart(leftBody, leftPanel, leftTip, sc); syncHiFn(); };
         if (deferCharts) werkPendingDraw = paintTab1;
-        else { g.appendChild(root); paintTab1(); }
+        else paintTab1();
       } else {
         var panel = el("div", "up-w-cpanel"), pTip = el("div", "up-w-tip"), ph = el("div", "up-w-cp-h"), pBody = el("div", "up-w-cp-body");
         pTip.hidden = true;
@@ -956,15 +1193,16 @@
         if (sc.models.length > 0 && totVals > 0) {
           var chipWrap = el("div", "up-w-fchips");
           sc.order.forEach(function (i) {
-            var c = el("button", "up-w-fchip"); c.type = "button"; c.setAttribute("data-m", i); c.setAttribute("aria-pressed", String(werkPinModel === i));
+            var c = el("button", "up-w-fchip up-w-focus"); c.type = "button"; c.setAttribute("data-m", i); c.setAttribute("aria-pressed", String(werkPinModel === i));
             var dot = el("i", "up-w-mdot"); dot.style.background = "var(--" + sc.models[i].k + ")";
             c.appendChild(dot); c.appendChild(el("span", "n", sc.models[i].short));
-            c.appendChild(el("span", "v", werkMetric === "cost" ? werkUsd(vals[i]) : werkTok(vals[i])));
-            c.appendChild(el("span", "pct", werkPct(totVals > 0 ? vals[i] / totVals : 0)));
-            c.title = t("werkChipHint", sc.models[i].name);
+            c.appendChild(el("span", "v", werkModelValue(sc.models[i])));
+            c.appendChild(el("span", "pct", werkModelShare(sc.models[i], totVals)));
+            c.setAttribute("data-werk-focus", sc.models[i].key);
+            c.title = werkModelTitle(sc.models[i]);
             c.addEventListener("pointerenter", function () { werkHoverModel = i; if (syncHiFn) syncHiFn(); });
             c.addEventListener("pointerleave", function () { werkHoverModel = null; if (syncHiFn) syncHiFn(); });
-            c.addEventListener("click", function (ev) { if (ev && ev.stopPropagation) ev.stopPropagation(); werkPinModel = werkPinModel === i ? null : i; if (syncHiFn) syncHiFn(); });
+            c.addEventListener("click", function (ev) { if (ev && ev.stopPropagation) ev.stopPropagation(); pin(i); });
             chipWrap.appendChild(c); chips.push({ i: i, el: c });
           });
           panel.appendChild(chipWrap);
@@ -978,16 +1216,7 @@
         };
         var paintTab2 = function () { activeChart = renderWerkTab2Chart(pBody, panel, pTip, sc); syncHiFn(); };
         if (deferCharts) werkPendingDraw = paintTab2;
-        else { g.appendChild(root); paintTab2(); }
+        else paintTab2();
       }
 
-      // 4. Bottom Footer
-      var foot = el("div", "up-w-foot"), kbBtn = el("button", "up-w-ghost", t("werkManageKey"));
-      kbBtn.type = "button";
-      kbBtn.addEventListener("click", function (ev) { if (ev && ev.stopPropagation) ev.stopPropagation(); openAccountSettings(kbBtn); });
-      foot.appendChild(el("span", "", t("werkFootSummary")));
-      foot.appendChild(el("span", "up-rsp"));
-      foot.appendChild(kbBtn);
-      root.appendChild(foot);
-      if (!root.parentNode) g.appendChild(root);
     }
