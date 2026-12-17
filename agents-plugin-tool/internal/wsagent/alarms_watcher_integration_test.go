@@ -71,6 +71,9 @@ func newAlarmWatcherIntegration(t *testing.T, nativeCompaction bool) *alarmWatch
 	if _, err := wsconfig.SetGlobalAgentsTierForHarness(h.opts.Config, "small", "", "claude-small", BackendClaude, "high"); err != nil {
 		t.Fatalf("configure small child tier: %v", err)
 	}
+	if wsconfig.UserMessagePreRouterEnabled(h.opts.Config) {
+		t.Fatal("pre-router default must be off")
+	}
 
 	got := &reports{}
 	f := &alarmWatcherIntegration{t: t, h: h, got: got, store: store, pool: newFakeSupervisorPool(), clock: clock}
@@ -202,7 +205,7 @@ func (f *alarmWatcherIntegration) arm(id string) wsalarm.Alarm {
 func (f *alarmWatcherIntegration) scriptEmptyStage1(n int) {
 	f.t.Helper()
 	for i := 0; i < n; i++ {
-		f.pool.script("claude-small", supervisorPoolReply{text: `{"suspected":[]}`})
+		f.pool.script("haiku", supervisorPoolReply{text: `{"suspected":[]}`})
 	}
 }
 
@@ -310,8 +313,12 @@ func TestAlarmWatcherIntegration(t *testing.T) {
 			t.Fatalf("stale timers started %d stage1 calls", got)
 		}
 		f.fireTimer(4)
-		if got := len(f.pool.requests()); got != 1 {
-			t.Fatalf("stage1 calls = %d, want 1", got)
+		reqs := f.pool.requests()
+		if len(reqs) != 1 {
+			t.Fatalf("stage1 calls = %d, want 1", len(reqs))
+		}
+		if req := reqs[0]; req.Acquire.Model != "haiku" || req.Acquire.Effort != "low" || req.Attribution.Tier != "tiny" {
+			t.Fatalf("stage1 request = %+v, want tiny default haiku/low attributed to tiny", req)
 		}
 	})
 
