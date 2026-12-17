@@ -614,13 +614,21 @@ func (c *conv) beginTurn(quiet bool) {
 	c.onIdleCompactionTurnBegin()
 	c.stopIdle()
 	c.stopBgGrace()
+	// A harness start is visible before apply and the task checkpoint.
+	// Bridge that interval only for a turn that will open a parent result.
+	opensTask := !quiet && !c.compactCommand && !c.compactInternalTurn &&
+		c.rec.Parent != nil && (!c.rec.TurnOpen || c.rec.TurnStartedAt == 0)
 	c.setStatus(func() {
 		c.turn = true
+		c.pendingDuringTurn = opensTask || c.holding
+		c.holding, c.holdingShell = false, false
 		if !quiet {
 			c.lastErr = ""
 		}
 	})
-	c.refreshHolding()
+	if !opensTask {
+		c.refreshHolding()
+	}
 	c.apply(wslive.Event{Kind: wslive.KindTurnStart}, quiet)
 	c.replayAbort = nil
 	if c.replaying && c.replayTurnReason == wslive.TurnAborted {
@@ -641,15 +649,14 @@ func (c *conv) beginTurn(quiet bool) {
 		c.turnDaemonInternal = c.turnDaemonInternal || c.compactInternalTurn || c.compactCommand || c.compacting
 		c.notifyLeadBusy()
 		// There is no newly drained input, so the turn keeps the last mark.
-		if !c.compactCommand && !c.compactInternalTurn {
-			if c.rec.Parent != nil && (!c.rec.TurnOpen || c.rec.TurnStartedAt == 0) {
-				c.update(func(rec *Record) {
-					if !rec.TurnOpen || rec.TurnStartedAt == 0 {
-						rec.TurnStartSeq = c.seq
-					}
-					rec.TurnOpen = true
-				})
-			}
+		if opensTask {
+			c.update(func(rec *Record) {
+				if !rec.TurnOpen || rec.TurnStartedAt == 0 {
+					rec.TurnStartSeq = c.seq
+				}
+				rec.TurnOpen = true
+				c.pendingDuringTurn = false
+			})
 		}
 		c.started()
 	}

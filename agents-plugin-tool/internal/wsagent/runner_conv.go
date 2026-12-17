@@ -283,12 +283,13 @@ type conv struct {
 	// (Compacting, Compactions, CompactOrigin) under mu, as the loop-owned
 	// fields above are not readable there.
 	cmpActive     bool
+	cmpWillResume bool   // under mu for parent scans, including requests queued mid-turn
 	cmpGeneration uint64 // advances even when a queued compaction fails before completion
 	cmpCount      int
 	cmpWarn       int
 	cmpLast       string
 
-	// A nudge and any requested post-compaction continuation have no parent result.
+	// A nudge has no parent result. Its continuation opens a normal task.
 	compactNudge                               compactionNudge
 	compactInternalTurn, compactResumeInternal bool
 
@@ -740,9 +741,12 @@ type conv struct {
 	// steerAnswers how many it answered.
 	holding      bool
 	holdingShell bool // protected by mu, refreshed by the loop
-	steered      []steeredReport
-	steerSeq     int
-	steerAnswers int
+	// The loop publishes pending work hidden by a running internal turn and
+	// bridges a harness start until TurnOpen is published. Under mu.
+	pendingDuringTurn bool
+	steered           []steeredReport
+	steerSeq          int
+	steerAnswers      int
 
 	// Summary route/state caches and an in-flight rotation are loop-owned.
 	summaryCache       compactionSummaryCache
