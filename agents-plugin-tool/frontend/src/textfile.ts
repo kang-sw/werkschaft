@@ -17,6 +17,7 @@ export {
   type DroppedFile,
   type ParsedBinFile,
 } from "./lib/binfile.ts";
+export { renumberDraftMarkers } from "./lib/draft-markers.ts";
 export { TEXTFILE_BLOCK_RESERVE, TEXTFILE_NAME_MAX_BYTES };
 
 export const TEXTFILE_INLINE_CAP_BYTES = 64 * 1024;

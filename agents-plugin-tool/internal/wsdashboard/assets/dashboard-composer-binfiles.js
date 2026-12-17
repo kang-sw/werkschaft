@@ -377,40 +377,10 @@
     binFiles.sort(function (a, b) { return a.n - b.n; });
   }
 
-  // Compute every changed span in the original text. In particular, a
-  // prefix ending inside a tag is not sufficient to decide its opacity.
   function renumberDraftMarkers(d, pattern, replace) {
-    var old = d.text || "", changes = [], ranges = d.capsules || [], i = 0;
-    var text = window.WsCapsules.replaceAttachmentMarkers(old, new RegExp(pattern, "g"), function (mark, n, at) {
-      while (i < ranges.length && ranges[i].end <= at) i++;
-      if (i < ranges.length && ranges[i].start <= at && ranges[i].kind === "capture") return mark;
-      var value = replace(mark, +n);
-      if (value !== mark) changes.push({ start: at, end: at + mark.length, width: value.length });
-      return value;
-    });
-    if (!changes.length) return d;
-    function offset(pos) {
-      var shift = 0;
-      for (var j = 0; j < changes.length; j++) {
-        var c = changes[j];
-        if (pos <= c.start) break;
-        if (pos < c.end) return c.start + shift + Math.min(pos - c.start, c.width);
-        shift += c.width - (c.end - c.start);
-      }
-      return pos + shift;
-    }
-    function move(r) { return Object.assign({}, r, { start: offset(r.start), end: offset(r.end) }); }
-    return Object.assign({}, d, { text: text,
-      sel: Array.isArray(d.sel) ? d.sel.map(offset) : [text.length, text.length],
-      mentions: (d.mentions || []).map(move).map(function (r) {
-        r.text = text.slice(r.start, r.end);
-        return r;
-      }),
-      capsules: ranges.map(move).map(function (r) {
-        if (r.kind !== "capture" && r.payload) r.payload = Object.assign({}, r.payload, { anchor: text.slice(r.start, r.end) });
-        return r;
-      })
-    });
+    return window.WsTextFile.renumberDraftMarkers(d, function (text, visit) {
+      return window.WsCapsules.replaceAttachmentMarkers(text, new RegExp(pattern, "g"), visit);
+    }, replace);
   }
 
   // Current attachments keep their numbers. Each kind has an independent
