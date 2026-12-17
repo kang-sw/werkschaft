@@ -1072,8 +1072,6 @@ internal/wsdashboard/testdata/hud.browser.cjs	(top)	wait-for-timeout	frame.waitF
 internal/wsdashboard/testdata/hud.browser.cjs	(top)	wait-for-timeout	frame.waitForTimeout(250)	5	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/hud.browser.cjs	(top)	wait-for-timeout	frame.waitForTimeout(250)	6	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/hud.browser.cjs	(top)	wait-for-timeout	frame.waitForTimeout(250)	7	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
-internal/wsdashboard/testdata/hud.browser.cjs	(top)	wait-for-timeout	frame.waitForTimeout(250)	8	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
-internal/wsdashboard/testdata/hud.browser.cjs	(top)	wait-for-timeout	frame.waitForTimeout(250)	9	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/hud.browser.cjs	(top)	wait-for-timeout	frame.waitForTimeout(350)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/hud.browser.cjs	(top)	wait-for-timeout	frame.waitForTimeout(50)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/hud.browser.cjs	(top)	wait-for-timeout	frame.waitForTimeout(60)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown

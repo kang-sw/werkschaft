@@ -718,7 +718,7 @@ test('rpSessMake keeps unsafe stop holds, archives immediately with child reason
   assert.equal(archiveToggles.length, 2, 'disabled child archive cannot dispatch');
 
   // 5. Close is a plain click through requestRailClose, never a hold or direct close.
-  const closeBtn = findAction(menuRoot, 'js.lead.close');
+  const closeBtn = findAction(menuRoot, 'js.rail.close.accept');
   assert(closeBtn, 'close button exists');
   assert.equal(closeBtn.classList.contains('d-hold-btn'), false);
   h.fire(closeBtn, 'click');
