@@ -75,6 +75,10 @@ func matchGuardProcess(configured, globs, running []string) (string, error) {
 			normalizedRunning = append(normalizedRunning, n)
 		}
 	}
+	return matchNormalizedGuardProcesses(configured, normalizedGlobs, normalizedRunning)
+}
+
+func matchNormalizedGuardProcesses(configured []string, normalizedGlobs []guardGlob, normalizedRunning []string) (string, error) {
 	for _, c := range configured {
 		n := normalizeGuardProcessName(c)
 		if n == "" {
@@ -95,28 +99,6 @@ func matchGuardProcess(configured, globs, running []string) (string, error) {
 			if matched {
 				return strings.TrimSpace(g.raw), nil
 			}
-		}
-	}
-	return "", nil
-}
-
-func matchGuardProcessName(configured []string, globs []guardGlob, name string) (string, error) {
-	n := normalizeGuardProcessName(name)
-	if n == "" {
-		return "", nil
-	}
-	for _, c := range configured {
-		if normalizeGuardProcessName(c) == n {
-			return strings.TrimSpace(c), nil
-		}
-	}
-	for _, g := range globs {
-		matched, err := path.Match(g.pattern, n)
-		if err != nil {
-			return "", fmt.Errorf("guard process glob %q: %w", g.raw, err)
-		}
-		if matched {
-			return strings.TrimSpace(g.raw), nil
 		}
 	}
 	return "", nil
@@ -302,7 +284,11 @@ func checkGuardSnapshot(procs, globs []string, deps remoteGuardDeps) (string, er
 		if contains(pre, entry.PID) {
 			continue
 		}
-		matched, err := matchGuardProcessName(procs, normalizedGlobs, entry.Name)
+		name := normalizeGuardProcessName(entry.Name)
+		if name == "" {
+			continue
+		}
+		matched, err := matchNormalizedGuardProcesses(procs, normalizedGlobs, []string{name})
 		if err != nil {
 			return "", err
 		}
