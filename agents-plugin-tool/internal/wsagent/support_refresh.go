@@ -22,8 +22,14 @@ func (s *Support) refreshChoices(ctx context.Context, harness string, forced boo
 	if s == nil || s.opts.Runner == nil {
 		return nil
 	}
+	if harness != "" && s.harnessDisabled(harness) {
+		return nil
+	}
 	if harness == "" && !forced {
 		for name := range s.opts.Runner.opts.Backends {
+			if s.harnessDisabled(name) {
+				continue
+			}
 			if err := s.refreshChoices(ctx, name, forced); err != nil {
 				return err
 			}
@@ -50,6 +56,9 @@ func (s *Support) refreshChoices(ctx context.Context, harness string, forced boo
 				s.refreshMu.Unlock()
 				if harness == "" {
 					for name := range s.opts.Runner.opts.Backends {
+						if s.harnessDisabled(name) {
+							continue
+						}
 						_ = s.refreshChoices(context.Background(), name, force)
 					}
 				} else {
@@ -79,7 +88,7 @@ func (s *Support) refreshChoices(ctx context.Context, harness string, forced boo
 
 func (s *Support) refreshHarnessChoices(harness string, forced bool) {
 	reg, ok := s.opts.Runner.opts.Backends[harness]
-	if !ok {
+	if !ok || s.harnessDisabled(harness) {
 		return
 	}
 	s.InvalidateChoices(harness)
