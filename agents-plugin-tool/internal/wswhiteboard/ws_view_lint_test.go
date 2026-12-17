@@ -206,21 +206,21 @@ func TestViewSchemaChartCurrencyWarningsAndApply(t *testing.T) {
 		}
 	})
 
-	t.Run("Apply commits advisory chart with actionable panel warning", func(t *testing.T) {
+	t.Run("Apply commits bad JSON chart with preservation and remediation", func(t *testing.T) {
 		st := &State{}
-		source := articlePrefix + `<v:chart title="Spend">{"$schema":"https://vega.github.io/schema/vega/v5.json","mark":"bar"}</v:chart></v:beat></v:article></ws:view>`
+		source := articlePrefix + `<v:chart title="Spend">{bad json</v:chart></v:beat></v:article></ws:view>`
 		out, problems := Apply(st, panelXML("pricing", "Cost", "<wb:raw>"+source+"</wb:raw>"), Env{Now: time.Unix(0, 0)})
 		if len(problems) > 0 || out.Accepted == 0 || len(out.Warnings) == 0 {
 			t.Fatalf("expected committed advisory, out=%+v problems=%v", out, problems)
 		}
 		got := strings.Join(out.Warnings, "\n")
-		for _, want := range []string{`p1 (e1):`, `warning: ws:view`, `$schema must be a Vega-Lite`, `(chart 1 "Spend")`} {
+		for _, want := range []string{`p1 (e1):`, `warning: ws:view`, `<v:chart> has invalid JSON`, `Fix the chart body and resubmit one Vega-Lite JSON object.`, `(chart 1 "Spend")`} {
 			if !strings.Contains(got, want) {
 				t.Fatalf("warnings = %q, want %q", got, want)
 			}
 		}
 		stored := st.Topics[0].Entries[0].Text
-		if !strings.Contains(stored, `<v:em>$1.26</v:em>`) || !strings.Contains(stored, `<v:metric label="Unit" value="$0.268"/>`) || !strings.Contains(stored, `<v:chart title="Spend">`) {
+		if !strings.Contains(stored, `<v:em>$1.26</v:em>`) || !strings.Contains(stored, `<v:metric label="Unit" value="$0.268"/>`) || !strings.Contains(stored, `<v:chart title="Spend">{bad json</v:chart>`) {
 			t.Fatalf("authored source changed on advisory warning: %s", stored)
 		}
 	})

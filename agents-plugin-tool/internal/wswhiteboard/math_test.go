@@ -65,6 +65,11 @@ func TestMathInlineAndPandocBoundaries(t *testing.T) {
 				input: `$2x + 1$`,
 				want:  `<span class="ws-math ws-math-inline" data-ws-math="inline">2x + 1</span>`,
 			},
+			{
+				name:  "sum with scripts",
+				input: `$\sum_{i=1}^n x_i$`,
+				want:  `<span class="ws-math ws-math-inline" data-ws-math="inline">\sum_{i=1}^n x_i</span>`,
+			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				p := &pageData{}
@@ -107,6 +112,18 @@ func TestMathInlineAndPandocBoundaries(t *testing.T) {
 			if p.hasMath {
 				t.Errorf("Block(%q): expected hasMath=false", input)
 			}
+		}
+	})
+
+	t.Run("currency prose before valid math yields only math", func(t *testing.T) {
+		p := &pageData{}
+		got := string(p.Block("$1.26 each:$x$"))
+		want := `$1.26 each:<span class="ws-math ws-math-inline" data-ws-math="inline">x</span>`
+		if got != want {
+			t.Errorf("Block($1.26 each:$x$) = %q, want %q", got, want)
+		}
+		if !p.hasMath {
+			t.Error("Block($1.26 each:$x$): expected hasMath=true")
 		}
 	})
 
@@ -192,6 +209,7 @@ func TestMathInlineScannerBoundaries(t *testing.T) {
 		{"currency punctuation", "($5) and ($10)", 0},
 		{"currency cjk prose", "$5원 and $10", 0},
 		{"currency against later math", "$1.26 < $2.00", 0},
+		{"currency prose before valid closer", "$1.26 each:$x$", 0},
 		{"reference mask marker", "$WSWREFTOKEN0END$", 0},
 		{"action mask marker", "$WSWACTTOKEN0END$", 0},
 		{"view mask marker", "$WSVMASK0END$", 0},
@@ -218,6 +236,9 @@ func TestMathInlineScannerBoundaries(t *testing.T) {
 				t.Errorf("scanInlineMath(%q, 0) = %d, want %d", tc.input, got, tc.want)
 			}
 		})
+	}
+	if got := scanInlineMath(`\$x$`, 1, len(`\$x$`)); got != 0 {
+		t.Errorf("scanInlineMath(%q, 1) = %d, want 0", `\$x$`, got)
 	}
 }
 
