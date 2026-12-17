@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 7fa75872fce059c6
 sage-review-completeness-reviewed: 7fa75872fce059c6
+completed: 2026-12-17
 ---
 
 # Fix false and repeated cancelled abnormal-exit notices from mid-turn steer drains
@@ -92,3 +93,14 @@ Run the following checks.
 
 - From `agents-plugin-tool/`, run `go test -race -count=1 ./internal/wsagent/...` and `go vet ./internal/wsagent/...`.
 - Run `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` using their owning package commands from `ai-docs/manuals/testing.md`.
+
+### Result (f744d26ce3) - 2026-12-17
+
+Ordinary and durable worker turns now settle only the contiguous prefix of sends proven consumed. Late receipts extend the originating result across retries, replay and harness-initiated successor turns. Held and refused sends remain eligible for the next turn. Genuine cancellations notify once per captured `Voided` watermark and leave the independent abnormal-close notice available. Notice text and stored record shape are unchanged.
+
+The lead accepted one T0 recovery limit. If T1 covers send 2 and the daemon restarts after T2 ends but before its receipt for send 3, the record holds only one `LastTurn`. Replay preserves T1's terminal status at 2 and retires send 3 through `Voided`. `Wait` cannot recover T2's reply in this case. Live execution and restart while T2 is open preserve receipt ownership.
+
+The lead's independent four-lens full review finished **clear** at `f744d26ce3`. R1 identified lost coverage across a successor and a nested test wait. R2 verified both fixes (STEER-1 and STEER-2) with no open findings.
+
+- Targeted race tests passed 86 cases, including all 12 successor cases. The full disjoint `wsagent` race run covered all 3,039 top-level tests with 6,799 passes including subtests, eight helper or opt-in skips, two expected compaction fixture warnings and no race diagnostics. A macOS Git subprocess crashed before execution in one group. The affected test passed twice in isolation and the entire group passed in three smaller partitions.
+- Native and Windows-targeted `go vet`, `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`, ticket verification and `git diff --check` passed.
