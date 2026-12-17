@@ -435,7 +435,14 @@
       }
     },
     "261216-bug-session-switch-fresh-read-hydration-503": {
-      "registered_at": "2026-12-16T12:28:11Z"
+      "registered_at": "2026-12-16T12:28:11Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-17T06:04:48Z"
+      }
     },
     "261216-bug-wsview-katex-dollar-boundary-and-chart-feedback": {
       "registered_at": "2026-12-16T13:54:43Z"
@@ -494,19 +501,6 @@
     },
     "261216-refactor-convo-scroll-read-write-phase-split": {
       "registered_at": "2026-12-16T00:40:15Z"
-    },
-    "261217-bug-agy-hashed-mcp-tool-name-normalization": {
-      "registered_at": "2026-12-17T01:13:23Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-17T05:02:34Z",
-        "impl": {
-          "branch": "impl/develop/tamer-herbs-flirt"
-        }
-      }
     },
     "261217-bug-compaction-boundary-unanswered-steer-carryover": {
       "registered_at": "2026-12-17T05:57:39Z"
