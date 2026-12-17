@@ -81,7 +81,7 @@
 .ssu-kpi > b { display: block; font: 800 14px/1.25 var(--wb-mono, monospace); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 .ssu-kpi-usd { background: color-mix(in srgb, var(--wb-ok) 12%, var(--up-tv-soft)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-ok) 28%, transparent); }
 .ssu-kpi-usd > span, .ssu-kpi-usd > b, .ssu-kpi-usd .d-price-value { white-space: normal; overflow-wrap: anywhere; }
-.ssu-kpi-usd > b { font-size: 14px; }
+.ssu-kpi-usd > b { font-size: 14px; word-break: keep-all; }
 .ssu-kpi-usd .d-price-value:not(.d-price-none) { color: var(--wb-ok); }
 .ssu-kpi-usd small { display: inline-block; margin-inline-start: 5px; font: 600 9.5px var(--wb-sans, sans-serif); color: var(--wb-muted-fg); }
 .ssu-pop .up-tv-d-spark { flex: none; flex-direction: column; align-items: flex-end; gap: 3px; padding-right: 6px; color: var(--wb-muted-fg); white-space: nowrap; }
