@@ -485,7 +485,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-17T19:13:52Z"
+        "touched_at": "2026-12-17T19:14:23Z",
+        "impl": {
+          "branch": "impl/develop/race-clasp-clean"
+        }
       }
     },
     "261217-feat-pi-sdk-openrouter-usage-and-account-integration": {
