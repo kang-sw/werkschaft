@@ -508,7 +508,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-17T04:19:46Z"
+        "touched_at": "2026-12-17T04:20:24Z",
+        "impl": {
+          "branch": "impl/develop/await-photo-sheet"
+        }
       }
     },
     "261217-bug-locks-idle-telemetry-status-and-hello-identity": {
