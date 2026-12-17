@@ -178,3 +178,80 @@
   function makeBinFileChip(it) { return makeBinFileTile(it, "chip"); }
   function makeBinFileThumb(it) { return makeBinFileTile(it, "thumb"); }
   function makeBinFileTag(it) { return makeBinFileTile(it, "tag"); }
+
+  function outboxAttachmentSummary(m) {
+    return m.pics.map(function (p) { return marker(p.n); }).concat((m.tfiles || []).map(function (f) {
+      return f.binary ? binMarker(f.n) : textMarker(f.n);
+    })).join(" ");
+  }
+
+  // Plan the whole return before changing the draft. A failed merge leaves
+  // the original blobs in the outbox or the cancel journal for recovery.
+  function planHeldFiles(list) {
+    var images = new Set(imgs.map(function (p) { return p.ref || p.id; }));
+    var count = sharedAttachmentCount(), refs = [], texts = [], bins = [];
+    var textUsed = attachmentMarkerNums(ctext.value, TEXT_MARKER), binUsed = allBinNums();
+    var rows = list.map(function (res) {
+      (res.images || []).forEach(function (name) {
+        if (images.has(name) || images.has("ref:" + name)) return;
+        images.add(name);
+        count++;
+      });
+      var blocks = stripTextBlocks(res.text || "");
+      var prose = res.inline ? res.inline.text : blocks.text;
+      var files = blocks.files.concat(res.textFiles || []);
+      var binary = (blocks.bins || []).concat(res.binFiles || []);
+      // A literal marker in any returned message must not acquire a file
+      // from a different message when their numbers are reassigned.
+      function reserve(nums, items, used) {
+        items.forEach(function (f) { delete nums[f.n]; });
+        Object.assign(used, nums);
+      }
+      reserve(attachmentMarkerNums(prose, TEXT_MARKER), blocks.refs.concat(files), textUsed);
+      reserve(binMarkerNums(prose), binary, binUsed);
+      return { blocks: blocks, files: files, binary: binary, textNums: {}, binNums: {} };
+    });
+    Object.keys(txtTrash).concat(Object.keys(txtFileTrash)).forEach(function (n) { textUsed[n] = true; });
+    binFileTrash.forEach(function (f) { binUsed[f.n] = true; });
+    function numbers(used, active, seq) {
+      active.forEach(function (f) { used[f.n] = true; });
+      Object.keys(used).forEach(function (n) { seq = Math.max(seq, +n); });
+      return function () {
+        for (var i = 0; i < 9999; i++) {
+          seq = seq >= 9999 ? 1 : seq + 1;
+          if (!used[seq]) { used[seq] = true; return seq; }
+        }
+        return 0;
+      };
+    }
+    var nextText = numbers(textUsed, textRefs.concat(textFiles), txtSeq);
+    var nextBin = numbers(binUsed, binFiles, binSeq);
+    function addFile(f, binary, map) {
+      var ref = f.attachmentName || f.ref || "", pending = binary ? bins : texts;
+      var have = ref && (binary ? binFiles : textFiles).concat(pending).find(function (p) { return p.ref === ref; });
+      if (have) { map[f.n] = have.n; return; }
+      if (++count > IMG_MAX) return;
+      var n = binary ? nextBin() : nextText();
+      var item = { id: f.id || "", n: n, bytes: f.bytes || 0, name: f.name || "", ref: ref, blob: ref ? null : f.blob };
+      if (binary) item.binary = true;
+      else item.lines = f.lines || 0;
+      pending.push(item);
+      map[f.n] = n;
+    }
+    rows.forEach(function (row) {
+      row.blocks.refs.forEach(function (r) {
+        row.textNums[r.n] = nextText();
+        refs.push(Object.assign({}, r, { n: row.textNums[r.n] }));
+      });
+      row.files.forEach(function (f) { addFile(f, false, row.textNums); });
+      row.binary.forEach(function (f) { addFile(f, true, row.binNums); });
+    });
+    if (count > IMG_MAX) { noteWarn(wsT("js.textfile.max", IMG_MAX)); return null; }
+    if (refs.concat(texts, bins).some(function (f) { return !f.n; })) {
+      noteWarn(wsT("js.binfile.numbers")); return null;
+    }
+    refs.forEach(function (f) { textRefs.push(f); txtSeq = Math.max(txtSeq, f.n); });
+    texts.forEach(function (f) { textFiles.push(f); txtSeq = Math.max(txtSeq, f.n); });
+    bins.forEach(function (f) { binFiles.push(f); binSeq = Math.max(binSeq, f.n); });
+    return rows;
+  }
