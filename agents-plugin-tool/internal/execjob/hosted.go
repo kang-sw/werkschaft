@@ -1554,6 +1554,7 @@ type HostedView struct {
 	Outcome       HostedOutcome
 	LockState     string
 	QueuePosition int
+	LockQueue     LockQueueCounts `json:"-"`
 	FetchStatus   *wslock.FetchStatus
 }
 
