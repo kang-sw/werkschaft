@@ -186,6 +186,10 @@ func TestMathInlineScannerBoundaries(t *testing.T) {
 		{"numeric factor", "$2x$", len("$2x$")},
 		{"numeric standalone", "$1$", len("$1$")},
 		{"numeric decimal expression", "$1.5 + 2.5$", len("$1.5 + 2.5$")},
+		{"numeric ratio", "$1:2$", len("$1:2$")},
+		{"numeric product", "$2 xy + 3$", len("$2 xy + 3$")},
+		{"numeric slash", "$1/xy$", len("$1/xy$")},
+		{"numeric set membership", `$1 \in (0,2]$`, len(`$1 \in (0,2]$`)},
 		{"escaped opener", `\$x$`, 0},
 		{"escaped inner dollar", `$a + \$5$`, len(`$a + \$5$`)},
 		{"even backslashes before closer", `$a \\$`, len(`$a \\$`)},
@@ -210,6 +214,8 @@ func TestMathInlineScannerBoundaries(t *testing.T) {
 		{"currency cjk prose", "$5원 and $10", 0},
 		{"currency against later math", "$1.26 < $2.00", 0},
 		{"currency prose before valid closer", "$1.26 each:$x$", 0},
+		{"currency parenthesized prose before math", "$1.26 ($x$ per token)", 0},
+		{"currency comma before math", "$1.26,$x$", 0},
 		{"reference mask marker", "$WSWREFTOKEN0END$", 0},
 		{"action mask marker", "$WSWACTTOKEN0END$", 0},
 		{"view mask marker", "$WSVMASK0END$", 0},
@@ -239,6 +245,67 @@ func TestMathInlineScannerBoundaries(t *testing.T) {
 	}
 	if got := scanInlineMath(`\$x$`, 1, len(`\$x$`)); got != 0 {
 		t.Errorf("scanInlineMath(%q, 1) = %d, want 0", `\$x$`, got)
+	}
+}
+
+func TestMathNumericAndCurrencyRenderTextBoundaries(t *testing.T) {
+	formulas := []struct{ name, input, want string }{
+		{"numeric ratio", `$1:2$`, `1:2`},
+		{"numeric product", `$2 xy + 3$`, `2 xy + 3`},
+		{"numeric slash", `$1/xy$`, `1/xy`},
+		{"spaced inequality", `$0 < x < 1$`, `0 &lt; x &lt; 1`},
+		{"arithmetic", `$1 + 2 = 3$`, `1 + 2 = 3`},
+		{"set membership", `$1 \in (0,2]$`, `1 \in (0,2]`},
+	}
+	currency := []struct{ name, input, literal string }{
+		{"parenthesized prose", "$1.26 ($x$ per token)", "$1.26 ("},
+		{"comma before formula", "$1.26,$x$", "$1.26,"},
+	}
+	render := func(t *testing.T, target, input string) string {
+		t.Helper()
+		switch target {
+		case "plain":
+			return string(RenderText(input, TextTargets{HTML: true}))
+		case "article":
+			source := `<ws:view><v:article><v:beat num="01" title="Cost">` + input + `</v:beat></v:article></ws:view>`
+			frames := replyViewFrames(t, string(RenderText(source, TextTargets{HTML: true, ViewKey: "reply:math-boundary:0"})))
+			if len(frames) != 1 {
+				t.Fatalf("frames=%d", len(frames))
+			}
+			return capturedView(t, frames[0]["data-srcdoc"])
+		}
+		t.Fatalf("unknown target %q", target)
+		return ""
+	}
+	for _, target := range []string{"plain", "article"} {
+		t.Run(target, func(t *testing.T) {
+			for _, tc := range formulas {
+				t.Run(tc.name, func(t *testing.T) {
+					got := render(t, target, tc.input)
+					want := `<span class="ws-math ws-math-inline" data-ws-math="inline">` + tc.want + `</span>`
+					if !strings.Contains(got, want) {
+						t.Errorf("RenderText(%q) = %q, want math %q", tc.input, got, want)
+					}
+				})
+			}
+			for _, tc := range currency {
+				t.Run(tc.name, func(t *testing.T) {
+					got := render(t, target, tc.input)
+					if !strings.Contains(got, tc.literal) {
+						t.Errorf("RenderText(%q) = %q, want preserved price %q", tc.input, got, tc.literal)
+					}
+					if n := strings.Count(got, `data-ws-math="inline"`); n != 1 {
+						t.Errorf("RenderText(%q) = %q, math spans = %d, want 1", tc.input, got, n)
+					}
+					if !strings.Contains(got, `data-ws-math="inline">x</span>`) {
+						t.Errorf("RenderText(%q) = %q, want x math", tc.input, got)
+					}
+					if strings.Contains(got, `data-ws-math="inline">1.26`) {
+						t.Errorf("RenderText(%q) = %q, price became math", tc.input, got)
+					}
+				})
+			}
+		})
 	}
 }
 

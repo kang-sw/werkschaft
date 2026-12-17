@@ -181,3 +181,49 @@ func TestExpandChartSourcesStackState(t *testing.T) {
 		}
 	}
 }
+
+func TestExpandChartSourcesCurrencyVerbBacktickNoRead(t *testing.T) {
+	// Literal backslash verb: price, formula containing a backtick, then a
+	// backtick-quoted chart. The formula consumes its own backtick so the
+	// later code span still hides missing.json.
+	const fragment = "<v:em>$1.26</v:em> $\\verb|`|$ and `<v:chart src=\"missing.json\"/>`"
+	t.Run("literal code chart is preserved without lookup", func(t *testing.T) {
+		b := newSrcBoard(t)
+		var calls []string
+		b.env.ResolveChartSource = func(path string) (string, string, func(), error) {
+			calls = append(calls, path)
+			return b.root, path, func() {}, nil
+		}
+		source := "<ws:view><v:article>" + fragment + "</v:article></ws:view>"
+		got, err := expandChartSources(b.env, source, nil, nil)
+		if err != nil || got != source {
+			t.Fatalf("got %q, %v; want unchanged %q", got, err, source)
+		}
+		if len(calls) != 0 {
+			t.Fatalf("resolved literal code chart: %v", calls)
+		}
+	})
+	t.Run("adjacent active chart expands once", func(t *testing.T) {
+		b := newSrcBoard(t)
+		b.write(t, "spec.json", `{"mark":"bar"}`)
+		var calls []string
+		b.env.ResolveChartSource = func(path string) (string, string, func(), error) {
+			calls = append(calls, path)
+			return b.root, path, func() {}, nil
+		}
+		source := "<ws:view><v:article>" + fragment + ` <v:chart src="spec.json"/></v:article></ws:view>`
+		got, err := expandChartSources(b.env, source, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(calls) != 1 || calls[0] != "spec.json" {
+			t.Fatalf("resolver calls = %v, want [spec.json]", calls)
+		}
+		if !strings.Contains(got, fragment) {
+			t.Fatalf("literal fragment changed: %q", got)
+		}
+		if !strings.Contains(got, "<v:chart>\n{\"mark\":\"bar\"}\n</v:chart>") {
+			t.Fatalf("active chart not expanded: %q", got)
+		}
+	})
+}
