@@ -176,7 +176,7 @@ func TestMultiSlotExclusiveDrainsAndBlocks(t *testing.T) {
 	dir := t.TempDir()
 	holder := startSlotRun(t, dir, AcquireOptions{Capacity: 3})
 	holder.acquired(t)
-	exclusive := startSlotRun(t, dir, AcquireOptions{Capacity: 3, Exclusive: true})
+	exclusive := startSlotRun(t, dir, AcquireOptions{Capacity: 3, Exclusive: true, Priority: PriorityUser})
 	exclusive.waitBlocked(t, 0)
 	follower := startSlotRun(t, dir, AcquireOptions{Capacity: 3})
 	follower.waitBlocked(t, 0)
