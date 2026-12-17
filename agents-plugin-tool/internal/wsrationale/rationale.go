@@ -63,10 +63,9 @@ type Options struct {
 	Order       string
 	Limit       int
 
-	// Before is a backward-pagination cursor: `YYYY-MM-DD` (records strictly
-	// older than the date) or `<YYYY-MM-DD>|<pointer>` (records strictly after
-	// the cursor in (Date desc, Pointer asc) order). Applied as a candidate
-	// filter before ranking in both orders.
+	// Before filters candidates before ranking in both orders. A date alone
+	// keeps older dates. A date|seconds|pointer cursor resumes in time order.
+	// Legacy date|pointer cursors compare only the date and pointer.
 	Before string
 	// Detail is "" / DetailCompact (default) or DetailFull.
 	Detail string

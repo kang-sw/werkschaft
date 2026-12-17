@@ -199,6 +199,9 @@ func parseCommitChunk(chunk string) (rawCommit, bool) {
 func commitRecords(c rawCommit) []Record {
 	c.body = stripTrailerBlock(c.body)
 	date := sourceDate(c.date)
+	if date == "" {
+		c.committerUnix = 0
+	}
 	stems := extractStems(c.body)
 	if len(stems) > 1 {
 		touched := map[string]bool{}
