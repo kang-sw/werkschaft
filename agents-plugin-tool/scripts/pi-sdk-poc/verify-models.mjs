@@ -17,12 +17,13 @@ const neutral = {
 };
 const policy = "ws_compaction_policy";
 
-function completion(res, model, input, content) {
+function completion(res, model, input, content, providerCost) {
   // Let Pi derive component prices. No provider-supplied total masks a bad rate.
   const usage = {
     prompt_tokens: input + 30, completion_tokens: 8, total_tokens: input + 38,
     prompt_tokens_details: { cached_tokens: 20, cache_write_tokens: 10 },
   };
+  if (providerCost !== undefined) Object.assign(usage, { cost: providerCost, is_byok: false });
   const chunks = [
     { choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: null }] },
     { choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage },
@@ -34,8 +35,28 @@ function completion(res, model, input, content) {
   res.end("data: [DONE]\n\n");
 }
 
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+function checkStamp(event, source) {
+  assert.match(event.wsUsageID, uuid);
+  assert.ok(Number.isSafeInteger(event.wsObservedAt) && event.wsObservedAt >= 1_700_000_000_000);
+  assert.ok(event.wsObservedAt <= Date.now());
+  assert.ok(!("wsUsageID" in source) && !("wsObservedAt" in source));
+}
+function checkStamps(events) {
+  for (const event of events) {
+    if (event.type === "message_end" && event.message?.role === "assistant" && event.message.usage) {
+      checkStamp(event, event.message);
+    }
+    if (event.type === "compaction_end" && event.result?.usage) checkStamp(event, event.result);
+  }
+}
+
 function checkUsage(events, model, input) {
-  const assistant = events.find(e => e.type === "message_end" && e.message.role === "assistant")?.message;
+  checkStamps(events);
+  const end = events.find(e => e.type === "message_end" && e.message.role === "assistant");
+  assert.equal(end.message.responseId, "chatcmpl-test");
+  assert.ok(Number.isSafeInteger(end.message.timestamp));
+  const assistant = end.message;
   assert.equal(assistant?.stopReason, "stop", assistant?.errorMessage);
   assert.equal(assistant.model, model.id);
   const { usage } = assistant;
@@ -78,6 +99,10 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
     if (text.includes("HOLD_SUMMARY") || text.includes("<conversation>")) {
       assert.ok(expectSummary && !held, "Unexpected or competing summaries");
       held = () => completion(res, body.model, 100, "fixture summary");
+    } else if (text.includes("PROVIDER_BILLED")) {
+      completion(res, body.model, 100, "fixture reply", 0.00001126);
+    } else if (text.includes("PROVIDER_ZERO")) {
+      completion(res, body.model, 100, "fixture reply", 0);
     } else {
       completion(res, body.model, text.includes("HIGH_USAGE") ? 999000 : 100, "fixture reply");
     }
@@ -224,11 +249,14 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
       held = undefined;
     }
     events.push(...await host.collect(s, manual ? new Map([[id, "compact"]]) : new Map(), !manual));
+    checkStamps(events);
     const end = events.filter(e => e.type === "compaction_end");
     assert.equal(end.length, 1);
     assert.equal(end[0].reason, reason);
     assert.equal(end[0].aborted, false);
     assert.match(end[0].result.summary, /fixture summary/);
+    assert.ok(end[0].result.usage);
+    checkStamp(end[0], end[0].result);
     if (!manual) checkUsage(events, catalog, 999000);
     await state(s, !target, target);
   }
@@ -418,6 +446,38 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
   assert.deepEqual(trusted.costs, [billed, kimiUsage.cost, unrelated.usage.cost]);
   assert.equal(trusted.stats.cost, billed.total + kimiUsage.cost.total + unrelated.usage.cost.total);
   console.log("PASS cold resume, unknown and legacy costs, pre-compaction stats, billed totals and clean successor");
+
+  // A provider total survives provisional/unknown rates; estimated totals and
+  // fallback components remain unverified, explicit zero is retained, and
+  // bridge stamps never enter raw session storage.
+  open(managed, neutral.id, { wsManagedCompaction: true });
+  injected((await state(managed, true, false)).model, neutral);
+  const provisionalAssistant = (events, label) => {
+    checkStamps(events);
+    const end = events.find(e => e.type === "message_end" && e.message.role === "assistant");
+    assert.ok(end, "Missing assistant message_end for " + label);
+    assert.equal(end.message.responseId, "chatcmpl-test");
+    assert.ok(Number.isSafeInteger(end.message.timestamp));
+    return end.message;
+  };
+  const billedProvisional = provisionalAssistant(await host.turn(managed, "PROVIDER_BILLED"), "billed");
+  assert.deepEqual(billedProvisional.usage.cost, { total: 0.00001126, totalFromProvider: true });
+  const zeroProvisional = provisionalAssistant(await host.turn(managed, "PROVIDER_ZERO"), "zero");
+  assert.deepEqual(zeroProvisional.usage.cost, { total: 0, totalFromProvider: true });
+  const estimateProvisional = provisionalAssistant(await host.turn(managed, "PROVIDER_ESTIMATE"), "estimate");
+  assert.ok(!("cost" in JSON.parse(JSON.stringify(estimateProvisional.usage))));
+  const provisionalStats = await host.rpc(managed, "get_session_stats");
+  assert.ok(!("cost" in provisionalStats));
+  const provisionalHistory = (await host.rpc(managed, "get_messages")).messages.filter(m => m.role === "assistant");
+  assert.deepEqual(provisionalHistory.map(m => m.usage.cost), [
+    { total: 0.00001126, totalFromProvider: true },
+    { total: 0, totalFromProvider: true },
+    undefined,
+  ]);
+  const rawProvisional = fs.readFileSync(provisionalStats.sessionFile, "utf8");
+  assert.ok(!rawProvisional.includes("wsUsageID") && !rawProvisional.includes("wsObservedAt"));
+  await host.close(managed);
+  console.log("PASS provisional provider totals, explicit zero, unverified estimate filtering and raw storage");
   await host.close(native);
   await host.stop();
   checkDisk();
