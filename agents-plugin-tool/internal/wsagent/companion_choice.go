@@ -335,14 +335,19 @@ func (r *Runner) setCompanionChoice(ctx context.Context, id string, req companio
 			return State{}, badRequest("choose either preset or harness/model/effort")
 		}
 		preset = *req.Preset
-		if wsconfig.IsCompanionWorkMarker(preset) || !companionTierValue.MatchString(preset) {
+		if wsconfig.IsCompanionWorkMarker(preset) {
+			return State{}, badRequest("invalid companion preset")
+		}
+		// Canonicalize a fresh explicit preset before validation and save.
+		preset = wsconfig.DirectTierToken(preset)
+		if !companionTierValue.MatchString(preset) {
 			return State{}, badRequest("invalid companion preset")
 		}
 	} else {
 		if req.Harness == nil || req.Model == nil {
 			return State{}, badRequest("harness and model are required")
 		}
-		choice.Harness, choice.Model = *req.Harness, *req.Model
+		choice.Harness, choice.Model = wsconfig.DirectTierHarness(*req.Harness), *req.Model
 		if req.Provider != nil {
 			choice.Provider = *req.Provider
 		}

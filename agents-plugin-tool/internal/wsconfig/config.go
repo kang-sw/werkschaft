@@ -1035,3 +1035,14 @@ func DirectTierToken(token string) string {
 	}
 	return canonical + "." + size
 }
+
+// DirectTierSelectorValue canonicalizes a fresh explicit user/API selector
+// write for the three tier selector keys. Raw stored and imported bytes are
+// never rewritten through it.
+func DirectTierSelectorValue(key, value string) string {
+	switch key {
+	case ItemAgentTierRoutingDynamicClassifier, ItemCompanionWorkTier, "dashboard.companion_body_tier":
+		return DirectTierToken(value)
+	}
+	return value
+}
