@@ -198,17 +198,97 @@ func TestParentMailDuringCompactionPeerSignal(t *testing.T) {
 
 			requireCompactionInterim(t, c)
 			resume()
-			var steered []string
-			wstestutil.Wait(t, "peer mail steered into advisory", func() (bool, string) {
-				steered, _ = k.p.steered()
-				return len(steered) == 1 && strings.Contains(steered[0], "(peer) additional work"), fmt.Sprintf("steered=%q", steered)
-			})
-			k.accept(steered[0])
-			if !k.c.record().TurnOpen {
-				t.Fatal("peer mail did not promote the advisory")
+			finishCompactionPeerSteer(t, c, k)
+		})
+	}
+}
+
+func finishCompactionPeerSteer(t *testing.T, c, k *workerSteerFixture) {
+	t.Helper()
+	var steered []string
+	wstestutil.Wait(t, "peer mail steered into advisory", func() (bool, string) {
+		steered, _ = k.p.steered()
+		return len(steered) == 1 && strings.Contains(steered[0], "(peer) additional work"), fmt.Sprintf("steered=%q", steered)
+	})
+	k.accept(steered[0])
+	if !k.c.record().TurnOpen {
+		t.Fatal("peer mail did not promote the advisory")
+	}
+	requireNoLeadMail(t, c.harness, c.got, c.c.id, "promoted advisory still running")
+	finishCompactionMail(t, c, k, true, func() { k.end("follow-up report") })
+}
+
+func TestParentMailDuringCompactionConfirmedSteer(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		queued bool
+	}{
+		{"QueuedBehindApproval", true},
+		{"Fresh", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mail := newHeldPeekingMail()
+			c, k := compactionMailPair(t, mail)
+			startAdvisoryTurn(t, k.c, 0, "advisory")
+			if sent := k.p.nextSent(t); sent != "advisory" {
+				t.Fatalf("advisory prompt = %q", sent)
 			}
-			requireNoLeadMail(t, c.harness, c.got, c.c.id, "promoted advisory still running")
-			finishCompactionMail(t, c, k, true, func() { k.end("follow-up report") })
+			key := k.c.record().WSKey
+			wstestutil.Wait(t, "grandchild watch ready", func() (bool, string) {
+				return mail.watched(key) && len(k.c.mailC) == 0, "watch missing or signal queued"
+			})
+			if !k.c.do(func() {
+				k.c.setStatus(func() { k.c.proc = replacingSteerProc{fakeSteerProc{k.p}} })
+				if tc.queued {
+					k.c.addApproval(ApprovalRequest{ID: "pending", Tool: "Read"}, false)
+				}
+			}) {
+				t.Fatal("grandchild loop stopped")
+			}
+
+			ctx, release := wstestutil.WaitContext(t)
+			defer release()
+			paused := make(chan struct{})
+			k.p.failSteers(func(string) bool {
+				close(paused)
+				<-ctx.Done()
+				return false
+			})
+			mail.deliverFrom(key, "peer", "additional work")
+			signal := k.c.mailSignal.Load()
+			if tc.queued {
+				// The fresh claim must end before dropApproval wakes the inbox.
+				wstestutil.Wait(t, "peer mail queued behind approval", func() (bool, string) {
+					k.c.mu.Lock()
+					queued, claimed := k.c.rec.Mail, k.c.mailClaimed
+					k.c.mu.Unlock()
+					return !claimed && len(queued) == 1 && strings.Contains(queued[0], "(peer) additional work"),
+						fmt.Sprintf("mail=%q claimed=%v", queued, claimed)
+				})
+				var dropped bool
+				k.c.do(func() { dropped = k.c.dropApproval("pending", false) })
+				if !dropped {
+					t.Fatal("expected a pending ACP approval")
+				}
+			}
+
+			wstestutil.WaitSignal(t, "grandchild inside confirmed mail steer", paused)
+			k.c.mu.Lock()
+			checked, draining := k.c.mailChecked, k.c.mailDraining
+			k.c.mu.Unlock()
+			if current := k.c.mailSignal.Load(); checked != signal || current != signal || draining {
+				t.Fatalf("expected completed drain without another signal: checked=%d signal=%d current=%d draining=%v", checked, signal, current, draining)
+			}
+			rec := k.c.record()
+			if rec.TurnOpen || len(rec.Mail) != 0 || (tc.queued && len(rec.Steered) != 1) {
+				t.Fatalf("expected transfer before advisory promotion: open=%v mail=%q steered=%v", rec.TurnOpen, rec.Mail, rec.Steered)
+			}
+			requireCompactionInterim(t, c)
+			if ctx.Err() != nil {
+				t.Fatal("steer pause expired before child settlement")
+			}
+			release()
+			finishCompactionPeerSteer(t, c, k)
 		})
 	}
 }
