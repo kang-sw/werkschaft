@@ -5,6 +5,27 @@
   d._wbTopicClose = true;
   var active = null, pending = Object.create(null);
 
+  // Scrolling brings headers under a stationary pointer before the frame's
+  // reads. Change their flex allocation only in the shared write phase.
+  var column = d.body.classList.contains("dash") && d.getElementById("bcol");
+  if (column) {
+    // Keep a tray already revealed by CSS while the board script loaded.
+    var hovered = column.querySelector(".tophead:hover");
+    if (hovered) hovered.classList.add("wb-tbar-hover");
+    column.setAttribute("data-wb-phased-trays", "");
+    function hoverTray(event) {
+      if (event.pointerType === "touch") return;
+      var head = event.target.closest(".tophead");
+      if (!head || head.contains(event.relatedTarget)) return;
+      var over = event.type === "pointerover";
+      window.wsWritePhase(function () {
+        head.classList.toggle("wb-tbar-hover", over && column.contains(head));
+      }, { owner: head, key: "tray-hover" });
+    }
+    column.addEventListener("pointerover", hoverTray, true);
+    column.addEventListener("pointerout", hoverTray, true);
+  }
+
   function identity() {
     var root = d.documentElement;
     return {
