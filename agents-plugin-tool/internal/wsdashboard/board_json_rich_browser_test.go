@@ -35,6 +35,10 @@ func TestBoardJSONAnchorBrowser(t *testing.T) {
 	runBoardJSONRichBrowser(t, "board-json-anchor")
 }
 
+func TestBoardJSONMotionBrowser(t *testing.T) {
+	runBoardJSONRichBrowser(t, "board-json-motion")
+}
+
 func TestBoardJSONViewBrowser(t *testing.T) {
 	runBoardJSONRichBrowser(t, "board-json-view")
 }
@@ -81,6 +85,7 @@ func runBoardJSONRichBrowser(t *testing.T, script string) {
 	gapRewrite := script == "board-history-gap-rewrite"
 	anchor := script == "board-json-anchor"
 	viewTest := script == "board-json-view"
+	motion := script == "board-json-motion"
 	if testing.Short() {
 		t.Skip("Chromium fixture")
 	}
@@ -119,6 +124,14 @@ func runBoardJSONRichBrowser(t *testing.T, script string) {
 		switch op {
 		case "view-start", "view-reorder", "view-sheet", "view-invalid", "view-kind", "view-plain":
 			apply(boardViewReport(op))
+		case "motion":
+			st = &wswhiteboard.State{}
+			apply(`<wb:topic name="alpha"><wb:log>Initial log</wb:log><wb:add class="policy"><wb:title>Choose a release</wb:title><wb:option>Stable</wb:option><wb:option>Preview</wb:option></wb:add></wb:topic>`)
+		case "motion-edit":
+			// Change exactly one existing card without regrouping any log rows.
+			st.Seq++
+			st.Items[0].Title = fmt.Sprintf("Choose release %d", st.Seq)
+			st.Items[0].Changed = st.Seq
 		case "anchor":
 			st = &wswhiteboard.State{}
 			alphaFirst = false
@@ -276,13 +289,15 @@ func runBoardJSONRichBrowser(t *testing.T, script string) {
 		f.d.index.Nudge("boardsession", f.project)
 		f.d.index.Settle()
 	}
-	if anchor || viewTest {
-		// Use the live canvas for anchor checks and a live-to-live session swap for view disposal.
+	if anchor || viewTest || motion {
+		// Use the live canvas for anchor checks and live-to-live session swaps.
 		writeSnapshot(t, f.dir, "boardsession", &wslive.Snapshot{
 			SchemaVersion: 1, Adapter: "pi", UpdatedAt: time.Now().UnixMilli(), HeartbeatMs: 3600000,
 		})
 	}
-	if anchor {
+	if motion {
+		publish("motion")
+	} else if anchor {
 		publish("anchor")
 	} else if viewTest {
 		publish("view-start")
@@ -307,7 +322,7 @@ func runBoardJSONRichBrowser(t *testing.T, script string) {
 	defer controls.Close()
 	var ctx context.Context
 	var cancel context.CancelFunc
-	if anchor || viewTest {
+	if anchor || viewTest || motion {
 		ctx, cancel = wstestutil.WaitContext(t)
 	} else {
 		ctx, cancel = context.WithTimeout(context.Background(), 240*time.Second)

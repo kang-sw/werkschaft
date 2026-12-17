@@ -1078,3 +1078,80 @@ test("a protected virtual head retries against its displayed revision and refuse
   assert.equal(ctx.boardRendered.projections.beta, input.projections.beta);
   assert.equal(ctx.boardBodyCache.get("beta").revision, next.th);
 });
+
+test("motion offers only modified live leaves and stops collecting after a second edit", () => {
+  const { version } = transitionFixture();
+  const before = version();
+  before.nodes.a = { kind: "card", match: "#item-2", ref: "policy" };
+  before.nodes.b = { kind: "card", match: "#check-3", ref: "check" };
+  const after = structuredClone(before);
+  after.th = "0000000000000003";
+  function offers() {
+    const edits: string[][] = [];
+    const facts = boardJson.boardUpdateFacts(before, after, (key, id) => edits.push([key, id]));
+    assert.deepEqual(facts, boardJson.boardUpdateFacts(before, after));
+    return edits;
+  }
+  after.nodes.e1!.ref = "older";
+  after.entries.e2!.current = false;
+  after.nodes.e2!.ref = "badge";
+  after.nodes.extra = { kind: "card", match: "#item-4", ref: "new" };
+  assert.deepEqual(offers(), []);
+  after.nodes.b!.ref = "revised-check";
+  assert.deepEqual(offers(), [["b", "check-3"]]);
+  after.nodes.a!.ref = "revised-policy";
+  assert.deepEqual(offers(), [["a", "item-2"], ["b", "check-3"]]);
+  after.nodes.e3!.slots = ["revised-log"];
+  assert.deepEqual(offers(), [["e3", "e3"], ["a", "item-2"]]);
+  after.entries.e4 = { node: "e2", kind: "reply", parent: "e2" };
+  after.pairings.e4 = { reply: "e4", panel: "p1", panel_entry: "e2", anchor: "e4" };
+  assert.deepEqual(offers(), [], "a paired arrival takes priority over edits");
+});
+
+test("a burst retires its first observer and a missed intersection cannot replay on scroll", () => {
+  const { ctx, initial, section, beta } = transitionFixture();
+  const row = section.querySelector("article")!;
+  row.className = "wb-entry";
+  const deliveries: Array<(rows: Partial<IntersectionObserverEntry>[]) => void> = [];
+  let disconnected = 0, now = 0;
+  Object.assign(ctx, {
+    Date: { now: () => now },
+    addEventListener() {}, removeEventListener() {},
+    IntersectionObserver: class {
+      constructor(callback: typeof deliveries[number]) { deliveries.push(callback); }
+      observe(target: Element) { assert.equal(target, row); }
+      disconnect() { disconnected++; }
+    },
+  });
+  ctx.doc.getElementById = () => row;
+  Object.defineProperty(row, "isConnected", { value: true });
+  Object.assign(row, { animate() { assert.fail("stale animation"); } });
+  function offer() {
+    const previous = ctx.boardLatest.html;
+    const next = { ...initial, snapshot: false };
+    ctx.boardMotionDelta(previous, next);
+    ctx.boardLatest = { html: next };
+    ctx.boardJsonInput = next;
+    ctx.boardMotionPlay({ arrivals: 1, motion: { section, kind: "entry", id: row.id } }, next);
+  }
+  offer();
+  assert.equal(deliveries.length, 1);
+  ctx.wbLatestLog.cancel(beta);
+  assert.equal(disconnected, 0, "unrelated eviction preserves pending motion");
+  now += 100;
+  offer();
+  assert.equal(ctx.boardMotionActive, null);
+  assert.equal(disconnected, 1);
+  assert.equal(deliveries.length, 1);
+  now += 201;
+  offer();
+  assert.equal(deliveries.length, 2);
+  const visible = [{ isIntersecting: true, intersectionRatio: 1 }];
+  deliveries[0]!(visible);
+  assert.equal(ctx.boardMotionActive.node, row);
+  deliveries[1]!([{ isIntersecting: false, intersectionRatio: 0 }]);
+  deliveries[1]!(visible);
+  assert.equal(disconnected, 2);
+  assert.equal(ctx.boardMotionActive, null);
+  assert.equal(row.hasAttribute("data-wb-motion"), false);
+});
