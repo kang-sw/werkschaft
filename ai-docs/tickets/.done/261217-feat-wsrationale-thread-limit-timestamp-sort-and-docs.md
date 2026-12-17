@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 553c1b30eadd30de
 sage-review-completeness-reviewed: 553c1b30eadd30de
+completed: 2026-12-17
 ---
 
 # Thread-Aware Limit, Same-Day Timestamp Ordering, and Schema Docs for ws/rationale.query
@@ -128,3 +129,12 @@ Verification boundary:
 - Run `TestToolsGeneratedFreshness` (`internal/mcp/tool_catalog_test.go`) and targeted MCP rationale/budget tests; verify generated output is fresh and wire descriptions stay within budget, including the 1,450-byte schema ratchet in `tool_schema_size_test.go`.
 - Run package-level tests for `internal/wsrationale` and `internal/wsrationalecache` (including cursor/omission assertions in `format_test.go`, `rationale_test.go`, and `pathspec_test.go`), plus targeted `internal/mcp` tests; record any broader suites intentionally omitted.
 - Regenerate packaged wsflow assets/manifests and affected harness-wording explore goldens through the existing package pipeline; run the associated freshness and prompt-render contract tests.
+
+### Result (502f76f5c0f7) - 2026-12-17
+
+Regenerated the MCP catalog, tools golden and documentation baseline from the TypeScript schema. The wire descriptions now cover thread limits, ordering and path narrowing. The detail description remains in `ws/doc` to keep the wire definitions at 1,443 bytes for ws and 1,447 bytes for wsflow under the 1,450-byte cap. Only descriptions changed in the tool schema. The two prompts use modest limits and narrower paths and check for continuation without assuming a particular counting unit. The package generator refreshed the two manifest hashes and the Claude, Codex and Pi explore goldens. Runtime ranges and cache schema v1 are unchanged.
+
+- Full `go test -race -count=1` runs passed 97 tests in `internal/wsrationale` and 69 in `internal/wsrationalecache`. Targeted `go test -short -race -count=1` passed 51 tests across MCP, wsrsrc and wspackage, including generated freshness, both schema caps, documentation and golden parity, budgets, rendering and manifest checks. Both `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` passed. No Go skips or warnings.
+- Package generation, `--check`, `--inventory` and `git diff --check` passed. The wsflow Python suite ran 256 tests with 5 Windows or remote fixture skips, no failures and no warnings. Unfiltered MCP and repository-wide regression suites were outside the focused verification scope.
+- The lead's independent full review covered all three phases, 31 files and 13 commits in `b41d48036ce2ca79da4ce4dd28a8084649db1b6c..502f76f5c0f729493c461e0477643acbfb320c0a`. The four lenses in `66f42cbf-01-findings.md` returned clear with zero Critical and zero Important findings. The review confirmed T0 cache and MCP compatibility and the T1 same-day continuation limitation across reader versions. The lead waived duplicate worker review and approved closure.
+- The lead deferred Minor FIT-1 concerning explicit `limit: 12` in `explore.md:36` and `ticket-fact-populator.md:57`. Both prompts remain as reviewed.
