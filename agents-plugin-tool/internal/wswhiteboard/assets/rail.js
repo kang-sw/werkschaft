@@ -86,16 +86,17 @@
       var r = p.getBoundingClientRect(), a = p.parentElement.getBoundingClientRect();
       var topic = p.closest('section.topic'), head = topic && topic.querySelector(':scope > .tophead');
       var classes = sum.className.split(/\s+/).filter(function (c) { return c && c !== 'wb-panel-stuck'; });
-      var key = sum.innerHTML + '\n' + p.className + '\n' + classes.join(' ') + (tools ? '\n' + tools.innerHTML : '');
+      var context = ['wb-paired-b', 'historical'].filter(function (c) { return p.parentElement.classList.contains(c); }).join(' ');
+      var key = context + '\n' + sum.innerHTML + '\n' + p.className + '\n' + classes.join(' ') + (tools ? '\n' + tools.innerHTML : '');
       var sizes = panelSizeCache.get(p), pair = probing.get(p);
       if (!sizes || sizes.width !== r.width || sizes.key !== key) {
         if (pair && pair.width === r.width && pair.key === key &&
-            pair.rest.parentElement === p.parentElement && pair.compact.parentElement === p.parentElement) {
+            pair.stage.parentElement === host && pair.rest.parentElement === pair.stage && pair.compact.parentElement === pair.stage) {
           var resting = rowH(pair.rest, !!tools), compact = rowH(pair.compact, !!tools);
           sizes = { width: r.width, key: key, comp: Math.max(0, resting - compact), compact: compact };
           panelSizeCache.set(p, sizes);
         } else {
-          pending.push({ panel: p, sum: sum, tools: tools, width: r.width, key: key });
+          pending.push({ panel: p, sum: sum, tools: tools, width: r.width, key: key, context: context });
         }
       }
       // Retain the last measured heights during replacement, including the
@@ -107,22 +108,30 @@
     rows.sort(function (a, b) { return (a.start - a.headH) - (b.start - b.headH); });
     return { pending: pending, rows: rows };
   }
-  function makeProbe(item, compact) {
+  function makeProbe(item, stage, compact) {
     var probe = item.panel.cloneNode(false), copy = item.sum.cloneNode(true);
     probe.removeAttribute('id');
     probe.removeAttribute('name');
+    probe.removeAttribute('data-key');
+    // The stream's capture listener suppresses native toggles from measurement copies.
+    probe._wbMeasureCopy = true;
     probe.setAttribute('data-wb-rail-probe', '');
     probe.inert = true;
     probe.style.cssText = 'position:absolute;top:0;left:0;visibility:hidden;pointer-events:none;box-sizing:border-box;margin:0;width:' + item.width + 'px';
     copy.classList.toggle('wb-panel-stuck', compact);
     probe.appendChild(copy);
     if (item.tools) probe.appendChild(item.tools.cloneNode(true));
-    probe.querySelectorAll('[id]').forEach(function (el) { el.removeAttribute('id'); });
-    item.panel.parentElement.appendChild(probe);
+    probe.querySelectorAll('[id], [data-key], [data-bpc-key], [data-bpc-trigger]').forEach(function (el) {
+      el.removeAttribute('id');
+      el.removeAttribute('data-key');
+      el.removeAttribute('data-bpc-key');
+      el.removeAttribute('data-bpc-trigger');
+    });
+    stage.appendChild(probe);
     return probe;
   }
   function clearProbes() {
-    probing.forEach(function (pair) { pair.rest.remove(); pair.compact.remove(); });
+    probing.forEach(function (pair) { pair.stage.remove(); });
     probing.clear();
   }
   function finishPanels(pass) {
@@ -133,8 +142,15 @@
     pass.pending.forEach(function (item) {
       if (!item.panel.isConnected || !host.contains(item.panel) || !panelOpen(item.panel) ||
           item.sum.parentElement !== item.panel) return;
-      probing.set(item.panel, { width: item.width, key: item.key,
-        rest: makeProbe(item, false), compact: makeProbe(item, true) });
+      // Keep copies outside the topics that cards decorate and history serializes.
+      // Reproduce only the parent selectors that affect header geometry.
+      var stage = d.createElement('div');
+      stage.className = item.context;
+      stage.inert = true;
+      stage.style.cssText = 'position:fixed;top:0;left:0;width:0;height:0;contain:strict;visibility:hidden;overflow-wrap:anywhere';
+      host.appendChild(stage);
+      probing.set(item.panel, { width: item.width, key: item.key, stage: stage,
+        rest: makeProbe(item, stage, false), compact: makeProbe(item, stage, true) });
     });
   }
   function clearPanel(sum) {

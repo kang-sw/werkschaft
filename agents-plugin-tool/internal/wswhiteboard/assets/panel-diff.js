@@ -516,7 +516,9 @@
     states.forEach(function (state) { if (!attached(state)) stop(state); });
     root.querySelectorAll('.doc-body:not(.framed)').forEach(initBody);
     root.querySelectorAll('.pdg-chip').forEach(function (chip) {
-      if (chip.wbPanelDiff) return; chip.wbPanelDiff = true;
+      // Rail probes copy the header without the panel body or its compare controls.
+      if (chip.wbPanelDiff || chip.closest('[data-wb-rail-probe]')) return;
+      chip.wbPanelDiff = true;
       var panel = chip.closest('.entry-panel');
       chip.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); compare(panel, chip.getAttribute('aria-pressed') !== 'true'); });
       panel.querySelector('.pdg-off').addEventListener('click', function () { compare(panel, false); });
