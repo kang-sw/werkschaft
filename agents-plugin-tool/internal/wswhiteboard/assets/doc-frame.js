@@ -78,16 +78,46 @@
   d.addEventListener("pointerleave", function () { post({ wbDoc: "ref-hide" }); });
   d.addEventListener("keydown", function (ev) { if (ev.key === "Escape") post({ wbDoc: "ref-hide" }); });
 
-  var last = -1;
-  function size() {
-    if (focusedDiagram) return;
-    var h = Math.ceil(body.getBoundingClientRect().height);
-    if (h === last) return;
-    last = h;
-    post({ wbDoc: "height", height: h });
+  var last = -1, sizeJob = { owner: body, key: "doc-height" };
+  var sizeObserver = window.ResizeObserver && new ResizeObserver(function (entries) {
+    var boxes = entries[0].borderBoxSize;
+    queueHeight(boxes && (boxes[0] || boxes));
+  });
+  function sizing() {
+    return body.isConnected && !focusedDiagram && !d.hidden && !d.documentElement.hasAttribute("data-animation-paused");
   }
-  if (window.ResizeObserver) new ResizeObserver(size).observe(body);
-  window.addEventListener("load", size);
+  function queueHeight(box) {
+    if (!sizing()) return;
+    window.wsReadPhase(function () {
+      if (!sizing()) return;
+      var h = Math.ceil(box ? box.blockSize : body.getBoundingClientRect().height);
+      if (h === last) return;
+      window.wsWritePhase(function () {
+        if (!sizing()) return;
+        last = h;
+        post({ wbDoc: "height", height: h });
+      }, sizeJob);
+    }, sizeJob);
+  }
+  function stopSizing() {
+    if (sizeObserver) sizeObserver.disconnect();
+    window.wsLayoutScheduler.cancelOwner(sizeJob.owner);
+  }
+  function size() {
+    if (!sizing()) return;
+    if (!sizeObserver) { queueHeight(); return; }
+    // A late host may have missed the first report. Reobserve even an
+    // unchanged box, after any maximize styles have taken effect.
+    stopSizing();
+    sizeObserver.observe(body, { box: "border-box" });
+  }
+  if (!sizeObserver) window.addEventListener("load", size);
+  window.addEventListener("pagehide", stopSizing);
+  window.addEventListener("pageshow", function (e) { if (e.persisted) size(); });
+  d.addEventListener("visibilitychange", function () {
+    if (d.hidden) stopSizing();
+    else { last = -1; size(); }
+  });
   // The host page may register its listener after this frame first posts;
   // it then asks for the height again. It also posts its pinned theme
   // ({wbDoc: "theme"}: "light", else dark) on a switch and in
@@ -259,7 +289,8 @@
     if (root.hasAttribute("data-animation-paused") === paused) return;
     root.toggleAttribute("data-animation-paused", paused);
     d.dispatchEvent(new CustomEvent("ws-page-visibility"));
-    if (!paused) { last = -1; size(); }
+    if (paused) stopSizing();
+    else { last = -1; size(); }
   }
   window.addEventListener("message", function (e) {
     if (e.source !== window.parent || !e.data || e.data.docKey !== docKey) return;
