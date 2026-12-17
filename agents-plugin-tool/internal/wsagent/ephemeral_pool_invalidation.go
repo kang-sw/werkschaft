@@ -43,11 +43,14 @@ func (p *EphemeralPool) InvalidateHarness(harness string) int {
 		}
 		p.epochs[harness]++
 	}
-	for key, slot := range p.slots {
-		if slot.inUse == 0 && (harness == "" || key.harness == harness) {
-			delete(p.slots, key)
+	for slot := p.idleIndex.head; slot != nil; {
+		next := slot.idleNext
+		if harness == "" || slot.key.harness == harness {
+			p.unindexIdleLocked(slot)
+			delete(p.slots, slot.key)
 			evicted = append(evicted, slot)
 		}
+		slot = next
 	}
 	p.wg.Add(len(evicted))
 	p.mu.Unlock()

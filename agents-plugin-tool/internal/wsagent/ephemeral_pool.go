@@ -274,6 +274,10 @@ type ephemeralSlot struct {
 	inUse    int
 	lastUsed time.Time
 	idleTTL  time.Duration
+	// Idle LRU links: linked only while inUse == 0 and owned by p.slots.
+	idlePrev   *ephemeralSlot
+	idleNext   *ephemeralSlot
+	idleListed bool
 
 	// Owned by the gate holder, or by eviction after removal with inUse == 0.
 	ephemeralGeneration
@@ -295,6 +299,7 @@ type EphemeralPool struct {
 	recoveryTimeout     time.Duration
 	shutdownTimeout     time.Duration
 	maxStateSessions    int
+	maxIdleWarmSlots    int
 	now                 func() time.Time
 	newPhaseTimer       func(time.Duration) ephemeralPhaseTimer
 
@@ -307,6 +312,7 @@ type EphemeralPool struct {
 	mu               sync.Mutex
 	closed           bool
 	slots            map[ephemeralSlotKey]*ephemeralSlot
+	idleIndex        ephemeralIdleIndex
 	epochs           map[string]uint64 // per-harness invalidation epochs
 	epochAll         uint64            // bumped by InvalidateHarness("")
 	scratchCwd       string
@@ -335,6 +341,10 @@ func NewEphemeralPool(opts EphemeralPoolOptions) *EphemeralPool {
 	if maxState <= 0 {
 		maxState = DefaultEphemeralMaxStateSessions
 	}
+	maxIdleWarm := opts.MaxIdleWarmSlots
+	if maxIdleWarm <= 0 {
+		maxIdleWarm = DefaultMaxIdleWarmSlots
+	}
 	nowFn := opts.Now
 	if nowFn == nil {
 		nowFn = time.Now
@@ -358,6 +368,7 @@ func NewEphemeralPool(opts EphemeralPoolOptions) *EphemeralPool {
 		recoveryTimeout:     ephemeralRecoveryTimeout,
 		shutdownTimeout:     ephemeralShutdownTimeout,
 		maxStateSessions:    maxState,
+		maxIdleWarmSlots:    maxIdleWarm,
 		now:                 nowFn,
 		newPhaseTimer: func(d time.Duration) ephemeralPhaseTimer {
 			return realEphemeralPhaseTimer{time.NewTimer(d)}
@@ -428,8 +439,8 @@ func (p *EphemeralPool) acquireSlotRef(spec AcquireSpec) (*ephemeralSlot, error)
 		idleTTL = p.defaultIdleTTL
 	}
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	if p.closed {
+		p.mu.Unlock()
 		return nil, ErrEphemeralPoolClosed
 	}
 	slot, ok := p.slots[key]
@@ -443,8 +454,14 @@ func (p *EphemeralPool) acquireSlotRef(spec AcquireSpec) (*ephemeralSlot, error)
 	} else if spec.IdleTTL > 0 {
 		slot.idleTTL = spec.IdleTTL
 	}
+	p.unindexIdleLocked(slot)
 	slot.inUse++
 	p.wg.Add(1)
+	evicted := p.trimIdleLocked()
+	p.mu.Unlock()
+	if len(evicted) > 0 {
+		p.closeEvicted(evicted)
+	}
 	return slot, nil
 }
 
@@ -452,13 +469,19 @@ func (p *EphemeralPool) releaseSlotRef(slot *ephemeralSlot) {
 	p.mu.Lock()
 	slot.inUse--
 	slot.lastUsed = p.now()
-	closeSlot := p.closed && slot.inUse == 0
-	if closeSlot {
-		p.wg.Add(1)
+	var evicted []*ephemeralSlot
+	if slot.inUse == 0 {
+		if p.closed {
+			p.wg.Add(1)
+			evicted = append(evicted, slot)
+		} else {
+			p.indexIdleLocked(slot)
+			evicted = p.trimIdleLocked()
+		}
 	}
 	p.mu.Unlock()
-	if closeSlot {
-		p.closeEvicted([]*ephemeralSlot{slot})
+	if len(evicted) > 0 {
+		p.closeEvicted(evicted)
 	}
 }
 
@@ -742,9 +765,14 @@ func (p *EphemeralPool) Reset(ctx context.Context, spec AcquireSpec) error {
 		p.mu.Unlock()
 		return nil
 	}
+	p.unindexIdleLocked(slot)
 	slot.inUse++
 	p.wg.Add(1)
+	evicted := p.trimIdleLocked()
 	p.mu.Unlock()
+	if len(evicted) > 0 {
+		p.closeEvicted(evicted)
+	}
 
 	defer func() {
 		p.releaseSlotRef(slot)
@@ -937,18 +965,29 @@ func (s *ephemeralSlot) drainPendingEvents() error {
 	}
 }
 
-// SweepIdle evicts and closes all idle slots whose IdleTTL has elapsed.
+// SweepIdle evicts and closes all idle slots whose IdleTTL has elapsed and
+// trims any excess idle slots beyond MaxIdleWarmSlots.
 func (p *EphemeralPool) SweepIdle() int {
 	now := p.now()
 	var evicted []*ephemeralSlot
 	p.mu.Lock()
-	for key, slot := range p.slots {
-		if slot.inUse == 0 && now.Sub(slot.lastUsed) >= slot.idleTTL {
-			delete(p.slots, key)
+	if p.closed {
+		p.mu.Unlock()
+		return 0
+	}
+	for slot := p.idleIndex.head; slot != nil; {
+		next := slot.idleNext
+		if now.Sub(slot.lastUsed) >= slot.idleTTL {
+			p.unindexIdleLocked(slot)
+			delete(p.slots, slot.key)
 			evicted = append(evicted, slot)
 		}
+		slot = next
 	}
-	p.wg.Add(len(evicted))
+	if len(evicted) > 0 {
+		p.wg.Add(len(evicted))
+	}
+	evicted = append(evicted, p.trimIdleLocked()...)
 	p.mu.Unlock()
 
 	waitEphemeralCleanup(p.closeEvicted(evicted), len(evicted), p.recoveryTimeout)
@@ -971,6 +1010,7 @@ func (p *EphemeralPool) Close() error {
 			idle = append(idle, slot)
 		}
 	}
+	p.clearIdleLocked()
 	// Active slots close independently on their last releaseSlotRef.
 	p.slots = nil
 	p.wg.Add(len(idle))
