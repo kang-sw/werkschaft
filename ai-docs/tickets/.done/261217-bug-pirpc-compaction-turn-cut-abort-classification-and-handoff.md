@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 3549059b453ff18e
 sage-review-completeness-reviewed: 3549059b453ff18e
+completed: 2026-12-17
 ---
 
 # Fix PiRPC Compaction Turn-Cut Abort Misclassification and Queued Compaction Handoff Loss
@@ -101,6 +102,12 @@ Rejected: mapper-only normalization; cut-consumer-only normalization; string-onl
 
 Verification boundary: unit/regression tests in `agents-plugin-tool/internal/wsagent` including fake PiRPC streams derived from `testdata/pi-abort-resume.jsonl` variants (with/without `aborted:true`, with explicit `abort` response line), extended `TestCompactCutOwnershipAndAttribution`, mapper classification tests, wrapped-ring recovery tests preserving unrelated diagnostics pinned by `pirpc_test.go:1548-1573`, and genuine-provider-error failure tests. Use `wstestutil` waits only.
 
+### Result (b677acc990) - 2026-12-17
+
+Pi now records abort dispatch before writing the RPC and shares the turn-scoped attribution rule across settlement, cut acknowledgement and recovery. Both Pi diagnostics work with either response ordering and either settlement flag. A restored cut needs a matching queued request and turn before the two exact diagnostics can stand in for observed dispatch. The runner selects this behavior through the registered backend (6640a324de).
+
+The first focused run passed 42 tests and subtests. Review found that an abort at the end of the saved transcript could hide a genuine provider failure. Five cases reproduced the defect. The repair (efd9a06a9f) preserves same-turn failures across replay and overlapping idle probes, discards superseded errors and reuses the existing message read. The wrapped recovery race check passed all 25 subtests.
+
 ### Phase 2: Preserve Self-Queued `ws/compact` Handoff Across Cut Settlement and Reattach
 
 Depends on Phase 1 normalization and recovery identity checks.
@@ -111,6 +118,12 @@ Rejected: classification-only without race retention; unconditional `compactHard
 
 Verification boundary: end-to-end fake PiRPC worker test for self-queued `ws/compact` at a completed tool batch that proves a fresh Pi session starts with the handoff and the parent receives no spurious failure; replay/reattach coverage for a queued cut, a PiRPC variant of `TestQueuedCutAcrossHolderRestart` proving explicit cancellation before acknowledgement yields exactly one interrupted settlement with no continuation, and assertions of no interim parent settlement for a continuing cut; regression coverage for Stage 2 hard-cap rotation and for genuine provider failure still dropping continuation and reporting `TurnFailed`. Use `wstestutil` waits only.
 
+### Result (d457978813) - 2026-12-17
+
+The self-queued Pi cut keeps the logical worker task open through summary and fresh-session continuation. Restart recovery can finish a validated retired handoff without issuing a new interrupt. Explicit cancellation revokes ownership and continuation. A terminal provider failure drops the task continuation and reports its actual diagnostic.
+
+The focused compaction and hard-cap selection passed 169 tests and subtests. Worker tests exercised live and reattached cuts, cancellation before acknowledgement, restart during summarization, pass-to-pass handoff, one final parent settlement and an independent next wake. The final integrated run below covers the registration and recovery repairs.
+
 ### Phase 3: Align PiRPC Audit Capture for Daemon-Owned Aborts
 
 Depends on Phase 1 shared diagnostic normalization. Capture turn-scoped abort dispatch evidence at `pirpcProcess.Interrupt` (`pirpc_process.go:443-445`) and snapshot attribution alongside each audit input queued before mapper processing (`stream.go:348-356`, `audit_capture.go:882-889`). Do not read a mutable current-turn flag later in the audit goroutine. An abort response may arrive after settlement; genuine provider diagnostics remain authoritative even when abort was dispatched.
@@ -120,6 +133,16 @@ Relabel daemon-issued Pi abort `message_end` rows in `agents-plugin-tool/interna
 Rejected: keeping raw `system`/`error` rows unchanged; suppressing the row entirely.
 
 Verification boundary: `audit_pirpc_test.go` / `audit_pirpc_capture_test.go` coverage for daemon-issued abort rows (with and without `aborted:true`) and genuine provider errors, both fixture settlement-before-response and response-first standin ordering, next-turn attribution isolation, redaction/replay deduplication, plus dashboard/audit-query checks that `system`/`interrupted` carries `meta.daemon_owned=true` and `meta.abort_attribution=observed|replay_exact_fallback` and is excluded from error queries/badges; no JSONL schema change.
+
+### Result (b084f5599f) - 2026-12-17
+
+The audit queue copies the mapper's evidence with each line. Attributed aborts emit one `system/interrupted` diagnostic with `daemon_owned` and `abort_attribution`. The row retains its slot, timestamp, raw diagnostic, stop reason and request metadata. Provider failures remain `system/error`. The append-only schema-v1 envelope and persisted compaction record are unchanged (T0).
+
+All 16 Pi audit tests passed, including delayed capture across turns, redaction, store reopen and replay deduplication. The dashboard audit row suite passed 60 tests. A direct check of `auEnvelopeHasError` excluded both ownership variants and retained the provider error.
+
+Integrated verification on `efd9a06a9f` passed. The focused Pi, cut, restart and backend guard selection passed 119 tests and subtests. The local, CI and race runs of `./internal/wstestutil` passed 876 tests and subtests including the wait ratchet and Windows guards. These selections had zero skips and warnings. With Homebrew Python for the real holder fixtures, `go test -race -parallel 8 -timeout 30m -count=1 -v ./internal/wsagent` passed 6,904 tests and subtests. Six opt-in probes or helper entry points skipped. The capped audit carryover fixture produced two expected warnings.
+
+Full correctness, fit, test and performance review covered `a95ffc767f..6640a324de` across all phases. A fresh correctness reviewer confirmed the sole Important finding closed in `6640a324de..efd9a06a9f`. No Critical or Important findings remain.
 
 ## Verification
 
