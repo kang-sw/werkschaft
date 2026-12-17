@@ -34,22 +34,19 @@
       list = restoreWindowCaptureHeld(list, unsavedMemory);
       if (!list) return false;
     }
-    if (list.some(hasWindowCapture)) {
-      var slots = new Set(imgs.map(function (p) { return p.id || p.ref || p.name; }));
-      var count = imgs.length + (typeof textFiles !== "undefined" ? textFiles.length : 0);
-      list.forEach(function (res) {
-        (res.images || []).forEach(function (name) { if (!slots.has("ref:" + name) && !imgs.some(function (p) { return p.ref === name; })) { slots.add("ref:" + name); count++; } });
-        var files = typeof stripTextBlocks === "function" ? stripTextBlocks(res.text || "").files : [];
-        (files || []).concat(res.textFiles || []).forEach(function (f) {
-          var ref = f.attachmentName || f.ref, key = "text:" + (ref || f.id);
-          if (!slots.has(key) && !(typeof textFiles !== "undefined" && textFiles.some(function (p) { return ref && p.ref === ref; }))) { slots.add(key); count++; }
-        });
-      });
-      if (count > IMG_MAX) { draftUnsaved = true; noteWarn(wsT("js.delivery.savefailed")); return false; }
-    }
     holdSync = true;
     restoringInlineBack = true;
-    try { restoreHeldNow(list); } finally { restoringInlineBack = false; holdSync = false; }
+    var restored;
+    try { restored = restoreHeldNow(list); } finally { restoringInlineBack = false; holdSync = false; }
+    if (restored === false) {
+      if (list.some(hasWindowCapture)) draftUnsaved = true;
+      // An interrupt has already removed these entries from the daemon.
+      // Journal them once. Journal replays pass an explicit memory flag.
+      if (unsavedMemory === undefined && list.length && list.every(function (res) { return res.id && !res.fromOutbox; })) {
+        queueCancelRestoreList(rid, list.map(function (res) { return { id: res.id, payload: res }; }));
+      }
+      return false;
+    }
     if (inlineEditor()) {
       chipOrder.forEach(function (id) { if (!inlineRows("answer").some(function (r) { return r.key === id; })) putChip(chips[id]); });
       syncInlineTopics();
@@ -77,9 +74,11 @@
       if (!c || !c.name) return res;
       if (!cmdSel && !cmd) { cmd = c; return {}; }
       astext++;
-      return { text: "/" + c.name + (c.args ? " " + c.args : "") };
+      return { text: "/" + c.name + (c.args ? " " + c.args : ""), fromOutbox: res.fromOutbox };
     });
-    var cur = ctext.value.trim(), top = imgSeq, txtTop = typeof txtSeq === "number" ? txtSeq : 0, backs = [], backOffset = 0, back, restoredSelections = [], backRanges = [];
+    var files = planHeldFiles(list);
+    if (!files) return false;
+    var cur = ctext.value.trim(), top = imgSeq, backs = [], backOffset = 0, back, restoredSelections = [], backRanges = [];
     // The draft's mentions move with it, past its leading whitespace's trim.
     var lead = ctext.value.length - ctext.value.replace(/^\s+/, "").length;
     // Prepending and trimming are two edits; the generic single-splice matcher
@@ -89,14 +88,11 @@
     }).map(function (r) { return Object.assign({}, r, { start: r.start - lead, end: r.end - lead }); });
     Object.keys(allNums()).forEach(function (k) { top = Math.max(top, +k); });
     imgs.forEach(function (p) { top = Math.max(top, p.n); });
-    if (typeof allTextNums === "function") Object.keys(allTextNums()).forEach(function (k) { txtTop = Math.max(txtTop, +k); });
-    if (typeof textRefs !== "undefined") textRefs.forEach(function (r) { txtTop = Math.max(txtTop, r.n); });
-    if (typeof textFiles !== "undefined") textFiles.forEach(function (f) { txtTop = Math.max(txtTop, f.n); });
     // The newest send's answer wins (its sentAt; a later message on a tie),
     // whatever the list's queue order, and a chip attached since keeps its
     // newer answer.
     var got = {}, gotAt = {}, order = [];
-    list.forEach(function (res) {
+    list.forEach(function (res, index) {
       var at = +res.sentAt || 0;
       var names = res.images || [], nums = res.nums || [], renum = {}, offset = top;
       var captureSlots = returnedWindowCaptureSlots(res).reduce(function (all, block) { return all.concat(block.imageSlots); }, []);
@@ -118,41 +114,18 @@
           : { name: name, url: attachSrc(name), data: null, ref: name, n: renum[n] });
         top = Math.max(top, renum[n]);
       });
-      var strippedTxt = typeof stripTextBlocks === "function" ? stripTextBlocks(res.text || "") : (typeof stripTextRefs === "function" ? Object.assign({ files: [] }, stripTextRefs(res.text || "")) : { text: res.text || "", refs: [], files: [] });
-      var txtRenum = {};
-      if (typeof textRefs !== "undefined" && strippedTxt.refs.length) {
-        strippedTxt.refs.forEach(function (r) {
-          txtRenum[r.n] = ++txtTop;
-          textRefs.push({ n: txtRenum[r.n], body: r.body, bytes: r.bytes, lines: r.lines });
+      var row = files[index];
+      var markers = new RegExp(MARKER + "|" + TEXT_MARKER + "|" + BIN_MARKER, "g");
+      function rn(s) {
+        return window.WsCapsules.replaceAttachmentMarkers(s || "", markers, function (m, image, text, bin) {
+          if (image && renum[image]) return marker(renum[image]);
+          if (text && row.textNums[text]) return textMarker(row.textNums[text]);
+          if (bin && row.binNums[bin]) return binMarker(row.binNums[bin]);
+          return m;
         });
       }
-      if (typeof textFiles !== "undefined" && strippedTxt.files && strippedTxt.files.length) {
-        strippedTxt.files.forEach(function (f) {
-          var have = textFiles.filter(function (x) { return x.ref && x.ref === f.attachmentName; })[0];
-          txtRenum[f.n] = have ? have.n : ++txtTop;
-          if (!have) {
-            textFiles.push({ id: "", n: txtRenum[f.n], name: f.name || "", bytes: f.bytes || 0, lines: f.lines || 0, ref: f.attachmentName, blob: null });
-          }
-          txtTop = Math.max(txtTop, txtRenum[f.n]);
-        });
-      }
-      if (typeof textFiles !== "undefined" && Array.isArray(res.textFiles) && res.textFiles.length) {
-        res.textFiles.forEach(function (f) {
-          var have = f.ref ? textFiles.filter(function (x) { return x.ref === f.ref; })[0] : null;
-          txtRenum[f.n] = have ? have.n : ++txtTop;
-          if (!have) {
-            textFiles.push({ id: f.id || "", n: txtRenum[f.n], name: f.name || "", bytes: f.bytes || 0, lines: f.lines || 0, ref: f.ref || "", blob: f.ref ? null : (f.blob || null) });
-          }
-          txtTop = Math.max(txtTop, txtRenum[f.n]);
-        });
-      }
-      var rnTxt = function (s) {
-        if (!Object.keys(txtRenum).length) return s || "";
-        return (s || "").replace(new RegExp(TEXT_MARKER, "g"), function (m, k) { return txtRenum[+k] ? textMarker(txtRenum[+k]) : m; });
-      };
-      var rn = function (s) { return (s || "").replace(new RegExp(MARKER, "g"), function (m, k) { return renum[+k] ? marker(renum[+k]) : m; }); };
       var originalInline = res.inline && inlineEditor();
-      var split = splitSelectionText(originalInline ? res.inline.text : strippedTxt.text), text = "", rr = [], pos = 0;
+      var split = splitSelectionText(originalInline ? res.inline.text : row.blocks.text), text = "", rr = [], pos = 0;
       var sourceRanges = originalInline ? selectionRanges(res.inline.capsules || [], split.cuts || []) : [];
       if (!originalInline && inlineEditor()) {
         sourceRanges = returnedCaptureSlots(Object.assign({}, res, { text: split.text })).map(function (block) {
@@ -167,8 +140,8 @@
       // Renumber gaps independently. A single-splice range matcher loses
       // multiple capsules when surrounding markers change digit width.
       sourceRanges.forEach(function (r) {
-        text += rnTxt(rn(split.text.slice(pos, r.start)));
-        var anchor = r.kind === "capture" ? r.payload.anchor : rnTxt(rn(split.text.slice(r.start, r.end)));
+        text += rn(split.text.slice(pos, r.start));
+        var anchor = r.kind === "capture" ? r.payload.anchor : rn(split.text.slice(r.start, r.end));
         var payload = r.payload && Object.assign({}, r.payload, { anchor: anchor });
         if (r.kind === "capture" && payload && payload.capture) {
           var c = payload.capture;
@@ -178,7 +151,7 @@
         text += anchor;
         pos = r.end;
       });
-      text += rnTxt(rn(split.text.slice(pos)));
+      text += rn(split.text.slice(pos));
       backRanges = backRanges.concat(rr);
       if (originalInline) (res.inline.selections || []).forEach(function (s) { restoredSelections.push(s); });
       split.groups.forEach(function (s) { s.images = s.images.map(function (n) { return renum[n] || n; }); restoredSelections.push(s); });
@@ -199,7 +172,6 @@
       if (text) { backOffset += (backs.length ? 2 : 0) + text.length; backs.push(text); }
     });
     imgSeq = top;
-    if (typeof txtSeq === "number") txtSeq = txtTop;
     order.forEach(function (id) { if (!chips[id]) { putChip(got[id]); setItem(id, got[id]); } });
     back = backs.join("\n\n");
     bselections = restoredSelections.concat(bselections);
@@ -209,15 +181,14 @@
       if (c && Number.isSafeInteger(c.image) && c.image > 0) inBack[c.image] = true;
     });
     imgs.forEach(function (p) { if (!named[p.n] && !inBack[p.n]) missing.push(marker(p.n)); });
-    if (typeof allTextNums === "function" && typeof textMarkerNums === "function") {
-      var namedTxt = allTextNums(), inBackTxt = textMarkerNums(back);
-      if (typeof textRefs !== "undefined") {
-        textRefs.forEach(function (r) { if (!namedTxt[r.n] && !inBackTxt[r.n]) missing.push(textMarker(r.n)); });
-      }
-      if (typeof textFiles !== "undefined") {
-        textFiles.forEach(function (f) { if (!namedTxt[f.n] && !inBackTxt[f.n]) missing.push(textMarker(f.n)); });
-      }
-    }
+    var namedTxt = attachmentMarkerNums(ctext.value, TEXT_MARKER), inBackTxt = attachmentMarkerNums(back, TEXT_MARKER);
+    textRefs.concat(textFiles).forEach(function (f) {
+      if (!namedTxt[f.n] && !inBackTxt[f.n]) missing.push(textMarker(f.n));
+    });
+    var namedBin = allBinNums(), inBackBin = binMarkerNums(back);
+    binFiles.forEach(function (f) {
+      if (!namedBin[f.n] && !inBackBin[f.n]) missing.push(binMarker(f.n));
+    });
     if (missing.length) back += (back ? "\n" : "") + missing.join(" ");
     ctext.value = back + (back && cur ? "\n\n" : "") + cur;
     if (inlineEditor() && (backRanges.length || currentCaptures.length)) {
@@ -232,8 +203,9 @@
     if (typeof syncAutoMultilineFromValue === "function") syncAutoMultilineFromValue();
     shiftMentions(back.length + (back && cur ? 2 : 0) - lead);
     imgs.sort(function (a, b) { return a.n - b.n; });
-    if (typeof textRefs !== "undefined") textRefs.sort(function (a, b) { return a.n - b.n; });
-    if (typeof textFiles !== "undefined") textFiles.sort(function (a, b) { return a.n - b.n; });
+    textRefs.sort(function (a, b) { return a.n - b.n; });
+    textFiles.sort(function (a, b) { return a.n - b.n; });
+    binFiles.sort(function (a, b) { return a.n - b.n; });
     // Their mentions go back ahead of the draft's, in the order given.
     var held = [];
     list.forEach(function (res) { if (!res.inline) held = held.concat(validMentions(res.mentions)); });

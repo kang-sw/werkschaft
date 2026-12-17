@@ -40,6 +40,13 @@ func composerFunc(t *testing.T, src, name string) string {
 	return block
 }
 
+// Partial restore scripts share the production attachment codecs
+// with the Node VM fixtures. Load after the fixture creates window.
+const composerFilePrelude = `
+var rid;
+eval(require("./testdata/composer-files-harness.cjs").heldFilesSource(window));
+`
+
 // outboxDefaults stands in for the page parts the outbox reads that a send
 // harness may not stub: no conversation, no composer row, no draft store. A
 // harness's own declaration, before or after, wins.
@@ -71,7 +78,10 @@ func composerSendSource(t *testing.T, src string) string {
 	if outbox == "" {
 		t.Fatal("dashboard.js holds no outbox section ending in outboxSync")
 	}
-	return outboxDefaults + mustAsset(t, "dashboard-animation.js") + mustAsset(t, "dashboard-cancel-journal.js") + composerFunc(t, src, "wireTopicNotes") + composerFunc(t, src, "sendMessage") + composerFunc(t, src, "sendMessageNow") + composerFunc(t, src, "heldAct") + composerFunc(t, src, "outboxBubble") + outbox + `
+	// The slash picker also exercises its plain-text prefix filter. Loading
+	// the capsule editor here would switch it to fuzzy ranking.
+	files := selectionActualSource(t, src, []string{"textFiles =", "binFiles ="}, []string{"textMarker", "binMarker", "outboxAttachmentSummary"}, false)
+	return outboxDefaults + files + mustAsset(t, "dashboard-animation.js") + mustAsset(t, "dashboard-cancel-journal.js") + composerFunc(t, src, "wireTopicNotes") + composerFunc(t, src, "sendMessage") + composerFunc(t, src, "sendMessageNow") + composerFunc(t, src, "heldAct") + composerFunc(t, src, "outboxBubble") + outbox + `
 // Most send fixtures use a detached textarea with no composer row.
 if (!ctext.closest) ctext.closest = function () { return null; };
 persistOutbox = function (done) { done(true); };

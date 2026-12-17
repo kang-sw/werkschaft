@@ -307,7 +307,7 @@ func (g *fsCacheGuard) classifyState(rel []string) fsGuardVerdict {
 		}
 		return fsGuardDenyImport
 	case len(rel) == 5 && rel[2] == "inbox" && rel[3] == "attachments" &&
-		(wsinbox.ValidAttachmentName(rel[4]) || wsinbox.ValidTextAttachmentName(rel[4])):
+		(wsinbox.ValidAttachmentName(rel[4]) || wsinbox.ValidTextAttachmentName(rel[4]) || wsinbox.ValidBinaryAttachmentName(rel[4])):
 		if g.related(id) {
 			return fsGuardFile
 		}

@@ -237,9 +237,9 @@ function deliveryHarness(capability) {
   const posts = [], timers = new Map();
   Object.assign(ctx, {
     steerAllBtn: {}, rid: "one", ctext: {value: ""}, cmdSel: null, bselections: [], bmentions: [],
-    closeRequests: [], wpicks: [], wconsoles: [], imgs: [], textRefs: [], textFiles: [],
+    closeRequests: [], wpicks: [], wconsoles: [], imgs: [], textRefs: [], textFiles: [], binFiles: [],
     chipList: () => [], topicNotes: () => [], commitOpenMention() {},
-    imgSeq: 0, txtSeq: 0, draftDetached: false, outboxPosting: false,
+    imgSeq: 0, txtSeq: 0, binSeq: 0, draftDetached: false, outboxPosting: false,
     OUTBOX_WAIT: 1, OUTBOX_LINGER: 1,
     setTimeout(fn) { const token = {}; timers.set(token, fn); return token; },
     clearTimeout(token) { timers.delete(token); },

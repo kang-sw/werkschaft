@@ -64,7 +64,8 @@
     if (!d || typeof d !== "object") return true;
     return !d.captureTransfer && !d.text && !d.cmd && !(d.cancelReceipts && d.cancelReceipts.length) && !(d.chips && d.chips.length) && !(d.bmentions && d.bmentions.length) && !(d.closeRequests && d.closeRequests.length) &&
       !(d.wpicks && d.wpicks.length) && !(d.wconsoles && d.wconsoles.length) && !keys(d.answers).length && !(d.refs && d.refs.length) &&
-      !(d.textRefs && d.textRefs.length) && !(d.textFiles && d.textFiles.length) && !(d.lostTextFiles && d.lostTextFiles.length) && !(d.lost && d.lost.length) && !keys(d.open).length && (!d.tab || d.tab === "convo");
+      !(d.textRefs && d.textRefs.length) && !(d.textFiles && d.textFiles.length) && !(d.lostTextFiles && d.lostTextFiles.length) &&
+      !(d.binFiles && d.binFiles.length) && !(d.lostBinFiles && d.lostBinFiles.length) && !(d.lost && d.lost.length) && !keys(d.open).length && (!d.tab || d.tab === "convo");
   }
 
   // drafts is the draft store: load(rid), save(rid, draft) (an empty draft
@@ -103,25 +104,27 @@
   // stripMarkers removes each image marker ("[Image #n]" and the space after
   // it) naming one of nums from text, moving the mentions after a removed
   // marker with the text and dropping one a removal cuts into.
-  function stripMarkers(text, mentions, nums) {
-    var want = {};
-    (nums || []).forEach(function (n) { want[n] = true; });
-    var re = /\[Image #([1-9][0-9]{0,5})\] ?/g, m, cuts = [];
-    while ((m = re.exec(text))) if (want[+m[1]]) cuts.push([m.index, m.index + m[0].length]);
-    if (!cuts.length) return { text: text, mentions: (mentions || []).slice() };
-    var out = "", at = 0;
-    cuts.forEach(function (c) { out += text.slice(at, c[0]); at = c[1]; });
-    out += text.slice(at);
-    var kept = [];
-    (mentions || []).forEach(function (mn) {
-      var shift = 0, cut = false;
-      cuts.forEach(function (c) {
-        if (c[1] <= mn.start) shift += c[1] - c[0];
-        else if (c[0] < mn.end) cut = true;
-      });
-      if (!cut) kept.push({ start: mn.start - shift, end: mn.end - shift, text: mn.text });
-    });
-    return { text: out, mentions: kept };
+  function stripMarkers(text, mentions, nums, sel) {
+    var want = new Set(nums || []), cuts = [];
+    function strip(mark, n, at) {
+      if (!want.has(+n)) return mark;
+      cuts.push([at, at + mark.length]);
+      return "";
+    }
+    var re = /\[Image #([1-9][0-9]{0,5})\] ?/g;
+    if (want.size) text = text.indexOf("<") < 0 ? text.replace(re, strip) :
+      window.WsCapsules.replaceAttachmentMarkers(text, re, strip);
+    function offset(pos) {
+      var shift = 0;
+      cuts.forEach(function (c) { if (c[0] < pos) shift += Math.min(pos, c[1]) - c[0]; });
+      return pos - shift;
+    }
+    var kept = (mentions || []).filter(function (m) {
+      return !cuts.some(function (c) { return c[0] < m.end && c[1] > m.start; });
+    }).map(function (m) { return Object.assign({}, m, { start: offset(m.start), end: offset(m.end) }); });
+    var out = { text: text, mentions: kept };
+    if (Array.isArray(sel)) out.sel = sel.map(offset);
+    return out;
   }
 
   // A set of strings kept as one JSON array: has(x), toggle(x) returning

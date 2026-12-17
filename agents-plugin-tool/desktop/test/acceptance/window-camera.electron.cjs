@@ -3,7 +3,7 @@
 // browser-tagged TestWindowCameraElectronAcceptance serves the real shell.
 // No fake Electron, emitted before-input-event, DOM rasterizer or tab screenshot.
 // Direct: pipe the fixture's one-use LoginLink on stdin and run
-// WS_ELECTRON_ACCEPTANCE=1 node test/acceptance/window-camera.electron.cjs <fixture-base>
+// WS_ELECTRON_ACCEPTANCE=1 node test/acceptance/window-camera.electron.cjs <fixture-base> [--composer-file-drop-only]
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -23,23 +23,27 @@ if (process.env.WS_ELECTRON_ACCEPTANCE !== '1') {
   console.log('SKIP real Electron acceptance: set WS_ELECTRON_ACCEPTANCE=1');
 } else if (!process.versions.electron) {
   const base = process.argv[2];
+  const composerOnly = process.argv[3] === '--composer-file-drop-only';
   assert(base, 'supply isolated Go page fixture URL (use TestWindowCameraElectronAcceptance)');
   const parent = process.env.WS_ELECTRON_EVIDENCE || path.join(os.tmpdir(), 'ws-camera-electron-acceptance');
   fs.mkdirSync(parent, { recursive: true });
   const out = fs.mkdtempSync(path.join(parent, 'run-'));
   const old = path.join(out, 'old');
-  // Materialize only the requested historical desktop sources; no worktree,
-  // checkout mutation, old frontend build, or dependency on previous evidence.
-  const names = execFileSync('git', ['ls-tree', '-r', '--name-only', OLD, '--', 'agents-plugin-tool/desktop/electron'], { cwd: repo, encoding: 'utf8' }).trim().split('\n');
-  for (const name of names) {
-    const dest = path.join(old, name);
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.writeFileSync(dest, execFileSync('git', ['show', `${OLD}:${name}`], { cwd: repo }));
+  if (!composerOnly) {
+    // Materialize only the requested historical desktop sources; no worktree,
+    // checkout mutation, old frontend build, or dependency on previous evidence.
+    const names = execFileSync('git', ['ls-tree', '-r', '--name-only', OLD, '--', 'agents-plugin-tool/desktop/electron'], { cwd: repo, encoding: 'utf8' }).trim().split('\n');
+    for (const name of names) {
+      const dest = path.join(old, name);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, execFileSync('git', ['show', `${OLD}:${name}`], { cwd: repo }));
+    }
+    fs.writeFileSync(path.join(old, 'arm-only.cjs'), execFileSync('git', ['show',
+      ARM_ONLY + ':agents-plugin-tool/desktop/electron/preload.cjs'], { cwd: repo }));
   }
-  fs.writeFileSync(path.join(old, 'arm-only.cjs'), execFileSync('git', ['show',
-    ARM_ONLY + ':agents-plugin-tool/desktop/electron/preload.cjs'], { cwd: repo }));
   const binary = process.env.WS_ELECTRON_BINARY || require(path.join(desktop, 'node_modules/electron'));
   const env = { ...process.env, CAMERA_FIXTURE_LOGIN: fs.readFileSync(0, 'utf8').trim() };
+  env.CAMERA_FIXTURE_COMPOSER_ONLY = composerOnly ? '1' : '0';
   delete env.ELECTRON_RUN_AS_NODE;
   for (const key of Object.keys(env)) if (/^(?:AWS_|ANTHROPIC_|OPENAI_|CODEX_|CLAUDE_)/.test(key)) delete env[key];
   const home = path.join(out, 'home');
@@ -68,6 +72,7 @@ if (process.env.WS_ELECTRON_ACCEPTANCE !== '1') {
 async function runElectron() {
   const { app, BrowserWindow, WebContentsView, session, ipcMain, nativeImage, screen } = require('electron');
   const [base, out, old] = process.argv.slice(-3);
+  const composerOnly = process.env.CAMERA_FIXTURE_COMPOSER_ONLY === '1';
   app.setPath('userData', path.join(out, 'user-data'));
   app.on('window-all-closed', () => {});
   await app.whenReady();
@@ -143,7 +148,7 @@ async function runElectron() {
     return win;
   }
   let main = make();
-  let secondary = make(720);
+  let secondary = composerOnly ? null : make(720);
   let wc = main.webContents;
   const tracked = () => windows.filter(win => !win.isDestroyed());
   async function step(label, work) {
@@ -210,7 +215,8 @@ async function runElectron() {
     if (!inputBaseline.has(target.id)) inputBaseline.set(target.id, count);
     assert.equal(count, inputBaseline.get(target.id));
   }
-  observe(main); observe(secondary);
+  observe(main);
+  if (secondary) observe(secondary);
   // A CSS hover, colour patches and a magenta capture-chrome sentinel provide
   // pixel oracles. They augment the real page; the production collector,
   // status control, frozen overlay and preload remain unchanged.
@@ -524,9 +530,27 @@ async function runElectron() {
     console.log('STEP load real shell');
     await main.loadURL(process.env.CAMERA_FIXTURE_LOGIN || base + '/s/livesession');
     delete process.env.CAMERA_FIXTURE_LOGIN;
-    await secondary.loadURL(base + '/s/livesession');
+    if (secondary) await secondary.loadURL(base + '/s/livesession');
     console.log('STEP await production camera');
-    await ready(); await installObserver();
+    await ready();
+    await step('live composer binary drop', () => require('./composer-file-drop.cjs')({
+      wc, out, receiver, js, waitFor, paint, save, pass
+    }));
+    if (!composerOnly) await checkCamera();
+  } finally {
+    cards.closeAll(); bridges.dispose(); ipcMain.removeListener(DASHBOARD.INIT, init);
+    ipcMain.removeListener(DASHBOARD.CAMERA_PREPARED, observePrepared);
+    for (const win of tracked()) win.destroy();
+  }
+
+  if (composerOnly) {
+    assert.deepEqual(results.map(r => r.name), ['composer.binary-drop-local-mention']);
+    return finish();
+  }
+
+  async function checkCamera() {
+    await focusMain();
+    await installObserver();
     await decorate(wc); await decorate(secondary.webContents);
     const targets = await until('main and secondary handshake', async () => {
       const list = await js(wc, 'wsWindowCamera.list()');
@@ -778,10 +802,6 @@ async function runElectron() {
     await step('runtime loss releases native state', () => until('runtime loss releases native state', async () => await state() === 'idle'));
     await step('runtime-loss clean camera', cleanCamera);
     pass('4.runtime-receiver-loss');
-  } finally {
-    cards.closeAll(); bridges.dispose(); ipcMain.removeListener(DASHBOARD.INIT, init);
-    ipcMain.removeListener(DASHBOARD.CAMERA_PREPARED, observePrepared);
-    for (const win of tracked()) win.destroy();
   }
 
   // Peer matrix deliberately uses minimal pages so exact old rect pixels can
@@ -838,9 +858,13 @@ async function runElectron() {
       } finally { bridge.dispose(); ipcMain.removeListener(channels.INIT, answer); win.destroy(); }
     }
   } finally { server.close(); }
-  ipcMain.removeHandler(DASHBOARD.TITLEBAR_REPORT);
-  fs.writeFileSync(path.join(out, 'checks.json'), JSON.stringify({ electron: process.versions.electron, chromium: process.versions.chrome, node: process.versions.node,
-    platform: process.platform, arch: process.arch, results }, null, 2));
-  console.log(`ACCEPTANCE PASS ${results.length} named checks; real Electron ${process.versions.electron}; Chromium ${process.versions.chrome}; platform=${process.platform}/${process.arch}`);
-  app.exit(0);
+  finish();
+
+  function finish() {
+    ipcMain.removeHandler(DASHBOARD.TITLEBAR_REPORT);
+    fs.writeFileSync(path.join(out, 'checks.json'), JSON.stringify({ electron: process.versions.electron, chromium: process.versions.chrome, node: process.versions.node,
+      platform: process.platform, arch: process.arch, results }, null, 2));
+    console.log(`ACCEPTANCE PASS ${results.length} named checks; real Electron ${process.versions.electron}; Chromium ${process.versions.chrome}; platform=${process.platform}/${process.arch}`);
+    app.exit(0);
+  }
 }

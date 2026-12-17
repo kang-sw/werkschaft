@@ -23,6 +23,7 @@ function fixture() {
     doc: { createElement: el, querySelector: s => s === '#r-convlive .clive' ? live : null },
     q: () => user ? [{ getAttribute: () => user }] : [],
     ctext: { value: '', closest: () => null }, imgs: [], imgTrash: {}, imgSeq: 0,
+    textFiles: [], binFiles: [], txtSeq: 0, binSeq: 0,
     Date: { now: () => now }, Math, setTimeout: (fn, ms) => { const id = ++nextTimer; timers.set(id, { fn, at: now + ms }); return id; },
     clearTimeout: id => timers.delete(id), release: p => released.push(p),
     saveDraft: () => Promise.resolve(true), followConvo() {}, boardFlushViewed() {}, cancelComposerFlush() {}, pumpComposerFlush() {}, chipList: () => [], topicNotes: () => [],

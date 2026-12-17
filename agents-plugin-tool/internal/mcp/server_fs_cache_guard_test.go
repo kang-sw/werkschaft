@@ -15,6 +15,7 @@ import (
 
 const fsCacheGuardSecret = "private-guard-token-739821"
 const fsCacheGuardAttachment = "0123456789abcdef-1.txt"
+const fsCacheGuardBinaryAttachment = "0123456789abcdef-1.bin"
 const fsCacheGuardShot = "shot-1234567890-0123456789abcdef.png"
 
 // The dashboard root is deliberately distinct from CacheRoot: both are policy
@@ -143,6 +144,7 @@ func TestFSCacheGuardNegativeMatrix(t *testing.T) {
 		filepath.Join(state, "audit", "private-audit.txt"),
 		filepath.Join(state, "slots", "slot1", "private-slot.txt"),
 		filepath.Join(state, "sessions", "other", "inbox", "attachments", fsCacheGuardAttachment),
+		filepath.Join(state, "sessions", "other", "inbox", "attachments", fsCacheGuardBinaryAttachment),
 		filepath.Join(state, "sessions", own, "ring", "private-ring.txt"),
 		filepath.Join(state, "unknown-future-state.txt"),
 		filepath.Join(cache, "mailbox-secret"),
@@ -180,7 +182,7 @@ func TestFSCacheGuardNegativeMatrix(t *testing.T) {
 	hidden := []string{"localhost-secret", "endpoint.json", "dashboard.log", "private-audit", "private-slot",
 		"private-ring", "unknown-future", "mailbox-secret", "config.json", "key.json", "private-key",
 		"project.json", "worktree.json", "private-agent", "private-session", "private-lock", "private-tmp",
-		"private-brief", "legacy-private", fsCacheGuardAttachment}
+		"private-brief", "legacy-private", fsCacheGuardAttachment, fsCacheGuardBinaryAttachment}
 	fsCacheGuardWalkHidden(t, fx, filepath.Dir(cache), append(hidden, filepath.Base(cache), filepath.Base(state)))
 }
 
@@ -313,6 +315,94 @@ func TestFSCacheGuardAttachmentLineageAndImports(t *testing.T) {
 	fsCacheGuardRefused(t, fx, fx.key, staged, errFSImportProtected)
 }
 
+func TestFSCacheGuardBinaryAttachmentAccess(t *testing.T) {
+	fx, _, state := newFSCacheGuardFixture(t)
+	child, err := fx.s.sessions.mint(fx.root, roleDelegate, fx.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sibling, err := fx.s.sessions.mint(fx.root, roleDelegate, fx.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := "public-attachment-token"
+	paths := map[string]string{}
+	for _, key := range []string{fx.key, child, sibling} {
+		id := fx.s.mailboxReplyID(key)
+		path := filepath.Join(state, "sessions", id, "inbox", "attachments", fsCacheGuardBinaryAttachment)
+		fsCacheGuardWrite(t, path, token)
+		paths[key] = path
+	}
+	for _, key := range []string{fx.key, child} {
+		for _, owner := range []string{key, fx.key} {
+			for _, format := range []string{"text", "json"} {
+				out, failed := fx.call("fs.read", map[string]any{"session_key": key, "path": paths[owner], "format": format})
+				if failed || !strings.Contains(out, token) {
+					t.Errorf("own/ancestor binary attachment: failed=%v: %s", failed, out)
+				}
+			}
+		}
+	}
+	fsCacheGuardRefused(t, fx, child, paths[sibling], errFSCacheProtected)
+	dir := filepath.Dir(paths[child])
+	fsCacheGuardRefused(t, fx, child, dir, errFSCacheProtected)
+	fsCacheGuardRefused(t, fx, child, filepath.Dir(dir), errFSCacheProtected)
+
+	dirNamed := filepath.Join(dir, "0123456789abcdef-3.bin")
+	if err := os.MkdirAll(dirNamed, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range []string{"fs.list", "fs.glob", "fs.grep"} {
+		args := fsCacheGuardArgs(tool, dirNamed, "text")
+		args["session_key"] = child
+		out, failed := fx.call(tool, args)
+		if !failed || !strings.Contains(out, errFSCacheProtected.Error()) {
+			t.Errorf("%s directory under exact-file grant: failed=%v: %s", tool, failed, out)
+		}
+	}
+	g := fx.s.newFSCacheGuard(child)
+	if got := g.classify(dirNamed); got != fsGuardFile {
+		t.Fatalf("directory-named binary fixture is not an exact-file grant: %v", got)
+	}
+	file, err := os.Open(dirNamed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.checkOpened(dirNamed, info); !errors.Is(err, errFSCacheProtected) {
+		t.Errorf("directory under exact-file grant accepted: %v", err)
+	}
+
+	for _, name := range []string{"bad.bin", "0123456789abcdef-r1.bin"} {
+		path := filepath.Join(dir, name)
+		fsCacheGuardWrite(t, path, token)
+		fsCacheGuardRefused(t, fx, fx.key, path, errFSCacheProtected)
+		fsCacheGuardRefused(t, fx, child, path, errFSCacheProtected)
+	}
+
+	secret := filepath.Join(state, "localhost-secret")
+	fsCacheGuardWrite(t, secret, fsCacheGuardSecret)
+	symlink := filepath.Join(dir, "0123456789abcdef-2.bin")
+	if err := os.Symlink(secret, symlink); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Logf("symlink check skipped: %v", err)
+		} else {
+			t.Fatal(err)
+		}
+	} else {
+		fsCacheGuardRefused(t, fx, child, symlink, errFSCacheProtected)
+	}
+
+	keyless := newFSProtection(fx.s.newFSCacheGuard(""))
+	if err := keyless.CheckPath(paths[fx.key]); !errors.Is(err, errFSCacheProtected) {
+		t.Errorf("keyless binary attachment: got %v want %v", err, errFSCacheProtected)
+	}
+}
+
 func TestFSCacheGuardKeylessPolicy(t *testing.T) {
 	fx, cache, state := newFSCacheGuardFixture(t)
 	fx.s.conversation = "connection123"
@@ -330,6 +420,7 @@ func TestFSCacheGuardKeylessPolicy(t *testing.T) {
 		want error
 	}{
 		{"sessions/" + fx.s.mailboxReplyID(fx.key) + "/inbox/attachments/" + fsCacheGuardAttachment, errFSCacheProtected},
+		{"sessions/" + fx.s.mailboxReplyID(fx.key) + "/inbox/attachments/" + fsCacheGuardBinaryAttachment, errFSCacheProtected},
 		{"sessions/" + fx.s.mailboxReplyID(fx.key) + "/import-handoff.json", errFSImportProtected},
 		{"sessions/other/ring/file", errFSCacheProtected},
 		{"sessions/other/screenshots/" + fsCacheGuardShot, errFSCacheProtected},
@@ -525,6 +616,11 @@ func TestFSCacheGuardClassifier(t *testing.T) {
 		{"sessions/parent123/inbox/attachments/" + fsCacheGuardAttachment, fsGuardFile},
 		{"sessions/sibling/inbox/attachments/" + fsCacheGuardAttachment, fsGuardDeny},
 		{"sessions/self123/inbox/attachments/bad.txt", fsGuardDeny},
+		{"sessions/self123/inbox/attachments/" + fsCacheGuardBinaryAttachment, fsGuardFile},
+		{"sessions/parent123/inbox/attachments/" + fsCacheGuardBinaryAttachment, fsGuardFile},
+		{"sessions/sibling/inbox/attachments/" + fsCacheGuardBinaryAttachment, fsGuardDeny},
+		{"sessions/self123/inbox/attachments/bad.bin", fsGuardDeny},
+		{"sessions/self123/inbox/attachments/0123456789abcdef-r1.bin", fsGuardDeny},
 		{"sessions/self123/import-handoff.json", fsGuardFile}, {"sessions/parent123/import-handoff.json", fsGuardDenyImport},
 		{wsclaudeimport.StagingDirName, fsGuardDenyImport}, {wsclaudeimport.StagingDirName + "/job/file", fsGuardDenyImport},
 		{"screenshots", fsGuardDeny}, {"screenshots/" + fsCacheGuardShot, fsGuardFile},

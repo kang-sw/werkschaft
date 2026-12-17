@@ -609,15 +609,19 @@
       try {
         if (!ok) { interrupting = false; syncBadge(); noteWarn(wsT("js.interrupt.fail", res)); return; }
         var list = res.held || [];
-        if (!originLive() || !cancelRestoreBooted || list.some(hasWindowCapture)) {
-          queueCancelRestoreList(originRow, list.map(function (item) { return { id: item.id, payload: item }; }), originals);
-          if (originLive()) noteOk(wsT("js.interrupt.restored"));
+        if (!list.length) {
+          if (originLive()) noteOk(wsT("js.interrupt.ok"));
           return;
         }
-        if (!list.length) { noteOk(wsT("js.interrupt.ok")); return; }
-        restoreHeld(list);
-        noteOk(wsT("js.interrupt.restored"));
-        ctext.focus();
+        if (!originLive() || !cancelRestoreBooted || list.some(hasWindowCapture) ||
+            list.length > 1 && heldFilePrefix(list) < list.length) {
+          queueCancelRestoreList(originRow, list.map(function (item) { return { id: item.id, payload: item }; }), originals);
+          return;
+        }
+        if (restoreHeld(list) !== false) {
+          noteOk(wsT("js.interrupt.restored"));
+          ctext.focus();
+        }
       } finally {
         if (done) done(ok, ok ? "" : String(res || wsT("js.interrupt.fail", "")));
       }

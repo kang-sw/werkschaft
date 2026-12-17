@@ -575,6 +575,8 @@ test('P0-3: outboxAcked defers boardFlushViewed onto rAF or hidden setTimeout an
       q: () => [],
       ctext: { value: '', closest: () => null },
       imgs: [],
+      textFiles: [],
+      binFiles: [],
       imgTrash: {},
       imgSeq: 0,
       Date, Math,
