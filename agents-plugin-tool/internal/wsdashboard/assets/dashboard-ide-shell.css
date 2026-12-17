@@ -121,6 +121,15 @@
   pointer-events: none;
   z-index: 1;
 }
+/* The full pill can claim the middle track less one grid gap, except
+   when the alert reserves that track. This empty box never sizes the grid. */
+.shell-bottom .bot-usage-room {
+  position: absolute;
+  grid-column: 2 / 4;
+  inset-inline: 8px 0;
+  height: 1px;
+  visibility: hidden;
+}
 /* Symmetric centring needs room for the left cell, the alert and a right cell
    as wide as the left one. With full labels (601-1099px) the auto middle track
    would claim up to 44vw first and squeeze #slot-bot-right to nothing, so a
@@ -130,6 +139,10 @@
 @media (max-width: 600px), (min-width: 1100px) {
   .shell-bottom:has(.talert:not([hidden])) {
     grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(0, 1fr);
+  }
+  .shell-bottom:has(.talert:not([hidden])) .bot-usage-room {
+    grid-column: 3 / 4;
+    inset-inline-start: 0;
   }
 }
 .shell-bottom .bot-left {
@@ -165,6 +178,20 @@
   justify-content: flex-end;
   gap: 6px;
   overflow: hidden;
+}
+/* Keep the label parts at their natural widths for ResizeObserver while
+   the mini trigger alone paints and takes up space in the right track. */
+.shell-bottom.bu .bot-right .usage-toggle {
+  position: relative;
+  overflow: clip;
+}
+.shell-bottom.bu .bot-right .usage-toggle > :not(.usage-mini) {
+  display: inline-flex;
+  flex: none;
+  visibility: hidden;
+}
+.shell-bottom.bu .bot-right .usage-toggle > .usage-mini {
+  position: absolute;
 }
 .shell-bottom .bot-btn {
   display: inline-flex;

@@ -10,6 +10,7 @@ const { readAssetSource } = require('./asset-source.cjs');
 const gallerySrc = readAssetSource('wsdashboard', 'gallery.js');
 const cardsSrc = readAssetSource('wsdashboard', 'cards.js');
 const anchorSrc = [
+  'wb/layout-phase.js',
   'dashboard-board-virtual.js',
   'dashboard-board-gesture.js',
   'dashboard-board-free-canvas.js',

@@ -27,7 +27,7 @@
   // over ordinary transactions, and input cancels it immediately.
   function viewKit(win) {
     var doc = win.document, observers = {}, reports = new WeakMap(), sessions = new Map(), owners = new Map();
-    var watchNodes = new Set(), watchFrame = false;
+    var watchNodes = new Set(), pendingOwners = new WeakSet(), watchFrame = false;
     var IO = win.IntersectionObserver, bands = !!(IO && IO.prototype && "scrollMargin" in IO.prototype);
     function observer(margin) {
       if (observers[margin]) return observers[margin];
@@ -37,6 +37,9 @@
           var list = o.subs.get(e.target);
           if (!list) return;
           var r = { node: e.target, ratio: e.intersectionRatio, visible: e.intersectionRatio > 0, rect: e.boundingClientRect };
+          // A skipped descendant has no box until its subtree renders. Retry
+          // discovery once on intersection, sharing the initial watch batch.
+          if ((r.visible || e.isIntersecting) && pendingOwners.has(e.target)) watch(e.target);
           var s = reports.get(e.target) || { by: {} };
           s.by[margin] = r;
           s.last = r;
@@ -65,17 +68,15 @@
       if (!list.length) {
         o.subs.delete(sub.node); o.io.unobserve(sub.node);
         // The first ownership read may be parked while frames are paused.
-        if (watchNodes.has(sub.node) && !Object.keys(observers).some(function (m) {
+        if (pendingOwners.has(sub.node) && !Object.keys(observers).some(function (m) {
           return observers[m].subs.has(sub.node);
-        })) watchNodes.delete(sub.node);
+        })) {
+          watchNodes.delete(sub.node);
+          pendingOwners.delete(sub.node);
+        }
       }
     }
-    function watch(node, opt) {
-      opt = opt || {};
-      var sub = { node: node, margin: opt.margin || "0px", onChange: opt.onChange, onOut: opt.onOut, ratio: undefined, gone: false };
-      var handle = { node: node, unwatch: function () { drop(sub); } };
-      sub.handle = handle;
-      if (!node || !win.IntersectionObserver) { sub.gone = true; return handle; }
+    function watch(node) {
       watchNodes.add(node);
       if (!watchFrame) {
         watchFrame = true;
@@ -83,18 +84,34 @@
         win.wsReadPhase(function () {
           watchFrame = false;
           var scrollers = new Set(), snap = snapshot();
-          watchNodes.forEach(function (n) { if (n.isConnected !== false && snap.rendered(n)) scrollers.add(snap.scroller(n)); });
+          watchNodes.forEach(function (n) {
+            if (n.isConnected === false) return;
+            // Passive discovery must not force layout inside auto-skipped streams.
+            if (!checkRendered(n, { visibilityProperty: true, contentVisibilityAuto: true })) return;
+            pendingOwners.delete(n);
+            scrollers.add(snap.scroller(n));
+          });
           watchNodes.clear();
-          var initial = [];
+          if (!scrollers.size) return;
+          var initial = [], root = docScroller();
           scrollers.forEach(function (s) { initial.push({ node: s, top: s.scrollTop }); });
           // owner disables native anchoring. Do not dirty layout between this
           // snapshot and the session's later geometry readers, or between
           // owners: all their initial scroll positions were read above.
           win.wsWritePhase(function () {
-            initial.forEach(function (s) { if (s.node.isConnected !== false) owner(s.node, s.top); });
+            initial.forEach(function (s) { if (s.node.isConnected !== false) owner(s.node, s.top, s.node === root); });
           });
         });
       }
+    }
+    function subscribe(node, opt) {
+      opt = opt || {};
+      var sub = { node: node, margin: opt.margin || "0px", onChange: opt.onChange, onOut: opt.onOut, ratio: undefined, gone: false };
+      var handle = { node: node, unwatch: function () { drop(sub); } };
+      sub.handle = handle;
+      if (!node || !win.IntersectionObserver) { sub.gone = true; return handle; }
+      pendingOwners.add(node);
+      watch(node);
       var o = observer(sub.margin), list = o.subs.get(node);
       // A node already observed reports only on a change: observing it
       // again gives the new subscription its first report.
@@ -241,7 +258,8 @@
     // A geometry read inside closed details can itself force a display-lock
     // update and full-document layout. Reject hidden ancestry BEFORE any rect,
     // client box or scroller inspection; the details' own summary still shows.
-    function rendered(node) {
+    function rendered(node) { return checkRendered(node, { visibilityProperty: true }); }
+    function checkRendered(node, options) {
       if (!node || node.isConnected === false) return false;
       var overview = inOverviewMode();
       for (var p = node, branch = node; p; branch = p, p = p.parentElement) {
@@ -258,7 +276,7 @@
           if (branch !== summary) return false;
         }
       }
-      if (node.checkVisibility) return node.checkVisibility({ visibilityProperty: true });
+      if (node.checkVisibility) return node.checkVisibility(options);
       // Older engines lack checkVisibility. Style reads do not open a hidden
       // details subtree's forced geometry scope (already rejected above).
       for (var p = node; p; p = p.parentElement) {
@@ -317,7 +335,7 @@
       var b = win.WsBoardScroll;
       return b && b.owns(scroller) ? b : null;
     }
-    function owner(scroller, initialTop) {
+    function owner(scroller, initialTop, initialMain) {
       var b = boardOwner(scroller);
       if (b) {
         var previous = owners.get(scroller);
@@ -326,7 +344,7 @@
       }
       var o = owners.get(scroller);
       if (o) return o;
-      var main = scroller === docScroller(), target = main ? win : scroller;
+      var main = initialMain === undefined ? scroller === docScroller() : initialMain, target = main ? win : scroller;
       o = { state: 'idle', until: 0, wrote: typeof initialTop === 'number' ? initialTop : scroller.scrollTop, transaction: null };
       owners.set(scroller, o);
       scroller.wbViewOwner = o;
@@ -750,5 +768,5 @@
       }
       return { scroller: scroller, visible: visible, rendered: cachedRendered };
     }
-    return { invalidate: invalidate, watch: watch, unwatch: unwatch, sweep: sweep, seen: seen, keep: keep, pin: pin, pinning: pinning, idle: idle, place: place, keeping: keeping, jump: jump, bands: bands, snapshot: snapshot, rendered: rendered, own: own, owner: owner };
+    return { invalidate: invalidate, watch: subscribe, unwatch: unwatch, sweep: sweep, seen: seen, keep: keep, pin: pin, pinning: pinning, idle: idle, place: place, keeping: keeping, jump: jump, bands: bands, snapshot: snapshot, rendered: rendered, own: own, owner: owner };
   }

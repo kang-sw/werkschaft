@@ -63,6 +63,7 @@
     clearTimeout(timer);
     if (!active) return;
     var o = active; active = null;
+    window.wsLayoutScheduler.cancelOwner(o);
     o.pop.remove(); o.hit.classList.remove('hot'); o.block.classList.remove('pdg-hot');
     o.hit.setAttribute('aria-expanded', 'false'); o.hit.removeAttribute('aria-controls');
     if (restore && o.hit.isConnected) {
@@ -76,12 +77,25 @@
     }, 160);
   }
   function place(o) {
-    if (!o.hit.isConnected || !o.hit.getClientRects().length || !o.hit.getBoundingClientRect().height) { close(false); return; }
-    var r = o.hit.getBoundingClientRect(), block = o.block.getBoundingClientRect();
-    var left = r.right + window.scrollX, top = (o.change.k === 'del' ? r.top + r.height / 2 : block.bottom) + window.scrollY + 3;
-    if (o.change.k === 'new') top = r.top + window.scrollY;
-    o.pop.style.left = Math.max(window.scrollX + 8, Math.min(left, window.scrollX + window.innerWidth - o.pop.offsetWidth - 8)) + 'px';
-    o.pop.style.top = top + 'px';
+    var job = { owner: o, key: 'place' };
+    window.wsReadPhase(function () {
+      if (active !== o || paused()) return;
+      var r = o.hit.isConnected && o.hit.getBoundingClientRect();
+      if (!r || !r.height) {
+        window.wsWritePhase(function () { if (active === o) close(false); }, job);
+        return;
+      }
+      var top = (o.change.k === 'del' ? r.top + r.height / 2 : o.block.getBoundingClientRect().bottom) + window.scrollY + 3;
+      if (o.change.k === 'new') top = r.top + window.scrollY;
+      var left = window.scrollX + Math.max(8, Math.min(r.right, window.innerWidth - o.pop.offsetWidth - 8));
+      window.wsWritePhase(function () {
+        if (active !== o || paused()) return;
+        if (!o.hit.isConnected) { close(false); return; }
+        o.pop.style.left = left + 'px';
+        o.pop.style.top = top + 'px';
+        o.pop.style.visibility = '';
+      }, job);
+    }, job);
   }
   function pin(o) {
     o.pinned = true; o.pop.classList.add('pinned');
@@ -161,6 +175,7 @@
         window.location.hash = id;
       });
     }
+    pop.style.visibility = 'hidden';
     pop.id = 'pdg-pop-' + (++serial); d.body.appendChild(pop);
     if (window.wbAgo) window.wbAgo(pop);
     item.hit.setAttribute('aria-controls', pop.id); item.hit.setAttribute('aria-expanded', 'true');
@@ -193,7 +208,6 @@
         sourceEl.classList.remove('pdg-b', 'pdg-new', 'pdg-mod');
         mountEl.classList.add('pdg-b', item.change.k === 'mod' ? 'pdg-mod' : 'pdg-new');
       }
-      item.hit.hidden = false;
     });
     if (state.observer) state.observer.observe(mountEl);
     refreshEnd(state.body); layout(state);
@@ -208,6 +222,7 @@
       if (change.k !== 'new') hit.setAttribute('aria-haspopup', 'dialog');
     }
     hit.appendChild(el('span', 'pdg-bar'));
+    hit.hidden = true;
     item.hit = hit;
     state.items.push(item);
     state.layer.appendChild(hit);
@@ -356,29 +371,63 @@
     }
     return { hidden: false, delblock: false, top: top, h: h };
   }
+  function paused() {
+    return d.hidden || d.documentElement.hasAttribute('data-animation-paused');
+  }
+  function attached(state) {
+    return state.body.wbPanelDiff === state && state.body.isConnected && state.layer.isConnected;
+  }
+  function stop(state) {
+    window.wsLayoutScheduler.cancelOwner(state);
+    if (state.observer) state.observer.disconnect();
+    state.waiting = false;
+    if (!attached(state)) states.delete(state);
+  }
   function layout(state) {
+    if (paused() || !attached(state) || state.waiting) return;
+    if (!state.observer) { queueLayout(state); return; }
+    // First layout and explicit invalidations (including a same-size tab
+    // switch) need a browser layout before we can read anchor positions.
+    state.waiting = true;
+    state.observer.unobserve(state.body);
+    state.observer.observe(state.body, { box: 'border-box' });
+  }
+  function queueLayout(state) {
+    if (!attached(state)) { stop(state); return; }
+    if (paused() || !state.items.length) return;
+    var job = { owner: state, key: 'diff' };
+    window.wsReadPhase(function () {
+      if (!attached(state) || paused() || state.waiting) return;
+      measure(state, job);
+    }, job);
+  }
+  function measure(state, job) {
     var body = state.body, box = body.getBoundingClientRect(), origin = state.layer.getBoundingClientRect();
     if (!box.width) return;
     // In the host this is the existing 1px guide. In a frame its own guide
     // sits inside the document so the stable button hit boxes are not clipped.
-    var gx = box.left + (framed ? parseFloat(getComputedStyle(body).paddingLeft || '0') - 7 : .5);
+    var gx = box.left + (framed ? parseFloat(window.getComputedStyle(body).paddingLeft || '0') - 7 : .5);
     // Batch all geometry reads before mutating hit classes/styles to avoid layout thrashing.
     var measured = state.items.map(function (item) {
       var anchor = resolveVisibleAnchor(item);
       return { item: item, hidden: !!anchor.hidden, delblock: !!anchor.delblock, top: anchor.top || 0, h: anchor.h || 0 };
     });
     var leftPx = (gx - origin.left - 7) + 'px';
-    measured.forEach(function (m) {
-      var item = m.item;
-      item.hit.hidden = m.hidden;
-      if (m.hidden) return;
-      item.hit.classList.toggle('delblock', m.delblock);
-      item.hit.classList.toggle('del', item.change.k === 'del' && !m.delblock);
-      item.hit.style.left = leftPx;
-      item.hit.style.top = (m.top - origin.top) + 'px';
-      item.hit.style.height = Math.max(12, m.h) + 'px';
-    });
-    if (active && state.layer.contains(active.hit)) place(active);
+    window.wsWritePhase(function () {
+      if (!attached(state)) { stop(state); return; }
+      if (paused() || state.waiting) return;
+      measured.forEach(function (m) {
+        var item = m.item;
+        if (item.hit.hidden !== m.hidden) item.hit.hidden = m.hidden;
+        if (m.hidden) return;
+        item.hit.classList.toggle('delblock', m.delblock);
+        item.hit.classList.toggle('del', item.change.k === 'del' && !m.delblock);
+        item.hit.style.left = leftPx;
+        item.hit.style.top = (m.top - origin.top) + 'px';
+        item.hit.style.height = Math.max(12, m.h) + 'px';
+      });
+      if (active && state.layer.contains(active.hit)) place(active);
+    }, job);
   }
   function initBody(body) {
     if (body.wbPanelDiff) { layout(body.wbPanelDiff); return; }
@@ -430,8 +479,10 @@
     refreshEnd(body);
     body.classList.toggle('pdg-diffview', d.documentElement.getAttribute('data-pdg-compare') === 'true');
     if (window.ResizeObserver) {
-      state.observer = new ResizeObserver(function () { if (body.isConnected) layout(state); });
-      state.observer.observe(body);
+      state.observer = new ResizeObserver(function () {
+        state.waiting = false;
+        queueLayout(state);
+      });
       state.items.forEach(function (item) { if (item.source && !item.pendingMount) state.observer.observe(item.block); });
     }
     body.querySelectorAll('.wsv-mount').forEach(function (mount) {
@@ -462,14 +513,12 @@
     }
   }
   function init(root) {
-    states.forEach(function (state) {
-      if (state.body.isConnected) return;
-      if (state.observer) state.observer.disconnect();
-      states.delete(state);
-    });
+    states.forEach(function (state) { if (!attached(state)) stop(state); });
     root.querySelectorAll('.doc-body:not(.framed)').forEach(initBody);
     root.querySelectorAll('.pdg-chip').forEach(function (chip) {
-      if (chip.wbPanelDiff) return; chip.wbPanelDiff = true;
+      // Rail probes copy the header without the panel body or its compare controls.
+      if (chip.wbPanelDiff || chip.closest('[data-wb-rail-probe]')) return;
+      chip.wbPanelDiff = true;
       var panel = chip.closest('.entry-panel');
       chip.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); compare(panel, chip.getAttribute('aria-pressed') !== 'true'); });
       panel.querySelector('.pdg-off').addEventListener('click', function () { compare(panel, false); });
@@ -483,6 +532,24 @@
   d.addEventListener('toggle', function (e) {
     if (e.target.querySelectorAll) e.target.querySelectorAll('.doc-body').forEach(function (b) { if (b.wbPanelDiff) layout(b.wbPanelDiff); });
   }, true);
+  function suspend() {
+    if (active) window.wsLayoutScheduler.cancelOwner(active);
+    states.forEach(stop);
+  }
+  function syncVisibility() {
+    if (paused()) { suspend(); return; }
+    states.forEach(function (state) {
+      if (state.observer) {
+        state.registeredViews.forEach(function (mount) { state.observer.observe(mount); });
+        state.items.forEach(function (item) { if (item.source && !item.pendingMount) state.observer.observe(item.block); });
+      }
+      layout(state);
+    });
+  }
+  d.addEventListener('visibilitychange', syncVisibility);
+  d.addEventListener('ws-page-visibility', syncVisibility);
+  window.addEventListener('pagehide', suspend);
+  window.addEventListener('pageshow', function (e) { if (e.persisted) syncVisibility(); });
   window.addEventListener('resize', function () { init(d); });
   window.addEventListener('load', function () { init(d); });
   init(d);

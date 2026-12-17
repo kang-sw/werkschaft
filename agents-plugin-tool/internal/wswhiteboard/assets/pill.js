@@ -704,11 +704,16 @@
         p.wbMeasure.parentNode.removeChild(p.wbMeasure);
         p.wbMeasure = null;
         p.style.width = "";
+        p.style.overflow = "";
         var from = p.wbFrom;
-        if (from && goal && from !== goal) {
-          p.wbGrow = p.animate([{ width: from + "px" }, { width: goal + "px" }], { duration: 420, easing: "cubic-bezier(.34,1.56,.64,1)" });
-          p.wbGrow.onfinish = function () { p.style.overflow = ""; };
-        } else p.style.overflow = "";
+        if (from && goal && Math.round(from) !== Math.round(goal)) {
+          // The separate CSS translate keeps the intrinsic box centered.
+          // Scale only its painted width so scroll reads see stable layout.
+          p.wbGrow = p.animate([{ transform: "scaleX(" + (from / goal) + ")" }, { transform: "scaleX(1)" }],
+            { duration: 420, easing: "cubic-bezier(.34,1.56,.64,1)" });
+          // Anchor to this paint even when compositor startup takes a frame.
+          p.wbGrow.startTime = d.timeline.currentTime;
+        }
       }
       return;
     }
@@ -731,7 +736,7 @@
     // Measure the destination next frame, without flashing it before the
     // grow starts. Only the real capsule holds a width; the hidden copy is
     // intrinsic and cannot receive focus or duplicate accessible controls.
-    if (p.wbGrow) p.wbGrow.cancel();
+    if (p.wbGrow) { p.wbGrow.cancel(); p.wbGrow = null; }
     if (p.wbMeasure) p.wbMeasure.parentNode.removeChild(p.wbMeasure);
     p.wbMeasure = null;
     p.style.width = "";
@@ -750,6 +755,10 @@
       p.style.overflow = "clip";
       redrawSoon();
     }
+  }
+  function pillWidth(p) {
+    // A superseding shape starts from the visible size mid-animation.
+    return p.wbGrow && p.wbGrow.playState === "running" ? p.getBoundingClientRect().width : p.offsetWidth;
   }
   // Avoid reading every far item's rect: an item in a topic wholly above
   // or below the view takes its side from the topic's rect, read once per
@@ -787,9 +796,10 @@
     // Read reply clearance before either capsule writes.
     var reply = host.querySelector(".reply"), replyHeight = reply ? reply.offsetHeight : 0;
     var bottom = "calc(" + (replyHeight ? replyHeight + 18 : 10) + "px + var(--wb-rail-bot, 0px))";
-    var topWidth = pills.top.offsetWidth, botWidth = pills.bot.offsetWidth, home = atTop();
-    var topGoal = pills.top.wbMeasure ? pills.top.wbMeasure.offsetWidth : 0;
-    var botGoal = pills.bot.wbMeasure ? pills.bot.wbMeasure.offsetWidth : 0;
+    var topWidth = pillWidth(pills.top), botWidth = pillWidth(pills.bot), home = atTop();
+    // Keep subpixel precision here: the scale ratio magnifies rounding on shrink.
+    var topGoal = pills.top.wbMeasure ? pills.top.wbMeasure.getBoundingClientRect().width : 0;
+    var botGoal = pills.bot.wbMeasure ? pills.bot.wbMeasure.getBoundingClientRect().width : 0;
     // Write phase: sync server-rendered holds (and clear any newly answered),
     // update topic header open/answered/held chips, then update pills.
     window.wsWritePhase(function () {
@@ -1039,7 +1049,7 @@
     if (typed > 0) cancelAnimationFrame(typed);
     typed = 0;
     [pills.top, pills.bot].forEach(function (p) {
-      if (p.wbGrow) p.wbGrow.cancel();
+      if (p.wbGrow) { p.wbGrow.cancel(); p.wbGrow = null; }
       if (p.wbMeasure) p.wbMeasure.parentNode.removeChild(p.wbMeasure);
       p.wbMeasure = null;
       p.style.width = "";

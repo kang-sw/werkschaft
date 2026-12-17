@@ -25,6 +25,18 @@ export interface LayoutJob {
    * is rejected (`queued: false`); a newer one replaces the pending job.
    */
   readonly gen?: number;
+  /**
+   * Opt-in ordering hint for a pure scroll-position correction queued through
+   * `writePhase`. When `true`, the job runs at the start of the primary write
+   * batch, FIFO among scroll-only jobs and after the frame's reads; ordinary
+   * writes stay FIFO after them. It does not add a phase, does not prioritize
+   * trailing post-write work, and writes queued from writes still run next
+   * frame. Ignored by `readPhase`. A same-intent replacement keeps its queued
+   * position; a changed-intent replacement moves to the tail of its destination
+   * FIFO group (or defers to the next primary batch if the old step is already
+   * draining).
+   */
+  readonly scrollOnly?: boolean;
 }
 
 /** Handle for a queued job. */

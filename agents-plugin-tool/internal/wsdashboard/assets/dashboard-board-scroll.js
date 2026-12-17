@@ -133,11 +133,13 @@ function vpAttachColObserver(col) {
   if (typeof ResizeObserver !== "function" || !col) return;
   vpColRO?.disconnect(); vpFaceEl = anchorToolbarFace(); vpReplyEl = col.querySelector?.(".reply") || null;
   var g = BoardViewport.generation();
-  vpColRO = new ResizeObserver(es => {
-    if (g !== BoardViewport.generation()) return;
+  var observer = vpColRO = new ResizeObserver(es => {
+    if (observer !== vpColRO || g !== BoardViewport.generation()) return;
     var p = {}, any = false;
     for (var e of es) {
-      if (e.target === col) any = true; // MEASURE reads col.clientHeight
+      // Invalidate only. A client box includes rounded padding even for
+      // zero content, but a hidden column has no client box at all.
+      if (e.target === col) any = true;
       else if (e.target === vpFaceEl) { p.bar = vpBox(e); any = true; }
       else if (e.target === vpReplyEl) { p.reply = vpBox(e); any = true; }
     }

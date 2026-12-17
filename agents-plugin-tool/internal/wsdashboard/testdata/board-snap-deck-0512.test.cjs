@@ -5,6 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const anchorSrc = [
+  '../../wswhiteboard/assets/layout-phase.js',
   'dashboard-board-virtual.js',
   'dashboard-board-gesture.js',
   'dashboard-board-free-canvas.js',

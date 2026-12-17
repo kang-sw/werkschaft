@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const { applyDefaultTimeouts, waitUntil } = require('../../wstestutil/js/testwait.cjs');
 const fs = require('node:fs');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const url = process.argv[2], shots = process.argv[3];
@@ -40,21 +41,39 @@ function frame(page, selector = latest) {
   return page.frameLocator(selector + ' iframe.doc-frame');
 }
 
+async function waitHitMatches(f, hitSel, targetSel, mode = 'box', minHeight = 4) {
+  const hit = f.locator(hitSel).first();
+  await hit.waitFor({ state: 'visible' });
+  await f.locator(targetSel).first().waitFor({ state: 'visible' });
+  await waitUntil(hitSel + ' aligned with ' + targetSel, () => hit.evaluate((el, arg) => {
+    const target = document.querySelector(arg.targetSel);
+    if (!target || el.hidden) return false;
+    const h = el.getBoundingClientRect(), t = target.getBoundingClientRect();
+    if (!h.width || !h.height || !t.width || t.height <= arg.minHeight) return false;
+    if (arg.mode === 'box') return Math.abs(h.top - t.top) <= 4 && Math.abs(h.height - t.height) <= 4;
+    return Math.abs(h.top + h.height / 2 - t[arg.mode]) <= 4;
+  }, { targetSel, mode, minHeight }));
+}
+
 async function waitMarks(page, selector = latest) {
-  await frame(page, selector).locator('.pdg-hit').first().waitFor({ state: 'attached' });
-  await page.waitForTimeout(150);
+  await waitHitMatches(frame(page, selector), '.pdg-hit.mod', '.pdg-b.pdg-mod');
 }
 
 async function compare(page, selector, on) {
   const chip = page.locator(selector + ' .pdg-chip');
-  if ((await chip.getAttribute('aria-pressed')) === String(on)) return;
-  await chip.click();
+  if ((await chip.getAttribute('aria-pressed')) !== String(on)) {
+    await (on ? chip : page.locator(selector + ' .pdg-off')).click();
+  }
   assert.equal(await chip.getAttribute('aria-pressed'), String(on));
+  // The chip changes synchronously, before the sandbox navigates to the new srcdoc.
+  const body = on ? '.doc-body.pdg-diffview' : '.doc-body:not(.pdg-diffview)';
+  await frame(page, selector).locator('html[data-pdg-compare="' + on + '"] ' + body).waitFor();
 }
 
 async function loadTarget(page, id) {
   await page.evaluate(id => window.wbHistory.loadTarget(document, id), id);
-  await page.waitForTimeout(100);
+  await page.locator('#' + id + ' iframe.doc-frame').waitFor();
+  await frame(page, '#' + id).locator('.doc-body').waitFor();
 }
 
 (async () => {
@@ -62,11 +81,23 @@ async function loadTarget(page, id) {
   try {
     for (const theme of ['light', 'dark']) {
       const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: theme });
+      applyDefaultTimeouts(page);
       const errors = [];
       page.on('pageerror', e => errors.push(e.message));
       await page.goto(url);
       await mountFrames(page);
       await page.evaluate(value => document.documentElement.setAttribute('data-theme', value), theme);
+      await waitMarks(page);
+      // The same hit must track its block after a late resize in the sandbox.
+      const mod = frame(page).locator('.pdg-hit.mod');
+      const before = await mod.evaluate(el => el.getBoundingClientRect().top);
+      await frame(page).locator('.doc-body').evaluate(el => {
+        el.style.paddingTop = (parseFloat(getComputedStyle(el).paddingTop) + 48) + 'px';
+      });
+      await waitMarks(page);
+      const after = await mod.evaluate(el => el.getBoundingClientRect().top);
+      assert.ok(Math.abs(after - before - 48) <= 4, 'modified block hit follows late padding change');
+      await frame(page).locator('.doc-body').evaluate(el => el.style.removeProperty('padding-top'));
       await waitMarks(page);
       // SSR version references keep exact local hover data on the clock itself.
       const versionClocks = page.locator('.pfprev time.entry-at, .pfnewer time.entry-at, .pfoldnote time.entry-at');
@@ -89,8 +120,7 @@ async function loadTarget(page, id) {
       assert.equal(await body.locator('del.pdg-w').innerText(), '1시간');
       assert.equal(await body.locator('.pdg-gone').isVisible(), true);
       await shot(page, theme + '-compare');
-      await page.locator(panel + ' .pdg-off').click();
-      await body.locator('.pdg-diffview').waitFor({ state: 'detached' });
+      await compare(page, panel, false);
       assert.equal(await page.locator(panel + ' .pdg-chip').getAttribute('aria-pressed'), 'false');
 
       // A repeated shared-script load remains idempotent, and a streamed
@@ -115,6 +145,7 @@ async function loadTarget(page, id) {
     // The edge fixture exercises current framed behavior for deletion-only,
     // list, code, nested, paragraph, and raw-HTML blocks.
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    applyDefaultTimeouts(page);
     const frameErrors = [];
     page.on('pageerror', e => frameErrors.push(e.message));
     await page.goto(url + '/edge');
@@ -124,7 +155,7 @@ async function loadTarget(page, id) {
       window.wbBindBoard(document);
     });
     await loadTarget(page, 'e2');
-    await waitMarks(page, '#e2');
+    await waitHitMatches(frame(page, '#e2'), '.pdg-hit.del', '.doc-body', 'bottom');
     await compare(page, '#p1', true);
     assert.equal(await frame(page, '#e2').locator('.pdg-gone').innerText(), 'all removed', 'deletion-only panel has a body');
     await loadTarget(page, 'e4');
@@ -166,29 +197,15 @@ async function loadTarget(page, id) {
         await page.evaluate(id => window.wbHistory.loadTarget(document, id), id);
         const f = frame(page, '#' + id);
         await f.locator('.wsv-mount.pdg-end').waitFor();
-        await f.locator('button.pdg-hit.' + kind).waitFor();
-        const hit = f.locator('button.pdg-hit.' + kind);
-        await hit.evaluate((el, arg) => new Promise(resolve => {
-          function check() {
-            const target = document.querySelector(arg.targetSel);
-            if (!target) { requestAnimationFrame(check); return; }
-            const m = target.getBoundingClientRect(), h = el.getBoundingClientRect();
-            const ok = m.height > 12 && (arg.kind === 'del'
-              ? Math.abs(h.top + h.height / 2 - m.top) <= 4
-              : Math.abs(h.top - m.top) <= 4 && Math.abs(h.height - m.height) <= 4);
-            if (ok) resolve();
-            else requestAnimationFrame(check);
-          }
-          check();
-        }), { kind, targetSel });
+        await waitHitMatches(f, 'button.pdg-hit.' + kind, targetSel, kind === 'del' ? 'top' : 'box', 12);
+        assert.equal(await f.locator('button.pdg-hit.' + kind).count(), 1);
         assert.equal(await f.locator('script.pdg-b, script.pdg-mod, script.pdg-new, script.pdg-end').count(), 0);
         if (kind !== 'del') assert.equal(await f.locator(targetSel + '.pdg-b.pdg-' + kind).count(), 1);
         assert.equal(await page.locator('#' + id + ' iframe').getAttribute('sandbox'), 'allow-scripts allow-popups allow-popups-to-escape-sandbox');
         await compare(page, '#' + id + ' .entry-panel', true);
         await f.locator('.pdg-diffview').waitFor();
         if (kind === 'del') await f.locator('.pdg-gone').waitFor();
-        await page.locator('#' + id + ' .pdg-off').click();
-        await f.locator('.pdg-diffview').waitFor({ state: 'detached' });
+        await compare(page, '#' + id + ' .entry-panel', false);
       }
       await page.evaluate(() => window.wbHistory.loadTarget(document, 'e6'));
       await compare(page, '#e6 .entry-panel', true);
@@ -212,51 +229,13 @@ async function loadTarget(page, id) {
     }
 
     // Phase 2 sub-block <ws:view> diff gutter acceptance in BOTH light and dark themes.
-    async function waitHitMatches(f, hitSel, targetSel, mode = 'box') {
-      await f.locator(hitSel).first().waitFor({ state: 'attached' });
-      await f.locator(targetSel).first().waitFor({ state: 'attached' });
-      await f.locator('.doc-body').evaluate((_, arg) => new Promise((resolve, reject) => {
-        const deadline = performance.now() + 8000;
-        function check() {
-          const hit = document.querySelector(arg.hitSel);
-          const target = document.querySelector(arg.targetSel);
-          if (hit && target && !hit.hidden) {
-            const h = hit.getBoundingClientRect(), t = target.getBoundingClientRect();
-            const ok = t.height > 4 && (arg.mode === 'del-top'
-              ? Math.abs(h.top + h.height / 2 - t.top) <= 4
-              : Math.abs(h.top - t.top) <= 4 && Math.abs(h.height - t.height) <= 4);
-            if (ok) { resolve(); return; }
-          }
-          if (performance.now() > deadline) {
-            const hit = document.querySelector(arg.hitSel);
-            const target = document.querySelector(arg.targetSel);
-            reject(new Error('timeout matching ' + arg.hitSel + ' -> ' + arg.targetSel +
-              ' hit=' + JSON.stringify(hit ? { hidden: hit.hidden, rect: hit.getBoundingClientRect() } : null) +
-              ' target=' + JSON.stringify(target ? target.getBoundingClientRect() : null)));
-            return;
-          }
-          requestAnimationFrame(check);
-        }
-        check();
-      }), { hitSel, targetSel, mode });
-    }
-
     async function waitCond(f, fn, arg, msg) {
-      await f.locator('.doc-body').evaluate((_, payload) => new Promise((resolve, reject) => {
-        const checkFn = new Function('arg', 'return (' + payload.src + ')(arg);');
-        const deadline = performance.now() + 8000;
-        function poll() {
-          const res = checkFn(payload.arg);
-          if (res) { resolve(res); return; }
-          if (performance.now() > deadline) { reject(new Error('timeout: ' + payload.msg)); return; }
-          requestAnimationFrame(poll);
-        }
-        poll();
-      }), { src: fn.toString(), arg, msg });
+      await waitUntil(msg, () => f.locator('.doc-body').evaluate(fn, arg));
     }
 
     for (const theme of ['light', 'dark']) {
       const subPage = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: theme });
+      applyDefaultTimeouts(subPage);
       const subErrors = [];
       subPage.on('pageerror', e => subErrors.push(e.message));
       await subPage.goto(url + '/ws-view-subblock');
@@ -277,7 +256,7 @@ async function loadTarget(page, id) {
           const ifr = document.querySelector('#' + id + ' iframe.doc-frame');
           if (ifr && ifr.contentWindow) ifr.contentWindow.postMessage({ wbDoc: 'theme', docKey: ifr.dataset.docKey, theme: t }, '*');
         }, { id, t: theme });
-        await waitCond(f, t => document.documentElement.getAttribute('data-theme') === t, theme, 'frame theme ' + theme);
+        await waitCond(f, (_, t) => document.documentElement.getAttribute('data-theme') === t, theme, 'frame theme ' + theme);
         return f;
       };
 
@@ -302,8 +281,7 @@ async function loadTarget(page, id) {
         await f.locator('.pdg-diffview').waitFor();
         assert.equal(await f.locator('#b1 del.pdg-w').innerText(), 'Old');
         assert.equal(await f.locator('#b1 del.pdg-w').isVisible(), true);
-        await subPage.locator('#e2 .pdg-off').click();
-        await f.locator('.pdg-diffview').waitFor({ state: 'detached' });
+        await compare(subPage, '#e2 .entry-panel', false);
       }
 
       // 2. Added/removed <v:card>, <v:callout>, <v:step> + .pdg-gone escaped <pre> + compare wash on callout
@@ -323,7 +301,7 @@ async function loadTarget(page, id) {
           const ifr = document.querySelector('#' + id + ' iframe.doc-frame');
           if (ifr && ifr.contentWindow) ifr.contentWindow.postMessage({ wbDoc: 'theme', docKey: ifr.dataset.docKey, theme: t }, '*');
         }, { id: 'e4', t: theme });
-        await waitCond(f, t => document.documentElement.getAttribute('data-theme') === t, theme, 'e4 compare theme');
+        await waitCond(f, (_, t) => document.documentElement.getAttribute('data-theme') === t, theme, 'e4 compare theme');
         await f.locator('.pdg-diffview pre.pdg-gone').first().waitFor({ state: 'visible' });
         const goneTexts = await f.locator('pre.pdg-gone').allInnerTexts();
         assert.ok(goneTexts.some(tx => tx.includes('<v:card')), 'removed <v:card> escaped in <pre>');
@@ -334,8 +312,7 @@ async function loadTarget(page, id) {
           return { bg: cs.backgroundColor, shadow: cs.boxShadow };
         });
         assert.notEqual(calloutAfter.bg + '|' + calloutAfter.shadow, calloutBefore.bg + '|' + calloutBefore.shadow, 'callout compare wash visible in ' + theme);
-        await subPage.locator('#e4 .pdg-off').click();
-        await f.locator('.pdg-diffview').waitFor({ state: 'detached' });
+        await compare(subPage, '#e4 .entry-panel', false);
       }
 
       // 3. Mixed edit (<v:card> + <v:tab label> + <v:kv>) + compare-mode wash on .wsv-card
@@ -357,7 +334,7 @@ async function loadTarget(page, id) {
           const ifr = document.querySelector('#' + id + ' iframe.doc-frame');
           if (ifr && ifr.contentWindow) ifr.contentWindow.postMessage({ wbDoc: 'theme', docKey: ifr.dataset.docKey, theme: t }, '*');
         }, { id: 'e6', t: theme });
-        await waitCond(f, t => document.documentElement.getAttribute('data-theme') === t, theme, 'e6 compare theme');
+        await waitCond(f, (_, t) => document.documentElement.getAttribute('data-theme') === t, theme, 'e6 compare theme');
         const cardAfter = await f.locator('.wsv-card.pdg-b.pdg-mod').evaluate(el => {
           const cs = getComputedStyle(el);
           return { bg: cs.backgroundColor, bgImg: cs.backgroundImage, shadow: cs.boxShadow };
@@ -367,8 +344,7 @@ async function loadTarget(page, id) {
           cardBefore.bg + '|' + cardBefore.bgImg + '|' + cardBefore.shadow,
           'card compare wash visible in ' + theme
         );
-        await subPage.locator('#e6 .pdg-off').click();
-        await f.locator('.pdg-diffview').waitFor({ state: 'detached' });
+        await compare(subPage, '#e6 .entry-panel', false);
       }
 
       // 4. Hidden containers: inactive <v:tab>, false <v:when>, closed <v:drawer>
@@ -435,7 +411,7 @@ async function loadTarget(page, id) {
           const ifr = document.querySelector('#' + id + ' iframe.doc-frame');
           if (ifr && ifr.contentWindow) ifr.contentWindow.postMessage({ wbDoc: 'theme', docKey: ifr.dataset.docKey, theme: t }, '*');
         }, { id: 'e10', t: theme });
-        await waitCond(f, t => document.documentElement.getAttribute('data-theme') === t, theme, 'e10 compare theme');
+        await waitCond(f, (_, t) => document.documentElement.getAttribute('data-theme') === t, theme, 'e10 compare theme');
         const shellAfter = await f.locator('.wsv-canvas-shell.pdg-b.pdg-mod').evaluate(el => {
           const cs = getComputedStyle(el, '::after');
           return { content: cs.content, bg: cs.backgroundColor, shadow: cs.boxShadow, pe: cs.pointerEvents };
@@ -443,8 +419,7 @@ async function loadTarget(page, id) {
         assert.notEqual(shellAfter.content, 'none', 'canvas compare overlay ::after present in ' + theme);
         assert.notEqual(shellAfter.bg, 'rgba(0, 0, 0, 0)', 'canvas compare wash non-transparent in ' + theme);
         assert.equal(shellAfter.pe, 'none', 'canvas compare overlay does not block interaction');
-        await subPage.locator('#e10 .pdg-off').click();
-        await f.locator('.pdg-diffview').waitFor({ state: 'detached' });
+        await compare(subPage, '#e10 .entry-panel', false);
       }
 
       // 6. <v:deep> expand/collapse reflow + compare-mode wash on .wsv-deep-rail
@@ -460,7 +435,7 @@ async function loadTarget(page, id) {
 
         const collapsedCardTop = await f.locator('.wsv-card.pdg-b.pdg-mod').evaluate(el => el.getBoundingClientRect().top);
         await f.locator('.wsv-deep-trigger').click();
-        await waitCond(f, baseTop => {
+        await waitCond(f, (_, baseTop) => {
           const card = document.querySelector('.wsv-card.pdg-b.pdg-mod');
           const hits = [...document.querySelectorAll('.pdg-hit.mod')];
           if (!card || hits.length !== 2) return false;
@@ -470,7 +445,7 @@ async function loadTarget(page, id) {
         }, collapsedCardTop, 'deep expand reflows downstream hit');
 
         await f.locator('.wsv-deep-trigger').click();
-        await waitCond(f, baseTop => {
+        await waitCond(f, (_, baseTop) => {
           const card = document.querySelector('.wsv-card.pdg-b.pdg-mod');
           const hits = [...document.querySelectorAll('.pdg-hit.mod')];
           if (!card || hits.length !== 2) return false;
@@ -489,14 +464,13 @@ async function loadTarget(page, id) {
           const ifr = document.querySelector('#' + id + ' iframe.doc-frame');
           if (ifr && ifr.contentWindow) ifr.contentWindow.postMessage({ wbDoc: 'theme', docKey: ifr.dataset.docKey, theme: t }, '*');
         }, { id: 'e12', t: theme });
-        await waitCond(f, t => document.documentElement.getAttribute('data-theme') === t, theme, 'e12 compare theme');
+        await waitCond(f, (_, t) => document.documentElement.getAttribute('data-theme') === t, theme, 'e12 compare theme');
         const trigAfter = await f.locator('.wsv-deep-rail.pdg-b.pdg-mod > .wsv-deep-trigger').evaluate(el => {
           const cs = getComputedStyle(el);
           return cs.backgroundColor + '|' + cs.boxShadow;
         });
         assert.notEqual(trigAfter, trigBefore, 'deep rail compare wash visible in ' + theme);
-        await subPage.locator('#e12 .pdg-off').click();
-        await f.locator('.pdg-diffview').waitFor({ state: 'detached' });
+        await compare(subPage, '#e12 .entry-panel', false);
       }
 
       // 7. Author-supplied data-wsv-diff spoof (both paired panel e14 and single-version panel e15)
@@ -532,8 +506,7 @@ async function loadTarget(page, id) {
     assert.equal(await page.locator(latest + ' iframe').getAttribute('sandbox'), 'allow-scripts allow-popups allow-popups-to-escape-sandbox');
     await compare(page, panel, true);
     await frame(page).locator('.pdg-diffview .pdg-gone').waitFor();
-    await page.locator(panel + ' .pdg-off').click();
-    await frame(page).locator('.pdg-diffview').waitFor({ state: 'detached' });
+    await compare(page, panel, false);
     console.log('PASS: framed marks, no cross-origin overlays, compare mode, live replacement, and edge cases');
   } finally { await browser.close(); }
 })().catch(e => { console.error(e); process.exit(1); });
