@@ -370,7 +370,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-17T03:28:15Z"
+        "touched_at": "2026-12-17T03:28:52Z",
+        "impl": {
+          "branch": "impl/develop/qualm-fancy-haiku"
+        }
       }
     },
     "261214-chore-pi-sdk-ui-label-and-runtime-copy-cleanup": {
