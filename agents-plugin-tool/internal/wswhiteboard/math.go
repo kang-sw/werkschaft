@@ -2,6 +2,7 @@ package wswhiteboard
 
 import (
 	"bytes"
+	"unicode/utf8"
 
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/parser"
@@ -61,53 +62,110 @@ func (mathInlineParser) Trigger() []byte { return []byte{'$'} }
 
 func (mathInlineParser) Parse(_ ast.Node, block text.Reader, _ parser.Context) ast.Node {
 	line, segment := block.PeekLine()
-	if len(line) < 2 || line[0] != '$' || line[1] == '$' {
+	if isEscapedAt(block.Source(), segment.Start) {
 		return nil
 	}
-	if isEscapedAt(block.Source(), segment.Start) || util.IsSpace(line[1]) {
+	n := inlineMathSpan(line)
+	if n == 0 {
 		return nil
 	}
+	inner := text.NewSegment(segment.Start+1, segment.Start+n-1)
+	block.Advance(n)
+	return &mathInline{segments: []text.Segment{inner}}
+}
 
-	l, pos := block.Position()
-	block.Advance(1)
-
-	node := &mathInline{}
-	firstLine := true
-	for {
-		cur, seg := block.PeekLine()
-		if cur == nil {
-			block.SetPosition(l, pos)
-			return nil
-		}
-		if !firstLine && isBlankBytes(cur) {
-			block.SetPosition(l, pos)
-			return nil
-		}
-		for i := 0; i < len(cur); i++ {
-			if cur[i] == '\\' {
-				i++
-				continue
-			}
-			if cur[i] != '$' {
-				continue
-			}
-			// Closing '$' must be preceded by a non-whitespace byte (not at the
-			// start of a continuation line, where the previous byte was a newline)
-			// and must not be followed by an ASCII digit.
-			if i == 0 || util.IsSpace(cur[i-1]) {
-				continue
-			}
-			if i+1 < len(cur) && cur[i+1] >= '0' && cur[i+1] <= '9' {
-				continue
-			}
-			node.segments = append(node.segments, seg.WithStop(seg.Start+i))
-			block.Advance(i + 1)
-			return node
-		}
-		node.segments = append(node.segments, seg)
-		block.AdvanceLine()
-		firstLine = false
+// inlineMathSpan returns the length of a single-line span starting at an
+// unescaped opener. The first unescaped dollar ends the attempt even when
+// invalid, so adjacent failed attempts never rescan the same suffix.
+func inlineMathSpan[S string | []byte](s S) int {
+	if len(s) < 3 || s[0] != '$' || s[1] == '$' || util.IsSpace(s[1]) {
+		return 0
 	}
+	i := 1
+	if util.IsNumeric(s[i]) {
+		for i < len(s) && (util.IsNumeric(s[i]) || s[i] == '.' || s[i] == ',') {
+			i++
+		}
+		if i == len(s) || currencyProse(s[i-1], s[i:]) {
+			return 0
+		}
+	}
+	for ; i < len(s); i++ {
+		switch s[i] {
+		case '\n', '\r':
+			return 0
+		case '<':
+			if i+1 < len(s) && (s[i+1] == '/' || mathASCIILetter(s[i+1])) {
+				return 0
+			}
+		case 'W':
+			if mathTagMarker(s[i:]) {
+				return 0
+			}
+		case '$':
+			if isEscapedAt(s, i) {
+				continue
+			}
+			if util.IsSpace(s[i-1]) || s[i-1] == '"' || i+1 < len(s) && util.IsNumeric(s[i+1]) {
+				return 0
+			}
+			return i + 1
+		}
+	}
+	return 0
+}
+
+func mathASCIILetter(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+// Keep a standalone number or an expression like 2x or 0 < x. A price
+// followed by prose ("$1.26 each") must not pair with a later dollar.
+func currencyProse[S string | []byte](last byte, rest S) bool {
+	switch rest[0] {
+	case '$':
+		return last == ',' || last == '.'
+	case ')', ':', ';':
+		return true
+	case '/':
+		rest = rest[1:] // A price per unit, e.g. $5/month.
+	case ' ', '\t':
+		for len(rest) > 0 && (rest[0] == ' ' || rest[0] == '\t') {
+			rest = rest[1:]
+		}
+	default:
+		if rest[0] < utf8.RuneSelf {
+			return false // Adjacent factors such as 2xy.
+		}
+	}
+	if len(rest) == 0 {
+		return true
+	}
+	if rest[0] >= utf8.RuneSelf {
+		r, _ := utf8.DecodeRuneInString(string(rest[:min(utf8.UTFMax, len(rest))]))
+		return isCJKRune(r)
+	}
+	return len(rest) >= 2 && mathASCIILetter(rest[0]) && mathASCIILetter(rest[1])
+}
+
+// convertWith and renderMarkdownRun replace tags before reparsing Markdown.
+// Their collision-free markers still represent boundaries on that pass.
+func mathTagMarker[S string | []byte](s S) bool {
+	for _, prefix := range [...]string{"WSWREFTOKEN", "WSWACTTOKEN", "WSVMASK"} {
+		if len(s) < len(prefix) || string(s[:len(prefix)]) != prefix {
+			continue
+		}
+		i := len(prefix)
+		for i < len(s) && s[i] == 'X' {
+			i++
+		}
+		start := i
+		for i < len(s) && util.IsNumeric(s[i]) {
+			i++
+		}
+		return i > start && i+3 <= len(s) && string(s[i:i+3]) == "END"
+	}
+	return false
 }
 
 // mathBlockParser parses $$...$$ display math blocks (single-line or multi-line).
@@ -168,7 +226,7 @@ func (mathBlockParser) Continue(node ast.Node, reader text.Reader, _ parser.Cont
 
 func (mathBlockParser) Close(ast.Node, text.Reader, parser.Context) {}
 
-func isEscapedAt(src []byte, pos int) bool {
+func isEscapedAt[S string | []byte](src S, pos int) bool {
 	n := 0
 	for i := pos - 1; i >= 0 && src[i] == '\\'; i-- {
 		n++
