@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: c960f0e1cf80455f
 sage-review-completeness-reviewed: c960f0e1cf80455f
+completed: 2026-12-17
 ---
 
 # Codify the three-process ws-mcp steady-state budget and conditional exceptions
@@ -77,3 +78,9 @@ Current source facts (against HEAD `ea36b3b04a`):
    Also state that the cap is same-version steady state; the other-hash holder generation drain at lines 2366-2374 is documented transience and not a steady-state spawn exception; one-shot non-resident `wssplash` (`startup-splash`, `cmd/ws-mcp/main.go:52-53`, `dashboard.go:380-383`, `internal/wssplash/launcher.go:55-63`) does not count; legacy Python holders are drain-only and never newly launched (`internal/wsholder/manager_launch.go:37-49`); `lock-supervisor` has dispatch-only compatibility (`cmd/ws-mcp/main.go:44-49`) with no production spawn caller; and current standalone `kind=shard` holders (`holder.go:148-155`, `holderhub/shards.go:420-431`, `wsholdergo/discovery.go:193-211`) are transitional pending `261217-epic-consolidate-adapter-shards-into-core-holder`, which will retire them and add the static/runtime guard tests.
 3. `AGENTS.md`: add a concise manual pointer under `## Documentation System` near the MCP operational runbook pointer (lines 269-270) so agents find the three-process budget in `ai-docs/manuals/performance.md` Rule 6 and the exception/Session holders contract in `ai-docs/manuals/ws-mcp.md`; do not add a duplicate `Implementation Conventions` row because the existing `agents-plugin-tool/` and `agents-plugin-tool/internal/mcp/` rows already bind both manuals for future code edits; these rows do not govern the three documentation targets in this phase.
 4. Verification: diff limited to the three in-scope documentation files (two manuals and AGENTS.md); check all referenced paths/anchors exist; no hardcoded remote profile names; `ws/tickets.verify` passes on this ticket. This is a documentation-only change, so no Go/browser suite is required beyond any existing docs/static guard the implementer finds.
+
+### Result (e0d5676837) - 2026-12-17
+
+- Codified owner decision `(5513)=a` across `ai-docs/manuals/performance.md` Rule 6, `ai-docs/manuals/ws-mcp.md` Session holders, and the `AGENTS.md` Documentation System pointer (no new Implementation Conventions row per `(5559)`): max 3 steady-state resident `ws-mcp` processes per owner/cache root in same-version steady state, with only the three closed conditional exceptions (remote host lock workers, hash-mismatch/non-pipe native lock fallback, direct CLI `serve --stdio` bridge), plus same-version scope, non-resident `wssplash`, drain-only legacy Python holders, dispatch-only `lock-supervisor`, and transitional standalone `kind=shard` holders pending `261217-epic-consolidate-adapter-shards-into-core-holder`.
+- Verified all cited source paths/line anchors in this checkout (`lock_remote_worker.go:257` for the remote payload spawn; classifier noted line 251 is cwd init), no hardcoded remote profile names, diff limited to the three in-scope docs, and `ws/tickets.verify` OK with no findings/warnings.
+- Lead independent full 4-lens review: `clear` over `1f30e0588b9736ae0f698010f82a932e35ab0db9..e0d5676837688df625ea7320260e373860e2f164` (`2da9e5ed-01-findings.md`; 0 Critical, 0 Important). One Minor M1 (`ai-docs/manuals/ws-mcp.md:2383`, "above" wording pointer) deferred as follow-up so the reviewed doc commit stays exact.
