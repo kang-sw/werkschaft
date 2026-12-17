@@ -383,6 +383,13 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		if key, err = r.opts.LeadKeys.MintLead(root); err != nil {
 			return State{}, fmt.Errorf("mint the lead session key: %w", err)
 		}
+	} else if spawn != nil && spawn.silent != nil {
+		// A silent worker never owns a recoverable key, even during launch.
+		secret := newMCPToken()
+		if secret == "" {
+			return State{}, errors.New("could not generate private exploration credentials")
+		}
+		key = routerKeyPrefix + secret
 	} else {
 		if spawn != nil && spawn.inlinePlaybook != nil {
 			child, ok := r.opts.Keys.(PlaybookChildKeyStore)

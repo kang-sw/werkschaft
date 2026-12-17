@@ -428,6 +428,11 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 		}
 	}
 	s.routerExplore = opts.RouterExplore || s.isRouterExplore(s.conversation)
+	if s.routerExplore && !opts.RouterExplore {
+		// A launch projection can name the conversation. Keep its restrictions,
+		// but only a token-resolved hello can authenticate the private caller.
+		s.conversation = ""
+	}
 	s.directCall = opts.DirectCall
 	s.directStdio = opts.DirectStdio
 	s.ensureDaemon = opts.EnsureDaemon

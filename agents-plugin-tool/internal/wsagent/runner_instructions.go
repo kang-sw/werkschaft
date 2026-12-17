@@ -31,7 +31,7 @@ func composeInstructions(dir string, rec Record, p Profile, level PermissionLeve
 func composeInstructionsWithBytes(dir string, rec Record, p Profile, level PermissionLevel, system, workerNotes, steer, scratch, harnessInstructions string, toolCatalog ...string) (string, int, error) {
 	if rec.silent != nil {
 		// The private explorer has no mailbox, scratch space or delegation.
-		system = fmt.Sprintf("Use only the available read-only tools. Supply %q as session_key for ws calls. Return your answer directly.", rec.WSKey)
+		system = "Use only the available read-only tools. Omit session_key on ws calls. Return your answer directly."
 	}
 	if rec.silent != nil || rec.WebResearchOnly || webResearchPrompt(system) {
 		path := filepath.Join(dir, "instructions.md")

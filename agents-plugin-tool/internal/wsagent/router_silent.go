@@ -26,6 +26,15 @@ type silentReport struct {
 	receipt chan TurnResult
 }
 
+// The underscore excludes these identities from both generations of the
+// session store's filename grammar, including ordinary key restoration.
+const routerKeyPrefix = "router_"
+
+// IsRouterExploreKey is a denial guard only. A key cannot prove ownership.
+func IsRouterExploreKey(key string) bool {
+	return strings.HasPrefix(key, routerKeyPrefix)
+}
+
 var routerExploreTools = []string{
 	"fs.read", "fs.grep", "fs.list", "fs.glob", "tickets.query",
 	"git.status", "git.diff", "git.log", "transcript.read", "transcript.search",
@@ -36,16 +45,43 @@ func IsRouterExploreTool(name string) bool {
 	return slices.Contains(routerExploreTools, name)
 }
 
+// RouterExploreRoot is the only MCP identity lookup for a silent worker.
+// Launch admission precedes the HTTP handshake, so check the resolved token
+// here, separately from the lifecycle checks in routerExploreOwns.
+func (r *Runner) RouterExploreRoot(callerID, callerKey string) (string, bool) {
+	c := r.resident(callerID)
+	if c == nil || c.silent == nil || !r.routerExploreOwns(callerID, callerKey, c.silent.leadID) {
+		return "", false
+	}
+	c.mu.Lock()
+	root := c.rec.Root
+	c.mu.Unlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	t := r.mcpTokens[r.mcpTokenOf[callerID]]
+	if t == nil || t.id != callerID || r.convs[callerID] != c || c.silent.revoked.Load() ||
+		!t.hello.RouterExplore || t.hello.Env[EnvAgentSessionKey] != callerKey {
+		return "", false
+	}
+	select {
+	case <-t.connected:
+		return root, true
+	default:
+		return "", false
+	}
+}
+
 // RouterExploreActive rechecks the live binding even for local read tools.
 func (r *Runner) RouterExploreActive(callerID, callerKey string) bool {
-	c := r.resident(callerID)
-	return c != nil && c.silent != nil && r.routerExploreOwns(callerID, callerKey, c.silent.leadID)
+	_, ok := r.RouterExploreRoot(callerID, callerKey)
+	return ok
 }
 
 // RouterTranscriptOwns is the dashboard's optional direct Lead exception.
 // Each eligible role must prove its own live binding and caller key.
 func (r *Runner) RouterTranscriptOwns(callerID, callerKey, leadID string) bool {
-	return r.routerExploreOwns(callerID, callerKey, leadID)
+	c := r.resident(callerID)
+	return c != nil && c.silent != nil && c.silent.leadID == leadID && r.RouterExploreActive(callerID, callerKey)
 }
 
 func (r *Runner) routerLead(id string) (Record, bool) {

@@ -338,7 +338,7 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		hash := readInstalledCatalogHash(c.dir)
 		c.setStatus(func() { c.installedCatalogHash = hash })
 	}
-	if !attach {
+	if !attach && c.silent == nil {
 		if err := c.r.ensureWorkerKey(rec); err != nil {
 			return fmt.Errorf("ws session key: %w", err)
 		}
@@ -456,7 +456,15 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 				rec.Capability = token
 			}
 		}
-		cmd.Env = env
+		if c.silent != nil {
+			// Only the daemon's HTTP hello carries the private key. Keep the
+			// backend's MCP descriptor free of credentials and stdio fallback.
+			cmd = MCPCommand{Env: map[string]string{
+				EnvAllowedTools: env[EnvAllowedTools], EnvPermissionLevel: string(level), EnvNoDashboard: "1",
+			}}
+		} else {
+			cmd.Env = env
+		}
 		spec.WSMCP = &cmd
 		if durable || c.silent != nil || c.r.opts.Backends[rec.Backend].WorkerHTTPMCP {
 			// Only an external process persists the HTTP tuple with its holder.
@@ -548,7 +556,11 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		spec.Instructions, spec.instructionsBytes = instructions, instrBytes
 	}
 	nativeReadsRemoved := c.nativeReadsRemovedForStart(spec)
-	if !attach && spec.WSMCP != nil && c.r.opts.WorkerDirectTools != nil {
+	if c.silent != nil {
+		// The ordinary renderer requires a persistent key. The explorer's
+		// entire fixed read-only profile is already direct.
+		spec.workerDirectTools = slices.Clone(def.WSTools)
+	} else if !attach && spec.WSMCP != nil && c.r.opts.WorkerDirectTools != nil {
 		var err error
 		exposure := WorkerToolExposure{Conversation: rec.ReplyID, NativeReadsRemoved: nativeReadsRemoved}
 		c.r.mu.Lock()

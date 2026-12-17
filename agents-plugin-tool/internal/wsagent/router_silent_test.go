@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -32,6 +33,9 @@ func newSilentFixture(t *testing.T) *silentFixture {
 		o.Backends[BackendClaude] = reg
 		o.Holders = newFakeHolders(t)
 		o.LeadKeys = &fakeLeadKeys{}
+		o.WorkerDirectTools = func(string, string, string, []string, PermissionLevel, bool, WorkerToolExposure) ([]string, error) {
+			return nil, errors.New("ordinary discovery requires a registered session")
+		}
 		o.ChildMailStore = func() wsmailbox.Store { return store }
 	})
 	st, err := h.runner.CreateLead(BackendClaude, h.root, LeadOptions{Model: "claude-large"})
@@ -122,12 +126,20 @@ func (f *silentFixture) explore(t *testing.T) silentWorker {
 		t.Fatal("unexpected MCP launch capabilities")
 	}
 	session := spec.MCPSession
+	if env[EnvAgentSessionKey] != "" || spec.WSMCP.Command != "" || len(spec.WSMCP.Args) != 0 ||
+		!slices.Equal(spec.workerDirectTools, want) {
+		t.Fatal("explorer exposed a launcher credential or lost direct read tools")
+	}
 	session.Started(nil, 123)
 	hello, void, ok := f.runner.ResolveMCPToken(session.Token)
 	key := hello.Env[EnvAgentSessionKey]
 	if !ok || hello.ExecCutover != BackendClaude || !hello.RouterExplore || hello.Conversation != id || key == "" || key != c.record().WSKey || hello.FileWrites != nil ||
 		!f.runner.RouterExploreActive(id, key) || !f.runner.RouterTranscriptOwns(id, key, f.lead.ReplyID) {
 		t.Fatal("resolved token lacks a private read-only binding to its direct Lead")
+	}
+	data, err := os.ReadFile(spec.Instructions)
+	if err != nil || strings.Contains(string(data), key) || strings.Contains(string(data), session.Token) {
+		t.Fatalf("missing instructions or credential in instructions: %v", err)
 	}
 	return silentWorker{c, p, ch, hello, session.Token, void}
 }
@@ -165,6 +177,34 @@ func (f *silentFixture) gone(t *testing.T, w silentWorker) {
 		t.Fatal("reused retired explorer")
 	}
 	f.quiet(t)
+}
+
+func TestSilentReportPrivateKey(t *testing.T) {
+	f := newSilentFixture(t)
+	var previous string
+	for i := 0; i < 2; i++ {
+		w := f.explore(t)
+		id, key := w.c.id, w.hello.Env[EnvAgentSessionKey]
+		raw, err := hex.DecodeString(strings.TrimPrefix(key, routerKeyPrefix))
+		if err != nil || len(raw) != 32 || !IsRouterExploreKey(key) || key == previous ||
+			strings.Contains(key, w.token) || wsmailbox.ReplyID(key) != id {
+			t.Fatal("expected a fresh private identity independent of the bearer")
+		}
+		previous = key
+		f.keys.mu.Lock()
+		used := f.keys.n != 0 || len(f.keys.roots)+len(f.keys.ensured)+len(f.keys.policyParents) != 0
+		f.keys.mu.Unlock()
+		if used {
+			t.Fatal("silent launch minted, parented or ensured an ordinary worker key")
+		}
+		f.runner.revokeToken(id)
+		wstestutil.WaitSignal(t, "bearer revoked with worker still resident", w.void)
+		if !f.runner.IsRouterExplore(id) || f.runner.RouterExploreActive(id, key) || f.runner.RouterTranscriptOwns(id, key, f.lead.ReplyID) {
+			t.Fatal("revocation did not invalidate the resident worker's credentials")
+		}
+		f.runner.closeRouterExplore(id)
+		f.gone(t, w)
+	}
 }
 
 func TestSilentReportReuseAndEviction(t *testing.T) {

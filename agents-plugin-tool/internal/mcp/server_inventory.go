@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -433,6 +434,16 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 		}
 		if s.toolAllowed(name) {
 			definition := publicToolDefinition(tool, descriptor.aliases.advertised(name), namespace)
+			if s.routerExplore {
+				// Dispatch supplies the private connection key after authentication.
+				// Only change the deep copy advertised to this worker.
+				schema, _ := definition["inputSchema"].(map[string]any)
+				props, _ := schema["properties"].(map[string]any)
+				delete(props, "session_key")
+				if required, ok := schema["required"].([]string); ok {
+					schema["required"] = slices.DeleteFunc(required, func(k string) bool { return k == "session_key" })
+				}
+			}
 			if access.Sidecar {
 				// Only the executor's private wire copy changes. Its four-tool
 				// profile includes playbook.read but cannot call doc.

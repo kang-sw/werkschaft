@@ -32,14 +32,26 @@ func (s *Server) isRouterExplore(id string) bool {
 	return h != nil && h.IsRouterExplore(id)
 }
 
-// The pinned flag only restricts. Every positive decision requires the
-// authenticated conversation and the runner's current private binding.
-func (s *Server) routerExploreActive() bool {
-	host, ok := s.routerExploreLookup().(interface {
-		RouterExploreActive(callerID, callerKey string) bool
+// Only the authenticated connection can resolve its own identity. Never
+// consult a record reader or adopt a key from the request.
+func (s *Server) routerExploreSession() (sessionEntry, bool) {
+	host, ok := s.callerBinding.(interface {
+		RouterExploreRoot(callerID, callerKey string) (string, bool)
 	})
 	caller, key := s.transcriptCaller()
-	return ok && key != "" && host.RouterExploreActive(caller, key)
+	if !ok || !s.routerExplore || key == "" {
+		return sessionEntry{}, false
+	}
+	root, live := host.RouterExploreRoot(caller, key)
+	if !live || root == "" {
+		return sessionEntry{}, false
+	}
+	return sessionEntry{root: root, scope: roleLeaf}, true
+}
+
+func (s *Server) routerExploreActive() bool {
+	_, ok := s.routerExploreSession()
+	return ok
 }
 
 // Run before any envelope, piggyback, or approval hook. The child has no
@@ -49,7 +61,7 @@ func (s *Server) routerExploreRefusal(name string, args map[string]any) string {
 	key, valid := raw.(string)
 	key = strings.TrimSpace(key)
 	if !s.routerExplore {
-		if key != "" && (s.conversation == "" || key != s.connectionSessionKey()) && s.isRouterExplore(wsmailbox.ReplyID(key)) {
+		if wsagent.IsRouterExploreKey(key) || key != "" && s.isRouterExplore(wsmailbox.ReplyID(key)) {
 			return "exploration keys are private to their worker"
 		}
 		return ""

@@ -10,8 +10,11 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 const routerReadTools = "fs.glob,fs.grep,fs.list,fs.read,git.diff,git.log,git.status,tickets.query,transcript.read,transcript.search"
@@ -19,8 +22,8 @@ const routerReadTools = "fs.glob,fs.grep,fs.list,fs.read,git.diff,git.log,git.st
 type routerTestBinding struct {
 	stubCallerBinding
 	*fakeTranscriptHost
-	childKey, leadID string
-	retired          bool
+	childKey, leadID, root string
+	retired                bool
 }
 
 func (b *routerTestBinding) IsRouterExplore(id string) bool {
@@ -28,6 +31,9 @@ func (b *routerTestBinding) IsRouterExplore(id string) bool {
 }
 func (b *routerTestBinding) RouterExploreActive(id, key string) bool {
 	return b.IsRouterExplore(id) && key == b.childKey
+}
+func (b *routerTestBinding) RouterExploreRoot(id, key string) (string, bool) {
+	return b.root, b.RouterExploreActive(id, key)
 }
 func (b *routerTestBinding) TranscriptResolveTargetFor(_ context.Context, id, key, target string) (string, error) {
 	if !b.RouterExploreActive(id, key) || target != "id:"+b.leadID {
@@ -55,7 +61,7 @@ func TestRouterExploreToolSurface(t *testing.T) {
 	for _, mode := range []string{"worker", "hosted", "code"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newHostedKeyFixture(t)
-			b := &routerTestBinding{stubCallerBinding: stubCallerBinding{backend: wsagent.BackendClaude}, fakeTranscriptHost: newFakeTranscriptHost(), childKey: f.child, leadID: wsmailbox.ReplyID(f.hosted)}
+			b := &routerTestBinding{stubCallerBinding: stubCallerBinding{backend: wsagent.BackendClaude}, fakeTranscriptHost: newFakeTranscriptHost(), childKey: f.child, leadID: wsmailbox.ReplyID(f.hosted), root: f.root}
 			h := wsdashboard.ProxyHello{Conversation: wsmailbox.ReplyID(f.child), Harness: wsagent.BackendClaude, ExecCutover: wsagent.BackendClaude, RouterExplore: true, Env: map[string]string{
 				wsagent.EnvAgentSessionKey: f.child, wsagent.EnvAllowedTools: routerReadTools,
 				wsagent.EnvPermissionLevel: string(wsagent.PermissionReadOnly), wsagent.EnvNoDashboard: "1",
@@ -71,7 +77,6 @@ func TestRouterExploreToolSurface(t *testing.T) {
 				t.Cleanup(base.Close)
 				enableCatalogMode(t, base, f.hosted)
 				h.Env[wsagent.EnvAllowedTools] = routerReadTools + ",do,call,mailbox.send,fs.write,exec.run,agent.spawn"
-				h.RouterExplore = false // exercise detection through CallerBinding alone
 			}
 			s := routerTestServer(t, f, b, h)
 			if mode == "code" && (!s.codeModeEnabled() || s.codeModeBypassConnection()) {
@@ -127,7 +132,6 @@ func TestRouterExploreToolSurface(t *testing.T) {
 			// A request may have resolved its token just before eviction. Both the
 			// established server and one constructed later must remain restricted.
 			b.retired = true
-			h.RouterExplore = true
 			for _, stale := range []*Server{s, routerTestServer(t, f, b, h)} {
 				if names := listToolNames(t, stale); len(names) != 0 {
 					t.Fatalf("stale discovery: %v", names)
@@ -147,7 +151,7 @@ func TestRouterExploreToolSurface(t *testing.T) {
 
 func TestRouterExploreRejectsUnboundKey(t *testing.T) {
 	f := newHostedKeyFixture(t)
-	b := &routerTestBinding{childKey: f.child}
+	b := &routerTestBinding{childKey: f.child, root: f.root}
 	for _, key := range []string{"", f.child, f.peer} {
 		h := wsdashboard.ProxyHello{Conversation: wsmailbox.ReplyID(f.child), RouterExplore: true, Env: map[string]string{wsagent.EnvAgentSessionKey: key}}
 		if key == f.child {
@@ -184,4 +188,132 @@ func TestRouterExploreMailFanout(t *testing.T) {
 	if q := recvEnvelopes(t, f.alice, 2, f.aliceKey); len(q) != 1 || !strings.Contains(q[0].Content, "independent") {
 		t.Fatalf("ordinary recipient: %+v", q)
 	}
+}
+
+type routerExplorePool struct{}
+
+func (routerExplorePool) SupportsHarness(string) bool { return true }
+func (routerExplorePool) Execute(context.Context, wsagent.EphemeralRequest) (string, error) {
+	return `{"route":"explore_new","confidence":"high","mixed":false}`, nil
+}
+
+// Use the real runner, session store and resolved HTTP hello. Only the model
+// decision and the external process are fixtures.
+func TestRouterExplorePrivateSession(t *testing.T) {
+	f := newExecuteInputLead(t)
+	setGlobalConfigForTest(t, f.server, f.key, wsconfig.ItemAgentUserMessagePreRouter, "true")
+	f.host.SetUserRouter(routerExplorePool{}, nil)
+	lead := wsmailbox.ReplyID(f.key)
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	entry := wsinbox.Entry{User: true, Parts: []string{"Where is the entry point?"}}
+	route := f.host.ClassifyPageInput(ctx, lead, entry)
+	if route == nil || !route.Admit(wsinbox.Record{Name: "question.json", Entry: entry}) {
+		t.Fatal("exploration unavailable")
+	}
+	route.Start()
+	var start mcpResearchStart
+	wstestutil.Wait(t, "exploration launch", func() (bool, string) {
+		select {
+		case start = <-f.backend.started:
+			return true, ""
+		default:
+			for _, card := range f.host.RouterHistory(lead).Cards {
+				if card.Status == "failed" {
+					t.Fatalf("exploration launch failed: %s", card.Answer)
+				}
+			}
+			return false, "waiting for backend"
+		}
+	})
+	wstestutil.WaitSignal(t, "explorer received input", start.proc.inputSent)
+	session := start.spec.MCPSession
+	session.Started(nil, 123)
+	h, void, ok := f.host.ResolveMCPToken(session.Token)
+	key := h.Env[wsagent.EnvAgentSessionKey]
+	if !ok || !h.RouterExplore || !wsagent.IsRouterExploreKey(key) || h.Conversation != wsmailbox.ReplyID(key) ||
+		sessionKeyFilenamePattern.MatchString(key) || sessionKeyPattern.MatchString(key) {
+		t.Fatal("expected a token-bound key outside both ordinary key grammars")
+	}
+	// Even a server with the same environment cannot adopt the identity.
+	connect := func(id string, pinned bool) *Server {
+		s := NewServerWithOptions(ServerOptions{
+			Root: t.TempDir(), Version: "test", Env: append(os.Environ(), EnvFromMap(h.Env)...),
+			Conversation: id, RouterExplore: pinned, Harness: h.Harness, ExecCutover: h.ExecCutover,
+			CallerBinding: f.host.Runner, RecordReader: f.host.Runner, Transcript: newFakeTranscriptHost(),
+		})
+		t.Cleanup(s.Close)
+		return s
+	}
+	checkAbsent := func() {
+		t.Helper()
+		keys := NewAgentKeyStore()
+		d, err := keys.store.dirs()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, found := keys.Root(key); found || keys.Ensure(f.root, key) == nil {
+			t.Fatal("ordinary store accepted private identity")
+		}
+		if _, found := keys.store.policyParentOf(d, key); found {
+			t.Fatal("private key acquired policy lineage")
+		}
+		for _, path := range []string{d.keyDir(key), d.legacyPath(key), wsdashboard.SessionDir(f.dir, h.Conversation)} {
+			if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Fatalf("private session left a store entry: %v", err)
+			}
+		}
+		if _, found, err := f.db.Record(ctx, h.Conversation); found || err != nil {
+			t.Fatalf("unexpected dashboard record: present=%v err=%v", found, err)
+		}
+	}
+	deny := func(s *Server) {
+		t.Helper()
+		if _, ok := s.lookupSession(key); ok {
+			t.Fatal("independent or retired connection adopted the key")
+		}
+		if _, failed := rigStudioCallTool(t, s, "git.status", map[string]any{"session_key": key}); !failed {
+			t.Fatal("independent or retired server used the raw key")
+		}
+	}
+	checkAbsent()
+	s := connect(h.Conversation, true)
+	if names := sortedCatalogNames(listToolNames(t, s)); !slices.Equal(names, strings.Split(routerReadTools, ",")) {
+		t.Fatalf("explorer catalog: %v", names)
+	}
+	for _, tool := range s.filteredTools() {
+		data, err := json.Marshal(tool["inputSchema"])
+		if err != nil || strings.Contains(string(data), "session_key") {
+			t.Fatalf("%s requested a private key", tool["name"])
+		}
+	}
+	if err := os.WriteFile(filepath.Join(f.root, "answer.txt"), []byte("runner root"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if text, failed := rigStudioCallTool(t, s, "fs.read", map[string]any{"path": "answer.txt"}); failed || !strings.Contains(text, "runner root") {
+		t.Fatalf("implicit private root: %s", text)
+	}
+	if text, failed := rigStudioCallTool(t, s, "git.status", map[string]any{"session_key": key}); failed {
+		t.Fatalf("explicit connection key: %s", text)
+	}
+	if _, ok := s.lookupSession(f.key); ok {
+		t.Fatal("private server fell through to stored identity")
+	}
+	deny(connect("", false))
+	deny(connect(lead, false))
+	projection := connect(h.Conversation, false)
+	if len(listToolNames(t, projection)) != 0 {
+		t.Fatal("unauthenticated launch projection exposed tools")
+	}
+	deny(projection)
+	checkAbsent()
+	f.restart(t)
+	wstestutil.WaitSignal(t, "old token void", void)
+	deny(s)
+	deny(connect(h.Conversation, true))
+	deny(connect("", false))
+	if _, _, ok := f.host.ResolveMCPToken(session.Token); ok {
+		t.Fatal("successor restored bearer")
+	}
+	checkAbsent()
 }
