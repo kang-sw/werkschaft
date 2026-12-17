@@ -662,6 +662,61 @@ var schema = []string{
 		updated_at INTEGER NOT NULL DEFAULT 0,
 		PRIMARY KEY(day_start, harness, account_key, model, project_root)
 	)`,
+	// Type 4 cost ledger: 35-day detail plus folded all-time carry rows in
+	// harness_cost_events, durable 180-day admission identities in
+	// harness_cost_seen, and 180-day daily provenance rollups. T0 additive
+	// tables: SchemaVersion stays 1, legacy usage tables stay untouched, and
+	// none belong in keyedTables so reimport preserves them.
+	`CREATE TABLE IF NOT EXISTS harness_cost_events (
+		event_id TEXT PRIMARY KEY,
+		ts_ms INTEGER NOT NULL,
+		root_reply_id TEXT NOT NULL DEFAULT '',
+		reply_id TEXT NOT NULL DEFAULT '',
+		agent_id TEXT NOT NULL DEFAULT '',
+		parent_id TEXT NOT NULL DEFAULT '',
+		harness TEXT NOT NULL,
+		account_key TEXT NOT NULL DEFAULT '',
+		provider TEXT NOT NULL DEFAULT '',
+		model TEXT NOT NULL,
+		project_root TEXT NOT NULL DEFAULT '',
+		event_kind TEXT NOT NULL DEFAULT '',
+		input_tokens INTEGER NOT NULL DEFAULT 0,
+		output_tokens INTEGER NOT NULL DEFAULT 0,
+		cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+		cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+		turns INTEGER NOT NULL DEFAULT 0,
+		cost_total_usd REAL,
+		cost_input_usd REAL,
+		cost_output_usd REAL,
+		cost_cache_read_usd REAL,
+		cost_cache_write_usd REAL,
+		total_from_provider INTEGER,
+		provenance TEXT NOT NULL,
+		event_count INTEGER NOT NULL DEFAULT 1
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_harness_cost_events_expiry ON harness_cost_events (ts_ms) WHERE ` + harnessCostNonCarry,
+	`CREATE TABLE IF NOT EXISTS harness_cost_seen (
+		event_id TEXT PRIMARY KEY,
+		ts_ms INTEGER NOT NULL
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_harness_cost_seen_expiry ON harness_cost_seen (ts_ms)`,
+	`CREATE TABLE IF NOT EXISTS harness_cost_daily (
+		day_start INTEGER NOT NULL,
+		harness TEXT NOT NULL,
+		account_key TEXT NOT NULL DEFAULT '',
+		provider TEXT NOT NULL DEFAULT '',
+		model TEXT NOT NULL,
+		project_root TEXT NOT NULL DEFAULT '',
+		provenance TEXT NOT NULL,
+		cost_total_usd REAL NOT NULL DEFAULT 0,
+		input_tokens INTEGER NOT NULL DEFAULT 0,
+		output_tokens INTEGER NOT NULL DEFAULT 0,
+		cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+		cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+		event_count INTEGER NOT NULL DEFAULT 0,
+		updated_at INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY(day_start, harness, account_key, provider, model, project_root, provenance)
+	)`,
 	`CREATE TABLE IF NOT EXISTS werk_model_usage_daily (
 		day_start INTEGER NOT NULL,
 		provider TEXT NOT NULL,

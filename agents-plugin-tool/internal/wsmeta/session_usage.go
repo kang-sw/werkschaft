@@ -39,7 +39,10 @@ func (t SessionTokenUsageTurn) IsCarry() bool {
 // HarnessTokenUsageFlush is one debounced flush, written in one relaxed-WAL transaction.
 type HarnessTokenUsageFlush struct {
 	// CostEvents generate their own bucket, daily and session writes after admission.
-	CostEvents           []HarnessCostEvent
+	CostEvents []HarnessCostEvent
+	// AcceptedCostIDs, when non-nil, receives the IDs newly accepted by this
+	// flush only after the transaction commits; a failed flush leaves it untouched.
+	AcceptedCostIDs      map[string]bool
 	Buckets              []HarnessTokenUsageBucket
 	PruneBeforeMs        int64
 	Daily                []HarnessTokenUsageDaily

@@ -154,11 +154,27 @@ func (s *Store) FlushHarnessTokenUsage(ctx context.Context, f HarnessTokenUsageF
 	}
 	cleanDaily := sanitizeHarnessTokenUsageDaily(daily, dailyPruneBeforeMs)
 	cleanWorkspaces := sanitizeUsageProjectWorkspaces(workspaces)
-	if len(clean) == 0 && len(cleanDaily) == 0 && len(cleanWorkspaces) == 0 && pruneBeforeMs <= 0 && dailyPruneBeforeMs <= 0 && len(turns) == 0 && f.SessionPruneBeforeMs <= 0 {
+	cleanCost := sanitizeHarnessCostEvents(f.CostEvents, dailyPruneBeforeMs)
+	detailCutoff := pruneBeforeMs
+	if detailCutoff <= 0 {
+		detailCutoff = f.SessionPruneBeforeMs
+	}
+	if len(clean) == 0 && len(cleanDaily) == 0 && len(cleanWorkspaces) == 0 && len(cleanCost) == 0 && pruneBeforeMs <= 0 && dailyPruneBeforeMs <= 0 && len(turns) == 0 && f.SessionPruneBeforeMs <= 0 {
+		settleHarnessCostAcceptedIDs(f.AcceptedCostIDs, nil)
 		return nil
 	}
-	return s.write(ctx, relaxed, func(tx *sql.Tx) error {
-		if len(clean) > 0 {
+	var acceptedIDs []string
+	err := s.write(ctx, relaxed, func(tx *sql.Tx) error {
+		acceptedIDs = nil
+		costAccepted, derivedBuckets, derivedDaily, derivedTurns, err := applyHarnessCostEvents(ctx, tx, cleanCost, detailCutoff, dailyPruneBeforeMs, detailCutoff > 0)
+		if err != nil {
+			return err
+		}
+		acceptedIDs = costAccepted
+		if len(clean) > 0 || len(derivedBuckets) > 0 {
+			allBuckets := make([]HarnessTokenUsageBucket, 0, len(clean)+len(derivedBuckets))
+			allBuckets = append(allBuckets, clean...)
+			allBuckets = append(allBuckets, derivedBuckets...)
 			stmt, err := tx.PrepareContext(driverCtx(ctx), `
 				INSERT INTO harness_token_usage_buckets (
 					bucket_start, harness, account_key, model,
@@ -176,7 +192,7 @@ func (s *Store) FlushHarnessTokenUsage(ctx context.Context, f HarnessTokenUsageF
 				return err
 			}
 			defer stmt.Close()
-			for _, b := range clean {
+			for _, b := range allBuckets {
 				if _, err := stmt.ExecContext(driverCtx(ctx),
 					b.BucketStart, b.Harness, b.AccountKey, b.Model,
 					b.InputTokens, b.OutputTokens, b.CacheReadTokens, b.CacheWriteTokens, b.Turns, b.UpdatedAt,
@@ -190,7 +206,10 @@ func (s *Store) FlushHarnessTokenUsage(ctx context.Context, f HarnessTokenUsageF
 				return err
 			}
 		}
-		if err := addHarnessTokenUsageDaily(ctx, tx, cleanDaily); err != nil {
+		allDaily := make([]HarnessTokenUsageDaily, 0, len(cleanDaily)+len(derivedDaily))
+		allDaily = append(allDaily, cleanDaily...)
+		allDaily = append(allDaily, derivedDaily...)
+		if err := addHarnessTokenUsageDaily(ctx, tx, allDaily); err != nil {
 			return err
 		}
 		if err := upsertUsageProjectWorkspaces(ctx, tx, cleanWorkspaces); err != nil {
@@ -200,12 +219,26 @@ func (s *Store) FlushHarnessTokenUsage(ctx context.Context, f HarnessTokenUsageF
 			if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM harness_token_usage_daily WHERE day_start < ?`, dailyPruneBeforeMs); err != nil {
 				return err
 			}
+			if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM harness_cost_daily WHERE day_start < ?`, dailyPruneBeforeMs); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM harness_cost_seen WHERE ts_ms < ?`, dailyPruneBeforeMs); err != nil {
+				return err
+			}
 			if err := pruneUsageProjectWorkspaces(ctx, tx); err != nil {
 				return err
 			}
 		}
-		return addSessionTokenUsageTurns(ctx, tx, turns, f.SessionPruneBeforeMs)
+		allTurns := make([]SessionTokenUsageTurn, 0, len(turns)+len(derivedTurns))
+		allTurns = append(allTurns, turns...)
+		allTurns = append(allTurns, derivedTurns...)
+		return addSessionTokenUsageTurns(ctx, tx, allTurns, f.SessionPruneBeforeMs)
 	})
+	if err != nil {
+		return err
+	}
+	settleHarnessCostAcceptedIDs(f.AcceptedCostIDs, acceptedIDs)
+	return nil
 }
 
 // LoadHarnessTokenUsage reads stored 1-hour buckets at or after sinceMs.
