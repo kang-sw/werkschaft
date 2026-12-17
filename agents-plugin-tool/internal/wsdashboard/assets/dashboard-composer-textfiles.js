@@ -3,8 +3,8 @@
   // Pastes > 4 KiB (UTF-8 bytes) and dropped/picked UTF-8 text files > 4 KiB
   // (up to 10 MiB) stay in browser memory / IndexedDB until send, share the
   // [Text #N] numbering sequence with inline <textref>, and share the 8-file
-  // per-message cap with images. Sent tiles carry metadata only and fetch at
-  // most the first 64 KiB lazily via a Range request on click.
+  // per-message cap with images and binary files. Sent tiles carry metadata
+  // only and fetch at most the first 64 KiB via a Range request on click.
   var textFiles = [], txtFileTrash = {};
   var TEXTFILE_MAX_BYTES = 10 * 1024 * 1024;
   var TEXTFILE_PREVIEW_SLICE = 64 * 1024;
@@ -15,21 +15,19 @@
   var cleanTextFileName = window.WsTextFile.cleanTextFileName;
   var countTextFileLines = window.WsTextFile.countTextFileLines;
   var decodeUtf8PrefixTrimmed = window.WsTextFile.decodeUtf8PrefixTrimmed;
-  var decodeUtf8Fatal = window.WsTextFile.decodeUtf8Fatal;
-  function readBlobBytes(blob) {
-    if (!blob) return Promise.resolve(new Uint8Array(0));
-    if (typeof blob.arrayBuffer === "function") {
-      return blob.arrayBuffer().then(function (buf) { return new Uint8Array(buf); });
+  async function readBlobBytes(blob) {
+    if (!blob || !Number.isSafeInteger(blob.size) || blob.size < 0 || blob.size > TEXTFILE_MAX_BYTES) {
+      throw new Error("Invalid attachment size");
     }
-    if (typeof FileReader === "function") {
-      return new Promise(function (resolve, reject) {
+    var buf = typeof blob.arrayBuffer === "function" ? await blob.arrayBuffer() :
+      await new Promise(function (resolve, reject) {
         var rd = new FileReader();
-        rd.onload = function () { resolve(new Uint8Array(rd.result)); };
-        rd.onerror = reject;
+        rd.onload = function () { resolve(rd.result); };
+        rd.onerror = rd.onabort = reject;
         rd.readAsArrayBuffer(blob);
       });
-    }
-    return Promise.reject(new Error("unreadable blob"));
+    if (!buf || buf.byteLength !== blob.size) throw new Error("Incomplete file read");
+    return new Uint8Array(buf);
   }
   function bytesToBase64(bytes) {
     var bin = "", chunk = 0x8000;
@@ -44,9 +42,11 @@
     return readBlobBytes(blob).then(bytesToBase64);
   }
   var parseTextBlocks = window.WsTextFile.parseTextBlocks;
-  var stripTextBlocks = window.WsTextFile.stripTextBlocks;
+  function stripTextBlocks(text) {
+    return window.WsTextFile.stripTextBlocks(text, undefined, rid);
+  }
   function sharedAttachmentCount() {
-    return (typeof imgs !== "undefined" ? imgs.length : 0) + textFiles.length;
+    return (typeof imgs !== "undefined" ? imgs.length : 0) + textFiles.length + (typeof binFiles !== "undefined" ? binFiles.length : 0);
   }
   function planSendTextBudget(proseText, mentionList, closeList, inlineList, existingFileCount, imageCount) {
     return window.WsTextFile.planSendTextBudget({
@@ -91,37 +91,6 @@
     }
     var blob = new Blob([raw], { type: "text/plain;charset=utf-8" });
     return attachTextFileBlob(blob, "", el, { bytes: raw.length, lines: countTextFileLines(raw) });
-  }
-  function attachDroppedTextFiles(files, el) {
-    if (!files || !files.length) return Promise.resolve();
-    var target = el || ctext;
-    return files.reduce(function (chain, f) {
-      return chain.then(function () {
-        var fname = (f && f.name) || wsT("js.img.thefile");
-        if (f.size > TEXTFILE_MAX_BYTES) {
-          noteWarn(wsT("js.img.refused", wsT("js.textfile.big", fname)));
-          return;
-        }
-        return readBlobBytes(f).then(function (buf) {
-          var decoded = decodeUtf8Fatal(buf);
-          if (decoded === null) {
-            noteWarn(wsT("js.img.refused", wsT("js.textfile.notutf8", fname)));
-            return;
-          }
-          if (buf.length <= TEXTREF_FILE_THRESHOLD_BYTES) {
-            attachTextRef(decoded, target);
-            return;
-          }
-          if (sharedAttachmentCount() >= IMG_MAX) {
-            noteWarn(wsT("js.img.refused", wsT("js.textfile.max", IMG_MAX)));
-            return;
-          }
-          attachTextFileBlob(f, f.name || "", target, { bytes: buf.length, lines: countTextFileLines(buf) });
-        }, function () {
-          noteWarn(wsT("js.img.readfail", fname));
-        });
-      });
-    }, Promise.resolve());
   }
   function unattachTextFile(n) {
     var it = textFiles.filter(function (f) { return f.n === n; })[0];
@@ -354,11 +323,16 @@
   }
   var cattach = $("cattach"), cfile = $("cfile");
   if (cattach && cfile) {
-    cattach.addEventListener("click", function () { cfile.click(); });
+    var pickerSession;
+    cattach.addEventListener("click", function () {
+      pickerSession = fileAdmissionCurrent();
+      cfile.click();
+    });
     cfile.addEventListener("change", function () {
-      var picked = Array.prototype.slice.call(cfile.files || []);
+      var current = pickerSession, picked = Array.prototype.slice.call(cfile.files || []);
+      pickerSession = null;
       cfile.value = "";
-      if (!picked.length) return;
+      if (!picked.length || (current && !current())) return;
       if (ctext) ctext.focus();
       addFiles(picked, ctext);
     });

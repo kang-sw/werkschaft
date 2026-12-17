@@ -144,10 +144,11 @@
     if (typeof txtFileTrash !== "undefined") Object.keys(txtFileTrash).forEach(function (k) { txtSeq = Math.max(txtSeq, +k); });
     return ++txtSeq;
   }
-  function insertTextMarker(n, el) {
+  function insertTextMarker(n, el) { insertAttachmentMarker(textMarker(n), el); }
+  function insertAttachmentMarker(s, el) {
     el = el || ctext;
     if (!el) return;
-    var v = el.value, a = el.selectionStart, b = el.selectionEnd, s = textMarker(n);
+    var v = el.value, a = el.selectionStart, b = el.selectionEnd;
     if (a > 0 && !/\s/.test(v.charAt(a - 1))) s = " " + s;
     if (b >= v.length || !/\s/.test(v.charAt(b))) s += " ";
     editField(el, a, b, s);
@@ -207,13 +208,13 @@
     textRefs.sort(function (a, b) { return a.n - b.n; });
     renderImgs();
   }
-  function makeFileTextIcon() {
+  function makeFileTextIcon(icon) {
     var ns = "http://www.w3.org/2000/svg";
     if (typeof doc.createElementNS === "function") {
       var svg = doc.createElementNS(ns, "svg"), use = doc.createElementNS(ns, "use");
       svg.setAttribute("class", "li");
       svg.setAttribute("aria-hidden", "true");
-      use.setAttribute("href", "#l-file-text");
+      use.setAttribute("href", icon || "#l-file-text");
       svg.appendChild(use);
       return svg;
     }

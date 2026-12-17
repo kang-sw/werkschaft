@@ -114,6 +114,9 @@
   function resetSessionComposer() {
     if (typeof ctext !== "undefined" && ctext && ctext.value) ctext.value = "";
     if (typeof cmdSel !== "undefined" && cmdSel && typeof clearCommand === "function") clearCommand();
+    if (typeof textRefs !== "undefined") textRefs = [];
+    if (typeof textFiles !== "undefined") textFiles = [];
+    if (typeof binFiles !== "undefined") { binFiles = []; binSeq = 0; }
     if (typeof imgs !== "undefined") {
       imgs.slice().forEach(function (it) { if (typeof release === "function") release(it); });
       imgs.length = 0;
@@ -122,8 +125,6 @@
     }
     if (typeof clearMentions === "function") clearMentions();
     if (typeof grow === "function") grow();
-    if (typeof textRefs !== "undefined") textRefs = [];
-    if (typeof textFiles !== "undefined") textFiles = [];
     bmentions = []; bselections = []; closeRequests = []; wpicks = []; wconsoles = [];
     chips = {}; chipOrder = [];
     resettingVoiceInput = true;
