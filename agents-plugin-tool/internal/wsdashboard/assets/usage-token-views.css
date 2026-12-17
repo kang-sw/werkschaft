@@ -308,6 +308,8 @@
   background: var(--up-tv-well);
 }
 .up-tv-d-table th:first-child { width: 21%; }
+.up-tv-d-table th:nth-child(7) { width: 12%; }
+.up-tv-d-table th:nth-child(7) .up-tv-sort { white-space: normal; overflow-wrap: anywhere; }
 .up-tv-d-table td:not(:first-child) { font-family: var(--wb-mono, monospace); }
 .up-tv-d-table .up-tv-d-model td { background: var(--wb-card); font-size: 10px; }
 .up-tv-d-model td:first-child { padding-inline-start: 16px; }
@@ -353,6 +355,25 @@
 }
 
 /* Pricing detail remains tonal and scoped to Telemetry. */
+.d-price-breakdown {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px 14px;
+  padding-inline: 2px;
+  font-size: 11px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+.d-price-row { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; overflow-wrap: anywhere; }
+.d-price-label { flex-basis: 100%; color: var(--wb-muted-fg); }
+.d-price-amount { font-family: var(--wb-mono, monospace); }
+.d-price-rate { color: var(--wb-muted-fg); }
+.up-tv-d-stat:has(.d-price-value) { flex-wrap: wrap; }
+.up-tv-d-stat .d-price-value { white-space: normal; overflow-wrap: anywhere; }
+@container usage-pop (max-width: 760px) {
+  .d-price-breakdown { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .d-price-note { margin: 0; color: var(--wb-muted-fg); font-size: 10px; line-height: 1.5; }
 .up-pinned .d-price-note { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 6px; padding: 0 2px; line-height: 1.35; }
 .d-price-source { display: inline-block; margin-inline-start: 6px; padding: 1px 6px; border-radius: 5px; background: var(--wb-muted); cursor: help; }
