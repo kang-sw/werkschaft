@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 5d4f8059f9ad31d9
 sage-review-completeness-reviewed: 5d4f8059f9ad31d9
+completed: 2026-12-17
 ---
 
 # Unify Explore on Mail-First Reporting and Keep Web-Research Isolated
@@ -121,3 +122,14 @@ Verification:
 - Python package suite: `python3 -m unittest discover agents-plugin-wsflow/tests` passes, covering skill dispatch, shipped neutrality, manifests, hooks, and launcher compatibility per `ai-docs/manuals/wsflow-mirroring.md:98-114`.
 - Wording evidence: all three `*-render-explore.golden` files and shipped-render tests show no `<!-- ws:playbook mailbox=false -->` marker on `explore`, retain `<!-- ws:playbook delegates=false -->`, and contain mail-first report wording. `TestPlaybookPrintGoldenExploreWorker` checks mail-first wording, report sections, and credential absence; do not require capability markers from print, which deliberately uses `selfExecuted=true` (`playbook_tools.go:34`, `playbook_render.go:332-337`). Preserve this runtime behavior. Independently verify all five isolation playbooks retain shipped `mailbox: false` metadata or spawn-rendered markers, isolation tool/hint suppression, and unchanged manifest hashes.
 - Compatibility check: confirm no MCP tool/argument, `/mcp` hello, shared store, tracker event, or config/rsrc manifest schema version changed beyond the `explore` playbook text and its file hash; report the T0 verdict reinforcement.
+
+### Result (8c383e936479) - 2026-12-17
+
+Newly rendered `explore` workers send the structured report to their direct parent first. A successful send ends with a one-line status and gist. If the send fails or is unavailable, the full report goes in the final output. The mutation stop, read-only role, evidence sections and delegation restriction remain in force. The existing automatic forwarding and debounce logic are unchanged.
+
+- The three harness goldens and the shipped manifest were regenerated. Only the `explore/explore.md` hash changed, to `ca326ac5a509`. All five isolation files and hashes matched `11850464ba06` byte for byte. The newer router baseline has `whiteboard-executor` at `a58184eb88d3`, superseding the earlier prefix in Decisions.
+- Spawn tests check the exact parent address and runner instructions separately from the playbook text. The five isolated prompts retain the opt-out marker. Tests exercise the board markers before their wrappers replace tool lists, check unavailable-tool refusal on four MCP workers, and verify web research has no MCP server or injected key.
+- T0 remains applicable. Both versions default an omitted mailbox flag to enabled (`wsrsrc/loader.go:313-333`). Existing rendered prompts retain their original marker (`wsagent/agent_playbook.go:72-75,159-178`). No runtime, wire, store or manifest schema changed. New renders use the updated embedded resources after a daemon rebuild.
+- Verification passed for formatting, `git diff --check`, `go vet ./...`, the two wait and portability guards, focused race tests, the individual spawn and isolation selectors, full `wsrsrc` and `wsagent` suites, package generation, drift check, inventory (99 entries) and Python discovery (256 tests, 5 environment skips).
+- The unmodified three-package run stopped in MCP at `TestDoUnderscoreAliasParity`. The baseline `boundCallers` fixture embeds a nil runner (`internal/mcp/tool_aliases_test.go:122-125`) that the router lookup calls at `internal/mcp/router_explore.go:32`. With a temporary test-only Go overlay implementing the missing fixture method, the full MCP package passed with 13 skips. The lead owns the baseline repair separately. The overlay was removed. No new warnings were introduced. The original run logged 33 expected compaction warnings from unrelated fixtures.
+- Full correctness, fit, test and performance review covered all nine files in `11850464ba06dd2234415a8edc6d80cf0b4a6758..8c383e9364799b125e29a23c83afbf69458e9e74` with no findings. No second round was needed.
