@@ -13,19 +13,12 @@ import (
 	"github.com/kang-sw/devenv/internal/wsmeta"
 )
 
-// costEventProjection records the exact RAM delta folded for one admitted Pi
-// event so a durable rejection can be rolled back without touching newer work.
-type costEventProjection struct {
-	bucket       wsmeta.HarnessTokenUsageBucket
-	bucketAdded  bool
-	daily        wsmeta.HarnessTokenUsageDaily
-	dailyAdded   bool
-	sessionTurn  wsmeta.SessionTokenUsageTurn
-	pendingKey   string
-	entryID      string
-	entryCreated bool
-	warmAdded    bool
-	rowAdded     bool
+// pendingCostEvent carries one raw admitted Pi event until its durable flush
+// outcome is known. Deferred marks an event whose pre-projection durability
+// lookup failed: it stays out of RAM until wsmeta accepts it.
+type pendingCostEvent struct {
+	event    wsmeta.HarnessCostEvent
+	deferred bool
 }
 
 func clampNonNegative(v int64) int64 {
@@ -107,6 +100,10 @@ func (s *planUsageStore) buildPiCostEvent(d HarnessTokenUsageDelta, at int64) (w
 			eventID = newAnonymousCostEventID(at)
 		}
 	}
+	// wsmeta rejects carry-prefixed cost events; fail before projecting them.
+	if strings.HasPrefix(eventID, wsmeta.HarnessCostCarryPrefix) {
+		return wsmeta.HarnessCostEvent{}, false
+	}
 	model := strings.TrimSpace(d.Model)
 	if model == "" {
 		model = "(unknown)"
@@ -165,26 +162,6 @@ func dailyFromCostEvent(ev wsmeta.HarnessCostEvent, attr wsmeta.CostAttribution)
 		CacheWriteTokens: ev.CacheWriteTokens,
 		Turns:            ev.Turns,
 		UpdatedAt:        ev.TsMs,
-	}
-}
-
-func sessionTurnFromCostEvent(ev wsmeta.HarnessCostEvent, attr wsmeta.CostAttribution) wsmeta.SessionTokenUsageTurn {
-	return wsmeta.SessionTokenUsageTurn{
-		Attribution:      attr,
-		EventID:          ev.EventID,
-		TsMs:             ev.TsMs,
-		RootReplyID:      ev.RootReplyID,
-		ReplyID:          ev.ReplyID,
-		AgentID:          ev.AgentID,
-		ParentID:         ev.ParentID,
-		Harness:          ev.Harness,
-		AccountKey:       ev.AccountKey,
-		Model:            ev.Model,
-		InputTokens:      ev.InputTokens,
-		OutputTokens:     ev.OutputTokens,
-		CacheReadTokens:  ev.CacheReadTokens,
-		CacheWriteTokens: ev.CacheWriteTokens,
-		Turns:            ev.Turns,
 	}
 }
 
@@ -247,21 +224,20 @@ func (s *planUsageStore) costDuplicateLocked(id string) bool {
 	return false
 }
 
-func (s *planUsageStore) projectCostEventLocked(ev wsmeta.HarnessCostEvent, now, pruneBefore, dailyCutoff int64) costEventProjection {
+func (s *planUsageStore) applyCostEventLocked(ev wsmeta.HarnessCostEvent, now, pruneBefore, dailyCutoff int64, queueSession bool) {
 	attr := ev.Attributed()
-	var proj costEventProjection
 	detail := pruneBefore <= 0 || ev.TsMs >= pruneBefore
-	bucket := bucketFromCostEvent(ev, attr)
-	if detail && bucket.BucketStart > 0 && (pruneBefore <= 0 || bucket.BucketStart >= pruneBefore) {
-		if s.tokenBuckets == nil {
-			s.tokenBuckets = map[wsmeta.HarnessTokenUsageKey]wsmeta.HarnessTokenUsageBucket{}
+	if detail {
+		bucket := bucketFromCostEvent(ev, attr)
+		if bucket.BucketStart > 0 && (pruneBefore <= 0 || bucket.BucketStart >= pruneBefore) {
+			if s.tokenBuckets == nil {
+				s.tokenBuckets = map[wsmeta.HarnessTokenUsageKey]wsmeta.HarnessTokenUsageBucket{}
+			}
+			key := bucket.Key()
+			cur := s.tokenBuckets[key]
+			foldHarnessTokenBucket(&cur, bucket)
+			s.tokenBuckets[key] = cur
 		}
-		key := bucket.Key()
-		cur := s.tokenBuckets[key]
-		foldHarnessTokenBucket(&cur, bucket)
-		s.tokenBuckets[key] = cur
-		proj.bucket = bucket
-		proj.bucketAdded = true
 	}
 	daily := dailyFromCostEvent(ev, attr)
 	if daily.DayStart > 0 && (dailyCutoff <= 0 || daily.DayStart >= dailyCutoff) {
@@ -269,12 +245,10 @@ func (s *planUsageStore) projectCostEventLocked(ev wsmeta.HarnessCostEvent, now,
 			s.harnessDaily = map[wsmeta.HarnessTokenUsageDailyKey]wsmeta.HarnessTokenUsageDaily{}
 		}
 		addHarnessDaily(s.harnessDaily, daily)
-		proj.daily = daily
-		proj.dailyAdded = true
 	}
 	if ev.ReplyID != "" {
-		turn := sessionTurnFromCostEvent(ev, attr)
-		_, existed := s.sessionUsage.entries[ev.ReplyID]
+		turn := ev.SessionTokenUsageTurn
+		turn.Attribution = attr
 		e := s.sessionUsage.entry(ev.ReplyID)
 		e.activeAt = now
 		memoryOnly := s.meta == nil
@@ -283,46 +257,40 @@ func (s *planUsageStore) projectCostEventLocked(ev wsmeta.HarnessCostEvent, now,
 		}
 		if e.warm {
 			e.prune(now, memoryOnly)
-			cutoff := now - sessionUsage5hMs
-			if memoryOnly {
-				cutoff = harnessTokenRetentionCutoffMs(now)
-			}
-			rowAdded := !turn.IsCarry() && turn.TsMs > cutoff
 			e.add(turn, now, memoryOnly)
-			proj.warmAdded = true
-			proj.rowAdded = rowAdded
 		}
-		if s.meta != nil {
+		if queueSession && s.meta != nil {
 			if s.sessionPending == nil {
 				s.sessionPending = map[string]wsmeta.SessionTokenUsageTurn{}
 			}
 			s.sessionPending[turn.EventID] = turn
-			proj.pendingKey = turn.EventID
 		}
-		proj.sessionTurn = turn
-		proj.entryID = ev.ReplyID
-		proj.entryCreated = !existed
 		s.sessionUsage.bound(now, "")
 	}
-	return proj
 }
 
-func (s *planUsageStore) rollbackCostProjectionLocked(proj costEventProjection) {
-	if proj.bucketAdded {
-		key := proj.bucket.Key()
-		if cur, ok := s.tokenBuckets[key]; ok {
-			subtractBucket(&cur, proj.bucket)
-			if bucketEmpty(cur) {
-				delete(s.tokenBuckets, key)
-			} else {
-				s.tokenBuckets[key] = cur
+func (s *planUsageStore) rollbackCostEventLocked(ev wsmeta.HarnessCostEvent, pruneBefore, dailyCutoff int64) {
+	attr := ev.Attributed()
+	detail := pruneBefore <= 0 || ev.TsMs >= pruneBefore
+	if detail {
+		bucket := bucketFromCostEvent(ev, attr)
+		if bucket.BucketStart > 0 && (pruneBefore <= 0 || bucket.BucketStart >= pruneBefore) {
+			key := bucket.Key()
+			if cur, ok := s.tokenBuckets[key]; ok {
+				subtractBucket(&cur, bucket)
+				if bucketEmpty(cur) {
+					delete(s.tokenBuckets, key)
+				} else {
+					s.tokenBuckets[key] = cur
+				}
 			}
 		}
 	}
-	if proj.dailyAdded {
-		key := proj.daily.Key()
+	daily := dailyFromCostEvent(ev, attr)
+	if daily.DayStart > 0 && (dailyCutoff <= 0 || daily.DayStart >= dailyCutoff) {
+		key := daily.Key()
 		if cur, ok := s.harnessDaily[key]; ok {
-			subtractDaily(&cur, proj.daily)
+			subtractDaily(&cur, daily)
 			if dailyEmpty(cur) {
 				delete(s.harnessDaily, key)
 			} else {
@@ -330,35 +298,32 @@ func (s *planUsageStore) rollbackCostProjectionLocked(proj costEventProjection) 
 			}
 		}
 	}
-	if proj.warmAdded && proj.entryID != "" {
-		if e := s.sessionUsage.entries[proj.entryID]; e != nil {
-			b := sessionTurnBucket(proj.sessionTurn)
-			k := b.Key()
-			k.BucketStart = 0
-			if cur, ok := e.totals[k]; ok {
-				subtractBucket(&cur, b)
-				if bucketEmpty(cur) {
-					delete(e.totals, k)
-					e.bytes -= 256 + len(k.Harness) + len(k.AccountKey) + len(k.Model) + costAttributionBytes
-				} else {
-					e.totals[k] = cur
-				}
-			}
-			if proj.rowAdded {
-				for i := range e.rows {
-					if e.rows[i].EventID == proj.sessionTurn.EventID {
-						e.bytes -= sessionTurnBytes(e.rows[i])
-						e.rows = append(e.rows[:i], e.rows[i+1:]...)
-						break
-					}
-				}
-			}
-		}
+	if ev.ReplyID != "" {
+		s.invalidateWarmSessionUsageLocked(ev.ReplyID)
 	}
-	if proj.entryCreated && proj.entryID != "" {
-		if e := s.sessionUsage.entries[proj.entryID]; e != nil && len(e.totals) == 0 && len(e.rows) == 0 {
-			delete(s.sessionUsage.entries, proj.entryID)
+}
+
+// invalidateWarmSessionUsageLocked drops the projected warm view so the next
+// read rebuilds it from committed rows plus current pending turns. Keeping the
+// entry (and its warming flag) preserves a pinned single-flight warm.
+func (s *planUsageStore) invalidateWarmSessionUsageLocked(replyID string) {
+	e := s.sessionUsage.entries[replyID]
+	if e == nil {
+		return
+	}
+	if !e.warm && !e.warming {
+		if len(e.totals) == 0 && len(e.rows) == 0 {
+			delete(s.sessionUsage.entries, replyID)
 		}
+		return
+	}
+	e.warm = false
+	e.identity = wsmeta.SessionTokenUsageTurn{}
+	e.totals = map[wsmeta.HarnessTokenUsageKey]wsmeta.HarnessTokenUsageBucket{}
+	e.rows = nil
+	e.bytes = 128 + len(replyID) + costAttributionBytes
+	if !e.warming {
+		delete(s.sessionUsage.rewarmAfter, replyID)
 	}
 }
 
@@ -377,6 +342,52 @@ func (s *planUsageStore) restoreCostSessionPendingLocked(rows map[string]wsmeta.
 	}
 }
 
+func (s *planUsageStore) scheduleTokenFlushLocked() {
+	if !s.closed && s.tokenFlushTimer == nil {
+		s.tokenFlushTimer = time.AfterFunc(s.tokenDebounce(), s.flushTokenUsageFromTimer)
+	}
+}
+
+// stageVerifiedPiCostEventLocked commits admission after a successful seen
+// lookup (or a memory-only store) and folds RAM once. A missing durable row is
+// projected optimistically and queued with its raw event for the WAL flush.
+func (s *planUsageStore) stageVerifiedPiCostEventLocked(ev wsmeta.HarnessCostEvent, id string, now, pruneBefore, dailyCutoff int64, seen bool) {
+	delete(s.costReserved, id)
+	if s.costDuplicateLocked(id) {
+		return
+	}
+	if seen {
+		s.sessionUsage.remember(id)
+		return
+	}
+	if !s.sessionUsage.remember(id) {
+		return
+	}
+	queue := s.meta != nil
+	s.applyCostEventLocked(ev, now, pruneBefore, dailyCutoff, queue)
+	if queue {
+		if s.costPending == nil {
+			s.costPending = map[string]pendingCostEvent{}
+		}
+		s.costPending[id] = pendingCostEvent{event: ev}
+		s.scheduleTokenFlushLocked()
+	}
+}
+
+// stageDeferredPiCostEventLocked queues an event whose seen lookup failed
+// without touching RAM or sessionPending; only a durable acceptance projects it.
+func (s *planUsageStore) stageDeferredPiCostEventLocked(ev wsmeta.HarnessCostEvent, id string) {
+	delete(s.costReserved, id)
+	if s.costDuplicateLocked(id) {
+		return
+	}
+	if s.costPending == nil {
+		s.costPending = map[string]pendingCostEvent{}
+	}
+	s.costPending[id] = pendingCostEvent{event: ev, deferred: true}
+	s.scheduleTokenFlushLocked()
+}
+
 func (s *planUsageStore) recordPiTokenUsage(d HarnessTokenUsageDelta) {
 	nowTime := s.nowTime()
 	now := nowTime.UnixMilli()
@@ -393,8 +404,9 @@ func (s *planUsageStore) recordPiTokenUsage(d HarnessTokenUsageDelta) {
 		return
 	}
 	id := ev.EventID
+	pruneBefore := harnessTokenRetentionCutoffMs(now)
 	s.mu.Lock()
-	if s.costDuplicateLocked(id) {
+	if s.closed || s.costDuplicateLocked(id) {
 		s.mu.Unlock()
 		return
 	}
@@ -403,49 +415,27 @@ func (s *planUsageStore) recordPiTokenUsage(d HarnessTokenUsageDelta) {
 	}
 	s.costReserved[id] = ev
 	meta := s.meta
-	closed := s.closed
+	if meta == nil {
+		s.stageVerifiedPiCostEventLocked(ev, id, now, pruneBefore, dailyCutoff, false)
+		s.mu.Unlock()
+		return
+	}
+	s.probes.Add(1)
 	s.mu.Unlock()
 
-	if meta != nil && !closed {
-		seen, err := meta.HarnessCostSeen(context.Background(), id)
-		if err == nil && seen {
-			s.mu.Lock()
-			delete(s.costReserved, id)
-			s.sessionUsage.remember(id)
-			s.mu.Unlock()
-			return
-		}
-	}
-	pruneBefore := harnessTokenRetentionCutoffMs(now)
+	seen, err := meta.HarnessCostSeen(context.Background(), id)
 	s.mu.Lock()
-	delete(s.costReserved, id)
-	if s.costDuplicateLocked(id) {
-		s.mu.Unlock()
-		return
-	}
-	if !s.sessionUsage.remember(id) {
-		s.mu.Unlock()
-		return
-	}
-	proj := s.projectCostEventLocked(ev, now, pruneBefore, dailyCutoff)
-	if s.meta != nil {
-		if s.costPending == nil {
-			s.costPending = map[string]wsmeta.HarnessCostEvent{}
-		}
-		s.costPending[id] = ev
-		if s.costProjected == nil {
-			s.costProjected = map[string]costEventProjection{}
-		}
-		s.costProjected[id] = proj
-		if !s.closed && s.tokenFlushTimer == nil {
-			s.tokenFlushTimer = time.AfterFunc(s.tokenDebounce(), s.flushTokenUsageFromTimer)
-		}
+	if err != nil {
+		s.stageDeferredPiCostEventLocked(ev, id)
+	} else {
+		s.stageVerifiedPiCostEventLocked(ev, id, now, pruneBefore, dailyCutoff, seen)
 	}
 	s.mu.Unlock()
+	s.probes.Done()
 }
 
 // sortedCostEventIDs returns a stable transaction order for a pending map.
-func sortedCostEventIDs(rows map[string]wsmeta.HarnessCostEvent) []string {
+func sortedCostEventIDs(rows map[string]pendingCostEvent) []string {
 	ids := make([]string, 0, len(rows))
 	for id := range rows {
 		ids = append(ids, id)

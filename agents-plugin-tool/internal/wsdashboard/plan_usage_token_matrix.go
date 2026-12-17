@@ -373,58 +373,57 @@ func (s *planUsageStore) flushTokenUsage(ctx context.Context) error {
 		s.mu.Unlock()
 		return nil
 	}
-	batch := make([]wsmeta.HarnessTokenUsageBucket, 0, len(s.tokenPending))
-	for _, v := range s.tokenPending {
-		batch = append(batch, v)
-	}
+	// Swap pending maps out and mark cost events in-flight under mu; slices and
+	// workspace roots are built outside the lock.
+	tokenOut := s.tokenPending
 	s.tokenPending = nil
-
-	sessionAll := make(map[string]wsmeta.SessionTokenUsageTurn, len(s.sessionPending))
-	for k, row := range s.sessionPending {
-		sessionAll[k] = row
-	}
+	sessionOut := s.sessionPending
 	s.sessionPending = nil
-	sessionBatch := make([]wsmeta.SessionTokenUsageTurn, 0, len(sessionAll))
-
-	costIDs := sortedCostEventIDs(s.costPending)
-	costEvents := make([]wsmeta.HarnessCostEvent, 0, len(costIDs))
-	costProjs := make(map[string]costEventProjection, len(costIDs))
-	costSessionKeys := map[string]bool{}
-	if len(costIDs) > 0 {
+	dailyOut := s.harnessDailyPending
+	s.harnessDailyPending = nil
+	costOut := s.costPending
+	s.costPending = nil
+	if len(costOut) > 0 {
 		if s.costInFlight == nil {
-			s.costInFlight = map[string]wsmeta.HarnessCostEvent{}
-		}
-		for _, id := range costIDs {
-			ev := s.costPending[id]
-			costEvents = append(costEvents, ev)
-			s.costInFlight[id] = ev
-			if proj, ok := s.costProjected[id]; ok {
-				costProjs[id] = proj
-				if proj.pendingKey != "" {
-					costSessionKeys[proj.pendingKey] = true
-				}
+			s.costInFlight = costOut
+		} else {
+			for id, row := range costOut {
+				s.costInFlight[id] = row
 			}
 		}
 	}
-	s.costPending = nil
-	for key, row := range sessionAll {
-		if costSessionKeys[key] {
+	now := s.nowTime()
+	nowMs := now.UnixMilli()
+	pruneBefore := harnessTokenRetentionCutoffMs(nowMs)
+	dailyPruneBefore := s.dailyRetentionCutoffMs(now)
+	s.mu.Unlock()
+
+	batch := make([]wsmeta.HarnessTokenUsageBucket, 0, len(tokenOut))
+	for _, v := range tokenOut {
+		batch = append(batch, v)
+	}
+	sessionBatch := make([]wsmeta.SessionTokenUsageTurn, 0, len(sessionOut))
+	for key, row := range sessionOut {
+		if _, isCost := costOut[key]; isCost {
 			continue
 		}
 		sessionBatch = append(sessionBatch, row)
 	}
-
-	dailyBatch := make([]wsmeta.HarnessTokenUsageDaily, 0, len(s.harnessDailyPending))
+	costIDs := sortedCostEventIDs(costOut)
+	costEvents := make([]wsmeta.HarnessCostEvent, 0, len(costIDs))
 	roots := map[string]bool{}
-	for _, v := range s.harnessDailyPending {
+	for _, id := range costIDs {
+		ev := costOut[id].event
+		costEvents = append(costEvents, ev)
+		roots[ev.ProjectRoot] = true
+	}
+	dailyBatch := make([]wsmeta.HarnessTokenUsageDaily, 0, len(dailyOut))
+	for _, v := range dailyOut {
 		dailyBatch = append(dailyBatch, v)
 		roots[v.ProjectRoot] = true
 	}
-	s.harnessDailyPending = nil
-	now := s.nowTime()
-	pruneBefore := harnessTokenRetentionCutoffMs(now.UnixMilli())
-	dailyPruneBefore := s.dailyRetentionCutoffMs(now)
-	workspaces := s.usageWorkspaceBatchLocked(roots, now.UnixMilli())
+	s.mu.Lock()
+	workspaces := s.usageWorkspaceBatchLocked(roots, nowMs)
 	s.mu.Unlock()
 
 	if ctx == nil {
@@ -440,16 +439,19 @@ func (s *planUsageStore) flushTokenUsage(ctx context.Context) error {
 	})
 	if err != nil {
 		s.mu.Lock()
-		s.restoreCostSessionPendingLocked(sessionAll)
+		s.restoreCostSessionPendingLocked(sessionOut)
 		if len(costIDs) > 0 {
 			if s.costPending == nil {
-				s.costPending = map[string]wsmeta.HarnessCostEvent{}
+				s.costPending = map[string]pendingCostEvent{}
 			}
 			for _, id := range costIDs {
-				ev := s.costInFlight[id]
+				row, ok := s.costInFlight[id]
+				if !ok {
+					continue
+				}
 				delete(s.costInFlight, id)
 				if _, exists := s.costPending[id]; !exists {
-					s.costPending[id] = ev
+					s.costPending[id] = row
 				}
 			}
 			if len(s.costInFlight) == 0 {
@@ -484,11 +486,20 @@ func (s *planUsageStore) flushTokenUsage(ctx context.Context) error {
 	s.mu.Lock()
 	s.applyUsageWorkspacesLocked(workspaces)
 	for _, id := range costIDs {
+		row, ok := s.costInFlight[id]
+		if !ok {
+			continue
+		}
 		delete(s.costInFlight, id)
-		proj := costProjs[id]
-		delete(s.costProjected, id)
-		if !acceptedIDs[id] {
-			s.rollbackCostProjectionLocked(proj)
+		ev := row.event
+		if acceptedIDs[id] {
+			if row.deferred && s.sessionUsage.remember(id) {
+				s.applyCostEventLocked(ev, nowMs, pruneBefore, dailyPruneBefore, false)
+			}
+		} else if row.deferred {
+			s.sessionUsage.remember(id)
+		} else {
+			s.rollbackCostEventLocked(ev, pruneBefore, dailyPruneBefore)
 		}
 	}
 	if len(s.costInFlight) == 0 {
