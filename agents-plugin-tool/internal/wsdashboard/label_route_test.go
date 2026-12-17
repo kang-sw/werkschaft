@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"encoding/json"
 	"errors"
 	"html"
 	"io/fs"
@@ -139,22 +140,23 @@ func TestLabelRouteValidates(t *testing.T) {
 	if code, raw := f.labelPost(t, "livesession", `{"label":"kept"}`); code != http.StatusOK {
 		t.Fatalf("label = %d %s", code, raw)
 	}
-	for _, body := range []string{
-		`{"label":"a\"b"}`,
-		`{"label":"` + strings.Repeat("가", 65) + `"}`,
-		`{"label":"two\nlines"}`,
-		`{"label":"tab\there"}`,
-		`{"label":"nul\u0000"}`,
-		`{"label":"line\u2028sep"}`,
-		`{"label":`,
-		`{"label":7}`,
+	for _, tc := range []struct{ body, want string }{
+		{`{"label":"a\"b"}`, "a session label cannot contain double quotes\n"},
+		{`{"label":"` + strings.Repeat("가", 65) + `"}`, "a label holds at most 64 characters\n"},
+		{`{"label":"` + strings.Repeat("😀", 65) + `"}`, "a label holds at most 64 characters\n"},
+		{`{"label":"two\nlines"}`, "a label is one line of text: no line breaks or control characters\n"},
+		{`{"label":"tab\there"}`, "a label is one line of text: no line breaks or control characters\n"},
+		{`{"label":"nul\u0000"}`, "a label is one line of text: no line breaks or control characters\n"},
+		{`{"label":"line\u2028sep"}`, "a label is one line of text: no line breaks or control characters\n"},
+		{`{"label":`, "malformed request body\n"},
+		{`{"label":7}`, "malformed request body\n"},
 	} {
-		if code, raw := f.labelPost(t, "livesession", body); code != http.StatusBadRequest {
-			t.Errorf("label %s = %d %s, want 400", body, code, raw)
+		if code, raw := f.labelPost(t, "livesession", tc.body); code != http.StatusBadRequest || raw != tc.want {
+			t.Errorf("label %s = %d %q, want 400 %q", tc.body, code, raw, tc.want)
 		}
 	}
-	if code, _, _ := postJSON(t, f.base+"/s/livesession/label", f.base, `{"label":"`+strings.Repeat("x", labelBodyLimit)+`"}`); code != http.StatusRequestEntityTooLarge {
-		t.Errorf("oversized body = %d, want 413", code)
+	if code, raw := f.labelPost(t, "livesession", `{"label":"`+strings.Repeat("x", labelBodyLimit)+`"}`); code != http.StatusRequestEntityTooLarge || raw != "request body too large\n" {
+		t.Errorf("oversized body = %d %q, want 413 request body too large", code, raw)
 	}
 	if got := f.d.sessionLabel("livesession"); got != "kept" {
 		t.Fatalf("a refused label changed the stored one to %q", got)
@@ -169,6 +171,14 @@ func TestLabelRouteValidates(t *testing.T) {
 	if got := f.d.sessionLabel("livesession"); got != full {
 		t.Fatalf("stored label = %q", got)
 	}
+	nonBMP := strings.Repeat("😀", 64)
+	wantNonBMP, _ := json.Marshal(labelRecord{Label: nonBMP})
+	if code, raw := f.labelPost(t, "livesession", `{"label":"`+nonBMP+`"}`); code != http.StatusOK || strings.TrimSpace(raw) != string(wantNonBMP) {
+		t.Fatalf("64 non-BMP code points = %d %s, want %s", code, raw, wantNonBMP)
+	}
+	if got := f.d.sessionLabel("livesession"); got != nonBMP {
+		t.Fatalf("stored non-BMP label = %q", got)
+	}
 
 	// A file no route wrote (hand-edited, or invalid) reads as no label.
 	dir := SessionDir(f.dir, "livesession")
@@ -179,6 +189,64 @@ func TestLabelRouteValidates(t *testing.T) {
 		if got := readSessionLabel(dir); got != "" {
 			t.Errorf("label file %q reads as %q", raw, got)
 		}
+	}
+}
+
+// TestLabelRouteLegacySlashLabels pins the route's T0 transparency: malformed
+// slash strings stored by older callers remain accepted verbatim (outer
+// whitespace still trimmed by cleanLabel), 64 non-BMP code points fit while 65
+// do not, and new-entry quote/control refusals keep the exact error bodies.
+func TestLabelRouteLegacySlashLabels(t *testing.T) {
+	f := startPageFixture(t)
+	accepted := []struct{ name, raw, stored string }{
+		{"leading slash", "/a", "/a"},
+		{"trailing slash", "a/", "a/"},
+		{"double slash", "a//b", "a//b"},
+		{"padded segments", "  a / b  ", "a / b"},
+		{"padded leading segment", " a/ b /c ", "a/ b /c"},
+		{"64 non-BMP code points", strings.Repeat("😀", 64), strings.Repeat("😀", 64)},
+	}
+	lastStored := ""
+	for _, tc := range accepted {
+		t.Run(tc.name, func(t *testing.T) {
+			body, err := json.Marshal(labelRecord{Label: tc.raw})
+			if err != nil {
+				t.Fatal(err)
+			}
+			code, raw := f.labelPost(t, "livesession", string(body))
+			want, _ := json.Marshal(labelRecord{Label: tc.stored})
+			if code != http.StatusOK || strings.TrimSpace(raw) != string(want) {
+				t.Fatalf("label = %d %s, want 200 %s", code, raw, want)
+			}
+			if got := f.d.sessionLabel("livesession"); got != tc.stored {
+				t.Fatalf("stored label = %q, want %q", got, tc.stored)
+			}
+		})
+		lastStored = tc.stored
+	}
+	f.waitLabel(t, "livesession", lastStored)
+	if _, page := get(t, f.base+"/s/livesession"); !strings.Contains(page, `data-label="`+html.EscapeString(lastStored)+`"`) {
+		t.Errorf("legacy slash label is not shown verbatim on the session page")
+	}
+	before := f.d.sessionLabel("livesession")
+	for _, tc := range []struct{ name, raw, want string }{
+		{"65 non-BMP code points", strings.Repeat("😀", 65), "a label holds at most 64 characters\n"},
+		{"quote", `Folder/"quoted`, "a session label cannot contain double quotes\n"},
+		{"padded slash quote", ` a/"b `, "a session label cannot contain double quotes\n"},
+		{"control in slash label", "a/\tb", "a label is one line of text: no line breaks or control characters\n"},
+	} {
+		t.Run("refuse "+tc.name, func(t *testing.T) {
+			body, err := json.Marshal(labelRecord{Label: tc.raw})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if code, raw := f.labelPost(t, "livesession", string(body)); code != http.StatusBadRequest || raw != tc.want {
+				t.Fatalf("label = %d %q, want 400 %q", code, raw, tc.want)
+			}
+		})
+	}
+	if got := f.d.sessionLabel("livesession"); got != before {
+		t.Fatalf("refused labels changed the stored label to %q, want %q", got, before)
 	}
 }
 
