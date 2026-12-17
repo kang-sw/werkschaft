@@ -262,7 +262,8 @@ func TestRailLifecycleDragBrowser(t *testing.T) {
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
 	wsdevassets.Revert()
 
-	dir, root := t.TempDir(), t.TempDir()
+	// Match the canonical paths Git and recordUserWorktree use for admission.
+	dir, root := t.TempDir(), wstestutil.CanonicalTempDir(t)
 	devenv := filepath.Join(root, "devenv")
 	soloWt := filepath.Join(root, "devenv-solo")
 	game := filepath.Join(root, "game")

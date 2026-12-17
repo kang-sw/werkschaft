@@ -122,7 +122,7 @@ async function drag(page, fromId, targetFn, { grip = false, inspect = null, diag
       for (const group of [DEVENV_SOLO, GAME]) {
         const header = group === GAME ? ' > .wsbar' : ' > .wthd';
         const icons = page.locator(group + header + ' .rfh');
-        assert.equal(await icons.count(), 2);
+        assert.equal(await icons.count(), 2, group + ' fold controls');
         for (const icon of await icons.all()) {
           assert.equal((await icon.textContent()).trim(), '');
           assert.equal(await icon.getAttribute('data-count'), '0');

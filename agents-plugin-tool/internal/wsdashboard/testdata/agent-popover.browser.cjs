@@ -425,14 +425,14 @@ const assertObservationGlass = async (frame, scheme) => {
       const checkIdle = async (what) => {
         const idle = await frame.evaluate(() => {
           const badge = document.getElementById('sbadge'), probe = document.createElement('span');
-          probe.style.color = 'var(--wb-muted-fg)'; badge.appendChild(probe);
-          const muted = getComputedStyle(probe).color; probe.remove();
+          probe.style.color = 'color-mix(in srgb, var(--wb-fg) 62%, transparent)'; badge.appendChild(probe);
+          const idleInk = getComputedStyle(probe).color; probe.remove();
           return { visible: !badge.hidden && badge.getClientRects().length > 0, idle: badge.classList.contains('idle'),
             count: badge.querySelector('.slabel').textContent, spinner: getComputedStyle(badge.querySelector('.ws-spin-blocks, .spin')).display,
-            color: getComputedStyle(badge).color, muted };
+            color: getComputedStyle(badge).color, idleInk };
         });
         assert.deepEqual([idle.visible, idle.idle, idle.count, idle.spinner], [true, true, '0', 'none'], `${what}: zero badge stays visible and quiet`);
-        assert.equal(idle.color, idle.muted, `${what}: badge uses the muted color`);
+        assert.equal(idle.color, idle.idleInk, `${what}: idle badge uses 62% foreground`);
         assert.equal((await state(frame)).open, false, `${what}: starts closed`);
         assert.equal((await state(frame)).mode, 'idle', `${what}: empty HUD forest drops to idle pill`);
         await frame.waitForFunction(() => document.querySelector('#agidle .hud-obs'));
