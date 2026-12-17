@@ -488,19 +488,6 @@
     "261217-bug-agy-hashed-mcp-tool-name-normalization": {
       "registered_at": "2026-12-17T01:13:23Z"
     },
-    "261217-bug-execjob-retention-fallback-global-oldest-and-endseq": {
-      "registered_at": "2026-12-17T00:16:45Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-17T04:20:24Z",
-        "impl": {
-          "branch": "impl/develop/await-photo-sheet"
-        }
-      }
-    },
     "261217-bug-locks-idle-telemetry-status-and-hello-identity": {
       "registered_at": "2026-12-17T00:55:32Z"
     },
@@ -539,7 +526,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-17T04:44:48Z",
         "impl": {
           "branch": "impl/develop/aged-given-ultra"
