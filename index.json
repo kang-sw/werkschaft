@@ -409,19 +409,6 @@
     "261215-refactor-returns-go-snake-case-json-tags-and-guard": {
       "registered_at": "2026-12-14T21:49:20Z"
     },
-    "261216-bug-approval-spinner-binary-blink-transition": {
-      "registered_at": "2026-12-16T13:57:14Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-17T08:22:00Z",
-        "impl": {
-          "branch": "impl/develop/rink-plot-game"
-        }
-      }
-    },
     "261216-bug-compact-composer-outbox-recovery-grid-placement": {
       "registered_at": "2026-12-16T07:57:30Z"
     },
@@ -473,7 +460,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-17T09:44:25Z"
+        "touched_at": "2026-12-17T09:45:16Z",
+        "impl": {
+          "branch": "impl/develop/nerd-kooky-smile"
+        }
       }
     },
     "261216-feat-openrouter-usage-aggregation-and-pricing-catalog": {
