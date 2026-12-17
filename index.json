@@ -364,7 +364,14 @@
       "registered_at": "2026-12-14T14:14:06Z"
     },
     "261214-chore-mcp-schema-diet-companion-conv-final-lock": {
-      "registered_at": "2026-12-14T08:23:10Z"
+      "registered_at": "2026-12-14T08:23:10Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-17T03:28:15Z"
+      }
     },
     "261214-chore-pi-sdk-ui-label-and-runtime-copy-cleanup": {
       "registered_at": "2026-12-14T13:17:43Z"
@@ -405,19 +412,6 @@
     },
     "261215-bug-sweep17-r4-flow-unfilter-bounded-pause-and-residency-bounds": {
       "registered_at": "2026-12-15T12:25:01Z"
-    },
-    "261215-feat-composer-binary-file-drop-and-local-path-attach": {
-      "registered_at": "2026-12-15T02:04:11Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-17T00:05:43Z",
-        "impl": {
-          "branch": "impl/develop/fax-nag-venue"
-        }
-      }
     },
     "261215-perf-composer-synchostmention-dom-traversal": {
       "registered_at": "2026-12-15T11:43:12Z"
