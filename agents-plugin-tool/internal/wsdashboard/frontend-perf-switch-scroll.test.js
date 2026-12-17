@@ -6,6 +6,7 @@ const vm = require('node:vm');
 const { readAssetSource } = require('./testdata/asset-source.cjs');
 
 const dashSrc = readAssetSource('wsdashboard', 'dashboard.js');
+const virtualSrc = readAssetSource('wsdashboard', 'dashboard-board-virtual.js');
 const anchorSrc = [
   'dashboard-board-virtual.js',
   'dashboard-board-gesture.js',
@@ -239,14 +240,17 @@ test('virtualBatchCollapse and virtualCollapse batch all reads before writes and
       onRemoveChild: () => ops.push('write:removeChild:' + id),
     });
     sec.appendChild(makeEl('div', { cls: ['tophead'] }));
-    sec.appendChild(makeEl('div', { cls: ['tbody'], text: 'body-' + id }));
+    const body = makeEl('div', { cls: ['tbody'], text: 'body-' + id });
+    body.outerHTML = '<div class="tbody">body-' + id + '</div>';
+    sec.appendChild(body);
     root.appendChild(sec);
     return sec;
   };
 
   const ctx = {
     Map, Set, WeakSet, Object, Array, Math,
-    doc: { activeElement: null },
+    doc: { activeElement: null, createElement: tag => makeEl(tag) },
+    location: { pathname: '/s/test', search: '' },
     window: {},
     vpSlice: Array.prototype.slice,
     vpInvVirtual() {},
@@ -257,16 +261,8 @@ test('virtualBatchCollapse and virtualCollapse batch all reads before writes and
     readAnswers: sec => { ops.push('read:answers:' + sec.getAttribute('data-topic')); return {}; },
     frameHeights: sec => { ops.push('read:frameH:' + sec.getAttribute('data-topic')); return {}; },
   };
-  const snippet = [
-    extractVar(anchorSrc, 'virtualStore'),
-    extractVar(anchorSrc, 'virtualStats'),
-    extractVar(anchorSrc, 'virtualSearchActive'),
-    extractVar(anchorSrc, 'VIRTUAL_ASK_SEL'),
-    ...['IsItemExempt', 'HasActiveEdit', 'HasHeldFrame', 'DescribeNode', 'CaptureOpen', 'HasAskItem',
-      'CaptureForCollapse', 'HoldHeight', 'StorePut', 'Reclaim', 'Collapse', 'DrainSteps', 'BatchCollapseSteps', 'BatchCollapse'].map(n => extractFunc(anchorSrc, 'virtual' + n)),
-  ].join('\n');
   vm.createContext(ctx);
-  vm.runInContext(snippet, ctx);
+  vm.runInContext(virtualSrc, ctx);
 
   // Warm multi-card batch: every read must precede every write.
   const warmNodes = ['1', '2', '3', '4', '5'].map(makeTopic);
@@ -477,7 +473,7 @@ test('cards.js floatToolbar ignores #bcol scroll events outside Overview and upd
   const docListeners = new Map();
   const winListeners = new Map();
   const ctx = {
-    Map, Set, WeakSet, Object, Array, Math,
+    Map, Set, WeakSet, Object, Array, Math, Date,
     requestAnimationFrame: fn => { rafs.push(fn); return rafs.length; },
     cancelAnimationFrame: () => {},
     window: {
@@ -503,6 +499,7 @@ test('cards.js floatToolbar ignores #bcol scroll events outside Overview and upd
     wsT: k => k,
   };
   ctx.doc = ctx.document;
+  Object.assign(ctx.window, { requestAnimationFrame: ctx.requestAnimationFrame, cancelAnimationFrame: ctx.cancelAnimationFrame });
   vm.createContext(ctx);
   const snippet = [
     'var opt = {}, overviewOn = false, floatQueue = null, toolbar = $("btoolbar"), col = $("bcol"), board = region("board"), root = document.documentElement;',
@@ -510,7 +507,7 @@ test('cards.js floatToolbar ignores #bcol scroll events outside Overview and upd
     'floatToolbar();',
     'var triggerOverview = function (on) { overviewOn = !!on; if (floatQueue) floatQueue(); };',
   ].join('\n');
-  vm.runInContext(snippet, ctx);
+  vm.runInContext(readAssetSource('wswhiteboard', 'layout-phase.js') + '\n' + snippet, ctx);
 
   // Drain boot rAF.
   while (rafs.length) rafs.shift()();
@@ -851,10 +848,12 @@ test('terminal rgb() avoids DOM probe for hex/rgb colors, panel-diff layout() an
   assert.deepEqual(JSON.parse(JSON.stringify(tCtx.out)), [[170, 187, 204], [17, 34, 51], [10, 20, 30], [10, 20, 30]]);
 
   // 5c. panel-diff.js layout() read-before-write
-  const pdMatch = panelDiffSrc.match(/  function layout\(state\) \{[\s\S]*?\n  \}\n/);
-  assert.ok(pdMatch, 'panel-diff.js layout() present');
-  const anchorMatch = panelDiffSrc.match(/  function resolveVisibleAnchor\(item\) \{[\s\S]*?\n  \}\n/);
+  const pdLayoutMatch = extractFunc(panelDiffSrc, 'layout');
+  assert.ok(pdLayoutMatch, 'panel-diff.js layout() present');
+  const anchorMatch = extractFunc(panelDiffSrc, 'resolveVisibleAnchor');
   assert.ok(anchorMatch, 'panel-diff.js resolveVisibleAnchor() present');
+  const pdPhaseFns = ['paused', 'attached', 'stop', 'queueLayout', 'measure']
+    .map(n => extractFunc(panelDiffSrc, n)).join('\n');
   const pdOps = [];
   const makeItem = (i) => ({
     change: { k: 'edit' },
@@ -875,42 +874,76 @@ test('terminal rgb() avoids DOM probe for hex/rgb colors, panel-diff layout() an
   });
   const pdState = {
     body: {
+      isConnected: true,
       getBoundingClientRect() { pdOps.push('read:bodyRect'); return { left: 10, top: 0, width: 500, bottom: 400 }; },
     },
     layer: {
+      isConnected: true,
       getBoundingClientRect() { pdOps.push('read:layerRect'); return { left: 10, top: 0 }; },
       contains() { return false; },
     },
     items: [makeItem(0), makeItem(1), makeItem(2), makeItem(3)],
   };
-  const pdCtx = { Math, framed: false, active: null, place() {}, isWsViewScript: () => false, state: pdState };
-  vm.runInNewContext(anchorMatch[0] + pdMatch[0] + '; layout(state);', pdCtx);
+  pdState.body.wbPanelDiff = pdState;
+  const pdRafs = new Map();
+  let pdRafId = 0;
+  const pdCtx = {
+    Math, Date,
+    d: { hidden: false, documentElement: { hasAttribute: () => false } },
+    framed: false, active: null, place() {}, isWsViewScript: () => false, state: pdState,
+    states: new Set(),
+    window: {
+      requestAnimationFrame(fn) { const id = ++pdRafId; pdRafs.set(id, fn); return id; },
+      cancelAnimationFrame(id) { pdRafs.delete(id); },
+    },
+  };
+  vm.createContext(pdCtx);
+  vm.runInContext(readAssetSource('wswhiteboard', 'layout-phase.js') + '\n' + anchorMatch + pdPhaseFns + pdLayoutMatch + '\nlayout(state);', pdCtx);
+  while (pdRafs.size) {
+    const [id, fn] = pdRafs.entries().next().value;
+    pdRafs.delete(id);
+    fn();
+  }
   const pdFirstWrite = pdOps.findIndex(o => o.startsWith('write:'));
   const pdLastRead = pdOps.map((o, i) => o.startsWith('read:') ? i : -1).reduce((a, b) => Math.max(a, b), -1);
   assert.ok(pdFirstWrite > 0 && pdLastRead < pdFirstWrite, 'panel-diff layout reads all geometry before writing styles: ' + JSON.stringify(pdOps));
 
   // 5d. tracker-render.js measure() read-before-write + cache skip
-  const mMatch = trackerSrc.match(/  var lastTkhw = '', lastTktop = '', measureTopFrame = 0;[\s\S]*?  function measure\(\) \{[\s\S]*?\n  \}\n/);
-  assert.ok(mMatch, 'tracker-render.js measure() present');
+  const mMatch = [extractVar(trackerSrc, 'lastTkhw'), extractFunc(trackerSrc, 'measure')];
+  assert.ok(mMatch[0] && mMatch[1], 'tracker-render.js measure() present');
   const trOps = [];
   const trStyle = { setProperty(k, v) { trOps.push('write:' + k + '=' + v); } };
   const trDrawerStyle = { setProperty(k, v) { trOps.push('write:' + k + '=' + v); } };
+  const trRafs = new Map();
+  let trRafId = 0;
   const trCtx = {
-    Math,
+    Math, Date,
+    window: {
+      requestAnimationFrame(fn) { const id = ++trRafId; trRafs.set(id, fn); return id; },
+      cancelAnimationFrame(id) { trRafs.delete(id); },
+    },
     $: id => id === 'tkhandles'
       ? { getBoundingClientRect() { trOps.push('read:tkhandles'); return { width: 120.4 }; } }
       : (id === 'tkdrawer' ? { style: trDrawerStyle } : null),
     O: { header: { getBoundingClientRect() { trOps.push('read:header'); return { bottom: 48.2 }; } } },
     document: { documentElement: { style: trStyle } },
-    requestAnimationFrame: () => 1,
+  };
+  const flushTrackerFrame = () => {
+    if (!trRafs.size) return false;
+    const [id, fn] = trRafs.entries().next().value;
+    trRafs.delete(id);
+    fn();
+    return true;
   };
   vm.createContext(trCtx);
-  vm.runInContext(mMatch[0] + '; measure();', trCtx);
+  vm.runInContext(readAssetSource('wswhiteboard', 'layout-phase.js') + '\n' + mMatch.join('\n') + '; measure();', trCtx);
+  flushTrackerFrame();
   const trFirstWrite = trOps.findIndex(o => o.startsWith('write:'));
   const trLastRead = trOps.map((o, i) => o.startsWith('read:') ? i : -1).reduce((a, b) => Math.max(a, b), -1);
   assert.ok(trLastRead < trFirstWrite, 'tracker measure reads #tkhandles and header before writing CSS vars: ' + JSON.stringify(trOps));
   trOps.length = 0;
   vm.runInContext('measure();', trCtx);
+  while (flushTrackerFrame()) {}
   assert.deepEqual(trOps.filter(o => o.startsWith('write:')), [], 'unchanged tracker measure skips CSS var writes');
 
   // 5e. dashboard-workspace-admission.js skips scrollTop write when .rws-unreg is closed
