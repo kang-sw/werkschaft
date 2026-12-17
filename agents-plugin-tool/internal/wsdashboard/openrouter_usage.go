@@ -20,6 +20,8 @@ type openRouterUsageKey struct {
 }
 
 func normalizeOpenRouterLedgerHarness(raw string) string {
+	// Retained name check: canonical persisted OpenRouter ledger harness values
+	// are normalized before dashboard projection (TestOpenRouterUsageSQLitePipelineMixedLegacyProvenanceReplayAndRestart).
 	h := wsmeta.OpenRouterUsageHarness(normalizeTokenMatrixHarness(raw))
 	switch h {
 	case wsmeta.HarnessPiRPC, wsmeta.HarnessWerk:
@@ -40,6 +42,8 @@ func normalizeOpenRouterModel(raw string) string {
 }
 
 func openRouterWireHarness(canonical string) string {
+	// Retained name check: the public OpenRouter usage wire preserves the short
+	// Pi alias (TestOpenRouterUsageSQLitePipelineMixedLegacyProvenanceReplayAndRestart).
 	switch canonical {
 	case wsmeta.HarnessPiRPC:
 		return wsmeta.HarnessPiAlias
@@ -644,6 +648,8 @@ func openRouterBucketViewFromBreakdowns(bucketStart int64, model string, bd []us
 // only: admitted ledger lifetime buckets plus pre-ledger Werk history with the
 // admitted Werk overlap subtracted.
 func (s *planUsageStore) openRouterUnifiedModelsLocked(catalog wspricing.Catalog) ([]werkModelUsageRow, int64, int64, float64, int64) {
+	// Retained name check: legacy Werk usage overlaps the admitted ledger and is
+	// subtracted before unified model projection (TestOpenRouterUsageSQLitePipelineMixedLegacyProvenanceReplayAndRestart).
 	aggs := map[string]map[string]*openRouterHarnessAgg{}
 	ensure := func(model, harness string) *openRouterHarnessAgg {
 		byHarness := aggs[model]
@@ -727,6 +733,8 @@ func (s *planUsageStore) openRouterUnifiedModelsLocked(catalog wspricing.Catalog
 // openRouterUnifiedHistoryLocked projects unified OpenRouter 3-hour bucket rows
 // within the history cutoff from RAM only.
 func (s *planUsageStore) openRouterUnifiedHistoryLocked(catalog wspricing.Catalog, cutoff int64) []werkModelBucketView {
+	// Retained name check: legacy Werk usage overlaps the admitted ledger and is
+	// subtracted before unified history projection (TestOpenRouterUsageSQLitePipelineMixedLegacyProvenanceReplayAndRestart).
 	type historyKey struct {
 		bucketStart int64
 		model       string

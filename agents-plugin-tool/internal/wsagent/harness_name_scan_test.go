@@ -241,6 +241,9 @@ var harnessNameAllowlist = func() []nameSite {
 		site("internal/wsdashboard/plan_usage_token_matrix.go", "codex", 2, classPersisted, "canonical token matrix harness column and persisted codex_openai bucket normalization", "TestTokenMatrixWeeklyResetAnchoring3HBucketsAndZeroIOHTTP"),
 		site("internal/wsdashboard/plan_usage_token_matrix.go", "pi-rpc", 2, classPersisted, "canonical token matrix harness column and persisted pirpc/pi bucket normalization", "TestTokenMatrixWeeklyResetAnchoring3HBucketsAndZeroIOHTTP"),
 		site("internal/wsdashboard/plan_usage_token_matrix.go", "pi", 1, classPersisted, "persisted legacy pi token-bucket harness alias", "TestTokenMatrixWeeklyResetAnchoring3HBucketsAndZeroIOHTTP"),
+		site("internal/wsdashboard/openrouter_usage.go", "HarnessPiRPC", 2, classPersisted, "canonical persisted OpenRouter ledger harness value", "TestOpenRouterUsageSQLitePipelineMixedLegacyProvenanceReplayAndRestart"),
+		site("internal/wsdashboard/openrouter_usage.go", "HarnessPiAlias", 1, classExternal, "public OpenRouter usage wire harness alias", "TestOpenRouterUsageSQLitePipelineMixedLegacyProvenanceReplayAndRestart"),
+		site("internal/wsdashboard/openrouter_usage.go", "HarnessWerk", 7, classPersisted, "persisted Werk ledger value and mandated legacy overlap subtraction", "TestOpenRouterUsageSQLitePipelineMixedLegacyProvenanceReplayAndRestart"),
 	)
 
 	// cmd/ws-mcp
