@@ -44,6 +44,13 @@ func (c *conv) refreshHeld() {
 			if err != nil {
 				continue
 			}
+			// A crash may have published a forward before signaling the
+			// processless Lead. Reuse the initial held read, preserving
+			// lazy startup for unrelated user messages.
+			if len(entry.Parts) > 0 && c.rec.topLevelInteractiveLead() && !c.r.startupReady() &&
+				strings.HasPrefix(entry.Parts[len(entry.Parts)-1], "[sidecar-pre "+(wsinbox.Record{Name: name}).ID()+" ") {
+				c.routerRecovery = true
+			}
 			_, exec := entry.ExecNotice()
 			kind = heldKind{message: !entry.Interrupt, exec: exec, genuineSteer: entry.Steer && entry.Command == nil && entry.EventID == "" && entry.Cron == nil && !entry.SystemNotice}
 		}

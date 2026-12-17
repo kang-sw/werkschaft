@@ -1275,6 +1275,10 @@ func (r *Runner) act(id string, fn func(c *conv) error) (State, error) {
 			err = endedError(c.record())
 			return
 		}
+		if c.boardRoute.Load() != nil {
+			err = ErrConversationBusy
+			return
+		}
 		err = fn(c)
 	}) {
 		if c.isParkedOut() {

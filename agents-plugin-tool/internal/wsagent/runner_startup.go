@@ -383,7 +383,7 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 			c.mu.Lock()
 			heldExec := c.heldExec
 			c.mu.Unlock()
-			if c.proc != nil || len(c.rec.Queued) > 0 || len(c.rec.Mail) > 0 || len(c.rec.Reports) > 0 || heldExec > 0 {
+			if c.routerRecovery || c.proc != nil || len(c.rec.Queued) > 0 || len(c.rec.Mail) > 0 || len(c.rec.Reports) > 0 || heldExec > 0 {
 				c.kick()
 			}
 		})

@@ -279,6 +279,14 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 		// A deletion timeout must wake even a loop still handling another request.
 		worktreeCloseC: make(chan string, 1),
 	}
+	if rec.topLevelInteractiveLead() {
+		c.boardAdmission = make(chan func())
+		if loaded != nil {
+			// Restore only open Leads, before publishing the actor. A
+			// concurrent page admission can never join this recovery pass.
+			c.routerRecovery = c.recoverBoardForwards()
+		}
+	}
 	// Startup rebuilds settlement fences before constructing any actors.
 	// A restored recipient must also hold its first kick and watcher.
 	if migrationHold || r.provisionalMigrationDestination(rec.ReplyID) {

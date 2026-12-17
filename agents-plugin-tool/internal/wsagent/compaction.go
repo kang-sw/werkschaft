@@ -509,6 +509,10 @@ func (r *Runner) compactSession(callerKey, target string, resume *bool, lead *ws
 			if dest.quitting {
 				return
 			}
+			if dest.boardRoute.Load() != nil {
+				out = CompactResult{"error", ErrConversationBusy.Error()}
+				return
+			}
 			wsWorker := dest.wsManagedWorkerCompaction()
 			if why := dest.compactUnsupported(); why != "" && !wsWorker {
 				out = CompactResult{"unsupported", why}

@@ -13,8 +13,17 @@ const routerPassiveExcerptBytes = 6 << 10
 // even when both arrive before the next input. Never put them through exec
 // receipt collapse or retain a second copy of the question and answer.
 func (p *passiveInput) stageRouterLocked(e *routerEntry) {
-	p.ver++
 	p.router.revision++
+	// The staged original carries the pre-route report to the Lead. Keep
+	// both UI revisions, with no duplicate passive copy to acknowledge.
+	if e.card.Route == boardPre {
+		if e.card.Status != "running" {
+			p.router.pinnedBytes -= e.bytes
+			heap.Push(&p.router.eligible, e)
+		}
+		return
+	}
+	p.ver++
 	e.pending++
 	p.router.pending = append(p.router.pending, passiveTake{
 		ver: p.ver, routerID: e.card.ID, report: e.card.Status != "running",

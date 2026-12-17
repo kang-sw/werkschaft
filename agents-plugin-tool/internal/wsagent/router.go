@@ -32,17 +32,22 @@ func (r *Runner) SetUserRouter(pool SupervisorPool, changed func(replyID string)
 		r.userRouter.Store(nil)
 		return
 	}
-	r.userRouter.Store(&userRouter{
+	u := &userRouter{
 		pool: pool, changed: changed, idleTTL: 10 * time.Minute,
 		// Bound outstanding calls even if a pool ignores cancellation.
 		classifying: make(chan struct{}, 32),
-	})
+	}
+	if r.opts.BoardRouter != nil {
+		u.register = u.boardTargets
+	}
+	r.userRouter.Store(u)
 }
 
 // A target returns nil to decline admission or work to start after the
 // page and inbox locks are released. Lead always uses the normal inbox.
 type routerTarget struct {
 	description string
+	board       string
 	admit       func(wsinbox.Record) func()
 }
 
@@ -57,6 +62,11 @@ type pageRoute struct {
 	admitted sync.Once
 	started  sync.Once
 	run      func()
+}
+
+// Only a target that durably forwards the original may accept board input.
+func (p *pageRoute) AdmitBoard(record wsinbox.Record) bool {
+	return p.target.board == boardPre && p.Admit(record)
 }
 
 func (p *pageRoute) Admit(record wsinbox.Record) bool {
@@ -84,6 +94,11 @@ func (p *pageRoute) Admit(record wsinbox.Record) bool {
 // never abandon work for which the inbox has already relinquished ownership.
 func (p *pageRoute) Start() {
 	p.started.Do(func() {
+		// Board admission already joined shutdown before staging the input.
+		if p.target.board != "" && p.run != nil {
+			p.run()
+			return
+		}
 		r := p.c.r
 		r.mu.Lock()
 		defer r.mu.Unlock()

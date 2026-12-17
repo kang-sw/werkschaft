@@ -390,6 +390,12 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 			return State{}, errors.New("could not generate private exploration credentials")
 		}
 		key = routerKeyPrefix + secret
+		if route := spawn.silent.board; route != nil {
+			if err := route.execution.Bind(key); err != nil {
+				return State{}, errors.New("could not bind private whiteboard executor")
+			}
+			route.bound.Store(true)
+		}
 	} else {
 		if spawn != nil && spawn.inlinePlaybook != nil {
 			child, ok := r.opts.Keys.(PlaybookChildKeyStore)

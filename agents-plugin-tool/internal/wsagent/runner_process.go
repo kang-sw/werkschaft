@@ -346,7 +346,11 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 	def = playbookProfile(def, c.systemPrompt)
 	if c.silent != nil {
 		// Replace every inherited tool, plugin, server and instruction.
-		def = Profile{Backend: rec.Backend, WSTools: slices.Clone(routerExploreTools)}
+		tools := routerExploreTools
+		if c.silent.board != nil {
+			tools = BoardSidecarWSTools
+		}
+		def = Profile{Backend: rec.Backend, WSTools: slices.Clone(tools)}
 	}
 	c.workerAllowedTools = append([]string(nil), def.WSTools...)
 	c.workerForwards = mayHoldToken(rec, def)
@@ -472,7 +476,7 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		}
 	}
 	if c.silent != nil && spec.MCPSession == nil {
-		return errors.New("explore requires an authenticated MCP session")
+		return errors.New("routing requires an authenticated MCP session")
 	}
 	if durable && !spec.WebResearchOnly && spec.MCPSession == nil {
 		c.r.revokeToken(rec.ReplyID)
@@ -557,8 +561,8 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 	}
 	nativeReadsRemoved := c.nativeReadsRemovedForStart(spec)
 	if c.silent != nil {
-		// The ordinary renderer requires a persistent key. The explorer's
-		// entire fixed read-only profile is already direct.
+		// The ordinary renderer requires a persistent key. The router's
+		// fixed tool profile is already direct.
 		spec.workerDirectTools = slices.Clone(def.WSTools)
 	} else if !attach && spec.WSMCP != nil && c.r.opts.WorkerDirectTools != nil {
 		var err error

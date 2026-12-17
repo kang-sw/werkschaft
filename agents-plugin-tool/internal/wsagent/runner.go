@@ -348,6 +348,8 @@ type Options struct {
 	// ReserveWhiteboardSidecarChange excludes whiteboard.execute for one
 	// lead until release. The reservation must not hold a store lock.
 	ReserveWhiteboardSidecarChange func(key string) (release func(), err error)
+	// BoardRouter optionally shares the executor reservation with the page router.
+	BoardRouter BoardRouter
 	// QuotaContinuationJitter, when not nil, returns the jitter duration added
 	// past ResetsAt + buffer when scheduling a quota continuation (clamped to
 	// [0, max]). Nil uses bounded random jitter.

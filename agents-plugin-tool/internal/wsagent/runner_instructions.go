@@ -32,6 +32,9 @@ func composeInstructionsWithBytes(dir string, rec Record, p Profile, level Permi
 	if rec.silent != nil {
 		// The private explorer has no mailbox, scratch space or delegation.
 		system = "Use only the available read-only tools. Omit session_key on ws calls. Return your answer directly."
+		if rec.silent.board != nil {
+			system = "Execute only this whiteboard request. Use only the supplied tools. Omit session_key on ws calls. Return your answer directly."
+		}
 	}
 	if rec.silent != nil || rec.WebResearchOnly || webResearchPrompt(system) {
 		path := filepath.Join(dir, "instructions.md")

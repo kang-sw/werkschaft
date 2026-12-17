@@ -21,6 +21,7 @@ type silentReport struct {
 	leadID  string
 	gen     uint64
 	revoked atomic.Bool
+	board   *boardRoute // nil for reusable explorers
 	// After publication only the child loop touches prompt and receipt.
 	prompt  string
 	receipt chan TurnResult
@@ -81,7 +82,13 @@ func (r *Runner) RouterExploreActive(callerID, callerKey string) bool {
 // Each eligible role must prove its own live binding and caller key.
 func (r *Runner) RouterTranscriptOwns(callerID, callerKey, leadID string) bool {
 	c := r.resident(callerID)
-	return c != nil && c.silent != nil && c.silent.leadID == leadID && r.RouterExploreActive(callerID, callerKey)
+	if c == nil || callerKey == "" || wsmailbox.ReplyID(callerKey) != callerID {
+		return false
+	}
+	if c.silent == nil {
+		return r.boardTranscriptOwns(c, callerKey, leadID)
+	}
+	return c.silent.leadID == leadID && r.RouterExploreActive(callerID, callerKey)
 }
 
 func (r *Runner) routerLead(id string) (Record, bool) {
@@ -111,13 +118,14 @@ func (r *Runner) routerExploreOwns(callerID, callerKey, leadID string) bool {
 		return false
 	}
 	lead, ok := r.routerLead(leadID)
-	if !ok || lead.OpenGen != c.silent.gen {
+	if !ok || lead.OpenGen != c.silent.gen || !c.silent.board.owns(lead) {
 		return false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	rec := c.rec
-	return !c.silent.revoked.Load() && !c.closed && !c.parkedOut && !c.isForeign() && !rec.Lead &&
+	return (c.silent.board == nil || c.turn && rec.TurnOpen && rec.Playbook == "whiteboard-executor") &&
+		!c.silent.revoked.Load() && !c.closed && !c.parkedOut && !c.isForeign() && !rec.Lead &&
 		rec.silent == c.silent && rec.Backend == c.silent.backend && !rec.handedOff() &&
 		rec.ClosedAt == "" && rec.WSKey == callerKey && rec.ReplyID == callerID &&
 		rec.Parent != nil && rec.Parent.Kind == ParentLead && rec.Parent.ReplyID == leadID &&
@@ -125,23 +133,27 @@ func (r *Runner) routerExploreOwns(callerID, callerKey, leadID string) bool {
 }
 
 func (r *Runner) routerExploreSpec(lead Record) (SpawnSpec, error) {
+	return r.routerWorkerSpec(lead, "explore:small", "Read-only exploration")
+}
+
+func (r *Runner) routerWorkerSpec(lead Record, tier, label string) (SpawnSpec, error) {
 	cfg := r.opts.Config
 	cfg.RepoRoot = lead.Root
 	caller := LeadCaller(lead.ReplyID, lead.Root, lead.Backend, cfg)
 	caller.VerifiedBackend, caller.PolicyKey = lead.Backend, lead.WSKey
-	harness, size, mapping, bundle, err := r.resolveTierWithBundle(caller, "explore:small")
+	harness, size, mapping, bundle, err := r.resolveTierWithBundle(caller, tier)
 	if err != nil {
 		return SpawnSpec{}, err
 	}
 	if r.isolatedLaunchSupport(harness) == nil {
-		return SpawnSpec{}, errors.New("the explore backend cannot isolate native tools")
+		return SpawnSpec{}, errors.New("the router backend cannot isolate native tools")
 	}
 	profile := r.opts.Backends[harness].WorkerProfile
 	r.mu.Lock()
 	connected := r.endpoint != ""
 	r.mu.Unlock()
-	if size != "small" || !isAgentWorkerProfile(profile) || !connected || r.opts.Keys == nil || r.mcpCommand(r.durableProcess(harness)) == nil {
-		return SpawnSpec{}, errors.New("read-only small explore worker unavailable")
+	if tier == "explore:small" && size != "small" || !isAgentWorkerProfile(profile) || !connected || r.opts.Keys == nil || r.mcpCommand(r.durableProcess(harness)) == nil {
+		return SpawnSpec{}, errors.New("isolated router worker unavailable")
 	}
 	if _, err := r.backend(profile, harness); err != nil {
 		return SpawnSpec{}, err
@@ -159,7 +171,7 @@ func (r *Runner) routerExploreSpec(lead Record) (SpawnSpec, error) {
 		Tier: size, TierBundle: bundle.slug, TierBundleTier: bundle.slot,
 		PermissionLevel: PermissionReadOnly, delegatedAuthority: true,
 		spawnerBackend: lead.Backend, rootLeadHarness: lead.Backend,
-		policyKey: lead.WSKey, Label: "Read-only exploration",
+		policyKey: lead.WSKey, Label: label,
 	}, nil
 }
 
@@ -181,7 +193,7 @@ func (r *Runner) runRouterExplore(leadID string, gen uint64, reuseID, query stri
 	receipt := make(chan TurnResult, 1)
 	if reuseID != "" {
 		c := r.resident(reuseID)
-		if c == nil || c.silent == nil || c.silent.gen != gen || c.silent.leadID != leadID {
+		if c == nil || c.silent == nil || c.silent.board != nil || c.silent.gen != gen || c.silent.leadID != leadID {
 			return "", nil, errClosed
 		}
 		var accepted bool
@@ -200,6 +212,10 @@ func (r *Runner) runRouterExplore(leadID string, gen uint64, reuseID, query stri
 	if err != nil {
 		return "", nil, err
 	}
+	return r.spawnRouterWorker(spec, prompt, receipt)
+}
+
+func (r *Runner) spawnRouterWorker(spec SpawnSpec, prompt string, receipt chan TurnResult) (string, <-chan TurnResult, error) {
 	claim, release, err := r.reserveSpawnWidth(*spec.Parent)
 	if err != nil {
 		return "", nil, err
@@ -254,7 +270,7 @@ func (c *conv) routerLoop() {
 		proc := c.proc
 		c.mu.Unlock()
 		if c.silent.receipt != nil {
-			c.settleRouterTurn(TurnResult{ID: c.id, Status: TurnInterrupted, Error: "explore worker stopped", mark: c.turnMark})
+			c.settleRouterTurn(TurnResult{ID: c.id, Status: TurnInterrupted, Error: "router worker stopped", mark: c.turnMark})
 		}
 		if proc != nil {
 			_ = proc.Close()
@@ -306,7 +322,7 @@ func (c *conv) startRouterTurn() {
 	c.mu.Unlock()
 	c.reply = ""
 	if !c.r.routerExploreOwns(c.id, c.rec.WSKey, s.leadID) {
-		c.settleOrRetry(TurnInterrupted, "explore binding expired", c.turnMark)
+		c.settleOrRetry(TurnInterrupted, "router binding expired", c.turnMark)
 		return
 	}
 	if c.proc == nil {
@@ -336,9 +352,9 @@ func (c *conv) startRouterTurn() {
 func (c *conv) settleRouterTurn(res TurnResult) {
 	s := c.silent
 	if res.Status == TurnDone && !c.r.routerExploreOwns(c.id, c.rec.WSKey, s.leadID) {
-		res.Status, res.Error, res.Message = TurnInterrupted, "explore binding expired", ""
+		res.Status, res.Error, res.Message = TurnInterrupted, "router binding expired", ""
 	}
-	if res.Status != TurnDone {
+	if res.Status != TurnDone || s.board != nil {
 		s.revoked.Store(true)
 		c.r.revokeToken(c.id)
 	}
@@ -368,7 +384,7 @@ func (c *conv) routerEvent(ev Event) {
 		c.emitTokenUsages(ev.Seq, ev.TokenUsages)
 	}
 	if ev.Fatal != nil || ev.Approval != nil || ev.UnrequestedCommand != "" || ev.UnrequestedSubagent != "" || ev.Alert != nil {
-		reason := "explore worker failed or requested an unavailable capability"
+		reason := "router worker failed or requested an unavailable capability"
 		if ev.Fatal != nil {
 			reason = ev.Fatal.Error()
 		}
