@@ -8,47 +8,74 @@
 'use strict';
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const { applyDefaultTimeouts, waitUntil } = require('../../wstestutil/js/testwait.cjs');
 
 const [base] = process.argv.slice(2);
 const TOL = 2;
 
-async function settle(target, ms = 120) {
-  await target.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
-  if (ms > 0) await new Promise(r => setTimeout(r, ms));
+async function settle(frame) {
+  await frame.evaluate(() => { window.__holdQuietFrames = 0; });
+  await frame.waitForFunction(() => {
+    const p = window.wsLayoutScheduler?.pending?.();
+    const s = window.WsBoardScroll;
+    if (!p || !s) return false;
+    const idle = s.ready() && !s.active() && !s.scrolling() && !s.keeping() &&
+      !p.reads && !p.writes && !p.postReads && !p.trailingWrites && !p.frame && !p.holds && !p.flushing;
+    window.__holdQuietFrames = idle ? window.__holdQuietFrames + 1 : 0;
+    return window.__holdQuietFrames >= 3;
+  });
 }
 
 async function activeFrame(tab, rid) {
   await tab.waitForFunction(rid => {
     const f = document.querySelector('iframe.sframe.on');
-    return !!(f && f.contentDocument?.documentElement.dataset.rid === rid && f.contentWindow?.wbPill && f.contentWindow?.WsBoardAnchor);
+    const doc = f && f.contentDocument;
+    const win = f && f.contentWindow;
+    return !!(
+      doc && win && doc.documentElement.dataset.rid === rid &&
+      win.wbPill && win.WsBoardAnchor && win.WsBoardScroll && win.wsLayoutScheduler &&
+      doc.getElementById('r-board')?.getAttribute('data-h')
+    );
   }, rid);
   return (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();
 }
 
 async function open(browser) {
   const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, reducedMotion: 'reduce' });
-  context.setDefaultTimeout(12000);
+  applyDefaultTimeouts(context);
   await context.addInitScript(() => {
     if (self.origin === 'null') return;
     const workers = navigator.serviceWorker;
     if (workers) Object.getPrototypeOf(workers).register = async () => { throw new Error('No service workers in fixture'); };
   });
+  let tab = null;
+  let frame = null;
   await context.route('**/*', async route => {
     const u = new URL(route.request().url());
     if (u.origin !== base) return route.abort();
-    // The click's pointerdown claims #bcol for the user for 200ms; a live
-    // daemon's echo lands after that, where the board swap's scroll keep runs.
-    if (u.pathname.endsWith('/board/hold')) await new Promise(r => setTimeout(r, 400));
+    // The click's pointerdown claims #bcol for the user until idle release;
+    // wait for input ownership to release so the live echo lands where the
+    // board swap's scroll keep runs.
+    if (u.pathname.endsWith('/board/hold') && frame) {
+      await waitUntil('board input ownership release before /board/hold', async () => {
+        if (!tab || tab.isClosed()) return true;
+        return frame.evaluate(() => {
+          const s = window.WsBoardScroll;
+          return !!s && s.ready() && !s.active() && !s.scrolling() && !s.keeping();
+        });
+      });
+      if (!tab || tab.isClosed()) return route.abort().catch(() => {});
+    }
     if (u.pathname === '/favicon.ico') return route.fulfill({ status: 204 });
     if (u.pathname === '/rail/usage') return route.fulfill({ json: { entries: [], warnPercent: 80, critPercent: 95 } });
     return route.continue();
   });
-  const tab = await context.newPage();
+  tab = await context.newPage();
   const errors = [];
   tab.on('pageerror', e => errors.push(`pageerror: ${e.message}`));
   await tab.goto(base + '/s/sessone');
-  const frame = await activeFrame(tab, 'sessone');
-  await settle(frame, 600);
+  frame = await activeFrame(tab, 'sessone');
+  await settle(frame);
   return { context, tab, frame, errors };
 }
 
@@ -62,7 +89,13 @@ function probe(frame, item) {
     const col = document.getElementById('bcol');
     const el = document.getElementById(item), btn = el && el.querySelector('.wb-hold-toggle');
     const topic = el && el.closest('section.topic[data-topic]');
-    const chip = sel => { const c = topic && topic.querySelector(':scope > .tophead .tbar ' + sel); return c ? (c.hidden ? 'hidden' : c.querySelector('.n').textContent) : 'none'; };
+    const chip = sel => {
+      const c = topic && topic.querySelector(':scope > .tophead .tbar ' + sel);
+      if (!c) return 'none';
+      const count = c.getAttribute('data-status-count');
+      if (c.hidden) return count === '0' ? 'hidden' : `hidden:${count}`;
+      return count && +count > 0 ? count : `visible:${count}`;
+    };
     return {
       scrollTop: col.scrollTop,
       btnY: btn ? btn.getBoundingClientRect().top - col.getBoundingClientRect().top : null,
@@ -83,8 +116,15 @@ function mark(frame, item) {
 async function wheelTo(tab, frame, wheel) {
   const box = await (await frame.locator('#bcol').elementHandle()).boundingBox();
   await tab.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  for (let left = wheel; left > 0; left -= 300) { await tab.mouse.wheel(0, Math.min(300, left)); await settle(frame, 30); }
-  await settle(frame, 700);
+  for (let left = wheel; left > 0; left -= 300) {
+    await tab.mouse.wheel(0, Math.min(300, left));
+    await frame.waitForFunction(() => {
+      const p = window.wsLayoutScheduler?.pending?.();
+      const s = window.WsBoardScroll;
+      return !!(p && s && !s.keeping() && !p.reads && !p.writes && !p.postReads && !p.trailingWrites && !p.frame && !p.holds && !p.flushing);
+    });
+  }
+  await settle(frame);
 }
 
 // Toggles inside the scroller that a pointer reaches (no sticky head over them).
@@ -114,7 +154,7 @@ async function clickHold(view, other, item, label) {
   const resp = await posted;
   assert.equal(resp.status(), 200, `${label}: hold POST status`);
   await frame.waitForFunction(h => document.getElementById('r-board').getAttribute('data-h') !== h, hash);
-  await settle(frame, 500);
+  await settle(frame);
   const after = await probe(frame, item);
   const msg = `${label} ${item} ${JSON.stringify(before)} => ${JSON.stringify(after)}`;
   console.log(msg);
@@ -129,7 +169,7 @@ async function clickHold(view, other, item, label) {
   assert.equal(n(after.open), n(before.open) - step, `${msg}: open chip`);
   if (other) {
     await other.frame.waitForFunction(h => document.getElementById('r-board').getAttribute('data-h') !== h, otherHash);
-    await settle(other.frame, 300);
+    await settle(other.frame);
     const seen = await probe(other.frame, item);
     assert.equal(seen.pressed, want, `${label} other tab ${item}: toggle pressed ${JSON.stringify(seen)}`);
     assert.equal(seen.heldClass, want === 'true', `${label} other tab ${item}: wb-held class`);
@@ -143,19 +183,23 @@ async function clickHold(view, other, item, label) {
   try {
     const other = await open(browser);
     const order = await other.frame.evaluate(() => Array.from(document.querySelectorAll('#bcol section.topic[data-topic]')).map(s => 't:' + s.getAttribute('data-topic')));
-    // wheel 3300 parks the anchor topic's head near the top with its asks in
-    // view (the case that jumped 600px); 3900 lands partway down a tall
-    // anchor topic; the third scrolls on from 3900 until an ask of a topic
-    // below the anchor is in view.
+    // wheel 3300 parks the anchor topic t3 with its asks in view (the case
+    // that jumped 600px); partway scrolls from 3900 until the tall anchor
+    // topic t4 has its asks in view partway down; below-anchor scrolls on
+    // from 3900 until an ask of a topic below the anchor is in view.
     for (const [name, wheel, below] of [['anchor-top', 3300, false], ['partway', 3900, false], ['below-anchor', 3900, true]]) {
       const view = await open(browser);
       const free = await view.frame.evaluate(() => { const c = document.getElementById('bcol'); return c.hasAttribute('data-board-free') && getComputedStyle(c).overflowY === 'auto'; });
       assert.ok(free, 'fixture renders the bounded free-canvas board');
       await wheelTo(view.tab, view.frame, wheel);
       const anchor = () => view.frame.evaluate(() => window.WsBoardAnchor.key());
+      const pickSameAnchor = async () => { const cur = await anchor(); return (await visibleToggles(view.frame)).filter(v => v.topic === cur && (cur === 't:t3' || cur === 't:t4')); };
       const pickBelow = async () => { const a = order.indexOf(await anchor()); return (await visibleToggles(view.frame)).filter(v => order.indexOf(v.topic) > a); };
-      let visible = below ? await pickBelow() : (await visibleToggles(view.frame)).filter(v => v.topic === 't:t3' || v.topic === 't:t4');
-      for (let step = 0; below && !visible.length && step < 20; step++) { await wheelTo(view.tab, view.frame, 150); visible = await pickBelow(); }
+      let visible = below ? await pickBelow() : await pickSameAnchor();
+      for (let step = 0; !visible.length && step < 25; step++) {
+        await wheelTo(view.tab, view.frame, 150);
+        visible = below ? await pickBelow() : await pickSameAnchor();
+      }
       assert.ok(visible.length >= 1, `${name}: no reachable toggle`);
       const items = [...new Set([visible[0].id, visible[visible.length - 1].id])];
       for (const item of items) {
