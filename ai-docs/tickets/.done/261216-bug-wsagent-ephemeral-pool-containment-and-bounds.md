@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 6206b8bc66e2a6aa
 sage-review-design-reviewed: 6206b8bc66e2a6aa
+completed: 2026-12-17
 ---
 
 # Harden wsagent EphemeralPool Against Orphaned Grandchildren, Unbounded Warm Slots, Crash Scratch Leaks, and Unbounded Recovery Waits
@@ -109,3 +110,22 @@ During the `holder-process-leak-audit` on 2026-12-16, four real leak/orphan fail
   - Run the Windows containment tests on native Windows for both explicit stop and natural root exit with a grandchild holding stdout. Record the native result separately from the build check.
   - `GOOS=windows GOARCH=amd64 go test -c ./internal/wsagent` (remove compiled `.test.exe` after check)
   - `go test ./internal/wstestutil -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$'` (definitions: `agents-plugin-tool/internal/wstestutil/testwait_guard_test.go#L98`, `agents-plugin-tool/internal/wstestutil/wstestutil_test.go#L206`).
+
+### Result (5e2ac886d9) - 2026-12-17
+
+Ephemeral streams now launch in a private Windows kill-on-close job with assignment before resume, or a Unix process group. The root waiter fences descendants before draining inherited output. A shutdown timeout leaves exit publication with the waiter. Each retired generation keeps its state until Send, control, Close and actual child exit complete, including failed handshakes and late starts. Pool shutdown shares one nine-second budget across slots.
+
+The pool indexes idle slots by final release and keeps eight by default. Active and queued references stay outside the index. Startup sweeps only namespaces with a matching versioned marker, directory and lock identities, and a successfully acquired OS lease. Creation stays lazy for backends that use no scratch files. This remains T0. The new paths are private temporary files, and the old top-level scratch directories are ignored (base `ephemeral_pool.go:415` and `ephemeral_pool_start.go:48`, new `ephemeral_pool_namespace.go:119-201`). No holder, config, protocol or shared store changed.
+
+#### Verification on macOS arm64
+
+- Focused `go test -race -count=1 ./internal/wsagent -run 'TestEphemeral|TestStream|TestStopChild'` passed with 194 tests and subtests, two skips and zero warnings.
+- Full `GOTOOLCHAIN=go1.23.12 go test -race -count=1 -parallel 8 -timeout 25m ./internal/wsagent` passed with 6,783 tests and subtests, eight helper, probe or real-holder skips and 33 existing fixture warning lines. The default Go 1.26.2 attempt hit the ten-minute timeout under load. Five sample failures passed twice in isolation. The first Go 1.23.12 run had one transient capability-grant snapshot failure. It passed ten isolated race runs and the unchanged full rerun. No race was reported.
+- `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`, Windows amd64 `go test -c -o <temporary-directory>/ ./internal/wsagent/...` and `GOOS=windows GOARCH=amd64 go vet ./internal/wsagent/...` passed with zero warnings. The PE32+ test executable was removed.
+- Native Windows execution remains pending before integration. Run `go test -count=1 -v ./internal/wsagent -run '^(TestEphemeralWindowsJobExplicitStop|TestEphemeralWindowsJobNaturalExit|TestStopChildBoundsBlockedInputAndMissingExit)$'` on Windows.
+
+#### Review and residual risk
+
+Full correctness, fit, test and performance review covered `19f17cbae1..5e2ac886d9`. No outstanding Critical or Important findings. Fit noted that the subprocess and full-grace fixtures also run under `-short`.
+
+Under (5364) the lead accepted the Unix hard-crash window. If the daemon is killed abruptly, its lease is released and a child ignoring EOF may survive into a later startup sweep. The daemon keeps the lease private and holds it across bounded Close and all deferred cleanup while it is alive.
