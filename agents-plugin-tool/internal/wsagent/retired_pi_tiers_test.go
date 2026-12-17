@@ -169,7 +169,7 @@ func TestRetiredPiTierListingSharesOpenRouterCatalogSnapshot(t *testing.T) {
 
 func TestRetiredPiDirectTierAliasResolvesPiRPC(t *testing.T) {
 	h, _ := agentHarness(t, func(opts *Options) {
-		for _, size := range []string{"small", "medium", "large", "xlarge"} {
+		for _, size := range wsconfig.TierSizes {
 			if _, err := wsconfig.SetGlobalAgentsTierForHarness(opts.Config, size, "", "pi-rpc-"+size, BackendPiRPC, "low"); err != nil {
 				t.Fatal(err)
 			}
@@ -186,7 +186,7 @@ func TestRetiredPiDirectTierAliasResolvesPiRPC(t *testing.T) {
 	caller := h.leadCaller()
 	r := h.runner
 
-	for _, size := range []string{"small", "medium", "large", "xlarge"} {
+	for _, size := range wsconfig.TierSizes {
 		for _, token := range []string{"pi." + size, "pi-rpc." + size} {
 			harness, rank, binding, err := r.resolveTier(caller, token)
 			if err != nil || harness != BackendPiRPC || rank != size || binding.Model != "pi-rpc-"+size {
@@ -207,7 +207,7 @@ func TestRetiredPiDirectTierAliasResolvesPiRPC(t *testing.T) {
 	for _, entry := range tiers.Ext {
 		counts[entry.Tier]++
 	}
-	for _, size := range []string{"small", "medium", "large", "xlarge"} {
+	for _, size := range wsconfig.TierSizes {
 		want := "pi-rpc." + size
 		if counts[want] != 1 {
 			t.Errorf("listing %s count = %d, ext = %+v", want, counts[want], tiers.Ext)

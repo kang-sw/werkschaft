@@ -1041,7 +1041,7 @@ func DirectTierToken(token string) string {
 // never rewritten through it.
 func DirectTierSelectorValue(key, value string) string {
 	switch key {
-	case ItemAgentTierRoutingDynamicClassifier, ItemCompanionWorkTier, "dashboard.companion_body_tier":
+	case ItemAgentTierRoutingDynamicClassifier, ItemCompanionWorkTier, ItemCompanionBodyTier:
 		return DirectTierToken(value)
 	}
 	return value
