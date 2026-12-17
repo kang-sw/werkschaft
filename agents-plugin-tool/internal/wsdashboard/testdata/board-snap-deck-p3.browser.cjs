@@ -526,10 +526,35 @@ test('Phase 3: wide 4-col Quick Look (0-docked + docked), 4+1 exemptions, moveBe
         theme: 'dark',
       });
 
+      async function waitTopicSettled(topicName) {
+        await page.waitForFunction((name) => {
+          const t = document.querySelector(`section.topic[data-topic="${name}"]`);
+          const f = t && t.querySelector('iframe.doc-frame');
+          const wi = window.WsBoardAnchor && window.WsBoardAnchor.windowInfo && window.WsBoardAnchor.windowInfo();
+          const lp = window.wsLayoutScheduler && window.wsLayoutScheduler.pending && window.wsLayoutScheduler.pending();
+          const idle = !lp || (!lp.reads && !lp.writes && !lp.postReads && !lp.trailingWrites && !lp.frame && !lp.flushing);
+          return !!(
+            t && f && parseFloat(f.style.height) > 50 &&
+            wi && wi.indexOf(t) >= 0 && !t.hasAttribute('data-wb-offwindow') &&
+            Math.abs(wi.heightOf(t) - t.getBoundingClientRect().height) <= 1.5 &&
+            idle
+          );
+        }, topicName);
+      }
+
+      // Chromium may throttle offscreen sandboxed frames; bring topic-3 onscreen first
+      // so both topic-3 and topic-2 commit their doc-frame heights into BoardViewport.
+      await page.evaluate(() => {
+        const t3 = document.querySelector('section.topic[data-topic="topic-3"]');
+        window.WsBoardAnchor.select(t3, { keep: true, still: false, smooth: false });
+      });
+      await waitTopicSettled('topic-3');
+
       await page.evaluate(() => {
         const t2 = document.querySelector('section.topic[data-topic="topic-2"]');
         window.WsBoardAnchor.select(t2, { keep: true, still: false, smooth: false });
       });
+      await waitTopicSettled('topic-2');
 
       // Open Overview via middle-click.
       const t2Bar = await page.locator('section.topic[data-topic="topic-2"] .tbar').boundingBox();
@@ -574,6 +599,7 @@ test('Phase 3: wide 4-col Quick Look (0-docked + docked), 4+1 exemptions, moveBe
         if (ta) ta.value = 'Draft answer before preview';
       });
 
+      await waitTopicSettled('topic-3');
       const t3CachedH = await page.evaluate(() => {
         const t3 = document.querySelector('section.topic[data-topic="topic-3"]');
         const wi = window.WsBoardAnchor.windowInfo();
