@@ -110,6 +110,9 @@ func (c *conv) startProcessOnce() error {
 }
 
 func (c *conv) startProcessAttempt(start *pendingRestartAdmission) error {
+	if c.degenerationFenced {
+		return errors.New("degeneration disposal unconfirmed")
+	}
 	// A non-durable start after BeginShutdown would only be cancelled: the
 	// input it serves resumes on the next daemon. Durable admission stays
 	// with admitDurableTransition below.

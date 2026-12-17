@@ -20,6 +20,9 @@ func (c *conv) processExitedWithoutRecovery() {
 	if c.retiredSummaryPending() {
 		return
 	}
+	if c.degenerationProcessExit() {
+		return
+	}
 	c.escalationProcessEnded()
 	c.cancelSummaryRotation()
 	if c.turn && c.compactCommand {
@@ -178,8 +181,18 @@ func (c *conv) dropFailedRejoinLeadQueuedCompaction(persistClear bool) bool {
 // processEnded settles what ends with a process: its turn, its waiting
 // prompts, and what it last reported.
 func (c *conv) processEnded() {
+	degenerationEnded := false
+	if d := c.degenerationActive(); d != nil && !c.degenerationSettling {
+		// A process end during degeneration teardown settles the logical
+		// turn as degeneration_aborted, never as a generic backend exit.
+		c.degenerationSettleFromProcessEnded()
+		degenerationEnded = true
+	}
 	c.clearReplayTurn()
 	failure := c.modelWaitBackoffFailure
+	if degenerationEnded {
+		failure = degenerationAbortedError
+	}
 	if c.modelWaitCancelling || c.modelWaitFailErr != "" {
 		failure = c.modelWaitFailure
 	}
@@ -219,7 +232,11 @@ func (c *conv) processEnded() {
 		// parent ended it), and the daemon's exit leaves it to the next
 		// daemon (interrupted).
 		if !c.closed && !c.quitting && !internal && c.rec.DurableTurn == nil && (c.rec.Parent == nil || c.rec.TurnOpen) {
-			c.settleOrRetry(TurnFailed, c.lastError(), c.turnMark)
+			turnErr := c.lastError()
+			if degenerationEnded {
+				turnErr = degenerationAbortedError
+			}
+			c.settleOrRetry(TurnFailed, turnErr, c.turnMark)
 		}
 		if internal && c.pendingSettlement == nil {
 			c.reply = ""
@@ -622,7 +639,7 @@ func (c *conv) finishLine() {
 // idleNow reports whether the idle timer may stop the process. Read child
 // state here too: a spawn notification may still be queued when the timer fires.
 func (c *conv) idleNow() bool {
-	if c.boardRoute.Load() != nil || c.pendingSettlement != nil || c.turn || c.replaying || c.bgTasks > 0 || c.bgGraceTimer != nil || c.compacting || c.compactCommand || c.ownsLiveExec() {
+	if c.boardRoute.Load() != nil || c.pendingSettlement != nil || c.turn || c.replaying || c.bgTasks > 0 || c.bgGraceTimer != nil || c.compacting || c.compactCommand || c.ownsLiveExec() || c.degenerationFenced || c.degenerationTeardownActive() {
 		return false
 	}
 	kind := ParentConversation
@@ -750,6 +767,9 @@ func (c *conv) cancelTurn() (bool, error) {
 		return hadCompactIntent, nil
 	}
 	c.interruptAsked = true
+	if d := c.degenerationActive(); d != nil {
+		d.cancelled = true
+	}
 	if issued {
 		return true, nil
 	}

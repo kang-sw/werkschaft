@@ -329,7 +329,7 @@ func (c *conv) canKick() bool {
 	}
 	// A processless cutover session waits for BindExecJobs, which signals
 	// every inbox: its start would be refused (errExecNotBound).
-	if c.proc == nil && c.execNotBound(rec) != nil {
+	if c.proc == nil && (c.execNotBound(rec) != nil || c.degenerationFenced) {
 		return false
 	}
 	return !c.closed && !c.hidden && !c.migrationHold.Load() && !c.quitting && !c.turn && !c.replaying &&
@@ -863,6 +863,7 @@ func (c *conv) kickInput() {
 			}
 			return
 		}
+		c.resetDegenerationForNewTurn()
 		c.prepareTurnGen()
 		c.setStatus(func() { c.turn, c.lastErr, c.holding, c.holdingShell = true, "", false, false })
 		// The admitted turn is a keep-awake member before its send is

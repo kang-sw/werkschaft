@@ -459,6 +459,31 @@ func stopHolder(host HolderHost, id string) error {
 	return nil
 }
 
+// recordStopError retains an unconfirmed disposal error so releaseHolder keeps
+// the holder fence instead of clearing the record as if disposal succeeded.
+func (h *holderChild) recordStopError(err error) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	if err != nil {
+		h.stopErr = err
+	} else {
+		h.stopErr = nil
+	}
+	h.mu.Unlock()
+}
+
+// shardSessionInfo identifies the exact shard vchild binding for the
+// degeneration ladder. ok is false for a dedicated (non-sharded) process.
+func (p *streamProcess) shardSessionInfo() (id string, host HolderHost, key *wsholder.ShardKey, ok bool) {
+	if p == nil || p.holder == nil || p.holder.shardKey == nil {
+		return "", nil, nil, false
+	}
+	h := p.holder
+	return h.id, h.host, h.shardKey, h.id != ""
+}
+
 // stop closes the child's input, waits closeGrace for it to exit on its
 // own, then ends the holder, which terminates and finally kills the child.
 // An input the holder refuses (it is gone, as after kill, or detached)

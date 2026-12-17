@@ -75,9 +75,12 @@ func (m *pirpcMapper) tripDegenerationLocked(trip *degenerationTrip) []Event {
 	// The trip itself stays off the serialized event surface; the actor reads
 	// Event.degeneration. The final marker replaces any outstanding partial
 	// reply in wslive, including when the trip happened in thinking.
+	// Deliver the final truncation marker before the trip event so an actor
+	// that reacts to the trip can never escalate teardown ahead of the marker
+	// entering the ring/live state.
 	return []Event{
-		{degeneration: trip},
 		{Live: &wslive.Event{Kind: wslive.KindReply, Text: degenerationMarker, Final: true, Source: source}},
+		{degeneration: trip},
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -356,6 +357,10 @@ type pirpcProcess struct {
 	worker       bool
 	piHome       string
 	promptBytes  int
+
+	promptMu      sync.Mutex
+	promptCapture piPromptCapture
+	degRetrySent  bool
 }
 
 func (p *pirpcProcess) injectedPromptBytes() int { return p.promptBytes }
@@ -426,8 +431,14 @@ func (p *pirpcProcess) Send(text string) error {
 	if p.m.running() {
 		cmdType = "follow_up"
 	}
-	_, err := p.call(cmdType, map[string]any{"type": cmdType, "message": text})
-	return err
+	raw, err := p.call(cmdType, map[string]any{"type": cmdType, "message": text})
+	if err != nil {
+		return err
+	}
+	if cmdType == "prompt" {
+		p.capturePromptResponse(text, raw)
+	}
+	return nil
 }
 
 // Reset clears the conversation in-stream with Pi's `new_session` RPC so an

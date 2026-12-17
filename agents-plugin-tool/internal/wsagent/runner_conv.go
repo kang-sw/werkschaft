@@ -644,6 +644,13 @@ type conv struct {
 	pendingSteerClaims []string
 	recheckSteerClaims bool
 	pendingSteerLive   []wslive.Event
+	// Pi output-degeneration circuit breaker state. Loop-owned; the retry
+	// budget survives process/mapper replacement within the logical turn.
+	degenerationSeq            uint64
+	degeneration               *convDegeneration
+	degenerationSettling       bool
+	degenerationMailDiagnostic string
+	degenerationFenced         bool
 	// steerLive holds deferred ring events for confirmed steers (keyed by
 	// steeredReport.Seq) until the harness confirms acceptance, avoiding
 	// premature or duplicate chat bubbles when a steer is rejected and requeued.
@@ -976,6 +983,7 @@ func (c *conv) loop() {
 		// Keep successor input queued, including harness-initiated turns.
 		// Requests, cancellation, mail and the retry heartbeat stay live.
 		inboxC, mailC, events := c.inboxC, c.mailC, c.events
+		degTimerC, degResultC := c.degenerationTimerChan(), c.degenerationResultChan()
 		var boardDone <-chan struct{}
 		if route := c.boardRoute.Load(); route != nil {
 			// Preserve coalesced wakes and harness-initiated turns until
@@ -1046,6 +1054,10 @@ func (c *conv) loop() {
 			} else {
 				c.handle(ev)
 			}
+		case <-degTimerC:
+			c.degenerationTimerFired()
+		case res := <-degResultC:
+			c.degenerationResult(res)
 		case <-idleNudgeC:
 			c.idleCompactionNudgeTimedOut()
 		case <-idleC:

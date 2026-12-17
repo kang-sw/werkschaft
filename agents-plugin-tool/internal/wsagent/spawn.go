@@ -45,6 +45,9 @@ type TurnResult struct {
 	// interruption. Error describes a failed or interrupted turn.
 	Message string `json:"message,omitempty"`
 	Error   string `json:"error,omitempty"`
+	// diagnostic carries parent-mail-only details (for example the bounded
+	// degeneration sample). It is never persisted or shown in the ring.
+	diagnostic string
 	// n counts the conversation's settles so far (0: none yet), and mark
 	// is the Runner.Send count the settled turn's messages covered.
 	n, mark uint64
@@ -391,7 +394,7 @@ func (c *conv) finishTurnSettlement(status, errText string, mark uint64, decisio
 		status, errText = TurnInterrupted, boardSidecarInterrupted
 		mark = max(mark, c.rec.BoardSidecarMark)
 	}
-	res := TurnResult{ID: c.rec.ReplyID, Status: status, Error: errText, Message: c.reply, mark: mark}
+	res := TurnResult{ID: c.rec.ReplyID, Status: status, Error: errText, Message: c.reply, diagnostic: c.degenerationMailDiagnostic, mark: mark}
 	if c.silent != nil {
 		c.settleRouterTurn(res)
 		return nil
