@@ -669,7 +669,16 @@
     var names = boardPendingNames(), generation = anchorUserScroll;
     function go() {
       var first = anchorCards().filter(function (n) { return topicKey(n) !== null; })[0];
-      if (first && generation === anchorUserScroll) anchorSelect(first, { smooth: false });
+      if (first && generation === anchorUserScroll) {
+        if (first.closest && first.closest(".dgrid.board")) {
+          anchorSelect(first, { still: true });
+          if (window.wbHistory && window.wbHistory.jump) {
+            window.wbHistory.jump(first, { top: 0, behavior: "instant" });
+          }
+        } else {
+          anchorSelect(first, { smooth: false });
+        }
+      }
       boardFlash(names, false);
     }
     if (boardApplyPending(go)) go();

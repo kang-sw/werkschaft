@@ -59,10 +59,13 @@ const report = {cases: [], screenshots: [], errors: []};
       await answer.click();
       assert.equal(await answer.getAttribute('aria-pressed'), 'true');
       async function scrollToTopic(name) {
-        await page.evaluate(name => {
+        const selected = await page.evaluate(({name, documentMode}) => {
           const s = window.__holdScroller(), n = document.querySelector(`section.topic[data-topic="${name}"]`);
+          const ok = documentMode ? window.WsBoardAnchor.select(n, {still: true}) : true;
           s.scrollTop += n.getBoundingClientRect().top - (s === document.scrollingElement ? 0 : s.getBoundingClientRect().top) - 120;
-        }, name);
+          return ok;
+        }, {name, documentMode});
+        if (documentMode) assert.equal(selected, true, `${id} scrollToTopic(${name}) selects current card`);
         await page.waitForFunction(() => window.__holdScroller().scrollTop > 4);
         await frames(20);
         await page.evaluate(() => window.wbPill.update());
@@ -195,7 +198,7 @@ const report = {cases: [], screenshots: [], errors: []};
       } else {
         assert.equal(homeWrites.length, 0, 'no keep compensation writer during document home navigation');
         assert(homeScrolls.length >= 1 && homeScrolls.every(s => s.args[0].top === 0), 'the navigation owner targets absolute zero');
-        assert.equal(homeScrolls[0].args[0].behavior, 'auto', 'the reduced-motion document scroll uses auto behavior');
+        assert.equal(homeScrolls[0].args[0].behavior, 'instant', 'the reduced-motion document scroll uses instant behavior');
       }
       // The home arrow hides at idle top once pending clears.
       await capture('after-click', {upd: 0, open: 0, ans: 0});
