@@ -3,6 +3,7 @@
 package wslock
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -234,7 +235,11 @@ func (a *windowsAnchor) settle() {
 	})
 }
 
-func (a *windowsAnchor) Admit(p StartGatePayload) error {
+func (a *windowsAnchor) Admit(ctx context.Context, p StartGatePayload) error {
+	if err := ctx.Err(); err != nil {
+		_ = a.Abort()
+		return err
+	}
 	for key, value := range p.Env {
 		if key == "" || strings.ContainsAny(key, "=\x00") || strings.ContainsRune(value, '\x00') || strings.EqualFold(key, startChannelEnv) {
 			return errors.New("wslock: invalid supervisor environment")

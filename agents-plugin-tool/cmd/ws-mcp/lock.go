@@ -20,7 +20,10 @@ import (
 	"github.com/kang-sw/devenv/internal/wslockremote"
 )
 
-const lockDrainTimeout = 3 * time.Second
+const (
+	lockDrainTimeout = 3 * time.Second
+	lockAdmitTimeout = 5 * time.Second
+)
 
 // Proof seams. Production fences the supervisor domain and releases the lease
 // directly; tests replace them (before any controller runs, and restore them
@@ -48,6 +51,22 @@ type lockControllerOptions struct {
 	Stdout, Stderr                           io.Writer
 	Timeout                                  time.Duration
 	MaxCPUCount                              int
+	// admitContext bounds each anchor admission independently of the payload
+	// timer. Nil uses context.WithTimeout with lockAdmitTimeout; tests may
+	// inject a fake clock.
+	admitContext func(context.Context, time.Duration) (context.Context, context.CancelFunc)
+}
+
+// admit gives one anchor admission its own bounded child context without
+// deriving it from the payload timer. A committed admission is returned raw:
+// cancellation racing a successful handoff never rewrites the result.
+func (o lockControllerOptions) admit(ctx context.Context, d wslock.Anchor, p wslock.StartGatePayload) error {
+	admitCtx, cancel := context.WithTimeout(ctx, lockAdmitTimeout)
+	if o.admitContext != nil {
+		admitCtx, cancel = o.admitContext(ctx, lockAdmitTimeout)
+	}
+	defer cancel()
+	return d.Admit(admitCtx, p)
 }
 
 func lockMain(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -660,7 +679,7 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 		if hooks.StartPayload != nil {
 			hooks.StartPayload(&startPayload)
 		}
-		err = d.Admit(startPayload)
+		err = opts.admit(ctx, d, startPayload)
 		if err == nil && hooks.Hold == nil && hooks.OnPayloadPID != nil {
 			if pid := d.PayloadPID(); pid > 0 {
 				hooks.OnPayloadPID(pid)

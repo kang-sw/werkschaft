@@ -197,7 +197,7 @@ func startLocalHold(parent context.Context, opts lockControllerOptions, profile 
 	p := &localHoldProcess{identity: d.Identity(), cancel: cancel, done: make(chan struct{})}
 	waited := make(chan error, 1)
 	go func() { waited <- d.Wait() }()
-	err = d.Admit(wslock.StartGatePayload{})
+	err = opts.admit(ctx, d, wslock.StartGatePayload{})
 	if err == nil {
 		p.payloadPID = d.PayloadPID()
 	}

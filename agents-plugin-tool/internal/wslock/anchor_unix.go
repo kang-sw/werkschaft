@@ -3,6 +3,7 @@
 package wslock
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -111,7 +112,11 @@ func validAnchorEnv(key, value string) bool {
 	return true
 }
 
-func (a *unixAnchor) Admit(p StartGatePayload) error {
+func (a *unixAnchor) Admit(ctx context.Context, p StartGatePayload) error {
+	if err := ctx.Err(); err != nil {
+		_ = a.Abort()
+		return err
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.pipe == nil {
