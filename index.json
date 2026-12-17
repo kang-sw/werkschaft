@@ -454,7 +454,14 @@
       "registered_at": "2026-12-16T02:46:44Z"
     },
     "261216-feat-exec-locked-exclusive-yield-and-wait-nudge": {
-      "registered_at": "2026-12-16T14:47:28Z"
+      "registered_at": "2026-12-16T14:47:28Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-17T07:17:00Z"
+      }
     },
     "261216-feat-ext-chat-mail-hub-multi-instance-docking": {
       "registered_at": "2026-12-16T05:36:14Z"
