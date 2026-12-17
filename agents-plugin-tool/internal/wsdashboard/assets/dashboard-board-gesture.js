@@ -126,7 +126,13 @@ function writeTop(top, behavior, force, why, raw) {
   if (request !== intent || batch !== epoch) return; // input or teardown inside the setter
   if (behavior !== "smooth") { sampledTop = lastTop = echo.top = top; echo.raw = raw ?? top; echo.at = Date.now(); }
 }
-function nudge(delta, why) { if (Math.abs(delta) >= EPS) writeTop(clampTop(sampledTop + delta, maxScroll()), "instant", false, why); }
+function nudge(delta, why) {
+  if (Math.abs(delta) < EPS) return;
+  // Free-board drags must use the model extent measured for this frame. The
+  // native echo hint can describe an earlier extent after tail growth.
+  var max = isFree ? getModel().maxScroll() : maxScroll();
+  writeTop(clampTop(sampledTop + delta, max), "instant", false, why);
+}
 function adoptTop(top) { sampledTop = lastTop = top; }
 // Stores bind once the session URL is final (bind after reset), never before.
 // The shell-backed height table comes from the later session-view fragment.
