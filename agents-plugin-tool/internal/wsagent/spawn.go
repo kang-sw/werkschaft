@@ -52,6 +52,7 @@ type TurnResult struct {
 
 // SpawnSpec is a spawned conversation's launch: Runner.Spawn.
 type SpawnSpec struct {
+	silent          *silentReport
 	WebResearchOnly bool
 	// webResearchAccountSlotID pins the strict route checked during rendering.
 	// Normalized default means inherited CLI-managed authentication.
@@ -123,6 +124,9 @@ type SpawnSpec struct {
 
 // apply sets the spawn's choices on a new conversation's record.
 func (spec *SpawnSpec) apply(rec *Record) {
+	if spec.silent != nil {
+		rec.silent, rec.Listed = spec.silent, false
+	}
 	if spec.Cwd != rec.Root {
 		rec.Cwd = spec.Cwd
 	}
@@ -149,7 +153,7 @@ func (spec *SpawnSpec) apply(rec *Record) {
 	if spec.owned.isPersistent() {
 		// Do not make the first request a standing instruction on rotation.
 		rec.InitialPrompt = boardSidecarDispatchNotice
-	} else {
+	} else if spec.silent == nil {
 		recordWorkerInstruction(rec, spec.Prompt)
 	}
 	if spec.Parent != nil {
@@ -388,6 +392,10 @@ func (c *conv) finishTurnSettlement(status, errText string, mark uint64, decisio
 		mark = max(mark, c.rec.BoardSidecarMark)
 	}
 	res := TurnResult{ID: c.rec.ReplyID, Status: status, Error: errText, Message: c.reply, mark: mark}
+	if c.silent != nil {
+		c.settleRouterTurn(res)
+		return nil
+	}
 	if recovered {
 		res.Message = boardSidecarInterruption(c.record())
 	}

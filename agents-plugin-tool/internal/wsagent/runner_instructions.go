@@ -29,7 +29,11 @@ func composeInstructions(dir string, rec Record, p Profile, level PermissionLeve
 }
 
 func composeInstructionsWithBytes(dir string, rec Record, p Profile, level PermissionLevel, system, workerNotes, steer, scratch, harnessInstructions string, toolCatalog ...string) (string, int, error) {
-	if rec.WebResearchOnly || webResearchPrompt(system) {
+	if rec.silent != nil {
+		// The private explorer has no mailbox, scratch space or delegation.
+		system = fmt.Sprintf("Use only the available read-only tools. Supply %q as session_key for ws calls. Return your answer directly.", rec.WSKey)
+	}
+	if rec.silent != nil || rec.WebResearchOnly || webResearchPrompt(system) {
 		path := filepath.Join(dir, "instructions.md")
 		data := []byte(strings.TrimSpace(system) + "\n")
 		if err := writeFileAtomic(path, data, 0o600); err != nil {

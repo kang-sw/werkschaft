@@ -248,6 +248,10 @@ const worktreeClosePersistAttempts = 3
 // write here even if the caller has already left. The open binding stays
 // fenced until a later explicit close or recovery.
 func (c *conv) closeDeletedWorktree(target string) {
+	if c.silent != nil {
+		c.silent.revoked.Store(true)
+		return
+	}
 	defer c.syncLoopBusy()
 	if c.deletionCloseConsumed {
 		return

@@ -113,9 +113,11 @@ func (c *conv) startProcessAttempt(start *pendingRestartAdmission) error {
 	if c.r.stopping.Load() && !c.r.durableProcess(c.rec.Backend) {
 		return errRunnerStopping
 	}
-	c.rearmGrantLaunch()
-	if err := c.applyGrantLaunch(); err != nil {
-		return err
+	if c.silent == nil {
+		c.rearmGrantLaunch()
+		if err := c.applyGrantLaunch(); err != nil {
+			return err
+		}
 	}
 	if c.hidden {
 		return conflict("the session is archived; unhide it before starting")
@@ -281,7 +283,15 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		c.loadModelWait()
 	}
 	level, source := PermissionLevel(""), ""
-	if rec.WebResearchOnly {
+	if c.silent != nil {
+		if attach || !c.r.routerExploreOwns(c.id, rec.WSKey, c.silent.leadID) {
+			return errClosed
+		}
+		level, source = PermissionReadOnly, "router"
+		if err := c.r.admitWorkerLevel(rec.Parent, level, false); err != nil {
+			return err
+		}
+	} else if rec.WebResearchOnly {
 		level, source = PermissionReadOnly, "web-research"
 		if !attach {
 			if err := c.r.admitWorkerLevel(rec.Parent, level, true); err != nil {
@@ -334,10 +344,14 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		}
 	}
 	def = playbookProfile(def, c.systemPrompt)
+	if c.silent != nil {
+		// Replace every inherited tool, plugin, server and instruction.
+		def = Profile{Backend: rec.Backend, WSTools: slices.Clone(routerExploreTools)}
+	}
 	c.workerAllowedTools = append([]string(nil), def.WSTools...)
 	c.workerForwards = mayHoldToken(rec, def)
 	strategy := ApprovalStrategyManual
-	if !attach {
+	if !attach && c.silent == nil {
 		strategy = c.r.derivedChildApprovalStrategy(rec, def, level)
 	}
 	var injectedBytes int
@@ -370,6 +384,11 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		SessionState: c.r.lifecycle(rec.Backend).WorkerSessionState && isAgentWorkerProfile(rec.Profile),
 		// An agent.spawn child delegates through agent.spawn only.
 		RemoveSubagents: RemovesSubagents(rec),
+	}
+	if c.silent != nil {
+		spec.silentReport = true
+		spec.RemoveSubagents = true
+		spec.CapabilityGrants = nil
 	}
 	if rec.WebResearchOnly {
 		spec.Root, spec.Cwd = rec.Cwd, rec.Cwd
@@ -439,16 +458,19 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		}
 		cmd.Env = env
 		spec.WSMCP = &cmd
-		if durable || c.r.opts.Backends[rec.Backend].WorkerHTTPMCP {
+		if durable || c.silent != nil || c.r.opts.Backends[rec.Backend].WorkerHTTPMCP {
 			// Only an external process persists the HTTP tuple with its holder.
 			spec.MCPSession = c.r.attachMCP(rec.ReplyID, "", env, rec.workDir(), 0, rec.Backend)
 		}
+	}
+	if c.silent != nil && spec.MCPSession == nil {
+		return errors.New("explore requires an authenticated MCP session")
 	}
 	if durable && !spec.WebResearchOnly && spec.MCPSession == nil {
 		c.r.revokeToken(rec.ReplyID)
 		return errors.New("a durable process requires an authenticated MCP session")
 	}
-	if !durable && c.r.opts.Holders != nil {
+	if !durable && c.r.opts.Holders != nil && c.silent == nil {
 		session := holderSession{Kind: holderKindAgentWorker, Backend: rec.Backend, ReplyID: rec.ReplyID, Cwd: rec.workDir(), Label: rec.Label, Capability: capabilityHash(rec.Capability)}
 		if rec.Parent != nil {
 			session.ParentReplyID = rec.Parent.ReplyID
@@ -464,11 +486,11 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		// do not register a bearer before checkReattach validates ownership.
 		spec.MCPSession = &MCPSession{Started: func(env []string, _ int) { c.workerMCPEnv = env }}
 	}
-	if !attach && spec.MCPSession != nil {
+	if !attach && spec.MCPSession != nil && c.silent == nil {
 		// Backends may publish Started during Start, before returning a process.
 		c.bindMCPFileWrites(spec.MCPSession, rec, level)
 	}
-	if boardExplorerPrompt(c.systemPrompt) && c.r.removesNativeToolsAtLaunch(rec.Backend) {
+	if c.silent != nil || boardExplorerPrompt(c.systemPrompt) && c.r.removesNativeToolsAtLaunch(rec.Backend) {
 		// Explorer isolation is per child and survives every fresh start/rejoin.
 		// Its narrowed ws allowlist grants no replacement shell or file tools.
 		spec.ExecCutover, spec.FSCutover = true, true
@@ -489,10 +511,12 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		c.decideExecCutover(rec, def, &spec, mcpEnv)
 		c.decideFSCutover(rec, def, &spec, level)
 	}
-	c.decideScratchWrites(rec, def, &spec, level)
+	if c.silent == nil {
+		c.decideScratchWrites(rec, def, &spec, level)
+	}
 	oldHarnessRecord := rec
 	var harnessParts HarnessInstructionParts
-	harnessSetup := !attach && c.r.opts.HarnessInstructions != nil && harnessInstructionsEligible(rec)
+	harnessSetup := c.silent == nil && !attach && c.r.opts.HarnessInstructions != nil && harnessInstructionsEligible(rec)
 	if harnessSetup {
 		harnessParts = c.r.resolveHarnessInstructions(rec)
 	}
@@ -512,7 +536,7 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 		c.mu.Lock()
 		c.installedCatalogHash = wscompact.ExtractToolCatalogHash(catalog)
 		c.mu.Unlock()
-		if rec.WebResearchOnly {
+		if rec.WebResearchOnly || c.silent != nil {
 			instructions, instrBytes, err = composeInstructionsWithBytes(c.dir, rec, def, level, c.systemPrompt, "", "", "", "")
 		} else {
 			instructions, instrBytes, err = composeInstructionsWithBytes(c.dir, rec, def, level, c.systemPrompt, c.workerNotes(rec), c.r.subagentSteer(rec), c.r.scratchGuidance(rec, level, spec.ScratchWrites), harnessParts.Text(), catalog)
@@ -624,7 +648,9 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 	}
 	c.events = proc.Events()
 	if durable && spec.MCPSession != nil {
-		c.bindDurableMCP(spec.MCPSession, rec, proc, level)
+		if c.silent == nil {
+			c.bindDurableMCP(spec.MCPSession, rec, proc, level)
+		}
 		// The daemon hosts the loop, so the daemon's own environment is the
 		// session's (PATH, HOME, ...). A nil env would give mcpHello only the
 		// WS_* entries, and the caller-env resolver refuses to fall back to

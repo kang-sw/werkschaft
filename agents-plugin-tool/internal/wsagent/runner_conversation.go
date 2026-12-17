@@ -249,6 +249,9 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 	rec.ExtChatAccess = slices.Clone(rec.ExtChatAccess)
 	rec.MCPExtChatAccess = slices.Clone(rec.MCPExtChatAccess)
 	dir := wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID)
+	if rec.silent != nil {
+		dir = rec.silent.dir
+	}
 	var validatedSlotCursor slotCursor
 	if !hasInitCursor {
 		var repaired bool
@@ -258,6 +261,7 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 		}
 	}
 	c := &conv{
+		silent:       rec.silent,
 		r:            r,
 		id:           rec.ReplyID,
 		dir:          dir,
@@ -308,7 +312,9 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 	// Derived from the record's immutable backend on every load, with no
 	// stored field, and before any profile or config read.
 	refusal := r.admitWorkerRecord(rec)
-	if !rec.Lead && refusal == nil {
+	if rec.silent != nil {
+		c.workerPermissionLevel, c.workerPermissionSource = PermissionReadOnly, "router"
+	} else if !rec.Lead && refusal == nil {
 		if level, source, err := r.currentWorkerPermission(rec); err == nil {
 			c.workerPermissionLevel = level
 			c.workerPermissionSource = source
@@ -433,7 +439,7 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 		c.lastErr = refusal.Error()
 	}
 	foreign := false
-	if !rec.cloneStaged {
+	if !rec.cloneStaged && rec.silent == nil {
 		foreign = c.startRegistration(stalePendingCompaction)
 	}
 	if rec.HolderID != "" && !foreign {
@@ -521,7 +527,7 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 	if syncSlotOnStart && r.opts.afterUnparkStartupReconcile != nil {
 		r.opts.afterUnparkStartupReconcile(rec.ReplyID)
 	}
-	if !rec.cloneStaged && !foreign {
+	if !rec.cloneStaged && !foreign && rec.silent == nil {
 		c.startMailWatch(rec)
 	}
 	c.mu.Lock()

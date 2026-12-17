@@ -147,7 +147,7 @@ func pirpcArgs(spec StartSpec, bridgePath string) []string {
 	if sp := strings.TrimSpace(spec.SystemPrompt); sp != "" {
 		args = append(args, "--append-system-prompt", sp)
 	}
-	if spec.Ephemeral {
+	if spec.Ephemeral || spec.silentReport {
 		args = append(args, "--no-session")
 	} else {
 		if spec.Dir != "" {
@@ -196,7 +196,7 @@ func (b PiRPCBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 		return nil, errors.New("pi-rpc backend: a hosted lead requires a session holder")
 	}
 	attach := spec.Holder != nil && spec.Holder.id != ""
-	if !spec.Ephemeral && spec.DaemonVersion != "" && spec.Holder == nil {
+	if !spec.Ephemeral && !spec.silentReport && spec.DaemonVersion != "" && spec.Holder == nil {
 		return nil, errors.New("pi-rpc backend: a hosted worker requires a session holder")
 	}
 

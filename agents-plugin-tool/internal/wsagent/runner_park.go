@@ -391,6 +391,9 @@ func (c *conv) isParkedOut() bool {
 // parkEligibleLocked reports whether the conversation may leave memory now.
 // It runs in the loop with c.mu held.
 func (c *conv) parkEligibleLocked() bool {
+	if c.silent != nil {
+		return false
+	}
 	rec := &c.rec
 	if c.migrationHold.Load() || c.pendingSettlement != nil || c.closed || c.parkedOut || c.noPark > 0 || c.releasedCheckout != "" || c.hidden || c.proc != nil || c.turn || c.spawnPending || c.wakeRefused || c.expiring ||
 		c.replaying || c.holding || c.compacting || c.compactCommand || c.compactInternalTurn || c.cmpActive ||

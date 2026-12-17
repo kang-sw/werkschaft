@@ -30,6 +30,7 @@ const CompanionRoleMiniAssistant = "mini-assistant"
 // needs after a daemon restart. Field names are an on-disk format. The file
 // is private to the user (it holds the ws session key).
 type Record struct {
+	silent *silentReport // live only, never written or restored
 	// RootLeadHarness preserves the session tree's root harness even after
 	// an intermediate parent expires. Additive top-level recovery state (T0).
 	RootLeadHarness string `json:"root_lead_harness,omitempty"`
@@ -550,7 +551,7 @@ func ValidateLegacyRecord(_, replyID string, raw []byte) error {
 }
 
 func writeRecord(sessionDir string, rec Record) error {
-	if rec.cloneStaged {
+	if rec.cloneStaged || rec.silent != nil {
 		return nil
 	}
 	if rec.SchemaVersion == 0 {

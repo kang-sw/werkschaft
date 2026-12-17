@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"fmt"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -26,6 +27,7 @@ type settlementAttempt struct {
 // goroutines read through state(), act through do(), and tell the loop of an
 // inbox change through signalInbox().
 type conv struct {
+	silent *silentReport // immutable binding, nil for ordinary conversations
 	// Process-local credential state, published with proc under mu.
 	startCredGen      uint64
 	authRefreshQueued bool
@@ -756,12 +758,18 @@ type conv struct {
 	sup supervisorState
 }
 
-// do runs fn in the loop and waits for it; false when the loop has ended. The
+// do runs fn in the loop and waits for it. A private router child refuses
+// ordinary requests just like a conversation whose loop has ended.
+func (c *conv) do(fn func()) bool {
+	return c.silent == nil && c.doLoop(fn)
+}
+
+// doLoop submits an admitted request. The
 // wrapper closes ran in a defer, so a fn that exits its goroutine (a test's
 // t.Fatal runs runtime.Goexit) still releases the caller instead of leaving it
 // parked until the package timeout; the loop goroutine itself is then gone.
 // Tests copy values out inside fn and assert on their own goroutine.
-func (c *conv) do(fn func()) bool {
+func (c *conv) doLoop(fn func()) bool {
 	ran := make(chan struct{})
 	select {
 	case c.reqs <- func() { defer close(ran); defer c.syncLoopBusy(); fn() }:
@@ -826,11 +834,18 @@ func (c *conv) releaseMigrationHold() {
 func (c *conv) loop() {
 	defer c.r.wg.Done()
 	defer close(c.done)
+	if c.silent != nil {
+		defer os.RemoveAll(c.silent.dir)
+	}
 	defer c.finishPersistentOwner()
 	defer c.live.closeSlot()
 	// Whatever way the loop ends (close, hand-off, shutdown), this
 	// instance's membership goes with it.
 	defer c.publishAwake(false)
+	if c.silent != nil {
+		c.routerLoop()
+		return
+	}
 	defer func() {
 		c.cancelSummaryRotation()
 		c.stopCompactWatchdog()

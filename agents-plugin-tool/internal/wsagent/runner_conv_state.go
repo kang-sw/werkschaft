@@ -209,7 +209,9 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 		st.Capabilities = &caps
 	}
 	if !c.rec.Lead {
-		st.CapabilityGrants = c.r.grantViews(c.rec, c.dir)
+		if c.silent == nil {
+			st.CapabilityGrants = c.r.grantViews(c.rec, c.dir)
+		}
 		st.PermissionLevel = c.workerPermissionLevel
 		st.PermissionSource = c.workerPermissionSource
 		if st.PermissionLevel != "" {
@@ -264,7 +266,7 @@ func (c *conv) update(fn func(rec *Record)) error {
 // writeRecord persists rec via the test hook (when set) and runner store.
 // Caller holds wmu.
 func (c *conv) writeRecord(rec Record) error {
-	if rec.cloneStaged {
+	if rec.cloneStaged || c.silent != nil {
 		return nil
 	}
 	if rec.Lead && rec.PendingCompaction != nil && rec.PendingCompaction.Stage == compactStageQueued &&
@@ -330,7 +332,7 @@ func (c *conv) setStatus(fn func()) {
 // is.
 func (c *conv) writeRegistration() bool {
 	rec := c.record()
-	if rec.cloneStaged {
+	if rec.cloneStaged || c.silent != nil {
 		return false
 	}
 	var previousRow *wsdashboard.Registration

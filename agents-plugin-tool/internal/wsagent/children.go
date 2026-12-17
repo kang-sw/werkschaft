@@ -85,7 +85,7 @@ func (r *Runner) SetEndpoint(baseURL string) {
 // conversation opened through POST /agents has neither.
 // Retained name check: legacy Pi history and wire tool names (TestRetiredPiListUsesCallerOwnership).
 func mayHoldToken(rec Record, def Profile) bool {
-	if rec.Lead || rec.Parent == nil || rec.Tier == "" {
+	if rec.silent != nil || rec.Lead || rec.Parent == nil || rec.Tier == "" {
 		return false
 	}
 	for _, name := range def.WSTools {
@@ -988,6 +988,9 @@ func (r *Runner) wait(ctx context.Context, id string, timeout time.Duration, _ b
 	r.mu.Lock()
 	c, open := r.convs[id]
 	r.mu.Unlock()
+	if open && c.silent != nil {
+		return TurnResult{}, errClosed
+	}
 	rec, closed := r.loadClosedRecord(id)
 	switch {
 	case closed:
