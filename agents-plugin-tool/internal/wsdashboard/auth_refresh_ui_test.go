@@ -493,6 +493,7 @@ func TestAuthRefreshLeadMenu(t *testing.T) {
 		var leadRows = function () {
 			return {
 				model: {}, effort: {},
+				picker: { close: function () {}, dispose: function () {}, refresh: function () {}, open: function () {} },
 				set: function () {}, disable: function () {},
 				own: function () {}, inline: function () {}
 			};
