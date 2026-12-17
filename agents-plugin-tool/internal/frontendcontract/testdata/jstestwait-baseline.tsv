@@ -253,7 +253,6 @@ internal/wsdashboard/testdata/board-toolbar-collapse.browser.cjs	(top)	playwrigh
 internal/wsdashboard/testdata/board-topic-maximize.browser.cjs	wait	set-timeout	setTimeout(ms)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/board-units.browser.cjs	(top)	playwright-timeout	freshPage.waitForFunction({timeout:15000})	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/board-units.browser.cjs	check	set-timeout	setTimeout(20)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
-internal/wsdashboard/testdata/bundle-badge-surfaces.browser.cjs	labelled	playwright-timeout	scope.waitForFunction({timeout:90000})	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/capsules.browser.cjs	(top)	playwright-timeout	locator.waitFor({timeout:3000})	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/capsules.browser.cjs	(top)	playwright-timeout	raw.waitForFunction({timeout:3000})	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/capture-legacy-interrupt-helpers.browser.cjs	fixture	set-default-timeout	context.setDefaultTimeout(budget)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
@@ -1443,8 +1442,6 @@ internal/wsdashboard/testdata/ticketmap.browser.cjs	overlaySession	wait-for-time
 internal/wsdashboard/testdata/ticketmap.browser.cjs	overlaySession	wait-for-timeout	page.waitForTimeout(300)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/ticketmap.browser.cjs	overlaySession	wait-for-timeout	page.waitForTimeout(300)	2	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/ticketmap.browser.cjs	overlaySession	wait-for-timeout	page.waitForTimeout(400)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
-internal/wsdashboard/testdata/tier-routing-badges.browser.cjs	(top)	set-default-timeout	page.setDefaultTimeout(8000)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
-internal/wsdashboard/testdata/tier-routing-badges.browser.cjs	holdDelete	wait-for-timeout	page.waitForTimeout(1650)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/tier-routing-browser-helpers.cjs	createTierRoutingHelpers.settle	wait-for-timeout	page.waitForTimeout(<expr>)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/tier-routing-scope.browser.cjs	(top)	set-default-timeout	page.setDefaultTimeout(8000)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/tier-routing.browser.cjs	(top)	set-default-timeout	page.setDefaultTimeout(8000)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown

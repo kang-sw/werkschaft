@@ -6,6 +6,7 @@
 // bundle title. Rename moves it; delete drops it.
 // argv: <login link> <shots dir|""> <ws1ID> <wt1ID>
 const assert = require('node:assert/strict');
+const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
@@ -110,7 +111,9 @@ function assertDefault(c, h, label, native = null) {
   try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 1800 }, locale: 'en-US', serviceWorkers: 'block' });
     const page = await context.newPage();
-    page.setDefaultTimeout(8000);
+    applyDefaultTimeouts(page);
+    // This suite checks the flat baseline, including suppression of native insets.
+    await page.addInitScript(() => localStorage.setItem('ws_dashboard_hb_style', 's0'));
     const errors = [];
     page.on('pageerror', e => { if (!/serviceWorker/.test(e.message)) errors.push(e.stack || e.message); });
     page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource|serviceWorker/.test(m.text())) errors.push('console: ' + m.text()); });
@@ -122,7 +125,7 @@ function assertDefault(c, h, label, native = null) {
     const origin = new URL(page.url()).origin;
     const frame = page.frameLocator('#workflow-settings[open] #workflow-settings-card > iframe');
     const card = frame.locator('[data-tier-routing]');
-    const { view, settle, setScope, save } = createTierRoutingHelpers(page, origin, frame, card, ws1ID, wt1ID);
+    const { view, setScope, save } = createTierRoutingHelpers(page, origin, frame, card, ws1ID, wt1ID);
     const matrix = card.locator('[data-bundle-matrix=global]');
     const modal = card.locator('dialog.bm-dialog[open]');
     const editor = modal.locator('.bm-badge');
@@ -136,7 +139,6 @@ function assertDefault(c, h, label, native = null) {
     async function openSettings() {
       await frame.locator('[data-settings-section=tier_routing]').click();
       await card.locator('.node').first().waitFor();
-      await settle(400);
     }
     async function openBundle(name) {
       await matrix.locator('[data-bundle="' + name + '"]').click();
@@ -156,8 +158,7 @@ function assertDefault(c, h, label, native = null) {
       assert.ok(box, 'delete button is visible');
       await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
       await page.mouse.down();
-      // Exercise the real 1500ms hold threshold in Chromium.
-      await page.waitForTimeout(1650);
+      await button.and(modal.locator('[data-hold-state="ready"]')).waitFor();
       await page.mouse.up();
     }
     const BLUE = { bg: 'rgb(36, 87, 197)', fg: 'rgb(255, 255, 255)' };
@@ -199,7 +200,7 @@ function assertDefault(c, h, label, native = null) {
     if (shots) {
       for (const mode of ['light', 'dark']) {
         await theme(mode);
-        await settle(150);
+        await frame.locator('html[data-theme="' + mode + '"]').waitFor();
         assertBadge(await carrier(preview), { h: 'claude', slug: 'opus-max', text: 'OM', ...SUN }, 'preview ' + mode);
         await page.locator('#workflow-settings').screenshot({ path: shot('badge-modal-' + mode + '.png'), animations: 'disabled' });
         await editor.screenshot({ path: shot('badge-editor-' + mode + '.png'), animations: 'disabled' });
@@ -224,8 +225,10 @@ function assertDefault(c, h, label, native = null) {
     // A native <option> cannot hold a span: the reference select carries one beside it.
     await card.locator('[data-node=explore]').click();
     const refSelect = card.locator('[data-tier-inspector] .prow select').first();
+    // The preview replaces the inspector after the outgoing badge already becomes visible.
+    const oldSelect = await refSelect.elementHandle();
     await refSelect.selectOption('bundle:opus-max');
-    await settle(400); // the edit's preview re-renders the inspector
+    await oldSelect.waitForElementState('hidden');
     const refBadge = card.locator('[data-tier-inspector] .prow .tr-ref-badge').first();
     await refBadge.waitFor();
     assertBadge(await carrier(refBadge), { h: 'claude', slug: 'opus-max', text: 'OM', ...SUN }, 'inspector reference select');
@@ -233,7 +236,6 @@ function assertDefault(c, h, label, native = null) {
     await card.locator('[data-tier-inspector] .close').click();
     await card.locator('[data-tier-inspector]').waitFor({ state: 'detached' });
     await card.locator('.tr-discard').click();
-    await settle(400);
     await openBundle('opus-max');
     assert.equal(await editor.locator('.bm-badge-text').inputValue(), 'OM');
     assert.equal(await editor.locator('.bm-badge-hex').inputValue(), '#f4d03f');

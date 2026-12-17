@@ -166,7 +166,8 @@
     function syncAppearance() {
       const fonts = global.WsAppearanceFonts;
       const fontMessenger = fonts ? fonts.sanitize(fonts.read().messenger) : "";
-      postToBrainFrame({ wsShell: "appearance", fontMessenger, cmTheme: currentMessengerTheme() });
+      const badgeStyle = global.WsBadgeStyle.get();
+      postToBrainFrame({ wsShell: "appearance", fontMessenger, cmTheme: currentMessengerTheme(), badgeStyle });
     }
 
     function syncMessengerTheme(theme) {

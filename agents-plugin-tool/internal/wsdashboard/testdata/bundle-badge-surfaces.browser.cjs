@@ -8,6 +8,7 @@
 // Run by TestBundleBadgeSurfacesBrowser: node <this> <base> <shots> <revision>.
 'use strict';
 const assert = require('node:assert/strict');
+const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
@@ -100,7 +101,7 @@ function labelled(scope, sel, text) {
   return scope.waitForFunction(([s, t]) => {
     const e = document.querySelector(s);
     return !!e && e.getAttribute('data-hb-text') === t;
-  }, [sel, text], { timeout: 90000 });
+  }, [sel, text]);
 }
 
 async function plain(page, sel, harness, what, native = null) {
@@ -159,6 +160,9 @@ async function pickModel(fr, id) {
     // Wide enough that the shell docks the rail open, so the rail row renders
     // visibly for the capture.
     const page = await browser.newPage({ viewport: { width: 1920, height: 900 } });
+    applyDefaultTimeouts(page);
+    // This suite checks the flat baseline, including suppression of native insets.
+    await page.addInitScript(() => localStorage.setItem('ws_dashboard_hb_style', 's0'));
     const errors = [];
     page.on('pageerror', e => { errors.push(e.message); console.error('PAGE ERROR', e.message); });
     await page.route('**/support/choices*', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify(choices) }));
