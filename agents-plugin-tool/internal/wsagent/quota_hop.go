@@ -217,9 +217,10 @@ func (r *Runner) alternateTiers(child Record, route exhaustRoute) []string {
 	}
 	exhausted := TierRuntimeHarness(child.Backend)
 	var out []string
+	resolver := NewTierBindingResolver(caller.Config, r.opts.Backends)
 	for _, e := range tiers.Ext {
 		h, _, ok := strings.Cut(e.Tier, ".")
-		if !ok || h == child.Backend || TierRuntimeHarness(h) == exhausted {
+		if !ok || h == child.Backend || TierRuntimeHarness(h) == exhausted || resolver.HarnessDisabled(h) {
 			continue
 		}
 		out = append(out, e.Tier)

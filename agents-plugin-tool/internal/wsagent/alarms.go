@@ -92,6 +92,9 @@ func (r *Runner) DeliverAlarmCheck(replyID string, expectedGen uint64, text stri
 			c.compacting || c.compactCommand || c.hasPendingKick() || c.alarmActivityGen != expectedGen {
 			return
 		}
+		if err = r.checkStoredHarness(c.rec.Backend); err != nil {
+			return
+		}
 		c.alarmCheckPending, c.alarmCheckReport = true, text
 		c.alarmActivityGen++
 		c.takeSteer(text, 0)

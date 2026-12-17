@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wscompact"
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 )
 
@@ -65,6 +66,9 @@ var (
 	// harness, a closed pool, or a queue/reset/startup failure or timeout. The
 	// returned error keeps its own text and its own errors.Is chain.
 	ErrEphemeralStartFailed = errors.New("ephemeral pool: start failed")
+
+	// EphemeralErrDisabledHarness is the call-log code for a global policy refusal.
+	EphemeralErrDisabledHarness = "disabled_harness"
 )
 
 // ephemeralStartError adds a classification without altering existing text or
@@ -136,6 +140,9 @@ type EphemeralPoolOptions struct {
 	// backends with credentials or Command overrides, or fakes in tests).
 	// Missing harnesses fall back to builtinRegistration(harness).Backend.
 	Backends map[string]Backend
+	// Config selects the global configuration whose disabled-harness policy
+	// refuses new work before a slot starts or reuses a warm process.
+	Config wsconfig.Options
 	// OnTokenUsage receives one nonzero aggregate per model at turn completion,
 	// including partial usage on failure. Calls have no session or project
 	// identity. The callback must be fast and safe across concurrent slots.
@@ -291,6 +298,7 @@ type EphemeralPool struct {
 	onTokenUsage        func(TokenUsageDelta)
 	activeAccountSlotID func(harness string) string
 	resolveAccountSlot  func(harness, slot string) (string, error)
+	config              wsconfig.Options
 	backends            map[string]Backend
 	scratchRoot         string
 	defaultIdleTTL      time.Duration
@@ -360,6 +368,7 @@ func NewEphemeralPool(opts EphemeralPoolOptions) *EphemeralPool {
 		onTokenUsage:        opts.OnTokenUsage,
 		activeAccountSlotID: opts.ActiveAccountSlotID,
 		resolveAccountSlot:  opts.ResolveAccountSlot,
+		config:              opts.Config,
 		backends:            backends,
 		scratchRoot:         opts.ScratchRoot,
 		defaultIdleTTL:      idleTTL,
@@ -535,11 +544,22 @@ func (p *EphemeralPool) Execute(ctx context.Context, req EphemeralRequest) (stri
 			return "", ephemeralStartError{outErr}
 		}
 	}
-	backend, err := p.backendFor(strings.TrimSpace(req.Acquire.Harness))
+	harness := strings.TrimSpace(req.Acquire.Harness)
+	backend, err := p.backendFor(harness)
 	if err != nil {
 		p.callLog.finish(callID, ephemeralFinishSpec{
 			status:    EphemeralStatusFailed,
 			errorCode: EphemeralErrUnknownHarness,
+			errText:   err.Error(),
+			hasError:  true,
+		})
+		return "", ephemeralStartError{err}
+	}
+	if err := disabledHarnessError(p.config, harness); err != nil {
+		p.InvalidateHarness(harness)
+		p.callLog.finish(callID, ephemeralFinishSpec{
+			status:    EphemeralStatusFailed,
+			errorCode: EphemeralErrDisabledHarness,
 			errText:   err.Error(),
 			hasError:  true,
 		})
@@ -608,6 +628,16 @@ func (p *EphemeralPool) Execute(ctx context.Context, req EphemeralRequest) (stri
 		st, code := classifyContextOutcome(readyCtx, err)
 		p.callLog.finish(callID, ephemeralFinishSpec{
 			status: st, errorCode: code, errText: err.Error(), hasError: true,
+		})
+		return "", ephemeralStartError{err}
+	}
+	if err := disabledHarnessError(p.config, slot.key.harness); err != nil {
+		p.retire(slot)
+		p.callLog.finish(callID, ephemeralFinishSpec{
+			status:    EphemeralStatusFailed,
+			errorCode: EphemeralErrDisabledHarness,
+			errText:   err.Error(),
+			hasError:  true,
 		})
 		return "", ephemeralStartError{err}
 	}

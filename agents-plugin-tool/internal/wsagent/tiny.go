@@ -37,6 +37,9 @@ func (r *Runner) tinyAcquire(pool SupervisorPool, root, replyID, harness, system
 		}
 	}
 	target := binding.Backend
+	if err := disabledHarnessError(cfg, target); err != nil {
+		return AcquireSpec{}, err
+	}
 	if target == "" || strings.TrimSpace(binding.Model) == "" || !pool.SupportsHarness(target) {
 		return AcquireSpec{}, fmt.Errorf("no usable ephemeral decision model for %q", target)
 	}

@@ -137,8 +137,15 @@ func (c *conv) pooledSummaryEnabled(req *compactRequest) bool {
 	if req != nil && req.target != nil {
 		h = req.target.backend
 	}
-	_, primary := c.summaryCache.targets[summaryTargetKey{h, summaryTierCeiling(c.rec.Tier)}]
-	return c.summaryCache.mode[c.rec.Backend] && c.summaryCache.wired && primary
+	spec, primary := c.summaryCache.targets[summaryTargetKey{h, summaryTierCeiling(c.rec.Tier)}]
+	if !primary || !c.summaryCache.mode[c.rec.Backend] || !c.summaryCache.wired {
+		return false
+	}
+	cfg := c.r.supervisorConfig(c.record())
+	if disabledHarnessError(cfg, h) != nil || disabledHarnessError(cfg, spec.Harness) != nil {
+		return false
+	}
+	return true
 }
 
 func (c *conv) summaryAccountSlot(req *compactRequest, routedHarness string) string {
@@ -456,6 +463,10 @@ func (c *conv) startPooledRotation(req *compactRequest, trigger string, in exter
 	}
 	targetKey := summaryTargetKey{harness, summaryTierCeiling(in.rec.Tier)}
 	spec := c.summaryCache.targets[targetKey]
+	cfg := c.r.supervisorConfig(in.rec)
+	if disabledHarnessError(cfg, harness) != nil || disabledHarnessError(cfg, spec.Harness) != nil {
+		return nil
+	}
 	c.bindSummaryAccountSlot(req, &spec)
 	w := c.r.compactionSummaryWiring()
 	summaryTier := c.summaryCache.tiers[targetKey]
@@ -828,10 +839,14 @@ func (r *Runner) summaryTargetResolver(cfg wsconfig.Options, leadHarness string)
 		}
 		route := capSummaryRoute(routed, ceiling)
 		binding, err := bindings.Routed(route)
-		if err != nil || !w.Pool.SupportsHarness(TierRuntimeHarness(route.Harness)) {
+		if err != nil {
 			return AcquireSpec{}, "", false
 		}
-		return AcquireSpec{Harness: TierRuntimeHarness(route.Harness), Model: binding.Model, Effort: binding.Effort, Provider: binding.Provider, Mode: PureOneShot, SystemPrompt: w.Stage.SystemPrompt}, route.Rank(), true
+		concrete := TierRuntimeHarness(route.Harness)
+		if bindings.CheckHarness(concrete) != nil || !w.Pool.SupportsHarness(concrete) {
+			return AcquireSpec{}, "", false
+		}
+		return AcquireSpec{Harness: concrete, Model: binding.Model, Effort: binding.Effort, Provider: binding.Provider, Mode: PureOneShot, SystemPrompt: w.Stage.SystemPrompt}, route.Rank(), true
 	}
 }
 
