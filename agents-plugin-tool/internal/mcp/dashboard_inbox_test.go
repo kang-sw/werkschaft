@@ -587,3 +587,183 @@ func TestDashboardInboxDrainCarriesACommandInOrder(t *testing.T) {
 		t.Fatalf("command drain text = %q", out)
 	}
 }
+
+// TestDashboardInboxDrainChipTimestamps pins the wire-only chip timestamp
+// rename: disk keeps each chip's sentAt, MCP JSON exposes sent_at, a zero chip
+// timestamp is omitted, and a no-chip message still carries chips as [].
+func TestDashboardInboxDrainChipTimestamps(t *testing.T) {
+	t.Parallel()
+	f := newParallelLiveFixture(t, true)
+	dir := f.inboxDir(f.replyA)
+
+	// A real send writes nested sentAt on disk and never sent_at; Send stamps
+	// every chip with the send time.
+	sendAt := int64(1_700_000_000_000)
+	name, merged, err := wsinbox.Send(dir, wsinbox.Entry{
+		Parts: []string{"sent from the board"},
+		Chips: []wsinbox.Chip{
+			{ID: "1", Answer: "a", Note: "first", SentAt: 5},
+			{ID: "2", Answer: "ok"},
+		},
+	}, time.UnixMilli(sendAt))
+	if err != nil || merged {
+		t.Fatalf("Send: name=%q merged=%v err=%v", name, merged, err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var disk map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &disk); err != nil {
+		t.Fatalf("disk json: %v\n%s", err, raw)
+	}
+	if _, ok := disk["sent_at"]; ok {
+		t.Fatalf("disk entry carries sent_at: %s", raw)
+	}
+	sentRaw, ok := disk["sentAt"]
+	var diskSentAt int64
+	if err := json.Unmarshal(sentRaw, &diskSentAt); !ok || err != nil || diskSentAt != sendAt {
+		t.Fatalf("disk sentAt = %d (present %v, err %v), want %d\n%s", diskSentAt, ok, err, sendAt, raw)
+	}
+	var diskChips []map[string]json.RawMessage
+	if err := json.Unmarshal(disk["chips"], &diskChips); err != nil || len(diskChips) != 2 {
+		t.Fatalf("disk chips = %s (err %v)", disk["chips"], err)
+	}
+	for i, chip := range diskChips {
+		if _, ok := chip["sent_at"]; ok {
+			t.Fatalf("disk chip %d carries sent_at: %s", i, raw)
+		}
+		chipSentRaw, ok := chip["sentAt"]
+		var chipSentAt int64
+		if err := json.Unmarshal(chipSentRaw, &chipSentAt); !ok || err != nil || chipSentAt != sendAt {
+			t.Fatalf("disk chip %d sentAt = %d (present %v, err %v), want %d\n%s", i, chipSentAt, ok, err, sendAt, raw)
+		}
+	}
+	if out, isError := directDrain(t, f.server, f.keyA, map[string]any{"format": "json"}); isError {
+		t.Fatalf("drain sent entry: %s", out)
+	}
+
+	// A historic merged entry: one chip keeps its own send time, the other
+	// predates the field, and the parent entry carries its own first-send time.
+	parentAt := int64(1_700_000_100_000)
+	chipAt := int64(1_700_000_050_000)
+	historic, err := json.Marshal(map[string]any{
+		"schemaVersion": 1,
+		"parts":         []string{"historic merged"},
+		"sentAt":        parentAt,
+		"chips": []map[string]any{
+			{"id": "03", "answer": "a", "note": "own", "sentAt": chipAt},
+			{"id": "04", "answer": "ok", "note": "old"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	historicName := "20261115T024059.000000001Z-deadbeef.json"
+	if err := os.WriteFile(filepath.Join(dir, historicName), historic, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, isError := directDrain(t, f.server, f.keyA, map[string]any{"format": "json"})
+	if isError {
+		t.Fatalf("drain historic entry: %s", out)
+	}
+	var decoded any
+	if err := json.Unmarshal([]byte(out), &decoded); err != nil {
+		t.Fatalf("drain json: %v\n%s", err, out)
+	}
+	var hasKey func(any, string) bool
+	hasKey = func(v any, key string) bool {
+		switch x := v.(type) {
+		case map[string]any:
+			if _, ok := x[key]; ok {
+				return true
+			}
+			for _, child := range x {
+				if hasKey(child, key) {
+					return true
+				}
+			}
+		case []any:
+			for _, child := range x {
+				if hasKey(child, key) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if hasKey(decoded, "sentAt") {
+		t.Fatalf("drain output still carries nested sentAt: %s", out)
+	}
+
+	type chipOut struct {
+		ID     string `json:"id"`
+		Answer string `json:"answer"`
+		Note   string `json:"note"`
+		SentAt int64  `json:"sent_at"`
+	}
+	var got struct {
+		Messages []struct {
+			ID     string            `json:"id"`
+			SentAt int64             `json:"sent_at"`
+			Chips  []json.RawMessage `json:"chips"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil || len(got.Messages) != 1 {
+		t.Fatalf("drain messages: %v\n%s", err, out)
+	}
+	message := got.Messages[0]
+	if message.ID != strings.TrimSuffix(historicName, ".json") || message.SentAt != parentAt || len(message.Chips) != 2 {
+		t.Fatalf("message = %+v\n%s", message, out)
+	}
+	wantChips := []chipOut{
+		{ID: "03", Answer: "a", Note: "own", SentAt: chipAt},
+		{ID: "04", Answer: "ok", Note: "old"},
+	}
+	for i, rawChip := range message.Chips {
+		var fields map[string]json.RawMessage
+		var chip chipOut
+		if err := json.Unmarshal(rawChip, &fields); err != nil {
+			t.Fatalf("chip %d fields: %v\n%s", i, err, out)
+		}
+		if err := json.Unmarshal(rawChip, &chip); err != nil {
+			t.Fatalf("chip %d json: %v\n%s", i, err, out)
+		}
+		if _, ok := fields["sentAt"]; ok {
+			t.Fatalf("chip %d carries nested sentAt: %s", i, rawChip)
+		}
+		if chip != wantChips[i] {
+			t.Fatalf("chip %d = %+v, want %+v\n%s", i, chip, wantChips[i], out)
+		}
+		if i == 0 {
+			if _, ok := fields["sent_at"]; !ok {
+				t.Fatalf("chip 0 omits sent_at: %s", rawChip)
+			}
+		} else if _, ok := fields["sent_at"]; ok {
+			t.Fatalf("chip %d zero sent_at was not omitted: %s", i, rawChip)
+		}
+	}
+
+	// A message with no chips still exposes chips as an empty array.
+	if _, _, err := wsinbox.Send(dir, wsinbox.Entry{Parts: []string{"no chips"}}, time.UnixMilli(parentAt+1_000)); err != nil {
+		t.Fatal(err)
+	}
+	out, isError = directDrain(t, f.server, f.keyA, map[string]any{"format": "json"})
+	if isError {
+		t.Fatalf("drain no-chip entry: %s", out)
+	}
+	var emptyGot struct {
+		Messages []map[string]json.RawMessage `json:"messages"`
+	}
+	if err := json.Unmarshal([]byte(out), &emptyGot); err != nil || len(emptyGot.Messages) != 1 {
+		t.Fatalf("no-chip json: %v\n%s", err, out)
+	}
+	chipsRaw, ok := emptyGot.Messages[0]["chips"]
+	if !ok {
+		t.Fatalf("no-chip message omits chips: %s", out)
+	}
+	var emptyChips []json.RawMessage
+	if err := json.Unmarshal(chipsRaw, &emptyChips); err != nil || emptyChips == nil || len(emptyChips) != 0 {
+		t.Fatalf("no-chip chips = %s (err %v)", chipsRaw, err)
+	}
+}
