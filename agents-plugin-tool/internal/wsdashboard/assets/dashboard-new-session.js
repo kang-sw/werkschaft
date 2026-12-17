@@ -3,7 +3,7 @@
   // CTA with live launch summary, full-width Harness segmented bar, matched
   // side-by-side Model combobox + horizontal Effort drag knob, and a quiet
   // recessed tonal footer band holding permission capsules (with collapsed
-  // Advanced native modes) and plugin isolation toggle.
+  // Advanced native modes), plugin isolation and embedded session controls.
   // Start spawns the session and opens its page; a refused or failed spawn
   // shows in the modal's error line and keeps it open.
   // A picked permission level decides the native mode; Start re-reads the
@@ -23,7 +23,7 @@
     return Array.from(v).slice(0, LEAD_LABEL_MAX).join("").trim();
   }
   function rpLeadMake() {
-    var P = { gen: 0, busy: false, loading: false, root: "", harness: "claude", model: "", effort: "", mode: "", iso: "default", wbOnly: true, convHistory: false, level: "", dropped: "", refused: 0, statusText: "", dashboardControl: false };
+    var P = { gen: 0, busy: false, loading: false, root: "", harness: "claude", model: "", effort: "", mode: "", iso: "default", level: "", dropped: "", refused: 0, statusText: "" };
     var settingsKey = "ws.dashboard.newSession", saved = {}, picks = Object.create(null);
     function readSettings() {
       try {
@@ -234,33 +234,52 @@
     var pNativeNote = foot.appendChild(mk("p", "ns-adv-note spdesc"));
     pNativeNote.hidden = true;
 
-    var footOpts = foot.appendChild(mk("div", "ns-foot-opts"));
-    var wbSw = footOpts.appendChild(rpBtn("ns-sw", ""));
-    wbSw.setAttribute("role", "switch");
-    wbSw.setAttribute("data-wb-only-switch", "1");
-    wbSw.setAttribute("aria-label", wsT("js.lead.wb_only"));
-    wbSw.setAttribute("aria-checked", "true");
-    wbSw.title = wsT("js.lead.wb_only.hint");
-    wbSw.appendChild(mk("i"));
-    wbSw.appendChild(mk("span", null, wsT("js.lead.wb_only")));
-
-    var convSw = footOpts.appendChild(rpBtn("ns-sw", ""));
-    convSw.setAttribute("role", "switch");
-    convSw.setAttribute("data-conv-history-switch", "1");
-    convSw.setAttribute("aria-label", wsT("js.lead.conv_history"));
-    convSw.setAttribute("aria-checked", "false");
-    convSw.title = wsT("js.lead.conv_history.hint");
-    convSw.appendChild(mk("i"));
-    convSw.appendChild(mk("span", null, wsT("js.lead.conv_history")));
-
-    var dcSw = footOpts.appendChild(rpBtn("ns-sw", ""));
-    dcSw.setAttribute("role", "switch");
-    dcSw.setAttribute("data-dashboard-control-switch", "1");
-    dcSw.setAttribute("aria-label", wsT("js.dc.title"));
-    dcSw.setAttribute("aria-checked", "false");
-    dcSw.hidden = true;
-    dcSw.appendChild(mk("i"));
-    var dcLbl = dcSw.appendChild(mk("span", null, wsT("js.dc.short") + " · " + wsT("js.dc.off")));
+    var controlsHost = foot.appendChild(mk("div", "ns-controls"));
+    var draft, panel, lifetime;
+    function disposeControls() {
+      if (lifetime) lifetime.abort();
+      if (panel) panel.destroy();
+      if (draft) draft.destroy();
+      panel = draft = lifetime = null;
+    }
+    function mountControls(gen) {
+      disposeControls();
+      lifetime = new AbortController();
+      // Source builds without the optional generated asset can still
+      // launch a plain session with the saved whiteboard preference.
+      if (!window.WsSessionControls) {
+        controlsHost.textContent = wsT("js.controls.unsupported");
+        return;
+      }
+      draft = window.WsSessionControls.createDraft(saved);
+      panel = window.WsSessionControls.mount(controlsHost, {
+        surface: "new", tr: wsT,
+        change: function (key, value) {
+          if (!rpLive(P, gen) || P.busy) return;
+          draft.change(key, value);
+          draft.state.notice = "";
+          setErr("");
+          syncControls();
+        },
+        close: function () { railPopClose(true); },
+        resize: function () {
+          wsReadPhase(function () { if (rpLive(P, gen)) railPopPlace(true); });
+        }
+      });
+      // Preserve the dashboard inspection hook on the shared switch.
+      controlsHost.querySelector('[data-control="dashboardControl"]').setAttribute("data-dashboard-control-switch", "1");
+      draft.discover().then(function (current) {
+        if (current && rpLive(P, gen)) syncControls();
+      });
+    }
+    function syncControls() {
+      if (!panel) return false;
+      var known = supChoices && !supChoices.error && !supChoices.wsStale && supChoices.wsEpoch === permEpoch;
+      var lost = draft.update(known ? supHarness(P.harness) : undefined, P.busy || P.loading, P.level === "read-only");
+      if (lost) setErr(wsT("js.controls.changed"));
+      panel.update(draft.state);
+      return lost;
+    }
 
     var pfine = foot.appendChild(mk("p", "ns-fine pmfine", wsT("js.perm.fine.intent")));
     pfine.hidden = true;
@@ -323,7 +342,7 @@
         mode = pick(t.harness).mode;
       }
       setValues(P.harness, { model: leadModelKey(t.model, t.provider) || "", effort: t.effort || "", mode: mode });
-      edited();
+      return edited();
     }
     function tierAgrees() {
       var t = tierPick.name && tierPick.current();
@@ -335,8 +354,8 @@
       if (!tierPick.name) return false;
       var t = tierPick.current();
       if (!t) { tierPick.manual(); return false; }
-      applyTier(t);
-      return tierAgrees();
+      var lost = applyTier(t);
+      return !lost && tierAgrees();
     }
     function off(k) {
       var h = supHarness(k);
@@ -475,38 +494,29 @@
       Object.keys(hbtn).forEach(function (k) {
         var h = supHarness(k);
         hbtn[k].setAttribute("aria-checked", String(P.harness === k));
-        hbtn[k].disabled = P.loading || off(k);
+        hbtn[k].disabled = P.busy || P.loading || off(k);
         hbtn[k].title = off(k) ? wsT("js.sup.unavail", k, h && h.error || "") : "";
       });
       hwarn.hidden = P.harness !== "agy";
       var isolated = P.iso === "isolated";
       isoSw.setAttribute("aria-checked", String(isolated));
       isoSw.disabled = P.busy;
-      wbSw.setAttribute("aria-checked", String(!!P.wbOnly));
-      wbSw.disabled = P.busy;
-      convSw.setAttribute("aria-checked", String(!!P.convHistory));
-      convSw.disabled = P.busy;
       labelIn.disabled = P.busy;
       isoLbl.textContent = wsT("js.lead.iso") + " · " + wsT(isolated ? "js.lead.iso.isolated" : "js.lead.iso.default");
       isoSw.title = wsT(isolated ? "js.lead.iso.isolated.hint" : "js.lead.iso.default.hint");
-      var dcSup = dashboardControlSupported(P.harness) === true;
-      if (!dcSup && P.dashboardControl) P.dashboardControl = false;
-      dcSw.hidden = !dcSup;
-      dcSw.setAttribute("aria-checked", String(!!P.dashboardControl));
-      dcSw.disabled = P.busy || P.loading || off(P.harness);
-      dcLbl.textContent = wsT("js.dc.short") + " · " + wsT(P.dashboardControl ? "js.dc.on" : "js.dc.off");
-      dcSw.title = wsT("js.dc.desc");
       drawModelAndEffort();
       tierPick.busy = P.busy || !!P.loading;
       tierPick.draw();
       if (el.classList) el.classList.toggle("ns-has-tiers", !tierBox.hidden);
       drawCta();
+      return syncControls();
     }
     function edited() {
       if (!P.busy) setErr("");
       permDraw();
-      sync();
+      var lost = sync();
       railPopPlace();
+      return lost;
     }
     function setHarness(k) {
       if (P.harness === k) return;
@@ -516,7 +526,6 @@
       P.level = P.dropped = "";
       P.autoPre = true;
       P.refused = 0;
-      P.dashboardControl = false;
       showPick(k);
       edited();
     }
@@ -524,8 +533,8 @@
       return [loc.wsName, loc.wsBranch, permHarness(P.harness)].filter(Boolean).join(" · ");
     }
     function submit() {
-      sync();
-      if (start.disabled) return;
+      if (sync() || start.disabled) return;
+      if (labelIn.value.indexOf('"') !== -1) { setErr(wsT("js.session.label.no_double_quotes")); return; }
       // Never launch while the picked tier and the fields disagree: put the
       // tier back, or, when it is gone, send nothing and show manual.
       if (!tierAgrees() && !reapplyTier()) return;
@@ -570,8 +579,12 @@
       }
       return launch;
     }
-    function dispatchClaudeImport(snap, label, gen) {
-      var launchSpec = buildClaudeImportLaunch(snap, label);
+    function dispatchClaudeImport(snap, gen) {
+      if (snap.epoch !== permEpoch || snap.account !== leadAccountEpoch()) {
+        setErr(wsT("js.controls.changed"));
+        return;
+      }
+      var launchSpec = buildClaudeImportLaunch(snap, snap.label);
       var hasEff = leadEfforts(snap.harness, snap.form.model).length > 0 || !!snap.form.effort;
       var targetParts = [permHarness(snap.harness), snap.form.model || wsT("js.sup.default"), hasEff ? (snap.form.effort || wsT("js.sup.default")) : null].filter(Boolean);
       var detail = {
@@ -579,7 +592,7 @@
         launch: launchSpec,
         targetLabel: targetParts.join(" · "),
         onOpenSession: function (sessionUrl, sessionId) {
-          if (snap.wbOnly && sessionId) {
+          if (snap.controls.whiteboardOnly && sessionId) {
             try { localStorage.setItem("ws.dashboard.whiteboardFirst." + String(sessionId), "1"); } catch (_) { /* storage may be unavailable */ }
           }
           if (rpLive(P, gen)) railPopClose(false);
@@ -596,26 +609,31 @@
       }
     }
     function openClaudeImport() {
-      sync();
-      if (start.disabled) return;
+      if (sync() || start.disabled) return;
+      // Import has its own launch schema and cannot honor these selections.
+      if (draft && draft.importBlocked()) {
+        draft.state.notice = wsT("js.controls.import_unsupported");
+        panel.update(draft.state);
+        return;
+      }
       if (!tierAgrees() && !reapplyTier()) return;
       if (P.refused) { recheck(); return; }
       if (labelIn.value.indexOf('"') !== -1) { setErr(wsT("js.session.label.no_double_quotes")); return; }
       var level = dropped() ? "" : P.level;
-      var label = leadLabelClean(labelIn.value);
       if (level === "full") {
         var gen = P.gen, asked = launchSnap("full", true);
-        permFullAsk({ harness: asked.harness, path: locText() }, function () { if (rpLive(P, gen)) dispatchClaudeImport(asked, label, gen); }, function () {});
+        permFullAsk({ harness: asked.harness, path: locText() }, function () { if (rpLive(P, gen)) dispatchClaudeImport(asked, gen); }, function () {});
         return;
       }
-      dispatchClaudeImport(launchSnap(level, false), label, P.gen);
+      dispatchClaudeImport(launchSnap(level, false), P.gen);
     }
     function launchSnap(level, ack) {
-      var chosen = currentPick();
+      var chosen = currentPick(), controls = draft ? draft.snapshot() : {
+        whiteboardOnly: saved.whiteboardOnly !== false, whiteboardSidecar: false, convHistory: false, extChat: []
+      };
       var snap = {
-        harness: P.harness,
-        chosen: chosen,
-        wbOnly: !!P.wbOnly,
+        harness: P.harness, epoch: permEpoch, account: leadAccountEpoch(),
+        chosen: chosen, controls: controls, label: leadLabelClean(labelIn.value),
         form: {
           harness: P.harness,
           model: chosen.model,
@@ -625,91 +643,89 @@
           isolation: P.iso,
           level: permWire(level),
           ack: ack,
-          convHistoryAccess: !!P.convHistory,
-          whiteboardFirst: !!P.wbOnly,
-          dashboardControl: dashboardControlSupported(P.harness) === true && P.dashboardControl === true
+          convHistoryAccess: controls.convHistory,
+          whiteboardFirst: controls.whiteboardOnly,
+          whiteboardSidecar: controls.whiteboardSidecar,
+          computerUseAccess: controls.computerUse,
+          extChatAccess: controls.extChat,
+          dashboardControl: controls.dashboardControl
         }
       };
       var tier = tierPick.current();
       if (tier) {
-        snap.form.tier_bundle = tier.bundle || tier.name;
+        // A legacy tier only fills concrete fields. Provenance requires
+        // the bundle metadata returned by a supporting catalog.
+        if (tier.bundle) snap.form.tier_bundle = tier.bundle;
         if (typeof tier.tier_bundle_tier === "string" && tier.tier_bundle_tier) {
           snap.form.tier_bundle_tier = tier.tier_bundle_tier;
         }
-        snap.form.tier_resolution = tier;
+        snap.form.tier_resolution = Object.freeze(Object.assign({}, tier));
       }
       if (level === "auto") snap.form.strategy = "native_auto";
       return snap;
     }
     function launch(snap) {
       notifAsk();
-      var gen = P.gen, chosenHarness = snap.harness, chosen = snap.chosen, form = snap.form, level = form.level, wbOnly = !!snap.wbOnly;
-      if (labelIn.value.indexOf('"') !== -1) { setErr(wsT("js.session.label.no_double_quotes")); return; }
-      var label = leadLabelClean(labelIn.value);
+      var gen = P.gen, form = snap.form, level = form.level, grants = snap.controls;
+      var check = level || grants.needsCheck || snap.label || form.tier_bundle;
       P.busy = true;
-      P.statusText = wsT(level || form.dashboardControl ? "js.perm.checking" : "js.lead.starting");
+      P.statusText = wsT(check ? "js.perm.checking" : "js.lead.starting");
       setErr("");
       permDraw();
       sync();
-      if (!level && !form.dashboardControl) { post(gen, chosenHarness, chosen, "/agents/leads", form, label, wbOnly); return; }
-      if (!level && form.dashboardControl) {
-        dashboardControlPreflight(chosenHarness, function (ok) {
-          if (!rpLive(P, gen)) { P.busy = false; P.statusText = ""; return; }
-          if (!ok) {
-            P.busy = false;
-            P.statusText = "";
-            P.dashboardControl = false;
-            setErr(wsT("js.dc.refused", 404));
-            permDraw();
-            sync();
-            railPopPlace();
+      if (!check) { post(gen, snap); return; }
+
+      function refused(key) {
+        P.busy = false;
+        P.statusText = "";
+        setErr(wsT(key));
+        permDraw();
+        sync();
+        railPopPlace();
+      }
+      function verify(discovered) {
+        if (!rpLive(P, gen)) return;
+        if (!discovered || snap.epoch !== permEpoch || snap.account !== leadAccountEpoch()) {
+          refused("js.controls.changed");
+          return;
+        }
+        leadPreflight(snap.harness, level, function (ok, h) {
+          if (!rpLive(P, gen)) return;
+          if (h === undefined) { refused("js.controls.changed"); return; }
+          if (!ok || (form.strategy && !permAutoOK(snap.harness))) {
+            if (level && P.harness === snap.harness) P.dropped = form.strategy ? "auto" : level;
+            refused(level ? "js.perm.unsent" : "js.controls.changed");
+            return;
+          }
+          if (draft) {
+            var error = draft.validate(grants, h, supChoices.tiers, snap.label, form.tier_resolution);
+            if (error) { refused(error); return; }
+          } else if (snap.label || form.tier_bundle) {
+            refused("js.controls.unsupported");
             return;
           }
           P.statusText = wsT("js.lead.starting");
           drawCta();
-          post(gen, chosenHarness, chosen, "/agents/leads", form, label, wbOnly);
-        });
-        return;
+          post(gen, snap);
+        }, lifetime.signal);
       }
-      permPreflight(chosenHarness, level, function (ok) {
-        if (!rpLive(P, gen)) { P.busy = false; P.statusText = ""; return; }
-        if (!ok) {
-          P.busy = false;
-          P.statusText = "";
-          if (P.harness === chosenHarness) P.dropped = form.strategy ? "auto" : level;
-          else setErr(wsT("js.perm.unsent"));
-          permDraw();
-          sync();
-          railPopPlace();
-          return;
-        }
-        if (form.dashboardControl && dashboardControlSupported(chosenHarness) !== true) {
-          P.busy = false;
-          P.statusText = "";
-          P.dashboardControl = false;
-          setErr(wsT("js.dc.refused", 404));
-          permDraw();
-          sync();
-          railPopPlace();
-          return;
-        }
-        P.statusText = wsT("js.lead.starting");
-        drawCta();
-        post(gen, chosenHarness, chosen, "/agents/leads/permission", form, label, wbOnly);
-      });
+      if (grants.extChat.length) draft.discover().then(verify);
+      else verify(true);
     }
-    function post(gen, chosenHarness, chosen, route, form, label, wbOnly) {
-      var perm = !!form.level;
+    function post(gen, snap) {
+      var form = snap.form, perm = !!form.level;
+      var route = perm ? "/agents/leads/permission" : "/agents/leads";
       var body = WsRail.leadBody(P.root, form);
       // Auto rides on the workdir-write level as its approval strategy.
       if (perm && form.strategy) body.approval_strategy = form.strategy;
-      if (label) body.label = label;
+      if (snap.label) body.label = snap.label;
       railPost(route, body, function (st, v, s) {
         var created = st === 201 && v.id;
-        P.busy = false;
-        P.statusText = "";
-        sync();
-        if (created) { opened(gen, chosenHarness, chosen, v, wbOnly); return; }
+        if (rpLive(P, gen)) {
+          P.busy = false;
+          P.statusText = "";
+        }
+        if (created) { opened(gen, snap, v); return; }
         if (perm && permRefused(st)) {
           if (supChoices) supChoices.wsEpoch = -1;
           if (!rpLive(P, gen)) { toast(wsT("js.perm.refused", st)); return; }
@@ -727,16 +743,12 @@
       }, 20000);
     }
     // opened remembers the picks of a started session and opens its page.
-    function opened(gen, chosenHarness, chosen, v, wbOnly) {
-      if (P.busy) {
-        P.busy = false;
-        P.statusText = "";
-        sync();
-      }
+    function opened(gen, snap, v) {
+      var chosenHarness = snap.harness, chosen = snap.chosen, wbOnly = snap.controls.whiteboardOnly;
       var stored = readSettings(), byHarness = stored.harnesses;
       if (!byHarness || typeof byHarness !== "object" || Array.isArray(byHarness)) byHarness = {};
       byHarness[chosenHarness] = chosen;
-      var nextSettings = { harness: chosenHarness, harnesses: byHarness, whiteboardOnly: !!wbOnly };
+      var nextSettings = { harness: chosenHarness, harnesses: byHarness, whiteboardOnly: wbOnly, whiteboardSidecar: snap.controls.whiteboardSidecar };
       try { localStorage.setItem(settingsKey, JSON.stringify(nextSettings)); } catch (_) { /* storage may be unavailable */ }
       if (wbOnly) {
         try { localStorage.setItem("ws.dashboard.whiteboardFirst." + String(v.id), "1"); } catch (_) { /* storage may be unavailable */ }
@@ -751,21 +763,21 @@
       P.busy = true;
       P.statusText = wsT("js.perm.checking");
       sync();
-      permPreflight(P.harness, permWire(level), function (ok) {
+      leadPreflight(P.harness, permWire(level), function (ok, h) {
+        if (!rpLive(P, gen)) return;
         P.busy = false;
         P.statusText = "";
-        if (!rpLive(P, gen)) return;
-        P.refused = 0;
-        if (!ok) P.dropped = level;
+        if (h === undefined) setErr(wsT("js.controls.changed"));
+        else {
+          P.refused = 0;
+          if (!ok) P.dropped = level;
+        }
         permDraw();
         sync();
         railPopPlace();
-      });
+      }, lifetime.signal);
     }
     isoSw.addEventListener("click", function () { if (P.busy) return; P.iso = P.iso === "isolated" ? "default" : "isolated"; sync(); });
-    dcSw.addEventListener("click", function () { if (P.busy || dcSw.disabled || dcSw.hidden) return; P.dashboardControl = !P.dashboardControl; sync(); });
-    wbSw.addEventListener("click", function () { if (P.busy) return; P.wbOnly = !P.wbOnly; sync(); });
-    convSw.addEventListener("click", function () { if (P.busy) return; P.convHistory = !P.convHistory; sync(); });
     seg.addEventListener("click", function (e) { var b = e.target.closest && e.target.closest("[data-harness]"); if (b && !b.disabled) setHarness(b.getAttribute("data-harness")); });
     effRst.addEventListener("click", function () { if (P.busy || P.loading || !P.effort) return; P.effort = ""; tierPick.manual(); edited(); });
     xBtn.addEventListener("click", function () { railPopClose(true); });
@@ -793,10 +805,8 @@
       }
       P.harness = "claude";
       P.iso = "default";
-      P.dashboardControl = false;
-      P.wbOnly = saved.whiteboardOnly !== false;
-      P.convHistory = false;
       P.loading = true;
+      mountControls(gen);
       P.recheckChoices = false;
       loc.textContent = "";
       loc.wsName = name;
@@ -846,6 +856,6 @@
     };
     P.back = function () { return tierPick.close() || !!modelPicker?.close(true); };
     P.focus = function () { (hbtn[P.harness] && !hbtn[P.harness].disabled ? hbtn[P.harness] : xBtn).focus(); };
-    P.close = function () { tierPick.close(); modelPicker?.close(); permFullDrop(); };
+    P.close = function () { disposeControls(); tierPick.close(); modelPicker?.close(); permFullDrop(); };
     return P;
   }
