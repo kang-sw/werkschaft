@@ -8,36 +8,34 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
 const (
-	// ephemeralNamespacePrefix names a per-pool scratch namespace under the
-	// pool's ScratchRoot. Legacy ws-ephemeral-cwd-* and ws-ephemeral-state-*
-	// directories live at the root and are never swept.
-	ephemeralNamespacePrefix = "ws-ephemeral-pool-"
-	// ephemeralNamespaceLockName is the OS lease lock file held for the pool's
-	// lifetime. It is opened without creation when sweeping siblings.
-	ephemeralNamespaceLockName = "owner.lock"
-	// ephemeralNamespaceMarkerName is the unique ownership marker published
-	// only after the owner holds the OS lock.
+	ephemeralNamespacePrefix     = "ws-ephemeral-pool-"
+	ephemeralNamespaceLockName   = "owner.lock"
 	ephemeralNamespaceMarkerName = "owner.marker"
-	ephemeralNamespaceMarkerMax  = 256
+	ephemeralNamespaceTokenBytes = 16
 )
 
-// ephemeralNamespaceLease is the pool's held namespace lock plus its unique
-// ownership token. The lock is held while the namespace is removed.
+// id is the device/volume and file index from the opened handle.
+type ephemeralEntry struct {
+	*os.File
+	id string
+}
+
 type ephemeralNamespaceLease struct {
-	lock  *ephemeralFileLock
+	lock  *ephemeralEntry
+	dirID string
 	token string
 }
 
 func (l *ephemeralNamespaceLease) release() {
-	if l == nil || l.lock == nil {
-		return
+	if l != nil && l.lock != nil {
+		_ = l.lock.Close()
+		l.lock = nil
 	}
-	l.lock.release()
-	l.lock = nil
 }
 
 func effectiveEphemeralScratchRoot(root string) string {
@@ -47,94 +45,77 @@ func effectiveEphemeralScratchRoot(root string) string {
 	return os.TempDir()
 }
 
-func newEphemeralNamespaceToken() (string, error) {
-	var raw [16]byte
-	if _, err := rand.Read(raw[:]); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(raw[:]), nil
+// Bind both identities so even a lock replaced before startup cannot authorize
+// sweeping a live pool whose owner still holds the original lock.
+func (l *ephemeralNamespaceLease) marker() string {
+	return "ws-ephemeral-pool/v1 " + l.token + " " + l.dirID + " " + l.lock.id + "\n"
 }
 
-// createEphemeralNamespace creates a private random namespace, acquires its OS
-// lock, and only then publishes the unique ownership marker.
 func createEphemeralNamespace(root string) (string, *ephemeralNamespaceLease, error) {
-	dir, err := os.MkdirTemp(effectiveEphemeralScratchRoot(root), ephemeralNamespacePrefix+"*")
+	var raw [ephemeralNamespaceTokenBytes]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", nil, err
+	}
+	token := hex.EncodeToString(raw[:])
+	path := filepath.Join(effectiveEphemeralScratchRoot(root), ephemeralNamespacePrefix+token)
+	if err := os.Mkdir(path, 0o700); err != nil {
+		return "", nil, err
+	}
+	lease, err := leaseEphemeralNamespace(path, token, true)
 	if err != nil {
 		return "", nil, err
 	}
-	cleanup := func() { _ = os.RemoveAll(dir) }
+	return path, lease, nil
+}
 
-	lockPath := filepath.Join(dir, ephemeralNamespaceLockName)
-	lock, ok, err := tryLockEphemeralFile(lockPath, true)
-	if err != nil || !ok {
-		if err == nil {
-			err = errors.New("ephemeral pool: namespace lock unavailable")
+func leaseEphemeralNamespace(path, token string, create bool) (*ephemeralNamespaceLease, error) {
+	dir, err := openEphemeralDir(path, false)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	lock, err := openEphemeralFile(dir, ephemeralNamespaceLockName, create)
+	if err != nil {
+		return nil, err
+	}
+	lease := &ephemeralNamespaceLease{lock: lock, dirID: dir.id, token: token}
+	if !create && !lease.marked(dir) {
+		lease.release()
+		return nil, errors.New("ephemeral pool: invalid namespace marker")
+	}
+	if err := lockEphemeralFile(lock); err != nil {
+		lease.release()
+		return nil, err
+	}
+	if create {
+		if err := lease.publish(dir); err != nil {
+			lease.release()
+			return nil, fmt.Errorf("ephemeral pool: publish namespace marker: %w", err)
 		}
-		cleanup()
-		return "", nil, err
 	}
-	token, err := newEphemeralNamespaceToken()
+	return lease, nil
+}
+
+func (l *ephemeralNamespaceLease) publish(dir *ephemeralEntry) error {
+	f, err := openEphemeralFile(dir, ephemeralNamespaceMarkerName, true)
 	if err != nil {
-		cleanup()
-		lock.release()
-		return "", nil, err
+		return err
 	}
-	markerPath := filepath.Join(dir, ephemeralNamespaceMarkerName)
-	if err := writeEphemeralMarker(markerPath, token); err != nil {
-		cleanup()
-		lock.release()
-		return "", nil, err
-	}
-	return dir, &ephemeralNamespaceLease{lock: lock, token: token}, nil
+	_, err = f.WriteString(l.marker())
+	return errors.Join(err, f.Close())
 }
 
-func writeEphemeralMarker(path, token string) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+func (l *ephemeralNamespaceLease) marked(dir *ephemeralEntry) bool {
+	f, err := openEphemeralFile(dir, ephemeralNamespaceMarkerName, false)
 	if err != nil {
-		return fmt.Errorf("ephemeral pool: publish namespace marker: %w", err)
+		return false
 	}
-	if _, err := io.WriteString(f, token+"\n"); err != nil {
-		_ = f.Close()
-		return fmt.Errorf("ephemeral pool: publish namespace marker: %w", err)
-	}
-	if err := f.Close(); err != nil {
-		return fmt.Errorf("ephemeral pool: publish namespace marker: %w", err)
-	}
-	return nil
+	defer f.Close()
+	want := l.marker()
+	data, err := io.ReadAll(io.LimitReader(f, int64(len(want)+1)))
+	return err == nil && string(data) == want
 }
 
-func isNormalDirectory(path string) bool {
-	info, err := os.Lstat(path)
-	return err == nil && info.Mode()&os.ModeType == os.ModeDir
-}
-
-func isNormalRegularFile(path string) bool {
-	info, err := os.Lstat(path)
-	return err == nil && info.Mode()&os.ModeType == 0
-}
-
-// readEphemeralMarker reads a bounded non-empty ownership marker from a
-// regular, non-symlink file.
-func readEphemeralMarker(path string) (string, bool) {
-	f, err := openEphemeralRegularFileRead(path)
-	if err != nil {
-		return "", false
-	}
-	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(io.LimitReader(f, ephemeralNamespaceMarkerMax+1))
-	if err != nil || len(data) == 0 || len(data) > ephemeralNamespaceMarkerMax {
-		return "", false
-	}
-	token := strings.TrimSpace(string(data))
-	if token == "" {
-		return "", false
-	}
-	return token, true
-}
-
-// sweepStaleEphemeralNamespaces removes sibling owned namespaces only when
-// their OS lock is conclusively acquired. Unmarked, legacy, symlinked, and
-// non-normal entries are skipped, and no lock or marker file is created.
 func sweepStaleEphemeralNamespaces(root string) {
 	root = effectiveEphemeralScratchRoot(root)
 	entries, err := os.ReadDir(root)
@@ -142,41 +123,81 @@ func sweepStaleEphemeralNamespaces(root string) {
 		return
 	}
 	for _, entry := range entries {
-		name := entry.Name()
-		if !strings.HasPrefix(name, ephemeralNamespacePrefix) {
-			continue
+		if entry.IsDir() && strings.HasPrefix(entry.Name(), ephemeralNamespacePrefix) {
+			sweepEphemeralNamespace(filepath.Join(root, entry.Name()))
 		}
-		sweepEphemeralNamespace(filepath.Join(root, name))
 	}
 }
 
-func sweepEphemeralNamespace(dirPath string) {
-	if !isNormalDirectory(dirPath) {
+func sweepEphemeralNamespace(path string) {
+	token, ok := strings.CutPrefix(filepath.Base(path), ephemeralNamespacePrefix)
+	if !ok || len(token) != 2*ephemeralNamespaceTokenBytes {
 		return
 	}
-	lockPath := filepath.Join(dirPath, ephemeralNamespaceLockName)
-	markerPath := filepath.Join(dirPath, ephemeralNamespaceMarkerName)
-	if !isNormalRegularFile(lockPath) {
+	if _, err := hex.DecodeString(token); err != nil || strings.ToLower(token) != token {
 		return
 	}
-	if _, ok := readEphemeralMarker(markerPath); !ok {
-		return
+	lease, err := leaseEphemeralNamespace(path, token, false)
+	if err == nil {
+		lease.remove(path)
 	}
-	lock, ok, err := tryLockEphemeralFile(lockPath, false)
-	if err != nil || !ok {
-		return
-	}
-	defer lock.release()
+}
 
-	// Revalidate after acquiring the lock: a concurrent owner must never lose
-	// its namespace, and a replaced/symlinked path must not be deleted.
-	if !isNormalDirectory(dirPath) || !isNormalRegularFile(lockPath) {
+// Recheck the exact marker and the paths under the held lock. A no-follow
+// directory handle anchors deletion even if the namespace is renamed.
+func (l *ephemeralNamespaceLease) owns(dir *ephemeralEntry) bool {
+	if !l.marked(dir) {
+		return false
+	}
+	lock, err := openEphemeralFile(dir, ephemeralNamespaceLockName, false)
+	if err != nil {
+		return false
+	}
+	defer lock.Close()
+	current, err := openEphemeralDir(dir.Name(), false)
+	if err != nil {
+		return false
+	}
+	defer current.Close()
+	return current.id == dir.id && lock.id == l.lock.id
+}
+
+func (l *ephemeralNamespaceLease) remove(path string) {
+	if l == nil || l.lock == nil {
 		return
 	}
-	if _, ok := readEphemeralMarker(markerPath); !ok {
+	defer l.release()
+	if filepath.Base(path) != ephemeralNamespacePrefix+l.token {
 		return
 	}
-	_ = os.RemoveAll(dirPath)
+	dir, err := openEphemeralDir(path, true)
+	if err != nil {
+		return
+	}
+	defer dir.Close()
+	if dir.id != l.dirID {
+		return
+	}
+	names, err := dir.Readdirnames(-1)
+	// Require the published spelling even on case-insensitive filesystems.
+	if err != nil || !slices.Contains(names, ephemeralNamespaceMarkerName) ||
+		!slices.Contains(names, ephemeralNamespaceLockName) || !l.owns(dir) {
+		return
+	}
+	// Leave both proofs intact for a later startup if payload cleanup fails.
+	for _, name := range names {
+		if name == ephemeralNamespaceLockName || name == ephemeralNamespaceMarkerName {
+			continue
+		}
+		if err := removeEphemeralTree(dir, name); err != nil {
+			return
+		}
+	}
+	if !l.owns(dir) || removeEphemeralFile(dir, ephemeralNamespaceMarkerName) != nil ||
+		removeEphemeralFile(dir, ephemeralNamespaceLockName) != nil {
+		return
+	}
+	l.removeEmptyDir(dir)
 }
 
 // ensureScratchNamespaceLocked returns the pool's namespace, creating and
@@ -200,8 +221,7 @@ func (p *EphemeralPool) ensureScratchNamespace() (string, error) {
 	return p.ensureScratchNamespaceLocked()
 }
 
-// cleanupScratchNamespace removes the namespace while its lock is still held,
-// then releases the lease. It is a no-op when no namespace was created.
+// cleanupScratchNamespace retires the namespace after the last pool user exits.
 func (p *EphemeralPool) cleanupScratchNamespace() {
 	p.mu.Lock()
 	ns := p.scratchNamespace
@@ -209,10 +229,5 @@ func (p *EphemeralPool) cleanupScratchNamespace() {
 	p.scratchNamespace = ""
 	p.scratchLease = nil
 	p.mu.Unlock()
-	if ns == "" {
-		lease.release()
-		return
-	}
-	_ = os.RemoveAll(ns)
-	lease.release()
+	lease.remove(ns)
 }
