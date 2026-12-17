@@ -700,6 +700,9 @@ type Event struct {
 // TokenUsageDelta carries one normalized per-turn or per-message token usage
 // delta from any harness. Input is always raw non-cached input tokens (>= 0).
 type TokenUsageDelta struct {
+	// OpenRouterFingerprint is SHA-256 hex from credential use. Empty means unattributed.
+	OpenRouterFingerprint string `json:"-"`
+
 	Werk        *wsmeta.WerkUsageDetail
 	Provider    string
 	EventKind   string

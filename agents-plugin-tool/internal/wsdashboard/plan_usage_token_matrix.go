@@ -46,6 +46,8 @@ var tokenMatrixCanonicalHarnesses = []string{
 // delta from a wsagent backend into the dashboard's RAM cache and debounced
 // wsmeta WAL store. Input is raw non-cached input tokens.
 type HarnessTokenUsageDelta struct {
+	// OpenRouterFingerprint is SHA-256 hex from credential use. Empty means unattributed.
+	OpenRouterFingerprint string `json:"-"`
 	Werk                  *wsmeta.WerkUsageDetail
 	Provider              string
 	EventKind             string

@@ -121,7 +121,8 @@ func (s *planUsageStore) buildPiCostEvent(d HarnessTokenUsageDelta, at int64) (w
 		werk = &detail
 	}
 	return wsmeta.HarnessCostEvent{
-		Werk: werk,
+		Werk:                  werk,
+		OpenRouterFingerprint: d.OpenRouterFingerprint,
 		SessionTokenUsageTurn: wsmeta.SessionTokenUsageTurn{
 			EventID:          eventID,
 			TsMs:             at,

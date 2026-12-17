@@ -202,6 +202,7 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 			atMs = delta.At.UnixMilli()
 		}
 		(*fn)(wsdashboard.HarnessTokenUsageDelta{
+			OpenRouterFingerprint: delta.OpenRouterFingerprint,
 			Werk:                  delta.Werk,
 			Provider:              delta.Provider,
 			EventKind:             delta.EventKind,
