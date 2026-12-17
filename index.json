@@ -428,7 +428,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-17T15:45:58Z"
+        "touched_at": "2026-12-17T15:47:59Z",
+        "impl": {
+          "branch": "impl/develop/derby-aloft-poker"
+        }
       }
     },
     "261216-feat-pirpc-openrouter-model-catalog-refresh": {
@@ -512,19 +515,6 @@
     },
     "261217-feat-rail-slash-folder-free-drag-and-refusal-transparency": {
       "registered_at": "2026-12-17T08:17:33Z"
-    },
-    "261217-feat-remote-lock-guard-process-wildcards": {
-      "registered_at": "2026-12-17T04:14:13Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-17T14:12:54Z",
-        "impl": {
-          "branch": "impl/develop/sleek-alike-fool"
-        }
-      }
     },
     "261217-feat-three-process-guards-and-standalone-shard-cleanup": {
       "registered_at": "2026-12-17T02:49:30Z"
