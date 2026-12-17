@@ -477,7 +477,6 @@ func (c *conv) hasReplayContinuation() bool {
 // nothing is submitted until the harness ends one (wrapHold), since a
 // message sent into a running turn may be refused.
 func (c *conv) replayDone(lost bool) {
-	defer c.clearReplayTurn()
 	lost = lost || c.replayGap
 	boundary := c.replayBoundary
 	// A saved boundary alone cannot prove the process is still on that
@@ -500,20 +499,29 @@ func (c *conv) replayDone(lost bool) {
 	c.finishAgyNativeReplay(false)
 	c.queryRecoveryUsage()
 	c.reconcileCompactionReplay()
-	if !c.rec.Lead && c.rec.Parent != nil {
+	worker := !c.rec.Lead && c.rec.Parent != nil
+	attributed := worker && c.compactCutAttributor() != nil
+	if worker {
 		// A lost replay also needs the restored request before its idle
 		// probe, even when the tail already showed the turn ending.
-		attributed := c.compactCutAttributor() != nil
 		if attributed && (lost || c.turn) && c.hasQueuedTaskResume() && c.hasReplayContinuation() {
 			c.compactCut.recovered = c.compactPending
 		}
 		if lost && c.rec.TurnOpen && deadACPFailure(c.proc) == nil {
+			// Keep only a terminal result after the last gap. A newer
+			// TurnStart or an incomplete replay cannot identify its owner.
+			if !attributed || !boundary || c.turn {
+				c.clearReplayTurn()
+			}
 			c.wrapHold = true
 			c.setStatus(func() { c.turn = true })
 			c.refreshHolding()
 			c.probeWorkerRecovery()
 			return
 		}
+	}
+	defer c.clearReplayTurn()
+	if worker {
 		if c.rec.TurnOpen && c.turn && c.compactCommand && c.replayAbort != nil {
 			// The command spans replay completion. Restore its failure
 			// owner too, so a watchdog timeout can settle the task.
@@ -715,6 +723,8 @@ func (c *conv) probeWorkerRecovery() {
 			c.update(func(rec *Record) { rec.SteerAnswers = c.steerAnswers })
 			c.reply = message
 			c.wrapHold = false
+			terminalErr := c.replayTurnError
+			c.clearReplayTurn()
 			if a != nil {
 				matched := req != nil && req == c.compactCut.recovered && req == c.restoredCompactCut()
 				if !matched {
@@ -724,6 +734,10 @@ func (c *conv) probeWorkerRecovery() {
 				// an abort independently, but never restores a continuation.
 				if a.ownsCompactAbort(end.TurnError, c.interruptAsked, matched) {
 					end.TurnReason, end.TurnError = wslive.TurnAborted, ""
+				}
+				// A saved abort cannot erase an actual terminal failure.
+				if end.TurnError == "" && terminalErr != "" && !a.ownsCompactAbort(terminalErr, c.interruptAsked, matched) {
+					end.TurnReason, end.TurnError = "", terminalErr
 				}
 				c.interruptAsked = false
 				c.summaryReason = end.TurnReason

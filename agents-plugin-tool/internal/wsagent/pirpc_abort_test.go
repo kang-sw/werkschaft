@@ -139,19 +139,63 @@ func TestPiRPCAbortLive(t *testing.T) {
 }
 
 func TestPiRPCAbortWrappedRecovery(t *testing.T) {
+	const (
+		abort    = "Request aborted"
+		quota    = "quota exceeded"
+		provider = `{"role":"assistant","timestamp":1300,"stopReason":"error","errorMessage":"quota exceeded"}`
+		retried  = `{"role":"assistant","timestamp":1400,"stopReason":"toolUse"}`
+	)
 	for _, tc := range []struct {
-		name, diagnostic string
-		change           func(*conv)
-		want             string
+		name, diagnostic, earlier string
+		beforeReplay              func(*conv)
+		liveEnd, overlapping      bool
+		change                    func(*conv)
+		want, wantErr             string
 	}{
-		{"matching request", " Request ABORTED ", nil, "cut"},
-		{"matching operation", "This operation was aborted", nil, "cut"},
-		{"near miss", "Request aborted by server", nil, TurnFailed},
-		{"generic cancellation", "context canceled", nil, TurnFailed},
-		{"unrelated provider", "provider disconnected", nil, TurnFailed},
-		{"stale probe", "Request aborted", func(c *conv) { c.rec.TurnStartSeq++ }, "ignored"},
-		{"replacement request", "Request aborted", func(c *conv) { c.restorePendingCompaction(c.rec.PendingCompaction) }, TurnFailed},
-		{"new agent turn", "Request aborted", func(c *conv) { c.proc.(*pirpcProcess).feed([]byte(`{"type":"agent_start"}`), 12, true) }, TurnFailed},
+		{name: "matching request", diagnostic: " Request ABORTED ", want: "cut"},
+		{name: "matching operation", diagnostic: "This operation was aborted", want: "cut"},
+		{name: "near miss", diagnostic: "Request aborted by server", want: TurnFailed},
+		{name: "generic cancellation", diagnostic: "context canceled", want: TurnFailed},
+		{name: "unrelated provider", diagnostic: "provider disconnected", want: TurnFailed},
+		{name: "saved provider before abort", earlier: provider, diagnostic: abort, want: TurnFailed, wantErr: quota},
+		{name: "saved provider before native abort", earlier: provider, want: TurnFailed, wantErr: quota},
+		{name: "saved provider after abort", earlier: strings.Replace(provider, quota, abort, 1), diagnostic: quota, want: TurnFailed},
+		{name: "earlier task", earlier: strings.Replace(provider, "1300", "999", 1), diagnostic: abort, want: "cut"},
+		{name: "later user turn", earlier: provider + `,{"role":"user","timestamp":1400}`, diagnostic: abort, want: "cut"},
+		{name: "successful retry", earlier: provider + "," + retried, diagnostic: abort, want: "cut"},
+		{name: "replayed terminal failure", beforeReplay: func(c *conv) {
+			c.handle(Event{Seq: 12, Replay: true, TurnEnd: true, TurnError: quota})
+		}, diagnostic: abort, want: TurnFailed, wantErr: quota},
+		{name: "pre-task terminal failure", beforeReplay: func(c *conv) {
+			c.handle(Event{Seq: 10, Replay: true, TurnEnd: true, TurnError: quota})
+		}, diagnostic: abort, want: "cut"},
+		{name: "terminal failure before gap", beforeReplay: func(c *conv) {
+			c.handle(Event{Seq: 12, Replay: true, TurnEnd: true, TurnError: quota})
+			c.handle(Event{ReplayGap: true})
+		}, diagnostic: abort, want: "cut"},
+		{name: "live terminal failure", liveEnd: true, diagnostic: abort, want: TurnFailed, wantErr: quota},
+		{name: "live failure before native abort", liveEnd: true, want: TurnFailed, wantErr: quota},
+		{name: "original probe returns after live failure", overlapping: true, diagnostic: abort, want: TurnFailed, wantErr: quota},
+		{name: "unsettled mapper failure", beforeReplay: func(c *conv) {
+			c.proc.(*pirpcProcess).feed([]byte(`{"type":"message_end","message":`+provider+`}`), 12, true)
+		}, diagnostic: abort, want: TurnFailed, wantErr: quota},
+		{name: "pre-cut mapper failure", beforeReplay: func(c *conv) {
+			c.proc.(*pirpcProcess).feed([]byte(`{"type":"message_end","message":`+provider+`}`), 10, true)
+		}, diagnostic: abort, want: "cut"},
+		{name: "saved retry supersedes mapper failure", earlier: retried, beforeReplay: func(c *conv) {
+			c.proc.(*pirpcProcess).feed([]byte(`{"type":"message_end","message":`+provider+`}`), 12, true)
+		}, diagnostic: abort, want: "cut"},
+		{name: "retried mapper failure", beforeReplay: func(c *conv) {
+			p := c.proc.(*pirpcProcess)
+			p.feed([]byte(`{"type":"message_end","message":`+provider+`}`), 12, true)
+			p.feed([]byte(`{"type":"auto_retry_end","success":true}`), 13, true)
+		}, diagnostic: abort, want: "cut"},
+		{name: "cancel while probing", diagnostic: abort, change: func(c *conv) {
+			_, _ = c.cancelTurn()
+		}, want: TurnInterrupted, wantErr: "turn aborted"},
+		{name: "stale probe", diagnostic: abort, change: func(c *conv) { c.rec.TurnStartSeq++ }, want: "ignored"},
+		{name: "replacement request", diagnostic: abort, change: func(c *conv) { c.restorePendingCompaction(c.rec.PendingCompaction) }, want: TurnFailed},
+		{name: "new agent turn", diagnostic: abort, change: func(c *conv) { c.proc.(*pirpcProcess).feed([]byte(`{"type":"agent_start"}`), 12, true) }, want: TurnFailed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pc := &PendingCompaction{Stage: compactStageQueued, Resume: true, AfterSeq: 11}
@@ -161,10 +205,18 @@ func TestPiRPCAbortWrappedRecovery(t *testing.T) {
 			})
 			c.r.opts.Backends[BackendPiRPC] = builtinRegistration(BackendPiRPC)
 			c.restorePendingCompaction(pc)
+			earlier, stop := tc.earlier, "error"
+			if earlier != "" {
+				earlier += ","
+			}
+			if tc.diagnostic == "" {
+				stop = "aborted"
+			}
+			streaming := tc.liveEnd
 			p := newPiAbortStub(func(p *pirpcProcess, req pirpcEnvelope) {
-				data := `{"isStreaming":false}`
+				data := fmt.Sprintf(`{"isStreaming":%t}`, streaming)
 				if req.Type == "get_messages" {
-					data = fmt.Sprintf(`{"messages":[{"role":"assistant","timestamp":1500,"stopReason":"error","errorMessage":%q}]}`, tc.diagnostic)
+					data = fmt.Sprintf(`{"messages":[%s{"role":"assistant","timestamp":1500,"stopReason":%q,"errorMessage":%q}]}`, earlier, stop, tc.diagnostic)
 				}
 				p.feed([]byte(fmt.Sprintf(`{"type":"response","id":%q,"command":%q,"success":true,"data":%s}`, req.ID, req.Type, data)), 0, false)
 			})
@@ -176,12 +228,28 @@ func TestPiRPCAbortWrappedRecovery(t *testing.T) {
 			c.reqs, c.done = make(chan func()), make(chan struct{})
 			defer close(c.done)
 			c.migrationHold.Store(true) // Stop at settlement, before kick starts rotation.
+			if tc.beforeReplay != nil {
+				tc.beforeReplay(c)
+			}
 			c.replayDone(true)
+			if tc.liveEnd {
+				running, _ := wstestutil.WaitSignalOr(t, "streaming Pi recovery probe", nil, c.reqs)
+				running()
+				streaming = false
+				c.handle(Event{Seq: 12, TurnEnd: true, TurnError: quota})
+			}
 			apply, _ := wstestutil.WaitSignalOr(t, "idle Pi recovery probe", nil, c.reqs)
 			if tc.change != nil {
 				tc.change(c)
 			}
+			if tc.overlapping {
+				c.handle(Event{Seq: 12, TurnEnd: true, TurnError: quota})
+			}
 			apply()
+			if tc.overlapping {
+				second, _ := wstestutil.WaitSignalOr(t, "second Pi recovery probe", nil, c.reqs)
+				second()
+			}
 			switch tc.want {
 			case "ignored":
 				if !c.wrapHold || !c.turn || c.settled.n != 0 || c.compactCutResume {
@@ -191,9 +259,16 @@ func TestPiRPCAbortWrappedRecovery(t *testing.T) {
 				if !c.compactCutResume || !c.rec.TurnOpen || c.settled.n != 0 || c.compactPending == nil || c.compactPending.selfQueued {
 					t.Fatalf("recovered cut resume=%v open=%v last=%+v pending=%+v", c.compactCutResume, c.rec.TurnOpen, c.settled, c.compactPending)
 				}
-			case TurnFailed:
-				if last := c.settled; last.n != 1 || last.Status != TurnFailed || last.Error != tc.diagnostic || c.compactCutResume {
-					t.Fatalf("recovered failure = %+v, resume=%v", last, c.compactCutResume)
+			case TurnInterrupted, TurnFailed:
+				wantErr := tc.wantErr
+				if wantErr == "" {
+					wantErr = tc.diagnostic
+				}
+				if last := c.settled; last.n != 1 || last.Status != tc.want || last.Error != wantErr || c.rec.TurnOpen {
+					t.Fatalf("recovered result = %+v, want %s %q, open=%v", last, tc.want, wantErr, c.rec.TurnOpen)
+				}
+				if pc := queuedMailSnapshot(t, c).PendingCompaction; c.compactPending != nil || c.compactCutResume || c.compactResume || pc != nil && pc.Resume {
+					t.Fatalf("terminal result kept a continuation: pending=%+v saved=%+v", c.compactPending, pc)
 				}
 			}
 		})

@@ -218,7 +218,10 @@ func (c *conv) handle(ev Event) {
 			return
 		}
 		c.replayBoundary = c.replayBoundary || c.replaying
-		c.wrapTurnSeen = c.wrapTurnSeen || (c.wrapHold && !quiet)
+		if c.wrapHold && !quiet {
+			c.wrapTurnSeen = true
+			c.clearReplayTurn()
+		}
 		c.beginTurn(quiet)
 	case ev.TurnEnd:
 		if !c.replaying {
@@ -713,6 +716,10 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 	if c.wrapHold && !c.rec.Lead && c.rec.Parent != nil && !quiet {
 		// A gap while streaming is reconciled at agent_settled, not left
 		// dependent on acknowledgements that may have left the ring.
+		// Either this probe or the original replay probe may return first.
+		if c.compactCutAttributor() != nil {
+			c.replayTurnError = turnErr
+		}
 		c.probeWorkerRecovery()
 		return
 	}

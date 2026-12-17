@@ -552,10 +552,26 @@ func (p *pirpcProcess) recoveryTurn(startedAt int64) (string, Event, []string, e
 		return "", Event{}, nil, fmt.Errorf("saved messages do not identify a final assistant result after a replay gap")
 	}
 	var taken []string
+	var failure string
+	var supersededAt int64
 	for _, message := range data.Messages {
-		if message.Role == "user" && message.Timestamp >= startedAt {
+		if message.Timestamp < startedAt {
+			continue
+		}
+		switch message.Role {
+		case "user":
 			if text := extractPiRPCContentText(message.Content); text != "" {
 				taken = append(taken, text)
+			}
+			failure, supersededAt = "", message.Timestamp
+		case "assistant":
+			if message.successfulStep() {
+				failure, supersededAt = "", message.Timestamp
+				continue
+			}
+			diagnostic := strings.TrimSpace(message.ErrorMessage)
+			if failure == "" && diagnostic != "" && piAbortAttribution(diagnostic, false, true) == "" {
+				failure = diagnostic
 			}
 		}
 	}
@@ -566,6 +582,17 @@ func (p *pirpcProcess) recoveryTurn(startedAt int64) (string, Event, []string, e
 			end.TurnError = "turn failed"
 		case "aborted":
 			end.TurnReason = wslive.TurnAborted
+		}
+	}
+	// An abort may be the last saved message even when the provider
+	// already failed. The ring may also end before agent_settled can
+	// transfer the mapper's pending diagnostic to the runner.
+	if end.TurnReason == wslive.TurnAborted || piAbortAttribution(end.TurnError, false, true) != "" {
+		if failure == "" {
+			failure = p.m.pendingCutFailure(startedAt, supersededAt)
+		}
+		if failure != "" {
+			end.TurnError, end.TurnReason = failure, ""
 		}
 	}
 	return extractPiRPCContentText(last.Content), end, taken, nil

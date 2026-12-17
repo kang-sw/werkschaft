@@ -111,6 +111,12 @@ type pirpcMessage struct {
 	} `json:"usage"`
 }
 
+// A completed retry supersedes the failed attempt even when a later
+// model step in the same agent turn is interrupted.
+func (msg *pirpcMessage) successfulStep() bool {
+	return msg.ErrorMessage == "" && (msg.StopReason == "stop" || msg.StopReason == "toolUse")
+}
+
 type pirpcProviderResponseEvent struct {
 	Event      string `json:"ws_pi_event"`
 	Status     int    `json:"status"`
@@ -137,6 +143,8 @@ type pirpcMapper struct {
 	model         string
 	replyBuf      strings.Builder
 	turnErr       string
+	turnErrAt     int64
+	turnErrInCut  bool
 	turnAbort     string
 	deltaReason   string
 	abortIDs      map[string]struct{}
@@ -314,7 +322,7 @@ func (m *pirpcMapper) mapPiLine(line []byte, replies lineReplies, seq uint64, ev
 		m.inTurn = true
 		m.turnSeq++
 		m.replyBuf.Reset()
-		m.turnErr, m.turnAbort, m.deltaReason = "", "", ""
+		m.clearDiagnostics()
 		clear(m.abortIDs)
 		// A queued tool call belongs to an agent that already started.
 		// Pi turn_start alone just starts its next model step.
@@ -361,6 +369,9 @@ func (m *pirpcMapper) mapPiLine(line []byte, replies lineReplies, seq uint64, ev
 			Error:      ev.ErrorMessage,
 		}}}
 	case "auto_retry_end":
+		if ev.Success {
+			m.clearDiagnostics()
+		}
 		return []Event{{RetryEnd: true}}
 	case "extension_ui_request":
 		return m.handleExtensionUIRequest(ev, replies)
@@ -479,16 +490,35 @@ func (m *pirpcMapper) handleMessageStart(raw json.RawMessage) []Event {
 	return nil
 }
 
+func (m *pirpcMapper) clearDiagnostics() {
+	m.turnErr, m.turnAbort, m.deltaReason = "", "", ""
+	m.turnErrAt, m.turnErrInCut = 0, false
+}
+
+// A delta can lack a timestamp. Its holder sequence must still place it
+// after the restored request, before settlement or a newer agent_start.
+func (m *pirpcMapper) pendingCutFailure(startedAt, supersededAt int64) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.turnErrInCut || m.cutSettled || m.reattachedCut.request == nil {
+		return ""
+	}
+	if m.turnErrAt != 0 && (m.turnErrAt < startedAt || m.turnErrAt <= supersededAt) {
+		return ""
+	}
+	return m.turnErr
+}
+
 // An attributed cancellation never replaces a provider failure, even if
 // agent_end repeats a different last message or agent_settled flags abort.
-func (m *pirpcMapper) noteDiagnostic(text string, evidence piAbortEvidence) {
+func (m *pirpcMapper) noteDiagnostic(text string, at int64, evidence piAbortEvidence) {
 	if text == "" {
 		return
 	}
 	if piAbortAttribution(text, evidence.observed, evidence.replay) != "" {
 		m.turnAbort = text
 	} else if m.turnErr == "" {
-		m.turnErr = text
+		m.turnErr, m.turnErrAt, m.turnErrInCut = text, at, evidence.replay
 	}
 }
 
@@ -530,11 +560,11 @@ func (m *pirpcMapper) handleMessageUpdate(raw json.RawMessage, evidence piAbortE
 		// diagnostic from the delta or the subsequent assistant message.
 		var msg pirpcMessage
 		if json.Unmarshal(delta.Error, &msg) == nil && msg.ErrorMessage != "" {
-			m.noteDiagnostic(msg.ErrorMessage, evidence)
+			m.noteDiagnostic(msg.ErrorMessage, msg.Timestamp, evidence)
 		} else if delta.Reason == "error" || delta.Reason == "aborted" && !evidence.observed {
 			m.deltaReason = delta.Reason
 		} else {
-			m.noteDiagnostic(delta.Reason, evidence)
+			m.noteDiagnostic(delta.Reason, 0, evidence)
 		}
 	}
 	return nil
@@ -566,7 +596,10 @@ func (m *pirpcMapper) handleMessageEnd(raw json.RawMessage, replaying bool, evid
 			)
 		}
 	}
-	m.noteDiagnostic(msg.ErrorMessage, evidence)
+	if msg.successfulStep() {
+		m.clearDiagnostics()
+	}
+	m.noteDiagnostic(msg.ErrorMessage, msg.Timestamp, evidence)
 	if msg.StopReason == "error" && m.turnErr == "" && m.turnAbort == "" && m.deltaReason == "" {
 		m.deltaReason = "assistant turn ended with error"
 	}
@@ -671,7 +704,7 @@ func (m *pirpcMapper) handleAgentEnd(ev pirpcEnvelope, evidence piAbortEvidence)
 	for i := len(ev.Messages) - 1; i >= 0; i-- {
 		var msg pirpcMessage
 		if json.Unmarshal(ev.Messages[i], &msg) == nil && msg.Role == "assistant" {
-			m.noteDiagnostic(msg.ErrorMessage, evidence)
+			m.noteDiagnostic(msg.ErrorMessage, msg.Timestamp, evidence)
 			break
 		}
 	}
@@ -708,7 +741,7 @@ func (m *pirpcMapper) handleAgentSettled(ev pirpcEnvelope, replies lineReplies, 
 		m.cutSettled = true
 	}
 	clear(m.abortIDs)
-	m.turnErr, m.turnAbort, m.deltaReason = "", "", ""
+	m.clearDiagnostics()
 	out = append(out, turnEnd)
 
 	m.requestStats(replies, true)
