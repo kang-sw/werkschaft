@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: e6eeb5036515aff8
 sage-review-completeness-reviewed: e6eeb5036515aff8
+completed: 2026-12-17
 ---
 
 # Mild UI and i18n Copy Cleanup for Remaining `pi-rpc` and Retired Bun Downloader Wording
@@ -87,3 +88,24 @@ Current test evidence: `agents-plugin-tool/internal/wsdashboard/frontend-setting
 - From `agents-plugin-tool/`, run `go test ./internal/wsi18n/...` and `go test ./internal/mcp -run 'Test.*Settings|Test.*Digest|Test.*Manifest'`; the original shared filter excludes locale tests such as `TestSubsetScriptByteContract` (`internal/wsi18n/subset_cache_test.go:30`).
 - From `agents-plugin-tool/`, run `node --test internal/wsdashboard/frontend-settings-account-rework.test.js internal/wsdashboard/frontend-account-pirpc-native.test.js` and `go test ./internal/wsdashboard -run '^TestPiRuntimeLegacyPostsOnlyReportReadiness$'`. Preserve internal `pi-rpc` selectors and native-login locale parity. Exercise ready and unavailable states and both unchanged POST selectors with readiness-only responses. Assert rendered labels, accessible text and error copy describe no installation, download or removal. Update the old error expectation and distinguish the legacy progress fixture from current responses. Check the diff for unchanged IDs, including slot and deep-link selectors.
 - Run `go test ./internal/wstestutil -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$'`. Follow the unified waits in `testing.md` and keep Node checks outside ordinary Go tests.
+
+### Result (3ada6b7) - 2026-12-17
+
+Landed the T0 presentation-only Pi runtime/account copy cleanup in commit `3ada6b7168f0d2e01926f0e4f9f56c9beb767c94` (range `12ff38650a..3ada6b7168`).
+
+- Updated 17 user-facing keys (`js.settings.account.pi_*` runtime/readiness/error/legacy-progress copy plus `js.onboarding.harness.pi_installed`) across all 11 `internal/wsi18n/tables/*.json` locales to describe the bundled Pi SDK runtime (Electron or Node 22.19+) and readiness checks; no manifest key descriptions changed, so settings-description digests were untouched.
+- Preserved canonical `"pi-rpc"` IDs, `/api/account/pi/runtime/{install,uninstall}` routes, `data-*`/slot/deep-link selectors, handlers, `retired_pi_tiers.go`, and login/credential/slot behavior. JS runtime labels already used i18n keys; no production account JS behavior changed.
+- Reworked account tests to exercise ready and unavailable readiness-only POST responses, assert no install/download/uninstall/remove copy in rendered labels, accessible text, and error notices, and isolate the legacy progress fixture; updated the native picker error expectation.
+- Adapted two stale test-harness checks to `script_bundles.go` (scripts moved out of `pages.go`), added a `getComputedStyle` stub for the PTY modal harness, and removed 18 blank lines from `dashboard-settings-voice.js` to satisfy the pre-existing `<1000`-line Node asset cap.
+
+Verification:
+- `node --test internal/wsdashboard/frontend-settings-account-rework.test.js internal/wsdashboard/frontend-account-pirpc-native.test.js`: 28/28 pass
+- `go test ./internal/wsdashboard -run '^TestPiRuntimeLegacyPostsOnlyReportReadiness$'`: pass
+- `go test ./internal/wsi18n`: pass
+- `go test ./internal/frontendcontract` (via `npm run --prefix frontend verify`): pass
+- `go test ./internal/wstestutil -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$'`: pass
+- `node frontend/build.mjs --install`: pass
+- `npm run --prefix frontend verify`: pass
+- `python3 scripts/generate-package-assets.py --check`: pass
+
+Review: full 4-lens review over `12ff38650a..3ada6b7168` (correctness, fit, test, performance; tiers clamped from large to medium per session cap) found no Critical/Important findings; one minor test-assertion note on the readiness fixture was left unmodified as non-blocking.

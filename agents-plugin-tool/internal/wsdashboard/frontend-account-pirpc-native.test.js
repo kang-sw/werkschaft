@@ -22,9 +22,10 @@ test("native login sources stay inside their size budgets, never log, and pages.
     assert.doesNotMatch(src, /localStorage|sessionStorage/);
   }
   assert.ok(!/\binnerHTML\b/.test(readAsset("dashboard-settings-account-pirpc-native.js")));
+  const bundlesGo = fs.readFileSync(path.join(__dirname, "script_bundles.go"), "utf8");
+  const order = ["-pirpc-pty.js", "-pirpc-picker.js", "-pirpc-native.js", "-pirpc.js"].map(n => bundlesGo.indexOf("dashboard-settings-account" + n));
+  assert.ok(order.every((i, k) => i > 0 && (k === 0 || i > order[k - 1])), `script_bundles.go script order: ${order}`);
   const pagesGo = fs.readFileSync(path.join(__dirname, "pages.go"), "utf8");
-  const order = ["-pirpc-pty.js", "-pirpc-picker.js", "-pirpc-native.js", "-pirpc.js"].map(n => pagesGo.indexOf("dashboard-settings-account" + n));
-  assert.ok(order.every((i, k) => i > 0 && (k === 0 || i > order[k - 1])), `pages.go script order: ${order}`);
   assert.ok(pagesGo.indexOf("dashboard-settings-account-native.css") > pagesGo.indexOf("dashboard-settings-account.css"));
   const css = readAsset("dashboard-settings-account-native.css");
   assert.doesNotMatch(css, /:has\(/);
@@ -120,7 +121,7 @@ test("picker validates the new-account label, closes on Escape restoring focus, 
   await tick();
   const err = failing.doc.body.querySelector("[data-pi-picker] .acc-nat-err");
   assert.equal(err.hidden, false);
-  assert.match(err.textContent, /Managed Pi runtime is unavailable/);
+  assert.match(err.textContent, /Bundled Pi SDK runtime is unavailable/);
 });
 
 async function startNative(env, sel, startBody) {
