@@ -12,12 +12,12 @@ type agentUsageSummary struct {
 }
 
 func newAgentUsageSummary(t tokenMatrixTotals) *agentUsageSummary {
-	v := &agentUsageSummary{Input: t.Input, Output: t.Output, CacheRead: t.CacheRead, CacheWrite: t.CacheWrite, USD: t.PricedUSD}
+	v := &agentUsageSummary{Input: t.Input, Output: t.Output, CacheRead: t.CacheRead, CacheWrite: t.CacheWrite, USD: t.pricedUSDTotal()}
 	denom := t.Input + t.CacheRead + t.CacheWrite
 	if denom > 0 {
 		v.CacheHitPct = float64(t.CacheRead) / float64(denom) * 100
 	}
-	v.Priced = t.UnpricedTokens == 0 && denom+t.Output > 0
+	v.Priced = t.UnpricedTokens == 0 && (denom+t.Output > 0 || t.hasReportedCost())
 	return v
 }
 func (s *planUsageStore) agentUsage(id string, now int64) *agentUsageSummary {

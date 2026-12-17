@@ -1320,10 +1320,6 @@ internal/wsdashboard/testdata/session-switch-header.browser.cjs	(top)	wait-for-t
 internal/wsdashboard/testdata/session-switch-header.browser.cjs	(top)	wait-for-timeout	page.waitForTimeout(300)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/session-switch-stale-hud.test.cjs	(top)	node-test-timeout	test({timeout:5000})	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/session-switch-stale-hud.test.cjs	paint	set-timeout	setTimeout(1)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
-internal/wsdashboard/testdata/session-usage-modal.browser.cjs	(top)	wait-for-timeout	cap.waitForTimeout(450)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
-internal/wsdashboard/testdata/session-usage-modal.browser.cjs	(top)	wait-for-timeout	mp.waitForTimeout(450)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
-internal/wsdashboard/testdata/session-usage-modal.browser.cjs	(top)	wait-for-timeout	page.waitForTimeout(200)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
-internal/wsdashboard/testdata/session-usage-modal.browser.cjs	until	playwright-timeout	frame.waitForFunction({timeout:5000})	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/settings-combobox.browser.cjs	(top)	set-default-timeout	page.setDefaultTimeout(8000)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/settings-compaction.browser.cjs	(top)	set-default-timeout	page.setDefaultTimeout(10000)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/settings-default-harness.browser.cjs	(top)	set-default-timeout	page.setDefaultTimeout(10000)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
@@ -1443,7 +1439,6 @@ internal/wsdashboard/testdata/usage-popover.browser.cjs	(top)	wait-for-timeout	p
 internal/wsdashboard/testdata/usage-popover.browser.cjs	(top)	wait-for-timeout	page.waitForTimeout(900)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/usage-popover.browser.cjs	(top)	wait-for-timeout	page.waitForTimeout(900)	2	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/usage-popover.browser.cjs	setMock	wait-for-timeout	mockPage.waitForTimeout(150)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
-internal/wsdashboard/testdata/usage-token-matrix.browser.cjs	(top)	playwright-timeout	pop.waitFor({timeout:2000})	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/voice-chunked.browser.cjs	openSession	set-default-timeout	host.setDefaultTimeout(15000)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/voice-chunked.browser.cjs	settings	set-default-timeout	page.setDefaultTimeout(15000)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown
 internal/wsdashboard/testdata/voice-chunked.browser.cjs	until	set-timeout	setTimeout(25)	1	legacy-js-playwright-burndown	pre-existing legacy timeout/sleep frozen for follow-up burndown

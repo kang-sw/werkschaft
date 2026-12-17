@@ -121,6 +121,17 @@ func (s *Store) ReconcileUsageDaily(ctx context.Context, harness []HarnessTokenU
 	})
 }
 
+func loadHarnessTokenUsageSnapshot(ctx context.Context, q querier, snap *Snapshot) error {
+	rows, err := loadHarnessTokenUsageBuckets(ctx, q, 0)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		snap.HarnessTokenUsageBuckets[row.Key()] = row
+	}
+	return nil
+}
+
 func loadUsageDailySnapshot(ctx context.Context, q querier, snap *Snapshot) error {
 	harness, err := loadHarnessTokenUsageDaily(ctx, q, 0)
 	if err != nil {

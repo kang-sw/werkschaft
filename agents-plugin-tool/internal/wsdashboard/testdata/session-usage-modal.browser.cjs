@@ -8,9 +8,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 
+const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
+const { costFixture, assertVisibleCosts } = require('./usage-token-fixture.cjs');
 const base = process.argv[2];
 const captureDir = process.argv[3] || '';
-const until = (frame, fn, arg) => frame.waitForFunction(fn, arg, { timeout: 5000 });
+const until = (frame, fn, arg) => frame.waitForFunction(fn, arg);
 const isOpen = state => {
  const b = document.querySelector('.ssu-back');
  return !!b && b.classList.contains('open') && (!state || b.getAttribute('data-state') === state);
@@ -77,6 +79,7 @@ const RANGE_ACTIVE = { all: '2 / 2', '5h': '1 / 2', '24h': '1 / 2', '7d': '2 / 2
  const browser = await chromium.launch({ headless: true });
  try {
   const ctx = await browser.newContext({ locale: 'ko-KR', viewport: { width: 1280, height: 860 } });
+  applyDefaultTimeouts(ctx);
   const tab = await ctx.newPage();
   const page = await openFrame(tab, 'livesession');
   const row = page.locator('#r-ctx .sb-top');
@@ -105,7 +108,7 @@ const RANGE_ACTIVE = { all: '2 / 2', '5h': '1 / 2', '24h': '1 / 2', '7d': '2 / 2
   assert.equal(m.focusIn, true, 'focus did not move into the dialog ' + m.focus);
   assert.ok(!/세션 트리별|하네스·모델별/.test(m.text), 'tree/harness toggle present');
   assert.equal(m.heads, 10, 'table columns ' + m.heads);
-  assert.deepEqual(m.kpis.map(k => k.label), ['합계 · 세션 전체', '입력', '출력', '캐시 적중', '턴', '활성 세션', '추정 ($)']);
+  assert.deepEqual(m.kpis.map(k => k.label), ['합계 · 세션 전체', '입력', '출력', '캐시 적중', '턴', '활성 세션', '합산 비용 ($)']);
   assert.ok(m.rows.includes('claude') && m.rows.includes('codex'), JSON.stringify(m.rows));
   assert.equal(fetches, 1, 'fetches per open');
 
@@ -116,7 +119,11 @@ const RANGE_ACTIVE = { all: '2 / 2', '5h': '1 / 2', '24h': '1 / 2', '7d': '2 / 2
    assert.deepEqual(m.pressed, [r]);
    assert.equal(m.kpis[0].title, RANGE_TOTALS[r], `${r} total ${JSON.stringify(m.kpis)}`);
    assert.equal(m.kpis[5].value, RANGE_ACTIVE[r], `${r} active`);
-   assert.ok(!/\$0\.00/.test(m.kpis[6].value), `${r} estimate shows $0.00: ${m.kpis[6].value}`);
+   const amount = await page.locator('.ssu-kpi-usd .d-price-value').textContent();
+   assert.match(amount, /^\$[\d,.]+/);
+   assert.ok(Number.parseFloat(amount.slice(1)) > 0, `${r} has priced usage`);
+   assert.equal(amount.endsWith(' · 일부 산정'), r === 'all');
+   assert.equal(await page.locator('.ssu-back [data-source="unmatched"] .d-price-amount').textContent(), r === 'all' ? '120,000' : '0');
    assert.match(m.kpis[6].value, /커버/);
    assert.ok(m.foot.endsWith(r === 'all' ? '세션 전체' : r.toUpperCase()), m.foot);
    assert.ok(m.spark >= 1, 'spark bars');
@@ -128,8 +135,12 @@ const RANGE_ACTIVE = { all: '2 / 2', '5h': '1 / 2', '24h': '1 / 2', '7d': '2 / 2
 
   // An SSE-style #r-ctx swap leaves the dialog open with its range and focus.
   await page.click('.ssu-back [data-range="24h"]');
-  await page.evaluate(html => { document.getElementById('r-ctx').innerHTML = html; }, pristine);
-  await page.waitForTimeout(200);
+  await page.evaluate(html => new Promise(resolve => {
+   const ctx = document.getElementById('r-ctx');
+   const observer = new MutationObserver(() => { observer.disconnect(); resolve(); });
+   observer.observe(ctx, { childList: true });
+   ctx.innerHTML = html;
+  }), pristine);
   m = await page.evaluate(modalFacts);
   assert.deepEqual(m.pressed, ['24h'], 'swap reset the range');
   assert.equal(m.kpis[0].title, RANGE_TOTALS['24h']);
@@ -219,19 +230,31 @@ const RANGE_ACTIVE = { all: '2 / 2', '5h': '1 / 2', '24h': '1 / 2', '7d': '2 / 2
    await host.close();
   }
 
-  // Implementation captures: the framed page at full viewport, modal open.
-  if (captureDir) {
+  // Use the same explicit source split as the global telemetry captures.
+  {
    const cap = await ctx.newPage();
+   const { session } = costFixture(Date.now());
+   await cap.route('**/s/livesession/usage', route => route.fulfill({ json: session }));
    await cap.setViewportSize({ width: 1280, height: 860 });
    const cf = await hostFrame(cap, '/s/livesession?frame=1');
    await cf.waitForFunction(() => document.querySelectorAll('#r-ctx .sb-segment').length > 0);
-   for (const width of [1280, 960, 760]) {
+   for (const width of captureDir ? [1280, 960, 760, 420] : [1280, 420]) {
     await cap.setViewportSize({ width, height: 860 });
     await cf.evaluate(openEvent, 'livesession');
     await until(cf, isOpen, 'data');
     await cf.click('.ssu-back [data-range="all"]');
-    await cap.waitForTimeout(450);
-    await cap.screenshot({ path: path.join(captureDir, `ssu-impl-${width}.png`) });
+    await cap.mouse.move(0, 0);
+    const dialog = cf.locator('.ssu-back.open');
+    await dialog.evaluate(async back => {
+     await document.fonts.ready;
+     await Promise.all(back.getAnimations({ subtree: true }).filter(a => a instanceof CSSTransition).map(a => a.finished));
+    });
+    await assertVisibleCosts(dialog);
+    assert.equal(await dialog.locator('.ssu-kpi-usd small').innerText(), '커버 60.0%');
+    if (captureDir) await cap.screenshot({ path: path.join(captureDir, `ssu-impl-${width}.png`) });
+    await dialog.locator('[data-range="5h"]').click();
+    assert.equal(await dialog.locator('.ssu-kpi-usd .d-price-value').innerText(), '$0.00');
+    assert.equal(await dialog.locator('.ssu-kpi-usd small').innerText(), '커버 —');
     await cap.keyboard.press('Escape');
     await until(cf, isClosed);
    }
@@ -244,8 +267,8 @@ const RANGE_ACTIVE = { all: '2 / 2', '5h': '1 / 2', '24h': '1 / 2', '7d': '2 / 2
     await mp.setViewportSize({ width, height: 860 });
     await mp.goto('file://' + process.env.WS_CTX_BAR_MOCKUP);
     await mp.click('.show [data-mode="modal"]');
-    await mp.waitForTimeout(450);
-    await mp.screenshot({ path: path.join(captureDir, `ssu-mock-${width}.png`) });
+    await mp.locator('.mback.open [role="dialog"]').waitFor();
+    await mp.screenshot({ animations: 'disabled', path: path.join(captureDir, `ssu-mock-${width}.png`) });
     await mp.close();
    }
   }

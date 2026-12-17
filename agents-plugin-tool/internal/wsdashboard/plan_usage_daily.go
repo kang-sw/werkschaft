@@ -53,7 +53,8 @@ func ceilUsageDay(ms int64) int64 {
 
 func harnessDailyFromBucket(b wsmeta.HarnessTokenUsageBucket, root string) wsmeta.HarnessTokenUsageDaily {
 	return wsmeta.HarnessTokenUsageDaily{
-		DayStart: wsmeta.FloorUTCDayStart(b.BucketStart), Harness: b.Harness, AccountKey: b.AccountKey, Model: b.Model, ProjectRoot: root,
+		Attribution: b.Attribution,
+		DayStart:    wsmeta.FloorUTCDayStart(b.BucketStart), Harness: b.Harness, AccountKey: b.AccountKey, Model: b.Model, ProjectRoot: root,
 		InputTokens: b.InputTokens, OutputTokens: b.OutputTokens, CacheReadTokens: b.CacheReadTokens, CacheWriteTokens: b.CacheWriteTokens, Turns: b.Turns, UpdatedAt: b.UpdatedAt,
 	}
 }
@@ -75,6 +76,7 @@ func foldHarnessDaily(dst *wsmeta.HarnessTokenUsageDaily, add wsmeta.HarnessToke
 	dst.CacheReadTokens += add.CacheReadTokens
 	dst.CacheWriteTokens += add.CacheWriteTokens
 	dst.Turns += add.Turns
+	dst.Attribution.Add(add.Attribution)
 	if add.UpdatedAt > dst.UpdatedAt {
 		dst.UpdatedAt = add.UpdatedAt
 	}
@@ -175,7 +177,8 @@ func (s *planUsageStore) reconcileUsageDaily(snap *wsmeta.Snapshot) error {
 		source.CacheReadTokens = shortfall(source.CacheReadTokens, d.CacheReadTokens)
 		source.CacheWriteTokens = shortfall(source.CacheWriteTokens, d.CacheWriteTokens)
 		source.Turns = shortfall(source.Turns, d.Turns)
-		if source.InputTokens > 0 || source.OutputTokens > 0 || source.CacheReadTokens > 0 || source.CacheWriteTokens > 0 || source.Turns > 0 {
+		source.Attribution = subCostAttribution(source.Attribution, d.Attribution)
+		if source.InputTokens > 0 || source.OutputTokens > 0 || source.CacheReadTokens > 0 || source.CacheWriteTokens > 0 || source.Turns > 0 || !costAttributionEmpty(source.Attribution) {
 			harness = append(harness, source)
 		}
 	}

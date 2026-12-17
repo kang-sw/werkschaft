@@ -4,6 +4,7 @@ import "context"
 
 // SessionTokenUsageRangeRow aggregates retained non-carry usage for one identity.
 type SessionTokenUsageRangeRow struct {
+	Attribution      CostAttribution
 	Harness          string
 	AccountKey       string
 	Model            string
@@ -29,15 +30,29 @@ func (s *Store) LoadSessionTokenUsageRange(ctx context.Context, startMs, endMs i
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
 		for rows.Next() {
 			var row SessionTokenUsageRangeRow
 			if err := rows.Scan(&row.Harness, &row.AccountKey, &row.Model, &row.InputTokens, &row.OutputTokens, &row.CacheReadTokens, &row.CacheWriteTokens, &row.Turns); err != nil {
+				rows.Close()
 				return err
 			}
 			out = append(out, row)
 		}
-		return rows.Err()
+		err = rows.Err()
+		rows.Close()
+		if err != nil || len(out) == 0 {
+			return err
+		}
+		attrs, err := loadSessionRangeCostAttribution(ctx, q, startMs, endMs)
+		if err != nil {
+			return err
+		}
+		for i := range out {
+			out[i].Attribution = attrs[sessionCostModelKey{
+				Harness: out[i].Harness, AccountKey: out[i].AccountKey, Model: out[i].Model,
+			}]
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err

@@ -191,5 +191,66 @@ function heatmapFixture(now) {
   return { history: project('', true), project };
 }
 
-module.exports = { hour, roster, total, quotaFixture, tokenFixture, slotIDs, telemetrySlots, telemetryResult,
+// Both surfaces see the same 10,000 tokens. The catalog covers the input
+// dimension only, leaving the 4,000 cache writes unmatched.
+function costFixture(now) {
+  const endMs = (Math.floor(now / hour) + 1) * hour;
+  const pricing = { source: 'models.dev', asOf: '2026-12-01', url: 'https://models.dev/api.json' };
+  const free = { ...blank(), pricedTokens: 0, unpricedTokens: 0, pricedUSD: 0, unmatchedModelRows: 0,
+    costSources: { provider_actual: { usd: 0, tokens: 0, events: 1 } } };
+  const reported = { ...free, input: 1000, output: 2000, turns: 2, pricedTokens: 3000, pricedUSD: 0.025011261234,
+    costSources: {
+      provider_actual: { usd: 0.000011261234, tokens: 1000, events: 2 },
+      pi_estimate: { usd: 0.025, tokens: 2000, events: 1 }
+    } };
+  const catalog = { ...blank(), input: 3000, cacheWrite: 4000, turns: 1,
+    pricedTokens: 3000, unpricedTokens: 4000, pricedUSD: 0.5, unmatchedModelRows: 0,
+    costSources: { pricing_catalog_estimate: { usd: 0.5, tokens: 3000 } } };
+  const harnesses = {};
+  for (const [harness, model, totals, offset] of [
+    ['pi-rpc', 'openrouter/example/model', reported, 828],
+    ['claude', 'claude-sonnet-4-5', catalog, 810]
+  ]) {
+    const rolling = {};
+    for (const [range, hours] of Object.entries({ '3h': 3, '5h': 5, '24h': 24, '7d': 168, '35d': 840 })) {
+      const current = offset >= 840 - hours ? totals : harness === 'pi-rpc' ? free : null;
+      if (current) rolling[range] = { startMs: endMs - hours * hour, endMs, totals: current,
+        models: [{ ...current, model }], activeSessions: 1 };
+    }
+    harnesses[harness] = { harness, rolling, hourly: [[offset, ...fields.map(key => totals[key])]],
+      totalsAll: totals, modelsAll: rolling['7d'].models, totals7d: totals, totals35d: totals };
+  }
+  const matrix = { bucketMs: hour, hourlyStart: endMs - 840 * hour, hourlyCount: 840, pricing, harnesses };
+  const session = { schemaVersion: 1, scope: 'session_tree', rootReplyId: 'livesession', descendantCount: 1,
+    treeMatrix: { ...matrix, schemaVersion: 1, scope: 'session_tree', activeSessionsAll: 2,
+      activeSessionsRolling: { '5h': 1, '24h': 1, '7d': 2 },
+      hourly: Object.values(harnesses).flatMap(h => h.hourly) } };
+  return { tokenMatrix: { ...matrix, slots: telemetrySlots(now) }, session };
+}
+
+// Read the painted labels and numbers before any hover. The two browser
+// drivers use this same check at wide and narrow widths.
+async function assertVisibleCosts(root) {
+  const assert = require('node:assert/strict');
+  const rows = root.locator('.d-price-breakdown .d-price-row[data-source]');
+  const actual = await rows.evaluateAll(elements => elements.map(row => {
+    const read = selector => {
+      const node = row.querySelector(selector);
+      if (!node.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return null;
+      return node.innerText;
+    };
+    return [row.dataset.source, read('.d-price-label'), read('.d-price-amount'), read('.d-price-rate')];
+  }));
+  assert.deepEqual(actual, [
+    ['provider_actual', '제공자 실비용', '$0.000011261234', '10.0%'],
+    ['pi_estimate', 'Pi 추정치', '$0.025', '20.0%'],
+    ['pricing_catalog_estimate', '가격표 추정치', '$0.50', '30.0%'],
+    ['unmatched', '미산정 · 토큰', '4,000', '40.0%']
+  ]);
+  const price = root.locator('.up-tv-d-ribbon .d-price-value');
+  assert.ok(await price.isVisible());
+  assert.equal(await price.innerText(), '$0.525011261234 · 일부 산정');
+}
+
+module.exports = { costFixture, assertVisibleCosts, hour, roster, total, quotaFixture, tokenFixture, slotIDs, telemetrySlots, telemetryResult,
   pricedHistory, heatmapFixture, sharedModel };

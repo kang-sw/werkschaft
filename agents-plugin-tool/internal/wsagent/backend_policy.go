@@ -228,6 +228,12 @@ type LifecyclePolicy struct {
 	// native session state that must be redirected into a pool-owned temporary
 	// directory (StartSpec.ephemeralStateDir) and deleted on eviction/close.
 	EphemeralIsolatedStateDir bool
+	// SourceEventTokenUsage marks a backend whose token usage arrives as
+	// individual source events (message or compaction) carrying replay-stable
+	// source identities, rather than one per-model turn aggregate. The runner
+	// preserves each event's own ID and falls back only to holder sequence, and
+	// an ephemeral pool emits each event instead of adding a second aggregate.
+	SourceEventTokenUsage bool
 	// RestartLeadOnPermissionChange marks an external-process backend whose
 	// lead permission enforcement switches via launch-time flags rather than
 	// an in-stream native mode RPC: StartSpec.PermissionLevel is propagated
@@ -443,6 +449,18 @@ func (r *Runner) internalPrompt(rec Record) bool {
 
 func (r *Runner) lifecycle(backend string) LifecyclePolicy {
 	return r.opts.Backends[backend].Lifecycle
+}
+
+// lifecycleOrDefault reads the runner's registered lifecycle for harness, or
+// the built-in declaration when the runner carries no registration for it.
+// Minimal embedders and tests construct a runner without the built-in floor.
+func (r *Runner) lifecycleOrDefault(harness string) LifecyclePolicy {
+	if r != nil {
+		if reg, ok := r.opts.Backends[harness]; ok {
+			return reg.Lifecycle
+		}
+	}
+	return BuiltinLifecycle(harness)
 }
 
 // archiveClosedBackend centralizes archive classification for registered

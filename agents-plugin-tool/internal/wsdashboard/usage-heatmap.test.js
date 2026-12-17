@@ -134,7 +134,7 @@ test('initial Tokens and Cost show daily and rolling prices, coverage, peaks and
     assert.equal(state(cell(9)), 'zero');
     assert.equal(state(cell(13)), 'uncovered');
     const partial = hover(12);
-    assert.match(partial, /Est\. API equiv\.\$2\.70 · Partial/);
+    assert.match(partial, /Combined cost\$2\.70 · Partial/);
     assert.match(partial, /Price coverage62\.8%/);
     assert.match(partial, /220 priced tokens · 130 unpriced tokens/);
     assert.match(hover(11), /\$1\.00.*100\.0%/);

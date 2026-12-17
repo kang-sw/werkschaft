@@ -23,6 +23,36 @@
         pricedUSD: 0, pricedTokens: 0, unpricedTokens: 0, unmatchedModelRows: 0 };
     }
 
+    var TM_COST_SOURCES = ["provider_actual", "pi_estimate", "pricing_catalog_estimate"];
+
+    // Zero USD with no tokens can still be a reported, explicitly free event.
+    function tmSourcePresent(source) {
+      return !!source && (source.events > 0 || source.tokens > 0 || source.usd > 0);
+    }
+
+    function tmHasPrice(totals) {
+      return !!totals && (totals.pricedTokens > 0 || totals.pricedUSD > 0 ||
+        !!totals.costSources && TM_COST_SOURCES.some(function (key) { return tmSourcePresent(totals.costSources[key]); }));
+    }
+
+    function tmHasUsage(totals) {
+      return tmSumTotals(totals) > 0 || tmHasPrice(totals);
+    }
+
+    // Reuse the formatters for all cells in a view. Sub-cent charges stay
+    // distinguishable from explicit zero even in the compact table.
+    function tmCostFormatter() {
+      function currency(digits) {
+        return new Intl.NumberFormat(locale(), { style: "currency", currency: "USD",
+          currencyDisplay: "narrowSymbol", maximumFractionDigits: digits });
+      }
+      var compact = currency(2), precise = currency(12);
+      return function (usd, exact) {
+        if (!exact) return usd > 0 && usd < 0.01 ? "<" + compact.format(0.01) : compact.format(usd);
+        return usd > 0 && usd < 1e-12 ? "<" + precise.format(1e-12) : precise.format(usd);
+      };
+    }
+
     function tmAddTotals(dst, src) {
       if (!src) return;
       dst.input += Number(src.input) || 0;
@@ -31,12 +61,27 @@
       dst.cacheWrite += Number(src.cacheWrite) || 0;
       dst.turns += Number(src.turns) || 0;
       // Legacy rows retain their token mass as unpriced when combined with new rows.
-      var keys = ["pricedUSD", "pricedTokens", "unpricedTokens", "unmatchedModelRows"];
-      if (keys.every(function (key) { return typeof src[key] === "number" && Number.isFinite(src[key]); })) {
-        keys.forEach(function (key) { dst[key] += src[key]; });
-      } else {
+      if (!Number.isFinite(src.pricedUSD) || !Number.isFinite(src.pricedTokens)) {
         dst.unpricedTokens += tmSumTotals(src);
+        return;
       }
+      dst.pricedUSD += src.pricedUSD;
+      dst.pricedTokens += src.pricedTokens;
+      dst.unpricedTokens += Math.max(Number(src.unpricedTokens) || 0, tmSumTotals(src) - src.pricedTokens);
+      dst.unmatchedModelRows += Number(src.unmatchedModelRows) || 0;
+      // Before the split, only catalog rates contributed to pricedUSD.
+      // The split describes this same amount and never adds to it.
+      if (!tmHasPrice(src)) return;
+      var sources = src.costSources || { pricing_catalog_estimate: { usd: src.pricedUSD, tokens: src.pricedTokens } };
+      TM_COST_SOURCES.forEach(function (key) {
+        var part = sources[key];
+        if (!tmSourcePresent(part)) return;
+        var split = dst.costSources || (dst.costSources = {});
+        var sum = split[key] || (split[key] = { usd: 0, tokens: 0, events: 0 });
+        sum.usd += part.usd;
+        sum.tokens += part.tokens;
+        sum.events += part.events || 0;
+      });
     }
 
     function formatMatrixTokens(n) {
@@ -87,8 +132,8 @@
       for (var i = 0; i < TM_HARNESSES.length; i++) {
         var hv = tm.harnesses[TM_HARNESSES[i].id];
         if (!hv) continue;
-        if (tmSumTotals(tmRolling(hv, "35d").totals) > 0 || (hv.hourly && hv.hourly.length)) return true;
-        if (tmSumTotals(hv.totals35d) > 0 || tmSumTotals(hv.totals7d) > 0) return true;
+        if (TM_RANGES.some(function (key) { return tmHasUsage(tmRolling(hv, key).totals); }) || (hv.hourly && hv.hourly.length)) return true;
+        if (tmHasUsage(hv.totals35d) || tmHasUsage(hv.totals7d)) return true;
         if (Array.isArray(hv.buckets3h) && hv.buckets3h.length > 0) return true;
       }
       return false;

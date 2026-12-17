@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -143,6 +145,199 @@ func TestEphemeralPoolTokenUsageTerminalOutcomes(t *testing.T) {
 		})
 	}
 }
+
+func TestEphemeralPoolTokenUsagePiRPCHookSanitizesAndDeliversExactlyOnce(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(1700000000, 0)
+	observed := time.UnixMilli(1700000000123)
+	total := 0.00001126
+	costInput := 0.0001776
+	costOutput := 0.000009
+	costRead := 0.00003072
+	costWrite := 0.0
+	providerTrue := true
+	providerFalse := false
+	zero := 0.0
+	events := []Event{
+		{TokenUsages: []TokenUsageDelta{
+			{
+				Provider: "", EventKind: piUsageEventMessage, Harness: "foreign", AccountKey: "foreign-account",
+				ProjectRoot: "/foreign/project", ReplyID: "foreign-reply", RootReplyID: "foreign-root",
+				AgentID: "foreign-agent", ParentID: "foreign-parent", EventID: "sha256:message",
+				At: observed, Model: "", Input: 296, Output: 3, CacheRead: 256, CacheWrite: 0,
+				Cost: wsmeta.ReportedCost{Total: &total, Input: &costInput, Output: &costOutput, CacheRead: &costRead, CacheWrite: &costWrite, TotalFromProvider: &providerTrue},
+			},
+			{
+				Provider: "openrouter", EventKind: piUsageEventCompaction, Harness: "foreign", AccountKey: "foreign-account",
+				ProjectRoot: "/foreign/project2", ReplyID: "foreign-reply2", RootReplyID: "foreign-root2",
+				AgentID: "foreign-agent2", ParentID: "foreign-parent2", EventID: "sha256:compaction",
+				Model: "custom/compaction-model", Input: 0, Output: 0, CacheRead: 0, CacheWrite: 0,
+				Cost: wsmeta.ReportedCost{Total: &zero, TotalFromProvider: &providerFalse},
+			},
+		}},
+		{Live: &wslive.Event{Kind: wslive.KindReply, Text: "done", Final: true}, TurnEnd: true},
+	}
+	dir := t.TempDir()
+	var mu sync.Mutex
+	var got []TokenUsageDelta
+	pool := NewEphemeralPool(EphemeralPoolOptions{
+		Backends:    map[string]Backend{BackendPiRPC: tokenUsageBackend(events...)},
+		ScratchRoot: dir, SweepInterval: -1,
+		Now:                func() time.Time { return now },
+		ResolveAccountSlot: func(string, string) (string, error) { return dir, nil },
+		OnTokenUsage: func(d TokenUsageDelta) {
+			mu.Lock()
+			got = append(got, d)
+			mu.Unlock()
+		},
+	})
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	reply, err := pool.Execute(ctx, EphemeralRequest{
+		Acquire:     AcquireSpec{Harness: BackendPiRPC, AccountSlotID: "client-a", Model: " slot-model ", Provider: " openrouter "},
+		Prompt:      "question",
+		Attribution: EphemeralAttribution{Session: "caller"},
+	})
+	if err != nil || reply != "done" {
+		t.Fatalf("Execute = (%q, %v), want done", reply, err)
+	}
+	if closeErr := pool.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 2 {
+		t.Fatalf("callbacks = %+v, want exactly 2 (message + compaction, no aggregate)", got)
+	}
+	firstCost := wsmeta.ReportedCost{Total: &total, Input: &costInput, Output: &costOutput, CacheRead: &costRead, CacheWrite: &costWrite, TotalFromProvider: &providerTrue}
+	wantFirst := TokenUsageDelta{
+		Provider: "openrouter", EventKind: piUsageEventMessage, Cost: firstCost,
+		At: observed, Harness: BackendPiRPC, AccountKey: "client-a", Model: "slot-model",
+		Input: 296, Output: 3, CacheRead: 256, CacheWrite: 0, EventID: "sha256:message", SourceEventTokenUsage: true,
+	}
+	if !reflect.DeepEqual(got[0], wantFirst) {
+		t.Fatalf("first callback = %+v, want %+v", got[0], wantFirst)
+	}
+	secondCost := wsmeta.ReportedCost{Total: &zero, TotalFromProvider: &providerFalse}
+	wantSecond := TokenUsageDelta{
+		Provider: "openrouter", EventKind: piUsageEventCompaction, Cost: secondCost,
+		At: now, Harness: BackendPiRPC, AccountKey: "client-a", Model: "custom/compaction-model",
+		EventID: "sha256:compaction", SourceEventTokenUsage: true,
+	}
+	if !reflect.DeepEqual(got[1], wantSecond) {
+		t.Fatalf("second callback = %+v, want %+v", got[1], wantSecond)
+	}
+	calls := pool.CallLog().List("caller").Calls
+	wantUsage := EphemeralCallUsage{Input: 296, Output: 3, CacheRead: 256}
+	if len(calls) != 1 || calls[0].Status != EphemeralStatusSucceeded || calls[0].Usage == nil || *calls[0].Usage != wantUsage {
+		t.Fatalf("audit calls = %+v, want one succeeded call with usage %+v", calls, wantUsage)
+	}
+}
+
+func TestEphemeralPoolTokenUsageResolvedSlotPolicy(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(1700000000, 0)
+	run := func(t *testing.T, harness string, lifecycle LifecyclePolicy, proc Process, events []Event) ([]TokenUsageDelta, string, error) {
+		t.Helper()
+		dir := t.TempDir()
+		var mu sync.Mutex
+		var got []TokenUsageDelta
+		pool := NewEphemeralPool(EphemeralPoolOptions{
+			Backends:    map[string]Backend{harness: &fakeEphemeralBackend{}},
+			ScratchRoot: dir, SweepInterval: -1,
+			Now:                func() time.Time { return now },
+			ResolveAccountSlot: func(string, string) (string, error) { return dir, nil },
+			OnTokenUsage: func(d TokenUsageDelta) {
+				mu.Lock()
+				got = append(got, d)
+				mu.Unlock()
+			},
+		})
+		req := EphemeralRequest{Acquire: AcquireSpec{Harness: harness, Model: "slot-model"}, Prompt: "question"}
+		key := pool.resolveSlotKey(req.Acquire)
+		slot := &ephemeralSlot{key: key, lastUsed: now, idleTTL: DefaultEphemeralIdleTTL,
+			ephemeralGeneration: ephemeralGeneration{proc: proc, lifecycle: lifecycle}}
+		if fake, ok := proc.(*fakeEphemeralProcess); ok {
+			fake.onSend = func(p *fakeEphemeralProcess, _ string) {
+				p.mu.Lock()
+				defer p.mu.Unlock()
+				if p.closed {
+					return
+				}
+				for _, ev := range events {
+					p.events <- ev
+				}
+			}
+		}
+		pool.mu.Lock()
+		pool.slots[key] = slot
+		pool.mu.Unlock()
+		ctx, cancel := wstestutil.WaitContext(t)
+		defer cancel()
+		reply, err := pool.Execute(ctx, req)
+		mu.Lock()
+		callbacks := append([]TokenUsageDelta(nil), got...)
+		mu.Unlock()
+		if p, ok := proc.(*pirpcProcess); ok {
+			close(p.events)
+			close(p.exited)
+		}
+		if closeErr := pool.Close(); closeErr != nil && proc != nil {
+			if _, isPi := proc.(*pirpcProcess); !isPi {
+				t.Fatal(closeErr)
+			}
+		}
+		return callbacks, reply, err
+	}
+	t.Run("non_pi_resolved_source_slot_no_second_aggregate", func(t *testing.T) {
+		proc := newFakeEphemeralProcess(1, true)
+		callbacks, reply, err := run(t, "source-key", LifecyclePolicy{SourceEventTokenUsage: true}, proc, []Event{
+			{TokenUsages: []TokenUsageDelta{{Model: "m", Input: 11, Output: 2, Cost: wsmeta.ReportedCost{Total: usageCostTestFloat(0.25), TotalFromProvider: usageCostTestBool(true)}}}},
+			{Live: &wslive.Event{Kind: wslive.KindReply, Text: "done", Final: true}, TurnEnd: true},
+		})
+		if err != nil || reply != "done" {
+			t.Fatalf("Execute = (%q, %v), want done", reply, err)
+		}
+		if len(callbacks) != 1 {
+			t.Fatalf("callbacks = %+v, want one source event and no second aggregate", callbacks)
+		}
+		if !callbacks[0].SourceEventTokenUsage || callbacks[0].Harness != "source-key" || callbacks[0].Input != 11 {
+			t.Fatalf("source callback = %+v", callbacks[0])
+		}
+	})
+	t.Run("pirpc_process_under_aggregate_slot_emits_one_aggregate", func(t *testing.T) {
+		m := newPiRPCMapper("pi-s1", "", true)
+		proc := &pirpcProcess{streamProcess: newStreamProcess(m, pirpcProtocol{}), m: m, epoch: "test"}
+		pushed := false
+		proc.child = &pirpcStubChild{onWrite: func(line []byte) {
+			var req struct {
+				ID string `json:"id"`
+			}
+			if json.Unmarshal(line, &req) == nil && req.ID != "" {
+				proc.answer(req.ID, controlAnswer{ok: true})
+			}
+			if !pushed {
+				pushed = true
+				proc.events <- Event{TokenUsages: []TokenUsageDelta{{Model: "m", Input: 7, Output: 3}}}
+				proc.events <- Event{Live: &wslive.Event{Kind: wslive.KindReply, Text: "done", Final: true}}
+				proc.events <- Event{TurnEnd: true}
+			}
+		}}
+		callbacks, reply, err := run(t, "aggregate-key", LifecyclePolicy{}, proc, nil)
+		if err != nil || reply != "done" {
+			t.Fatalf("Execute = (%q, %v), want done", reply, err)
+		}
+		if len(callbacks) != 1 {
+			t.Fatalf("callbacks = %+v, want one aggregate and no source override", callbacks)
+		}
+		if callbacks[0].SourceEventTokenUsage || callbacks[0].Harness != "aggregate-key" || callbacks[0].Input != 7 || callbacks[0].Output != 3 {
+			t.Fatalf("aggregate callback = %+v", callbacks[0])
+		}
+	})
+}
+
+func usageCostTestFloat(v float64) *float64 { return &v }
+func usageCostTestBool(v bool) *bool        { return &v }
 
 func TestEphemeralPoolTokenUsageMissingModelAndEmptyDeltas(t *testing.T) {
 	t.Parallel()

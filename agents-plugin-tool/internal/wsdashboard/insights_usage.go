@@ -82,6 +82,9 @@ type insightsUsageAgg struct {
 }
 
 func (a *insightsUsageAgg) add(b wsmeta.HarnessTokenUsageBucket, width int64) {
+	// InsightsUsage is deliberately estimate-only: daily rows already drop
+	// attribution, and account-wide reads pass whole live buckets.
+	b.Attribution = wsmeta.CostAttribution{}
 	a.agg.add(b)
 	if a.count == 0 || b.BucketStart < a.first {
 		a.first = b.BucketStart
@@ -96,7 +99,7 @@ func (a *insightsUsageAgg) view(scope string, since int64) InsightsUsage {
 		return v
 	}
 	v.Available = true
-	t := a.agg.totals
+	t := a.agg.totals()
 	v.Input = insightsPtr(t.Input)
 	v.Output = insightsPtr(t.Output)
 	v.CacheRead = insightsPtr(t.CacheRead)

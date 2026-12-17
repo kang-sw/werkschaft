@@ -11,7 +11,7 @@ import { resolveModelScope } from "./node_modules/@earendil-works/pi-coding-agen
 import { runRpcMode } from "./node_modules/@earendil-works/pi-coding-agent/dist/modes/rpc/rpc-mode.js";
 import { createBridge, observeProviderErrors } from "./pirpc_bridge.mjs";
 import login from "./pi_login_bridge.mjs";
-import { SessionModels, openRouterTarget } from "./model-metadata.mjs";
+import { SessionModels, openRouterTarget, stampUsageEvent } from "./model-metadata.mjs";
 import { CompactionPolicy } from "./compaction-policy.mjs";
 
 export class SessionNotFound extends Error {}
@@ -147,7 +147,10 @@ export async function bindSession(runtime, channel, control) {
   };
   const { handleInputLine, busy } = await runRpcMode(runtime, {
     dialogs: channel.dialogs, close: channel.close,
-    send: event => channel.send(control ? control.models.filterUsage(event) : event),
+    send: event => {
+      const stamped = stampUsageEvent(event);
+      channel.send(control ? control.models.filterUsage(stamped) : stamped);
+    },
   });
   channel.session.input = async command => {
     const { type, id } = command;

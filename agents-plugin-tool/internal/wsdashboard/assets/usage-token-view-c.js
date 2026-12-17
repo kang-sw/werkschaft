@@ -167,7 +167,7 @@
             !Number.isFinite(totals.pricedTokens) || !Number.isFinite(totals.unpricedTokens) ||
             totals.pricedTokens + totals.unpricedTokens !== tmSumTotals(totals)) return "unavailable";
         if (!totals.unpricedTokens) return "full";
-        return totals.pricedTokens ? "partial" : "unpriced";
+        return tmHasPrice(totals) ? "partial" : "unpriced";
       }
 
       function validProjection(result) {
@@ -199,17 +199,10 @@
           return harness ? cell.harnesses[harness] || emptyTokenTotals : cell.totals;
         }
 
-        // Use the same USD precision as Telemetry. Known free and covered
-        // zero hours have a real $0 value. No price is a separate state.
-        function currency(digits) {
-          return new Intl.NumberFormat(locale(), { style: "currency", currency: "USD",
-            currencyDisplay: "narrowSymbol", maximumFractionDigits: digits });
-        }
-        var usd = currency(2), exactUSD = currency(12);
+        var formatUSD = tmCostFormatter();
         function priceText(totals, state) {
           if (state === "unavailable" || state === "unpriced") return "USD —";
-          var value = totals.pricedUSD;
-          return value > 0 && value < 0.01 ? "<" + usd.format(0.01) : usd.format(value);
+          return formatUSD(totals.pricedUSD, false);
         }
         function coverage(totals, state) {
           if (state === "unavailable") return tmDTr("unavailable");
@@ -224,8 +217,8 @@
           var state = priceState(totals, pricing);
           node.setAttribute("data-state", state);
           node.textContent = priceLabel(totals, state);
-          var estimate = state === "full" || state === "partial" ? exactUSD.format(totals.pricedUSD) : "USD —";
-          node.title = tmDTr("estimate") + " " + estimate + " · " + coverage(totals, state);
+          var combined = state === "full" || state === "partial" ? formatUSD(totals.pricedUSD, true) : "USD —";
+          node.title = tmDTr("combined") + " " + combined + " · " + coverage(totals, state);
         }
 
         var pinTarget = pinnedSlot || host;
@@ -332,7 +325,7 @@
             var nodes = cardNodes.get(row.def.id);
             var week = tmRolling(row.usage, "7d");
             var hit = tmCacheHitPercent(week.totals);
-            var used = projection ? row.usage.hourly && row.usage.hourly.length : tmSumTotals(tmRolling(row.usage, "35d").totals);
+            var used = projection ? row.usage.hourly && row.usage.hourly.length : tmHasUsage(tmRolling(row.usage, "35d").totals);
             toggleCls(nodes.card, "is-zero", !used);
             toggleCls(nodes.pill, "is-positive", hit !== null);
             nodes.pill.textContent = tr("savings", tmPercent(hit, 0));
@@ -370,7 +363,7 @@
             }) : [];
             if (totals) {
               var state = priceState(totals, projection && projection.pricing);
-              rows.push({ l: tmDTr("estimate"), v: priceLabel(totals, state) });
+              rows.push({ l: tmDTr("combined"), v: priceLabel(totals, state) });
               if (state !== "unavailable" && tmSumTotals(totals)) {
                 rows.push({ l: tmDTr("coverage"), v: tmPercent(Math.floor(totals.pricedTokens / tmSumTotals(totals) * 1000) / 10, 1) });
               }
@@ -414,7 +407,7 @@
           var peak = peakHour === null ? null : totalsAt(pinnedDay, peakHour);
           pinPeak.textContent = !peak ? "" : tr("peak", hourText(peakHour), cost ?
             priceLabel(peak, priceState(peak, projection.pricing)) : formatMatrixTokens(peakValue));
-          pinPeak.title = !peak ? "" : cost ? exactUSD.format(peakValue) : tmExactTitle(peakValue);
+          pinPeak.title = !peak ? "" : cost ? formatUSD(peakValue, true) : tmExactTitle(peakValue);
         }
         function markColumn(index, on) {
           toggleCls(columns[index], "is-pinned", on);
@@ -478,7 +471,7 @@
               else if (getAttr(cell, "data-current")) cell.removeAttribute("data-current");
               if (isCurrent && value === null) value = 0;
               var state = value === null ? "uncovered" : value === 0 ? "zero" : "used";
-              if (cost && totals && totals.unpricedTokens) state = totals.pricedTokens ? "partial" : "unpriced";
+              if (cost && totals && totals.unpricedTokens) state = tmHasPrice(totals) ? "partial" : "unpriced";
               if (getAttr(cell, "data-state") !== state) cell.setAttribute("data-state", state);
               var intensity = value > 0 ? Math.max(16, Math.round(Math.sqrt(value / max) * 100)) : 0;
               toggleCls(cell, "is-peak", intensity >= 95);

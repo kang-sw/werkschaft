@@ -216,6 +216,47 @@ func (m *pirpcMapper) matchesUsage(provider, model string) bool {
 	return m.provider == "openrouter" && (provider == "" || provider == m.provider) && (model == "" || model == m.model)
 }
 
+// messageUsageCost projects one wire usage report onto the live status badge.
+// A valid provider-actual total (including an explicit zero) is used alone and
+// wins before the active-rate gate, so provisional/unknown metadata cannot drop
+// it. Without provider provenance, a present total on metadata-less status is
+// a Pi estimate, while metadata without trusted rates retains the existing
+// unverified pricing guard instead of estimating from active rates.
+func (m *pirpcMapper) messageUsageCost(u *pirpcUsage) *wslive.UsageCost {
+	if u == nil {
+		return nil
+	}
+	providerActual := u.Cost != nil && u.Cost.TotalFromProvider != nil && *u.Cost.TotalFromProvider
+	totalPresent := u.Cost != nil && u.Cost.Total != nil
+	var total float64
+	if totalPresent {
+		total = *u.Cost.Total
+	}
+	validTotal := totalPresent && !math.IsNaN(total) && !math.IsInf(total, 0) && total >= 0
+	if providerActual {
+		if !validTotal {
+			return nil
+		}
+		return &wslive.UsageCost{USD: total}
+	}
+	if m.metadata != nil {
+		c := m.metadata.Cost
+		if c == nil {
+			return nil
+		}
+		estimate := (float64(u.Input)*c.Input + float64(u.Output)*c.Output +
+			float64(u.CacheRead)*c.CacheRead + float64(u.CacheWrite)*c.CacheWrite) / 1e6
+		if estimate <= 0 || math.IsNaN(estimate) || math.IsInf(estimate, 0) {
+			return nil
+		}
+		return &wslive.UsageCost{USD: estimate, Estimate: true}
+	}
+	if !validTotal {
+		return nil
+	}
+	return &wslive.UsageCost{USD: total, Estimate: true}
+}
+
 func (m *pirpcMapper) usageCost(input, output, read, write int64, total float64, authoritative bool) *wslive.UsageCost {
 	estimate := false
 	if m.metadata != nil {

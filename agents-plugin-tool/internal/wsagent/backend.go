@@ -21,6 +21,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmeta"
 )
 
 // Backend starts one harness's headless process. A backend owns the
@@ -699,6 +700,9 @@ type Event struct {
 // TokenUsageDelta carries one normalized per-turn or per-message token usage
 // delta from any harness. Input is always raw non-cached input tokens (>= 0).
 type TokenUsageDelta struct {
+	Provider    string
+	EventKind   string
+	Cost        wsmeta.ReportedCost
 	ProjectRoot string
 	At          time.Time
 	Harness     string
@@ -709,9 +713,20 @@ type TokenUsageDelta struct {
 	CacheRead   int64
 	CacheWrite  int64
 
+	// SourceEventTokenUsage is the resolved registration policy for this
+	// delivery. The runner and ephemeral pool overwrite it from registration
+	// before forwarding; a mapper never decides the dashboard admission path.
+	SourceEventTokenUsage bool
+
 	// Session identity, filled by the runner at live emission (conv.emitTokenUsages);
 	// empty for deltas that never pass through a runner conversation.
-	EventID     string // "<replyID>:<holderID>:<seq>:<index>" for Seq > 0 (replay-stable), else "<replyID>:d:<atMs>:<process-local counter>"
+	// EventID is the replay-stable source identity. Pi hashes its event kind,
+	// provider, and responseId (or SDK wsUsageID), falling back to
+	// "<replyID>:<holderID>:<seq>:<index>" for seq > 0 and staying empty for an
+	// unstamped seq-0 legacy replay. Other harnesses use
+	// "<replyID>:<holderID>:<seq>:<index>" for Seq > 0, else
+	// "<replyID>:d:<atMs>:<process-local counter>".
+	EventID     string
 	ReplyID     string // conversation that consumed the tokens
 	RootReplyID string // top-level ancestor of ReplyID (ReplyID itself when top-level)
 	AgentID     string // agent identity within ReplyID; equals ReplyID for runner conversations
@@ -731,6 +746,8 @@ func normalizeTokenUsageDelta(d TokenUsageDelta) (TokenUsageDelta, bool) {
 	if d.CacheWrite < 0 {
 		d.CacheWrite = 0
 	}
+	d.Provider = strings.TrimSpace(d.Provider)
+	d.EventKind = strings.TrimSpace(d.EventKind)
 	d.Harness = strings.TrimSpace(d.Harness)
 	d.AccountKey = strings.TrimSpace(d.AccountKey)
 	d.Model = strings.TrimSpace(d.Model)
@@ -739,10 +756,17 @@ func normalizeTokenUsageDelta(d TokenUsageDelta) (TokenUsageDelta, bool) {
 	d.RootReplyID = strings.TrimSpace(d.RootReplyID)
 	d.AgentID = strings.TrimSpace(d.AgentID)
 	d.ParentID = strings.TrimSpace(d.ParentID)
-	if d.Input == 0 && d.Output == 0 && d.CacheRead == 0 && d.CacheWrite == 0 {
+	if d.Input == 0 && d.Output == 0 && d.CacheRead == 0 && d.CacheWrite == 0 && !hasReportedCost(d.Cost) {
 		return TokenUsageDelta{}, false
 	}
 	return d, true
+}
+
+// hasReportedCost distinguishes a cost-bearing observation (including an
+// explicit zero total) from one that reported no cost fields at all.
+func hasReportedCost(c wsmeta.ReportedCost) bool {
+	return c.Total != nil || c.Input != nil || c.Output != nil || c.CacheRead != nil ||
+		c.CacheWrite != nil || c.TotalFromProvider != nil
 }
 
 // SteerAnswer is how the harness answered a steer command: Refusal is

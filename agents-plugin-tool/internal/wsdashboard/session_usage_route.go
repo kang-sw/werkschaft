@@ -244,14 +244,16 @@ func (s *planUsageStore) memorySessionUsageRowsLocked() []wsmeta.SessionTokenUsa
 			cur.CacheReadTokens -= b.CacheReadTokens
 			cur.CacheWriteTokens -= b.CacheWriteTokens
 			cur.Turns -= b.Turns
+			cur.Attribution = subCostAttribution(cur.Attribution, b.Attribution)
 			remaining[k] = cur
 		}
 		for k, b := range remaining {
-			if b.InputTokens == 0 && b.OutputTokens == 0 && b.CacheReadTokens == 0 && b.CacheWriteTokens == 0 && b.Turns == 0 {
+			if b.InputTokens == 0 && b.OutputTokens == 0 && b.CacheReadTokens == 0 && b.CacheWriteTokens == 0 && b.Turns == 0 && costAttributionEmpty(b.Attribution) {
 				continue
 			}
 			t := e.identity
 			t.EventID = wsmeta.SessionTokenUsageCarryEventID(id, k.Harness, k.AccountKey, k.Model)
+			t.Attribution = b.Attribution
 			t.Harness = k.Harness
 			t.AccountKey = k.AccountKey
 			t.Model = k.Model
@@ -306,7 +308,7 @@ func buildSessionUsagePayload(id string, rows []wsmeta.SessionTokenUsageTurn, de
 			hourly[offset].add(b)
 		}
 	}
-	out.Self = sessionUsageSelf{selfAll.totals, selfRolling.totals}
+	out.Self = sessionUsageSelf{selfAll.totals(), selfRolling.totals()}
 	out.TreeMatrix.ActiveSessionsAll = len(allSessions)
 	for key, set := range windowSessions {
 		out.TreeMatrix.ActiveSessionsRolling[key] = len(set)
@@ -317,7 +319,7 @@ func buildSessionUsagePayload(id string, rows []wsmeta.SessionTokenUsageTurn, de
 		for _, t := range turns {
 			all.add(sessionTurnBucket(t))
 		}
-		hv.TotalsAll = all.totals
+		hv.TotalsAll = all.totals()
 		hv.ModelsAll = all.sortedModels()
 		for _, w := range sessionUsageWindows {
 			agg := newTokenMatrixModelAgg(catalog)
@@ -329,7 +331,7 @@ func buildSessionUsagePayload(id string, rows []wsmeta.SessionTokenUsageTurn, de
 					sessions[t.ReplyID] = true
 				}
 			}
-			hv.Rolling[w.key] = sessionUsageRolling{start, now, agg.totals, agg.sortedModels(), len(sessions)}
+			hv.Rolling[w.key] = sessionUsageRolling{start, now, agg.totals(), agg.sortedModels(), len(sessions)}
 		}
 		out.TreeMatrix.Harnesses[h] = hv
 	}
