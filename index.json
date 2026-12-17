@@ -421,7 +421,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-17T06:45:00Z",
         "impl": {
           "branch": "impl/develop/feed-bleep-issue"
@@ -516,19 +516,6 @@
         "touched_at": "2026-12-17T08:09:02Z",
         "impl": {
           "branch": "impl/develop/decoy-wiry-clump"
-        }
-      }
-    },
-    "261217-bug-session-swap-detached-docframe-and-observer-retention": {
-      "registered_at": "2026-12-17T05:51:31Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-17T06:35:08Z",
-        "impl": {
-          "branch": "impl/develop/book-polo-mango"
         }
       }
     },
