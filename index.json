@@ -434,19 +434,6 @@
         }
       }
     },
-    "261216-feat-pirpc-output-degeneration-circuit-breaker": {
-      "registered_at": "2026-12-16T14:04:38Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-17T13:50:41Z",
-        "impl": {
-          "branch": "impl/develop/lens-theme-turf"
-        }
-      }
-    },
     "261216-feat-wsagent-non-lead-parent-idle-process-sleep": {
       "registered_at": "2026-12-16T11:09:04Z"
     },
@@ -525,6 +512,9 @@
     },
     "261217-feat-werkschaft-harness-disable-toggle": {
       "registered_at": "2026-12-17T03:09:04Z"
+    },
+    "261218-bug-sweep-board-parity-and-shutdown-usage-flush": {
+      "registered_at": "2026-12-17T19:46:59Z"
     }
   }
 }
