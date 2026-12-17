@@ -61,10 +61,11 @@ type lockControllerOptions struct {
 // deriving it from the payload timer. A committed admission is returned raw:
 // cancellation racing a successful handoff never rewrites the result.
 func (o lockControllerOptions) admit(ctx context.Context, d wslock.Anchor, p wslock.StartGatePayload) error {
-	admitCtx, cancel := context.WithTimeout(ctx, lockAdmitTimeout)
+	admitContext := context.WithTimeout
 	if o.admitContext != nil {
-		admitCtx, cancel = o.admitContext(ctx, lockAdmitTimeout)
+		admitContext = o.admitContext
 	}
+	admitCtx, cancel := admitContext(ctx, lockAdmitTimeout)
 	defer cancel()
 	return d.Admit(admitCtx, p)
 }
