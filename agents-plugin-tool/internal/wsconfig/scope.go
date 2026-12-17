@@ -206,6 +206,9 @@ const (
 	// integer; global-only. Builtin default: 15.
 	ItemAgentChildWaitingDays = "agent.child_waiting_days"
 
+	// ItemAgentDisabledHarnesses lists machine-wide exclusions from new work.
+	ItemAgentDisabledHarnesses = "agent.disabled_harnesses"
+
 	// ItemAgentKeepAwakeDuringTurns makes the dashboard daemon hold one
 	// idle-system-sleep assertion while any hosted lead or spawned agent turn
 	// runs. Values: "true" or "false" (builtin default: false). Global-only:
@@ -395,6 +398,7 @@ func init() {
 	RegisterGlobalOnly(ItemAgentChildWaitingDays)
 	RegisterGlobalOnly(ItemAgentTiny)
 	RegisterGlobalOnly(ItemAgentUserMessagePreRouter)
+	RegisterGlobalOnly(ItemAgentDisabledHarnesses)
 	RegisterGlobalOnly(ItemAgentKeepAwakeDuringTurns)
 	// The tier routing manual knobs are a cross-project habit like
 	// workflow.lang, so a write naming no scope lands in global; they still
