@@ -5,6 +5,8 @@ import { createContext, Script } from "node:vm";
 import { mount } from "./rail-session-migrate.ts";
 import type { MigrateOpenDetail } from "./rail-session-migrate.ts";
 import { PREVIEW_ROUTE } from "./rail-session-migrate-model.ts";
+import { planLabelPlacement } from "./rail-label-folders.ts";
+import type { LabelEffect, LabelLayoutOp, LabelRow, LabelSource } from "./rail-label-folders.ts";
 
 function asset(filename: string) {
   return new Script(readFileSync(new URL("../../../internal/wsdashboard/assets/" + filename, import.meta.url), "utf8"), { filename });
@@ -97,8 +99,63 @@ function mk(tag: string, className = "", textContent = "") {
 
 type Row = "lead" | "child" | "CLI" | "retired" | "archived" | "deleted" | "remote";
 
+type DragZone = {
+  zone?: "before" | "after";
+  ref?: string;
+  op?: LabelLayoutOp;
+  refusal?: string;
+  noop?: boolean;
+  transfer?: LabelEffect;
+};
+
+// Minimal WsLabelFolders bridge: each gesture plans on the fixture rows with
+// the production planner instead of hardcoding a successful drop.
+function labelBridge() {
+  return {
+    drag(item: Element, box: Element | null) {
+      if (!box) return undefined;
+      const rows: LabelRow[] = box.children
+        .filter((row) => row.classList.contains("rs") && !row.classList.contains("ended") && !row.classList.contains("archived"))
+        .map((row) => ({
+          rid: row.getAttribute("data-rid") ?? "",
+          label: row.querySelector(".drren")?.getAttribute("data-label") ?? "",
+        }));
+      const rid = item.getAttribute("data-rid") ?? "";
+      const label = item.querySelector(".drren")?.getAttribute("data-label") ?? "";
+      const owner = item.parentNode;
+      const source: LabelSource = owner && owner.classList.contains("rkids")
+        ? { kind: "child", rid, label, parentRid: owner.getAttribute("data-parent") ?? "" }
+        : { kind: "top", rid, label };
+      function place(over: Element | string, after = false): DragZone {
+        if (typeof over !== "string") return { refusal: "hidden-target" };
+        const plan = planLabelPlacement(rows, source, { kind: "row", rid: over, after });
+        if (!plan.allowed) return { refusal: plan.reason };
+        if (plan.noop) return { noop: true };
+        const effect: LabelEffect = {
+          source: plan.source, destination: plan.destination, destinationPath: plan.destinationPath,
+          label: plan.label, op: plan.op,
+        };
+        const zone: DragZone = { transfer: effect };
+        if (plan.op) {
+          zone.zone = plan.op.after ? "after" : "before";
+          zone.ref = plan.op.after ?? plan.op.before;
+          zone.op = plan.op;
+        }
+        return zone;
+      }
+      return {
+        place,
+        mountRoot() { return undefined; },
+        stale() { return ""; },
+        dispose() {},
+      };
+    },
+  };
+}
+
 function harness(kind: Row = "lead") {
   const win = mk("window");
+  Object.assign(win, { WsLabelFolders: labelBridge() });
   const body = mk("body");
   const root = body.add("dashboard", { "data-can-control": "1" });
   if (kind !== "remote") root.setAttribute("data-sysopen", "1");
@@ -107,6 +164,7 @@ function harness(kind: Row = "lead") {
   const list = src.add("rwt", { "data-g": "/alpha/main" }).add("rsessions");
   const parent = kind === "child" ? list.add("rkids", { "data-parent": "parent" }) : list;
   const row = parent.add("rs", { "data-rid": "lead-a" });
+  row.add("drren", { "data-label": "Lead A" });
   if (kind === "archived") row.classList.add("archived");
   if (kind === "deleted") row.classList.add("ended");
   const link = row.add("rl");
@@ -117,6 +175,7 @@ function harness(kind: Row = "lead") {
   const opens: MigrateOpenDetail[] = [];
   const requests: string[] = [];
   const layouts: object[] = [];
+  const drops: Array<{ item: Element; request: LabelEffect }> = [];
   const api = mount(doc as unknown as Document, {
     t: (key) => key,
     fetch: async (url) => {
@@ -143,6 +202,7 @@ function harness(kind: Row = "lead") {
     railPopClose() { if (ctx.rp.P) ctx.rp.P.el.hidden = true; ctx.rp = {}; },
     railPopPlace() {}, railPopRootState() {}, railOpen() {}, railMarks() {}, railRelease() {}, layoutImport() {},
     layoutSave: (op: object) => layouts.push(op),
+    railLabelDrop: (item: Element, request: LabelEffect) => drops.push({ item, request }),
     railPost: (url: string) => requests.push(url),
     setTimeout(fn: () => void, ms: number) {
       assert.equal(ms, 0, "only immediate drag cleanup is scheduled");
@@ -194,7 +254,7 @@ function harness(kind: Row = "lead") {
     assert.deepEqual(layouts, []);
     api?.close();
   }
-  return { src, dest, list, menu, drag, release, checkOpen, opens, layouts, requests };
+  return { src, dest, list, menu, drag, release, checkOpen, opens, layouts, requests, drops };
 }
 
 for (const mode of ["move", "clone"] as const) {
@@ -256,12 +316,23 @@ for (const admission of ["pending", "rejected"]) {
   });
 }
 
-test("a same-group reorder reaches layoutSave without opening migration", () => {
+test("a same-group reorder reaches railLabelDrop through the planner without opening migration", () => {
   const h = harness();
-  h.drag(h.list.add("rs", { "data-rid": "lead-b" }));
+  const target = h.list.add("rs", { "data-rid": "lead-b" });
+  target.add("drren", { "data-label": "Lead B" });
+  h.drag(target);
   h.release();
   assert.deepEqual(h.opens, []);
   assert.deepEqual(h.requests, []);
-  assert.equal(h.layouts.length, 1);
-  assert.deepEqual({ ...h.layouts[0] }, { op: "move", rid: "lead-a", after: "lead-b" });
+  assert.deepEqual(h.layouts, []);
+  assert.equal(h.drops.length, 1);
+  const [drop] = h.drops;
+  assert.ok(drop);
+  assert.equal(drop.item.getAttribute("data-rid"), "lead-a");
+  assert.deepEqual({ ...drop.request.source }, { kind: "top", rid: "lead-a", label: "Lead A" });
+  assert.deepEqual({ ...drop.request.op }, { op: "move", rid: "lead-a", after: "lead-b" });
+  assert.equal(drop.request.label, "Lead A");
+  assert.equal(drop.request.label, drop.request.source.label);
+  assert.equal(drop.request.destination, "row");
+  assert.equal(drop.request.destinationPath, "");
 });
