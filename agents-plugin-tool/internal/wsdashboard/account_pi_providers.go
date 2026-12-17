@@ -101,7 +101,9 @@ func piSlotSnapshotWithNames(snap wscred.PiSlotSnapshot) wscred.PiSlotSnapshot {
 }
 
 // snapshot loads one slot's provider list and literal OpenRouter fingerprint
-// once per cache generation. Unreadable files are not cached.
+// once per cache generation. Unreadable files are not cached, and a miss whose
+// generation changes while reading is discarded instead of resurrecting an
+// invalidated credential.
 func (c *piSlotProvidersCache) snapshot(dir string) (wscred.PiSlotSnapshot, bool) {
 	if dir == "" {
 		return wscred.PiSlotSnapshot{}, false
@@ -109,6 +111,7 @@ func (c *piSlotProvidersCache) snapshot(dir string) (wscred.PiSlotSnapshot, bool
 	k := c.key(dir)
 	c.mu.Lock()
 	snap, ok := c.m[k]
+	epoch := c.epoch
 	c.mu.Unlock()
 	if ok {
 		return snap, true
@@ -120,18 +123,16 @@ func (c *piSlotProvidersCache) snapshot(dir string) (wscred.PiSlotSnapshot, bool
 	snap = piSlotSnapshotWithNames(raw)
 	c.mu.Lock()
 	c.reads++
+	if c.epoch != epoch {
+		c.mu.Unlock()
+		return wscred.PiSlotSnapshot{}, false
+	}
 	if c.m == nil || len(c.m) >= piSlotProvidersCacheMax {
 		c.m = map[string]wscred.PiSlotSnapshot{}
 	}
 	c.m[k] = snap
 	c.mu.Unlock()
 	return snap, true
-}
-
-// peek returns a cached snapshot without touching disk.
-func (c *piSlotProvidersCache) peek(dir string) (wscred.PiSlotSnapshot, bool) {
-	snap, ok, _ := c.peekWithEpoch(dir)
-	return snap, ok
 }
 
 // peekWithEpoch returns a cached snapshot together with the cache generation it
@@ -147,18 +148,24 @@ func (c *piSlotProvidersCache) peekWithEpoch(dir string) (wscred.PiSlotSnapshot,
 	return snap, ok, epoch
 }
 
-// prime stores an already-read fresh snapshot without a disk read.
-func (c *piSlotProvidersCache) prime(dir string, snap wscred.PiSlotSnapshot) {
+// primeAtEpoch stores an already-read fresh snapshot only when the cache
+// generation is still the one the snapshot was read under. A concurrent
+// invalidation discards the stale snapshot instead of resurrecting it.
+func (c *piSlotProvidersCache) primeAtEpoch(dir string, snap wscred.PiSlotSnapshot, epoch uint64) bool {
 	if dir == "" {
-		return
+		return false
 	}
 	snap = piSlotSnapshotWithNames(snap)
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.epoch != epoch {
+		return false
+	}
 	if c.m == nil || len(c.m) >= piSlotProvidersCacheMax {
 		c.m = map[string]wscred.PiSlotSnapshot{}
 	}
 	c.m[c.key(dir)] = snap
-	c.mu.Unlock()
+	return true
 }
 
 // get returns a copy of the slot's stored providers (with catalog display names).

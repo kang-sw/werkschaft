@@ -1081,12 +1081,13 @@ func (d *Daemon) handlePlanUsage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	includeHistory := r.URL.Query().Get("history") == "1"
+	refresh := false
 	if d.planUsage != nil {
 		// Cross-origin pages cannot set the custom header without a CORS preflight, which the daemon does not grant.
-		refresh := r.URL.Query().Get("refresh") == "1" && (r.Header.Get("Sec-Fetch-Site") == "same-origin" || sameOrigin(r) || r.Header.Get("X-WS-Usage-Refresh") == "1")
+		refresh = r.URL.Query().Get("refresh") == "1" && (r.Header.Get("Sec-Fetch-Site") == "same-origin" || sameOrigin(r) || r.Header.Get("X-WS-Usage-Refresh") == "1")
 		d.planUsage.refresh(r.Context(), refresh)
 	}
-	_ = json.NewEncoder(w).Encode(d.buildPlanUsagePayload(includeHistory))
+	_ = json.NewEncoder(w).Encode(d.buildPlanUsagePayloadWithRefresh(includeHistory, refresh))
 }
 
 type claudeUsagePushKey struct {
@@ -1172,14 +1173,30 @@ func (d *Daemon) pushClaudeFromSession(session Session, now time.Time) {
 
 // Retained name check: codex_reset_credits is the existing response member read by the usage page.
 func (d *Daemon) buildPlanUsagePayload(includeHistory bool) map[string]any {
+	return d.buildPlanUsagePayloadWithRefresh(includeHistory, false)
+}
+
+func (d *Daemon) activePiOpenRouterSlot() string {
+	if d != nil && d.accountSlots != nil {
+		if active, _ := d.accountSlots.ActiveSlotState(piRPCHarnessName); active != "" {
+			return wscred.NormalizeAccountSlotID(active)
+		}
+	}
+	if d != nil && d.planUsage != nil {
+		return d.planUsage.activePiOpenRouterSlot()
+	}
+	return wscred.DefaultAccountSlotID
+}
+
+func (d *Daemon) buildPlanUsagePayloadWithRefresh(includeHistory bool, refreshPi bool) map[string]any {
 	if d.planUsage == nil {
-		body := map[string]any{"entries": []planUsageEntry{}, "warnPercent": bandWarnPercent, "critPercent": bandCritPercent, "openRouterSlots": []openRouterKeySlot{}}
+		body := map[string]any{"entries": []planUsageEntry{}, "warnPercent": bandWarnPercent, "critPercent": bandCritPercent}
 		if includeHistory {
 			body["history"] = d.planUsage.history(time.Now().UnixMilli())
 		}
 		return body
 	}
-	d.refreshPiOpenRouter()
+	d.refreshPiOpenRouterWithRefresh(refreshPi)
 	if d.index != nil {
 		now := d.snapshotClock()
 		sessions := d.index.Sessions()
@@ -1225,11 +1242,14 @@ func (d *Daemon) buildPlanUsagePayload(includeHistory bool) map[string]any {
 	if includeHistory && snapshot.now > 0 {
 		nowMs = snapshot.now
 	}
-	slots, unattributed := d.planUsage.openRouterRailProjection(nowMs, includeHistory)
-	if slots == nil {
-		slots = []openRouterKeySlot{}
+	activePiSlot := d.activePiOpenRouterSlot()
+	slots, unattributed, keyed := d.planUsage.openRouterRailProjectionForActive(nowMs, includeHistory, activePiSlot)
+	if keyed || unattributed != nil {
+		if slots == nil {
+			slots = []openRouterKeySlot{}
+		}
+		body["openRouterSlots"] = slots
 	}
-	body["openRouterSlots"] = slots
 	if unattributed != nil {
 		body["openRouterUnattributed"] = *unattributed
 	}

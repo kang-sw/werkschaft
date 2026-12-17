@@ -41,6 +41,7 @@ type openRouterPiProbeStore interface {
 
 type openRouterSlotCredentials struct {
 	keyed      bool
+	resolved   bool
 	configured bool
 	masked     string
 	rejected   bool
@@ -90,7 +91,6 @@ type openRouterKeyedState struct {
 	keys           map[string]*openRouterKeyState
 	balances       map[string]map[int64]wsmeta.OpenRouterBalanceBucket
 	slots          map[string]piOpenRouterSlotInfo
-	activePiSlot   string
 	sharedFP       string
 	sharedGen      uint64
 	sharedConfig   bool
@@ -98,7 +98,9 @@ type openRouterKeyedState struct {
 	sharedMasked   string
 	discoveryEpoch uint64
 	lastDiscovery  time.Time
+	discoveryForce bool
 	discover       func() piOpenRouterDiscovery
+	store          any
 	workerStarted  bool
 	workerWake     chan struct{}
 	workerStop     chan struct{}
@@ -169,19 +171,28 @@ func (s *planUsageStore) loadOpenRouterKeyedBalancesLocked(snap *wsmeta.Snapshot
 	}
 }
 
-func (s *planUsageStore) openRouterFingerprintStore() (openRouterFingerprintStore, bool) {
-	if s == nil || s.credentials == nil {
-		return nil, false
+func (s *planUsageStore) credentialStoreAny() any {
+	if s == nil {
+		return nil
 	}
-	store, ok := s.credentials.(openRouterFingerprintStore)
+	if s.credentials != nil {
+		return s.credentials
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.openRouterKeyed != nil {
+		return s.openRouterKeyed.store
+	}
+	return nil
+}
+
+func (s *planUsageStore) openRouterFingerprintStore() (openRouterFingerprintStore, bool) {
+	store, ok := s.credentialStoreAny().(openRouterFingerprintStore)
 	return store, ok
 }
 
 func (s *planUsageStore) openRouterPiProbeStore() (openRouterPiProbeStore, bool) {
-	if s == nil || s.credentials == nil {
-		return nil, false
-	}
-	store, ok := s.credentials.(openRouterPiProbeStore)
+	store, ok := s.credentialStoreAny().(openRouterPiProbeStore)
 	return store, ok
 }
 
@@ -211,6 +222,67 @@ func clearOpenRouterKeyStateLocked(st *openRouterKeyState) {
 	st.lastErr = nil
 	st.prevCredits = 0
 	st.hasPrevCred = false
+}
+
+// pruneOpenRouterKeyedBalancesLocked removes expired balance buckets across
+// every retained key fingerprint, drops empty maps, and bounds the number of
+// retained fingerprint maps while preserving the active shared/slot keys.
+func pruneOpenRouterKeyedBalancesLocked(k *openRouterKeyedState, pruneBefore int64) {
+	if k == nil || len(k.balances) == 0 {
+		return
+	}
+	if pruneBefore > 0 {
+		for fp, buckets := range k.balances {
+			for bs := range buckets {
+				if bs < pruneBefore {
+					delete(buckets, bs)
+				}
+			}
+			if len(buckets) == 0 {
+				delete(k.balances, fp)
+			}
+		}
+	}
+	if len(k.balances) <= openRouterKeyStateCap {
+		return
+	}
+	protected := map[string]bool{}
+	if k.sharedFP != "" {
+		protected[k.sharedFP] = true
+	}
+	for _, info := range k.slots {
+		if info.fingerprint != "" {
+			protected[info.fingerprint] = true
+		}
+	}
+	type balanceCandidate struct {
+		fp     string
+		latest int64
+	}
+	candidates := make([]balanceCandidate, 0, len(k.balances))
+	for fp, buckets := range k.balances {
+		if protected[fp] {
+			continue
+		}
+		var latest int64
+		for bs := range buckets {
+			if bs > latest {
+				latest = bs
+			}
+		}
+		candidates = append(candidates, balanceCandidate{fp: fp, latest: latest})
+	}
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].latest != candidates[j].latest {
+			return candidates[i].latest < candidates[j].latest
+		}
+		return candidates[i].fp < candidates[j].fp
+	})
+	remove := len(k.balances) - openRouterKeyStateCap
+	for i := 0; i < len(candidates) && remove > 0; i++ {
+		delete(k.balances, candidates[i].fp)
+		remove--
+	}
 }
 
 func (s *planUsageStore) resetOpenRouterKeyedSharedForEntryLocked(gen uint64) {
@@ -255,32 +327,42 @@ func (s *planUsageStore) syncOpenRouterSharedLocked(c openRouterSlotCredentials)
 	}
 }
 
-func (s *planUsageStore) readOpenRouterSlotCredentials() openRouterSlotCredentials {
+func readOpenRouterSharedCredentials(store any) openRouterSlotCredentials {
 	var c openRouterSlotCredentials
-	if s == nil || s.credentials == nil {
+	if store == nil {
 		return c
 	}
-	store, ok := s.credentials.(openRouterMetaStore)
+	meta, ok := store.(openRouterMetaStore)
 	if !ok {
 		return c
 	}
-	fpStore, ok := s.credentials.(openRouterFingerprintStore)
+	fpStore, ok := store.(openRouterFingerprintStore)
 	if !ok {
 		return c
 	}
 	c.keyed = true
 	for i := 0; i < 4; i++ {
-		configured, masked, rejected, gen := store.OpenRouterUsageMeta()
+		configured, masked, rejected, gen := meta.OpenRouterUsageMeta()
 		fp, fpGen := fpStore.OpenRouterUsageFingerprint()
-		c.configured, c.masked, c.rejected = configured, masked, rejected
-		c.fp = fp
-		if gen == fpGen {
-			c.gen = gen
-			return c
+		if gen != fpGen {
+			continue
 		}
-		c.gen = fpGen
+		c.resolved = true
+		c.configured, c.masked, c.rejected = configured, masked, rejected
+		c.fp, c.gen = fp, gen
+		return c
 	}
+	// A continuously changing generation cannot be paired safely; leave the
+	// tuple unresolved so callers never combine meta from one generation with
+	// another generation's fingerprint.
 	return c
+}
+
+func (s *planUsageStore) readOpenRouterSlotCredentials() openRouterSlotCredentials {
+	if s == nil {
+		return openRouterSlotCredentials{}
+	}
+	return readOpenRouterSharedCredentials(s.credentialStoreAny())
 }
 
 func openRouterSlotID(fp string) string {
@@ -396,21 +478,28 @@ func (d *Daemon) piOpenRouterSummaryForFingerprint(fp string, apiKey bool) *wscr
 	return d.planUsage.openRouterSummaryForFingerprint(fp)
 }
 
-func (s *planUsageStore) cachedPiOpenRouterSlot(slotID string, epoch uint64) (piOpenRouterSlotInfo, bool) {
-	if s == nil {
-		return piOpenRouterSlotInfo{}, false
+func (s *planUsageStore) forgetPiOpenRouterSlotLocked(slotID, dir string) {
+	if s == nil || slotID == "" {
+		return
+	}
+	k := s.openRouterKeyed
+	if k == nil {
+		return
+	}
+	info, ok := k.slots[slotID]
+	if !ok || (dir != "" && info.dir != dir) {
+		return
+	}
+	delete(k.slots, slotID)
+}
+
+func (s *planUsageStore) forgetPiOpenRouterSlot(slotID, dir string) {
+	if s == nil || slotID == "" {
+		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	k := s.openRouterKeyed
-	if k == nil {
-		return piOpenRouterSlotInfo{}, false
-	}
-	info, ok := k.slots[slotID]
-	if !ok || info.epoch != epoch {
-		return piOpenRouterSlotInfo{}, false
-	}
-	return info, true
+	s.forgetPiOpenRouterSlotLocked(slotID, dir)
 }
 
 func (s *planUsageStore) notePiOpenRouterSlot(slotID, dir, fp string, apiKey bool, epoch uint64) {
@@ -437,35 +526,6 @@ func (s *planUsageStore) notePiOpenRouterSlot(slotID, dir, fp string, apiKey boo
 	k.slots[slotID] = piOpenRouterSlotInfo{slotID: slotID, dir: dir, fingerprint: fp, apiKey: apiKey, epoch: epoch}
 }
 
-// piOpenRouterSummary returns the RAM-only OpenRouter summary for a Pi slot.
-func (d *Daemon) piOpenRouterSummary(slotID string) *wscred.PiOpenRouterSummary {
-	if d == nil {
-		return nil
-	}
-	slotID = wscred.NormalizeAccountSlotID(slotID)
-	dir, ok := d.piSlotDir(slotID)
-	if !ok {
-		return nil
-	}
-	snap, cached, epoch := piSlotProviders.peekWithEpoch(dir)
-	if cached {
-		apiKey := piSnapshotHasOpenRouterAPIKey(snap)
-		if !apiKey {
-			return nil
-		}
-		return d.piOpenRouterSummaryForFingerprint(snap.Fingerprint, true)
-	}
-	if d.planUsage != nil {
-		if info, ok := d.planUsage.cachedPiOpenRouterSlot(slotID, epoch); ok {
-			if !info.apiKey {
-				return nil
-			}
-			return d.piOpenRouterSummaryForFingerprint(info.fingerprint, true)
-		}
-	}
-	return nil
-}
-
 // recheckPiOpenRouter explicitly re-reads the slot credential, revalidates its
 // identity, and forces one coalesced probe of its OpenRouter API key.
 func (d *Daemon) recheckPiOpenRouter(ctx context.Context, slotID, dir string) (*wscred.PiOpenRouterSummary, error) {
@@ -480,20 +540,40 @@ func (d *Daemon) recheckPiOpenRouter(ctx context.Context, slotID, dir string) (*
 		}
 		dir = resolved
 	}
-	snap, err := wscred.ReadPiSlotSnapshot(dir)
-	if err != nil {
-		return nil, err
-	}
-	if !piSnapshotHasOpenRouterAPIKey(snap) || snap.Fingerprint == "" {
-		return nil, wscred.ErrNotConfigured
-	}
 	storeAny := d.openRouterProbeStoreAny()
+	invalidate := func() {
+		piSlotProviders.invalidate(dir)
+		if d.planUsage != nil {
+			d.planUsage.forgetPiOpenRouterSlot(slotID, dir)
+		}
+	}
+	var snap wscred.PiSlotSnapshot
+	var epoch uint64
+	primed := false
+	for attempt := 0; attempt < 4; attempt++ {
+		epoch = piSlotProviders.currentEpoch()
+		raw, err := wscred.ReadPiSlotSnapshot(dir)
+		if err != nil {
+			invalidate()
+			return nil, err
+		}
+		if !piSnapshotHasOpenRouterAPIKey(raw) || raw.Fingerprint == "" {
+			invalidate()
+			return nil, wscred.ErrNotConfigured
+		}
+		if piSlotProviders.primeAtEpoch(dir, raw, epoch) {
+			snap = raw
+			primed = true
+			break
+		}
+	}
+	if !primed {
+		return nil, wscred.ErrOpenRouterKeyChanged
+	}
 	probeStore, ok := storeAny.(openRouterPiProbeStore)
 	if !ok {
 		return nil, wscred.ErrNotConfigured
 	}
-	piSlotProviders.invalidate(dir)
-	piSlotProviders.prime(dir, snap)
 	if d.planUsage == nil {
 		base := ctx
 		if base == nil {
@@ -503,6 +583,9 @@ func (d *Daemon) recheckPiOpenRouter(ctx context.Context, slotID, dir string) (*
 		defer cancel()
 		usage, perr := probeStore.ProbePiOpenRouterUsage(probeCtx, dir, snap.Fingerprint)
 		summary := openRouterSummaryFromProbe(usage, perr)
+		if perr != nil && !errors.Is(perr, context.Canceled) && !errors.Is(perr, context.DeadlineExceeded) {
+			invalidate()
+		}
 		if errors.Is(perr, wscred.ErrOpenRouterFingerprintMismatch) || errors.Is(perr, wscred.ErrNotConfigured) {
 			return nil, perr
 		}
@@ -510,15 +593,15 @@ func (d *Daemon) recheckPiOpenRouter(ctx context.Context, slotID, dir string) (*
 	}
 	s := d.planUsage
 	s.mu.Lock()
-	if s.credentials == nil {
-		s.credentials = storeAny
-	}
 	if s.closed {
 		s.mu.Unlock()
 		return nil, context.Canceled
 	}
+	k := s.ensureOpenRouterKeyedLocked()
+	if k.store == nil && storeAny != nil {
+		k.store = storeAny
+	}
 	s.mu.Unlock()
-	epoch := piSlotProviders.currentEpoch()
 	s.notePiOpenRouterSlot(slotID, dir, snap.Fingerprint, true, epoch)
 	return s.recheckPiOpenRouterProbe(ctx, snap.Fingerprint, openRouterProbeTarget{dir: dir, slotID: slotID})
 }
@@ -621,21 +704,13 @@ func (s *planUsageStore) scheduleCachedPiOpenRouterLocked(creds openRouterSlotCr
 
 // refreshOpenRouterKeyed handles stores that expose credential fingerprints.
 func (s *planUsageStore) refreshOpenRouterKeyed(store openRouterMetaStore) bool {
-	fpStore, ok := store.(openRouterFingerprintStore)
-	if !ok {
+	if _, ok := store.(openRouterFingerprintStore); !ok {
 		return false
 	}
-	var creds openRouterSlotCredentials
-	creds.keyed = true
-	for i := 0; i < 4; i++ {
-		configured, masked, rejected, gen := store.OpenRouterUsageMeta()
-		fp, fpGen := fpStore.OpenRouterUsageFingerprint()
-		creds.configured, creds.masked, creds.rejected, creds.fp = configured, masked, rejected, fp
-		if gen == fpGen {
-			creds.gen = gen
-			break
-		}
-		creds.gen = fpGen
+	creds := readOpenRouterSharedCredentials(store)
+	if !creds.resolved {
+		// Skip publication while meta/fingerprint generations are racing.
+		return true
 	}
 
 	s.mu.Lock()
@@ -679,6 +754,23 @@ func (s *planUsageStore) refreshOpenRouterKeyed(store openRouterMetaStore) bool 
 	return true
 }
 
+func revalidatePiOpenRouterTarget(fp string, target openRouterProbeTarget) error {
+	if target.dir == "" {
+		return wscred.ErrNotConfigured
+	}
+	got, err := wscred.ReadPiOpenRouterFingerprint(target.dir)
+	if err != nil {
+		return err
+	}
+	if got == "" {
+		return wscred.ErrNotConfigured
+	}
+	if got != fp {
+		return wscred.ErrOpenRouterFingerprintMismatch
+	}
+	return nil
+}
+
 func (s *planUsageStore) recheckPiOpenRouterProbe(ctx context.Context, fp string, target openRouterProbeTarget) (*wscred.PiOpenRouterSummary, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -703,6 +795,13 @@ func (s *planUsageStore) recheckPiOpenRouterProbe(ctx context.Context, fp string
 			return nil, ctx.Err()
 		case <-lifeDone:
 			return nil, context.Canceled
+		}
+		if !target.shared {
+			if verr := revalidatePiOpenRouterTarget(fp, target); verr != nil {
+				piSlotProviders.invalidate(target.dir)
+				s.forgetPiOpenRouterSlot(target.slotID, target.dir)
+				return nil, verr
+			}
 		}
 		s.mu.Lock()
 		summary := clonePiOpenRouterSummary(openRouterKeySummaryLocked(st))
@@ -731,6 +830,17 @@ func (s *planUsageStore) recheckPiOpenRouterProbe(ctx context.Context, fp string
 func (s *planUsageStore) executeOpenRouterProbeWithContext(ctx context.Context, fp string, target openRouterProbeTarget, st *openRouterKeyState, launchSharedGen uint64) {
 	probeCtx, cancel := s.newOpenRouterProbeContext(ctx)
 	defer cancel()
+
+	var sharedStart openRouterSlotCredentials
+	sharedStartCaptured := false
+	if !target.shared {
+		if storeAny := s.credentialStoreAny(); storeAny != nil {
+			if _, ok := storeAny.(openRouterMetaStore); ok {
+				sharedStart = readOpenRouterSharedCredentials(storeAny)
+				sharedStartCaptured = true
+			}
+		}
+	}
 
 	var snap wscred.OpenRouterUsageSnapshot
 	var err error
@@ -798,6 +908,9 @@ func (s *planUsageStore) executeOpenRouterProbeWithContext(ctx context.Context, 
 		}
 		s.mu.Lock()
 		if !s.closed {
+			if !target.shared {
+				s.forgetPiOpenRouterSlotLocked(target.slotID, target.dir)
+			}
 			clearOpenRouterKeyStateLocked(st)
 			st.lastProbe = s.nowTime()
 			st.lastErr = err
@@ -811,8 +924,14 @@ func (s *planUsageStore) executeOpenRouterProbeWithContext(ctx context.Context, 
 		return
 	}
 	if err != nil && errors.Is(err, wscred.ErrNotConfigured) {
+		if !target.shared {
+			piSlotProviders.invalidate(target.dir)
+		}
 		s.mu.Lock()
 		if !s.closed {
+			if !target.shared {
+				s.forgetPiOpenRouterSlotLocked(target.slotID, target.dir)
+			}
 			st.snap = nil
 			st.status = ""
 			st.verification = openRouterVerificationUnverified
@@ -848,9 +967,17 @@ func (s *planUsageStore) executeOpenRouterProbeWithContext(ctx context.Context, 
 
 	// Revalidate the credential identity after the network call before any
 	// state or balance publication.
+	sharedMirrorOK := false
 	if !s.closedOrLifetimeCanceled() && !errors.Is(err, context.Canceled) {
+		storeAny := s.credentialStoreAny()
 		if target.shared {
-			if fpStore, ok := s.openRouterFingerprintStore(); ok {
+			if _, ok := storeAny.(openRouterMetaStore); ok {
+				cur := readOpenRouterSharedCredentials(storeAny)
+				if !cur.resolved || !cur.configured || cur.fp != fp || cur.gen != launchSharedGen {
+					abort(wscred.ErrOpenRouterFingerprintMismatch, true)
+					return
+				}
+			} else if fpStore, ok := storeAny.(openRouterFingerprintStore); ok {
 				curFP, curGen := fpStore.OpenRouterUsageFingerprint()
 				if curGen != launchSharedGen || curFP != fp {
 					abort(wscred.ErrOpenRouterFingerprintMismatch, true)
@@ -859,14 +986,30 @@ func (s *planUsageStore) executeOpenRouterProbeWithContext(ctx context.Context, 
 			}
 		} else if target.dir != "" {
 			got, ferr := wscred.ReadPiOpenRouterFingerprint(target.dir)
-			if ferr != nil || got != fp {
+			if ferr != nil {
 				piSlotProviders.invalidate(target.dir)
-				if ferr != nil {
-					abort(ferr, true)
-				} else {
-					abort(wscred.ErrOpenRouterFingerprintMismatch, true)
-				}
+				s.forgetPiOpenRouterSlot(target.slotID, target.dir)
+				abort(ferr, true)
 				return
+			}
+			if got == "" {
+				piSlotProviders.invalidate(target.dir)
+				s.forgetPiOpenRouterSlot(target.slotID, target.dir)
+				abort(wscred.ErrNotConfigured, true)
+				return
+			}
+			if got != fp {
+				piSlotProviders.invalidate(target.dir)
+				s.forgetPiOpenRouterSlot(target.slotID, target.dir)
+				abort(wscred.ErrOpenRouterFingerprintMismatch, true)
+				return
+			}
+			// A Pi-originated probe may mirror the shared singleton only while
+			// the shared key generation it started against is still current.
+			if sharedStartCaptured {
+				cur := readOpenRouterSharedCredentials(storeAny)
+				sharedMirrorOK = cur.resolved && sharedStart.resolved && cur.configured && !cur.rejected &&
+					cur.fp == fp && cur.fp == sharedStart.fp && cur.gen == sharedStart.gen
 			}
 		}
 	}
@@ -897,6 +1040,9 @@ func (s *planUsageStore) executeOpenRouterProbeWithContext(ctx context.Context, 
 	st.lastProbe = now
 	st.lastErr = nil
 	mirrorShared := k.sharedFP == fp && k.sharedConfig && !k.sharedRejected
+	if mirrorShared && !target.shared {
+		mirrorShared = sharedMirrorOK
+	}
 	pruneBefore := werkRetentionCutoffMs(now.UnixMilli())
 
 	switch {
@@ -962,13 +1108,6 @@ func (s *planUsageStore) executeOpenRouterProbeWithContext(ctx context.Context, 
 							math.Abs(nextKeyed.TotalUsage-prevKeyed.TotalUsage) > 1e-9 ||
 							math.Abs(nextKeyed.TopupUSD-prevKeyed.TopupUSD) > 1e-9
 						keyedMap[bucketStart] = nextKeyed
-						if pruneBefore > 0 {
-							for bs := range keyedMap {
-								if bs < pruneBefore {
-									delete(keyedMap, bs)
-								}
-							}
-						}
 						if changedKeyed && s.meta != nil {
 							tasks = append(tasks, openRouterBalancePersistTask{legacy: false, fp: fp, bucket: nextKeyed, prune: pruneBefore})
 						}
@@ -1048,6 +1187,7 @@ func (s *planUsageStore) executeOpenRouterProbeWithContext(ctx context.Context, 
 			}
 		}
 	}
+	pruneOpenRouterKeyedBalancesLocked(k, pruneBefore)
 
 	if len(tasks) == 0 {
 		st.probing = false
@@ -1083,21 +1223,39 @@ func (s *planUsageStore) executeOpenRouterProbeWithContext(ctx context.Context, 
 // openRouterRailProjection projects the additive /rail/usage key-slot collection
 // and separate unattributed legacy costs from RAM only.
 func (s *planUsageStore) openRouterRailProjection(nowMs int64, includeHistory bool) ([]openRouterKeySlot, *openRouterUnattributed) {
+	slots, unattributed, _ := s.openRouterRailProjectionForActive(nowMs, includeHistory, s.activePiOpenRouterSlot())
+	return slots, unattributed
+}
+
+func (s *planUsageStore) activePiOpenRouterSlot() string {
+	if s != nil && s.accountSlots != nil {
+		if active, _ := s.accountSlots.ActiveSlotState(piRPCHarnessName); active != "" {
+			return wscred.NormalizeAccountSlotID(active)
+		}
+	}
+	return wscred.DefaultAccountSlotID
+}
+
+func (s *planUsageStore) openRouterRailProjectionForActive(nowMs int64, includeHistory bool, activePiSlot string) ([]openRouterKeySlot, *openRouterUnattributed, bool) {
 	if s == nil {
-		return []openRouterKeySlot{}, nil
+		return []openRouterKeySlot{}, nil, false
 	}
 	creds := s.readOpenRouterSlotCredentials()
+	activePiSlot = wscred.NormalizeAccountSlotID(activePiSlot)
+	if activePiSlot == "" {
+		activePiSlot = wscred.DefaultAccountSlotID
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return []openRouterKeySlot{}, nil
+		return []openRouterKeySlot{}, nil, creds.keyed
 	}
-	if creds.keyed && (creds.gen != s.openRouterGen || !creds.configured) {
+	if creds.keyed && creds.resolved && (creds.gen != s.openRouterGen || !creds.configured) {
 		s.resetOpenRouterLocked()
 		s.openRouterGen = creds.gen
 		s.resetOpenRouterKeyedSharedForEntryLocked(creds.gen)
 	}
-	if creds.keyed {
+	if creds.keyed && creds.resolved {
 		s.syncOpenRouterSharedLocked(creds)
 	}
 	costs := s.openRouterCostsLocked(nowMs, includeHistory)
@@ -1122,7 +1280,7 @@ func (s *planUsageStore) openRouterRailProjection(nowMs int64, includeHistory bo
 			}
 			return g
 		}
-		if creds.configured && creds.fp != "" {
+		if creds.resolved && creds.configured && creds.fp != "" {
 			get(creds.fp, true)
 		}
 		cacheEpoch := piSlotProviders.currentEpoch()
@@ -1139,8 +1297,8 @@ func (s *planUsageStore) openRouterRailProjection(nowMs int64, includeHistory bo
 				}
 				g := get(info.fingerprint, false)
 				g.piSlots = append(g.piSlots, info.slotID)
-				if k.activePiSlot != "" && info.slotID == k.activePiSlot {
-					g.activePiSlot = k.activePiSlot
+				if info.slotID == activePiSlot {
+					g.activePiSlot = activePiSlot
 				}
 			}
 		}
@@ -1172,7 +1330,7 @@ func (s *planUsageStore) openRouterRailProjection(nowMs int64, includeHistory bo
 		cp := u
 		unattributed = &cp
 	}
-	return slots, unattributed
+	return slots, unattributed, creds.keyed
 }
 
 func (s *planUsageStore) openRouterKeyHistoryLocked(fp string, cost openRouterUnattributed, nowMs int64, includeHistory bool) *werkHistoryPayload {
@@ -1341,6 +1499,10 @@ func (d *Daemon) piOpenRouterDiscovery() piOpenRouterDiscovery {
 // refreshPiOpenRouter signals the bounded background Pi credential discovery
 // and probe refresh. It never reads credentials or blocks on network I/O.
 func (d *Daemon) refreshPiOpenRouter() {
+	d.refreshPiOpenRouterWithRefresh(false)
+}
+
+func (d *Daemon) refreshPiOpenRouterWithRefresh(force bool) {
 	if d == nil || d.planUsage == nil {
 		return
 	}
@@ -1358,22 +1520,31 @@ func (d *Daemon) refreshPiOpenRouter() {
 		s.refreshOpenRouter()
 	}
 	discover := func() piOpenRouterDiscovery { return d.piOpenRouterDiscovery() }
-	s.signalPiOpenRouterRefresh(discover, storeAny)
+	s.signalPiOpenRouterRefresh(discover, storeAny, force)
 	s.installPiOpenRouterListener()
 }
 
-func (s *planUsageStore) signalPiOpenRouterRefresh(discover func() piOpenRouterDiscovery, storeAny any) {
+func (s *planUsageStore) signalPiOpenRouterRefresh(discover func() piOpenRouterDiscovery, storeAny any, force bool) {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
 		return
 	}
-	if s.credentials == nil && storeAny != nil {
-		s.credentials = storeAny
-	}
 	k := s.ensureOpenRouterKeyedLocked()
+	if k.store == nil && storeAny != nil {
+		k.store = storeAny
+	}
 	if discover != nil {
 		k.discover = discover
+	}
+	epoch := piSlotProviders.currentEpoch()
+	need := force || k.lastDiscovery.IsZero() || k.discoveryEpoch != epoch
+	if !need {
+		s.mu.Unlock()
+		return
+	}
+	if force {
+		k.discoveryForce = true
 	}
 	if k.workerWake == nil {
 		k.workerWake = make(chan struct{}, 1)
@@ -1479,6 +1650,7 @@ func (s *planUsageStore) runPiOpenRouterDiscoveryPass(k *openRouterKeyedState, c
 	if s.closed {
 		pending := k.refreshPending
 		k.refreshPending = 0
+		k.discoveryForce = false
 		s.mu.Unlock()
 		for i := 0; i < pending; i++ {
 			s.probes.Done()
@@ -1487,6 +1659,17 @@ func (s *planUsageStore) runPiOpenRouterDiscoveryPass(k *openRouterKeyedState, c
 	}
 	pending := k.refreshPending
 	k.refreshPending = 0
+	forced := k.discoveryForce
+	k.discoveryForce = false
+	epoch := piSlotProviders.currentEpoch()
+	need := forced || k.lastDiscovery.IsZero() || k.discoveryEpoch != epoch
+	if !need {
+		s.mu.Unlock()
+		for i := 0; i < pending; i++ {
+			s.probes.Done()
+		}
+		return
+	}
 	discover := k.discover
 	s.mu.Unlock()
 	defer func() {
@@ -1498,7 +1681,6 @@ func (s *planUsageStore) runPiOpenRouterDiscoveryPass(k *openRouterKeyedState, c
 		return
 	}
 	discovery := discover()
-	epoch := piSlotProviders.currentEpoch()
 	infos := map[string]piOpenRouterSlotInfo{}
 	for _, target := range discovery.slots {
 		if ctx.Err() != nil {
@@ -1529,9 +1711,12 @@ func (s *planUsageStore) runPiOpenRouterDiscoveryPass(k *openRouterKeyedState, c
 		s.mu.Unlock()
 		return
 	}
+	if piSlotProviders.currentEpoch() != epoch {
+		s.mu.Unlock()
+		return
+	}
 	k = s.ensureOpenRouterKeyedLocked()
 	k.slots = infos
-	k.activePiSlot = discovery.activePiSlot
 	k.discoveryEpoch = epoch
 	k.lastDiscovery = s.nowTime()
 	activeFP := map[string]bool{}
@@ -1579,16 +1764,6 @@ func (s *planUsageStore) runPiOpenRouterDiscoveryPass(k *openRouterKeyedState, c
 			continue
 		}
 		delete(k.keys, fp)
-	}
-	if len(k.keys) > openRouterKeyStateCap {
-		for fp, st := range k.keys {
-			if len(k.keys) <= openRouterKeyStateCap {
-				break
-			}
-			if !st.probing && !activeFP[fp] {
-				delete(k.keys, fp)
-			}
-		}
 	}
 	s.mu.Unlock()
 	for _, launch := range launches {
