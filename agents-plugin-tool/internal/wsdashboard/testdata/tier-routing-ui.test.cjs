@@ -2533,3 +2533,195 @@ test('the size column takes the width of its longest label', () => {
   assert.match(css, /\.tr-card \.prow \.sizesel \{ max-width: none; \}/);
   assert.match(badges, /\.prow[^{]*\{[^}]*grid-template-columns: minmax\(0, 1fr\) auto max-content;/);
 });
+
+test('bundle matrix and modal format pi-rpc as Pi while preserving retired pi, arbitrary bundle names, and canonical saves', async () => {
+  const f = await mountEditor({
+    storedGlobal: {
+      bundles: {
+        'pi-rpc-custom': {harness: 'pi-rpc', model: 'pi-m', effort: 'high'},
+        'pi-mix': {slots: {small: {harness: 'pi-rpc'}, medium: {harness: 'pi', model: 'old-m'}, large: {harness: 'pi-rpc', model: 'pi-l', effort: 'medium'}}}
+      },
+      nodes: {review: {'*': 'pi-rpc.*', small: 'pi-rpc.small'}, explore: {'*': 'pi-rpc-custom'}}
+    }
+  });
+  const customBadge = f.card.querySelector('[data-bundle-row="pi-rpc-custom"] .hb.sm');
+  assert.equal(f.card.querySelector('[data-bundle-row="pi-rpc-custom"] .bm-name-btn').textContent, 'pi-rpc-custom');
+  assert.equal(customBadge.getAttribute('data-h'), 'pi-rpc');
+  assert.equal(customBadge.title, 'Pi');
+  assert.equal(customBadge.getAttribute('aria-label'), 'Pi');
+
+  const mixRow = f.card.querySelector('[data-bundle-row="pi-mix"]');
+  const cells = mixRow.querySelectorAll('.bm-tier-cell');
+  assert.equal(cells[0].title, 'Pi');
+  assert.equal(cells[0].querySelector('.hb.sm').getAttribute('data-h'), 'pi-rpc');
+  assert.equal(cells[0].querySelector('.hb.sm').title, 'Pi');
+  assert.equal(cells[0].querySelector('.hb.sm').getAttribute('aria-label'), 'Pi');
+  assert.equal(cells[2].title, 'Pi · pi-l · medium');
+
+  openBundle(f, 'pi-mix');
+  const smallRow = rowNode(f, 'small');
+  const smallSel = smallRow.querySelector('.tr-bundle-harness');
+  assert.equal(smallSel.value, 'pi-rpc');
+  assert.equal(smallSel.options.find(o => o.value === 'pi-rpc').textContent, 'Pi');
+  assert.equal(smallRow.querySelector('.hb.sm').getAttribute('data-h'), 'pi-rpc');
+  assert.equal(smallRow.querySelector('.hb.sm').getAttribute('title'), 'Pi');
+  assert.equal(smallRow.querySelector('.hb.sm').getAttribute('aria-label'), 'Pi');
+  const medSel = rowNode(f, 'medium').querySelector('.tr-bundle-harness');
+  assert.equal(medSel.value, 'pi');
+  assert.equal(medSel.options.find(o => o.value === 'pi').textContent, 'pi (retired → werk)');
+
+  modal(f).querySelectorAll('.bm-mode-seg button')[0].click();
+  const pillTexts = modal(f).querySelectorAll('.bm-inline-confirm label span').map(n => n.textContent);
+  assert.ok(pillTexts.includes('S: Pi'));
+  assert.ok(pillTexts.includes('L: pi-l'));
+  modal(f).querySelector('.bm-cancel-btn').click();
+
+  openBundle(f, 'pi-rpc-custom');
+  const singleBadge = modal(f).querySelector('.hb.sm');
+  assert.equal(singleBadge.getAttribute('data-h'), 'pi-rpc');
+  assert.equal(singleBadge.getAttribute('title'), 'Pi');
+  assert.equal(singleBadge.getAttribute('aria-label'), 'Pi');
+  change(modal(f).querySelector('.tr-bundle-model'), 'pi-m2');
+  await applyBundle(f);
+  const request = await saveRouting(f);
+  assert.equal(request.value.bundles['pi-rpc-custom'].harness, 'pi-rpc');
+  assert.equal(request.value.bundles['pi-rpc-custom'].model, 'pi-m2');
+  assert.equal(request.value.bundles['pi-mix'].slots.small.harness, 'pi-rpc');
+  assert.equal(request.value.bundles['pi-mix'].slots.medium.harness, 'pi');
+  assert.deepEqual(request.value.nodes.review, {'*': 'pi-rpc.*', small: 'pi-rpc.small'});
+  assert.equal(request.value.nodes.explore['*'], 'pi-rpc-custom');
+});
+
+test('graph, palette, tip, traces, and inspector display Pi, pi.*, retired pi, and concrete pin labels while saving canonical pi-rpc payloads', async () => {
+  const f = await mountEditor({
+    storedGlobal: {
+      bundles: {
+        'pi-rpc-custom': {harness: 'pi-rpc', model: 'pi-m', effort: 'high'},
+        'ws-pin-aaaaaaaa': {harness: 'pi-rpc', model: 'pi-concrete', effort: 'high'}
+      },
+      nodes: {
+        review: {'*': 'pi-rpc.*', small: 'pi-rpc.small'},
+        explore: {'*': 'ws-pin-aaaaaaaa'},
+        implement: {'*': 'pi.small'}
+      }
+    }
+  });
+
+  const term = f.card.querySelector('[data-id="h:pi-rpc"]');
+  assert.equal(term.dataset.drop, 'harness:pi-rpc:*');
+  assert.equal(term.querySelector('.tn').textContent, 'Pi');
+  for (const s of SIZES) {
+    assert.equal(term.querySelector('[data-drop="harness:pi-rpc:' + s + '"]').title, 'Pin to pi.' + s);
+  }
+  assert.equal(f.card.querySelector('.legend-bar [data-dest="pi-rpc"]').textContent.includes('Pi'), true);
+  assert.equal(f.card.querySelector('.legend-bar [data-dest="pi-rpc"]').textContent.includes('pi-rpc'), false);
+
+  const bTerm = f.card.querySelector('[data-id="b:pi-rpc-custom"]');
+  assert.equal(bTerm.querySelector('.tn').textContent, 'pi-rpc-custom');
+  assert.equal(bTerm.querySelector('.tsub').textContent, 'Pi · pi-m · high');
+
+  assert.equal(f.card.querySelector('[data-node="review"] .pin[data-selector="small"]').title, 'S → pi.small');
+  f.card.querySelector('[data-node="review"]').dispatchEvent({type: 'pointerover', bubbles: true});
+  const revTip = f.card.querySelector('.tr-tip');
+  assert.match(revTip.querySelector('.tt-route').textContent, /pi\.medium/);
+  assert.match(revTip.querySelector('dl').textContent, /pi\.\*/);
+  assert.match(revTip.querySelector('dl').textContent, /pi\.small/);
+  assert.match(revTip.querySelector('.tt-path').textContent, /pi\.medium/);
+
+  f.card.querySelector('[data-node="explore"]').dispatchEvent({type: 'pointerover', bubbles: true});
+  const expTip = f.card.querySelector('.tr-tip');
+  assert.match(expTip.querySelector('.tt-route').textContent, /Pi · pi-concrete · high/);
+  assert.match(expTip.querySelector('.tt-path').textContent, /Pi · pi-concrete · high/);
+  assert.doesNotMatch(expTip.textContent, /ws-pin-aaaaaaaa/);
+
+  selectNode(f.card, 'implement');
+  const impOpts = control(f.card, '*:target').options;
+  assert.equal(impOpts.find(o => o.value === 'harness:pi').textContent, 'pi (retired → werk)');
+  assert.equal(impOpts.find(o => o.value === 'harness:pi-rpc').textContent, 'Pi');
+  assert.match(f.card.querySelector('[data-tier-inspector] .itrace .tlines').textContent, /pi\.small/);
+
+  selectNode(f.card, 'review');
+  const revTarget = control(f.card, '*:target');
+  assert.equal(revTarget.value, 'harness:pi-rpc');
+  assert.equal(revTarget.options.find(o => o.value === 'harness:pi-rpc').textContent, 'Pi');
+  assert.equal(revTarget.options.find(o => o.value === 'bundle:pi-rpc-custom').textContent, 'pi-rpc-custom');
+  assert.equal(control(f.card, '*:size').value, '*');
+  const inspTrace = f.card.querySelector('[data-tier-inspector] .itrace .tlines').textContent;
+  for (const s of SIZES) assert.match(inspTrace, new RegExp('pi\\.' + s));
+  assert.match(inspTrace, /Pi · pi-rpc-model/);
+  assert.match(f.card.querySelector('.trace .tlines').textContent, /Pi · pi-rpc-model/);
+
+  selectNode(f.card, 'explore');
+  assert.match(f.card.querySelector('[data-tier-inspector] .itrace .tlines').textContent, /Pi · pi-concrete · high/);
+  assert.equal(f.state.scopes.global.cur.bundles['ws-pin-aaaaaaaa'].harness, 'pi-rpc');
+
+  selectNode(f.card, 'ticket-impl');
+  change(control(f.card, '*:target'), 'harness:pi-rpc');
+  await tick();
+  change(control(f.card, '*:size'), 'medium');
+  await tick();
+  assert.equal(f.state.scopes.global.cur.nodes['ticket-impl']['*'], 'pi-rpc.medium');
+  assert.match(f.card.querySelector('.dock .dl').textContent, /pi\.medium/);
+  assert.match(f.card.querySelector('[data-tier-inspector] .itrace .tlines').textContent, /pi\.medium/);
+
+  f.card.querySelector('.tr-add-group').click();
+  const grpSel = f.card.querySelector('.grp-target');
+  assert.equal(grpSel.options.find(o => o.value === 'pi-rpc.*').textContent, 'pi.*');
+  assert.equal(grpSel.options.find(o => o.value === 'pi-rpc-custom').textContent, 'pi-rpc-custom');
+  change(grpSel, 'pi-rpc.*');
+  assert.match(f.card.querySelector('.grp-hint').textContent, /pi\.\*/);
+  const grpForm = f.card.querySelector('.grp-form');
+  grpForm.querySelector('input').value = 'pi-group';
+  grpForm.dispatchEvent({type: 'submit', bubbles: true});
+  await tick();
+
+  const request = await saveRouting(f);
+  assert.equal(request.value.nodes['pi-group']['*'], 'pi-rpc.*');
+  assert.equal(request.value.nodes['ticket-impl']['*'], 'pi-rpc.medium');
+  assert.equal(request.value.bundles['ws-pin-aaaaaaaa'].harness, 'pi-rpc');
+  assert.deepEqual(request.value.nodes.review, {'*': 'pi-rpc.*', small: 'pi-rpc.small'});
+});
+
+test('project bare options and read-only concrete pin inspector display Pi and pi.* while saving canonical pi-rpc.*', async () => {
+  const f = await mountEditor({
+    scope: 'project',
+    storedGlobal: {
+      bundles: {
+        'pi-rpc-alias': {harness: 'pi-rpc', model: 'pi-m', effort: 'low'},
+        'ws-pin-aaaaaaaa': {harness: 'pi-rpc', model: 'pi-concrete', effort: 'high'}
+      },
+      nodes: {explore: {'*': 'ws-pin-aaaaaaaa'}}
+    },
+    storedProject: {
+      nodes: {explore: {'*': 'ws-pin-aaaaaaaa'}},
+      bare: {small: 'pi-rpc.*', medium: 'pi-rpc.medium', large: 'pi-rpc-alias'}
+    }
+  });
+  selectNode(f.card, 'explore');
+  const cx = f.card.querySelector('[data-tier-inspector] .tr-cx-value');
+  assert.equal(cx.textContent, 'Pi · pi-concrete · high');
+  assert.equal(cx.title, 'Pi · pi-concrete · high');
+  assert.equal(f.state.view.bundles.find(b => b.name === 'ws-pin-aaaaaaaa').harness, 'pi-rpc');
+
+  const smallBare = f.card.querySelector('[data-bare="small"] .bsel');
+  assert.equal(smallBare.value, 'pi-rpc.*');
+  const piGroup = smallBare.querySelectorAll('optgroup').find(g => g.label === 'Pi');
+  assert.ok(piGroup, 'Pi optgroup exists');
+  assert.equal(smallBare.options.find(o => o.value === 'pi-rpc.*').textContent, enTable['js.settings.tier_routing.bare.keep'].replace('{0}', 'pi'));
+  for (const s of SIZES) {
+    assert.equal(smallBare.options.find(o => o.value === 'pi-rpc.' + s).textContent, 'pi.' + s);
+  }
+  assert.equal(smallBare.options.find(o => o.value === 'pi-rpc-alias').textContent, 'pi-rpc-alias');
+  assert.equal(f.card.querySelector('[data-bare="medium"] .bsel').value, 'pi-rpc.medium');
+  assert.equal(f.card.querySelector('[data-bare="large"] .bsel').value, 'pi-rpc-alias');
+
+  change(f.card.querySelector('[data-bare="xlarge"] .bsel'), 'pi-rpc.xlarge');
+  await tick();
+  const request = await saveRouting(f);
+  assert.deepEqual(request.value.bare, {
+    small: 'pi-rpc.*',
+    medium: 'pi-rpc.medium',
+    large: 'pi-rpc-alias',
+    xlarge: 'pi-rpc.xlarge'
+  });
+});
