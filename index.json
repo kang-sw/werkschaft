@@ -479,7 +479,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-17T11:50:04Z"
+        "touched_at": "2026-12-17T11:50:41Z",
+        "impl": {
+          "branch": "impl/develop/waltz-gout-chaps"
+        }
       }
     },
     "261216-feat-wsagent-non-lead-parent-idle-process-sleep": {
