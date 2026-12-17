@@ -436,3 +436,54 @@ test('usage styles use explicit state selectors', () => {
   for (const name of ['usage.css', 'usage-werk.css', 'usage-token-views.css'])
     assert.ok(!readAssetSource('wsdashboard', name).includes(':has('), name);
 });
+
+test('Pi OpenRouter footer distinguishes the singleton, unified, equal-balance distinct and Pi-only keys', async () => {
+  const env = environment();
+  const entry = balance => ({ harness: 'openrouter', openrouter: { balance } });
+  const entries = [entry(80)];
+  const shared = { id: 'shared', shared: true, piSlots: ['default'], entry: entry(24) };
+  const work = { id: 'other', piSlots: ['work'], entry: entry(24) };
+  const footer = () => groups(env.button).map(group => [
+    group.getAttribute('data-or-key'), group.querySelector('.usage-group-label')?.textContent,
+    group.querySelector('.usage-number').textContent
+  ]);
+  async function refresh(payload) {
+    env.set(payload);
+    env.doc.events['ws-account-changed']();
+    await flush();
+  }
+
+  env.set({ entries });
+  env.window.WsUsage.mount(env.doc, env.top, { accountSwitcher: true });
+  await flush();
+  assert.deepEqual(footer(), [[null, undefined, '$80.00']]);
+  await refresh({ entries, openRouterSlots: [{ ...shared, activePiSlot: 'default' }, work] });
+  assert.deepEqual(footer(), [['shared', 'Werk + Pi · Default', '$24.00']]);
+  const active = { ...work, activePiSlot: 'work' };
+  await refresh({ entries, openRouterSlots: [shared, active] });
+  assert.deepEqual(footer(), [['shared', 'Werk', '$24.00'], ['other', 'Pi · work', '$24.00']]);
+  await refresh({ entries: [], openRouterSlots: [active] });
+  assert.deepEqual(footer(), [['other', 'Pi · work', '$24.00']]);
+  await refresh({ entries, openRouterSlots: [] });
+  assert.deepEqual(footer(), []);
+  await refresh({ entries });
+  assert.deepEqual(footer(), [[null, undefined, '$80.00']]);
+});
+
+test('Pi OpenRouter footer discards a poll begun before an active slot change and requests fresh usage', async () => {
+  const env = environment();
+  const payload = id => ({ entries: [], openRouterSlots: [{
+    id, piSlots: [id], activePiSlot: id, entry: { harness: 'openrouter', openrouter: { balance: 12 } }
+  }] });
+  const replies = [];
+  env.window.fetch = () => new Promise(resolve => replies.push(data => resolve({ ok: true, json: async () => data })));
+  env.window.WsUsage.mount(env.doc, env.top, { accountSwitcher: true });
+  env.doc.events['ws-account-changed']();
+  replies[0](payload('previous'));
+  await flush();
+  assert.deepEqual(groups(env.button), []);
+  assert.equal(replies.length, 2);
+  replies[1](payload('current'));
+  await flush();
+  assert.deepEqual(groups(env.button).map(group => group.getAttribute('data-or-key')), ['current']);
+});
