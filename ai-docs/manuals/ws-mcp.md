@@ -1099,20 +1099,26 @@ legacy history reads (`pi.list`, `pi.transcript`) out of `tools/list`
 own recorded Pi children and `pi.transcript` for a child's retained transcript;
 these reads work without the retired `dashboard.pi_spawn_enabled` setting. In
 0.53, the four legacy execution refusal stubs (`pi.spawn`, `pi.send`, `pi.stop`,
-`pi.wait`), their worker-token routes, direct `pi.<tier>` call acceptance, and
-the Pi-specific refusal branches in `session.request_hire` are removed
-(unknown tool / normal harness admission). Current worker operations use
-`agent.spawn`, `agent.interrupt`, `agent.list`, `agent.tiers`, and
-`mailbox.send`.
+`pi.wait`), their worker-token routes, and the Pi-specific refusal branches in
+`session.request_hire` were removed (unknown tool / normal harness admission);
+v0.53 also rejected standalone `pi.<tier>` call tokens, which is now superseded
+by the active `pi-rpc` alias below. Current worker operations use `agent.spawn`,
+`agent.interrupt`, `agent.list`, `agent.tiers`, and `mailbox.send`.
 
-Stored `pi` tier pointers, aliases, and bundles continue resolving to `werk` at
-runtime under werk's availability check, while directly passing a `pi.<tier>`
-token on a call surface is refused. When the werk slot is unset, the resolver
+Today, genuine explicit `pi.<tier>` tokens and explicit `pi` harness inputs
+alias to the active `pi-rpc` runtime (`wsconfig.DirectTierToken`,
+`wsconfig.DirectTierHarness`), while wire requests and saved configs remain
+canonical `pi-rpc` / `pi-rpc.*` and UI labels display `Pi` / `pi.*`
+(`WsBundleBadge.displayHarness`, `WsBundleBadge.displayTierToken`). By
+contrast, stored `pi` tier pointers, aliases, and bundles continue resolving to
+`werk` at runtime under werk's availability check, and persisted
+dynamic-classifier and companion `pi.small` selectors retain their static/auto
+fallback without load-time migration. When the werk slot is unset, the resolver
 uses a stored Pi model only if its ID exactly matches the OpenRouter catalog.
 Stored Pi records, profiles, and routing values remain readable. Retired Pi
 conversations show as ended. The startup sweep leaves live legacy holders to
-exit on their own, including orphan holders. Revival, wake, handoff, and new Pi
-execution are retired.
+exit on their own, including orphan holders. Revival, wake, handoff, and
+legacy standalone Pi execution remain retired.
 
 ##### Retired Pi history
 
