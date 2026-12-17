@@ -28,11 +28,11 @@ const html = `<!doctype html><html><head><meta charset="utf-8"><style>${css}</st
 <div id="composer" class="composer" data-cexec="1"><div class="cbadges"><button type="button" class="ibadge" id="ibadge" hidden><span class="istop"></span><span class="ilabel">Stop</span></button><span class="sbwrap"><button type="button" class="sbadge" id="sbadge" hidden><span class="spin"></span><span class="slabel"></span><span class="sword">running</span></button><span class="bgbadge" id="bgbadge" hidden><span class="blabel"></span></span><span class="bgbadge" id="monbadge" hidden><span class="blabel"></span></span></span></div><div class="cimgs" id="cimgs"></div><div class="cchips" id="cchips"></div><div class="crow"><div class="cfield"><div class="chl" id="chl"></div><textarea id="ctext" rows="1" placeholder="x"></textarea></div><button type="button" class="csend" id="csend">s</button></div><div class="cfoot"></div></div>
 <button id="after" type="button">after</button></body></html>`;
 const shim = `
-var doc = document, root = document.documentElement, $ = function (id) { return document.getElementById(id); }, q = function (s, r) { return Array.prototype.slice.call((r || doc).querySelectorAll(s)); }, rid = "fx";
+var doc = document, root = doc.documentElement, $ = id => doc.getElementById(id), q = function (s, r) { return Array.prototype.slice.call((r || doc).querySelectorAll(s)); }, rid = "fx";
 var T = ${JSON.stringify(en)};
 function wsT(k) { var s = T[k] || k; for (var i = 1; i < arguments.length; i++) s = s.replace("{" + (i - 1) + "}", arguments[i]); return s; }
 function wsTn(k, n) { return wsT(k + (n === 1 ? ".one" : ".other"), n); }
-var composer = $("composer"), ctext = $("ctext"), inputMode = "enter", mention = null, slash = null, cmdSel = null;
+var composer = $("composer"), ctext = $("ctext"), inputMode = "enter", mention = null, slash = null, cmdSel = null, binFiles = [];
 var xhPeekEl = null; function xhPeekOpen() { return false; } function xhPeekId() { return ""; } function xhOpenPeek() {} function xhClosePeek() {} function xhAskStop() {} function xhPeekSync() {} function xhPeekJobsChanged() {} function xhStopSettle() {} function xhPeekDestroy() {}
 if (window.WsCapsules) window.WsCapsules.attach(ctext);
 function grow() {} function clearMentions() {} function saveDraft() {} function queueDraft() {} function noteWarn(m) { window.__warn = m; } function noteOk(m) { window.__ok = m; } function post(r, b, d) { d(true, {}); }

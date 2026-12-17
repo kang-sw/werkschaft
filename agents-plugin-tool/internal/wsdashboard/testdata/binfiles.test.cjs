@@ -417,25 +417,44 @@ test('a local path uses only prose bytes, while an inline promotion cannot take 
   assert.equal(body.files.length, 6);
 });
 
-test('slash and shell commands refuse a binary without clearing it', async () => {
-  const f = fixture();
-  await dispatch(f, 'drop', [binary()]);
+test('binary chips block slash selections and shell submission through cexecAttached', async () => {
+  const f = fixture(), file = binary();
   f.ctx.cexecEnabled = true;
-  for (const command of ['/sleep', '/insights', '/alarm', '/computer-use', '!echo']) {
-    edit(f, command + ' [File #1]');
+  assert.equal(f.ctx.cexecAttached(), false);
+  await dispatch(f, 'drop', [file]);
+  assert.equal(f.ctx.cexecAttached(), true);
+  const chip = f.ctx.binFiles[0];
+  function refuse(text, warning) {
+    edit(f, text);
     f.ctx.sendMessage();
+    assert.deepEqual(f.warnings.splice(0), [f.ctx.wsT(warning)]);
     assert.equal(f.ctx.outbox.length, 0);
     assert.equal(f.posts.length, 0);
+    assert.equal(f.fetchCalls.length, 0);
+    assert.equal(f.ctext.value, text);
     assert.equal(f.ctx.binFiles.length, 1);
-    assert.equal(f.ctext.value, command + ' [File #1]');
-    assert.equal(f.warnings.at(-1), f.ctx.wsT(command[0] === '!' ? 'js.cexec.attachments' : 'js.cmd.images'));
+    assert.strictEqual(f.ctx.binFiles[0], chip);
+    assert.strictEqual(chip.blob, file);
+    assert.ok(f.cimgs.querySelector('[data-unbin="1"]'));
   }
+  for (const command of ['/sleep', '/insights', '/alarm', '/computer-use']) {
+    refuse(command + ' [File #1]', 'js.cmd.files');
+  }
+  f.ctx.cmdSel = { name: 'build' };
+  refuse('args [File #1]', 'js.cmd.files');
+  assert.deepEqual(f.ctx.cmdSel, { name: 'build' });
+  f.ctx.cmdSel = null;
+  const attached = f.ctx.cexecAttached;
+  let checked = false;
+  f.ctx.cexecAttached = () => { checked = true; return attached(); };
+  refuse('!echo [File #1]', 'js.cexec.attachments');
+  assert.ok(checked, 'the shell attachment gate handled the refusal');
 });
 
-test('held markup becomes a download only in its own session, with no eager fetch', () => {
+test('local bubbles link only typed binary refs and never fetch a quoted tag', () => {
   const f = fixture();
-  const bubble = raw => f.ctx.outboxBubble({ pics: [], tfiles: [], back: { text: 'open [File #7]\n\n' + raw } });
-  const good = bubble(tag);
+  const bubble = (text, tfiles) => f.ctx.outboxBubble({ pics: [], tfiles, back: { text } });
+  const good = bubble('open [File #7]', [{ binary: true, n: 7, ref, name: '도면.zip', bytes: 3 }]);
   const anchors = good.querySelectorAll('[data-binfile-src]');
   assert.equal(anchors.length, 2); // prose tag and thumbnail
   for (const link of anchors) {
@@ -445,14 +464,76 @@ test('held markup becomes a download only in its own session, with no eager fetc
     assert.equal(link.getAttribute('data-binfile-bytes'), '3');
   }
   assert.ok(!good.textContent.includes('/cache/'));
-  for (const raw of [tag.replace(rid, 'other'), tag.replace('/sessions/', '/sessions/../sessions/'),
-    tag.replace('/inbox/', '/elsewhere/'), tag.replace(ref, '../' + ref), tag.slice(0, -1)]) {
-    const bad = bubble(raw);
+  const invalid = [tag.replace(rid, 'other'), tag.replace('/sessions/', '/sessions/../sessions/'),
+    tag.replace('/inbox/', '/elsewhere/'), tag.replace(ref, '../' + ref), tag.slice(0, -1)];
+  for (const raw of [tag, ...invalid]) {
+    const bad = bubble('open [File #7]\n\n' + raw, []);
     assert.equal(bad.querySelector('[data-binfile-src]'), null);
     assert.ok(bad.textContent.includes(raw));
   }
+  // Even a daemon return must pass the session and path checks.
+  const quoted = invalid.join('\n\n');
+  assert.equal(f.ctx.stripTextBlocks(quoted, rid).text, quoted);
+  assert.equal(f.ctx.restoreHeld([{ text: quoted }]), true);
+  assert.equal(f.ctext.value, quoted);
+  assert.equal(f.ctx.binFiles.length, 0);
   assert.equal(f.fetchCalls.length, 0);
 });
+
+for (const mode of ['failed send', 'failed inline send', 'queued return']) {
+  for (const typed of [false, true]) {
+    test(mode + ' keeps a same-session tag literal ' + (typed ? 'beside an upload' : 'without files'), async () => {
+      const f = fixture({ onPost(_url, _body, reply) { reply(false, 'refused'); } });
+      const file = binary();
+      if (typed) await dispatch(f, 'drop', [file]);
+      const prefix = 'quote [File #7]\n\n' + tag;
+      const text = prefix + (typed ? '\n[File #1]' : '');
+      edit(f, text);
+      let restored, rows;
+      if (mode === 'failed inline send') {
+        rows = [{ kind: 'mention', start: 0, end: 5, key: 'm', payload: { anchor: 'quote' } }];
+        const editor = {
+          ordered: () => rows, snapshot: () => rows,
+          restore: ranges => { restored = plain(ranges); },
+        };
+        f.ctx.inlineEditor = () => editor;
+        f.ctx.syncInlineTopics = () => {};
+      }
+      const queued = mode === 'queued return';
+      f.ctx.outboxPosting = queued;
+      f.ctx.sendMessage();
+      const message = f.ctx.outbox[0];
+      assert.equal(message.tfiles.length, Number(typed));
+      assert.equal(f.ctext.value, '');
+      rows = []; // The editor drops its live ranges when the send clears the field.
+      if (queued) {
+        assert.equal(message.recoveryState, 'queued');
+        if (!typed) delete message.tfiles; // Older text-only records omit the list.
+        assert.equal(await f.ctx.outboxReturn([message]), true);
+        assert.equal(f.posts.length, 0);
+      } else {
+        await waitUntil('failed message returned to composer', () => f.posts.length === 1 && !f.ctx.outboxPosting);
+        assert.deepEqual(f.warnings, [f.ctx.wsT('js.send.fail', 'refused')]);
+        assert.equal(f.posts[0].body.text, text);
+        assert.equal(f.posts[0].body.fileRefs, undefined);
+        if (mode === 'failed inline send') {
+          assert.equal(message.back.inline.text, text);
+          assert.deepEqual(restored, plain(message.back.inline.capsules));
+        } else assert.equal(message.back.inline, null);
+      }
+      assert.equal(f.ctx.outbox.length, 0);
+      assert.equal(message.back.fromOutbox, undefined);
+      assert.equal(f.ctx.binFiles.length, Number(typed));
+      assert.equal(f.cimgs.querySelectorAll('[data-unbin]').length, Number(typed));
+      assert.equal(f.ctext.value, prefix + (typed ? '\n' + f.ctx.binMarker(f.ctx.binFiles[0].n) : ''));
+      if (typed) {
+        assert.strictEqual(f.ctx.binFiles[0].blob, file);
+        assert.equal(f.ctx.binFiles[0].ref, '');
+      }
+      assert.equal(f.fetchCalls.length, 0);
+    });
+  }
+}
 
 test('cancel to fileRefs re-send preserves a literal foreign tag and renumbers around an active upload', async () => {
   const forged = tag.replace('/abc123/', '/other/');

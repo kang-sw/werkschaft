@@ -7,6 +7,7 @@ import {
   isValidBinaryAttachmentName,
   parseTextBlocks,
   planSendTextBudget,
+  renumberDraftMarkers,
   skipBinFile,
   stripTextBlocks,
   utf8ByteLength,
@@ -186,4 +187,64 @@ test("file reserves count before inline promotion and promotion needs a free slo
   const full = planSendTextBudget({ ...input, imageCount: 6 });
   assert.ok(!full.ok);
   assert.equal(full.reason, "slots");
+});
+
+const scanFiles: Parameters<typeof renumberDraftMarkers>[1] =
+  (text, visit) => text.replace(/\[File #(\d+)\]/g, visit);
+
+function span(text: string, part: string) {
+  const start = text.indexOf(part);
+  assert.ok(start >= 0);
+  return { start, end: start + part.length };
+}
+
+test("draft renumbering moves UTF-16 ranges through expanding and shrinking file markers", () => {
+  const anchor = "📦 [File #9]", updated = "📦 [File #123]";
+  const protectedText = "[capture:🖼️ [File #9]]";
+  const text = "😀 " + anchor + " " + protectedText + " @한 [File #9999] 🚀 @end";
+  const expected = "😀 " + updated + " " + protectedText + " @한 [File #2] 🚀 @end";
+  const capture = { kind: "capture", key: "window", payload: {
+    anchor: protectedText, capture: { card: "window", note: "keep [File #9]" },
+  } };
+  const draft = {
+    text, sel: [text.indexOf("9]"), text.indexOf("9999]") + 3],
+    mentions: [
+      { ...span(text, "@한 [File #9999]"), text: "@한 [File #9999]", topic: "docs" },
+      { ...span(text, "@end"), text: "@end", key: "last" },
+    ],
+    capsules: [
+      { ...span(text, anchor), kind: "pick", key: "p", payload: { anchor, selector: "h1" } },
+      { ...span(text, protectedText), ...capture },
+    ],
+    binFiles: [{ n: 9, name: "도면.zip" }], voiceInput: true,
+  };
+  const before = structuredClone(draft);
+  const seen: number[] = [];
+  const result = renumberDraftMarkers(draft, scanFiles, (_mark, n) => {
+    seen.push(n);
+    return n === 9 ? "[File #123]" : "[File #2]";
+  });
+  assert.deepEqual(seen, [9, 9999]);
+  assert.deepEqual(result, {
+    ...before, text: expected,
+    // Keep the interior offset on expansion, clamp to the end on shrink.
+    sel: [expected.indexOf("123]"), expected.indexOf(" 🚀")],
+    mentions: [
+      { ...span(expected, "@한 [File #2]"), text: "@한 [File #2]", topic: "docs" },
+      { ...span(expected, "@end"), text: "@end", key: "last" },
+    ],
+    capsules: [
+      { ...span(expected, updated), kind: "pick", key: "p", payload: { anchor: updated, selector: "h1" } },
+      { ...span(expected, protectedText), ...capture },
+    ],
+  });
+  assert.deepEqual(draft, before);
+});
+
+test("an unchanged marker or a protected capture alone retains draft identity", () => {
+  const text = "🎞 [File #9]";
+  const draft = { text, sel: [0, text.length], voiceInput: true };
+  assert.strictEqual(renumberDraftMarkers(draft, scanFiles, mark => mark), draft);
+  const protectedDraft = { ...draft, capsules: [{ kind: "capture", start: 0, end: text.length }] };
+  assert.strictEqual(renumberDraftMarkers(protectedDraft, scanFiles, () => assert.fail("capture edit")), protectedDraft);
 });
