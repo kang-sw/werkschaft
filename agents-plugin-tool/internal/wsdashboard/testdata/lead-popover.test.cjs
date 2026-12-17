@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { readAssetSource } = require('./asset-source.cjs');
 const { installModelPicker } = require('./model-picker-fixture.cjs');
-const { Node: BaseNode } = require('./permission-controls-fixture.cjs');
+const { Node: BaseNode, installBridge } = require('./permission-controls-fixture.cjs');
 const vm = require('node:vm');
 class FakeInputElement { static [Symbol.hasInstance](obj) { return !!obj && obj.tagName === 'INPUT'; } }
 class LeadNode extends BaseNode {
@@ -66,11 +66,34 @@ function makeDoc() {
   doc.body = new LeadNode('body');
   doc.body.ownerDocument = doc;
   doc.createElement = tag => { const n = new LeadNode(tag); n.ownerDocument = doc; return n; };
-  doc.addEventListener = (type, fn) => { (doc.listeners[type] = doc.listeners[type] || []).push(fn); };
+  doc.addEventListener = (type, fn, opts) => {
+    const signal = opts && typeof opts === 'object' ? opts.signal : null;
+    if (signal && signal.aborted) return;
+    (doc.listeners[type] = doc.listeners[type] || []).push(fn);
+    if (signal) signal.addEventListener('abort', () => doc.removeEventListener(type, fn));
+  };
   doc.removeEventListener = (type, fn) => {
     doc.listeners[type] = (doc.listeners[type] || []).filter(x => x !== fn);
   };
+  doc.dispatchEvent = ev => {
+    for (const fn of (doc.listeners[ev.type] || []).slice()) fn(Object.assign({ target: doc, preventDefault() {}, stopPropagation() {} }, ev));
+    return true;
+  };
   return doc;
+}
+function makeResponse(status, data) {
+  const text = typeof data === 'string' ? data : JSON.stringify(data === undefined ? {} : data);
+  return { ok: status >= 200 && status < 300, status, async text() { return text; }, async json() { return text ? JSON.parse(text) : null; } };
+}
+function makeFetch(plugins = []) {
+  return (url) => {
+    if (String(url) === '/api/ext/chat/plugins') return Promise.resolve(makeResponse(200, { plugins }));
+    return Promise.resolve(makeResponse(404, {}));
+  };
+}
+function makeScheduler() {
+  const read = (fn) => { fn(); return { queued: false, cancel() {} }; };
+  return { version: 1, readPhase: read, writePhase: read, cancelOwner() {}, phase: () => '', pending: () => ({ reads: 0, writes: 0, postReads: 0, trailingWrites: 0 }), flush() {} };
 }
 function installPicker(ctx, doc) {
   ctx.doc = doc;
@@ -102,7 +125,9 @@ const legacy = [
 function fixture(harness, choices = legacy, delayed = false, translate = k => k) {
   const nodes = [], events = [], requests = [], storage = {};
   const doc = makeDoc();
-  const win = { addEventListener() {}, removeEventListener() {} };
+  const scheduler = makeScheduler();
+  const fetchImpl = makeFetch();
+  const win = { addEventListener() {}, removeEventListener() {}, fetch: fetchImpl, wsLayoutScheduler: scheduler, wsReadPhase: scheduler.readPhase, wsWritePhase: scheduler.writePhase };
   function mk(tag, cls, text) {
     const n = new LeadNode(tag, cls || '', text == null ? '' : text);
     n.ownerDocument = doc;
@@ -116,13 +141,15 @@ function fixture(harness, choices = legacy, delayed = false, translate = k => k)
     supChoices: delayed ? null : { harnesses: choices },
     rpId: () => 'row-' + ++seq,
     tkFetch: (route, options, done) => { assert.equal(route, '/support/choices'); answerChoices = () => done(200, { harnesses: choices }); },
-    window: win,
+    window: win, Node: LeadNode, Element: LeadNode, AbortController: globalThis.AbortController, AbortSignal: globalThis.AbortSignal,
+    structuredClone: globalThis.structuredClone, fetch: fetchImpl, wsReadPhase: scheduler.readPhase, wsWritePhase: scheduler.writePhase,
+    wsLayoutScheduler: scheduler,
     lmenuLayerSet() {}, lmenuLayerDrop() {},
     sessionStorage: { setItem(key, value) { storage[key] = value; events.push('rename-intent'); } },
     railOpen(open) { assert.equal(open, false); events.push('rail-close'); },
     railPopPlace() {}, notifAsk() {}, gIcon: () => mk('svg'),
     rpLive: (p, gen) => active === p && p.gen === gen,
-    railPopClose(refocus) { assert.equal(refocus, false); active.el.hidden = true; active = null; events.push('close'); },
+    railPopClose(refocus) { assert.equal(refocus, false); active.close(); active.el.hidden = true; active = null; events.push('close'); },
     saveDraft: () => events.push('draft'), go: href => events.push(['navigate', href]),
     toast: text => events.push(['toast', text]), leadErr: (st, text) => text || 'HTTP ' + st,
     railPost: (route, body, done, timeout) => requests.push({ route, body, done, timeout })
@@ -130,6 +157,7 @@ function fixture(harness, choices = legacy, delayed = false, translate = k => k)
   installPicker(ctx, doc);
   vm.runInContext(rail, ctx);
   ctx.WsRail = ctx.window.WsRail;
+  installBridge(ctx);
   vm.runInContext(source.match(/\n  function supHarness\(name\) \{[\s\S]*?\n  \}\n/)[0] + tierPickerSrc + maker[0], ctx);
   const p = active = ctx.rpLeadMake();
   p.open('/repo', 'repo', mk('button'));
@@ -150,16 +178,17 @@ function fixture(harness, choices = legacy, delayed = false, translate = k => k)
   const effort = nodes.find(n => n.attrs['data-effort-knob']);
   const modeCaps = nodes.find(n => n.cls.includes('ns-native-cap'));
   const modeNote = nodes.find(n => n.cls === 'ns-adv-note spdesc' && n.parentNode && n.parentNode.cls === 'ns-foot');
-  const footOpts = nodes.find(n => n.cls === 'ns-foot-opts' && n.parentNode && n.parentNode.cls === 'ns-foot');
+  const footOpts = nodes.find(n => n.cls === 'ns-foot-bot' && n.parentNode && n.parentNode.cls === 'ns-foot');
   const start = nodes.find(n => n.cls.includes('ns-cta') && n.tag === 'button');
   const startLbl = nodes.find(n => n.cls === 'ns-cta-lbl');
   const isoSw = nodes.find(n => n.attrs['data-iso-switch']);
-  const wbSw = nodes.find(n => n.attrs['data-wb-only-switch']);
-  const convSw = nodes.find(n => n.attrs['data-conv-history-switch']);
+  const panelHost = nodes.find(n => n.cls === 'ns-controls');
+  const panelRow = key => panelHost ? panelHost.querySelector('[data-control="' + key + '"]') : null;
   return { p, ctx, nodes, events, requests, storage, pick, harnessGroup,
     terms: nodes.find(n => n.cls === 'spnote spterms'),
     choicesReady() { answerChoices(); },
-    model, modelPopupOptions, effort, modeCaps, modeNote, footOpts, isoSw, wbSw, convSw,
+    model, modelPopupOptions, effort, modeCaps, modeNote, footOpts, isoSw, panelHost, panelRow,
+    wbSw: panelRow('whiteboardOnly'), convSw: panelRow('convHistory'),
     modelOptions() { return modelPopupOptions().map(o => o.dataset.value).filter(Boolean); },
     pickModel(val) {
       model.value = val;
@@ -192,6 +221,7 @@ function fixture(harness, choices = legacy, delayed = false, translate = k => k)
     },
     start, status: startLbl,
     error: nodes.find(n => n.cls === 'spnote err'),
+    reopen() { active = p; p.open('/repo', 'repo', mk('button')); },
     dismiss() { active = null; p.el.hidden = true; } };
 }
 
@@ -210,10 +240,14 @@ for (const harness of ['claude']) {
   f.requests[0].done(201, { id: 'new/session' }, '');
   assert.equal(f.p.el.hidden, true);
   assert.equal(f.p.busy, false);
-  assert.equal(f.start.disabled, false);
-  assert.equal(f.status.textContent, 'js.lead.start');
+  assert.equal(f.status.textContent, 'js.lead.starting', 'closed popover does not redraw the CTA');
   assert.deepEqual(f.events, ['close', 'rail-close', 'draft', ['navigate', '/s/new%2Fsession']]);
   assert.deepEqual(f.storage, {}, 'successful creation does not schedule post-navigation rename');
+  f.reopen();
+  f.choicesReady();
+  assert.equal(f.start.disabled, false, 'reopening re-enables the CTA');
+  assert.equal(f.status.textContent, 'js.lead.start');
+  f.events.length = 0;
 
   for (const status of [400, 500, 0]) {
     const e = fixture(harness);
@@ -274,7 +308,7 @@ const harnessNames = f => f.harnessGroup.children.map(n => n.attrs['data-harness
   assert.equal(f.modeNote.textContent, '');
   assert.equal(f.modeNote.classList.contains('warn'), false);
   const footChildren = f.modeNote.parentNode.children;
-  assert(footChildren.indexOf(f.modeNote) < footChildren.indexOf(f.footOpts), 'pNativeNote precedes .ns-foot-opts in .ns-foot');
+  assert(footChildren.indexOf(f.modeNote) < footChildren.indexOf(f.footOpts), 'pNativeNote precedes .ns-foot-bot in .ns-foot');
   f.isoSw.listeners.click();
   f.start.listeners.click();
   assert.deepEqual(JSON.parse(JSON.stringify(f.requests[0].body)), {
@@ -299,6 +333,7 @@ const harnessNames = f => f.harnessGroup.children.map(n => n.attrs['data-harness
   f.p.mode = 'plan'; f.p.model = ''; f.p.effort = '';
   f.convSw.listeners.click();
   f.start.listeners.click();
+  f.choicesReady();
   assert.deepEqual(JSON.parse(JSON.stringify(f.requests[0].body)), {
     root: '/repo', harness: 'plain', plugin_isolation: 'default',
     conv_history_access: true, whiteboard_first: true
@@ -568,9 +603,16 @@ function tierFixture({ tiers = [], badgeResp = { badges: {}, tier_badges: {} }, 
   ];
   const doc = makeDoc();
   doc.dispatchEvent = ev => { importEvents.push(ev); return true; };
+  const scheduler = makeScheduler();
   const win = Object.assign(badgeMod ? { WsBundleBadge: badgeMod } : {}, {
     addEventListener() {}, removeEventListener() {},
-    MutationObserver: class { observe() {} disconnect() {} }
+    MutationObserver: class { observe() {} disconnect() {} },
+    fetch: (url) => {
+      if (String(url) === '/api/ext/chat/plugins') return Promise.resolve(makeResponse(200, { plugins: [] }));
+      fetchCalls.push(url);
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(curBadgeResp) });
+    },
+    wsLayoutScheduler: scheduler, wsReadPhase: scheduler.readPhase, wsWritePhase: scheduler.writePhase
   });
   function mk(tag, cls, text) {
     const n = new LeadNode(tag, cls || '', text == null ? '' : text);
@@ -585,12 +627,15 @@ function tierFixture({ tiers = [], badgeResp = { badges: {}, tier_badges: {} }, 
     mk, wsT: (k, ...a) => k + (a.length ? ':' + a.join(',') : ''), rpPop: () => mk('div'), rpBtn: (cls, text) => mk('button', cls, text),
     supChoices: { harnesses: defaultHarnesses, tiers },
     rpId: () => 'row-' + ++seq,
-    tkFetch: () => {},
+    tkFetch: (route, options, cb) => { assert.equal(route, '/support/choices'); cb(200, { harnesses: defaultHarnesses, tiers }); },
     fetch: (url) => {
+      if (String(url) === '/api/ext/chat/plugins') return Promise.resolve(makeResponse(200, { plugins: [] }));
       fetchCalls.push(url);
       return Promise.resolve({ ok: true, json: () => Promise.resolve(curBadgeResp) });
     },
-    window: win,
+    window: win, Node: LeadNode, Element: LeadNode, AbortController: globalThis.AbortController, AbortSignal: globalThis.AbortSignal,
+    structuredClone: globalThis.structuredClone, wsReadPhase: scheduler.readPhase, wsWritePhase: scheduler.writePhase,
+    wsLayoutScheduler: scheduler,
     lmenuLayerSet() {}, lmenuLayerDrop() {},
     sessionStorage: { setItem() {} },
     railOpen() {}, railPopPlace() {}, notifAsk() {}, gIcon: () => mk('svg'),
@@ -602,6 +647,7 @@ function tierFixture({ tiers = [], badgeResp = { badges: {}, tier_badges: {} }, 
   installPicker(ctx, doc);
   vm.runInContext(rail, ctx);
   ctx.WsRail = ctx.window.WsRail;
+  installBridge(ctx);
   vm.runInContext(source.match(/\n  function supHarness\(name\) \{[\s\S]*?\n  \}\n/)[0] + tierPickerSrc + maker[0], ctx);
   const p = active = ctx.rpLeadMake();
   p.open('/repo', 'repo', mk('button'));
