@@ -189,9 +189,19 @@ func (db *sessionDB) invalidateSidecar(key string) {
 }
 
 // upgradeSessionSidecarColumn adds the nullable board_sidecar column to an
-// existing version-1 database in one idempotent transaction. The schema
+// existing version-1 database. The read-only fast path avoids taking a write
+// transaction (BEGIN IMMEDIATE via _txlock=immediate) on every open once the
+// column already exists; a missing column is rechecked inside one idempotent
+// transaction before ALTER to cover a concurrent v1 upgrade race. The schema
 // version, import cursor and completion marker are left untouched.
 func upgradeSessionSidecarColumn(ctx context.Context, conn *sql.Conn) error {
+	found, err := hasSessionSidecarColumn(ctx, conn)
+	if err != nil {
+		return err
+	}
+	if found {
+		return nil
+	}
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -203,10 +213,10 @@ func upgradeSessionSidecarColumn(ctx context.Context, conn *sql.Conn) error {
 	return tx.Commit()
 }
 
-func ensureSessionSidecarColumn(ctx context.Context, q sessionDBQuerier, exec sessionDBExecer) error {
+func hasSessionSidecarColumn(ctx context.Context, q sessionDBQuerier) (bool, error) {
 	rows, err := q.QueryContext(ctx, `PRAGMA table_info(sessions)`)
 	if err != nil {
-		return err
+		return false, err
 	}
 	found := false
 	for rows.Next() {
@@ -215,13 +225,21 @@ func ensureSessionSidecarColumn(ctx context.Context, q sessionDBQuerier, exec se
 		var dflt sql.NullString
 		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
 			_ = rows.Close()
-			return err
+			return false, err
 		}
 		if name == "board_sidecar" {
 			found = true
 		}
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return false, err
+	}
+	return found, nil
+}
+
+func ensureSessionSidecarColumn(ctx context.Context, q sessionDBQuerier, exec sessionDBExecer) error {
+	found, err := hasSessionSidecarColumn(ctx, q)
+	if err != nil {
 		return err
 	}
 	if found {
