@@ -12,23 +12,38 @@ const vm = require("node:vm");
 
 const assets = path.join(__dirname, "..", "assets");
 const read = (n) => fs.readFileSync(path.join(assets, n), "utf8");
+const { installModelPicker, flushScheduler } = require("./model-picker-fixture.cjs");
 
 class Events {
   constructor() { this.listeners = {}; }
-  addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
-  removeEventListener(type, fn) { this.listeners[type] = (this.listeners[type] || []).filter((f) => f !== fn); }
+  addEventListener(type, fn, options) {
+    if (!fn) return;
+    const capture = typeof options === "boolean" ? options : !!(options && options.capture);
+    const signal = options && typeof options === "object" ? options.signal : null;
+    if (signal && signal.aborted) return;
+    const entry = { fn, capture };
+    (this.listeners[type] = this.listeners[type] || []).push(entry);
+    if (signal) signal.addEventListener("abort", () => this.removeEventListener(type, fn, capture));
+  }
+  removeEventListener(type, fn, options) {
+    const capture = typeof options === "boolean" ? options : !!(options && options.capture);
+    this.listeners[type] = (this.listeners[type] || []).filter((e) => !(e.fn === fn && e.capture === capture));
+  }
   listenerCount(type) { return (this.listeners[type] || []).length; }
   dispatchEvent(ev) {
     if (!ev.target) ev.target = this;
     if (!ev.preventDefault) ev.preventDefault = () => { ev.defaultPrevented = true; };
-    (this.listeners[ev.type] || []).slice().forEach((fn) => fn.call(this, ev));
+    (this.listeners[ev.type] || []).slice().forEach((entry) => {
+      const fn = typeof entry === "function" ? entry : entry.fn;
+      fn.call(this, ev);
+    });
     return true;
   }
 }
 
 function parseCompound(s) {
-  const out = { tag: "", id: "", classes: [], attrs: [] };
-  const re = /^([a-zA-Z][a-zA-Z0-9-]*)|#([\w-]+)|\.([\w-]+)|\[([\w-]+)(?:=(?:"([^"]*)"|([^\]]*)))?\]/g;
+  const out = { tag: "", id: "", classes: [], attrs: [], disabled: false };
+  const re = /^([a-zA-Z][a-zA-Z0-9-]*)|#([\w-]+)|\.([\w-]+)|\[([\w-]+)(?:=(?:"([^"]*)"|([^\]]*)))?\]|(:disabled)/g;
   let m, pos = 0;
   while ((m = re.exec(s))) {
     if (m.index !== pos) throw new Error("bad selector " + s);
@@ -36,6 +51,7 @@ function parseCompound(s) {
     if (m[1]) out.tag = m[1].toUpperCase();
     else if (m[2]) out.id = m[2];
     else if (m[3]) out.classes.push(m[3]);
+    else if (m[7]) out.disabled = true;
     else out.attrs.push([m[4], m[5] !== undefined ? m[5] : m[6]]);
     if (re.lastIndex === 0) break;
   }
@@ -47,6 +63,7 @@ function matchCompound(el, c) {
   if (c.id && el.id !== c.id) return false;
   const cls = el.className.split(/\s+/);
   if (!c.classes.every((k) => cls.includes(k))) return false;
+  if (c.disabled && !el.disabled) return false;
   return c.attrs.every(([k, v]) => el.hasAttribute(k) && (v === undefined || el.getAttribute(k) === v));
 }
 function matches(el, sel) {
@@ -72,7 +89,12 @@ class El extends Events {
     this.parentNode = null;
     this.attrs = new Map();
     this._text = "";
-    this.style = {};
+    this.style = {
+      _props: Object.create(null),
+      setProperty(k, v) { this._props[k] = String(v); this[k] = String(v); },
+      removeProperty(k) { delete this._props[k]; delete this[k]; },
+      getPropertyValue(k) { return this._props[k] || this[k] || ""; }
+    };
     this.hidden = false;
     this.disabled = false;
     this.checked = false;
@@ -394,10 +416,14 @@ function page(opts) {
   doc.defaultView = win;
   if (opts.build) opts.build(doc, win);
   const ctx = vm.createContext(win);
+  class FakeInputElement {
+    static [Symbol.hasInstance](obj) { return !!obj && obj.tagName === "INPUT"; }
+  }
+  installModelPicker(ctx, { classes: { Node: El, Element: El, HTMLInputElement: FakeInputElement } });
   const load = (files) => files.forEach((f) => vm.runInContext(read(f), ctx, { filename: f }));
   if (opts.files) load(opts.files);
   return {
-    win, doc, clock, log, storage, idle, channels, load,
+    win, doc, clock, log, storage, idle, channels, load, flushScheduler: () => flushScheduler(win),
     // observe delivers pending MutationObserver records, like a microtask.
     observe() { doc.observers.slice().forEach((o) => { if (o.pending && o.live) { o.pending = false; o.fn([]); } }); },
     message(data, source, origin) {

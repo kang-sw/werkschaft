@@ -355,7 +355,7 @@ postMessage: msg => messages.push(msg)
 WsSettingsCatalog: catalog,
 WsSettingsExtension: {},
 WsSettingsCombobox: {
-attach: inp => ({node: inp, refresh() {}, setValue() {}, setOptions() {}}),
+attach: inp => ({node: inp, refresh() {}, setValue() {}, setOptions() {}, dispose() {}}),
 modelKey: m => m || "",
 backendOptions: () => [],
 modelOptions: () => [],

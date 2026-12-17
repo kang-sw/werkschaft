@@ -3,10 +3,11 @@ const test = require("node:test");
 const vm = require("node:vm");
 
 const { createFakeDOM, readAsset, readLocale, tick } = require("./frontend-fake-dom.testutil.js");
+const { installModelPicker } = require("./testdata/model-picker-fixture.cjs");
 const { makeEnv } = require("./new-session-fixture.cjs");
 
 test("WsSettingsCombobox.reloadChoices skips unmounted views, refreshes open comboboxes and bundle modal subscribers", async () => {
-  const { doc } = createFakeDOM();
+  const { doc, FakeElement } = createFakeDOM();
   const FakeElProto = Object.getPrototypeOf(doc.body);
   if (!FakeElProto.insertBefore) {
     FakeElProto.insertBefore = function (node, ref) {
@@ -78,6 +79,10 @@ test("WsSettingsCombobox.reloadChoices skips unmounted views, refreshes open com
       return { ok: true, json: async () => payloads[Math.min(stage, payloads.length - 1)] };
     }
   });
+  class FakeInput {
+    static [Symbol.hasInstance](obj) { return !!obj && obj.tagName === "INPUT"; }
+  }
+  installModelPicker(ctx, { classes: { Node: FakeElement, Element: FakeElement, HTMLInputElement: FakeInput } });
   vm.runInContext(readAsset("dashboard-settings-combobox.js"), ctx);
   const cb = win.WsSettingsCombobox;
 

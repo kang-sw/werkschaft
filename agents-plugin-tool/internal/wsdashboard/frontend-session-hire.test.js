@@ -214,7 +214,10 @@ async function makeEnv(opts = {}) {
     leadModelPick: (v) => { const i = v.indexOf(':'); return i < 0 ? { provider: '', model: v } : { provider: v.slice(0, i), model: v.slice(i + 1) }; },
     leadRows(box, changed) {
       rowsChanged = changed;
-      const R = { model: { value: '' }, effort: { value: '' }, mode: '', disabled: false };
+      const R = {
+        model: { value: '' }, effort: { value: '' }, mode: '', disabled: false,
+        picker: { close() {}, dispose() {}, refresh() {}, open() {}, owns() { return false; } },
+      };
       R.set = (h, o) => { rowsSets.push({ harness: h, ...o }); R.model.value = o.model; R.effort.value = o.effort; R.mode = o.mode; };
       R.free = () => R.mode;
       R.disable = (on) => { R.disabled = on; };
