@@ -14,9 +14,12 @@ import (
 
 // Leave c answering k's first report, with both processes still resident.
 // workerSteerFixture.handle and end deliver events synchronously on each loop.
-func compactionMailPair(t *testing.T) (c, k *workerSteerFixture) {
+func compactionMailPair(t *testing.T, mail LeadMail) (c, k *workerSteerFixture) {
 	t.Helper()
 	h, got := agentHarness(t, func(o *Options) {
+		if mail != nil {
+			o.Mail = mail
+		}
 		reg := o.Backends[BackendClaude]
 		reg.NativeCompaction = fixtureCompaction()
 		o.Backends[BackendClaude] = reg
@@ -59,6 +62,13 @@ func checkCompactionMail(t *testing.T, c, k *workerSteerFixture, reportable bool
 	}
 	if reportable {
 		requireCompactionInterim(t, c)
+	}
+	finishCompactionMail(t, c, k, reportable, release)
+}
+
+func finishCompactionMail(t *testing.T, c, k *workerSteerFixture, reportable bool, release func()) {
+	t.Helper()
+	if reportable {
 		release()
 		if prompt := c.p.nextSent(t); !strings.Contains(prompt, "(child) follow-up report") {
 			t.Fatalf("expected grandchild follow-up in %q", prompt)
@@ -90,6 +100,119 @@ func checkCompactionMail(t *testing.T, c, k *workerSteerFixture, reportable bool
 	c.checkIdle("final answer")
 }
 
+type compactionPeerMail struct {
+	*heldPeekingMail
+	afterClaim func()
+}
+
+func (m *compactionPeerMail) Drain(root, key string, relation func(string) string) ([]ClaimedMail, error) {
+	mail, err := m.heldPeekingMail.Drain(root, key, relation)
+	// Both mailbox locks have been released. The peer's message is no
+	// longer peekable, but the child's loop has yet to steer it.
+	if len(mail) > 0 && mail[0].Sender == "peer" && m.afterClaim != nil {
+		m.afterClaim()
+	}
+	return mail, err
+}
+
+func TestParentMailDuringCompactionPeerSignal(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		claimed bool
+		stale   bool
+	}{
+		{name: "before receive"},
+		{name: "after claim", claimed: true},
+		{name: "empty watch", stale: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, release := wstestutil.WaitContext(t)
+			defer release()
+			paused := make(chan struct{})
+			pause := func() {
+				close(paused)
+				<-ctx.Done()
+			}
+			mail := &compactionPeerMail{heldPeekingMail: newHeldPeekingMail()}
+			if tc.claimed {
+				mail.afterClaim = pause
+			}
+			c, k := compactionMailPair(t, mail)
+			startAdvisoryTurn(t, k.c, 0, "advisory")
+			if sent := k.p.nextSent(t); sent != "advisory" {
+				t.Fatalf("advisory prompt = %q", sent)
+			}
+			key := k.c.record().WSKey
+			waitForWatch := func() {
+				t.Helper()
+				wstestutil.Wait(t, "grandchild watch active and signal received", func() (bool, string) {
+					return mail.watched(key) && len(k.c.mailC) == 0, "watch missing or signal queued"
+				})
+				k.settledLoop(k.c.id)
+			}
+			waitForWatch() // Drain the initial watch notification before arranging the race.
+
+			if !tc.claimed {
+				// Freeze the loop before delivery, after its last holding refresh.
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					k.c.do(pause)
+				}()
+				defer func() {
+					release()
+					wstestutil.WaitSignal(t, "grandchild loop resumed", done)
+				}()
+				wstestutil.WaitSignal(t, "grandchild blocked before mail", paused)
+			}
+			if tc.stale {
+				k.c.signalMail()
+			} else {
+				mail.deliverFrom(key, "peer", "additional work")
+			}
+			if tc.claimed {
+				wstestutil.WaitSignal(t, "grandchild claimed peer mail", paused)
+			}
+			if k.c.record().TurnOpen || k.c.state().Status != StatusRunning {
+				t.Fatal("expected a standalone advisory before child settlement")
+			}
+
+			resume := func() {
+				t.Helper()
+				if ctx.Err() != nil {
+					t.Fatal("grandchild pause expired before child settlement")
+				}
+				if queued, want := len(k.c.mailC) > 0, !tc.claimed; queued != want {
+					t.Fatalf("watch signal queued=%v, want %v", queued, want)
+				}
+				release()
+			}
+			if tc.stale {
+				checkCompactionMail(t, c, k, false, func() {
+					resume()
+					waitForWatch()
+					k.end("advisory acknowledgement")
+				})
+				return
+			}
+
+			requireCompactionInterim(t, c)
+			resume()
+			var steered []string
+			wstestutil.Wait(t, "peer mail steered into advisory", func() (bool, string) {
+				steered, _ = k.p.steered()
+				return len(steered) == 1 && strings.Contains(steered[0], "(peer) additional work"), fmt.Sprintf("steered=%q", steered)
+			})
+			k.accept(steered[0])
+			if !k.c.record().TurnOpen {
+				t.Fatal("peer mail did not promote the advisory")
+			}
+			requireNoLeadMail(t, c.harness, c.got, c.c.id, "promoted advisory still running")
+			finishCompactionMail(t, c, k, true, func() { k.end("follow-up report") })
+		})
+	}
+}
+
 func TestParentMailDuringCompaction(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -99,7 +222,7 @@ func TestParentMailDuringCompaction(t *testing.T) {
 		{"AdvisoryPromotedBySteer", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c, k := compactionMailPair(t)
+			c, k := compactionMailPair(t, nil)
 			startAdvisoryTurn(t, k.c, 0, "advisory")
 			if sent := k.p.nextSent(t); sent != "advisory" || k.record(k.c.id).TurnOpen || k.c.state().Status != StatusRunning {
 				t.Fatalf("expected a standalone advisory, got %q", sent)
@@ -126,7 +249,7 @@ func TestParentMailDuringCompaction(t *testing.T) {
 		{"ClaudeCommandWithoutResume", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c, k := compactionMailPair(t)
+			c, k := compactionMailPair(t, nil)
 			if tc.command {
 				resume := false
 				if result := k.runner.Compact(k.keyOf(k.c.id), "", &resume); result.Status != "queued" {
@@ -160,7 +283,7 @@ func TestParentMailDuringCompaction(t *testing.T) {
 		{"CodexOpenTask", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c, k := compactionMailPair(t)
+			c, k := compactionMailPair(t, nil)
 			if tc.task {
 				k.send("additional work")
 				if sent := k.p.nextSent(t); !strings.Contains(sent, "additional work") {

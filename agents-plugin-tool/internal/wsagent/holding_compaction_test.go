@@ -3,6 +3,7 @@ package wsagent
 import (
 	"errors"
 	"io"
+	"sync"
 	"testing"
 	"time"
 )
@@ -42,27 +43,34 @@ func requireHoldingState(t *testing.T, label string, c *conv, wantHold, wantShel
 	}
 }
 
+// Model the parent's spawnC case only after the synchronous child transition
+// has actually signaled it. A direct refresh would hide a missed wake.
+func refreshAfterSpawnSignal(t *testing.T, parent *conv) {
+	t.Helper()
+	select {
+	case <-parent.spawnC:
+		parent.refreshHolding()
+	default:
+		t.Fatal("child transition did not wake parent")
+	}
+}
+
 func TestHoldingCompactionMixedResidentWork(t *testing.T) {
 	t.Run("active descendant during advisory", func(t *testing.T) {
-		r, parent, kid, _ := newHoldingPair(t, nil)
-		kidRef := ParentRef{Kind: ParentConversation, ReplyID: kid.rec.ReplyID}
-		grand := &conv{
-			r:   r,
-			rec: Record{ReplyID: "grand-1", WSKey: "grand-key", Root: r.opts.Dir, Parent: &kidRef, TurnOpen: true},
-		}
-		r.convs[grand.rec.ReplyID] = grand
-		r.indexChildLocked(grand.rec)
+		_, parent, kid, grand := newHoldingGrandchild(t, nil)
+		parent.spawnC = make(chan struct{}, 1)
+		grand.rec.TurnOpen = true
 
 		kid.turn = true
 		kid.compactInternalTurn = true
 		kid.refreshHolding()
 		requireHoldingState(t, "advisory child", kid, false, false)
-		parent.refreshHolding()
+		refreshAfterSpawnSignal(t, parent)
 		requireHoldingState(t, "parent with active descendant", parent, true, false)
 
 		grand.rec.TurnOpen = false
 		kid.refreshHolding()
-		parent.refreshHolding()
+		refreshAfterSpawnSignal(t, parent)
 		requireHoldingState(t, "parent after descendant settled", parent, false, false)
 	})
 
@@ -158,6 +166,38 @@ func TestHoldingCompactionMixedResidentWork(t *testing.T) {
 			requireHoldingState(t, "parent after stale mail", parent, false, false)
 			if mail.peekCount(kid.rec.WSKey) != 1 {
 				t.Fatalf("peeks = %d, want 1", mail.peekCount(kid.rec.WSKey))
+			}
+		})
+		t.Run("new mail coalesces with a proven empty signal", func(t *testing.T) {
+			mail := newGuardedPeekMail()
+			r, parent, kid, _ := newHoldingPair(t, mail)
+			kid.turn, kid.compactInternalTurn = true, true
+			kid.refreshHolding()
+			stop := mail.Watch(kid.rec.Root, kid.rec.WSKey, kid.signalMail)
+			defer stop()
+			mail.peekHook = func(_, key string) (bool, []string, error) {
+				if key != kid.rec.WSKey {
+					t.Fatalf("peeked %q, want child's mailbox", key)
+				}
+				for _, mu := range []*sync.Mutex{&r.mu, &parent.mu, &kid.mu} {
+					if !mu.TryLock() {
+						t.Fatal("resident mail peek ran under a runner or conversation lock")
+					}
+					mu.Unlock()
+				}
+				return false, nil, nil
+			}
+			kid.signalMail()
+			parent.refreshHolding()
+			requireHoldingState(t, "empty signal", parent, false, false)
+			if mail.peekCount(kid.rec.WSKey) != 1 || len(kid.mailC) != 1 {
+				t.Fatal("parent must peek and leave the stale signal for the child")
+			}
+			mail.deliverFrom(kid.rec.WSKey, "peer", "pending")
+			parent.refreshHolding()
+			requireHoldingState(t, "new mail sharing the watch signal", parent, true, false)
+			if len(kid.mailC) != 1 {
+				t.Fatal("parent consumed the child's watch signal")
 			}
 		})
 		t.Run("pending signal", func(t *testing.T) {
@@ -385,6 +425,27 @@ func TestHoldingCompactionMailDrainRevalidates(t *testing.T) {
 		}
 		<-k.mailC
 		k.mailChanged()
+	}
+
+	for _, name := range []string{"failed peek", "no peeker"} {
+		t.Run("parent alone observed "+name, func(t *testing.T) {
+			var mail LeadMail = newFakeMail()
+			if name == "failed peek" {
+				guard := newGuardedPeekMail()
+				failPeek(guard, true)
+				mail = guard
+			}
+			_, parent, kid, _ := newHoldingPair(t, mail)
+			parent.spawnC = make(chan struct{}, 1)
+			kid.turn, kid.compactInternalTurn = true, true
+			kid.refreshHolding()
+			kid.signalMail()
+			parent.refreshHolding()
+			requireHoldingState(t, "unverified signal", parent, true, false)
+			consumeMailSignal(t, kid)
+			refreshAfterSpawnSignal(t, parent)
+			requireHoldingState(t, "empty drain", parent, false, false)
+		})
 	}
 
 	t.Run("advisory pendingDuringTurn clears after empty drain", func(t *testing.T) {

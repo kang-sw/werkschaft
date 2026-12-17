@@ -479,8 +479,9 @@ func TestPooledSummaryWorkerSlotRotationHoldsMail(t *testing.T) {
 				if c.summaryPending == nil || !c.compactCommand {
 					t.Errorf("worker summary rotation state missing: summaryPending=%v compactCommand=%v", c.summaryPending != nil, c.compactCommand)
 				}
-				if c.rec.TurnOpen || !c.holding {
-					t.Errorf("rotation state unexpected: turnOpen=%v holding=%v", c.rec.TurnOpen, c.holding)
+				wantHolding := mode != "threshold_interrupt"
+				if c.rec.TurnOpen || c.holding != wantHolding {
+					t.Errorf("rotation state: turnOpen=%v holding=%v, want false/%v", c.rec.TurnOpen, c.holding, wantHolding)
 				}
 				if mode == "interrupt" && (c.rec.LastTurn != nil || c.settled.Status != TurnDone || c.settled.Message != "interim work before rotation") {
 					t.Errorf("expected interim worker success, got stamp=%+v settled=%+v", c.rec.LastTurn, c.settled)

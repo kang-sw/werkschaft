@@ -671,24 +671,8 @@ func TestDerivedHoldingEdges(t *testing.T) {
 	for _, tc := range childCases {
 		t.Run("child/"+tc.name, func(t *testing.T) {
 			t.Parallel()
-			jobs := newFakeExecJobs()
-			r := &Runner{
-				opts:  Options{Dir: t.TempDir(), Log: io.Discard, Now: time.Now},
-				convs: map[string]*conv{},
-			}
-			r.BindExecJobs(jobs)
-			parent := &conv{
-				r:       r,
-				rec:     Record{ReplyID: parentRef.ReplyID, WSKey: "parent-key", Root: r.opts.Dir, Parent: &leadRef},
-				bgTasks: tc.parentBG,
-			}
-			kid := &conv{
-				r:   r,
-				rec: Record{ReplyID: "child-1", WSKey: "child-key", Root: r.opts.Dir, Parent: &parentRef},
-			}
-			r.convs[parent.rec.ReplyID] = parent
-			r.convs[kid.rec.ReplyID] = kid
-			r.indexChildLocked(kid.rec)
+			r, parent, kid, jobs := newHoldingPair(t, nil)
+			parent.bgTasks = tc.parentBG
 			tc.setupKid(kid, jobs)
 			r.ExecJobsChanged()
 			if tc.refreshKid {
