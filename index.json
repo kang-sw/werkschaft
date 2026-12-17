@@ -421,19 +421,6 @@
     "261216-feat-ext-chat-mail-hub-multi-instance-docking": {
       "registered_at": "2026-12-16T05:36:14Z"
     },
-    "261216-feat-openrouter-usage-aggregation-and-pricing-catalog": {
-      "registered_at": "2026-12-16T13:39:19Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-17T15:47:59Z",
-        "impl": {
-          "branch": "impl/develop/derby-aloft-poker"
-        }
-      }
-    },
     "261216-feat-pirpc-openrouter-model-catalog-refresh": {
       "registered_at": "2026-12-15T15:36:54Z",
       "lease": {
@@ -492,7 +479,14 @@
       "registered_at": "2026-12-17T02:53:08Z"
     },
     "261217-feat-pi-direct-tier-alias-and-ui-label-polish": {
-      "registered_at": "2026-12-17T01:44:18Z"
+      "registered_at": "2026-12-17T01:44:18Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-17T19:13:52Z"
+      }
     },
     "261217-feat-pi-sdk-openrouter-usage-and-account-integration": {
       "registered_at": "2026-12-17T00:40:29Z"
