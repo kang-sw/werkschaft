@@ -176,7 +176,7 @@ func TestMultiSlotExclusiveDrainsAndBlocks(t *testing.T) {
 	dir := t.TempDir()
 	holder := startSlotRun(t, dir, AcquireOptions{Capacity: 3})
 	holder.acquired(t)
-	exclusive := startSlotRun(t, dir, AcquireOptions{Capacity: 3, Exclusive: true})
+	exclusive := startSlotRun(t, dir, AcquireOptions{Capacity: 3, Exclusive: true, Priority: PriorityUser})
 	exclusive.waitBlocked(t, 0)
 	follower := startSlotRun(t, dir, AcquireOptions{Capacity: 3})
 	follower.waitBlocked(t, 0)
@@ -188,6 +188,69 @@ func TestMultiSlotExclusiveDrainsAndBlocks(t *testing.T) {
 	follower.waitBlocked(t, n)
 	exclusive.release(t)
 	follower.acquired(t)
+}
+
+func TestMultiSlotExclusiveYieldsIdleSlot(t *testing.T) {
+	dir := t.TempDir()
+	holder := startSlotRun(t, dir, AcquireOptions{Capacity: 2, Owner: "A"})
+	holder.acquired(t)
+	exclusive := startSlotRun(t, dir, AcquireOptions{Capacity: 2, Owner: "A", Exclusive: true})
+	exclusive.waitBlocked(t, 0)
+
+	// The first slot is still held. The later owner must be able to
+	// start on the idle slot before either earlier attempt finishes.
+	follower := startSlotRun(t, dir, AcquireOptions{Capacity: 2, Owner: "B"})
+	if a := follower.acquired(t); a.Slot != 1 {
+		t.Fatalf("backfill took slot %d", a.Slot)
+	}
+	holder.release(t)
+	exclusive.waitBlocked(t, exclusive.blocked.Load()+1)
+	follower.release(t)
+	if a := exclusive.acquired(t); !reflect.DeepEqual(a.Slots, []int{0, 1}) {
+		t.Fatalf("exclusive slots %v", a.Slots)
+	}
+	next := startSlotRun(t, dir, AcquireOptions{Capacity: 2, Priority: PriorityUser})
+	next.waitBlocked(t, 0)
+	exclusive.release(t)
+	next.acquired(t)
+}
+
+func TestExclusiveYieldStopsAtOverflowBarrier(t *testing.T) {
+	l := testLock(t, t.TempDir(), Options{})
+	// Occupy the final low ticket to force user priority into the normal band.
+	holder := publishOwnerPeer(t, l, startSupervisor(t).domain, normalTicketBase-1, "A", "held")
+	normal := startSlotRun(t, l.dir, AcquireOptions{Capacity: 2, Exclusive: true})
+	normal.waitBlocked(t, 0)
+	urgent := startSlotRun(t, l.dir, AcquireOptions{Capacity: 2, Exclusive: true, Priority: PriorityUser})
+	urgent.waitBlocked(t, 0)
+	trapped := startSlotRun(t, l.dir, AcquireOptions{Capacity: 2})
+	trapped.waitBlocked(t, 0)
+	if err := holder.finish(); err != nil {
+		t.Fatal(err)
+	}
+	first := normal.acquired(t)
+	urgent.waitBlocked(t, urgent.blocked.Load()+1)
+	normal.release(t)
+	second := urgent.acquired(t)
+	if first.entry.ticket != normalTicketBase || second.entry.ticket != normalTicketBase+1 ||
+		second.Priority != PriorityUser || !reflect.DeepEqual(second.Slots, []int{0, 1}) {
+		t.Fatalf("normal ticket %d, user ticket %d priority %q slots %v", first.entry.ticket, second.entry.ticket, second.Priority, second.Slots)
+	}
+	trapped.waitBlocked(t, trapped.blocked.Load()+1)
+	urgent.release(t)
+	trapped.acquired(t)
+}
+
+func TestExclusiveYieldHeldConflicts(t *testing.T) {
+	for _, priority := range []string{PriorityNormal, PriorityUser} {
+		// Even a smaller-capacity peer's claim excludes every local slot.
+		var o laneOccupancy
+		o.addHeld(slotMeta{Priority: priority, Exclusive: true, Capacity: 1, Slots: []int{0}, YieldCapable: true}, 3, true)
+		if o.count != 3 || o.smallerCount != 3 || o.mask != 0b111 || o.smallerMask != 0b111 ||
+			!o.conflicts([]int{2}, 3, false) || !o.conflictsWithSmaller([]int{2}, 3, false) {
+			t.Fatalf("%s exclusive did not reserve the full lane: %+v", priority, o)
+		}
+	}
 }
 
 func TestMultiSlotUserAheadWithoutPreemption(t *testing.T) {

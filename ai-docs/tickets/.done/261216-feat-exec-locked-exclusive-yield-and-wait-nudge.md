@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 2d074c4c8db6343f
 sage-review-completeness-reviewed: 2d074c4c8db6343f
+completed: 2026-12-17
 ---
 
 # Yield Normal Exclusive Jobs to Non-Exclusive Work and Nudge While Queued
@@ -133,3 +134,19 @@ Meanwhile, `timeout_sec` counts only post-admission execution time (`agents-plug
   - Run targeted `go test -race ./internal/wsagent ./internal/wsdashboard ./internal/wsinbox -run 'ExclusiveWait|ExecNotice|SystemNotice|AdmitCompletion'`. Include the new reminder regressions in this selection and check that each runs.
   - Run `go test -race ./cmd/ws-mcp -run 'TestLockRemote|ExclusiveWait'` including normal/user propagation in run and hold modes.
   - `GOOS=windows go vet ./...` and static wait/Windows guards (`TestTestwaitRatchet`, `TestWindowsTestStaticGuards`).
+
+### Result (1d43604cc6ca) - 2026-12-17
+
+Normal exclusive waiters yield to eligible non-exclusive work only when every live waiter advertises support. A missing or false v1 capability restores baseline ordering for that scan. User-exclusive and Legacy waiters still drain the queue. Held exclusion, owner rounds, remote priority forwarding and post-admission timeouts remain intact.
+
+Queued normal-exclusive launches show cached counts for the effective profile and lane. The hosted sweep requires observed waiting, coalesces missed 30-minute steps and rechecks job, generation and queue evidence before delivery. Trusted admission stores each step as `system:exec:<id>:exclusive-wait-nudge:<step>` to keep exit and user-stop accounting independent. The runbook covers launch, replay and fallback behavior. T0 tests used frozen baseline fields and classifiers plus reopen checks. No MCP schema, `HostedJobRow` column or remote control wire format changed.
+
+**Review.** Lead full four-lens review covered `272348914f7c18e387319741ca4d5fe377e09759..1d43604cc6ca2440c187ff07af57e896130bad04` across 38 files and 15 commits. R1 (`758f98e5-01-findings.md`, through `587e9d06750e`) reproduced EXY-1 and identified EXY-2. Commit `45e4b7c13e` keeps each reporter's unchanged lane snapshot at its original sequence across phase changes and shares the slot evidence predicate. Commit `1d43604cc6` covers the real controller, identical replay, exactly one due reminder, newer omissions and reporter loss. Both regressions failed against R1. R2 (`76735b98-01-findings.md`) cleared both findings with none open. The handler also passed full `wslockview -race`, ten additional controller regression runs and both Go guards.
+
+**Verification.** Counts below are passes/skips for overlapping selections.
+
+- The scheduler model checked 44,406 states for drain after arrivals stop under (4403), a fair 808-state recurring component for continuous yield and a 48-state unrestricted-delay counterexample. Ten steady snapshots added no file opens or reads.
+- Before the repair, `go test -race` passed for wslock, wslockview, execjob and wsinbox (2,127/6), wslockhistory and wslockremote (1,847/0), cmd/ws-mcp (1,635/13, remote and reminder selection 313/3), focused wsagent/wsdashboard/wsinbox (60/0), dashboard lock/HUD and guards (384/0), and MCP launch/lock (133/0). After an initial Git crash, cleanup failure and replay timeout, all three wsagent tests passed in isolation and the full rerun at `-parallel 4` passed (7,102/8). Each full wsagent run emitted two expected capped-audit fixture warnings. Other checks emitted zero warnings.
+- On the repaired head, unmodified `-race` runs passed for full wslockview and execjob (1,176/5), targeted cmd/ws-mcp, wsagent and wstestutil (81/0, including `TestTestwaitRatchet` and `TestWindowsTestStaticGuards`), and dashboard and MCP projection consumers (327/0). Windows amd64 `go vet ./...` and `go test -c` for all eight touched packages passed. Formatting and whitespace checks passed.
+
+**Omissions and limitations.** The full MCP race suite did not pass on this base. A pre-existing nil Runner panicked in `TestDoUnderscoreAliasParity` and in `TestDoImmutableReadOnlyExecParity` under expanded selection. A temporary Go overlay of upstream `cea8f7528a` passed the expanded exec, lock, yield, nudge, scheduling, queue and telemetry selection (834/1, Windows-only skip). Two full overlay runs of `go test -race -count=1 -timeout 40m ./internal/mcp/...` timed out in unrelated repository tests with 6,728 and 6,729 cases started and 13 skips each. Apple Git returned exit 66 from `worktree list` and crashed with SIGSEGV in `for-each-ref`. All 10 and 5 failed or unfinished top-level tests passed separately on the unmodified branch (16/0 and 7/0). The lead declined a third unfiltered overlay and requested targeted dashboard coverage and independent review in place of duplicate worker review. No overlay files were committed.

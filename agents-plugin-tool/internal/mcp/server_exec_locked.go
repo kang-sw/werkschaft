@@ -214,7 +214,7 @@ func normalizeLockedReason(reason string) string {
 }
 
 // formatHostedLock adds nothing for unlocked jobs, preserving their replies.
-func formatHostedLock(b *strings.Builder, v execjob.HostedView) {
+func formatHostedLock(b *strings.Builder, v execjob.HostedView, launch bool) {
 	if v.LockDomain == "" {
 		return
 	}
@@ -257,6 +257,9 @@ func formatHostedLock(b *strings.Builder, v execjob.HostedView) {
 	}
 	if v.LockNotice != "" {
 		fmt.Fprintf(b, "lock_notice: %s\n", v.LockNotice)
+	}
+	if launch && v.QueuedNormalExclusive() {
+		fmt.Fprintf(b, "exclusive_wait: %s\n", v.LockQueue.ExclusiveWaitAdvice())
 	}
 }
 

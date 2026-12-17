@@ -372,10 +372,53 @@ func TestElasticHeadOnlyAndFreedBaseSlotCooldown(t *testing.T) {
 		t.Fatal(a, err, scans, f.sampler.calls)
 	}
 }
+func TestElasticExclusiveYieldAtGuard(t *testing.T) {
+	for _, priority := range []string{PriorityNormal, PriorityUser} {
+		t.Run(priority, func(t *testing.T) {
+			f := newElasticFixture(t)
+			f.peer(1, 0, 0, "held")
+			f.peer(2, 1, 0, "held")
+			waiter := f.peer(normalTicketBase, 0, 0, "waiting")
+			waiter.Exclusive, waiter.Priority = true, priority
+			if err := waiter.publish("waiting"); err != nil {
+				t.Fatal(err)
+			}
+
+			ctx, cancel := wstestutil.WaitContext(t)
+			defer cancel()
+			scans := 0
+			f.l.options.Event = func(e Event) {
+				if e.Kind == "Blocked" {
+					scans++
+					f.now = f.now.Add(elasticSampleInterval)
+					if scans == 3 {
+						cancel()
+					}
+				}
+			}
+			a, err := f.acquire(ctx, elasticOpts())
+			if priority == PriorityUser {
+				if !errors.Is(err, context.Canceled) || f.opens != 0 {
+					t.Fatalf("guard bypassed overflow barrier: err=%v sampler opens=%d", err, f.opens)
+				}
+			} else if err != nil || !a.guardPath || a.Slot != 2 || a.Tier != TierElastic || f.opens != 1 {
+				t.Fatalf("eligible head failed to fill elastic slot: lease=%+v err=%v sampler opens=%d", a, err, f.opens)
+			}
+		})
+	}
+}
+
 func TestElasticExclusiveClaimsMaxAndBlocksGuard(t *testing.T) {
+	for _, priority := range []string{PriorityNormal, PriorityUser} {
+		t.Run(priority, func(t *testing.T) { checkElasticExclusiveClaim(t, priority) })
+	}
+}
+
+func checkElasticExclusiveClaim(t *testing.T, priority string) {
+	t.Helper()
 	f := newElasticFixture(t)
 	o := elasticOpts()
-	o.Exclusive = true
+	o.Exclusive, o.Priority = true, priority
 	p := f.peer(1, 4, 0, "held")
 	blocked := 0
 	f.l.options.Event = func(e Event) {

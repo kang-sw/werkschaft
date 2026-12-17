@@ -844,3 +844,50 @@ func TestExecLockedPayloadPIDLocalLifecycle(t *testing.T) {
 		}
 	}
 }
+
+func TestExclusiveWaitLaunchFormatting(t *testing.T) {
+	t.Parallel()
+	v := execjob.HostedView{
+		HostedJobRow: execjob.HostedJobRow{ID: "exec_wait", State: execjob.HostedRunning, LockDomain: "domain", LockExclusive: true, LockPriority: wslock.PriorityNormal},
+		Outcome:      execjob.OutcomeAsync, LockState: "queued",
+	}
+	out := formatHostedLaunchView(v, execjob.Slice{}, launchHeader(v))
+	if !strings.Contains(out, "exclusive_wait: non-exclusive active=unknown, non-exclusive queued=unknown, exclusive ahead=unknown.") || !strings.Contains(out, lockedEmptyReasonHint) {
+		t.Fatalf("early launch without observations or reason:\n%s", out)
+	}
+	active, queued := 0, 3
+	v.LockQueue = execjob.LockQueueCounts{NonExclusiveActive: &active, NonExclusiveQueued: &queued}
+	v.CallReason = "test workload"
+	out = formatHostedLaunchView(v, execjob.Slice{}, launchHeader(v))
+	if !strings.Contains(out, "exclusive_wait: non-exclusive active=0, non-exclusive queued=3, exclusive ahead=unknown.") || strings.Contains(out, lockedEmptyReasonHint) {
+		t.Fatalf("missing relative order:\n%s", out)
+	}
+	for label, text := range map[string]string{
+		"list":   formatHostedList([]execjob.HostedView{v}, 0),
+		"tail":   formatHostedView(v, execjob.Slice{}, ""),
+		"search": formatHostedSearch(v, execjob.SearchResult{}, "ok", 0),
+		"stop":   formatHostedViewWithStatus(v, execjob.Slice{}, stopPendingHeader, "stopping"),
+	} {
+		if !strings.Contains(text, "lock_state: queued") || strings.Contains(text, "exclusive_wait:") || strings.Contains(text, "ws/exec.stop") {
+			t.Errorf("%s reply:\n%s", label, text)
+		}
+	}
+	for name, change := range map[string]func(*execjob.HostedView){
+		"ordinary":                  func(v *execjob.HostedView) { v.LockExclusive = false },
+		"user":                      func(v *execjob.HostedView) { v.LockPriority = wslock.PriorityUser },
+		"unlocked":                  func(v *execjob.HostedView) { v.LockDomain = "" },
+		"payload":                   func(v *execjob.HostedView) { v.PayloadPID = 42 },
+		"syncing":                   func(v *execjob.HostedView) { v.LockState = "syncing" },
+		"running":                   func(v *execjob.HostedView) { v.LockState = "running" },
+		"fetching":                  func(v *execjob.HostedView) { v.LockState = "fetching" },
+		"done":                      func(v *execjob.HostedView) { v.LockState = "done" },
+		"stopped":                   func(v *execjob.HostedView) { v.LockState = "stopped" },
+		"terminal with stale queue": func(v *execjob.HostedView) { v.State = execjob.HostedExited; v.EndedAt = 1 },
+	} {
+		other := v
+		change(&other)
+		if text := formatHostedLaunchView(other, execjob.Slice{}, launchHeader(other)); strings.Contains(text, "exclusive_wait:") || strings.Contains(text, "ws/exec.stop") {
+			t.Errorf("%s received wait advice:\n%s", name, text)
+		}
+	}
+}

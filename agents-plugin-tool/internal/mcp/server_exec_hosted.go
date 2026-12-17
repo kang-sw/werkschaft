@@ -327,7 +327,13 @@ func (s *Server) callHostedExec(ctx context.Context, id json.RawMessage, name st
 		// ceiling. Async launches have no completion preview yet.
 		previewBytes = intFromArgument(args["max_bytes"], 0)
 	}
-	_, tail, _ := jobs.Tail(owner, v.ID, previewBytes)
+	latest, tail, tailErr := jobs.Tail(owner, v.ID, previewBytes)
+	// Admission or completion during the preview supersedes queued advice.
+	// Retain the launch outcome for the async or conversion header.
+	if tailErr == nil && v.QueuedNormalExclusive() && !latest.QueuedNormalExclusive() {
+		latest.Outcome = v.Outcome
+		v = latest
+	}
 	return toolTextResponse(id, formatHostedLaunchView(v, tail, launchHeader(v)), nil)
 }
 
@@ -687,7 +693,7 @@ func writeHostedMetaWithOptions(b *strings.Builder, v execjob.HostedView, evicte
 	fmt.Fprintf(b, "exec_id: %s\n", v.ID)
 	fmt.Fprintf(b, "status: %s\n", status)
 	formatHostedProbe(b, v)
-	formatHostedLock(b, v)
+	formatHostedLock(b, v, launch)
 	if launch && v.LockDomain != "" && v.CallReason == "" {
 		b.WriteString(lockedEmptyReasonHint)
 	}
@@ -781,7 +787,7 @@ func formatHostedList(views []execjob.HostedView, more int) string {
 		}
 		fmt.Fprintf(&b, "%s  %s  %d bytes  %s\n", v.ID, hostedStatus(v), v.Written[execjob.StreamCombined], cmd)
 		formatHostedProbe(&b, v)
-		formatHostedLock(&b, v)
+		formatHostedLock(&b, v, false)
 		writeHostedLockedPIDs(&b, v)
 	}
 	if more > 0 {

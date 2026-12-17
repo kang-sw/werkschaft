@@ -1,8 +1,9 @@
 // Package wslock coordinates folder-queue locks in a per-lane directory.
 // Records are type-5 interprocess protocol files published atomically as
 // v1_<boot>_<ticket:020d>_<uuid>_<generation:020d>_<phase>, containing JSON
-// {version:1, identity, capacity, priority, owner?, exclusive, slot?, slots?}. Controllers
-// cache peer identities and slot metadata; unchanged generations never reopen.
+// {version:1, identity, capacity, priority, owner?, exclusive, yield_capable?,
+// slot?, slots?}. Controllers cache peer identities and slot metadata.
+// Unchanged generations never reopen.
 // Use one Lock instance per attempt: a second Acquire while it owns an
 // attempt returns ErrBusy by design.
 package wslock
@@ -127,6 +128,19 @@ func (p *peer) metadata() slotMeta {
 	return p.slotMeta
 }
 
+// A rename can leave loadPeer with an older record, and a concurrent
+// snapshot can refresh it. Retain its demand but only trust yield support
+// for the waiting generation we actually listed.
+func (p *peer) waiterMetadata(e entry) slotMeta {
+	p.metaMu.RLock()
+	defer p.metaMu.RUnlock()
+	meta := p.slotMeta
+	if p.generation != e.generation || p.phase != e.phase {
+		meta.YieldCapable = false
+	}
+	return meta
+}
+
 func (p *peer) workspaceIdentity() *Workspace {
 	p.metaMu.RLock()
 	defer p.metaMu.RUnlock()
@@ -143,6 +157,8 @@ type record struct {
 	Exclusive bool       `json:"exclusive"`
 	Slot      int        `json:"slot,omitempty"`
 	Slots     []int      `json:"slots,omitempty"`
+	// YieldCapable is advertised on every phase. Older leases omit it.
+	YieldCapable bool `json:"yield_capable,omitempty"`
 	// AcquiredAt (Unix ms) and Tier are written with every held phase; old
 	// binaries ignore them. Absent acquired_at means past cooldown and oldest
 	// in FIFO rank (3284).
@@ -385,9 +401,9 @@ func (l *Lock) loadPeer(e entry) (*peer, error) {
 	p.workspace = copyWorkspace(r.Workspace)
 	p.slotMeta = slotMeta{Legacy: r.Capacity <= 0, Slot: r.Slot, Slots: r.Slots,
 		Exclusive: r.Exclusive, Priority: r.Priority, Owner: r.Owner, Capacity: r.Capacity,
-		AcquiredAt: r.AcquiredAt, Tier: r.Tier}
-	p.metaMu.Unlock()
+		AcquiredAt: r.AcquiredAt, Tier: r.Tier, YieldCapable: r.YieldCapable}
 	p.generation, p.phase, p.epoch = e.generation, e.phase, loadSeq
+	p.metaMu.Unlock()
 	return p, nil
 }
 func (l *Lock) discardPeer(id string) {
@@ -556,7 +572,7 @@ func (a *Lease) publish(phase string) error {
 	}
 	data, err := json.Marshal(record{Version: 1, Identity: a.domain.Identity(), Workspace: a.lock.options.Workspace,
 		Capacity: a.Capacity, Priority: a.Priority, Owner: a.Owner, Exclusive: a.Exclusive,
-		Slot: a.Slot, Slots: a.Slots, AcquiredAt: a.AcquiredAt, Tier: a.Tier})
+		Slot: a.Slot, Slots: a.Slots, AcquiredAt: a.AcquiredAt, Tier: a.Tier, YieldCapable: true})
 	if err != nil {
 		return err
 	}
@@ -872,14 +888,14 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 			if loadErr != nil {
 				return nil, loadErr
 			}
-			meta := p.metadata()
 			if other.phase != "waiting" {
+				meta := p.metadata()
 				occupancy.addHeld(meta, a.Capacity, other.less(a.entry))
 				if a.entry.phase == "waiting" {
 					queue.addHeld(other, meta)
 				}
 			} else if a.entry.phase == "waiting" && !suspected {
-				queue.addWaiter(other, meta)
+				queue.addWaiter(other, p.waiterMetadata(other))
 			}
 		}
 		blocked := occupancy.conflicts(a.Slots, a.Capacity, a.Exclusive)

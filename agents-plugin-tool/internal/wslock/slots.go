@@ -58,6 +58,8 @@ type slotMeta struct {
 	Priority  string
 	Owner     string
 	Capacity  int
+	// YieldCapable only affects waiting order for the listed generation.
+	YieldCapable bool
 	// AcquiredAt is the held record's acquired_at (Unix ms); 0 on waiting and
 	// legacy records.
 	AcquiredAt int64
