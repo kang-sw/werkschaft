@@ -23,12 +23,7 @@ func TestWorkerSteerCoverageSuccessor(t *testing.T) {
 				f := newWorkerSteerFixture(t)
 				restart := order == "restart during successor"
 				if restart {
-					// A held worker journals confirmed steers for reattachment.
-					f.c.doT(t, func(failf func(string, ...any)) {
-						if err := f.c.update(func(rec *Record) { rec.HolderID = "worker-holder" }); err != nil {
-							failf("set up held worker: %v", err)
-						}
-					})
+					f.holdSuccessorWorker()
 				}
 				text := f.exec("exec_first")
 				f.handle(
@@ -47,7 +42,7 @@ func TestWorkerSteerCoverageSuccessor(t *testing.T) {
 					t.Fatalf("successor open=%v sends=%d, want open at send 2", open.TurnOpen, open.Sends)
 				}
 				if restart {
-					f.restartOpenSuccessor(open)
+					f.restartSuccessor(open)
 				}
 
 				if order == "after successor" {
@@ -81,16 +76,89 @@ func TestWorkerSteerCoverageSuccessor(t *testing.T) {
 	}
 }
 
+func TestWorkerSteerCoverageSuccessorFreshSteer(t *testing.T) {
+	const failureMail = "turn failed: first failed\n\nfirst"
+	for _, order := range []string{"live", "restart after end", "restart while open"} {
+		t.Run(order, func(t *testing.T) {
+			f := newWorkerSteerFixture(t)
+			f.holdSuccessorWorker()
+			first := f.exec("exec_first")
+			f.handle(
+				Event{Live: &wslive.Event{Kind: wslive.KindReply, Text: "first", Final: true}},
+				Event{TurnEnd: true, TurnError: "first failed"},
+			)
+			requireChildStamp(t, f.record(f.c.id), 1, TurnFailed)
+			f.handle(Event{TurnStart: true})
+			f.accept(first)
+			f.checkSuccessorProof(TurnFailed, false, true)
+
+			second := f.exec("exec_second")
+			f.checkSuccessorWait(TurnRunning, "", 0)
+			if order == "restart while open" {
+				// This receipt belongs to the open T2. It cannot answer
+				// Wait until T2 supplies its own result.
+				f.restartSuccessor(f.record(f.c.id))
+				f.accept(second)
+				f.checkSuccessorWait(TurnRunning, "", 0)
+				f.end("second")
+				f.checkSuccessorWait(TurnDone, "second", 3)
+				requireChildStamp(t, f.record(f.c.id), 3, TurnDone)
+				f.checkIdle(failureMail, "second")
+				return
+			}
+
+			f.end("second")
+			f.checkIdle(failureMail)
+			f.checkSuccessorWait(TurnRunning, "", 0)
+			saved := f.record(f.c.id)
+			requireChildStamp(t, saved, 2, TurnFailed)
+			if saved.TurnMark != 1 || saved.Sends != 3 || saved.Voided >= 3 || len(saved.Steered) != 1 || saved.Steered[0].Text != second {
+				t.Fatalf("pending T2: mark=%d sends=%d voided=%d steers=%+v", saved.TurnMark, saved.Sends, saved.Voided, saved.Steered)
+			}
+
+			if order == "restart after end" {
+				// Only T1's terminal stamp survives. Replay the receipt
+				// before idle replay completion requeues untaken steers.
+				f.restartSuccessor(saved,
+					Event{Replay: true, Seq: 1, SteerAnswer: &SteerAnswer{Text: second}},
+					Event{Replay: true, Seq: 2, UserTaken: second},
+				)
+				f.checkSuccessorWait(TurnRunning, "", 0)
+				rec := f.record(f.c.id)
+				requireChildStamp(t, rec, 2, TurnFailed)
+				if rec.Voided != 3 || len(rec.Steered) != 0 {
+					t.Fatalf("recovered T2: voided=%d pending=%d", rec.Voided, len(rec.Steered))
+				}
+			} else {
+				f.accept(second)
+				f.checkSuccessorWait(TurnDone, "second", 3)
+				requireInterimCheckpoint(t, f.record(f.c.id))
+			}
+			f.checkIdle(failureMail)
+		})
+	}
+}
+
+// A held worker journals confirmed steers for reattachment.
+func (f *workerSteerFixture) holdSuccessorWorker() {
+	f.t.Helper()
+	f.c.doT(f.t, func(failf func(string, ...any)) {
+		if err := f.c.update(func(rec *Record) { rec.HolderID = "worker-holder" }); err != nil {
+			failf("set up held worker: %v", err)
+		}
+	})
+}
+
 // Close requeues steers on the fake process because it cannot detach.
 // Restore the on-disk crash snapshot and let a fresh runner rejoin T2.
-func (f *workerSteerFixture) restartOpenSuccessor(open Record) {
+func (f *workerSteerFixture) restartSuccessor(snapshot Record, replay ...Event) {
 	f.t.Helper()
 	f.runner.Close()
-	if err := writeRecord(f.c.dir, open); err != nil {
+	if err := writeRecord(f.c.dir, snapshot); err != nil {
 		f.t.Fatal(err)
 	}
 	f.start()
-	f.c = f.settledLoop(open.ReplyID)
+	f.c = f.settledLoop(snapshot.ReplyID)
 	f.c.doT(f.t, func(failf func(string, ...any)) {
 		p, ok := f.c.proc.(fakeSteerProc)
 		if !ok {
@@ -100,7 +168,7 @@ func (f *workerSteerFixture) restartOpenSuccessor(open Record) {
 		f.p = p.fakeProc
 		f.c.setStatus(func() { f.c.proc = replacingSteerProc{p} })
 	})
-	f.handle(Event{ReplayDone: true})
+	f.handle(append(replay, Event{ReplayDone: true})...)
 }
 
 func (f *workerSteerFixture) checkSuccessorProof(status string, restarted, open bool) {
