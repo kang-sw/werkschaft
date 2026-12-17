@@ -182,8 +182,13 @@
     function isOverviewClippedTopic(p, overview) {
       return !!(overview && p && p.classList && p.classList.contains("topic") && p.hasAttribute && p.hasAttribute("data-topic") && !p.hasAttribute("data-overview-live") && !p.hasAttribute("data-max"));
     }
+    function isDocumentFlowColumn(p) {
+      if (!p || p.id !== "bcol") return false;
+      var host = p.parentElement, cl = host && host.classList;
+      return !!(cl && cl.contains("dgrid") && cl.contains("board"));
+    }
     function isFastScrollOwner(p, overview) {
-      if (!p || !p.wbScrollOwner || isOverviewClippedTopic(p, overview)) return false;
+      if (!p || isDocumentFlowColumn(p) || !p.wbScrollOwner || isOverviewClippedTopic(p, overview)) return false;
       if (p.id === "bcol") return true;
       var cl = p.classList;
       if (!cl) return false;
@@ -193,6 +198,7 @@
     }
     function scrollerAncestorState(p, overview) {
       var st = isFastScrollOwner(p, overview) ? 1 : 0;
+      if (isDocumentFlowColumn(p)) st |= 16;
       if (p.hasAttribute) {
         if (p.hasAttribute("data-max")) st |= 2;
         if (p.hasAttribute("data-overview-live")) st |= 4;
@@ -211,7 +217,7 @@
     if (win.addEventListener) win.addEventListener('resize', invalidate, { passive: true });
     if (win.MutationObserver && doc.documentElement) {
       new win.MutationObserver(invalidate).observe(doc.documentElement, { attributes: true, subtree: true,
-        attributeFilter: ['data-max', 'data-overview', 'data-overview-live', 'data-docked', 'data-board-free'] });
+        attributeFilter: ['class', 'data-max', 'data-overview', 'data-overview-live', 'data-docked', 'data-board-free'] });
     }
     function scrollerCacheLookup(node, overview) {
       if (!scrollerCache || !node || typeof node !== "object") return null;
@@ -231,6 +237,7 @@
       for (var p = node && node.parentElement; p && p !== doc.body && p !== doc.documentElement; p = p.parentElement) {
         parents.push(p);
         states.push(scrollerAncestorState(p, overview));
+        if (isDocumentFlowColumn(p)) { found = docScroller(); hitTerminal = true; break; }
         if (isFastScrollOwner(p, overview)) { found = p; hitTerminal = true; break; }
         if (isNonScrollWrapper(p) || isOverviewClippedTopic(p, overview)) continue;
         var oy = overflowYOf(p);
@@ -765,6 +772,7 @@
           chain.push(p);
           parents.push(p);
           states.push(scrollerAncestorState(p, overview));
+          if (isDocumentFlowColumn(p)) { found = docScroller(); hitTerminal = true; break; }
           if (isFastScrollOwner(p, overview)) { found = p; hitTerminal = true; break; }
           if (isNonScrollWrapper(p) || isOverviewClippedTopic(p, overview)) continue;
           var oy = overflowYOf(p);
