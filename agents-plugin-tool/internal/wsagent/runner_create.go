@@ -147,6 +147,9 @@ func (r *Runner) prepareLeadOptions(backend string, opts LeadOptions) (string, L
 	if opts.WhiteboardSidecar && (opts.CompanionRole != "" || opts.HireRequestID != "" || opts.migrationSeed != nil) {
 		return "", opts, badRequest("whiteboard_sidecar requires an interactive top-level lead")
 	}
+	if opts.WhiteboardSidecar && opts.WhiteboardFirst != nil && !*opts.WhiteboardFirst {
+		return "", opts, badRequest("whiteboard_sidecar requires whiteboard_first")
+	}
 	if opts.CompanionRole == companionRoleRigStudio {
 		mode, err := r.RigStudioPermissionMode(strings.TrimSpace(backend))
 		if err != nil {
