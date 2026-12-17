@@ -81,7 +81,28 @@ func inlineMathSpan[S string | []byte](s S) int {
 	if len(s) < 3 || s[0] != '$' || s[1] == '$' || util.IsSpace(s[1]) {
 		return 0
 	}
-	for i := 1; i < len(s); i++ {
+	i := 1
+	numeric := util.IsNumeric(s[i])
+	if numeric {
+		for i < len(s) && (util.IsNumeric(s[i]) || s[i] == '.' || s[i] == ',') {
+			i++
+		}
+		if i == len(s) {
+			return 0
+		}
+		// Keep currency units such as $5원 literal.
+		j := i
+		if s[j] == '/' {
+			j++
+		}
+		for j < len(s) && (s[j] == ' ' || s[j] == '\t') {
+			j++
+		}
+		if startsCJKRune(s[j:]) {
+			return 0
+		}
+	}
+	for ; i < len(s); i++ {
 		switch s[i] {
 		case '\n', '\r':
 			return 0
@@ -100,7 +121,7 @@ func inlineMathSpan[S string | []byte](s S) int {
 			if util.IsSpace(s[i-1]) || s[i-1] == '"' || i+1 < len(s) && util.IsNumeric(s[i+1]) {
 				return 0
 			}
-			if util.IsNumeric(s[1]) && currencyProse(s[1:i]) {
+			if numeric && currencyBoundaryPunct(s[i-1]) {
 				return 0
 			}
 			return i + 1
@@ -113,44 +134,12 @@ func mathASCIILetter(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
-// currencyProse decides from the bounded candidate body whether a
-// numeric-prefixed span is currency/prose rather than a formula. It keeps
-// unambiguous expressions like 1:2, 1/xy, 2 xy + 3, and 0 < x < 1, while
-// rejecting prices that would otherwise pair with a later formula opener.
-func currencyProse[S string | []byte](inner S) bool {
-	i := 0
-	for i < len(inner) && (util.IsNumeric(inner[i]) || inner[i] == '.' || inner[i] == ',') {
-		i++
-	}
-	if i == len(inner) {
-		return false // A complete numeric expression such as $1$ or $1.5$.
-	}
-	if !balancedMathParens(inner) || trailingMathIncomplete(inner) {
+// currencyBoundaryPunct reports whether a numeric candidate ending in c may be
+// a price immediately before a later formula opener, such as $1.26,$x$.
+func currencyBoundaryPunct(c byte) bool {
+	switch c {
+	case '.', ',', ':', ';', '(', '[', '{':
 		return true
-	}
-	if startsCJKRune(inner[i:]) {
-		return true // A currency unit such as $5원.
-	}
-	switch inner[i] {
-	case ')', ';':
-		return true
-	case ' ', '\t', '/', ':':
-		rest := inner[i:]
-		if inner[i] == '/' || inner[i] == ':' {
-			rest = rest[1:]
-		}
-		for len(rest) > 0 && (rest[0] == ' ' || rest[0] == '\t') {
-			rest = rest[1:]
-		}
-		if len(rest) == 0 {
-			return true
-		}
-		if startsCJKRune(rest) {
-			return true
-		}
-		if mathASCIILetter(rest[0]) && proseWord(rest) {
-			return true
-		}
 	}
 	return false
 }
@@ -161,53 +150,6 @@ func startsCJKRune[S string | []byte](s S) bool {
 	}
 	r, _ := utf8.DecodeRuneInString(string(s[:min(utf8.UTFMax, len(s))]))
 	return isCJKRune(r)
-}
-
-func balancedMathParens[S string | []byte](s S) bool {
-	depth := 0
-	for i := 0; i < len(s); i++ {
-		switch s[i] {
-		case '(':
-			depth++
-		case ')':
-			if depth == 0 {
-				return false
-			}
-			depth--
-		}
-	}
-	return depth == 0
-}
-
-func trailingMathIncomplete[S string | []byte](s S) bool {
-	switch s[len(s)-1] {
-	case ':', ';', ',', '.', '(', '[', '{', '/', '\\', '+', '-', '=', '<', '>', '*', '^', '_':
-		return true
-	}
-	return false
-}
-
-// proseWord reports whether an ASCII letter run after a number looks like
-// prose rather than a variable or math function name.
-func proseWord[S string | []byte](rest S) bool {
-	i := 0
-	for i < len(rest) && mathASCIILetter(rest[i]) {
-		i++
-	}
-	if i <= 2 {
-		return false // Variables such as 2 xy or 1/xy.
-	}
-	for j := i; j < len(rest); j++ {
-		switch rest[j] {
-		case '+', '-', '=', '<', '>', '*', '/', '^', '_', '\\', '(', '[', '{', '|', ':', '!', '\'', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
-			return false
-		}
-	}
-	switch string(rest[:i]) {
-	case "sin", "cos", "tan", "cot", "sec", "csc", "log", "ln", "exp", "min", "max", "mod", "gcd", "lim", "sup", "inf", "det", "abs", "sqrt":
-		return false
-	}
-	return true
 }
 
 // convertWith and renderMarkdownRun replace tags before reparsing Markdown.
