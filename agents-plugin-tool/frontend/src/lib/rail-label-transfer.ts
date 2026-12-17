@@ -1,7 +1,6 @@
 import {
-  labelViolation, parseLabel,
+  candidateViolation, sourceOp, validPath,
   type LabelEffect, type LabelLayoutOp, type LabelSource, type LabelTarget,
-  type LabelViolation,
 } from "./rail-label-folders.ts";
 
 export interface RailLabelSnapshot {
@@ -32,35 +31,7 @@ export interface RailLabelTransferResult {
   snapshot?: RailLabelSnapshot;
 }
 
-const MAX_LABEL = 64;
 const DESTINATIONS: ReadonlySet<LabelTarget["kind"]> = new Set(["row", "folder", "header", "background", "root"]);
-
-function validDestinationPath(path: string): boolean {
-  return path === "" || path.split("/").every(part => part !== "" && part.trim() === part);
-}
-
-function limitedViolation(label: string): LabelViolation | "" {
-  if (Array.from(label).length > MAX_LABEL) return "too-long";
-  if (label.includes('"')) return "quote";
-  return "";
-}
-
-// Inherited (5068) exception: malformed flat top-level labels stay verbatim
-// when prefixed with a folder, so only the new-entry length/quote limits apply.
-function malformedTopLabel(label: string): boolean {
-  if (label === "") return false;
-  return !parseLabel(label).foldered && labelViolation(label, false, MAX_LABEL) !== "";
-}
-
-function candidateViolation(source: LabelSource, destinationPath: string, label: string): LabelViolation | "" {
-  if (source.kind === "restore") return "";
-  if (source.kind === "child") {
-    if (destinationPath !== "") return labelViolation(label, false, MAX_LABEL);
-    return limitedViolation(label);
-  }
-  if (malformedTopLabel(source.label)) return limitedViolation(label);
-  return labelViolation(label, false, MAX_LABEL);
-}
 
 function validSource(source: LabelSource | undefined | null): source is LabelSource {
   if (!source || typeof source.rid !== "string" || source.rid === "" || typeof source.label !== "string") return false;
@@ -70,17 +41,11 @@ function validSource(source: LabelSource | undefined | null): source is LabelSou
   return false;
 }
 
-function expectedOpKind(source: LabelSource): "move" | "detach" {
-  if (source.kind === "child") return "detach";
-  if (source.kind === "restore") return source.storedChild ? "detach" : "move";
-  return "move";
-}
-
 function validOp(op: LabelLayoutOp | null, source: LabelSource): boolean {
   if (op === null) return source.kind === "top";
   if (typeof op !== "object" || typeof op.rid !== "string" || op.rid !== source.rid) return false;
   if (op.op !== "move" && op.op !== "detach") return false;
-  if (op.op !== expectedOpKind(source)) return false;
+  if (op.op !== sourceOp(source)) return false;
   if (op.before !== undefined && typeof op.before !== "string") return false;
   if (op.after !== undefined && typeof op.after !== "string") return false;
   const before = typeof op.before === "string" && op.before !== "";
@@ -107,7 +72,7 @@ export async function transferRailLabel(
     status, reason, label: snapshot?.label ?? knownLabel, rollback: "none", ...(snapshot ? { snapshot } : {}),
   });
   if (!validSource(source) || typeof request.label !== "string") return result("invalid", "source");
-  if (typeof request.destinationPath !== "string" || !validDestinationPath(request.destinationPath)) {
+  if (typeof request.destinationPath !== "string" || !validPath(request.destinationPath)) {
     return result("invalid", "folder-path");
   }
   if (!DESTINATIONS.has(request.destination)) return result("invalid", "destination");
