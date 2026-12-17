@@ -492,3 +492,168 @@ func TestChildExpiryMarkedStandaloneLeadKeyRelease(t *testing.T) {
 		})
 	}
 }
+
+func holdChildExpiryIndexLane(f *expiryFixture, id string) (func(), *lane) {
+	f.idx.lanesMu.Lock()
+	ln := f.idx.hold(id)
+	f.idx.lanesMu.Unlock()
+	return func() {
+		f.idx.lanesMu.Lock()
+		f.idx.unhold(id, ln)
+		f.idx.lanesMu.Unlock()
+	}, ln
+}
+
+func childExpiryUnlockedRemove(t *testing.T, f *expiryFixture, ln *lane, path string) error {
+	t.Helper()
+	if !f.arch.mu.TryLock() {
+		t.Error("expiry cleanup holds archive.mu")
+	} else {
+		f.arch.mu.Unlock()
+	}
+	if !ln.mu.TryLock() {
+		t.Error("expiry cleanup holds affected index lane")
+	} else {
+		ln.mu.Unlock()
+	}
+	if err := os.RemoveAll(path); err != nil {
+		return err
+	}
+	if archiveExists(path) {
+		t.Error("expiry cleanup did not delete trash")
+	}
+	return nil
+}
+
+func requireChildExpiryReleasedOnce(t *testing.T, f *expiryFixture, id string) {
+	t.Helper()
+	ctx := context.Background()
+	rows, err := f.meta.CatalogGet(ctx, []string{id})
+	shadowOK(t, err)
+	if len(rows) != 0 {
+		t.Fatalf("catalog survived release: %+v", rows)
+	}
+	if _, found, err := f.meta.Record(ctx, id); err != nil || found {
+		t.Fatalf("SQLite record survived release: found=%v err=%v", found, err)
+	}
+	marks, err := f.meta.ExpiryMarked(ctx, []string{id})
+	shadowOK(t, err)
+	if len(marks) != 0 {
+		t.Fatalf("expiry marks survived release: %+v", marks)
+	}
+	if archiveExists(f.arch.expiringDir(id)) {
+		t.Fatal("quarantine trash survived release")
+	}
+	if got := countExpiredArchived(f.rt, id); got != 1 {
+		t.Fatalf("ExpireArchived calls=%d, want 1", got)
+	}
+}
+
+func TestChildExpiryRetryUnlockedCleanup(t *testing.T) {
+	old := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	const bucket = "20250101"
+	const id = "retryunl01"
+	const parent = "retrypar01"
+	for _, mode := range []string{"release-once", "key-returns", "durable-record", "mark-updated"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newChildExpiryFixture(t, old, RegistryRetention)
+			ctx := context.Background()
+			seedArchivedClosedChild(f, id, parent, bucket, old)
+			quarantineIntoTrash(f, id, wsmeta.ArchiveArchived, bucket)
+			releaseLane, ln := holdChildExpiryIndexLane(f, id)
+			defer releaseLane()
+
+			keyPresent := false
+			f.daemon.childGC.absent = func(_ context.Context, ids []string) map[string]bool {
+				out := make(map[string]bool, len(ids))
+				for _, got := range ids {
+					out[got] = !(keyPresent && got == id)
+				}
+				return out
+			}
+			marks, err := f.meta.ExpiryMarked(ctx, []string{id})
+			shadowOK(t, err)
+			original := marks[id]
+			removeCalls := 0
+			f.arch.expiryRemove = func(path string) error {
+				removeCalls++
+				if path != f.arch.expiringDir(id) {
+					t.Errorf("expiryRemove path=%q, want %q", path, f.arch.expiringDir(id))
+				}
+				if err := childExpiryUnlockedRemove(t, f, ln, path); err != nil {
+					return err
+				}
+				switch mode {
+				case "key-returns":
+					keyPresent = true
+				case "durable-record":
+					if err := f.meta.PutDurableAgentRecord(ctx, wsmeta.DurableAgentRecord{ReplyID: id, Backend: "werk", JSON: []byte(`{"reply_id":"retryunl01"}`)}); err != nil {
+						t.Errorf("PutDurableAgentRecord: %v", err)
+					}
+				case "mark-updated":
+					updated := original
+					updated.UpdatedAt++
+					if err := f.meta.MarkExpiry(ctx, updated); err != nil {
+						t.Errorf("MarkExpiry: %v", err)
+					}
+				}
+				return nil
+			}
+
+			del, err := f.arch.expiryPass(ctx)
+			shadowOK(t, err)
+			if removeCalls != 1 {
+				t.Fatalf("cleanup calls=%d, want 1", removeCalls)
+			}
+			if archiveExists(f.arch.expiringDir(id)) {
+				t.Fatal("cleanup left quarantine trash")
+			}
+			switch mode {
+			case "release-once":
+				if del != 1 {
+					t.Fatalf("release deleted=%d, want 1", del)
+				}
+				requireChildExpiryReleasedOnce(t, f, id)
+				del, err = f.arch.expiryPass(ctx)
+				shadowOK(t, err)
+				if del != 0 || removeCalls != 1 || countExpiredArchived(f.rt, id) != 1 {
+					t.Fatalf("duplicate release deleted=%d cleanup=%d owner=%d", del, removeCalls, countExpiredArchived(f.rt, id))
+				}
+			case "key-returns", "durable-record":
+				if del != 0 {
+					t.Fatalf("protected cleanup deleted=%d, want 0", del)
+				}
+				rows, err := f.meta.CatalogGet(ctx, []string{id})
+				shadowOK(t, err)
+				if row, ok := rows[id]; !ok || row.ExpiryClass != "closed_subagent" {
+					t.Fatalf("protected cleanup lost catalog proof: %+v", rows)
+				}
+				marks, err := f.meta.ExpiryMarked(ctx, []string{id})
+				shadowOK(t, err)
+				if len(marks) != 0 {
+					t.Fatalf("protected cleanup kept mark: %+v", marks)
+				}
+			case "mark-updated":
+				if del != 0 {
+					t.Fatalf("stale mark deleted=%d, want 0", del)
+				}
+				rows, err := f.meta.CatalogGet(ctx, []string{id})
+				shadowOK(t, err)
+				if row, ok := rows[id]; !ok || row.ExpiryClass != "closed_subagent" {
+					t.Fatalf("stale mark lost catalog proof: %+v", rows)
+				}
+				marks, err := f.meta.ExpiryMarked(ctx, []string{id})
+				shadowOK(t, err)
+				if m, ok := marks[id]; !ok || m.State != wsmeta.ExpiryPending || m.UpdatedAt != original.UpdatedAt+1 {
+					t.Fatalf("updated mark = (%+v, ok=%v), want pending at %d", m, ok, original.UpdatedAt+1)
+				}
+				del, err = f.arch.expiryPass(ctx)
+				shadowOK(t, err)
+				if del != 1 || removeCalls != 1 {
+					t.Fatalf("changed-mark retry deleted=%d cleanup=%d, want 1/1", del, removeCalls)
+				}
+				requireChildExpiryReleasedOnce(t, f, id)
+			}
+		})
+	}
+}
