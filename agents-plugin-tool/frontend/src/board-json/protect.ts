@@ -1,11 +1,14 @@
 // Live user-input protection, IME composition tracking, and conflict indicator
 // helpers. Performs pure DOM state checks with zero layout reads.
 
+import type { BoardDraftOwner } from "../board-json.ts";
+
 export type IsProtectedFn = (el: Element) => boolean;
 export type TranslateFn = (key: string) => string;
-export type ConflictKind = "settled" | "deleted";
+export type ConflictKind = "changed" | "settled" | "deleted";
 
 export const CONFLICT_CLASS = "wb-csr-conflict";
+const CONFLICT_COPY_CLASS = "wb-csr-conflict-copy";
 export const CONFLICT_DISMISS_CLASS = "wb-csr-conflict-dismiss";
 export const CONFLICT_KEY_ATTR = "data-wb-csr-conflict-key";
 export const CONFLICT_KIND_ATTR = "data-wb-csr-conflict-kind";
@@ -18,51 +21,36 @@ const ACTIVE_TREPLY_SELECTOR =
   '.wb-treply[data-treply-open="1"], .wb-treply[data-treply-has-draft="1"]';
 
 export interface CompositionTracker {
-  isComposing(): boolean;
+  isComposing(within?: Element): boolean;
   dispose(): void;
 }
 
 /** Track IME composition state on a document or root via capture listeners. */
 export function createCompositionTracker(target?: EventTarget | null): CompositionTracker {
-  let active = false;
-  const onStart = (): void => {
-    active = true;
+  let active: WeakRef<Node> | undefined;
+  const onStart = (event: Event): void => {
+    if (event.target) active = new WeakRef(event.target as Node);
   };
   const onEnd = (): void => {
-    active = false;
+    active = undefined;
   };
   if (target) {
     target.addEventListener("compositionstart", onStart, true);
     target.addEventListener("compositionend", onEnd, true);
   }
   return {
-    isComposing: () => active,
+    isComposing: (within) => {
+      const node = active?.deref();
+      return !!node && (!within || within.contains(node));
+    },
     dispose(): void {
       if (!target) return;
       target.removeEventListener("compositionstart", onStart, true);
       target.removeEventListener("compositionend", onEnd, true);
-      active = false;
+      target = null;
+      onEnd();
     },
   };
-}
-
-function isEditableElement(node: Node | null): node is Element {
-  if (!node || node.nodeType !== 1) return false;
-  const el = node as Element;
-  const tag = el.tagName;
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
-  if ("isContentEditable" in el && Boolean((el as HTMLElement).isContentEditable)) return true;
-  const ce = el.getAttribute("contenteditable");
-  return ce !== null && ce !== "false";
-}
-
-function closestEditableWithin(node: Node | null, root: Element): Element | null {
-  let cur: Node | null = node;
-  while (cur && cur !== root.parentNode) {
-    if (isEditableElement(cur) && root.contains(cur)) return cur;
-    cur = cur.parentNode;
-  }
-  return null;
 }
 
 function isDirtyFormControl(el: Element): boolean {
@@ -82,104 +70,170 @@ function isDirtyFormControl(el: Element): boolean {
   return false;
 }
 
-/**
- * Default protection predicate: true when el owns an active edit, IME
- * composition, selection inside an editable, dirty note/checkbox input,
- * pressed draft option, open override/note pen, or pending note pill.
- */
-export function defaultIsProtected(el: Element, composing?: () => boolean): boolean {
+/** Focus can move before compositionend. The tracker understands a root,
+ * while legacy zero-argument predicates describe only the active control. */
+export function defaultIsProtected(el: Element, composing?: (within?: Element) => boolean): boolean {
   const doc = el.ownerDocument;
-  const active = doc?.activeElement ?? null;
-  if (active && el.contains(active)) {
-    if (isEditableElement(active)) return true;
-    if (composing?.()) return true;
-  }
+  const active = doc.activeElement;
+  // A doc frame stays focused after a selection collapses. Its host reports
+  // actual selection lifetime through the external protection hook.
+  if (active && active !== doc.body && active !== doc.documentElement &&
+      active.tagName !== "IFRAME" && el.contains(active)) return true;
+  if (composing && composing.length && composing(el)) return true;
 
-  const sel = doc?.defaultView?.getSelection?.();
-  if (sel && sel.rangeCount > 0) {
-    if (
-      closestEditableWithin(sel.anchorNode, el) !== null ||
-      closestEditableWithin(sel.focusNode, el) !== null
-    ) {
-      return true;
+  const selection = doc.defaultView?.getSelection?.();
+  if (selection && !selection.isCollapsed) {
+    for (let i = 0; i < selection.rangeCount; i++) {
+      const range = selection.getRangeAt(i);
+      if (!range.collapsed && range.intersectsNode(el)) return true;
     }
   }
 
   if (isDirtyFormControl(el)) return true;
-  const controls = el.querySelectorAll("textarea, input");
-  for (let i = 0; i < controls.length; i++) {
-    const ctrl = controls[i];
-    if (ctrl && isDirtyFormControl(ctrl)) return true;
+  for (const control of el.querySelectorAll("textarea, input")) {
+    if (isDirtyFormControl(control)) return true;
   }
-
-  if (
-    el.matches(PRESSED_DRAFT_SELECTOR) ||
-    el.querySelector(PRESSED_DRAFT_SELECTOR) !== null
-  ) {
-    return true;
-  }
-
-  if (
-    el.matches(OPEN_TRIGGER_SELECTOR) ||
-    el.querySelector(OPEN_TRIGGER_SELECTOR) !== null
-  ) {
-    return true;
-  }
-
-  if (el.querySelector(PENDING_PILL_SELECTOR) !== null) {
-    return true;
-  }
-
-  if (
-    el.matches(ACTIVE_TREPLY_SELECTOR) ||
-    el.querySelector(ACTIVE_TREPLY_SELECTOR) !== null
-  ) {
-    return true;
-  }
-
-  return false;
+  return el.matches(DRAFT_SELECTOR) || el.querySelector(DRAFT_SELECTOR) !== null;
 }
 
-export function conflictTextKey(kind: ConflictKind): "wb.csr.conflict_settled" | "wb.csr.conflict_deleted" {
+const DRAFT_SELECTOR = [
+  PRESSED_DRAFT_SELECTOR, OPEN_TRIGGER_SELECTOR, PENDING_PILL_SELECTOR, ACTIVE_TREPLY_SELECTOR,
+].join(", ");
+
+/** Only unsent answers count here. An expanded pen, a focused field and
+ * a selection protect their owners but have no draft to resolve. */
+export function localDraftText(card: Element): string | null {
+  const parts: string[] = [];
+  const choice = card.querySelector(PRESSED_DRAFT_SELECTOR);
+  if (card.hasAttribute("data-no") || choice?.matches("button.no-toggle, [data-no]")) {
+    parts.push("no");
+  } else if (choice) {
+    parts.push(choice.getAttribute("data-opt") || choice.getAttribute("data-v") || "");
+  }
+  for (const field of card.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("textarea, input")) {
+    if (!isDirtyFormControl(field)) continue;
+    if (field.type === "checkbox" || field.type === "radio") {
+      if ((field as HTMLInputElement).checked) parts.push(field.getAttribute("value") || "ok");
+      else parts.push("no");
+    } else {
+      parts.push(field.value);
+    }
+  }
+  return parts.length ? parts.join("\n") : null;
+}
+
+export function conflictTextKey(kind: ConflictKind): string {
+  if (kind === "changed") return "js.wb.diff.modified";
   return kind === "settled" ? "wb.csr.conflict_settled" : "wb.csr.conflict_deleted";
 }
 
-/**
- * Attach or update a single conflict indicator inside a protected card element.
- * Returns true if the DOM was mutated.
- */
+interface ConflictActions {
+  readonly draftOwner?: BoardDraftOwner;
+  readonly isCurrent?: (card: Element) => boolean;
+  readonly onDismissConflict?: (key: string) => void;
+}
+
+interface ConflictState {
+  actions: ConflictActions;
+  version: number;
+  invalidate(): void;
+}
+
+const indicators = new WeakMap<Element, ConflictState>();
+
+function currentCard(bar: Element, state: ConflictState): Element | null {
+  const card = bar.parentElement;
+  if (!card?.isConnected || indicators.get(bar) !== state || state.actions.isCurrent?.(card) === false) return null;
+  return card;
+}
+
+function resolveConflict(bar: Element, state: ConflictState, card: Element, expected: string | null): void {
+  const { draftOwner, onDismissConflict } = state.actions;
+  if (draftOwner && !draftOwner.release(card, expected)) return;
+  onDismissConflict?.(bar.getAttribute(CONFLICT_KEY_ATTR)!);
+}
+
+// A permission prompt may outlive the entire board. Hold only weak references
+// to the notice and its callbacks across the clipboard promise.
+async function finishCopy(
+  write: Promise<void>,
+  notice: WeakRef<Element>,
+  version: number,
+  local: string | null,
+  external: string | null,
+  failure: string,
+): Promise<void> {
+  const success = await write.then(() => true, () => false);
+  const bar = notice.deref();
+  const state = bar && indicators.get(bar);
+  if (!bar || !state || state.version !== version) return;
+  const card = currentCard(bar, state);
+  if (!card) return;
+  if (!success) {
+    bar.querySelector(".wb-csr-conflict-error")!.textContent = failure;
+    return;
+  }
+  if (local !== localDraftText(card) || external !== (state.actions.draftOwner?.text(card) ?? null)) return;
+  resolveConflict(bar, state, card, external);
+}
+
+function addActions(bar: Element, state: ConflictState, wsT: TranslateFn): void {
+  const error = bar.ownerDocument.createElement("span");
+  error.className = "wb-csr-conflict-error";
+  for (const copy of [true, false]) {
+    const button = bar.ownerDocument.createElement("button");
+    button.type = "button";
+    button.className = copy ? CONFLICT_COPY_CLASS : CONFLICT_DISMISS_CLASS;
+    button.textContent = copy ? wsT("js.wb.copy") : wsT("js.delivery.discard");
+    button.addEventListener("click", event => {
+      event.preventDefault();
+      event.stopPropagation();
+      const card = currentCard(bar, state);
+      if (!card) return;
+      const version = ++state.version;
+      const external = state.actions.draftOwner?.text(card) ?? null;
+      if (!copy) {
+        resolveConflict(bar, state, card, external);
+        return;
+      }
+      const local = localDraftText(card);
+      const text = [local, external].filter(Boolean).join("\n");
+      const failure = wsT("js.xhud.pk.copyfail");
+      error.textContent = "";
+      try {
+        const write = text && card.ownerDocument.defaultView?.navigator.clipboard?.writeText(text);
+        if (write) void finishCopy(write, new WeakRef(bar), version, local, external, failure);
+        else error.textContent = failure;
+      } catch {
+        error.textContent = failure;
+      }
+    });
+    bar.appendChild(button);
+  }
+  bar.appendChild(error);
+}
+
+/** One live notice per item. Never capture a patch's projection or DOM index. */
 export function ensureConflictIndicator(
   host: Element,
   key: string,
   kind: ConflictKind,
   wsT: TranslateFn,
-  onDismiss: () => void,
-): { element: Element; mutated: boolean } {
+  actions: ConflictActions,
+): boolean {
   const message = wsT(conflictTextKey(kind));
-  const dismissLabel = wsT("wb.csr.conflict_dismiss");
   const existing = host.querySelector(`:scope > .${CONFLICT_CLASS}`);
   if (existing) {
-    let mutated = false;
-    if (existing.getAttribute(CONFLICT_KEY_ATTR) !== key) {
-      existing.setAttribute(CONFLICT_KEY_ATTR, key);
-      mutated = true;
-    }
-    if (existing.getAttribute(CONFLICT_KIND_ATTR) !== kind) {
+    const state = indicators.get(existing);
+    if (state && existing.getAttribute(CONFLICT_KEY_ATTR) === key) {
+      if (state.actions.isCurrent?.(host) === false) state.invalidate();
+      state.actions = actions;
+      if (existing.getAttribute(CONFLICT_KIND_ATTR) === kind) return false;
       existing.setAttribute(CONFLICT_KIND_ATTR, kind);
-      mutated = true;
+      existing.querySelector(".wb-csr-conflict-text")!.textContent = message;
+      return true;
     }
-    const textEl = existing.querySelector(".wb-csr-conflict-text");
-    if (textEl && textEl.textContent !== message) {
-      textEl.textContent = message;
-      mutated = true;
-    }
-    const btnEl = existing.querySelector(`.${CONFLICT_DISMISS_CLASS}`);
-    if (btnEl && btnEl.textContent !== dismissLabel) {
-      btnEl.textContent = dismissLabel;
-      btnEl.setAttribute("aria-label", dismissLabel);
-      mutated = true;
-    }
-    return { element: existing, mutated };
+    removeConflictIndicator(host);
   }
 
   const doc = host.ownerDocument;
@@ -188,31 +242,29 @@ export function ensureConflictIndicator(
   bar.setAttribute("role", "status");
   bar.setAttribute(CONFLICT_KEY_ATTR, key);
   bar.setAttribute(CONFLICT_KIND_ATTR, kind);
-
   const text = doc.createElement("span");
   text.className = "wb-csr-conflict-text";
   text.textContent = message;
   bar.appendChild(text);
 
-  const btn = doc.createElement("button");
-  btn.type = "button";
-  btn.className = CONFLICT_DISMISS_CLASS;
-  btn.textContent = dismissLabel;
-  btn.setAttribute("aria-label", dismissLabel);
-  btn.addEventListener("click", (ev) => {
-    ev.preventDefault();
-    ev.stopPropagation();
-    onDismiss();
-  });
-  bar.appendChild(btn);
-
+  const state: ConflictState = { actions, version: 0, invalidate() { state.version++; } };
+  indicators.set(bar, state);
+  for (const event of EDIT_EVENTS) host.addEventListener(event, state.invalidate, true);
+  addActions(bar, state, wsT);
   host.appendChild(bar);
-  return { element: bar, mutated: true };
+  return true;
 }
+
+const EDIT_EVENTS = ["input", "change", "compositionstart", "click", "keydown"];
 
 export function removeConflictIndicator(host: Element): boolean {
   const existing = host.querySelector(`:scope > .${CONFLICT_CLASS}`);
   if (!existing) return false;
+  const state = indicators.get(existing);
+  if (state) {
+    for (const event of EDIT_EVENTS) host.removeEventListener(event, state.invalidate, true);
+    indicators.delete(existing);
+  }
   existing.remove();
   return true;
 }

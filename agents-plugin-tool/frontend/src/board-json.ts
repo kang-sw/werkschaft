@@ -123,11 +123,24 @@ export interface BoardJsonController {
 export function createBoardJson(options: BoardJsonOptions): BoardJsonController {
   const state = createBoardJsonState(options.caps);
   const isProtected: IsProtectedFn =
-    options.isProtected ?? ((el: Element) => defaultIsProtected(el, options.composing));
+    (el) => defaultIsProtected(el, options.composing) || !!options.isProtected?.(el);
 
-  // Track live section elements for topics with deferred patches so retryDeferred()
-  // and conflict dismiss buttons can reconcile them synchronously.
-  const deferredSections = new Map<string, Element>();
+  // The weak handle doubles as an ownership token. Forgetting or replacing a
+  // section invalidates even a clipboard operation still awaiting permission.
+  const deferredSections = new Map<string, WeakRef<Element>>();
+
+  function conflictActions(name: string, owner: WeakRef<Element>) {
+    return {
+      isCurrent: (card: Element) =>
+        deferredSections.get(name) === owner && !!owner.deref()?.contains(card),
+      onDismissConflict(key: string) {
+        const section = owner.deref();
+        if (!section || deferredSections.get(name) !== owner) return;
+        const result = runPatch(section, name, new Set([key]));
+        options.onConflictDismissed?.(name, key, result);
+      },
+    };
+  }
 
   function runPatch(section: Element, name: string, forceKeys?: ReadonlySet<string>): PatchResult {
     const next = state.topic(name);
@@ -140,22 +153,22 @@ export function createBoardJson(options: BoardJsonOptions): BoardJsonController 
     if (
       !deferredSections.has(name) &&
       !forceKeys?.size &&
-      prev.th === next.th &&
+      prev === next &&
       section.getAttribute("data-th") === next.th
     ) {
       return { status: "patched", deferred: [], conflicts: [], inserted: [], mutations: 0 };
     }
 
+    const tracked = deferredSections.get(name);
+    const owner = tracked?.deref() === section ? tracked : new WeakRef(section);
     const res = patchTopicDOM(section, prev, next, state.dict(), {
       hydrate: options.hydrate,
       isProtected,
       wsT: options.wsT,
       replaceSlot: options.replaceSlot,
       forceKeys,
-      onDismissConflict(key: string) {
-        const dismissResult = runPatch(section, name, new Set([key]));
-        options.onConflictDismissed?.(name, key, dismissResult);
-      },
+      draftOwner: options.draftOwner,
+      ...conflictActions(name, owner),
     });
 
     if (res.status === "patched") {
@@ -164,7 +177,7 @@ export function createBoardJson(options: BoardJsonOptions): BoardJsonController 
         state.markApplied(name, res.appliedProjection);
       }
     } else if (res.status === "deferred") {
-      deferredSections.set(name, section);
+      deferredSections.set(name, owner);
       if (res.appliedProjection) {
         state.markApplied(name, res.appliedProjection);
       }
@@ -252,6 +265,9 @@ export function createBoardJson(options: BoardJsonOptions): BoardJsonController 
       if (!name || !th) return false;
       const canonical = state.topic(name);
       if (!canonical || canonical.th !== th) return false;
+      // A partial section still carries its last complete hash, even when a
+      // subsequent revision undoes the change that originally caused the hold.
+      if (deferredSections.get(name)?.deref() === section) return false;
       deferredSections.delete(name);
       state.markApplied(name, canonical);
       return true;
@@ -270,8 +286,9 @@ export function createBoardJson(options: BoardJsonOptions): BoardJsonController 
       const results: Record<string, PatchResult> = {};
       const entries = Array.from(deferredSections.entries());
       for (const [name, tracked] of entries) {
-        const section = sections?.get(name) ?? tracked;
-        if (!section) {
+        const section = sections?.get(name) ?? tracked.deref();
+        if (!section || !section.isConnected) {
+          state.forgetApplied(name);
           deferredSections.delete(name);
           continue;
         }

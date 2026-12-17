@@ -1,3 +1,4 @@
+import type { BoardDraftOwner } from "../board-json.ts";
 import {
   type NodeKind,
   type NodeProjection,
@@ -16,6 +17,7 @@ import {
 import {
   CONFLICT_CLASS,
   ensureConflictIndicator,
+  localDraftText,
   removeConflictIndicator,
   type ConflictKind,
   type IsProtectedFn,
@@ -54,6 +56,8 @@ export interface PatchTopicInternalResult extends PatchResult {
 }
 
 export interface PatchTopicOptions {
+  readonly draftOwner?: BoardDraftOwner;
+  readonly isCurrent?: (card: Element) => boolean;
   readonly hydrate?: HydrateFn;
   readonly isProtected: IsProtectedFn;
   readonly wsT: TranslateFn;
@@ -364,61 +368,6 @@ function locatePrevTree(
 
   if (!walk(prev.root, section)) return null;
   return { nodes, shells };
-}
-
-/**
- * Check whether reordering surviving children in any shared shell would require
- * moving a protected element (i.e. two protected siblings inverted relative order).
- */
-function findProtectedReorderConflict(
-  prev: TopicProjection,
-  next: TopicProjection,
-  located: { shells: Map<string, LocatedShell> },
-  isProtected: IsProtectedFn,
-  forceKeys?: ReadonlySet<string>,
-): string[] | null {
-  const checkShell = (key: string): string[] | null => {
-    const prevNode = prev.nodes[key];
-    const nextNode = next.nodes[key];
-    if (!prevNode || !nextNode || !isShellKind(prevNode.kind) || !isShellKind(nextNode.kind)) {
-      return null;
-    }
-    const loc = located.shells.get(key);
-    if (!loc) return null;
-
-    const prevKeys = prevNode.children ?? [];
-    const nextKeys = nextNode.children ?? [];
-    const prevIndex = new Map<string, number>();
-    for (let i = 0; i < prevKeys.length; i++) {
-      prevIndex.set(prevKeys[i]!, i);
-    }
-
-    let lastProtectedDomPos = -1;
-    const inverted: string[] = [];
-    for (const nk of nextKeys) {
-      const domPos = prevIndex.get(nk);
-      if (domPos === undefined) continue;
-      const el = loc.childElements.get(nk);
-      if (el && !forceKeys?.has(nk) && isProtected(el)) {
-        if (domPos < lastProtectedDomPos) {
-          inverted.push(nk);
-        } else {
-          lastProtectedDomPos = domPos;
-        }
-      }
-    }
-    if (inverted.length > 0) return inverted;
-
-    for (const nk of nextKeys) {
-      if (prevIndex.has(nk)) {
-        const sub = checkShell(nk);
-        if (sub) return sub;
-      }
-    }
-    return null;
-  };
-
-  return checkShell(prev.root);
 }
 
 /**
@@ -953,11 +902,59 @@ function classifyItemConflict(key: string, prev: TopicProjection, next: TopicPro
   if (nextItem) {
     const stillActive =
       nextItem.status === "open" || (nextItem.class === "check" && nextItem.status === "assumed" && prevItem.status === "assumed");
-    if (stillActive) return null;
+    if (stillActive) return "changed";
     return "settled";
   }
   const settled = next.settled_items.some((item) => item.id === key);
   return settled ? "settled" : "deleted";
+}
+
+// A conflict outlives blur, clearing the field, and even a remote revert.
+// Only scalar keys follow the synthetic projection through retries.
+const unresolved = new WeakMap<TopicProjection, Set<string>>();
+
+function itemChanged(prev: TopicProjection, next: TopicProjection, key: string): boolean {
+  const a = prev.items[key], b = next.items[key];
+  return !!a && (!b || a.status !== b.status || a.class !== b.class ||
+    a.held !== b.held || a.entry !== b.entry || a.node !== b.node);
+}
+
+function skippableBranches(
+  prev: TopicProjection,
+  next: TopicProjection,
+  pending: ReadonlySet<string>,
+  parents: ReadonlyMap<string, string>,
+): ReadonlySet<string> {
+  const same = unchangedBranches(prev, next);
+  const revisit = new Set(pending);
+  for (const key of Object.keys(prev.items)) {
+    if (itemChanged(prev, next, key)) revisit.add(key);
+  }
+  if (!revisit.size) return same;
+  // Only descend through unchanged shells on the path to a held item.
+  for (const key of revisit) {
+    const parent = parents.get(key);
+    if (parent) revisit.add(parent);
+  }
+  const result = new Set(same);
+  for (const key of revisit) result.delete(key);
+  return result;
+}
+
+// The ordered slot list can change independently of its containing markup.
+// Align the detached comparison tree, leaving live hosts to replaceSlot.
+function bindSlots(root: Element, node: NodeProjection): boolean {
+  if (!node.slots?.length) return false;
+  let changed = false;
+  const markers = root.querySelectorAll("wb-frag");
+  for (let i = 0; i < markers.length; i++) {
+    const ref = node.slots[i];
+    if (ref !== undefined && ref !== markers[i]!.getAttribute("data-ref")) {
+      markers[i]!.setAttribute("data-ref", ref);
+      changed = true;
+    }
+  }
+  return changed;
 }
 
 function cloneNodeSubtreeInto(
@@ -1012,29 +1009,52 @@ export function patchTopicDOM(
   }
 
   // Phase 1: Pure read-only pre-flight locate pass.
-  const unchanged = unchangedBranches(prev, next);
+  const parents = new Map<string, string>();
+  for (const [key, node] of Object.entries(prev.nodes)) {
+    for (const child of node.children ?? []) parents.set(child, key);
+  }
+  const pending = unresolved.get(prev) ?? new Set<string>();
+  const unchanged = skippableBranches(prev, next, pending, parents);
   const located = locatePrevTree(section, prev, dict, unchanged);
   if (!located) {
     return { status: "fallback", deferred: [], conflicts: [], inserted: [], mutations: 0, appliedProjection: null };
   }
 
-  // Pre-flight check: if protected siblings inverted order, defer the topic without mutating.
-  const invertedProtected = findProtectedReorderConflict(
-    prev,
-    next,
-    located,
-    options.isProtected,
-    options.forceKeys,
-  );
-  if (invertedProtected && invertedProtected.length > 0) {
-    return {
-      status: "deferred",
-      deferred: invertedProtected,
-      conflicts: [],
-      inserted: [],
-      mutations: 0,
-      appliedProjection: prev,
-    };
+  const isForced = (key: string): boolean => Boolean(options.forceKeys?.has(key));
+  const protectedKeys = new Set<string>();
+  const checkProtected = (key: string, el: Element): boolean =>
+    !isForced(key) && (protectedKeys.has(key) || options.isProtected(el));
+
+  // Group identities can change when their first item disappears. Keep a
+  // protected child in its old group and omit it from the new parent until
+  // release, otherwise an insertion would duplicate the same live item.
+  const heldMoves = new Set<string>();
+  for (const key of Object.keys(prev.items)) {
+    const el = located.nodes.get(key);
+    if (!el || isForced(key)) continue;
+    if (pending.has(key) || options.draftOwner?.text(el) != null) {
+      let owner: string | undefined = key;
+      while (owner && !protectedKeys.has(owner)) {
+        protectedKeys.add(owner);
+        owner = parents.get(owner);
+      }
+    }
+  }
+  for (const [key, node] of Object.entries(next.nodes)) {
+    for (const child of node.children ?? []) {
+      if (parents.get(child) === key) continue;
+      const el = located.nodes.get(child);
+      if (el && checkProtected(child, el)) heldMoves.add(child);
+    }
+  }
+  if (heldMoves.size) {
+    const nodes = { ...next.nodes };
+    for (const [key, node] of Object.entries(nodes)) {
+      if (node.children?.some(child => heldMoves.has(child))) {
+        nodes[key] = { ...node, children: node.children.filter(child => !heldMoves.has(child)) };
+      }
+    }
+    next = { ...next, nodes };
   }
 
   // Phase 2: Execute minimal in-place mutations.
@@ -1051,7 +1071,6 @@ export function patchTopicDOM(
     mutations: 0,
   };
 
-  const deferredKeys: string[] = [];
   const deferredSet = new Set<string>();
   const conflicts: ConflictInfo[] = [];
 
@@ -1070,14 +1089,15 @@ export function patchTopicDOM(
   }
   const appliedItems: Record<string, TopicProjection["items"][string]> = { ...next.items };
 
-  const isForced = (key: string): boolean => Boolean(options.forceKeys?.has(key));
-  const checkProtected = (key: string, el: Element): boolean => !isForced(key) && options.isProtected(el);
-
-  const attachConflict = (key: string, el: Element, kind: ConflictKind): void => {
-    const res = ensureConflictIndicator(el, key, kind, options.wsT, () => {
-      options.onDismissConflict?.(key);
-    });
-    if (res.mutated) ctx.mutations++;
+  const keepLeaf = (key: string, el: Element): void => {
+    deferredSet.add(key);
+    appliedNodes[key] = prev.nodes[key]!;
+    if (!hasOwn(prev.items as Record<string, unknown>, key)) return;
+    appliedItems[key] = prev.items[key]!;
+    if (!pending.has(key) && localDraftText(el) === null && options.draftOwner?.text(el) == null) return;
+    const kind = classifyItemConflict(key, prev, next);
+    if (!kind || (kind === "changed" && unchanged.has(key) && !pending.has(key))) return;
+    if (ensureConflictIndicator(el, key, kind, options.wsT, options)) ctx.mutations++;
     conflicts.push({ key, kind, element: el });
   };
 
@@ -1100,17 +1120,7 @@ export function patchTopicDOM(
         ctx.mutations++;
         return false;
       }
-      // Keep protected leaf in place.
-      deferredSet.add(key);
-      deferredKeys.push(key);
-      const conflictKind = classifyItemConflict(key, prev, next);
-      if (conflictKind) {
-        attachConflict(key, liveEl, conflictKind);
-      }
-      cloneNodeSubtreeInto(prev, appliedNodes, key);
-      if (hasOwn(prev.items as Record<string, unknown>, key)) {
-        appliedItems[key] = prev.items[key]!;
-      }
+      keepLeaf(key, liveEl);
       return true;
     }
 
@@ -1118,6 +1128,12 @@ export function patchTopicDOM(
     // prune non-protected children and keep the shell only if at least one child stays.
     const loc = located.shells.get(key);
     const prevChildren = prevNode.children ?? [];
+    if (!loc && heldMoves.has(key)) {
+      // An unchanged shell was deliberately skipped during lookup.
+      deferredSet.add(key);
+      cloneNodeSubtreeInto(prev, appliedNodes, key);
+      return true;
+    }
     const keptChildren: string[] = [];
     if (loc) {
       for (const ck of prevChildren) {
@@ -1128,13 +1144,18 @@ export function patchTopicDOM(
         }
       }
     }
-    if (keptChildren.length === 0 && !checkProtected(key, liveEl)) {
+    // Forced descendants still exist until rich insertion has finished. Their
+    // dirty controls must not keep an otherwise empty retired shell alive.
+    const forcedBelow = options.forceKeys && Array.from(options.forceKeys).some(k => {
+      const forced = located.nodes.get(k);
+      return forced && liveEl.contains(forced);
+    });
+    if (keptChildren.length === 0 && (forcedBelow || !checkProtected(key, liveEl))) {
       dropped.push(liveEl);
       ctx.mutations++;
       return false;
     }
     deferredSet.add(key);
-    deferredKeys.push(key);
     appliedNodes[key] = {
       kind: prevNode.kind,
       ref: prevNode.ref,
@@ -1176,7 +1197,12 @@ export function patchTopicDOM(
       const newStruct = inspectShellFragment(doc, newFrag.html ?? "");
       if (!oldStruct || !newStruct) return false;
       const skipAttrs = isRoot ? new Set(["data-th"]) : undefined;
-      if (!morphShellStaticParts(ctx, liveEl, oldStruct, newStruct, firstChildBoundary, skipAttrs)) {
+      const heldPrefix = oldStruct.prefixElements > 0 &&
+        Array.from(loc.host.children).slice(0, oldStruct.prefixElements).some(el => options.isProtected(el));
+      if (heldPrefix) {
+        deferredSet.add(key);
+        appliedNodes[key] = { ...nextNode, ref: prevNode.ref, match: prevNode.match };
+      } else if (!morphShellStaticParts(ctx, liveEl, oldStruct, newStruct, firstChildBoundary, skipAttrs)) {
         return false;
       }
     }
@@ -1200,18 +1226,30 @@ export function patchTopicDOM(
     }
 
     const surviving: Array<{ key: string; pos: number; locked: boolean }> = [];
+    let reordered = false;
     for (const nk of nextKeys) {
       const pos = prevPos.get(nk);
       if (pos === undefined) continue;
       const childEl = loc.childElements.get(nk);
       if (!childEl) return false;
-      surviving.push({
-        key: nk,
-        pos,
-        locked: checkProtected(nk, childEl),
-      });
+      if (pos < (surviving.at(-1)?.pos ?? -1)) reordered = true;
+      surviving.push({ key: nk, pos, locked: false });
     }
-    const stationary = computeStationaryKeys(surviving);
+    // Inverted protected siblings cannot cross. Reconcile safe siblings
+    // anyway and record the actual order for the next release.
+    let lockedPos = -1;
+    let inverted = false;
+    if (reordered) {
+      for (const item of surviving) {
+        item.locked = checkProtected(item.key, loc.childElements.get(item.key)!);
+        if (!item.locked) continue;
+        if (item.pos < lockedPos) {
+          inverted = true;
+          deferredSet.add(item.key);
+        } else lockedPos = item.pos;
+      }
+    }
+    const stationary = reordered ? computeStationaryKeys(surviving) : prevKeySet;
 
     // Patch every surviving child recursively first (so protected leaves stay intact).
     for (const item of surviving) {
@@ -1221,12 +1259,11 @@ export function patchTopicDOM(
       if (isShellKind(childPrev.kind) && isShellKind(childNext.kind)) {
         if (!patchShellNode(item.key, childEl, false)) return false;
       } else if (!isShellKind(childPrev.kind) && !isShellKind(childNext.kind)) {
-        patchLeafNode(item.key, childEl);
+        patchLeafNode(item.key, childEl, loc);
       } else {
         // Kind changed between shell and leaf: replace unless protected.
         if (checkProtected(item.key, childEl)) {
           deferredSet.add(item.key);
-          deferredKeys.push(item.key);
           cloneNodeSubtreeInto(prev, appliedNodes, item.key);
         } else {
           const html = assembleNode(next, ctx.insertionDict, item.key);
@@ -1268,7 +1305,7 @@ export function patchTopicDOM(
 
     // If any dropped children stayed in place (protected), record exact live DOM
     // child order in appliedNodes[key].children so subsequent deltas locate them cleanly.
-    if (keptDropped.length > 0) {
+    if (keptDropped.length > 0 || inverted) {
       const domElToKey = new Map<Element, string>();
       for (const nk of nextKeys) {
         const el = loc.childElements.get(nk);
@@ -1302,48 +1339,35 @@ export function patchTopicDOM(
     return true;
   };
 
-  const patchLeafNode = (key: string, liveEl: Element): void => {
+  const patchLeafNode = (key: string, liveEl: Element, loc: LocatedShell): void => {
     const prevNode = prev.nodes[key]!;
     const nextNode = next.nodes[key]!;
-    if (prevNode.ref === nextNode.ref) {
-      // Unchanged leaf: zero mutations, zero hydration.
-      if (isForced(key)) removeConflictIndicator(liveEl);
-      return;
-    }
-
+    if (unchanged.has(key) && !isForced(key)) return;
     if (checkProtected(key, liveEl)) {
-      deferredSet.add(key);
-      deferredKeys.push(key);
-      const conflictKind = classifyItemConflict(key, prev, next);
-      if (conflictKind) {
-        attachConflict(key, liveEl, conflictKind);
-      }
-      cloneNodeSubtreeInto(prev, appliedNodes, key);
-      if (hasOwn(prev.items as Record<string, unknown>, key)) {
-        appliedItems[key] = prev.items[key]!;
-      }
+      keepLeaf(key, liveEl);
       return;
     }
 
-    // Clear any stale conflict banner if the card is now being reconciled.
-    if (removeConflictIndicator(liveEl)) {
-      ctx.mutations++;
-    }
+    if (removeConflictIndicator(liveEl)) ctx.mutations++;
 
-    const oldFrag = dict.get(prevNode.ref);
     const newFrag = dict.get(nextNode.ref);
-    if (!oldFrag || !newFrag) {
-      const html = assembleNode(next, ctx.insertionDict, key);
+    const newRoot = newFrag && parseSanitizedHTML(doc, newFrag.html ?? "").firstElementChild;
+    const rebound = newRoot && bindSlots(newRoot, nextNode);
+    const replace = (): void => {
+      const html = rebound ? serializedNodeWithSlots(newRoot, ctx.insertionDict)
+        : assembleNode(next, ctx.insertionDict, key);
       const roots = replaceNodeHTML(liveEl, html, ctx.hydrate, ctx.prepare);
+      if (roots[0]) loc.childElements.set(key, roots[0]);
       ctx.inserted.push(...roots);
       ctx.mutations++;
-      return;
-    }
+    };
+    const oldFrag = dict.get(prevNode.ref);
+    // Three-way morphing intentionally retains client-owned dirty fields.
+    // Explicit resolution instead restores the entire canonical card.
+    if (isForced(key) || !oldFrag || !newFrag) return replace();
 
     const oldParsed = parseSanitizedHTML(doc, oldFrag.html ?? "");
-    const newParsed = parseSanitizedHTML(doc, newFrag.html ?? "");
     const oldRoot = oldParsed.firstElementChild;
-    const newRoot = newParsed.firstElementChild;
 
     if (
       oldRoot &&
@@ -1351,26 +1375,18 @@ export function patchTopicDOM(
       oldRoot.nextElementSibling === null &&
       newRoot.nextElementSibling === null
     ) {
+      bindSlots(oldRoot, prevNode);
       const outcome = morphElement3Way(ctx, liveEl, oldRoot, newRoot);
       if (outcome === "ok") {
         return;
       }
       if (outcome === "deferred") {
-        deferredSet.add(key);
-        deferredKeys.push(key);
-        cloneNodeSubtreeInto(prev, appliedNodes, key);
-        if (hasOwn(prev.items as Record<string, unknown>, key)) {
-          appliedItems[key] = prev.items[key]!;
-        }
+        keepLeaf(key, liveEl);
         return;
       }
     }
 
-    // Structure diverged beyond safe pairwise walk: replace leaf via insert helper.
-    const html = assembleNode(next, ctx.insertionDict, key);
-    const roots = replaceNodeHTML(liveEl, html, ctx.hydrate, ctx.prepare);
-    ctx.inserted.push(...roots);
-    ctx.mutations++;
+    replace();
   };
 
   const ok = patchShellNode(prev.root, section, true);
@@ -1386,16 +1402,19 @@ export function patchTopicDOM(
     };
   }
 
-  if (deferredKeys.length > 0) {
+  if (deferredSet.size > 0) {
+    const retainedItems = [...deferredSet].filter(key => appliedItems[key] && !next.items[key]);
     const partialApplied: TopicProjection = {
       ...next,
       th: prev.th,
       nodes: appliedNodes,
       items: appliedItems,
+      items_order: retainedItems.length ? [...next.items_order, ...retainedItems] : next.items_order,
     };
+    if (conflicts.length) unresolved.set(partialApplied, new Set(conflicts.map(c => c.key)));
     return {
       status: "deferred",
-      deferred: deferredKeys,
+      deferred: [...deferredSet],
       conflicts,
       inserted: ctx.inserted,
       mutations: ctx.mutations,
