@@ -441,7 +441,14 @@
       "registered_at": "2026-12-16T13:39:19Z"
     },
     "261216-feat-pirpc-openrouter-actual-cost-ledger": {
-      "registered_at": "2026-12-15T15:37:04Z"
+      "registered_at": "2026-12-15T15:37:04Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-17T11:39:06Z"
+      }
     },
     "261216-feat-pirpc-openrouter-model-catalog-refresh": {
       "registered_at": "2026-12-15T15:36:54Z"
