@@ -419,7 +419,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-17T08:21:05Z"
+        "touched_at": "2026-12-17T08:22:00Z",
+        "impl": {
+          "branch": "impl/develop/rink-plot-game"
+        }
       }
     },
     "261216-bug-compact-composer-outbox-recovery-grid-placement": {
