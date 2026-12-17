@@ -443,6 +443,8 @@ type steeredReport struct {
 	Mark uint64 `json:"-"`
 	// All marked steers awaiting late receipts share one published result.
 	origin *steerOrigin
+	// In-memory only, exactly the passive versions carried in Text.
+	passive *passiveReservation
 	// Clean is the steered text without transient model-only directives (such
 	// as whiteboard-only or ambient directives), so a requeued steer never
 	// leaks stale directives into a later turn. Empty when Text has none.
@@ -726,6 +728,7 @@ func (c *conv) steerTakenIdentity(text string, id steerIdentity, quiet bool) {
 			if c.rec.BoardSidecarEnabled {
 				ids, _ = boardUserInputs(s.Queued)
 			}
+			c.passive.acceptSteer(s.passive)
 			c.recordSteerReceipt(s, mark, ids)
 			if s.AmbientID != "" {
 				c.compactionAmbientSteerAccepted(s.AmbientID)

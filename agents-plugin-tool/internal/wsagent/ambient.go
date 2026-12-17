@@ -91,14 +91,7 @@ func (c *conv) refreshAmbient() {
 // the ambient block once, model-only.
 func (c *conv) turnInput(text string, whiteboard bool) string {
 	whiteboardOnly := c.rec.Lead && (whiteboard || c.rec.WhiteboardOnly)
-	if !whiteboardOnly {
-		// A staged whiteboard advisory means nothing outside the mode.
-		c.passive.clearAdvisory()
-	} else if c.passive.hasAdvisoryRevision() {
-		rev, ok := c.boardRevision()
-		c.passive.dropStaleAdvisory(rev, ok)
-	}
-	if block, took := c.passive.renderForBoard(c.openGen(), boardAdvisory(c.rec.BoardSidecarEnabled)); block != "" {
+	if block, took := c.passiveForSend(whiteboardOnly); block != "" {
 		// Passive receipts and board notices ride this send; they are
 		// acknowledged only once the send is accepted (passiveTook).
 		c.passiveTook = took
@@ -191,6 +184,7 @@ func (c *conv) steerWithAmbientDirective(text string, recs []wsinbox.Record, dir
 // when flagged and Clean the plain text a requeue falls back to.
 func (c *conv) directedSteer(text string, recs []wsinbox.Record, mark uint64) durableSteer {
 	steer := durableSteer{Text: c.steerWithDirective(text, recs), Mark: mark}
+	steer.Text, steer.passive = c.passiveSteer(steer.Text, recs)
 	if steer.Text != text {
 		steer.Clean = text
 	}

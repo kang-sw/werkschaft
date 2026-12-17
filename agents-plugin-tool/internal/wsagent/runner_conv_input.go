@@ -329,7 +329,7 @@ func (c *conv) steerConfirmedLead(st steerer, take func(wsinbox.Entry) bool) {
 	queued := queuedFromRecords(recs, from, true, true)
 	c.noteSteerWhiteboard(recs)
 	clean := partsText(parts)
-	text := c.steerWithDirective(clean, recs)
+	text, reservation := c.passiveSteer(c.steerWithDirective(clean, recs), recs)
 	c.steerSeq++
 	seq := c.steerSeq
 	ambientID := newReportID()
@@ -340,6 +340,7 @@ func (c *conv) steerConfirmedLead(st steerer, take func(wsinbox.Entry) bool) {
 		InboxClaims: claimNames,
 		Queued:      queued,
 		AmbientID:   ambientID,
+		passive:     reservation,
 	}
 	if text != clean {
 		steered.Clean = clean

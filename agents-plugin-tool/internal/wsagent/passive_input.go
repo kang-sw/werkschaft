@@ -1,8 +1,6 @@
-// passive_input.go is the passive hand-off of dashboard exec results and
-// direct user whiteboard closures: a bounded, one-shot, in-memory
-// source the turn input (turnInput) drains on the next accepted send, the
-// seam `<ws-ambient>` shares. It never touches the inbox, steering or the
-// send/held counters, so it neither starts nor steers a turn.
+// passiveInput holds dashboard receipts, board notices and router reports
+// until an accepted turn or direct user steer carries them. Staging never
+// wakes the conversation or initiates a steer.
 package wsagent
 
 import (
@@ -43,13 +41,15 @@ type passiveItem struct {
 // passiveTake names the input items a send took for exact acknowledgement.
 // board marks a board closure keyed separately from exec receipts.
 // advisory marks the one-shot advisory (putAdvisory), whose ver is its own
-// write number; execID is empty for it.
+// write number. routerID and report distinguish the T1 and T2 references.
 type passiveTake struct {
 	execID   string
 	ver      uint64
 	advisory bool
 	board    bool
 	boardKey passiveBoardKey
+	routerID string
+	report   bool
 }
 
 // passiveInput is a conversation's pending receipts under one open
@@ -67,6 +67,7 @@ type passiveInput struct {
 	items        []passiveItem
 	ver          uint64
 	boardNotices []passiveBoardNotice
+	router       routerHistory
 
 	advisory        string
 	advisoryVer     uint64
@@ -243,34 +244,38 @@ func (p *passiveInput) boundLocked() {
 // render returns the framed block of the receipts pending under gen and what
 // it took; "" when none. A different generation's receipts are gone.
 func (p *passiveInput) render(gen uint64) (string, []passiveTake) {
-	return p.renderForBoard(gen, "")
+	return p.renderForBoard(gen, "", nil)
 }
 
 // Resolve runner-authored guidance at delivery. An idle mode switch may
 // have happened since staging. Leave receipts and warning ownership intact.
-func (p *passiveInput) renderForBoard(gen uint64, currentAdvisory string) (string, []passiveTake) {
+func (p *passiveInput) renderForBoard(gen uint64, currentAdvisory string, held map[uint64]bool) (string, []passiveTake) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if !p.selectGenLocked(gen) {
 		return "", nil
 	}
-	if len(p.items) == 0 && p.advisory == "" && len(p.boardNotices) == 0 {
+	if len(p.items) == 0 && p.advisory == "" && len(p.boardNotices) == 0 && len(p.router.pending) == 0 {
 		return "", nil
 	}
 	var b strings.Builder
-	takes := make([]passiveTake, 0, len(p.items)+1)
-	if len(p.items) > 0 {
-		b.WriteString(passiveHeader)
-		for _, it := range p.items {
-			// Output cannot close the frame early.
-			b.WriteString("\n" + passiveEscape(it.text) + "\n")
-			takes = append(takes, passiveTake{execID: it.execID, ver: it.ver})
+	takes := make([]passiveTake, 0, len(p.items)+len(p.boardNotices)+len(p.router.pending)+1)
+	for _, it := range p.items {
+		if held[it.ver] {
+			continue
 		}
+		if b.Len() == 0 {
+			b.WriteString(passiveHeader)
+		}
+		b.WriteString("\n" + passiveEscape(it.text) + "\n")
+		takes = append(takes, passiveTake{execID: it.execID, ver: it.ver})
+	}
+	if b.Len() > 0 {
 		b.WriteString(passiveFooter)
 	}
 	// A suspended warning has no take to acknowledge. A terminal
 	// no-write outcome makes this same slot eligible on the next send.
-	if p.advisory != "" && p.renderAdvisoryLocked() {
+	if p.advisory != "" && !held[p.advisoryVer] && p.renderAdvisoryLocked() {
 		if b.Len() > 0 {
 			b.WriteString("\n\n")
 		}
@@ -281,17 +286,24 @@ func (p *passiveInput) renderForBoard(gen uint64, currentAdvisory string) (strin
 		fmt.Fprintf(&b, "<%s>\n%s\n</%s>", passiveAdvisoryBlockName, strings.ReplaceAll(advisory, "</"+passiveAdvisoryBlockName, "<\\/"+passiveAdvisoryBlockName), passiveAdvisoryBlockName)
 		takes = append(takes, passiveTake{ver: p.advisoryVer, advisory: true})
 	}
-	if len(p.boardNotices) > 0 {
-		if b.Len() > 0 {
-			b.WriteString("\n\n")
+	beforeBoard := len(takes)
+	for _, notice := range p.boardNotices {
+		if held[notice.ver] {
+			continue
 		}
-		b.WriteString(passiveBoardHeader)
-		for _, notice := range p.boardNotices {
-			b.WriteString(notice.render())
-			takes = append(takes, passiveTake{board: true, boardKey: notice.key, ver: notice.ver})
+		if len(takes) == beforeBoard {
+			if b.Len() > 0 {
+				b.WriteString("\n\n")
+			}
+			b.WriteString(passiveBoardHeader)
 		}
+		b.WriteString(notice.render())
+		takes = append(takes, passiveTake{board: true, boardKey: notice.key, ver: notice.ver})
+	}
+	if len(takes) > beforeBoard {
 		b.WriteString(passiveBoardFooter)
 	}
+	takes = p.router.renderLocked(&b, takes, held)
 	return b.String(), takes
 }
 
@@ -316,7 +328,8 @@ func (p *passiveInput) ack(takes []passiveTake) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	taken := make(map[string]uint64, len(takes))
+	taken := make(map[string]uint64)
+	var routerTakes map[uint64]bool
 	for _, t := range takes {
 		if t.board {
 			p.ackBoardLocked(t)
@@ -328,7 +341,17 @@ func (p *passiveInput) ack(takes []passiveTake) {
 			}
 			continue
 		}
+		if t.routerID != "" {
+			if routerTakes == nil {
+				routerTakes = make(map[uint64]bool)
+			}
+			routerTakes[t.ver] = true
+			continue
+		}
 		taken[t.execID] = t.ver
+	}
+	if len(routerTakes) != 0 {
+		p.router.ackLocked(routerTakes)
 	}
 	kept := p.items[:0]
 	for _, it := range p.items {
@@ -337,6 +360,7 @@ func (p *passiveInput) ack(takes []passiveTake) {
 		}
 		kept = append(kept, it)
 	}
+	clear(p.items[len(kept):])
 	p.items = kept
 }
 
@@ -362,6 +386,7 @@ func (p *passiveInput) selectGenLocked(gen uint64) bool {
 	}
 	if gen != p.gen {
 		p.gen, p.items, p.boardNotices = gen, nil, nil
+		p.router = routerHistory{}
 		p.clearAdvisoryLocked()
 	}
 	return true
