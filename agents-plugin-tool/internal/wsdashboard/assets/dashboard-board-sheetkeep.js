@@ -69,7 +69,8 @@
     }
     if (!path(panel, next)) return null;
     var ofs = q(".doc-frame:not(.doc-frame-next)", panel), nfs = q(".doc-frame", next);
-    if (ofs.length !== nfs.length) return null;
+    // An entry has one body document. Never pair ambiguous documents by position.
+    if (ofs.length !== nfs.length || ofs.length > 1) return null;
     var same = ofs.length > 0 && ofs.every(function (f, i) {
       var pending = q(".doc-frame-next", panel).find(function (p) { return p.wbOld === f; });
       var k = boardSheetFrameKey(pending || f);
@@ -148,8 +149,13 @@
   function boardSheetFrame(old, n, panel) {
     q(".doc-frame-next", old.parentNode).forEach(function (f) { if (f.wbOld === old) boardSheetCancel(f); });
     if (boardSheetFrameKey(old) === boardSheetFrameKey(n)) { old.wbOut = false; return; }
+    // The caller paired the same current pN (or exact historical eN).
+    // An entry version may change while the sheet identity stays stable.
+    if (old.wbViewState && n.hasAttribute("data-srcdoc") &&
+        old.getAttribute("data-topic") === n.getAttribute("data-topic")) n.wbViewState = old.wbViewState;
     var f = old.tagName === "IFRAME" ? mountFrame(n) : n;
     if (old.tagName !== "IFRAME" || f.tagName !== "IFRAME") { old.replaceWith(f); return; }
+    if (old.wbViewState && !f.hasAttribute("data-srcdoc")) f.wbViewReset = true;
     frameNext(f, old);
     // Both frames share the sheet's CSS dimensions. Inline dimensions
     // outside a sheet come from the last admitted frame measurement.

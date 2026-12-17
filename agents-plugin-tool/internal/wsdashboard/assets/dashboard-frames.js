@@ -112,6 +112,7 @@
         f.setAttribute("src", p.getAttribute("data-mockup-src") || "");
       } else {
         f.wbMeasureGen = ++frameMeasureClock;
+        if (p.wbViewState) f.wbViewState = p.wbViewState;
         f.addEventListener("error", function () { boardLandingRetire(f); }, { once: true });
         // The shared frame assets go in as inline text (dashboard-frame-inline.js);
         // data-srcdoc itself stays the server's small document.
@@ -457,6 +458,7 @@
       // incoming session. Unbind directly without saving or restoring a view.
       if (f.wbCancelReveal) f.wbCancelReveal();
       if (f.wbSheetWatch) { f.wbSheetWatch(); f.wbSheetWatch = null; }
+      f.wbViewState = null;
       f.wbNext = f.wbOut = false;
       f.wbOld = null;
       if (f.wbScrollCard && window.WsCards) window.WsCards.frameUnbind(f.wbScrollCard, f);
@@ -473,6 +475,7 @@
     var p = doc.createElement("div");
     p.wbMockupVisible = f.wbMockupVisible;
     p.wbScrollCard = f.wbScrollCard;
+    if (f.wbViewState) p.wbViewState = f.wbViewState;
     p.wbUnmounted = true;
     if (f.wbKeep) p.wbKeep = true;
     if (f.wbGrow) p.wbGrow = true;
@@ -853,6 +856,59 @@
       if (jTok) WsJank.end(jTok, { count: jCount });
     }
   }
+  // One bounded scalar snapshot travels with the panel's own frame or
+  // placeholder. It cannot address another document or survive its owner.
+  function restoreFrameViews(f) {
+    f.wbViewRevision = (f.wbViewRevision || 0) + 1;
+    postDoc(f, { wbDoc: "view-restore", generation: f.wbMeasureGen,
+      revision: f.wbViewRevision, rows: f.wbViewState || [] });
+  }
+  function frameViewNotice(f) {
+    f.wbViewReset = false;
+    if (!doc.hidden && !shHidden && window.WsToast) window.WsToast.show(
+      doc.documentElement.lang === "ko" ? "업데이트로 일부 보기 선택이 초기화되었습니다." :
+        "Some view choices were reset after this update.", { duration: 2600 });
+  }
+  function receiveFrameViews(f, m) {
+    if (!f.isConnected || !f.wbMeasureGen || !f.hasAttribute("data-srcdoc") ||
+        f.hasAttribute("data-mockup-src") || !/^entry:e[1-9][0-9]*$/.test(m.docKey) ||
+        m.docKey !== "entry:" + f.getAttribute("data-entry") || !f.closest(".entry-panel")) return;
+    if (m.wbDoc === "view-ready") {
+      if (!f.wbViewRevision) restoreFrameViews(f);
+      return;
+    }
+    if (m.wbDoc === "diagram-ready") {
+      // A replacement that removed the last view has no compiler to reply.
+      if (f.wbViewRevision || !f.wbViewState) return;
+      f.wbViewState = null;
+      f.wbViewReset = true;
+    } else {
+      if (!f.wbViewRevision || m.generation !== f.wbMeasureGen || m.revision !== f.wbViewRevision ||
+          !Array.isArray(m.rows) || m.rows.length > 32) return;
+      var rows = [];
+      for (var i = 0; i < m.rows.length; i++) {
+        var row = m.rows[i];
+        if (!Array.isArray(row) || row.length !== 6) return;
+        var copy = [];
+        for (var j = 0; j < row.length; j++) {
+          if (typeof row[j] !== "string" || row[j].length > 128) return;
+          copy.push(row[j]);
+        }
+        if (!/^(tab|set|toggle|node|scene|beat)$/.test(copy[2])) return;
+        rows.push(copy);
+      }
+      if (m.reset === true && f.wbViewState) f.wbViewReset = true;
+      f.wbViewState = rows.length ? rows : null;
+    }
+    // The visible document is still interactive during both promotion paints.
+    // Superseded pending frames cannot send changes back to their predecessor.
+    var next = f.wbOut && f.nextElementSibling;
+    if (next && next.wbNext && next.wbOld === f && next.hasAttribute("data-srcdoc")) {
+      next.wbViewState = f.wbViewState;
+      if (next.wbViewRevision) restoreFrameViews(next);
+    }
+    if (f.wbViewReset && !f.wbNext && !f.wbOut) frameViewNotice(f);
+  }
   window.wbCardFindFrame = { post: postDoc };
   window.addEventListener("message", function (e) {
     var f = docFrame(e.source), m = e.data;
@@ -860,7 +916,9 @@
     var key = f.getAttribute("data-doc-key");
     if (!key || m.docKey !== key || f.getAttribute("data-doc") !== key) return;
     if (convoFrame(f) && !convoFrameAllowed(m)) return;
-    if (m.wbDoc === "act") {
+    if (m.wbDoc === "view-state" || m.wbDoc === "view-ready" || (m.wbDoc === "diagram-ready" && f.wbViewState)) {
+      receiveFrameViews(f, m);
+    } else if (m.wbDoc === "act") {
       if (!convoFrame(f) || !Boolean(navigator.userActivation && navigator.userActivation.isActive === true) ||
           !validWsActMessage(m)) return;
       dispatchWsAct({ action: m.action, params: m.params, label: m.label.trim(), rid: rid });

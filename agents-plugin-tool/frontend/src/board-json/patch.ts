@@ -569,10 +569,8 @@ function transferPanel(old: Element, fresh: Element, options: PatchTopicOptions)
   }
   // A paired reply owns its own document, independent of the panel body.
   const frames = fresh.querySelectorAll(":scope > .entry-body .doc-frame");
-  old.querySelectorAll(":scope > .entry-body .doc-frame:not(.doc-frame-next)").forEach((frame, i) => {
-    const target = frames[i];
-    if (target && options.replacePanelFrame) options.replacePanelFrame(frame, target);
-  });
+  const current = old.querySelectorAll(":scope > .entry-body .doc-frame:not(.doc-frame-next)");
+  if (current.length === 1 && frames.length === 1) options.replacePanelFrame?.(current[0]!, frames[0]!);
   if (old.tagName !== fresh.tagName) {
     if (max) fresh.setAttribute("data-max", "");
     return;
@@ -1269,6 +1267,18 @@ export function patchTopicDOM(
     insertionDict: rich.dict,
     prepare(roots, replacing) {
       rich.prepare(roots, replacing);
+      // A structural replacement (e.g. pairing a reply) can also change
+      // the body bytes. Same-entry documents still use the connected swap.
+      if (options.replacePanelFrame && replacing?.nodeType === 1 && roots.length === 1 &&
+          typeof roots[0]!.moveBefore === "function") {
+        const prior = (replacing as Element).querySelectorAll(".entry-body .doc-frame[data-entry]:not(.doc-frame-next)");
+        if (prior.length === 1) {
+          const frames = roots[0]!.querySelectorAll(".entry-body div.doc-frame[data-entry]");
+          if (frames.length === 1 && prior[0]!.getAttribute("data-doc-key") === frames[0]!.getAttribute("data-doc-key")) {
+            options.replacePanelFrame(prior[0]!, frames[0]!);
+          }
+        }
+      }
       if (!transfers.size) return;
       for (const root of roots) {
         for (const [key, old] of transfers) {

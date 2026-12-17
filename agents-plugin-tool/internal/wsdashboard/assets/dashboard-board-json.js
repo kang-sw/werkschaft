@@ -79,9 +79,11 @@
         if (!(fragment.html || "").includes("doc-frame")) return replace();
         var incoming = doc.createElement("div");
         boardJsonModule.appendHTML(incoming, fragment.html || "");
-        var old = host.querySelector(".doc-frame:not(.doc-frame-next)");
-        var next = incoming.querySelector(".doc-frame");
-        if (!old || !next) return replace();
+        var current = host.querySelectorAll(".doc-frame:not(.doc-frame-next)");
+        var frames = incoming.querySelectorAll(".doc-frame");
+        if (current.length !== 1 || frames.length !== 1) return replace();
+        var old = current[0], next = frames[0];
+        if (old.getAttribute("data-doc-key") !== next.getAttribute("data-doc-key")) return replace();
         // The frame lifecycle owns mounting, paint promotion and sheet geometry.
         // A changed document must not block unrelated item-conflict patches.
         boardSheetFrame(old, next, old.closest(".entry-panel[data-max]"));

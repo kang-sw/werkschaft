@@ -13,13 +13,14 @@
   // (frameGraft's chain) and the topic-body frame (topic:, a stable key over
   // changing content) are never paired. Without moveBefore nothing is kept.
   function frameKeep(changed) {
-    if (!changed.length || !doc.body || !doc.body.moveBefore) return null;
+    if (!changed.length || !doc.body) return null;
+    var move = !!doc.body.moveBefore;
     var pairs = [];
     changed.forEach(function (c) {
       // Timeline anchors can become inert gaps after an append. Replay only
       // already-admitted rows before looking for their frame placeholders;
       // the normal post-morph restore still owns folds, mounting and layout.
-      if (window.wbHistory) window.wbHistory.prepare(c.n, window.wbHistory.capture(c.old));
+      if (move && window.wbHistory) window.wbHistory.prepare(c.n, window.wbHistory.capture(c.old));
       function frameKeepKey(el) {
         if (el.hasAttribute("data-mockup-sha")) return "m\n" + el.getAttribute("data-doc-key") + "\n" + el.getAttribute("data-mockup-sha");
         if (el.hasAttribute("data-srcdoc")) return "s\n" + el.getAttribute("data-doc-key") + "\n" + el.getAttribute("data-srcdoc");
@@ -27,17 +28,37 @@
       }
       var held = c.g ? c.g.oc[0] : null, olds = {};
       var sheet = c.old.querySelector(".entry-panel[data-max]");
+      var views = new Map();
+      function livePanel(f) {
+        var panel = f.closest(".entry-panel");
+        return panel && /^p[1-9][0-9]*$/.test(panel.id) ? panel.id : "";
+      }
       q('iframe.doc-frame[data-doc-key^="entry:"]:not(.doc-frame-next)', c.old).forEach(function (f) {
         if (f === held || (sheet && sheet.contains(f))) return;
+        if (f.wbViewState) {
+          var id = livePanel(f);
+          if (id) views.set(id, views.has(id) ? null : f.wbViewState);
+        }
+        if (!move) return;
         var k = frameKeepKey(f);
         if (!k) return;
         (olds[k] = olds[k] || []).push(f);
       });
       q('div.doc-frame[data-doc-key^="entry:"]', c.n).forEach(function (p) {
         if (c.g && (p === c.g.nc[0] || (c.g.sheet && c.g.sheet.next.contains(p)))) return;
+        // Scope the handoff to the changed topic and the current panel.
+        // Its former eN can also be present in the historical row.
+        if (views.size && p.hasAttribute("data-srcdoc")) {
+          var id = livePanel(p);
+          if (views.get(id)) p.wbViewState = views.get(id);
+        }
+        if (!move) return;
         var k = frameKeepKey(p);
         var list = k ? olds[k] : null;
-        if (list && list.length) pairs.push({ f: list.shift(), p: p });
+        if (list && list.length) {
+          var match = list.shift();
+          if (!match.wbViewState || livePanel(match) === livePanel(p)) pairs.push({ f: match, p: p });
+        }
       });
     });
     if (!pairs.length) return null;
@@ -243,6 +264,7 @@
     var w = window.wbHistory, kept = w && w.keep ? w.keep(f) : null;
     f.wbNext = false;
     f.classList.remove("doc-frame-next");
+    if (f.wbViewReset) frameViewNotice(f);
     f.removeAttribute("tabindex");
     f.removeAttribute("aria-hidden");
     var o = f.wbOld;
