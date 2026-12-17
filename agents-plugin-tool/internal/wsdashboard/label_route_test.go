@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -260,6 +261,13 @@ func TestLabelRouteSerializesInFlightRereadWithPublication(t *testing.T) {
 	}
 	if got := f.d.sessionLabel("livesession"); got != "fresh" {
 		t.Fatalf("stored label = %q, want fresh", got)
+	}
+	snap, err := f.d.meta.Load(context.Background())
+	if err != nil {
+		t.Fatalf("load metadata snapshot: %v", err)
+	}
+	if got := snap.Labels["livesession"]; got != "fresh" {
+		t.Fatalf("durable stored label = %q, want fresh", got)
 	}
 	got, ok := idx.Session("livesession")
 	if !ok || got.Label != "fresh" || got.Rev != live.Rev+1 {
