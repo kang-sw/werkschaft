@@ -95,6 +95,14 @@ Verification boundary:
 - Confirm cache SchemaVersion remains 1 and no new migration is required.
 - Cover shared commit parsing and `git.followups`, embedded-pipe pointers in both legacy and new timestamp-bearing cursors (including undated forms), and both mixed-version directions without asserting equivalent continuation after changing reader versions.
 
+### Result (4ac9f7d8a605) - 2026-12-17
+
+Git and cached records now use author date descending, committer seconds descending and pointer ascending, with relevance score first when requested. Missing or invalid dates and ticket records use zero seconds. The timestamp stays private. Both readers use the existing schema v1 column (`wsrationalecache/manager.go:48`, `store.go:67,590,705`), so reopening after a downgrade needs no migration (T0).
+
+Time cursors carry seconds. Legacy date and pointer predicates still apply before ranking in either order. An old reader splits at the first pipe and treats the seconds as pointer text. Changing reader versions can skip or repeat same-day results (T1, `dates.go` at base `b41d48036ce2:55-91` and current `parseBefore` / `keeps`).
+
+Focused `go test -count=1 -v ./internal/wsrationale ./internal/wsrationalecache` with timestamp, cursor, parser, follow-up, bounded output and cache parity selectors passed 29 top-level tests with 0 skips and 0 warnings. The missing-date regression initially failed and passed after zeroing the timestamp. Formatting and diff checks passed. Full review covers the combined change before closure.
+
 ### Phase 2: Thread-aware limit, omitted reporting, and compact/read-budget behavior
 
 Implement the `(5695)` choice in the `assemblePage` / `pageLen` / `groupThreads` path, preserving `maxQuotesPerThread=3`, `CompactByteCeiling=4096`, `defaultLimit=12`, `maxLimit=100`, and the 4 KiB `unitBounder` unless the chosen option explicitly changes them. Report omitted threads per (5699), keeping per-thread quote-cap accounting in `total_records`, and ensure thread pages remain stable across `next_before` pagination. Apply the final omission contract to both `unitBounder.summary` and `jsonFloor`. Implement (5704) before counting threads, including bounded ticket-touch lookups in `ticket_touches.go`; retire its record-limit-derived at-most-100-hashes assumption. Replace the old record-budget `pageLen` rule with (5701): retain a contiguous active-sort record prefix containing at most `limit` distinct resolved canonical threads, stopping before the first additional thread; group that prefix for output. Threads may recur on later pages, while records outside each visited prefix must not be skipped or repeated. Count fully absent threads only per (5702); partial byte-trim prose must distinguish them from omitted threads.
