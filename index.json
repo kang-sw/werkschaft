@@ -530,19 +530,6 @@
     "261217-feat-werkschaft-harness-disable-toggle": {
       "registered_at": "2026-12-17T03:09:04Z"
     },
-    "261217-feat-wsrationale-thread-limit-timestamp-sort-and-docs": {
-      "registered_at": "2026-12-17T05:43:28Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-17T10:51:00Z",
-        "impl": {
-          "branch": "impl/develop/petal-voter-elope"
-        }
-      }
-    },
     "261217-fix-ci-test-hygiene-and-flake-stabilization-batch": {
       "registered_at": "2026-12-17T00:18:12Z"
     }
