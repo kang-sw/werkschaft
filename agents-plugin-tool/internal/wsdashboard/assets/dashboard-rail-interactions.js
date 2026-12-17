@@ -357,7 +357,9 @@
       return ws ? c.classList.contains("rws") : wt ? c.classList.contains("rwt") : c.classList.contains("rs") && !c.classList.contains("ended");
     });
   }
-  function rdLine(box) {
+  var rdLineTarget = null;
+  function rdLine(box, target) {
+    rdLineTarget = target || null;
     if (!box) { if (rdLineEl) rdLineEl.hidden = true; return; }
     if (!rdLineEl) {
       rdLineEl = doc.body.appendChild(doc.createElement("div"));
@@ -451,14 +453,11 @@
       railRelease();
     });
     if (!focus) return;
-    var button = focus.root, z = focus.z, text = rdFeedback(item, z);
+    var z = focus.z, text = rdFeedback(item, z);
     railSay(text);
-    labels.draw(function () {
-      var rect = button.getBoundingClientRect();
-      return { x: rect.right, y: rect.top, line: rdLineBox(z.line, null, $("rlist").getBoundingClientRect()) };
-    }, function (p) {
+    labels.draw({ line: z.line, list: $("rlist"), button: focus.root }, function (p) {
       if (railRootKey !== labels) return;
-      rdHintShow(text, false, p.x, p.y, "", !!z.transfer);
+      rdHintShow(text, false, p.button.right, p.button.top, "", !!z.transfer);
       rdLine(p.line);
     });
   }
@@ -521,8 +520,10 @@
     if (z.transfer) {
       rdKid(z.mark);
       if (!z.line) { rdLine(null); return; }
-      d.labels.draw(function () { return rdLineBox(z.line, null, lr); }, function (box) {
-        if (rdrag === d && d.z === z) rdLine(box);
+      // Keep the painted line only while the same cached boundary is pending.
+      if (rdLineTarget !== z.line) rdLine(null);
+      d.labels.draw({ line: z.line, list: $("rlist") }, function (p) {
+        if (rdrag === d && d.z === z) rdLine(p.line, z.line);
       });
       return;
     }

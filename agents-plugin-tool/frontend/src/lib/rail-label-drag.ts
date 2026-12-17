@@ -1,11 +1,17 @@
 import {
   parseLabel, planLabelKeyMove, planLabelPlacement,
   type LabelEffect, type LabelEntry, type LabelLayoutOp, type LabelPlacement, type LabelSource, type LabelTarget,
+  type LabelViolation,
 } from "./rail-label-folders.ts";
 import { layoutSchedulerFor } from "./layout-scheduler.ts";
 
 type ServerRows = (box: HTMLElement) => HTMLElement[];
 type Line = { ref: HTMLElement; after: boolean };
+type PreviewGeometry = { line?: Line; list: HTMLElement | null; button?: HTMLButtonElement };
+type PreviewSnapshot = {
+  line: { left: number; width: number; top: number } | null;
+  button?: DOMRect;
+};
 type Translate = (key: string, ...args: (string | number)[]) => string;
 type Zone = {
   zone?: "before" | "after";
@@ -23,13 +29,21 @@ type Zone = {
 function id(row: HTMLElement): string { return row.dataset.rid!; }
 function stored(row: HTMLElement): string { return row.querySelector<HTMLElement>(".drren")?.dataset.label ?? ""; }
 
+const violationKeys: Record<LabelViolation, string> = {
+  "child-slash": "js.label.child-slash",
+  "empty-segment": "js.label.empty-segment",
+  "padded-segment": "js.label.padded-segment",
+  malformed: "js.label.malformed",
+  quote: "js.session.label.no_double_quotes",
+  "too-long": "js.label.too-long",
+};
+
 function preview(effect: LabelEffect, violation: LabelPlacement["violation"]) {
   return (t: Translate): string => {
     const text = t("js.rail.drag.preview", effect.destinationPath || t("js.rail.drag.root"), effect.label);
     if (!violation) return text;
-    const detail = violation === "quote" ? t("js.session.label.no_double_quotes") :
-      violation === "too-long" ? t("js.label.too-long", Array.from(effect.label).length, 64) :
-        t("js.label." + violation);
+    const key = violationKeys[violation];
+    const detail = violation === "too-long" ? t(key, Array.from(effect.label).length, 64) : t(key);
     return text + "\n" + detail;
   };
 }
@@ -209,10 +223,23 @@ export function labelDrag(item: HTMLElement, box: HTMLElement, serverRows: Serve
     if (box.ownerDocument.activeElement !== root) { finish(false, "hidden-target"); return; }
     return { root, z };
   }
-  function draw<T>(measure: () => T, paint: (snapshot: T) => void): void {
+  function draw({ line, list, button }: PreviewGeometry, paint: (snapshot: PreviewSnapshot) => void): void {
     if (!scheduler) return;
     scheduler.readPhase(() => {
-      const snapshot = measure();
+      const snapshot: PreviewSnapshot = { line: null, button: button?.getBoundingClientRect() };
+      if (line) {
+        const { ref, after } = line;
+        const rect = ref.getBoundingClientRect();
+        let edge = after ? rect.bottom : rect.top;
+        const kids = ref.nextElementSibling;
+        if (after && kids?.classList.contains("rkids") && !ref.classList.contains("kcol")) {
+          edge = Math.max(edge, kids.getBoundingClientRect().bottom);
+        }
+        const bounds = list?.getBoundingClientRect();
+        let top = Math.round(edge - 1);
+        if (bounds) top = Math.max(Math.round(bounds.top), Math.min(Math.round(bounds.bottom) - 2, top));
+        snapshot.line = { left: rect.left, width: rect.width, top };
+      }
       scheduler.writePhase(() => paint(snapshot), job);
     }, job);
   }
