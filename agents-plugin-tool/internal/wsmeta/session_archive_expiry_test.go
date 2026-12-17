@@ -369,6 +369,51 @@ func TestExpireCommitDeletesAllTablesIsIdempotentAndChecksIntent(t *testing.T) {
 	}
 }
 
+func TestChildExpiryExpireCommitProtected(t *testing.T) {
+	for _, class := range []string{"closed_subagent", "retired_lead"} {
+		t.Run(class, func(t *testing.T) {
+			ctx := context.Background()
+			s, _ := importedStore(t)
+			id := "expchild001"
+			archiveOK(t, s.CatalogPutHot(ctx,
+				[]CatalogRow{expiryCatalogRow(id, ArchiveHot, class, 100)},
+				[]HotDue{{ReplyID: id, DueAt: 200}},
+				nil, nil,
+			))
+			archiveOK(t, s.PutSessionIndex(ctx, SessionIndexEntry{ReplyID: id, RegistrationJSON: []byte("{}")}))
+			archiveOK(t, s.UpdateRailLayoutWithShadow(ctx, RailLayoutPatch{}, []LayoutShadowRow{{Scope: "w", ReplyID: id}}, nil))
+			archiveOK(t, s.MarkExpiry(ctx, ExpiryMark{ReplyID: id, State: ExpiryPending, Location: "hot", Trash: "trash/" + id, CreatedAt: 300, UpdatedAt: 300}))
+			if class == "closed_subagent" {
+				err := s.ExpireCommit(ctx, id)
+				if !errors.Is(err, ErrChildExpiryProtected) {
+					t.Fatalf("ExpireCommit(%s) = %v, want ErrChildExpiryProtected", class, err)
+				}
+				for _, table := range []string{"session_archive_catalog", "session_layout_shadow", "session_index_acks", "session_index", "session_archive_hot_due", "session_archive_expiry"} {
+					if n := archiveCount(t, s, table); n != 1 {
+						t.Fatalf("table %s count after protected ExpireCommit = %d, want 1", table, n)
+					}
+				}
+				// Releasing the child proof removes catalog and derived rows.
+				ok, err := s.ReleaseChildExpiry(ctx, id, 100)
+				archiveOK(t, err)
+				if !ok {
+					t.Fatal("ReleaseChildExpiry refused valid proof")
+				}
+				if n := archiveCount(t, s, "session_archive_catalog"); n != 0 {
+					t.Fatalf("catalog count after release = %d, want 0", n)
+				}
+				return
+			}
+			archiveOK(t, s.ExpireCommit(ctx, id))
+			for _, table := range []string{"session_archive_catalog", "session_layout_shadow", "session_index_acks", "session_index", "session_archive_hot_due", "session_archive_expiry"} {
+				if n := archiveCount(t, s, table); n != 0 {
+					t.Fatalf("table %s count after non-child ExpireCommit = %d, want 0", table, n)
+				}
+			}
+		})
+	}
+}
+
 func TestExpirySchemaSurvivesReimportAndReopen(t *testing.T) {
 	s, dir := importedStore(t)
 	ctx := context.Background()
