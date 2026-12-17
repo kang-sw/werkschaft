@@ -98,6 +98,7 @@ type openRouterKeyedState struct {
 	discoveryEpoch uint64
 	lastDiscovery  time.Time
 	discoveryForce bool
+	discovering    bool // A discovery pass is executing under s.mu.
 	discover       func() piOpenRouterDiscovery
 	store          any
 	workerStarted  bool
@@ -1222,13 +1223,20 @@ func (s *planUsageStore) executeOpenRouterProbeWithContext(ctx context.Context, 
 // openRouterRailProjection projects the additive /rail/usage key-slot collection
 // and separate unattributed legacy costs from RAM only.
 func (s *planUsageStore) openRouterRailProjection(nowMs int64, includeHistory bool) ([]openRouterKeySlot, *openRouterUnattributed) {
-	slots, unattributed, _ := s.openRouterRailProjectionForActive(nowMs, includeHistory, activePiOpenRouterSlotFor(s.accountSlots))
+	slots, unattributed, _, _ := s.openRouterRailProjectionForActive(nowMs, includeHistory, activePiOpenRouterSlotFor(s.accountSlots))
 	return slots, unattributed
 }
 
-func (s *planUsageStore) openRouterRailProjectionForActive(nowMs int64, includeHistory bool, activePiSlot string) ([]openRouterKeySlot, *openRouterUnattributed, bool) {
+func (s *planUsageStore) openRouterDiscoveryPendingLocked(k *openRouterKeyedState, cacheEpoch uint64) bool {
+	if k == nil || s.closed || !k.workerStarted || k.workerStop == nil || k.discover == nil {
+		return false
+	}
+	return k.discovering || k.refreshPending > 0 || k.lastDiscovery.IsZero() || k.discoveryEpoch != cacheEpoch
+}
+
+func (s *planUsageStore) openRouterRailProjectionForActive(nowMs int64, includeHistory bool, activePiSlot string) ([]openRouterKeySlot, *openRouterUnattributed, bool, bool) {
 	if s == nil {
-		return []openRouterKeySlot{}, nil, false
+		return []openRouterKeySlot{}, nil, false, false
 	}
 	creds := s.readOpenRouterSlotCredentials()
 	activePiSlot = wscred.NormalizeAccountSlotID(activePiSlot)
@@ -1238,7 +1246,7 @@ func (s *planUsageStore) openRouterRailProjectionForActive(nowMs int64, includeH
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return []openRouterKeySlot{}, nil, creds.keyed
+		return []openRouterKeySlot{}, nil, creds.keyed, false
 	}
 	if creds.keyed && creds.resolved && (creds.gen != s.openRouterGen || !creds.configured) {
 		s.resetOpenRouterLocked()
@@ -1251,6 +1259,7 @@ func (s *planUsageStore) openRouterRailProjectionForActive(nowMs int64, includeH
 	costs := s.openRouterCostsLocked(nowMs, includeHistory)
 
 	var slots []openRouterKeySlot
+	pending := false
 	if creds.keyed {
 		type group struct {
 			fp           string
@@ -1273,8 +1282,9 @@ func (s *planUsageStore) openRouterRailProjectionForActive(nowMs int64, includeH
 		if creds.resolved && creds.configured && creds.fp != "" {
 			get(creds.fp, true)
 		}
+		k := s.openRouterKeyed
 		cacheEpoch := piSlotProviders.currentEpoch()
-		if k := s.openRouterKeyed; k != nil && len(k.slots) > 0 {
+		if k != nil && len(k.slots) > 0 {
 			ids := make([]string, 0, len(k.slots))
 			for id := range k.slots {
 				ids = append(ids, id)
@@ -1304,13 +1314,20 @@ func (s *planUsageStore) openRouterRailProjectionForActive(nowMs int64, includeH
 			return openRouterSlotID(groups[i].fp) < openRouterSlotID(groups[j].fp)
 		})
 		slots = make([]openRouterKeySlot, 0, len(groups))
+		probePending := false
 		for _, g := range groups {
+			if k != nil {
+				if st := k.keys[g.fp]; st != nil && st.probing {
+					probePending = true
+				}
+			}
 			cost, ok := costs[g.fp]
 			if !ok {
 				cost = openRouterUnattributed{}
 			}
 			slots = append(slots, s.openRouterKeySlotLocked(g.fp, g.shared, g.piSlots, g.activePiSlot, cost, creds, nowMs, includeHistory))
 		}
+		pending = probePending || s.openRouterDiscoveryPendingLocked(k, cacheEpoch)
 	}
 	if slots == nil {
 		slots = []openRouterKeySlot{}
@@ -1320,7 +1337,7 @@ func (s *planUsageStore) openRouterRailProjectionForActive(nowMs int64, includeH
 		cp := u
 		unattributed = &cp
 	}
-	return slots, unattributed, creds.keyed
+	return slots, unattributed, creds.keyed, pending
 }
 
 func (s *planUsageStore) openRouterKeyHistoryLocked(fp string, cost openRouterUnattributed, nowMs int64, includeHistory bool) *werkHistoryPayload {
@@ -1628,8 +1645,12 @@ func (s *planUsageStore) runPiOpenRouterDiscoveryPass(k *openRouterKeyedState, c
 		return
 	}
 	discover := k.discover
+	k.discovering = true
 	s.mu.Unlock()
 	defer func() {
+		s.mu.Lock()
+		k.discovering = false
+		s.mu.Unlock()
 		for i := 0; i < pending; i++ {
 			s.probes.Done()
 		}

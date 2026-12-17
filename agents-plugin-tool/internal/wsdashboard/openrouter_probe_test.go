@@ -1033,3 +1033,177 @@ func TestOpenRouterProbeEpochInvalidationAndWarmDiscoveryThrottle(t *testing.T) 
 		return hasNew && !hasOld, "rotated slot not projected"
 	})
 }
+
+func openRouterRailPendingField(t *testing.T, fields map[string]json.RawMessage) bool {
+	t.Helper()
+	raw, ok := fields["openRouterPending"]
+	if !ok {
+		return false
+	}
+	if string(raw) != "true" {
+		t.Fatalf("openRouterPending = %s, want true", raw)
+	}
+	return true
+}
+
+func TestOpenRouterProbeRailPendingDiscoveryAndProbeStates(t *testing.T) {
+	t.Run("cold-discovery-delay-settles-empty", func(t *testing.T) {
+		f := newKeyedOpenRouterFixture(t)
+		f.store.setShared(false, false, 1, "", "")
+		entered, release := make(chan struct{}), make(chan struct{})
+		var releaseOnce sync.Once
+		releaseDiscovery := func() { releaseOnce.Do(func() { close(release) }) }
+		t.Cleanup(releaseDiscovery)
+		var enteredOnce sync.Once
+		discover := func() piOpenRouterDiscovery {
+			enteredOnce.Do(func() { close(entered) })
+			<-release
+			return f.d.piOpenRouterDiscovery()
+		}
+		f.s.signalPiOpenRouterRefresh(discover, f.store, false)
+		wstestutil.WaitSignal(t, "cold discovery entered", entered)
+
+		_, fields, raw := f.rail("")
+		if !openRouterRailPendingField(t, fields) {
+			t.Fatalf("cold discovery response omitted openRouterPending: %s", raw)
+		}
+		releaseDiscovery()
+		wstestutil.Wait(t, "cold discovery settles without pending", func() (bool, string) {
+			_, fields, _ := f.rail("")
+			if openRouterRailPendingField(t, fields) {
+				return false, "cold discovery still pending"
+			}
+			return true, ""
+		})
+	})
+
+	t.Run("post-login-discovery-delay-and-settle", func(t *testing.T) {
+		f := newKeyedOpenRouterFixture(t)
+		f.store.setShared(false, false, 1, "", "")
+		dir := f.addSlot("a")
+		f.store.setPiFn(func(context.Context, string, string) (wscred.OpenRouterUsageSnapshot, error) {
+			return openRouterProbeSnapshot(f.clock.Load(), 90, 10, 20), nil
+		})
+		f.d.refreshPiOpenRouterWithRefresh(false)
+		wstestutil.Wait(t, "initial discovery settles", func() (bool, string) {
+			_, _, _, pending := f.s.openRouterRailProjectionForActive(f.clock.Load(), false, wscred.DefaultAccountSlotID)
+			return !pending, "initial discovery still pending"
+		})
+
+		entered, release := make(chan struct{}), make(chan struct{})
+		var releaseOnce sync.Once
+		releaseDiscovery := func() { releaseOnce.Do(func() { close(release) }) }
+		t.Cleanup(releaseDiscovery)
+		var enteredOnce sync.Once
+		blocking := func() piOpenRouterDiscovery {
+			enteredOnce.Do(func() { close(entered) })
+			<-release
+			return f.d.piOpenRouterDiscovery()
+		}
+		f.s.mu.Lock()
+		f.s.openRouterKeyed.discover = blocking
+		f.s.mu.Unlock()
+
+		const key = "fixture-rail-post-login"
+		fp := wscred.OpenRouterFingerprint(key)
+		openRouterWriteKey(t, dir, key)
+		piSlotProviders.invalidate(dir)
+		wstestutil.WaitSignal(t, "post-login discovery entered", entered)
+
+		f.s.mu.Lock()
+		refreshPending := f.s.openRouterKeyed.refreshPending
+		f.s.mu.Unlock()
+		if refreshPending != 0 {
+			t.Fatalf("refreshPending = %d after discovery started, want cleared", refreshPending)
+		}
+		_, _, _, pending := f.s.openRouterRailProjectionForActive(f.clock.Load(), false, wscred.DefaultAccountSlotID)
+		if !pending {
+			t.Fatal("stale discovery epoch omitted pending after refreshPending cleared")
+		}
+		_, fields, raw := f.rail("")
+		if !openRouterRailPendingField(t, fields) {
+			t.Fatalf("post-login discovery response omitted openRouterPending: %s", raw)
+		}
+		if strings.Contains(raw, key) || strings.Contains(raw, fp) {
+			t.Fatalf("post-login pending response leaked key material or fingerprint: %s", raw)
+		}
+
+		releaseDiscovery()
+		wstestutil.Wait(t, "post-login slot settles", func() (bool, string) {
+			wire, fields, _ := f.rail("")
+			if openRouterRailPendingField(t, fields) {
+				return false, "post-login discovery still pending"
+			}
+			slot, ok := openRouterSlotByFP(wire, fp)
+			if !ok {
+				return false, "post-login slot missing"
+			}
+			if slot.Entry.OpenRouter == nil || slot.Entry.OpenRouter.Balance == nil || *slot.Entry.OpenRouter.Balance != 80 {
+				return false, fmt.Sprintf("post-login balance pending: %+v", slot.Entry.OpenRouter)
+			}
+			return true, ""
+		})
+	})
+
+	t.Run("pending-probe-with-usage-models-then-settles", func(t *testing.T) {
+		f := newKeyedOpenRouterFixture(t)
+		const key = "fixture-rail-probe-key"
+		fp := wscred.OpenRouterFingerprint(key)
+		dir := f.addSlot("a")
+		openRouterWriteKey(t, dir, key)
+		f.store.setShared(false, false, 1, "", "")
+		at := f.clock.Load() - 1000
+		delta := usageCostPiDelta("evt-rail-pending", "reply-rail-pending", "message", at, 100, 20, 0.25, true)
+		delta.Model = openRouterUsageDeepSeekModel
+		delta.OpenRouterFingerprint = fp
+		f.s.recordTokenUsage(delta)
+
+		entered, release := make(chan struct{}), make(chan struct{})
+		var releaseOnce sync.Once
+		releaseProbe := func() { releaseOnce.Do(func() { close(release) }) }
+		t.Cleanup(releaseProbe)
+		var enteredOnce sync.Once
+		f.store.setPiFn(func(ctx context.Context, gotDir, expected string) (wscred.OpenRouterUsageSnapshot, error) {
+			if gotDir != dir || expected != fp {
+				return wscred.OpenRouterUsageSnapshot{}, errors.New("unexpected Pi probe")
+			}
+			enteredOnce.Do(func() { close(entered) })
+			select {
+			case <-release:
+				return openRouterProbeSnapshot(f.clock.Load(), 50, 10, 7), nil
+			case <-ctx.Done():
+				return wscred.OpenRouterUsageSnapshot{}, ctx.Err()
+			}
+		})
+		f.d.refreshPiOpenRouterWithRefresh(true)
+		wstestutil.WaitSignal(t, "keyed probe entered", entered)
+
+		wire, fields, raw := f.rail("")
+		if !openRouterRailPendingField(t, fields) {
+			t.Fatalf("pending probe response omitted openRouterPending: %s", raw)
+		}
+		slot, ok := openRouterSlotByFP(wire, fp)
+		if !ok || slot.Entry.OpenRouter == nil || len(slot.Entry.OpenRouter.Models) == 0 {
+			t.Fatalf("expected projected usage models while probe pending: %+v", slot.Entry.OpenRouter)
+		}
+		if strings.Contains(raw, key) || strings.Contains(raw, fp) {
+			t.Fatalf("pending probe response leaked key material or fingerprint: %s", raw)
+		}
+
+		releaseProbe()
+		wstestutil.Wait(t, "pending probe settles", func() (bool, string) {
+			wire, fields, _ := f.rail("")
+			if openRouterRailPendingField(t, fields) {
+				return false, "probe still pending"
+			}
+			slot, ok := openRouterSlotByFP(wire, fp)
+			if !ok || slot.Entry.OpenRouter == nil || slot.Entry.OpenRouter.Balance == nil {
+				return false, "probe balance not published"
+			}
+			if *slot.Entry.OpenRouter.Balance != 40 {
+				return false, fmt.Sprintf("balance = %v, want 40", *slot.Entry.OpenRouter.Balance)
+			}
+			return true, ""
+		})
+	})
+}

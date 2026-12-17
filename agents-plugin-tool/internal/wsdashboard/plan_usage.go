@@ -1231,7 +1231,7 @@ func (d *Daemon) buildPlanUsagePayloadWithRefresh(includeHistory bool, refreshPi
 		nowMs = snapshot.now
 	}
 	activePiSlot := d.activePiOpenRouterSlot()
-	slots, unattributed, keyed := d.planUsage.openRouterRailProjectionForActive(nowMs, includeHistory, activePiSlot)
+	slots, unattributed, keyed, pending := d.planUsage.openRouterRailProjectionForActive(nowMs, includeHistory, activePiSlot)
 	if keyed || unattributed != nil {
 		if slots == nil {
 			slots = []openRouterKeySlot{}
@@ -1240,6 +1240,9 @@ func (d *Daemon) buildPlanUsagePayloadWithRefresh(includeHistory bool, refreshPi
 	}
 	if unattributed != nil {
 		body["openRouterUnattributed"] = *unattributed
+	}
+	if pending {
+		body["openRouterPending"] = true
 	}
 	return body
 }
