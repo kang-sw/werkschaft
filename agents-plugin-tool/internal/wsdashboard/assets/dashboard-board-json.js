@@ -7,6 +7,127 @@
   var boardJsonRetryPending = false, boardJsonLegacyApply = false, boardJsonFramePending = Object.create(null);
   var boardJsonSlow = true, boardJsonShell = "", boardJsonShellRef = null, boardJsonAppliedShell = "";
   var boardJsonStats = window.__wsBoardJsonStats = { snapshots: 0, deltas: 0, patched: 0, deferred: 0, fallback: 0, slow: 0, rejections: 0, downgrades: 0, inserted: 0, mutations: 0, retries: 0, adopted: 0, slowReasons: { overview: 0, coalesced: 0, missing: 0, virtual: 0, framePending: 0, shell: 0, order: 0, removed: 0, panelVersion: 0, history: 0, projection: 0 } };
+  // The shared form calls wbLatestLog.init after each bind. Install the
+  // dashboard owner before the first bind so standalone's document observer
+  // and three-second blink never run alongside the transaction below.
+  var boardMotionActive = null, boardMotionLast = null;
+  var boardMotionLive = null;
+  var boardMotionMedia = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+  var boardMotionReduced = boardMotionMedia?.matches;
+  boardMotionMedia?.addEventListener?.("change", function (event) {
+    boardMotionReduced = event.matches;
+    if (boardMotionReduced) boardMotionReset();
+  });
+  function boardMotionCancel(root) {
+    var active = boardMotionActive;
+    if (active && (!root || root.contains(active.node))) active.stop();
+  }
+  window.wbLatestLog = { init: function () {}, cancel: boardMotionCancel };
+  function boardMotionReset() {
+    boardMotionCancel();
+    boardMotionLast = null;
+    boardMotionLive = null;
+  }
+  doc.addEventListener("ws-page-visibility", function () {
+    if (pageHidden()) boardMotionReset();
+  });
+  // Follow only live deltas from the displayed baseline. Clearing the weak
+  // marker on hide also quiets a pending apply and any coalesced successors
+  // without changing its canonical unread/follow facts.
+  function boardMotionDelta(previous, next) {
+    var live = previous && (boardLatest?.html === previous || boardMotionLive?.deref() === previous);
+    boardMotionLive = live && !pageHidden() && !boardMotionReduced && typeof WeakRef === "function" ? new WeakRef(next) : null;
+  }
+  function boardMotionPrune() {
+    if (boardMotionActive && !boardMotionActive.node.isConnected) boardMotionCancel();
+  }
+  function boardMotionOffer(change, name, key, id, kind) {
+    if (kind === "modified") {
+      if (change.arrivals) return;
+      if (change.edits) { change.motion = null; return; }
+      change.edits = true;
+    }
+    // Cold evictions may have only scalar metadata left when a fallback
+    // installs their body. Inspect the bounded indexes before it takes them.
+    if ((typeof virtualStore !== "undefined" && virtualStore.has(name)) ||
+        (typeof virtualEvictedMeta !== "undefined" && virtualEvictedMeta.has(name))) {
+      change.motion = null; return;
+    }
+    change.motion = { topic: name, key: key, id: id, kind: kind };
+  }
+  function boardMotionPlay(change, input) {
+    if (!change || !input || boardLatest?.html !== input || boardMotionLive?.deref() !== input ||
+        (input.boardJson && input !== boardJsonInput)) return;
+    var target = change.motion;
+    if (change.arrivals) {
+      var now = Date.now(), burst = boardMotionLast !== null && now - boardMotionLast < 200;
+      boardMotionLast = now;
+      if (change.arrivals !== 1 || burst) { boardMotionCancel(); return; }
+    }
+    if (!target || !target.section || !window.IntersectionObserver ||
+        pageHidden() || boardMotionReduced) return;
+    // IDs are unique in this document. Verify the exact admitted section,
+    // since a staged revision or a restored history range can reuse an ID.
+    var node = doc.getElementById(target.id);
+    if (!node || !node.isConnected || !target.section.contains(node) || !node.animate ||
+        !node.matches(".wb-entry, .wb-pair-reply, .card.policy, .arow, .ckrow")) return;
+    boardMotionCancel();
+    boardMotionWatch(node, target.kind, boardMotionLive);
+  }
+  // Keep only the one live target, never the apply closure, topic projection
+  // or prior snapshot. A first non-intersection consumes the effect too.
+  function boardMotionWatch(node, kind, revision) {
+    var animations = [], started = false;
+    var observer = new window.IntersectionObserver(function (records) {
+      if (boardMotionActive !== owner) return;
+      var entry = records[records.length - 1];
+      if (!entry?.isIntersecting || !entry.intersectionRatio || !node.isConnected ||
+          pageHidden() || boardMotionReduced) return stop();
+      if (started) return;
+      if (boardMotionLive !== revision || node.closest(".historical, .wb-entry.system, [data-kind=system], [hidden], [inert], [data-state-filtered], " +
+                       "[data-wb-virtual], [data-wb-offwindow], [data-size=fold], [data-has-panel-max], details:not([open])") ||
+          window.WsBoardSelection?.activeIn(node)) return stop();
+      // Older WAAPI implementations silently apply pseudo-element frames
+      // to the host. Never fade a card to zero on those engines.
+      var pseudo = window.KeyframeEffect && "pseudoElement" in window.KeyframeEffect.prototype;
+      if (!pseudo && kind !== "entry") return stop();
+      started = true;
+      try {
+        node.setAttribute("data-wb-motion", kind);
+        if (kind === "entry") {
+          play("wb-entry-arrival", 200, [
+            { opacity: 0.55, transform: "translateY(-3px)" },
+            { opacity: 1, transform: "none" }
+          ]);
+          if (pseudo) play("wb-entry-dots", 200, [
+            { opacity: 0.95, transform: "translateY(2px)" },
+            { opacity: 0, transform: "none" }
+          ], "::after");
+        } else {
+          play("wb-card-wash", 500, [{ opacity: 1 }, { opacity: 0 }], "::after");
+        }
+      } catch (_) { stop(); }
+    });
+    function play(id, duration, frames, pseudoElement) {
+      var animation = node.animate(frames, { id: id, duration: duration, easing: "ease-out", pseudoElement: pseudoElement });
+      animations.push(animation);
+      animation.onfinish = animation.oncancel = stop;
+    }
+    function stop() {
+      if (boardMotionActive !== owner) return;
+      boardMotionActive = null;
+      observer.disconnect();
+      window.removeEventListener("pagehide", stop);
+      animations.forEach(function (animation) {
+        animation.onfinish = animation.oncancel = null;
+        animation.cancel();
+      });
+      if (started) node.removeAttribute("data-wb-motion");
+    }
+    var owner = boardMotionActive = { node: node, stop: stop };
+    window.addEventListener("pagehide", stop);
+    observer.observe(node);
+  }
   function boardJsonHydrate(n) {
     mermaid([n]); math([n]);
     restoreOpen(n); fmtTimes(n); sweepOutImgs(n); watchBoard(n);
@@ -141,7 +262,7 @@
     return "&board_json_v1=1" + (!withoutBoard && boardJsonCtrl.rev() ? "&board_json_rev=" + encodeURIComponent(boardJsonCtrl.rev()) : "");
   }
   function boardJsonDowngrade() {
-    if (boardJsonActive) boardJsonStats.downgrades++;
+    if (boardJsonActive) { boardMotionReset(); boardJsonStats.downgrades++; }
     boardJsonActive = false; boardJsonInput = null; boardJsonSlow = true; boardJsonRetryPending = false; boardJsonReconcileDirty = false;
     boardJsonDirty.clear(); boardJsonOrderDirty = false;
     boardJsonShellRef = null; boardJsonAppliedShell = ""; boardJsonFramePending = Object.create(null);
@@ -169,6 +290,7 @@
     if (!boardJsonCtrl) return null;
     var result = snapshot ? boardJsonCtrl.applySnapshot(ev) : boardJsonCtrl.applyDelta(ev);
     if (!result.ok) return null;
+    if (snapshot) boardMotionReset();
     boardJsonActive = true;
     boardJsonStats[snapshot ? "snapshots" : "deltas"]++;
     var sh = boardJsonCtrl.shell(), old = boardJsonInput;
@@ -190,6 +312,7 @@
       // and no prototype chain retaining prior transport inputs.
       var same = Object.defineProperties({}, Object.getOwnPropertyDescriptors(old));
       same.rev = boardJsonCtrl.rev(); same.initial = false; same.snapshot = restoring;
+      if (!restoring) boardMotionDelta(old, same);
       boardJsonInput = same;
       return same;
     }
@@ -216,6 +339,7 @@
     });
     var input = { boardJson: true, topics: topics, order: order, before: [], hashes: hashes, projections: projections, rev: boardJsonCtrl.rev(), shellHTML: boardJsonShell, initial: snapshot && !old, snapshot: restoring };
     Object.defineProperty(input, "after", boardJsonLazyAfter(afterHTML + boardJsonShell));
+    if (!restoring) boardMotionDelta(old, input);
     boardJsonInput = input;
     return input;
   }
@@ -336,12 +460,22 @@
     if (!input.projections || !latest?.projections || boardLatest.hash === hash) return update;
     update.layout = boardJsonOrderDirty && (latest.order.length !== input.order.length ||
       input.order.some(function (name, i) { return latest.order[i] !== name; }));
+    var live = !input.snapshot && boardMotionLive?.deref() === input;
     boardJsonDirty.forEach(function (name) {
       var next = input.projections[name];
       if (!next) return;
-      var facts = boardJsonModule.boardUpdateFacts(latest.projections[name], next);
+      var facts = boardJsonModule.boardUpdateFacts(latest.projections[name], next,
+        !live || update.arrivals || (update.edits && !update.motion) ? undefined : function (key, id) {
+          boardMotionOffer(update, name, key, id, "modified");
+        });
       if (facts.layout) update.layout = true;
-      if (!input.snapshot) update.arrivals += facts.arrivals.length;
+      if (!input.snapshot && facts.arrivals.length) {
+        update.arrivals += facts.arrivals.length;
+        if (live && update.arrivals === 1) {
+          var id = facts.arrivals[0];
+          boardMotionOffer(update, name, next.entries[id].node, id, "entry");
+        }
+      }
     });
     return update;
   }
@@ -379,7 +513,8 @@
           token.arrivals = fresh ? change.arrivals : 0;
           if (still) token.follow = false;
         }
-      } finally { finish(); }
+      } finally { finish(); boardMotionPrune(); }
+      if (fresh && !still && !input.snapshot) boardMotionPlay(change, input);
     }
     apply.dispose = finish;
     return apply;
@@ -447,6 +582,15 @@
           unpatched[name] = true; fallback = true; return;
         }
         var appliedAfter = boardJsonCtrl.applied(name);
+        var target = change.motion;
+        if (target && target.topic === name && result.mutations && appliedAfter) {
+          // A partial projection shares its retained node with the displayed
+          // baseline. Only admit the leaf that actually took the new bytes.
+          var prior = before && before.nodes[target.key], current = appliedAfter.nodes[target.key];
+          if (current && current !== prior && (!prior || prior.ref !== current.ref ||
+              prior.slots?.length !== current.slots?.length ||
+              current.slots?.some(function (ref, i) { return prior.slots?.[i] !== ref; }))) target.section = section;
+        }
         if (historyChanged) anyHistoryChanged = true;
         if (boardJsonItemsChanged(before, appliedAfter || after)) anyItemsChanged = true;
         if (historyChanged && (result.mutations || result.inserted.length)) {
@@ -488,7 +632,7 @@
       }
       if (fallback) {
         boardJsonStats.slow++;
-        boardJsonLegacyApply = { token: token };
+        boardJsonLegacyApply = { token: token, change: change };
         // The fallback must offer this revision against the prior canonical
         // input, while boardRendered retains successful keyed patches.
         boardLatest = latest;
@@ -568,4 +712,4 @@
   doc.addEventListener("focusout", boardJsonRetry);
   doc.addEventListener("compositionend", boardJsonRetry);
   doc.addEventListener("wb:note-change", boardJsonRetry);
-  onSessionReset(function () { boardJsonDowngrade(); });
+  onSessionReset(function () { boardMotionReset(); boardJsonDowngrade(); });

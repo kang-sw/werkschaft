@@ -708,6 +708,7 @@
     if (!h || k === null) return false;
     var snap = o && o.snapshot ? o.snapshot : virtualCaptureForCollapse(s, !!(o && o.cold), o && o.preScrollTop);
     if (typeof doc.createElement !== "function") return false;
+    window.wbLatestLog?.cancel?.(s);
     if (typeof unmountFrames === "function") unmountFrames(s);
     // Cold excluded bodies have no recency yet. Beyond the idle allowance
     // go straight to the demand stub, without serializing, indexing or

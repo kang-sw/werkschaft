@@ -106,10 +106,14 @@
       deferred = null;
       html = streamInputResolve(name, hash, html);
       var canonical = typeof html === "string" ? null : html;
-      var arrivals = 0;
+      var change = shared && boardJsonLegacyApply.change;
       if (boardUpdate && canonical && boardLatest && boardLatest.hash !== hash && boardLatest.html) {
-        arrivals = canonical.boardJson ? boardJsonUpdate(hash, canonical).arrivals :
-          boardLegacyArrivals(boardLatest.html, canonical);
+        if (canonical.boardJson) change = boardJsonUpdate(hash, canonical);
+        else {
+          change = { arrivals: 0 };
+          var livePatch = typeof boardMotionLive !== "undefined" && boardMotionLive?.deref() === canonical;
+          change.arrivals = boardLegacyArrivals(boardLatest.html, canonical, livePatch ? change : null);
+        }
       }
       boardOffered = !boardLatest || boardLatest.hash !== hash ? { hash: hash, previous: boardLatest ? boardLatest.html : boardRendered, input: canonical } : null;
       boardLatest = { hash: hash, html: canonical };
@@ -238,6 +242,11 @@
                 }
                 var taken = n && n.__wbVirtualTaken || null;
                 if (taken) delete n.__wbVirtualTaken;
+                // Match the actual installed section, including a retained
+                // frame graft. Staged, virtual and restored bodies stay still.
+                var target = change && change.motion;
+                if (!taken && target && !boardPending[target.topic] && topicKey(n) === target.topic &&
+                    !n.hasAttribute("data-wb-virtual")) target.section = n;
                 // Materialize the reader's older pages before restoring disclosures
                 // and frame heights, including immutable panel versions off the tail.
                 if (window.wbHistory) {
@@ -327,10 +336,12 @@
           if (!boardRelease) boardReturnApply();
           if (typeof boardJsonApplied === "function") boardJsonApplied(boardLatest && boardLatest.html, boardPrev);
           if (boardUpdate) {
-            boardUpdate.arrivals = arrivals;
+            boardUpdate.arrivals = change ? change.arrivals : 0;
             if (still) boardUpdate.follow = false;
           }
           boardApplied();
+          if (!shared && !still && change && typeof boardMotionPlay === "function" &&
+              (canonical.boardJson ? !canonical.snapshot : livePatch)) boardMotionPlay(change, canonical);
         }
         if (kept) kept.h.apply();
         if (stageJank) stageMark(null);
@@ -651,6 +662,7 @@
     });
     changed.forEach(function (c) { if (ins.indexOf(c.n) >= 0) keepTopicHead(c.old, c.n); });
     window.WsCards.settle(el, plan);
+    if (typeof boardMotionPrune === "function") boardMotionPrune();
     frameKept(reuse);
     // Fetched older pages are absent from the capped server snapshot.
     if (ovPh && el.contains(ovPh) && ovPh.closest(".closed-page")) ovSeen = true;
@@ -672,24 +684,52 @@
   // Canonical nodes are parsed once, then cloned only for changed sections.
   // Classic delivery has no projections. Only inspect changed canonical
   // sections, never hydrated history, placeholders or formatted live DOM.
-  function boardLegacyArrivals(previous, next) {
-    var count = 0;
+  function boardLegacyArrivals(previous, next, change) {
+    var count = 0, latest = null, card = null, cards = 0;
+    var selector = ".wb-entry[data-entry]";
+    if (change) selector += ", .card.policy[id], .arow[id], .ckrow[id]";
     function entries(section, visit) {
       if (!section) return;
-      q(".wb-entry[data-entry]", section).forEach(function (row) {
+      q(selector, section).forEach(function (row) {
         if (row.getAttribute("data-kind") === "system" || row.classList.contains("historical")) return;
-        visit(row.getAttribute("data-entry"));
+        var id = row.getAttribute("data-entry");
+        if (id === null) { visit(row.id, row, true); return; }
+        visit(id, row);
         var reply = row.getAttribute("data-reply-entry");
-        if (reply) visit(reply);
+        if (reply) visit(reply, row);
       });
     }
     next.order.forEach(function (name) {
       var before = previous.topics[name], after = next.topics[name];
       if (before === after || (before && topicSeen(before) === topicSeen(after))) return;
-      var known = new Set();
-      entries(before, function (id) { known.add(id); });
-      entries(after, function (id) { if (!known.has(id)) { known.add(id); count++; } });
+      var known = new Map();
+      entries(before, function (id, row) { known.set(id, row); });
+      entries(after, function (id, row, item) {
+        var prior = known.get(id);
+        if (!item && !prior) {
+          known.set(id, row);
+          if (++count === 1 && change) boardMotionOffer(change, name, id, id, "entry");
+        } else if (change && !count && prior && prior.id === row.id && id === row.id) {
+          if (item) {
+            cards++;
+            if (cards === 1) card = { name: name, before: prior, after: row };
+          } else if (row.classList.contains("current") && prior.classList.contains("current")) {
+            latest = { name: name, before: prior, after: row };
+          }
+        }
+      });
     });
+    // Classic HTML has no per-leaf refs. At most compare the current log
+    // and a single unambiguous item, never deep-compare every history row.
+    function edit(pair) {
+      if (pair && !pair.before.isEqualNode(pair.after)) {
+        boardMotionOffer(change, pair.name, pair.after.id, pair.after.id, "modified");
+      }
+    }
+    if (!count && change) {
+      edit(latest);
+      if (cards === 1) edit(card);
+    }
     return count;
   }
   function boardInputFull(html) {

@@ -971,6 +971,7 @@
       // Reopen with the hashes held now, so a reconnect sends only what
       // changed since.
       drop: function () {
+        if (typeof boardMotionReset === "function") boardMotionReset();
         railNoteDisconnect();
         if (framed && rid) companionStream(false);
         if (daemonBridgeEnabled && typeof clearDaemonConfirm === "function") clearDaemonConfirm();
@@ -1119,7 +1120,10 @@
         mainRetryAttempt = 0;
         return;
       }
-      if (ev.name === "board" && typeof boardJsonDowngrade === "function") boardJsonDowngrade();
+      if (ev.name === "board") {
+        if (typeof boardMotionReset === "function") boardMotionReset();
+        if (typeof boardJsonDowngrade === "function") boardJsonDowngrade();
+      }
       if (/^(board|tree|entries|panels)$/.test(ev.name)) streamInputRecord(ev.name, ev.hash, ev.html, false);
       if (ev.name === "rail" && WsRail) {
         var railInput = WsRail.rowInputFull(ev.html, doc);
@@ -1202,7 +1206,8 @@
     function onBoardTopics(ev) {
       if (!current() || assetsSkewed) return;
       if (typeof boardJsonDowngrade === "function") boardJsonDowngrade();
-      var next = boardInputPatch(streamInputGet("board"), ev);
+      var previous = streamInputGet("board");
+      var next = boardInputPatch(previous, ev);
       if (!next) {
         // This connection's baseline cannot be trusted. Close it before
         // reopening without the board hash; other regions keep their hashes.
@@ -1212,6 +1217,9 @@
         retry(function () { connect(true); }, 0);
         return;
       }
+      // Only live topic deltas can carry motion. Full regions are also
+      // used to seed a new connection or to recover a missing baseline.
+      if (typeof boardMotionDelta === "function") boardMotionDelta(previous, next);
       streamInputRecord("board", ev.hash, next, true);
       receiveRegion({ name: "board", hash: ev.hash, html: next });
     }
