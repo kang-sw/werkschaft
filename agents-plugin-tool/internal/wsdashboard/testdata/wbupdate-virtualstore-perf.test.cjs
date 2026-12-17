@@ -988,6 +988,7 @@ test('JSON retries require outstanding work and zero-mutation applies skip globa
     anchorNode: () => section, region: () => el,
     indexFrames: count('frames'), bindCapsuleNotes: count('notes'),
     applySent: count('sent'), syncChips: count('chips'), syncWbUpdateItems: count('updates'),
+    boardPendingNames: () => Object.keys(ctx.boardPending),
     boardRecordPending: count('record'), boardPendingBadge: count('badge'),
     boardHoldIndicators: count('hold'), boardApplied: count('applied'),
   });
@@ -1036,7 +1037,13 @@ test('JSON retries require outstanding work and zero-mutation applies skip globa
   ctx.boardJsonPrepare('rev', input)();
   assert.equal(ctx.boardPending.alpha, 'selection', 'active selection classifies deferred work');
   ctx.window.WsBoardSelection.activeIn = () => false;
-  ctx.boardJsonCtrl.patchTopic = () => ({ status: 'patched', mutations: 1, inserted: [] });
+  // Model a newly inserted control. Metadata-only mutations skip form binding.
+  const item = { nodeType: 1, isConnected: true, matches: sel => sel.includes('.card.policy[data-id]') };
+  const applied = { th: 'th', items_order: ['item-1'], items: { 'item-1': { node: 'item-1' } } };
+  ctx.boardJsonCtrl.patchTopic = () => {
+    ctx.boardJsonCtrl.applied = () => applied;
+    return { status: 'patched', mutations: 1, inserted: [item] };
+  };
   ctx.boardJsonPrepare('rev', input)();
   assert.equal(calls.form, 1, 'real mutations still reconcile forms');
   assert.equal(calls.bind, 1, 'real mutations bind the patched section');
