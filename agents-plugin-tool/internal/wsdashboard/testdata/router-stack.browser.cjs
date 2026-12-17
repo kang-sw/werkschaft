@@ -309,6 +309,26 @@ async function history(f, { snapshot, a, b, c, follow, board }) {
   await counts(frame, 3, 5, 1);
   await density(frame, [board.id, follow.id, c.id], [board.id]);
   await badge.press('Enter');
+  const overlapHit = await frame.evaluate(() => {
+    const steer = document.querySelector('#convo-steer-all-btn');
+    const popEl = document.querySelector('#sidecar-hist-pop');
+    const composer = document.querySelector('#composer');
+    const a = steer.getBoundingClientRect();
+    const b = popEl.getBoundingClientRect();
+    const left = Math.max(a.left, b.left), right = Math.min(a.right, b.right);
+    const top = Math.max(a.top, b.top), bottom = Math.min(a.bottom, b.bottom);
+    if (right <= left || bottom <= top) return { visible: !steer.hidden, overlap: false, a, b };
+    const el = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+    return {
+      visible: !steer.hidden && a.width > 0 && a.height > 0,
+      overlap: true,
+      inPop: popEl.contains(el),
+      inSteer: steer.contains(el),
+      composerZ: getComputedStyle(composer).zIndex,
+      hitClass: el?.className || el?.tagName,
+    };
+  });
+  assert.ok(overlapHit.visible && overlapHit.overlap && overlapHit.inPop && !overlapHit.inSteer, JSON.stringify(overlapHit));
   const filter = async (key, expected) => {
     assert.equal(await frame.locator(pop + ' [data-filter]:focus[aria-pressed=true]').getAttribute('data-filter'), key);
     assert.deepEqual(await historyIDs(), expected);
@@ -338,6 +358,11 @@ async function history(f, { snapshot, a, b, c, follow, board }) {
   await change(a, true);
   await badge.click();
   await row(frame, a.id).locator('[data-hact=preview]').click();
+  const scrolledDown = await frame.locator('#spop-list').evaluate(el => {
+    if (el.scrollHeight > el.clientHeight && el.scrollTop === 0) el.scrollTop = el.scrollHeight;
+    return el.scrollTop;
+  });
+  assert.ok(scrolledDown > 0, 'expected #spop-list to overflow and scroll before close');
   snapshot.cards.shift(); // Evict the oldest acknowledged, dismissed card.
   snapshot.revision++;
   await f.publish(snapshot);
@@ -348,6 +373,7 @@ async function history(f, { snapshot, a, b, c, follow, board }) {
   assert.equal(await card(frame, follow.id).locator('.route-badge').textContent(), 'Explore A (재사용)');
   await page.keyboard.press('Escape');
   assert.equal(await badge.evaluate(el => document.activeElement === el), true);
+  assert.equal(await frame.locator('#composer').evaluate(el => getComputedStyle(el).zIndex), '6');
 
   const sent = await f.sends();
   await editor(frame).fill('작성 중인 초안');
@@ -359,11 +385,13 @@ async function history(f, { snapshot, a, b, c, follow, board }) {
   assert.deepEqual(await f.sends(), sent, 'handoff must only prefill');
   await editor(frame).fill('');
   await badge.click();
+  assert.equal(await frame.locator('#spop-list').evaluate(el => el.scrollTop), 0);
   // A stale restore after the server replaces its generation returns 409.
   // The browser should re-read without re-posting the obsolete reference.
   const before = await f.reads();
   const fresh = { generation: 'reopened', revision: 0, cards: [] };
   await frame.evaluate(s => { window.routerFixture.snapshot = s; }, fresh);
+  await frame.locator('#spop-list').evaluate(el => { el.scrollTop = el.scrollHeight; });
   await row(frame, b.id).locator('[data-hact=restore]').click();
   await counts(frame, 0, 0);
   assert.deepEqual(await f.reads(), [...before, 'livesession']);
@@ -397,6 +425,7 @@ async function switchAndRestart(f, item) {
   // A held draft blocks automatic navigation, making the boot reset observable.
   await editor(frame).fill('보존할 초안');
   await frame.locator('#scbadge').click();
+  assert.equal(await frame.locator('#spop-list').evaluate(el => el.scrollTop), 0);
   await f.emit('assets', { bootId: 'original' });
   await f.emit('assets', { bootId: 'new-daemon' });
   assert.equal(await frame.locator('#ctext').inputValue(), '보존할 초안');

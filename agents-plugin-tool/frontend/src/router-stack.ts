@@ -124,7 +124,13 @@ export function mount(bridge: Bridge) {
   const owner = "router-stack";
   const life = new AbortController();
   const opts = { signal: life.signal };
-  const t = (key: string, ...args: (string | number)[]) => bridge.t("js.router." + key, ...args);
+  const t = (key: string, ...args: (string | number)[]) => bridge.t(key, ...args);
+  const statusKeys: Record<Card["status"], string> = {
+    running: "js.router.running",
+    done: "js.router.done",
+    failed: "js.router.failed",
+    interrupted: "js.router.interrupted",
+  };
   const path = "/s/" + encodeURIComponent(bridge.rid) + "/router";
   const rows = new Map<string, Row>(), history = new Map<string, Row>();
   const slots = new Map<string, number>();
@@ -171,9 +177,9 @@ export function mount(bridge: Bridge) {
   };
 
   const label = (c: Card) => {
-    if (sidecar(c)) return t("board");
+    if (sidecar(c)) return t("js.router.board");
     const index = slots.get(c.agent) ?? 0;
-    return t(c.route.startsWith("explore_reuse(") ? "reuse" : "new", String.fromCharCode(65 + index % 26) + (index >= 26 ? Math.floor(index / 26) + 1 : ""));
+    return t(c.route.startsWith("explore_reuse(") ? "js.router.reuse" : "js.router.new", String.fromCharCode(65 + index % 26) + (index >= 26 ? Math.floor(index / 26) + 1 : ""));
   };
   const route = (c: Card, node: HTMLElement) => {
     const slot = slots.get(c.agent) ?? 0;
@@ -188,7 +194,7 @@ export function mount(bridge: Bridge) {
   const state = (c: Card, archive: boolean) => {
     const running = c.status === "running";
     const node = el("span", running ? "ecard-state state-t1" : archive ? "hrow-time" : "ecard-state state-t2-quiet");
-    node.title = t(c.status);
+    node.title = t(statusKeys[c.status]);
     node.setAttribute("aria-label", node.title);
     if (running) node.append(spinner(), el("span", "router-working", node.title));
     else {
@@ -203,11 +209,11 @@ export function mount(bridge: Bridge) {
   const fillBody = (body: HTMLElement, c: Card, archive: boolean) => {
     if (c.status === "running") {
       const loading = el("div", "ecard-loading-box");
-      loading.append(spinner(), el("span", "", t("loading", label(c))));
+      loading.append(spinner(), el("span", "", t("js.router.loading", label(c))));
       body.append(loading);
       return;
     }
-    if (c.status !== "done") body.append(el("strong", "router-error", t(c.status)));
+    if (c.status !== "done") body.append(el("strong", "router-error", t(statusKeys[c.status])));
     body.append(el("div", "ecard-answer", c.answer));
     const foot = el("div", "ecard-foot");
     if (c.citations?.length) {
@@ -219,7 +225,7 @@ export function mount(bridge: Bridge) {
       }
       foot.append(chips);
     }
-    if (!archive) foot.append(button("lead-handoff-btn", c.id, "handoff", "arrow", t("handoff")));
+    if (!archive) foot.append(button("lead-handoff-btn", c.id, "handoff", "arrow", t("js.router.handoff")));
     body.append(foot);
   };
 
@@ -243,7 +249,7 @@ export function mount(bridge: Bridge) {
       query.title = c.query;
       summary.append(query, el("span", "ecard-gist"));
       const dismiss = button("eact-btn is-dismiss", c.id, "dismiss", "dismiss");
-      dismiss.title = t("dismiss");
+      dismiss.title = t("js.router.dismiss");
       dismiss.setAttribute("aria-label", dismiss.title);
       acts.append(dismiss);
       head.append(summary, state(c, false), acts);
@@ -263,21 +269,21 @@ export function mount(bridge: Bridge) {
     const settled = !old || old.card.status !== c.status;
     if (settled) {
       if (old) node.querySelector(".ecard-state, .hrow-time")!.replaceWith(state(c, archive));
-      text(node.querySelector<HTMLElement>(archive ? ".hrow-gist" : ".ecard-gist")!, gist(c.answer || t(c.status)));
+      text(node.querySelector<HTMLElement>(archive ? ".hrow-gist" : ".ecard-gist")!, gist(c.answer || t(statusKeys[c.status])));
     }
     if (archive && (!old || !!old.card.dismissed !== !!c.dismissed)) {
       const status = node.querySelector<HTMLElement>(".hrow-status")!;
       status.className = "hrow-status " + (c.dismissed ? "is-archived" : "is-pinned");
-      text(status, t(c.dismissed ? "archived" : "pinned"));
-      const action = c.dismissed ? button("hact-btn is-restore", c.id, "restore", "restore", t("restore")) :
-        button("hact-btn", c.id, "focus", "arrow", t("focus"));
+      text(status, t(c.dismissed ? "js.router.archived" : "js.router.pinned"));
+      const action = c.dismissed ? button("hact-btn is-restore", c.id, "restore", "restore", t("js.router.restore")) :
+        button("hact-btn", c.id, "focus", "arrow", t("js.router.focus"));
       const acts = node.querySelector(".hrow-acts")!;
       acts.querySelector("[data-hact=focus], [data-hact=restore]")?.remove();
       acts.append(action);
     }
     if (!old || row.expanded !== open) {
       toggle.setAttribute("aria-expanded", String(open));
-      toggle.title = t(archive ? open ? "fold" : "preview" : open ? "collapse" : "expand");
+      toggle.title = t(archive ? open ? "js.router.fold" : "js.router.preview" : open ? "js.router.collapse" : "js.router.expand");
       if (archive) toggle.replaceChildren(icon("chevron"), el("span", "", toggle.title));
       else toggle.setAttribute("aria-label", toggle.title);
       node.classList.toggle("is-collapsed", !archive && !open);
@@ -301,7 +307,7 @@ export function mount(bridge: Bridge) {
       if (filter === "all" || filter === (sidecar(c) ? "sidecar" : "explore")) nodes.push(patch(c, true));
       else history.delete(c.id);
     }
-    if (!nodes.length) nodes.push(el("div", "spop-empty", t("empty")));
+    if (!nodes.length) nodes.push(el("div", "spop-empty", t("js.router.empty")));
     reconcile(list, nodes);
   };
   const setOpen = (open: boolean, returnFocus = true) => {
@@ -309,6 +315,7 @@ export function mount(bridge: Bridge) {
     badge.setAttribute("aria-expanded", String(open));
     if (open) {
       renderHistory();
+      list.scrollTop = 0;
       tabs.find(tab => tab.dataset.filter === filter)?.focus();
     } else {
       history.clear();
@@ -321,10 +328,10 @@ export function mount(bridge: Bridge) {
     const active = cards.filter(c => !c.dismissed);
     const board = cards.filter(sidecar).length;
     const counts = { all: cards.length, explore: cards.length - board, sidecar: board };
-    text(stats, t("stats", cards.length, cards.length - active.length));
-    text(activeCount, t("count", active.length));
+    text(stats, t("js.router.stats", cards.length, cards.length - active.length));
+    text(activeCount, t("js.router.count", active.length));
     text(count, active.length + "/" + cards.length);
-    const title = t("badge", active.length, cards.length);
+    const title = t("js.router.badge", active.length, cards.length);
     if (badge.title !== title) {
       badge.title = title;
       badge.setAttribute("aria-label", title);
@@ -445,7 +452,7 @@ export function mount(bridge: Bridge) {
     } catch {
       if (!ctl.signal.aborted) {
         if (update) readPending = true;
-        bridge.warn(t("error"));
+        bridge.warn(t("js.router.error"));
       }
     } finally {
       if (request === ctl) {
@@ -499,8 +506,8 @@ export function mount(bridge: Bridge) {
     if (action === "dismiss") mutate(id, true);
     else if (action === "handoff") {
       const c = row.card;
-      const prefix = "@lead " + t("prompt", label(c), gist(c.query), gist(c.answer || t(c.status))) + " ";
-      if (!bridge.prefill(prefix)) bridge.warn(t("draft"));
+      const prefix = "@lead " + t("js.router.prompt", label(c), gist(c.query), gist(c.answer || t(statusKeys[c.status]))) + " ";
+      if (!bridge.prefill(prefix)) bridge.warn(t("js.router.draft"));
     } else if (target.closest(".ecard-bar")) {
       if (expanded.has(id)) expanded.delete(id);
       else expanded.add(id);

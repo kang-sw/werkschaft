@@ -76,6 +76,9 @@
 
 /* ===== Sidecar History Popover (#sidecar-hist-pop) =====
    Bottom-anchored borderless tonal popover matching .cronpop / #agpop */
+/* Lift the composer stacking context only while its history dialog is open so
+   floating conversation pills (z-index: 34) do not paint over #sidecar-hist-pop. */
+.dgrid .convo-shell > .composer:has(> .sidecar-pop:not([hidden])) { z-index: var(--z-popovers, 60); }
 .sidecar-pop { position: absolute; z-index: var(--z-popovers, 60); right: 10px; bottom: calc(100% + 18px); width: min(468px, calc(100% - 20px)); max-height: min(460px, var(--router-room, 58dvh)); display: flex; flex-direction: column; border: 0; border-radius: 10px; background: var(--wb-card); color: var(--wb-fg); box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--stage-rim, var(--wb-wash)); overflow: hidden; font-size: 12px; animation: router-pop-in .14s ease-out; }
 @keyframes router-pop-in {
   from { transform: translateY(8px); }
@@ -112,7 +115,7 @@
 .hrow-status.is-archived { background: var(--wb-muted); color: var(--wb-muted-fg); }
 .hrow-time { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; font-size: 10.5px; color: var(--wb-muted-fg); font-variant-numeric: tabular-nums; }
 .hrow-q { font-size: 12.5px; font-weight: 700; color: var(--wb-fg); line-height: 1.4; overflow-wrap: anywhere; }
-.hrow-gist { font-size: 11.5px; color: var(--wb-muted-fg); line-height: 1.45; overflow-wrap: anywhere; }
+.hrow-gist { font-size: 11.5px; color: var(--wb-muted-fg); line-height: 1.45; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .hrow-preview { padding: 7px 9px; border-radius: 7px; background: var(--router-well); font-size: 12px; line-height: 1.5; color: color-mix(in srgb, var(--wb-fg) 90%, transparent); display: flex; flex-direction: column; gap: 6px; }
 .hrow-preview[hidden] { display: none; }
 .hrow-acts { display: flex; align-items: center; gap: 6px; }
