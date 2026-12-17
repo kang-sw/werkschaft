@@ -255,3 +255,188 @@
     bins.forEach(function (f) { binFiles.push(f); binSeq = Math.max(binSeq, f.n); });
     return rows;
   }
+
+  // Local storage only carries the two marker namespaces and display data.
+  // The active record and outbox share one list of typed IndexedDB parts.
+  function projectDraftFiles(d, files) {
+    d.textFiles = []; d.lostTextFiles = [];
+    d.binFiles = []; d.lostBinFiles = [];
+    files.forEach(function (p) {
+      var meta = { n: p.n, name: p.name || "", bytes: p.bytes || 0 };
+      if (!p.binary) meta.lines = p.lines || 0;
+      if (p.ref) meta.ref = p.ref;
+      else (p.binary ? d.lostBinFiles : d.lostTextFiles).push(p.n);
+      (p.binary ? d.binFiles : d.textFiles).push(meta);
+    });
+  }
+  function draftFileRefs(d) {
+    function refs(list) { return (Array.isArray(list) ? list : []).filter(function (p) { return p && p.ref; }); }
+    return refs(d.textFiles).concat(refs(d.binFiles).map(function (p) {
+      return Object.assign({}, p, { binary: true });
+    }));
+  }
+  function savedDraftFiles() {
+    return textFiles.concat(binFiles).filter(function (f) { return !f.ref && f.blob; }).map(savedTextFile);
+  }
+  // A missing Blob removes only its own kind of marker. Cuts are expressed
+  // in the original UTF-16 coordinates, including an optional trailing space.
+  function stripLostTextMarkers(text, mentions, lost, sel) {
+    var cuts = [];
+    if (lost.text.length || lost.binary.length) {
+      text = window.WsCapsules.replaceAttachmentMarkers(text, new RegExp("(?:" + TEXT_MARKER + "|" + BIN_MARKER + ") ?", "g"),
+        function (mark, tn, bn, at) {
+          if (tn ? !lost.text.includes(+tn) : !lost.binary.includes(+bn)) return mark;
+          cuts.push([at, at + mark.length]);
+          return "";
+        });
+    }
+    return { text: text, mentions: selectionRanges(mentions, cuts), cuts: cuts,
+      sel: Array.isArray(sel) && sel.map(function (pos) {
+        var shift = 0;
+        cuts.forEach(function (c) { if (c[0] < pos) shift += Math.min(pos, c[1]) - c[0]; });
+        return pos - shift;
+      }) };
+  }
+  function stripLostTextCapsules(text, ranges, lost) {
+    if (!lost.text.length && !lost.binary.length) return ranges || [];
+    return selectionRanges(ranges, stripLostTextMarkers(text, [], lost).cuts);
+  }
+
+  function restoreDraftFiles(d, parts, mine, text) {
+    var binary = allBinNums();
+    Object.keys(text).forEach(function (n) { txtSeq = Math.max(txtSeq, +n); });
+    Object.keys(binary).forEach(function (n) { binSeq = Math.max(binSeq, +n); });
+    if (Number.isInteger(d.binSeq) && d.binSeq > binSeq && d.binSeq <= 9999) binSeq = d.binSeq;
+    function occupied(f) {
+      return (f.binary ? binFiles : textFiles.concat(textRefs)).some(function (p) { return p.n === f.n; });
+    }
+    draftFileRefs(d).forEach(function (p) {
+      if (!(p.binary ? binary : text)[p.n] || occupied(p)) return;
+      if (p.binary && !window.WsTextFile.isValidBinaryAttachmentName(p.ref)) return;
+      (p.binary ? binFiles : textFiles).push(loadDraftTextFile(p));
+    });
+    var loose = [], held = holdSync;
+    function owned(f) { return !mine || mine.has(f.id); }
+    parts.filter(function (p) { return p && p.blob; }).sort(function (a, b) {
+      return Number(owned(b)) - Number(owned(a));
+    }).forEach(function (p) {
+      var f = loadDraftTextFile(p);
+      var fresh = !owned(f) || !(f.n >= 1) || f.binary && f.n > 9999 || occupied(f);
+      if (fresh) f.n = f.binary ? nextBinNum() : nextTextNum();
+      if (!f.n) throw new Error("No available draft file number");
+      if (fresh || !(f.binary ? binary : text)[f.n]) loose.push(f);
+      if (f.binary) { binFiles.push(f); binSeq = Math.max(binSeq, f.n); }
+      else { textFiles.push(f); txtSeq = Math.max(txtSeq, f.n); }
+    });
+    if (loose.length) {
+      var start = ctext.selectionStart, end = ctext.selectionEnd;
+      // editField dispatches input synchronously. Keep the other recovered
+      // chips alive until all their missing markers have been inserted.
+      holdSync = true;
+      try {
+        ctext.setSelectionRange(ctext.value.length, ctext.value.length);
+        loose.forEach(function (f) { if (f.binary) insertBinMarker(f.n); else insertTextMarker(f.n); });
+        ctext.setSelectionRange(start, end);
+      } finally { holdSync = held; }
+    }
+    textFiles.sort(function (a, b) { return a.n - b.n; });
+    binFiles.sort(function (a, b) { return a.n - b.n; });
+  }
+
+  // Compute every changed span in the original text. In particular, a
+  // prefix ending inside a tag is not sufficient to decide its opacity.
+  function renumberDraftMarkers(d, pattern, replace) {
+    var old = d.text || "", changes = [], ranges = d.capsules || [], i = 0;
+    var text = window.WsCapsules.replaceAttachmentMarkers(old, new RegExp(pattern, "g"), function (mark, n, at) {
+      while (i < ranges.length && ranges[i].end <= at) i++;
+      if (i < ranges.length && ranges[i].start <= at && ranges[i].kind === "capture") return mark;
+      var value = replace(mark, +n);
+      if (value !== mark) changes.push({ start: at, end: at + mark.length, width: value.length });
+      return value;
+    });
+    if (!changes.length) return d;
+    function offset(pos) {
+      var shift = 0;
+      for (var j = 0; j < changes.length; j++) {
+        var c = changes[j];
+        if (pos <= c.start) break;
+        if (pos < c.end) return c.start + shift + Math.min(pos - c.start, c.width);
+        shift += c.width - (c.end - c.start);
+      }
+      return pos + shift;
+    }
+    function move(r) { return Object.assign({}, r, { start: offset(r.start), end: offset(r.end) }); }
+    return Object.assign({}, d, { text: text,
+      sel: Array.isArray(d.sel) ? d.sel.map(offset) : [text.length, text.length],
+      mentions: (d.mentions || []).map(move).map(function (r) {
+        r.text = text.slice(r.start, r.end);
+        return r;
+      }),
+      capsules: ranges.map(move).map(function (r) {
+        if (r.kind !== "capture" && r.payload) r.payload = Object.assign({}, r.payload, { anchor: text.slice(r.start, r.end) });
+        return r;
+      })
+    });
+  }
+
+  // Current attachments keep their numbers. Each kind has an independent
+  // pool, including its returned refs and its removed-ref tombstones.
+  function captureFilePool(meta, current, incoming, base, files, dead, binary) {
+    var field = binary ? "binFiles" : "textFiles", lost = binary ? "lostBinFiles" : "lostTextFiles";
+    var tombstones = binary ? "removedBinRefs" : "removedTextRefs";
+    var removed = new Set(meta[tombstones] || []), pool = new Map(), used = new Set(), top = 0;
+    var limit = binary ? 9999 : 999999;
+    function refs(d) { return (d && d[field] || []).filter(function (p) { return p.ref; }); }
+    var now = new Set(refs(incoming).map(function (p) { return p.ref; }));
+    var previous = new Set(refs(base).map(function (p) { return p.ref; }));
+    previous.forEach(function (ref) { if (!now.has(ref)) removed.add(ref); });
+    now.forEach(function (ref) { if (!previous.has(ref)) removed.delete(ref); });
+    meta[tombstones] = Array.from(removed).slice(-DRAFT_TOMBSTONES);
+    function reserve(n) { used.add(n); top = Math.max(top, n); }
+    function id(p) { return p.ref ? "ref:" + p.ref : p.id; }
+    function owns(p) { return !!p.binary === binary; }
+    function parts(d, blobs) { return (blobs || []).filter(owns).concat(refs(d)); }
+    var local = parts(incoming, files), remote = parts(current && current.draft, current && current.textFiles);
+    function reserveLiterals(d, list) {
+      if (!d) return;
+      var nums = attachmentMarkerNums(d.text, binary ? BIN_MARKER : TEXT_MARKER);
+      list.forEach(function (p) { delete nums[p.n]; });
+      Object.keys(nums).forEach(function (n) { reserve(+n); });
+      if (!binary) (d.textRefs || []).forEach(function (p) { reserve(p.n); });
+    }
+    reserveLiterals(current && current.draft, remote);
+    reserveLiterals(incoming, local);
+    remote.concat(local).forEach(function (p) {
+      var key = id(p), n = p.n;
+      if (!key || dead.has(key) || p.ref && removed.has(p.ref) || pool.has(key)) return;
+      if (!(n >= 1) || n > limit || used.has(n)) {
+        n = top >= limit ? 1 : top + 1;
+        while (used.has(n)) n++;
+        if (n > limit) throw new Error("No available capture file number");
+      }
+      reserve(n);
+      var item = Object.assign({}, p, { n: n });
+      if (binary) item.binary = true;
+      pool.set(key, item);
+    });
+    function number(d, blobs) {
+      if (!d) return d;
+      var map = {};
+      parts(d, blobs).forEach(function (p) {
+        var item = pool.get(id(p));
+        if (item && item.n !== p.n) map[p.n] = item.n;
+      });
+      if (!Object.keys(map).length) return d;
+      var result = renumberDraftMarkers(d, binary ? BIN_MARKER : TEXT_MARKER, function (mark, n) {
+        return map[n] ? (binary ? binMarker : textMarker)(map[n]) : mark;
+      });
+      result = Object.assign({}, result);
+      result[field] = (d[field] || []).map(function (p) { return Object.assign({}, p, { n: map[p.n] || p.n }); });
+      result[lost] = (d[lost] || []).map(function (n) { return map[n] || n; });
+      return result;
+    }
+    function selected(list) {
+      return list.map(function (p) { return pool.get(id(p)); }).filter(Boolean);
+    }
+    return { number: number, local: selected(local), remote: selected(remote), all: Array.from(pool.values()) };
+  }
