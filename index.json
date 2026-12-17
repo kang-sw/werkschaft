@@ -421,19 +421,6 @@
     "261216-feat-composite-budget-load-aware-frame-ms": {
       "registered_at": "2026-12-16T02:46:44Z"
     },
-    "261216-feat-exec-locked-exclusive-yield-and-wait-nudge": {
-      "registered_at": "2026-12-16T14:47:28Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-17T07:19:24Z",
-        "impl": {
-          "branch": "impl/develop/shelf-grime-most"
-        }
-      }
-    },
     "261216-feat-ext-chat-mail-hub-multi-instance-docking": {
       "registered_at": "2026-12-16T05:36:14Z"
     },
@@ -536,6 +523,9 @@
     },
     "261217-feat-three-process-guards-and-standalone-shard-cleanup": {
       "registered_at": "2026-12-17T02:49:30Z"
+    },
+    "261217-feat-tier-routing-reset-keep-custom-bundles": {
+      "registered_at": "2026-12-17T11:54:53Z"
     },
     "261217-feat-werkschaft-harness-disable-toggle": {
       "registered_at": "2026-12-17T03:09:04Z"
