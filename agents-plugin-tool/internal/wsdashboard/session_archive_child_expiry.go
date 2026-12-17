@@ -1716,22 +1716,29 @@ func (a *sessionArchive) retryChildExpiryMark(ctx context.Context, mark wsmeta.E
 	var deleted int
 	var released *childGroupProof
 	var retErr error
+	var p *childGroupProof
+	var probes []func() bool
+	var expectedRows map[string]wsmeta.CatalogRow
+	var trash string
+	var trashExists bool
+	var hosted bool
+	var proceedCleanup bool
+
 	func() {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		release := a.lane(groupIDs)
 		defer release()
-		curMarks, err := a.meta.ExpiryMarked(ctx, []string{mark.ReplyID})
+		_, ok, err := a.retryChildMarkMatchesLocked(ctx, mark)
 		if err != nil {
 			retErr = err
 			return
 		}
-		curMark, hasMark := curMarks[mark.ReplyID]
-		if !hasMark {
+		if !ok {
 			return
 		}
 		rotate := func() {
-			a.rotateExpiryPartial(ctx, curMark.ReplyID, curMark.UpdatedAt)
+			a.rotateChildRetryMarkLocked(ctx, mark)
 		}
 		markRows, err := a.meta.CatalogGet(ctx, []string{mark.ReplyID})
 		if err != nil {
@@ -1748,8 +1755,8 @@ func (a *sessionArchive) retryChildExpiryMark(ctx context.Context, mark wsmeta.E
 			rotate()
 			return
 		}
-		trash := a.expiringDir(mark.ReplyID)
-		trashExists := archiveExists(trash)
+		trash = a.expiringDir(mark.ReplyID)
+		trashExists = archiveExists(trash)
 		orig := SessionDir(a.dir, mark.ReplyID)
 		if row.Location == wsmeta.ArchiveArchived {
 			orig = ArchivedSessionDir(a.dir, row.BucketDate, mark.ReplyID)
@@ -1759,11 +1766,14 @@ func (a *sessionArchive) retryChildExpiryMark(ctx context.Context, mark wsmeta.E
 			// Crash after MarkExpiry(pending) before rename (or a restored
 			// rollback): nothing was quarantined, so clearing the claim is safe
 			// regardless of key-store availability and leaves a fresh pass.
-			if err := a.meta.ClearExpiryMark(ctx, mark.ReplyID); err != nil {
+			cleared, err := a.clearChildRetryMarkLocked(ctx, mark)
+			if err != nil {
 				retErr = err
 				return
 			}
-			a.invalidate(mark.ReplyID)
+			if cleared {
+				a.invalidate(mark.ReplyID)
+			}
 			return
 		}
 		if origExists {
@@ -1771,127 +1781,176 @@ func (a *sessionArchive) retryChildExpiryMark(ctx context.Context, mark wsmeta.E
 			rotate()
 			return
 		}
-		rows, err := a.meta.CatalogGet(ctx, groupIDs)
+		var veto bool
+		p, probes, veto, err = a.validateChildRetryProofLocked(ctx, mark, row, leadID, groupIDs, absent, keyKnown, now, retention)
 		if err != nil {
 			retErr = err
 			return
 		}
-		if len(rows) != len(groupIDs) {
+		if veto {
 			rotate()
 			return
 		}
-		freshGroup, freshLead, isChild, classified := a.childMarkGroup(ctx, mark.ReplyID, row)
-		standaloneLead := standaloneRetiredLeadMarkGroup(row, mark.ReplyID, freshLead, freshGroup, isChild, classified)
-		if !classified || freshLead != leadID || !sameReplyIDSet(freshGroup, groupIDs) || (!isChild && !standaloneLead) {
-			// Stale group membership or ambiguous discovery vetoes the claim.
-			rotate()
-			return
-		}
-		if standaloneLead {
-			blocked, err := a.standaloneRetiredLeadBlocked(ctx, mark.ReplyID, row, freshGroup, freshLead, isChild, classified, now)
+		expectedRows = cloneChildCatalogRows(p.rows)
+		if !trashExists {
+			// Quarantine directories are already gone. Only a fully proven
+			// post-quarantine group releases its catalog and surviving mark.
+			n, markOK, ready, err := a.releaseRetryChildGroupLocked(ctx, mark, p, now, retention)
 			if err != nil {
 				retErr = err
 				return
 			}
-			if blocked {
-				rotate()
+			if !markOK {
 				return
 			}
-		}
-		p := &childGroupProof{ids: append([]string(nil), groupIDs...), leadID: leadID, rows: rows}
-		if err := a.refreshChildGroupEvidenceLocked(ctx, p); err != nil {
-			retErr = err
-			return
-		}
-		p.evidence.absent, p.evidence.keyKnown = absent, keyKnown
-		probes, fresh := a.childGroupRetryFreshLocked(ctx, p, now, retention)
-		if !fresh {
-			// This covers unavailable/present key evidence, newly protected
-			// records/clocks/durable/support membership, and held inboxes.
-			rotate()
-			return
-		}
-		if trashExists {
-			if err := ctx.Err(); err != nil {
-				retErr = err
-				return
-			}
-			for _, probe := range probes {
-				if !probe() {
-					rotate()
-					return
-				}
-			}
-			hosted := p.runtime[mark.ReplyID].Known || len(p.evidence.records[mark.ReplyID]) != 0 || a.isHostedForExpiry(ctx, mark.ReplyID)
-			if err := a.reconcileExpiredOwner(ctx, mark.ReplyID, wsmeta.ArchiveLocation(mark.Location), hosted, false); err != nil {
-				if ctx.Err() == nil {
-					rotate()
-				}
-				retErr = err
-				return
-			}
-			for _, probe := range probes {
-				if !probe() {
-					rotate()
-					return
-				}
-			}
-			a.expiryDirsTouched.Add(1)
-			if err := a.removeTrash(trash); err != nil {
-				rotate()
-				retErr = err
-				return
-			}
-			if err := a.refreshChildGroupEvidenceLocked(ctx, p); err != nil {
-				rotate()
-				retErr = err
-				return
-			}
-			p.evidence.absent, p.evidence.keyKnown = absent, keyKnown
-			ready, bases := a.childGroupReleaseVeto(p, p.evidence, now, retention)
 			if !ready {
-				// Quarantine is durable; keep catalog evidence and release the
-				// in-flight claim under the lane so another pass can proceed.
-				if err := a.meta.ClearExpiryMark(ctx, mark.ReplyID); err != nil {
-					retErr = err
-				}
-				return
-			}
-			nowMarks, err := a.meta.ExpiryMarked(ctx, []string{mark.ReplyID})
-			if err != nil {
-				retErr = err
-				return
-			}
-			if _, ok := nowMarks[mark.ReplyID]; !ok {
-				return
-			}
-			n, err := a.releaseChildGroupCore(context.WithoutCancel(ctx), p, bases)
-			if err != nil {
-				retErr = err
+				rotate()
 				return
 			}
 			deleted = n
 			released = p
 			return
 		}
-		// Quarantine directories are already gone. Only a fully proven
-		// post-quarantine group releases its catalog and surviving mark.
-		ready, bases := a.childGroupReleaseVeto(p, p.evidence, now, retention)
-		if !ready {
+		if err := ctx.Err(); err != nil {
+			retErr = err
+			return
+		}
+		for _, probe := range probes {
+			if probe == nil || !probe() {
+				rotate()
+				return
+			}
+		}
+		hosted = p.runtime[mark.ReplyID].Known || len(p.evidence.records[mark.ReplyID]) != 0 || a.isHostedForExpiry(ctx, mark.ReplyID)
+		proceedCleanup = true
+	}()
+	if released != nil {
+		a.finishChildGroupCache(released)
+		return deleted > 0, retErr
+	}
+	if retErr != nil || !proceedCleanup {
+		return deleted > 0, retErr
+	}
+
+	// Owner reconciliation runs callbacks that may reenter the archive, so it
+	// runs outside archive.mu and the group lane; the durable quarantine mark
+	// fences concurrent access.
+	if err := a.reconcileExpiredOwner(ctx, mark.ReplyID, wsmeta.ArchiveLocation(mark.Location), hosted, false); err != nil {
+		if ctx.Err() == nil {
+			a.rotateRetryChildMark(ctx, mark, groupIDs)
+		}
+		return false, err
+	}
+
+	// Revalidate the mark, status, group and post-reconcile held probes under
+	// archive.mu and the group lane before destructive trash removal.
+	removeTrash := false
+	func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		release := a.lane(groupIDs)
+		defer release()
+		_, ok, err := a.retryChildMarkMatchesLocked(ctx, mark)
+		if err != nil {
+			retErr = err
+			return
+		}
+		if !ok {
+			return
+		}
+		rotate := func() {
+			a.rotateChildRetryMarkLocked(ctx, mark)
+		}
+		rowNow, ok := expectedRows[mark.ReplyID]
+		if !ok {
 			rotate()
 			return
 		}
-		nowMarks, err := a.meta.ExpiryMarked(ctx, []string{mark.ReplyID})
+		if rowNow.Location == wsmeta.ArchiveArchived && !validArchiveBucket(rowNow.BucketDate) {
+			rotate()
+			return
+		}
+		orig := SessionDir(a.dir, mark.ReplyID)
+		if rowNow.Location == wsmeta.ArchiveArchived {
+			orig = ArchivedSessionDir(a.dir, rowNow.BucketDate, mark.ReplyID)
+		}
+		if archiveExists(orig) || !archiveExists(trash) {
+			rotate()
+			return
+		}
+		freshProbes, veto, err := a.revalidateChildRetryProofLocked(ctx, p, expectedRows, mark, leadID, groupIDs, absent, keyKnown, now, retention)
 		if err != nil {
 			retErr = err
 			return
 		}
-		if _, ok := nowMarks[mark.ReplyID]; !ok {
+		if veto {
+			rotate()
 			return
 		}
-		n, err := a.releaseChildGroupCore(context.WithoutCancel(ctx), p, bases)
+		probes = freshProbes
+		for _, probe := range probes {
+			if probe == nil || !probe() {
+				rotate()
+				return
+			}
+		}
+		removeTrash = true
+	}()
+	if retErr != nil || !removeTrash {
+		return false, retErr
+	}
+
+	// Recursive trash removal also runs outside archive.mu and the group lane.
+	a.expiryDirsTouched.Add(1)
+	if err := a.removeTrash(trash); err != nil {
+		a.rotateRetryChildMark(ctx, mark, groupIDs)
+		return false, err
+	}
+
+	// Refresh sessions.db key absences outside the lock before revalidating the
+	// claim, group and shared release proof under archive.mu and the lane.
+	absent, keyKnown = a.daemon.childKeyAbsence(ctx, groupIDs)
+	func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		release := a.lane(groupIDs)
+		defer release()
+		_, ok, err := a.retryChildMarkMatchesLocked(ctx, mark)
 		if err != nil {
 			retErr = err
+			return
+		}
+		if !ok {
+			return
+		}
+		if err := a.refreshChildGroupEvidenceLocked(ctx, p); err != nil {
+			retErr = err
+			return
+		}
+		veto, err := a.validateChildRetryGroupRowsLocked(ctx, p, expectedRows, mark.ReplyID, leadID, now)
+		if err != nil {
+			retErr = err
+			return
+		}
+		if veto {
+			a.rotateChildRetryMarkLocked(ctx, mark)
+			return
+		}
+		p.evidence.absent, p.evidence.keyKnown = absent, keyKnown
+		n, markOK, ready, err := a.releaseRetryChildGroupLocked(ctx, mark, p, now, retention)
+		if err != nil {
+			retErr = err
+			return
+		}
+		if !markOK {
+			return
+		}
+		if !ready {
+			// Quarantine is durable; keep catalog evidence and release the
+			// in-flight claim under the lane so another pass can proceed.
+			if _, err := a.clearChildRetryMarkLocked(ctx, mark); err != nil {
+				retErr = err
+			}
 			return
 		}
 		deleted = n
@@ -1901,6 +1960,206 @@ func (a *sessionArchive) retryChildExpiryMark(ctx context.Context, mark wsmeta.E
 		a.finishChildGroupCache(released)
 	}
 	return deleted > 0, retErr
+}
+
+func cloneChildCatalogRows(rows map[string]wsmeta.CatalogRow) map[string]wsmeta.CatalogRow {
+	out := make(map[string]wsmeta.CatalogRow, len(rows))
+	for id, row := range rows {
+		out[id] = row
+	}
+	return out
+}
+
+func childCatalogRowsUnchanged(expected, fresh map[string]wsmeta.CatalogRow, ids []string) bool {
+	if len(expected) != len(ids) || len(fresh) != len(ids) {
+		return false
+	}
+	for _, id := range ids {
+		want, ok := expected[id]
+		if !ok {
+			return false
+		}
+		got, ok := fresh[id]
+		if !ok {
+			return false
+		}
+		if want.ReplyID != got.ReplyID || want.Location != got.Location || want.BucketDate != got.BucketDate ||
+			want.ArchiveActivity != got.ArchiveActivity || want.DateSource != got.DateSource || want.ArchiveSeq != got.ArchiveSeq ||
+			want.ExpiryClass != got.ExpiryClass || want.ExpiryBasisAt != got.ExpiryBasisAt || want.Tier != got.Tier ||
+			want.GroupID != got.GroupID || want.PromotedAt != got.PromotedAt ||
+			want.UnreadMail != got.UnreadMail || want.OpenAsks != got.OpenAsks || want.OpenAcks != got.OpenAcks ||
+			want.UpdatedAt != got.UpdatedAt {
+			return false
+		}
+	}
+	return true
+}
+
+// retryChildMarkMatchesLocked requires the durable claim to still match the
+// exact mark observed by the caller, including its update time, so stale
+// retries never release or clear a different claim.
+func (a *sessionArchive) retryChildMarkMatchesLocked(ctx context.Context, mark wsmeta.ExpiryMark) (wsmeta.ExpiryMark, bool, error) {
+	marks, err := a.meta.ExpiryMarked(ctx, []string{mark.ReplyID})
+	if err != nil {
+		return wsmeta.ExpiryMark{}, false, err
+	}
+	cur, ok := marks[mark.ReplyID]
+	if !ok || cur != mark {
+		return cur, false, nil
+	}
+	return cur, true, nil
+}
+
+func (a *sessionArchive) rotateChildRetryMarkLocked(ctx context.Context, mark wsmeta.ExpiryMark) {
+	if _, ok, err := a.retryChildMarkMatchesLocked(context.WithoutCancel(ctx), mark); err != nil || !ok {
+		return
+	}
+	a.rotateExpiryPartial(ctx, mark.ReplyID, mark.UpdatedAt)
+}
+
+func (a *sessionArchive) clearChildRetryMarkLocked(ctx context.Context, mark wsmeta.ExpiryMark) (bool, error) {
+	if _, ok, err := a.retryChildMarkMatchesLocked(ctx, mark); err != nil || !ok {
+		return false, err
+	}
+	if err := a.meta.ClearExpiryMark(ctx, mark.ReplyID); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (a *sessionArchive) rotateRetryChildMark(ctx context.Context, mark wsmeta.ExpiryMark, groupIDs []string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	release := a.lane(groupIDs)
+	defer release()
+	a.rotateChildRetryMarkLocked(ctx, mark)
+}
+
+func (a *sessionArchive) validateChildRetryProofLocked(ctx context.Context, mark wsmeta.ExpiryMark, row wsmeta.CatalogRow, leadID string, groupIDs []string, absent map[string]bool, keyKnown bool, now time.Time, retention time.Duration) (*childGroupProof, []func() bool, bool, error) {
+	rows, err := a.meta.CatalogGet(ctx, groupIDs)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	if len(rows) != len(groupIDs) {
+		return nil, nil, true, nil
+	}
+	freshGroup, freshLead, isChild, classified := a.childMarkGroup(ctx, mark.ReplyID, row)
+	standaloneLead := standaloneRetiredLeadMarkGroup(row, mark.ReplyID, freshLead, freshGroup, isChild, classified)
+	if !classified || freshLead != leadID || !sameReplyIDSet(freshGroup, groupIDs) || (!isChild && !standaloneLead) {
+		// Stale group membership or ambiguous discovery vetoes the claim.
+		return nil, nil, true, nil
+	}
+	if standaloneLead {
+		blocked, err := a.standaloneRetiredLeadBlocked(ctx, mark.ReplyID, row, freshGroup, freshLead, isChild, classified, now)
+		if err != nil {
+			return nil, nil, false, err
+		}
+		if blocked {
+			return nil, nil, true, nil
+		}
+	}
+	p := &childGroupProof{ids: append([]string(nil), groupIDs...), leadID: leadID, rows: rows}
+	if err := a.refreshChildGroupEvidenceLocked(ctx, p); err != nil {
+		return nil, nil, false, err
+	}
+	p.evidence.absent, p.evidence.keyKnown = absent, keyKnown
+	probes, fresh := a.childGroupRetryFreshLocked(ctx, p, now, retention)
+	if !fresh {
+		// This covers unavailable/present key evidence, newly protected
+		// records/clocks/durable/support membership, and held inboxes.
+		return nil, nil, true, nil
+	}
+	return p, probes, false, nil
+}
+
+func (a *sessionArchive) revalidateChildRetryProofLocked(ctx context.Context, p *childGroupProof, expectedRows map[string]wsmeta.CatalogRow, mark wsmeta.ExpiryMark, leadID string, groupIDs []string, absent map[string]bool, keyKnown bool, now time.Time, retention time.Duration) ([]func() bool, bool, error) {
+	if p == nil || p.leadID != leadID || !sameReplyIDSet(p.ids, groupIDs) {
+		return nil, true, nil
+	}
+	if err := a.refreshChildGroupEvidenceLocked(ctx, p); err != nil {
+		return nil, false, err
+	}
+	if veto, err := a.validateChildRetryGroupRowsLocked(ctx, p, expectedRows, mark.ReplyID, leadID, now); err != nil || veto {
+		return nil, veto, err
+	}
+	p.evidence.absent, p.evidence.keyKnown = absent, keyKnown
+	probes, fresh := a.childGroupRetryFreshLocked(ctx, p, now, retention)
+	if !fresh {
+		return nil, true, nil
+	}
+	return probes, false, nil
+}
+
+// validateChildRetryGroupRowsLocked revalidates the preserved group ownership
+// and catalog rows after unlocked cleanup, where deleted common records mean
+// rediscovery would shrink the group. Changed rows or protected leads veto.
+func (a *sessionArchive) validateChildRetryGroupRowsLocked(ctx context.Context, p *childGroupProof, expectedRows map[string]wsmeta.CatalogRow, markID, leadID string, now time.Time) (bool, error) {
+	if p == nil || len(p.ids) == 0 || p.leadID != leadID || len(expectedRows) != len(p.ids) || len(p.rows) != len(p.ids) {
+		return true, nil
+	}
+	if !childCatalogRowsUnchanged(expectedRows, p.rows, p.ids) {
+		return true, nil
+	}
+	hasChild := false
+	for _, id := range p.ids {
+		row, ok := p.rows[id]
+		if !ok {
+			return true, nil
+		}
+		if row.Location != wsmeta.ArchiveHot && row.Location != wsmeta.ArchivePendingHot && row.Location != wsmeta.ArchiveArchived {
+			return true, nil
+		}
+		if row.Location == wsmeta.ArchiveArchived && !validArchiveBucket(row.BucketDate) {
+			return true, nil
+		}
+		switch row.ExpiryClass {
+		case "closed_subagent":
+			hasChild = true
+		case "retired_lead":
+			if leadID == "" || id != leadID {
+				return true, nil
+			}
+		default:
+			return true, nil
+		}
+	}
+	if leadID != "" {
+		if row, ok := p.rows[leadID]; !ok || row.ExpiryClass != "retired_lead" {
+			return true, nil
+		}
+	}
+	standalone := !hasChild && leadID == markID && len(p.ids) == 1 && p.ids[0] == markID
+	if !hasChild && !standalone {
+		return true, nil
+	}
+	if standalone {
+		blocked, err := a.standaloneRetiredLeadBlocked(ctx, markID, p.rows[markID], p.ids, leadID, false, true, now)
+		if err != nil {
+			return false, err
+		}
+		if blocked {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// releaseRetryChildGroupLocked verifies the exact claim still owns the mark and
+// runs the shared quarantined release proof. Caller holds archive.mu and lane
+// and has refreshed evidence.
+func (a *sessionArchive) releaseRetryChildGroupLocked(ctx context.Context, mark wsmeta.ExpiryMark, p *childGroupProof, now time.Time, retention time.Duration) (int, bool, bool, error) {
+	if _, ok, err := a.retryChildMarkMatchesLocked(ctx, mark); err != nil || !ok {
+		return 0, ok, false, err
+	}
+	ready, bases := a.childGroupReleaseVeto(p, p.evidence, now, retention)
+	if !ready {
+		return 0, true, false, nil
+	}
+	n, err := a.releaseChildGroupCore(context.WithoutCancel(ctx), p, bases)
+	if err != nil {
+		return 0, true, false, err
+	}
+	return n, true, true, nil
 }
 
 func (a *sessionArchive) childMarkGroup(ctx context.Context, id string, row wsmeta.CatalogRow) ([]string, string, bool, bool) {
