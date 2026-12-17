@@ -66,11 +66,12 @@ async function open(browser, { mode = 'shared', lang = 'en', width = 1440, theme
   const sample = { status: 'ok', cpu_pct: 42, mem_pct: 53, mem_used_bytes: 17 * 1073741824,
     mem_total_bytes: 32 * 1073741824, disk_read_bps: 1048576, disk_write_bps: 2097152,
     sampled_at: new Date(now).toISOString(), series: [now - 60000, now].map(ts => ({ ts, cpu_pct: 42, mem_pct: 53, disk_read_bps: 1048576, disk_write_bps: 2097152 })) };
+  let metrics = { hosts: mode === 'idle' ? {} : Object.fromEntries(profiles.map(p => [p, sample])) };
   await context.route('**/*', route => {
     const req = route.request(), u = new URL(req.url());
     if (u.origin !== base) return route.abort();
     if (u.pathname === '/api/locks') return route.fulfill({ json: view });
-    if (u.pathname === '/api/locks/metrics') return route.fulfill({ json: { hosts: mode === 'idle' ? {} : Object.fromEntries(profiles.map(p => [p, sample])) } });
+    if (u.pathname === '/api/locks/metrics') return route.fulfill({ json: metrics });
     if (u.pathname === '/api/locks/cancel') {
       posts.push(JSON.parse(req.postData()));
       return route.fulfill({ status: 204 });
@@ -94,7 +95,8 @@ async function open(browser, { mode = 'shared', lang = 'en', width = 1440, theme
     await response;
   };
   const T = key => page.evaluate(k => window.wsT(k), key);
-  return { context, page, errors, posts, refresh, T };
+  const setMetrics = hosts => { metrics = { hosts }; };
+  return { context, page, errors, posts, refresh, sample, setMetrics, T };
 }
 
 async function shared(browser, width, lang) {
@@ -207,8 +209,8 @@ async function shared(browser, width, lang) {
   } finally { await context.close(); }
 }
 
-async function idleIdentity(browser, theme) {
-  const { context, page, refresh, T, errors } = await open(browser, { mode: 'idle', theme });
+async function idleIdentity(browser, theme, lang) {
+  const { context, page, refresh, sample, setMetrics, T, errors } = await open(browser, { mode: 'idle', theme, lang });
   try {
     const host = page.locator('.lk-host-group');
     const note = host.locator('.lk-host-note');
@@ -216,33 +218,81 @@ async function idleIdentity(browser, theme) {
     const cached = await T('js.lk.pool.cached');
     const connected = await T('js.lk.status.connected');
     const verified = await T('js.lk.pool.verified.shared');
+    const copy = lang === 'ko' ? {
+      disconnected: '미연결 (잡 없음)', partial: '일부 연결됨 (잡 없음)', connectedIdle: '연결됨 (잡 없음)',
+      connected: '연결됨', connecting: '연결 중…', unavailable: '사용 불가',
+    } : {
+      disconnected: 'Disconnected (no job)', partial: 'Partially connected (no jobs)', connectedIdle: 'Connected (no jobs)',
+      connected: 'connected', connecting: 'Connecting…', unavailable: 'Unavailable',
+    };
+    assert.equal(await T('js.lk.tele.disconnected'), copy.disconnected);
+    assert.equal(await T('js.lk.tele.partial_idle'), copy.partial);
+    assert.equal(await T('js.lk.tele.connected_idle'), copy.connectedIdle);
+    assert.equal(connected, copy.connected);
     const capture = async state => {
       if (shots) await host.screenshot({ path: path.join(shots, `shared-pool-${theme}-${state}.png`), animations: 'disabled' });
     };
+    const expectConnection = async ({ state, label, detail = '' }) => {
+      const aria = detail ? `${label} · ${detail}` : label;
+      await page.waitForFunction(want => {
+        const el = document.querySelector('.lk-host-connection');
+        return el?.textContent === want.label && el.getAttribute('data-state') === want.state &&
+          (el.getAttribute('title') || '') === want.detail && el.getAttribute('aria-label') === want.aria;
+      }, { state, label, detail, aria });
+      assert.equal(await connection.textContent(), label);
+      assert.equal(await connection.getAttribute('data-state'), state);
+      assert.equal((await connection.getAttribute('title')) || '', detail);
+      assert.equal(await connection.getAttribute('aria-label'), aria);
+    };
     assert.equal(await host.count(), 1);
     assert.equal(await note.textContent(), cached);
-    assert.equal(await connection.textContent(), await T('js.lk.tele.disconnected'));
+    await expectConnection({ state: 'disconnected', label: copy.disconnected });
     assert.equal(await host.locator('.lk-bar').count(), 0);
     await capture('cached');
 
-    // Connection changes independently while the second alias is still cached.
+    // Metrics-only updates drive header status without a /api/locks refresh.
+    setMetrics({ [profiles[0]]: { status: 'connecting' }, [profiles[1]]: { status: 'connecting' } });
+    await expectConnection({ state: 'disconnected', label: copy.disconnected,
+      detail: `${profiles[0]}: ${copy.connecting} · ${profiles[1]}: ${copy.connecting}` });
+
+    setMetrics({ [profiles[0]]: sample, [profiles[1]]: { status: 'error', error: 'ssh handshake failed' } });
+    await expectConnection({ state: 'partial_idle', label: copy.partial,
+      detail: `${profiles[1]}: ssh handshake failed` });
+    await capture('partial');
+
+    setMetrics({ [profiles[0]]: sample });
+    await expectConnection({ state: 'partial_idle', label: copy.partial,
+      detail: `${profiles[1]}: ${copy.unavailable}` });
+
+    setMetrics({ [profiles[0]]: sample, [profiles[1]]: sample });
+    await expectConnection({ state: 'connected_idle', label: copy.connectedIdle });
+    await capture('connected-idle');
+
+    setMetrics({ [profiles[0]]: { status: 'unavailable' }, [profiles[1]]: { status: 'unavailable' } });
+    await expectConnection({ state: 'disconnected', label: copy.disconnected,
+      detail: `${profiles[0]}: ${copy.unavailable} · ${profiles[1]}: ${copy.unavailable}` });
+
+    // Wake-connected precedence survives metrics state and changes the note independently.
     await refresh(v => {
       v.hosts[0].queue_verified_live = true;
       v.hosts[0].status = 'connected';
     });
-    await page.waitForFunction(label => document.querySelector('.lk-host-connection')?.textContent === label, connected);
+    const expiredDetail = `${profiles[0]}: ${copy.unavailable} · ${profiles[1]}: ${copy.unavailable}`;
+    await expectConnection({ state: 'connected', label: copy.connected, detail: expiredDetail });
     assert.equal(await note.textContent(), cached);
+    setMetrics({ [profiles[0]]: sample, [profiles[1]]: sample });
+    await expectConnection({ state: 'connected', label: copy.connected });
     await refresh(v => {
       v.hosts[1].queue_verified_live = true;
       v.hosts[1].status = 'connected';
     });
     await page.waitForFunction(label => document.querySelector('.lk-host-note')?.textContent === label, verified);
-    assert.equal(await connection.textContent(), connected);
+    await expectConnection({ state: 'connected', label: copy.connected });
     assert.equal(await host.count(), 1);
     assert.equal(await host.locator('.lk-bar').count(), 0);
     await capture('live');
     assert.deepEqual(errors, []);
-    console.log(`PASS idle ${theme}: cached, partially verified, all aliases verified`);
+    console.log(`PASS idle ${theme}/${lang}: cached, pending, partial error/missing, connected-idle, expired, wake precedence`);
   } finally { await context.close(); }
 }
 
@@ -274,7 +324,7 @@ async function separate(browser, mode, lang = 'en') {
 (async () => {
   const browser = await chromium.launch({ headless: true });
   try {
-    for (const theme of ['dark', 'light']) await idleIdentity(browser, theme);
+    for (const [theme, lang] of [['dark', 'en'], ['light', 'ko']]) await idleIdentity(browser, theme, lang);
     await shared(browser, 1440, 'en');
     await shared(browser, 390, 'ko');
     await separate(browser, 'absent');

@@ -2475,6 +2475,8 @@
   "js.lk.tele.jobs.only": "ジョブ実行中のみ収集",
   "js.lk.tele.hover": "CPU {0}% · メモリ {1}% · ディスク {2}",
   "js.lk.tele.disconnected": "未接続 (ジョブなし)",
+  "js.lk.tele.connected_idle": "接続済み (ジョブなし)",
+  "js.lk.tele.partial_idle": "一部接続 (ジョブなし)",
   "js.lk.tele.io.pair": "読込 {0} · 書込 {1} {2}/s",
   "js.lk.tele.host.tip": "CPU {0} · RAM {1} / {2} GiB",
   "js.lk.title": "実行ロック",

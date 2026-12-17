@@ -2475,6 +2475,8 @@
   "js.lk.tele.jobs.only": "Raccolta solo durante i processi",
   "js.lk.tele.hover": "CPU {0}% · MEM {1}% · Disco {2}",
   "js.lk.tele.disconnected": "Disconnesso (nessun processo)",
+  "js.lk.tele.connected_idle": "Connesso (nessun processo)",
+  "js.lk.tele.partial_idle": "Parzialmente connesso (nessun processo)",
   "js.lk.tele.io.pair": "Lettura {0} · Scrittura {1} {2}/s",
   "js.lk.tele.host.tip": "CPU {0} · RAM {1} / {2} GiB",
   "js.lk.title": "Lock di esecuzione",

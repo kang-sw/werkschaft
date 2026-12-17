@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 222079fa48190e8b
 sage-review-completeness-reviewed: 222079fa48190e8b
+completed: 2026-12-17
 ---
 
 # Locks idle remote telemetry connection status and instant hello pool identity
@@ -89,3 +90,17 @@ An audit of `develop` (`19f17cbae1`) against settled whiteboard decisions `(3568
 3. **Verification**:
    - Targeted Go unit tests covering: (a) immediate `hello` `QueueID`/`DeclaredLanes` ingestion without waiting for the first tick frame (including fingerprint mismatch and empty `QueueID` legacy remote cases; assert hello-only delivery creates no metrics sample or `ok` health transition before a real frame), and (b) idle remote host-view status transitioning accurately when telemetry becomes live/`ok` and reverting when telemetry health expires after disconnect/failure, preserving the existing 15s healthy-sample retention. Add explicit merged multi-profile header coverage for all-live, none-live and mixed live/error/pending member states, in both alias encounter orders, using the settled (5470) aggregate and (5471) labels. Verify wake-connected precedence, the existing healthy-sample retention through transport failure until the 15s freshness boundary, and reversion after expiry using controlled time and unified wait criteria.
    - Frontend fast verification gates (commands from `agents-plugin-tool/`): `node frontend/build.mjs --install`, `npm run --prefix frontend verify`, `python scripts/generate-package-assets.py` (or repo asset sync check), `go test ./internal/frontendcontract ./internal/wsi18n ./internal/wsdashboard ./internal/wslockview ./cmd/ws-mcp` (targeted runs), plus targeted browser verification for `internal/wsdashboard/testdata/locks-shared-pools.browser.cjs` (`go test -tags browser -run '^TestLocksTimelineBrowserSharedPools$' ./internal/wsdashboard`; entry point: `agents-plugin-tool/internal/wsdashboard/locks_shared_pools_browser_test.go#L18-L48`) covering both idle-disconnected and idle-telemetry-live states.
+
+### Result (388fec8b7d) - 2026-12-17
+
+The controller now passes the validated hello queue ID and declared lanes to a separate identity callback before reading the first tick. The daemon applies the same fingerprint fence and per-stream memo as sampled frames. A hello alone leaves the sample ring, health, retry state and job view unchanged. Modal demand and the 60-second idle stop remain unchanged.
+
+The header uses the server's per-alias sample health, independent of queue identity freshness and the selected metrics chip. Any wake-connected alias takes precedence. Shared local and remote aliases use the same all, some or none rule, while a standalone local card keeps its online label. The existing metrics patch updates the label and per-alias details in place. All eleven locales have both labels.
+
+T0 remains transparent. The v1 writer at `cmd/ws-mcp/lock_remote_telemetry_cmd.go:76-79,101-105` already sends optional identity. Older controllers ignore it on hello and continue consuming real frames. The new reader at `cmd/ws-mcp/lock_remote_telemetry_stream.go:153-167` accepts an absent queue ID and still handles frames. The existing observer and SQLite reader remain unchanged at `internal/wsdashboard/lock_identity.go:52-88` and `internal/wslockview/identity_cache.go:63-95`. Reopening uses the same stored records without migration.
+
+- Focused Go race checks passed across ws-mcp, wsdashboard, wslockview and wslockremote (230 tests and subtests). Both static Go guards, 218 locale and frontend contract checks, and 47 focused untagged checks passed.
+- Frontend build and package asset generation with drift check passed. One existing size warning concerned the unrelated remote-chat bundle. Frontend verify passed with three unrelated optional Chromium tests skipped.
+- `TestLocksTimelineBrowserSharedPools` passed in Chromium with the local worktree assets. Dark English and light Korean captures showed the exact partial and connected-idle labels. The fixture also checked pending, disconnected, expiry, wake precedence, error details, routing and layout.
+- Deferred by lead under (5464) for separate tracking, the pre-existing graph note `js.lk.tele.jobs.only` at `internal/wsdashboard/assets/dashboard-locks-view.js:668` still says “Collected during jobs only”.
+- Full review covered `0048bc6278..388fec8b7d` across correctness, fit, tests and performance. No critical or important findings remained. Fit noted an optional `aliases?: string[]` annotation on the base `LockHost` type. The grouped `PoolHost` already requires string aliases.

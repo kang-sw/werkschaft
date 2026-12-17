@@ -2475,6 +2475,8 @@
   "js.lk.tele.jobs.only": "Solo se recopila durante trabajos",
   "js.lk.tele.hover": "CPU {0}% · MEM {1}% · Disco {2}",
   "js.lk.tele.disconnected": "Desconectado (sin trabajo)",
+  "js.lk.tele.connected_idle": "Conectado (sin trabajos)",
+  "js.lk.tele.partial_idle": "Parcialmente conectado (sin trabajos)",
   "js.lk.tele.io.pair": "Lectura {0} · Escritura {1} {2}/s",
   "js.lk.tele.host.tip": "CPU {0} · RAM {1} / {2} GiB",
   "js.lk.title": "Bloqueos de ejecución",

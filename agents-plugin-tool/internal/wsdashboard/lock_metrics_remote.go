@@ -124,16 +124,29 @@ func (m *lockMetricsManager) runRemote(profile string, remote *lockMetricsRemote
 		streamer := remote.streamer
 		m.mu.Unlock()
 		memo := lockIdentityMemo{}
-		err := streamer.StreamRemoteTelemetry(remote.ctx, profile, func(frame wslockremote.TelemetryFrame) {
-			m.mu.Lock()
-			if m.closed || remote.ctx.Err() != nil {
+		err := streamer.StreamRemoteTelemetry(remote.ctx, profile, LockTelemetryCallbacks{
+			Hello: func(fingerprint, queueID string, lanes map[string]wslockremote.DeclaredLane) {
+				m.mu.Lock()
+				stopped := m.closed || remote.ctx.Err() != nil
 				m.mu.Unlock()
-				return
-			}
-			m.ingestRemoteLocked(LockTelemetryBody{Profile: profile, Frame: frame})
-			remote.retry, remote.status, remote.err = 0, lockHostOK, ""
-			m.mu.Unlock()
-			remote.daemon.observeLockIdentity(profile, frame, &memo)
+				if stopped {
+					return
+				}
+				remote.daemon.observeLockIdentity(profile, wslockremote.TelemetryFrame{
+					ProfileFingerprint: fingerprint, QueueID: queueID, DeclaredLanes: lanes,
+				}, &memo)
+			},
+			Frame: func(frame wslockremote.TelemetryFrame) {
+				m.mu.Lock()
+				if m.closed || remote.ctx.Err() != nil {
+					m.mu.Unlock()
+					return
+				}
+				m.ingestRemoteLocked(LockTelemetryBody{Profile: profile, Frame: frame})
+				remote.retry, remote.status, remote.err = 0, lockHostOK, ""
+				m.mu.Unlock()
+				remote.daemon.observeLockIdentity(profile, frame, &memo)
+			},
 		})
 		m.mu.Lock()
 		if m.closed || remote.ctx.Err() != nil {

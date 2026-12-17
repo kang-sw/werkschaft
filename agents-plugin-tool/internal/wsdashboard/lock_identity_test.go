@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/wsconfig"
@@ -150,13 +151,96 @@ func TestLockIdentityStreamClearRestoreAndDuplicateJobEvidence(t *testing.T) {
 	// Projector replacement invalidates the transport memo even for identical data.
 	replacement := identityProjector(t, t.TempDir())
 	d.SetLockService(wakeLockService{p: replacement})
-	call.callback(frame) // cancelled transport callback must be ignored
+	call.hello(frame.ProfileFingerprint, frame.QueueID, frame.DeclaredLanes)
+	call.callback(frame) // Both callbacks from the cancelled transport must be ignored.
 	identityHost(t, d, replacement, "builder", "", false, 0)
 	sendTelemetry(t, d, LockTelemetryBody{Profile: "builder", Frame: frame})
 	identityHost(t, d, replacement, "builder", "shared", true, 2)
 	if got := identityDrain(t, replacement); got.Commits != 1 {
 		t.Fatal(got)
 	}
+}
+
+func TestLockIdentityHelloIdleMetricsAndBoundary(t *testing.T) {
+	d, s, c := remoteMetricsFixture(t)
+	p := identityProjector(t, t.TempDir())
+	s.p = p
+	d.SetLockService(s)
+	identityProfiles(d, map[string]string{"builder": "current"})
+	metricsAnswer(t, d, "?scope=modal")
+	call := s.next(t)
+	lanes := map[string]wslockremote.DeclaredLane{"default": {Capacity: 2, BaseCapacity: 1}}
+	// Mismatched generation and empty identity fields cannot publish identity.
+	call.deliverHello(t, "stale", "stale-pool", lanes)
+	call.deliverHello(t, "", "empty-fingerprint", lanes)
+	call.deliverHello(t, "current", "", lanes)
+	identityHost(t, d, p, "builder", "", false, 0)
+	if stats := identityDrain(t, p); stats.Commits != 0 || stats.Entries != 0 {
+		t.Fatalf("ignored hello wrote identity cache: %+v", stats)
+	}
+	// Matching hello publishes the idle projection immediately, without a
+	// synthetic metrics sample or health transition.
+	call.deliverHello(t, "current", "shared", lanes)
+	identityHost(t, d, p, "builder", "shared", true, 2)
+	state, _ := p.State()
+	view := d.locksViewWithHistory(state, nil, false)
+	if len(view.Active) != 0 || len(view.Queued) != 0 {
+		t.Fatalf("hello created active jobs: %+v", view)
+	}
+	for _, h := range view.Hosts {
+		if h.ID == "builder" && h.Status != "idle" {
+			t.Fatalf("hello host status=%q: %+v", h.Status, h)
+		}
+	}
+	first := identityDrain(t, p)
+	if first.Commits != 1 {
+		t.Fatal(first)
+	}
+	host := metricsAnswer(t, d, "?scope=modal").Hosts["builder"]
+	if host == nil || host.Status != lockHostConnecting || host.SampledAt != nil ||
+		host.CPUPct != 0 || len(host.Series) != 0 || len(host.Slots) != 0 {
+		t.Fatalf("hello created sample/health: %+v", host)
+	}
+	// Duplicate hello reuses the stream memo and rewrites nothing.
+	call.deliverHello(t, "current", "shared", lanes)
+	identityHost(t, d, p, "builder", "shared", true, 2)
+	if got := identityDrain(t, p); got != first {
+		t.Fatalf("duplicate hello rewrote identity cache: before=%+v after=%+v", first, got)
+	}
+	// A healthy frame with the same identity shares that memo before owning
+	// metrics health.
+	frame := telemetryBody().Frame
+	frame.QueueID, frame.ProfileFingerprint, frame.DeclaredLanes = "shared", "current", lanes
+	call.deliver(t, frame)
+	identityHost(t, d, p, "builder", "shared", true, 2)
+	if got := identityDrain(t, p); got != first {
+		t.Fatalf("same-identity frame rewrote memo: before=%+v after=%+v", first, got)
+	}
+	okAt := c.now()
+	host = wantRemoteStatus(t, d, lockHostOK)
+	if host.SampledAt == nil || !host.SampledAt.Equal(okAt) || host.CPUPct != 42.3 {
+		t.Fatalf("healthy sample=%+v", host)
+	}
+	// Simulated transport failure keeps the healthy sample through the 15s
+	// inclusive freshness boundary, then expires to the stream error state.
+	call.fail <- fmt.Errorf("link lost")
+	c.wantDelay(t, 2*time.Second)
+	if host := metricsAnswer(t, d, "?scope=modal").Hosts["builder"]; host.Status != lockHostOK || host.SampledAt == nil || host.Error != "" {
+		t.Fatalf("failure dropped fresh sample: %+v", host)
+	}
+	c.advance(15 * time.Second)
+	retry := s.next(t)
+	host = metricsAnswer(t, d, "?scope=modal").Hosts["builder"]
+	if host.Status != lockHostOK || host.SampledAt == nil || !host.SampledAt.Equal(okAt) || host.CPUPct != 42.3 {
+		t.Fatalf("15s inclusive sample=%+v", host)
+	}
+	c.advance(time.Second)
+	host = metricsAnswer(t, d, "?scope=modal").Hosts["builder"]
+	if host.Status != lockHostError || host.Error != "link lost" || host.SampledAt != nil || host.CPUPct != 0 {
+		t.Fatalf("expired sample=%+v", host)
+	}
+	d.lockMetrics.close()
+	wstestutil.WaitSignal(t, "retry stream joined", retry.done)
 }
 
 func TestLockIdentityConfigReassignmentFencesLateStreamsAndWakes(t *testing.T) {

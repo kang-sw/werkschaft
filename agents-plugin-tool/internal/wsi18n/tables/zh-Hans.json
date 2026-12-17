@@ -2475,6 +2475,8 @@
   "js.lk.tele.jobs.only": "仅在作业运行时采集",
   "js.lk.tele.hover": "CPU {0}% · 内存 {1}% · 磁盘 {2}",
   "js.lk.tele.disconnected": "未连接（无作业）",
+  "js.lk.tele.connected_idle": "已连接（无作业）",
+  "js.lk.tele.partial_idle": "部分连接（无作业）",
   "js.lk.tele.io.pair": "读取 {0} · 写入 {1} {2}/s",
   "js.lk.tele.host.tip": "CPU {0} · RAM {1} / {2} GiB",
   "js.lk.title": "执行锁",
