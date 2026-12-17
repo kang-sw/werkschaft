@@ -441,7 +441,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-17T06:44:20Z"
+        "touched_at": "2026-12-17T06:45:00Z",
+        "impl": {
+          "branch": "impl/develop/feed-bleep-issue"
+        }
       }
     },
     "261216-epic-global-panel-drawer-docking": {
