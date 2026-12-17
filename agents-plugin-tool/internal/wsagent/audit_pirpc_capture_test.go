@@ -2,6 +2,8 @@ package wsagent
 
 import (
 	"encoding/json"
+	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -163,6 +165,162 @@ func TestPiRPCAuditCapturesASessionEndToEnd(t *testing.T) {
 	comp := find(evs, ofKind(wsaudit.KindCompaction))
 	if len(comp) != 1 || comp[0].Out != "so far" || comp[0].Meta["trigger"] != "auto" {
 		t.Errorf("compaction = %+v", comp)
+	}
+}
+
+func piAuditDiagnostics(evs []wsaudit.Envelope) []wsaudit.Envelope {
+	return find(evs, func(ev wsaudit.Envelope) bool {
+		return ev.Kind == wsaudit.KindSystem && (ev.Subkind == "error" || ev.Subkind == "interrupted")
+	})
+}
+
+func TestPiRPCAuditDelayedAbortCapture(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("testdata/pi-abort-resume.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
+	const operation = "This operation was aborted"
+	if len(lines) < 19 || !strings.Contains(lines[11], operation) || !strings.Contains(lines[15], `"command":"abort"`) {
+		t.Fatal("expected fixture diagnostic and abort response at lines 12 and 16")
+	}
+	for _, tc := range []struct {
+		name, diagnostic       string
+		responseFirst, flagged bool
+		want                   string
+	}{
+		{"fixture", operation, false, false, "observed"},
+		{"fixture flagged", "Request aborted", false, true, "observed"},
+		{"response first", "Request aborted", true, false, "observed"},
+		{"response first flagged", operation, true, true, "observed"},
+		{"near miss", "Request aborted by proxy", false, true, ""},
+		{"provider despite abort", "quota exceeded", true, true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			settle := func(p *pirpcProcess) {
+				for _, line := range lines[11:15] {
+					if tc.flagged && line == `{"type":"agent_settled"}` {
+						line = `{"type":"agent_settled","aborted":true}`
+					}
+					p.feed([]byte(strings.Replace(line, operation, tc.diagnostic, 1)), 0, false)
+				}
+			}
+			p := newPiAbortStub(func(p *pirpcProcess, req pirpcEnvelope) {
+				if req.Type != "abort" {
+					t.Fatalf("unexpected RPC %q", req.Type)
+				}
+				if !tc.responseFirst {
+					settle(p)
+				}
+				p.feed([]byte(strings.Replace(lines[15], `"ab"`, fmt.Sprintf("%q", req.ID), 1)), 0, false)
+			})
+			// The first agent_start append blocks the capture goroutine before
+			// either diagnostic can be mapped. The stream keeps processing.
+			sink := &memSink{block: make(chan struct{})}
+			tap := &auditTap{Session: wsaudit.Session{ID: "s1", Class: wsaudit.SessionHostedChild}, Sink: sink}
+			p.prepareAudit(StartSpec{audit: tap}, p.m)
+			p.startAudit("pi-abort")
+			drain := sync.OnceFunc(func() {
+				close(sink.block)
+				p.finish(nil)
+				wstestutil.WaitSignal(t, "delayed Pi audit drain", p.audit.done)
+			})
+			t.Cleanup(drain)
+			for _, line := range lines[:11] {
+				p.feed([]byte(line), 0, false)
+			}
+			if err := p.Interrupt(); err != nil {
+				t.Fatal(err)
+			}
+			if tc.responseFirst {
+				settle(p)
+			}
+			for _, line := range lines[16:19] {
+				p.feed([]byte(line), 0, false)
+			}
+			p.feed([]byte(piAuditDiagnostic("next", "Request aborted")), 0, false)
+			// Drain with and without a new dispatch. Neither may change the
+			// classification of the already queued lines.
+			if tc.responseFirst {
+				if err := p.Interrupt(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			drain()
+			evs := sink.events()
+			settled := piAuditBySubkind(evs, wsaudit.KindSystem, "agent_settled")
+			if settled == nil || settled.Out != fmt.Sprintf(`{"aborted":%t}`, tc.flagged) {
+				t.Fatalf("expected aborted=%t, got %+v", tc.flagged, settled)
+			}
+			rows := piAuditDiagnostics(evs)
+			if len(rows) != 2 {
+				t.Fatalf("expected one diagnostic per turn, got %+v", rows)
+			}
+			checkPiAuditDiagnostic(t, rows[0], tc.diagnostic, tc.want)
+			checkPiAuditDiagnostic(t, rows[1], "Request aborted", "")
+		})
+	}
+}
+
+func TestPiRPCAuditReplayWindowAndStore(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	const diagnostic = " Request ABORTED "
+	lines := []string{
+		piAuditDiagnostic("boundary", diagnostic),
+		piAuditDiagnostic("cut", diagnostic),
+		`{"type":"agent_settled"}`,
+		piAuditDiagnostic("after", diagnostic),
+	}
+	replay := func(sink *storeSink, cut piReattachedCut, batch []string) {
+		t.Helper()
+		m := newPiRPCMapper("pi-sess", "", true)
+		m.reattachedCut = cut
+		m.sessionToken = piAuditToken
+		r := newAuditRigWith(t, sink, "pi-holder", m, pirpcProtocol{})
+		for i, line := range batch {
+			r.replayed(10+uint64(i), line)
+		}
+		r.p.finish(nil)
+		wstestutil.WaitSignal(t, "Pi replay capture", r.p.audit.done)
+		wstestutil.WaitSignal(t, "Pi replay display", r.evsDone)
+	}
+
+	sink := openStoreSink(t, root)
+	replay(sink, piReattachedCut{request: &compactRequest{resume: true}, afterSeq: 10}, lines)
+	before := storeEvents(t, sink)
+	if err := sink.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := openStoreSink(t, root)
+	stored := storeEvents(t, reopened)
+	rows := piAuditDiagnostics(stored)
+	if len(rows) != 3 || len(stored) != len(before) {
+		t.Fatalf("reopened %d of %d events, diagnostics = %+v", len(stored), len(before), rows)
+	}
+	checkPiAuditDiagnostic(t, rows[0], diagnostic, "")
+	checkPiAuditDiagnostic(t, rows[1], diagnostic, "replay_exact_fallback")
+	checkPiAuditDiagnostic(t, rows[2], diagnostic, "")
+	req, _ := rows[1].Meta[wsaudit.MetaRequest].(map[string]any)
+	if req["id"] != "cut" || req["prev_id"] != "boundary" {
+		t.Fatalf("stored interruption request = %+v", req)
+	}
+
+	// Replaying without the original request cannot rewrite the retained
+	// interruption or grant fallback to a newly seen line.
+	replay(reopened, piReattachedCut{}, append(lines, piAuditDiagnostic("unowned", diagnostic),
+		piAuditDiagnostic("provider", "401 bad token "+piAuditToken)))
+	after := storeEvents(t, reopened)
+	piAuditAssertClean(t, after)
+	got := piAuditDiagnostics(after)
+	if len(after) != len(stored)+4 || len(got) != 5 || got[1].ID != rows[1].ID || got[1].Seq != rows[1].Seq {
+		t.Fatalf("replay changed retained rows or duplicated events: %+v", got)
+	}
+	checkPiAuditDiagnostic(t, got[1], diagnostic, "replay_exact_fallback")
+	checkPiAuditDiagnostic(t, got[3], diagnostic, "")
+	if got[4].Subkind != "error" || !strings.Contains(got[4].Out, "401 bad token") {
+		t.Errorf("redacted provider failure = %+v", got[4])
 	}
 }
 

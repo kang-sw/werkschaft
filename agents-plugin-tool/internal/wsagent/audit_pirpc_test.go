@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -278,6 +279,75 @@ func TestPiRPCAuditRecordsAssistantErrors(t *testing.T) {
 	}
 	if u := piAuditBySubkind(evs, wsaudit.KindSystem, "usage"); u == nil || !strings.Contains(u.Out, `"stop_reason":"aborted"`) {
 		t.Errorf("aborted usage = %+v", evs)
+	}
+}
+
+func piAuditDiagnostic(id, text string) string {
+	return fmt.Sprintf(`{"type":"message_end","message":{"role":"assistant","responseId":%q,"content":[],"usage":{"input":7,"cacheRead":2},"timestamp":1794101948324,"stopReason":"error","errorMessage":%q}}`, id, text)
+}
+
+func checkPiAuditDiagnostic(t *testing.T, ev wsaudit.Envelope, text, attribution string) {
+	t.Helper()
+	if err := ev.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if ev.V != 1 || ev.Kind != wsaudit.KindSystem || ev.Out != text || ev.At.UnixMilli() != 1794101948324 || ev.Meta["stop_reason"] != "error" {
+		t.Fatalf("diagnostic = %+v, want original %q", ev, text)
+	}
+	if attribution == "" {
+		_, owned := ev.Meta["daemon_owned"]
+		_, attributed := ev.Meta["abort_attribution"]
+		if ev.Subkind != "error" || owned || attributed {
+			t.Fatalf("expected provider error without ownership: %+v", ev)
+		}
+		return
+	}
+	if ev.Subkind != "interrupted" || ev.Meta["daemon_owned"] != true || ev.Meta["abort_attribution"] != attribution {
+		t.Fatalf("expected %s interruption: %+v", attribution, ev)
+	}
+	for _, key := range []string{"is_error", "error"} {
+		if _, ok := ev.Meta[key]; ok {
+			t.Errorf("interruption carries error badge key %q: %+v", key, ev)
+		}
+	}
+}
+
+func TestPiRPCAuditAbortAttribution(t *testing.T) {
+	t.Parallel()
+	observed := piAbortEvidence{observed: true}
+	replay := piAbortEvidence{replay: true}
+	for _, tc := range []struct {
+		name, text string
+		evidence   piAbortEvidence
+		want       string
+	}{
+		{"live without dispatch", "Request aborted", piAbortEvidence{}, ""},
+		{"dispatch wins over fallback", "Request aborted", piAbortEvidence{observed: true, replay: true}, "observed"},
+		{"owned cancellation", "context canceled", observed, "observed"},
+		{"provider", "401 authentication failed", observed, ""},
+		{"near miss", "Request aborted by proxy", observed, ""},
+		{"replayed operation", " This Operation Was Aborted ", replay, "replay_exact_fallback"},
+		{"replayed near miss", "This operation was aborted: quota exceeded", replay, ""},
+		{"generic replay", "context canceled", replay, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newPiRPCAudit("s1", "")
+			piAuditMany(t, a, piAuditAssistantEnd)
+			ok, carried, mapped := a.mapLineWithEvidence([]byte(piAuditDiagnostic("resp-2", tc.text)), time.Unix(1, 0), tc.evidence)
+			if !ok || len(carried) != 0 || len(mapped) != 2 || mapped[0].ev.Subkind != "usage" {
+				t.Fatalf("want usage and one diagnostic, got %+v", mapped)
+			}
+			ev := mapped[1].ev
+			checkPiAuditDiagnostic(t, ev, tc.text, tc.want)
+			req, _ := ev.Meta[wsaudit.MetaRequest].(map[string]any)
+			if req["id"] != "resp-2" || req["prev_id"] != "resp-1" || req["ctx"] != int64(9) {
+				t.Errorf("request chain = %+v", req)
+			}
+			rows := []wsaudit.Envelope{mapped[0].ev, ev}
+			if got := piAuditBySubkind(rows, wsaudit.KindSystem, "error"); (got != nil) != (tc.want == "") {
+				t.Errorf("error query returned %+v for %q", got, tc.text)
+			}
+		})
 	}
 }
 
