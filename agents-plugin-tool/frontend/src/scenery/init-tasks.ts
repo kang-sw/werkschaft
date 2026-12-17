@@ -4,6 +4,8 @@ export interface ParallelCompile {
   COMPLETION_STATUS_KHR: number;
 }
 export interface InitTasks {
+  /** Close suspended builders synchronously before the owning context is released. */
+  signal?: AbortSignal;
   parallelCompile?: ParallelCompile | null;
   yieldTask?: () => Promise<void>;
   cancelled?: () => boolean;

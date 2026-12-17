@@ -31,6 +31,8 @@ export interface SceneryCanvasSurface {
 
 export interface SceneryRenderSurface {
   canvas: SceneryCanvasSurface;
+  /** Only the async DOM host slices sky previews and tier transitions. */
+  stageSky?: boolean;
   /** Acquired by the caller; null fails the mount with `webgl2-unavailable`. */
   gl: WebGL2RenderingContext | null;
   /** externalPresentation semantics: the owner supplies size and visibility through setPresentation. */
