@@ -16,7 +16,16 @@ type summaryWindowPool interface {
 	probeSummaryWindow(context.Context, AcquireSpec) (int64, error)
 }
 
+type summaryWindowMetadata interface {
+	summaryContextWindow(context.Context, string, string) int64
+}
+
 func summaryWindowKey(spec AcquireSpec) wscompact.WindowKey {
+	if strings.TrimSpace(spec.Harness) == BackendPiRPC {
+		if id := openRouterModelID(spec.Provider, spec.Model); id != "" {
+			return wscompact.WindowKey{Harness: BackendPiRPC, Model: "openrouter/" + id}
+		}
+	}
 	return wscompact.WindowKey{Harness: spec.Harness, Provider: spec.Provider, Model: spec.Model}
 }
 
@@ -32,9 +41,22 @@ func resolveSummaryWindow(ctx context.Context, pool SupervisorPool, spec Acquire
 	}
 	ctx, cancel := context.WithTimeout(ctx, summaryProbeTimeout)
 	defer cancel()
-	return source.summaryWindowCache().ResolveWindow(ctx, key, func(ctx context.Context) (int64, error) {
+	cache := source.summaryWindowCache()
+	window := cache.ResolveWindow(ctx, key, func(ctx context.Context) (int64, error) {
 		return source.probeSummaryWindow(ctx, spec)
 	})
+	// A failed probe consumes the one lifetime attempt. Only retry the
+	// public catalog (subject to its own backoff), never the inference.
+	// Observe preserves the ceiling already learned by Tighten.
+	if window.Observed == 0 && key.Harness == BackendPiRPC && ctx.Err() == nil {
+		if p, ok := source.(interface {
+			recoverPiWindow(context.Context, wscompact.WindowKey)
+		}); ok {
+			p.recoverPiWindow(ctx, key)
+			window = cache.ResolveWindow(ctx, key, nil)
+		}
+	}
+	return window
 }
 
 func tightenSummaryWindow(pool SupervisorPool, spec AcquireSpec, limitTokens int) {
@@ -47,6 +69,22 @@ func (p *EphemeralPool) summaryWindowCache() *wscompact.WindowCache {
 	return &p.windows
 }
 
+func (p *EphemeralPool) recoverPiWindow(ctx context.Context, key wscompact.WindowKey) {
+	if openRouterModelID(key.Provider, key.Model) == "" || p.ctx.Err() != nil {
+		return
+	}
+	backend, _ := p.backendFor(key.Harness)
+	pi, ok := backend.(summaryWindowMetadata)
+	if !ok {
+		return
+	}
+	ctx, cancel := p.deriveCallContext(ctx, 0)
+	defer cancel()
+	if window := pi.summaryContextWindow(ctx, key.Provider, key.Model); window > 0 && ctx.Err() == nil {
+		p.windows.Observe(key, window)
+	}
+}
+
 func (p *EphemeralPool) probeSummaryWindow(ctx context.Context, spec AcquireSpec) (int64, error) {
 	if err := p.ctx.Err(); err != nil {
 		return 0, err
@@ -56,16 +94,16 @@ func (p *EphemeralPool) probeSummaryWindow(ctx context.Context, spec AcquireSpec
 	if err != nil {
 		return 0, err
 	}
-	if metadata, ok := backend.(interface {
-		summaryContextWindow(context.Context, string, string) int64
-	}); ok {
+	if metadata, ok := backend.(summaryWindowMetadata); ok {
 		ctx, cancel := p.deriveCallContext(ctx, 0)
 		defer cancel()
 		window := metadata.summaryContextWindow(ctx, spec.Provider, spec.Model)
-		return window, ctx.Err()
+		if window > 0 || ctx.Err() != nil {
+			return window, ctx.Err()
+		}
 	}
 	if builtinRegistration(harness).ProcessKind == ProcessDurable {
-		// A replacement without metadata support cannot discover a window
+		// A durable backend cannot discover a missing window
 		// from the in-process inference response.
 		return 0, nil
 	}
