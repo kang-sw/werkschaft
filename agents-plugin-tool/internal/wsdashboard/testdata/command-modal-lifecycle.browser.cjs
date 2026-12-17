@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { popup, option, openModel, closedModel } = require('./model-picker-browser-helpers.cjs');
 
 module.exports = async function lifecycle(ctx) {
   const { page, cfg, input, result, open, query, miniFrame, control, switchLead, expected } = ctx;
@@ -32,10 +33,73 @@ module.exports = async function lifecycle(ctx) {
       },
     });
   });
+  // The daemon fixture advertises harness names. Enrich just the first
+  // response with string IDs so the next real Apply drops the catalog.
+  const harnessURL = cfg.base + '/s/' + cfg.leadA + '/mini-chat/harness';
+  const chosen = 'codex-large';
+  await page.route(harnessURL, async route => {
+    const response = await route.fetch();
+    const json = await response.json();
+    json.available_harnesses = json.available_harnesses.map(h => h === 'codex'
+      ? { harness: h, models: ['codex-small', chosen], efforts: ['low', 'high'] } : h);
+    await route.fulfill({ response, json });
+  }, { times: 1 });
   await pick('codex');
   await page.locator('.cq-hpick').waitFor({ state: 'hidden' });
   assert.equal((await state(cfg.leadA)).explicit.harness, 'codex');
   assert.equal((await state(cfg.leadA)).mini_reply_id, cfg.miniA);
+
+  const model = page.locator('button.cq-hpick-sel');
+  const effort = page.locator('select.cq-hpick-sel');
+  await page.locator('.cq .cc-harness').click();
+  const search = await openModel(page, model);
+  const row = option(page, chosen);
+  assert.equal(await row.locator('.ws-model-primary').textContent(), chosen);
+  assert.equal(await row.locator('.ws-model-badge').count(), 0, 'no inferred model capabilities');
+  assert.equal(await option(page, 'codex-small').getAttribute('aria-selected'), 'true');
+  if (cfg.visualDir) {
+    await page.screenshot({ path: require('node:path').join(cfg.visualDir, 'command.png'), animations: 'disabled' });
+  }
+  await search.press('End');
+  assert.equal(await search.getAttribute('aria-activedescendant'), await row.getAttribute('id'));
+  await page.keyboard.press('Escape');
+  await closedModel(page, model);
+  assert.equal(await model.evaluate(el => el.value), 'codex-small');
+  assert(await page.locator('.cq-hpick').isVisible(), 'Escape keeps the harness picker open');
+  await model.press('l');
+  await search.waitFor();
+  assert.equal(await search.inputValue(), 'l', 'typing on the trigger seeds search');
+  await search.fill('');
+  await search.press('Home');
+  assert.equal(await search.getAttribute('aria-activedescendant'), await option(page, 'codex-small').getAttribute('id'));
+  await search.press('ArrowDown');
+  assert.equal(await search.getAttribute('aria-activedescendant'), await row.getAttribute('id'));
+  await search.press('Enter');
+  await closedModel(page, model);
+  assert.equal(await model.textContent(), chosen);
+  await effort.selectOption('high');
+  const apply = async () => {
+    const [req] = await Promise.all([
+      page.waitForRequest(r => r.url() === harnessURL && r.method() === 'POST'),
+      page.locator('.cq-hpick-apply').click(),
+    ]);
+    assert.deepEqual(req.postDataJSON(), { harness: 'codex', provider: '', model: chosen, effort: 'high' });
+    await page.locator('.cq-hpick').waitFor({ state: 'hidden' });
+    const saved = await state(cfg.leadA);
+    assert.equal(saved.explicit.model, chosen);
+    assert.equal(saved.explicit.effort, 'high');
+  };
+  await apply();
+  await page.locator('.cq .cc-harness').click();
+  assert.equal(await effort.count(), 0, 'names-only response has no effort catalog');
+  assert.equal(await model.evaluate(el => el.value), chosen);
+  await openModel(page, model);
+  assert.equal(await popup(page).getByRole('option').count(), 1);
+  assert.equal(await row.getAttribute('aria-selected'), 'true', 'held ID survives an empty catalog');
+  await page.keyboard.press('Escape');
+  await closedModel(page, model);
+  await apply();
+  console.log('PASS command model keyboard selection and held model/effort Apply without catalog');
   await switchLead(cfg.leadB);
   assert.equal(await page.locator('.cq-frame-host iframe').count(), 1);
   let frame = await miniFrame();

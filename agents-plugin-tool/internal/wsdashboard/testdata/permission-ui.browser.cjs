@@ -7,6 +7,7 @@
 // 1440 and 420, and set beside the approved mockup when one is given.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const { popup, closedModel } = require('./model-picker-browser-helpers.cjs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base, shots, refs] = process.argv.slice(2);
@@ -80,6 +81,7 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
           return route.continue();
         });
         const page = await context.newPage();
+        require('../../wstestutil/js/testwait.cjs').applyDefaultTimeouts(page);
         const errors = [];
         // Sandboxed frames (web cards) cannot read navigator.serviceWorker under
         // the blocked-worker context; that is fixture noise, not this UI.
@@ -90,12 +92,12 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
           await page.goto(base + '/s/livesession');
           await frame().locator('#grid').waitFor();
           assert.equal(await page.locator('.dwrap > .top .tph-hs').count(), 0);
-          await page.waitForTimeout(250);
+          await page.locator('#rail .rs[data-rid="livesession"]').waitFor({ state: 'attached' });
         }
         async function railOpen() {
           if (await page.locator('#railbtn').isVisible() && !await page.locator('html').evaluate(el => el.classList.contains('rail-open'))) {
             await page.locator('#railbtn').click();
-            await page.waitForTimeout(250);
+            await page.locator('html.rail-open').waitFor();
           }
         }
         async function create() {
@@ -107,7 +109,7 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
           await page.locator('#rail .rnew').first().click();
           const pop = page.locator('.rpop:not([hidden])').filter({ has: page.locator('.pmsec') });
           await pop.waitFor();
-          await page.waitForTimeout(200);
+          await pop.locator('.ns-cta.go:enabled').waitFor();
           return pop;
         }
         async function menu() {
@@ -115,13 +117,14 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
           await page.locator('.rail .rs[data-rid="livesession"] .rl').click({ button: 'right' });
           const pop = page.locator('.rpop:not([hidden])').filter({ has: page.locator('.pmstate') });
           await pop.waitFor();
-          await page.waitForTimeout(200);
-          // The permission card keeps its state and native mode behind "Advanced".
-          const adv = pop.locator('.lmenu-adv-btn');
-          if (await adv.isVisible() && await adv.getAttribute('aria-expanded') !== 'true') {
-            await adv.click();
-            await page.waitForTimeout(100);
+          // Only harnesses with permission levels put state behind Advanced.
+          const harness = S.choices.harnesses.find(h => h.harness === S.state.backend);
+          if (harness?.permission_levels?.length) {
+            const adv = pop.locator('.lmenu-adv-btn');
+            await adv.waitFor();
+            if (await adv.getAttribute('aria-expanded') !== 'true') await adv.click();
           }
+          await pop.locator('.pmstate').waitFor();
           return pop;
         }
         // levelPick opens the menu's level dropdown and picks level.
@@ -129,7 +132,10 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
           await pop.locator('.lmenu-sel').click();
           await pop.locator(`.lmenu-dd .pmseg [data-level="${level}"]`).click();
         }
-        async function closePop() { await page.keyboard.press('Escape'); await page.waitForTimeout(150); }
+        async function closePop() {
+          await page.keyboard.press('Escape');
+          await page.locator('.rpop:visible').first().waitFor({ state: 'hidden' });
+        }
         const name = n => `${n}-${theme}-${width}.png`;
         const step = async (label, fn) => {
           try { await fn(); } catch (e) { const m = `${theme}/${width} ${label}: ${e.message.split('\n').slice(0, 6).join(' | ')}`; failures.push(m); console.error(m); }
@@ -161,8 +167,7 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
           assert.equal(await dlg.locator('.pbtn.danger').isDisabled(), true);
           assert.equal(await dlg.locator('input[type=checkbox]').isChecked(), false);
           assert.equal(S.posts.length, 0, 'opening the warning sends nothing');
-          await page.waitForTimeout(150);
-          await page.screenshot({ path: out(name('full-warning')) });
+          await page.screenshot({ path: out(name('full-warning')), animations: 'disabled' });
           // Cancel keeps the popover and its full pick, and sends nothing.
           await dlg.locator('.rdrow .pbtn:not(.danger)').click();
           assert.equal(await pop.isVisible(), true, 'cancel keeps the popover');
@@ -172,8 +177,7 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
           await pop.locator('.ns-cta.go').click();
           await dlg.locator('label.pmack').click();
           await dlg.locator('.pbtn.danger').click();
-          await page.waitForFunction(() => true);
-          await page.waitForTimeout(400);
+          await pop.locator('.spnote.err:not([hidden])').waitFor();
           assert.deepEqual(S.posts.map(p => [p.path, p.body.permission_level, p.body.permission_full_ack, 'permission_mode' in p.body]), [['/agents/leads/permission', 'full', true, false]]);
           await closePop();
         });
@@ -187,28 +191,44 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
           const model = pop.locator('[data-model-input]');
           assert.equal(await pop.locator('.ns-cta.go').isDisabled(), true);
           try {
-            await page.waitForFunction(() => {
-              const inp = document.querySelector('.rpop.ns-modal [data-model-input]');
-              return !!inp && !inp.disabled;
-            }, { timeout: 10000 });
+            await pop.locator('[data-model-input]:enabled').waitFor();
           } catch (e) {
             throw new Error('model unavailable after catalog polls at offsets ' + S.catalogPolls.join(', ') + ': ' + e.message);
           }
           S.catalogAt = 0;
           await model.click();
-          const acctOpt = pop.locator('.ns-mod .ns-cb-list li[data-val="openai vendor/fixture"]');
+          const list = popup(page).locator('.ws-model-list[role="listbox"]');
+          const choice = value => list.locator(`[role="option"][data-value="${value}"]`);
+          const acctOpt = choice('openai vendor/fixture');
           await acctOpt.waitFor();
-          assert.match(await acctOpt.textContent(), /Account fixture · OpenAI/);
-          await acctOpt.dispatchEvent('mousedown');
+          assert.equal(await model.getAttribute('role'), 'combobox');
+          assert.equal(await model.getAttribute('aria-controls'), await list.getAttribute('id'));
+          assert.equal(await acctOpt.locator('.ws-model-primary').textContent(), 'Account fixture');
+          assert.equal(await acctOpt.locator('.ws-model-secondary').textContent(), 'vendor/fixture · openai');
+          if (shots) await page.screenshot({ path: out(name('new-session-model')), animations: 'disabled' });
+          await model.fill('vendor/custom-local');
+          await model.press('Enter');
+          await closedModel(page, model);
+          assert.equal(await model.inputValue(), 'vendor/custom-local', 'Enter preserves an unlisted model');
+          assert(await pop.locator('.ns-tag').isVisible());
+          assert.equal(S.posts.length, 0, 'committing a custom ID leaves Start to the user');
+          await model.fill('Account');
+          await model.press('ArrowDown');
+          assert.equal(await model.getAttribute('aria-activedescendant'), await acctOpt.getAttribute('id'));
+          await model.press('Enter');
+          await closedModel(page, model);
           assert.equal(await model.inputValue(), 'openai vendor/fixture');
           for (const name of ['office', 'home']) {
             await model.click();
-            await pop.locator(`.ns-mod .ns-cb-list li[data-val="local/${name} vendor/fixture"]`).dispatchEvent('mousedown');
+            await choice('local/' + name + ' vendor/fixture').click();
+            await closedModel(page, model);
             assert.equal(await model.inputValue(), 'local/' + name + ' vendor/fixture');
           }
           await model.click();
-          assert.equal(await pop.locator('.ns-mod .ns-cb-list li[data-val="vendor/fixture"] > span').textContent(), 'vendor/fixture');
+          assert.equal(await choice('vendor/fixture').locator('.ws-model-primary').textContent(), 'vendor/fixture');
+          assert.equal(await choice('local/home vendor/fixture').getAttribute('aria-selected'), 'true');
           await page.keyboard.press('Escape');
+          await closedModel(page, model);
           await pop.locator('.pmseg [data-level="read-only"]').click();
           const created = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/agents/leads/permission');
           await pop.locator('.ns-cta.go').click();
@@ -226,6 +246,9 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
           assert.equal(await pop.locator('.pmseg button[aria-checked="true"]').count(), 0);
           assert.equal(await pop.locator('.pmseg button.derived').getAttribute('data-level'), 'workdir-write');
           assert.equal(await pop.locator('.pmadv select').isDisabled(), false);
+          const legacy = pop.locator('.spopts button.spsm.mono');
+          assert.equal(await legacy.evaluate(el => el.value), STATES.derived.model);
+          assert.equal(await legacy.isHidden(), true, 'the hero remains the visible session model control');
           await page.screenshot({ path: out(name('settings')) });
           await closePop();
           await load(STATES.picked);
