@@ -502,6 +502,8 @@ type Options struct {
 
 // Runner hosts the agent conversations of one dashboard daemon.
 type Runner struct {
+	userRouter atomic.Pointer[userRouter]
+
 	// Separate from mu so state readers can sample a slot under conv.mu.
 	// Never acquire a conversation lock while holding credMu.
 	credMu  sync.RWMutex

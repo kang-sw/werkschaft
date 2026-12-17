@@ -247,6 +247,8 @@ type conv struct {
 	compactNoteStatic                                string
 	pendingCompactionBytes, deliveredCompactionBytes int64
 	pendingNoteDelivered                             func() // loop-owned acknowledgement of the latest render
+	// Lead processes can sleep or reload without retiring this open conversation.
+	router routerRoster
 	// passive is the pending hand-off of dashboard-run exec results
 	// (passive_input.go); passiveTook is what the send being built took,
 	// set by turnInput in the loop and acknowledged when that send succeeds.

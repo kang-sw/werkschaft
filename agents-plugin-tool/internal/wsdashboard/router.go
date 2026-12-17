@@ -47,3 +47,11 @@ type PageRoute interface {
 type PageRouterHost interface {
 	ClassifyPageInput(ctx context.Context, replyID string, entry wsinbox.Entry) PageRoute
 }
+
+// RouterChanged invalidates the page after a router revision, including
+// dismiss/restore. This never sends an inbox signal to the Lead.
+func (d *Daemon) RouterChanged(replyID string) {
+	if d.broker != nil && replyID != "" {
+		d.broker.wake(replyID)
+	}
+}
