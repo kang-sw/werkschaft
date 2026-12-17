@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 35223c2e14052269
 sage-review-completeness-reviewed: 35223c2e14052269
+completed: 2026-12-17
 ---
 
 # Fix Detached Document Frames, Observers, and Rail-State Retention Leaks Across In-Place Session Swaps
@@ -136,3 +137,28 @@ Depends on Phase 1. Extend `internal/wsdashboard/composite_budget_browser_test.g
 - Production acceptance command, with Playwright configured: `WS_REQUIRE_BROWSER_GATE=1 go test -tags browser -count=1 -timeout 25m -run '^TestCompositeAccumulationBudgetBrowser$' ./internal/wsdashboard`, under an exclusive lock per frontend-authoring.md. Missing browser prerequisites must fail, not skip.
 - Additional targeted coverage: `go test -tags browser -count=1 -timeout 20m -run '^Test(BoardFrameBands|BoardFrameGraftStaysPut|BoardFramesMountLazily|BoardFrameHeightsBatch|BoardFramesMountPaced)$' ./internal/wsdashboard` and `go test -tags browser -count=1 -timeout 20m -run '^TestPanelDiffBrowser$' ./internal/wswhiteboard`. Never run unfiltered per-ticket browser sweeps.
 - Record commands, measured values, deployed identity, visual evidence and any omitted suites in Result. No production implementation, runtime verification, or Canary rerun occurs during ticket promotion.
+
+### Result (e58f75caf8) - 2026-12-17
+
+The production rail-click fixture follows outgoing frame hosts and bodies through weak references on the reused session document and board column. It sums post-GC nodes, documents and Performance Frames across renderer isolates. The original transition, draft, selection, anchor, quiescence and forced-layout checks and all frozen limits remain in force.
+
+On `91ddab080a` the first A after traversal had 10 mounted topics and 21 entries. Every later A in both profiles added topic 10 and entries e771 and e774. One fixed extra A → B → A round trip now warms the baseline with release checks active. All four compared samples in each profile had identical active residency (11 topics, 23 entries). Sticky offsets followed mutation, resize and restoration at 56, 59, 62 and 56 px.
+
+| Profile, warm A then returns 1–3 | Nodes | Documents | Frames | Connected | Unexplained | Adjacent growth |
+| --- | --- | --- | --- | --- | --- | --- |
+| Opted out | 12129, 12136, 12136, 12138 | 6 each | 4 each | 5491 each | 6638, 6645, 6645, 6647 | +7, 0, +2 |
+| Opted in | 12492, 12491, 12490, 12493 | 8 each | 6 each | 5685 each | 6807, 6806, 6805, 6808 | -1, -1, +3 |
+
+All 423 checks passed. Maximum node ratio was below 1.00075×. Each profile tracked eight outgoing frames and 258 body nodes by the final sample with zero survivors, zero detached ledger nodes and zero transitions. An injected observer held in the fixture leak array closed over an outgoing A frame. All six returns detected that one frame while aggregate limits still passed. This establishes detection of a known retainer. No Office Canary attribution or rerun.
+
+Both runs used clean `e58f75caf8deac0e0653c318cc2a596cdb7ad264`, embedded assets, Darwin 25.6.0 arm64 M3 Max and Chromium 159.0.8154.6. SHA-256 of the passing report's 19-entry asset identity map using Python `json.dumps(assets, sort_keys=True)` was `ddf7e44d91f257ec2b06a89f3d3401b0d8c7f13d041bc0f703cc5f617fc83e3e`.
+
+Verification from `agents-plugin-tool` used local locks with no remote profile configured. Only the composite invocations used exclusive locks.
+
+- `node frontend/build.mjs --install` succeeded with one existing size advisory for remote-chat.mjs. `npm run --prefix frontend verify` passed typechecks, 6,822 tests, source and wait contracts with six optional skips and zero test warnings. Earlier source violations were fixed by reusing existing frame requests for two cancellable paints and giving paused-placeholder writes a scheduler owner. No allowlist changes. Both lifecycle suites passed again (13/13).
+- `python3 scripts/generate-package-assets.py` and `--check` passed. The Phase 2 parser/post-write and whiteboard commands above passed (six and two tests). The untagged dashboard command matched no tests. Repeating it with the required `-tags browser` passed all six. The final fixture-only warmup edit passed `node --check internal/wsdashboard/testdata/composite-budget.browser.cjs`, `node --test internal/wsdashboard/testdata/composite-classify.test.cjs` (31/31), asset parity and `TestJSTestwaitRatchet`.
+- Before heavy verification, an isolated Go overlay served worktree assets via wsdevassets and Playwright clicked A to B to A, resized and scrolled without page errors. Compared A2.png vs A.png in `/private/tmp/session-swap-check.1FmwVB/` — matching rail layout, 798 × 914 board and 56 px sticky offset. The return scrolled 9 px and the open badge showed 2 instead of 1. Production checks separately verified the reading anchor and open asks.
+- The exact filtered board-frame and panel-diff browser commands above passed (five and one). `TestIdeShellPhase2BottomBarJS` and `TestBoardSnapDeckP3Browser` passed. Exploratory snap-deck 0512 and P4 failed at eight locations, all reproduced with original assets from `9812df1825` via a temporary Node read override.
+- `WS_REQUIRE_BROWSER_GATE=1 go test -tags browser -count=1 -timeout 25m -run '^TestCompositeAccumulationBudgetBrowser$' ./internal/wsdashboard` passed with Playwright configured. Repeating with `WS_COMPOSITE_INJECT=swap-retained-frame` exited 1 with exactly the six expected failures. Local reports are warm.json and negative.json alongside the temporary captures. No unfiltered browser sweeps.
+
+Full correctness, fit, test and performance review covered `9812df18256335915620e464ff60812dd0a30d19..e58f75caf8deac0e0653c318cc2a596cdb7ad264`. No Critical or Important findings. Fit repeated the two optional Phase 1 notes on deferring the replacement strip fit and factoring shared mount cancellation.
