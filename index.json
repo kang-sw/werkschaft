@@ -469,19 +469,6 @@
         }
       }
     },
-    "261216-bug-wsagent-void-cancelled-steer-drain-false-notice": {
-      "registered_at": "2026-12-16T10:10:15Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-16T23:53:14Z",
-        "impl": {
-          "branch": "impl/develop/coral-otter-okay"
-        }
-      }
-    },
     "261216-bug-wsview-katex-dollar-boundary-and-chart-feedback": {
       "registered_at": "2026-12-16T13:54:43Z"
     },
