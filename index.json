@@ -480,9 +480,6 @@
     "261216-feat-unified-model-selector-and-overlay-expansion": {
       "registered_at": "2026-12-15T15:36:41Z"
     },
-    "261216-feat-user-message-ephemeral-pre-router": {
-      "registered_at": "2026-12-16T14:55:12Z"
-    },
     "261216-feat-whiteboard-realtime-inplace-update-and-motion": {
       "registered_at": "2026-12-16T04:32:49Z"
     },
@@ -542,7 +539,14 @@
       "registered_at": "2026-12-17T02:49:30Z"
     },
     "261217-feat-unify-explore-web-research-mailbox-reporting": {
-      "registered_at": "2026-12-17T02:22:53Z"
+      "registered_at": "2026-12-17T02:22:53Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-17T07:11:06Z"
+      }
     },
     "261217-feat-werkschaft-harness-disable-toggle": {
       "registered_at": "2026-12-17T03:09:04Z"
