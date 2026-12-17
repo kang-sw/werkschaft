@@ -405,9 +405,14 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
       void (async () => {
         let nextSky: Sky | undefined;
         let nextGround: Ground | undefined;
+        function releasePending() {
+          const pendingGround = nextGround; nextGround = undefined;
+          const pendingSky = nextSky; nextSky = undefined;
+          try { pendingGround?.dispose(); } finally { pendingSky?.dispose(); }
+        }
         if (controller) cancelInit = () => {
           controller.abort();
-          nextGround?.dispose(); nextSky?.dispose();
+          releasePending();
         };
         try {
           await runInitAsync((function* () {
@@ -431,6 +436,7 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
             },
           } : tasks;
           function acquired() {
+            if (cancelled()) throw new InitCancelled();
             if (finalized) tasks.onStage?.(finalized);
             finalized = undefined;
             if (cancelled()) throw new InitCancelled();
@@ -466,8 +472,10 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
             await runInitAsync(previewSteps(nextSky), tasks);
           }
         } catch (error) {
+          // Release any adapter that arrived after abort or context loss;
+          // releasePending clears slots so synchronously disposed ones run once.
+          releasePending();
           if (controller?.signal.aborted) return;
-          if (!staged) { nextGround?.dispose(); nextSky?.dispose(); }
           if (cancelled() || error instanceof InitCancelled) return;
           current.totalInitMs = performance.now() - startedAt;
           fail('webgl2-init-failed');
