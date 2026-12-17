@@ -53,7 +53,11 @@ const report = {cases: [], screenshots: [], errors: []};
       const label = page.locator('.wb-oq-top .oq-updates');
       assert.equal(await page.locator('.board-viewed-pending').count(), 0, 'removed bottom bar never mounts');
       // One genuinely answered and one open item above the reading window.
-      await page.locator('.opt[data-opt]').first().click();
+      // T01 later exercises a read hold. Keep the unsent answer in T02 so
+      // the home arrow can apply T01 without discarding a draft.
+      const answer = page.locator('section[data-topic="T02"] .opt[data-opt]').first();
+      await answer.click();
+      assert.equal(await answer.getAttribute('aria-pressed'), 'true');
       async function scrollToTopic(name) {
         await page.evaluate(name => {
           const s = window.__holdScroller(), n = document.querySelector(`section.topic[data-topic="${name}"]`);
@@ -166,7 +170,7 @@ const report = {cases: [], screenshots: [], errors: []};
       assert.equal(style.animation, 'none');
       assert.equal(style.duration, '0s');
       assert(await page.locator('section[data-topic="T04"] iframe.doc-frame').count() > 0, 'the static mount check includes a real hydrated panel');
-      assert.equal(await page.locator('.board-hold-nudge').first().evaluate(n => getComputedStyle(n).animationName), reduced ? 'none' : 'board-hold-nudge');
+      assert.equal(await page.locator('.board-hold-nudge .board-hold-tag').first().evaluate(n => getComputedStyle(n).animationName), reduced ? 'none' : 'board-hold-nudge');
       const mounts = await page.evaluate(() => window.__hold.mounts);
       await frames(24);
       assert.equal(await page.evaluate(() => window.__hold.mounts), mounts, 'static viewport has zero iframe mount churn');
@@ -215,6 +219,7 @@ const report = {cases: [], screenshots: [], errors: []};
       await pill.locator('.oq-arr').click();
       await page.waitForFunction(() => window.wbPill.pending === 0);
       assert.equal(await page.locator('[data-board-held]').count(), 0, 'home arrow click releases held top topic');
+      assert.equal(await answer.getAttribute('aria-pressed'), 'true', 'home preserves the unrelated T02 draft');
       // Leaving a held card via board navigation releases its staged update automatically (03466dd2e).
       await scrollToTopic('T04');
       await update('T04');
