@@ -508,7 +508,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-17T06:34:32Z"
+        "touched_at": "2026-12-17T06:35:08Z",
+        "impl": {
+          "branch": "impl/develop/book-polo-mango"
+        }
       }
     },
     "261217-bug-wslock-pre-admission-timeout-and-bounded-admit": {
