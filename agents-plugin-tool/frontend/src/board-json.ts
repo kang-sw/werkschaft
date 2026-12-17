@@ -81,7 +81,17 @@ export type {
   TranslateFn,
 };
 
+/** Bridge for draft owners outside a projected card (popup editors and notes).
+ * Read at action time. Only release the exact owner whose draft was copied or
+ * explicitly discarded. A changed draft or stale owner must veto release.
+ */
+export interface BoardDraftOwner {
+  text(card: Element): string | null;
+  release(card: Element, expected: string | null): boolean;
+}
+
 export interface BoardJsonOptions {
+  readonly draftOwner?: BoardDraftOwner;
   readonly hydrate?: HydrateFn;
   readonly isProtected?: IsProtectedFn;
   readonly composing?: () => boolean;
