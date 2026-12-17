@@ -352,9 +352,12 @@ test('Project bare rows carry the Global badge of the selected bundle by flat sl
 });
 
 test('without the shared badge module the editor hides and spans keep their harness badge', async () => {
-  const f = await mountEditor({storedGlobal: {bundles: {a: single()}}});
+  const f = await mountEditor({bundleBadge: false, storedGlobal: {bundles: {a: single(), p: {harness: 'pi-rpc', model: 'pi-m'}}}});
   assert.equal(f.win.WsBundleBadge, undefined);
   assertDefault(rowBadge(f, 'a'));
+  assertDefault(rowBadge(f, 'p'), 'pi-rpc');
+  assert.equal(rowBadge(f, 'p').title, 'pi-rpc');
+  assert.equal(rowBadge(f, 'p').getAttribute('aria-label'), 'pi-rpc');
   const d = openBundle(f, 'a');
   assert.equal(d.querySelector('.bm-badge'), null);
   change(d.querySelector('.tr-bundle-model'), 'changed');
@@ -1343,4 +1346,67 @@ test('100 unrelated pointer edits cap undo at 50, reuse badge/slot maps by ident
   await tick();
   assert.equal(sp.undo.length, 49);
   assert.equal(sp.cur.nodes.review['*'], 'claude.*');
+});
+
+test('tier badges format pi-rpc as Pi in title and aria-label across matrix, refs, and read-only previews while saving canonical payloads', async () => {
+  const piSingle = {harness: 'pi-rpc', model: 'pi-m', effort: 'high'};
+  const piMixSlots = {
+    small: {harness: 'pi-rpc', model: 'pi-s'},
+    medium: {harness: 'pi-rpc', model: 'pi-m'},
+    large: {harness: 'pi-rpc', model: 'pi-l'},
+    xlarge: {harness: 'codex', model: 'cx-xl'}
+  };
+  const f = await mountEditor({
+    badges: {'pi-single': {text: 'PS', color: '#2457c5'}, 'pi-mix': {text: 'PM', color: '#0e7a83'}},
+    tierBadges: {
+      'pi-mix': {small: {mode: 'harness'}, medium: {mode: 'custom', color: '#c0262d'}},
+      'pi-plain': {small: {mode: 'harness'}}
+    },
+    storedGlobal: {
+      bundles: {'pi-single': piSingle, 'pi-mix': multi(piMixSlots), 'pi-plain': multi({small: {harness: 'pi-rpc', model: 'pi-p'}})},
+      nodes: {review: {'*': 'pi-mix:*', small: 'pi-plain:small', medium: 'pi-mix:medium'}}
+    }
+  });
+  assertPainted(rowBadge(f, 'pi-single'), 'pi-single', {text: 'PS', color: '#2457c5'}, 'pi-rpc', null, 'Pi');
+  assert.equal(rowBadge(f, 'pi-single').getAttribute('aria-label'), 'pi-single bundle · runs on Pi');
+  assertPainted(slotCellBadge(f, 'pi-mix', 1), 'pi-mix', {text: 'PM'}, 'pi-rpc', 'small', 'Pi');
+  assertPainted(slotCellBadge(f, 'pi-mix', 2), 'pi-mix', {text: 'PM', color: '#c0262d'}, 'pi-rpc', 'medium', 'Pi');
+  assertPainted(slotCellBadge(f, 'pi-mix', 3), 'pi-mix', {text: 'PM', color: '#0e7a83'}, 'pi-rpc', 'large', 'Pi');
+  assertDefault(slotCellBadge(f, 'pi-plain', 1), 'pi-rpc');
+  assert.equal(slotCellBadge(f, 'pi-plain', 1).getAttribute('title'), 'Pi');
+  assert.equal(slotCellBadge(f, 'pi-plain', 1).getAttribute('aria-label'), 'Pi');
+
+  selectNode(f.card, 'review');
+  const insp = f.card.querySelector('[data-tier-inspector]');
+  const refMix = insp.querySelector('.prow .tr-ref-badge');
+  assertPainted(refMix, 'pi-mix', {text: 'PM', color: '#0e7a83'}, null, null, 'Pi / codex');
+  assert.equal(refMix.getAttribute('aria-label'), 'pi-mix bundle · runs on Pi / codex');
+  const smallRef = insp.querySelector('[data-exception="small"] .tr-ref-badge');
+  assertDefault(smallRef, 'pi-rpc');
+  assert.equal(smallRef.getAttribute('title'), 'Pi');
+  assert.equal(smallRef.getAttribute('aria-label'), 'Pi');
+
+  openBundle(f, 'pi-single');
+  change(modal(f).querySelector('.bm-badge-text'), 'P2');
+  await applyBundle(f);
+  const request = await saveRouting(f);
+  assert.deepEqual(request.badges, {'pi-single': {text: 'P2', color: '#2457c5'}, 'pi-mix': {text: 'PM', color: '#0e7a83'}});
+  assert.equal(request.value.bundles['pi-single'].harness, 'pi-rpc');
+  assert.equal(request.value.bundles['pi-mix'].slots.small.harness, 'pi-rpc');
+
+  const fProj = await mountEditor({
+    scope: 'project',
+    badges: {'pi-mix': {text: 'PM', color: '#0e7a83'}},
+    tierBadges: {'pi-mix': {small: {mode: 'harness'}, large: {mode: 'custom', color: '#1d7348'}}, 'pi-plain': {small: {mode: 'harness'}}},
+    storedGlobal: {bundles: {'pi-mix': multi(piMixSlots), 'pi-plain': multi({small: {harness: 'pi-rpc', model: 'pi-p'}})}}
+  });
+  openBundle(fProj, 'pi-plain');
+  const roSmall = slotRow(modal(fProj), 'small').querySelector('.bm-tier-badge-preview');
+  assertDefault(roSmall, 'pi-rpc');
+  assert.equal(roSmall.getAttribute('title'), 'Pi');
+  assert.equal(roSmall.getAttribute('aria-label'), 'Pi');
+  modal(fProj).querySelector('.bm-cancel-btn').click();
+  openBundle(fProj, 'pi-mix');
+  const roLarge = slotRow(modal(fProj), 'large').querySelector('.bm-tier-badge-preview');
+  assertPainted(roLarge, 'pi-mix', {text: 'PM', color: '#1d7348'}, 'pi-rpc', 'large', 'Pi');
 });

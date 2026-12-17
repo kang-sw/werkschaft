@@ -7,7 +7,7 @@
   const M = window.WsTierModel;
   const G = window.WsTierGraph;
   const tr = (...args) => window.wsT(...args);
-  const el = G.el, btn = G.btn;
+  const el = G.el, btn = G.btn, dispHarness = G.dispHarness;
 
   // A Global badge stored for the bundle (flat lookup by name, or per-tier
   // slot override when size is passed) paints the same span; data-h keeps
@@ -16,11 +16,11 @@
     if (M.isDynamicRoute && M.isDynamicRoute(slot)) {
       return el("span", "tag caller-pill", G.dynamicRouteText(slot));
     }
-    const h = String((slot && slot.harness) || "");
+    const h = String((slot && slot.harness) || ""), label = dispHarness(h);
     const hb = el("span", "hb sm");
     hb.dataset.h = h;
-    hb.title = h;
-    hb.setAttribute("aria-label", h);
+    hb.title = label;
+    hb.setAttribute("aria-label", label);
     if (S && bundle && window.WsTierBadges) window.WsTierBadges.decorate(hb, S, bundle, h, size);
     return hb;
   }
@@ -221,7 +221,7 @@
             td.append(pill);
           } else {
             const cell = el("div", "bm-tier-cell");
-            cell.title = [slot.harness, slot.provider, slot.model, slot.effort].filter(Boolean).join(" · ");
+            cell.title = [dispHarness(slot.harness), slot.provider, slot.model, slot.effort].filter(Boolean).join(" · ");
             const line1 = el("div", "bm-tier-line1");
             line1.append(
               harnessBadge(slot, S, b.name, size),

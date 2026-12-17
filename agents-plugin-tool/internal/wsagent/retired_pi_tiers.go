@@ -20,10 +20,12 @@ func TierRuntimeHarness(harness string) string {
 	return harness
 }
 
-// IsRetiredDirectTierHarness reports whether a directly passed <harness>.<tier>
-// token names the retired Pi harness, which call surfaces refuse while stored
-// Pi config keeps redirecting through TierRuntimeHarness.
-// Retained name check: direct pi.<tier> call tokens are refused while stored Pi config redirects to werk (TestRetiredPiTierRedirectsToWerk).
+// IsRetiredDirectTierHarness reports whether a harness names the retired Pi
+// harness. Fresh direct-call inputs expand through wsconfig.DirectTierHarness
+// or DirectTierToken instead; this predicate guards stored selectors, holders
+// and resolved backends from activating the retired harness. Stored Pi config
+// keeps redirecting through TierRuntimeHarness.
+// Retained name check: stored Pi selectors, holders and resolved backends stay guarded (TestRetiredPiTierRedirectsToWerk).
 func IsRetiredDirectTierHarness(harness string) bool {
 	return strings.EqualFold(strings.TrimSpace(harness), BackendPi)
 }

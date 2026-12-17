@@ -339,6 +339,94 @@ func TestMiniHarnessPrecedenceSwitchHistoryAndStop(t *testing.T) {
 	}
 }
 
+func TestMiniHarnessExplicitPiAliasCanonicalizesAndGuards(t *testing.T) {
+	ctx := context.Background()
+	f := newMiniFixture(t)
+	piReg := BuiltinBackendRegistrations()[BackendPiRPC]
+	piReg.Backend = &switchTestBackend{}
+	f.r.opts.Backends[BackendPiRPC] = piReg
+
+	var seen [][2]string
+	rejectPi := false
+	f.manager.resolve = func(_ context.Context, explicit, lead, _ string) (MiniResolvedTier, error) {
+		seen = append(seen, [2]string{explicit, lead})
+		switch {
+		case explicit == BackendPiRPC:
+			if rejectPi {
+				return MiniResolvedTier{}, &MiniUnavailableError{Code: "mini_harness_unavailable", Harness: BackendPiRPC, Message: "pi-rpc unavailable"}
+			}
+			return MiniResolvedTier{Harness: BackendPiRPC, Model: "pi-rpc-small", Effort: "low"}, nil
+		case explicit == "" && lead == BackendClaude:
+			return MiniResolvedTier{Harness: BackendClaude, Model: "claude-small", Effort: "low"}, nil
+		case explicit == "" && lead == BackendPi:
+			return MiniResolvedTier{Harness: BackendPi, Model: "legacy-pi-small"}, nil
+		case explicit == BackendPi:
+			return MiniResolvedTier{Harness: BackendPi, Model: "legacy-pi-small"}, nil
+		default:
+			return MiniResolvedTier{}, &MiniUnavailableError{Code: "mini_harness_unavailable", Harness: explicit, Message: "unsupported selector"}
+		}
+	}
+
+	lead := f.lead(t, BackendClaude)
+	st, err := f.manager.SetHarness(ctx, lead, BackendPi, "", "", "")
+	if err != nil {
+		t.Fatalf("SetHarness pi = %+v, %v", st, err)
+	}
+	if st.ExplicitHarness != BackendPiRPC || st.Resolved.Harness != BackendPiRPC || st.Resolved.Model != "pi-rpc-small" {
+		t.Fatalf("SetHarness pi state = %+v, want canonical pi-rpc", st)
+	}
+	if len(seen) == 0 || seen[len(seen)-1] != [2]string{BackendPiRPC, BackendClaude} {
+		t.Fatalf("resolver saw %v, want explicit canonical pi-rpc with claude lead", seen)
+	}
+	snap, err := f.store.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := snap.MiniAssistants[lead]; rec.ExplicitHarness != BackendPiRPC {
+		t.Fatalf("persisted mini record = %+v, want pi-rpc explicit harness", rec)
+	}
+
+	// Validation failure leaves persisted state untouched.
+	rejectPi = true
+	other := f.lead(t, BackendClaude)
+	if _, err := f.manager.SetHarness(ctx, other, BackendPi, "", "", ""); err == nil {
+		t.Fatal("unavailable canonical pi-rpc was accepted")
+	}
+	after, err := f.store.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := after.MiniAssistants[other]; ok {
+		t.Fatalf("failed validation persisted %+v", after.MiniAssistants[other])
+	}
+	if rec := after.MiniAssistants[lead]; rec.ExplicitHarness != BackendPiRPC {
+		t.Fatalf("failed validation changed prior record: %+v", rec)
+	}
+	rejectPi = false
+	// The explicit alias only handles the bare harness selection: a dotted
+	// selector is not expanded into a mini token and is rejected by validation.
+	if _, err := f.manager.SetHarness(ctx, other, "pi.medium", "", "", ""); err == nil {
+		t.Fatal("dotted mini harness selector was accepted")
+	}
+
+	// Stored and inferred context keep their raw legacy spelling; a resolved
+	// legacy pi backend is guarded instead of activated.
+	seen = nil
+	if _, err := f.manager.resolved(ctx, Record{Backend: BackendClaude, WSKey: "key"}, wsmeta.MiniAssistantRecord{ExplicitHarness: BackendPi}); err == nil {
+		t.Fatal("resolved legacy pi backend was activated")
+	}
+	if len(seen) == 0 || seen[len(seen)-1] != [2]string{BackendPi, BackendClaude} {
+		t.Fatalf("stored pi selector reached resolver as %v, want unaliased pi", seen)
+	}
+	var unavailable *MiniUnavailableError
+	if _, err := f.manager.resolved(ctx, Record{Backend: BackendPi, WSKey: "key"}, wsmeta.MiniAssistantRecord{}); !errors.As(err, &unavailable) {
+		t.Fatalf("inferred legacy pi backend err = %v, want MiniUnavailableError", err)
+	}
+	if len(seen) == 0 || seen[len(seen)-1] != [2]string{"", BackendPi} {
+		t.Fatalf("inferred pi context reached resolver as %v, want unaliased lead pi", seen)
+	}
+}
+
 func TestMiniRestartRecoveryAndMissingMapping(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

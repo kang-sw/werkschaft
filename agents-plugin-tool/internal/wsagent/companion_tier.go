@@ -200,6 +200,8 @@ func (r *Runner) companionExplicitTier(cfg wsconfig.Options, raw, first string, 
 	var harness, size string
 	switch h, t, dotted := strings.Cut(raw, "."); {
 	case dotted:
+		// A stored selector keeps its legacy fallback; fresh explicit
+		// companion selections canonicalize before persistence or save.
 		if IsRetiredDirectTierHarness(h) {
 			return CompanionTierResolution{}, fmt.Errorf("harness %q is retired", h)
 		}

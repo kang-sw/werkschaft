@@ -405,3 +405,20 @@ func TestCompanionTierMalformedAliasesFallBackOnlyForNames(t *testing.T) {
 	setCompanionTier(t, cfg, wsconfig.ScopeGlobal, wsdashboard.CompanionBodyTierKey, "codex.small")
 	checkCompanionTier(t, "dotted", rt.resolveRole(mcp.CompanionRoleBody), tierWant{"codex", "small", "codex-small", "small-effort", ""})
 }
+
+func TestCompanionChoiceStoredRetiredPiSelectorFallsBackAndCanonicalResolves(t *testing.T) {
+	rt, cfg := companionTierRuntime(t, "claude", "codex", "pi-rpc")
+	for _, key := range []string{wsdashboard.CompanionBodyTierKey, wsconfig.ItemCompanionWorkTier} {
+		setCompanionTier(t, cfg, wsconfig.ScopeGlobal, key, "pi.small")
+	}
+	checkCompanionTier(t, "stored body pi.small", rt.resolveRole(mcp.CompanionRoleBody),
+		tierWant{"claude", "small", "claude-small", "small-effort", "retired"})
+	checkCompanionTier(t, "stored work pi.small", rt.resolveRole(mcp.CompanionRoleWork),
+		tierWant{"claude", "medium", "claude-medium", "medium-effort", "retired"})
+	setCompanionTier(t, cfg, wsconfig.ScopeGlobal, wsdashboard.CompanionBodyTierKey, "pi-rpc.small")
+	setCompanionTier(t, cfg, wsconfig.ScopeGlobal, wsconfig.ItemCompanionWorkTier, "pi-rpc.medium")
+	checkCompanionTier(t, "fresh canonical body", rt.resolveRole(mcp.CompanionRoleBody),
+		tierWant{"pi-rpc", "small", "pi-rpc-small", "small-effort", ""})
+	checkCompanionTier(t, "fresh canonical work", rt.resolveRole(mcp.CompanionRoleWork),
+		tierWant{"pi-rpc", "medium", "pi-rpc-medium", "medium-effort", ""})
+}

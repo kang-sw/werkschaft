@@ -17,6 +17,11 @@
 
   const tr = (...args) => window.wsT(...args);
   const BB = () => window.WsBundleBadge || null;
+  function dispHarness(h) {
+    const B = BB(), s = String(h || "");
+    if (!B || typeof B.displayHarness !== "function") return s;
+    return s.indexOf(" / ") >= 0 ? s.split(" / ").map(B.displayHarness).join(" / ") : B.displayHarness(s);
+  }
   const copy = (value) => JSON.parse(JSON.stringify(value || {}));
   const hasOwn = (obj, key) => Boolean(obj && typeof obj === "object" && Object.prototype.hasOwnProperty.call(obj, key));
   // Literal keys keep every lookup visible to the translation key sweep.
@@ -105,14 +110,15 @@
     const B = BB();
     if (!B || !span) return span;
     const h = String(harness || "");
-    const opts = badge ? { slug: slug, text: badge.text, color: badge.color, harness: h, title: tr("js.hb.bundle.title", slug, h) } : null;
+    const label = dispHarness(h);
+    const opts = badge ? { slug: slug, text: badge.text, color: badge.color, harness: h, title: tr("js.hb.bundle.title", slug, label) } : null;
     if (opts && size) opts.tier = size;
     if (opts && B.apply(span, opts)) {
-      span.setAttribute("aria-label", span.getAttribute("title") || h);
+      span.setAttribute("aria-label", span.getAttribute("title") || label);
     } else {
       B.clear(span);
-      span.setAttribute("title", h);
-      span.setAttribute("aria-label", h);
+      span.setAttribute("title", label);
+      span.setAttribute("aria-label", label);
     }
     return span;
   }
@@ -475,10 +481,10 @@
     if (!slot) return;
     const preview = el("span", "hb sm bm-tier-badge-preview");
     if (!state.badgeEditor) {
-      const h = slot.harness || "";
+      const h = slot.harness || "", label = dispHarness(h);
       preview.setAttribute("data-h", h);
-      preview.setAttribute("title", h);
-      preview.setAttribute("aria-label", h);
+      preview.setAttribute("title", label);
+      preview.setAttribute("aria-label", label);
       if (!state.legacy) decorate(preview, host.S, state.originalName, h, size);
       leadEl.append(preview);
       return;

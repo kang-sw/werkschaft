@@ -636,6 +636,8 @@ func (r *Runner) resolveTierWithBundle(caller AgentCaller, tier string) (harness
 	if raw == "" {
 		return "", "", mapping, bundle, r.tierRefusal(caller, resolver, "tier is required")
 	}
+	// Expand a fresh explicit dotted call before any inference or synthesis.
+	raw = wsconfig.DirectTierToken(raw)
 	size, directLead := wsconfig.ParseDirectLeadTier(raw)
 	if !directLead {
 		if err := wsconfig.RefuseDynamicTierToken(raw); err != nil {
@@ -650,9 +652,6 @@ func (r *Runner) resolveTierWithBundle(caller AgentCaller, tier string) (harness
 		}
 	case dotted:
 		harness, bare = h, wsconfig.NormalizedTier(t)
-		if IsRetiredDirectTierHarness(harness) && bare != "" {
-			return "", "", mapping, bundle, r.tierRefusal(caller, resolver, fmt.Sprintf("tier %q: harness %q is not registered in this daemon", tier, harness))
-		}
 	case wsconfig.NormalizedTier(raw) != "":
 		harness, bare = caller.Harness, wsconfig.NormalizedTier(raw)
 		// A project routing's "bare" map can re-point the size off the caller's

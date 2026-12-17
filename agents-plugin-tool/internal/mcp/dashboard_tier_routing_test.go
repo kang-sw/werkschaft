@@ -455,11 +455,17 @@ func TestDashboardTierRoutingViewHidesRetiredPiButKeepsStoredPi(t *testing.T) {
 	if slices.Contains(view.Harnesses, wsagent.BackendPi) || !slices.Contains(view.Harnesses, wsagent.BackendPiRPC) {
 		t.Fatalf("view harnesses = %v, want no pi and pi-rpc", view.Harnesses)
 	}
+	if n := countHarness(view.Harnesses, wsagent.BackendPiRPC); n != 1 {
+		t.Fatalf("view harnesses = %v, pi-rpc appears %d times, want 1 canonical entry", view.Harnesses, n)
+	}
 	if view.Harness != view.Harnesses[0] || view.Harness == wsagent.BackendPi {
 		t.Fatalf("?harness=pi caller = %q, want first shown harness %q", view.Harness, view.Harnesses[0])
 	}
-	if !slices.Contains(wsagent.TierHarnesses(), wsagent.BackendPi) {
-		t.Fatal("graph validation must still know the stored pi harness")
+	if selectable := wsagent.TierSelectableHarnesses(); slices.Contains(selectable, wsagent.BackendPi) || countHarness(selectable, wsagent.BackendPiRPC) != 1 {
+		t.Fatalf("selectable harnesses = %v, want pi-rpc once and no pi", selectable)
+	}
+	if all := wsagent.TierHarnesses(); !slices.Contains(all, wsagent.BackendPi) || countHarness(all, wsagent.BackendPi) != 1 || countHarness(all, wsagent.BackendPiRPC) != 1 {
+		t.Fatalf("graph harnesses = %v, want stored pi once and canonical pi-rpc once", all)
 	}
 	draft := json.RawMessage(`{"nodes":{"review":{"*":"pi.*"}},"bundles":{"legacy":{"harness":"pi","model":"x/y"}}}`)
 	view, err = dashboardTierRoutingView(rsrc, opts, draft, "pi", nil)
@@ -478,6 +484,16 @@ func TestDashboardTierRoutingViewHidesRetiredPiButKeepsStoredPi(t *testing.T) {
 	if len(view.Bundles) != 1 || view.Bundles[0].Harness != wsagent.BackendPi {
 		t.Fatalf("stored pi bundle = %+v, want preserved harness pi", view.Bundles)
 	}
+}
+
+func countHarness(list []string, want string) int {
+	count := 0
+	for _, harness := range list {
+		if harness == want {
+			count++
+		}
+	}
+	return count
 }
 
 func TestDashboardTierRoutingDescriptions(t *testing.T) {

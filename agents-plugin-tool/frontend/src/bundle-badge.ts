@@ -84,6 +84,18 @@ export function validSize(size: unknown): size is TierSize {
   return size === "small" || size === "medium" || size === "large" || size === "xlarge";
 }
 
+/** Only for visible harness labels. Keep the backend ID on the badge and in drafts. */
+export function displayHarness(harness: string): string {
+  return harness === "pi-rpc" ? "Pi" : harness;
+}
+
+/** Format a concrete tier or wildcard without changing aliases or bundle names. */
+export function displayTierToken(token: string): string {
+  if (!token.startsWith("pi-rpc.")) return token;
+  const size = token.slice("pi-rpc.".length);
+  return size === "*" || validSize(size) ? "pi." + size : token;
+}
+
 function isRecord(obj: unknown): obj is Record<string, unknown> {
   return !!obj && typeof obj === "object" && !Array.isArray(obj);
 }
