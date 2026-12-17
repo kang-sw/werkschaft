@@ -497,16 +497,17 @@
     return d.alias ? d.alias + ": " + reason : reason;
   }
   function lkHostConn(h) {
-    if (!window.WsLockPool || !window.WsLockPool.poolConnection) return null;
+    if (!window.WsLockPool || !window.WsLockPool.poolConnection) {
+      // A source build without the generated pool module still shows wake status.
+      return { state: h.retired ? "retired" : h.status === "connected" || h.status === "online" ? h.status : "disconnected", details: [] };
+    }
     return window.WsLockPool.poolConnection(h, lk.metrics && lk.metrics.hosts || null);
   }
   function lkConnPatch(el, h) {
     if (!el || !h) return;
-    var conn = lkHostConn(h);
-    if (!conn) return;
-    var key = LK_CONN_KEY[conn.state] || "";
+    var conn = lkHostConn(h), key = LK_CONN_KEY[conn.state];
     var label = key ? lkT(key) : "";
-    var detail = (conn.details || []).map(lkConnDetailText).join(" · ");
+    var detail = conn.details.map(lkConnDetailText).join(" · ");
     lkSetText(el, label);
     if (el.title !== detail) el.title = detail;
     lkAttr(el, "aria-label", detail ? (label ? label + " · " + detail : detail) : label);
