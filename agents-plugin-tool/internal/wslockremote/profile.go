@@ -215,13 +215,18 @@ func parseProfiles(raw string, strict bool) (map[string]Profile, error) {
 			switch field {
 			case "host", "user", "port", "identity_file", "remote_root", "keepalive_sec", "default_timeout_sec", "remote_bin_path", "sync_excludes", "os_hint",
 				"sync_driver", "sync_external_cmd", "symlink_policy", "prune_ttl_hours", "prune_max_bytes", "probe_cpu_percent", "probe_cpu_window_sec",
-				"control_transport", "remote_links", "remote_env", "max_cpu_count", "guard_processes", "guard_override_file", "fetch_excludes", "fetch_includes", "prune_gocache_max_bytes", "prune_gocache_protect_hours", "compression",
+				"control_transport", "remote_links", "remote_env", "max_cpu_count", "guard_processes", "guard_process_globs", "guard_override_file", "fetch_excludes", "fetch_includes", "prune_gocache_max_bytes", "prune_gocache_protect_hours", "compression",
 				"prune_min_free_bytes", "warn_free_bytes", "prune_cache_subpaths", "prune_cache_max_bytes":
 				if string(bytes.TrimSpace(value)) == "null" {
 					return nil, fmt.Errorf("profile %q: %s must not be null", name, field)
 				}
 				if field == "remote_links" || field == "remote_env" {
 					if err := rejectNullMapValues(field, value); err != nil {
+						return nil, fmt.Errorf("profile %q: %w", name, err)
+					}
+				}
+				if field == "guard_process_globs" {
+					if _, err := decodeGuardProcessGlobsJSON(value); err != nil {
 						return nil, fmt.Errorf("profile %q: %w", name, err)
 					}
 				}
@@ -374,7 +379,7 @@ func (p Profile) validate() error {
 	if p.MaxCPUCount < 0 {
 		return fmt.Errorf("max_cpu_count must be 0 (unset) or positive")
 	}
-	if err := ValidateGuardProcesses(p.GuardProcesses); err != nil {
+	if err := ValidateProcessGuards(p.GuardProcesses, p.GuardProcessGlobs); err != nil {
 		return err
 	}
 	if err := ValidateGuardOverrideFile(p.GuardOverrideFile); err != nil {

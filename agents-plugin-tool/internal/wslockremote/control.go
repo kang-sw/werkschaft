@@ -286,3 +286,26 @@ type Control struct {
 	PruneCacheSubpaths []string `json:"prune_cache_subpaths,omitempty"`  // start
 	PruneCacheMaxBytes int64    `json:"prune_cache_max_bytes,omitempty"` // start
 }
+
+// UnmarshalJSON keeps unknown fields forward-compatible while rejecting null
+// or non-string guard_process_globs values that encoding/json would otherwise
+// coerce to zero values.
+func (c *Control) UnmarshalJSON(data []byte) error {
+	type controlAlias Control
+	aux := struct {
+		*controlAlias
+		GuardProcessGlobs json.RawMessage `json:"guard_process_globs,omitempty"`
+	}{controlAlias: (*controlAlias)(c)}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	if aux.GuardProcessGlobs == nil {
+		return nil
+	}
+	globs, err := decodeGuardProcessGlobsJSON(aux.GuardProcessGlobs)
+	if err != nil {
+		return err
+	}
+	c.GuardProcessGlobs = globs
+	return nil
+}

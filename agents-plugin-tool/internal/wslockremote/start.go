@@ -144,7 +144,7 @@ func ValidateStart(s *Control) error {
 		}
 		s.RemoteLinks = normalized
 	}
-	if err := ValidateGuardProcesses(s.GuardProcesses); err != nil {
+	if err := ValidateProcessGuards(s.GuardProcesses, s.GuardProcessGlobs); err != nil {
 		return err
 	}
 	if err := ValidateGuardOverrideFile(s.GuardOverrideFile); err != nil {
