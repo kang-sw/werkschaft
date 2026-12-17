@@ -413,7 +413,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-17T00:05:09Z"
+        "touched_at": "2026-12-17T00:05:43Z",
+        "impl": {
+          "branch": "impl/develop/fax-nag-venue"
+        }
       }
     },
     "261215-perf-composer-synchostmention-dom-traversal": {
