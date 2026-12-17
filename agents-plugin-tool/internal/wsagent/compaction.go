@@ -2228,6 +2228,7 @@ func (c *conv) publishCompaction(completed bool) {
 	active := c.compactPending != nil || c.compacting || c.compactCommand
 	flipped := false
 	c.setStatus(func() {
+		c.cmpWillResume = c.compactionWillResume()
 		if c.cmpActive != active {
 			c.cmpActive, flipped = active, true
 			c.cmpGeneration++
