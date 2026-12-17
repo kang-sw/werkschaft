@@ -173,8 +173,18 @@ const [base, controls] = process.argv.slice(2);
       await page.waitForFunction(() => !wbPill.pending && held.section.dataset.th !== held.th);
       if (panel) {
         await page.waitForFunction(() => held.report === '' && !held.frame.isConnected && !document.querySelector('.doc-frame-next'));
+        // data-srcdoc retains the published document even when the host inlines frame assets.
+        const theme = await page.evaluate(() => document.documentElement.dataset.theme || 'dark');
+        const source = await fetch(controls+'?op=source&theme='+theme);
+        assert.equal(source.status, 200);
+        const published = await page.evaluate(html => new DOMParser().parseFromString(html,'text/html')
+          .querySelector('#p1 .doc-frame').getAttribute('data-srcdoc'), await source.text());
+        assert(published, 'the published panel has a framed document');
+        assert.equal(await host.getAttribute('data-srcdoc'), published, 'the replacement frame uses the latest published source');
         const current = await (await host.elementHandle()).contentFrame();
-        assert.equal(await current.locator('.doc-body p').first().textContent(), 'Replacement '+last+'.');
+        const paragraphs = current.locator('.doc-body p');
+        assert.equal(await paragraphs.first().textContent(), 'Replacement '+last+'.');
+        assert.equal(await paragraphs.count(), 16, 'the full sheet survives replacement');
       } else {
         assert((await page.locator('#e1').textContent()).includes('Replacement '+last+'.'));
       }

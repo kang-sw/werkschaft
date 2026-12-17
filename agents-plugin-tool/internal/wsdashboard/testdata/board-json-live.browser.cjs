@@ -190,18 +190,21 @@ function focusedHooks() {
 (async () => {
   const browser = await chromium.launch({headless:true});
   try {
-    const context = await browser.newContext({viewport:{width:1440,height:1000},locale:'en-US',reducedMotion:'reduce'});
-    require('../../wstestutil/js/testwait.cjs').applyDefaultTimeouts(context);
-    const submissions=[];
-    context.on('request', req=>{
-      const path=new URL(req.url()).pathname;
-      if (req.method()==='POST' && /\/(message|steer|steer-all|answer|reply)$/.test(path)) submissions.push(path);
-    });
-    await context.addInitScript(transportProbe, transport);
-    const injections = [];
+    const submissions=[], injections=[];
+    async function boardContext() {
+      const context = await browser.newContext({viewport:{width:1440,height:1000},locale:'en-US',reducedMotion:'reduce'});
+      require('../../wstestutil/js/testwait.cjs').applyDefaultTimeouts(context);
+      context.on('request', req=>{
+        const path=new URL(req.url()).pathname;
+        if (req.method()==='POST' && /\/(message|steer|steer-all|answer|reply)$/.test(path)) submissions.push(path);
+      });
+      await context.addInitScript(transportProbe, transport);
+      await context.route('**/s/**', instrument);
+      return context;
+    }
     // Expose closure state only in this fixture. Scheduling, patching and legacy
     // fallback remain the shipped implementations; wrappers only count calls.
-    await context.route('**/s/**', async route => {
+    async function instrument(route) {
       if (route.request().resourceType() !== 'script') return route.continue();
       const response = await route.fetch();
       let body = await response.text();
@@ -230,7 +233,8 @@ function focusedHooks() {
         (${focusedHooks})();
       ` + marker);
       await route.fulfill({response, body});
-    });
+    }
+    const context = await boardContext();
     const tab = await context.newPage(), errors=[];
     tab.on('pageerror', e=>errors.push(e.message));
     async function open(tab, origin=base) {
@@ -271,6 +275,18 @@ function focusedHooks() {
           entries:section.querySelectorAll('.wb-entry').length};
       });
     }
+    async function closeDraft(tab, frame, kind) {
+      // Escape saves the note and uncovers the conflict actions behind the popup.
+      await frame.evaluate(()=>__identity.input.focus());
+      await tab.keyboard.press('Escape');
+      await frame.waitForFunction(()=>!BoardPopupComposer.shared().isOpen() &&
+        !__jsonTest.state().queued && !__jsonTest.state().retry);
+      assert.deepEqual(await frame.evaluate(()=>{
+        const card=__identity.card;
+        return [document.querySelector('.card.policy')===card, WsBoardNotes.get('item:'+card.dataset.id)?.text,
+          card.querySelector('.wb-csr-conflict')?.dataset.wbCsrConflictKind, __jsonTest.state().pending];
+      }),[true,'unsent IME draft',kind,['alpha']],'closing the editor retains the original card, note and conflict');
+    }
     // A renamed or duplicated listener line must fail here, not as a later
     // timeout or as counters that silently never move.
     async function assertInjected(frame) {
@@ -310,7 +326,9 @@ function focusedHooks() {
     const summary = {};
     async function focusedBoardChecks() {
       await update('reset');
-      const focusTab=await context.newPage();
+      // A new tab alone can restore a prior scenario's saved pick for the same item.
+      const focusContext=await boardContext();
+      const focusTab=await focusContext.newPage();
       focusTab.on('pageerror', e=>errors.push(e.message));
       const batches=[];
       await focusTab.route(/\/board\/topics\?/, async route=>{
@@ -323,7 +341,7 @@ function focusedHooks() {
       await assertInjected(focus);
       await focus.waitForFunction(()=>window.__wsBoardJsonStats?.snapshots===1);
       await drained(focus);
-      const cdp=await context.newCDPSession(focusTab);
+      const cdp=await focusContext.newCDPSession(focusTab);
       // Native composition: Chromium itself raises the events.
       async function compose(text, steps, during) {
         for (const step of steps) await cdp.send('Input.imeSetComposition',{text:step,selectionStart:step.length,selectionEnd:step.length});
@@ -345,6 +363,8 @@ function focusedHooks() {
         window.__boardEditor=popup.getEditorElement();
         window.__noteKey=popup.currentTarget().key;
       });
+      assert.deepEqual(await focus.evaluate(()=>[BoardPopupComposer.shared().getValue(),
+        __boardCard.querySelector('.opt[aria-pressed="true"]')?.dataset.opt]),['',undefined],'no prior answer or note');
       await update('revise-empty');
       await focus.waitForFunction(()=>window.wbPill?.pending===1 && window.__jsonTest.state().pending.includes('alpha'));
       assert.equal(await focus.locator('.wb-csr-conflict').count(),0,'an open empty pen has no draft to resolve');
@@ -580,7 +600,7 @@ function focusedHooks() {
       assert.equal(settled.sweeps.boardIndexes,settled.sweeps.lookupSlices,'the final sweep indexes once per lookup slice');
       assert.equal(settled.sweeps.leakedPasses,0);
       summary.chips={unbounded:sweeps.unbounded,sliced:sweeps.sliced,search:{batches:batches.length,sweepsAtResolve:searched.atResolve.started,final:settled.sweeps}};
-      await focusTab.close();
+      await focusContext.close();
       if (captures) summary.captureBytes=captured;
       console.log('focused '+JSON.stringify(summary));
     }
@@ -675,9 +695,11 @@ function focusedHooks() {
     const noteRetries=await page.evaluate(()=>window.__wsBoardJsonStats.retries);
     await page.evaluate(()=>document.dispatchEvent(new Event('wb:note-change',{bubbles:true})));
     await page.waitForFunction(n=>window.__wsBoardJsonStats.retries>n,noteRetries);
+    await closeDraft(tab,page,'settled');
     const dismissCalls=await page.evaluate(()=>({...window.__jsonTest.calls}));
     await page.locator('.wb-csr-conflict-dismiss').click();
     await page.waitForFunction(()=>!document.querySelector('.wb-csr-conflict') && !window.__jsonTest.state().retry);
+    assert.equal(await page.evaluate(()=>WsBoardNotes.has('item:'+__identity.card.dataset.id)),false,'Discard clears the saved note');
     for(const name of ['bindCapsuleNotes','applySent','syncChips','syncWbUpdateItems']) {
       assert(await page.evaluate(({name,before})=>(window.__jsonTest.calls[name]||0)>(before[name]||0),{name,before:dismissCalls}),name+' reconciles after synchronous dismissal');
     }
@@ -781,9 +803,8 @@ function focusedHooks() {
     assert.equal(await deletion.evaluate(()=>window.BoardPopupComposer.shared().getValue()),'unsent IME draft');
     await deletion.evaluate(()=>{
       window.__identity.input.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));
-      BoardPopupComposer.shared().close('escape');
     });
-    assert.equal(await deletion.evaluate(()=>WsBoardNotes.get('item:'+__identity.card.dataset.id)?.text),'unsent IME draft');
+    await closeDraft(deletionTab,deletion,'deleted');
     await deletion.locator('.wb-csr-conflict-dismiss').click();
     await deletion.waitForFunction(()=>!document.getElementById(window.__identity.card.id));
     assert.equal(await deletion.evaluate(()=>WsBoardNotes.has('item:'+__identity.card.dataset.id)),false);

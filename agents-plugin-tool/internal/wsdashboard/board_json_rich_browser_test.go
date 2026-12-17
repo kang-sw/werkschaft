@@ -70,7 +70,13 @@ func runBoardJSONRichBrowser(t *testing.T, gapRewrite bool) {
 			// Keep e1 (reply or panel) keyed while changing its body and a
 			// sibling in the same publication. Panel versioning is tested separately.
 			revision := st.Seq + 1
-			st.Topics[0].Entries[0].Text = fmt.Sprintf("Replacement %d.", revision)
+			entry := &st.Topics[0].Entries[0]
+			// Preserve the sheet's other paragraphs. Markdown omits <p> for a lone paragraph.
+			_, rest, multi := strings.Cut(entry.Text, "\n\n")
+			entry.Text = fmt.Sprintf("Replacement %d.", revision)
+			if multi {
+				entry.Text += "\n\n" + rest
+			}
 			apply(fmt.Sprintf(`<wb:topic name="alpha"><wb:log>Sibling %d.</wb:log></wb:topic>`, revision))
 		case "metadata":
 			st.Seq++
@@ -175,6 +181,11 @@ func runBoardJSONRichBrowser(t *testing.T, gapRewrite bool) {
 		if r.URL.Query().Get("op") == "source" {
 			mu.Lock()
 			defer mu.Unlock()
+			// The stream pins the request theme on the otherwise unthemed projection.
+			if theme := r.URL.Query().Get("theme"); theme != "" {
+				fmt.Fprint(w, wswhiteboard.ThemeFrames(template.HTML(boardHTML), theme))
+				return
+			}
 			fmt.Fprint(w, boardHTML)
 			return
 		}
