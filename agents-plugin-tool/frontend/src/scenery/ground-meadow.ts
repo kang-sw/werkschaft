@@ -1,4 +1,4 @@
-import { runInitSync, runInitAsync, trackInitResources } from './init-tasks.ts';
+import { runInitSync, runInitAsync, trackInitResources, withInitGeometry } from './init-tasks.ts';
 import type { InitTasks } from './init-tasks.ts';
 import { compileProgramSteps } from './math-utils.ts';
 import type { GroundAdapter, GroundCameraDefaults, GroundLayerToggles, QualityId, SkyCameraState, SkyBaseGroundView } from './types.ts';
@@ -13,6 +13,7 @@ export function createMeadowGroundAsync(gl: WebGL2RenderingContext, options: { q
 }
 function* createMeadowGroundSteps(gl: WebGL2RenderingContext, options: { quality?: QualityId }, tasks: InitTasks = {}): Generator<string, GroundAdapter, void> {
   const resources = trackInitResources(gl), buildGL = resources.gl;
+  const staged = !!tasks.signal;
   let complete = false;
   try {
     const hf = createAlpineHeightfield();
@@ -25,13 +26,23 @@ function* createMeadowGroundSteps(gl: WebGL2RenderingContext, options: { quality
     const lakeProg = yield* compileProgramSteps(buildGL, LAKE_VS, LAKE_FS, 'meadow-lake', tasks.parallelCompile);
     const birdProg = yield* compileProgramSteps(buildGL, BIRDS_VS, BIRDS_FS, 'meadow-birds', tasks.parallelCompile);
 
-    const terrain = yield* buildTerrainMeshSteps(buildGL, hf);
+    const terrain = yield* buildTerrainMeshSteps(buildGL, hf, staged);
     yield 'meadow terrain mesh';
-    const lake = buildLakeMesh(buildGL, terrain.skyline);
-    const birds = buildBirdFlock(buildGL, 28);
-    const mainTpl = buildBladeTemplate(buildGL, 3);
-    const accentTpl = buildBladeTemplate(buildGL, 1);
-    const ribbonTpl = buildMeadowRibbonTemplate(buildGL);
+    const { lake, birds, mainTpl, accentTpl, ribbonTpl } = withInitGeometry(buildGL, staged, () => {
+      const lake = buildLakeMesh(buildGL, terrain.skyline);
+      const birds = buildBirdFlock(buildGL, 28);
+      // Both meshes leave the default VAO bound. Templates upload indices
+      // through that VAO, whose element binding survives a VAO switch.
+      const element = staged ? gl.getParameter(gl.ELEMENT_ARRAY_BUFFER_BINDING) : null;
+      try {
+        const mainTpl = buildBladeTemplate(buildGL, 3);
+        const accentTpl = buildBladeTemplate(buildGL, 1);
+        const ribbonTpl = buildMeadowRibbonTemplate(buildGL);
+        return { lake, birds, mainTpl, accentTpl, ribbonTpl };
+      } finally {
+        if (staged && !gl.isContextLost()) gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, element);
+      }
+    });
     yield 'meadow lake birds templates';
 
     let currentQuality: QualityId | null = null;
@@ -64,10 +75,13 @@ function* createMeadowGroundSteps(gl: WebGL2RenderingContext, options: { quality
     }
 
     const quality = options.quality || 'balanced';
-    currentQuality = GRASS_COUNTS[quality] ? quality : 'balanced';
-    grass = buildGrassInstances(buildGL, hf, GRASS_COUNTS[currentQuality], mainTpl, accentTpl);
+    const initialQuality = GRASS_COUNTS[quality] ? quality : 'balanced';
+    currentQuality = initialQuality;
+    grass = withInitGeometry(buildGL, staged, () =>
+      buildGrassInstances(buildGL, hf, GRASS_COUNTS[initialQuality], mainTpl, accentTpl));
     yield 'meadow grass instances';
-    ribbons = buildRibbonInstances(buildGL, hf, RIBBON_COUNTS[currentQuality], ribbonTpl);
+    ribbons = withInitGeometry(buildGL, staged, () =>
+      buildRibbonInstances(buildGL, hf, RIBBON_COUNTS[initialQuality], ribbonTpl));
     yield 'meadow ribbon instances';
 
     function getCameraDefaults(): GroundCameraDefaults {
