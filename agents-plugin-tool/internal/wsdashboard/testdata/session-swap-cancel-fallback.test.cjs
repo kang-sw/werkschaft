@@ -354,16 +354,57 @@ for (const count of [1, 2]) {
 
 test('live interrupt defers the second message without splitting its four file refs', async () => {
   const state = storage(), [first, second] = interruptedPair();
-  const { c, notices, interrupt } = await interruptPage(state);
+  first.held.sentAt = 100; first.held.chips = [{ id: '7', note: 'a' }];
+  second.held.sentAt = 200; second.held.chips = [{ id: '7', note: 'b' }];
+  const { c, notices, interrupt } = await interruptPage(state), secondKey = localCancelKey(binaryRow, second.held.id);
   assert.deepEqual(await interrupt([first, second]), []);
   await waitUntil('first message committed to the active draft', () =>
     !state.local.has(localCancelKey(binaryRow, first.held.id)) && !c.retiringCancelReceipts && !c.draftWrite);
   checkBinaryDraft(c, first);
+  assert.equal(c.chips['7'].note, 'a');
   assert.deepEqual(notices, [{ args: ['js.interrupt.partial', 1, 2], refs: first.refs }]);
   assert.deepEqual([...c.pendingCancelRestores.get(binaryRow).keys()], [second.held.id]);
-  const saved = JSON.parse(state.local.get(localCancelKey(binaryRow, second.held.id)));
+  const saved = JSON.parse(state.local.get(secondKey));
   assert.equal(saved.id, second.held.id);
   assert.equal(saved.text, second.held.text);
+  assert.equal(saved.chips[0].note, 'b');
+  const four = { ...first, refs: first.refs.slice(0, 4) };
+  c.ctext.value = c.ctext.value.replace(' [File #5]', '');
+  c.syncBinFileMarkers();
+  assert.equal(await c.saveDraft(), true);
+  await c.flushCancelRestores();
+  checkBinaryDraft(c, four);
+  assert.equal(c.chips['7'].note, 'a');
+  assert.equal(notices.length, 1);
+  assert.ok(state.local.has(secondKey));
+  const cold = await interruptPage(state), p = cold.c;
+  checkBinaryDraft(p, four);
+  assert.equal(p.chips['7'].note, 'a');
+  assert.deepEqual(cold.notices, []);
+  assert.equal(JSON.parse(state.local.get(secondKey)).chips[0].note, 'b');
+  p.ctext.value = '';
+  p.syncBinFileMarkers();
+  assert.equal(await p.saveDraft(), true);
+  await p.flushCancelRestores();
+  assert.ok(!p.ctext.value);
+  assert.equal(p.chips['7'].note, 'a');
+  assert.ok(p.pendingCancelRestores.get(binaryRow).size);
+  p.chips = {};
+  p.chipOrder = [];
+  assert.equal(await p.saveDraft(), true);
+  await waitUntil('second restored', () =>
+    !state.local.has(secondKey) && !p.retiringCancelReceipts && !p.draftWrite);
+  checkBinaryDraft(p, second);
+  assert.equal(p.chips['7'].note, 'b');
+  assert.deepEqual(cold.notices, [{ args: ['js.interrupt.restored'], refs: second.refs }]);
+  assert.ok(!p.pendingCancelRestores.has(binaryRow));
+  const left = p.draftStore.load(binaryRow);
+  assert.ok(!left.cancelDeferred && !left.cancelReceipts);
+  const q = await interruptPage(storage());
+  q.c.ctext.value = 'user prose';
+  assert.deepEqual(await q.interrupt([first]), [{ args: ['js.interrupt.restored'], refs: first.refs }]);
+  assert.equal(q.c.ctext.value.split('\n\n').pop(), 'user prose');
+  assert.deepEqual(binaryRefs(q.c), first.refs);
 });
 
 test('live interrupt only announces the applied prefix and keeps the protected remainder intact', async () => {
