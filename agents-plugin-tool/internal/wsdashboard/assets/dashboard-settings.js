@@ -1204,12 +1204,24 @@ var wsSettingsChoiceLabels = {
       });
     }
     if (account) {
+      var onAccountChanged = function (event) {
+        account.refreshStatus();
+        var detail = event && event.detail;
+        if (detail && Array.isArray(detail.disabled_harnesses)) {
+          if (typeof account.applyDisabledHarnesses === "function") account.applyDisabledHarnesses(detail.disabled_harnesses);
+          if (snapshot && Array.isArray(snapshot.entries)) {
+            var policyEntry = snapshot.entries.find(function (item) { return item && item.key === "agent.disabled_harnesses"; });
+            if (policyEntry) policyEntry.value = detail.disabled_harnesses.join(",");
+            renderCounts();
+          }
+        }
+      };
       account.refreshStatus();
       window.parent.document.addEventListener("ws-openai-consent", account.refreshStatus);
-      window.parent.document.addEventListener("ws-account-changed", account.refreshStatus);
+      window.parent.document.addEventListener("ws-account-changed", onAccountChanged);
       window.addEventListener("pagehide", function () {
         window.parent.document.removeEventListener("ws-openai-consent", account.refreshStatus);
-        window.parent.document.removeEventListener("ws-account-changed", account.refreshStatus);
+        window.parent.document.removeEventListener("ws-account-changed", onAccountChanged);
         if (typeof account.destroy === "function") account.destroy();
         if (voice && typeof voice.destroy === "function") voice.destroy();
       });
