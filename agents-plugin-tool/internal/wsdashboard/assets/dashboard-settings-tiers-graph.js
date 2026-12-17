@@ -29,7 +29,8 @@
   function pinLabel(pin, fallback) {
     const pins = window.WsTierPins;
     if (pin && pins && typeof pins.label === "function") {
-      const value = pins.label(pin.harness ? Object.assign({}, pin, { harness: dispHarness(pin.harness) }) : pin);
+      const displayPin = pin.harness === "pi-rpc" ? Object.assign({}, pin, { harness: dispHarness(pin.harness) }) : pin;
+      const value = pins.label(displayPin);
       if (value) return value;
     }
     return fallback || "";
@@ -553,5 +554,5 @@
     return banner;
   }
 
-  window.WsTierGraph = { roleTitle: roleTitle, bareOptions: bareOptions, destLabel: destLabel, dynamicRouteText: dynamicRouteText, directTargetText: directTargetText, resolvedSummary: resolvedSummary, roleDescription: roleDescription, text: text, el: el, btn: btn, svgEl: svgEl, graph: graph, bareCard: bareCard, drawWires: drawWires, applyFocus: applyFocus, routeChips: routeChips, pinDisplay: pinDisplay, unsupportedBanner: unsupportedBanner };
+  window.WsTierGraph = { roleTitle: roleTitle, bareOptions: bareOptions, destLabel: destLabel, dynamicRouteText: dynamicRouteText, directTargetText: directTargetText, resolvedSummary: resolvedSummary, roleDescription: roleDescription, text: text, el: el, btn: btn, svgEl: svgEl, graph: graph, bareCard: bareCard, drawWires: drawWires, applyFocus: applyFocus, routeChips: routeChips, pinDisplay: pinDisplay, pinLabel: pinLabel, dispHarness: dispHarness, dispToken: dispToken, unsupportedBanner: unsupportedBanner };
 })();

@@ -10,18 +10,13 @@
   const Ops = window.WsTierBundleOps;
   const TB = window.WsTierBadges;
   const tr = (...args) => window.wsT(...args);
-  const el = G.el, btn = G.btn;
+  const el = G.el, btn = G.btn, dispHarness = G.dispHarness;
   const RETIRED = "pi";
 
   function option(value, text) {
     const node = el("option", "", text);
     node.value = value;
     return node;
-  }
-
-  function dispHarness(h) {
-    const B = window.WsBundleBadge, s = String(h || "");
-    return B && typeof B.displayHarness === "function" ? B.displayHarness(s) : s;
   }
 
   function retiredLabel() {

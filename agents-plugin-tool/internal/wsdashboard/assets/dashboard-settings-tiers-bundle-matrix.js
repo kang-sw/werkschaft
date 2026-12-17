@@ -7,12 +7,7 @@
   const M = window.WsTierModel;
   const G = window.WsTierGraph;
   const tr = (...args) => window.wsT(...args);
-  const el = G.el, btn = G.btn;
-
-  function dispHarness(h) {
-    const B = window.WsBundleBadge, s = String(h || "");
-    return B && typeof B.displayHarness === "function" ? B.displayHarness(s) : s;
-  }
+  const el = G.el, btn = G.btn, dispHarness = G.dispHarness;
 
   // A Global badge stored for the bundle (flat lookup by name, or per-tier
   // slot override when size is passed) paints the same span; data-h keeps

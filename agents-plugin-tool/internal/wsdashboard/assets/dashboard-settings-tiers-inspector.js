@@ -15,7 +15,7 @@
   const TB = window.WsTierBadges;
   const tr = (...args) => window.wsT(...args);
   const say = (key, fallback, ...args) => G.text(key, fallback, ...args);
-  const el = G.el, btn = G.btn;
+  const el = G.el, btn = G.btn, dispHarness = G.dispHarness, dispToken = G.dispToken, pinLabel = G.pinLabel;
   const RETIRED = "pi";
   const SCOPE_HINT_ID = "tr-concrete-scope-hint";
   // Set while a panel is replaced by its own newer rendering, when losing focus
@@ -45,19 +45,6 @@
   }
   // ctl names a control "<group>:<part>" so focus finds it again after a rebuild.
   function ctl(node, key) { node.dataset.inspCtl = key; return node; }
-  function dispHarness(h) {
-    const B = window.WsBundleBadge, s = String(h || "");
-    return B && typeof B.displayHarness === "function" ? B.displayHarness(s) : s;
-  }
-  function dispToken(t) {
-    const B = window.WsBundleBadge, s = String(t || "");
-    return B && typeof B.displayTierToken === "function" ? B.displayTierToken(s) : s;
-  }
-  function pinLabel(slot) {
-    const pins = window.WsTierPins;
-    if (!pins || !slot) return "";
-    return pins.label(slot.harness ? Object.assign({}, slot, { harness: dispHarness(slot.harness) }) : slot);
-  }
   function retiredLabel() { return RETIRED + " (" + tr("js.settings.tier_routing.retired_pi") + ")"; }
   function slug(host, name) {
     const view = host.S.view, pins = window.WsTierPins;
@@ -119,8 +106,9 @@
     }
     function clear(next) {
       const fallback = (node.defaults && node.defaults[selector]) || "";
+      const fallbackLabel = dispToken(fallback);
       const label = primary || !hasDefault(node, selector)
-        ? tr("js.settings.tier_routing.edit.pointer", pointerLabel(node, selector), fallback || tr("js.settings.tier_routing.caller.title"))
+        ? tr("js.settings.tier_routing.edit.pointer", pointerLabel(node, selector), fallbackLabel || tr("js.settings.tier_routing.caller.title"))
         : tr("js.settings.tier_routing.edit.follow", pointerLabel(node, selector));
       host.edit(label, function (r) {
         M.clearSel(r, node.name, selector);
