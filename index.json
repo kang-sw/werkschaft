@@ -492,7 +492,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-17T05:02:19Z"
+        "touched_at": "2026-12-17T05:02:34Z",
+        "impl": {
+          "branch": "impl/develop/tamer-herbs-flirt"
+        }
       }
     },
     "261217-bug-locks-idle-telemetry-status-and-hello-identity": {
