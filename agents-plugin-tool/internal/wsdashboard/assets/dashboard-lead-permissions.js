@@ -39,30 +39,61 @@
   function leadErr(status, text) { return text || (status ? "HTTP " + status : wsT("js.post.unreachable")); }
   // Keep pending and recently closed IDs across keyed replacements. Bound
   // suppression in long-lived shells and forget a successful reopen.
-  var subagentClosing = Object.create(null), recentRailClosed = new Set();
+  var subagentClosing = Object.create(null), recentRailClosed = new Map();
+  var preCloseRows = new WeakSet();
   function clearRailClosed(id) {
     recentRailClosed.delete(id);
     if (subagentClosing[id] === "closed") delete subagentClosing[id];
   }
-  function markChildCloseButton(el) {
-    var closed = wsT("js.subagent.closed");
-    el.disabled = true;
-    el.title = closed;
-    el.setAttribute("aria-label", closed);
+  // A changed region can reuse the target row when a different session
+  // changes. Neither that row nor a local redraw proves a reopen.
+  function reconcileRailClosed(rows, coldHash) {
+    if (!recentRailClosed.size) return;
+    var reopened = new Set();
+    rows.forEach(function (row) {
+      var id = row.getAttribute("data-rid");
+      if (!recentRailClosed.has(id) || (coldHash && recentRailClosed.get(id) === coldHash) || preCloseRows.has(row)) return;
+      var section = WsRail.rowSection(row);
+      if (section === "active" || section === "arch") {
+        clearRailClosed(id);
+        reopened.add(id);
+      }
+    });
+    if (!reopened.size) return;
+    document.querySelectorAll("[data-subagent-closed], [data-child-close]").forEach(function (el) {
+      if (!reopened.has(el.getAttribute("data-reply-id"))) return;
+      el.removeAttribute("data-subagent-closed");
+      if (el.hasAttribute("data-child-close")) markChildCloseButton(el, true);
+    });
+    document.dispatchEvent(new CustomEvent("ws:subagent-reopened"));
+  }
+  if (typeof document !== "undefined") document.addEventListener("ws:rail-close-rows", function (e) {
+    reconcileRailClosed(e.detail.rows, e.detail.coldHash);
+  });
+  function markChildCloseButton(el, reopened) {
+    var label = wsT(reopened ? "js.subagent.close" : "js.subagent.closed");
+    el.disabled = !reopened;
+    el.title = label;
+    el.setAttribute("aria-label", label);
     var lbl = el.querySelector && el.querySelector(".tph-close-lbl");
-    if (lbl) lbl.textContent = closed;
-    else el.textContent = closed;
+    if (lbl) lbl.textContent = label;
+    else el.textContent = label;
   }
   function markRailClosed(ids) {
     var closed = new Set(ids);
+    var rail = framed ? shParentDoc().getElementById("r-rail") : region("rail");
+    var hash = rail && rail.getAttribute("data-h");
+    if (rail) rail.querySelectorAll(".rs[data-rid]").forEach(function (row) {
+      if (closed.has(row.getAttribute("data-rid"))) preCloseRows.add(row);
+    });
     document.querySelectorAll("[data-reply-id]").forEach(function (el) {
       if (!closed.has(el.getAttribute("data-reply-id"))) return;
       el.setAttribute("data-subagent-closed", "1");
       if (el.hasAttribute("data-child-close")) markChildCloseButton(el);
     });
     closed.forEach(function (id) {
-      if (recentRailClosed.size >= 1024) clearRailClosed(recentRailClosed.values().next().value);
-      recentRailClosed.add(id);
+      if (recentRailClosed.size >= 1024) clearRailClosed(recentRailClosed.keys().next().value);
+      recentRailClosed.set(id, hash);
       subagentClosing[id] = "closed";
       document.dispatchEvent(new CustomEvent("ws:subagent-closed", { detail: { replyId: id } }));
     });

@@ -7,6 +7,9 @@ const start = src.indexOf('  var subagentClosing = Object.create(null)');
 const end = src.indexOf('  // leadChoices reads', start);
 assert(start >= 0 && end > start, 'shared close coordinator is present');
 const coordinatorSrc = src.slice(start, end);
+const railSrc = readAssetSource('wsdashboard', 'dashboard-rail.js');
+const swapSrc = railSrc.match(/  var railCloseHash = [\s\S]*?\n  }\n/);
+assert.ok(swapSrc, 'rail close reconciliation is present');
 
 function matchesSimple(el, part) {
   if (!el || el.nodeType !== 1) return false;
@@ -375,6 +378,73 @@ test('markClosed updates buttons, suppresses duplicate closes, emits events and 
   h.code.subagentClose('kid', 'Child', 'idle', trigger);
   await settled();
   assert.equal(h.requests.length, 2, 'reopened child can close again');
+});
+
+test('streamed reopen clears the closing document only for a fresh live or archived row', async () => {
+  const shell = setup(), frame = setup();
+  shell.ctx.shell = true;
+  shell.ctx.shOn = { el: { contentDocument: frame.doc } };
+  frame.ctx.framed = true;
+  frame.state.otherDoc = shell.doc;
+  const rail = shell.railEl;
+  rail.id = 'r-rail';
+  rail.setAttribute('data-h', 'live');
+  shell.ctx.streamBaselines = { rail: { hash: 'live' } };
+  vm.runInContext(swapSrc[0], shell.ctx);
+  for (const h of [shell, frame]) {
+    vm.runInNewContext(readAssetSource('wsdashboard', 'rail.js'), { window: h.window });
+    h.ctx.WsRail = h.window.WsRail;
+  }
+  function row(id, classes) {
+    const el = rail.appendChild(makeEl('div', 'rs ' + classes));
+    el.setAttribute('data-rid', id);
+    return el;
+  }
+  function swap(hash, streamed = hash) {
+    rail.setAttribute('data-h', hash);
+    shell.ctx.streamBaselines.rail.hash = streamed;
+    shell.ctx.railCloseRows(rail, rail.querySelectorAll('.rs'));
+  }
+
+  const old = row('kid', 'hosted-row');
+  const button = frame.doc.body.appendChild(makeEl('button', 'child-close'));
+  button.setAttribute('data-reply-id', 'kid');
+  button.setAttribute('data-child-close', '');
+  await frame.code.requestRailClose('kid', button);
+  frame.code.markClosed(['kid', 'other']);
+  frame.requests[0].hooks.refresh();
+  assert.equal(shell.state.connectCalls, 1);
+  swap('unrelated');
+  assert.equal(frame.ctx.subagentClosing.kid, 'closed', 'unchanged pre-close row survives a keyed update');
+  old.remove();
+  const replacement = row('kid', 'hosted-row');
+  swap('unrelated');
+  swap('stale', 'newer');
+  await frame.code.requestRailClose('kid', button);
+  assert.equal(frame.requests.length, 1, 'redraw and stale DOM cannot release suppression');
+  replacement.remove();
+  const ended = row('kid', 'ended stopped');
+  swap('ended');
+  assert.equal(frame.ctx.subagentClosing.kid, 'closed');
+  assert.equal(button.disabled, true);
+
+  ended.remove();
+  row('kid', 'stopped hosted-row');
+  swap('live');
+  assert.equal(frame.ctx.subagentClosing.kid, undefined, 'asleep session is open even without a process');
+  assert.equal(frame.ctx.subagentClosing.other, 'closed', 'missing row is inconclusive');
+  assert.equal(button.disabled, false);
+  assert.equal(button.title, 'js.subagent.close');
+  assert.equal(button.hasAttribute('data-subagent-closed'), false);
+  await frame.code.requestRailClose('kid', button);
+  assert.equal(frame.requests.length, 2);
+
+  // Archive sources may be restored lazily after the streamed swap.
+  const archived = row('other', 'ended stopped archived hosted-row');
+  shell.ctx.railCloseRows(rail, [archived], true);
+  assert.equal(frame.ctx.subagentClosing.other, 'closed', 'old fold hash is inconclusive');
+  swap('archive');
+  assert.equal(frame.ctx.subagentClosing.other, undefined);
 });
 
 test('completion cleanup syncs the viewed session, menu and row fetch after the bridge settles', async () => {

@@ -73,7 +73,10 @@
       var ar = a && list.contains(a) && a.closest ? a.closest(".rs") : null;
       for (var i = 0; ar && i < RAIL_FOCUS.length; i++) if (a.matches(RAIL_FOCUS[i])) keep = { rid: ar.getAttribute("data-rid") || "", sel: RAIL_FOCUS[i] };
       P.rows = [];
-      (src ? q(".rs", src) : []).forEach(function (r) {
+      var rows = src ? q(".rs", src) : [];
+      // Cold archive rows materialize only when their popup opens.
+      if (P.k === "arch" && rows.length) railCloseRows(region("rail"), rows, true);
+      rows.forEach(function (r) {
         var c = r.cloneNode(true), hb = r.querySelector(".hb[data-h]");
         if (P.k === "arch") {
           var name = railName(r);

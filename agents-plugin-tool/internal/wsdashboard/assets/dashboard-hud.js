@@ -643,6 +643,7 @@
       var rid = close.getAttribute("data-reply-id");
       if (rid && hudCanControl()) subagentClose(rid, close.getAttribute("data-label"), close.getAttribute("data-state"), close);
     });
+    doc.addEventListener("ws:subagent-reopened", function () { agProject(); });
     doc.addEventListener("ws:subagent-closed", function (e) {
       var rid = e.detail && e.detail.replyId;
       q(".hud-close", rootsEl).forEach(function (el) {

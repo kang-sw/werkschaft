@@ -280,7 +280,7 @@ async function drag(page, fromId, targetFn, { grip = false, inspect = null, diag
       await preview(page, plans[id]);
       assert.equal(calls.at(-1), id + '/close-preview');
       await dialog.locator('.danger').click();
-      await page.locator('#wstoasts .wstoast', { hasText: 'Completed permanent close for ' + label }).waitFor();
+      await page.locator('#wstoasts .wstoast:first-child', { hasText: 'Completed permanent close for ' + label }).waitFor();
       assert.deepEqual(calls.slice(-2), [id + '/close', id + '/close-outcome']);
       await waitUntil(id + ' moved to Deleted', async () => (await where(page, id)) === 'del');
     }
@@ -368,6 +368,17 @@ async function drag(page, fromId, targetFn, { grip = false, inspect = null, diag
     assert.equal(await page.locator(row('delreopen') + ' .drgrip').getAttribute('data-proc'), null, 'reopened delreopen has no live process');
     assert.equal(page.url(), base + '/', 'Deleted -> Active restore never navigates to /s/<id>');
 
+    // This page did not initiate the reopen through its own controls.
+    // The streamed asleep row must accept both lifecycle actions again.
+    await foldDrop('delreopen', 'arch', 'Del Reopen');
+    await waitUntil('reopened lead accepts Archive', async () => (await where(page, 'delreopen')) === 'arch');
+    await life(page, 'delreopen', 'unhide');
+    await waitUntil('reopened lead restored after Archive', async () => (await where(page, 'delreopen')) === 'live');
+    await closeDrop('delreopen');
+    assert.deepEqual(calls.slice(-3), ['delreopen/close-preview', 'delreopen/close', 'delreopen/close-outcome']);
+    await life(page, 'delreopen', 'reopen', { hidden: false });
+    await waitUntil('delreopen restored after second close', async () => (await where(page, 'delreopen')) === 'live');
+
     // A live process still archives immediately. Background work and
     // descendants are disclosed in the same dialog as an idle leaf.
     await foldDrop('procrow', 'arch', 'Live Proc');
@@ -382,7 +393,7 @@ async function drag(page, fromId, targetFn, { grip = false, inspect = null, diag
     assert.equal(calls.at(-1), 'bgrow/close-preview');
 
     await closeDrop('kidsrow');
-    assert.deepEqual(calls.filter(c => c.endsWith('/close')), ['peer2/close', 'delreopen/close', 'kidsrow/close']);
+    assert.deepEqual(calls.filter(c => c.endsWith('/close')), ['peer2/close', 'delreopen/close', 'delreopen/close', 'kidsrow/close']);
 
     // 7. The archived popup never shows as an inline list and the live row
     // still lands on the fold button (no inline list drop target remains);

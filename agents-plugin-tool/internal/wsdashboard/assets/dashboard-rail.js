@@ -197,6 +197,17 @@
       restoreRailTop($("rlist"), target);
     });
   }
+  // Only streamed swaps change data-h. Client-side moves, folds and
+  // permission redraws also call railMarks, but cannot establish a reopen.
+  var railCloseHash = region("rail")?.getAttribute("data-h");
+  function railCloseRows(r, rows, cold) {
+    var hash = r.getAttribute("data-h");
+    if (!hash || (!cold && hash === railCloseHash) || streamBaselines.rail?.hash !== hash) return;
+    if (!cold) railCloseHash = hash;
+    reconcileRailClosed(rows, cold && hash);
+    var frame = shell && shOn && shOn.el.contentDocument;
+    if (frame) frame.dispatchEvent(new CustomEvent("ws:rail-close-rows", { detail: { rows: rows, coldHash: cold && hash } }));
+  }
   // railMarks applies the page's marks to the rail as rendered: after
   // load and after every rail swap.
   function railMarks() {
@@ -204,7 +215,9 @@
     if (!r || !WsRail) return;
     WsRail.marks(r, railSets, rid);
     if (typeof applyRailRemoteMarks === "function") applyRailRemoteMarks();
-    railAttention.mark(q(".rs", r), rid, wsT("js.rail.attention"));
+    var rows = q(".rs", r);
+    railCloseRows(r, rows);
+    railAttention.mark(rows, rid, wsT("js.rail.attention"));
     window.WsLabelFolders?.project(r, rid);
     WsRail.wtRollup(r);
     var selectedPath = location.pathname.indexOf("/w/") === 0 ? decodeURIComponent(location.pathname.slice(3)) : "";
