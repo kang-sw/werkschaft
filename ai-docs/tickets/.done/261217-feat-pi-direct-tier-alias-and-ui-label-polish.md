@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: e06310e7e75ae23f
 sage-review-completeness-reviewed: e06310e7e75ae23f
+completed: 2026-12-18
 ---
 
 # Direct `pi.<size>` Call Alias (`pi-rpc` Mapping) and User-Facing Tier Router / Tooltip `Pi` Polish
@@ -122,3 +123,20 @@ In parallel, six JavaScript files in the Tier Routing settings UI and compact co
   - Presentation-only formatters preserve arbitrary aliases/bundles, retired labels, underlying canonical values/data/drafts, and DOM wire values across all six JS sites.
   - `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` pass.
 - Fast frontend checks (`node frontend/build.mjs --install`, `npm run --prefix frontend verify`, `python scripts/generate-package-assets.py`, targeted tier-routing/composer/inspector unit or browser repro test if applicable) confirming `Pi` tooltips and `pi.*` Tier Router display labels across all six JS surfaces (including inspector and expanded graph sites) with canonical `pi-rpc.*` payload submission and preserved retired labels/arbitrary names.
+
+### Result (b2515c0724) - 2026-12-18
+
+Fresh explicit `pi.<size>` and harness `pi` inputs now select active `pi-rpc`. Spawn requests and fresh selector writes use canonical values. Mini remains small-only. Stored routes, aliases and bundles still redirect legacy `pi` to Werk, stored classifier and companion selectors retain static or auto fallback, and the mini holder guard remains intact. No stored settings are migrated. T0 covers persistence and schema compatibility. The explicit bare harness invocation now selects active Pi.
+
+The six Tier Router and compact composer assets use `WsBundleBadge` for visible `Pi` and `pi.*` labels and preserve canonical DOM values, drafts and saved payloads. Project bare selectors offer active Pi for new targets and retain only the current legacy pointer with a localized retired-to-Werk prefix. The MCP manual now describes the explicit alias and legacy selection rules.
+
+**Lead review** covered correctness, fit, tests and performance in both rounds.
+
+- R1 full review of `f30adeeaa558feaa11b5a7cb9ac2d0affdb1ffda..6afd6ca6ef6e0957b1d4fa90362ed947889b41d2` found an ambiguous project bare selector (PI-R1-01, Important) and three minor reuse issues. Findings are in `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@5efbde3a/review-paths/872b4fbc-01-findings.md`.
+- R2 targeted full review of `6afd6ca6ef6e0957b1d4fa90362ed947889b41d2..b2515c0724147e5b67afc3b3a71bb6f2f020744d` cleared PI-R1-01 (distinct legacy options and mixed English/Korean save regression), PI-R1-M1 (shared companion body selector key), PI-R1-M2 (isolated composer fixture reuse) and PI-R1-M3 (shared tier sizes). No findings or deferrals remain. Findings are in `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@5efbde3a/review-paths/b303ac83-01-findings.md`.
+
+**Verification** on the repaired implementation passed with zero warnings.
+
+- Targeted untagged Go tests passed across six packages (465 top-level tests), including `TestTestwaitRatchet` and `TestWindowsTestStaticGuards`. All 23 tests in `./internal/frontendcontract/...` passed, including `TestJSTestwaitRatchet`.
+- `node frontend/build.mjs --install` built 90 bundles. `python3 scripts/generate-package-assets.py` and `--check` passed without tracked asset drift. `npm run --prefix frontend verify` passed typechecking and 6,961 tests. Its Node runner disables three optional Chromium checks. All 217 focused Node tests passed.
+- Chromium passed `TestTierRoutingUIBrowser`, `TestTierRoutingScopeBrowser`, `TestTierRoutingBadgesBrowser` and `TestBundleBadgeSurfacesBrowser` with no skips. The badge test waits for the scheduled drag marker removal before checking the exact order. `git diff --check` passed.
