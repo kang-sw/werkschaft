@@ -557,11 +557,11 @@ func (d *Daemon) Close() {
 			runFlush(d.beforeUnlock)
 		}
 		flushWG.Wait()
-		// Flush any final werk per-model usage deltas emitted while agents were
-		// closing before shutting down SQLite.
+		// Seal usage admission and flush final token/cost and werk deltas
+		// emitted while agents were closing before shutting down SQLite.
 		if d.planUsage != nil {
-			if err := d.planUsage.flushWerkUsage(context.Background()); err != nil {
-				fmt.Fprintf(d.log, "dashboard: flush werk usage: %v\n", err)
+			if err := d.planUsage.finishClose(context.Background()); err != nil {
+				fmt.Fprintf(d.log, "dashboard: finish usage close: %v\n", err)
 			}
 		}
 		flushMS := time.Since(phaseStart).Milliseconds()
