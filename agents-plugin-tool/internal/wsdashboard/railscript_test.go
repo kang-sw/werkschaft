@@ -984,6 +984,7 @@ var i18n = {
     "js.rail.moved.after": "moved after",
     "js.rail.moved.under": "moved under",
     "js.rail.moved.top": "moved top",
+    "js.rail.drag.editing": "Finish editing the label before dragging a session.",
     "js.post.unreachable": "Server unreachable"
   },
   ko: {
@@ -999,6 +1000,7 @@ var i18n = {
     "js.rail.moved.after": "뒤로 이동",
     "js.rail.moved.under": "하위로 이동",
     "js.rail.moved.top": "상위로 이동",
+    "js.rail.drag.editing": "세션을 드래그하기 전에 라벨 편집을 끝내세요.",
     "js.post.unreachable": "서버에 연결할 수 없음"
   }
 };
@@ -1018,6 +1020,7 @@ function kidFold() {}
 
 var railEl = mk("div", "rail");
 function region(name) { return name === "rail" ? railEl : null; }
+function railEditing() { return !!(railEl && railEl.querySelector(".drinp")); }
 
 function makeRow(id, opts) {
   opts = opts || {};
@@ -1226,6 +1229,24 @@ function topOrder(g) {
   await Promise.resolve();
   check("keyboard-focused promote commits exact move op", posts[posts.length - 1].body, { op: "move", rid: "f2", before: "f1" });
   check("keyboard-focused promote moves f2 to slot 0", topOrder(g3), ["f2", "f1", "f3"]);
+
+  // 7. Inline rail editing blocks railMove with localized feedback and no post.
+  var editInp = mk("input", "drinp");
+  railEl.appendChild(editInp);
+  toasts = [];
+  said = [];
+  var postsBeforeEdit = posts.length;
+  lang = "en";
+  P.open("f3", f3);
+  findPromote().click();
+  await Promise.resolve();
+  check("railEditing blocks promote without posting or reordering", [posts.length, topOrder(g3), toasts, said], [
+    postsBeforeEdit,
+    ["f2", "f1", "f3"],
+    ["Finish editing the label before dragging a session."],
+    ["Finish editing the label before dragging a session."]
+  ]);
+  editInp.remove();
 
   if (bad.length) console.log(bad.join("\n"));
 })().catch(function (e) { console.log("UNCAUGHT: " + (e && e.stack || e)); });
