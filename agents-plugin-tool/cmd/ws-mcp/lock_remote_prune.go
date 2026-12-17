@@ -19,6 +19,7 @@ import (
 type remotePruneOptions struct {
 	Root, LockRoot    string
 	GuardProcesses    []string
+	GuardProcessGlobs []string
 	GuardOverrideFile string
 	Guard             remoteGuardDeps
 	TTLHours          int

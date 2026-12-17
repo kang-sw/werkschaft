@@ -37,6 +37,8 @@ const (
 	FeatureMaxCPU = "max_cpu_count"
 	// FeatureGuard: worker enforces Control.GuardProcesses / GuardOverrideFile.
 	FeatureGuard = "guard_processes"
+	// FeatureGuardWildcards adds opt-in process globs alongside literal guards.
+	FeatureGuardWildcards = "guard_wildcards"
 	// FeatureFetchFilter: serveTarPull honors ControlOpen Excludes and Includes.
 	FeatureFetchFilter = "fetch_filter"
 	// FeatureTransferZstd: tar_pull honors ControlOpen Codec/CodecLevel and
@@ -237,6 +239,7 @@ type Control struct {
 	RemoteLinks       map[string]string `json:"remote_links,omitempty"`        // start; gated by FeatureRemoteLinks
 	MaxCPUCount       int               `json:"max_cpu_count,omitempty"`       // start; gated by FeatureMaxCPU
 	GuardProcesses    []string          `json:"guard_processes,omitempty"`     // start; gated by FeatureGuard
+	GuardProcessGlobs []string          `json:"guard_process_globs,omitempty"` // start; requires FeatureGuard and FeatureGuardWildcards
 	GuardOverrideFile string            `json:"guard_override_file,omitempty"` // start; gated by FeatureGuard
 	Includes          []string          `json:"includes,omitempty"`            // open (tar_pull); gated by FeatureFetchFilter
 	GuardReason       string            `json:"guard_reason,omitempty"`        // state/exit/notice; machine-readable guard cause

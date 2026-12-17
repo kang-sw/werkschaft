@@ -107,6 +107,7 @@ func lockRemotePruneWith(argv []string, prune func(remotePruneOptions) error) in
 
 type remotePrunePayload struct {
 	GuardProcesses      []string `json:"GuardProcesses,omitempty"`
+	GuardProcessGlobs   []string `json:"GuardProcessGlobs,omitempty"`
 	GuardOverrideFile   string   `json:"GuardOverrideFile,omitempty"`
 	Root, LockRoot      string
 	TTLHours            int

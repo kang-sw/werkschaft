@@ -48,6 +48,7 @@ type Profile struct {
 	RemoteEnv         map[string]string `json:"remote_env,omitempty"`
 	MaxCPUCount       int               `json:"max_cpu_count,omitempty"`
 	GuardProcesses    []string          `json:"guard_processes,omitempty"`
+	GuardProcessGlobs []string          `json:"guard_process_globs,omitempty"`
 	GuardOverrideFile string            `json:"guard_override_file,omitempty"`
 	FetchExcludes     []string          `json:"fetch_excludes,omitempty"`
 	FetchIncludes     []string          `json:"fetch_includes,omitempty"`
