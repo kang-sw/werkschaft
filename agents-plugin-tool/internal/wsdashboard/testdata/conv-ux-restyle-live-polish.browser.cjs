@@ -1,3 +1,4 @@
+const { feedback, hold, interruptPost } = require('./hold-gestures.cjs');
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base] = process.argv.slice(2);
@@ -9,6 +10,7 @@ const [base] = process.argv.slice(2);
       const ctx = await browser.newContext({ viewport: vp, colorScheme: 'dark', reducedMotion: 'no-preference', locale: 'en-US' });
       await ctx.addCookies([{ name: 'ws_dashboard_lang', value: 'en', url: base }]);
       const page = await ctx.newPage();
+      require('../../wstestutil/js/testwait.cjs').applyDefaultTimeouts(page);
       const errors = [];
       page.on('pageerror', e => errors.push(e.message));
       await page.goto(base + '/s/polishsession', { waitUntil: 'domcontentloaded' });
@@ -16,7 +18,7 @@ const [base] = process.argv.slice(2);
       const frame = await (await page.locator('iframe.sframe.on').elementHandle()).contentFrame();
       await frame.waitForSelector('#r-convlive .clive .activity');
       await frame.waitForSelector('#r-entries details.turnline');
-      await page.waitForTimeout(260);
+      await frame.locator('.d-conv-motion-canvas:not([hidden])').waitFor();
 
       // 1. Check gear title (minor polish: no stale 'layout' wording)
       const gearTitle = await page.locator('#gear').getAttribute('title');
@@ -59,8 +61,51 @@ const [base] = process.argv.slice(2);
       });
       assert.equal(wbOnly.hasHint, false, '#wbonly-hint must be removed');
       assert.equal(wbOnly.hasBtn, true, '#wbonly button present on capable session');
-      await frame.locator('#wbonly').click();
-      await page.waitForTimeout(80);
+      const toggle = frame.locator('#wbonly');
+      const requests = [];
+      const endpoint = '/s/polishsession/whiteboard-only';
+      page.on('request', request => {
+        if (new URL(request.url()).pathname === endpoint) requests.push(request.postDataJSON());
+      });
+      const onText = 'Hold 0.5s to turn on Whiteboard only';
+      const state = async on => {
+        const title = on ? 'Hold 1.5s to turn off Whiteboard only' : onText;
+        assert.deepEqual(await toggle.evaluate(el => [
+          el.getAttribute('aria-pressed'), el.title, el.getAttribute('aria-label'),
+          localStorage.getItem('ws.dashboard.whiteboardFirst.polishsession'),
+          document.documentElement.hasAttribute('data-wb-only'),
+        ]), [String(on), title, title, on ? 'on' : null, on]);
+      };
+      const expected = [];
+      const check = async on => {
+        await state(on);
+        assert.deepEqual(requests, expected);
+      };
+      async function switchMode(on, key, progress) {
+        const [result] = await Promise.all([
+          page.waitForResponse(r => new URL(r.url()).pathname === endpoint),
+          hold(frame, '#wbonly', { duration: on ? 500 : 1500, key, progress, ready: () => check(!on) }),
+        ]);
+        assert.equal((await result.json()).whiteboard_only, on);
+        expected.push({ whiteboard_only: on });
+        await check(on);
+      }
+      await check(false);
+      if (vp.width === 1440) {
+        await feedback(frame, '#wbonly', 'whiteboard-on', {
+          text: onText, check: () => check(false),
+          afterTap: async theme => {
+            const key = theme === 'dark' ? 'Space' : undefined;
+            await switchMode(true, key);
+            await toggle.click();
+            await check(true);
+            assert.equal(await frame.locator('.d-hold-reject-badge').count(), 0);
+            assert.deepEqual(await frame.evaluate(() => window.holdPulses), [], 'silent OFF cancellation');
+            await switchMode(false, key, 'whiteboard-off-' + theme);
+          },
+        });
+      }
+      await switchMode(true);
       const wbAfter = await frame.evaluate(() => {
         const btn = document.getElementById('wbonly');
         const cfoot = document.querySelector('#composer .cfoot');
@@ -74,20 +119,12 @@ const [base] = process.argv.slice(2);
       assert.equal(wbAfter.pressed, 'true', '#wbonly toggles on');
       assert(wbAfter.cfootOverflow <= 1, `cfoot must not overflow (${wbAfter.cfootOverflow}px)`);
       assert(wbAfter.pillsOverflow <= 1, `composer-harness must not truncate (${wbAfter.pillsOverflow}px)`);
-      await frame.locator('#wbonly').click();
-      assert.equal(await frame.locator('#wbonly').getAttribute('aria-pressed'), 'true', 'plain click must not turn off Whiteboard only');
-      await frame.hover('#wbonly');
-      await page.mouse.down();
-      await frame.waitForSelector('#wbonly[data-hold-state="holding"]');
-      const hold = await frame.locator('#wbonly').evaluate(el => {
-        const before = getComputedStyle(el, '::before');
-        return { animation: before.animationName, duration: before.animationDuration };
+      await switchMode(false);
+      await interruptPost(frame, '#ibadge', '/s/polishsession/interrupt', {
+        name: vp.width === 1440 ? 'main' : undefined,
+        key: vp.width === 1440 ? 'Enter' : undefined,
+        response: { held: [] },
       });
-      assert.equal(hold.animation, 'd-hold-bar');
-      assert.equal(hold.duration, '1.5s');
-      await frame.waitForSelector('#wbonly[data-hold-state="ready"]');
-      await page.mouse.up();
-      await frame.waitForSelector('#wbonly[aria-pressed="false"]');
 
       // Tools, mails, replies and every-turn audit footer retain ring chronology.
       const flat = await frame.evaluate(() => {
@@ -123,7 +160,7 @@ const [base] = process.argv.slice(2);
         await firstMail.click();
         assert.equal(await firstMail.evaluate(n => n.parentElement.open), false, 'mail summary never expands inline');
         assert.equal(await frame.evaluate(() => document.getElementById('convo').scrollHeight), beforeScrollH, 'mail summary click causes zero scrollHeight change');
-        await frame.locator('.au-win').first().waitFor({ timeout: 5000 });
+        await frame.locator('.au-win').first().waitFor();
         await page.keyboard.press('Escape');
         await frame.waitForFunction(() => document.querySelectorAll('.au-win').length === 0);
       }
@@ -133,7 +170,7 @@ const [base] = process.argv.slice(2);
         await firstTool.click();
         assert.equal(await firstTool.evaluate(n => n.parentElement.open), false, 'tool summary never expands inline');
         assert.equal(await frame.evaluate(() => document.getElementById('convo').scrollHeight), beforeScrollH, 'tool summary click causes zero scrollHeight change');
-        await frame.locator('.au-win').first().waitFor({ timeout: 5000 });
+        await frame.locator('.au-win').first().waitFor();
         await frame.locator('#convo').click({ position: { x: 8, y: 8 } });
         await frame.waitForFunction(() => document.querySelectorAll('.au-win').length === 0);
       }

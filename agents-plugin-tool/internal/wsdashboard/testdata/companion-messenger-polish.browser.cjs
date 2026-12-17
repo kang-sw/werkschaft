@@ -6,6 +6,7 @@
 //  (c) feed and composer margins stay tight (no dead band above the composer)
 //  (d) the popup drag-resizes with the frame present, clamps to the viewport,
 //      persists across a reopen and a reload, and resets on a corner double click
+const { headerInterrupt } = require('./hold-gestures.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -63,6 +64,12 @@ const SIZE_KEY = 'ws.companion.messenger.size';
       });
       return frame;
     };
+    await openMessenger();
+    await brainFrame();
+    await headerInterrupt(page, '#companion-messenger iframe.ws-cm-frame',
+      '[data-action="interrupt-brain"]', 'messenger', { live: true });
+    await page.reload();
+    await page.frameLocator('.sframe.on').locator('#grid').waitFor();
     await openMessenger();
     let frame = await brainFrame();
     const previousWidth = await page.locator("#companion-messenger").evaluate(el => { const width = el.style.width; el.style.width = "300px"; return width; });
