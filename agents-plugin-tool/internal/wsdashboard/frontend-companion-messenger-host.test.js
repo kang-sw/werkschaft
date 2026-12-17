@@ -449,7 +449,9 @@ test("bundle: the Messenger host and its stylesheet ship in the companion bundle
   const js = pages.slice(pages.indexOf("var companionScriptFiles"), pages.indexOf("var companionStyleFiles"));
   assert.ok(js.indexOf('"dashboard-companion-messenger-host.js"') > js.indexOf('"dashboard-companion-messenger.js"'));
   assert.ok(js.indexOf('"dashboard-companion-messenger-host.js"') < js.indexOf('"dashboard-companion-stage.js"'), "before the stage, which builds its fallback entry from it");
-  assert.match(pages, /CompanionScript:\s*template\.JS\(string\(companionLauncherJS\)\s*\+\s*"\\n;\\n"\s*\+\s*get\("dashboard-companion\.js"\)\)/, "launcher geometry ships ahead of the companion bundle");
+  const bundles = fs.readFileSync(path.join(__dirname, "script_bundles.go"), "utf8");
+  assert.match(pages, /CompanionScript:\s*template\.JS\(dashboardCompanionPageScript\(get, string\(companionLauncherJS\)\)\)/);
+  assert.match(bundles, /return launcher \+ "\\n;\\n" \+ dashboardJoinedScript\(get, nil, companionScriptFiles, ""\)/, "launcher geometry ships ahead of the companion bundle");
   const css = pages.slice(pages.indexOf("var companionStyleFiles"), pages.indexOf("var dashboardStyleFiles"));
   assert.ok(css.includes('"dashboard-companion-messenger-host.css"'));
   assert.ok(css.includes('"dashboard-companion-messenger-themes.css"'));

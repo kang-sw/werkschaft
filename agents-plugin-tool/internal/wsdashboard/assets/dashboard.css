@@ -220,31 +220,155 @@ html[data-can-control] .tph.child-close:disabled { opacity: .5; cursor: default;
    .hud-emblem geometry hook). The label and colors live here, keyed by data-h;
    a harness not listed reads "??". A running badge holds a .hbr child, the
    spinner ring: 2px, one color, drawn over the badge and around it. */
-.hb { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box; width: 24px; height: 15px; border-radius: 4.5px; font: 800 10px/1 "WsHarnessBadge", ui-rounded, "Arial Rounded MT Bold", sans-serif; background: #3a3b3f; color: #9a9a9a; }
+.hb { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; box-sizing: border-box; width: 24px; height: 15px; border-radius: 4.5px; font: 800 10px/1 "WsHarnessBadge", ui-rounded, "Arial Rounded MT Bold", sans-serif; --hb-fill: #3a3b3f; --hb-ink: #9a9a9a; background: var(--hb-fill); color: var(--hb-ink); box-shadow: var(--hb-edge, none); }
 .hb.sm { width: 19px; height: 12px; border-radius: 3.5px; font-size: 8px; }
 .hb::before { content: "??"; }
-.hb[data-h="claude"] { background: #d97757; color: #fff; }
+.hb[data-h="claude"] { --hb-fill: #d97757; --hb-ink: #fff; }
 .hb[data-h="claude"]::before { content: "Cl"; }
-.hb[data-h="pi-rpc"] { background: #0b0b0c; color: #e6e6e6; box-shadow: inset 0 0 0 1px #5a5a5a; }
+.hb[data-h="pi-rpc"] { --hb-fill: #0b0b0c; --hb-ink: #e6e6e6; --hb-edge: inset 0 0 0 1px #5a5a5a; }
 .hb[data-h="pi-rpc"]::before { content: "Pi"; }
 /* archived legacy Pi (history only): muted wash and a pi glyph, so it never reads as the live pi-rpc "Pi";
    the glyph falls back to the ui-rounded/system face outside the WsHarnessBadge subset */
-.hb[data-h="pi"] { background: var(--wb-wash); color: var(--wb-muted-fg); box-shadow: inset 0 0 0 1px var(--wb-line); opacity: .7; }
+.hb[data-h="pi"] { --hb-fill: var(--wb-wash); --hb-ink: var(--wb-muted-fg); --hb-edge: inset 0 0 0 1px var(--wb-line); opacity: .7; }
 .hb[data-h="pi"]::before { content: "π"; }
-.hb[data-h="codex"] { background: #f2f2f2; color: #1e1f22; }
+.hb[data-h="codex"] { --hb-fill: #f2f2f2; --hb-ink: #1e1f22; }
 .hb[data-h="codex"]::before { content: "Co"; }
-.hb[data-h="agy"] { background: #3b7be8; color: #fff; }
+.hb[data-h="agy"] { --hb-fill: #3b7be8; --hb-ink: #fff; }
 .hb[data-h="agy"]::before { content: "Ag"; }
-.hb[data-h="werk"] { background: #2f6f5e; color: #fff; }
+.hb[data-h="werk"] { --hb-fill: #2f6f5e; --hb-ink: #fff; }
 .hb[data-h="werk"]::before { content: "Wk"; }
-.hb[data-h="codex_openai"] { background: #f2f2f2; color: #1e1f22; box-shadow: inset 0 0 0 1.5px #2f6f5e; }
+.hb[data-h="codex_openai"] { --hb-fill: #f2f2f2; --hb-ink: #1e1f22; --hb-edge: inset 0 0 0 1.5px #2f6f5e; }
 .hb[data-h="codex_openai"]::before { content: "Co"; }
-.hb[data-h="werk_openai"] { background: #2f6f5e; color: #fff; }
+.hb[data-h="werk_openai"] { --hb-fill: #2f6f5e; --hb-ink: #fff; }
 .hb[data-h="werk_openai"]::before { content: "Wk"; }
-.hb[data-h="openrouter"] { background: #5b5bd6; color: #fff; }
+.hb[data-h="openrouter"] { --hb-fill: #5b5bd6; --hb-ink: #fff; }
 .hb[data-h="openrouter"]::before { content: "OR"; }
-.hb[data-hb-bg]{background:var(--hb-bg);color:var(--hb-fg);box-shadow:none;opacity:1}
+/* Only a color override replaces the native fill, edge and opacity. */
+.hb[data-hb-bg] { --hb-fill: var(--hb-bg); --hb-ink: var(--hb-fg); --hb-edge: initial; opacity: 1; }
 .hb[data-hb-text]::before{content:attr(data-hb-text)}
+
+/* HUD emblems are .hb too. Keep the solid fill under each gradient and
+   leave both pseudo-elements free for the label and status indicators.
+   Appearance samples select a local preset independently of the root. */
+:root { --hb-sh-a: .36; --hb-sh-b: .18; }
+:root[data-theme="light"] { --hb-sh-a: .16; --hb-sh-b: .08; }
+
+/* S0 · Flat */
+:root[data-hb-style="s0"] :is(.hb[data-h], .hb[data-hb-bg], .up-hb[data-k]):not([data-hb-style]),
+.hb[data-hb-style="s0"] {
+  background-image: none;
+  text-shadow: none;
+}
+
+/* S1 · Two-tone */
+:root[data-hb-style="s1"] :is(.hb[data-h], .hb[data-hb-bg], .up-hb[data-k]):not([data-hb-style]),
+.hb[data-hb-style="s1"] {
+  background-image: linear-gradient(
+    165deg,
+    var(--hb-fill) 16%,
+    color-mix(in oklch, var(--hb-fill) 76%, #000) 100%
+  );
+  box-shadow:
+    var(--hb-edge, 0 0 transparent),
+    0 1px 2px rgb(0 0 0 / var(--hb-sh-a)),
+    0 2px 5px rgb(0 0 0 / var(--hb-sh-b));
+}
+
+/* S2 · Soft bevel */
+:root[data-hb-style="s2"] :is(.hb[data-h], .hb[data-hb-bg], .up-hb[data-k]):not([data-hb-style]),
+.hb[data-hb-style="s2"] {
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in oklch, var(--hb-fill) 82%, #fff) 0%,
+    var(--hb-fill) 48%,
+    color-mix(in oklch, var(--hb-fill) 74%, #000) 100%
+  );
+  box-shadow:
+    var(--hb-edge, 0 0 transparent),
+    inset 0 1px 0 rgb(255 255 255 / .26),
+    inset 0 -1px 0 rgb(0 0 0 / .24),
+    0 1px 2px rgb(0 0 0 / var(--hb-sh-a)),
+    0 2px 5px rgb(0 0 0 / var(--hb-sh-b));
+}
+
+/* S3 · Two-step cel */
+:root[data-hb-style="s3"] :is(.hb[data-h], .hb[data-hb-bg], .up-hb[data-k]):not([data-hb-style]),
+.hb[data-hb-style="s3"] {
+  background-image: linear-gradient(
+    140deg,
+    color-mix(in oklch, var(--hb-fill) 94%, #fff) 0% 54%,
+    color-mix(in oklch, var(--hb-fill) 73%, #000) 54.4% 100%
+  );
+  box-shadow:
+    var(--hb-edge, 0 0 transparent),
+    0 1px 2px rgb(0 0 0 / var(--hb-sh-a)),
+    0 1.5px 4px rgb(0 0 0 / var(--hb-sh-b));
+}
+
+/* S4 · Three-step cel */
+:root[data-hb-style="s4"] :is(.hb[data-h], .hb[data-hb-bg], .up-hb[data-k]):not([data-hb-style]),
+.hb[data-hb-style="s4"] {
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in oklch, var(--hb-fill) 72%, #fff) 0% 19%,
+    var(--hb-fill) 19.4% 70%,
+    color-mix(in oklch, var(--hb-fill) 70%, #000) 70.4% 100%
+  );
+  box-shadow:
+    var(--hb-edge, 0 0 transparent),
+    inset 0 0 0 0.75px rgb(0 0 0 / .20),
+    0 1px 2px rgb(0 0 0 / var(--hb-sh-a));
+}
+
+/* S5 · Enamel */
+:root[data-hb-style="s5"] :is(.hb[data-h], .hb[data-hb-bg], .up-hb[data-k]):not([data-hb-style]),
+.hb[data-hb-style="s5"] {
+  background-image: linear-gradient(
+    135deg,
+    color-mix(in oklch, var(--hb-fill) 70%, #fff) 0%,
+    color-mix(in oklch, var(--hb-fill) 88%, #fff) 28%,
+    var(--hb-fill) 52%,
+    color-mix(in oklch, var(--hb-fill) 78%, #000) 100%
+  );
+  box-shadow:
+    var(--hb-edge, 0 0 transparent),
+    inset 0 0 0 1px rgb(0 0 0 / .22),
+    inset 0 1px 0 rgb(255 255 255 / .24),
+    0 1px 2px rgb(0 0 0 / var(--hb-sh-a));
+}
+
+/* S6 · Inner glow */
+:root[data-hb-style="s6"] :is(.hb[data-h], .hb[data-hb-bg], .up-hb[data-k]):not([data-hb-style]),
+.hb[data-hb-style="s6"] {
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in oklch, var(--hb-fill) 88%, #fff) 0%,
+    var(--hb-fill) 52%,
+    color-mix(in oklch, var(--hb-fill) 84%, #000) 100%
+  );
+  box-shadow:
+    var(--hb-edge, 0 0 transparent),
+    inset 0 0 0 1px color-mix(in oklch, var(--hb-fill) 70%, var(--hb-ink)),
+    0 1px 2px rgb(0 0 0 / var(--hb-sh-a)),
+    0 2px 8px -1px color-mix(in oklch, var(--hb-fill) 40%, transparent);
+}
+
+/* S7 · Matte satin */
+:root:is([data-hb-style="s7"], :not([data-hb-style])) :is(.hb[data-h], .hb[data-hb-bg], .up-hb[data-k]):not([data-hb-style]),
+.hb[data-hb-style="s7"] {
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in oklch, var(--hb-fill) 92%, #fff) 0%,
+    color-mix(in oklch, var(--hb-fill) 95%, #111318) 50%,
+    color-mix(in oklch, var(--hb-fill) 82%, #111318) 100%
+  );
+  text-shadow: 0 0.75px 0 oklch(from var(--hb-ink) calc(1 - l) 0 0 / .22);
+  box-shadow:
+    var(--hb-edge, 0 0 transparent),
+    inset 0 1px 0 rgb(255 255 255 / .12),
+    inset 0 -1px 0 rgb(0 0 0 / .16),
+    0 1px 2px rgb(0 0 0 / var(--hb-sh-a));
+}
 
 .host { font-size: 11px; font-weight: 800; letter-spacing: .04em; padding: 1px 7px; border-radius: 4px; background: var(--wb-muted); color: var(--wb-muted-fg); white-space: nowrap; }
 .top .host { display: inline-flex; align-items: center; box-sizing: border-box; height: 20px; line-height: 1; }

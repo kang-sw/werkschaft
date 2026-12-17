@@ -1,3 +1,16 @@
+  function shBroadcastTheme(theme, except) {
+    shFrames.forEach(function (ent) { if (ent !== except) shSend(ent, "theme", { theme: theme }); });
+    if (shSettingsEntry) shSend(shSettingsEntry, "theme", { theme: theme });
+    if (window.WsCompanionMessenger && typeof window.WsCompanionMessenger.syncTheme === "function") {
+      window.WsCompanionMessenger.syncTheme(theme);
+    }
+  }
+  function shBroadcastBadgeStyle(value) {
+    root.dataset.hbStyle = value;
+    shFrames.forEach(function (ent) { shSend(ent, "badge-style", { badgeStyle: value }); });
+    window.WsCompanionMessenger?.syncAppearance?.();
+  }
+
   function shVisibleOverlay(selector) {
     if (doc.querySelectorAll) {
       var nodes = doc.querySelectorAll(selector);
@@ -240,6 +253,7 @@
           setTheme(m.theme, true);
           shBroadcastTheme(root.getAttribute("data-theme") === "light" ? "light" : "dark");
         }
+        else if (m.wsShell === "badge-style") shBroadcastBadgeStyle(m.badgeStyle);
         else if (m.wsShell === "settings-close") shCloseSettings();
         else if (m.wsShell === "settings-section") shSettingsSection(m.section);
         else if (m.wsShell === "settings-navigate") {
@@ -708,11 +722,14 @@
       } else if (m.wsShell === "overview" || m.wsShell === "git" || m.wsShell === "ticketmap" || m.wsShell === "files") {
         if (!shHidden) runGlobalShortcut(m.wsShell);
       } else if (m.wsShell === "settings") {
+        if (m.badgeStyle) root.dataset.hbStyle = m.badgeStyle;
         if (Number.isFinite(m.titlebarInset) && m.titlebarInset >= 0) window.WsDesktopTitlebarInset.set(root, m.titlebarInset);
         setLayout(m.layout); setInput(m.input); if (typeof m.stageFill === "boolean" && typeof setStageFill === "function") setStageFill(m.stageFill); if (typeof m.extraMotion === "boolean" && typeof setExtraMotion === "function") setExtraMotion(m.extraMotion); }
       else if (m.wsShell === "rail-layout") { if (typeof ideRailApplyFromShell === "function") ideRailApplyFromShell(m.width, m.collapsed); }
       else if (m.wsShell === "theme") setTheme(m.theme, true);
+      else if (m.wsShell === "badge-style") root.dataset.hbStyle = m.badgeStyle;
       else if (m.wsShell === "appearance" && compact) {
+        if (m.badgeStyle) root.dataset.hbStyle = m.badgeStyle;
         if ("fontMessenger" in m && window.WsAppearanceFonts) {
           var fontMessenger = window.WsAppearanceFonts.sanitize(m.fontMessenger);
           if (fontMessenger) root.style.setProperty("--ws-font-messenger", fontMessenger);

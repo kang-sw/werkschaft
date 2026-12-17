@@ -23,8 +23,25 @@
     });
   }
   window.WsAppearanceFonts = { sanitize: sanitize, read: read, apply: apply };
+  // Badge style shares the pre-paint bootstrap. A denied write still
+  // changes the current dashboard through the settings bridge.
+  var badgeKey = "ws_dashboard_hb_style";
+  function readBadgeStyle() {
+    var value;
+    try { value = window.localStorage.getItem(badgeKey); } catch (_) {}
+    document.documentElement.dataset.hbStyle = /^s[0-7]$/.test(value) ? value : "s7";
+  }
+  window.WsBadgeStyle = {
+    get: function () { return document.documentElement.dataset.hbStyle; },
+    save: function (value) {
+      document.documentElement.dataset.hbStyle = value;
+      try { window.localStorage.setItem(badgeKey, value); } catch (_) {}
+    }
+  };
+  readBadgeStyle();
   apply(read());
   window.addEventListener("storage", function (event) {
+    if (event.key === badgeKey || event.key === null) readBadgeStyle();
     if (event.key === "ws_dashboard_fonts" || event.key === null) apply(read());
   });
 })();
