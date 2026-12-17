@@ -144,7 +144,7 @@ func TestFSCacheGuardNegativeMatrix(t *testing.T) {
 		filepath.Join(state, "audit", "private-audit.txt"),
 		filepath.Join(state, "slots", "slot1", "private-slot.txt"),
 		filepath.Join(state, "sessions", "other", "inbox", "attachments", fsCacheGuardAttachment),
-		filepath.Join(state, "sessions", own, "inbox", "attachments", fsCacheGuardBinaryAttachment),
+		filepath.Join(state, "sessions", "other", "inbox", "attachments", fsCacheGuardBinaryAttachment),
 		filepath.Join(state, "sessions", own, "ring", "private-ring.txt"),
 		filepath.Join(state, "unknown-future-state.txt"),
 		filepath.Join(cache, "mailbox-secret"),
