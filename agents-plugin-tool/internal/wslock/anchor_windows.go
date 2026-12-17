@@ -12,10 +12,13 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
+
+const anchorCleanupLimit = time.Second
 
 var procIsProcessInJob = modKernel32.NewProc("IsProcessInJob")
 
@@ -43,14 +46,29 @@ type windowsAnchor struct {
 	subJob          windows.Handle
 	wakeEvent       windows.Handle
 
-	mu             sync.Mutex
+	mu sync.Mutex
+	// Close withdraws immediately. The last handle user performs the
+	// physical close, so it never races a syscall or waits behind a launch.
+	users          int
+	admitting      bool
 	admitted       bool
 	aborted        bool
 	closed         bool
 	payloadCmd     *exec.Cmd
 	anchorExitCode int
-	settled        chan struct{}
-	settledOnce    sync.Once
+	pending        *os.Process // suspended and not yet known to be in the job
+
+	// Per-anchor test barriers, installed before starting concurrent work.
+	// Only afterResume runs under mu (between resume and PID publication).
+	beforeStart  func()
+	beforeOpen   func(pid uint32)
+	beforeAssign func(pid uint32)
+	afterAssign  func(pid uint32)
+	beforeResume func(pid uint32)
+	afterResume  func(pid uint32)
+	beforeWait   func()
+	beforeFence  func()
+	cleanupWait  func(windows.Handle, uint32) (uint32, error)
 }
 
 func startAnchor(id string, spec AnchorSpec, opts StartDomainOptions) (Anchor, string, error) {
@@ -141,7 +159,7 @@ func startAnchor(id string, spec AnchorSpec, opts StartDomainOptions) (Anchor, s
 		} else {
 			_ = windows.TerminateProcess(procHandle, 1)
 		}
-		_, _ = windows.WaitForSingleObject(procHandle, windows.INFINITE)
+		_, _ = windows.WaitForSingleObject(procHandle, uint32(anchorCleanupLimit/time.Millisecond))
 		_ = windows.CloseHandle(procHandle)
 		_ = windows.CloseHandle(wakeEvent)
 		_ = d.stopWatcher()
@@ -196,7 +214,6 @@ func startAnchor(id string, spec AnchorSpec, opts StartDomainOptions) (Anchor, s
 		ecoQoSSupported: ecoQoSSupported,
 		subJob:          subJob,
 		wakeEvent:       wakeEvent,
-		settled:         make(chan struct{}),
 	}, strings.Join(notices, "; "), nil
 }
 
@@ -223,67 +240,92 @@ func createUnnamedAnchorSubJob(jobBreakaway bool) (windows.Handle, error) {
 	return subJob, nil
 }
 
-func (a *windowsAnchor) settle() {
-	a.settledOnce.Do(func() {
-		close(a.settled)
-		a.mu.Lock()
-		ev := a.wakeEvent
-		a.mu.Unlock()
-		if ev != 0 {
-			_ = windows.SetEvent(ev)
-		}
-	})
+// admissionErrorLocked checks the state again at each OS boundary. A
+// successful resume is the only transition that hands cmd to Wait.
+func (a *windowsAnchor) admissionErrorLocked(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if a.closed || a.aborted {
+		return os.ErrClosed
+	}
+	return nil
 }
 
-func (a *windowsAnchor) Admit(ctx context.Context, p StartGatePayload) error {
+func (a *windowsAnchor) admissionError(ctx context.Context) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.admissionErrorLocked(ctx)
+}
+
+func (a *windowsAnchor) Admit(ctx context.Context, p StartGatePayload) (result error) {
 	if err := ctx.Err(); err != nil {
 		_ = a.Abort()
 		return err
 	}
+
+	a.mu.Lock()
+	if a.closed || a.aborted {
+		a.mu.Unlock()
+		return os.ErrClosed
+	}
+	if a.admitting || a.admitted {
+		a.mu.Unlock()
+		return errors.New("wslock: anchor admission already attempted")
+	}
+	a.admitting = true
+	a.users++
+	a.mu.Unlock()
+	defer a.releaseHandles()
+
+	var cmd *exec.Cmd
+	var payload windows.Handle
+	code := supervisorAbortExit
+	defer func() {
+		if payload != 0 {
+			defer windows.CloseHandle(payload)
+		}
+		a.mu.Lock()
+		a.admitting = false
+		a.pending = nil
+		if a.admitted {
+			a.mu.Unlock()
+			return
+		}
+		if err := a.admissionErrorLocked(ctx); err != nil {
+			result, code = err, supervisorAbortExit
+		}
+		err := a.withdrawLocked(code)
+		a.mu.Unlock()
+		if cmd != nil && cmd.Process != nil {
+			err = errors.Join(err, a.discardSuspended(ctx, cmd, payload))
+		}
+		// Preserve a clean ctx.Err() verbatim for remote hold cancellation.
+		if err != nil {
+			result = errors.Join(result, err)
+		}
+	}()
+
 	for key, value := range p.Env {
 		if key == "" || strings.ContainsAny(key, "=\x00") || strings.ContainsRune(value, '\x00') || strings.EqualFold(key, startChannelEnv) {
 			return errors.New("wslock: invalid supervisor environment")
 		}
 	}
-
-	a.mu.Lock()
-	if a.closed {
-		a.mu.Unlock()
-		return os.ErrClosed
-	}
-	if a.aborted {
-		a.mu.Unlock()
-		return errors.New("wslock: anchor already aborted")
-	}
-	if a.admitted {
-		a.mu.Unlock()
-		return errors.New("wslock: anchor already admitted")
-	}
-	a.admitted = true
 	spec := a.spec
-	subJob := a.subJob
-	namedJob := a.job
-	ecoQoSSupported := a.ecoQoSSupported
-	a.mu.Unlock()
-
 	env := mergeGateEnv(append([]string{}, spec.Env...), p.Env)
-
+	if err := a.admissionError(ctx); err != nil {
+		return err
+	}
 	resolved, err := resolveAnchorPath(spec.Argv[0], spec.Dir, env)
 	if err != nil {
-		if spec.Stderr != nil {
+		code = 127
+		if spec.Stderr != nil && a.admissionError(ctx) == nil {
 			_, _ = fmt.Fprintln(spec.Stderr, err)
 		}
-		if namedJob != 0 {
-			_ = windows.TerminateJobObject(namedJob, 127)
-		}
-		a.mu.Lock()
-		a.anchorExitCode = 127
-		a.mu.Unlock()
-		a.settle()
 		return err
 	}
 
-	cmd := exec.Command(resolved, spec.Argv[1:]...)
+	cmd = exec.Command(resolved, spec.Argv[1:]...)
 	cmd.Dir = spec.Dir
 	cmd.Env = env
 	if spec.Stdin != nil {
@@ -299,81 +341,142 @@ func (a *windowsAnchor) Admit(ctx context.Context, p StartGatePayload) error {
 		CreationFlags: windows.CREATE_SUSPENDED | windows.CREATE_NO_WINDOW | windows.BELOW_NORMAL_PRIORITY_CLASS,
 	}
 
+	if a.beforeStart != nil {
+		a.beforeStart()
+	}
+	if err := a.admissionError(ctx); err != nil {
+		return err
+	}
+	code = 126
 	if err := cmd.Start(); err != nil {
-		if namedJob != 0 {
-			_ = windows.TerminateJobObject(namedJob, 126)
-		}
-		a.mu.Lock()
-		a.anchorExitCode = 126
-		a.mu.Unlock()
-		a.settle()
 		err = fmt.Errorf("wslock: start suspended payload: %w", err)
-		if spec.Stderr != nil {
-			fmt.Fprintln(spec.Stderr, err)
+		if spec.Stderr != nil && a.admissionError(ctx) == nil {
+			_, _ = fmt.Fprintln(spec.Stderr, err)
 		}
 		return &PayloadStartError{Err: err}
 	}
 
+	a.mu.Lock()
+	a.pending = cmd.Process
+	a.mu.Unlock()
 	pid := uint32(cmd.Process.Pid)
+	if a.beforeOpen != nil {
+		a.beforeOpen(pid)
+	}
+	if err := a.admissionError(ctx); err != nil {
+		return err
+	}
 	const procAccess = windows.PROCESS_SET_QUOTA |
 		windows.PROCESS_SET_INFORMATION |
 		windows.PROCESS_TERMINATE |
 		windows.PROCESS_QUERY_LIMITED_INFORMATION |
 		windows.SYNCHRONIZE |
 		windows.PROCESS_SUSPEND_RESUME
-	payloadHandle, err := windows.OpenProcess(procAccess, false, pid)
+	payload, err = windows.OpenProcess(procAccess, false, pid)
 	if err != nil {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-		if namedJob != 0 {
-			_ = windows.TerminateJobObject(namedJob, 126)
-		}
-		a.mu.Lock()
-		a.anchorExitCode = 126
-		a.mu.Unlock()
-		a.settle()
 		return fmt.Errorf("wslock: open suspended payload %d: %w", pid, err)
 	}
-	defer windows.CloseHandle(payloadHandle)
 
-	if err := windows.AssignProcessToJobObject(subJob, payloadHandle); err != nil {
-		_ = windows.TerminateProcess(payloadHandle, 1)
-		_, _ = windows.WaitForSingleObject(payloadHandle, windows.INFINITE)
-		_ = cmd.Wait()
-		if namedJob != 0 {
-			_ = windows.TerminateJobObject(namedJob, 126)
-		}
-		a.mu.Lock()
-		a.anchorExitCode = 126
-		a.mu.Unlock()
-		a.settle()
+	if a.beforeAssign != nil {
+		a.beforeAssign(pid)
+	}
+	if err := a.admissionError(ctx); err != nil {
+		return err
+	}
+	if err := windows.AssignProcessToJobObject(a.subJob, payload); err != nil {
 		return fmt.Errorf("wslock: assign payload %d to sub-job: %w", pid, err)
 	}
-
-	if ecoQoSSupported {
-		if ecoErr := disableEcoQoS(payloadHandle); ecoErr != nil {
+	a.mu.Lock()
+	a.pending = nil
+	a.mu.Unlock()
+	if a.afterAssign != nil {
+		a.afterAssign(pid)
+	}
+	if err := a.admissionError(ctx); err != nil {
+		return err
+	}
+	if a.ecoQoSSupported {
+		if ecoErr := disableEcoQoS(payload); ecoErr != nil {
 			a.recordEcoQoSNotice(fmt.Sprintf("wslock: payload EcoQoS opt-out failed (%v); continuing fail-open", ecoErr))
 		}
 	}
 
-	if err := resumeSuspendedProcess(pid, payloadHandle); err != nil {
-		if namedJob != 0 {
-			_ = windows.TerminateJobObject(namedJob, 126)
-		}
-		_, _ = windows.WaitForSingleObject(payloadHandle, windows.INFINITE)
-		_ = cmd.Wait()
-		a.mu.Lock()
-		a.anchorExitCode = 126
-		a.mu.Unlock()
-		a.settle()
+	// os/exec closes the initial thread handle. Use the existing process
+	// resume primitive directly so the commit is one syscall, with no
+	// thread enumeration or partial resume between the check and handoff.
+	if err := procNtResumeProcess.Find(); err != nil {
+		return fmt.Errorf("wslock: resolve NtResumeProcess: %w", err)
+	}
+	if a.beforeResume != nil {
+		a.beforeResume(pid)
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	// A peer can fence the named job without taking our mutex.
+	if a.Probe() != Alive {
+		return errors.New("wslock: anchor no longer alive")
+	}
+	if err := a.admissionErrorLocked(ctx); err != nil {
 		return err
 	}
-
-	a.mu.Lock()
+	status, _, _ := procNtResumeProcess.Call(uintptr(payload))
+	if st := windows.NTStatus(status); st != 0 {
+		return fmt.Errorf("wslock: resume suspended payload %d: %w", pid, st.Errno())
+	}
+	if a.afterResume != nil {
+		a.afterResume(pid)
+	}
 	a.payloadCmd = cmd
-	a.mu.Unlock()
-	a.settle()
+	a.admitted = true
+	a.admitting = false
+	_ = windows.SetEvent(a.wakeEvent)
 	return nil
+}
+
+// discardSuspended is the sole owner of a failed launch. The job may
+// have been terminated before assignment, or assignment may have failed.
+// Kill the process independently, keeping cmd.Process alive to pin its PID.
+func (a *windowsAnchor) discardSuspended(ctx context.Context, cmd *exec.Cmd, payload windows.Handle) error {
+	// No copy goroutines, pipes or command context exist. Release the
+	// Windows process handle directly: even Process.Wait waits indefinitely.
+	defer func() {
+		_ = cmd.Process.Release()
+		cmd.Process = nil
+	}()
+	if payload == 0 {
+		// OpenProcess failed or cancellation won before it. Request only
+		// cleanup rights and fall back to the original launch handle.
+		var err error
+		payload, err = windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_TERMINATE, false, uint32(cmd.Process.Pid))
+		if err != nil {
+			return cmd.Process.Kill()
+		}
+		defer windows.CloseHandle(payload)
+	}
+	// Terminating an already dead process can return access denied. A
+	// signaled handle below proves cleanup even in that case.
+	killErr := windows.TerminateProcess(payload, 1)
+	budget := anchorCleanupLimit
+	if deadline, ok := ctx.Deadline(); ok {
+		budget = max(0, min(budget, time.Until(deadline)))
+	}
+	// A cancelled caller gets only a short rundown grace period. The
+	// controller separately fences and proves the domain empty.
+	if ctx.Err() != nil {
+		budget = min(budget, 100*time.Millisecond)
+	}
+	wait := windows.WaitForSingleObject
+	if a.cleanupWait != nil {
+		wait = a.cleanupWait
+	}
+	state, err := wait(payload, uint32(budget/time.Millisecond))
+	if err == nil && state == windows.WAIT_OBJECT_0 {
+		return nil
+	}
+	if err == nil {
+		err = context.DeadlineExceeded
+	}
+	return fmt.Errorf("wslock: suspended payload cleanup: %w", errors.Join(err, killErr))
 }
 
 // PayloadPID returns the admitted payload process PID once Admit has resumed
@@ -388,118 +491,142 @@ func (a *windowsAnchor) PayloadPID() int {
 	return a.payloadCmd.Process.Pid
 }
 
-func (a *windowsAnchor) Abort() error {
-	a.mu.Lock()
-	if a.admitted || a.closed || a.aborted {
-		a.mu.Unlock()
+// withdrawLocked settles exactly once. A Start already in progress can
+// still produce a suspended process. Admit owns its final cleanup.
+func (a *windowsAnchor) withdrawLocked(code int) error {
+	if a.admitted || a.aborted {
 		return nil
 	}
 	a.aborted = true
-	a.anchorExitCode = supervisorAbortExit
-	a.mu.Unlock()
-
-	a.windowsDomain.mu.Lock()
-	job := a.windowsDomain.job
-	a.windowsDomain.mu.Unlock()
-
-	var err error
-	if job != 0 {
-		err = windows.TerminateJobObject(job, supervisorAbortExit)
-		if err != nil {
-			empty, emptyErr := a.Empty()
-			if emptyErr == nil && empty {
-				err = nil
-			}
+	a.anchorExitCode = code
+	if a.pending != nil {
+		_ = a.pending.Kill()
+		a.pending = nil
+	}
+	err := windows.TerminateJobObject(a.job, uint32(code))
+	if err != nil {
+		if empty, emptyErr := a.Empty(); emptyErr == nil && empty {
+			err = nil
 		}
 	}
-	a.settle()
+	_ = windows.SetEvent(a.wakeEvent)
 	return classifyAccessDenied(err)
 }
 
-func (a *windowsAnchor) Wait() error {
-	select {
-	case <-a.settled:
-	default:
-		a.windowsDomain.mu.Lock()
-		proc := a.windowsDomain.proc
-		a.windowsDomain.mu.Unlock()
-		a.mu.Lock()
-		ev := a.wakeEvent
-		a.mu.Unlock()
-
-		if proc != 0 && ev != 0 {
-			handles := [2]windows.Handle{proc, ev}
-			state, err := windows.WaitForMultipleObjects(handles[:], false, windows.INFINITE)
-			if err != nil {
-				return err
-			}
-			if state == windows.WAIT_OBJECT_0 {
-				a.mu.Lock()
-				admitted := a.admitted
-				a.mu.Unlock()
-				if !admitted {
-					var code uint32
-					if getErr := windows.GetExitCodeProcess(proc, &code); getErr != nil {
-						return getErr
-					}
-					return &AnchorExitError{Code: int(code)}
-				}
-			}
-		}
-		<-a.settled
-	}
-
+func (a *windowsAnchor) Abort() error {
 	a.mu.Lock()
-	cmd := a.payloadCmd
-	fallbackCode := a.anchorExitCode
+	defer a.mu.Unlock()
+	return a.withdrawLocked(supervisorAbortExit)
+}
+
+// Fence can be called directly by a force stop, even with an already
+// cancelled context. Exclude a later resume before proving the job empty.
+func (a *windowsAnchor) Fence(ctx context.Context) error {
+	a.mu.Lock()
+	if a.closed {
+		a.mu.Unlock()
+		return os.ErrClosed
+	}
+	a.users++
+	_ = a.withdrawLocked(supervisorAbortExit)
+	a.mu.Unlock()
+	defer a.releaseHandles()
+	if a.beforeFence != nil {
+		a.beforeFence()
+	}
+	return a.windowsDomain.Fence(ctx)
+}
+
+func (a *windowsAnchor) Wait() error {
+	a.mu.Lock()
+	if a.closed || a.admitted {
+		cmd, code := a.payloadCmd, a.anchorExitCode
+		a.mu.Unlock()
+		if cmd != nil {
+			return cmd.Wait()
+		}
+		return &AnchorExitError{Code: code}
+	}
+	a.users++
+	proc, ev := a.proc, a.wakeEvent
 	a.mu.Unlock()
 
+	if a.beforeWait != nil {
+		a.beforeWait()
+	}
+	// Queue wait is intentionally unbounded. A peer fence signals proc
+	// without access to the private event. All local outcomes set ev.
+	state, err := windows.WaitForMultipleObjects([]windows.Handle{proc, ev}, false, windows.INFINITE)
+	if err != nil {
+		a.releaseHandles()
+		return err
+	}
+	a.mu.Lock()
+	cmd := a.payloadCmd
+	a.mu.Unlock()
 	if cmd != nil {
+		// Drop the reference before waiting for the payload: closing the
+		// kill-on-close sub-job may be what makes this wait complete.
+		a.releaseHandles()
 		return cmd.Wait()
 	}
-
-	a.windowsDomain.mu.Lock()
-	proc := a.windowsDomain.proc
-	a.windowsDomain.mu.Unlock()
-	if proc != 0 {
-		_, _ = windows.WaitForSingleObject(proc, windows.INFINITE)
-		var code uint32
-		if err := windows.GetExitCodeProcess(proc, &code); err == nil {
-			return &AnchorExitError{Code: int(code)}
+	defer a.releaseHandles()
+	if state != windows.WAIT_OBJECT_0 {
+		state, err = windows.WaitForSingleObject(proc, uint32(anchorCleanupLimit/time.Millisecond))
+		if err != nil {
+			return err
+		}
+		if state != windows.WAIT_OBJECT_0 {
+			return fmt.Errorf("wslock: anchor termination: %w", context.DeadlineExceeded)
 		}
 	}
-	return &AnchorExitError{Code: fallbackCode}
+	var code uint32
+	if err := windows.GetExitCodeProcess(proc, &code); err != nil {
+		return err
+	}
+	return &AnchorExitError{Code: int(code)}
+}
+
+func (a *windowsAnchor) releaseHandles() {
+	a.mu.Lock()
+	a.users--
+	last := a.closed && a.users == 0
+	a.mu.Unlock()
+	if last {
+		_ = a.closeHandles()
+	}
 }
 
 func (a *windowsAnchor) Close() error {
 	a.mu.Lock()
-	alreadyClosed := a.closed
+	if a.closed {
+		a.mu.Unlock()
+		return nil
+	}
 	a.closed = true
-	subJob := a.subJob
-	a.subJob = 0
-	wakeEvent := a.wakeEvent
-	a.wakeEvent = 0
+	err := a.withdrawLocked(supervisorAbortExit)
+	inUse := a.users != 0
+	if inUse && a.admitted {
+		// Kill now even if a concurrent Wait or Fence still needs a handle.
+		_ = windows.TerminateJobObject(a.subJob, 1)
+	}
 	a.mu.Unlock()
+	if inUse {
+		return err
+	}
+	return errors.Join(err, a.closeHandles())
+}
 
-	var firstErr error
-	if subJob != 0 {
-		if err := windows.CloseHandle(subJob); err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
-	if !alreadyClosed {
-		if wakeEvent != 0 {
-			_ = windows.SetEvent(wakeEvent)
-		}
-		a.settle()
-	}
-	if wakeEvent != 0 {
-		if err := windows.CloseHandle(wakeEvent); err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
-	if err := a.windowsDomain.Close(); err != nil && firstErr == nil {
-		firstErr = err
-	}
-	return firstErr
+// No new users can enter after closed is set. Exactly one of Close and
+// the last release owns the job handles, stub process and wake event.
+func (a *windowsAnchor) closeHandles() error {
+	a.mu.Lock()
+	sub, ev := a.subJob, a.wakeEvent
+	a.subJob, a.wakeEvent = 0, 0
+	a.mu.Unlock()
+	return errors.Join(
+		windows.CloseHandle(sub),
+		windows.CloseHandle(ev),
+		a.windowsDomain.Close(),
+	)
 }
