@@ -50,6 +50,9 @@ func IsRouterExploreTool(name string) bool {
 // Launch admission precedes the HTTP handshake, so check the resolved token
 // here, separately from the lifecycle checks in routerExploreOwns.
 func (r *Runner) RouterExploreRoot(callerID, callerKey string) (string, bool) {
+	if r == nil {
+		return "", false
+	}
 	c := r.resident(callerID)
 	if c == nil || c.silent == nil || !r.routerExploreOwns(callerID, callerKey, c.silent.leadID) {
 		return "", false
@@ -81,6 +84,9 @@ func (r *Runner) RouterExploreActive(callerID, callerKey string) bool {
 // RouterTranscriptOwns is the dashboard's optional direct Lead exception.
 // Each eligible role must prove its own live binding and caller key.
 func (r *Runner) RouterTranscriptOwns(callerID, callerKey, leadID string) bool {
+	if r == nil {
+		return false
+	}
 	c := r.resident(callerID)
 	if c == nil || callerKey == "" || wsmailbox.ReplyID(callerKey) != callerID {
 		return false
@@ -107,6 +113,9 @@ func (r *Runner) routerLead(id string) (Record, bool) {
 // IsRouterExplore is a denial guard for ordinary delivery and tool admission.
 // It intentionally also covers a revoked worker until the runner removes it.
 func (r *Runner) IsRouterExplore(id string) bool {
+	if r == nil {
+		return false
+	}
 	c := r.resident(id)
 	return c != nil && c.silent != nil
 }
