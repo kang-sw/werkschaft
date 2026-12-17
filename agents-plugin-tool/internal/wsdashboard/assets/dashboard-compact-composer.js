@@ -405,10 +405,11 @@
       hb.hidden = !st.harness;
       if (st.harness) {
         emb.dataset.h = st.harness;
-        var hl = tr("js.cc.harness", "Harness: {0}", st.harness);
+        var dispH = global.WsBundleBadge && typeof global.WsBundleBadge.displayHarness === "function" ? global.WsBundleBadge.displayHarness(st.harness) : st.harness;
+        var hl = tr("js.cc.harness", "Harness: {0}", dispH);
         hb.title = hl; hb.setAttribute("aria-label", hl);
       }
-      if (global.WsBundleBadge) global.WsBundleBadge.sync(emb, bundle, bdg, bdg ? tr("js.hb.bundle.title", "{0} bundle · runs on {1}", bundle, st.harness) : "", tier);
+      if (global.WsBundleBadge) global.WsBundleBadge.sync(emb, bundle, bdg, bdg ? tr("js.hb.bundle.title", "{0} bundle · runs on {1}", bundle, dispH || st.harness) : "", tier);
       mb.hidden = !(st.model || st.effort);
       effEl.hidden = !st.effort || !tb.effort;
       sep.hidden = effEl.hidden || !st.model;

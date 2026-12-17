@@ -18,10 +18,18 @@
       return args[Number(index)] === undefined ? "{" + index + "}" : String(args[Number(index)]);
     });
   }
+  function dispHarness(h) {
+    const B = window.WsBundleBadge, s = String(h || "");
+    return B && typeof B.displayHarness === "function" ? B.displayHarness(s) : s;
+  }
+  function dispToken(t) {
+    const B = window.WsBundleBadge, s = String(t || "");
+    return B && typeof B.displayTierToken === "function" ? B.displayTierToken(s) : s;
+  }
   function pinLabel(pin, fallback) {
     const pins = window.WsTierPins;
     if (pin && pins && typeof pins.label === "function") {
-      const value = pins.label(pin);
+      const value = pins.label(pin.harness ? Object.assign({}, pin, { harness: dispHarness(pin.harness) }) : pin);
       if (value) return value;
     }
     return fallback || "";
@@ -31,12 +39,14 @@
   // of that same bundle. The dock trace and the hover tooltip both use it.
   function pinDisplay(route, value) {
     const pins = window.WsTierPins;
-    if (!route || !route.pin || !value) return value || "";
-    const bare = String(value).split(":")[0];
-    if (bare === route.bundle || (pins && typeof pins.isPinToken === "function" && pins.isPinToken(bare))) {
-      return pinLabel(route.pin, value);
+    if (!value) return "";
+    if (route && route.pin) {
+      const bare = String(value).split(":")[0];
+      if (bare === route.bundle || (pins && typeof pins.isPinToken === "function" && pins.isPinToken(bare))) {
+        return pinLabel(route.pin, value);
+      }
     }
-    return value;
+    return dispToken(value);
   }
   // A bare row's pointer reads as the pin's label; a dangling row has no pin and
   // keeps its raw pointer.
@@ -75,7 +85,7 @@
     if (dest === "lead") return "@lead";
     if (dest === "bundle") return tr("js.settings.tier_routing.legend.bundle");
     if (dest === "other") return tr("js.settings.tier_routing.legend.other_dest");
-    return harness || dest;
+    return dispHarness(harness || dest);
   }
   function dynamicRouteText(route) {
     const kind = M.dynamicKind(route);
@@ -91,7 +101,7 @@
     if (edge.pin) return pinLabel(edge.pin, edge.to || edge.target || "");
     const size = edge.size || "*";
     if (edge.kind === "@caller" || edge.kind === "@lead") return edge.kind + "." + size;
-    if (edge.kind === "harness") return edge.to + "." + size;
+    if (edge.kind === "harness") return dispToken(edge.to + "." + size);
     return (edge.to || edge.target || "") + (size !== "*" ? ":" + size : "");
   }
   function resolvedSummary(view, node) {
@@ -101,7 +111,7 @@
     if (route.error) return route.error;
     const target = route.pin
       ? pinLabel(route.pin, route.bundle || "")
-      : route.bundle || (route.harness ? route.harness + "." + (route.resolved || route.size || node.size || "*") : "");
+      : route.bundle || (route.harness ? dispToken(route.harness + "." + (route.resolved || route.size || node.size || "*")) : "");
     const binding = route.pin ? "" : M.bindText(route);
     return target + (binding ? " (" + binding + ")" : "") + (route.unavailable ? " · " + route.unavailable : "");
   }
@@ -141,7 +151,7 @@
     } else {
       const binding = route.binding_error ? el("span", "err", route.binding_error)
         : route.pin ? null
-        : el("span", "binding rmodel", [route.harness, route.provider, route.model, route.effort].filter(Boolean).join(" · "));
+        : el("span", "binding rmodel", [dispHarness(route.harness), route.provider, route.model, route.effort].filter(Boolean).join(" · "));
       if (binding) wrap.append(binding);
       // Backend availability is caller-independent today (no production
       // backend sets crossHarnessRefusal). It applies to concrete routes.
@@ -212,8 +222,10 @@
       const group = document.createElement("optgroup");
       group.label = h === "@caller"
         ? tr("js.settings.tier_routing.dynamic.caller") + " (@caller)"
-        : h === "@lead" ? tr("js.settings.tier_routing.dynamic.lead") + " (@lead)" : h;
-      [["*", tr("js.settings.tier_routing.bare.keep", h)]].concat(M.SIZES.map(function (s) { return [s, h + "." + s]; })).forEach(function (pair) {
+        : h === "@lead" ? tr("js.settings.tier_routing.dynamic.lead") + " (@lead)" : dispHarness(h);
+      const keepToken = dispToken(h + ".*");
+      const keepArg = keepToken.endsWith(".*") ? keepToken.slice(0, -2) : h;
+      [["*", tr("js.settings.tier_routing.bare.keep", keepArg)]].concat(M.SIZES.map(function (s) { return [s, dispToken(h + "." + s)]; })).forEach(function (pair) {
         const o = el("option", "", pair[1]);
         o.value = h + "." + pair[0];
         group.append(o);
@@ -325,7 +337,7 @@
       term.tabIndex = 0;
       term.dataset.drop = "harness:" + h + ":*";
       const th = el("div", "th");
-      th.append(el("i", "inport"), el("b", "tn mono", h));
+      th.append(el("i", "inport"), el("b", "tn mono", dispHarness(h)));
       if (h === "pi") {
         const retired = el("span", "tag fall", tr("js.settings.tier_routing.retired_pi"));
         retired.dataset.tierRetired = h;
@@ -342,7 +354,7 @@
       M.SIZES.forEach(function (s) {
         const chip = el("span", "tchip" + (use[s] ? " used" : ""), M.SHORT[s]);
         chip.dataset.drop = "harness:" + h + ":" + s;
-        chip.title = tr("js.settings.tier_routing.chip.pin", h + "." + s);
+        chip.title = tr("js.settings.tier_routing.chip.pin", dispToken(h + "." + s));
         chips.append(chip);
       });
       th.append(chips);
@@ -375,7 +387,7 @@
           chips.append(chip);
         });
         term.append(chips);
-      } else term.append(el("span", "tsub mono", [b.harness, b.model, b.effort].filter(Boolean).join(" · ")));
+      } else term.append(el("span", "tsub mono", [dispHarness(b.harness), b.model, b.effort].filter(Boolean).join(" · ")));
       term.append(el("span", "tcnt", String(b.refs ?? u.bundle[b.name] ?? 0)));
       const why = view.unavailable && view.unavailable[b.harness];
       if (why) { term.classList.add("unavail"); term.dataset.tierUnavailable = b.harness; term.title = why; }

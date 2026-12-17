@@ -19,16 +19,21 @@
     return node;
   }
 
+  function dispHarness(h) {
+    const B = window.WsBundleBadge, s = String(h || "");
+    return B && typeof B.displayHarness === "function" ? B.displayHarness(s) : s;
+  }
+
   function retiredLabel() {
     return RETIRED + " (" + tr("js.settings.tier_routing.retired_pi") + ")";
   }
 
   function harnessBadge(harness) {
-    const h = String(harness || "");
+    const h = String(harness || ""), label = dispHarness(h);
     const hb = el("span", "hb sm");
     hb.dataset.h = h;
-    hb.title = h;
-    hb.setAttribute("aria-label", h);
+    hb.title = label;
+    hb.setAttribute("aria-label", label);
     return hb;
   }
 
@@ -79,7 +84,7 @@
     if (slot.harness === RETIRED && harnesses.indexOf(RETIRED) < 0) harnesses.push(RETIRED);
     else if (slot.harness && harnesses.indexOf(slot.harness) < 0) harnesses.push(slot.harness);
     harnesses.forEach(function (h) {
-      harnessSel.append(option(h, h === RETIRED ? retiredLabel() : h));
+      harnessSel.append(option(h, h === RETIRED ? retiredLabel() : dispHarness(h)));
     });
     harnessSel.value = slot.harness || "";
     slot.harness = harnessSel.value;
@@ -877,7 +882,7 @@
           state.pendingModeSwitch.selectedSize = size;
           renderModeConfirmBanner();
         });
-        pill.append(radio, el("span", "", M.sh(size) + ": " + ((s && (s.model || s.harness)) || "")));
+        pill.append(radio, el("span", "", M.sh(size) + ": " + ((s && (s.model || dispHarness(s.harness))) || "")));
         row.append(pill);
       });
 
