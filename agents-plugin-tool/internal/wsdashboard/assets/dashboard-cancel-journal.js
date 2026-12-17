@@ -2,7 +2,7 @@
   // entry is an independent recovery delta, keyed by the daemon's message ID.
   var pendingCancelRestores = new Map(), cancelRequests = new Set(), cancelWrites = new Map();
   var cancelRestoreBooted = true, cancelDBOpening = null, cancelHydrations = new Map();
-  var draftCancelReceipts = [], retiringCancelReceipts = null;
+  var draftCancelReceipts = [], retiringCancelReceipts = null, cancelQueueOrder = 0;
   if (typeof onSessionReset === "function") onSessionReset(function () { cancelRestoreBooted = false; });
   if (typeof onSessionBoot === "function") onSessionBoot(function () { cancelRestoreBooted = true; flushCancelRestores(); });
 
@@ -41,12 +41,23 @@
   }
   function queueCancelRestoreList(row, list, originals) {
     var protectedList = list.some(function (item) { return protectedCancelPayload(item.payload); });
+    if (row === rid && draftCancelReceipts.length) {
+      var applied = new Set(draftCancelReceipts);
+      list = list.filter(function (item) { return !applied.has(item.id); });
+    }
+    if (!list.length) return;
     var group = protectedList ? list.map(function (item) { return item.id; }) : null;
     var entries = pendingCancelRestores.get(row);
     if (!entries) pendingCancelRestores.set(row, entries = new Map());
     list.forEach(function (item, order) {
       if (entries.has(item.id)) return;
+      // IDB sorts by key and localStorage enumeration is unspecified. A
+      // steered message can precede an older ID in this response.
       var payload = Object.assign({}, item.payload);
+      if (list.length > 1 || payload.id) {
+        cancelQueueOrder = Math.max(Date.now(), cancelQueueOrder + 1);
+        payload.cancelQueueOrder = cancelQueueOrder;
+      }
       if (protectedList) {
         payload.windowCaptureCancelID = item.id;
         payload.windowCaptureCancelGroup = group;
@@ -180,21 +191,32 @@
         for (var pair of entries) {
           var memory = pending.get(pair[0]);
           if (memory && !memory.saved) { entries.set(pair[0], memory.payload); continue; }
-          var hydrated = await hydrateCancel(row, pair[0], memory ? memory.payload : pair[1]);
+          var hydrated = await hydrateCancel(row, pair[0], pair[1]);
           if (hydrated) entries.set(pair[0], hydrated); else entries.delete(pair[0]);
         }
         if (!current()) return;
         // Use the current receipts as well as this window's, including when a
         // peer already applied the journal. Do not resurrect a removed return.
         records = await draftTransaction(false, null, row, db, true);
-        var receipts = cancelReceipts(records[0] && records[0].active && records[0].active.draft);
-        entries.forEach(function (_payload, id) {
+        if (!current()) return;
+        var receipts = new Set(cancelReceipts(records[0] && records[0].active && records[0].active.draft));
+        entries.forEach(function (payload, id) {
           var memory = pending.get(id);
-          if (receipts.includes(id) || !records[1].has(id) && !(memory && !memory.saved)) { entries.delete(id); pending.delete(id); }
+          if (receipts.has(id) || !records[1].has(id) && !(memory && !memory.saved)) {
+            entries.delete(id);
+            pending.delete(id);
+            return;
+          }
+          // Retirement may have shortened the group during hydration.
+          var latest = records[1].get(id) || payload;
+          if (latest.windowCaptureCancelGroup) {
+            payload.windowCaptureCancelGroup = latest.windowCaptureCancelGroup.filter(function (key) { return !receipts.has(key); });
+          }
+          if (!memory) pending.set(id, { payload: payload, saved: true });
         });
         if (applyCancelRestores(row, entries) === false) return;
         var saved = await saveDraft();
-        if (!saved) { draftUnsaved = true; noteWarn(wsT("js.delivery.savefailed")); }
+        if (current() && !saved) { draftUnsaved = true; noteWarn(wsT("js.delivery.savefailed")); }
       }).catch(function () {
         if (!current()) return;
         // A failed protected journal must not hide the daemon's cancelled
@@ -209,6 +231,7 @@
     return (boot === true ? Promise.resolve() : Promise.resolve(typeof draftReady === "undefined" ? null : draftReady)).then(run, run);
   }
   function applyCancelRestores(row, entries) {
+    if (row !== rid || !cancelRestoreBooted) return false;
     var pending = pendingCancelRestores.get(row);
     if (pending) pending.forEach(function (entry, id) {
       if ((!protectedCancelPayload(entry.payload) || !entry.saved) && !entries.has(id)) entries.set(id, entry.payload);
@@ -216,21 +239,46 @@
     if (!entries.size) return;
     var receipts = new Set(draftCancelReceipts), replay = [];
     entries.forEach(function (payload, id) {
-      if (!receipts.has(id)) replay.push(payload);
-      receipts.add(id);
+      cancelQueueOrder = Math.max(cancelQueueOrder, payload.cancelQueueOrder || 0);
+      if (!receipts.has(id)) replay.push([id, payload]);
     });
-    // Group order is part of the receipt, independent of IDB's key order.
+    // Older protected journals carry only the response order. Keep their
+    // members contiguous even when another response interleaves by ID.
     replay.sort(function (a, b) {
-      return a.windowCaptureCancelGroup && b.windowCaptureCancelGroup && JSON.stringify(a.windowCaptureCancelGroup) === JSON.stringify(b.windowCaptureCancelGroup)
-        ? a.windowCaptureCancelOrder - b.windowCaptureCancelOrder : 0;
+      return (a[1].cancelQueueOrder || 0) - (b[1].cancelQueueOrder || 0);
     });
-    var unsaved = pending && Array.from(entries.keys()).some(function (id) { var entry = pending.get(id); return entry && !entry.saved && protectedCancelPayload(entry.payload); });
-    if (replay.some(protectedCancelPayload) && (!(unsaved || windowCaptureProtectionReady()) || !window.WsCaptureSerialization)) return false;
-    if (replay.length && restoreHeld(replay, unsaved) === false) return false;
+    var ordered = new Map();
+    for (var pair of replay) {
+      if (ordered.has(pair[0])) continue;
+      var group = pair[1].windowCaptureCancelGroup || [pair[0]];
+      for (var id of group) {
+        if (receipts.has(id)) continue;
+        if (!entries.has(id)) return false;
+        ordered.set(id, entries.get(id));
+      }
+    }
+    var list = Array.from(ordered.values());
+    var fit = list.length > 1 ? heldFilePrefix(list) : list.length;
+    var batch = list.slice(0, fit), ids = Array.from(ordered.keys()).slice(0, fit);
+    var unsaved = ids.some(function (id) {
+      var entry = pending && pending.get(id);
+      return entry && !entry.saved && protectedCancelPayload(entry.payload);
+    });
+    if (batch.some(protectedCancelPayload) && (!(unsaved || windowCaptureProtectionReady()) || !window.WsCaptureSerialization)) return false;
+    if (list.length && (!fit || restoreHeld(batch, unsaved) === false)) {
+      draftCancelBlockedAt = sharedAttachmentCount();
+      return false;
+    }
+    draftCancelBlockedAt = fit < list.length ? sharedAttachmentCount() : 0;
     if (unsaved) { draftUnsaved = true; noteWarn(wsT("js.delivery.savefailed")); }
-    draftCancelReceipts = Array.from(receipts);
+    if (fit) {
+      ids.forEach(function (id) { receipts.add(id); });
+      draftCancelReceipts = Array.from(receipts);
+      // Only interrupt responses carry the daemon ID in the payload.
+      if (batch.some(function (res) { return res.id; })) noteOk(wsT("js.interrupt.restored"));
+    }
     if (pending) {
-      entries.forEach(function (_payload, id) { var entry = pending.get(id); if (!entry || entry.saved) pending.delete(id); });
+      receipts.forEach(function (id) { var entry = pending.get(id); if (entry && entry.saved) pending.delete(id); });
       if (!pending.size) pendingCancelRestores.delete(row);
     }
     return true;
@@ -369,6 +417,17 @@
           var present = ids.filter(function (id) { return records[1].has(id); });
           if (!present.length) return;
           return writeCancelRecords(db, function (store) {
+            // A response larger than one send can span saves. Shrink its
+            // manifest in the same transaction as prefix retirement so the
+            // next boot never mistakes the durable suffix for a torn group.
+            var removed = new Set(present);
+            records[1].forEach(function (payload, id) {
+              var group = payload.windowCaptureCancelGroup;
+              if (removed.has(id) || !group || !group.some(function (key) { return removed.has(key); })) return;
+              payload.windowCaptureCancelGroup = group.filter(function (key) { return !removed.has(key); });
+              payload.windowCaptureCancelOrder = payload.windowCaptureCancelGroup.indexOf(id);
+              store.put({ id: id, payload: payload }, cancelRecordKey(row, id));
+            });
             present.forEach(function (id) { store.delete(cancelRecordKey(row, id)); });
           }, { row: row, remove: present });
         });

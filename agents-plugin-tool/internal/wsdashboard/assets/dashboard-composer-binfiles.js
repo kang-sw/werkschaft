@@ -185,6 +185,42 @@
     })).join(" ");
   }
 
+  function heldFileParts(res) {
+    var blocks = stripTextBlocks(res.text || "");
+    return { blocks: blocks, files: blocks.files.concat(res.textFiles || []),
+      binary: (blocks.bins || []).concat(res.binFiles || []), textNums: {}, binNums: {} };
+  }
+
+  // Only the cancel journal can defer part of a return. Count the same
+  // distinct references the merge reuses, without assigning any numbers.
+  // Keep a protected response together whenever it fits an empty composer.
+  function heldFilePrefix(list) {
+    var occupied = new Set(), count = sharedAttachmentCount();
+    imgs.forEach(function (p) { occupied.add(p.ref || p.id); });
+    textFiles.concat(binFiles).forEach(function (f) { if (f.ref) occupied.add(f.ref); });
+    for (var i = 0; i < list.length;) {
+      var start = i, group = list[i].windowCaptureCancelGroup, slots = new Set(), blocked = -1;
+      do {
+        var row = heldFileParts(list[i]);
+        var refs = (list[i].images || []).concat(row.files.concat(row.binary).map(function (f) {
+          return f.attachmentName || f.ref || f;
+        }));
+        for (var ref of refs) {
+          slots.add(ref);
+          if (occupied.has(ref) || occupied.has("ref:" + ref)) continue;
+          occupied.add(ref);
+          if (++count > IMG_MAX && blocked < 0) blocked = i;
+        }
+        // An oversized group must advance by whole messages instead.
+        if (blocked >= 0 && slots.size > IMG_MAX) return blocked;
+        i++;
+      } while (group && i < list.length && list[i].windowCaptureCancelGroup &&
+        list[i].windowCaptureCancelGroup[0] === group[0]);
+      if (blocked >= 0) return start;
+    }
+    return list.length;
+  }
+
   // Plan the whole return before changing the draft. A failed merge leaves
   // the original blobs in the outbox or the cancel journal for recovery.
   function planHeldFiles(list) {
@@ -197,19 +233,17 @@
         images.add(name);
         count++;
       });
-      var blocks = stripTextBlocks(res.text || "");
-      var prose = res.inline ? res.inline.text : blocks.text;
-      var files = blocks.files.concat(res.textFiles || []);
-      var binary = (blocks.bins || []).concat(res.binFiles || []);
+      var row = heldFileParts(res);
+      var prose = res.inline ? res.inline.text : row.blocks.text;
       // A literal marker in any returned message must not acquire a file
       // from a different message when their numbers are reassigned.
       function reserve(nums, items, used) {
         items.forEach(function (f) { delete nums[f.n]; });
         Object.assign(used, nums);
       }
-      reserve(attachmentMarkerNums(prose, TEXT_MARKER), blocks.refs.concat(files), textUsed);
-      reserve(binMarkerNums(prose), binary, binUsed);
-      return { blocks: blocks, files: files, binary: binary, textNums: {}, binNums: {} };
+      reserve(attachmentMarkerNums(prose, TEXT_MARKER), row.blocks.refs.concat(row.files), textUsed);
+      reserve(binMarkerNums(prose), row.binary, binUsed);
+      return row;
     });
     Object.keys(txtTrash).concat(Object.keys(txtFileTrash)).forEach(function (n) { textUsed[n] = true; });
     binFileTrash.forEach(function (f) { binUsed[f.n] = true; });

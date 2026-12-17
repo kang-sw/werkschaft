@@ -3,7 +3,7 @@
   // Blobs and delivery records live separately in browser-owned IndexedDB.
   var draftStore = WsRail && rid && !shell && mode !== "history" ? WsRail.drafts(railStore) : null;
   var draftTimer = null, restoring = false, draftUnsaved = false, draftDetached = false;
-  var draftDB = null, draftReady = null, draftLoaded = false;
+  var draftDB = null, draftReady = null, draftLoaded = false, draftCancelBlockedAt = 0;
   var draftLegacy = null, draftCommitted = null, draftWrite = null, draftWriteKey = "";
   var draftDeliveryState = new Map(), draftRetained = null, draftRetainedImages = [], draftRetainedTextFiles = [];
   // Image IDs this renderer has loaded or written, each with its content
@@ -960,6 +960,12 @@
     if (!draftStore || !draftLoaded || restoring || draftDetached || draftRecoveryAction) return Promise.resolve(!draftUnsaved);
     var saved = commitDraft();
     retireSavedCancels(saved);
+    // Sending and editing both save after releasing slots. Retry only on
+    // a decrease, after this edit, never from the render or marker loop.
+    if (draftCancelBlockedAt && sharedAttachmentCount() < draftCancelBlockedAt) {
+      draftCancelBlockedAt = 0;
+      flushCancelRestores();
+    }
     return saved;
   }
   function commitDraft() {
@@ -1681,6 +1687,7 @@
     var row = rid, live = typeof sessionCurrent === "function" ? sessionCurrent() : function () { return true; };
     var legacy = null, store = draftStore, regularDB = null;
     draftCancelReceipts = [];
+    draftCancelBlockedAt = 0;
     if (grid) grid.inert = true;
     draftReady = draftDatabase().then(function (db) {
       if (!live()) return null;
@@ -1865,13 +1872,14 @@
       if (ctext && !draftCaptureBase) draftCaptureBase = structuredClone(readDraft());
       if (ctext) {
         var cancels = readLocalCancels(row, loaded.cancels || new Map());
-        if (Array.from(cancels.values()).some(protectedCancelPayload)) {
+        // Keep even ordinary cold-start entries available for a later
+        // capacity change. Flush once the session's draft is fully loaded.
+        if (cancels.size) {
           var pending = pendingCancelRestores.get(row);
           if (!pending) pendingCancelRestores.set(row, pending = new Map());
           cancels.forEach(function (payload, id) { if (!pending.has(id)) pending.set(id, { payload: payload, saved: true }); });
-          return captureModule();
+          if (Array.from(cancels.values()).some(protectedCancelPayload)) return captureModule();
         }
-        applyCancelRestores(row, cancels);
       }
     }).finally(function () {
       if (!live()) return;
