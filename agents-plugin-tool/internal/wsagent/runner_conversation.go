@@ -32,6 +32,7 @@ func (r *Runner) Close() {
 		}
 	}()
 	r.once.Do(func() {
+		r.closePlans.clear()
 		if r.escalations != nil {
 			r.escalations.Close()
 		}

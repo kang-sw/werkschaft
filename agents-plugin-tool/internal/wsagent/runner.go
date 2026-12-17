@@ -537,6 +537,7 @@ type Runner struct {
 	initializeLeadLabel      func(string, string, map[string]struct{}) (string, error)
 	rollbackLeadLabel        func(string) error
 	mini                     *MiniManager // bound once after startup, before serving requests
+	closePlans               railClosePlanStore
 	computerUse              wscomputeruse.Manager
 	computerUsePrepared      bool               // under mu; automatic install attempts once per daemon
 	computerUsePrepareCancel context.CancelFunc // under mu
