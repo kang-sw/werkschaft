@@ -88,6 +88,10 @@ type StartSpec struct {
 	// whose backend declares LifecyclePolicy.EphemeralIsolatedStateDir so the
 	// user's home harness state directory is untouched.
 	ephemeralStateDir string
+	// ephemeralChildStarted records the actual exit barrier before Start
+	// returns, including when a later handshake fails after launch. A bounded
+	// Close alone cannot prove that the child has released its state.
+	ephemeralChildStarted func(exited <-chan struct{})
 	// WSMCP is the ws-mcp server to attach, carrying the profile's ws tool
 	// allowlist; nil when the profile allows no ws tool.
 	WSMCP *MCPCommand
@@ -242,8 +246,9 @@ type Process interface {
 	SetModel(model string) error
 	SetEffort(effort string) error
 	// Close ends the process: it closes the child's input, waits a grace
-	// period, then terminates and finally kills it. It returns once the
-	// child has exited; Events is closed by then.
+	// period, then terminates and finally kills it. On success the child
+	// has exited and Events is closed. A shutdown timeout leaves the
+	// stream open until the actual exit.
 	Close() error
 }
 
@@ -771,28 +776,33 @@ func harnessEnv(env []string, dropPrefixes []string, keep map[string]bool, set m
 // its input closes, and then after SIGTERM, before it kills it.
 var closeGrace = 3 * time.Second
 
-// stopChild ends cmd, whose input stdin is: close stdin (a headless harness
-// exits at input EOF), then SIGTERM, then SIGKILL, waiting closeGrace after
-// each step. exited is closed once cmd.Wait returned.
-func stopChild(cmd *exec.Cmd, closeInput func() error, exited <-chan struct{}) {
-	_ = closeInput()
-	select {
-	case <-exited:
+// stopChild gives the harness one grace period each for EOF, SIGTERM
+// and forced termination. A blocked write can hold Close on the input
+// pipe, so start the grace period without waiting for Close to return.
+// Only the process waiter may publish exit, even after the final timeout.
+func stopChild(cmd *exec.Cmd, closeInput func() error, exited <-chan struct{}, kill func()) {
+	go func() { _ = closeInput() }()
+	wait := func() bool {
+		timer := time.NewTimer(closeGrace)
+		defer timer.Stop()
+		select {
+		case <-exited:
+			return true
+		case <-timer.C:
+			return false
+		}
+	}
+	if wait() {
 		return
-	case <-time.After(closeGrace):
 	}
 	if cmd.Process != nil {
 		_ = cmd.Process.Signal(syscall.SIGTERM)
 	}
-	select {
-	case <-exited:
+	if wait() {
 		return
-	case <-time.After(closeGrace):
 	}
-	if cmd.Process != nil {
-		_ = cmd.Process.Kill()
-	}
-	<-exited
+	kill()
+	wait()
 }
 
 // lookPath resolves a harness command; a test replaces it.

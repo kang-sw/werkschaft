@@ -66,19 +66,19 @@ func (p *EphemeralPool) runTurn(ctx context.Context, slot *ephemeralSlot, req Ep
 			phaseTimer.Stop()
 		}
 	}()
-	var sent <-chan error
+	proc := slot.proc
+	var events <-chan Event
 	if twoPhase {
-		// Count from invocation, including time blocked in the transport. Read
-		// events alongside Send: activity can precede the transport's return.
+		// Activity may precede the transport's return. Single-phase calls
+		// retain their original ordering and read events only after Send.
+		events = proc.Events()
 		armPhase(req.ResponseStartTimeout)
-		done := make(chan error, 1)
-		proc := slot.proc
-		slot.pendingSend = done
-		sent = done
-		go func() { done <- proc.Send(req.Prompt) }()
-	} else if err := slot.proc.Send(req.Prompt); err != nil {
-		return "", nil, nil, false, err
 	}
+	sent := make(chan error, 1)
+	slot.pendingSend = sent
+	// A wedged Send must not retain the request's per-call callbacks.
+	prompt := req.Prompt
+	go func() { sent <- proc.Send(prompt) }()
 	var finalParts []string
 	var lastPartial string
 	var usage EphemeralCallUsage
@@ -94,20 +94,21 @@ func (p *EphemeralPool) runTurn(ctx context.Context, slot *ephemeralSlot, req Ep
 		cp := usage
 		return &cp
 	}
-	events := slot.proc.Events()
 	terminal := false
 	var terminalReply string
 	var terminalErr error
 	for {
-		if terminal && sent == nil {
+		if terminal && slot.pendingSend == nil {
 			return terminalReply, usagePtr(), modelUsage, false, terminalErr
 		}
 		select {
-		case err := <-sent:
-			sent = nil
+		case err := <-slot.pendingSend:
 			slot.pendingSend = nil
 			if err != nil {
 				return "", usagePtr(), modelUsage, false, err
+			}
+			if !twoPhase {
+				events = proc.Events()
 			}
 		case <-phaseC:
 			if phaseStarted {

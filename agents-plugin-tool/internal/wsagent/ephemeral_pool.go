@@ -33,6 +33,7 @@ const (
 // Documented package defaults when callers leave AcquireSpec or pool option
 // fields zero.
 const (
+	DefaultMaxIdleWarmSlots          = 8
 	DefaultEphemeralIdleTTL          = 5 * time.Minute
 	DefaultEphemeralMaxTurns         = 20
 	DefaultEphemeralMaxTokens        = int64(0) // 0 = no token cap
@@ -123,8 +124,7 @@ type EphemeralRequest struct {
 	// the rest of the turn. Expiry returns ErrInferenceTimeout.
 	//
 	// A zero field inside an opted-in call leaves that phase bounded only by
-	// the caller's context. Both zero keeps today's single Timeout behavior,
-	// including a synchronous Send.
+	// the caller's context. Both zero use a single Timeout including Send.
 	ResponseStartTimeout time.Duration
 	InferenceTimeout     time.Duration
 }
@@ -150,6 +150,9 @@ type EphemeralPoolOptions struct {
 	ScratchRoot string
 	// IdleTTL overrides DefaultEphemeralIdleTTL when positive.
 	IdleTTL time.Duration
+	// MaxIdleWarmSlots bounds retained idle slots. Nonpositive values use
+	// DefaultMaxIdleWarmSlots. Active and queued calls do not count.
+	MaxIdleWarmSlots int
 	// DefaultTimeout overrides DefaultEphemeralTimeout when positive. Applied
 	// whenever an EphemeralRequest leaves Timeout <= 0.
 	DefaultTimeout time.Duration
@@ -271,23 +274,13 @@ type ephemeralSlot struct {
 	inUse    int
 	lastUsed time.Time
 	idleTTL  time.Duration
+	// Idle LRU links: linked only while inUse == 0 and owned by p.slots.
+	idlePrev   *ephemeralSlot
+	idleNext   *ephemeralSlot
+	idleListed bool
 
-	// Fields owned exclusively by the goroutine holding gate (or by pool
-	// eviction/Close once removed from pool.slots with inUse == 0):
-	// pendingSend is joined by recovery before gate ownership can be released.
-	pendingSend <-chan error
-	proc        Process
-	controls    processControls
-	lifecycle   LifecyclePolicy
-	statePruner ephemeralStatePruner
-	turns       int
-	tokens      int64
-	resets      int
-	sessionID   string
-	stateDir    string
-	// epoch is the harness invalidation epoch the current proc was started
-	// under; a proc whose epoch trails the pool's is never reused.
-	epoch uint64
+	// Owned by the gate holder, or by eviction after removal with inUse == 0.
+	ephemeralGeneration
 }
 
 // EphemeralPool caches warm, non-persistent wsagent.Process slots keyed by
@@ -304,7 +297,9 @@ type EphemeralPool struct {
 	defaultTimeout      time.Duration
 	startupTimeout      time.Duration
 	recoveryTimeout     time.Duration
+	shutdownTimeout     time.Duration
 	maxStateSessions    int
+	maxIdleWarmSlots    int
 	now                 func() time.Time
 	newPhaseTimer       func(time.Duration) ephemeralPhaseTimer
 
@@ -314,14 +309,17 @@ type EphemeralPool struct {
 	callLog *EphemeralCallLog
 	windows wscompact.WindowCache
 
-	mu         sync.Mutex
-	closed     bool
-	slots      map[ephemeralSlotKey]*ephemeralSlot
-	epochs     map[string]uint64 // per-harness invalidation epochs
-	epochAll   uint64            // bumped by InvalidateHarness("")
-	scratchCwd string
-	stopSweep  chan struct{}
-	sweepDone  chan struct{}
+	mu               sync.Mutex
+	closed           bool
+	slots            map[ephemeralSlotKey]*ephemeralSlot
+	idleIndex        ephemeralIdleIndex
+	epochs           map[string]uint64 // per-harness invalidation epochs
+	epochAll         uint64            // bumped by InvalidateHarness("")
+	scratchCwd       string
+	scratchNamespace string
+	scratchLease     *ephemeralNamespaceLease
+	stopSweep        chan struct{}
+	sweepDone        chan struct{}
 }
 
 // NewEphemeralPool creates a new EphemeralPool. Call Close on daemon shutdown
@@ -342,6 +340,10 @@ func NewEphemeralPool(opts EphemeralPoolOptions) *EphemeralPool {
 	maxState := opts.MaxStateSessions
 	if maxState <= 0 {
 		maxState = DefaultEphemeralMaxStateSessions
+	}
+	maxIdleWarm := opts.MaxIdleWarmSlots
+	if maxIdleWarm <= 0 {
+		maxIdleWarm = DefaultMaxIdleWarmSlots
 	}
 	nowFn := opts.Now
 	if nowFn == nil {
@@ -364,7 +366,9 @@ func NewEphemeralPool(opts EphemeralPoolOptions) *EphemeralPool {
 		defaultTimeout:      defaultTimeout,
 		startupTimeout:      startupTimeout,
 		recoveryTimeout:     ephemeralRecoveryTimeout,
+		shutdownTimeout:     ephemeralShutdownTimeout,
 		maxStateSessions:    maxState,
+		maxIdleWarmSlots:    maxIdleWarm,
 		now:                 nowFn,
 		newPhaseTimer: func(d time.Duration) ephemeralPhaseTimer {
 			return realEphemeralPhaseTimer{time.NewTimer(d)}
@@ -374,6 +378,7 @@ func NewEphemeralPool(opts EphemeralPoolOptions) *EphemeralPool {
 		callLog: NewEphemeralCallLog(DefaultEphemeralLogCapacity, DefaultEphemeralLogMaxBodyBytes, nowFn),
 		slots:   make(map[ephemeralSlotKey]*ephemeralSlot),
 	}
+	sweepStaleEphemeralNamespaces(opts.ScratchRoot)
 	sweep := opts.SweepInterval
 	if sweep == 0 {
 		sweep = min(idleTTL/2, 30*time.Second)
@@ -412,7 +417,11 @@ func (p *EphemeralPool) ensureScratchCwd() (string, error) {
 	if p.scratchCwd != "" {
 		return p.scratchCwd, nil
 	}
-	dir, err := os.MkdirTemp(p.scratchRoot, "ws-ephemeral-cwd-*")
+	ns, err := p.ensureScratchNamespaceLocked()
+	if err != nil {
+		return "", err
+	}
+	dir, err := os.MkdirTemp(ns, "ws-ephemeral-cwd-*")
 	if err != nil {
 		return "", fmt.Errorf("ephemeral pool: create scratch cwd: %w", err)
 	}
@@ -430,8 +439,8 @@ func (p *EphemeralPool) acquireSlotRef(spec AcquireSpec) (*ephemeralSlot, error)
 		idleTTL = p.defaultIdleTTL
 	}
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	if p.closed {
+		p.mu.Unlock()
 		return nil, ErrEphemeralPoolClosed
 	}
 	slot, ok := p.slots[key]
@@ -445,8 +454,14 @@ func (p *EphemeralPool) acquireSlotRef(spec AcquireSpec) (*ephemeralSlot, error)
 	} else if spec.IdleTTL > 0 {
 		slot.idleTTL = spec.IdleTTL
 	}
+	p.unindexIdleLocked(slot)
 	slot.inUse++
 	p.wg.Add(1)
+	evicted := p.trimIdleLocked()
+	p.mu.Unlock()
+	if len(evicted) > 0 {
+		p.closeEvicted(evicted)
+	}
 	return slot, nil
 }
 
@@ -454,7 +469,20 @@ func (p *EphemeralPool) releaseSlotRef(slot *ephemeralSlot) {
 	p.mu.Lock()
 	slot.inUse--
 	slot.lastUsed = p.now()
+	var evicted []*ephemeralSlot
+	if slot.inUse == 0 {
+		if p.closed {
+			p.wg.Add(1)
+			evicted = append(evicted, slot)
+		} else {
+			p.indexIdleLocked(slot)
+			evicted = p.trimIdleLocked()
+		}
+	}
 	p.mu.Unlock()
+	if len(evicted) > 0 {
+		p.closeEvicted(evicted)
+	}
 }
 
 // CallLog returns the pool's in-memory audit call log, or nil when p is nil.
@@ -587,11 +615,11 @@ func (p *EphemeralPool) Execute(ctx context.Context, req EphemeralRequest) (stri
 	if slot.proc != nil && p.slotStale(slot) {
 		// The harness was invalidated while this slot was busy or queued; a
 		// warm process from before the change must not serve a new call.
-		slot.closeProcess()
+		p.retire(slot)
 	}
 	if slot.proc != nil && slot.shouldReset(req.Acquire) {
 		p.callLog.setStatus(callID, EphemeralStatusResetting)
-		if err := slot.resetOrRestart(readyCtx, p.maxStateSessions); err != nil {
+		if err := p.resetOrRestart(readyCtx, slot); err != nil {
 			err = fmt.Errorf("ephemeral pool: queue/startup: %w", err)
 			st, code := classifyContextOutcome(readyCtx, err)
 			p.callLog.finish(callID, ephemeralFinishSpec{
@@ -655,7 +683,7 @@ func (p *EphemeralPool) Execute(ctx context.Context, req EphemeralRequest) (stri
 		})
 		// Keep gate, slot ref and wg ownership until recovery completes. The
 		// caller can fall back immediately; queued calls see only a reset or
-		// fully closed process, never an interrupted conversation.
+		// fresh generation, never an interrupted conversation.
 		handedOff = true
 		gateReleased = true
 		go func() {
@@ -669,7 +697,7 @@ func (p *EphemeralPool) Execute(ctx context.Context, req EphemeralRequest) (stri
 		return "", err
 	}
 	if err != nil {
-		slot.closeProcess()
+		p.retire(slot)
 		st, code := EphemeralStatusFailed, EphemeralErrTurnFailed
 		if isContextError(err) {
 			st, code = classifyContextOutcome(callCtx, err)
@@ -685,7 +713,7 @@ func (p *EphemeralPool) Execute(ctx context.Context, req EphemeralRequest) (stri
 	}
 	slot.turns++
 	if p.slotStale(slot) {
-		slot.closeProcess()
+		p.retire(slot)
 	}
 
 	// Keep the original reply for the redacted audit record on rejection.
@@ -737,9 +765,14 @@ func (p *EphemeralPool) Reset(ctx context.Context, spec AcquireSpec) error {
 		p.mu.Unlock()
 		return nil
 	}
+	p.unindexIdleLocked(slot)
 	slot.inUse++
 	p.wg.Add(1)
+	evicted := p.trimIdleLocked()
 	p.mu.Unlock()
+	if len(evicted) > 0 {
+		p.closeEvicted(evicted)
+	}
 
 	defer func() {
 		p.releaseSlotRef(slot)
@@ -761,10 +794,10 @@ func (p *EphemeralPool) Reset(ctx context.Context, spec AcquireSpec) error {
 		return nil
 	}
 	if p.slotStale(slot) {
-		slot.closeProcess()
+		p.retire(slot)
 		return nil
 	}
-	return slot.resetOrRestart(callCtx, p.maxStateSessions)
+	return p.resetOrRestart(callCtx, slot)
 }
 
 func (p *EphemeralPool) deriveTurnContext(ctx context.Context, req EphemeralRequest) (context.Context, context.CancelFunc) {
@@ -816,21 +849,22 @@ func (s *ephemeralSlot) shouldReset(spec AcquireSpec) bool {
 	}
 }
 
-func (s *ephemeralSlot) resetOrRestart(ctx context.Context, maxStateSessions int) error {
-	if s.proc == nil {
-		return nil
-	}
-	if err := s.controls.resetConversation(ctx); err != nil {
-		// On ErrUnsupported or any reset error, close the process so the next
-		// step starts a clean replacement for this exact slot.
-		s.closeProcess()
-		if ctx.Err() != nil {
-			return ctx.Err()
+func (p *EphemeralPool) resetOrRestart(ctx context.Context, slot *ephemeralSlot) error {
+	controls := slot.controls
+	done := make(chan error, 1)
+	go func() { done <- controls.resetConversation(ctx) }()
+	select {
+	case err := <-done:
+		if err == nil {
+			slot.didReset(p.maxStateSessions)
+			return nil
 		}
-		return nil
+	case <-ctx.Done():
+		slot.pendingControl = done
 	}
-	s.didReset(maxStateSessions)
-	return nil
+	// Unsupported or failed resets force a clean start on this key.
+	p.retire(slot)
+	return ctx.Err()
 }
 
 func (s *ephemeralSlot) didReset(maxStateSessions int) {
@@ -845,19 +879,22 @@ func (s *ephemeralSlot) didReset(maxStateSessions int) {
 	}
 }
 
-// reclaimTurn owns slot.gate. Close unblocks Process controls on recovery
-// expiry; join the control goroutine before releasing the gate or deleting state.
+// reclaimTurn owns slot.gate until the process is reset or retired.
 func (p *EphemeralPool) reclaimTurn(slot *ephemeralSlot) {
 	if slot.pendingSend != nil {
-		// The prompt may still be undelivered: Interrupt cannot guarantee a
-		// TurnEnd. Close unblocks transport Send, then join it before either
-		// deleting state or letting another caller use this slot.
-		_ = slot.proc.Close()
-		<-slot.pendingSend
-		slot.pendingSend = nil
-		slot.proc = nil
-		slot.closeProcess()
-		return
+		// Cancellation can win the select with a completed Send. Only a
+		// successful delivery allows Interrupt to expect a TurnEnd.
+		select {
+		case err := <-slot.pendingSend:
+			slot.pendingSend = nil
+			if err != nil {
+				p.retire(slot)
+				return
+			}
+		default:
+			p.retire(slot)
+			return
+		}
 	}
 	ctx, cancel := context.WithTimeout(p.ctx, p.recoveryTimeout)
 	defer cancel()
@@ -895,15 +932,11 @@ func (p *EphemeralPool) reclaimTurn(slot *ephemeralSlot) {
 			return
 		}
 	case <-ctx.Done():
-		// Interrupt has no context parameter. Closing the process also
-		// releases any outstanding transport control wait.
-		_ = proc.Close()
-		<-done
-		slot.proc = nil
-		slot.closeProcess()
-		return
+		// Interrupt has no context parameter. Close must run concurrently
+		// with the control, and cleanup must join both before deleting state.
+		slot.pendingControl = done
 	}
-	slot.closeProcess()
+	p.retire(slot)
 }
 
 func (s *ephemeralSlot) drainPendingEvents() error {
@@ -932,77 +965,75 @@ func (s *ephemeralSlot) drainPendingEvents() error {
 	}
 }
 
-func (s *ephemeralSlot) closeProcess() {
-	if s.proc != nil {
-		_ = s.proc.Close()
-		s.proc = nil
-	}
-	s.controls = processControls{}
-	s.turns = 0
-	s.tokens = 0
-	s.sessionID = ""
-	if s.stateDir != "" {
-		_ = os.RemoveAll(s.stateDir)
-		s.stateDir = ""
-	}
-}
-
-// SweepIdle evicts and closes all idle slots whose IdleTTL has elapsed.
+// SweepIdle evicts and closes all idle slots whose IdleTTL has elapsed and
+// trims any excess idle slots beyond MaxIdleWarmSlots.
 func (p *EphemeralPool) SweepIdle() int {
 	now := p.now()
 	var evicted []*ephemeralSlot
 	p.mu.Lock()
-	for key, slot := range p.slots {
-		if slot.inUse == 0 && now.Sub(slot.lastUsed) >= slot.idleTTL {
-			delete(p.slots, key)
+	if p.closed {
+		p.mu.Unlock()
+		return 0
+	}
+	for slot := p.idleIndex.head; slot != nil; {
+		next := slot.idleNext
+		if now.Sub(slot.lastUsed) >= slot.idleTTL {
+			p.unindexIdleLocked(slot)
+			delete(p.slots, slot.key)
 			evicted = append(evicted, slot)
 		}
+		slot = next
 	}
+	if len(evicted) > 0 {
+		p.wg.Add(len(evicted))
+	}
+	evicted = append(evicted, p.trimIdleLocked()...)
 	p.mu.Unlock()
 
-	for _, slot := range evicted {
-		slot.closeProcess()
-	}
+	waitEphemeralCleanup(p.closeEvicted(evicted), len(evicted), p.recoveryTimeout)
 	return len(evicted)
 }
 
-// Close stops idle sweeping, cancels in-flight calls, closes every cached
-// process, and deletes all temporary isolated state and scratch cwd trees.
+// Close cancels calls and gives all processes a shared shutdown budget.
+// Outstanding owners retain the scratch lease until the last cleanup finishes.
 func (p *EphemeralPool) Close() error {
+	deadline := time.Now().Add(p.shutdownTimeout)
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
 		return nil
 	}
 	p.closed = true
-	stopSweep := p.stopSweep
-	sweepDone := p.sweepDone
-	p.mu.Unlock()
-
-	if stopSweep != nil {
-		close(stopSweep)
-		<-sweepDone
+	var idle []*ephemeralSlot
+	for _, slot := range p.slots {
+		if slot.inUse == 0 {
+			idle = append(idle, slot)
+		}
 	}
+	p.clearIdleLocked()
+	// Active slots close independently on their last releaseSlotRef.
+	p.slots = nil
+	p.wg.Add(len(idle))
+	p.mu.Unlock()
 
 	p.cancel()
-	p.wg.Wait()
-
-	p.mu.Lock()
-	slots := make([]*ephemeralSlot, 0, len(p.slots))
-	for key, slot := range p.slots {
-		slots = append(slots, slot)
-		delete(p.slots, key)
+	if p.stopSweep != nil {
+		close(p.stopSweep)
 	}
-	scratchCwd := p.scratchCwd
-	p.scratchCwd = ""
-	p.mu.Unlock()
-
-	for _, slot := range slots {
-		slot.closeProcess()
-	}
-	if scratchCwd != "" {
-		_ = os.RemoveAll(scratchCwd)
-	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		p.closeEvicted(idle)
+		if p.sweepDone != nil {
+			<-p.sweepDone
+		}
+		p.wg.Wait()
+		p.mu.Lock()
+		p.scratchCwd = ""
+		p.mu.Unlock()
+		p.cleanupScratchNamespace()
+	}()
+	waitEphemeralCleanup(done, 1, time.Until(deadline))
 	return nil
 }
 
