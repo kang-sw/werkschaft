@@ -463,19 +463,6 @@
         }
       }
     },
-    "261216-feat-unified-model-selector-and-overlay-expansion": {
-      "registered_at": "2026-12-15T15:36:41Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-17T11:00:28Z",
-        "impl": {
-          "branch": "impl/develop/polo-claw-tilt"
-        }
-      }
-    },
     "261216-feat-whiteboard-realtime-inplace-update-and-motion": {
       "registered_at": "2026-12-16T04:32:49Z",
       "lease": {
@@ -539,7 +526,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-17T14:10:04Z"
+        "touched_at": "2026-12-17T14:12:54Z",
+        "impl": {
+          "branch": "impl/develop/sleek-alike-fool"
+        }
       }
     },
     "261217-feat-three-process-guards-and-standalone-shard-cleanup": {
