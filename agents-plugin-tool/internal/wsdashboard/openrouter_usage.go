@@ -12,11 +12,22 @@ import (
 // openRouterUsageKey identifies one collapsed OpenRouter ledger projection.
 // AccountKey and ProjectRoot are intentionally absent: the ledger snapshot
 // collapses both, while BucketStart 0 is the lifetime aggregate and positive
-// values are 3-hour UTC detail buckets.
+// values are 3-hour UTC detail buckets. Fingerprint keeps credential identities
+// separate in RAM; empty means unattributed.
 type openRouterUsageKey struct {
 	BucketStart int64
 	Harness     string
 	Model       string
+	Fingerprint string
+}
+
+// normalizeOpenRouterFingerprint keeps canonical lowercase SHA-256 hex and
+// treats every other value as unattributed, matching wsmeta's ledger rule.
+func normalizeOpenRouterFingerprint(raw string) string {
+	if wsmeta.ValidOpenRouterFingerprint(raw) {
+		return raw
+	}
+	return ""
 }
 
 func normalizeOpenRouterLedgerHarness(raw string) string {
@@ -78,12 +89,14 @@ func (s *planUsageStore) loadOpenRouterUsageFromMetaLocked(snap *wsmeta.Snapshot
 		if harness == "" || model == "" {
 			continue
 		}
+		fp := normalizeOpenRouterFingerprint(b.OpenRouterFingerprint)
 		row := b
 		row.BucketStart = bucketStart
 		row.Harness = harness
 		row.AccountKey = ""
 		row.Model = model
-		key := openRouterUsageKey{BucketStart: bucketStart, Harness: harness, Model: model}
+		row.OpenRouterFingerprint = fp
+		key := openRouterUsageKey{BucketStart: bucketStart, Harness: harness, Model: model, Fingerprint: fp}
 		cur := s.openRouterUsage[key]
 		foldHarnessTokenBucket(&cur, row)
 		s.openRouterUsage[key] = cur
@@ -99,22 +112,24 @@ func (s *planUsageStore) applyOpenRouterUsageLocked(ev wsmeta.HarnessCostEvent, 
 	if harness == "" || model == "" {
 		return
 	}
+	fp := normalizeOpenRouterFingerprint(ev.OpenRouterFingerprint)
 	base := wsmeta.HarnessTokenUsageBucket{
-		Attribution:      ev.Attributed(),
-		BucketStart:      0,
-		Harness:          harness,
-		Model:            model,
-		InputTokens:      clampNonNegative(ev.InputTokens),
-		OutputTokens:     clampNonNegative(ev.OutputTokens),
-		CacheReadTokens:  clampNonNegative(ev.CacheReadTokens),
-		CacheWriteTokens: clampNonNegative(ev.CacheWriteTokens),
-		Turns:            1,
-		UpdatedAt:        clampNonNegative(ev.TsMs),
+		Attribution:           ev.Attributed(),
+		BucketStart:           0,
+		Harness:               harness,
+		Model:                 model,
+		OpenRouterFingerprint: fp,
+		InputTokens:           clampNonNegative(ev.InputTokens),
+		OutputTokens:          clampNonNegative(ev.OutputTokens),
+		CacheReadTokens:       clampNonNegative(ev.CacheReadTokens),
+		CacheWriteTokens:      clampNonNegative(ev.CacheWriteTokens),
+		Turns:                 1,
+		UpdatedAt:             clampNonNegative(ev.TsMs),
 	}
 	if s.openRouterUsage == nil {
 		s.openRouterUsage = map[openRouterUsageKey]wsmeta.HarnessTokenUsageBucket{}
 	}
-	lifeKey := openRouterUsageKey{Harness: harness, Model: model}
+	lifeKey := openRouterUsageKey{Harness: harness, Model: model, Fingerprint: fp}
 	cur := s.openRouterUsage[lifeKey]
 	foldHarnessTokenBucket(&cur, base)
 	s.openRouterUsage[lifeKey] = cur
@@ -122,7 +137,7 @@ func (s *planUsageStore) applyOpenRouterUsageLocked(ev wsmeta.HarnessCostEvent, 
 	if bucketStart := wsmeta.FloorWerkBucketStart(ev.TsMs); bucketStart > 0 && (werkCutoff <= 0 || bucketStart >= werkCutoff) {
 		detail := base
 		detail.BucketStart = bucketStart
-		detailKey := openRouterUsageKey{BucketStart: bucketStart, Harness: harness, Model: model}
+		detailKey := openRouterUsageKey{BucketStart: bucketStart, Harness: harness, Model: model, Fingerprint: fp}
 		dcur := s.openRouterUsage[detailKey]
 		foldHarnessTokenBucket(&dcur, detail)
 		s.openRouterUsage[detailKey] = dcur
@@ -138,17 +153,19 @@ func (s *planUsageStore) rollbackOpenRouterUsageLocked(ev wsmeta.HarnessCostEven
 	if harness == "" || model == "" {
 		return
 	}
+	fp := normalizeOpenRouterFingerprint(ev.OpenRouterFingerprint)
 	base := wsmeta.HarnessTokenUsageBucket{
-		Attribution:      ev.Attributed(),
-		Harness:          harness,
-		Model:            model,
-		InputTokens:      clampNonNegative(ev.InputTokens),
-		OutputTokens:     clampNonNegative(ev.OutputTokens),
-		CacheReadTokens:  clampNonNegative(ev.CacheReadTokens),
-		CacheWriteTokens: clampNonNegative(ev.CacheWriteTokens),
-		Turns:            1,
+		Attribution:           ev.Attributed(),
+		Harness:               harness,
+		Model:                 model,
+		OpenRouterFingerprint: fp,
+		InputTokens:           clampNonNegative(ev.InputTokens),
+		OutputTokens:          clampNonNegative(ev.OutputTokens),
+		CacheReadTokens:       clampNonNegative(ev.CacheReadTokens),
+		CacheWriteTokens:      clampNonNegative(ev.CacheWriteTokens),
+		Turns:                 1,
 	}
-	lifeKey := openRouterUsageKey{Harness: harness, Model: model}
+	lifeKey := openRouterUsageKey{Harness: harness, Model: model, Fingerprint: fp}
 	if cur, ok := s.openRouterUsage[lifeKey]; ok {
 		subtractBucket(&cur, base)
 		if bucketEmpty(cur) {
@@ -160,7 +177,7 @@ func (s *planUsageStore) rollbackOpenRouterUsageLocked(ev wsmeta.HarnessCostEven
 	if bucketStart := wsmeta.FloorWerkBucketStart(ev.TsMs); bucketStart > 0 && (werkCutoff <= 0 || bucketStart >= werkCutoff) {
 		detail := base
 		detail.BucketStart = bucketStart
-		detailKey := openRouterUsageKey{BucketStart: bucketStart, Harness: harness, Model: model}
+		detailKey := openRouterUsageKey{BucketStart: bucketStart, Harness: harness, Model: model, Fingerprint: fp}
 		if cur, ok := s.openRouterUsage[detailKey]; ok {
 			subtractBucket(&cur, detail)
 			if bucketEmpty(cur) {
@@ -617,6 +634,47 @@ func openRouterBucketViewFromBreakdowns(bucketStart int64, model string, bd []us
 	return row, true
 }
 
+// openRouterModelRowsFromAggs builds lifetime model rows and totals from
+// per-model, per-harness aggregates using the canonical breakdown and row
+// helpers. Map order is made deterministic by the same cost/token/model sort.
+func openRouterModelRowsFromAggs(aggs map[string]map[string]*openRouterHarnessAgg, catalog wspricing.Catalog) ([]werkModelUsageRow, int64, int64, float64, int64) {
+	rows := make([]werkModelUsageRow, 0, len(aggs))
+	var totalIn, totalOut, latestAt int64
+	var totalCost float64
+	for model, byHarness := range aggs {
+		bd := buildBreakdowns(byHarness, model, catalog)
+		updatedAt := int64(0)
+		for _, a := range byHarness {
+			if a.updatedAt > updatedAt {
+				updatedAt = a.updatedAt
+			}
+		}
+		row, ok := openRouterModelRowFromBreakdowns(model, bd, updatedAt)
+		if !ok {
+			continue
+		}
+		rows = append(rows, row)
+		totalIn += row.InputTokens
+		totalOut += row.OutputTokens
+		totalCost += row.CostUSD
+		if row.UpdatedAt > latestAt {
+			latestAt = row.UpdatedAt
+		}
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].CostUSD != rows[j].CostUSD {
+			return rows[i].CostUSD > rows[j].CostUSD
+		}
+		ti := rows[i].InputTokens + rows[i].OutputTokens
+		tj := rows[j].InputTokens + rows[j].OutputTokens
+		if ti != tj {
+			return ti > tj
+		}
+		return rows[i].Model < rows[j].Model
+	})
+	return rows, totalIn, totalOut, totalCost, latestAt
+}
+
 // openRouterUnifiedModelsLocked projects unified lifetime model rows from RAM
 // only: admitted ledger lifetime buckets plus pre-ledger Werk history with the
 // admitted Werk overlap subtracted.
@@ -666,103 +724,17 @@ func (s *planUsageStore) openRouterUnifiedModelsLocked(catalog wspricing.Catalog
 			l.addTo(ensure(model, wsmeta.HarnessWerk))
 		}
 	}
-	rows := make([]werkModelUsageRow, 0, len(aggs))
-	var totalIn, totalOut, latestAt int64
-	var totalCost float64
-	for model, byHarness := range aggs {
-		bd := buildBreakdowns(byHarness, model, catalog)
-		updatedAt := int64(0)
-		for _, a := range byHarness {
-			if a.updatedAt > updatedAt {
-				updatedAt = a.updatedAt
-			}
-		}
-		row, ok := openRouterModelRowFromBreakdowns(model, bd, updatedAt)
-		if !ok {
-			continue
-		}
-		rows = append(rows, row)
-		totalIn += row.InputTokens
-		totalOut += row.OutputTokens
-		totalCost += row.CostUSD
-		if row.UpdatedAt > latestAt {
-			latestAt = row.UpdatedAt
-		}
-	}
-	sort.Slice(rows, func(i, j int) bool {
-		if rows[i].CostUSD != rows[j].CostUSD {
-			return rows[i].CostUSD > rows[j].CostUSD
-		}
-		ti := rows[i].InputTokens + rows[i].OutputTokens
-		tj := rows[j].InputTokens + rows[j].OutputTokens
-		if ti != tj {
-			return ti > tj
-		}
-		return rows[i].Model < rows[j].Model
-	})
-	return rows, totalIn, totalOut, totalCost, latestAt
+	return openRouterModelRowsFromAggs(aggs, catalog)
 }
 
-// openRouterUnifiedHistoryLocked projects unified OpenRouter 3-hour bucket rows
-// within the history cutoff from RAM only.
-func (s *planUsageStore) openRouterUnifiedHistoryLocked(catalog wspricing.Catalog, cutoff int64) []werkModelBucketView {
-	// Retained name check: legacy Werk usage overlaps the admitted ledger and is
-	// subtracted before unified history projection (TestOpenRouterUsageSQLitePipelineMixedLegacyProvenanceReplayAndRestart).
-	type historyKey struct {
-		bucketStart int64
-		model       string
-	}
-	aggs := map[historyKey]map[string]*openRouterHarnessAgg{}
-	ensure := func(k historyKey, harness string) *openRouterHarnessAgg {
-		byHarness := aggs[k]
-		if byHarness == nil {
-			byHarness = map[string]*openRouterHarnessAgg{}
-			aggs[k] = byHarness
-		}
-		a := byHarness[harness]
-		if a == nil {
-			a = &openRouterHarnessAgg{}
-			byHarness[harness] = a
-		}
-		return a
-	}
-	for k, b := range s.openRouterUsage {
-		if k.BucketStart <= 0 || k.BucketStart < cutoff {
-			continue
-		}
-		ensure(historyKey{bucketStart: k.BucketStart, model: k.Model}, k.Harness).addBucket(b)
-	}
-	legacy := map[historyKey]*openRouterLegacyAgg{}
-	for key, b := range s.werkBuckets {
-		if strings.TrimSpace(key.Provider) != wsmeta.ProviderOpenRouter {
-			continue
-		}
-		if key.BucketStart <= 0 || key.BucketStart < cutoff {
-			continue
-		}
-		if b.Requests == 0 && b.InputTokens == 0 && b.OutputTokens == 0 &&
-			b.CachedTokens == 0 && b.CacheWriteTokens == 0 && b.ReasoningTokens == 0 && b.CostUSD == 0 {
-			continue
-		}
-		model := normalizeOpenRouterModel(key.Model)
-		if model == "" {
-			continue
-		}
-		hk := historyKey{bucketStart: key.BucketStart, model: model}
-		l := legacy[hk]
-		if l == nil {
-			l = &openRouterLegacyAgg{}
-			legacy[hk] = l
-		}
-		l.addBucket(b)
-	}
-	for hk, l := range legacy {
-		werk := aggs[hk][wsmeta.HarnessWerk]
-		l.subtractNewWerkOverlap(werk)
-		if l.present() {
-			l.addTo(ensure(hk, wsmeta.HarnessWerk))
-		}
-	}
+type openRouterHistoryKey struct {
+	bucketStart int64
+	model       string
+}
+
+// openRouterHistoryRowsFromAggs builds history bucket rows from per-window,
+// per-harness aggregates using the canonical breakdown and row helpers.
+func openRouterHistoryRowsFromAggs(aggs map[openRouterHistoryKey]map[string]*openRouterHarnessAgg, catalog wspricing.Catalog) []werkModelBucketView {
 	rows := make([]werkModelBucketView, 0, len(aggs))
 	for hk, byHarness := range aggs {
 		bd := buildBreakdowns(byHarness, hk.model, catalog)
@@ -779,4 +751,255 @@ func (s *planUsageStore) openRouterUnifiedHistoryLocked(catalog wspricing.Catalo
 		return rows[i].Model < rows[j].Model
 	})
 	return rows
+}
+
+// openRouterUnifiedHistoryLocked projects unified OpenRouter 3-hour bucket rows
+// within the history cutoff from RAM only.
+func (s *planUsageStore) openRouterUnifiedHistoryLocked(catalog wspricing.Catalog, cutoff int64) []werkModelBucketView {
+	// Retained name check: legacy Werk usage overlaps the admitted ledger and is
+	// subtracted before unified history projection (TestOpenRouterUsageSQLitePipelineMixedLegacyProvenanceReplayAndRestart).
+	aggs := map[openRouterHistoryKey]map[string]*openRouterHarnessAgg{}
+	ensure := func(k openRouterHistoryKey, harness string) *openRouterHarnessAgg {
+		byHarness := aggs[k]
+		if byHarness == nil {
+			byHarness = map[string]*openRouterHarnessAgg{}
+			aggs[k] = byHarness
+		}
+		a := byHarness[harness]
+		if a == nil {
+			a = &openRouterHarnessAgg{}
+			byHarness[harness] = a
+		}
+		return a
+	}
+	for k, b := range s.openRouterUsage {
+		if k.BucketStart <= 0 || k.BucketStart < cutoff {
+			continue
+		}
+		ensure(openRouterHistoryKey{bucketStart: k.BucketStart, model: k.Model}, k.Harness).addBucket(b)
+	}
+	legacy := map[openRouterHistoryKey]*openRouterLegacyAgg{}
+	for key, b := range s.werkBuckets {
+		if strings.TrimSpace(key.Provider) != wsmeta.ProviderOpenRouter {
+			continue
+		}
+		if key.BucketStart <= 0 || key.BucketStart < cutoff {
+			continue
+		}
+		if b.Requests == 0 && b.InputTokens == 0 && b.OutputTokens == 0 &&
+			b.CachedTokens == 0 && b.CacheWriteTokens == 0 && b.ReasoningTokens == 0 && b.CostUSD == 0 {
+			continue
+		}
+		model := normalizeOpenRouterModel(key.Model)
+		if model == "" {
+			continue
+		}
+		hk := openRouterHistoryKey{bucketStart: key.BucketStart, model: model}
+		l := legacy[hk]
+		if l == nil {
+			l = &openRouterLegacyAgg{}
+			legacy[hk] = l
+		}
+		l.addBucket(b)
+	}
+	for hk, l := range legacy {
+		werk := aggs[hk][wsmeta.HarnessWerk]
+		l.subtractNewWerkOverlap(werk)
+		if l.present() {
+			l.addTo(ensure(hk, wsmeta.HarnessWerk))
+		}
+	}
+	return openRouterHistoryRowsFromAggs(aggs, catalog)
+}
+
+type openRouterCostAgg struct {
+	models  map[string]map[string]*openRouterHarnessAgg
+	history map[openRouterHistoryKey]map[string]*openRouterHarnessAgg
+}
+
+// openRouterCostsLocked projects key-scoped lifetime and optional detailed
+// cost views from RAM only. The result is keyed by canonical credential
+// fingerprint with "" holding unattributed/legacy rows; balances are excluded.
+// Callers must hold s.mu.
+func (s *planUsageStore) openRouterCostsLocked(nowMs int64, includeHistory bool) map[string]openRouterUnattributed {
+	out := map[string]openRouterUnattributed{}
+	if s == nil {
+		return out
+	}
+	catalog := s.pricingCatalog()
+	var windowEnd, cutoff int64
+	historyReady := false
+	if includeHistory {
+		if bucketNow := wsmeta.FloorWerkBucketStart(nowMs); bucketNow > 0 {
+			windowEnd = bucketNow + wsmeta.WerkUsageBucketMs
+			cutoff = windowEnd - werkHistoryWindowMs
+			historyReady = true
+		}
+	}
+
+	byFingerprint := map[string]*openRouterCostAgg{}
+	ensureFP := func(fp string) *openRouterCostAgg {
+		agg := byFingerprint[fp]
+		if agg == nil {
+			agg = &openRouterCostAgg{}
+			byFingerprint[fp] = agg
+		}
+		return agg
+	}
+	ensureModel := func(fp, model, harness string) *openRouterHarnessAgg {
+		agg := ensureFP(fp)
+		if agg.models == nil {
+			agg.models = map[string]map[string]*openRouterHarnessAgg{}
+		}
+		byHarness := agg.models[model]
+		if byHarness == nil {
+			byHarness = map[string]*openRouterHarnessAgg{}
+			agg.models[model] = byHarness
+		}
+		a := byHarness[harness]
+		if a == nil {
+			a = &openRouterHarnessAgg{}
+			byHarness[harness] = a
+		}
+		return a
+	}
+	ensureHistory := func(fp string, hk openRouterHistoryKey, harness string) *openRouterHarnessAgg {
+		agg := ensureFP(fp)
+		if agg.history == nil {
+			agg.history = map[openRouterHistoryKey]map[string]*openRouterHarnessAgg{}
+		}
+		byHarness := agg.history[hk]
+		if byHarness == nil {
+			byHarness = map[string]*openRouterHarnessAgg{}
+			agg.history[hk] = byHarness
+		}
+		a := byHarness[harness]
+		if a == nil {
+			a = &openRouterHarnessAgg{}
+			byHarness[harness] = a
+		}
+		return a
+	}
+
+	// One traversal of the admitted ledger serves both windows. Werk rows are
+	// also folded across every fingerprint for legacy overlap subtraction.
+	werkLife := map[string]*openRouterHarnessAgg{}
+	werkHist := map[openRouterHistoryKey]*openRouterHarnessAgg{}
+	for k, b := range s.openRouterUsage {
+		fp := normalizeOpenRouterFingerprint(k.Fingerprint)
+		if k.BucketStart == 0 {
+			ensureModel(fp, k.Model, k.Harness).addBucket(b)
+			if k.Harness == wsmeta.HarnessWerk {
+				a := werkLife[k.Model]
+				if a == nil {
+					a = &openRouterHarnessAgg{}
+					werkLife[k.Model] = a
+				}
+				a.addBucket(b)
+			}
+			continue
+		}
+		if !historyReady || k.BucketStart < cutoff {
+			continue
+		}
+		hk := openRouterHistoryKey{bucketStart: k.BucketStart, model: k.Model}
+		ensureHistory(fp, hk, k.Harness).addBucket(b)
+		if k.Harness == wsmeta.HarnessWerk {
+			a := werkHist[hk]
+			if a == nil {
+				a = &openRouterHarnessAgg{}
+				werkHist[hk] = a
+			}
+			a.addBucket(b)
+		}
+	}
+
+	legacyLife := map[string]*openRouterLegacyAgg{}
+	for key, u := range s.werkUsage {
+		if strings.TrimSpace(key.Provider) != wsmeta.ProviderOpenRouter {
+			continue
+		}
+		model := normalizeOpenRouterModel(key.Model)
+		if model == "" {
+			continue
+		}
+		l := legacyLife[model]
+		if l == nil {
+			l = &openRouterLegacyAgg{}
+			legacyLife[model] = l
+		}
+		l.add(u)
+	}
+	for model, l := range legacyLife {
+		l.subtractNewWerkOverlap(werkLife[model])
+		if l.present() {
+			l.addTo(ensureModel("", model, wsmeta.HarnessWerk))
+		}
+	}
+
+	if historyReady {
+		legacyHist := map[openRouterHistoryKey]*openRouterLegacyAgg{}
+		for key, b := range s.werkBuckets {
+			if strings.TrimSpace(key.Provider) != wsmeta.ProviderOpenRouter {
+				continue
+			}
+			if key.BucketStart <= 0 || key.BucketStart < cutoff {
+				continue
+			}
+			if b.Requests == 0 && b.InputTokens == 0 && b.OutputTokens == 0 &&
+				b.CachedTokens == 0 && b.CacheWriteTokens == 0 && b.ReasoningTokens == 0 && b.CostUSD == 0 {
+				continue
+			}
+			model := normalizeOpenRouterModel(key.Model)
+			if model == "" {
+				continue
+			}
+			hk := openRouterHistoryKey{bucketStart: key.BucketStart, model: model}
+			l := legacyHist[hk]
+			if l == nil {
+				l = &openRouterLegacyAgg{}
+				legacyHist[hk] = l
+			}
+			l.addBucket(b)
+		}
+		for hk, l := range legacyHist {
+			l.subtractNewWerkOverlap(werkHist[hk])
+			if l.present() {
+				l.addTo(ensureHistory("", hk, wsmeta.HarnessWerk))
+			}
+		}
+	}
+
+	for fp, agg := range byFingerprint {
+		var entry openRouterUnattributed
+		if len(agg.models) > 0 {
+			rows, totalIn, totalOut, totalCost, _ := openRouterModelRowsFromAggs(agg.models, catalog)
+			if len(rows) > 0 {
+				entry.Usage = openRouterUsageView{
+					TotalInputTokens:  totalIn,
+					TotalOutputTokens: totalOut,
+					TotalCostUSD:      totalCost,
+					Models:            rows,
+				}
+			}
+		}
+		if historyReady && len(agg.history) > 0 {
+			rows := openRouterHistoryRowsFromAggs(agg.history, catalog)
+			if len(rows) > 0 {
+				entry.History = &werkHistoryPayload{
+					SchemaVersion:  1,
+					BucketMs:       wsmeta.WerkUsageBucketMs,
+					WindowEnd:      windowEnd,
+					RetentionDays:  wsmeta.WerkUsageRetentionDays,
+					ModelBuckets:   rows,
+					BalanceBuckets: []openRouterBalanceViewRow{},
+				}
+			}
+		}
+		if len(entry.Usage.Models) == 0 && entry.History == nil {
+			continue
+		}
+		out[fp] = entry
+	}
+	return out
 }

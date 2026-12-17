@@ -12,7 +12,9 @@ type openRouterKeySlot struct {
 	History      *werkHistoryPayload `json:"history,omitempty"`
 }
 
-// Unattributed history has no selectable identity or probe state.
+// openRouterUnattributed is one key-scoped cost projection: map keys are
+// canonical credential fingerprints with "" holding unattributed legacy rows.
+// It has no balance or probe state.
 type openRouterUnattributed struct {
 	Usage   openRouterUsageView `json:"usage"`
 	History *werkHistoryPayload `json:"history,omitempty"`
