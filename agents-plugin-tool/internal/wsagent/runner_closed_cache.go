@@ -426,7 +426,7 @@ func (r *Runner) loadClosedRecordWithRev(id string) (Record, uint64, bool) {
 
 func clearTransientQueues(rec *Record) {
 	rec.Mail, rec.Queued, rec.Reports, rec.Steered = nil, nil, nil, nil
-	rec.QuotaContinuation, rec.PendingCompaction = nil, nil
+	rec.QuotaContinuation, rec.PendingCompaction, rec.UnansweredInputs = nil, nil, nil
 }
 
 func (r *Runner) retireExpiredAtStart(rec Record) bool {

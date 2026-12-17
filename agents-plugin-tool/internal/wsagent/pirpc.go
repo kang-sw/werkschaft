@@ -148,6 +148,10 @@ func (b PiRPCBackend) registration() (string, BackendRegistration) {
 		ManualHarness:     BackendPiRPC,
 		PlaybookCommands:  true,
 		ToolNameScheme:    ToolNameSchemeSanitize,
+		// Pi negotiates ws/native compaction ownership at open and shares
+		// the public OpenRouter catalogue for summary windows.
+		LaunchCompactionPolicy: true,
+		SharedSummaryCatalog:   true,
 		Lifecycle: LifecyclePolicy{
 			FileWriteTools:                true,
 			AsyncResumeErrors:             true,

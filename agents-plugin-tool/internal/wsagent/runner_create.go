@@ -881,7 +881,7 @@ func (c *conv) startBackend(spec StartSpec) (Process, error) {
 			spec.Holder.slotCredGen = c.r.slotCredGen
 		}
 	}
-	if !attach && !durable && !spec.Ephemeral && !spec.silentReport && c.rec.Backend == BackendPiRPC {
+	if !attach && !durable && !spec.Ephemeral && !spec.silentReport && BackendLaunchCompactionPolicy(c.rec.Backend, c.r.opts.Backends) {
 		spec.wsManagedCompaction = c.configuredPiCompaction()
 	}
 	proc, err := start(ctx, spec)

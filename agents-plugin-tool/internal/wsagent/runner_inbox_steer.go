@@ -1,6 +1,9 @@
 package wsagent
 
-import "github.com/kang-sw/devenv/internal/wsinbox"
+import (
+	"github.com/kang-sw/devenv/internal/wsinbox"
+	"github.com/kang-sw/devenv/internal/wslive"
+)
 
 // steer writes steered messages to the process while a turn runs:
 // the user marked them to reach the harness now, not at the turn's end.
@@ -9,7 +12,8 @@ import "github.com/kang-sw/devenv/internal/wsinbox"
 // a backend that takes no message mid-turn, or a rejoin that cannot tell
 // whether the turn runs (wrapHold), keeps it held.
 func (c *conv) steer() {
-	if !c.turn || c.proc == nil || c.replaying || c.wrapHold || c.closed || c.hidden || c.compactPending != nil || c.compacting || c.compactCommand || c.turnAlarmCheckOnly {
+	c.retrySteerClaims()
+	if !c.turn || c.proc == nil || c.replaying || c.wrapHold || c.closed || c.hidden || c.compactPending != nil || c.compacting || c.compactCommand || c.frozenCut() || c.unansweredSavePending || c.turnAlarmCheckOnly {
 		return
 	}
 	if c.released() != "" {
@@ -42,28 +46,68 @@ func (c *conv) steer() {
 	if c.holdsNotices(ctl) || c.compactInternalTurn {
 		take = func(e wsinbox.Entry) bool { return e.EventID == "" && e.Cron == nil && !e.SystemNotice }
 	}
-	if ctl.confirmSteer {
-		c.steerConfirmedLead(st, take)
-		return
+	if !ctl.confirmSteer {
+		c.beginInboxDrain()
+		defer c.endInboxDrain()
 	}
-	c.beginInboxDrain()
-	defer c.endInboxDrain()
-	recs, _ := c.drainUnconfirmedInbox(true, take)
-	c.mu.Lock()
-	from := c.drained
-	c.mu.Unlock()
+	recs, _, _ := c.claimSteerInputs(take)
 	c.inboxMutated(len(recs))
 	c.cutoverInstructionLeft(recs)
-	parts := recordParts(recs)
-	if len(parts) == 0 {
+	if len(recs) == 0 {
 		return
 	}
+	parts := recordParts(recs)
+	names := steerClaimNames(recs)
+	if len(parts) == 0 {
+		c.finishSteerClaims(names, true)
+		return
+	}
+	queued := queuedFromRecords(recs, c.drained, true, true)
 	c.noteSteerWhiteboard(recs)
-	text, reservation := c.passiveSteer(c.steerWithDirective(partsText(parts), recs), recs)
-	if err := st.Steer(text); err != nil {
-		c.compactionAmbientSettled(false)
-		if queued := queuedFromRecords(recs, from, true, false); len(queued) > 0 {
-			c.update(func(rec *Record) { rec.Queued = append(rec.Queued, queued...) })
+	clean := partsText(parts)
+	text, reservation := c.passiveSteer(c.steerWithDirective(clean, recs), recs)
+	s := steeredReport{Text: text, Queued: queued, InboxClaims: names, passive: reservation, AmbientID: newReportID()}
+	if text != clean {
+		s.Clean = clean
+	}
+	if ctl.confirmSteer {
+		c.steerSeq++
+		s.Seq = c.steerSeq
+		c.compactionAmbientSteerQueued(s.AmbientID)
+		c.steered = append(c.steered, s)
+		if c.steerLive == nil {
+			c.steerLive = map[int][]wslive.Event{}
+		}
+		c.steerLive[s.Seq] = liveEvents(parts)
+	}
+	genuine := steeredGenuine(recs)
+	var err error
+	if ctl.confirmSteer || genuine {
+		err = c.update(func(rec *Record) {
+			if ctl.confirmSteer {
+				c.applySteeredRecord(rec)
+			}
+			if genuine {
+				rec.stageUnanswered([]unansweredInput{inboxCandidate(s.AmbientID, s.Seq, queued)})
+			}
+		})
+	}
+	if err == nil {
+		err = c.submitNativeSteer(st, text)
+	}
+	if err != nil {
+		if ctl.confirmSteer {
+			// The process will stop. Recover earlier in-flight steers
+			// before this one, preserving their original FIFO.
+			c.requeueSteered()
+		} else {
+			c.compactionAmbientSettled(false)
+			c.update(func(rec *Record) {
+				if genuine {
+					rec.settleUnanswered(len(rec.UnansweredInputs.Entries)-1, 1, 0)
+				}
+				rec.Queued = append(rec.Queued, queued...)
+			})
 		}
 		c.setStatus(func() { c.lastErr = "send the steered message: " + err.Error() })
 		c.stopProcess("")
@@ -72,12 +116,22 @@ func (c *conv) steer() {
 		}
 		return
 	}
-	c.passive.acceptSteer(reservation)
-	c.acceptBoardSteer(c.boardSteerIDs(recs))
-	c.applyLive(liveEvents(parts))
-	c.compactionAmbientSettled(true)
-	if steeredGenuine(recs) {
+	if genuine {
 		c.noteGenuineSteer()
+	}
+	if !ctl.confirmSteer {
+		ids := c.boardSteerIDs(recs)
+		err := c.update(func(rec *Record) {
+			if genuine {
+				rec.settleUnanswered(len(rec.UnansweredInputs.Entries)-1, 1, 1)
+			}
+			if delivered := c.stageBoardSteer(rec, ids); len(delivered) > 0 {
+				c.setBoardDeliveriesLocked(delivered)
+			}
+		})
+		c.passive.acceptSteer(reservation)
+		c.finishSteerReceipt(names, liveEvents(parts), err == nil, false)
+		c.compactionAmbientSettled(true)
 	}
 	c.modelWaitSteered()
 }

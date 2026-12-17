@@ -115,9 +115,16 @@ func wakePiCompactionLoops() {
 	piPolicyWake.Unlock()
 }
 
+func (c *conv) piPolicyProc() *pirpcProcess {
+	c.mu.Lock()
+	p, _ := c.proc.(*pirpcProcess)
+	c.mu.Unlock()
+	return p
+}
+
 func (c *conv) piPolicySignals() (<-chan struct{}, <-chan time.Time) {
-	p, ok := c.proc.(*pirpcProcess)
-	if !ok || p.policy.legacy {
+	p := c.piPolicyProc()
+	if p == nil || p.policy.legacy {
 		return nil, nil
 	}
 	piPolicyWake.Lock()
@@ -130,8 +137,8 @@ func (c *conv) piPolicySignals() (<-chan struct{}, <-chan time.Time) {
 // Keep already admitted turns and compactions under their original owner.
 // The loop checks again after each event and before admitting new input.
 func (c *conv) syncPiCompactionPolicy() bool {
-	p, ok := c.proc.(*pirpcProcess)
-	if !ok || p.policy.legacy {
+	p := c.piPolicyProc()
+	if p == nil || p.policy.legacy {
 		return true
 	}
 	s := &p.policy
@@ -190,8 +197,8 @@ func (p *pirpcProcess) probeCompactionPolicy(kind string) {
 }
 
 func (c *conv) handlePiPolicyReply(ev *pirpcEnvelope) {
-	p, ok := c.proc.(*pirpcProcess)
-	if !ok || ev.ID != p.policy.pending {
+	p := c.piPolicyProc()
+	if p == nil || ev.ID != p.policy.pending {
 		return
 	}
 	s := &p.policy
@@ -256,7 +263,10 @@ func (c *conv) handlePiPolicyReply(ev *pirpcEnvelope) {
 }
 
 func (c *conv) piPolicyTimedOut() {
-	p := c.proc.(*pirpcProcess)
+	p := c.piPolicyProc()
+	if p == nil {
+		return
+	}
 	s := &p.policy
 	s.timer = nil
 	switch pirpcIDKind(s.pending) {

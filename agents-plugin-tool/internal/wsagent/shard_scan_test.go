@@ -197,9 +197,14 @@ func newShardArchiveFixture(t *testing.T) (*leadHarness, *piFixtureHolders) {
 		if eof || json.Unmarshal(data, &req) != nil {
 			return
 		}
+		body := map[string]any{"sessionId": "pi-archive", "models": []any{}, "levels": []string{"low"}}
+		if req.Type == "get_state" {
+			managed := pi.managedCompaction(id)
+			body["wsManagedCompaction"], body["autoCompactionEnabled"] = managed, !managed
+		}
 		h.holders.out(id, jsonLine(map[string]any{
 			"type": "response", "command": req.Type, "id": req.ID, "success": true,
-			"data": map[string]any{"sessionId": "pi-archive", "models": []any{}, "levels": []string{"low"}},
+			"data": body,
 		}))
 		if req.Type == "prompt" {
 			h.holders.out(id, `{"type":"agent_start"}`, `{"type":"turn_start"}`, `{"type":"agent_settled","aborted":false}`)

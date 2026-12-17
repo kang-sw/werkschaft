@@ -111,6 +111,8 @@ func consumeSteerMark(mark uint64, pos int, at func(int) *uint64) uint64 {
 type steerOrigin struct {
 	result  TurnResult
 	interim bool
+	// Set only on the private copy passed to a coverage checkpoint.
+	receiptSeq int
 }
 
 func (c *conv) hasPublishedSteerAfter(mark uint64) bool {
@@ -135,17 +137,27 @@ func (c *conv) markPublishedSteers(res TurnResult, interim bool) {
 // Fold proof as it arrives so TurnEnd, replay and process loss all see
 // the same turnMark. A published predecessor owns its late receipt even
 // when the harness has already started a successor.
-func (c *conv) recordSteerReceipt(s steeredReport, mark uint64, ids []string) {
+func (c *conv) recordSteerReceipt(s steeredReport, mark uint64, ids []string) bool {
 	if s.origin == nil {
 		c.turnMark = max(c.turnMark, mark)
 		if pending := c.pendingSettlement; pending != nil {
 			pending.taken = max(pending.taken, mark)
 		}
 	} else if mark > c.settled.mark {
-		c.trySettlement(settlementRetry{decision: settlementCoverage, taken: mark, origin: s.origin})
-		return
+		origin := *s.origin
+		origin.receiptSeq = s.Seq
+		return c.trySettlement(settlementRetry{decision: settlementCoverage, taken: mark, origin: &origin})
 	}
-	c.saveSteeredWithInputs(ids)
+	if !c.needsSteeredRecord() && len(ids) == 0 && len(s.InboxClaims) == 0 && c.rec.UnansweredInputs == nil {
+		return true
+	}
+	return c.update(func(rec *Record) {
+		rec.acceptNativeInput(s.Seq)
+		c.applySteeredRecord(rec)
+		if delivered := c.stageBoardSteer(rec, ids); len(delivered) > 0 && !c.replaying {
+			c.setBoardDeliveriesLocked(delivered)
+		}
+	}) == nil
 }
 
 // checkpointSteerCoverage retires the matched steer and extends the existing
@@ -158,6 +170,9 @@ func (c *conv) checkpointSteerCoverage(mark uint64, origin *steerOrigin) error {
 		return errors.New("steer coverage deferred during record transition")
 	}
 	next := c.record()
+	// A cut may still own this candidate. A normal end that already
+	// retired it cannot create a new entry on the successor.
+	next.acceptNativeInput(origin.receiptSeq)
 	c.applySteeredRecord(&next)
 	res := origin.result
 	if !next.TurnOpen && !c.turn && (origin.interim || res.Status != "") {
@@ -176,6 +191,7 @@ func (c *conv) checkpointSteerCoverage(mark uint64, origin *steerOrigin) error {
 		return err
 	}
 	c.mu.Lock()
+	c.rec.UnansweredInputs = next.UnansweredInputs
 	c.rec.Steered, c.rec.SteerMarks = next.Steered, next.SteerMarks
 	c.rec.SteerSeq, c.rec.TurnMark = next.SteerSeq, next.TurnMark
 	c.rec.Drained = next.Drained

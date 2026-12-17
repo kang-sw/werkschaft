@@ -572,6 +572,8 @@ type conv struct {
 	compactCut        compactTurnCut
 	compactCutResume  bool
 	compactCutRetried bool
+	// Do not retire a holder until its cut checkpoint has reached disk.
+	unansweredSavePending bool
 	// The process's MCP recovery (runner_recovery.go). mcpSeen are the
 	// servers it reported connected; mcpBroken (above) are those that broke
 	// and did not come back in-stream, and a restart is due at the next
@@ -636,6 +638,10 @@ type conv struct {
 	durableRetried      string
 	inboxClaimsAcked    bool
 	checkedOrphanClaims bool
+	// The loop retries these moves only after the associated record flush.
+	pendingSteerClaims []string
+	recheckSteerClaims bool
+	pendingSteerLive   []wslive.Event
 	// steerLive holds deferred ring events for confirmed steers (keyed by
 	// steeredReport.Seq) until the harness confirms acceptance, avoiding
 	// premature or duplicate chat bubbles when a steer is rejected and requeued.
@@ -904,7 +910,7 @@ func (c *conv) loop() {
 		}
 	} else if c.rec.HolderID == "" {
 		if c.rec.Parent != nil {
-			if c.canResumeRetiredPiCut() {
+			if c.canResumeRetiredPiCut() || c.canRecoverFrozenCut() {
 				// The summarizer retired the holder intentionally. Its
 				// replacement takes over the original open task.
 				c.compactCutResume = true
@@ -1115,6 +1121,14 @@ func (c *conv) heartbeat() {
 		}
 	}
 	c.persistSeq()
+	if c.unansweredSavePending || len(c.pendingSteerClaims) != 0 || len(c.pendingSteerLive) != 0 {
+		c.flushRecord()
+		c.retrySteerClaims()
+		if c.unansweredSavePending && c.unansweredSaved() {
+			c.unansweredSavePending = false
+			c.signalInbox()
+		}
+	}
 	if c.replaying {
 		// A holder that attached late (a rescan) is found here.
 		c.checkReattach()

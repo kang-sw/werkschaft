@@ -41,6 +41,7 @@ type werkMapper struct {
 	hasCost  bool
 	turn     int
 	turnID   string
+	taken    []string
 	provider string
 	summary  *wslive.ReasoningSummary
 }
@@ -85,14 +86,23 @@ func (m *werkMapper) mapEvent(l werk.Line) []Event {
 		}
 	case werk.LineTurnStart:
 		m.turn, m.turnID, m.summary = l.Turn, l.TurnID, nil
+		m.taken = nil
 		return []Event{{TurnStart: true, TurnID: l.TurnID}}
 	case werk.LineReply:
 		ev := &wslive.Event{Kind: wslive.KindReply, Text: l.Text}
+		out := Event{Live: ev, TurnID: m.turnID}
 		if l.Final {
 			ev.Final = true
 			ev.Source = m.replySource(l)
+			// Werk commits taken IDs before starting its next serial request.
+			// Fresh replies name the response and numeric turn. A restored
+			// transcript item has no response ID, even on a resumed turn.
+			if !l.Replayed && l.Response != "" && l.Text != "" && m.turn > 0 && l.Turn == m.turn &&
+				m.turnID != "" && (l.TurnID == "" || l.TurnID == m.turnID) {
+				out.answeredSteers, m.taken = m.taken, nil
+			}
 		}
-		return []Event{{Live: ev, TurnID: m.turnID}}
+		return []Event{out}
 	case werk.LineReasoning:
 		return m.reasoning(l)
 	case werk.LineToolStart:
@@ -111,6 +121,7 @@ func (m *werkMapper) mapEvent(l werk.Line) []Event {
 	case werk.LineRetry:
 		return []Event{{Retry: &wslive.Retry{Attempt: l.Attempt, MaxRetries: l.MaxRetries, Error: l.Error, Status: l.Status}}}
 	case werk.LineTurnEnd:
+		m.taken = nil
 		out := []Event{}
 		if ev := m.batches.finish(now, true); ev != nil {
 			out = append(out, *ev)
@@ -142,6 +153,9 @@ func (m *werkMapper) mapEvent(l werk.Line) []Event {
 		return []Event{{SteerAnswer: &SteerAnswer{Refusal: l.Refusal}}}
 	case werk.LineUserTaken:
 		if l.TurnID != "" {
+			if !l.Replayed && l.ID != "" && l.TurnID == m.turnID && (l.Turn == 0 || l.Turn == m.turn) {
+				m.taken = append(m.taken, l.ID)
+			}
 			return []Event{{TurnID: l.TurnID, durableSteerID: l.ID}}
 		}
 		if l.Text == "" {

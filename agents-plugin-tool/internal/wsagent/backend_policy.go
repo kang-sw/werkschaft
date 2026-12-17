@@ -509,6 +509,34 @@ func EffectiveLeadCompactionMode(harness, raw string, registries ...map[string]B
 	return wsconfig.CompactionDefaults[wsconfig.ItemCompactionLeadMode]
 }
 
+// BackendLaunchCompactionPolicy reports whether harness's backend descriptor
+// negotiates its hosted compaction owner with the process at launch.
+func BackendLaunchCompactionPolicy(harness string, registries ...map[string]BackendRegistration) bool {
+	for _, regs := range registries {
+		if reg, ok := regs[harness]; ok {
+			return reg.LaunchCompactionPolicy
+		}
+	}
+	if reg, ok := BuiltinBackendRegistrations()[harness]; ok {
+		return reg.LaunchCompactionPolicy
+	}
+	return false
+}
+
+// SharedSummaryCatalog reports whether harness's summary windows are keyed by
+// the public OpenRouter model catalogue.
+func SharedSummaryCatalog(harness string, registries ...map[string]BackendRegistration) bool {
+	for _, regs := range registries {
+		if reg, ok := regs[harness]; ok {
+			return reg.SharedSummaryCatalog
+		}
+	}
+	if reg, ok := BuiltinBackendRegistrations()[harness]; ok {
+		return reg.SharedSummaryCatalog
+	}
+	return false
+}
+
 // terminalSessionOf is the registered backend's terminal support, nil when it
 // has none.
 func (r *Runner) terminalSessionOf(backend string) terminalSession {

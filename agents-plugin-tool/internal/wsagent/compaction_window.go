@@ -21,9 +21,10 @@ type summaryWindowMetadata interface {
 }
 
 func summaryWindowKey(spec AcquireSpec) wscompact.WindowKey {
-	if strings.TrimSpace(spec.Harness) == BackendPiRPC {
+	harness := strings.TrimSpace(spec.Harness)
+	if SharedSummaryCatalog(harness) {
 		if id := openRouterModelID(spec.Provider, spec.Model); id != "" {
-			return wscompact.WindowKey{Harness: BackendPiRPC, Model: "openrouter/" + id}
+			return wscompact.WindowKey{Harness: harness, Model: "openrouter/" + id}
 		}
 	}
 	return wscompact.WindowKey{Harness: spec.Harness, Provider: spec.Provider, Model: spec.Model}
@@ -48,7 +49,7 @@ func resolveSummaryWindow(ctx context.Context, pool SupervisorPool, spec Acquire
 	// A failed probe consumes the one lifetime attempt. Only retry the
 	// public catalog (subject to its own backoff), never the inference.
 	// Observe preserves the ceiling already learned by Tighten.
-	if window.Observed == 0 && key.Harness == BackendPiRPC && ctx.Err() == nil {
+	if window.Observed == 0 && SharedSummaryCatalog(key.Harness) && ctx.Err() == nil {
 		if p, ok := source.(interface {
 			recoverPiWindow(context.Context, wscompact.WindowKey)
 		}); ok {

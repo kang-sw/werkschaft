@@ -367,11 +367,12 @@ var (
 
 func (p *pirpcProcess) processControls() processControls {
 	controls := processControls{
-		Process:  p,
-		steer:    p,
-		commands: p,
-		turns:    p,
-		reset:    p,
+		Process:      p,
+		steer:        p,
+		queuedSteers: p,
+		commands:     p,
+		turns:        p,
+		reset:        p,
 		// mode is intentionally nil: lead permission switches restart the
 		// process via LifecyclePolicy.RestartLeadOnPermissionChange.
 	}

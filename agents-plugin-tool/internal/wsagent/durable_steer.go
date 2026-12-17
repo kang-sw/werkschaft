@@ -88,9 +88,10 @@ func (c *conv) steerDurableInbox(p durableSteerProcess) {
 		}
 		orderInboxClaims(recs)
 		c.cutoverInstructionLeft(recs)
-		var names []string
-		for _, rec := range recs {
-			names = append(names, rec.Name)
+		names := steerClaimNames(recs)
+		var queued []QueuedInput
+		if steeredGenuine(recs) {
+			queued = queuedFromRecords(recs, c.drained, c.rec.Lead, true)
 		}
 		parts := recordParts(recs)
 		c.noteSteerWhiteboard(recs)
@@ -98,7 +99,7 @@ func (c *conv) steerDurableInbox(p durableSteerProcess) {
 		if ids := c.boardSteerIDs(recs); len(ids) > 0 {
 			steer.board = &boardSteerStamp{IDs: ids, WhiteboardFirst: c.rec.WhiteboardOnly}
 		}
-		if !c.queueDurableSteer(p, steer, names, candidate, liveEvents(parts)) {
+		if !c.queueDurableSteer(p, steer, names, queued, candidate, liveEvents(parts)) {
 			return
 		}
 		if steeredGenuine(recs) {
@@ -107,10 +108,10 @@ func (c *conv) steerDurableInbox(p durableSteerProcess) {
 	})
 }
 
-// steerQueuedDurableMail transfers the claimed FIFO to the active turn's
+// steerDurableMail transfers the claimed FIFO to the active turn's
 // journal in one commit. Only a model receipt retires a submitted ID.
-func (c *conv) steerQueuedDurableMail(p durableSteerProcess, mail []ClaimedMail) {
-	backlog := c.rec.Mail
+func (c *conv) steerDurableMail(p durableSteerProcess, mail []ClaimedMail, backlog []string) bool {
+	committed := false
 	batch := c.prepareMailSteers(mail)
 	drop := func(steers []durableSteer) {
 		for _, s := range steers {
@@ -121,18 +122,27 @@ func (c *conv) steerQueuedDurableMail(p durableSteerProcess, mail []ClaimedMail)
 	refused := c.admitInput(func() {
 		if err := c.commitDurableRecord(func(rec *Record) {
 			rec.DurableSteers = slices.Concat(rec.DurableSteers, batch)
-			rec.Mail = nil
+			rec.stageUnanswered(mailCandidates(batch, 0))
+			if backlog != nil {
+				rec.Mail = nil
+			}
 		}, nil); err != nil {
 			drop(batch)
 			c.durableTurnError("save mail steering", err)
 			return
 		}
+		committed = true
 		if err := c.ackInboxClaims(); err != nil {
 			c.durableTurnError("acknowledge steering", err)
 		}
 		for i, s := range batch {
 			if err := p.submitSteer(c.rec.DurableTurn.ID, s); err != nil {
 				c.durableTurnError("send mail steering", err)
+				if backlog == nil {
+					// A fresh claim has already transferred to DurableSteers.
+					// Keep the same IDs for retry on the original turn.
+					return
+				}
 				// Remove just the unsubmitted IDs from the current journal.
 				// A prior receipt must never be undone by restoring a snapshot.
 				unsent := make(map[string]bool, len(batch)-i)
@@ -141,6 +151,7 @@ func (c *conv) steerQueuedDurableMail(p durableSteerProcess, mail []ClaimedMail)
 				}
 				rollbackErr = c.commitDurableRecord(func(rec *Record) {
 					rec.Mail = slices.Concat(backlog[i:], rec.Mail)
+					rec.settleUnanswered(len(rec.UnansweredInputs.Entries)-len(unsent), len(unsent), 0)
 					rec.DurableSteers = slices.DeleteFunc(slices.Clone(rec.DurableSteers), func(s durableSteer) bool {
 						return unsent[s.ID]
 					})
@@ -169,15 +180,19 @@ func (c *conv) steerQueuedDurableMail(p durableSteerProcess, mail []ClaimedMail)
 		c.stopProcess("")
 		c.retryDurableTurn()
 	}
+	return committed
 }
 
 // queueDurableSteer records input before it can enter the session loop.
 // Claims belong to the same commit, so recovery never admits them twice.
-func (c *conv) queueDurableSteer(p durableSteerProcess, steer durableSteer, claims []string, candidate uint64, live []wslive.Event) bool {
+func (c *conv) queueDurableSteer(p durableSteerProcess, steer durableSteer, claims []string, queued []QueuedInput, candidate uint64, live []wslive.Event) bool {
 	steer.ID = newReportID()
 	err := c.commitDurableRecord(func(rec *Record) {
 		if steer.Text != "" {
 			rec.DurableSteers = append(slices.Clone(rec.DurableSteers), steer)
+			if len(queued) != 0 {
+				rec.stageUnanswered([]unansweredInput{inboxCandidate(steer.ID, 0, queued)})
+			}
 		}
 		if len(claims) > 0 {
 			rec.saveSteerDrain(max(c.drained, steer.Mark), candidate)
@@ -215,7 +230,22 @@ func (c *conv) queueDurableSteer(p durableSteerProcess, steer durableSteer, clai
 }
 
 func (c *conv) acceptDurableSteer(id string) {
-	pos := slices.IndexFunc(c.rec.DurableSteers, func(steer durableSteer) bool { return steer.ID == id })
+	// Walk the candidate subsequence alongside the existing ID lookup.
+	// Direct reports and internal prompts have no unanswered candidate.
+	j := c.rec.UnansweredInputs
+	candidate, next := -1, 0
+	if j != nil {
+		next = j.pendingStart()
+	}
+	pos := slices.IndexFunc(c.rec.DurableSteers, func(steer durableSteer) bool {
+		if j != nil && next < len(j.Entries) && j.Entries[next].ID == steer.ID {
+			if steer.ID == id {
+				candidate = next
+			}
+			next++
+		}
+		return steer.ID == id
+	})
 	if pos < 0 {
 		return
 	}
@@ -229,6 +259,7 @@ func (c *conv) acceptDurableSteer(id string) {
 		pending := slices.Clone(rec.DurableSteers)
 		taken := consumeSteerMark(steer.Mark, pos, func(j int) *uint64 { return &pending[j].Mark })
 		mark = max(c.turnMark, taken)
+		rec.settleUnanswered(candidate, 1, 1)
 		rec.DurableSteers = slices.Delete(pending, pos, pos+1)
 		rec.TurnMark = mark
 		delivered = c.stageBoardSteer(rec, ids)
@@ -287,5 +318,6 @@ func requeueDurableSteers(rec *Record) {
 	if len(queued) > 0 {
 		rec.Queued = slices.Concat(rec.Queued, queued)
 	}
+	rec.discardCandidates()
 	rec.DurableSteers = nil
 }

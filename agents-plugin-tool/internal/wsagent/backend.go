@@ -350,10 +350,13 @@ type processControls struct {
 	mcp      mcpController
 	steer    steerer
 	reports  reportSteerer
-	commands commandRunner
-	turns    turnProber
-	recovery workerRecoverer
-	reset    conversationResetter
+	// queuedSteers survives a turn abort. Leads can also have a queue
+	// even when the steer call itself confirms submission.
+	queuedSteers reportSteerer
+	commands     commandRunner
+	turns        turnProber
+	recovery     workerRecoverer
+	reset        conversationResetter
 	// replacesTurn marks a steer that ends the running turn and starts
 	// another (agy's replacement prompt) rather than joining it: a tool
 	// call in flight loses its turn to it.
@@ -405,6 +408,7 @@ func controlsFor(proc Process) processControls {
 	c.mcp, _ = proc.(mcpController)
 	c.steer, _ = proc.(steerer)
 	c.reports, _ = proc.(reportSteerer)
+	c.queuedSteers = c.reports
 	c.commands, _ = proc.(commandRunner)
 	c.turns, _ = proc.(turnProber)
 	c.recovery, _ = proc.(workerRecoverer)
@@ -683,10 +687,12 @@ type Event struct {
 	// steer command (a child's report, children.go), in the order they
 	// were written; UserTaken is the text of a user message its run took
 	// (a prompt, or a steered message it worked in).
-	SteerAnswer       *SteerAnswer
-	UserTaken         string
-	userTakenID       steerIdentity // nil keeps exact UserTaken text matching
-	durableSteerID    string
+	SteerAnswer    *SteerAnswer
+	UserTaken      string
+	userTakenID    steerIdentity // nil keeps exact UserTaken text matching
+	durableSteerID string
+	// answeredSteers identifies durable receipts included in this model request.
+	answeredSteers    []string
 	compactSteerReply *compactSteerReply
 }
 

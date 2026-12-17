@@ -332,21 +332,25 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 	}
 	c.recoveringBoardSidecar = rec.isBoardSidecar() && (rec.BoardSidecarRequest != "" || rec.TurnOpen ||
 		rec.DurableTurn != nil || slices.ContainsFunc(rec.Queued, queuedBoardSidecarNotice))
+	originalJournal := rec.UnansweredInputs
+	recoveredInputs := c.recoverUnanswered()
+	rec = c.rec
 	stalePendingCompaction := false
 	if loaded != nil && c.recoveringBoardSidecar &&
 		rec.PendingCompaction != nil && rec.PendingCompaction.Resume {
 		rec.PendingCompaction, c.rec.PendingCompaction = nil, nil
 		stalePendingCompaction = true
 	}
-	if loaded != nil && rec.PendingCompaction != nil {
+	if (loaded != nil || originalJournal != nil) && rec.PendingCompaction != nil {
 		pc := rec.PendingCompaction
 		durable := r.durableProcess(rec.Backend)
-		c.compactCutResume = durable && pc.Resume && rec.DurableTurn == nil &&
+		bound := rec.matchesUnanswered()
+		c.compactCutResume = bound || durable && pc.Resume && rec.DurableTurn == nil &&
 			(pc.Stage == compactStageQueued || pc.Stage == compactStageCompleted)
 		staleDurableWorker := durable && !rec.Lead && !c.compactCutResume
-		deadHolderStage := !durable && rec.HolderID == "" &&
+		deadHolderStage := !bound && !durable && rec.HolderID == "" &&
 			(pc.Stage == compactStageQueued || !rec.Lead && pc.Stage == compactStageRunning)
-		if (pc.RotatedAfterSends != nil && rec.Sends > *pc.RotatedAfterSends) || staleDurableWorker || deadHolderStage {
+		if (!bound && pc.RotatedAfterSends != nil && rec.Sends > *pc.RotatedAfterSends) || staleDurableWorker || deadHolderStage {
 			// An older daemon (which preserves unknown Record fields as T0)
 			// ran at least one newer turn after rotation without consuming
 			// PendingCompaction, or a holder exited before completing
@@ -354,8 +358,12 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 			// restart restore.
 			stalePendingCompaction = true
 			c.compactCutResume = false
-			c.rec.PendingCompaction = nil
+			c.rec.PendingCompaction, c.rec.UnansweredInputs = nil, nil
 		} else {
+			if bound && !durable && rec.HolderID == "" && c.rec.retireMissingCutHolder() {
+				pc = c.rec.PendingCompaction
+				recoveredInputs = true
+			}
 			// Restore a carry-forward compaction handoff before the loop or
 			// any inbox/mail signal can kick. canKick's scan/replay gates
 			// order delivery after holder reconciliation.
@@ -446,13 +454,17 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 		// open with this reason too).
 		c.lastErr = refusal.Error()
 	}
+	recoveredWork := c.frozenCut() || recoveredInputs && len(rec.Mail) > 0
 	foreign := false
 	if !rec.cloneStaged && rec.silent == nil {
-		foreign = c.startRegistration(stalePendingCompaction)
+		c.reserveUnansweredClaims(originalJournal)
+		foreign = c.startRegistration(stalePendingCompaction || recoveredInputs)
 	}
 	if rec.HolderID != "" && !foreign {
 		c.compactInternalTurn = c.r.internalPrompt(rec)
-		if rec.Parent != nil && (rec.TurnOpen || c.compactInternalTurn) {
+		// A frozen task remains open for its parent. The old prompt
+		// already ended. A running command has its own watchdog.
+		if rec.Parent != nil && (rec.TurnOpen || c.compactInternalTurn) && !c.frozenCut() {
 			c.turn = true
 			c.live.applyQuiet(wslive.Event{Kind: wslive.KindTurnStart})
 		}
@@ -541,7 +553,7 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 	c.mu.Lock()
 	heldExec := c.heldExec
 	c.mu.Unlock()
-	if (len(rec.Queued) > 0 || len(rec.Reports) > 0 || heldExec > 0) && !foreign {
+	if (len(rec.Queued) > 0 || len(rec.Reports) > 0 || heldExec > 0 || recoveredWork) && !foreign {
 		// Drained input or an exec completion notice an earlier daemon left
 		// in c.inbox: nothing else would send it or wake a held turn before
 		// the next message. A rejoin's replay end sends it instead (kick waits for it).
@@ -550,7 +562,7 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 	return c
 }
 
-func (c *conv) startRegistration(stalePendingCompaction bool) bool {
+func (c *conv) startRegistration(persistRecovery bool) bool {
 	r, dir := c.r, c.dir
 	rec := c.record()
 	c.writeRegistration()
@@ -559,8 +571,13 @@ func (c *conv) startRegistration(stalePendingCompaction bool) bool {
 	// starts for it.
 	foreign := c.isForeign()
 	if !foreign {
-		if stalePendingCompaction {
-			_ = c.update(func(rec *Record) { rec.PendingCompaction = nil })
+		if c.recheckSteerClaims {
+			c.retrySteerClaims()
+		}
+		if persistRecovery {
+			c.wmu.Lock()
+			c.persistRecord()
+			c.wmu.Unlock()
 		}
 		if r.opts.LiveHost != nil {
 			if slot, ok := r.opts.LiveHost.OpenHostedSlot(dir); ok {
