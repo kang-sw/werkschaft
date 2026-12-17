@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,7 +11,6 @@ import (
 
 var errPiCheckpointInvalid = errors.New("pi-rpc backend: invalid checkpoint evidence")
 var errPiCheckpointRestoreFailed = errors.New("pi-rpc backend: checkpoint restore not verified")
-var errPiDegenerationRetrySent = errors.New("pi-rpc backend: degeneration retry already sent")
 
 // piPromptCapture is the exact prompt text and the SDK-verified pre-attempt
 // checkpoint returned with its authoritative started response. Both survive
@@ -19,6 +19,7 @@ type piPromptCapture struct {
 	text       string
 	checkpoint json.RawMessage
 	valid      bool
+	revision   uint64
 }
 
 // validPiCheckpoint validates the exact private SDK checkpoint shape:
@@ -65,7 +66,7 @@ func clonePiCheckpoint(raw json.RawMessage) json.RawMessage {
 // capturePromptResponse records the exact text and only a positively verified
 // started prompt response's wsCheckpoint. A missing/malformed receipt leaves
 // the checkpoint invalid so no retry can ever be attempted.
-func (p *pirpcProcess) capturePromptResponse(text string, raw json.RawMessage) {
+func (p *pirpcProcess) capturePromptResponse(revision uint64, text string, raw json.RawMessage) {
 	var data struct {
 		Disposition  string          `json:"disposition"`
 		WSCheckpoint json.RawMessage `json:"wsCheckpoint"`
@@ -78,7 +79,9 @@ func (p *pirpcProcess) capturePromptResponse(text string, raw json.RawMessage) {
 		valid = true
 	}
 	p.promptMu.Lock()
-	p.promptCapture = piPromptCapture{text: text, checkpoint: checkpoint, valid: valid}
+	if p.promptCapture.revision == revision {
+		p.promptCapture = piPromptCapture{text: text, checkpoint: checkpoint, valid: valid, revision: revision}
+	}
 	p.promptMu.Unlock()
 }
 
@@ -92,52 +95,28 @@ func (p *pirpcProcess) promptSnapshot() piPromptCapture {
 		text:       p.promptCapture.text,
 		checkpoint: clonePiCheckpoint(p.promptCapture.checkpoint),
 		valid:      p.promptCapture.valid,
+		revision:   p.promptCapture.revision,
 	}
 }
 
-// DegenerationAbort writes the L1 abort request asynchronously from the
-// runner actor. It registers the abort id before the write so a settlement
-// racing the response is still attributed.
-func (p *pirpcProcess) DegenerationAbort() error {
-	if p == nil || p.streamProcess == nil {
-		return errors.New("pi-rpc backend: abort unavailable")
-	}
-	id := p.nextKindID("abort")
-	p.m.mu.Lock()
-	if p.m.abortIDs == nil {
-		p.m.abortIDs = make(map[string]struct{})
-	}
-	p.m.abortIDs[id] = struct{}{}
-	p.m.mu.Unlock()
-	_, err := p.requestBodyID(id, "abort", map[string]any{"type": "abort"}, pirpcRequestTimeout)
-	if err != nil {
-		p.m.mu.Lock()
-		delete(p.m.abortIDs, id)
-		p.m.mu.Unlock()
-	}
-	return err
+// invalidatePrompt makes a receipt ineligible before any new input, including
+// follow_up and steers. A late response cannot resurrect an earlier receipt.
+func (p *pirpcProcess) invalidatePrompt() uint64 {
+	p.promptMu.Lock()
+	defer p.promptMu.Unlock()
+	revision := p.promptCapture.revision + 1
+	p.promptCapture = piPromptCapture{revision: revision}
+	return revision
 }
 
-// RestoreAndSendDegeneration verifies the SDK checkpoint restore positively
-// (success:true and data.restored===true) before sending the exact original
-// prompt text exactly once. Any failure returns without a whole-session
-// fallback.
-func (p *pirpcProcess) RestoreAndSendDegeneration(original string, checkpoint json.RawMessage) error {
-	if p == nil || p.streamProcess == nil {
-		return errors.New("pi-rpc backend: retry unavailable")
-	}
-	if original == "" || !validPiCheckpoint(checkpoint) {
+// restoreDegeneration only restores. The actor must authorize the later prompt
+// after cancellation, ownership and tool-execution checks have run again.
+func (p *pirpcProcess) restoreDegeneration(ctx context.Context, checkpoint json.RawMessage) error {
+	if !validPiCheckpoint(checkpoint) {
 		return errPiCheckpointInvalid
 	}
-	p.promptMu.Lock()
-	if p.degRetrySent {
-		p.promptMu.Unlock()
-		return errPiDegenerationRetrySent
-	}
-	p.promptMu.Unlock()
-	raw, err := p.call("restoreCheckpoint", map[string]any{
-		"type":       "ws_restore_checkpoint",
-		"checkpoint": json.RawMessage(clonePiCheckpoint(checkpoint)),
+	raw, err := p.callContext(ctx, "restoreCheckpoint", map[string]any{
+		"type": "ws_restore_checkpoint", "checkpoint": checkpoint,
 	})
 	if err != nil {
 		return fmt.Errorf("restore checkpoint: %w", err)
@@ -145,17 +124,10 @@ func (p *pirpcProcess) RestoreAndSendDegeneration(original string, checkpoint js
 	var data struct {
 		Restored bool `json:"restored"`
 	}
-	if len(raw) == 0 || json.Unmarshal(raw, &data) != nil || !data.Restored {
+	if json.Unmarshal(raw, &data) != nil || !data.Restored {
 		return errPiCheckpointRestoreFailed
 	}
-	p.promptMu.Lock()
-	if p.degRetrySent {
-		p.promptMu.Unlock()
-		return errPiDegenerationRetrySent
-	}
-	p.degRetrySent = true
-	p.promptMu.Unlock()
-	return p.Send(original)
+	return nil
 }
 
 // stopDedicatedForDegeneration is the dedicated 1:1 process L2: close input,
@@ -178,19 +150,16 @@ func (p *streamProcess) stopDedicatedForDegeneration() error {
 	}
 }
 
-// closeAfterShardDisposal releases the exact disposed holder binding and ends
-// the local stream without issuing a second Stop.
-func (p *streamProcess) closeAfterShardDisposal() {
-	if p == nil {
-		return
+// retireDegenerationTransport only retires the local consumer. Removing the
+// table binding does not stop, acknowledge or release uncertain host capacity.
+// Closing first unblocks feed/emit before finish takes feedMu; pending control
+// calls also wake even when no reader will ever consume another response.
+func (p *streamProcess) retireDegenerationTransport() {
+	p.once.Do(func() { close(p.closing) })
+	if p.holder != nil {
+		p.holder.release()
 	}
-	p.once.Do(func() {
-		close(p.closing)
-		if p.holder != nil {
-			p.holder.release()
-		}
-		p.finish(nil)
-	})
+	p.finish(nil)
 }
 
 func piDegenerationDiagnostic(trip *degenerationTrip) string {

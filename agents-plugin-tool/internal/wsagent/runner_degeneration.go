@@ -1,33 +1,37 @@
 package wsagent
 
 import (
-	"encoding/json"
+	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsholder"
 )
 
-// degenerationAbortGrace is the independent L1 deadline started before the
-// asynchronous abort write. Tests replace the variables below with a fake
-// clock/timer.
 var degenerationAbortGrace = 3 * time.Second
-var newDegenerationTimer = func(d time.Duration) *time.Timer { return time.NewTimer(d) }
+
+// A fake channel and no-op stop function can exercise expiry without a real
+// timer. The deadline starts before even the abort write is dispatched.
+var newDegenerationTimer = func(d time.Duration) (<-chan time.Time, func()) {
+	t := time.NewTimer(d)
+	return t.C, func() { t.Stop() }
+}
 
 type degenerationPhase uint8
 
 const (
-	degenerationPhaseIdle degenerationPhase = iota
+	degenerationPhaseIdle degenerationPhase = iota // retry running, budget retained
 	degenerationPhaseL1
 	degenerationPhaseL2
-	degenerationPhaseRetry
+	degenerationPhaseRestore
+	degenerationPhaseSend
 )
 
 const (
 	degenerationResultL1 uint8 = iota + 1
 	degenerationResultL2
-	degenerationResultRetry
+	degenerationResultRestore
+	degenerationResultSend
 )
 
 type degenerationResult struct {
@@ -36,79 +40,43 @@ type degenerationResult struct {
 	err  error
 }
 
+// Only counters cross a replacement; copying the accumulated persisted reply
+// set would make retry memory grow with conversation history.
 type piMapperSeed struct {
-	turnSeq   int
-	msgSeq    int
-	persisted map[string]bool
+	turnSeq, msgSeq int
+	batchSeq        int64
+	epoch           string
 }
 
-func capturePiMapperSeed(p *pirpcProcess) *piMapperSeed {
-	if p == nil || p.m == nil {
-		return nil
-	}
+func capturePiMapperSeed(p *pirpcProcess) piMapperSeed {
 	p.m.mu.Lock()
 	defer p.m.mu.Unlock()
-	seed := &piMapperSeed{turnSeq: p.m.turnSeq, msgSeq: p.m.msgSeq}
-	if len(p.m.persisted) > 0 {
-		seed.persisted = make(map[string]bool, len(p.m.persisted))
-		for k, v := range p.m.persisted {
-			seed.persisted[k] = v
-		}
-	}
-	return seed
+	return piMapperSeed{p.m.turnSeq, p.m.msgSeq, p.m.batches.seq, p.m.batches.epoch}
 }
 
-func (s *piMapperSeed) apply(m *pirpcMapper) {
-	if s == nil || m == nil {
-		return
-	}
+func (s piMapperSeed) apply(m *pirpcMapper) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if len(s.persisted) > 0 {
-		if m.persisted == nil {
-			m.persisted = make(map[string]bool, len(s.persisted))
-		}
-		for k, v := range s.persisted {
-			m.persisted[k] = v
-		}
-	}
-	if m.turnSeq < s.turnSeq {
-		m.turnSeq = s.turnSeq
-	}
-	if m.msgSeq < s.msgSeq {
-		m.msgSeq = s.msgSeq
-	}
+	m.turnSeq = max(m.turnSeq, s.turnSeq)
+	m.msgSeq = max(m.msgSeq, s.msgSeq)
+	m.batches.seq = max(m.batches.seq, s.batchSeq)
+	m.batches.epoch = s.epoch
 }
 
 type convDegeneration struct {
-	gen               uint64
-	phase             degenerationPhase
-	trip              *degenerationTrip
-	trips             int
-	retryUsed         bool
-	retrying          bool
-	abortAck          bool
-	settled           bool
-	cancelled         bool
-	toolLatched       bool
-	dedicated         bool
-	shard             bool
-	l2Started         bool
-	disposalConfirmed bool
-	fence             bool
-	stopErr           error
-	procGone          bool
-	originalText      string
-	checkpoint        json.RawMessage
-	checkpointOK      bool
-	holderID          string
-	shardKey          *wsholder.ShardKey
-	shardHost         HolderHost
-	oldProc           Process
-	mapperSeed        *piMapperSeed
-	timer             *time.Timer
-	resultC           chan degenerationResult
-	completed         bool
+	gen                               uint64
+	phase                             degenerationPhase
+	trip                              *degenerationTrip
+	retryUsed, cancelled, toolLatched bool
+	abortAck, settled                 bool
+	proc                              *pirpcProcess
+	capture                           piPromptCapture
+	revision                          uint64
+	seed                              piMapperSeed
+	timerC                            <-chan time.Time
+	timerStop                         func()
+	cancel                            context.CancelFunc
+	resultC                           chan degenerationResult
 }
 
 type shardSessionStopper interface {
@@ -116,565 +84,392 @@ type shardSessionStopper interface {
 }
 
 func (d *convDegeneration) aborting() bool {
-	return d != nil && !d.completed && (d.phase == degenerationPhaseL1 || d.phase == degenerationPhaseL2)
+	return d != nil && (d.phase == degenerationPhaseL1 || d.phase == degenerationPhaseL2)
 }
 
 func (d *convDegeneration) stopTimer() {
-	if d != nil && d.timer != nil {
-		d.timer.Stop()
-		d.timer = nil
+	if d.timerStop != nil {
+		d.timerStop()
 	}
+	d.timerC, d.timerStop = nil, nil
 }
 
-func (c *conv) degenerationActive() *convDegeneration {
-	if c.degeneration == nil || c.degeneration.completed {
-		return nil
-	}
-	return c.degeneration
-}
-
+// Recovery owns the process's writes until restoration and prompt admission
+// finish. Ordinary turn events remain consumable while the send awaits its ack.
 func (c *conv) degenerationTeardownActive() bool {
-	d := c.degenerationActive()
-	return d != nil && d.aborting()
+	return c.degeneration != nil && c.degeneration.phase != degenerationPhaseIdle
 }
 
 func (c *conv) degenerationToolLatchedNow() bool {
-	if c.proc == nil {
-		return false
-	}
-	if pi, ok := c.proc.(*pirpcProcess); ok {
-		return pi.m.degenerationToolStarted()
-	}
-	return false
+	pi, ok := c.proc.(*pirpcProcess)
+	return ok && pi.m.degenerationToolStarted()
 }
 
 func (c *conv) resetDegenerationForNewTurn() {
-	if c.degeneration != nil && !c.degeneration.retrying {
-		c.degeneration.stopTimer()
+	if d := c.degeneration; d != nil {
+		d.stopTimer()
+		if d.cancel != nil {
+			d.cancel()
+		}
+		if d.proc != nil {
+			d.proc.degenerationHold.Store(false)
+		}
 		c.degeneration = nil
+	}
+	if c.pendingSettlement == nil {
 		c.degenerationMailDiagnostic = ""
 	}
 }
 
 func (c *conv) degenerationTimerChan() <-chan time.Time {
-	d := c.degenerationActive()
-	if d == nil || d.timer == nil {
-		return nil
+	if d := c.degeneration; d != nil {
+		return d.timerC
 	}
-	return d.timer.C
+	return nil
 }
 
 func (c *conv) degenerationResultChan() <-chan degenerationResult {
-	d := c.degenerationActive()
-	if d == nil || d.resultC == nil {
-		return nil
+	if d := c.degeneration; d != nil {
+		return d.resultC
 	}
-	return d.resultC
+	return nil
 }
 
-func (c *conv) sendDegenerationResult(ch chan degenerationResult, res degenerationResult) {
-	if ch == nil {
-		return
-	}
-	select {
-	case ch <- res:
-	case <-c.done:
-	}
+// At most one result of each kind is outstanding per attempt. Buffered results
+// also let retired callbacks finish after this logical turn lost its consumer.
+func (c *conv) degenerationAsync(d *convDegeneration, kind uint8, fn func() error) {
+	ch, gen := d.resultC, d.gen
+	go func() { ch <- degenerationResult{gen: gen, kind: kind, err: fn()} }()
 }
 
-// handleDegenerationTrip latches the first trip of a logical attempt, clears
-// failed-attempt reply output, captures the verified checkpoint state, and
-// starts the independent L1 deadline before dispatching the async abort write.
 func (c *conv) handleDegenerationTrip(trip *degenerationTrip) {
 	if trip == nil || c.closed || c.quitting {
 		return
 	}
-	d := c.degenerationActive()
-	if d == nil {
-		c.degenerationSeq++
-		d = &convDegeneration{
-			gen:     c.degenerationSeq,
-			resultC: make(chan degenerationResult, 8),
-		}
-		c.degeneration = d
-	}
-	if d.phase == degenerationPhaseRetry || d.retrying {
-		d.retrying = false
-	}
-	d.trips++
-	d.trip = trip
-	d.settled = false
-	d.abortAck = false
-	d.l2Started = false
-	d.disposalConfirmed = false
-	d.procGone = false
-	d.toolLatched = d.toolLatched || c.degenerationToolLatchedNow()
-	if pi, ok := c.proc.(*pirpcProcess); ok && pi != nil {
-		if snap := pi.promptSnapshot(); snap.text != "" {
-			d.originalText = snap.text
-			d.checkpoint = clonePiCheckpoint(snap.checkpoint)
-			d.checkpointOK = snap.valid
-		}
-	}
-	// Failed-attempt output never becomes c.reply or a retry success message.
-	c.reply = ""
-	d.stopTimer()
-	d.gen++
-	d.phase = degenerationPhaseL1
-	gen := d.gen
 	pi, ok := c.proc.(*pirpcProcess)
-	if !ok || pi == nil || pi.streamProcess == nil {
-		c.settleDegeneration(d)
+	if !ok {
 		return
 	}
-	// Start the independent timer before the asynchronous abort write.
-	d.timer = newDegenerationTimer(degenerationAbortGrace)
-	resultC := d.resultC
-	go func() {
-		err := pi.DegenerationAbort()
-		c.sendDegenerationResult(resultC, degenerationResult{gen: gen, kind: degenerationResultL1, err: err})
-	}()
+	d := c.degeneration
+	if d == nil {
+		d = &convDegeneration{resultC: make(chan degenerationResult, 8)}
+		c.degeneration = d
+	} else if d.aborting() {
+		return
+	}
+	if d.cancel != nil {
+		d.cancel()
+	}
+	d.gen++
+	d.phase, d.trip, d.proc = degenerationPhaseL1, trip, pi
+	d.abortAck, d.settled = false, false
+	d.toolLatched = d.toolLatched || pi.m.degenerationToolStarted()
+	if !d.retryUsed {
+		d.capture = pi.promptSnapshot()
+	}
+	pi.degenerationHold.Store(true)
+	c.reply = ""
+	c.disarmModelWait()
+	c.stopCompactWatchdog()
+	c.compactMilestoneDeferred = false
+	d.stopTimer()
+	d.timerC, d.timerStop = newDegenerationTimer(degenerationAbortGrace)
+	c.degenerationAsync(d, degenerationResultL1, pi.Interrupt)
 }
 
 func (c *conv) degenerationTimerFired() {
-	d := c.degenerationActive()
-	if d == nil || d.phase != degenerationPhaseL1 {
-		return
+	if d := c.degeneration; d != nil && d.phase == degenerationPhaseL1 {
+		c.startDegenerationL2(d)
 	}
-	d.timer = nil
-	c.startDegenerationL2(d)
 }
 
 func (c *conv) degenerationResult(res degenerationResult) {
-	d := c.degenerationActive()
+	d := c.degeneration
 	if d == nil || res.gen != d.gen {
-		return // stale callback from a replaced attempt
+		return
 	}
 	switch res.kind {
 	case degenerationResultL1:
+		if d.phase != degenerationPhaseL1 {
+			return
+		}
 		if res.err != nil {
-			d.abortAck = false
 			c.startDegenerationL2(d)
 			return
 		}
 		d.abortAck = true
 		c.maybeCompleteDegeneration()
 	case degenerationResultL2:
-		d.l2Started = false
+		if d.phase != degenerationPhaseL2 {
+			return
+		}
+		c.retireDegenerationProcess(d, res.err)
 		if res.err != nil {
-			d.disposalConfirmed = false
-			d.fence = true
-			d.stopErr = res.err
-			c.recordDegenerationStopError(d, res.err)
-			c.degenerationDetachUnconfirmed(d)
 			c.settleDegeneration(d)
 			return
 		}
-		d.disposalConfirmed = true
-		d.fence = false
-		c.degenerationRecordDisposal(d)
 		c.maybeCompleteDegeneration()
-	case degenerationResultRetry:
-		d.retrying = false
-		if res.err != nil {
-			d.phase = degenerationPhaseIdle
+	case degenerationResultRestore:
+		if d.phase != degenerationPhaseRestore {
+			return
+		}
+		// An interrupt/inbox wake can be queued alongside this result. Drain
+		// it before authorizing replay, using the normal cancellation flow.
+		c.checkInterrupt()
+		c.refreshHeld()
+		if res.err != nil || !c.degenerationRetryAllowed(d) || c.proc != d.proc ||
+			d.proc.promptSnapshot().revision != d.revision || d.proc.m.running() ||
+			capturePiMapperSeed(d.proc).turnSeq != d.seed.turnSeq {
 			c.settleDegeneration(d)
+			return
+		}
+		d.phase = degenerationPhaseSend
+		d.cancel()
+		ctx, cancel := context.WithCancel(context.Background())
+		d.cancel = cancel
+		pi, text := d.proc, d.capture.text
+		c.degenerationAsync(d, degenerationResultSend, func() (err error) {
+			if checkout := c.admitInput(func() { err = pi.sendPrompt(ctx, text, true) }); checkout != "" {
+				return &inputReleasedError{checkout: checkout}
+			}
+			return err
+		})
+	case degenerationResultSend:
+		if d.phase != degenerationPhaseSend {
+			return
+		}
+		if res.err != nil {
+			c.startDegenerationL2(d)
 			return
 		}
 		d.phase = degenerationPhaseIdle
-		d.trip = nil
-		d.settled = false
-		d.abortAck = false
-		d.disposalConfirmed = false
-		d.l2Started = false
-		d.toolLatched = false
-		c.startModelWait(c.r.opts.Now())
-	}
-}
-
-func (c *conv) recordDegenerationStopError(d *convDegeneration, err error) {
-	if d == nil {
-		return
-	}
-	if pi, ok := d.oldProc.(*pirpcProcess); ok && pi != nil && pi.streamProcess != nil && pi.holder != nil {
-		pi.holder.recordStopError(err)
-		return
-	}
-	if pi, ok := c.proc.(*pirpcProcess); ok && pi != nil && pi.streamProcess != nil && pi.holder != nil {
-		pi.holder.recordStopError(err)
+		d.proc.degenerationHold.Store(false)
+		// A fast retry can have already completed, cleared d, and admitted
+		// successor input before this response. The identity/phase gate above
+		// prevents a late ack from arming a completed turn's watchdog.
+		if c.turn && !d.cancelled && !c.interruptAsked {
+			c.startModelWait(c.r.opts.Now())
+		}
+		c.signalInbox()
 	}
 }
 
 func (c *conv) startDegenerationL2(d *convDegeneration) {
-	if d == nil || d.completed || d.phase == degenerationPhaseL2 {
+	if d.phase == degenerationPhaseL2 {
 		return
 	}
 	d.stopTimer()
+	if d.cancel != nil {
+		d.cancel()
+	}
 	d.phase = degenerationPhaseL2
-	d.l2Started = true
 	d.gen++
-	gen := d.gen
-	proc := c.proc
-	if proc == nil {
-		d.procGone = true
-		d.disposalConfirmed = true
-		d.fence = true
-		d.stopErr = errors.New("degeneration teardown: process unavailable")
-		c.settleDegeneration(d)
-		return
-	}
-	d.oldProc = proc
-	pi, _ := proc.(*pirpcProcess)
-	if pi != nil {
-		d.mapperSeed = capturePiMapperSeed(pi)
-		if pi.m.degenerationToolStarted() {
-			d.toolLatched = true
-		}
-	}
-	if pi != nil && pi.streamProcess != nil {
-		if id, host, key, ok := pi.shardSessionInfo(); ok {
-			d.shard = true
-			d.holderID = id
-			d.shardKey = key
-			d.shardHost = host
-			stopper, has := host.(shardSessionStopper)
-			if !has {
-				d.fence = true
-				d.stopErr = errors.New("shard session disposal unavailable")
-				c.recordDegenerationStopError(d, d.stopErr)
-				c.degenerationDetachUnconfirmed(d)
-				c.settleDegeneration(d)
-				return
-			}
-			resultC := d.resultC
-			keyCopy := *key
-			go func() {
-				err := stopper.StopShardSession(id)
-				if errors.Is(err, wsholder.ErrShardCloseExpired) {
-					if sh, ok := host.(wsholder.ShardHost); ok {
-						sh.DrainShards(BackendPiRPC, keyCopy.Slot, 0)
-					}
-				}
-				c.sendDegenerationResult(resultC, degenerationResult{gen: gen, kind: degenerationResultL2, err: err})
-			}()
+	pi := d.proc
+	if id, host, key, sharded := pi.shardSessionInfo(); sharded {
+		stopper, ok := host.(shardSessionStopper)
+		if !ok {
+			c.retireDegenerationProcess(d, errors.New("shard session disposal unavailable"))
+			c.settleDegeneration(d)
 			return
 		}
-	}
-	// Dedicated 1:1 non-sharded process: per-process stop is the safe L2.
-	d.dedicated = true
-	resultC := d.resultC
-	sp := pi.streamProcess
-	go func() {
-		err := sp.stopDedicatedForDegeneration()
-		c.sendDegenerationResult(resultC, degenerationResult{gen: gen, kind: degenerationResultL2, err: err})
-	}()
-}
-
-// degenerationRecordDisposal completes local teardown after positive disposal
-// evidence (or a dedicated process exit). It clears the old binding and
-// preserves the mapper's reply-source watermarks for the fresh process.
-func (c *conv) degenerationRecordDisposal(d *convDegeneration) {
-	if d == nil {
+		slot := key.Slot
+		c.degenerationAsync(d, degenerationResultL2, func() error {
+			err := stopper.StopShardSession(id)
+			if errors.Is(err, wsholder.ErrShardCloseExpired) {
+				if sh, ok := host.(wsholder.ShardHost); ok {
+					sh.DrainShards(BackendPiRPC, slot, 0)
+				}
+			}
+			return err
+		})
 		return
 	}
-	proc := d.oldProc
-	if proc != nil {
-		if pi, ok := proc.(*pirpcProcess); ok && pi != nil {
-			if pi.m.degenerationToolStarted() {
-				d.toolLatched = true
-			}
-			if d.mapperSeed == nil {
-				d.mapperSeed = capturePiMapperSeed(pi)
-			}
-		}
-	}
-	if proc != nil {
-		if pi, ok := proc.(*pirpcProcess); ok && pi != nil && pi.streamProcess != nil && d.shard {
-			pi.closeAfterShardDisposal()
-		}
-	}
-	if c.proc == proc && proc != nil {
-		c.events = nil
-		c.setStatus(func() { c.proc = nil })
-	}
-	if proc != nil {
-		if pi, ok := proc.(*pirpcProcess); ok && pi != nil && pi.holder != nil {
-			pi.holder.recordStopError(nil)
-		}
-		c.releaseHolder(proc)
-	}
-	d.procGone = true
+	c.degenerationAsync(d, degenerationResultL2, pi.stopDedicatedForDegeneration)
 }
 
-// degenerationDetachUnconfirmed removes the local transport reference without
-// releasing or clearing the holder record, retaining the stop error fence.
-func (c *conv) degenerationDetachUnconfirmed(d *convDegeneration) {
-	if d == nil {
-		return
+func (c *conv) retireDegenerationProcess(d *convDegeneration, err error) {
+	pi := d.proc
+	d.toolLatched = d.toolLatched || pi.m.degenerationToolStarted()
+	if pi.holder != nil {
+		pi.holder.recordStopError(err)
 	}
-	if d.oldProc == nil {
-		d.oldProc = c.proc
+	pi.retireDegenerationTransport()
+	d.toolLatched = d.toolLatched || pi.m.degenerationToolStarted()
+	d.seed = capturePiMapperSeed(pi)
+	// Retire the old event epoch completely, including its final LineEnd,
+	// before a replacement installs a holder with sequences starting at zero.
+	for ev := range pi.Events() {
+		if ev.LineEnd {
+			c.lineEnd(ev.Seq)
+		}
+		if ev.toolStarted {
+			d.toolLatched = true
+		}
+		if len(ev.TokenUsages) > 0 && !ev.Replay {
+			c.emitTokenUsages(ev.Seq, ev.TokenUsages)
+		}
 	}
-	if c.proc != nil && (d.oldProc == nil || c.proc == d.oldProc) {
+	if c.proc == pi {
 		c.events = nil
 		c.setStatus(func() { c.proc = nil })
+		c.lineOpen, c.eventSeq = 0, 0
 	}
-	d.procGone = true
+	if err != nil {
+		c.degenerationFenced = true
+		return
+	}
+	c.releaseHolder(pi)
+	c.seq = 0
 }
 
 func (c *conv) maybeCompleteDegeneration() {
-	d := c.degenerationActive()
-	if d == nil || d.completed {
+	d := c.degeneration
+	if d == nil {
 		return
 	}
-	switch d.phase {
-	case degenerationPhaseL1:
-		if !d.abortAck || !d.settled {
-			return
-		}
-	case degenerationPhaseL2:
-		if !d.disposalConfirmed {
-			return
-		}
-	case degenerationPhaseIdle, degenerationPhaseRetry:
+	if d.phase == degenerationPhaseL1 && (!d.abortAck || !d.settled) {
 		return
 	}
-	if c.degenerationCanRetry(d) {
-		c.startDegenerationRetry(d)
+	if d.phase != degenerationPhaseL1 && d.phase != degenerationPhaseL2 {
 		return
 	}
-	c.settleDegeneration(d)
-}
-
-func (c *conv) degenerationPermissionLevel() (PermissionLevel, bool) {
-	if c.workerPermissionLevel != "" {
-		return c.workerPermissionLevel, true
-	}
-	if c.rec.Lead {
-		level, _, err := c.r.leadPermission(c.record(), c.dir)
-		if err != nil {
-			return "", false
-		}
-		return level, true
-	}
-	return "", false
-}
-
-func (c *conv) degenerationCanRetry(d *convDegeneration) bool {
-	if d == nil || d.completed || d.retryUsed || d.trips != 1 || d.trip == nil {
-		return false
-	}
-	if c.rec.Backend != BackendPiRPC || c.closed || c.quitting || d.cancelled || c.interruptAsked {
-		return false
-	}
-	if d.toolLatched || c.degenerationToolLatchedNow() {
-		return false
-	}
-	if len(c.steered) != 0 || len(c.pendingSteerClaims) != 0 || len(c.pendingSteerLive) != 0 {
-		return false
-	}
-	if c.compacting || c.compactCommand || c.compactPending != nil || c.openCutCommand() ||
-		c.compactCut.issued != nil || c.compactCut.recovered != nil {
-		return false
-	}
-	level, ok := c.degenerationPermissionLevel()
-	if !ok || (level != PermissionReadOnly && level != PermissionWorkdirWrite) {
-		return false
-	}
-	if d.originalText == "" || !d.checkpointOK || !validPiCheckpoint(d.checkpoint) {
-		return false
-	}
-	if d.phase == degenerationPhaseL2 && !d.disposalConfirmed {
-		return false
-	}
-	return true
-}
-
-func (c *conv) startDegenerationRetry(d *convDegeneration) {
-	if d == nil || d.completed || d.retrying {
+	if d.retryUsed || !c.degenerationRetryAllowed(d) {
+		c.settleDegeneration(d)
 		return
 	}
-	d.retryUsed = true
-	d.retrying = true
-	d.phase = degenerationPhaseRetry
 	d.stopTimer()
-	d.gen++
-	gen := d.gen
-	original := d.originalText
-	checkpoint := clonePiCheckpoint(d.checkpoint)
-	resultC := d.resultC
-	if d.shard || d.dedicated {
-		// L2: obtain a fresh process through normal admission after disposal
-		// evidence, then restore and resend once.
-		if c.proc != nil {
-			c.degenerationDetachUnconfirmed(d)
+	d.retryUsed = true
+	if d.phase == degenerationPhaseL2 {
+		// Resume the verified original SDK file, never a new session or the
+		// missing-session recovery path. Restore additionally verifies its ID.
+		if d.proc.sessionFile == "" {
+			c.settleDegeneration(d)
+			return
 		}
-		if err := c.startProcess(); err != nil {
-			d.retrying = false
-			d.phase = degenerationPhaseIdle
+		if err := c.update(func(rec *Record) { rec.SessionFile = d.proc.sessionFile }); err != nil {
+			c.settleDegeneration(d)
+			return
+		}
+		if err := c.startProcessOnce(); err != nil {
 			c.settleDegeneration(d)
 			return
 		}
 		pi, ok := c.proc.(*pirpcProcess)
-		if !ok || pi == nil {
-			d.retrying = false
-			d.phase = degenerationPhaseIdle
+		if !ok {
 			c.settleDegeneration(d)
 			return
 		}
-		if d.mapperSeed != nil {
-			d.mapperSeed.apply(pi.m)
+		expectedFile := d.proc.sessionFile
+		d.proc = pi
+		pi.degenerationHold.Store(true)
+		if pi.sessionFile != expectedFile {
+			d.phase = degenerationPhaseRestore
+			c.startDegenerationL2(d)
+			return
 		}
-		go func() {
-			err := pi.RestoreAndSendDegeneration(original, checkpoint)
-			c.sendDegenerationResult(resultC, degenerationResult{gen: gen, kind: degenerationResultRetry, err: err})
-		}()
-		return
+		d.seed.apply(pi.m)
 	}
-	pi, ok := c.proc.(*pirpcProcess)
-	if !ok || pi == nil {
-		d.retrying = false
-		d.phase = degenerationPhaseIdle
-		c.settleDegeneration(d)
-		return
+	d.phase = degenerationPhaseRestore
+	d.gen++
+	d.revision = d.proc.promptSnapshot().revision
+	d.seed = capturePiMapperSeed(d.proc)
+	ctx, cancel := context.WithCancel(context.Background())
+	d.cancel = cancel
+	pi, checkpoint := d.proc, clonePiCheckpoint(d.capture.checkpoint)
+	c.degenerationAsync(d, degenerationResultRestore, func() error { return pi.restoreDegeneration(ctx, checkpoint) })
+}
+
+func (c *conv) degenerationRetryAllowed(d *convDegeneration) bool {
+	if c.rec.Backend != BackendPiRPC || c.closed || c.hidden || c.quitting || c.replaying ||
+		c.r.stopping.Load() || c.isForeign() || c.migrationHold.Load() || d.cancelled || c.interruptAsked ||
+		!c.turn || c.pendingSettlement != nil || c.boardRoute.Load() != nil || c.released() != "" ||
+		c.degenerationFenced || d.toolLatched || c.degenerationToolLatchedNow() {
+		return false
 	}
-	go func() {
-		err := pi.RestoreAndSendDegeneration(original, checkpoint)
-		c.sendDegenerationResult(resultC, degenerationResult{gen: gen, kind: degenerationResultRetry, err: err})
-	}()
+	if len(c.steered) != 0 || len(c.pendingSteerClaims) != 0 || len(c.pendingSteerLive) != 0 || c.hasGenuineSteerOrMail() {
+		return false
+	}
+	if c.compacting || c.compactCommand || c.compactPending != nil || c.openCutCommand() ||
+		c.compactResume || c.compactCutResume || c.compactCut.issued != nil || c.compactCut.recovered != nil {
+		return false
+	}
+	var level PermissionLevel
+	var err error
+	rec := c.record()
+	if rec.Lead {
+		level, _, err = c.r.leadPermission(rec, c.dir)
+	} else {
+		rp, resolveErr := c.r.resolve(rec.Profile, rec.Root)
+		if resolveErr != nil || rp.Definition.Backend != rec.Backend {
+			return false
+		}
+		level, _, err = c.r.childAdmission(rec, rp.Definition)
+		if level != c.workerPermissionLevel {
+			return false
+		}
+	}
+	if err != nil {
+		return false
+	}
+	if level != PermissionReadOnly && level != PermissionWorkdirWrite {
+		return false
+	}
+	if !d.capture.valid || d.capture.text == "" || !validPiCheckpoint(d.capture.checkpoint) {
+		return false
+	}
+	if !d.retryUsed && d.proc.promptSnapshot().revision != d.capture.revision {
+		return false
+	}
+	return c.r.admitWorkerRecord(c.record()) == nil
 }
 
 func (c *conv) settleDegeneration(d *convDegeneration) {
-	if d == nil || d.completed {
+	if c.degeneration != d {
 		return
 	}
-	d.completed = true
-	d.stopTimer()
-	d.retrying = false
-	if d.fence {
-		c.degenerationFenced = true
-	}
-	c.degenerationMailDiagnostic = piDegenerationDiagnostic(d.trip)
-	wasTurn := c.turn
-	c.degenerationSettling = true
+	diagnostic := piDegenerationDiagnostic(d.trip)
+	c.resetDegenerationForNewTurn()
+	c.degenerationMailDiagnostic = diagnostic
 	c.reply = ""
-	if wasTurn {
+	c.disarmModelWait()
+	// Use the normal failed-turn reconcile path after dropping this task's
+	// continuation. A stale cut must never acknowledge degeneration or replay
+	// the task after its failure has been delivered.
+	c.dropTaskContinuation()
+	c.compactCut = compactTurnCut{}
+	c.compactCutResume, c.compactCutRetried = false, false
+	c.compactHardInterrupt, c.compactHardAbort, c.compactHardForce = false, false, false
+	if c.turn {
 		c.endTurn(degenerationAbortedError, false)
 	} else {
 		c.settleOrRetry(TurnFailed, degenerationAbortedError, c.turnMark)
 	}
-	c.degenerationSettling = false
-	c.degeneration = nil
-	if d.procGone && c.proc == nil {
+	if c.proc == nil {
 		c.processEnded()
 	}
 }
 
-// degenerationConsumeTurnEnd intercepts a tripped TurnEnd before native
-// compaction attribution or generic error handling.
 func (c *conv) degenerationConsumeTurnEnd(ev Event) bool {
-	d := c.degenerationActive()
-	if d == nil || d.trip == nil || d.completed {
+	d := c.degeneration
+	if d == nil || !d.aborting() {
 		return false
 	}
 	d.settled = true
-	if ev.TurnError != degenerationAbortedError {
-		// A tripped run is always degeneration_aborted, never a normal abort or
-		// generic provider error.
+	d.toolLatched = d.toolLatched || c.degenerationToolLatchedNow()
+	if d.phase == degenerationPhaseL1 {
+		c.maybeCompleteDegeneration()
 	}
-	if pi, ok := c.proc.(*pirpcProcess); ok && pi != nil && pi.m.degenerationToolStarted() {
-		d.toolLatched = true
-	}
-	c.maybeCompleteDegeneration()
 	return true
 }
 
-// degenerationProcessExit handles EOF/exit races during teardown without
-// letting processEnded settle the turn as a generic backend exit.
+// EOF is a transport observation, never disposal proof. Even a dedicated
+// process uses its stop/Wait path; a shared vchild always uses StopShardSession.
 func (c *conv) degenerationProcessExit() bool {
-	d := c.degenerationActive()
-	if d == nil || d.completed {
+	d := c.degeneration
+	if d == nil || d.phase == degenerationPhaseIdle {
 		return false
-	}
-	proc := c.proc
-	if pi, ok := proc.(*pirpcProcess); ok && pi != nil && pi.m.degenerationToolStarted() {
-		d.toolLatched = true
-	}
-	if d.phase == degenerationPhaseRetry {
-		d.procGone = true
-		d.retrying = false
-		d.phase = degenerationPhaseIdle
-		c.events = nil
-		c.setStatus(func() { c.proc = nil })
-		c.settleDegeneration(d)
-		return true
-	}
-	if d.phase == degenerationPhaseIdle {
-		return false
-	}
-	if d.phase == degenerationPhaseL1 {
-		d.stopTimer()
-		sharded := false
-		if pi, ok := proc.(*pirpcProcess); ok && pi != nil && pi.streamProcess != nil {
-			_, _, _, sharded = pi.shardSessionInfo()
-		}
-		if sharded {
-			// EOF is not disposal proof for a shared shard vchild; escalate to
-			// the exact StopShardSession path and let its result decide.
-			c.startDegenerationL2(d)
-			c.events = nil
-			c.setStatus(func() { c.proc = nil })
-			d.procGone = true
-			return true
-		}
-		c.events = nil
-		c.setStatus(func() { c.proc = nil })
-		d.procGone = true
-		// A dedicated process that exited has confirmed per-process disposal;
-		// enter L2 completion without relying on L1 agent_settled.
-		d.phase = degenerationPhaseL2
-		d.dedicated = true
-		d.disposalConfirmed = true
-		d.oldProc = proc
-		c.degenerationRecordDisposal(d)
-		c.maybeCompleteDegeneration()
-		return true
 	}
 	c.events = nil
-	c.setStatus(func() { c.proc = nil })
-	d.procGone = true
-	if d.phase == degenerationPhaseL2 {
-		if d.dedicated {
-			d.disposalConfirmed = true
-			c.degenerationRecordDisposal(d)
-			c.maybeCompleteDegeneration()
-		}
-		// Sharded: keep waiting for the exact StopShardSession result; EOF is
-		// not disposal evidence.
-		return true
-	}
+	c.startDegenerationL2(d)
 	return true
-}
-
-func (c *conv) degenerationSettleFromProcessEnded() {
-	d := c.degenerationActive()
-	if d == nil || d.completed {
-		return
-	}
-	d.completed = true
-	d.stopTimer()
-	d.cancelled = true
-	d.procGone = true
-	if d.fence {
-		c.degenerationFenced = true
-	}
-	c.degenerationMailDiagnostic = piDegenerationDiagnostic(d.trip)
-	c.degeneration = nil
-}
-
-func (c *conv) degenerationDiagnosticText() string {
-	if c.degeneration == nil || c.degeneration.trip == nil {
-		return ""
-	}
-	return fmt.Sprintf("%s", piDegenerationDiagnostic(c.degeneration.trip))
 }

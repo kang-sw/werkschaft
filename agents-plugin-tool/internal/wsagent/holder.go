@@ -466,11 +466,7 @@ func (h *holderChild) recordStopError(err error) {
 		return
 	}
 	h.mu.Lock()
-	if err != nil {
-		h.stopErr = err
-	} else {
-		h.stopErr = nil
-	}
+	h.stopErr = err
 	h.mu.Unlock()
 }
 

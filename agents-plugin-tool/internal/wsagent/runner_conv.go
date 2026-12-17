@@ -646,9 +646,7 @@ type conv struct {
 	pendingSteerLive   []wslive.Event
 	// Pi output-degeneration circuit breaker state. Loop-owned; the retry
 	// budget survives process/mapper replacement within the logical turn.
-	degenerationSeq            uint64
 	degeneration               *convDegeneration
-	degenerationSettling       bool
 	degenerationMailDiagnostic string
 	degenerationFenced         bool
 	// steerLive holds deferred ring events for confirmed steers (keyed by
@@ -953,8 +951,12 @@ func (c *conv) loop() {
 			fmt.Fprintf(c.r.opts.Log, "agent %s: %v\n", c.rec.ReplyID, err)
 		}
 		c.syncLoopBusy()
-		c.syncModelWaitFallback()
-		policyWake, policyTimer := c.piPolicySignals()
+		var policyWake <-chan struct{}
+		var policyTimer <-chan time.Time
+		if !c.degenerationTeardownActive() {
+			c.syncModelWaitFallback()
+			policyWake, policyTimer = c.piPolicySignals()
+		}
 		var idleC, actionC, leverC, compactC, modelWaitC, modelWaitDrainC, modelWaitCancelC, modelWaitBackoffC, quotaC, spawnC, bgGraceC, streamC <-chan time.Time
 		idleNudgeC := c.idleNudge.timerC
 		mailDebounceC := c.mailDebounce.timerC
@@ -984,6 +986,10 @@ func (c *conv) loop() {
 		// Requests, cancellation, mail and the retry heartbeat stay live.
 		inboxC, mailC, events := c.inboxC, c.mailC, c.events
 		degTimerC, degResultC := c.degenerationTimerChan(), c.degenerationResultChan()
+		if c.degenerationTeardownActive() {
+			compactC, modelWaitC, modelWaitDrainC, modelWaitCancelC, modelWaitBackoffC = nil, nil, nil, nil, nil
+			leverC, idleC, idleNudgeC = nil, nil, nil
+		}
 		var boardDone <-chan struct{}
 		if route := c.boardRoute.Load(); route != nil {
 			// Preserve coalesced wakes and harness-initiated turns until

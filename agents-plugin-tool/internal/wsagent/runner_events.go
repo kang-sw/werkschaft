@@ -50,16 +50,6 @@ func (c *conv) handle(ev Event) {
 	// line is still open. On rejoin that line is buffered as live output.
 	// Keep its other effects, but it cannot start, answer or end this task.
 	beforeTask := c.rec.Parent != nil && (quiet || c.replaying && ev.Seq != 0) && ev.Seq <= c.rec.TurnStartSeq
-	if d := c.degenerationActive(); d != nil && !quiet {
-		if ev.toolStarted || c.degenerationToolLatchedNow() {
-			d.toolLatched = true
-		}
-		if d.aborting() {
-			if ev.Replay || ev.Fatal != nil || ev.Live != nil {
-				return
-			}
-		}
-	}
 	if !quiet && ev.compactCommandDone && c.summaryPending == nil {
 		c.compactCommand = false
 		c.stopCompactWatchdog()
@@ -87,6 +77,21 @@ func (c *conv) handle(ev Event) {
 	}
 	if !quiet && len(ev.TokenUsages) > 0 {
 		c.emitTokenUsages(ev.Seq, ev.TokenUsages)
+	}
+	if d := c.degeneration; d != nil && !quiet {
+		if ev.toolStarted || c.degenerationToolLatchedNow() {
+			d.toolLatched = true
+		}
+		if d.aborting() || d.phase == degenerationPhaseRestore {
+			if ev.TurnStart {
+				d.cancelled = true
+			}
+			// Usage and the holder line cursor were handled above. Suppress
+			// failed output and watchdog/compaction effects only.
+			if ev.Live != nil || ev.Fatal != nil || ev.ModelActivity != nil {
+				return
+			}
+		}
 	}
 	if ev.Alert == nil && !ev.LineEnd && !ev.ReplayDone && ev.Fatal == nil && (ev.GenuineActivity || ev.ToolBoundary) {
 		c.clearLoginFailureOnActivity(quiet)
@@ -142,7 +147,7 @@ func (c *conv) handle(ev Event) {
 		c.summaryProjection(ev, quiet)
 	case ev.Harness != nil:
 		c.harnessReported(*ev.Harness, quiet)
-	case ev.degeneration != nil:
+	case ev.degeneration != nil && ev.Live == nil:
 		if !quiet {
 			c.handleDegenerationTrip(ev.degeneration)
 		}
@@ -172,7 +177,7 @@ func (c *conv) handle(ev Event) {
 			}
 			// The degeneration truncation marker stays in the ring and live
 			// history but is never the turn's reply or retry success message.
-			if ev.Live.Text != degenerationMarker {
+			if ev.degeneration == nil {
 				c.accumulateFinalReply(ev.Live.Text)
 			}
 		}
@@ -334,14 +339,14 @@ func (c *conv) handle(ev Event) {
 				c.slot2aFallbackRetried = false
 			}
 		}
+		// Clear the completed retry before endTurn can admit its successor.
+		// A pending send acknowledgement belongs only to the old channel.
+		c.resetDegenerationForNewTurn()
 		c.summaryReason = ev.TurnReason
 		c.live.summaryNaturalEnd = true
 		c.endTurn(ev.TurnError, quiet)
 		c.live.summaryNaturalEnd = false
 		c.live.summarySource, c.summaryReason, c.summaryGap = "", "", false
-		if d := c.degeneration; d != nil && d.trip == nil && !d.retrying {
-			c.resetDegenerationForNewTurn()
-		}
 	case ev.ModelActivity != nil:
 		if !quiet {
 			c.onModelActivity(*ev.ModelActivity, ev.ModelContent)
@@ -774,21 +779,6 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 		// settles them, and a live end during a replay only notes them:
 		// replayDone settles them, once.
 		c.endAgyNativeObservation(c.r.opts.Now().UnixMilli())
-	}
-	if c.degenerationSettling {
-		// Degeneration is a failure, never a native compaction cut or a
-		// generic provider error. Bypass cut attribution and reconcile.
-		c.compactCut = compactTurnCut{}
-		c.compactCutResume, c.compactCutRetried = false, false
-		ran := c.turn
-		if c.turn {
-			c.setStatus(func() { c.turn = false })
-			c.apply(wslive.Event{Kind: wslive.KindTurnEnd}, quiet)
-		}
-		c.reply = ""
-		c.turnSettled(degenerationAbortedError, quiet, compactCommand)
-		c.finishEndedTurn(degenerationAbortedError, "", ran, compactCommand, wasCompacting, false)
-		return
 	}
 	if c.wrapHold && !c.rec.Lead && c.rec.Parent != nil && !quiet {
 		// A gap while streaming is reconciled at agent_settled, not left

@@ -182,10 +182,10 @@ func (c *conv) dropFailedRejoinLeadQueuedCompaction(persistClear bool) bool {
 // prompts, and what it last reported.
 func (c *conv) processEnded() {
 	degenerationEnded := false
-	if d := c.degenerationActive(); d != nil && !c.degenerationSettling {
-		// A process end during degeneration teardown settles the logical
-		// turn as degeneration_aborted, never as a generic backend exit.
-		c.degenerationSettleFromProcessEnded()
+	if d := c.degeneration; d != nil {
+		diagnostic := piDegenerationDiagnostic(d.trip)
+		c.resetDegenerationForNewTurn()
+		c.degenerationMailDiagnostic = diagnostic
 		degenerationEnded = true
 	}
 	c.clearReplayTurn()
@@ -514,6 +514,13 @@ func (c *conv) letGo() {
 		// fenced without retrying or flushing the still-open in-memory record.
 		return
 	}
+	if d := c.degeneration; d != nil {
+		d.cancelled = true
+		d.stopTimer()
+		if d.cancel != nil {
+			d.cancel()
+		}
+	}
 	// Held child mail stays in the mailbox for the next daemon.
 	c.stopMailDebounce()
 	if c.pendingSettlement == nil {
@@ -745,6 +752,20 @@ func (c *conv) cancelTurn() (bool, error) {
 			c.publishCompaction(false)
 		}
 	}
+	if d := c.degeneration; d != nil {
+		d.cancelled = true
+		c.interruptAsked = true
+		if d.phase != degenerationPhaseIdle {
+			c.disarmModelWait()
+			if d.cancel != nil {
+				d.cancel()
+			}
+			if d.phase == degenerationPhaseSend {
+				c.startDegenerationL2(d)
+			}
+			return true, nil // L1/L2 already own abort; restore cannot replay
+		}
+	}
 	if c.modelWaitBackoffC != nil {
 		c.cancelModelWaitBackoff()
 		return true, nil
@@ -767,9 +788,6 @@ func (c *conv) cancelTurn() (bool, error) {
 		return hadCompactIntent, nil
 	}
 	c.interruptAsked = true
-	if d := c.degenerationActive(); d != nil {
-		d.cancelled = true
-	}
 	if issued {
 		return true, nil
 	}
