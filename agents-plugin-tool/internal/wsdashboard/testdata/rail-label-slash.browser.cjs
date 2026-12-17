@@ -87,32 +87,93 @@ async function rootBar(page) {
       '#r-rail .rws:has(.rs[data-rid="mainlead"]) > .wsbar');
 }
 
-async function drag(page, from, selector, mode = 'drop', fraction = 0.5) {
+const rootControl = '#r-rail .rsessions > button.rlabel-root';
+const background = '#r-rail .rsessions:has(> .rs[data-rid="discuss"])';
+const tr = (page, key, ...args) => page.evaluate(([key, args]) => wsT(key, ...args), [key, args]);
+const toast = (page, text) => page.locator('.wstoast .wst-body', { hasText: text }).last().waitFor();
+const success = async (page, name) => toast(page, await tr(page, 'js.rail.drag.success', name));
+
+async function placement(page, path, label) {
+  return tr(page, 'js.rail.drag.preview', path || await tr(page, 'js.rail.drag.root'), label);
+}
+
+async function feedback(page, text, refused = false) {
+  const hint = page.locator(refused ? 'html.drno .drhint' : '.drhint.rplacement');
+  await hint.waitFor();
+  assert.equal(await hint.textContent(), text);
+  if (refused) {
+    assert.equal(await hint.evaluate(() => getComputedStyle(document.documentElement).cursor), 'not-allowed');
+    assert.ok(await page.locator('.rdrop').isHidden());
+  }
+}
+
+async function lineBefore(page, selector) {
+  const line = page.locator('.rdrop');
+  await line.waitFor();
+  const edge = await page.locator(selector).boundingBox();
+  const rect = await line.boundingBox();
+  assert.ok(edge && rect && Math.abs(rect.y - edge.y) <= 2, JSON.stringify({ selector, rect, edge }));
+}
+
+async function capture(page, name) {
+  if (!shots) return;
+  const html = page.locator('html');
+  const original = await html.getAttribute('data-theme');
+  try {
+    for (const theme of ['dark', 'light']) {
+      await html.evaluate((el, theme) => el.dataset.theme = theme, theme);
+      // The hint, line and toasts are siblings of the rail.
+      await page.screenshot({ path: path.join(shots, 'slash-' + name + '-' + theme + '.png') });
+    }
+  } finally {
+    await html.evaluate((el, theme) => {
+      if (theme === null) delete el.dataset.theme;
+      else el.dataset.theme = theme;
+    }, original);
+  }
+}
+
+async function startDrag(page, from) {
   const source = page.locator(row(from) + ' .rid');
-  const target = page.locator(selector);
   await source.hover();
-  const s = await source.boundingBox(), t = await target.boundingBox();
-  assert.ok(s && t, from + ' -> ' + selector);
+  const s = await source.boundingBox();
   await page.mouse.down();
   await page.mouse.move(s.x + s.width / 2, s.y + s.height / 2 + 9, { steps: 2 });
-  await page.mouse.move(t.x + t.width / 2, t.y + t.height * fraction, { steps: 6 });
+}
+
+async function drag(page, from, selector, mode = 'drop', fraction = 0.5) {
+  await startDrag(page, from);
   await page.locator('html.rdragging').waitFor({ state: 'attached' });
-  if (typeof mode === 'function') await mode(target);
-  if (mode === 'drop' || mode === 'cancel') await page.locator(selector + '.rdkid').waitFor();
-  if (mode === 'invalid') {
-    const hint = page.locator('.drhint');
-    await hint.waitFor();
-    assert.match(await hint.textContent(), /65 > 64/);
+  const target = page.locator(selector);
+  // The root button mounts only after the drag threshold. Blank space in
+  // the list beside an indented row must hit the list itself.
+  const t = await target.boundingBox();
+  assert.ok(t, from + ' -> ' + selector);
+  if (selector === background) {
+    const member = await page.locator(row('discuss')).boundingBox();
+    const x = (t.x + member.x) / 2, y = member.y + member.height / 2;
+    assert.ok(await target.evaluate((el, [x, y]) => document.elementFromPoint(x, y) === el, [x, y]));
+    await page.mouse.move(x, y, { steps: 6 });
+  } else {
+    await page.mouse.move(t.x + t.width / 2, t.y + t.height * fraction, { steps: 6 });
   }
+  if (typeof mode === 'function') await mode(target);
+  else await page.locator(selector + '.rdkid').waitFor();
   if (mode === 'cancel') await page.keyboard.press('Escape');
   await page.mouse.up();
   await page.locator('html.rdragging').waitFor({ state: 'detached' });
 }
 
+async function invalidDrop(page, path, label, reason, ...args) {
+  const text = [await placement(page, path, label), await tr(page, reason, ...args),
+    await tr(page, 'js.rail.layout.label')].join('\n');
+  await feedback(page, text, true);
+}
+
 async function detach(page) {
   await seed(page, { discuss: '폴더/one', cirow: '폴더/sub/two' });
   const root = scenario === 'root';
-  const intended = root ? '123' : '폴더/자식/123';
+  const intended = root ? '123' : '폴더/123';
   const after = root ? parent : 'cirow';
   const log = writes(page);
   const observed = [];
@@ -149,7 +210,10 @@ async function detach(page) {
       return pending;
     };
   });
-  await drag(page, child, root ? await rootBar(page) : folder(prefix));
+  await drag(page, child, root ? await rootBar(page) : folder(prefix), async () => {
+    await feedback(page, await placement(page, root ? '' : prefix, intended));
+    await lineBefore(page, root ? row('sosterm') : row(parent));
+  });
   await page.waitForFunction(() => window.dropSettled);
   const detached = ['folder', 'root', 'label-applied', 'detach-applied'].includes(scenario);
   const rollback = ['detach-refused', 'detach-unapplied'].includes(scenario);
@@ -183,7 +247,10 @@ async function move(page) {
   const before = await leader();
   assert.deepEqual(before, ['discuss']);
   await drag(page, parent, folder(prefix), 'cancel');
-  await drag(page, 'discuss', folder(prefix), 'noop');
+  await drag(page, 'discuss', folder(prefix), async () => {
+    await feedback(page, await placement(page, prefix, '폴더/one') + '\n' +
+      await tr(page, 'js.rail.drag.unchanged', '폴더/one'), true);
+  });
   assert.deepEqual(log, []);
   await page.route('**/s/mainlead/label', route =>
     route.fulfill({ status: 409, body: 'label refused' }), { times: 1 });
@@ -195,7 +262,8 @@ async function move(page) {
   await checkName(page, child, legacy, legacy);
   await drag(page, parent, await rootBar(page));
   await checkName(page, parent, '123', '123');
-  await drag(page, 'sosterm', folder(prefix), 'invalid');
+  await drag(page, 'sosterm', folder(prefix), () =>
+    invalidDrop(page, prefix, '폴더/' + leaf + 'z', 'js.label.too-long', 65, 64));
   await drag(page, 'cirow', folder(prefix));
   await checkName(page, 'cirow', '폴더/' + leaf, leaf);
   assert.deepEqual(log, [
@@ -257,6 +325,14 @@ async function edit(page, id, head) {
   return input;
 }
 
+async function rejectEdit(page, input, value, key, ...args) {
+  await input.fill(value);
+  await input.press('Enter');
+  assert.equal(await input.getAttribute('aria-invalid'), 'true');
+  assert.equal(await input.inputValue(), value);
+  await toast(page, await tr(page, key, ...args));
+}
+
 async function rename(page) {
   await seed(page, { discuss: 'a/review', mainlead: 'b/review' });
   await open(page, child);
@@ -267,10 +343,7 @@ async function rename(page) {
     await input.press('Enter');
     await input.waitFor({ state: 'detached' });
     input = await edit(page, child, head);
-    await input.fill('new/path');
-    assert.equal(await input.getAttribute('aria-invalid'), 'true');
-    await input.press('Enter');
-    assert.ok(await input.isVisible());
+    await rejectEdit(page, input, 'new/path', 'js.label.child-slash');
     await input.press('Escape');
     await input.waitFor({ state: 'detached' });
     await checkName(page, child, legacy, legacy);
@@ -294,6 +367,14 @@ async function rename(page) {
     const name = head ? 'final/검토' : '개발/검토';
     const input = await edit(page, parent, head);
     assert.equal(await input.inputValue(), current);
+    await rejectEdit(page, input, '/lead', 'js.label.empty-segment');
+    await rejectEdit(page, input, 'trail/', 'js.label.empty-segment');
+    await rejectEdit(page, input, 'a//b', 'js.label.empty-segment');
+    await rejectEdit(page, input, 'a/ b', 'js.label.padded-segment');
+    await rejectEdit(page, input, 'a/b ', 'js.label.padded-segment');
+    await rejectEdit(page, input, 'bad"quote', 'js.session.label.no_double_quotes');
+    await rejectEdit(page, input, 'bad\u2028line', 'js.label.malformed');
+    await rejectEdit(page, input, '😀'.repeat(65), 'js.label.too-long', 65, 64);
     await input.dispatchEvent('compositionstart');
     await input.fill(name);
     await input.press('Enter');
@@ -480,14 +561,70 @@ async function sections(page) {
   for (const k of ['arch', 'del']) {
     const id = 'history' + k;
     await checkName(page, id, 'shared/review', 'shared/review');
-    await page.locator(bar + ' .rfh[data-k="' + k + '"]').click();
-    const popup = page.locator('.rfpop');
-    await popup.waitFor();
-    assert.equal(await popup.locator('[data-rid="' + id + '"] .rid').textContent(), 'shared/review');
-    assert.equal(await page.locator('.rfpop .rlabel-folder, .rended .rlabel-folder').count(), 0);
-    await popup.locator('.rfx').click();
-    await popup.waitFor({ state: 'hidden' });
+    await checkPopup(page, bar, k, id, 'shared/review');
   }
+}
+
+async function checkPopup(page, bar, k, id, label) {
+  await page.locator(bar + ' .rfh[data-k="' + k + '"]').click();
+  const popup = page.locator('.rfpop');
+  await popup.waitFor();
+  assert.equal(await popup.locator('[data-rid="' + id + '"] .rid').textContent(), label);
+  assert.equal(await page.locator('.rfpop .rlabel-folder, .rended .rlabel-folder, .rfpop .drgrip').count(), 0);
+  await popup.locator('.rfx').click();
+  await popup.waitFor({ state: 'hidden' });
+}
+
+async function collapseRetention(page) {
+  const history = [['arch', 'cirow', 'saved'], ['del', 'sosterm', 'ended']];
+  await seed(page, { discuss: 'keep/one', cirow: 'saved/sub/A', sosterm: 'ended/sub/B' });
+  const bar = await rootBar(page);
+  for (const [, , path] of history) {
+    await page.locator(folder(path + '/sub')).press('ArrowLeft');
+    await page.locator(folder(path)).press('ArrowLeft');
+  }
+  // Model a server render with both last members folded. Use the actual
+  // cold-source strip and popup materialization on the same list.
+  const box = page.locator(background);
+  const cold = await box.evaluate((box, history) => {
+    for (const [kind, id] of history) {
+      const button = box.closest('.rwt, .rws').querySelector('.rfh[data-k="' + kind + '"]');
+      Object.assign(button.dataset, { count: '1', empty: '0' });
+      const source = document.createElement('div');
+      source.className = 'rended';
+      source.dataset.k = kind;
+      source.innerHTML = '<div class="rsessions"></div>';
+      const member = box.querySelector('.rs[data-rid="' + id + '"]');
+      member.classList.remove('rlabel-hidden');
+      member.classList.add(kind === 'arch' ? 'archived' : 'ended');
+      member.querySelector('.rid').textContent = window.WsRail.fullName(member);
+      source.firstChild.append(member);
+      box.append(source);
+    }
+    window.WsRail.hoverUpdates(box);
+    window.WsLabelFolders.project(box.closest('.rws'), '');
+    return [...window.WsRail.foldedLabels(box)];
+  }, history);
+  assert.deepEqual(cold, ['saved/sub/A', 'ended/sub/B']);
+  assert.equal(await box.locator('.rended').count(), 0);
+  assert.deepEqual(await box.locator('.rlabel-folder').evaluateAll(nodes => nodes.map(n => n.dataset.folderPath)), ['keep']);
+  for (const [i, [kind, id]] of history.entries()) await checkPopup(page, bar, kind, id, cold[i]);
+  await box.evaluate(box => window.WsLabelFolders.project(box.closest('.rws'), ''));
+  assert.deepEqual(await box.evaluate(box => [...window.WsRail.foldedLabels(box)]), []);
+  assert.equal(await box.locator('.rended').count(), 2);
+  assert.equal(await box.locator('.rlabel-folder').count(), 1);
+
+  // Reload the active daemon rows without opening either as current.
+  await open(page);
+  for (const [, id, path] of history) {
+    for (const key of [path, path + '/sub']) {
+      assert.equal(await page.locator(folder(key)).getAttribute('aria-expanded'), 'false');
+    }
+    assert.ok(await page.locator(row(id)).isHidden());
+    await page.locator(folder(path)).press('ArrowRight');
+    assert.ok(await page.locator(row(id)).isHidden());
+  }
+  await capture(page, 'collapsed-reentry');
 }
 
 async function targets(page) {
@@ -511,27 +648,35 @@ async function targets(page) {
     await menu.waitFor({ state: 'hidden' });
   }
 
-  // B cannot appear between the members of f without a rename. Moving y
-  // before review is representable, with the line directly above review.
-  const line = page.locator('.rdrop');
+  // Label alone puts B in the requested gap. The header extracts it
+  // without moving the parent and its child to the head of the list.
+  const bar = await rootBar(page);
   await drag(page, parent, row('discuss'), async () => {
-    assert.ok(await page.locator('html.drno .drhint').isVisible());
-    assert.ok(await line.isHidden());
+    await feedback(page, await placement(page, 'f', 'f/B'));
+    assert.ok(await page.locator('.rdrop').isHidden());
   }, 0.9);
+  await success(page, 'f/B');
+  await checkName(page, parent, 'f/B', 'B');
+  assert.deepEqual(await order(page, true), ids);
+  await drag(page, parent, bar);
+  await success(page, 'B');
+  await checkName(page, parent, 'B', 'B');
   assert.deepEqual(await order(page), ids);
   assert.deepEqual(await order(page, true), grouped);
+  const labels = [[routeFor(parent), { label: 'f/B' }], [routeFor(parent), { label: 'B' }]];
+  assert.deepEqual(log, labels);
   const saved = page.waitForResponse('**/rail/layout');
-  await drag(page, 'cirow', row('discuss'), async target => {
-    assert.ok(await line.isVisible());
-    const edge = (await target.boundingBox()).y;
-    assert.ok(Math.abs((await line.boundingBox()).y - edge) <= 2);
+  await drag(page, 'cirow', row('discuss'), async () => {
+    await feedback(page, await placement(page, 'f', 'f/y'));
+    await lineBefore(page, row('discuss'));
   }, 0.1);
   assert.ok((await (await saved).json()).applied);
+  await success(page, 'f/y');
   const moved = ['cirow', 'discuss', parent, ...ids.slice(3)];
   assert.deepEqual(await order(page, true), moved);
   await open(page);
   assert.deepEqual(await order(page), moved);
-  assert.deepEqual(log, [[layout, { op: 'move', rid: 'cirow', before: 'discuss' }]]);
+  assert.deepEqual(log, [...labels, [layout, { op: 'move', rid: 'cirow', before: 'discuss' }]]);
 
   // Observe the optimistic child before refusing the attach. Undo must
   // restore the missing folder header and the original projected position.
@@ -555,20 +700,11 @@ async function targets(page) {
   await checkName(page, 'sosterm', 'g/review', 'review');
   assert.deepEqual(await order(page, true), moved);
 
-  // Ordinary and malformed labels keep the existing background reorder.
-  const bar = await rootBar(page);
-  for (const [id, name] of [['execone', 'ordinary'], ['exectwo', 'a//b']]) {
-    const before = (await order(page))[0];
-    const response = page.waitForResponse('**/rail/layout');
-    await drag(page, id, bar, async () => assert.ok(await line.isVisible()));
-    assert.ok((await (await response).json()).applied);
-    assert.deepEqual(log.at(-1), [layout, { op: 'move', rid: id, before }]);
-    await open(page);
-    assert.equal((await order(page))[0], id);
-    await checkName(page, id, name, name);
-  }
   await precedence(page, bar);
-  assert.deepEqual(log.map(([url]) => url), [layout, layout, layout, layout]);
+  assert.deepEqual(log.slice(labels.length), [
+    [layout, { op: 'move', rid: 'cirow', before: 'discuss' }],
+    [layout, { op: 'attach', rid: 'sosterm', parent: 'discuss' }],
+  ]);
 }
 
 async function precedence(page, bar) {
@@ -615,13 +751,270 @@ async function precedence(page, bar) {
     };
   });
   await drag(page, 'sosterm', '#slash-other .rlabel-folder', async () => {
-    assert.ok(await page.locator('#slash-other.d-rmig-target').isVisible());
-    assert.ok(await page.locator('.drhint.rmig').isVisible());
+    await page.locator('#slash-other.d-rmig-target').waitFor();
+    await page.locator('.drhint.rmig').waitFor();
   });
   assert.deepEqual(await page.evaluate(() => window.migration), {
     rid: 'sosterm', label: 'g/review', mode: 'move',
     workspace: await page.locator('#slash-other').getAttribute('data-ws'),
   });
+}
+
+async function rootDrop(page) {
+  await seed(page, {
+    discuss: 'first/deep/lead', mainlead: 'work/nested/B', cirow: 'work/C', sosterm: 'work/S',
+    execone: 'ordinary', exectwo: 'a//b',
+  });
+  const log = writes(page), bar = await rootBar(page);
+  const leader = id => page.locator(row(id) + '[data-squad-leader="1"]').waitFor({ state: 'attached' });
+  await leader('discuss');
+  for (const [id, name] of [['execone', 'ordinary'], ['exectwo', 'a//b']]) {
+    for (const target of [bar, background]) {
+      const reason = await tr(page, 'js.rail.drag.unchanged', name);
+      await drag(page, id, target, async () => {
+        await feedback(page, await placement(page, '', name) + '\n' + reason, true);
+      });
+      await toast(page, reason);
+      await checkName(page, id, name, name);
+      assert.deepEqual(await order(page), ids);
+    }
+  }
+  assert.deepEqual(log, []);
+  await leader('discuss');
+  await drag(page, 'sosterm', background, async () => {
+    await feedback(page, await placement(page, '', 'S'));
+    assert.ok(await page.locator('.rdrop').isHidden());
+  });
+  await success(page, 'S');
+  await checkName(page, 'sosterm', 'S', 'S');
+  assert.deepEqual(await order(page), ids);
+  assert.deepEqual(log, [[routeFor('sosterm'), { label: 'S' }]]);
+  await open(page);
+  await leader('discuss');
+
+  // The first reference is hidden, but the insertion line belongs above
+  // its outer folder. Measure the gesture before any optional screenshots.
+  await page.locator(folder('first')).press('ArrowLeft');
+  assert.ok(await page.locator(row('discuss')).isHidden());
+  await page.evaluate(() => {
+    const rail = document.querySelector('#r-rail');
+    const stats = { nodes: rail.querySelectorAll('*').length, moves: 0, mutations: 0 };
+    const observer = new MutationObserver(records => stats.mutations += records.length);
+    const move = () => stats.moves++;
+    document.addEventListener('pointerdown', () => {
+      stats.start = performance.now();
+      observer.observe(rail, { attributes: true, childList: true, subtree: true });
+      document.addEventListener('pointermove', move, true);
+    }, { once: true, capture: true });
+    window.previewCosts = () => {
+      observer.disconnect();
+      document.removeEventListener('pointermove', move, true);
+      return { ...stats, gestureMs: performance.now() - stats.start, previewNodes: rail.querySelectorAll('*').length };
+    };
+  });
+  await drag(page, parent, rootControl, async button => {
+    await page.locator(rootControl + '.rdkid').waitFor();
+    assert.equal(await button.getAttribute('aria-label'), await tr(page, 'js.rail.drag.root_action'));
+    await feedback(page, await placement(page, '', 'B'));
+    await lineBefore(page, folder('first'));
+    console.log('root preview', JSON.stringify(await page.evaluate(() => window.previewCosts())));
+    await capture(page, 'root-line');
+  });
+  await success(page, 'B');
+  const promoted = [parent, 'discuss', ...ids.slice(2)];
+  const expected = [[routeFor('sosterm'), { label: 'S' }], [routeFor(parent), { label: 'B' }],
+    [layout, { op: 'move', rid: parent, before: 'discuss' }]];
+  assert.deepEqual(log, expected);
+  await checkName(page, parent, 'B', 'B');
+  assert.deepEqual(await order(page), promoted);
+  assert.deepEqual(await order(page, true), promoted);
+  assert.equal(await page.locator(folder('work/nested')).count(), 0);
+  await page.locator(folder('first')).press('ArrowRight');
+  await open(page);
+  await leader(parent);
+  assert.deepEqual(await order(page), promoted);
+  assert.deepEqual(await order(page, true), promoted);
+
+  const button = page.locator(rootControl);
+  async function focusRoot(id, name, first) {
+    const link = page.locator(row(id) + ' .rl');
+    await link.press('Alt+Home');
+    await button.waitFor();
+    assert.ok(await button.evaluate(el => el === document.activeElement));
+    const text = await placement(page, '', name);
+    await feedback(page, text);
+    assert.equal(await page.locator('.rlive').textContent(), text);
+    await lineBefore(page, row(first));
+    return link;
+  }
+  const link = await focusRoot('cirow', 'C', parent);
+  await page.keyboard.press('Escape');
+  await button.waitFor({ state: 'detached' });
+  assert.ok(await link.evaluate(el => el === document.activeElement));
+  await focusRoot('cirow', 'C', parent);
+  await page.locator(row(parent) + ' .rl').focus();
+  await button.waitFor({ state: 'detached' });
+  assert.deepEqual(log, expected);
+
+  for (const [id, name, key] of [['cirow', 'C', 'Enter'], ['sosterm', 'S', 'Space']]) {
+    const first = promoted[0];
+    await focusRoot(id, name, first);
+    await page.keyboard.press(key);
+    await button.waitFor({ state: 'detached' });
+    await success(page, name);
+    if (id === 'cirow') expected.push([routeFor(id), { label: name }]);
+    expected.push([layout, { op: 'move', rid: id, before: first }]);
+    assert.deepEqual(log, expected);
+    promoted.splice(promoted.indexOf(id), 1);
+    promoted.unshift(id);
+    assert.deepEqual(await order(page), promoted);
+    assert.deepEqual(await order(page, true), promoted);
+  }
+  await open(page);
+  assert.deepEqual(await order(page), promoted);
+  await checkName(page, 'exectwo', 'a//b', 'a//b');
+}
+
+async function childLeafPreview(page) {
+  const labels = { discuss: 'f/one', cirow: 'f/sub/two' };
+  await seed(page, { ...labels, [child]: 'x//y' });
+  const log = writes(page);
+  await drag(page, child, folder('f'), async () => {
+    await invalidDrop(page, 'f', 'f/x//y', 'js.label.empty-segment');
+    await capture(page, 'child-refused');
+  });
+  await toast(page, await tr(page, 'js.rail.layout.label'));
+  assert.deepEqual(log, []);
+  await checkName(page, child, 'x//y', 'x//y');
+  assert.deepEqual(await order(page), ids);
+  await drag(page, child, background, async () => {
+    await feedback(page, await placement(page, '', 'x//y'));
+    await lineBefore(page, row('sosterm'));
+  });
+  await success(page, 'x//y');
+  assert.deepEqual(log, [[layout, { op: 'detach', rid: child, after: parent }]]);
+  await checkName(page, child, 'x//y', 'x//y');
+  assert.deepEqual(await order(page), [...ids.slice(0, 2), child, ...ids.slice(2)]);
+
+  await seed(page, { ...labels, [child]: 'x/y' });
+  log.length = 0;
+  await checkName(page, child, 'x/y', 'x/y');
+  assert.equal(await page.locator(folder('x')).count(), 0);
+  await drag(page, child, folder('f'), async () => {
+    await page.locator(rootControl).waitFor();
+    await feedback(page, await placement(page, 'f', 'f/y'));
+    await lineBefore(page, row(parent));
+    await capture(page, 'child-preview');
+    assert.deepEqual(log, []);
+  });
+  await success(page, 'f/y');
+  assert.deepEqual(log, [[routeFor(child), { label: 'f/y' }], [layout, { op: 'detach', rid: child, after: 'cirow' }]]);
+  await checkName(page, child, 'f/y', 'y');
+  assert.deepEqual(await order(page), [...ids.slice(0, 3), child, ...ids.slice(3)]);
+  assert.deepEqual(await order(page, true), ['discuss', 'cirow', child, parent, ...ids.slice(3)]);
+}
+
+async function refusalReasons(page) {
+  await seed(page, { discuss: 'f/one', mainlead: 'work/sub/B', cirow: 'f/two', sosterm: 'flat', execone: 'f/three' });
+  const log = writes(page);
+  const live = page.locator('.rlive');
+  await page.locator(row('execfive') + ' .rl').press('Alt+ArrowDown');
+  assert.equal(await live.textContent(), await tr(page, 'js.rail.layout.edge'));
+
+  await drag(page, child, await rootBar(page) + ' .rfh[data-k="arch"]', async () => {
+    await feedback(page, await tr(page, 'js.rail.archive.child'), true);
+  });
+  await drag(page, 'sosterm', await rootBar(page), async () => {
+    await feedback(page, await placement(page, '', 'flat') + '\n' +
+      await tr(page, 'js.rail.drag.unchanged', 'flat'), true);
+  });
+  // A stale folder path is different from a reference that disappears
+  // after an accepted preview. Neither may fall through to the root.
+  await page.locator(folder('f')).evaluate(el => el.dataset.folderPath = 'gone');
+  await drag(page, parent, folder('gone'), async () => {
+    await feedback(page, await tr(page, 'js.rail.layout.missing-folder'), true);
+    await capture(page, 'missing-folder');
+  });
+  await toast(page, await tr(page, 'js.rail.layout.missing-folder'));
+  await drag(page, parent, row('cirow'), async target => {
+    await feedback(page, await placement(page, 'f', 'f/B'));
+    await lineBefore(page, row('execone'));
+    await target.evaluate(el => el.remove());
+    await toast(page, await tr(page, 'js.rail.layout.missing-reference'));
+  }, 0.9);
+  await open(page);
+  assert.deepEqual(log, []);
+  assert.deepEqual(await order(page), ids);
+  assert.deepEqual(await order(page, true), ['discuss', 'cirow', 'execone', parent, 'sosterm', ...ids.slice(5)]);
+
+  async function blocked(text) {
+    await startDrag(page, 'sosterm');
+    await page.mouse.move(900, 500);
+    await page.mouse.up();
+    await toast(page, text);
+    assert.equal(await page.locator('html.rdragging, .rlabel-root').count(), 0);
+  }
+  await edit(page, 'cirow', false);
+  await blocked(await tr(page, 'js.rail.drag.editing'));
+  assert.deepEqual(log, []);
+
+  // Hold the second request so another gesture sees a real pending save.
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route('**/rail/layout', async route => { await gate; await route.continue(); }, { times: 1 });
+  const pending = page.waitForRequest('**/rail/layout');
+  const expected = [[routeFor(parent), { label: 'f/B' }], [layout, { op: 'move', rid: parent, after: 'cirow' }]];
+  try {
+    await drag(page, parent, row('cirow'), async () => {
+      await feedback(page, await placement(page, 'f', 'f/B'));
+      await lineBefore(page, row('execone'));
+      await capture(page, 'foldered-row');
+    }, 0.9);
+    await pending;
+    assert.deepEqual(log, expected);
+    await checkName(page, parent, 'work/sub/B', 'B');
+    const busy = await tr(page, 'js.rail.drag.pending', 'flat');
+    await blocked(busy);
+    await page.locator(row('sosterm') + ' .rl').press('Alt+Home');
+    assert.equal(await live.textContent(), busy);
+    await capture(page, 'pending');
+  } finally {
+    release();
+  }
+  await success(page, 'f/B');
+  const moved = ['discuss', 'cirow', parent, ...ids.slice(3)];
+  for (const reload of [false, true]) {
+    if (reload) await open(page);
+    await checkName(page, parent, 'f/B', 'B');
+    await checkName(page, child, legacy, legacy);
+    assert.equal(await page.locator(folder('work')).count(), 0);
+    assert.deepEqual(await order(page), moved);
+    assert.deepEqual(await order(page, true), ['discuss', 'cirow', parent, 'execone', 'sosterm', ...ids.slice(5)]);
+  }
+  assert.deepEqual(log, expected);
+
+  // The other direction uses an unfoldered row's exact root boundary.
+  await drag(page, parent, row('exectwo'), async () => {
+    await feedback(page, await placement(page, '', 'B'));
+    await lineBefore(page, row('exectwo'));
+  }, 0.1);
+  await success(page, 'B');
+  expected.push([routeFor(parent), { label: 'B' }], [layout, { op: 'move', rid: parent, before: 'exectwo' }]);
+  assert.deepEqual(log, expected);
+  await checkName(page, parent, 'B', 'B');
+  assert.deepEqual(await order(page), ['discuss', 'cirow', 'sosterm', 'execone', parent, ...ids.slice(5)]);
+  assert.deepEqual(await order(page, true), ['discuss', 'cirow', 'execone', 'sosterm', parent, ...ids.slice(5)]);
+
+  const input = await edit(page, 'sosterm', false);
+  const limit = '😀'.repeat(64);
+  await rejectEdit(page, input, limit + '😀', 'js.label.too-long', 65, 64);
+  await rejectEdit(page, input, 'a//b', 'js.label.empty-segment');
+  assert.deepEqual(log, expected);
+  await input.fill(limit);
+  await input.press('Enter');
+  await input.waitFor({ state: 'detached' });
+  await checkName(page, 'sosterm', limit, limit);
+  assert.deepEqual(log, [...expected, [routeFor('sosterm'), { label: limit }]]);
 }
 
 async function main() {
@@ -631,7 +1024,8 @@ async function main() {
     applyDefaultTimeouts(page);
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    const run = { projection, rename, move, keyboard, sections, targets }[scenario] || detach;
+    const run = { projection, rename, move, keyboard, sections, targets,
+      rootDrop, childLeafPreview, collapseRetention, refusalReasons }[scenario] || detach;
     await run(page);
     assert.deepEqual(errors, []);
   } finally {
