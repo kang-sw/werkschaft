@@ -2,6 +2,8 @@ var WsSettingsCombobox = (function () {
   "use strict";
   var FALLBACK_HARNESSES = ["claude", "codex", "agy", "werk"];
   var PENDING_RETRY_MS = 1500;
+  var CHOICES_TTL_MS = 5 * 60 * 1000;
+  var choicesLoadedAt = 0;
   var choicesPromise = null;
   var choicesData = null;
   var choicesGeneration = 0;
@@ -33,10 +35,17 @@ var WsSettingsCombobox = (function () {
     pruneRefreshHooks();
   }
 
+  function expireChoices() {
+    // Drop the resolved promise too, and fence any outstanding pending retry.
+    if (choicesData && Date.now() - choicesLoadedAt >= CHOICES_TTL_MS) invalidateChoices();
+  }
+
   function loadChoices() {
+    expireChoices();
     if (choicesData) return Promise.resolve(choicesData);
     if (choicesPromise) return choicesPromise;
     if (typeof fetch !== "function") {
+      choicesLoadedAt = Date.now();
       choicesData = { harnesses: [], failed: true };
       return Promise.resolve(choicesData);
     }
@@ -51,6 +60,7 @@ var WsSettingsCombobox = (function () {
         if (!json || !Array.isArray(json.harnesses)) throw new Error("invalid choices");
         // pickers are harnesses that list models for this picker but open no
         // support conversation or lead (a worker-only backend): beside the rest here.
+        choicesLoadedAt = Date.now();
         choicesData = { harnesses: json.harnesses.concat(Array.isArray(json.pickers) ? json.pickers : []), failed: false };
         // A picker's model list is fetched in the background and is missing from
         // this answer: ask again shortly rather than keep the answer for the page.
@@ -74,6 +84,7 @@ var WsSettingsCombobox = (function () {
       })
       .catch(function () {
         if (generation !== choicesGeneration) return;
+        choicesLoadedAt = Date.now();
         choicesData = { harnesses: [], failed: true };
         return choicesData;
       })
@@ -538,6 +549,9 @@ var WsSettingsCombobox = (function () {
 
     function open(unfiltered) {
       if (isDisabled()) return;
+      // Expire before deciding whether the opening control needs a callback.
+      expireChoices();
+      pendingOpen = unfiltered ? "all" : "filter";
       showAll = !!unfiltered;
       activeIndex = -1;
       onChoicesLoaded(onChoicesArrived);
@@ -557,20 +571,15 @@ var WsSettingsCombobox = (function () {
 
     input.addEventListener("focus", function () {
       if (suppressFocusOpen || isDisabled()) return;
-      pendingOpen = "filter";
       open(false);
     });
 
     input.addEventListener("click", function () {
-      if (!isOpen && !isDisabled()) {
-        pendingOpen = "filter";
-        open(false);
-      }
+      if (!isOpen && !isDisabled()) open(false);
     });
 
     input.addEventListener("input", function () {
       if (suppressInputOpen || isDisabled()) return;
-      pendingOpen = "filter";
       open(false);
     });
 
@@ -579,12 +588,8 @@ var WsSettingsCombobox = (function () {
       if (e.key === "ArrowDown") {
         e.preventDefault();
         if (!isOpen) {
-          pendingOpen = "filter";
           open(false);
-          if (!isOpen) {
-            pendingOpen = "all";
-            open(true);
-          }
+          if (!isOpen) open(true);
           if (isOpen && renderedItems.length) setActive(0);
         } else if (renderedItems.length) {
           setActive(activeIndex < 0 ? 0 : (activeIndex + 1) % renderedItems.length);
@@ -633,7 +638,6 @@ var WsSettingsCombobox = (function () {
       suppressFocusOpen = true;
       try { input.focus({ preventScroll: true }); } catch (_) {}
       suppressFocusOpen = false;
-      pendingOpen = "all";
       open(true);
     });
 

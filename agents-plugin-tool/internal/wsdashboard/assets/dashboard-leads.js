@@ -873,7 +873,55 @@
       String(w.effort || "") === String(st.effort || "") && (!wp || !sp || wp === sp);
     return same ? {} : { note: wsT("js.lmenu.choice.pending", companionBindingText(w)) };
   }
+  // The reload belongs to this card. A later open has a different card even
+  // if the trigger and the session are unchanged.
+  function composerModelReload(title, el) {
+    var button = title.appendChild(rpBtn("lmenu-model-reload"));
+    button.setAttribute("data-hs-refresh", "1");
+    button.appendChild(luIcon("refresh-cw"));
+    var error = el.appendChild(mk("p", "lmenu-hs-err"));
+    error.setAttribute("data-hs-refresh-error", "1");
+    error.setAttribute("role", "alert");
+    function state(busy, failed) {
+      button.disabled = busy;
+      button.setAttribute("aria-busy", String(busy));
+      button.setAttribute("aria-label", wsT(busy ? "js.lmenu.models.reload.loading" : "js.lmenu.models.reload"));
+      button.title = wsT(busy ? "js.lmenu.models.reload.loading" : "js.lmenu.models.reload.tip");
+      error.hidden = !failed;
+      error.textContent = failed ? wsT("js.lmenu.models.reload.error") : "";
+    }
+    state(false, false);
+    button.addEventListener("click", function () {
+      var session = composerGeneration;
+      function open() {
+        var p = harnessPopover;
+        return session === composerGeneration && p && !p.el.hidden && p.card.el === el;
+      }
+      if (button.disabled || !open()) return;
+      var reload = beginLeadChoices(function () { if (open()) state(false, false); });
+      function live() {
+        if (open() && reload.current()) return true;
+        reload.release();
+        return false;
+      }
+      function finish(ok) {
+        if (!live()) return;
+        reload.release();
+        state(false, !ok);
+        if (ok) harnessPopoverDraw();
+        harnessPopoverPlace();
+      }
+      state(true, false);
+      // Allow the daemon's one-minute refresh deadline plus response time.
+      railPost("/support/choices/refresh", {}, function (status, v) {
+        if (!live()) return;
+        if (status !== 200 || !v || v.ok !== true) { finish(false); return; }
+        leadChoices(finish, null, live, reload);
+      }, 65000);
+    });
+  }
   var composerAdapter = Object.assign({}, composerBase, {
+    mountModelReload: composerModelReload,
     presets: function () { return companionOn() ? companionPresets() : null; },
     presetCurrent: function () { return companionOn() ? companionPresetCurrent() : ""; },
     isDirect: function () { var w = companionOn() ? companionWork() : null; return !w || !!w.direct; },
@@ -969,6 +1017,18 @@
   }
   if (composerTrigger) composerTrigger.addEventListener("click", function () {
     if (!composerTrigger.disabled) harnessPopoverOpen(composerTrigger, composerAdapter);
+  });
+  // permAccountChanged invalidates the shared catalog before this listener.
+  // Refresh an open composer in place, preserving its search and staged target.
+  if (composerTrigger) document.addEventListener("ws-account-changed", function () {
+    var p = harnessPopover;
+    if (!p || p.el.hidden || p.trigger !== composerTrigger) return;
+    var card = p.card;
+    composerBase.load(function () {
+      if (p.card !== card) return;
+      card.draw();
+      harnessPopoverPlace();
+    });
   });
   if (typeof onSessionReset === "function") onSessionReset(function () {
     compactAgentStateKey = "";
