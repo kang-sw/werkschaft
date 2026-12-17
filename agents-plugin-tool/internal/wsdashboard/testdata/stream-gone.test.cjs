@@ -3,6 +3,7 @@ const { test } = require('node:test');
 const { readAssetSource } = require('./asset-source.cjs');
 const vm = require('node:vm');
 
+const input = readAssetSource('wsdashboard', 'dashboard-stream-input.js');
 const source = readAssetSource('wsdashboard', 'dashboard.js');
 const stream = source.match(/\n  var sseOn = true;\n[\s\S]*?\n  \/\/ showRegions applies/)[0];
 
@@ -12,7 +13,7 @@ function fixture(framed = false) {
   const drafts = { composer: 'unsent', answers: ['choice'], images: ['image'], notes: ['note'] };
   const dom = { html: '<p>last good board</p>', drafts };
   const ctx = {
-    shell: false, framed, shHidden: false, worktree: '', mode: 'session', rid: 'rid1', heldNow: 'board.1',
+    shell: false, framed, shHidden: false, worktree: '', mode: 'session', liveMode: true, rid: 'rid1', heldNow: 'board.1',
     doc: { addEventListener(type, fn) { handlers[type] = fn; } }, AbortController,
     window: {}, location: { protocol: 'http:', host: 'isolated.invalid' },
     q: () => [], wsT: k => k, trackerLost() {}, boardReturnEnd() {}, boardReturnShown() {},
@@ -33,12 +34,12 @@ function fixture(framed = false) {
       this.url = url;
       this.close = () => { this.closed = true; if (this.onclose) this.onclose(); };
       this.fail = () => { this.onerror(); this.onclose(); };
-      this.msg = event => this.onmessage({ data: JSON.stringify({ event, data: {} }) });
+      this.msg = (event, data = {}) => this.onmessage({ data: JSON.stringify({ event, data }) });
       sockets.push(this);
     }
   };
   ctx.window.WebSocket = ctx.WebSocket;
-  vm.runInNewContext(stream, ctx);
+  vm.runInNewContext(input + '\n' + stream, ctx);
   ctx.connect();
   return {
     ctx, sockets, probes, banners, swaps, dom, timers,
@@ -60,6 +61,19 @@ function fixture(framed = false) {
     async flush() { for (let i = 0; i < 5; i++) await Promise.resolve(); }
   };
 }
+
+test('router invalidations follow only the active stream and gone resets history', () => {
+  const f = fixture(true);
+  const events = [];
+  f.ctx.routerStack = { wake: rev => events.push(rev), reset: () => events.push('reset') };
+  f.sockets[0].msg('router', { rev: 'opaque.1' });
+  f.sockets[0].msg('gone');
+  f.sockets[0].msg('router', { rev: 'late' });
+  f.shown(false);
+  f.shown(true);
+  f.sockets[1].msg('router', { rev: 'opaque.2' });
+  assert.deepEqual(events, ['opaque.1', 'reset', 'opaque.2']);
+});
 
 for (const framed of [false, true]) {
   test(`gone waits, probes once and recovers with current hashes (frame=${framed})`, async () => {
