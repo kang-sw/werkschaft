@@ -331,10 +331,14 @@ func TestWave2dControllerSynthesizesGuardNotice(t *testing.T) {
 }
 
 func TestWave2dGuardGlobFeatureGates(t *testing.T) {
+	if wslockremote.FeatureGuardWildcards != "guard_wildcards" {
+		t.Fatalf("FeatureGuardWildcards = %q, want guard_wildcards", wslockremote.FeatureGuardWildcards)
+	}
 	for _, mode := range []string{wslockremote.ModeRun, wslockremote.ModeHold, wslockremote.ModeProbe} {
 		t.Run(mode, func(t *testing.T) {
 			literal := wslockremote.Control{Mode: mode, GuardProcesses: []string{"inspect*", "*", "["}}
 			withEmptyGlobs := wslockremote.Control{Mode: mode, GuardProcesses: []string{"app"}, GuardProcessGlobs: []string{}}
+			plainGlobOnly := wslockremote.Control{Mode: mode, GuardProcessGlobs: []string{"app.exe"}}
 			globs := wslockremote.Control{Mode: mode, GuardProcesses: []string{"inspect*"}, GuardProcessGlobs: []string{"app-*", "tool-?.exe"}}
 			for _, tc := range []struct {
 				name     string
@@ -344,6 +348,9 @@ func TestWave2dGuardGlobFeatureGates(t *testing.T) {
 			}{
 				{"literal metacharacters use guard only", []string{wslockremote.FeatureGuard}, literal, ""},
 				{"empty glob list stays literal-only", []string{wslockremote.FeatureGuard}, withEmptyGlobs, ""},
+				{"plain glob only requires guard token", nil, plainGlobOnly, wslockremote.FeatureGuard},
+				{"plain glob only requires wildcard token", []string{wslockremote.FeatureGuard}, plainGlobOnly, wslockremote.FeatureGuardWildcards},
+				{"plain glob only allowed with both tokens", []string{wslockremote.FeatureGuard, wslockremote.FeatureGuardWildcards}, plainGlobOnly, ""},
 				{"globs require guard token", nil, globs, wslockremote.FeatureGuard},
 				{"globs require wildcard token", []string{wslockremote.FeatureGuard}, globs, wslockremote.FeatureGuardWildcards},
 				{"globs require both tokens in order", []string{wslockremote.FeatureGuardWildcards}, globs, wslockremote.FeatureGuard},
@@ -367,8 +374,11 @@ func TestWave2dGuardGlobFeatureGates(t *testing.T) {
 }
 
 func TestWave2dGuardGlobControllerNegotiation(t *testing.T) {
-	featuresFor := func(mode string, wildcards bool) string {
-		features := []string{wslockremote.FeatureGuard}
+	featuresFor := func(mode string, guard, wildcards bool) string {
+		var features []string
+		if guard {
+			features = append(features, wslockremote.FeatureGuard)
+		}
 		if wildcards {
 			features = append(features, wslockremote.FeatureGuardWildcards)
 		}
@@ -381,31 +391,38 @@ func TestWave2dGuardGlobControllerNegotiation(t *testing.T) {
 		return strings.Join(features, ",")
 	}
 	for _, mode := range []string{wslockremote.ModeRun, wslockremote.ModeHold, wslockremote.ModeProbe} {
-		t.Run(mode+"/old-worker-refuses-globs-before-start", func(t *testing.T) {
-			f := newControllerFixture(t)
-			f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: f.self, SyncDriver: wslockremote.SyncDriverNone, GuardProcessGlobs: []string{"app-*"}}})
-			opts := f.opts
-			opts.Remote.Hold, opts.Remote.Probe = mode == wslockremote.ModeHold, mode == wslockremote.ModeProbe
-			opts.Env = remoteTestEnv(f, "native-exit", "LOCK_REMOTE_TEST_CODE=0", "LOCK_REMOTE_TEST_FEATURES="+featuresFor(mode, false))
-			sentStart := false
-			a := f.start(t, opts, lockRemoteControllerDeps{SendControl: func(c *wslockremote.Conn, m wslockremote.Control) error {
-				if m.Type == wslockremote.ControlStart {
-					sentStart = true
+		for _, tc := range []struct {
+			name, features, wantToken string
+		}{
+			{"plain-glob-missing-wildcards-before-start", featuresFor(mode, true, false), wslockremote.FeatureGuardWildcards},
+			{"plain-glob-missing-guard-before-start", featuresFor(mode, false, true), wslockremote.FeatureGuard},
+		} {
+			t.Run(mode+"/"+tc.name, func(t *testing.T) {
+				f := newControllerFixture(t)
+				f.storeProfiles(t, map[string]wslockremote.Profile{"build": {Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: f.self, SyncDriver: wslockremote.SyncDriverNone, GuardProcessGlobs: []string{"app.exe"}}})
+				opts := f.opts
+				opts.Remote.Hold, opts.Remote.Probe = mode == wslockremote.ModeHold, mode == wslockremote.ModeProbe
+				opts.Env = remoteTestEnv(f, "native-exit", "LOCK_REMOTE_TEST_CODE=0", "LOCK_REMOTE_TEST_FEATURES="+tc.features)
+				sentStart := false
+				a := f.start(t, opts, lockRemoteControllerDeps{SendControl: func(c *wslockremote.Conn, m wslockremote.Control) error {
+					if m.Type == wslockremote.ControlStart {
+						sentStart = true
+					}
+					return c.SendControl(m)
+				}})
+				a.wait(t, 3)
+				if stderr := a.stderr.String(); sentStart || !strings.Contains(stderr, tc.wantToken) || !strings.Contains(stderr, "upgrade remote_bin_path") {
+					t.Fatalf("sent=%v stderr=%s", sentStart, stderr)
 				}
-				return c.SendControl(m)
-			}})
-			a.wait(t, 3)
-			if stderr := a.stderr.String(); sentStart || !strings.Contains(stderr, wslockremote.FeatureGuardWildcards) || !strings.Contains(stderr, "upgrade remote_bin_path") {
-				t.Fatalf("sent=%v stderr=%s", sentStart, stderr)
-			}
-		})
+			})
+		}
 		t.Run(mode+"/both-tokens-propagate-lists", func(t *testing.T) {
 			f := newControllerFixture(t)
 			p := wslockremote.Profile{Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: f.self, SyncDriver: wslockremote.SyncDriverNone, GuardProcesses: []string{"inspect*", "*", "["}, GuardProcessGlobs: []string{"app-*", "TOOL-?.EXE"}}
 			f.storeProfiles(t, map[string]wslockremote.Profile{"build": p})
 			opts := f.opts
 			opts.Remote.Hold, opts.Remote.Probe = mode == wslockremote.ModeHold, mode == wslockremote.ModeProbe
-			opts.Env = remoteTestEnv(f, "guard-blocked", "LOCK_REMOTE_TEST_FEATURES="+featuresFor(mode, true))
+			opts.Env = remoteTestEnv(f, "guard-blocked", "LOCK_REMOTE_TEST_FEATURES="+featuresFor(mode, true, true))
 			var startRaw []byte
 			a := f.start(t, opts, lockRemoteControllerDeps{SendControl: func(c *wslockremote.Conn, m wslockremote.Control) error {
 				if m.Type == wslockremote.ControlStart {

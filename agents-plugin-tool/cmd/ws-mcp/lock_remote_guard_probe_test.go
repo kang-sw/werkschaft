@@ -17,49 +17,37 @@ import (
 )
 
 func TestRemoteGuardProbeInFlightFencesImmediately(t *testing.T) {
-	clock := newControllerTimerClock(time.Unix(1000, 0))
-	var active atomic.Bool
-	lister := guardListerFunc(func() ([]string, error) {
-		if active.Load() {
-			return []string{"app"}, nil
-		}
-		return nil, nil
-	})
-	cpuClock := &probeCPUClock{ticks: make(chan time.Time), samples: make(chan struct{}, 1)}
-	s := remoteStart(t, wstestutil.CanonicalTempDir(t), "key", "lane", "hold", 0)
-	s.Mode, s.GuardProcesses, s.StdinOpen = wslockremote.ModeProbe, []string{"app.exe"}, false
-	s.Argv = []string{os.Args[0], "probe-fixture", "root"}
-	p := directProbe(t, s, remoteProbeDeps{Guard: remoteGuardDeps{Lister: lister, Clock: clock}, CPUClock: cpuClock, Sampler: func(*remoteProbeTree) (cpubudget.Sampler, error) { return cpuClock, nil }})
-	p.state(t, "running")
-	probeTreePIDs(t, spikeResult(t, "guarded probe tree ready", p.lines))
-	clock.waitTimer(t, remoteGuardPollInterval)
-	active.Store(true)
-	clock.advanceTimers(t, p.done, remoteGuardPollInterval)
-	assertGuardExit(t, p.control(t, wslockremote.ControlExit), wslock.GuardReasonTerminated, wslock.OutcomeFenced, 76)
-	p.wait(t, 0)
-}
-
-func TestRemoteGuardGlobProbeInFlightFencesImmediately(t *testing.T) {
-	clock := newControllerTimerClock(time.Unix(1000, 0))
-	var active atomic.Bool
-	lister := guardListerFunc(func() ([]string, error) {
-		if active.Load() {
-			return []string{"APP-7.EXE"}, nil
-		}
-		return nil, nil
-	})
-	cpuClock := &probeCPUClock{ticks: make(chan time.Time), samples: make(chan struct{}, 1)}
-	s := remoteStart(t, wstestutil.CanonicalTempDir(t), "key", "lane", "hold", 0)
-	s.Mode, s.GuardProcessGlobs, s.StdinOpen = wslockremote.ModeProbe, []string{"app-*"}, false
-	s.Argv = []string{os.Args[0], "probe-fixture", "root"}
-	p := directProbe(t, s, remoteProbeDeps{Guard: remoteGuardDeps{Lister: lister, Clock: clock}, CPUClock: cpuClock, Sampler: func(*remoteProbeTree) (cpubudget.Sampler, error) { return cpuClock, nil }})
-	p.state(t, "running")
-	probeTreePIDs(t, spikeResult(t, "guarded probe tree ready", p.lines))
-	clock.waitTimer(t, remoteGuardPollInterval)
-	active.Store(true)
-	clock.advanceTimers(t, p.done, remoteGuardPollInterval)
-	assertGuardExitProcess(t, p.control(t, wslockremote.ControlExit), "app-*", wslock.GuardReasonTerminated, wslock.OutcomeFenced, 76)
-	p.wait(t, 0)
+	for _, tc := range []struct {
+		name, running, want string
+		configure           func(*wslockremote.Control)
+	}{
+		{"literal", "app", "app.exe", func(s *wslockremote.Control) { s.GuardProcesses = []string{"app.exe"} }},
+		{"glob", "APP-7.EXE", "app-*", func(s *wslockremote.Control) { s.GuardProcessGlobs = []string{"app-*"} }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clock := newControllerTimerClock(time.Unix(1000, 0))
+			var active atomic.Bool
+			lister := guardListerFunc(func() ([]string, error) {
+				if active.Load() {
+					return []string{tc.running}, nil
+				}
+				return nil, nil
+			})
+			cpuClock := &probeCPUClock{ticks: make(chan time.Time), samples: make(chan struct{}, 1)}
+			s := remoteStart(t, wstestutil.CanonicalTempDir(t), "key", "lane", "hold", 0)
+			s.Mode, s.StdinOpen = wslockremote.ModeProbe, false
+			tc.configure(&s)
+			s.Argv = []string{os.Args[0], "probe-fixture", "root"}
+			p := directProbe(t, s, remoteProbeDeps{Guard: remoteGuardDeps{Lister: lister, Clock: clock}, CPUClock: cpuClock, Sampler: func(*remoteProbeTree) (cpubudget.Sampler, error) { return cpuClock, nil }})
+			p.state(t, "running")
+			probeTreePIDs(t, spikeResult(t, "guarded probe tree ready", p.lines))
+			clock.waitTimer(t, remoteGuardPollInterval)
+			active.Store(true)
+			clock.advanceTimers(t, p.done, remoteGuardPollInterval)
+			assertGuardExitProcess(t, p.control(t, wslockremote.ControlExit), tc.want, wslock.GuardReasonTerminated, wslock.OutcomeFenced, 76)
+			p.wait(t, 0)
+		})
+	}
 }
 
 func TestRemoteGuardGlobProbeWatcherErrorsThenMatch(t *testing.T) {

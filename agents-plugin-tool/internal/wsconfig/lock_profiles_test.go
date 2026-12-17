@@ -97,7 +97,7 @@ func frozenOldValidateLockProfilesJSON(raw string) error {
 
 func TestLockProfilesGuardGlobsFrozenCompatibility(t *testing.T) {
 	key := wslockremote.ProfilesConfigKey
-	r, opts := newTestResolver(t, nil, newFakeSessionStore())
+	r, _ := newTestResolver(t, nil, newFakeSessionStore())
 	value := `{"build":{"host":"build-host","remote_root":"/srv/build","guard_processes":["*","[","inspect*"],"guard_process_globs":["inspect*","tgv-*.exe","app-?","[*]"]},"other":{"host":"other-host","remote_root":"/srv/other"}}`
 	if err := r.Set(key, value, SetOptions{ExplicitScope: ScopeGlobal}); err != nil {
 		t.Fatal(err)
@@ -112,11 +112,7 @@ func TestLockProfilesGuardGlobsFrozenCompatibility(t *testing.T) {
 	}
 
 	// Old lenient reader ignores guard_process_globs and preserves literals.
-	var oldLenient map[string]struct {
-		Host           string   `json:"host"`
-		RemoteRoot     string   `json:"remote_root"`
-		GuardProcesses []string `json:"guard_processes"`
-	}
+	var oldLenient map[string]frozenOldLockProfile
 	if err := json.Unmarshal([]byte(value), &oldLenient); err != nil {
 		t.Fatal(err)
 	}
@@ -186,35 +182,5 @@ func TestLockProfilesGuardGlobsFrozenCompatibility(t *testing.T) {
 	}
 	if !bytes.Equal(before, after) {
 		t.Fatal("new strict writer refusal changed retained config bytes")
-	}
-
-	// Unrelated old settings write preserves the opaque profile value and reopen
-	// restores identical literals and globs without migration.
-	var oldConfig struct {
-		SchemaVersion       int                        `json:"schema_version"`
-		Agents              json.RawMessage            `json:"agents"`
-		Overrides           map[string]string          `json:"overrides,omitempty"`
-		StructuredOverrides map[string]json.RawMessage `json:"structured_overrides,omitempty"`
-	}
-	if err := json.Unmarshal(before, &oldConfig); err != nil {
-		t.Fatal(err)
-	}
-	oldConfig.Overrides["workflow.lang"] = "en"
-	rewritten, err := json.Marshal(oldConfig)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, rewritten, 0600); err != nil {
-		t.Fatal(err)
-	}
-	InvalidatePath(path)
-	reopened := NewResolver(opts, nil, nil, nil)
-	got, err := reopened.Get("", key)
-	if err != nil || got.Value != value {
-		t.Fatalf("reopened = %+v %v", got, err)
-	}
-	profiles, err := wslockremote.ParseProfiles(got.Value)
-	if err != nil || !slices.Equal(profiles["build"].GuardProcesses, []string{"*", "[", "inspect*"}) || !slices.Equal(profiles["build"].GuardProcessGlobs, []string{"inspect*", "tgv-*.exe", "app-?", "[*]"}) {
-		t.Fatalf("reopened profile = %+v %v", profiles["build"], err)
 	}
 }

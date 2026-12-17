@@ -144,10 +144,20 @@ func TestRemoteGuardPruneRoundTripAndSkip(t *testing.T) {
 	pruneExists(t, filepath.Join(o.Root, ".ws-prune-last"), false)
 	controllerPut(t, filepath.Join(o.Root, ".ws-prune-last"), "retained")
 	controllerPut(t, filepath.Join(o.Root, ".ws-prune-notice"), "retained")
-	o.Guard.Lister = fixedGuardLister("app")
+	staleAt := o.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(filepath.Join(o.Root, ".ws-prune-last"), staleAt, staleAt); err != nil {
+		t.Fatal(err)
+	}
+	listed := 0
+	o.Guard.Lister = guardListerFunc(func() ([]string, error) { listed++; return []string{"app"}, nil })
 	if err := remotePrune(o); err != nil {
 		t.Fatal(err)
 	}
+	if listed == 0 {
+		t.Fatal("guard lister did not run")
+	}
+	pruneExists(t, stale, true)
+	pruneExists(t, cache, true)
 	for _, name := range []string{".ws-prune-last", ".ws-prune-notice"} {
 		raw, _ := os.ReadFile(filepath.Join(o.Root, name))
 		if string(raw) != "retained" {
@@ -363,8 +373,21 @@ func TestRemoteGuardGlobPrunePayloadAndSkip(t *testing.T) {
 		stale := pruneDir(t, o, "Projects/p/key__lane", 200*time.Hour, 4)
 		cache := goCacheFile(t, o, "00/old", 20*time.Hour, 16)
 		workspaceFile := filepath.Join(stale, "data")
-		controllerPut(t, filepath.Join(o.Root, ".ws-prune-last"), "retained")
+		workspaceData, err := os.ReadFile(workspaceFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lastMarker := filepath.Join(o.Root, ".ws-prune-last")
+		controllerPut(t, lastMarker, "retained")
 		controllerPut(t, filepath.Join(o.Root, ".ws-prune-notice"), "retained")
+		staleAt := o.Now().Add(-2 * time.Hour)
+		if err := os.Chtimes(lastMarker, staleAt, staleAt); err != nil {
+			t.Fatal(err)
+		}
+		lastBefore, err := os.Stat(lastMarker)
+		if err != nil {
+			t.Fatal(err)
+		}
 		globs := []string{"TOOL-*.EXE", "APP-?"}
 		start := wslockremote.Control{RemoteRoot: o.Root, PruneTTLHours: 24, PruneGocacheMaxBytes: 1, PruneGocacheProtectHours: 12, GuardProcessGlobs: globs}
 		self, err := os.Executable()
@@ -372,7 +395,7 @@ func TestRemoteGuardGlobPrunePayloadAndSkip(t *testing.T) {
 			t.Fatal(err)
 		}
 		var diagnostic bytes.Buffer
-		invoked := false
+		invoked, pruned, listed := false, false, 0
 		startRemotePruneWith(start, o.LockRoot, &diagnostic, func(cmd *exec.Cmd) error {
 			invoked = true
 			if len(cmd.Args) != 3 || cmd.Args[1] != "lock-remote-prune" || cmd.Args[0] != self || cmd.Dir != o.Root {
@@ -394,10 +417,14 @@ func TestRemoteGuardGlobPrunePayloadAndSkip(t *testing.T) {
 				t.Fatalf("payload globs=%v len=%d err=%v", decoded, len(decoded), err)
 			}
 			code := lockRemotePruneWith(cmd.Args[2:], func(got remotePruneOptions) error {
+				pruned = true
 				if len(got.GuardProcesses) != 0 || len(got.GuardProcessGlobs) != len(globs) || !reflect.DeepEqual(got.GuardProcessGlobs, globs) || got.GuardOverrideFile != "" {
 					t.Fatalf("round trip: %+v", got)
 				}
-				got.Guard = remoteGuardDeps{Lister: fixedGuardLister("TOOL-7.EXE")}
+				got.Guard = remoteGuardDeps{Lister: guardListerFunc(func() ([]string, error) {
+					listed++
+					return []string{"TOOL-7.EXE"}, nil
+				})}
 				return remotePrune(got)
 			})
 			if code != 0 {
@@ -405,17 +432,23 @@ func TestRemoteGuardGlobPrunePayloadAndSkip(t *testing.T) {
 			}
 			return nil
 		})
-		if !invoked || diagnostic.Len() != 0 {
-			t.Fatalf("launch=%v notice=%s", invoked, &diagnostic)
+		if !invoked || !pruned || listed == 0 || diagnostic.Len() != 0 {
+			t.Fatalf("launch=%v prune=%v listed=%d notice=%s", invoked, pruned, listed, &diagnostic)
 		}
 		pruneExists(t, stale, true)
 		pruneExists(t, cache, true)
-		pruneExists(t, workspaceFile, true)
+		if raw, err := os.ReadFile(workspaceFile); err != nil || !bytes.Equal(raw, workspaceData) {
+			t.Fatalf("workspace changed: %q err=%v", raw, err)
+		}
 		for _, name := range []string{".ws-prune-last", ".ws-prune-notice"} {
 			raw, err := os.ReadFile(filepath.Join(o.Root, name))
 			if err != nil || string(raw) != "retained" {
 				t.Fatalf("%s=%q err=%v", name, raw, err)
 			}
+		}
+		lastAfter, err := os.Stat(lastMarker)
+		if err != nil || !lastAfter.ModTime().Equal(lastBefore.ModTime()) {
+			t.Fatalf("prune marker changed: before=%v after=%v err=%v", lastBefore.ModTime(), lastAfter, err)
 		}
 		for _, name := range []string{".ws-prune.lock", ".ws-prune-admission.lock"} {
 			pruneExists(t, filepath.Join(o.Root, name), false)
@@ -463,6 +496,33 @@ func TestRemoteGuardGlobPrunePayloadAndSkip(t *testing.T) {
 			})
 			if code != 0 || called {
 				t.Fatalf("raw=%s code=%d called=%v", raw, code, called)
+			}
+		}
+		caseFoldNull, err := json.Marshal(map[string]any{"Root": root, "LockRoot": lockRoot, "guardprocessglobs": nil})
+		if err != nil {
+			t.Fatal(err)
+		}
+		invalidUTF8, err := json.Marshal(map[string]any{"Root": root, "LockRoot": lockRoot, "GuardProcessGlobs": []string{"app-X"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			name, payload string
+		}{
+			{"case-folded null", string(caseFoldNull)},
+			{"invalid raw UTF-8", strings.Replace(string(invalidUTF8), "app-X", "app-\xff", 1)},
+		} {
+			var decoded remotePrunePayload
+			if err := json.Unmarshal([]byte(tc.payload), &decoded); err == nil {
+				t.Fatalf("accepted %s GuardProcessGlobs", tc.name)
+			}
+			called := false
+			code := lockRemotePruneWith([]string{tc.payload}, func(remotePruneOptions) error {
+				called = true
+				return nil
+			})
+			if code != 0 || called {
+				t.Fatalf("%s: code=%d called=%v", tc.name, code, called)
 			}
 		}
 		emptyPayload := build("[]")

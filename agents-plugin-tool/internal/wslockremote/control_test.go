@@ -98,6 +98,8 @@ func TestControlGuardProcessGlobsJSON(t *testing.T) {
 		raw  string
 	}{
 		{"null field", `{"type":"start","guard_process_globs":null}`},
+		{"case-folded null field", `{"type":"start","Guard_Process_Globs":null}`},
+		{"invalid raw UTF-8", "{\"type\":\"start\",\"guard_process_globs\":[\"app-\xff\"]}"},
 		{"wrong type string", `{"type":"start","guard_process_globs":"inspect*"}`},
 		{"wrong type number", `{"type":"start","guard_process_globs":1}`},
 		{"wrong type object", `{"type":"start","guard_process_globs":{}}`},

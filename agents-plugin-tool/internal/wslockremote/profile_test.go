@@ -1041,6 +1041,22 @@ func TestProfileGuardProcessGlobs(t *testing.T) {
 			assertWave2bProfileRejected(t, tc.fields)
 		})
 	}
+	for _, tc := range []struct {
+		name string
+		raw  string
+	}{
+		{"case-folded null field", `{"build":{"host":"build-host","remote_root":"/srv/build","Guard_Process_Globs":null}}`},
+		{"invalid raw UTF-8", "{\"build\":{\"host\":\"build-host\",\"remote_root\":\"/srv/build\",\"guard_process_globs\":[\"app-\xff\"]}}"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := ParseProfiles(tc.raw); err == nil {
+				t.Fatalf("lenient read accepted %s", tc.raw)
+			}
+			if err := ValidateProfilesJSON(tc.raw); err == nil {
+				t.Fatalf("strict write accepted %s", tc.raw)
+			}
+		})
+	}
 }
 
 func TestProfileGuardProcessGlobBounds(t *testing.T) {
@@ -1058,16 +1074,19 @@ func TestProfileGuardProcessGlobBounds(t *testing.T) {
 		}
 		return out
 	}
-	valid := []struct {
-		name         string
-		literalCount int
-		globCount    int
+	for _, tc := range []struct {
+		name                    string
+		literalCount, globCount int
+		valid                   bool
 	}{
-		{"combined 128", 64, 64},
-		{"literals 128", 128, 0},
-		{"globs 128", 0, 128},
-	}
-	for _, tc := range valid {
+		{"combined 128", 64, 64, true},
+		{"literals 128", 128, 0, true},
+		{"globs 128", 0, 128, true},
+		{"combined 129 literal heavy", 128, 1, false},
+		{"combined 129 glob heavy", 1, 128, false},
+		{"globs 129", 0, 129, false},
+		{"literals 129", 129, 0, false},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fields := map[string]any{}
 			if tc.literalCount > 0 {
@@ -1075,6 +1094,10 @@ func TestProfileGuardProcessGlobBounds(t *testing.T) {
 			}
 			if tc.globCount > 0 {
 				fields["guard_process_globs"] = globs(tc.globCount)
+			}
+			if !tc.valid {
+				assertWave2bProfileRejected(t, fields)
+				return
 			}
 			raw := wave2bProfileJSON(fields)
 			profiles, err := ParseProfiles(raw)
@@ -1088,28 +1111,6 @@ func TestProfileGuardProcessGlobBounds(t *testing.T) {
 			if len(p.GuardProcesses) != tc.literalCount || len(p.GuardProcessGlobs) != tc.globCount {
 				t.Fatalf("counts = %d+%d, want %d+%d", len(p.GuardProcesses), len(p.GuardProcessGlobs), tc.literalCount, tc.globCount)
 			}
-		})
-	}
-	invalid := []struct {
-		name         string
-		literalCount int
-		globCount    int
-	}{
-		{"combined 129 literal heavy", 128, 1},
-		{"combined 129 glob heavy", 1, 128},
-		{"globs 129", 0, 129},
-		{"literals 129", 129, 0},
-	}
-	for _, tc := range invalid {
-		t.Run(tc.name, func(t *testing.T) {
-			fields := map[string]any{}
-			if tc.literalCount > 0 {
-				fields["guard_processes"] = literals(tc.literalCount)
-			}
-			if tc.globCount > 0 {
-				fields["guard_process_globs"] = globs(tc.globCount)
-			}
-			assertWave2bProfileRejected(t, fields)
 		})
 	}
 }
