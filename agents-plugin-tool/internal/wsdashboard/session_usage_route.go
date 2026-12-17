@@ -244,14 +244,16 @@ func (s *planUsageStore) memorySessionUsageRowsLocked() []wsmeta.SessionTokenUsa
 			cur.CacheReadTokens -= b.CacheReadTokens
 			cur.CacheWriteTokens -= b.CacheWriteTokens
 			cur.Turns -= b.Turns
+			cur.Attribution = subCostAttribution(cur.Attribution, b.Attribution)
 			remaining[k] = cur
 		}
 		for k, b := range remaining {
-			if b.InputTokens == 0 && b.OutputTokens == 0 && b.CacheReadTokens == 0 && b.CacheWriteTokens == 0 && b.Turns == 0 {
+			if b.InputTokens == 0 && b.OutputTokens == 0 && b.CacheReadTokens == 0 && b.CacheWriteTokens == 0 && b.Turns == 0 && costAttributionEmpty(b.Attribution) {
 				continue
 			}
 			t := e.identity
 			t.EventID = wsmeta.SessionTokenUsageCarryEventID(id, k.Harness, k.AccountKey, k.Model)
+			t.Attribution = b.Attribution
 			t.Harness = k.Harness
 			t.AccountKey = k.AccountKey
 			t.Model = k.Model

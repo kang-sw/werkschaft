@@ -20,6 +20,8 @@ const (
 	sessionUsageRecentCap = 8192
 	sessionUsage5hMs      = 5 * wsmeta.HarnessUsageBucketMs
 	sessionUsageBinMs     = wsmeta.HarnessUsageBucketMs / 4
+	// Two wsmeta.CostShare values (USD, events, four token dimensions).
+	costAttributionBytes = 2 * (2*8 + 4*8)
 )
 
 var sessionUsageSequence atomic.Uint64
@@ -51,7 +53,8 @@ type sessionUsageCache struct {
 
 func sessionTurnBucket(t wsmeta.SessionTokenUsageTurn) wsmeta.HarnessTokenUsageBucket {
 	return wsmeta.HarnessTokenUsageBucket{
-		Harness: normalizeTokenMatrixHarness(t.Harness), AccountKey: t.AccountKey, Model: t.Model,
+		Attribution: t.Attribution,
+		Harness:     normalizeTokenMatrixHarness(t.Harness), AccountKey: t.AccountKey, Model: t.Model,
 		BucketStart: wsmeta.FloorHarnessBucketStart(t.TsMs), UpdatedAt: t.TsMs,
 		InputTokens: t.InputTokens, OutputTokens: t.OutputTokens, CacheReadTokens: t.CacheReadTokens,
 		CacheWriteTokens: t.CacheWriteTokens, Turns: t.Turns,
@@ -64,7 +67,7 @@ func (c *sessionUsageCache) entry(id string) *sessionUsageEntry {
 	}
 	e := c.entries[id]
 	if e == nil {
-		e = &sessionUsageEntry{totals: map[wsmeta.HarnessTokenUsageKey]wsmeta.HarnessTokenUsageBucket{}, bytes: 128 + len(id)}
+		e = &sessionUsageEntry{totals: map[wsmeta.HarnessTokenUsageKey]wsmeta.HarnessTokenUsageBucket{}, bytes: 128 + len(id) + costAttributionBytes}
 		c.entries[id] = e
 	}
 	c.clock++
@@ -82,7 +85,7 @@ func (e *sessionUsageEntry) add(t wsmeta.SessionTokenUsageTurn, now int64, memor
 	k.BucketStart = 0
 	cur, exists := e.totals[k]
 	if !exists {
-		e.bytes += 256 + len(k.Harness) + len(k.AccountKey) + len(k.Model)
+		e.bytes += 256 + len(k.Harness) + len(k.AccountKey) + len(k.Model) + costAttributionBytes
 	}
 	foldHarnessTokenBucket(&cur, b)
 	e.totals[k] = cur
@@ -97,7 +100,7 @@ func (e *sessionUsageEntry) add(t wsmeta.SessionTokenUsageTurn, now int64, memor
 }
 
 func sessionTurnBytes(t wsmeta.SessionTokenUsageTurn) int {
-	return 192 + len(t.EventID) + len(t.ReplyID) + len(t.RootReplyID) + len(t.AgentID) + len(t.ParentID) + len(t.Harness) + len(t.AccountKey) + len(t.Model)
+	return 192 + len(t.EventID) + len(t.ReplyID) + len(t.RootReplyID) + len(t.AgentID) + len(t.ParentID) + len(t.Harness) + len(t.AccountKey) + len(t.Model) + costAttributionBytes
 }
 
 func (e *sessionUsageEntry) prune(now int64, memoryOnly bool) {
@@ -155,6 +158,13 @@ func (c *sessionUsageCache) bound(now int64, protect string) {
 		}
 		delete(c.entries, victim)
 	}
+}
+
+func (c *sessionUsageCache) hasRecent(eventID string) bool {
+	if eventID == "" {
+		return false
+	}
+	return c.recent[sha256.Sum256([]byte(eventID))]
 }
 
 func (c *sessionUsageCache) remember(eventID string) bool {
@@ -296,7 +306,7 @@ func (s *planUsageStore) warmSessionUsage(id string, e *sessionUsageEntry) {
 	}
 	now := s.nowTime().UnixMilli()
 	snapshot, err := s.meta.LoadSessionTokenUsageSnapshot(ctx, id, now-sessionUsage5hMs)
-	candidate := &sessionUsageEntry{totals: map[wsmeta.HarnessTokenUsageKey]wsmeta.HarnessTokenUsageBucket{}, bytes: 128 + len(id)}
+	candidate := &sessionUsageEntry{totals: map[wsmeta.HarnessTokenUsageKey]wsmeta.HarnessTokenUsageBucket{}, bytes: 128 + len(id) + costAttributionBytes}
 	if err == nil {
 		for _, t := range snapshot.Totals {
 			// These aggregates include carry but must not enter rolling rows.

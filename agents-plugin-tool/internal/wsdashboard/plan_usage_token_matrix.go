@@ -245,6 +245,7 @@ func foldHarnessTokenBucket(dst *wsmeta.HarnessTokenUsageBucket, add wsmeta.Harn
 	dst.CacheReadTokens += add.CacheReadTokens
 	dst.CacheWriteTokens += add.CacheWriteTokens
 	dst.Turns += add.Turns
+	dst.Attribution.Add(add.Attribution)
 	if add.UpdatedAt > dst.UpdatedAt {
 		dst.UpdatedAt = add.UpdatedAt
 	}
@@ -262,7 +263,7 @@ func (s *planUsageStore) loadTokenUsageFromMetaLocked(snap *wsmeta.Snapshot) {
 		if k.BucketStart < cutoff {
 			continue
 		}
-		if v.InputTokens == 0 && v.OutputTokens == 0 && v.CacheReadTokens == 0 && v.CacheWriteTokens == 0 && v.Turns == 0 {
+		if bucketEmpty(v) {
 			continue
 		}
 		s.tokenBuckets[k] = v
@@ -283,6 +284,10 @@ func (s *planUsageStore) recordTokenUsage(d HarnessTokenUsageDelta) {
 		return
 	}
 	d.ProjectRoot = normalizeUsageProjectRoot(d.ProjectRoot)
+	if normalizeTokenMatrixHarness(d.Harness) == "pi-rpc" {
+		s.recordPiTokenUsage(d)
+		return
+	}
 	delta, ok := sanitizeHarnessTokenUsageDelta(d, s.nowTime().UnixMilli())
 	if !ok {
 		return
@@ -334,7 +339,7 @@ func (s *planUsageStore) recordTokenUsage(d HarnessTokenUsageDelta) {
 func (s *planUsageStore) flushTokenUsageFromTimer() {
 	s.mu.Lock()
 	s.tokenFlushTimer = nil
-	if s.closed || s.meta == nil || (len(s.tokenPending) == 0 && len(s.sessionPending) == 0) {
+	if s.closed || s.meta == nil || (len(s.tokenPending) == 0 && len(s.sessionPending) == 0 && len(s.costPending) == 0) {
 		s.mu.Unlock()
 		return
 	}
@@ -364,7 +369,7 @@ func (s *planUsageStore) flushTokenUsage(ctx context.Context) error {
 	s.mu.Lock()
 	s.stopTokenFlushLocked()
 	meta := s.meta
-	if meta == nil || (len(s.tokenPending) == 0 && len(s.sessionPending) == 0) {
+	if meta == nil || (len(s.tokenPending) == 0 && len(s.sessionPending) == 0 && len(s.costPending) == 0) {
 		s.mu.Unlock()
 		return nil
 	}
@@ -373,11 +378,42 @@ func (s *planUsageStore) flushTokenUsage(ctx context.Context) error {
 		batch = append(batch, v)
 	}
 	s.tokenPending = nil
-	sessionBatch := make([]wsmeta.SessionTokenUsageTurn, 0, len(s.sessionPending))
-	for _, row := range s.sessionPending {
-		sessionBatch = append(sessionBatch, row)
+
+	sessionAll := make(map[string]wsmeta.SessionTokenUsageTurn, len(s.sessionPending))
+	for k, row := range s.sessionPending {
+		sessionAll[k] = row
 	}
 	s.sessionPending = nil
+	sessionBatch := make([]wsmeta.SessionTokenUsageTurn, 0, len(sessionAll))
+
+	costIDs := sortedCostEventIDs(s.costPending)
+	costEvents := make([]wsmeta.HarnessCostEvent, 0, len(costIDs))
+	costProjs := make(map[string]costEventProjection, len(costIDs))
+	costSessionKeys := map[string]bool{}
+	if len(costIDs) > 0 {
+		if s.costInFlight == nil {
+			s.costInFlight = map[string]wsmeta.HarnessCostEvent{}
+		}
+		for _, id := range costIDs {
+			ev := s.costPending[id]
+			costEvents = append(costEvents, ev)
+			s.costInFlight[id] = ev
+			if proj, ok := s.costProjected[id]; ok {
+				costProjs[id] = proj
+				if proj.pendingKey != "" {
+					costSessionKeys[proj.pendingKey] = true
+				}
+			}
+		}
+	}
+	s.costPending = nil
+	for key, row := range sessionAll {
+		if costSessionKeys[key] {
+			continue
+		}
+		sessionBatch = append(sessionBatch, row)
+	}
+
 	dailyBatch := make([]wsmeta.HarnessTokenUsageDaily, 0, len(s.harnessDailyPending))
 	roots := map[string]bool{}
 	for _, v := range s.harnessDailyPending {
@@ -394,15 +430,30 @@ func (s *planUsageStore) flushTokenUsage(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	err := meta.FlushHarnessTokenUsage(ctx, wsmeta.HarnessTokenUsageFlush{Buckets: batch, PruneBeforeMs: pruneBefore, Daily: dailyBatch, DailyPruneBeforeMs: dailyPruneBefore, Workspaces: workspaces, SessionTurns: sessionBatch, SessionPruneBeforeMs: pruneBefore})
+	acceptedIDs := map[string]bool{}
+	err := meta.FlushHarnessTokenUsage(ctx, wsmeta.HarnessTokenUsageFlush{
+		CostEvents: costEvents, AcceptedCostIDs: acceptedIDs,
+		Buckets: batch, PruneBeforeMs: pruneBefore,
+		Daily: dailyBatch, DailyPruneBeforeMs: dailyPruneBefore,
+		Workspaces:   workspaces,
+		SessionTurns: sessionBatch, SessionPruneBeforeMs: pruneBefore,
+	})
 	if err != nil {
 		s.mu.Lock()
-		if len(sessionBatch) > 0 {
-			if s.sessionPending == nil {
-				s.sessionPending = map[string]wsmeta.SessionTokenUsageTurn{}
+		s.restoreCostSessionPendingLocked(sessionAll)
+		if len(costIDs) > 0 {
+			if s.costPending == nil {
+				s.costPending = map[string]wsmeta.HarnessCostEvent{}
 			}
-			for _, row := range sessionBatch {
-				s.sessionPending[row.EventID] = row
+			for _, id := range costIDs {
+				ev := s.costInFlight[id]
+				delete(s.costInFlight, id)
+				if _, exists := s.costPending[id]; !exists {
+					s.costPending[id] = ev
+				}
+			}
+			if len(s.costInFlight) == 0 {
+				s.costInFlight = nil
 			}
 		}
 		if len(batch) > 0 {
@@ -430,23 +481,32 @@ func (s *planUsageStore) flushTokenUsage(ctx context.Context) error {
 		s.mu.Unlock()
 		return err
 	}
-	if err == nil {
-		s.mu.Lock()
-		s.applyUsageWorkspacesLocked(workspaces)
-		for k := range s.harnessDaily {
-			if k.DayStart < dailyPruneBefore {
-				delete(s.harnessDaily, k)
-			}
+	s.mu.Lock()
+	s.applyUsageWorkspacesLocked(workspaces)
+	for _, id := range costIDs {
+		delete(s.costInFlight, id)
+		proj := costProjs[id]
+		delete(s.costProjected, id)
+		if !acceptedIDs[id] {
+			s.rollbackCostProjectionLocked(proj)
 		}
-		s.pruneUsageWorkspacesLocked()
-		for k := range s.tokenBuckets {
-			if k.BucketStart < pruneBefore {
-				delete(s.tokenBuckets, k)
-			}
-		}
-		s.mu.Unlock()
 	}
-	return err
+	if len(s.costInFlight) == 0 {
+		s.costInFlight = nil
+	}
+	for k := range s.harnessDaily {
+		if k.DayStart < dailyPruneBefore {
+			delete(s.harnessDaily, k)
+		}
+	}
+	s.pruneUsageWorkspacesLocked()
+	for k := range s.tokenBuckets {
+		if k.BucketStart < pruneBefore {
+			delete(s.tokenBuckets, k)
+		}
+	}
+	s.mu.Unlock()
+	return nil
 }
 
 func nextUTCWeekEndMs(nowMs int64) int64 {
@@ -490,6 +550,7 @@ func newTokenMatrixModelAgg(catalogs ...wspricing.Catalog) *tokenMatrixModelAgg 
 }
 
 func (t *tokenMatrixTotals) add(b wsmeta.HarnessTokenUsageBucket) {
+	t.CostSources.addAttribution(b.Attribution)
 	t.Input += b.InputTokens
 	t.Output += b.OutputTokens
 	t.CacheRead += b.CacheReadTokens
@@ -513,6 +574,7 @@ func (a *tokenMatrixModelAgg) add(b wsmeta.HarnessTokenUsageBucket) {
 			a.totals.UnmatchedModelRows++
 		}
 	}
+	m.CostSources.addAttribution(b.Attribution)
 	// Price each model's four independent dimensions before combining models.
 	e := a.catalog.Estimate(model, wspricing.Tokens{Input: b.InputTokens, Output: b.OutputTokens, CacheRead: b.CacheReadTokens, CacheWrite: b.CacheWriteTokens})
 	m.PricedUSD += e.PricedUSD
@@ -593,7 +655,7 @@ func (s *planUsageStore) latestSevenDayResetsLocked(entries []planUsageEntry) ma
 }
 
 func activeTokenBucketHarness(b wsmeta.HarnessTokenUsageBucket, cutoff int64) string {
-	if b.BucketStart < cutoff || (b.InputTokens == 0 && b.OutputTokens == 0 && b.CacheReadTokens == 0 && b.CacheWriteTokens == 0 && b.Turns == 0) {
+	if b.BucketStart < cutoff || bucketEmpty(b) {
 		return ""
 	}
 	return normalizeTokenMatrixHarness(b.Harness)
