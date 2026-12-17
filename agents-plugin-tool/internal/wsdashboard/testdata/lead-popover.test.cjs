@@ -1142,7 +1142,7 @@ test('model metadata warning renders localized copy and escapes malicious model 
   const row = f.mmwbox.children[0];
   assert.equal(row.querySelector('.mmwtitle').textContent, '임시 모델 제한');
   assert.equal(row.querySelector('.mmwprice').textContent, '요금 정보 없음');
-  assert.equal(row.querySelector('.mmwdesc').textContent, '실시간 카탈로그를 불러오지 못해 임시 컨텍스트 128,000 및 최대 출력 8,192 토큰 제한을 사용 중입니다.');
+  assert.equal(row.querySelector('.mmwdesc').textContent, '이 모델의 제한을 확인하지 못해 임시로 컨텍스트 128,000토큰 및 최대 출력 8,192토큰 제한을 적용합니다.');
   const modelEl = row.querySelector('.mmwmodel');
   assert.equal(modelEl.textContent, maliciousModel);
   assert.equal(modelEl.children.length, 0, 'malicious model ID must be plain textContent, never parsed as HTML');
