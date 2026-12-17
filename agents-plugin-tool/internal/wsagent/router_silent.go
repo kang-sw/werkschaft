@@ -272,6 +272,9 @@ func (c *conv) routerLoop() {
 	defer func() {
 		c.silent.revoked.Store(true)
 		c.r.revokeToken(c.id)
+		if d := c.degeneration; d != nil {
+			c.settleDegeneration(d)
+		}
 		c.mu.Lock()
 		c.closed = true
 		c.rec.ClosedAt = c.r.now().UTC().Format(time.RFC3339)
@@ -302,9 +305,16 @@ func (c *conv) routerLoop() {
 			c.startRouterTurn()
 		case ev, ok := <-c.events:
 			if !ok {
+				if c.degenerationProcessExit() {
+					continue
+				}
 				return
 			}
 			c.routerEvent(ev)
+		case <-c.degenerationTimerChan():
+			c.degenerationTimerFired()
+		case res := <-c.degenerationResultChan():
+			c.degenerationResult(res)
 		case <-c.worktreeCloseC:
 			return
 		case <-c.r.quit:
@@ -318,7 +328,7 @@ func (c *conv) routerLoop() {
 // slash commands, steers, delegation and restart journals never own this turn.
 func (c *conv) startRouterTurn() {
 	s := c.silent
-	if s.prompt == "" || c.turn || c.closed {
+	if s.prompt == "" || c.turn || c.closed || s.revoked.Load() || c.degenerationTeardownActive() {
 		return
 	}
 	prompt := s.prompt
@@ -359,6 +369,7 @@ func (c *conv) startRouterTurn() {
 }
 
 func (c *conv) settleRouterTurn(res TurnResult) {
+	c.resetDegenerationForNewTurn()
 	s := c.silent
 	if res.Status == TurnDone && !c.r.routerExploreOwns(c.id, c.rec.WSKey, s.leadID) {
 		res.Status, res.Error, res.Message = TurnInterrupted, "router binding expired", ""
@@ -392,7 +403,29 @@ func (c *conv) routerEvent(ev Event) {
 	if len(ev.TokenUsages) != 0 {
 		c.emitTokenUsages(ev.Seq, ev.TokenUsages)
 	}
-	if ev.Fatal != nil || ev.Approval != nil || ev.UnrequestedCommand != "" || ev.UnrequestedSubagent != "" || ev.Alert != nil {
+	failed := ev.Fatal != nil || ev.Approval != nil || ev.UnrequestedCommand != "" || ev.UnrequestedSubagent != "" || ev.Alert != nil
+	if c.turn && ev.degeneration != nil {
+		c.handleDegenerationTrip(ev.degeneration)
+		return
+	}
+	if d := c.degeneration; d != nil {
+		d.toolLatched = d.toolLatched || ev.toolStarted || c.degenerationToolLatchedNow()
+		if failed {
+			d.cancelled = true
+			c.startDegenerationL2(d)
+			return
+		}
+		if d.aborting() || d.phase == degenerationPhaseRestore {
+			if ev.TurnStart {
+				d.cancelled = true
+			}
+			if ev.TurnEnd {
+				c.degenerationConsumeTurnEnd(ev)
+			}
+			return
+		}
+	}
+	if failed {
 		reason := "router worker failed or requested an unavailable capability"
 		if ev.Fatal != nil {
 			reason = ev.Fatal.Error()

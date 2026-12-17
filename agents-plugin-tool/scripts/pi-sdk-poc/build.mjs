@@ -211,7 +211,7 @@ try {
   assert.equal(pkg.version, dependencies[sdk]);
   const esbuild = createRequire(join(root, "package.json"))("esbuild");
   adaptSdk();
-  for (const file of [entry, "rpc-session.mjs", "model-metadata.mjs", "compaction-policy.mjs", "package-probe.mjs"]) fs.copyFileSync(join(source, file), join(root, file));
+  for (const file of [entry, "rpc-session.mjs", "session-checkpoint.mjs", "model-metadata.mjs", "compaction-policy.mjs", "package-probe.mjs"]) fs.copyFileSync(join(source, file), join(root, file));
   for (const file of ["pirpc_bridge.mjs", "pi_login_bridge.mjs"]) fs.copyFileSync(join(runtime, file), join(root, file));
   const result = await esbuild.build({
     absWorkingDir: root, entryPoints: [entry], outfile: "bundle.mjs",

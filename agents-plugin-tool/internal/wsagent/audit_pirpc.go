@@ -13,7 +13,15 @@ import (
 
 // pirpcAudit maps a Pi RPC process's output lines to audit envelopes through
 // the capture tap (audit_capture.go). Each line is one record and yields its
-// own events; the adapter carries only the model request chain.
+// own events; the adapter carries the model request chain and its own
+// independent degeneration detector and latch, never shared with the stream
+// mapper.
+//
+// On the first degeneration trip the adapter emits one system
+// degeneration_aborted event whose body is only the shared truncation marker.
+// Failed assistant/thinking content, errors and summary diagnostics stay
+// suppressed until the run settles and a later agent_start clears the latch;
+// usage and tool call/result evidence still record.
 //
 //	user message_end                 -> user (reminder text: system_reminder)
 //	assistant message_end            -> one event per content block, in order:
@@ -47,7 +55,9 @@ import (
 // The stream's own deltas and bookkeeping (response, message_start,
 // message_update, tool_execution_update, queue_update, entry_appended,
 // extension requests that only draw UI) are recognized and dropped: the
-// message_end and tool_execution_end lines carry the whole body. A line of
+// message_end and tool_execution_end lines carry the whole body. Assistant
+// message_update deltas are still inspected by the independent detector,
+// including the text_end content fallback, before being dropped. A line of
 // any other type is not recognized and capture keeps it raw.
 //
 // An assistant message_end names its response (responseId), and its events
@@ -66,6 +76,13 @@ type pirpcAudit struct {
 	// ordinal numbers the assistant messages that named no response id.
 	ordinal int
 	secrets []string
+
+	// Independent degeneration state: audit capture runs before the mapper
+	// and must stay marker-only even when the mapper is absent or message_end
+	// never arrives.
+	segments            degenerationSegments
+	degeneration        *degenerationTrip
+	degenerationSettled bool
 }
 
 // newPiRPCAudit builds the adapter for one session. sessionToken is the MCP
@@ -125,39 +142,87 @@ func (a *pirpcAudit) mapLineWithEvidence(raw []byte, at time.Time, evidence piAb
 	raw = bytes.TrimSpace(raw)
 	var ev pirpcEnvelope
 	if len(raw) == 0 || json.Unmarshal(raw, &ev) != nil || ev.Type == "" {
+		// A latched degeneration suppresses raw post-trip frames (including
+		// unknown or malformed lines) so failed output cannot leak as KindOther.
+		if a.degeneration != nil {
+			return true, nil, nil
+		}
 		return false, nil, nil
 	}
+	tripped := a.degeneration != nil
 	switch ev.Type {
-	case "response", "message_start", "message_update", "tool_execution_update",
+	case "message_start":
+		// An assistant message_start begins a new segment; match the mapper's
+		// reply-buffer reset so text_end fallback and thresholds stay aligned.
+		if a.degeneration == nil {
+			var msg pirpcMessage
+			if json.Unmarshal(ev.Message, &msg) == nil && msg.Role == "assistant" {
+				a.resetDegenerationSegments()
+			}
+		}
+		return true, nil, nil
+	case "response", "message_update", "tool_execution_update",
 		"queue_update", "entry_appended":
+		if ev.Type == "message_update" {
+			return a.mapMessageUpdate(ev.AssistantMessageEvent, at)
+		}
 		return true, nil, nil
 	case "message_end":
+		a.resetDegenerationSegments()
 		return true, nil, a.messageEnd(ev.Message, at, evidence)
 	case "tool_execution_start":
+		a.resetDegenerationSegments()
 		return true, nil, a.toolStart(ev, at)
 	case "tool_execution_end":
 		return true, nil, a.toolEnd(ev, at)
 	case "compaction_start":
 		return true, nil, a.system(at, ev.Type, map[string]any{"reason": ev.Reason, "trigger": pirpcCompactionTrigger(ev.Reason)})
 	case "compaction_end":
+		if tripped {
+			return true, nil, nil
+		}
 		return true, nil, a.compactionEnd(ev, at)
-	case "agent_start", "turn_start", "turn_end":
+	case "agent_start":
+		a.resetDegenerationForAgentStart()
+		return true, nil, a.system(at, ev.Type, nil)
+	case "turn_start":
+		return true, nil, a.system(at, ev.Type, nil)
+	case "turn_end":
+		a.resetDegenerationSegments()
 		return true, nil, a.system(at, ev.Type, nil)
 	case "agent_end":
 		return true, nil, a.system(at, ev.Type, map[string]any{"messages": len(ev.Messages), "will_retry": ev.WillRetry})
 	case "agent_settled":
+		if a.degeneration != nil {
+			a.degenerationSettled = true
+		}
 		return true, nil, a.system(at, ev.Type, map[string]any{"aborted": ev.Aborted})
 	case "auto_retry_start":
+		if tripped {
+			return true, nil, nil
+		}
 		return true, nil, a.system(at, ev.Type, map[string]any{
 			"attempt": ev.Attempt, "max_attempts": ev.MaxAttempts, "delay_ms": ev.DelayMs, "error": ev.ErrorMessage,
 		})
 	case "auto_retry_end":
+		if tripped {
+			return true, nil, nil
+		}
 		return true, nil, a.system(at, ev.Type, map[string]any{"attempt": ev.Attempt, "final_error": ev.FinalError})
 	case "session_info_changed", "thinking_level_changed", "summarization_retry_scheduled",
 		"summarization_retry_attempt_start":
+		if tripped {
+			return true, nil, nil
+		}
 		return true, nil, a.system(at, ev.Type, a.lineBody(raw))
 	case "extension_ui_request":
+		if tripped {
+			return true, nil, nil
+		}
 		return true, nil, a.extensionRequest(ev, at)
+	}
+	if tripped {
+		return true, nil, nil
 	}
 	return false, nil, nil
 }
@@ -243,15 +308,35 @@ type pirpcAuditMessage struct {
 }
 
 func (a *pirpcAudit) assistantEnd(raw json.RawMessage, msg pirpcMessage, at time.Time, evidence piAbortEvidence) []auditEvent {
+	tripped := a.degeneration != nil
 	var full pirpcAuditMessage
-	_ = json.Unmarshal(raw, &full)
+	contentBlocks := 0
+	if tripped {
+		// Preserve response identity, usage metadata and content-block count
+		// without decoding the failed assistant text/thinking bodies into
+		// memory.
+		var meta struct {
+			ResponseID string `json:"responseId"`
+			Provider   string `json:"provider"`
+			Model      string `json:"model"`
+			Content    []struct {
+				Type string `json:"type"`
+			} `json:"content"`
+		}
+		_ = json.Unmarshal(raw, &meta)
+		full.ResponseID, full.Provider, full.Model = meta.ResponseID, meta.Provider, meta.Model
+		contentBlocks = len(meta.Content)
+	} else {
+		_ = json.Unmarshal(raw, &full)
+		contentBlocks = len(full.Content)
+	}
 	if msg.Timestamp > 0 {
 		at = time.UnixMilli(msg.Timestamp)
 	}
 
 	// The chain advances once per response, before its events are built.
 	id := full.ResponseID
-	if id == "" && (msg.Usage != nil || len(full.Content) > 0) {
+	if id == "" && (msg.Usage != nil || contentBlocks > 0) {
 		a.ordinal++
 		id = fmt.Sprintf("pirpc-%s-%d", a.session, a.ordinal)
 	}
@@ -263,24 +348,26 @@ func (a *pirpcAudit) assistantEnd(raw json.RawMessage, msg pirpcMessage, at time
 	request := a.chain.Meta()
 
 	var out []auditEvent
-	for i, b := range full.Content {
-		switch b.Type {
-		case "text":
-			if b.Text == "" {
-				continue
+	if !tripped {
+		for i, b := range full.Content {
+			switch b.Type {
+			case "text":
+				if b.Text == "" {
+					continue
+				}
+				ev := a.env(wsaudit.KindAssistantText, at)
+				ev.Out = a.scrub(b.Text)
+				withRequest(&ev, request)
+				out = append(out, auditEvent{slot: i, ev: ev})
+			case "thinking":
+				ev := a.env(wsaudit.KindThinking, at)
+				ev.Out = a.scrub(b.Thinking)
+				if b.Redacted || b.Thinking == "" {
+					setMeta(&ev, wsaudit.MetaSignatureOnly, true)
+				}
+				withRequest(&ev, request)
+				out = append(out, auditEvent{slot: i, ev: ev})
 			}
-			ev := a.env(wsaudit.KindAssistantText, at)
-			ev.Out = a.scrub(b.Text)
-			withRequest(&ev, request)
-			out = append(out, auditEvent{slot: i, ev: ev})
-		case "thinking":
-			ev := a.env(wsaudit.KindThinking, at)
-			ev.Out = a.scrub(b.Thinking)
-			if b.Redacted || b.Thinking == "" {
-				setMeta(&ev, wsaudit.MetaSignatureOnly, true)
-			}
-			withRequest(&ev, request)
-			out = append(out, auditEvent{slot: i, ev: ev})
 		}
 	}
 	// The slots past the content blocks are the message's own system events.
@@ -304,7 +391,7 @@ func (a *pirpcAudit) assistantEnd(raw json.RawMessage, msg pirpcMessage, at time
 		out = append(out, auditEvent{slot: next, ev: evs[0].ev})
 	}
 	next++
-	if msg.ErrorMessage != "" || msg.StopReason == "error" {
+	if !tripped && (msg.ErrorMessage != "" || msg.StopReason == "error") {
 		text := msg.ErrorMessage
 		if text == "" {
 			text = "assistant turn ended with error"

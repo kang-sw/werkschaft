@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsholdergo"
 )
 
@@ -27,18 +28,19 @@ type virtualProcess struct {
 	exit           wsholdergo.ExitStatus
 
 	// Under host.mu. At most one ready-list entry per child.
-	input      []inputFrame
-	inputBytes int
-	opened     bool
-	sent       bool
-	closing    *time.Timer
-	overdue    bool
-	canceled   chan struct{}
-	space      chan struct{}
+	input            []inputFrame
+	inputBytes       int
+	opened           bool
+	sent             bool
+	closing          wsholdergo.Timer
+	overdue          bool
+	closeExpiredDone chan struct{}
+	canceled         chan struct{}
+	space            chan struct{}
 }
 
 func newProcess(h *Host, id string) *virtualProcess {
-	p := &virtualProcess{host: h, id: id, pid: h.proc.PID(), done: make(chan struct{}), canceled: make(chan struct{}), space: make(chan struct{}, 1)}
+	p := &virtualProcess{host: h, id: id, pid: h.proc.PID(), done: make(chan struct{}), closeExpiredDone: make(chan struct{}), canceled: make(chan struct{}), space: make(chan struct{}, 1)}
 	p.stdin.proc = p
 	p.stdout.ready = sync.NewCond(&p.stdout.mu)
 	p.stderr.ready = sync.NewCond(&p.stderr.mu)
@@ -77,6 +79,24 @@ func (p *virtualProcess) Close() error {
 	default:
 		return errors.New("pishard: session cleanup pending")
 	}
+}
+
+// StopShardSession waits for actual disposal or the existing close deadline.
+// Unlike Close, it never joins a blocked stdin writer before observing expiry.
+// Expiry stays latched even if disposal races the waiter or a later call.
+func (p *virtualProcess) StopShardSession() error {
+	p.stop(wsholdergo.ExitStatus{})
+	select {
+	case <-p.done:
+	case <-p.closeExpiredDone:
+	}
+	p.host.mu.Lock()
+	expired := p.overdue
+	p.host.mu.Unlock()
+	if expired {
+		return wsholder.ErrShardCloseExpired
+	}
+	return nil
 }
 
 func (p *virtualProcess) stop(exit wsholdergo.ExitStatus) {
@@ -118,7 +138,11 @@ func (p *virtualProcess) stopLocked(exit wsholdergo.ExitStatus) {
 	}
 	// Stay within the holder's two-second forced-stop budget. Missing
 	// confirmation fences admission without killing healthy siblings.
-	p.closing = time.AfterFunc(time.Second, p.closeExpired)
+	if after := p.host.CloseAfterFunc; after != nil {
+		p.closing = after(time.Second, p.closeExpired)
+	} else {
+		p.closing = time.AfterFunc(time.Second, p.closeExpired)
+	}
 }
 
 func (p *virtualProcess) closeExpired() {
@@ -131,6 +155,7 @@ func (p *virtualProcess) closeExpired() {
 	// Keep the child and any undelivered close until the SDK confirms
 	// disposal or native Wait returns. A healthy sibling may still use I/O.
 	p.overdue = true
+	close(p.closeExpiredDone)
 	h.overdue++
 	h.fenced = true
 	h.stopIfOverdueLocked()

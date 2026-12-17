@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 5dec8ebfe1f87e2c
 sage-review-completeness-reviewed: 5dec8ebfe1f87e2c
+completed: 2026-12-18
 ---
 
 # Streaming output-degeneration circuit breaker and sibling-safe abort for Pi SDK multiplexing and pi-rpc
@@ -138,3 +139,18 @@ Code inspection of `agents-plugin-tool/internal/wsagent/` identified three concr
      - L1 terminal completion permits one same-session retry; L2 confirmed disposal permits one fresh-reservation retry from the clean pre-attempt boundary. Unconfirmed disposal/admission failure settles without retry, no capacity is released early, and mapper/process replacement cannot reset the retry budget.
      - Instrumented stream cancellation confirms the offending HTTP/SSE stream stops after session abort/dispose while a sibling completes; a close acknowledgement alone is insufficient.
      - Pre-tool / `read-only` turn retries once and succeeds; post-tool turn or second consecutive trip aborts immediately without retry and delivers `degeneration_aborted` mail to parent without 100 KB+ bloat. Assert the conversation/transcript contains only the truncation marker for the failed output, retry model context contains none of its repeated bytes, and the bounded sanitized sample appears only in parent diagnostics. Cover ANSI/control stripping, whitespace collapse, invalid UTF-8 replacement, and multibyte-safe <=128-byte truncation per Decision (5503). Assert L3 follows the existing one-second close deadline, not the immediate pending-cleanup error, using the fake clock.
+
+### Result (00f642ca1d) - 2026-12-18
+
+- Added an 8 KiB streaming detector for text and thinking. Repetition, broken closing tags and the 96 KiB no-progress limit trip the same recovery path. Mapper and independent audit capture replace failed output with `[degeneration_aborted: output truncated]` in live, ring and stored transcripts. Only parent diagnostics receive the sanitized sample of up to 128 bytes.
+- The runner starts a three-second deadline before dispatching abort and requires settlement. A missed deadline closes only the affected virtual child or stops its dedicated process. Only confirmed expiry of the existing one-second virtual close triggers a slot drain. Tests exercise a blocked write, early acknowledgement, pending cleanup, late tools, retained capacity and healthy sibling completion.
+- One pre-tool retry requires verified SDK checkpoint restoration, unchanged input and current ownership. L1 reuses the settled session. L2 requires confirmed disposal and fresh admission. Retry state survives process replacement. Private silent workers can restore on L1 and fail through their private receipt after dedicated teardown because they have no persistent session.
+- T0. Legacy holder stops keep their existing semantics. The new client checks the shard feature before requesting disposal evidence (`internal/wsholdergo/client.go:400-421`, `server_transport.go:422,612`). Missing SDK checkpoint evidence suppresses retry (`scripts/pi-sdk-poc/rpc-session.mjs:145-169`, `internal/wsagent/pirpc_degeneration_process.go:67-83,135-149`). No MCP or persisted schema changes.
+
+#### Verification
+
+- Rebuilt the Pi SDK bundle. Offline `node scripts/pi-sdk-poc/verify.mjs` passed on Node 25.9.0 and Electron 45.3.2. The loopback provider observed SSE and socket close, an unaffected sibling and clean retry context with earlier history for L1 and L2 across text and thinking. `python3 scripts/generate-package-assets.py --check` and `git diff --check` passed.
+- `GOOS=windows go vet ./...`, `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`, `TestJSTestwaitRatchet`, holder/shard package race tests and five `GOMAXPROCS=2` race repetitions of `Degeneration|ShardDisposal` passed.
+- `go test -race -count=1 -parallel 4 -timeout 30m ./internal/wsagent/...` passed at `1576398a07` after correcting the harness-name guard. Both full runs at `00f642ca1d` failed solely in unrelated fixtures when macOS Git subprocesses crashed during `rev-parse`. The first three fixtures passed in isolation and in the second run. The second run's only failure, `TestInboxChangedWakesParkedChildAndRacesWithMaybePark`, passed in isolation with `-race -parallel 1 -count=3` using Command Line Tools Git. No data races were reported. Three failed full runs including the initial guard run emitted two expected capped-audit warnings each (six total).
+- At `00f642ca1d`, `go test -race -count=1 -parallel 1 -timeout 20m -run '(?i)Degeneration|ShardDisposal|PiRPC|PiShard|PiSDK|^TestPi|Holder|Runner|Mapper|Audit' ./internal/wsagent/...` passed (226.708 s, zero warnings). The parallel selection had hit a Git subprocess crash in `TestShardWorkerHolderMatchesTokenAndIdentity`, which also passed three isolated race repetitions.
+- Full correctness, fit, test and performance review covered `c64aacd339..1576398a07` and the repair range `1576398a07..00f642ca1d`. The sole Important finding concerned the silent router missing the trip. The actor integration and regression tests in `810ea92b33` and `00f642ca1d` closed it. No Critical or Important findings remain. Five minor fit notes concern timer injection, marker lookahead, dialog handling, unused constants and guarded duplicate trip dispatch.

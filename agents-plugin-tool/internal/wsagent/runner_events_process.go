@@ -20,6 +20,9 @@ func (c *conv) processExitedWithoutRecovery() {
 	if c.retiredSummaryPending() {
 		return
 	}
+	if c.degenerationProcessExit() {
+		return
+	}
 	c.escalationProcessEnded()
 	c.cancelSummaryRotation()
 	if c.turn && c.compactCommand {
@@ -178,8 +181,18 @@ func (c *conv) dropFailedRejoinLeadQueuedCompaction(persistClear bool) bool {
 // processEnded settles what ends with a process: its turn, its waiting
 // prompts, and what it last reported.
 func (c *conv) processEnded() {
+	degenerationEnded := false
+	if d := c.degeneration; d != nil {
+		diagnostic := piDegenerationDiagnostic(d.trip)
+		c.resetDegenerationForNewTurn()
+		c.degenerationMailDiagnostic = diagnostic
+		degenerationEnded = true
+	}
 	c.clearReplayTurn()
 	failure := c.modelWaitBackoffFailure
+	if degenerationEnded {
+		failure = degenerationAbortedError
+	}
 	if c.modelWaitCancelling || c.modelWaitFailErr != "" {
 		failure = c.modelWaitFailure
 	}
@@ -219,7 +232,11 @@ func (c *conv) processEnded() {
 		// parent ended it), and the daemon's exit leaves it to the next
 		// daemon (interrupted).
 		if !c.closed && !c.quitting && !internal && c.rec.DurableTurn == nil && (c.rec.Parent == nil || c.rec.TurnOpen) {
-			c.settleOrRetry(TurnFailed, c.lastError(), c.turnMark)
+			turnErr := c.lastError()
+			if degenerationEnded {
+				turnErr = degenerationAbortedError
+			}
+			c.settleOrRetry(TurnFailed, turnErr, c.turnMark)
 		}
 		if internal && c.pendingSettlement == nil {
 			c.reply = ""
@@ -497,6 +514,13 @@ func (c *conv) letGo() {
 		// fenced without retrying or flushing the still-open in-memory record.
 		return
 	}
+	if d := c.degeneration; d != nil {
+		d.cancelled = true
+		d.stopTimer()
+		if d.cancel != nil {
+			d.cancel()
+		}
+	}
 	// Held child mail stays in the mailbox for the next daemon.
 	c.stopMailDebounce()
 	if c.pendingSettlement == nil {
@@ -622,7 +646,7 @@ func (c *conv) finishLine() {
 // idleNow reports whether the idle timer may stop the process. Read child
 // state here too: a spawn notification may still be queued when the timer fires.
 func (c *conv) idleNow() bool {
-	if c.boardRoute.Load() != nil || c.pendingSettlement != nil || c.turn || c.replaying || c.bgTasks > 0 || c.bgGraceTimer != nil || c.compacting || c.compactCommand || c.ownsLiveExec() {
+	if c.boardRoute.Load() != nil || c.pendingSettlement != nil || c.turn || c.replaying || c.bgTasks > 0 || c.bgGraceTimer != nil || c.compacting || c.compactCommand || c.ownsLiveExec() || c.degenerationFenced || c.degenerationTeardownActive() {
 		return false
 	}
 	kind := ParentConversation
@@ -726,6 +750,20 @@ func (c *conv) cancelTurn() (bool, error) {
 			c.resetZeroToolHardSteer()
 			c.clearPendingCompactionResume()
 			c.publishCompaction(false)
+		}
+	}
+	if d := c.degeneration; d != nil {
+		d.cancelled = true
+		c.interruptAsked = true
+		if d.phase != degenerationPhaseIdle {
+			c.disarmModelWait()
+			if d.cancel != nil {
+				d.cancel()
+			}
+			if d.phase == degenerationPhaseSend {
+				c.startDegenerationL2(d)
+			}
+			return true, nil // L1/L2 already own abort; restore cannot replay
 		}
 	}
 	if c.modelWaitBackoffC != nil {

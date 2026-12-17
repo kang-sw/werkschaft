@@ -509,6 +509,7 @@ type steerIdentity interface {
 // Event is one item of a process's output. Metadata such as Seq, Replay,
 // ToolBoundary, and FinalUsage accompanies the event it describes.
 type Event struct {
+	degeneration *degenerationTrip
 	// piSelectionChanged invalidates the live session projection only.
 	piSelectionChanged bool
 	piPolicyReply      *pirpcEnvelope

@@ -38,6 +38,10 @@ func childMailBody(res TurnResult) string {
 	if errText := strings.Join(strings.Fields(res.Error), " "); errText != "" {
 		fmt.Fprintf(&b, ": %s", errText)
 	}
+	if diag := strings.TrimSpace(res.diagnostic); diag != "" {
+		b.WriteString("\n\n")
+		b.WriteString(diag)
+	}
 	if strings.TrimSpace(res.Message) != "" {
 		b.WriteString("\n\n")
 		b.WriteString(res.Message)

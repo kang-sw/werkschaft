@@ -621,6 +621,9 @@ func webResearchReply(ctx context.Context, proc Process, prompt string, closePro
 			if !ok {
 				return "", io.ErrClosedPipe
 			}
+			if ev.degeneration != nil {
+				return "", errors.New(degenerationAbortedError)
+			}
 			if ev.Live != nil && ev.Live.Kind == wslive.KindReply {
 				if text := strings.TrimSpace(ev.Live.Text); text != "" {
 					if ev.Live.Final {
