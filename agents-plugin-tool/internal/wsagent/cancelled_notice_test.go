@@ -29,8 +29,12 @@ func TestCancelledNoticeWatermark(t *testing.T) {
 	wp.events <- Event{SteerAnswer: &SteerAnswer{}}
 	wp.events <- Event{UserTaken: steered[0]}
 	wstestutil.Wait(t, "child settled idle", func() (bool, string) {
-		rec := h.record(gc.ID)
-		return h.state(gc.ID).Status == StatusIdle && !rec.TurnOpen, fmt.Sprintf("state=%+v rec=%+v", h.state(gc.ID), rec)
+		rec, err := readRecord(c.dir)
+		if err != nil {
+			return false, err.Error()
+		}
+		state := h.state(gc.ID)
+		return state.Status == StatusIdle && !rec.TurnOpen, fmt.Sprintf("status=%s open=%v", state.Status, rec.TurnOpen)
 	})
 
 	notices := func() []capturedChildMail {
