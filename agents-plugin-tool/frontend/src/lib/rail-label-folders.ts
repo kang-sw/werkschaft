@@ -125,6 +125,33 @@ export function labelFolderDisclosure(store: DisclosureStore, groupKey: string) 
   };
 }
 
+/** Stored ownership is distinct from both the projected order and the visible parent. */
+export type LabelSource = LabelRow & (
+  | { kind: "top" }
+  | { kind: "child"; parentRid: string }
+  | { kind: "restore"; storedChild: boolean }
+);
+
+export type LabelTarget =
+  | { kind: "row"; rid: string; after: boolean; reorderOnly?: boolean }
+  | { kind: "folder"; path: string; after?: boolean; reorderOnly?: boolean }
+  | { kind: "header" | "background" }
+  | { kind: "root"; beforeRid?: string; afterRid?: string };
+
+export type LabelViolation = "empty-segment" | "padded-segment" | "too-long" | "quote" | "child-slash" | "malformed";
+export type PlacementRefusal = "missing-source" | "not-detached" | "root-position-required" |
+  "hidden-target" | "missing-folder" | "missing-reference" | "unrepresentable" | "edge" | "folder-path" | "label";
+
+/** The gesture retains only this effect. Never derive the write from the preview text or the DOM. */
+export interface LabelEffect {
+  source: LabelSource;
+  destination: LabelTarget["kind"];
+  destinationPath: string;
+  /** Exact candidate, including on validation failure. Empty means the stored label is cleared. */
+  label: string;
+  op: LabelLayoutOp | null;
+}
+
 export type PlacementTarget =
   | { kind: "row"; rid: string; after: boolean }
   | { kind: "folder"; path: string; after: boolean }
