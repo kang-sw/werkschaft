@@ -131,7 +131,7 @@ func newStreamProcess(mapper lineMapper, proto lineProtocol) *streamProcess {
 // Ephemeral launches skip holder and audit capture unconditionally.
 func startChild(spec StartSpec, cmd *exec.Cmd, mapper lineMapper, proto lineProtocol) (*streamProcess, error) {
 	p := newStreamProcess(mapper, proto)
-	if spec.Ephemeral {
+	if spec.Ephemeral || spec.silentReport {
 		if err := p.startEphemeralExec(cmd); err != nil {
 			return nil, err
 		}

@@ -18,7 +18,7 @@ type ScriptPart struct {
 
 const globalDockingModule = "global-docking-classic.mjs"
 
-var dashboardMentionScriptFiles = []string{"mention.js", "companion-remote-toggle.mjs", macWordNavModule, voiceChunkerModule, "capsules.js", "md-parser.js", "md-editor.js", "ws-input.js", bundleBadgeModule, tierPinsModule, sessionHireModelModule, cronCapsuleModelModule, "dashboard-compact-composer.js"}
+var dashboardMentionScriptFiles = []string{"mention.js", "companion-remote-toggle.mjs", macWordNavModule, voiceChunkerModule, "capsules.js", "md-parser.js", "md-editor.js", "ws-input.js", bundleBadgeModule, tierPinsModule, sessionHireModelModule, cronCapsuleModelModule, routerStackModule, "dashboard-compact-composer.js"}
 var dashboardOverviewScriptFiles = []string{overviewAgentsModule, hudExecBadgesModule, execHudModelModule, hudCardModule, "overview.js"}
 var dashboardWebScriptFiles = []string{"webcard-native.js", "webcard.js"}
 var dashboardCardsLeadScriptFiles = []string{cardScrollStoreModule, globalDockingModule, "gallery.js", "gal-rail-preview.js", "dashboard-weather-feed.js", "dashboard-shader-pack-feed.js", "gal-launch-weather.js", "gal-launch.js"}

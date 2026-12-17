@@ -288,6 +288,23 @@
   }
 
   var sseOn = true;
+  var routerStack = null;
+  if (window.WsRouterStack && $("erouter-dock")) {
+    var mountRouterStack = function () {
+      routerStack = window.WsRouterStack.mount({
+        rid: rid, hidden: pageHidden, t: wsT, warn: noteWarn,
+        pin: ConvoScroll.queuePin,
+        prefill: function (prefix) {
+          if (!draftLoaded || draftDetached || cmdSel || !liveMode) return false;
+          editText(0, 0, prefix + (ctext.value ? "\n" : ""));
+          return true;
+        }
+      });
+    };
+    onSessionReset(function () { routerStack?.dispose(); routerStack = null; });
+    onSessionBoot(mountRouterStack);
+    mountRouterStack();
+  }
   function connected(on) {
     sseOn = on;
     // A drop may be a daemon replaced underneath: the permission support
@@ -610,6 +627,7 @@
   }
   function markAssetsSkewed() {
     assetsSkewed = true;
+    if (window.WsRouterStack) routerStack?.reset();
     if (typeof pendingRegions !== "undefined" && pendingRegions) pendingRegions.clear();
     if (typeof pendingRegionFrame !== "undefined") pendingRegionFrame++;
     if (typeof pendingRegionScheduled !== "undefined") pendingRegionScheduled = false;
@@ -967,7 +985,7 @@
           retry(connect, delay);
         }
       },
-      events: { assets: onAssets, "openai-consent": onOpenAIConsent, "account-changed": onAccountChanged, "ephemeral-calls": onEphemeralCalls, locks: onLocks, "user-alert": onUserAlertEvent, "user-alert-dismiss": onUserAlertDismissEvent, "user-alert-update": onUserAlertCommandUpdate, "user-alarms": onUserAlarms, "alert-history": onAlertHistory, "daemon-confirm-request": onDaemonConfirmRequest, "daemon-confirm-clear": onDaemonConfirmClear, "daemon-grant-state": onDaemonGrantState, "daemon-bridge-request": onDaemonBridgeRequest, "daemon-guide-monitor": onDaemonGuideMonitor, companion: onCompanion, "companion-focus": onCompanionFocus, "companion-command": onCompanionCommand, "companion-phone": onCompanionPhone, "companion-brain-state": onCompanionBrainState, "companion-brain-unread": onCompanionBrainUnread, memos: onMemos, "global-panels": onGlobalPanels, "conv-reveal": onConvReveal, "wb-items": onWbItems, "board-audit": onBoardAudit, region: onRegion, resumed: onResumed, "board-topics": onBoardTopics, "board-json-snapshot": function (ev) { onBoardJSON(ev, true); }, "board-json-delta": function (ev) { onBoardJSON(ev, false); }, "rail-rows": onRailRows, "tree-rows": onTreeRows, "entry-rows": onEntryRows, "panel-rows": onPanelRows, tracker: onTracker, usercmd: onUsercmd, execjobs: onExecJobs, cron: onCron, gone: onGone }
+      events: { assets: onAssets, "openai-consent": onOpenAIConsent, "account-changed": onAccountChanged, "ephemeral-calls": onEphemeralCalls, locks: onLocks, "user-alert": onUserAlertEvent, "user-alert-dismiss": onUserAlertDismissEvent, "user-alert-update": onUserAlertCommandUpdate, "user-alarms": onUserAlarms, "alert-history": onAlertHistory, "daemon-confirm-request": onDaemonConfirmRequest, "daemon-confirm-clear": onDaemonConfirmClear, "daemon-grant-state": onDaemonGrantState, "daemon-bridge-request": onDaemonBridgeRequest, "daemon-guide-monitor": onDaemonGuideMonitor, companion: onCompanion, "companion-focus": onCompanionFocus, "companion-command": onCompanionCommand, "companion-phone": onCompanionPhone, "companion-brain-state": onCompanionBrainState, "companion-brain-unread": onCompanionBrainUnread, memos: onMemos, "global-panels": onGlobalPanels, "conv-reveal": onConvReveal, "wb-items": onWbItems, "board-audit": onBoardAudit, region: onRegion, resumed: onResumed, "board-topics": onBoardTopics, "board-json-snapshot": function (ev) { onBoardJSON(ev, true); }, "board-json-delta": function (ev) { onBoardJSON(ev, false); }, "rail-rows": onRailRows, "tree-rows": onTreeRows, "entry-rows": onEntryRows, "panel-rows": onPanelRows, tracker: onTracker, usercmd: onUsercmd, execjobs: onExecJobs, cron: onCron, router: onRouter, gone: onGone }
     });
     mainStream = st;
     function onOpenAIConsent(event) {
@@ -1096,6 +1114,7 @@
         if (ev.html !== mode) modeChanged(ev.html);
         modeHash = ev.hash;
         liveMode = ev.html === "live";
+        if (!liveMode && window.WsRouterStack) routerStack?.reset();
         syncBadge();
         mainRetryAttempt = 0;
         return;
@@ -1264,6 +1283,9 @@
       if (!rid) return;
       if (typeof cronWake === "function") cronWake(ev && typeof ev.rev === "string" ? ev.rev : "");
     }
+    function onRouter(ev) {
+      if (current() && !assetsSkewed && liveMode) routerStack?.wake(ev && ev.rev);
+    }
     // A frame the shell hides reads the tracker once it shows (shShown).
     function onTracker(ev) {
       if (!ev || typeof ev.rev !== "number") return;
@@ -1284,6 +1306,7 @@
     // failures keep retrying at that cadence until absence is confirmed or
     // the stream can reopen with the hashes held then.
     function onGone() {
+      if (current()) routerStack?.reset();
       railNoteDisconnect();
       st.close();
       if (framed && rid) companionStream(false);

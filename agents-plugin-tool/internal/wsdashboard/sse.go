@@ -44,8 +44,9 @@ import (
 // Such a stream likewise sends "event: cron" with data {"rev": "<opaque>"}
 // when the lead's scheduled prompts' revision (cronRev) differs from what it
 // last sent, and once on connect; the schedules themselves are read from the
-// localhost-only cron route, never carried on a stream. Every stream first
-// sends "event: assets" with data {"id"}: the identity of the page assets
+// localhost-only cron route, never carried on a stream. The local "router"
+// event follows the same pattern, including a change of open generation.
+// Every stream first sends "event: assets" with data {"id"}: the page assets
 // the daemon serves now (assetID), which a page compares with the one it was
 // rendered with, so a tab opened before a daemon replacement learns on
 // reconnect that it runs other assets than the daemon serves.
@@ -100,6 +101,8 @@ type broker struct {
 // subscription is one stream's wake channel and the tokens it hears.
 type subscription struct {
 	ch chan struct{}
+	// router is the local session stream's private history subscription.
+	router string
 	// notified is the sequence of its last notification (including one
 	// already pending). A subscriber joining an open wake window must hear
 	// its first subsequent change immediately, not wait for its trailing edge.
@@ -683,11 +686,18 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 		sentUserRev := ""
 		// sentCronRev is the same for the lead's scheduled prompts (cronRev).
 		sentCronRev := ""
+		var sentRouterGen string
+		var sentRouterRev uint64
 		sentAlarmRev := int64(0)
 		// sentAccountRev tracks account/slot mutations; initialized to the
 		// current revision so connect sends no unsolicited event.
 		sentAccountRev := d.accountRev.Load()
 		localStream := localViewer(r)
+		if localStream && src.key.replyID != "" {
+			d.broker.mu.Lock()
+			sub.router = src.key.replyID
+			d.broker.mu.Unlock()
+		}
 		// Capture the current memos hub wake before writing initial events so a
 		// concurrent mutation published right after connect headers flush is not missed.
 		var memoWake <-chan struct{}
@@ -999,6 +1009,14 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 				}
 			}
 			if localStream && src.key.replyID != "" {
+				if gen, rev := d.routerRevision(src.key.replyID, pr.view); gen != sentRouterGen || rev != sentRouterRev {
+					payload, _ := json.Marshal(map[string]string{"rev": fmt.Sprintf("%s-%d", gen, rev)})
+					if sink.event("router", payload) != nil {
+						return false
+					}
+					sentRouterGen, sentRouterRev = gen, rev
+					sent = true
+				}
 				if rev := d.userAlarmRev(src.key.replyID); rev != sentAlarmRev {
 					if sink.event("user-alarms", fmt.Appendf(nil, `{"rev":%d}`, rev)) != nil {
 						return false

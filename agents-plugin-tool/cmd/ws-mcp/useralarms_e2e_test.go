@@ -493,7 +493,7 @@ func TestUserAlarmE2EBatchingAndInflightCancellation(t *testing.T) {
 	if err := json.Unmarshal([]byte(req.Prompt), &prompt); err != nil {
 		t.Fatal(err)
 	}
-	if len(prompt.Alarms) != 4 || !strings.Contains(prompt.Board, "Waiting for evidence") || len(prompt.Transcript) == 0 || req.Acquire.Mode != wsagent.PureOneShot || req.Attribution.Role != "alarm-watcher" || req.Attribution.Tier != "small" || !json.Valid(req.ResponseSchema) {
+	if len(prompt.Alarms) != 4 || !strings.Contains(prompt.Board, "Waiting for evidence") || len(prompt.Transcript) == 0 || req.Acquire.Mode != wsagent.PureOneShot || req.Acquire.Model != "haiku" || req.Acquire.Effort != "low" || req.Attribution.Role != "alarm-watcher" || req.Attribution.Tier != "tiny" || !json.Valid(req.ResponseSchema) {
 		t.Fatalf("Stage1 request=%+v prompt=%+v", req, prompt)
 	}
 	f.send("lead becomes busy")

@@ -182,6 +182,9 @@ func (r *Runner) attachMCP(id, token string, env map[string]string, cwd string, 
 			}
 			t.hello = mcpHello(harnessEnv, t.env, t.cwd, pid, version)
 			t.hello.Harness = harness
+			if c := r.convs[id]; c != nil {
+				t.hello.RouterExplore = c.silent != nil
+			}
 			close(t.ready)
 		},
 	}

@@ -32,6 +32,7 @@ func builtinConfigDefaults() map[string]string {
 		wsconfig.ItemAgentQuotaContinuation:               "off",
 		wsconfig.ItemAgentTierRoutingExpose:               "off",
 		wsconfig.ItemAgentRejectBareSpawnTier:             "false",
+		wsconfig.ItemAgentUserMessagePreRouter:            userMessagePreRouterKey.Default,
 		wsconfig.ItemAgentTierRoutingDynamic:              tierRoutingDynamicKey.Default,
 		wsconfig.ItemWorkflowProfile:                      "direct",
 		wsconfig.ItemSageReview:                           "auto",

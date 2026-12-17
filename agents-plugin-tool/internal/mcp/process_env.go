@@ -214,6 +214,8 @@ type ServerOptions struct {
 	// launcher connection. Only it attributes hosted exec jobs: a supplied
 	// session_key grants a root, never ownership.
 	Conversation string
+	// RouterExplore is a deny-only launch fact supplied by the daemon.
+	RouterExplore bool
 	// FileWrites is the bound session's filesystem context and durable
 	// intent recorder. A launcher hello never supplies it.
 	FileWrites       *FileWriteSession
@@ -424,6 +426,16 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 		if reader, ok := opts.Agents.(AgentRecordReader); ok {
 			s.recordReader = reader
 		}
+	}
+	workerKey := s.getenv(wsagent.EnvAgentSessionKey)
+	s.routerExplore = opts.RouterExplore || wsagent.IsRouterExploreKey(workerKey) || s.isRouterExplore(s.conversation)
+	if opts.RouterExplore {
+		s.routerBoard = s.sessions.boards.routerWorker(workerKey)
+	}
+	if s.routerExplore && !opts.RouterExplore {
+		// A launch projection can name the conversation. Keep its restrictions,
+		// but only a token-resolved hello can authenticate the private caller.
+		s.conversation = ""
 	}
 	s.directCall = opts.DirectCall
 	s.directStdio = opts.DirectStdio

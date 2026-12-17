@@ -306,7 +306,7 @@ func (c *conv) snapshotBlockersLocked(prior *migrationTurnSnap, transition bool)
 		turn = turn || prior.changedLocked(c)
 		compacting = compacting || prior.compactionChangedLocked(c)
 	}
-	return snapshotBlockers(turn, compacting, c.holding,
+	return snapshotBlockers(turn, compacting, c.holding || c.boardRoute.Load() != nil,
 		transition || c.starting || c.replaying || c.spawning || c.expiring || c.quitting)
 }
 

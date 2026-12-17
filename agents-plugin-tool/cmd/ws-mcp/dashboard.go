@@ -584,6 +584,7 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 		},
 	)
 	defer stopReadyBarrier()
+	agents.SetUserRouter(ephemeralPool, daemon.RouterChanged)
 	bindArchiveRunner(agents, daemon, dir)
 	hashPhase.Log(logw, "dashboard", "executableHash")
 	// Open the store now, so the start's import of the legacy files (and a

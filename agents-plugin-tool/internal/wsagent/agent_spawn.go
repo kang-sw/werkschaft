@@ -39,6 +39,9 @@ func (r *Runner) agentSpawn(caller AgentCaller, req AgentSpawnRequest, playbook 
 		tool = AgentSpawnPlaybookTool
 	}
 	webResearch := playbook != nil && isWebResearchPlaybook(playbook.ref)
+	if r.IsRouterExplore(caller.Parent.ReplyID) {
+		return AgentSpawnResult{}, errClosed
+	}
 	if strings.TrimSpace(req.Prompt) == "" {
 		return AgentSpawnResult{}, badRequest("%s: prompt is required", tool)
 	}

@@ -59,6 +59,9 @@ func (r *Runner) admitChildMail(rec Record, parent ParentRef, text, key string) 
 	if r == nil {
 		return errors.New("runner is nil")
 	}
+	if rec.silent != nil || r.IsRouterExplore(rec.ReplyID) || r.IsRouterExplore(parent.ReplyID) {
+		return errClosed
+	}
 	if parent.ReplyID == "" {
 		err := errors.New("empty parent reply-id")
 		if r.opts.Log != nil {
@@ -139,6 +142,9 @@ func (r *Runner) admitChildMail(rec Record, parent ParentRef, text, key string) 
 // postParentNotice enqueues a non-replyable system notice at parent's reply-id
 // via Options.ChildMail, then wakes the mailbox and flushes any resident parent.
 func (r *Runner) postParentNotice(parent ParentRef, text string) error {
+	if r != nil && r.IsRouterExplore(parent.ReplyID) {
+		return errClosed
+	}
 	if parent.ReplyID == "" {
 		err := errors.New("empty parent reply-id")
 		if r != nil && r.opts.Log != nil {

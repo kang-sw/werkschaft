@@ -221,6 +221,9 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	var releaseDirectParent func()
 	var claimParent func()
 	if spawn != nil && spawn.Parent != nil && spawn.claimWidth == nil {
+		if r.IsRouterExplore(spawn.Parent.ReplyID) {
+			return State{}, errClosed
+		}
 		claim, release, err := r.reserveParentSpawn(*spawn.Parent)
 		if err != nil {
 			return State{}, err
@@ -258,6 +261,9 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	spawnerBackend := ""
 	if spawn != nil {
 		spawnerBackend = spawn.spawnerBackend
+		if spawn.silent != nil && spawn.silent.backend != rp.Definition.Backend {
+			return State{}, badRequest("explore worker profile backend changed")
+		}
 	}
 	directWork := lead != nil && lead.CompanionRole == companionRoleWork && lead.CompanionWorkDirect
 	if lead != nil {
@@ -376,6 +382,19 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		}
 		if key, err = r.opts.LeadKeys.MintLead(root); err != nil {
 			return State{}, fmt.Errorf("mint the lead session key: %w", err)
+		}
+	} else if spawn != nil && spawn.silent != nil {
+		// A silent worker never owns a recoverable key, even during launch.
+		secret := newMCPToken()
+		if secret == "" {
+			return State{}, errors.New("could not generate private exploration credentials")
+		}
+		key = routerKeyPrefix + secret
+		if route := spawn.silent.board; route != nil {
+			if err := route.execution.Bind(key); err != nil {
+				return State{}, errors.New("could not bind private whiteboard executor")
+			}
+			route.bound.Store(true)
 		}
 	} else {
 		if spawn != nil && spawn.inlinePlaybook != nil {
@@ -525,7 +544,9 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		}()
 	}
 	dir := wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID)
-	if stage == nil {
+	if rec.silent != nil {
+		dir = rec.silent.dir
+	} else if stage == nil {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return State{}, err
 		}
@@ -555,7 +576,7 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 			rec.selectPermissionMode(mode)
 		}
 	}
-	if spawn != nil && spawn.PermissionLevel != "" {
+	if spawn != nil && spawn.PermissionLevel != "" && spawn.silent == nil {
 		writer := r.writeGenericPermissionSelection
 		if spawn.delegatedAuthority {
 			writer = r.writeDelegatedPermissionSelection
@@ -656,6 +677,13 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	}
 	releaseDurableCreation()
 	unlockBound()
+	if c.silent != nil {
+		if r.resident(c.id) != c {
+			return State{}, errClosed
+		}
+		c.signalInbox()
+		return c.state(), nil
+	}
 	if spawn != nil {
 		return r.spawned(c, spawn.Prompt, spawn.owned)
 	}
@@ -799,7 +827,7 @@ func (c *conv) startBackend(spec StartSpec) (Process, error) {
 		(c.r.durableProcess(c.rec.Backend) || spec.Holder != nil && spec.Holder.id != "") {
 		spec.restoredUsage = c.live.st.Snapshot(c.live.now().UnixMilli()).Usage
 	}
-	if sink := c.r.opts.AuditSink; sink != nil {
+	if sink := c.r.opts.AuditSink; sink != nil && !spec.silentReport {
 		class := wsaudit.SessionHostedChild
 		if spec.Lead != nil {
 			class = wsaudit.SessionHostedLead

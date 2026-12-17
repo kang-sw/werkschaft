@@ -30,6 +30,7 @@ var boardIntentKey = regexp.MustCompile(`^[A-Za-z0-9_-]{1,48}$`)
 type boardExecution struct {
 	id, boardKey string
 	json         bool
+	route        *boardRouteExecution
 	mu           sync.Mutex
 	childKey     string
 	sealed       bool
@@ -83,6 +84,9 @@ func (b *WhiteboardStores) reserveExecution(p *boardExecution) error {
 // Sealing ends warning suppression before checkpoint or mail retries.
 // Clearing the pointer also fences a late cancellation of an older call.
 func (p *boardExecution) sealLocked() {
+	if p.route != nil && !p.sealed {
+		p.route.unbind()
+	}
 	p.sealed = true
 	p.warning.Finish()
 	p.warning, p.inputs, p.answerTimes = nil, nil, nil

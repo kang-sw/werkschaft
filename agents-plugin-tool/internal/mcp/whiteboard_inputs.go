@@ -203,7 +203,13 @@ func (s *Server) stampInputs(key string, update *boardIntentUpdate, seq int, act
 	}
 	var answerTimes map[int]int64
 	if snapshot != nil {
-		answerTimes = snapshot.credit(active, used, floor, fresh[0])
+		routed := update != nil && update.execution.route != nil
+		answerTimes = snapshot.credit(active || routed, used, floor, fresh[0])
+		if routed {
+			// This input is owned before any Lead delivery. Credit it even on
+			// a new board, then fence the later forwarded copy by its ID.
+			fresh[0].InputsFloor = max(floor, snapshot.floor)
+		}
 		if update != nil {
 			// Promote these times only if this entry actually commits.
 			update.answerTimes = answerTimes

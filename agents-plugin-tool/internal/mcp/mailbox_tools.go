@@ -199,6 +199,11 @@ func (s *Server) deliverMailboxCopyWithDedupe(sessionKey string, entry sessionEn
 }
 
 func (s *Server) enqueueMailboxCopy(sessionKey string, entry sessionEntry, sender mailboxSendIdentity, addr wsmailbox.Address, targetPath, content, now string, deliveredTargets map[string]mailboxDelivery, route mailboxRoute) (mailboxDelivery, error) {
+	// Check each resolved copy, including named queues and redirects, before
+	// taking the store mutex or publishing a return address.
+	if s.isRouterExplore(route.source) || route.final != route.source && s.isRouterExplore(route.final) {
+		return mailboxDelivery{}, errors.New("read-only exploration workers do not accept mail")
+	}
 	// A redirected slug leaves its original scope. Recompute sender stamps,
 	// contact, and history for the actual reply queue on every attempt.
 	slug := addr.Name

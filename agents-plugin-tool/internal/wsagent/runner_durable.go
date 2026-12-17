@@ -83,7 +83,7 @@ func (r *Runner) openDurableAgentRecords() (map[string]Record, bool) {
 func (r *Runner) persistAgentRecord(dir string, rec Record) error {
 	// Creation, slot reconciliation, shutdown, and both close paths
 	// converge here. Only explicit publication may lift this fence.
-	if rec.cloneStaged {
+	if rec.cloneStaged || rec.silent != nil {
 		return nil
 	}
 	defer r.forgetColdApprovalParent(rec.ReplyID)
@@ -186,6 +186,9 @@ func projectionDigest(rec Record) [sha256.Size]byte {
 // only after it commits. Without a bound metadata store there is no
 // transaction spanning both tables, so the move is refused.
 func (r *Runner) transferAgentRecord(dir string, rec Record) error {
+	if rec.silent != nil {
+		return errClosed
+	}
 	if rec.cloneStaged {
 		return conflict("clone publication is pending")
 	}

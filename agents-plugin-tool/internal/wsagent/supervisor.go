@@ -304,7 +304,7 @@ func (c *conv) superviseCandidate(now time.Time) (Record, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	turn := c.rec.TurnStartedAt
-	if c.closed || !c.turn || c.rec.Parent == nil || c.rec.Lead || turn == 0 || c.sup.inFlight {
+	if c.silent != nil || c.closed || !c.turn || c.rec.Parent == nil || c.rec.Lead || turn == 0 || c.sup.inFlight {
 		return Record{}, false
 	}
 	if now.Sub(time.UnixMilli(turn)) <= supervisorTurnThreshold {

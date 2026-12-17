@@ -41,6 +41,9 @@ type pendingDelivery struct {
 // is refused now, the message still queues, it stays asleep, and the
 // sender gets one notice (Options.WakeRefused).
 func (r *Runner) Deliver(id string, d Delivery) (State, error) {
+	if d.From != "" && r.IsRouterExplore(d.From) {
+		return State{}, errClosed
+	}
 	target, err := r.open(id)
 	if err != nil {
 		return State{}, err

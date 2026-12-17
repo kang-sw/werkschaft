@@ -85,7 +85,7 @@ func (r *Runner) SetEndpoint(baseURL string) {
 // conversation opened through POST /agents has neither.
 // Retained name check: legacy Pi history and wire tool names (TestRetiredPiListUsesCallerOwnership).
 func mayHoldToken(rec Record, def Profile) bool {
-	if rec.Lead || rec.Parent == nil || rec.Tier == "" {
+	if rec.silent != nil || rec.Lead || rec.Parent == nil || rec.Tier == "" {
 		return false
 	}
 	for _, name := range def.WSTools {
@@ -443,6 +443,8 @@ type steeredReport struct {
 	Mark uint64 `json:"-"`
 	// All marked steers awaiting late receipts share one published result.
 	origin *steerOrigin
+	// In-memory only, exactly the passive versions carried in Text.
+	passive *passiveReservation
 	// Clean is the steered text without transient model-only directives (such
 	// as whiteboard-only or ambient directives), so a requeued steer never
 	// leaks stale directives into a later turn. Empty when Text has none.
@@ -726,6 +728,7 @@ func (c *conv) steerTakenIdentity(text string, id steerIdentity, quiet bool) {
 			if c.rec.BoardSidecarEnabled {
 				ids, _ = boardUserInputs(s.Queued)
 			}
+			c.passive.acceptSteer(s.passive)
 			c.recordSteerReceipt(s, mark, ids)
 			if s.AmbientID != "" {
 				c.compactionAmbientSteerAccepted(s.AmbientID)
@@ -985,6 +988,9 @@ func (r *Runner) wait(ctx context.Context, id string, timeout time.Duration, _ b
 	r.mu.Lock()
 	c, open := r.convs[id]
 	r.mu.Unlock()
+	if open && c.silent != nil {
+		return TurnResult{}, errClosed
+	}
 	rec, closed := r.loadClosedRecord(id)
 	switch {
 	case closed:

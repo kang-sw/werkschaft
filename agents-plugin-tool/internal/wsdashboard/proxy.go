@@ -85,6 +85,9 @@ type ProxyHello struct {
 	// session the daemon started. It is never decoded from a launcher's
 	// hello, so a client cannot name one.
 	Conversation string `json:"-"`
+	// RouterExplore pins the restrictive profile to a resolved token even
+	// when the worker exits before the HTTP server accepts its first call.
+	RouterExplore bool `json:"-"`
 	// ExecCutover is that conversation's harness when its current process
 	// launched under the exec cutover (native shell tools removed in favour
 	// of the ws exec tools); set with Conversation and never decoded.

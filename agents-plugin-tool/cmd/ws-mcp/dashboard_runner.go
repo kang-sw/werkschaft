@@ -103,7 +103,12 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		mail.WithRemote(companion.remote, companion.remote)
 		wakeRefused, undeliverable, released = companion.remote.wakeRefused(), companion.remote.undeliverable(), companion.remote.checkoutReleased()
 	}
+	var boardRouter wsagent.BoardRouter
+	if boards != nil {
+		boardRouter = boards
+	}
 	runner = wsagent.NewRunner(wsagent.Options{
+		BoardRouter: boardRouter,
 		HarnessInstructions: func(backend, model string) (wsagent.HarnessInstructionParts, error) {
 			value, err := wsconfig.GlobalHarnessInstructions(wsconfig.Options{}, backend)
 			harness, exactModel := value.Effective(model)

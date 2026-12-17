@@ -500,6 +500,9 @@ func claudeArgs(spec StartSpec) ([]string, error) {
 		args[slices.Index(args, "--permission-mode")+1] = "auto"
 		args = append(args, "--permission-prompt-tool", "stdio")
 	}
+	if spec.silentReport {
+		args = append(args, "--no-session-persistence")
+	}
 	for _, dir := range p.PluginPaths(spec.Root) {
 		args = append(args, "--plugin-dir", dir)
 	}

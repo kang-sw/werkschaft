@@ -307,7 +307,7 @@ func (p *codexProcess) threadParams(spec StartSpec) (map[string]any, error) {
 		"cwd":    spec.workDir(),
 		"config": codexThreadConfigWithDisabledMCP(spec, p.ephemeralDisableMCP),
 	}
-	if spec.Ephemeral {
+	if spec.Ephemeral || spec.silentReport {
 		params["ephemeral"] = true
 	}
 	var devInstructions string

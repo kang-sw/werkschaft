@@ -181,7 +181,7 @@ func playbookProfile(p Profile, system string) Profile {
 // narrowed profile preserves isolation without rereading that file. Both
 // board roles use the explorer's native shell, file and plugin restrictions.
 func boardExplorerSpec(spec StartSpec) bool {
-	return boardExplorerPrompt(spec.SystemPrompt) || slices.Equal(spec.Profile.WSTools, BoardExplorerWSTools) ||
+	return spec.silentReport || boardExplorerPrompt(spec.SystemPrompt) || slices.Equal(spec.Profile.WSTools, BoardExplorerWSTools) ||
 		slices.Equal(spec.Profile.WSTools, BoardSidecarWSTools)
 }
 
