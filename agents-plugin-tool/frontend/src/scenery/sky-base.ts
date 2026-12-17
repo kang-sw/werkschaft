@@ -10,7 +10,7 @@ import {SKY_STYLES, SKY_ARCHETYPES, defaultDailySeed, normalizeSeed, hashSeed, r
 import type {RuntimeBlendFrame, WeatherStatePayload, SkyPalette, Vec3, EnvironmentState, SkyEnvironmentFrame, ConcreteSkyArchetypeId, WeatherModeId, SeasonId, TodId, SkyStyleId, SkyArchetypeId, PrecipType} from './types.ts';
 import {saveGL, restoreGL, dropDeletedTextureBindings} from './sky-gl.ts';
 import {createSkyDraw} from './sky-draw.ts';
-import type {SkyOptions, SkyParams, SkyResources, SkySnapshot, SkyTarget, SkyUnit} from './sky-engine-types.ts';
+import type {SkyOptions, SkyParams, SkyResources, SkySnapshot, SkyUnit} from './sky-engine-types.ts';
 import {resolveSkyProfile} from './sky-profile.ts';
 import type {SkyTier} from './sky-profile.ts';
 import {allocatedProfile, createTierBank, deleteUnitTargets, reallocateUnitTargets, warmUpUnit} from './sky-tier.ts';
@@ -551,25 +551,18 @@ function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profil
     const setup = createSkyBakeSetup(gl, {res: bank, compFor});
     let pixels = 0, lastLayer = -1, ms = 0;
     const air = source.makeSnap(0, source.params.quality, 0);
-    const matches = (target: SkyTarget) => matchesAtmosphere(target, air.sunW[1]!, ...air.atmosphere);
-    function prepareAtmosphere() {
+    {
       const start = nowMs();
       // A replacement can use the scratch LUT without changing the displayed sky.
       withSkyBake(gl, bank, () => updateAtmosphere(gl, bank, air, bank !== res && ready));
       ms += nowMs() - start;
     }
-    prepareAtmosphere();
     yield 'sky preview atmosphere';
     for (const unit of bank.units) {
       if (!unit) continue;
       checkBank(bank);
-      // Live bakes can replace either cached atlas between tasks.
-      while (unit.index !== SHADOW_UNIT && !matches(bank.air.view) && !matches(bank.air.staged)) {
-        prepareAtmosphere();
-        yield 'sky preview atmosphere';
-        checkBank(bank);
-      }
       const start = nowMs();
+      // setupUnit's updateAtmosphere(..., true) refreshes a displaced scratch LUT atomically before drawing.
       pixels += withSkyBake(gl, bank, () => {
         setup.bindNoise();
         return warmPreview(unit, source, setup.setupUnit);

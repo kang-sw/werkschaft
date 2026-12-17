@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createSkyBase, createSkyBaseAsync } from './sky-base.ts';
+import { evaluateRuntimeBlend } from './runtime-blend.ts';
 import { BURST_FADE, RISE_SPEED } from './sky-presets.ts';
 import { fakeGL, type GLCall } from './testing/sky-fixture.ts';
 
@@ -124,6 +125,53 @@ test('staged previews publish complete banks and freeze replacement geometry whi
   assert.equal(sky.getDebugInfo().banks![3]!.fade, 0);
   sky.stepBake(BURST_FADE / 2, .65);
   assert.equal(sky.getDebugInfo().banks![3]!.fade, .5);
+  sky.dispose();
+  assert.equal(live.size, 0);
+  assert.equal(gl.getError(), gl.NO_ERROR);
+});
+
+test('tier previews make bounded progress and publish atomically when live dawn frames evict both LUTs', t => {
+  const { gl, calls, live } = fakeGL({ trackTextures: true });
+  const sky = createSkyBase(gl, {});
+  t.after(() => sky.dispose());
+  const displayed = () => {
+    const info = sky.getDebugInfo();
+    return [...info.layerTextures, info.shadowTexture];
+  };
+  const frame = (n: number) => evaluateRuntimeBlend(new Date(2026, 6, 15, 6, 0, 0, 33 * n), 0.033 * n);
+  sky.setRuntimeBlend(frame(0));
+  sky.stepBake(0, 0);
+  const old = displayed();
+  const oldAirViewFbo = calls.find(c => c.name === 'framebufferTexture2D' && c.args[3] === old[2])!.framebuffer!;
+  const steps = sky.tierSteps(2);
+  const marks: string[] = [];
+  let frozenSunY = 0;
+  let unitRefreshes = 0;
+  for (let n = 1; n <= 20; n++) {
+    sky.setRuntimeBlend(frame(n));
+    sky.stepBake(0.033, 0.033 * n);
+    const stepSunY = sky.getSunDirection()[1]!;
+    calls.length = 0;
+    const stage = steps.next();
+    if (stage.done) break;
+    marks.push(stage.value);
+    if (stage.value === 'sky preview atmosphere') frozenSunY = stepSunY;
+    assert.equal(sky.getProfile().tier, 1, stage.value);
+    assert.deepEqual(displayed(), old, stage.value);
+    if (stage.value.startsWith('sky preview unit ') && stage.value !== 'sky preview unit 4') {
+      assert.equal(calls.some(c => c.name === 'drawArrays' && c.framebuffer === oldAirViewFbo), false, stage.value);
+      assert.equal((uploads(calls, 'uSunW')[0]!.args[1] as number[])[1], frozenSunY, stage.value);
+      const sunY = uploads(calls, 'uSunY');
+      if (sunY.length) {
+        unitRefreshes++;
+        assert.equal(sunY[0]!.args[1], frozenSunY, stage.value);
+      }
+    }
+  }
+  assert.deepEqual(marks, [...units.map(i => 'sky tier targets ' + i), ...preview]);
+  assert.ok(unitRefreshes > 0);
+  assert.equal(sky.getProfile().tier, 2);
+  for (const i of units) assert.notEqual(displayed()[i], old[i]);
   sky.dispose();
   assert.equal(live.size, 0);
   assert.equal(gl.getError(), gl.NO_ERROR);
