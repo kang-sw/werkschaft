@@ -1,27 +1,32 @@
 // Pre-attempt conversation checkpoint capture and verified restore for private
 // Pi RPC sessions. Checkpoints are leaf pointers on the SDK session tree, so
 // restoring never rewrites the append-only session file.
+import { isDeepStrictEqual } from "node:util";
+
 export const RESTORE_COMMAND = "ws_restore_checkpoint";
 
 const RESTORE_MARKER_TYPE = "ws.checkpoint.restore";
 const RESTORE_MARKER_VERSION = 1;
 const TOOL_BLOCK_TYPES = new Set(["toolCall", "toolResult", "tool_use", "tool_result"]);
+const ATTEMPT_STOP_REASONS = new Set(["aborted", "error", "stop", "length"]);
 
 function isPlainObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function captureKey(checkpoint) {
-  return checkpoint.sessionId + "\u0000" + (checkpoint.leafId === null ? "" : "id:" + checkpoint.leafId);
+function validCheckpointFields(sessionId, leafId) {
+  return typeof sessionId === "string" && sessionId.length > 0 && sessionId.length <= 1024 &&
+    (leafId === null || (typeof leafId === "string" && leafId.length > 0 && leafId.length <= 1024));
+}
+
+function sameCheckpoint(a, b) {
+  return a.sessionId === b.sessionId && a.leafId === b.leafId;
 }
 
 function captureCheckpoint(sessionManager) {
   const sessionId = sessionManager.getSessionId();
   const leafId = sessionManager.getLeafId();
-  if (typeof sessionId !== "string" || sessionId.length === 0 || sessionId.length > 1024 ||
-      !(leafId === null || (typeof leafId === "string" && leafId.length > 0 && leafId.length <= 1024))) {
-    throw Error("Invalid checkpoint evidence");
-  }
+  if (!validCheckpointFields(sessionId, leafId)) throw Error("Invalid checkpoint evidence");
   return { sessionId, leafId };
 }
 
@@ -32,10 +37,7 @@ function validateCheckpoint(value) {
     throw Error("Invalid checkpoint");
   }
   const { sessionId, leafId } = value;
-  if (typeof sessionId !== "string" || sessionId.length === 0 || sessionId.length > 1024 ||
-      !(leafId === null || (typeof leafId === "string" && leafId.length > 0 && leafId.length <= 1024))) {
-    throw Error("Invalid checkpoint");
-  }
+  if (!validCheckpointFields(sessionId, leafId)) throw Error("Invalid checkpoint");
   return { sessionId, leafId };
 }
 
@@ -70,12 +72,16 @@ function validateAttemptSuffix(suffix) {
       users++;
       if (users > 1) return { ok: false, reason: "Unexpected additional input after checkpoint" };
     } else if (message.role === "assistant") {
-      if (message.stopReason !== "aborted" && message.stopReason !== "error") {
+      if (users === 0) return { ok: false, reason: "Unexpected message after checkpoint" };
+      if (!ATTEMPT_STOP_REASONS.has(message.stopReason)) {
         return { ok: false, reason: "Completed output after checkpoint" };
       }
     } else if (message.role !== "system") {
       return { ok: false, reason: "Unexpected message after checkpoint" };
     }
+  }
+  if (suffix.length > 0 && users !== 1) {
+    return { ok: false, reason: "Missing attempt input after checkpoint" };
   }
   return { ok: true };
 }
@@ -89,8 +95,8 @@ function sameIds(entries, expected) {
 }
 
 export class SessionCheckpoint {
-  pendingPrompts = new Map();
-  captures = new Map();
+  pending = null;
+  candidate = null;
   inputSeq = 0;
 
   constructor(getSession) {
@@ -98,9 +104,12 @@ export class SessionCheckpoint {
   }
 
   // Called before the prompt command reaches Pi's RPC handler. The checkpoint
-  // therefore precedes every entry the attempt can append.
+  // therefore precedes every entry the attempt can append. A new prompt
+  // supersedes any earlier pending acknowledgement or active candidate.
   preparePrompt(command) {
     const seq = ++this.inputSeq;
+    this.pending = null;
+    this.candidate = null;
     let checkpoint = null;
     try {
       const session = this.getSession();
@@ -108,23 +117,25 @@ export class SessionCheckpoint {
     } catch {
       checkpoint = null;
     }
-    this.pendingPrompts.set(command.id, { seq, checkpoint });
+    this.pending = { id: command.id, seq, checkpoint };
   }
 
   noteInput() {
     this.inputSeq++;
+    this.pending = null;
+    this.candidate = null;
   }
 
   observe(event) {
     if (!isPlainObject(event) || event.type !== "response" || event.command !== "prompt") return event;
-    if (!this.pendingPrompts.has(event.id)) return event;
-    const pending = this.pendingPrompts.get(event.id);
-    this.pendingPrompts.delete(event.id);
+    const pending = this.pending;
+    if (!pending || event.id !== pending.id) return event;
+    this.pending = null;
     if (!event.success || !isPlainObject(event.data) || event.data.disposition !== "started" ||
-        !pending.checkpoint) {
+        !pending.checkpoint || pending.seq !== this.inputSeq) {
       return event;
     }
-    this.captures.set(captureKey(pending.checkpoint), { seq: pending.seq });
+    this.candidate = { checkpoint: pending.checkpoint, seq: pending.seq };
     return { ...event, data: { ...event.data, wsCheckpoint: pending.checkpoint } };
   }
 
@@ -146,8 +157,10 @@ export class SessionCheckpoint {
           (Array.isArray(session._deferredSettledActions) && session._deferredSettledActions.length > 0)) {
         return fail("Pi session is busy");
       }
-      const capture = this.captures.get(captureKey(checkpoint));
-      if (capture ? this.inputSeq > capture.seq : this.inputSeq > 0) {
+      const candidate = this.candidate;
+      if (candidate
+        ? this.inputSeq !== candidate.seq || !sameCheckpoint(candidate.checkpoint, checkpoint)
+        : this.inputSeq !== 0) {
         return fail("Unexpected additional input or steer after checkpoint");
       }
       if (typeof session._refreshFinalizedContext !== "function" ||
@@ -222,7 +235,7 @@ export class SessionCheckpoint {
           const projection = sm.buildSessionProjection();
           const messages = session.agent.state.messages;
           if (!Array.isArray(messages) || messages.length !== projection.messages.length ||
-              messages.some((message, index) => message !== projection.messages[index])) {
+              messages.some((message, index) => !isDeepStrictEqual(message, projection.messages[index]))) {
             throw Error("context proof failed");
           }
           if (session.pendingMessageCount !== 0 ||

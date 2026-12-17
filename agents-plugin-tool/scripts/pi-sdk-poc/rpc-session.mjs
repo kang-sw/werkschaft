@@ -166,7 +166,7 @@ export async function bindSession(runtime, channel, control) {
         return channel.send(checkpoint.restore(command, busy));
       }
       if (type === "prompt") checkpoint.preparePrompt(command);
-      else if (type === "steer" || type === "follow_up") checkpoint.noteInput();
+      else if (type === "steer" || type === "follow_up" || type === "new_session") checkpoint.noteInput();
       if (!commands.has(type)) {
         return channel.send({ type: "response", id, success: false, error: "Unsupported RPC command" });
       }
@@ -198,7 +198,8 @@ export async function bindSession(runtime, channel, control) {
       }
       channel.send(type === "get_messages" || type === "compact" ? models.filterUsage(response) : response);
     } catch (error) {
-      channel.send({ ...envelope, success: false, error: error.message });
+      const failure = { ...envelope, success: false, error: error.message };
+      channel.send(type === "prompt" ? checkpoint.observe(failure) : failure);
     }
   };
 }
