@@ -536,9 +536,11 @@ func alignWeeklyResetEndMs(observedResetMs, nowMs int64) (int64, string) {
 }
 
 type tokenMatrixModelAgg struct {
-	catalog wspricing.Catalog
-	totals  tokenMatrixTotals
-	models  map[string]*tokenMatrixModelTotals
+	catalog  wspricing.Catalog
+	totals   tokenMatrixTotals
+	models   map[string]*tokenMatrixModelTotals
+	order    []string
+	residual map[string]wspricing.Tokens
 }
 
 func newTokenMatrixModelAgg(catalogs ...wspricing.Catalog) *tokenMatrixModelAgg {
@@ -546,16 +548,64 @@ func newTokenMatrixModelAgg(catalogs ...wspricing.Catalog) *tokenMatrixModelAgg 
 	if len(catalogs) > 0 {
 		c = catalogs[0]
 	}
-	return &tokenMatrixModelAgg{catalog: c, models: map[string]*tokenMatrixModelTotals{}}
+	return &tokenMatrixModelAgg{catalog: c, models: map[string]*tokenMatrixModelTotals{}, residual: map[string]wspricing.Tokens{}}
 }
 
 func (t *tokenMatrixTotals) add(b wsmeta.HarnessTokenUsageBucket) {
 	t.CostSources.addAttribution(b.Attribution)
+	t.PricedUSD = t.CostSources.combinedUSD()
+	t.PricedTokens = t.CostSources.combinedTokens()
 	t.Input += b.InputTokens
 	t.Output += b.OutputTokens
 	t.CacheRead += b.CacheReadTokens
 	t.CacheWrite += b.CacheWriteTokens
 	t.Turns += b.Turns
+}
+
+func subtractAttributedTokens(total int64, shares ...int64) int64 {
+	if total <= 0 {
+		return 0
+	}
+	for _, share := range shares {
+		if share <= 0 {
+			continue
+		}
+		if share >= total {
+			return 0
+		}
+		total -= share
+	}
+	return total
+}
+
+func residualCatalogTokens(b wsmeta.HarnessTokenUsageBucket) wspricing.Tokens {
+	provider, pi := b.Attribution.ProviderActual, b.Attribution.PiEstimate
+	return wspricing.Tokens{
+		Input:      subtractAttributedTokens(b.InputTokens, provider.Input, pi.Input),
+		Output:     subtractAttributedTokens(b.OutputTokens, provider.Output, pi.Output),
+		CacheRead:  subtractAttributedTokens(b.CacheReadTokens, provider.CacheRead, pi.CacheRead),
+		CacheWrite: subtractAttributedTokens(b.CacheWriteTokens, provider.CacheWrite, pi.CacheWrite),
+	}
+}
+
+func (a *tokenMatrixModelAgg) refreshCatalogPricing() {
+	var totalUSD float64
+	var totalPriced, totalUnpriced int64
+	for _, model := range a.order {
+		m := a.models[model]
+		e := a.catalog.Estimate(model, a.residual[model])
+		m.CostSources.PricingCatalogEstimate = usageCostSource{USD: e.PricedUSD, Tokens: e.PricedTokens}
+		m.PricedUSD = m.CostSources.combinedUSD()
+		m.PricedTokens = m.CostSources.combinedTokens()
+		m.UnpricedTokens = e.UnpricedTokens
+		totalUSD += e.PricedUSD
+		totalPriced += e.PricedTokens
+		totalUnpriced += e.UnpricedTokens
+	}
+	a.totals.CostSources.PricingCatalogEstimate = usageCostSource{USD: totalUSD, Tokens: totalPriced}
+	a.totals.PricedUSD = a.totals.CostSources.combinedUSD()
+	a.totals.PricedTokens = a.totals.CostSources.combinedTokens()
+	a.totals.UnpricedTokens = totalUnpriced
 }
 
 func (a *tokenMatrixModelAgg) add(b wsmeta.HarnessTokenUsageBucket) {
@@ -568,6 +618,10 @@ func (a *tokenMatrixModelAgg) add(b wsmeta.HarnessTokenUsageBucket) {
 	if m == nil {
 		m = &tokenMatrixModelTotals{Model: model}
 		a.models[model] = m
+		i := sort.SearchStrings(a.order, model)
+		a.order = append(a.order, "")
+		copy(a.order[i+1:], a.order[i:])
+		a.order[i] = model
 		// Count unmatched harness/model rows once, independently of bucket/account count.
 		if _, matched := a.catalog.Match(model); !matched {
 			m.UnmatchedModelRows = 1
@@ -575,14 +629,16 @@ func (a *tokenMatrixModelAgg) add(b wsmeta.HarnessTokenUsageBucket) {
 		}
 	}
 	m.CostSources.addAttribution(b.Attribution)
-	// Price each model's four independent dimensions before combining models.
-	e := a.catalog.Estimate(model, wspricing.Tokens{Input: b.InputTokens, Output: b.OutputTokens, CacheRead: b.CacheReadTokens, CacheWrite: b.CacheWriteTokens})
-	m.PricedUSD += e.PricedUSD
-	m.PricedTokens += e.PricedTokens
-	m.UnpricedTokens += e.UnpricedTokens
-	a.totals.PricedUSD += e.PricedUSD
-	a.totals.PricedTokens += e.PricedTokens
-	a.totals.UnpricedTokens += e.UnpricedTokens
+	// Accumulate residual dimensions as integers per model so reported shares
+	// are consumed once and pricing is stable regardless of ingest order.
+	residual := a.residual[model]
+	part := residualCatalogTokens(b)
+	residual.Input += part.Input
+	residual.Output += part.Output
+	residual.CacheRead += part.CacheRead
+	residual.CacheWrite += part.CacheWrite
+	a.residual[model] = residual
+	a.refreshCatalogPricing()
 	m.Input += b.InputTokens
 	m.Output += b.OutputTokens
 	m.CacheRead += b.CacheReadTokens

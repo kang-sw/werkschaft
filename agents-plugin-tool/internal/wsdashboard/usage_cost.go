@@ -19,17 +19,8 @@ func (s *usageCostSource) add(other usageCostSource) {
 	s.Events += other.Events
 }
 
-func (s *usageCostSource) sub(other usageCostSource) {
-	if s == nil {
-		return
-	}
-	s.USD -= other.USD
-	s.Tokens -= other.Tokens
-	s.Events -= other.Events
-}
-
-func (s usageCostSource) empty() bool {
-	return s.USD == 0 && s.Tokens == 0 && s.Events == 0
+func (s usageCostSource) present() bool {
+	return s.USD != 0 || s.Tokens != 0 || s.Events != 0
 }
 
 type usageCostSources struct {
@@ -54,16 +45,41 @@ func (s *usageCostSources) addAttribution(add wsmeta.CostAttribution) {
 	s.PiEstimate.add(usageCostSourceForShare(add.PiEstimate))
 }
 
-func (s *usageCostSources) subAttribution(sub wsmeta.CostAttribution) {
-	if s == nil {
-		return
-	}
-	s.ProviderActual.sub(usageCostSourceForShare(sub.ProviderActual))
-	s.PiEstimate.sub(usageCostSourceForShare(sub.PiEstimate))
+func (s usageCostSources) any() bool {
+	return s.ProviderActual.present() || s.PiEstimate.present() || s.PricingCatalogEstimate.present()
 }
 
-func (s usageCostSources) empty() bool {
-	return s.ProviderActual.empty() && s.PiEstimate.empty() && s.PricingCatalogEstimate.empty()
+func (s usageCostSources) hasReported() bool {
+	return s.ProviderActual.present() || s.PiEstimate.present()
+}
+
+func (s usageCostSources) combinedUSD() float64 {
+	return s.ProviderActual.USD + s.PiEstimate.USD + s.PricingCatalogEstimate.USD
+}
+
+func (s usageCostSources) combinedTokens() int64 {
+	return s.ProviderActual.Tokens + s.PiEstimate.Tokens + s.PricingCatalogEstimate.Tokens
+}
+
+// Legacy summary fields stay populated from the authoritative source split.
+// Tests and legacy callers may construct totals without sources, in which case
+// the already-combined legacy fields remain the fallback.
+func (t tokenMatrixTotals) pricedUSDTotal() float64 {
+	if t.CostSources.any() {
+		return t.CostSources.combinedUSD()
+	}
+	return t.PricedUSD
+}
+
+func (t tokenMatrixTotals) pricedTokenTotal() int64 {
+	if t.CostSources.any() {
+		return t.CostSources.combinedTokens()
+	}
+	return t.PricedTokens
+}
+
+func (t tokenMatrixTotals) hasReportedCost() bool {
+	return t.CostSources.hasReported()
 }
 
 func costAttributionEmpty(a wsmeta.CostAttribution) bool {
