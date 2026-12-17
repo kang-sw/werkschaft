@@ -23,7 +23,7 @@
         if (!st.lead || st.is_child || !harnessSwitchCurrentSupported(cur)) return [];
         var keys = harnessSwitchChoices(cur).map(function (h) { return h.harness; });
         return ((supChoices && supChoices.harnesses) || []).filter(function (h) {
-          return h.harness === cur || keys.indexOf(h.harness) >= 0;
+          return (h.harness === cur || keys.indexOf(h.harness) >= 0) && !harnessSwitchDisabled(h.harness);
         }).map(function (h) { return { harness: h.harness, available: h.available !== false, tooltip: "" }; });
       },
       models: function (harness, provider) { var h = supHarness(harness); return h && h.available !== false ? leadModelEntries(harness, provider, false) : []; },
