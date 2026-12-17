@@ -40,6 +40,7 @@ function world() {
     toast: t => events.push(['toast', t]), railPopClose() { events.push('close'); },
     archErr: (a, st, s) => s, leadDraw() {}, leadFetch() {}, hostedPage: false, handedPage: false,
     rid: 'viewed', lead: { st: null }, rp: { P: null }, q: () => [], sseOn: false,
+    railArchiveTarget: (id, st) => { const child = !!(st && st.is_child); return { dm: { rid: id, section: st && st.hidden ? 'arch' : 'active', hosted: !!(st && st.lead), child }, name: (st && (st.label || st.id)) || id, child, reason: child ? 'js.rail.archive.child' : '', busy: false }; },
     stopNeedsHold: new Set(), railMarks() {}
   };
   ctx.rpLive = (p, gen) => p.live !== false && p.gen === gen;

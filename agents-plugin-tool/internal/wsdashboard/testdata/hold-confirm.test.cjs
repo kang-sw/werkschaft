@@ -515,7 +515,7 @@ test('compact Stop follows the running target, cancels on suspension and scopes 
   assert.equal(h.api.isHolding(), false);
 });
 
-test('rpSessMake uses hold-confirm for unsafe stop, archive hide, and close (no wsConfirm modal)', () => {
+test('rpSessMake keeps unsafe stop holds, archives immediately with child reasons, and routes close through requestRailClose', () => {
   const h = makeHarness();
   const leadsSrc = readAssetSource('wsdashboard', 'dashboard-lead-menu.js');
   const start = leadsSrc.indexOf('  var leadActions = new Set();\n  function rpSessMake(inRow) {');
@@ -525,7 +525,7 @@ test('rpSessMake uses hold-confirm for unsafe stop, archive hide, and close (no 
   assert(retIdx > start, 'rpSessMake end exists');
   const fnSrc = leadsSrc.slice(start, retIdx + '    return P;\n  }\n'.length);
 
-  const posts = [], toasts = [], directCloses = [];
+  const posts = [], toasts = [], archiveToggles = [], closeRequests = [], popCloses = [];
   let confirmCalled = 0, closedPop = 0, subagentModalCalled = 0;
 
   function mk(tag, cls = '', text = '') {
@@ -533,6 +533,15 @@ test('rpSessMake uses hold-confirm for unsafe stop, archive hide, and close (no 
     if (text) el.appendChild({ nodeType: 3, textContent: String(text), parentNode: el });
     return el;
   }
+  function findClass(node, cls) {
+    if (node.classList && node.classList.contains(cls)) return node;
+    for (const c of (node.children || [])) {
+      const hit = findClass(c, cls);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  const opener = mk('button', 'rc-rail-more');
   const rp = { P: null };
   const ctx = vm.createContext({
     window: Object.assign(h.window, {
@@ -561,12 +570,14 @@ test('rpSessMake uses hold-confirm for unsafe stop, archive hide, and close (no 
     luIcon: name => { const s = mk('svg', 'i'); s.setAttribute('data-icon', name); return s; },
     permSeg: () => ({ set: () => {} }),
     permLevels: () => [],
+    permWithAuto: (harness, levels) => levels || [],
     permState: () => {},
-    permCur: () => "",
+    permCur: () => '',
     permMap: () => {},
     permFullDrop: () => {},
     permPreflight: () => {},
     permRefused: () => false,
+    dashboardControlSupported: () => false,
     leadModes: () => [],
     leadChoices: () => {},
     leadDraw: () => {},
@@ -575,10 +586,23 @@ test('rpSessMake uses hold-confirm for unsafe stop, archive hide, and close (no 
     archErr: (a, st, s) => s || 'HTTP ' + st,
     rp,
     rpLive: () => true,
-    railPopBtn: () => null,
-    railPopClose: () => { closedPop++; },
+    railPopBtn: () => opener,
+    railPopClose: restore => { closedPop++; popCloses.push(restore); },
     railPopPlace: () => {},
     railMarks: () => {},
+    railArchiveTarget: (id, st, inRow) => {
+      const child = !!(st && st.is_child);
+      const hidden = !child && !!(st && st.hidden);
+      return {
+        dm: { rid: id, section: hidden ? 'arch' : 'active', hosted: !!(st && st.lead), child },
+        name: (st && (st.label || st.id)) || id,
+        child,
+        reason: child ? 'js.rail.archive.child' : '',
+        busy: false
+      };
+    },
+    railToggleArchive: (dm, name) => archiveToggles.push({ dm, name }),
+    requestRailClose: (id, targetOpener, eligible) => closeRequests.push({ id, opener: targetOpener, eligible }),
     stopNeedsHold: new Set(),
     leadRows: () => ({
       model: { focus: () => {} },
@@ -598,10 +622,9 @@ test('rpSessMake uses hold-confirm for unsafe stop, archive hide, and close (no 
         done(409, {}, 'session no longer safe to stop');
         return;
       }
-      done(200, { id: 's1', status: 'running', can_control: true, process: false }, '');
+      done(200, { id: 's1', status: 'running', lead: true, can_control: true, process: false, hidden: false, label: 'Lead One' }, '');
     },
-    subagentClose: () => { subagentModalCalled++; },
-    subagentCloseDirect: (id) => { directCloses.push(id); }
+    subagentClose: () => { subagentModalCalled++; }
   });
   vm.runInContext(fnSrc, ctx);
   const P = ctx.rpSessMake(true);
@@ -622,7 +645,7 @@ test('rpSessMake uses hold-confirm for unsafe stop, archive hide, and close (no 
 
   // 1. Safe stop: moon icon, single click posts immediately without hold or modal.
   P.rid = 's1';
-  P.st = { id: 's1', backend: 'claude', status: 'running', can_control: true, process: true, safe_stop: true, hidden: false };
+  P.st = { id: 's1', backend: 'claude', status: 'running', lead: true, can_control: true, process: true, safe_stop: true, hidden: false, label: 'Lead One' };
   P.draw();
   assert.equal(findAction(menuRoot, 'js.lead.handoff'), null, 'deprecated handoff button is omitted from session menu');
   const stopBtn = findAction(menuRoot, 'js.lead.stop');
@@ -636,7 +659,7 @@ test('rpSessMake uses hold-confirm for unsafe stop, archive hide, and close (no 
   assert.equal(posts[0].body.safe_only, true);
   assert.equal(confirmCalled, 0);
 
-  // 2. The refusal overrides the previously safe state immediately.
+  // 2. The refusal overrides the previously safe state immediately and keeps the hold.
   assert.equal(P.st.safe_stop, true);
   assert.equal(closedPop, 0);
   assert.equal(stopBtn.firstChild.getAttribute('data-icon'), 'stop');
@@ -652,90 +675,449 @@ test('rpSessMake uses hold-confirm for unsafe stop, archive hide, and close (no 
   assert.deepEqual(Object.keys(posts[1].body), []);
   assert.equal(confirmCalled, 0);
 
-  // 3. Archive (hide) requires 1500ms hold; unhide is immediate single click.
+  // 3. Archive (hide/unhide) is immediate on plain click and dispatches with the target preview name.
   const archBtn = findAction(menuRoot, 'js.lead.archive');
   assert(archBtn, 'archive button exists');
-  assert.equal(archBtn.classList.contains('d-hold-btn'), true);
+  assert.equal(archBtn.classList.contains('d-hold-btn'), false);
+  assert.equal(archBtn.classList.contains('archive-child'), false);
+  assert.equal(archBtn.title, 'js.lead.archive.note');
+  assert.equal(archBtn.getAttribute('aria-description'), 'js.lead.archive.note');
+  assert.equal(findClass(archBtn, 'gs').textContent, 'js.lead.archive.note');
   h.fire(archBtn, 'click');
-  assert.equal(posts.length, 2, 'plain click on archive hide does not fire');
-  h.fire(archBtn, 'pointerdown', { button: 0, isPrimary: true, pointerId: 2 });
-  h.advance(1500);
-  h.fire(h.window, 'pointerup', { pointerId: 2, clientX: 50, clientY: 20 });
-  assert.equal(posts.length, 3);
-  assert.equal(posts[2].route, '/agents/s1/hide');
+  assert.equal(archiveToggles.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(archiveToggles[0].dm)), { rid: 's1', section: 'active', hosted: true, child: false });
+  assert.equal(archiveToggles[0].name, 'Lead One');
+  assert.equal(posts.length, 2, 'archive does not post through the session action route');
+  assert.equal(popCloses.at(-1), true);
   assert.equal(confirmCalled, 0);
 
-  P.st = { id: 's1', backend: 'claude', status: 'running', can_control: true, process: false, hidden: true };
+  P.st = { id: 's1', backend: 'claude', status: 'running', lead: true, can_control: true, process: false, hidden: true, label: 'Lead One' };
   P.draw();
   assert.equal(archBtn.classList.contains('d-hold-btn'), false);
-  // Trailing synthetic click right after pointerup must not immediately unhide.
+  assert.equal(archBtn.getAttribute('data-hidden'), 'true');
+  assert.equal(archBtn.title, 'js.lead.unarchive.note');
+  assert.equal(findClass(archBtn, 'gs').textContent, 'js.lead.unarchive.note');
   h.fire(archBtn, 'click');
-  assert.equal(posts.length, 3);
-  h.advance(100);
-  h.fire(archBtn, 'click');
-  assert.equal(posts.length, 4);
-  assert.equal(posts[3].route, '/agents/s1/unhide');
+  assert.equal(archiveToggles.length, 2);
+  assert.equal(archiveToggles[1].dm.section, 'arch');
+  assert.equal(posts.length, 2);
 
-  // 4. Close on a child row uses 1500ms hold and subagentCloseDirect (never subagentClose modal or wsConfirm).
+  // 4. Child archive stays visible but disabled with its accessible reason and visible note.
   P.rid = 'child1';
-  P.st = { id: 'child1', backend: 'claude', status: 'running', can_control: true, process: true, is_child: true, label: 'Worker' };
+  P.st = { id: 'child1', backend: 'claude', status: 'running', lead: false, can_control: true, process: true, is_child: true, hidden: false, label: 'Worker' };
   P.draw();
+  const childArch = findAction(menuRoot, 'js.lead.archive');
+  assert(childArch, 'child archive button remains visible');
+  assert.equal(childArch.disabled, true);
+  assert.equal(childArch.classList.contains('archive-child'), true);
+  assert.equal(childArch.title, 'js.rail.archive.child');
+  assert.equal(childArch.getAttribute('aria-description'), 'js.rail.archive.child');
+  assert.equal(findClass(childArch, 'gs').textContent, 'js.rail.archive.child');
+  assert.equal(findClass(childArch, 'gs').hidden, false);
+  h.fire(childArch, 'click');
+  assert.equal(archiveToggles.length, 2, 'disabled child archive cannot dispatch');
+
+  // 5. Close is a plain click through requestRailClose, never a hold or direct close.
   const closeBtn = findAction(menuRoot, 'js.lead.close');
   assert(closeBtn, 'close button exists');
-  assert.equal(closeBtn.classList.contains('d-hold-btn'), true);
-  // Hold buttons stack .gs-idle and .gs-ready in 1/1 grid with zero text swap on ready; non-hold restart stays plain.
-  function findClass(node, cls) {
-    if (node.classList && node.classList.contains(cls)) return node;
-    for (const c of (node.children || [])) {
-      const hit = findClass(c, cls);
-      if (hit) return hit;
-    }
-    return null;
-  }
+  assert.equal(closeBtn.classList.contains('d-hold-btn'), false);
+  h.fire(closeBtn, 'click');
+  assert.equal(closeRequests.length, 1);
+  assert.equal(closeRequests[0].id, 'child1');
+  assert.equal(closeRequests[0].opener, opener);
+  assert.equal(typeof closeRequests[0].eligible, 'function');
+  assert.equal(closeRequests[0].eligible('child1'), true);
+  assert.equal(closeRequests[0].eligible('other'), false);
+  assert.equal(posts.length, 2);
+  assert.equal(subagentModalCalled, 0);
+  assert.equal(confirmCalled, 0);
+  assert.equal(popCloses.at(-1), false);
+
+  // Hold button markup and accessible ready state remain only on the unsafe stop control.
   const restartBtn = findAction(menuRoot, 'js.lead.restart');
   assert(restartBtn, 'restart button exists');
   assert.equal(findClass(restartBtn, 'gs-idle'), null, 'non-hold restart keeps plain .gs');
   assert.equal(findClass(restartBtn, 'gs-ready'), null, 'non-hold restart has no .gs-ready');
-  for (const btn of [stopBtn, archBtn, closeBtn]) {
-    const idle = findClass(btn, 'gs-idle');
-    const ready = findClass(btn, 'gs-ready');
-    assert(idle && ready, 'hold button has .gs-idle and .gs-ready');
-    assert.equal(ready.textContent, 'js.hold.release');
-    assert.equal(idle.getAttribute('aria-hidden'), null);
-    assert.equal(ready.getAttribute('aria-hidden'), 'true');
-  }
-  const closeIdle = findClass(closeBtn, 'gs-idle');
-  const closeReady = findClass(closeBtn, 'gs-ready');
-  const closeIdleBefore = closeIdle.textContent;
-  h.fire(closeBtn, 'click');
-  assert.equal(directCloses.length, 0);
-  // Armed ready state toggles .d-hold-ready and aria-hidden without swapping .gs-idle text; cancel restores aria-hidden.
-  h.fire(closeBtn, 'pointerdown', { button: 0, isPrimary: true, pointerId: 3 });
+  assert.equal(findClass(closeBtn, 'gs-idle'), null, 'close is no longer a hold control');
+  assert.equal(findClass(childArch, 'gs-idle'), null, 'archive is no longer a hold control');
+  const stopIdle = findClass(stopBtn, 'gs-idle');
+  const stopReady = findClass(stopBtn, 'gs-ready');
+  assert(stopIdle && stopReady, 'unsafe stop hold has .gs-idle and .gs-ready');
+  assert.equal(stopReady.textContent, 'js.hold.release');
+  assert.equal(stopIdle.getAttribute('aria-hidden'), null);
+  assert.equal(stopReady.getAttribute('aria-hidden'), 'true');
+  h.fire(stopBtn, 'pointerdown', { button: 0, isPrimary: true, pointerId: 3 });
   h.advance(1500);
-  assert.equal(closeBtn.classList.contains('d-hold-ready'), true);
-  assert.equal(closeIdle.textContent, closeIdleBefore, 'onReady does not swap idle note text');
-  assert.equal(closeReady.textContent, 'js.hold.release');
-  assert.equal(closeIdle.getAttribute('aria-hidden'), 'true');
-  assert.equal(closeReady.getAttribute('aria-hidden'), null);
+  assert.equal(stopBtn.classList.contains('d-hold-ready'), true);
+  assert.equal(stopIdle.getAttribute('aria-hidden'), 'true');
+  assert.equal(stopReady.getAttribute('aria-hidden'), null);
   h.fire(h.window, 'pointermove', { pointerId: 3, clientX: 500, clientY: 500 });
-  assert.equal(closeBtn.classList.contains('d-hold-ready'), false);
-  assert.equal(closeIdle.getAttribute('aria-hidden'), null);
-  assert.equal(closeReady.getAttribute('aria-hidden'), 'true');
-  assert.equal(directCloses.length, 0);
-  // Full hold + release inside bounds confirms and restores aria-hidden.
-  h.fire(closeBtn, 'pointerdown', { button: 0, isPrimary: true, pointerId: 4 });
-  h.advance(1500);
-  h.fire(h.window, 'pointerup', { pointerId: 4, clientX: 50, clientY: 20 });
-  assert.equal(closeIdle.getAttribute('aria-hidden'), null);
-  assert.equal(closeReady.getAttribute('aria-hidden'), 'true');
-  assert.deepEqual(directCloses, ['child1']);
-  assert.equal(subagentModalCalled, 0);
-  assert.equal(confirmCalled, 0);
+  assert.equal(stopBtn.classList.contains('d-hold-ready'), false);
+  assert.equal(stopIdle.getAttribute('aria-hidden'), null);
+  assert.equal(stopReady.getAttribute('aria-hidden'), 'true');
 
   // CSS stacks .gs-idle/.gs-ready in the same 1/1 grid cell so height never shrinks on armed state.
   const railCss = readAssetSource('wsdashboard', 'dashboard.css');
   assert.match(railCss, /\.rpop\s+\.spact\s+\.gs\s*\{[^}]*display:\s*grid/);
   assert.match(railCss, /\.rpop\s+\.spact\s+\.gs\s*>\s*\.gs-idle,\s*\.rpop\s+\.spact\s+\.gs\s*>\s*\.gs-ready\s*\{[^}]*grid-area:\s*1\s*\/\s*1/);
+});
+
+test('rail archive/close lifecycle dispatch keeps archive immediate, routes trash and drag delete through close, and preserves stop holds', async () => {
+  const railSrc = readAssetSource('wsdashboard', 'rail.js');
+  const popSrc = readAssetSource('wsdashboard', 'dashboard-rail-popover-actions.js');
+  const intSrc = readAssetSource('wsdashboard', 'dashboard-rail-interactions.js');
+
+  function matchesSimple(el, part) {
+    if (!el || el.nodeType !== 1) return false;
+    let rest = part.trim();
+    const nots = [...rest.matchAll(/:not\(([^)]*)\)/g)].map(m => m[1]);
+    rest = rest.replace(/:not\([^)]*\)/g, '');
+    for (const bad of nots) if (matchesSimple(el, bad)) return false;
+    const idm = rest.match(/#([\w-]+)/);
+    if (idm) {
+      if (el.getAttribute('id') !== idm[1]) return false;
+      rest = rest.replace(/#[\w-]+/g, '');
+    }
+    const tagm = rest.match(/^[a-zA-Z][\w-]*/);
+    if (tagm) {
+      if (el.tagName !== tagm[0].toUpperCase()) return false;
+      rest = rest.replace(/^[a-zA-Z][\w-]*/, '');
+    }
+    for (const m of rest.matchAll(/\.([\w-]+)/g)) if (!el.classList.contains(m[1])) return false;
+    rest = rest.replace(/\.[\w-]+/g, '');
+    for (const m of rest.matchAll(/\[([\w-]+)(?:="([^"]*)")?\]/g)) {
+      if (!el.hasAttribute(m[1])) return false;
+      if (m[2] !== undefined && el.getAttribute(m[1]) !== m[2]) return false;
+    }
+    return true;
+  }
+  function makeEl(tag, cls = '', text = '') {
+    const classes = new Set(cls.split(/\s+/).filter(Boolean));
+    const attrs = {};
+    const props = {};
+    const el = {
+      nodeType: 1,
+      tagName: tag.toUpperCase(),
+      parentNode: null,
+      children: [],
+      hidden: false,
+      disabled: false,
+      isConnected: true,
+      _text: text,
+      get className() { return [...classes].join(' '); },
+      set className(v) { classes.clear(); String(v).split(/\s+/).filter(Boolean).forEach(c => classes.add(c)); },
+      classList: {
+        add(...xs) { xs.forEach(x => classes.add(x)); },
+        remove(...xs) { xs.forEach(x => classes.delete(x)); },
+        toggle(x, on) { const next = on === undefined ? !classes.has(x) : !!on; if (next) classes.add(x); else classes.delete(x); return next; },
+        contains(x) { return classes.has(x); }
+      },
+      style: {
+        setProperty(k, v) { props[k] = String(v); },
+        removeProperty(k) { delete props[k]; },
+        getPropertyValue(k) { return props[k] || ''; }
+      },
+      setAttribute(k, v) { attrs[k] = String(v); if (k === 'hidden') this.hidden = true; },
+      getAttribute(k) { return k in attrs ? attrs[k] : null; },
+      removeAttribute(k) { delete attrs[k]; if (k === 'hidden') this.hidden = false; },
+      hasAttribute(k) { return k in attrs; },
+      appendChild(child) { child.parentNode = this; this.children.push(child); return child; },
+      remove() {
+        if (this.parentNode) this.parentNode.children = this.parentNode.children.filter(c => c !== this);
+        this.parentNode = null;
+        this.isConnected = false;
+      },
+      contains(other) { for (let c = other; c; c = c.parentNode) if (c === this) return true; return false; },
+      get textContent() { return this.children.length ? this.children.map(c => c.textContent).join('') : this._text; },
+      set textContent(v) { this.children = []; this._text = String(v); },
+      get firstChild() { return this.children[0] || null; },
+      matches(sel) {
+        return String(sel).split(',').some(part => {
+          const tokens = part.trim().split(/\s+/);
+          if (!matchesSimple(this, tokens[tokens.length - 1])) return false;
+          let cur = this.parentNode;
+          for (let i = tokens.length - 2; i >= 0; i--) {
+            while (cur && !matchesSimple(cur, tokens[i])) cur = cur.parentNode;
+            if (!cur) return false;
+            cur = cur.parentNode;
+          }
+          return true;
+        });
+      },
+      closest(sel) {
+        for (let cur = this; cur; cur = cur.parentNode) if (cur.matches && cur.matches(sel)) return cur;
+        return null;
+      },
+      querySelectorAll(sel) {
+        const out = [];
+        const visit = node => {
+          for (const c of node.children || []) {
+            if (c.matches(sel)) out.push(c);
+            visit(c);
+          }
+        };
+        visit(this);
+        return out;
+      },
+      querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
+      getBoundingClientRect() { return this._rect || { left: 0, top: 0, right: 100, bottom: 30, width: 100, height: 30 }; }
+    };
+    return el;
+  }
+
+  const doc = {
+    body: makeEl('body'),
+    readyState: 'loading',
+    addEventListener() {},
+    removeEventListener() {},
+    createElement: tag => makeEl(tag),
+    querySelector(sel) { return doc.body.querySelector(sel); },
+    querySelectorAll(sel) { return doc.body.querySelectorAll(sel); },
+    elementFromPoint() { return null; }
+  };
+  const railEl = makeEl('div', 'rail');
+  railEl.setAttribute('id', 'r-rail');
+  doc.body.appendChild(railEl);
+  const root = makeEl('html', '');
+  root.setAttribute('data-sysopen', '');
+  root.setAttribute('data-can-control', '');
+  const head = makeEl('div', 'r-head');
+  const rws = railEl.appendChild(makeEl('div', 'rws'));
+  rws.setAttribute('data-ws', '/w');
+  const rwt = rws.appendChild(makeEl('div', 'rwt'));
+  rwt.setAttribute('data-g', '/w/wt');
+  const sessions = rwt.appendChild(makeEl('div', 'rsessions'));
+  const row = sessions.appendChild(makeEl('div', 'rs hosted-row'));
+  row.setAttribute('data-rid', 'lead1');
+  const grip = row.appendChild(makeEl('span', 'drgrip'));
+  grip.setAttribute('data-host', '1');
+  grip.setAttribute('data-proc', '1');
+  const ren = row.appendChild(makeEl('button', 'drren'));
+  ren.setAttribute('data-label', 'Full Lead Label');
+  const link = row.appendChild(makeEl('a', 'rl'));
+  link.setAttribute('href', '/s/lead1');
+  const drarch = row.appendChild(makeEl('button', 'drarch'));
+  drarch.setAttribute('data-act', 'hide');
+  const secondRow = sessions.appendChild(makeEl('div', 'rs hosted-row'));
+  secondRow.setAttribute('data-rid', 'lead2');
+  const secondGrip = secondRow.appendChild(makeEl('span', 'drgrip'));
+  secondGrip.setAttribute('data-host', '1');
+  const secondRen = secondRow.appendChild(makeEl('button', 'drren'));
+  secondRen.setAttribute('data-label', 'Second Lead');
+  secondRow.appendChild(makeEl('a', 'rl'));
+  const secondArch = secondRow.appendChild(makeEl('button', 'drarch'));
+  secondArch.setAttribute('data-act', 'hide');
+  const archFold = rwt.appendChild(makeEl('button', 'rfh'));
+  archFold.setAttribute('data-k', 'arch');
+  archFold._rect = { left: 0, top: 0, right: 50, bottom: 20, width: 50, height: 20 };
+  const delFold = rwt.appendChild(makeEl('button', 'rfh'));
+  delFold.setAttribute('data-k', 'del');
+  delFold._rect = { left: 60, top: 0, right: 110, bottom: 20, width: 50, height: 20 };
+  const renderedArch = rws.appendChild(makeEl('div', 'rended'));
+  renderedArch.setAttribute('data-k', 'arch');
+  const renderedDel = rws.appendChild(makeEl('div', 'rended'));
+  renderedDel.setAttribute('data-k', 'del');
+  function archivedRow(id, label) {
+    const r = renderedArch.appendChild(makeEl('div', 'rs ended stopped archived hosted-row'));
+    r.setAttribute('data-rid', id);
+    const g = r.appendChild(makeEl('span', 'drgrip'));
+    g.setAttribute('data-host', '1');
+    const n = r.appendChild(makeEl('button', 'drren'));
+    n.setAttribute('data-label', label);
+    r.appendChild(makeEl('a', 'rl'));
+    const trash = r.appendChild(makeEl('button', 'd-rarchive-trash'));
+    return { r, trash, label };
+  }
+  const old1 = archivedRow('old1', 'Old One');
+  const old2 = archivedRow('old2', 'Old Two');
+
+  const toasts = [];
+  const posts = [];
+  const closeRequests = [];
+  const popCloses = [];
+  let activePopBtn = drarch;
+  let closeGate = null;
+  const window = {};
+  const ctxObj = {
+    window,
+    document: doc,
+    doc,
+    root,
+    railEl,
+    head,
+    q: (sel, el) => (el || doc).querySelectorAll(sel),
+    region: sel => sel === 'rail' ? railEl : sel === 'head' ? head : null,
+    CSS: { escape: s => String(s).replace(/["\\]/g, '\\$&') },
+    wsT: (k, ...args) => args.length ? k + '(' + args.join(',') + ')' : k,
+    leadErr: (st, s) => s || 'HTTP ' + st,
+    toast: msg => toasts.push(msg),
+    railMarks: () => {},
+    railPopBtn: () => activePopBtn,
+    railPopClose: restore => popCloses.push(restore),
+    railBtn: makeEl('button', 'railbtn'),
+    railName: r => (r && r.querySelector('.drren') && r.querySelector('.drren').getAttribute('data-label')) || (r && r.getAttribute('data-rid')) || '',
+    railCloseRow: id => railEl.querySelectorAll('.rs').find(r => r.getAttribute('data-rid') === id) || null,
+    railPost: (route, body, done, timeout) => posts.push({ route, body, done, timeout }),
+    railExecLife: null,
+    requestRailClose: (id, opener, eligible) => {
+      const call = { id, opener, eligible };
+      if (closeGate) {
+        const promise = new Promise(resolve => { call.resolve = resolve; });
+        closeGate.push(call);
+        closeRequests.push(call);
+        return promise;
+      }
+      closeRequests.push(call);
+      return Promise.resolve();
+    },
+    rp: { P: null, kind: '', ws: '', btn: null },
+    framed: false,
+    shParentDoc: () => doc,
+    shell: false,
+    shOn: null,
+    subagentClosing: {},
+    stopNeedsHold: new Set(),
+    leadActions: new Set(),
+    lifeBusy: {},
+    archBusy: '',
+    stopBusy: '',
+    lead: { st: null },
+    rid: '',
+    leadEpoch: 0,
+    hostedPage: false,
+    handedPage: false,
+    leadFetch: () => {},
+    connect: () => {},
+    leadDraw: () => {},
+    sessionCurrent: () => () => true,
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    CustomEvent: function (type, opts) { this.type = type; this.detail = opts && opts.detail; }
+  };
+  const ctx = vm.createContext(ctxObj);
+  vm.runInContext(railSrc, ctx);
+  const WsRail = window.WsRail;
+  assert.ok(WsRail && WsRail.lifecycleDrop && WsRail.lifecycleEligibility && WsRail.rowMeta);
+  ctx.WsRail = WsRail;
+  const popStart = popSrc.indexOf('  var stopBusy = "";');
+  const popEnd = popSrc.indexOf('  // railForget takes');
+  assert.ok(popStart >= 0 && popEnd > popStart, 'popover archive block exists');
+  vm.runInContext(popSrc.slice(popStart, popEnd), ctx);
+  const intStart = intSrc.indexOf('  var RD_SLOP = 5');
+  const intEnd = intSrc.indexOf('  function rdDrop(item, z)');
+  assert.ok(intStart >= 0 && intEnd > intStart, 'interaction lifecycle block exists');
+  vm.runInContext(intSrc.slice(intStart, intEnd), ctx);
+
+  // Source-level guard: only the unsafe stop retains a hold delegate; archived trash is a plain button.
+  assert.match(intSrc, /WsHoldConfirm\.delegate\(railEl,\s*"\.drstop"/);
+  assert.doesNotMatch(intSrc, /delegate\(railEl,\s*"\.d-rarchive-trash"/);
+
+  // Real railArchiveTarget reads the current hosted row label and refuses children clearly.
+  activePopBtn = drarch;
+  let target = ctx.railArchiveTarget('lead1', { id: 'lead1', label: 'State Label', lead: true, can_control: true, hidden: false }, true);
+  assert.equal(target.name, 'Full Lead Label');
+  assert.equal(target.child, false);
+  assert.equal(target.reason, '');
+  assert.equal(target.busy, false);
+  assert.equal(target.dm.rid, 'lead1');
+  assert.equal(target.dm.section, 'active');
+  assert.equal(target.dm.hosted, true);
+  target = ctx.railArchiveTarget('lead1', { id: 'lead1', label: 'State Label', lead: true, can_control: true, hidden: false, is_child: true }, true);
+  assert.equal(target.child, true);
+  assert.equal(target.reason, 'js.rail.archive.child');
+  target = ctx.railArchiveTarget('lead1', { id: 'lead1', label: 'State Label', lead: false, can_control: true, hidden: false }, true);
+  assert.equal(target.reason, 'js.rail.drag.hosted');
+
+  // Archive is immediate through railExecLife with busy controls and success toast.
+  ctx.railArchive(drarch);
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].route, '/agents/lead1/hide');
+  assert.deepEqual(JSON.parse(JSON.stringify(posts[0].body)), {});
+  assert.equal(posts[0].timeout, 30000);
+  assert.equal(drarch.disabled, false);
+  assert.equal(drarch.getAttribute('aria-disabled'), 'true');
+  assert.equal(drarch.getAttribute('aria-busy'), 'true');
+  assert.equal(drarch.classList.contains('busy'), true);
+  assert.equal(secondArch.disabled, true);
+  assert.equal(closeRequests.length, 0);
+  posts[0].done(200, { id: 'lead1' }, '');
+  assert.deepEqual(toasts, ['js.rail.archive.success(Full Lead Label)']);
+  assert.equal(drarch.getAttribute('aria-disabled'), null);
+  assert.equal(drarch.classList.contains('busy'), false);
+  assert.equal(secondArch.disabled, false);
+  ctx.railArchive(drarch);
+  posts[1].done(409, {}, '');
+  assert.equal(toasts.at(-1), 'js.rail.archive.busy');
+  ctx.railArchive(drarch);
+  posts[2].done(500, {}, '');
+  assert.equal(toasts.at(-1), 'js.rail.archive.failed');
+  const postCountBeforeDrag = posts.length;
+
+  // Drag over archive fold previews Archive (hide) and its target, then archives immediately.
+  const d = { item: row, labels: undefined, noop: false, life: null, x: 5, y: 10 };
+  ctx.rdRowOrLife(d, archFold, 5, 10, { top: 0, bottom: 100 });
+  assert.equal(d.life.action, 'archive');
+  assert.equal(d.life.targetSection, 'arch');
+  assert.equal(d.life.sourceSection, 'active');
+  assert.equal('risks' in d.life, false);
+  assert.equal(archFold.classList.contains('d-rdrop-arch'), true);
+  let hint = doc.body.querySelector('.drhint');
+  assert.ok(hint, '.drhint created');
+  assert.equal(hint.getAttribute('data-life'), 'arch');
+  assert.equal(hint.style.getPropertyValue('--hint-x'), '19px');
+  assert.equal(hint.style.getPropertyValue('--hint-y'), '26px');
+  assert.match(hint.textContent, /js\.rail\.archive\.preview\(Full Lead Label\)/);
+  ctx.rdDropLife(row, d.life);
+  assert.equal(posts.length, postCountBeforeDrag + 1);
+  assert.equal(posts.at(-1).route, '/agents/lead1/hide');
+  assert.equal(closeRequests.length, 0);
+  posts.at(-1).done(200, { id: 'lead1' }, '');
+
+  // Drag over delete fold previews permanent Close and carries sourceSection in its plan.
+  const deletePlan = WsRail.lifecycleDrop(WsRail.rowMeta(row), { section: 'del', groupKey: WsRail.groupKey(delFold) }, { canControl: true });
+  assert.deepEqual(JSON.parse(JSON.stringify(deletePlan)), { action: 'delete', rid: 'lead1', targetSection: 'del' });
+  const d2 = { item: row, labels: undefined, noop: false, life: null, x: 70, y: 10 };
+  ctx.rdRowOrLife(d2, delFold, 70, 10, { top: 0, bottom: 100 });
+  assert.deepEqual(JSON.parse(JSON.stringify(d2.life)), { action: 'delete', rid: 'lead1', targetSection: 'del', sourceSection: 'active' });
+  assert.equal(delFold.classList.contains('d-rdrop-del'), true);
+  hint = doc.body.querySelector('.drhint');
+  assert.equal(hint.getAttribute('data-life'), 'del');
+  assert.match(hint.textContent, /js\.rail\.close\.preview\(Full Lead Label\)/);
+  const postsBeforeDelete = posts.length;
+  ctx.rdDropLife(row, d2.life);
+  assert.equal(closeRequests.length, 1);
+  assert.equal(closeRequests[0].id, 'lead1');
+  assert.equal(closeRequests[0].opener, link);
+  assert.equal(typeof closeRequests[0].eligible, 'function');
+  assert.equal(posts.length, postsBeforeDelete, 'drag delete does not post the legacy close itself');
+  assert.equal(closeRequests[0].eligible('lead1'), true);
+  renderedDel.appendChild(row);
+  assert.equal(closeRequests[0].eligible('lead1'), false, 'eligibility refuses a row already in deleted section');
+  row.remove();
+  sessions.appendChild(row);
+
+  // Archived trash is a plain click that opens the shared close modal with a focusable active control.
+  closeGate = [];
+  root.setAttribute('data-sysopen', '');
+  root.setAttribute('data-can-control', '');
+  const beforeTrashClose = closeRequests.length;
+  const pending = ctx.railArchiveClose(old1.trash);
+  assert.equal(closeRequests.length, beforeTrashClose + 1);
+  const trashCall = closeRequests.at(-1);
+  assert.equal(trashCall.id, 'old1');
+  assert.equal(trashCall.opener, old1.trash);
+  assert.equal(trashCall.eligible('old1'), true);
+  assert.equal(old1.trash.disabled, false, 'active trash stays focusable while pending');
+  assert.equal(old1.trash.getAttribute('aria-disabled'), 'true');
+  assert.equal(old2.trash.disabled, true, 'other trash is disabled while pending');
+  assert.equal(old1.trash.classList.contains('d-hold-btn'), false);
+  root.removeAttribute('data-can-control');
+  assert.equal(trashCall.eligible('old1'), false);
+  root.setAttribute('data-can-control', '');
+  trashCall.resolve();
+  await pending;
+  assert.equal(old1.trash.getAttribute('aria-disabled'), null);
+  assert.equal(old2.trash.disabled, false);
 });
 
 test('radial hold ::before fills inherit button border-radius without scale(>1) or negative inset overshoot', () => {

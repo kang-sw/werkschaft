@@ -479,6 +479,10 @@ func TestAuthRefreshLeadMenu(t *testing.T) {
 		var lmenuHide = function () {};
 		var rpPop = function () { return doc.createElement("div"); };
 		var railPopBtn = function () { return openerBtn; };
+		var railArchiveTarget = function (id, st, inRow) {
+			var child = !!(st && st.is_child);
+			return { dm: { rid: id, section: st && st.hidden ? "arch" : "active", hosted: !!(st && st.lead), child: child }, name: (st && (st.label || st.id)) || id, child: child, reason: child ? "js.rail.archive.child" : "", busy: false };
+		};
 		var railPopClose = function () {};
 		var railPopPlace = function () {};
 		var openerBtn = doc.createElement("button");

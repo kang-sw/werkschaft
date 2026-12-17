@@ -201,7 +201,9 @@ test('Bundle A Item 2: popover open/close pauses decorative animation owners', (
 
   const popJs = readAssetSource('wsdashboard', 'dashboard-rail-popovers.js');
   const syncBlock = popJs.match(/\n  function railPopSync\([\s\S]*?\n  function railPopRootState\([\s\S]*?\n  \}/)[0];
-  const openBlock = popJs.match(/\n  function railConfirmOpen\([\s\S]*?\n  function railPopOpen\([\s\S]*?\n  \}/)[0];
+  const openStart = popJs.indexOf('\n  function railPopOpen('), openEnd = popJs.indexOf('\n  // railRevive', openStart);
+  assert.ok(openStart >= 0 && openEnd > openStart, 'railPopOpen block exists');
+  const openBlock = popJs.slice(openStart, openEnd);
   const rowMenuBlock = popJs.match(/\n  function railRowMenu\([\s\S]*?\n  \}/)[0];
 
   const root = { classList: makeClassList(), setAttribute() {}, removeAttribute() {} };
@@ -227,7 +229,6 @@ test('Bundle A Item 2: popover open/close pauses decorative animation owners', (
     root,
     railEl: { appendChild() {} },
     rp: { P: null, kind: '', ws: '', btn: null, placeClean: false },
-    rpConf: mkPop(),
     rpRow: mkPop(),
     gmenu: popEl,
     rpKey: (k) => k + '-key',
@@ -249,11 +250,6 @@ test('Bundle A Item 2: popover open/close pauses decorative animation owners', (
 
   assert.equal(indicator.classList.contains('rpop-motion-paused'), false);
   ctx.railPopOpen('settings', btn);
-  assert.equal(indicator.classList.contains('rpop-motion-paused'), true);
-  ctx.railPopClose(false);
-  assert.equal(indicator.classList.contains('rpop-motion-paused'), false);
-
-  ctx.railConfirmOpen({ rid: 'r1' }, btn);
   assert.equal(indicator.classList.contains('rpop-motion-paused'), true);
   ctx.railPopClose(false);
   assert.equal(indicator.classList.contains('rpop-motion-paused'), false);
