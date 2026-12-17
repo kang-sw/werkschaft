@@ -441,7 +441,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-17T06:04:48Z"
+        "touched_at": "2026-12-17T06:05:21Z",
+        "impl": {
+          "branch": "impl/develop/shawl-bully-blimp"
+        }
       }
     },
     "261216-bug-wsview-katex-dollar-boundary-and-chart-feedback": {
