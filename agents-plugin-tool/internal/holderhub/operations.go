@@ -349,6 +349,46 @@ func (h *Hub) Stop(id string) error {
 	}
 	return h.stopError(id, e, c, h.persistExit(e))
 }
+
+// StopShardSession is optional on a ShardHost. Nil proves disposal of the
+// owned exact child, exit delivery to sinks, and persistence, as in Stop.
+// Only ErrShardCloseExpired permits the runner's graceful shard drain fallback;
+// unknown, reserved, detached, old-peer and other failures remain unconfirmed.
+// This opt-in path never falls back to legacy Stop or releases reservations.
+func (h *Hub) StopShardSession(id string) error {
+	if !IsShardID(id) {
+		return errors.New("holder is not a shard session")
+	}
+	e, c, epoch, err := h.stopTarget(id)
+	if err != nil {
+		return err
+	}
+	h.mu.Lock()
+	reserved := e.status.State == "reserved"
+	h.mu.Unlock()
+	if reserved {
+		return errors.New("shard session has no owned process")
+	}
+	ctx, cancel := h.callContext()
+	defer cancel()
+	err = h.withEpoch(e, c, epoch, func(current uint64) error { return c.StopShardSession(ctx, e.raw, current) })
+	if err != nil {
+		var protocol *core.Error
+		if errors.As(err, &protocol) && protocol.Code == "shard_close_expired" {
+			return wsholder.ErrShardCloseExpired
+		}
+		return h.stopError(id, e, c, err)
+	}
+	select {
+	case <-e.exitDelivered:
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-h.done:
+		return wsholder.ErrDetached
+	}
+	return h.stopError(id, e, c, h.persistExit(e))
+}
+
 func (h *Hub) RequestStop(id string) error {
 	if !isGoID(id) {
 		c := h.opts.Legacy.Client(id)

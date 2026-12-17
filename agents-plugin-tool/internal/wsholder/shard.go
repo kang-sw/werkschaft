@@ -1,5 +1,12 @@
 package wsholder
 
+import "errors"
+
+// ErrShardCloseExpired means the virtual close deadline actually fired while
+// disposal was unconfirmed. It does not release capacity or prove disposal;
+// callers may gracefully drain the shard, preserving its healthy siblings.
+var ErrShardCloseExpired = errors.New("shard session close expired")
+
 // ShardKey identifies a sharing boundary within one daemon boot. Profile
 // fingerprints the resolved command, account home and shared environment.
 // A credential refresh fences every profile for that harness and slot.
