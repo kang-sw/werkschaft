@@ -308,7 +308,7 @@ func buildSessionUsagePayload(id string, rows []wsmeta.SessionTokenUsageTurn, de
 			hourly[offset].add(b)
 		}
 	}
-	out.Self = sessionUsageSelf{selfAll.totals, selfRolling.totals}
+	out.Self = sessionUsageSelf{selfAll.totals(), selfRolling.totals()}
 	out.TreeMatrix.ActiveSessionsAll = len(allSessions)
 	for key, set := range windowSessions {
 		out.TreeMatrix.ActiveSessionsRolling[key] = len(set)
@@ -319,7 +319,7 @@ func buildSessionUsagePayload(id string, rows []wsmeta.SessionTokenUsageTurn, de
 		for _, t := range turns {
 			all.add(sessionTurnBucket(t))
 		}
-		hv.TotalsAll = all.totals
+		hv.TotalsAll = all.totals()
 		hv.ModelsAll = all.sortedModels()
 		for _, w := range sessionUsageWindows {
 			agg := newTokenMatrixModelAgg(catalog)
@@ -331,7 +331,7 @@ func buildSessionUsagePayload(id string, rows []wsmeta.SessionTokenUsageTurn, de
 					sessions[t.ReplyID] = true
 				}
 			}
-			hv.Rolling[w.key] = sessionUsageRolling{start, now, agg.totals, agg.sortedModels(), len(sessions)}
+			hv.Rolling[w.key] = sessionUsageRolling{start, now, agg.totals(), agg.sortedModels(), len(sessions)}
 		}
 		out.TreeMatrix.Harnesses[h] = hv
 	}

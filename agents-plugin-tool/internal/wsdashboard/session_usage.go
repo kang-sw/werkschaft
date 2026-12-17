@@ -294,7 +294,7 @@ func (s *planUsageStore) sessionSelfUsageLookup(replyID string, nowMs int64, war
 		bins[idx] += b.InputTokens + b.OutputTokens + b.CacheReadTokens + b.CacheWriteTokens
 	}
 	s.sessionUsage.bound(nowMs, "")
-	return sessionSelfUsageView{all.totals, rolling.totals, bins}, true
+	return sessionSelfUsageView{all.totals(), rolling.totals(), bins}, true
 }
 
 func (s *planUsageStore) warmSessionUsage(id string, e *sessionUsageEntry) {

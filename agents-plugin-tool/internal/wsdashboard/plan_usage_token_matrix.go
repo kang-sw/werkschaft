@@ -547,11 +547,12 @@ func alignWeeklyResetEndMs(observedResetMs, nowMs int64) (int64, string) {
 }
 
 type tokenMatrixModelAgg struct {
-	catalog  wspricing.Catalog
-	totals   tokenMatrixTotals
-	models   map[string]*tokenMatrixModelTotals
-	order    []string
-	residual map[string]wspricing.Tokens
+	catalog   wspricing.Catalog
+	raw       tokenMatrixTotals
+	models    map[string]*tokenMatrixModelTotals
+	order     []string
+	residual  map[string]wspricing.Tokens
+	finalized bool
 }
 
 func newTokenMatrixModelAgg(catalogs ...wspricing.Catalog) *tokenMatrixModelAgg {
@@ -599,28 +600,61 @@ func residualCatalogTokens(b wsmeta.HarnessTokenUsageBucket) wspricing.Tokens {
 	}
 }
 
-func (a *tokenMatrixModelAgg) refreshCatalogPricing() {
+func residualTokensPresent(t wspricing.Tokens) bool {
+	return t.Input > 0 || t.Output > 0 || t.CacheRead > 0 || t.CacheWrite > 0
+}
+
+// finalize sorts model keys once and prices each model once from accumulated
+// integer residual dimensions. Totals and model rows stay exact regardless of
+// ingest order because catalog estimates sum in sorted key order.
+func (a *tokenMatrixModelAgg) finalize() {
+	if a == nil || a.finalized {
+		return
+	}
+	a.order = make([]string, 0, len(a.models))
+	for model := range a.models {
+		a.order = append(a.order, model)
+	}
+	sort.Strings(a.order)
 	var totalUSD float64
-	var totalPriced, totalUnpriced int64
+	var totalPriced, totalUnpriced, totalUnmatched int64
 	for _, model := range a.order {
 		m := a.models[model]
-		e := a.catalog.Estimate(model, a.residual[model])
+		residual := a.residual[model]
+		e := a.catalog.Estimate(model, residual)
 		m.CostSources.PricingCatalogEstimate = usageCostSource{USD: e.PricedUSD, Tokens: e.PricedTokens}
 		m.PricedUSD = m.CostSources.combinedUSD()
 		m.PricedTokens = m.CostSources.combinedTokens()
 		m.UnpricedTokens = e.UnpricedTokens
+		m.UnmatchedModelRows = 0
+		// Count unmatched model rows once, only when residual tokens need a rate.
+		if !e.Matched && residualTokensPresent(residual) {
+			m.UnmatchedModelRows = 1
+			totalUnmatched++
+		}
 		totalUSD += e.PricedUSD
 		totalPriced += e.PricedTokens
 		totalUnpriced += e.UnpricedTokens
 	}
-	a.totals.CostSources.PricingCatalogEstimate = usageCostSource{USD: totalUSD, Tokens: totalPriced}
-	a.totals.PricedUSD = a.totals.CostSources.combinedUSD()
-	a.totals.PricedTokens = a.totals.CostSources.combinedTokens()
-	a.totals.UnpricedTokens = totalUnpriced
+	a.raw.CostSources.PricingCatalogEstimate = usageCostSource{USD: totalUSD, Tokens: totalPriced}
+	a.raw.PricedUSD = a.raw.CostSources.combinedUSD()
+	a.raw.PricedTokens = a.raw.CostSources.combinedTokens()
+	a.raw.UnpricedTokens = totalUnpriced
+	a.raw.UnmatchedModelRows = totalUnmatched
+	a.finalized = true
+}
+
+func (a *tokenMatrixModelAgg) totals() tokenMatrixTotals {
+	a.finalize()
+	return a.raw
 }
 
 func (a *tokenMatrixModelAgg) add(b wsmeta.HarnessTokenUsageBucket) {
-	a.totals.add(b)
+	if a.finalized {
+		a.finalized = false
+		a.order = nil
+	}
+	a.raw.add(b)
 	model := b.Model
 	if model == "" {
 		model = "(unknown)"
@@ -629,15 +663,6 @@ func (a *tokenMatrixModelAgg) add(b wsmeta.HarnessTokenUsageBucket) {
 	if m == nil {
 		m = &tokenMatrixModelTotals{Model: model}
 		a.models[model] = m
-		i := sort.SearchStrings(a.order, model)
-		a.order = append(a.order, "")
-		copy(a.order[i+1:], a.order[i:])
-		a.order[i] = model
-		// Count unmatched harness/model rows once, independently of bucket/account count.
-		if _, matched := a.catalog.Match(model); !matched {
-			m.UnmatchedModelRows = 1
-			a.totals.UnmatchedModelRows++
-		}
 	}
 	m.CostSources.addAttribution(b.Attribution)
 	// Accumulate residual dimensions as integers per model so reported shares
@@ -649,7 +674,6 @@ func (a *tokenMatrixModelAgg) add(b wsmeta.HarnessTokenUsageBucket) {
 	residual.CacheRead += part.CacheRead
 	residual.CacheWrite += part.CacheWrite
 	a.residual[model] = residual
-	a.refreshCatalogPricing()
 	m.Input += b.InputTokens
 	m.Output += b.OutputTokens
 	m.CacheRead += b.CacheReadTokens
@@ -658,12 +682,16 @@ func (a *tokenMatrixModelAgg) add(b wsmeta.HarnessTokenUsageBucket) {
 }
 
 func (a *tokenMatrixModelAgg) sortedModels() []tokenMatrixModelTotals {
-	if a == nil || len(a.models) == 0 {
+	if a == nil {
+		return []tokenMatrixModelTotals{}
+	}
+	a.finalize()
+	if len(a.models) == 0 {
 		return []tokenMatrixModelTotals{}
 	}
 	rows := make([]tokenMatrixModelTotals, 0, len(a.models))
-	for _, m := range a.models {
-		rows = append(rows, *m)
+	for _, model := range a.order {
+		rows = append(rows, *a.models[model])
 	}
 	sort.Slice(rows, func(i, j int) bool {
 		ti := rows[i].Input + rows[i].Output + rows[i].CacheRead + rows[i].CacheWrite
@@ -840,14 +868,14 @@ func (s *planUsageStore) tokenMatrixView(snapshot *telemetrySnapshot, nowMs int6
 		}
 
 		for i := range weeklyWindows {
-			weeklyWindows[i].Totals = weeklyAggs[i].totals
+			weeklyWindows[i].Totals = weeklyAggs[i].totals()
 			weeklyWindows[i].Models = weeklyAggs[i].sortedModels()
 		}
 		buckets3h := make([]tokenMatrixBucket3h, 0, len(buckets3hAgg))
 		for b3, ba := range buckets3hAgg {
 			buckets3h = append(buckets3h, tokenMatrixBucket3h{
 				BucketStart: b3,
-				Totals:      ba.totals,
+				Totals:      ba.totals(),
 				Models:      ba.sortedModels(),
 			})
 		}
@@ -866,7 +894,7 @@ func (s *planUsageStore) tokenMatrixView(snapshot *telemetrySnapshot, nowMs int6
 			rolling[window.key] = tokenMatrixRollingWindow{
 				StartMs: hourlyEnd - window.hours*wsmeta.HarnessUsageBucketMs,
 				EndMs:   hourlyEnd,
-				Totals:  rollingAggs[i].totals,
+				Totals:  rollingAggs[i].totals(),
 				Models:  rollingAggs[i].sortedModels(),
 			}
 		}
@@ -876,8 +904,8 @@ func (s *planUsageStore) tokenMatrixView(snapshot *telemetrySnapshot, nowMs int6
 			Harness:       h,
 			ResetAnchor:   anchor,
 			ResetsAt:      currentEndMs,
-			Totals7d:      currentAgg.totals,
-			Totals35d:     agg35d.totals,
+			Totals7d:      currentAgg.totals(),
+			Totals35d:     agg35d.totals(),
 			Models7d:      currentAgg.sortedModels(),
 			Models35d:     agg35d.sortedModels(),
 			WeeklyWindows: weeklyWindows,

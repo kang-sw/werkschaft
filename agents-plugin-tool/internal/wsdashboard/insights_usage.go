@@ -99,7 +99,7 @@ func (a *insightsUsageAgg) view(scope string, since int64) InsightsUsage {
 		return v
 	}
 	v.Available = true
-	t := a.agg.totals
+	t := a.agg.totals()
 	v.Input = insightsPtr(t.Input)
 	v.Output = insightsPtr(t.Output)
 	v.CacheRead = insightsPtr(t.CacheRead)
