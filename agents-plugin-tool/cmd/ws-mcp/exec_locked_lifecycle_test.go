@@ -574,7 +574,8 @@ func buildLockGateController(t *testing.T) string {
 		}
 		var gateConn net.Conn
 		if gateErr == nil {
-			gateConn, gateErr = net.DialTimeout("tcp", gateAddr, time.Until(time.Unix(0, gateDeadlineNanos)))
+			dialer := net.Dialer{Deadline: time.Unix(0, gateDeadlineNanos)}
+			gateConn, gateErr = dialer.DialContext(ctx, "tcp", gateAddr)
 		}
 		if gateErr == nil {
 			gateErr = gateConn.SetDeadline(time.Unix(0, gateDeadlineNanos))
@@ -594,7 +595,8 @@ func buildLockGateController(t *testing.T) string {
 		}
 		if gateErr != nil {
 			fmt.Fprintln(os.Stderr, "lock gate:", gateErr)
-			os.Exit(87)
+			// Let the controller fence and join the admitted tree on gate failure.
+			cancel(gateErr)
 		}
 	}
 }
