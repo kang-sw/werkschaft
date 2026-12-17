@@ -172,6 +172,60 @@ func TestViewSchemaChartAdvisoriesAndStackSafety(t *testing.T) {
 	}
 }
 
+func TestViewSchemaChartCurrencyWarningsAndApply(t *testing.T) {
+	const articlePrefix = `<ws:view><v:article title="Pricing"><v:beat num="01" title="Cost"><v:em>$1.26</v:em> per request <v:metric label="Unit" value="$0.268"/>`
+	valid := articlePrefix + `<v:chart title="Spend">{"$schema":"https://vega.github.io/schema/vega-lite/v5.json","data":{"values":[{"a":"A","b":1}]},"mark":"bar"}</v:chart></v:beat></v:article></ws:view>`
+	if got := viewSchemaWarnings(valid); len(got) != 0 {
+		t.Fatalf("valid currency article chart warnings = %v", got)
+	}
+
+	for _, tc := range []struct {
+		name, body, want string
+	}{
+		{"invalid JSON after currency", `<v:chart title="Spend">{bad json</v:chart>`, `<v:chart> has invalid JSON`},
+		{"invalid JSON remediation", `<v:chart title="Spend">{bad json</v:chart>`, `Fix the chart body and resubmit one Vega-Lite JSON object.`},
+		{"invalid schema after currency", `<v:chart title="Spend">{"$schema":"https://vega.github.io/schema/vega/v5.json","mark":"bar"}</v:chart>`, `$schema must be a Vega-Lite v4/v5/v6 schema URL`},
+		{"invalid schema remediation", `<v:chart title="Spend">{"$schema":"https://vega.github.io/schema/vega/v5.json","mark":"bar"}</v:chart>`, `https://vega.github.io/schema/vega-lite/v5.json or omit $schema`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := articlePrefix + tc.body + `</v:beat></v:article></ws:view>`
+			got := strings.Join(viewSchemaWarnings(source), "\n")
+			if !strings.Contains(got, tc.want) || !strings.Contains(got, `(chart 1 "Spend")`) {
+				t.Fatalf("warnings = %q, want %q with chart label", got, tc.want)
+			}
+		})
+	}
+
+	t.Run("two charts carry distinct ordinals", func(t *testing.T) {
+		source := `<ws:view><v:article><v:em>$1.26</v:em><v:chart title="First">{bad</v:chart><v:metric value="$0.268"/><v:chart title="Second">{"$schema":"bad","mark":"bar"}</v:chart></v:article></ws:view>`
+		got := strings.Join(viewSchemaWarnings(source), "\n")
+		for _, want := range []string{`(chart 1 "First")`, `(chart 2 "Second")`, `invalid JSON`, `$schema must be a Vega-Lite`} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("warnings = %q, want %q", got, want)
+			}
+		}
+	})
+
+	t.Run("Apply commits advisory chart with actionable panel warning", func(t *testing.T) {
+		st := &State{}
+		source := articlePrefix + `<v:chart title="Spend">{"$schema":"https://vega.github.io/schema/vega/v5.json","mark":"bar"}</v:chart></v:beat></v:article></ws:view>`
+		out, problems := Apply(st, panelXML("pricing", "Cost", "<wb:raw>"+source+"</wb:raw>"), Env{Now: time.Unix(0, 0)})
+		if len(problems) > 0 || out.Accepted == 0 || len(out.Warnings) == 0 {
+			t.Fatalf("expected committed advisory, out=%+v problems=%v", out, problems)
+		}
+		got := strings.Join(out.Warnings, "\n")
+		for _, want := range []string{`p1 (e1):`, `warning: ws:view`, `$schema must be a Vega-Lite`, `(chart 1 "Spend")`} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("warnings = %q, want %q", got, want)
+			}
+		}
+		stored := st.Topics[0].Entries[0].Text
+		if !strings.Contains(stored, `<v:em>$1.26</v:em>`) || !strings.Contains(stored, `<v:metric label="Unit" value="$0.268"/>`) || !strings.Contains(stored, `<v:chart title="Spend">`) {
+			t.Fatalf("authored source changed on advisory warning: %s", stored)
+		}
+	})
+}
+
 func TestViewSchemaChartDatasetsRowsAndURL(t *testing.T) {
 	// Inline datasets row arrays containing background/image/url datum fields must not warn.
 	inlineDatasets := `<ws:view><v:chart>{

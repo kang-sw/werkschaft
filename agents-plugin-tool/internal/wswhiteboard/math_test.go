@@ -51,9 +51,19 @@ func TestMathInlineAndPandocBoundaries(t *testing.T) {
 				want:  `<span class="ws-math ws-math-inline" data-ws-math="inline">a &lt; b &amp; c &gt; d</span>`,
 			},
 			{
-				name:  "multiline inline math within paragraph",
-				input: "$a +\nb$",
-				want:  "<span class=\"ws-math ws-math-inline\" data-ws-math=\"inline\">a +\nb</span>",
+				name:  "valid arithmetic",
+				input: `$1 + 2 = 3$`,
+				want:  `<span class="ws-math ws-math-inline" data-ws-math="inline">1 + 2 = 3</span>`,
+			},
+			{
+				name:  "spaced inequality",
+				input: `$0 < x < 1$`,
+				want:  `<span class="ws-math ws-math-inline" data-ws-math="inline">0 &lt; x &lt; 1</span>`,
+			},
+			{
+				name:  "numeric math factor",
+				input: `$2x + 1$`,
+				want:  `<span class="ws-math ws-math-inline" data-ws-math="inline">2x + 1</span>`,
 			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -76,6 +86,13 @@ func TestMathInlineAndPandocBoundaries(t *testing.T) {
 			"$5 and $10",
 			"cost $50.",
 			"($5) and ($10)",
+			"$1.26",
+			"$0.045",
+			"$1,000",
+			"$1.26 each and $2.00",
+			"$5 per item and $10",
+			"$5/month and $10",
+			"$5원 and $10",
 			`\$x$`,
 			"`$x$`",
 			"$ x $",
@@ -93,6 +110,45 @@ func TestMathInlineAndPandocBoundaries(t *testing.T) {
 		}
 	})
 
+	t.Run("single-line inline math rejects newlines and tags", func(t *testing.T) {
+		for _, input := range []string{
+			"$a +\nb$",
+			"$a\r\nb$",
+			"$a <b>x</b>$",
+			"$a </v:em>$",
+			"$a <v:em>x$",
+			`$a <ws:wref q="1"/>$`,
+			`$a "$`,
+			`{"$schema":"a","b":"$c"}`,
+		} {
+			p := &pageData{}
+			got := string(p.Block(input))
+			if strings.Contains(got, "ws-math") {
+				t.Errorf("Block(%q) unexpectedly parsed math: %q", input, got)
+			}
+			if p.hasMath {
+				t.Errorf("Block(%q): expected hasMath=false", input)
+			}
+		}
+		// Valid inline math after a rejected candidate still renders.
+		p := &pageData{}
+		got := string(p.Block(`$a <v:em>x$ and $y^2$`))
+		if !strings.Contains(got, `<span class="ws-math ws-math-inline" data-ws-math="inline">y^2</span>`) || !p.hasMath {
+			t.Errorf("Block() = %q, want trailing y^2 math", got)
+		}
+	})
+
+	t.Run("multiline inline math stays literal", func(t *testing.T) {
+		p := &pageData{}
+		got := string(p.Block("$a +\nb$"))
+		if strings.Contains(got, "ws-math") || p.hasMath {
+			t.Errorf("Block(multiline inline) = %q (hasMath=%t), want literal", got, p.hasMath)
+		}
+		if !strings.Contains(got, "$a +") || !strings.Contains(got, "b$") {
+			t.Errorf("Block(multiline inline) = %q, lost literal dollars", got)
+		}
+	})
+
 	t.Run("TextInline keeps math literal", func(t *testing.T) {
 		p := &pageData{}
 		got := string(p.TextInline("$E = mc^2$"))
@@ -100,6 +156,69 @@ func TestMathInlineAndPandocBoundaries(t *testing.T) {
 			t.Errorf("TextInline = %q (hasMath=%t), want literal", got, p.hasMath)
 		}
 	})
+}
+
+func TestMathInlineScannerBoundaries(t *testing.T) {
+	cases := []struct {
+		name  string
+		input string
+		want  int
+	}{
+		{"valid arithmetic", "$1 + 2 = 3$", len("$1 + 2 = 3$")},
+		{"spaced inequality", "$0 < x < 1$", len("$0 < x < 1$")},
+		{"numeric factor", "$2x$", len("$2x$")},
+		{"numeric standalone", "$1$", len("$1$")},
+		{"numeric decimal expression", "$1.5 + 2.5$", len("$1.5 + 2.5$")},
+		{"escaped opener", `\$x$`, 0},
+		{"escaped inner dollar", `$a + \$5$`, len(`$a + \$5$`)},
+		{"even backslashes before closer", `$a \\$`, len(`$a \\$`)},
+		{"escaped inner then closer", `$a \$$`, len(`$a \$$`)},
+		{"newline", "$a +\nb$", 0},
+		{"carriage return", "$a\rb$", 0},
+		{"escaped newline", "$a \\\nb$", 0},
+		{"tag boundary opener", "$<v:em>x$", 0},
+		{"tag boundary closer", "$a </v:em>$", 0},
+		{"html tag boundary", "$a <b>x</b>$", 0},
+		{"reference tag boundary", `$a <ws:wref q="1"/>$`, 0},
+		{"escaped tag boundary", `$a \<b$`, 0},
+		{"escaped non-tag less than", `$a \< b$`, len(`$a \< b$`)},
+		{"json quote closer", `$a "$`, 0},
+		{"json quote closer inside object", `{"$schema":"a","b":"$c"}`, 0},
+		{"currency decimal", "$1.26", 0},
+		{"currency three decimals", "$0.045", 0},
+		{"currency thousands", "$1,000", 0},
+		{"currency prose", "$1.26 each and $2.00", 0},
+		{"currency per unit", "$5/month and $10", 0},
+		{"currency punctuation", "($5) and ($10)", 0},
+		{"currency cjk prose", "$5원 and $10", 0},
+		{"currency against later math", "$1.26 < $2.00", 0},
+		{"reference mask marker", "$WSWREFTOKEN0END$", 0},
+		{"action mask marker", "$WSWACTTOKEN0END$", 0},
+		{"view mask marker", "$WSVMASK0END$", 0},
+		{"extended view mask marker", "$WSVMASKXX12END$", 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := inlineMathSpan(tc.input); got != tc.want {
+				t.Errorf("inlineMathSpan(%q) = %d, want %d", tc.input, got, tc.want)
+			}
+			if got := inlineMathSpan([]byte(tc.input)); got != tc.want {
+				t.Errorf("inlineMathSpan([]byte(%q)) = %d, want %d", tc.input, got, tc.want)
+			}
+			const prefix = "zz"
+			source := prefix + tc.input
+			wantScan := 0
+			if tc.want > 0 {
+				wantScan = len(prefix) + tc.want
+			}
+			if got := scanInlineMath(source, len(prefix), len(source)); got != wantScan {
+				t.Errorf("scanInlineMath(%q, %d) = %d, want %d", source, len(prefix), got, wantScan)
+			}
+			if got := scanInlineMath(tc.input, 0, len(tc.input)); got != tc.want {
+				t.Errorf("scanInlineMath(%q, 0) = %d, want %d", tc.input, got, tc.want)
+			}
+		})
+	}
 }
 
 func TestMathBlock(t *testing.T) {
@@ -198,13 +317,13 @@ func TestMathWrefProtectionAndRestore(t *testing.T) {
 		References: lookup,
 		HTML:       true,
 	}))
-	if !strings.Contains(inlineOut, `<span class="ws-math ws-math-inline" data-ws-math="inline">&lt;ws:wref q=&#34;123&#34;/&gt;</span>`) &&
-		!strings.Contains(inlineOut, `<span class="ws-math ws-math-inline" data-ws-math="inline">&lt;ws:wref q="123"/&gt;</span>`) {
-		t.Errorf("inline math did not keep wref literal: %s", inlineOut)
+	if strings.Contains(inlineOut, "ws-math") {
+		t.Errorf("inline dollar-wrapped wref unexpectedly parsed as math: %s", inlineOut)
 	}
-	if strings.Count(inlineOut, `class="wbref"`) != 1 {
-		t.Errorf("expected exactly 1 chip outside math, got: %s", inlineOut)
+	if strings.Count(inlineOut, `class="wbref"`) != 2 {
+		t.Errorf("expected 2 chips with inline wref exposed, got: %s", inlineOut)
 	}
+	wantAll(t, inlineOut, `$<a class="wbref"`, `</a>$ and <a class="wbref"`)
 
 	blockOut := string(RenderText("$$\n<ws:wref q=\"123\"/>\n$$\n\n<ws:wref q=\"123\"/>", TextTargets{
 		References: lookup,
@@ -236,10 +355,17 @@ func TestMathSanitizeAndPlainHTML(t *testing.T) {
 		`<div class="ws-math ws-math-block" data-ws-math="block">x^2 + y^2</div>`,
 	)
 
-	// XSS payloads inside math are escaped, never executed.
-	xss := string(RenderText(`$<script>alert(1)</script>$`, TextTargets{HTML: true}))
-	wantNone(t, xss, "<script>")
-	wantAll(t, xss, `data-ws-math="inline"`, `&lt;script&gt;alert(1)&lt;/script&gt;`)
+	// Inline math terminates at the HTML tag boundary; script content never runs.
+	inlineXSS := string(RenderText(`$<script>alert(1)</script>$`, TextTargets{HTML: true}))
+	wantNone(t, inlineXSS, "<script>", "alert(1)", `data-ws-math="inline"`)
+	if got := string((&pageData{}).Block(`$<script>alert(1)</script>$`)); strings.Contains(got, "ws-math") {
+		t.Errorf("Block(inline script) unexpectedly parsed math: %q", got)
+	}
+
+	// Display math still escapes script payloads, never executes them.
+	blockXSS := string(RenderText(`$$<script>alert(1)</script>$$`, TextTargets{HTML: true}))
+	wantNone(t, blockXSS, "<script>")
+	wantAll(t, blockXSS, `data-ws-math="block"`, `&lt;script&gt;alert(1)&lt;/script&gt;`)
 
 	// Raw HTML allowlist rules for data-ws-math.
 	for _, tc := range []struct {

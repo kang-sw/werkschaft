@@ -36,7 +36,6 @@ func TestExpandChartSourcesLiteralNoReads(t *testing.T) {
 		"<ws:view></ws:view>" + chart,
 		"<ws:view><v:article>`" + chart + "`</v:article></ws:view>",
 		"<ws:view>\n```\n" + chart + "\n```\n</ws:view>",
-		"<ws:view>$" + chart + "$</ws:view>",
 		"<ws:view>\n$$\n" + chart + "\n$$\n</ws:view>",
 		"<ws:view><ws:act name=\"test\">" + chart + "</ws:act></ws:view>",
 		"<ws:view><ws:wref q=\"1\">" + chart + "</ws:wref></ws:view>",
@@ -51,6 +50,42 @@ func TestExpandChartSourcesLiteralNoReads(t *testing.T) {
 		if err != nil || got != source {
 			t.Errorf("%q: got %q, %v", source, got, err)
 		}
+	}
+}
+
+func TestExpandChartSourcesDollarWrappedAndRefusal(t *testing.T) {
+	b := newSrcBoard(t)
+	b.write(t, "spec.json", `{"mark":"bar"}`)
+	for _, tc := range []struct{ name, source, want string }{
+		{
+			"inline dollar-wrapped chart",
+			`<ws:view>$<v:chart src="spec.json"/>$</ws:view>`,
+			"<ws:view>$<v:chart>\n{\"mark\":\"bar\"}\n</v:chart>$</ws:view>",
+		},
+		{
+			"article currency and inline chart",
+			`<ws:view><v:article><v:em>$1.26</v:em> <v:metric label="Unit" value="$0.268"/> $<v:chart src="spec.json"/>$</v:article></ws:view>`,
+			"<ws:view><v:article><v:em>$1.26</v:em> <v:metric label=\"Unit\" value=\"$0.268\"/> $<v:chart>\n{\"mark\":\"bar\"}\n</v:chart>$</v:article></ws:view>",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := expandChartSources(b.env, tc.source, nil, nil)
+			if err != nil || got != tc.want {
+				t.Fatalf("got %q, %v; want %q", got, err, tc.want)
+			}
+		})
+	}
+
+	for _, tc := range []struct{ name, source string }{
+		{"inline dollar-wrapped missing src", `<ws:view>$<v:chart src="missing.json"/>$</ws:view>`},
+		{"article currency before missing src", `<ws:view><v:article><v:em>$1.26</v:em> <v:metric label="Unit" value="$0.268"/><v:chart src="missing.json"/></v:article></ws:view>`},
+		{"inline dollar-wrapped chart with inline body conflict", `<ws:view>$<v:chart src="spec.json">{"mark":"line"}</v:chart>$</ws:view>`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got, err := expandChartSources(b.env, tc.source, nil, nil); err == nil {
+				t.Fatalf("expected expansion error, got %q", got)
+			}
+		})
 	}
 }
 
