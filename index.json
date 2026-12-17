@@ -437,19 +437,6 @@
     "261216-feat-ext-chat-mail-hub-multi-instance-docking": {
       "registered_at": "2026-12-16T05:36:14Z"
     },
-    "261216-feat-interrupt-button-hold-guard-and-reject-feedback": {
-      "registered_at": "2026-12-16T13:39:25Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-17T09:45:16Z",
-        "impl": {
-          "branch": "impl/develop/nerd-kooky-smile"
-        }
-      }
-    },
     "261216-feat-openrouter-usage-aggregation-and-pricing-catalog": {
       "registered_at": "2026-12-16T13:39:19Z"
     },
@@ -490,7 +477,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-17T08:08:18Z",
         "impl": {
           "branch": "impl/develop/wasp-mulch-froth"
@@ -499,19 +486,6 @@
     },
     "261217-bug-locks-idle-telemetry-status-and-hello-identity": {
       "registered_at": "2026-12-17T00:55:32Z"
-    },
-    "261217-bug-pirpc-uncatalogued-kimi-fallback-and-dual-compaction": {
-      "registered_at": "2026-12-17T02:37:16Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-17T08:09:02Z",
-        "impl": {
-          "branch": "impl/develop/decoy-wiry-clump"
-        }
-      }
     },
     "261217-epic-consolidate-adapter-shards-into-core-holder": {
       "registered_at": "2026-12-17T02:24:19Z"
