@@ -469,7 +469,8 @@ func ResolveAgentForHarness(opts Options, tier, backend, model, harness string) 
 
 func ResolveAgentForHarnessConfig(opts Options, tier, backend, model, harness string) (string, string, string, error) {
 	tier = normalizedTier(tier)
-	backend = strings.TrimSpace(backend)
+	// Only backend is an explicit argument. The caller harness can come from stored context.
+	backend = DirectTierHarness(strings.TrimSpace(backend))
 	model = strings.TrimSpace(model)
 	policy := LoadHarnessPolicy(opts)
 	if err := checkConfigHarnessPolicy(policy, backend, true); err != nil {
