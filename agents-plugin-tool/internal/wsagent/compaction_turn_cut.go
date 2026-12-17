@@ -171,8 +171,8 @@ func (c *conv) consumeCompactCut(turnErr string, quiet bool) bool {
 	if quiet || req == nil || req != c.compactPending || c.summaryReason != wslive.TurnAborted {
 		return false
 	}
-	if c.rec.Backend == BackendPiRPC {
-		if c.interruptAsked || turnErr != "" && piAbortAttribution(turnErr, issued, !issued) == "" {
+	if a := c.compactCutAttributor(); a != nil {
+		if c.interruptAsked || turnErr != "" && !a.ownsCompactAbort(turnErr, issued, !issued) {
 			return false
 		}
 	} else if !compactCutCancellation(turnErr) || !issued && turnErr != "" {
@@ -186,7 +186,7 @@ func (c *conv) consumeCompactCut(turnErr string, quiet bool) bool {
 // The restored request owns a rotation, never another boundary interrupt.
 func (c *conv) canResumeRetiredPiCut() bool {
 	pc, req := c.rec.PendingCompaction, c.compactPending
-	return c.rec.Backend == BackendPiRPC && !c.rec.Lead && c.rec.TurnOpen && c.rec.TurnStartedAt != 0 &&
+	return c.compactCutAttributor() != nil && !c.rec.Lead && c.rec.TurnOpen && c.rec.TurnStartedAt != 0 &&
 		pc != nil && pc.Stage == compactStageRetired && pc.Resume && !pc.ResumeInternal &&
 		req != nil && req.triggerPath == retiredSummaryTriggerPath && req.resume &&
 		!c.closed && !c.hidden && c.released() == "" && c.r.admitWorkerRecord(c.record()) == nil

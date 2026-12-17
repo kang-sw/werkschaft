@@ -394,7 +394,10 @@ func cutMappedTools(name string) func(bool, ...string) []Event {
 
 func TestCompactCutOwnershipAndAttribution(t *testing.T) {
 	t.Parallel()
-	pi := func(c *conv, _ *fakeProc) { c.rec.Backend = BackendPiRPC }
+	pi := func(c *conv, _ *fakeProc) {
+		c.rec.Backend = BackendPiRPC
+		c.r.opts.Backends = BuiltinBackendRegistrations()
+	}
 	restoredPi := func(c *conv, p *fakeProc) {
 		pi(c, p)
 		c.compactPending.selfQueued = false

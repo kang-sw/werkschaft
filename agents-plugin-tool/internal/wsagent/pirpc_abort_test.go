@@ -78,7 +78,8 @@ func TestPiRPCAbortLive(t *testing.T) {
 				p.feed([]byte(strings.Replace(lines[15], `"ab"`, fmt.Sprintf("%q", req.ID), 1)), 0, false)
 			})
 			c := &conv{
-				proc: p, turn: true, rec: Record{Backend: BackendPiRPC}, r: &Runner{opts: Options{Log: io.Discard}},
+				proc: p, turn: true, rec: Record{Backend: BackendPiRPC},
+				r:              &Runner{opts: Options{Log: io.Discard, Backends: BuiltinBackendRegistrations()}},
 				compactPending: &compactRequest{selfQueued: true, resume: true},
 				caps:           &Capabilities{Items: map[CapabilityItem]Capability{ItemInterrupt: {Grade: GradeNative}}},
 			}
@@ -158,6 +159,7 @@ func TestPiRPCAbortWrappedRecovery(t *testing.T) {
 				ReplyID: "worker", WSKey: "worker-key", Root: t.TempDir(), Backend: BackendPiRPC,
 				Parent: &leadParent, TurnOpen: true, TurnStartedAt: 1000, TurnStartSeq: 10, PendingCompaction: pc,
 			})
+			c.r.opts.Backends[BackendPiRPC] = builtinRegistration(BackendPiRPC)
 			c.restorePendingCompaction(pc)
 			p := newPiAbortStub(func(p *pirpcProcess, req pirpcEnvelope) {
 				data := `{"isStreaming":false}`

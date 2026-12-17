@@ -320,7 +320,7 @@ func (c *conv) retiredSummaryPending() bool {
 // rotation without abandoning it: the rotation lands on the deterministic
 // fallback and respawns with no continuation, never on the retired session.
 func (c *conv) interruptRetiredSummary() {
-	interruptCut := c.rec.Backend == BackendPiRPC && c.openCutCommand()
+	interruptCut := c.compactCutAttributor() != nil && c.openCutCommand()
 	c.summaryPending.cancel(errSummaryInterrupted)
 	c.compactResume, c.compactResumeInternal = false, false
 	if pc := c.rec.PendingCompaction; pc != nil && pc.Stage == compactStageRetired && (pc.Resume || pc.ResumeInternal) {
@@ -681,9 +681,9 @@ func (c *conv) cancelTurn() (bool, error) {
 	// Pooled summary rollback belongs to checkInterrupt, not forced release.
 	// Remember the reportable task before revoking the command's resume.
 	interruptCut := c.summaryPending == nil && c.openCutCommand()
-	// A Pi cut can be waiting for admission between acknowledgement
+	// An attributed cut can be waiting for admission between acknowledgement
 	// and rotation. There is no running turn left to acknowledge cancel.
-	waitingCut := c.rec.Backend == BackendPiRPC && c.rec.Parent != nil && c.rec.TurnOpen &&
+	waitingCut := c.compactCutAttributor() != nil && c.rec.Parent != nil && c.rec.TurnOpen &&
 		c.compactCutResume && !c.turn && c.summaryPending == nil && !c.compactCommand && !c.compacting
 	issued := c.compactCut.issued != nil
 	c.compactCut.issued, c.compactCut.recovered = nil, nil

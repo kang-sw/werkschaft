@@ -457,8 +457,8 @@ func (c *conv) hasReplayContinuation() bool {
 	}
 	switch pc.Stage {
 	case compactStageQueued:
-		if c.rec.Backend == BackendPiRPC {
-			return c.restoredPiCut() != nil
+		if c.compactCutAttributor() != nil {
+			return c.restoredCompactCut() != nil
 		}
 		return c.compactPending != nil && c.compactPending.resume
 	case compactStageRunning:
@@ -503,7 +503,8 @@ func (c *conv) replayDone(lost bool) {
 	if !c.rec.Lead && c.rec.Parent != nil {
 		// A lost replay also needs the restored request before its idle
 		// probe, even when the tail already showed the turn ending.
-		if c.rec.Backend == BackendPiRPC && (lost || c.turn) && c.hasQueuedTaskResume() && c.hasReplayContinuation() {
+		attributed := c.compactCutAttributor() != nil
+		if attributed && (lost || c.turn) && c.hasQueuedTaskResume() && c.hasReplayContinuation() {
 			c.compactCut.recovered = c.compactPending
 		}
 		if lost && c.rec.TurnOpen && deadACPFailure(c.proc) == nil {
@@ -543,7 +544,7 @@ func (c *conv) replayDone(lost bool) {
 		}
 		// The holder snapshot may precede the old interrupt's response.
 		// Match only this restored request until the next task boundary.
-		if c.rec.Backend != BackendPiRPC && c.rec.TurnOpen && c.turn && c.compactPending != nil && c.rec.PendingCompaction != nil &&
+		if !attributed && c.rec.TurnOpen && c.turn && c.compactPending != nil && c.rec.PendingCompaction != nil &&
 			c.rec.PendingCompaction.Stage == compactStageQueued && c.hasReplayContinuation() {
 			c.compactCut.recovered = c.compactPending
 		}
@@ -645,7 +646,7 @@ func (c *conv) recoveryFailed(reason string) {
 
 func (c *conv) queuedPiCut() piReattachedCut {
 	pc, req := c.rec.PendingCompaction, c.compactPending
-	if c.rec.Backend != BackendPiRPC || !c.rec.TurnOpen || c.rec.TurnStartedAt == 0 || c.interruptAsked ||
+	if c.compactCutAttributor() == nil || !c.rec.TurnOpen || c.rec.TurnStartedAt == 0 || c.interruptAsked ||
 		pc == nil || pc.Stage != compactStageQueued || !pc.Resume || pc.AfterSeq < c.rec.TurnStartSeq ||
 		req == nil || !req.resume || req.selfQueued {
 		return piReattachedCut{}
@@ -653,16 +654,17 @@ func (c *conv) queuedPiCut() piReattachedCut {
 	return piReattachedCut{request: req, afterSeq: pc.AfterSeq}
 }
 
-// A new agent_start after the queued request invalidates it even if the
-// runner still has the original open task.
-func (c *conv) restoredPiCut() *compactRequest {
+// A recoverer with native turn evidence can invalidate a queued cut when
+// the process starts a newer turn while the original task is still open.
+type compactCutRecoverer interface {
+	matchesCompactCut(req *compactRequest, afterSeq uint64) bool
+	recoveryTurn(startedAt int64) (string, Event, []string, error)
+}
+
+func (c *conv) restoredCompactCut() *compactRequest {
 	cut := c.queuedPiCut()
-	if p, ok := controlsFor(c.proc).recovery.(*pirpcProcess); ok {
-		p.m.mu.Lock()
-		defer p.m.mu.Unlock()
-		if p.m.reattachedCut != cut {
-			return nil
-		}
+	if p, ok := controlsFor(c.proc).recovery.(compactCutRecoverer); ok && !p.matchesCompactCut(cut.request, cut.afterSeq) {
+		return nil
 	}
 	return cut.request
 }
@@ -675,7 +677,7 @@ func (c *conv) probeWorkerRecovery() {
 	}
 	proc, startedAt, startSeq := c.proc, c.rec.TurnStartedAt, c.rec.TurnStartSeq
 	req := c.compactCut.recovered
-	if c.rec.Backend == BackendPiRPC && req != c.restoredPiCut() {
+	if c.compactCutAttributor() != nil && req != c.restoredCompactCut() {
 		req = nil
 	}
 	c.wrapTurnSeen = false
@@ -685,15 +687,16 @@ func (c *conv) probeWorkerRecovery() {
 		var end Event
 		var taken []string
 		if err == nil && !running {
-			if pi, ok := p.(*pirpcProcess); ok {
-				message, end, taken, err = pi.recoveryTurn(startedAt)
+			if native, ok := p.(compactCutRecoverer); ok {
+				message, end, taken, err = native.recoveryTurn(startedAt)
 			} else {
 				message, end.TurnError, taken, err = p.recoveryReply(startedAt)
 			}
 		}
 		c.do(func() {
+			a := c.compactCutAttributor()
 			if c.proc != proc || !c.wrapHold || c.wrapTurnSeen ||
-				c.rec.Backend == BackendPiRPC && (c.rec.TurnStartedAt != startedAt || c.rec.TurnStartSeq != startSeq || !c.rec.TurnOpen) {
+				a != nil && (c.rec.TurnStartedAt != startedAt || c.rec.TurnStartSeq != startSeq || !c.rec.TurnOpen) {
 				return
 			}
 			if err != nil {
@@ -712,14 +715,14 @@ func (c *conv) probeWorkerRecovery() {
 			c.update(func(rec *Record) { rec.SteerAnswers = c.steerAnswers })
 			c.reply = message
 			c.wrapHold = false
-			if c.rec.Backend == BackendPiRPC {
-				matched := req != nil && req == c.compactCut.recovered && req == c.restoredPiCut()
+			if a != nil {
+				matched := req != nil && req == c.compactCut.recovered && req == c.restoredCompactCut()
 				if !matched {
 					c.compactCut.recovered = nil
 				}
 				// Cancellation can arrive during either RPC. It acknowledges
 				// an abort independently, but never restores a continuation.
-				if piAbortAttribution(end.TurnError, c.interruptAsked, matched) != "" {
+				if a.ownsCompactAbort(end.TurnError, c.interruptAsked, matched) {
 					end.TurnReason, end.TurnError = wslive.TurnAborted, ""
 				}
 				c.interruptAsked = false

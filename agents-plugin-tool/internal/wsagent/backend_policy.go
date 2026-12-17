@@ -298,6 +298,21 @@ type ConnectionPolicy struct {
 // on the registered instance. A backend that does not implement one takes the
 // common default named at its use.
 
+// compactCutAttributor distinguishes a daemon cut from a provider failure.
+// Its workers keep the task open across an attributed cut and validate the
+// restored request again when replay or a recovery probe finishes.
+type compactCutAttributor interface {
+	ownsCompactAbort(diagnostic string, observed, replay bool) bool
+}
+
+func (c *conv) compactCutAttributor() compactCutAttributor {
+	if c.r == nil {
+		return nil
+	}
+	a, _ := c.r.opts.Backends[c.rec.Backend].Backend.(compactCutAttributor)
+	return a
+}
+
 // terminalSession is implemented by a backend whose hosted lead a terminal can
 // take over (handoff.go). Without it TakeOver and HandOff are refused.
 // Note: explicit terminal handoff (terminalResume) is deprecated; new

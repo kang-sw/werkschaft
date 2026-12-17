@@ -1758,7 +1758,7 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 			return fmt.Errorf("start fresh session: %w", err)
 		}
 
-		if c.rec.Backend == BackendPiRPC && c.compactCutResume && c.rec.Parent != nil && c.rec.TurnOpen {
+		if c.compactCutAttributor() != nil && c.compactCutResume && c.rec.Parent != nil && c.rec.TurnOpen {
 			// A synchronous rotation can still be handling the old holder's
 			// TurnEnd. Its sequence must not hide the fresh prompt on replay.
 			c.eventSeq, c.lineOpen = 0, 0

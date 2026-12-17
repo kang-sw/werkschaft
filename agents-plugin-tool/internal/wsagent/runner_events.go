@@ -238,9 +238,9 @@ func (c *conv) handle(ev Event) {
 			c.disarmModelWait()
 			// Every turn end lifts an earlier hold; a lever turn arms anew.
 			c.holdForLever(ev.CompactRequested && !c.interruptAsked && c.compactPending == nil)
-			// A wrapped Pi worker settles from saved messages. Keep explicit
+			// A wrapped worker may settle from saved messages. Keep explicit
 			// cancellation evidence until the idle probe consumes it.
-			if !c.wrapHold || c.rec.Backend != BackendPiRPC || c.rec.Parent == nil {
+			if !c.wrapHold || c.compactCutAttributor() == nil || c.rec.Parent == nil {
 				c.interruptAsked = false
 			}
 		}
@@ -731,9 +731,9 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 	}
 	reason := c.summaryReason
 	recovered := c.compactCut.recovered != nil && c.compactCut.recovered == c.compactPending
-	piWorker := c.rec.Backend == BackendPiRPC && c.rec.Parent != nil
-	piSelf := piWorker && c.compactPending != nil && c.compactPending.selfQueued
-	if recovered && piWorker && c.restoredPiCut() != c.compactPending {
+	attributedWorker := c.compactCutAttributor() != nil && c.rec.Parent != nil
+	attributedSelfCut := attributedWorker && c.compactPending != nil && c.compactPending.selfQueued
+	if recovered && attributedWorker && c.restoredCompactCut() != c.compactPending {
 		// A later agent_start invalidates even a native aborted flag.
 		c.compactCut.recovered = nil
 	}
@@ -789,11 +789,11 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 
 	}
 	// Even an interim checkpoint closes TurnOpen. Keep the original task
-	// through a continuing Pi cut, just as for a replayed acknowledgement.
-	keepOpen := cut && c.compactCutResume && turnErr == "" && (recovered || piSelf)
+	// through an attributed self-queued cut, just as for a replayed acknowledgement.
+	keepOpen := cut && c.compactCutResume && turnErr == "" && (recovered || attributedSelfCut)
 	// A provider failure need not carry an abort flag. Drop this task's
 	// continuation while leaving independent account-slot rotations alone.
-	failedCut := turnErr != "" && (recovered || piSelf || piWorker && c.hasQueuedTaskResume())
+	failedCut := turnErr != "" && (recovered || attributedSelfCut || attributedWorker && c.hasQueuedTaskResume())
 	if !c.replaying && c.rec.Parent != nil && c.rec.TurnOpen && !compactCommand &&
 		(reason == wslive.TurnAborted || failedCut) &&
 		c.compactPending != nil && c.compactPending.resume && !c.r.durableProcess(c.rec.Backend) {
