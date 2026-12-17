@@ -509,7 +509,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-17T08:08:19Z"
+        "touched_at": "2026-12-17T08:09:02Z",
+        "impl": {
+          "branch": "impl/develop/decoy-wiry-clump"
+        }
       }
     },
     "261217-bug-session-swap-detached-docframe-and-observer-retention": {
