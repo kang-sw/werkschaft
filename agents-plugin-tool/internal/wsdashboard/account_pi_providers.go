@@ -271,6 +271,66 @@ func (d *Daemon) piSlotDir(slotID string) (string, bool) {
 	return slot.ConfigDir, true
 }
 
+func normalizeActivePiOpenRouterSlot(reg *wscred.AccountSlotRegistry) (string, bool) {
+	if reg == nil {
+		return "", false
+	}
+	if active, _ := reg.ActiveSlotState(piRPCHarnessName); active != "" {
+		return wscred.NormalizeAccountSlotID(active), true
+	}
+	return "", false
+}
+
+func activePiOpenRouterSlotFor(reg *wscred.AccountSlotRegistry) string {
+	if active, ok := normalizeActivePiOpenRouterSlot(reg); ok {
+		return active
+	}
+	return wscred.DefaultAccountSlotID
+}
+
+func (d *Daemon) activePiOpenRouterSlot() string {
+	if d == nil {
+		return wscred.DefaultAccountSlotID
+	}
+	if active, ok := normalizeActivePiOpenRouterSlot(d.accountSlots); ok {
+		return active
+	}
+	if d.planUsage != nil {
+		return activePiOpenRouterSlotFor(d.planUsage.accountSlots)
+	}
+	return wscred.DefaultAccountSlotID
+}
+
+func (d *Daemon) piOpenRouterDiscovery() piOpenRouterDiscovery {
+	if d == nil {
+		return piOpenRouterDiscovery{}
+	}
+	ids := []string{wscred.DefaultAccountSlotID}
+	if d.accountSlots != nil {
+		views := d.accountSlots.Slots(piRPCHarnessName)
+		if len(views) > 0 {
+			ids = ids[:0]
+			for _, v := range views {
+				ids = append(ids, v.ID)
+			}
+		}
+	}
+	sort.Strings(ids)
+	seen := map[string]bool{}
+	var out piOpenRouterDiscovery
+	for _, id := range ids {
+		id = wscred.NormalizeAccountSlotID(id)
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		if dir, ok := d.piSlotDir(id); ok && dir != "" {
+			out.slots = append(out.slots, piOpenRouterSlotTarget{slotID: id, dir: dir})
+		}
+	}
+	return out
+}
+
 // piSlotsWithProviders returns the pi-rpc slot views with the non-secret
 // stored-provider summary attached.
 func (d *Daemon) piSlotsWithProviders() []wscred.AccountSlotView {

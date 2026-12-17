@@ -83,8 +83,7 @@ type piOpenRouterSlotTarget struct {
 }
 
 type piOpenRouterDiscovery struct {
-	slots        []piOpenRouterSlotTarget
-	activePiSlot string
+	slots []piOpenRouterSlotTarget
 }
 
 type openRouterKeyedState struct {
@@ -1223,17 +1222,8 @@ func (s *planUsageStore) executeOpenRouterProbeWithContext(ctx context.Context, 
 // openRouterRailProjection projects the additive /rail/usage key-slot collection
 // and separate unattributed legacy costs from RAM only.
 func (s *planUsageStore) openRouterRailProjection(nowMs int64, includeHistory bool) ([]openRouterKeySlot, *openRouterUnattributed) {
-	slots, unattributed, _ := s.openRouterRailProjectionForActive(nowMs, includeHistory, s.activePiOpenRouterSlot())
+	slots, unattributed, _ := s.openRouterRailProjectionForActive(nowMs, includeHistory, activePiOpenRouterSlotFor(s.accountSlots))
 	return slots, unattributed
-}
-
-func (s *planUsageStore) activePiOpenRouterSlot() string {
-	if s != nil && s.accountSlots != nil {
-		if active, _ := s.accountSlots.ActiveSlotState(piRPCHarnessName); active != "" {
-			return wscred.NormalizeAccountSlotID(active)
-		}
-	}
-	return wscred.DefaultAccountSlotID
 }
 
 func (s *planUsageStore) openRouterRailProjectionForActive(nowMs int64, includeHistory bool, activePiSlot string) ([]openRouterKeySlot, *openRouterUnattributed, bool) {
@@ -1461,39 +1451,6 @@ func (s *planUsageStore) openRouterKeySlotLocked(fp string, shared bool, piSlots
 		Entry:        entry,
 		History:      s.openRouterKeyHistoryLocked(fp, cost, nowMs, includeHistory),
 	}
-}
-
-func (d *Daemon) piOpenRouterDiscovery() piOpenRouterDiscovery {
-	out := piOpenRouterDiscovery{activePiSlot: wscred.DefaultAccountSlotID}
-	if d == nil {
-		return out
-	}
-	ids := []string{wscred.DefaultAccountSlotID}
-	if d.accountSlots != nil {
-		views := d.accountSlots.Slots(piRPCHarnessName)
-		if len(views) > 0 {
-			ids = ids[:0]
-			for _, v := range views {
-				ids = append(ids, v.ID)
-			}
-		}
-		if active, _ := d.accountSlots.ActiveSlotState(piRPCHarnessName); active != "" {
-			out.activePiSlot = active
-		}
-	}
-	sort.Strings(ids)
-	seen := map[string]bool{}
-	for _, id := range ids {
-		id = wscred.NormalizeAccountSlotID(id)
-		if seen[id] {
-			continue
-		}
-		seen[id] = true
-		if dir, ok := d.piSlotDir(id); ok && dir != "" {
-			out.slots = append(out.slots, piOpenRouterSlotTarget{slotID: id, dir: dir})
-		}
-	}
-	return out
 }
 
 // refreshPiOpenRouter signals the bounded background Pi credential discovery

@@ -1176,18 +1176,6 @@ func (d *Daemon) buildPlanUsagePayload(includeHistory bool) map[string]any {
 	return d.buildPlanUsagePayloadWithRefresh(includeHistory, false)
 }
 
-func (d *Daemon) activePiOpenRouterSlot() string {
-	if d != nil && d.accountSlots != nil {
-		if active, _ := d.accountSlots.ActiveSlotState(piRPCHarnessName); active != "" {
-			return wscred.NormalizeAccountSlotID(active)
-		}
-	}
-	if d != nil && d.planUsage != nil {
-		return d.planUsage.activePiOpenRouterSlot()
-	}
-	return wscred.DefaultAccountSlotID
-}
-
 func (d *Daemon) buildPlanUsagePayloadWithRefresh(includeHistory bool, refreshPi bool) map[string]any {
 	if d.planUsage == nil {
 		body := map[string]any{"entries": []planUsageEntry{}, "warnPercent": bandWarnPercent, "critPercent": bandCritPercent}
