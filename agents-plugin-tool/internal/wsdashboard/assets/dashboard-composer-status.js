@@ -2,11 +2,11 @@
   // --- interrupt badge ---------------------------------------------------------
   // The badge on the border between the conversation and the composer shows
   // while the session has a live adapter and its lead works on a turn (the
-  // convlive region's data-phase). One click stops the turn and takes every
+  // convlive region's data-phase). A confirmed hold stops the turn and takes every
   // held message back into the composer. It then stays disabled until that
-  // turn ends, so a second click cannot cut the next turn: until the phase
+  // turn ends, so a second hold cannot cut the next turn: until the phase
   // leaves the working set or the region's data-turn (the server's
-  // turn-start stamp) changes from the one seen at the click. The stamp is
+  // turn-start stamp) changes from the one seen at release. The stamp is
   // what catches a next turn that starts at once (held input or mail
   // delivered at turn end), which no page swap ever shows as idle.
   var ibadge = $("ibadge"), ilabel = ibadge && ibadge.querySelector(".ilabel");
@@ -20,6 +20,20 @@
     var c = doc.querySelector("#r-convlive .clive");
     return (c && c.getAttribute("data-turn")) || "";
   }
+  var interruptHold = null, badgeTurn = "";
+  if (ibadge && window.WsHoldConfirm?.attach) {
+    interruptHold = window.WsHoldConfirm.attach(ibadge, {
+      duration: 500,
+      rejectText: wsT("js.interrupt.hold.reject"),
+      canStart: function (el) {
+        return !el.hidden && !el.disabled && !interrupting && liveMode && leadWorking() && badgeTurn === leadTurn();
+      },
+      onConfirm: function (el, held) { if (held) interruptTurn(); }
+    });
+    doc.addEventListener("ws-page-visibility", function () {
+      if (shHidden) interruptHold.cancel();
+    });
+  }
   function syncBadge() {
     compactRelayAgentState();
     // The session page's badge opens the agents island's full view, so it shows there
@@ -31,7 +45,11 @@
     if (typeof syncSendButtonLabel === "function") syncSendButtonLabel();
     if (!ibadge) return;
     var on = liveMode && leadWorking();
-    if (!on || leadTurn() !== interruptedTurn) interrupting = false;
+    var turn = leadTurn();
+    // Keep the request locked through a turn change until its POST settles.
+    if (interruptedTurn !== null && (!on || turn !== interruptedTurn)) interrupting = false;
+    if (interruptHold && (!on || interrupting || turn !== badgeTurn)) interruptHold.cancel();
+    badgeTurn = turn;
     ibadge.hidden = !on;
     ibadge.disabled = interrupting;
     ibadge.classList.toggle("busy", interrupting);
@@ -602,12 +620,18 @@
   function interruptTurn(done) {
     if (interrupting) { if (done) done(true, "", true); return; }
     interrupting = true;
-    interruptedTurn = leadTurn();
+    var turn = leadTurn();
+    interruptedTurn = null;
     syncBadge();
     var originRow = rid, originLive = sessionCurrent(), originals = cancelOriginals(rid);
     post("/s/" + originRow + "/interrupt", {}, trackCancelResponse(function (ok, res) {
       try {
-        if (!ok) { interrupting = false; syncBadge(); noteWarn(wsT("js.interrupt.fail", res)); return; }
+        if (originLive()) {
+          interruptedTurn = turn;
+          if (!ok) interrupting = false;
+          syncBadge();
+        }
+        if (!ok) { noteWarn(wsT("js.interrupt.fail", res)); return; }
         var list = res.held || [];
         if (!list.length) {
           if (originLive()) noteOk(wsT("js.interrupt.ok"));
@@ -911,7 +935,8 @@
   }
   if (typeof onSessionReset === "function") onSessionReset(function () {
     interrupting = false;
-    interruptedTurn = "";
+    interruptedTurn = badgeTurn = "";
+    if (interruptHold) interruptHold.cancel();
     steeringAll = false;
     sentSig = null;
     if (ibadge) { ibadge.hidden = true; ibadge.disabled = false; if (ibadge.classList) ibadge.classList.remove("busy"); }
@@ -928,5 +953,6 @@
     if (sbadge && !sbadge.hidden) subBadge(sbadge, null, !!agpop, !!agpop);
   });
   if (typeof onSessionBoot === "function") onSessionBoot(function () {
+    if (interruptHold) interruptHold.cancel();
     if (typeof mode !== "undefined") liveMode = mode === "live";
   });

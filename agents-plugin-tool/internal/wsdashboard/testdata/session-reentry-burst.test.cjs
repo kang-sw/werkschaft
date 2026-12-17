@@ -181,6 +181,7 @@ test("dashboard-whiteboard-only skips unchanged server revisions on reentry", ()
   const button = {getAttribute: k => attrs[k], setAttribute(k,v) { writes++; attrs[k]=v; }, addEventListener() {}};
   const live = {getAttribute: k => k === "data-wbonly" ? "1" : "2"};
   const ctx = vm.createContext({rid: "reentry", $: () => button,
+    wsT: key => key, document: new EventTarget(), shHidden: false,
     root: {toggleAttribute() { writes++; }},
     region: () => ({querySelector: () => live}),
     localStorage: {setItem() { stores++; }, removeItem() { stores++; }}});

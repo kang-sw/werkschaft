@@ -332,7 +332,8 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     // The daemon's active flag describes a turn; running describes a retained
     // provider process, which can stay alive while its transcript is idle.
     const running = Boolean(miniState?.active);
-    composer.setRunning(running);
+    const stopTarget = openState && !resetPending && activeLeadRid ? miniState?.mini_reply_id || activeLeadRid : null;
+    composer.setRunning(running, stopTarget);
     const hasLead = Boolean(activeLeadRid);
     composer.setSendDisabled(resetPending || (parsed.mode === "hybrid" && (!hasLead || Boolean(miniState?.unsupported))));
     const sel = miniState?.resolved;
@@ -1434,7 +1435,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
           if (parsed.mode === "hybrid") void submitChatPrompt(parsed.query);
           else submitPrefix();
         },
-        onStop: () => void stopMiniRun(),
+        onStop: stopMiniRun,
         onPick: () => {
           if (pickerOpen) closePicker();
           else openPicker();
@@ -1546,6 +1547,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
       closeDigestPreview();
       clearDigestConfirmed();
       destroyMiniBridge();
+      composer?.setRunning(false, null);
       miniState = null;
       cachedUcmds = [];
       ucmdLeadRid = "";
@@ -1604,6 +1606,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     composing = false;
     miniStateGen++;
     openState = false;
+    composer?.setRunning(Boolean(miniState?.active), null);
     board = null;
     enterPending = false;
     bridgeHold.clear();

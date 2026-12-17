@@ -306,11 +306,11 @@ export function setupModalHarness(opts: {
     captured: [] as CapturedBridge[],
     latest: (): CapturedBridge | undefined => bridgeEvents.captured[bridgeEvents.captured.length - 1],
   };
-  const composerState = { running: false, sendDisabled: false, selection: {} as Record<string, unknown> };
+  const composerState = { running: false, stopTarget: null as string | null | undefined, sendDisabled: false, selection: {} as Record<string, unknown> };
   let taEl: FakeElement | null = null;
   let onSubmitCb: (() => void) | undefined;
   let onChangeCb: (() => void) | undefined;
-  let onStopCb: (() => void) | undefined;
+  let onStopCb: (() => Promise<void>) | undefined;
   let onKeyCb: ((ev: KeyboardEvent) => boolean | void) | undefined;
 
   const win: Record<string, unknown> = {
@@ -331,7 +331,7 @@ export function setupModalHarness(opts: {
     setTimeout,
     clearTimeout,
     WsCompactComposer: {
-      create(d: FakeDocument, cOpts?: { onPick?: (kind: string) => void; onStop?: () => void }) {
+      create(d: FakeDocument, cOpts?: { onPick?: (kind: string) => void; onStop?: () => Promise<void> }) {
         onStopCb = cOpts?.onStop;
         const root = d.createElement("div");
         root.className = "ccomp";
@@ -346,7 +346,10 @@ export function setupModalHarness(opts: {
           ta,
           sendBtn,
           harnessBtn,
-          setRunning(running: boolean) { composerState.running = running; },
+          setRunning(running: boolean, stopTarget?: string | null) {
+            composerState.running = running;
+            composerState.stopTarget = stopTarget;
+          },
           setSelection(sel: Record<string, unknown>) { composerState.selection = sel; },
           setSendDisabled(disabled: boolean) { composerState.sendDisabled = disabled; },
           setPickerOpen() {},
@@ -435,9 +438,8 @@ export function setupModalHarness(opts: {
     submitInput: () => {
       onSubmitCb?.();
     },
-    triggerStop: () => {
-      onStopCb?.();
-    },
+    // Bridge tests inject an already confirmed action, including stale replies.
+    triggerStop: () => onStopCb?.(),
     getPickerHost: () => doc.body.querySelectorAll("*").find((n) => n.classList.contains("cq-hpick"))!,
     getResetBtn: () => doc.body.querySelectorAll("*").find((n) => n.classList.contains("cq-reset"))!,
     getCloseBtn: () => doc.body.querySelectorAll("*").find((n) => n.classList.contains("cq-close"))!,

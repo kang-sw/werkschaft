@@ -1,3 +1,4 @@
+const { interruptPost } = require('./hold-gestures.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -118,7 +119,7 @@ module.exports = async function visuals({ page, browser, cfg, input, open, query
       await save(reference, `ref-${theme}-running-stream-digest.png`);
       // Cancel the captured running state. Stop retains the interrupted durable
       // input, so resuming it may also admit the newly queued visual prompt.
-      await page.locator('.cq .cc-stop').click();
+      await interruptPost(page, '.cq .cc-stop', `/s/${cfg.leadA}/mini-chat/stop`);
       await page.waitForFunction(() => document.querySelector('.cq .ccomp')?.dataset.running !== 'true');
       await reference.evaluate(() => { window.__visualRelease(); delete window.__visualRelease; });
       await reference.locator('#cc-send:not(.is-stop)').waitFor();
