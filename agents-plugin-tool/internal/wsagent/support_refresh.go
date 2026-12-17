@@ -2,6 +2,8 @@ package wsagent
 
 import (
 	"context"
+	"sort"
+	"sync"
 )
 
 type choiceRefresh struct {
@@ -22,13 +24,8 @@ func (s *Support) refreshChoices(ctx context.Context, harness string, forced boo
 	if s == nil || s.opts.Runner == nil {
 		return nil
 	}
-	if harness == "" && !forced {
-		for name := range s.opts.Runner.opts.Backends {
-			if err := s.refreshChoices(ctx, name, forced); err != nil {
-				return err
-			}
-		}
-		return nil
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	s.refreshMu.Lock()
 	active := s.refresh[harness]
@@ -49,9 +46,7 @@ func (s *Support) refreshChoices(ctx context.Context, harness string, forced boo
 				force := active.forced
 				s.refreshMu.Unlock()
 				if harness == "" {
-					for name := range s.opts.Runner.opts.Backends {
-						_ = s.refreshChoices(context.Background(), name, force)
-					}
+					s.refreshAllHarnesses(force)
 				} else {
 					s.refreshHarnessChoices(harness, force)
 				}
@@ -75,6 +70,25 @@ func (s *Support) refreshChoices(ctx context.Context, harness string, forced boo
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// refreshAllHarnesses starts every harness independently and waits for them so
+// one slow probe never delays another harness's refresh progress.
+func (s *Support) refreshAllHarnesses(forced bool) {
+	names := make([]string, 0, len(s.opts.Runner.opts.Backends))
+	for name := range s.opts.Runner.opts.Backends {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var wg sync.WaitGroup
+	for _, name := range names {
+		wg.Add(1)
+		go func(name string) {
+			defer wg.Done()
+			_ = s.refreshChoices(context.Background(), name, forced)
+		}(name)
+	}
+	wg.Wait()
 }
 
 func (s *Support) refreshHarnessChoices(harness string, forced bool) {
@@ -103,6 +117,7 @@ func (s *Support) refreshHarnessChoices(harness string, forced bool) {
 	defer cancel()
 	if forced {
 		ctx = withBypassCodexDiskCache(ctx)
+		ctx = withBypassOpenRouterCache(ctx)
 	}
 	s.harnessChoices(ctx, harness, reg.Backend, cl, true)
 }

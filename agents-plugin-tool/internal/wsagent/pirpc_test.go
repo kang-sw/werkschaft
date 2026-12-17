@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -726,7 +728,12 @@ func TestPiRuntimeReadinessGatesWarmChoicesAndLaunch(t *testing.T) {
 		},
 	}
 	mgr := wspiruntime.NewManager(opts)
-	b := PiRPCBackend{Runtime: mgr, ResolveHome: func() string { return home }}
+	catalogSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[]}`))
+	}))
+	t.Cleanup(catalogSrv.Close)
+	b := PiRPCBackend{Runtime: mgr, ResolveHome: func() string { return home },
+		catalog: &openRouterCatalog{url: catalogSrv.URL + "/models", client: catalogSrv.Client()}}
 	_, reg := b.registration()
 	runner := NewRunner(Options{Dir: t.TempDir(), Backends: map[string]BackendRegistration{BackendPiRPC: reg}})
 	t.Cleanup(runner.Close)

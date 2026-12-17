@@ -26,6 +26,15 @@ const maxOpenRouterModels = 8192
 type openRouterSnapshot struct {
 	choices  []ModelChoice
 	metadata map[string]piModelMetadata
+	// piChoices holds only entries that explicitly declare tool support.
+	// Werk keeps the permissive choices list above.
+	piChoices []ModelChoice
+}
+
+type openRouterFlight struct {
+	done       chan struct{}
+	generation uint64
+	forced     bool
 }
 
 type openRouterCatalog struct {
@@ -33,70 +42,116 @@ type openRouterCatalog struct {
 	client *http.Client
 	now    func() time.Time
 
-	mu        sync.Mutex
-	snapshot  openRouterSnapshot
-	refreshAt time.Time
-	err       error
-	pending   chan struct{}
+	mu         sync.Mutex
+	snapshot   openRouterSnapshot
+	refreshAt  time.Time
+	err        error
+	generation uint64
+	pending    *openRouterFlight
+}
+
+type bypassOpenRouterCacheKey struct{}
+
+func withBypassOpenRouterCache(ctx context.Context) context.Context {
+	return context.WithValue(ctx, bypassOpenRouterCacheKey{}, true)
+}
+
+// invalidate expires the cached snapshot and supersedes a normal in-flight
+// fetch so its late result cannot overwrite newer state. An already forced
+// fetch is a fresh request and stays shared with concurrent refreshes.
+func (c *openRouterCatalog) invalidate() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.pending != nil && c.pending.forced {
+		return
+	}
+	c.generation++
+	c.pending = nil
+	c.refreshAt = time.Time{}
 }
 
 func (c *openRouterCatalog) load(ctx context.Context) (openRouterSnapshot, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	now := c.now
 	if now == nil {
 		now = time.Now
 	}
-	c.mu.Lock()
-	if ctx.Err() != nil {
-		defer c.mu.Unlock()
-		return c.snapshot, ctx.Err()
-	}
-	if now().Before(c.refreshAt) {
-		defer c.mu.Unlock()
-		return c.snapshot, c.err
-	}
-	if pending := c.pending; pending != nil {
+	force, _ := ctx.Value(bypassOpenRouterCacheKey{}).(bool)
+	for {
+		c.mu.Lock()
+		if ctx.Err() != nil {
+			snap := c.snapshot
+			c.mu.Unlock()
+			return snap, ctx.Err()
+		}
+		if pending := c.pending; pending != nil {
+			if force && !pending.forced {
+				c.generation++
+				c.pending = nil
+				c.refreshAt = time.Time{}
+			} else {
+				if force {
+					force = false
+				}
+				c.mu.Unlock()
+				select {
+				case <-pending.done:
+				case <-ctx.Done():
+				}
+				continue
+			}
+		} else if !force && now().Before(c.refreshAt) {
+			snap, err := c.snapshot, c.err
+			c.mu.Unlock()
+			return snap, err
+		}
+		flight := &openRouterFlight{done: make(chan struct{}), generation: c.generation, forced: force}
+		c.pending = flight
+		previous := c.snapshot
 		c.mu.Unlock()
-		select {
-		case <-pending:
-		case <-ctx.Done():
+
+		next, err := c.fetch(ctx)
+		if err == nil {
+			// A partial refresh can omit a formerly known ID. Keep its last
+			// trusted limits for typed use only, within the same hard cap.
+			for id, m := range previous.metadata {
+				if len(next.metadata) >= maxOpenRouterModels {
+					break
+				}
+				if _, ok := next.metadata[id]; !ok {
+					m.Source = "stale"
+					next.metadata[id] = m
+				}
+			}
 		}
 		c.mu.Lock()
-		defer c.mu.Unlock()
-		if ctx.Err() != nil {
-			return c.snapshot, ctx.Err()
-		}
-		return c.snapshot, c.err
-	}
-	c.pending = make(chan struct{})
-	previous := c.snapshot
-	c.mu.Unlock()
-
-	next, err := c.fetch(ctx)
-	if err == nil {
-		// A partial refresh can omit a formerly known ID. Keep its last
-		// trusted limits for typed use only, within the same hard cap.
-		for id, m := range previous.metadata {
-			if len(next.metadata) >= maxOpenRouterModels {
-				break
+		published := c.generation == flight.generation && c.pending == flight
+		if published {
+			c.err = err
+			if err == nil {
+				c.snapshot = next
+				c.refreshAt = now().Add(choicesTTL)
+			} else {
+				c.refreshAt = now().Add(choicesFailTTL)
 			}
-			if _, ok := next.metadata[id]; !ok {
-				m.Source = "stale"
-				next.metadata[id] = m
-			}
+			c.pending = nil
 		}
+		close(flight.done)
+		if published {
+			snap, snapErr := c.snapshot, c.err
+			c.mu.Unlock()
+			return snap, snapErr
+		}
+		if c.pending != nil {
+			c.mu.Unlock()
+			continue
+		}
+		snap, snapErr := c.snapshot, c.err
+		c.mu.Unlock()
+		return snap, snapErr
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.err = err
-	if err == nil {
-		c.snapshot = next
-		c.refreshAt = now().Add(choicesTTL)
-	} else {
-		c.refreshAt = now().Add(choicesFailTTL)
-	}
-	close(c.pending)
-	c.pending = nil
-	return c.snapshot, err
 }
 
 func (c *openRouterCatalog) fetch(ctx context.Context) (openRouterSnapshot, error) {
@@ -201,13 +256,18 @@ func parseOpenRouterCatalog(raw []byte) (openRouterSnapshot, error) {
 				out.metadata[id] = meta
 			}
 		}
-		if len(m.SupportedParameters) > 0 && !slices.Contains(m.SupportedParameters, "tools") {
+		tools := slices.Contains(m.SupportedParameters, "tools")
+		if len(m.SupportedParameters) > 0 && !tools {
 			continue
 		}
 		seen[id] = true
 		out.choices = append(out.choices, choice)
+		if tools && validOpenRouterID(id) {
+			out.piChoices = append(out.piChoices, choice)
+		}
 	}
 	slices.SortFunc(out.choices, func(a, b ModelChoice) int { return strings.Compare(a.ID, b.ID) })
+	slices.SortFunc(out.piChoices, func(a, b ModelChoice) int { return strings.Compare(a.ID, b.ID) })
 	return out, nil
 }
 
