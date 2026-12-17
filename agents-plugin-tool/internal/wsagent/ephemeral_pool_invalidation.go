@@ -49,10 +49,9 @@ func (p *EphemeralPool) InvalidateHarness(harness string) int {
 			evicted = append(evicted, slot)
 		}
 	}
+	p.wg.Add(len(evicted))
 	p.mu.Unlock()
 
-	for _, slot := range evicted {
-		slot.closeProcess()
-	}
+	waitEphemeralCleanup(p.closeEvicted(evicted), len(evicted), p.recoveryTimeout)
 	return len(evicted)
 }
