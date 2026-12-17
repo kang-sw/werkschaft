@@ -96,11 +96,18 @@ type remoteMetricsFrame struct {
 	frame wslockremote.TelemetryFrame
 	ack   chan struct{}
 }
+type remoteMetricsHello struct {
+	fingerprint string
+	queueID     string
+	lanes       map[string]wslockremote.DeclaredLane
+	ack         chan struct{}
+}
 type remoteMetricsCall struct {
 	profile   string
 	hello     func(fingerprint, queueID string, lanes map[string]wslockremote.DeclaredLane)
 	callback  func(wslockremote.TelemetryFrame)
 	ctx       context.Context
+	hellos    chan remoteMetricsHello
 	frames    chan remoteMetricsFrame
 	fail      chan error
 	cancelled chan struct{}
@@ -119,7 +126,7 @@ func newRemoteMetricsService() *remoteMetricsService {
 	return &remoteMetricsService{starts: make(chan *remoteMetricsCall, 100)}
 }
 func (s *remoteMetricsService) StreamRemoteTelemetry(ctx context.Context, profile string, callbacks LockTelemetryCallbacks) error {
-	call := &remoteMetricsCall{hello: callbacks.Hello, callback: callbacks.Frame, profile: profile, ctx: ctx, frames: make(chan remoteMetricsFrame), fail: make(chan error, 1),
+	call := &remoteMetricsCall{hello: callbacks.Hello, callback: callbacks.Frame, profile: profile, ctx: ctx, hellos: make(chan remoteMetricsHello), frames: make(chan remoteMetricsFrame), fail: make(chan error, 1),
 		cancelled: make(chan struct{}), done: make(chan struct{}), release: make(chan struct{})}
 	s.mu.Lock()
 	s.total++
@@ -144,6 +151,11 @@ func (s *remoteMetricsService) StreamRemoteTelemetry(ctx context.Context, profil
 			return ctx.Err()
 		case err := <-call.fail:
 			return err
+		case h := <-call.hellos:
+			if callbacks.Hello != nil {
+				callbacks.Hello(h.fingerprint, h.queueID, h.lanes)
+			}
+			close(h.ack)
 		case f := <-call.frames:
 			callbacks.Frame(f.frame)
 			close(f.ack)
@@ -161,6 +173,18 @@ func (s *remoteMetricsService) next(t *testing.T) *remoteMetricsCall {
 		t.Fatal("stream did not start")
 		return nil
 	}
+}
+func (call *remoteMetricsCall) deliverHello(t *testing.T, fingerprint, queueID string, lanes map[string]wslockremote.DeclaredLane) {
+	t.Helper()
+	ack := make(chan struct{})
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	select {
+	case call.hellos <- remoteMetricsHello{fingerprint, queueID, lanes, ack}:
+	case <-ctx.Done():
+		t.Fatal("stream did not accept hello")
+	}
+	wstestutil.WaitSignal(t, "hello landed", ack)
 }
 func (call *remoteMetricsCall) deliver(t *testing.T, frame wslockremote.TelemetryFrame) {
 	t.Helper()

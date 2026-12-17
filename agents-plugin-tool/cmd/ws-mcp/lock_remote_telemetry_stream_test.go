@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wslock"
 	"github.com/kang-sw/devenv/internal/wslockremote"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -339,6 +341,107 @@ func TestLockRemoteTelemetryStreamIdentityFingerprint(t *testing.T) {
 			wstestutil.WaitSignal(t, "identity stream canceled", done)
 			if !errors.Is(streamErr, context.Canceled) {
 				t.Fatal(streamErr)
+			}
+		})
+	}
+}
+
+type telemetryHelloCall struct {
+	fingerprint string
+	queueID     string
+	lanes       map[string]wslockremote.DeclaredLane
+}
+
+func TestLockRemoteTelemetryHelloIdentityImmediate(t *testing.T) {
+	f := telemetryStreamFixture(t)
+	profile := wslockremote.Profile{Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: f.self}
+	opts := f.opts
+	opts.Remote.Binary = f.self
+	opts.Env = append(opts.Env, "LOCK_TELEMETRY_IDENTITY_FIXTURE=hello")
+	hellos := make(chan telemetryHelloCall, 1)
+	frames := make(chan wslockremote.TelemetryFrame, 1)
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	done := make(chan struct{})
+	var streamErr error
+	go func() {
+		_, streamErr = attemptRemoteTelemetry(ctx, profile, opts, wsdashboard.LockTelemetryCallbacks{
+			Hello: func(fingerprint, queueID string, lanes map[string]wslockremote.DeclaredLane) {
+				hellos <- telemetryHelloCall{fingerprint, queueID, lanes}
+			},
+			Frame: func(frame wslockremote.TelemetryFrame) { frames <- frame },
+		})
+		close(done)
+	}()
+	t.Cleanup(func() { cancel(); wstestutil.WaitSignal(t, "hello stream joined", done) })
+	hello := spikeResult(t, "immediate hello identity", hellos)
+	wantLanes := map[string]wslock.DeclaredLane{"default": {Capacity: 4, BaseCapacity: 2}}
+	if hello.fingerprint != profile.IdentityFingerprint() || hello.queueID != "fixture-queue" || !reflect.DeepEqual(hello.lanes, wantLanes) {
+		t.Fatalf("hello=%+v want fp=%s lanes=%+v", hello, profile.IdentityFingerprint(), wantLanes)
+	}
+	// The hello-only fixture never emits a tick; cancellation is the barrier
+	// proving no synthetic frame followed the identity.
+	cancel()
+	wstestutil.WaitSignal(t, "hello stream canceled", done)
+	if !errors.Is(streamErr, context.Canceled) {
+		t.Fatal(streamErr)
+	}
+	if len(frames) != 0 {
+		t.Fatalf("hello-only stream delivered %d frame(s)", len(frames))
+	}
+}
+
+func TestLockRemoteTelemetryHelloInvalidAndLegacy(t *testing.T) {
+	for _, tc := range []struct {
+		mode    string
+		wantErr string
+	}{
+		{mode: "legacy"},
+		{mode: "empty-queue"},
+		{mode: "invalid-hello", wantErr: "protocol mismatch"},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			f := telemetryStreamFixture(t)
+			profile := wslockremote.Profile{Host: "fake-host", RemoteRoot: f.remote, RemoteBinPath: f.self}
+			opts := f.opts
+			opts.Remote.Binary = f.self
+			opts.Env = append(opts.Env, "LOCK_TELEMETRY_IDENTITY_FIXTURE="+tc.mode)
+			helloCalls := 0
+			frames := make(chan wslockremote.TelemetryFrame, 1)
+			ctx, cancel := wstestutil.WaitContext(t)
+			defer cancel()
+			done := make(chan struct{})
+			var streamErr error
+			callbacks := wsdashboard.LockTelemetryCallbacks{
+				Hello: func(string, string, map[string]wslockremote.DeclaredLane) { helloCalls++ },
+				Frame: func(frame wslockremote.TelemetryFrame) { frames <- frame },
+			}
+			go func() {
+				_, streamErr = attemptRemoteTelemetry(ctx, profile, opts, callbacks)
+				close(done)
+			}()
+			t.Cleanup(func() { cancel(); wstestutil.WaitSignal(t, "identity callback stream joined", done) })
+			if tc.wantErr != "" {
+				wstestutil.WaitSignal(t, "invalid hello rejected", done)
+				if streamErr == nil || !strings.Contains(streamErr.Error(), tc.wantErr) {
+					t.Fatalf("error=%v", streamErr)
+				}
+				if helloCalls != 0 || len(frames) != 0 {
+					t.Fatalf("rejected hello delivered callbacks: hello=%d frames=%d", helloCalls, len(frames))
+				}
+				return
+			}
+			frame := spikeResult(t, "legacy frame still sampled", frames)
+			if frame.SampledAt != 7 || frame.ProfileFingerprint != profile.IdentityFingerprint() {
+				t.Fatalf("frame=%+v", frame)
+			}
+			cancel()
+			wstestutil.WaitSignal(t, "invalid/legacy stream canceled", done)
+			if !errors.Is(streamErr, context.Canceled) {
+				t.Fatal(streamErr)
+			}
+			if helloCalls != 0 {
+				t.Fatalf("invalid/legacy hello invoked identity callback %d times", helloCalls)
 			}
 		})
 	}
