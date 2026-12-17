@@ -24,8 +24,8 @@ var stampClock struct {
 	last time.Time
 }
 
-// nextStamp is strictly increasing within this process, so an entry written
-// later (a send, or a steer's rewrite) always sorts after those before it.
+// nextStamp orders name reservations within this process. A routed send
+// reserves its place before inference, even when a later send finishes first.
 func nextStamp() time.Time {
 	stampClock.Lock()
 	defer stampClock.Unlock()
@@ -48,20 +48,28 @@ func randomHex(n int) (string, error) {
 // writeEntry commits entry under a fresh name in dir through temp+rename, so
 // no reader sees a partial entry.
 func writeEntry(dir string, entry Entry) (string, error) {
-	return writeEntryJournaled(dir, entry, false)
+	record, err := reserveRecord(entry)
+	if err != nil {
+		return "", err
+	}
+	return writeRecord(dir, record, false)
 }
 
-func writeEntryJournaled(dir string, entry Entry, journal bool) (string, error) {
+func reserveRecord(entry Entry) (Record, error) {
 	stamp := nextStamp().Format(stampLayout)
-	raw, err := json.Marshal(entry)
-	if err != nil {
-		return "", err
-	}
 	suffix, err := randomHex(4)
 	if err != nil {
+		return Record{}, err
+	}
+	return Record{Name: entryFileName(stamp, suffix, entry), Entry: entry}, nil
+}
+
+func writeRecord(dir string, record Record, journal bool) (string, error) {
+	name := record.Name
+	raw, err := json.Marshal(record.Entry)
+	if err != nil {
 		return "", err
 	}
-	name := entryFileName(stamp, suffix, entry)
 	tmp, err := wsstate.CreateTemp(dir, ".tmp-*")
 	if err != nil {
 		return "", fmt.Errorf("create inbox temp file: %w", err)
@@ -210,27 +218,39 @@ func SendJournaled(dir string, add Entry, now time.Time) (name string, merged bo
 }
 
 func sendEntry(dir string, add Entry, now time.Time, journal bool) (name string, merged bool, err error) {
+	record, err := prepareSend(add, now)
+	if err != nil {
+		return "", false, err
+	}
+	name, err = publishSend(dir, record, journal)
+	return name, false, err
+}
+
+func prepareSend(add Entry, now time.Time) (Record, error) {
 	if add.SentAt == 0 {
 		add.SentAt = now.UnixMilli()
 	}
-	add, err = Normalize(add)
+	add, err := Normalize(add)
 	if err != nil {
-		return "", false, err
+		return Record{}, err
 	}
 	// Every chip carries this send's time, whatever the caller put there.
 	for i := range add.Chips {
 		add.Chips[i].SentAt = add.SentAt
 	}
+	return reserveRecord(add)
+}
+
+func publishSend(dir string, record Record, journal bool) (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", false, fmt.Errorf("create inbox dir: %w", err)
+		return "", fmt.Errorf("create inbox dir: %w", err)
 	}
 	if journal {
 		if err := syncInboxDir(filepath.Dir(dir)); err != nil {
-			return "", false, fmt.Errorf("sync inbox parent: %w", err)
+			return "", fmt.Errorf("sync inbox parent: %w", err)
 		}
 	}
-	name, err = writeEntryJournaled(dir, add, journal)
-	return name, false, err
+	return writeRecord(dir, record, journal)
 }
 
 // Steer marks the held entry name at dir for steering: it claims the entry

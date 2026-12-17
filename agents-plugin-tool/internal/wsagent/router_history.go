@@ -73,15 +73,29 @@ func (c *conv) withRouter(fn func(*passiveInput) bool) bool {
 	return p.selectGenLocked(c.rec.OpenGen) && fn(p)
 }
 
+func (h *routerHistory) marker() (string, uint64) {
+	if h.generation == "" {
+		h.generation = newReportID()
+	}
+	return h.generation, h.revision
+}
+
+// RouterRevision lets page streams detect generation resets and changes
+// without copying cards, cloning citations or sorting a snapshot.
+func (r *Runner) RouterRevision(replyID string) (generation string, revision uint64) {
+	r.resident(replyID).withRouter(func(p *passiveInput) bool {
+		generation, revision = p.router.marker()
+		return true
+	})
+	return
+}
+
 // RouterHistory returns a detached snapshot without starting a conversation.
 func (r *Runner) RouterHistory(replyID string) wsdashboard.RouterSnapshot {
 	out := wsdashboard.RouterSnapshot{Cards: []wsdashboard.RouterCard{}}
 	r.resident(replyID).withRouter(func(p *passiveInput) bool {
 		h := &p.router
-		if h.generation == "" {
-			h.generation = newReportID()
-		}
-		out.Generation, out.Revision = h.generation, h.revision
+		out.Generation, out.Revision = h.marker()
 		out.Cards = make([]wsdashboard.RouterCard, 0, h.visible)
 		for _, e := range h.entries {
 			card := e.card

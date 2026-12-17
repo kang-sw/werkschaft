@@ -48,10 +48,34 @@ type PageRouterHost interface {
 	ClassifyPageInput(ctx context.Context, replyID string, entry wsinbox.Entry) PageRoute
 }
 
-// RouterChanged invalidates the page after a router revision, including
-// dismiss/restore. This never sends an inbox signal to the Lead.
+type routerRevisionHost interface {
+	RouterRevision(replyID string) (generation string, revision uint64)
+}
+
+func (d *Daemon) routerRevision(replyID string, view *SessionView) (string, uint64) {
+	host, ok := d.agents.(RouterHistoryHost)
+	if !ok || view == nil || !view.Hosted || view.IsChild {
+		return "", 0
+	}
+	if fast, ok := host.(routerRevisionHost); ok {
+		return fast.RouterRevision(replyID)
+	}
+	snapshot := host.RouterHistory(replyID)
+	return snapshot.Generation, snapshot.Revision
+}
+
+// RouterChanged signals only this Lead's local subscribers. History lives
+// outside the page render, so leave the shared render and its stores current.
 func (d *Daemon) RouterChanged(replyID string) {
-	if d.broker != nil && replyID != "" {
-		d.broker.wake(replyID)
+	b := d.broker
+	if b == nil || replyID == "" {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for sub := range b.subs {
+		if sub.router == replyID {
+			b.signal(sub)
+		}
 	}
 }

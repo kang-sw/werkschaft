@@ -316,17 +316,45 @@ func (d *Daemon) handleInboxWrite(w http.ResponseWriter, r *http.Request, replyI
 	var status int
 	var answer any
 	if route == "message" {
-		write := func() bool {
-			status, answer = d.messageWrite(dir, replyID, raw, localViewer(r), now)
-			return status == http.StatusOK
+		req, code, msg := decodeMessage(raw)
+		if code != 0 {
+			http.Error(w, msg, code)
+			return
 		}
-		if host, ok := d.agents.(AgentPageInputHost); ok && (s.Hosted || s.Agent) {
+		local := localViewer(r)
+		host, page := d.agents.(AgentPageInputHost)
+		var candidate pageMessageRoute
+		if page && local && routerSession(s) && r.Header.Get("X-WS-Router") == "1" && !crossSiteFetch(r) {
+			if router, ok := d.agents.(PageRouterHost); ok && req.routeCandidate() {
+				staged, err := wsinbox.StageMessage(req.entry(local), now, hasBoardAnswer(req))
+				if err != nil {
+					status, reason := d.messageSendError(err)
+					http.Error(w, reason, status)
+					return
+				}
+				candidate.staged = staged
+				candidate.target = router.ClassifyPageInput(r.Context(), replyID, staged.Entry())
+			}
+		}
+		write := func() bool {
+			status, answer = d.writeMessage(dir, replyID, req, local, now, &candidate)
+			return status == http.StatusOK && !candidate.routed
+		}
+		if page && (s.Hosted || s.Agent) {
 			if err := host.PageInput(replyID, write); err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
 		} else {
 			write()
+		}
+		if candidate.routed {
+			// Ownership passed under PageInput. Start after all locks, even
+			// if the browser disconnected. No inbox or answer-replay wake.
+			candidate.target.Start()
+			w.Header().Set("Cache-Control", "no-store")
+			writeJSON(w, status, answer)
+			return
 		}
 	} else {
 		d.inboxMu.Lock()
@@ -467,15 +495,10 @@ func hasBoardAnswer(req messageRequest) bool {
 	return len(req.Topics) != 0
 }
 
-// messageWrite performs the message route against the inbox at dir. It
-// parses and checks the body, decoding and sniffing every new image, before
-// it takes d.inboxMu for the writes. local reports a browser on this machine
-// (localViewer), the only viewer a slash command, or a text starting with /,
-// is held from.
-func (d *Daemon) messageWrite(dir, replyID string, raw []byte, local bool, now time.Time) (int, any) {
+func decodeMessage(raw []byte) (messageRequest, int, string) {
 	var req messageRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
-		return http.StatusBadRequest, "malformed message"
+		return req, http.StatusBadRequest, "malformed message"
 	}
 	if len(req.Images) == 0 && len(req.Refs) == 0 && len(req.TextFiles) == 0 && len(req.TextFileRefs) == 0 {
 		limit := inboxBodyLimit
@@ -483,12 +506,26 @@ func (d *Daemon) messageWrite(dir, replyID string, raw []byte, local bool, now t
 			limit += webBodyAllowance
 		}
 		if len(raw) > limit {
-			return http.StatusBadRequest, "request body too large"
+			return req, http.StatusBadRequest, "request body too large"
 		}
 	}
 	if n := len(req.Images) + len(req.Refs) + len(req.TextFiles) + len(req.TextFileRefs); n > wsinbox.MaxImages {
-		return http.StatusRequestEntityTooLarge, fmt.Sprintf("%d attachments: a message holds at most %d", n, wsinbox.MaxImages)
+		return req, http.StatusRequestEntityTooLarge, fmt.Sprintf("%d attachments: a message holds at most %d", n, wsinbox.MaxImages)
 	}
+	return req, 0, ""
+}
+
+// messageWrite is also used for server-generated messages, which always
+// take the ordinary delivery path.
+func (d *Daemon) messageWrite(dir, replyID string, raw []byte, local bool, now time.Time) (int, any) {
+	req, code, msg := decodeMessage(raw)
+	if code != 0 {
+		return code, msg
+	}
+	return d.writeMessage(dir, replyID, req, local, now, &pageMessageRoute{})
+}
+
+func (d *Daemon) writeMessage(dir, replyID string, req messageRequest, local bool, now time.Time, candidate *pageMessageRoute) (int, any) {
 	images := make([]decodedImage, 0, len(req.Images))
 	for _, up := range req.Images {
 		img, status, msg := decodeImage(up)
@@ -523,14 +560,20 @@ func (d *Daemon) messageWrite(dir, replyID string, raw []byte, local bool, now t
 	}
 	d.inboxMu.Lock()
 	defer d.inboxMu.Unlock()
-	if req.BoardIncarnation != nil && (len(req.Chips)+len(req.Topics)+len(req.Mentions)+len(req.CloseRequests) != 0) {
+	if req.BoardIncarnation != nil && req.boardLinks() {
 		unlock, admitted := d.lockBoardIncarnation(replyID, req.BoardIncarnation)
 		if !admitted {
 			return http.StatusConflict, "board-replaced"
 		}
 		defer unlock() // send and steer both use inbox -> incarnation order
 	}
-	status, answer := d.sendMessage(dir, replyID, req, images, textFiles, local, now)
+	var status int
+	var answer any
+	if candidate.staged != nil {
+		status, answer = d.commitPageMessage(dir, replyID, req, candidate)
+	} else {
+		status, answer = d.sendMessage(dir, replyID, req, images, textFiles, local, now)
+	}
 	if status == http.StatusOK && hasBoardAnswer(req) {
 		if d.answerPending == nil {
 			d.answerPending = make(map[string]bool)
@@ -783,7 +826,9 @@ func (d *Daemon) sendMessage(dir, replyID string, req messageRequest, images []d
 	if req.Steer && !d.canSteerInbox(replyID) {
 		req.Steer = false
 	}
-	entry := wsinbox.Entry{Operator: operator, User: true, Parts: []string{text}, Chips: req.Chips, Topics: req.Topics, Mentions: req.Mentions, CloseRequests: req.CloseRequests, Picks: req.Picks, Consoles: req.Consoles, Images: append(paths, writtenImgs...), ImageNums: nums, UTCOffsetMinutes: req.UTCOffsetMinutes, WhiteboardFirst: req.WhiteboardFirst, VoiceInput: req.VoiceInput, Steer: req.Steer}
+	entry := req.entry(operator)
+	entry.Parts[0] = text
+	entry.Images, entry.ImageNums = append(paths, writtenImgs...), nums
 	var name string
 	var merged bool
 	if hasBoardAnswer(req) {
@@ -794,14 +839,18 @@ func (d *Daemon) sendMessage(dir, replyID string, req messageRequest, images []d
 	if err != nil {
 		removeFiles(writtenImgs)
 		removeFiles(writtenTxts)
-		if errors.Is(err, wsinbox.ErrEmpty) || errors.Is(err, wsinbox.ErrInvalid) {
-			return http.StatusBadRequest, err.Error()
-		}
-		fmt.Fprintf(d.log, "dashboard: inbox send: %v\n", err)
-		return http.StatusInternalServerError, "could not hold the message"
+		return d.messageSendError(err)
 	}
 	// merged is always false now; the field stays for callers that read it.
 	return http.StatusOK, map[string]any{"id": wsinbox.Record{Name: name}.ID(), "merged": merged, "textFiles": len(resolvedTxts), "steered": entry.Steer}
+}
+
+func (d *Daemon) messageSendError(err error) (int, string) {
+	if errors.Is(err, wsinbox.ErrEmpty) || errors.Is(err, wsinbox.ErrInvalid) {
+		return http.StatusBadRequest, err.Error()
+	}
+	fmt.Fprintf(d.log, "dashboard: inbox send: %v\n", err)
+	return http.StatusInternalServerError, "could not hold the message"
 }
 
 // writeAttachments writes images and text files into attachDir as
