@@ -534,16 +534,11 @@ func TestSessionMigrationCopyAttachments(t *testing.T) {
 }
 
 func TestSessionMigrationCopyAgenda(t *testing.T) {
-	cacheHome := t.TempDir()
-	records := NewSessionRecordCaches()
-	stores := NewSessionMigrationStores(SessionMigrationStoresOptions{
-		DashboardDir:   t.TempDir(),
-		CacheHome:      cacheHome,
-		SessionRecords: records,
-	})
+	f := newBoundMigrationFixture(t)
+	stores := f.stores
 
-	srcRoot := t.TempDir()
-	dstRoot := t.TempDir()
+	srcRoot := wstestutil.CanonicalTempDir(t)
+	dstRoot := wstestutil.CanonicalTempDir(t)
 	srcKey, err := stores.sessions.mint(srcRoot, roleLead, "")
 	if err != nil {
 		t.Fatal(err)
@@ -559,34 +554,22 @@ func TestSessionMigrationCopyAgenda(t *testing.T) {
 
 	ctx := context.Background()
 
-	// Missing source agenda is a no-op.
+	// Missing source agenda is a no-op on the destination SQLite row.
 	if err := stores.CopyAgenda(ctx, emptyKey, dstKey); err != nil {
 		t.Fatalf("CopyAgenda missing source agenda: %v", err)
 	}
-	d, err := stores.sessions.dirs()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(d.partPath(dstKey, partAgenda)); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("missing source agenda created dst agenda.json: err=%v", err)
+	if row, ok := readMigrationSessionSQL(t, stores.sessions, dstKey); !ok || row.Agenda.Valid {
+		t.Fatalf("missing source agenda wrote dst agenda: row=%+v ok=%v", row, ok)
 	}
 
-	// Populate agenda, todos, and a legacy whiteboard.json on srcKey.
+	// Populate agenda and todos in SQLite only; legacy files never exist.
 	if err := stores.sessions.setAgenda(srcKey, "focus", json.RawMessage(`{"goal":"move safely","step":1}`)); err != nil {
 		t.Fatal(err)
 	}
 	if err := stores.sessions.setAgenda(srcKey, "notes", json.RawMessage(`["a","b"]`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := stores.sessions.mutateRecord(srcKey, partTodos, func(rec *sessionRecord) error {
-		rec.Todos = []todoItem{{Key: "s1", Title: "Do not copy", Status: todoPending}}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(d.partPath(srcKey, partWhiteboard), []byte(`{"seq":1}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	setMigrationTodos(t, stores.sessions, srcKey, todoItem{Key: "s1", Title: "Do not copy", Status: todoPending})
 
 	// Prime the shared record cache with a negative agenda entry for dstKey
 	// so we verify CopyAgenda updates shared RAM caches coherently.
@@ -604,7 +587,7 @@ func TestSessionMigrationCopyAgenda(t *testing.T) {
 		t.Fatal("dst record unreadable after CopyAgenda")
 	}
 	if dstRec.Root != dstRoot {
-		t.Fatalf("dst key.json root altered: got %q want %q", dstRec.Root, dstRoot)
+		t.Fatalf("dst identity root altered: got %q want %q", dstRec.Root, dstRoot)
 	}
 	if len(dstRec.Todos) != 0 {
 		t.Fatalf("todos must not be copied: got %+v", dstRec.Todos)
@@ -613,19 +596,27 @@ func TestSessionMigrationCopyAgenda(t *testing.T) {
 		t.Fatalf("copied agenda mismatch: %+v", dstRec.Agenda)
 	}
 
-	// Fresh store reading straight from disk sees the exact same agenda and no
-	// todos.json or whiteboard.json.
+	// SQLite row and a fresh store sharing the bound daemon handle agree with
+	// the cached reader, while source todos stayed on the source row.
+	dstRow, ok := readMigrationSessionSQL(t, stores.sessions, dstKey)
+	if !ok {
+		t.Fatal("destination row missing")
+	}
+	if got := dstRow.agenda(t); string(got["focus"]) != `{"goal":"move safely","step":1}` || string(got["notes"]) != `["a","b"]` {
+		t.Fatalf("destination SQL agenda mismatch: %+v", got)
+	}
+	if dstRow.Todos.Valid {
+		t.Fatalf("destination SQL todos should stay NULL: %q", dstRow.Todos.String)
+	}
+	if srcRow, ok := readMigrationSessionSQL(t, stores.sessions, srcKey); !ok || len(srcRow.todos(t)) != 1 || srcRow.todos(t)[0].Key != "s1" {
+		t.Fatalf("source todos changed: row=%+v ok=%v", srcRow, ok)
+	}
 	fresh := newSessionStore()
-	fresh.cacheHome = cacheHome
+	fresh.cacheHome = f.cacheRoot
+	fresh.records = f.records
 	freshRec, ok := fresh.readState(dstKey, partAgenda|partTodos)
-	if !ok || string(freshRec.Agenda["focus"]) != `{"goal":"move safely","step":1}` {
-		t.Fatalf("fresh disk read mismatch: ok=%v agenda=%+v", ok, freshRec.Agenda)
-	}
-	if _, err := os.Stat(d.partPath(dstKey, partTodos)); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("todos.json should not exist on dst: err=%v", err)
-	}
-	if _, err := os.Stat(d.partPath(dstKey, partWhiteboard)); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("whiteboard.json should not exist on dst: err=%v", err)
+	if !ok || string(freshRec.Agenda["focus"]) != `{"goal":"move safely","step":1}` || len(freshRec.Todos) != 0 {
+		t.Fatalf("fresh bound read mismatch: ok=%v rec=%+v", ok, freshRec)
 	}
 }
 
@@ -792,21 +783,12 @@ func TestSessionMigrationTransferMail(t *testing.T) {
 }
 
 func TestSessionMigrationDiscardDestination(t *testing.T) {
-	dashDir := t.TempDir()
-	cacheHome := t.TempDir()
-	records := NewSessionRecordCaches()
-	boards := NewWhiteboardStores(dashDir, nil)
-	wstestutil.CloseBeforeTempDir(t, boards.Close)
+	f := newBoundMigrationFixture(t)
+	stores, boards := f.stores, f.boards
+	ctx := context.Background()
 
-	stores := NewSessionMigrationStores(SessionMigrationStoresOptions{
-		DashboardDir:   dashDir,
-		Boards:         boards,
-		CacheHome:      cacheHome,
-		SessionRecords: records,
-	})
-
-	srcRoot := t.TempDir()
-	dstRoot := t.TempDir()
+	srcRoot := wstestutil.CanonicalTempDir(t)
+	dstRoot := wstestutil.CanonicalTempDir(t)
 	srcKey, err := stores.sessions.mint(srcRoot, roleLead, "")
 	if err != nil {
 		t.Fatal(err)
@@ -818,7 +800,7 @@ func TestSessionMigrationDiscardDestination(t *testing.T) {
 	src := wsagent.MigrationSessionRef{ReplyID: wsmailbox.ReplyID(srcKey), WSKey: srcKey, Root: srcRoot}
 	dst := wsagent.MigrationSessionRef{ReplyID: wsmailbox.ReplyID(dstKey), WSKey: dstKey, Root: dstRoot}
 
-	// Seed source board, attachment, and agenda.
+	// Seed source board, attachment, agenda and todo.
 	srcBoardDir := boards.boardDirForReplyID(src.ReplyID)
 	if err := boards.useDirectoryQuiet(srcBoardDir, src.Root, src.WSKey, nil, false, func(slot *whiteboardSlot) error {
 		b, err := wswhiteboard.CreateBoardDB(srcBoardDir, &wswhiteboard.State{
@@ -844,16 +826,13 @@ func TestSessionMigrationDiscardDestination(t *testing.T) {
 	if err := stores.sessions.setAgenda(src.WSKey, "plan", json.RawMessage(`"keep-src"`)); err != nil {
 		t.Fatal(err)
 	}
-	// Give dst its own todos.json so we verify DiscardDestination only removes
-	// agenda.json (what CopyAgenda created), not key.json or todos.json.
-	if err := stores.sessions.mutateRecord(dst.WSKey, partTodos, func(rec *sessionRecord) error {
-		rec.Todos = []todoItem{{Key: "own", Title: "Dst own todo", Status: todoPending}}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
+	setMigrationTodos(t, stores.sessions, src.WSKey, todoItem{Key: "src", Title: "Src own todo", Status: todoPending})
+	// Give dst its own todo so DiscardDestination removes only the copied
+	// agenda while preserving identity, todos and summary freshness.
+	setMigrationTodos(t, stores.sessions, dst.WSKey, todoItem{Key: "own", Title: "Dst own todo", Status: todoPending})
+	f.keys.PrimeCompactionSummaryState(src.WSKey)
+	f.keys.PrimeCompactionSummaryState(dst.WSKey)
 
-	ctx := context.Background()
 	if err := stores.CopyWhiteboard(ctx, src, dst); err != nil {
 		t.Fatalf("CopyWhiteboard: %v", err)
 	}
@@ -862,6 +841,9 @@ func TestSessionMigrationDiscardDestination(t *testing.T) {
 	}
 	if err := stores.CopyAgenda(ctx, src.WSKey, dst.WSKey); err != nil {
 		t.Fatalf("CopyAgenda: %v", err)
+	}
+	if got := f.keys.CompactionSummaryState(dst.WSKey); !strings.Contains(got, `"keep-src"`) || !strings.Contains(got, "Dst own todo") {
+		t.Fatalf("destination summary before discard = %s", got)
 	}
 
 	dstBoardDir := boards.boardDirForReplyID(dst.ReplyID)
@@ -884,20 +866,29 @@ func TestSessionMigrationDiscardDestination(t *testing.T) {
 	if _, err := os.Stat(stores.attachmentsDir(dst.ReplyID)); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("dst attachments dir still exists: err=%v", err)
 	}
-	d, err := stores.sessions.dirs()
-	if err != nil {
-		t.Fatal(err)
+	dstRow, ok := readMigrationSessionSQL(t, stores.sessions, dst.WSKey)
+	if !ok {
+		t.Fatal("dst session row missing after discard")
 	}
-	if _, err := os.Stat(d.partPath(dst.WSKey, partAgenda)); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("dst agenda.json still exists: err=%v", err)
+	if dstRow.Agenda.Valid || len(dstRow.agenda(t)) != 0 {
+		t.Fatalf("dst SQL agenda not cleared: %q", dstRow.Agenda.String)
 	}
-	// Shared cache sees empty agenda for dst while key.json & todos.json survive.
+	if todos := dstRow.todos(t); len(todos) != 1 || todos[0].Key != "own" {
+		t.Fatalf("dst SQL todos changed: %+v", todos)
+	}
+	if dstRow.Root != dstRoot || dstRow.Scope != string(roleLead) {
+		t.Fatalf("dst identity changed: %+v", dstRow)
+	}
+	// Shared cache sees empty agenda for dst while identity and todos survive.
 	dstRec, ok := stores.sessions.readState(dst.WSKey, partAgenda|partTodos)
 	if !ok || len(dstRec.Agenda) != 0 || len(dstRec.Todos) != 1 {
 		t.Fatalf("dst session state after discard: ok=%v agenda=%+v todos=%+v", ok, dstRec.Agenda, dstRec.Todos)
 	}
+	if got := f.keys.CompactionSummaryState(dst.WSKey); strings.Contains(got, `"keep-src"`) || !strings.Contains(got, "Dst own todo") {
+		t.Fatalf("destination summary after discard = %s", got)
+	}
 
-	// Source board, attachments, and agenda are completely untouched.
+	// Source board, attachments, agenda, todo and summary are untouched.
 	if err := boards.useDirectoryQuiet(srcBoardDir, src.Root, src.WSKey, nil, false, func(slot *whiteboardSlot) error {
 		if slot.board == nil || len(slot.board.State().Topics) != 1 {
 			t.Fatalf("src board damaged: %+v", slot.board)
@@ -909,8 +900,18 @@ func TestSessionMigrationDiscardDestination(t *testing.T) {
 	if data, err := os.ReadFile(filepath.Join(srcAttDir, "0123456789abcdef-1.png")); err != nil || string(data) != "img" {
 		t.Fatalf("src attachment damaged: data=%q err=%v", data, err)
 	}
-	if srcRec, ok := stores.sessions.readState(src.WSKey, partAgenda); !ok || string(srcRec.Agenda["plan"]) != `"keep-src"` {
-		t.Fatalf("src agenda damaged: ok=%v agenda=%+v", ok, srcRec.Agenda)
+	srcRow, ok := readMigrationSessionSQL(t, stores.sessions, src.WSKey)
+	if !ok {
+		t.Fatal("src session row missing")
+	}
+	if got := srcRow.agenda(t); string(got["plan"]) != `"keep-src"` {
+		t.Fatalf("src SQL agenda damaged: %+v", got)
+	}
+	if todos := srcRow.todos(t); len(todos) != 1 || todos[0].Key != "src" {
+		t.Fatalf("src SQL todos damaged: %+v", todos)
+	}
+	if got := f.keys.CompactionSummaryState(src.WSKey); !strings.Contains(got, `"keep-src"`) || !strings.Contains(got, "Src own todo") {
+		t.Fatalf("source summary damaged: %s", got)
 	}
 
 	// Idempotent second call succeeds.
