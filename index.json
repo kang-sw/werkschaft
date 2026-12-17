@@ -540,7 +540,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-17T04:44:21Z"
+        "touched_at": "2026-12-17T04:44:48Z",
+        "impl": {
+          "branch": "impl/develop/aged-given-ultra"
+        }
       }
     },
     "261217-chore-codify-three-process-budget-and-exceptions": {
