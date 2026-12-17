@@ -236,12 +236,12 @@
       // The shell owns the bridge for a framed header. Check on each
       // edit so a late mount can recover without losing the draft.
       var view = ed.host && ed.host !== doc ? ed.host.defaultView : window;
-      var check = view?.WsLabelFolders?.labelViolation;
+      var bridge = view?.WsLabelFolders;
+      var check = bridge?.labelViolation;
       var why = v === ed.label ? "" : check ? check(v, !!ed.child(), ed.max) : "loading";
       if (why && (!typing || why !== previous)) {
         toast(why === "loading" ? wsT("js.rail.layout.retry") :
-          why === "quote" ? wsT("js.session.label.no_double_quotes") :
-          why === "too-long" ? wsT("js.label.too-long", Array.from(v).length, ed.max) : wsT("js.label." + why));
+          bridge.labelViolationText(why, wsT, v, ed.max));
       }
       previous = why;
       inp.setAttribute("aria-invalid", String(!!why));

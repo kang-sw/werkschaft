@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
-import { labelDrag } from "./rail-label-drag.ts";
+import { labelDrag, labelViolationText } from "./rail-label-drag.ts";
 import { labelViolation } from "./rail-label-folders.ts";
 
 type Ctx = Record<string, any>;
@@ -445,6 +445,7 @@ test("label validation keeps slash paths verbatim, reports localized rules, and 
         violationCalls.push([value, child, max]);
         return labelViolation(value, child, max);
       },
+      labelViolationText,
     },
     WsRail: { setLabel: (row: FakeElement, label: string) => saved.push([row, label]) },
   };
@@ -453,7 +454,10 @@ test("label validation keeps slash paths verbatim, reports localized rules, and 
   const toasts: string[] = [];
   const posts: Array<{ route: string; body: any; done: Function }> = [];
   const swaps: unknown[] = [];
-  const childBridge = { labelViolation: () => { throw new Error("framed head must use the parent bridge"); } };
+  const childBridge = {
+    labelViolation: () => { throw new Error("framed head must use the parent bridge"); },
+    labelViolationText: () => { throw new Error("framed head must use the parent bridge"); },
+  };
   const t = translate("en");
   const ctx: Ctx = {
     window: { WsLabelFolders: childBridge }, doc, root, framed: true,

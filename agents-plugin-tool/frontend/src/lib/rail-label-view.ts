@@ -1,5 +1,5 @@
 import { labelFolderDisclosure, labelViolation, parseLabel, projectLabelFolders } from "./rail-label-folders.ts";
-import { labelDrag } from "./rail-label-drag.ts";
+import { labelDrag, labelViolationText } from "./rail-label-drag.ts";
 import { commitLabelDrop } from "./rail-label-commit.ts";
 
 // Direct children are the drop and focus targets. Only admitted worktrees
@@ -240,7 +240,7 @@ function createView(rail: Rail, win: Window) {
     return labelDrag(item, box, serverRows);
   }
 
-  return { serverRows, reconcile, prepareMove, project, reveal, toggle, drag, commitLabelDrop, labelViolation };
+  return { serverRows, reconcile, prepareMove, project, reveal, toggle, drag, commitLabelDrop, labelViolation, labelViolationText };
 }
 
 export function mountLabelFolders(doc: Document, win: Window): void {

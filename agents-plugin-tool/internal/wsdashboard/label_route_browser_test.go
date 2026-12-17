@@ -14,7 +14,8 @@ import (
 // toast, wsT, swap, and tlRebase.
 const labelJSPrelude = `
 var railFolders = require(require("node:path").resolve("../../frontend/src/lib/rail-label-folders.ts"));
-var window = { WsLabelFolders: { labelViolation: railFolders.labelViolation } };
+var railDrag = require(require("node:path").resolve("../../frontend/src/lib/rail-label-drag.ts"));
+var window = { WsLabelFolders: { labelViolation: railFolders.labelViolation, labelViolationText: railDrag.labelViolationText } };
 var framed = false, parentDoc = null, railRow = null;
 function shParentDoc() { return parentDoc; }
 var CSS = { escape: function (s) { return s; } };
@@ -263,7 +264,7 @@ window.WsLabelFolders.labelViolation = function () { throw new Error("framed hea
 parentDoc = {
   querySelector: function (sel) { return sel === '#rail .rs[data-rid="sess"]' ? parentRow : null; },
   defaultView: {
-    WsLabelFolders: { labelViolation: function (v, child, max) { parentCheckCalls.push([v, child, max]); return origChildViolation(v, child, max); } },
+    WsLabelFolders: { labelViolation: function (v, child, max) { parentCheckCalls.push([v, child, max]); return origChildViolation(v, child, max); }, labelViolationText: railDrag.labelViolationText },
     WsRail: { setLabel: function (r, l) { parentSaved.push([r, l]); } }
   }
 };

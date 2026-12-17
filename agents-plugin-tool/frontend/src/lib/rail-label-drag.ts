@@ -38,13 +38,16 @@ const violationKeys: Record<LabelViolation, string> = {
   "too-long": "js.label.too-long",
 };
 
+export function labelViolationText(violation: LabelViolation, t: Translate, label: string, max: number): string {
+  const key = violationKeys[violation];
+  return violation === "too-long" ? t(key, Array.from(label).length, max) : t(key);
+}
+
 function preview(effect: LabelEffect, violation: LabelPlacement["violation"]) {
   return (t: Translate): string => {
     const text = t("js.rail.drag.preview", effect.destinationPath || t("js.rail.drag.root"), effect.label);
     if (!violation) return text;
-    const key = violationKeys[violation];
-    const detail = violation === "too-long" ? t(key, Array.from(effect.label).length, 64) : t(key);
-    return text + "\n" + detail;
+    return text + "\n" + labelViolationText(violation, t, effect.label, 64);
   };
 }
 
