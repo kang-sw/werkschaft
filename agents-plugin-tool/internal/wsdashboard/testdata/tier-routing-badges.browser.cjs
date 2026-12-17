@@ -225,7 +225,10 @@ function assertDefault(c, h, label, native = null) {
     // A native <option> cannot hold a span: the reference select carries one beside it.
     await card.locator('[data-node=explore]').click();
     const refSelect = card.locator('[data-tier-inspector] .prow select').first();
+    // The preview replaces the inspector after the outgoing badge already becomes visible.
+    const oldSelect = await refSelect.elementHandle();
     await refSelect.selectOption('bundle:opus-max');
+    await oldSelect.waitForElementState('hidden');
     const refBadge = card.locator('[data-tier-inspector] .prow .tr-ref-badge').first();
     await refBadge.waitFor();
     assertBadge(await carrier(refBadge), { h: 'claude', slug: 'opus-max', text: 'OM', ...SUN }, 'inspector reference select');
