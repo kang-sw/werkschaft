@@ -331,15 +331,10 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 		if heldLocal == nil {
 			return nil
 		}
-		localDone = nil
-		return heldLocal.stop()
+		p := heldLocal
+		heldLocal, localDone = nil, nil
+		return p.stop()
 	}
-	defer func() {
-		if err := stopLocal(); err != nil {
-			lockError(opts.Stderr, 3, err)
-			code = 3
-		}
-	}()
 	phase := "hello"
 	var helloFeatures []string
 	guardNoticeEmitted := false
@@ -394,6 +389,14 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 			*deps.Outcome = result()
 		}
 	}()
+	// Join even on protocol or transport errors, before reporting the result
+	// or closing a connection that still holds the remote lease.
+	defer func() {
+		if err := stopLocal(); err != nil {
+			localFailure = err
+			code = lockError(opts.Stderr, 3, err)
+		}
+	}()
 	stopResult := func(m wslockremote.Control) int {
 		code := lockStopCode(ctx)
 		remoteCancelled = true
@@ -419,18 +422,19 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 		case <-helloDeadline:
 			return lockError(opts.Stderr, 3, errors.New("remote worker connection lost: hello timeout; check remote_bin_path and upgrade the remote worker"))
 		case <-localDone:
-			localDone = nil
+			p := heldLocal
+			heldLocal, localDone = nil, nil
+			if p.err != nil {
+				localFailure = p.err
+				cancel(localFailure)
+				continue
+			}
 			// Cancellation can close both channels in either order; it must
 			// never be reported as a natural local exit or release via finish.
 			if ctx.Err() != nil {
 				continue
 			}
-			if heldLocal.err != nil {
-				localFailure = heldLocal.err
-				cancel(localFailure)
-				continue
-			}
-			payloadCode, payloadNativeCode = heldLocal.code, heldLocal.code
+			payloadCode, payloadNativeCode = p.code, p.code
 			payloadEnded = true
 			phase = "fetching"
 			send(wslockremote.Control{Type: wslockremote.ControlFinish})
@@ -444,7 +448,7 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 			stop = nil
 			helloDeadline = nil
 			send(wslockremote.Control{Type: wslockremote.ControlCancel})
-			if phase != "fetching" {
+			if phase != "fetching" || start.Mode == wslockremote.ModeHold {
 				stopTimer = wslockremote.NewTimer(deps.Clock, lockRemoteStopTimeout)
 				stopDeadline = stopTimer.C()
 			}
@@ -472,7 +476,6 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 			send(wslockremote.Control{Type: result.next})
 		case err := <-writeErrs:
 			if start.Mode == wslockremote.ModeHold && !stopped {
-				_ = stopLocal()
 				return lockError(opts.Stderr, 3, fmt.Errorf("remote worker connection lost: %w", err))
 			}
 			if phase == "fetching" && len(start.Fetch) > 0 {
@@ -497,7 +500,6 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 		case m, ok := <-c.Controls():
 			if !ok {
 				if start.Mode == wslockremote.ModeHold && phase != "hello" && !stopped {
-					_ = stopLocal()
 					return lost()
 				}
 				if !stopped && phase == "hello" && profile.RemoteBinPath == "" && deps.CacheMiss != nil {
@@ -711,18 +713,7 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 					if m.HoldLeaseID == "" {
 						return lockError(opts.Stderr, 3, errors.New("held state missing lease id"))
 					}
-					heldLocal, err = startLocalHold(ctx, opts, profile, m)
-					if err != nil {
-						localFailure = err
-						cancel(err)
-						continue
-					}
-					if deps.LocalStarted != nil {
-						deps.LocalStarted(heldLocal.identity)
-					}
-					if deps.OnPayloadPID != nil && heldLocal.payloadPID > 0 {
-						deps.OnPayloadPID(heldLocal.payloadPID)
-					}
+					heldLocal = startLocalHold(ctx, opts, profile, m, deps)
 					localDone = heldLocal.done
 				case "syncing":
 					syncPlan.RemoteWorkdir = m.WorkDir
@@ -751,6 +742,11 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 						}()
 					}
 				case "fetching":
+					if start.Mode == wslockremote.ModeHold && (stopped || localFailure != nil) {
+						// Cancellation already owns release, even if a lease
+						// timeout crossed it on the wire.
+						continue
+					}
 					alreadyEnded := start.Mode == wslockremote.ModeHold && payloadEnded
 					if native, portable, ok := parseRemoteExitCode(m.Code); ok && !alreadyEnded {
 						payloadCode = portable
@@ -769,13 +765,10 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 							wakes.finish("canceled", wslock.OutcomeFail, 3, lockSignal(ctx))
 							return lockError(opts.Stderr, 3, err)
 						}
-						if !stopped {
-							if stopTimer != nil {
-								stopTimer.Stop()
-								stopDeadline = nil
-							}
-							send(wslockremote.Control{Type: wslockremote.ControlFinish})
-						}
+						// The lease expired first. A stop during local drain
+						// must not race this acknowledgement with ControlCancel.
+						stop = nil
+						send(wslockremote.Control{Type: wslockremote.ControlFinish})
 						continue
 					}
 					if stopTimer != nil {
@@ -829,6 +822,9 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 					if err := stopLocal(); err != nil {
 						localFailure = err
 						return lockError(opts.Stderr, 3, err)
+					}
+					if localFailure != nil {
+						return stopResult(m)
 					}
 					m.State = "released"
 					if m.Outcome == wslock.OutcomeTimeout {
