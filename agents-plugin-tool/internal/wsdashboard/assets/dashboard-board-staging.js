@@ -582,33 +582,50 @@
     pill.apply = boardApplyPending;
     if (pill.update) pill.update();
   }
-  function boardHeldNow() {
-    // A drag completion can still need a soft visibility release during
-    // navigation. Only live interaction owners block the continuation.
+  function boardHeldNow(topic) {
+    // A known destination may bypass another topic's draft, never a
+    // selection, IME composition or an unkeyable whole-board replacement.
     return !!(deferred || boardDragHeld || Object.keys(boardPending).some(function (k) {
-      return boardPending[k] === "selection" || boardPending[k] === "edit";
+      if (boardPending[k] === "selection") return true;
+      if (boardPending[k] !== "edit") return false;
+      return !topic || topic === k || !boardLatest?.html || virtualComposing?.deref() || boardJsonComposition?.isComposing();
     }));
   }
-  // An explicit apply reports completion only once the pending revision is on
-  // the board: while a protected interaction holds the swap, retry waits for it.
-  function boardApplyPending(retry) {
-    var overview = window.WsOverview;
-    if (overview && overview.holding()) {
-      if (retry) overview.after(retry);
-      return false;
+  // One replaceable navigation and one independent shell-return continuation.
+  // Retire the old intent before flushing: swap can call boardApplied inline.
+  function boardApplyPending(retry, options) {
+    var lifecycle = !!options?.lifecycle;
+    var i = boardAfterApply.findIndex(function (job) { return job.lifecycle === lifecycle; });
+    if (i >= 0) boardAfterApply.splice(i, 1)[0].cancel?.();
+    var overview = window.WsOverview, holding = overview && overview.holding();
+    if (!holding && Object.keys(boardPending).length) boardFlushViewed(true);
+    if (!holding && !boardHeldNow(options?.topic)) return true;
+    if (retry) {
+      boardAfterApply.push({ retry: retry, lifecycle: lifecycle, topic: options?.topic,
+        cancel: options?.cancel, generation: lifecycle ? null : anchorUserScroll });
+      if (holding && !boardAfterApply.waiting) {
+        var waiting = boardAfterApply.waiting = {};
+        overview.after(function () {
+          if (boardAfterApply.waiting !== waiting) return;
+          delete boardAfterApply.waiting;
+          boardApplied();
+        });
+      }
     }
-    if (Object.keys(boardPending).length) boardFlushViewed(true);
-    if (boardHeldNow()) {
-      if (retry && boardAfterApply.indexOf(retry) < 0) boardAfterApply.push(retry);
-      return false;
-    }
-    return true;
+    return false;
   }
   function boardApplied() {
-    if (boardHeldNow() || !boardAfterApply.length) return;
-    var list = boardAfterApply;
-    boardAfterApply = [];
-    list.forEach(function (fn) { fn(); });
+    if (!boardAfterApply.length || window.WsOverview?.holding()) return;
+    boardAfterApply.slice().forEach(function (job) {
+      // Earlier work can synchronously apply again or reset the session.
+      var i = boardAfterApply.indexOf(job);
+      if (i < 0) return;
+      var stale = !job.lifecycle && job.generation !== anchorUserScroll;
+      if (!stale && boardHeldNow(job.topic)) return;
+      boardAfterApply.splice(i, 1);
+      if (stale) job.cancel?.();
+      else job.retry();
+    });
   }
   // Only a cached shell frame's return gets this exemption, not a browser
   // tab visibility change. Restore may apply old held bytes first; keep the
@@ -625,7 +642,7 @@
   }
   function boardReturnApply() {
     if (!boardReturnTimer) return;
-    if (boardApplyPending(boardReturnApply) && boardReturnFresh && !Object.keys(boardPending).length) boardReturnEnd();
+    if (boardApplyPending(boardReturnApply, { lifecycle: true }) && boardReturnFresh && !Object.keys(boardPending).length) boardReturnEnd();
   }
   function boardFlash(names, inView) {
     if (typeof boardReturnTimer !== "undefined" && boardReturnTimer) return;

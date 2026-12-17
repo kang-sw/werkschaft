@@ -74,7 +74,11 @@
     }
     function step() {
       if (epoch !== effectJumpEpoch) return;
-      if (window.wbPill && window.wbPill.apply && !window.wbPill.apply(step)) return;
+      if (window.wbPill && window.wbPill.apply) {
+        var owner = !boardWide && window.wbPill.pending && $(topicID);
+        var name = owner && inBoard(owner) && owner.getAttribute("data-topic");
+        if (!window.wbPill.apply(step, { topic: name })) return;
+      }
       var cards = window.WsCards, unfold = cards && cards.unfoldTopic;
       if (boardWide && id !== topicID) {
         var alternate = id.replace(/^(item|check)-/, function (s) { return s === "item-" ? "check-" : "item-"; });

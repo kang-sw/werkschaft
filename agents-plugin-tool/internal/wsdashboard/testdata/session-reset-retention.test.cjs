@@ -197,6 +197,21 @@ function assertDisposed(h, outgoing) {
   assert.equal(counts.mounted + counts.protected, 0);
 }
 
+test('held navigation and shell return are discarded on session reset', () => {
+  const { c } = dashboard();
+  c.resetSessionState();
+  c.anchorUserScroll = 0;
+  c.boardDragHeld = {};
+  c.boardReturnTimer = 1;
+  c.boardReturnApply();
+  const stale = () => assert.fail('navigation from a previous session');
+  assert.equal(c.boardApplyPending(stale), false);
+  assert.equal(c.boardAfterApply.length, 2);
+  c.resetSession();
+  assert.equal(c.boardAfterApply.length, 0);
+  c.boardApplied();
+});
+
 test('A/B/A resets release even detached, protected and staged frames before viewport clearing', () => {
   const h = dashboard(), { c, col, doc } = h;
   let late = () => {};

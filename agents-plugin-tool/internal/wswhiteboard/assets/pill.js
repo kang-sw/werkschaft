@@ -977,6 +977,28 @@
   retitle();
 
   function click(edge) {
+    function jump(id, topic) {
+      // A swap can replace both the button and its nearest ask. Retry only
+      // the original ID, even if this segment now points at another card.
+      if (!st.apply(jump.bind(null, id, topic), { topic: topic })) return;
+      var el = d.getElementById(id);
+      if (el) navigate(el);
+      else {
+        // The row may now be in an inert history gap.
+        var history = window.wbHistory;
+        if (history && history.loadTarget) history.loadTarget(d, id, window.WsCards && window.WsCards.unfoldTopic);
+      }
+    }
+    function navigate(el) {
+      var w = window.wbHistory;
+      if (w && w.navigate) w.navigate(el, { behavior: "instant" });
+      else {
+        if (window.WsCards && window.WsCards.activate) window.WsCards.activate(el);
+        var anchor = window.WsBoardAnchor, card = anchor && anchor.owner && anchor.owner(el);
+        if (card) { anchor.select(card, { smooth: false }); if (el === card) return; }
+        el.scrollIntoView({ block: "center", behavior: "instant" });
+      }
+    }
     return function activate(e) {
       if (edge === "top" && e.target.closest && e.target.closest(".oq-pull")) {
         if (st.apply) st.apply();
@@ -991,24 +1013,9 @@
       var b = e.target.closest && e.target.closest(".oq-seg");
       var el = b && target[edge][b.getAttribute("data-k")];
       if (!el) return;
-      if (st.apply) {
-        if (!st.apply(function () { activate(e); })) return;
-        if (el.isConnected === false) {
-          // Applied history can put the old target back in an inert gap.
-          var history = window.wbHistory;
-          if (el.id && history && history.loadTarget && history.loadTarget(d, el.id, window.WsCards && window.WsCards.unfoldTopic)) return;
-          el = el.id ? d.getElementById(el.id) : null;
-        }
-        if (!el) return;
-      }
-      var w = window.wbHistory;
-      if (w && w.navigate) w.navigate(el, { behavior: "instant" });
-      else {
-        if (window.WsCards && window.WsCards.activate) window.WsCards.activate(el);
-        var anchor = window.WsBoardAnchor, card = anchor && anchor.owner && anchor.owner(el);
-        if (card) { anchor.select(card, { smooth: false }); if (el === card) return; }
-        el.scrollIntoView({ block: "center", behavior: "instant" });
-      }
+      if (!st.apply) return navigate(el);
+      var section = el.closest && el.closest("section.topic[data-topic]");
+      if (el.id) jump(el.id, section && section.getAttribute("data-topic"));
     };
   }
   pills.top.onclick = click("top");
