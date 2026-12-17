@@ -527,6 +527,10 @@ async function runElectron() {
     await secondary.loadURL(base + '/s/livesession');
     console.log('STEP await production camera');
     await ready(); await installObserver();
+    await focusMain();
+    await step('live composer binary drop', () => require('./composer-file-drop.cjs')({
+      wc, out, receiver, js, waitFor, paint, save, pass
+    }));
     await decorate(wc); await decorate(secondary.webContents);
     const targets = await until('main and secondary handshake', async () => {
       const list = await js(wc, 'wsWindowCamera.list()');
