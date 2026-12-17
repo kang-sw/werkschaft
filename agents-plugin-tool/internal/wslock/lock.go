@@ -54,6 +54,11 @@ func copyWorkspace(w *Workspace) *Workspace {
 	return &v
 }
 
+const (
+	gateTimeout         = 10 * time.Second
+	acquireDrainTimeout = 3 * time.Second
+)
+
 type Options struct {
 	Workspace *Workspace
 	// QueuedCancel publishes an optional atomic queued-cancellation gate.
@@ -74,6 +79,8 @@ type Options struct {
 	elasticQoSTicks elasticQoSTicks
 	// Tests can force a second scan and publish a peer between gates.
 	beforeExtraGate func()
+	// Each tentative held claim gets its own clock, independent of queue time.
+	gateContext func(context.Context, time.Duration) (context.Context, context.CancelFunc)
 }
 type Event struct {
 	Kind, Attempt string
@@ -205,6 +212,9 @@ func New(dir string, options Options) (*Lock, error) {
 	if options.HostSampler == nil {
 		options.HostSampler = wsostelemetry.NewHostSampler
 	}
+	if options.gateContext == nil {
+		options.gateContext = context.WithTimeout
+	}
 	options.Workspace = copyWorkspace(options.Workspace)
 	l := &Lock{dir: dir, options: options, peers: make(map[string]*peer)}
 	l.io.mkdirs.Add(1)
@@ -283,12 +293,21 @@ func (l *Lock) names() ([]string, error) {
 	return names, err
 }
 func (l *Lock) list() ([]entry, error) {
+	return l.listContext(context.Background())
+}
+func (l *Lock) listContext(ctx context.Context) ([]entry, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	names, seq, err := l.namesSeq()
 	if err != nil {
 		return nil, err
 	}
 	latest := make(map[string]entry)
 	for _, name := range names {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if name == ".tmp" {
 			continue
 		}
@@ -407,20 +426,27 @@ func (l *Lock) reconcilePeers(latest map[string]entry, seq uint64) {
 	}
 }
 func (l *Lock) cleanup(id string) error {
+	return l.cleanupContext(context.Background(), id)
+}
+func (l *Lock) cleanupContext(ctx context.Context, id string) error {
 	// Only callers with a prior emptiness proof may invoke this G3 path.
 	names, err := l.names()
 	if err != nil {
 		return err
 	}
-	for _, name := range names {
-		e, parseErr := parseEntry(name)
-		if parseErr == nil && e.id == id {
-			if err = l.remove(name); err != nil {
-				return err
+	// Take the cancellable gate before unlinking the record. An interrupted
+	// Windows retry must leave the peer discoverable for a later reap.
+	return withQueueGate(ctx, l.dir, id, func() error {
+		for _, name := range names {
+			e, parseErr := parseEntry(name)
+			if parseErr == nil && e.id == id {
+				if err := l.remove(name); err != nil {
+					return err
+				}
 			}
 		}
-	}
-	return l.removeQueueGate(id)
+		return l.removeQueueMarkers(id)
+	})
 }
 func (l *Lock) inspect(ctx context.Context, e entry) (suspected, removed bool, err error) {
 	p, err := l.loadPeer(e)
@@ -440,7 +466,7 @@ func (l *Lock) inspect(ctx context.Context, e entry) (suspected, removed bool, e
 		if err != nil || !empty {
 			return false, false, errors.Join(ErrDomainNotEmpty, err)
 		}
-		if err = l.cleanup(e.id); err != nil {
+		if err = l.cleanupContext(ctx, e.id); err != nil {
 			return false, false, err
 		}
 		l.discardPeer(e.id)
@@ -658,9 +684,8 @@ func prunePeerChurn(churning map[string]peerChurnState, entries []entry) {
 // only on an actual context.DeadlineExceeded exit. User cancellation must
 // keep ctx.Err() free of peer churn so callers checking clean cancellation
 // (such as lockCanceledCleanly in cmd/ws-mcp/lock.go) do not misclassify stop
-// exits as protocol failures. The ws-mcp lock controller currently acquires
-// with a cancel-only context, so today this join serves deadline-bearing
-// callers and tests only.
+// exits as protocol failures. Use the context governing the current wait,
+// including the tentative claim deadline when armed.
 func joinPeerChurnOnDeadline(waitErr error, ctx context.Context, churning map[string]peerChurnState) error {
 	if waitErr == nil || len(churning) == 0 {
 		return waitErr
@@ -705,8 +730,11 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 	}
 	l.busy = true
 	l.mu.Unlock()
+	// After publication only ReleaseContext or Abandon clears busy. Clearing
+	// it twice could race the next acquisition on this Lock.
+	published := false
 	defer func() {
-		if err != nil {
+		if err != nil && !published {
 			l.mu.Lock()
 			l.busy = false
 			l.mu.Unlock()
@@ -752,7 +780,7 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 		}
 	}()
 	var window elasticWindow
-	if err = a.prepareQueueGate(); err != nil {
+	if err = a.prepareQueueGate(ctx); err != nil {
 		return nil, err
 	}
 	if err = a.publish("waiting"); err != nil {
@@ -761,32 +789,39 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 		}
 		return nil, err
 	}
+	published = true
 	go a.heartbeat()
 	var churning map[string]peerChurnState
+	waitCtx := ctx
+	var cancelGate context.CancelFunc
+	disarmGate := func() {
+		if cancelGate != nil {
+			cancelGate()
+			waitCtx, cancelGate = ctx, nil
+		}
+	}
+	returnToQueue := func() error {
+		if err := waitCtx.Err(); err != nil {
+			return err
+		}
+		disarmGate()
+		return a.publish("waiting")
+	}
 	defer func() {
+		err = joinPeerChurnOnDeadline(err, waitCtx, churning)
+		disarmGate()
 		if err != nil {
-			// Cover every wait exit, including a lost queue gate, before
-			// joining any errors from our own withdrawal.
-			err = joinPeerChurnOnDeadline(err, ctx, churning)
-			a.stopHeartbeat()
-			// Cancellation withdraws only after our own contained work is drained.
-			drainErr := d.Fence(context.Background())
-			empty, emptyErr := d.Empty()
-			if drainErr == nil && emptyErr == nil && empty {
-				err = errors.Join(err, a.finish())
-			} else {
-				err = errors.Join(err, drainErr, emptyErr, ErrDomainNotEmpty)
-			}
+			err = errors.Join(err, a.withdrawAcquisition())
 		}
 	}()
 	for {
-		if ctxErr := ctx.Err(); ctxErr != nil {
+		if ctxErr := waitCtx.Err(); ctxErr != nil {
 			return nil, ctxErr
 		}
 		if d.Probe() != Alive {
 			return nil, errors.New("wslock: own supervisor died")
 		}
-		entries, err = l.list()
+		entries, err = l.listContext(waitCtx)
 		if err != nil {
 			return nil, err
 		}
@@ -794,6 +829,9 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 		var occupancy laneOccupancy
 		var queue ownerQueue
 		for _, other := range entries {
+			if err = waitCtx.Err(); err != nil {
+				return nil, err
+			}
 			if other.id == a.entry.id {
 				continue
 			}
@@ -801,7 +839,7 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 			var suspected, removed bool
 			if !hasChurn || l.options.Now() >= st.next {
 				var inspectErr error
-				suspected, removed, inspectErr = l.inspect(ctx, other)
+				suspected, removed, inspectErr = l.inspect(waitCtx, other)
 				if inspectErr != nil {
 					var churn *ProofChurnError
 					if !errors.As(inspectErr, &churn) || churn == nil {
@@ -874,12 +912,12 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 			l.event("Blocked", a.entry.id, identity)
 		}
 		if withdraw {
-			if err = a.publish("waiting"); err != nil {
+			if err = returnToQueue(); err != nil {
 				return nil, err
 			}
 		}
 		if !blocked {
-			if ctxErr := ctx.Err(); ctxErr != nil {
+			if ctxErr := waitCtx.Err(); ctxErr != nil {
 				return nil, ctxErr
 			}
 			if a.entry.phase == "waiting" {
@@ -904,6 +942,7 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 						a.Tier = TierElastic
 					}
 				}
+				waitCtx, cancelGate = l.options.gateContext(ctx, gateTimeout)
 				if err = a.publish("held"); err != nil {
 					return nil, err
 				}
@@ -919,13 +958,16 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 				if l.options.beforeExtraGate != nil {
 					l.options.beforeExtraGate()
 				}
-				extra, scanErr := l.list()
+				extra, scanErr := l.listContext(waitCtx)
 				if scanErr != nil {
 					return nil, scanErr
 				}
 				prunePeerChurn(churning, extra)
 				var extraOccupancy laneOccupancy
 				for _, other := range extra {
+					if err = waitCtx.Err(); err != nil {
+						return nil, err
+					}
 					if other.id != a.entry.id && other.phase != "waiting" {
 						p, loadErr := l.loadPeer(other)
 						if os.IsNotExist(loadErr) {
@@ -942,7 +984,7 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 				if a.cooldownConflict(extraOccupancy) {
 					clean = false
 					l.event("Blocked", a.entry.id, identity)
-					if err = a.publish("waiting"); err != nil {
+					if err = returnToQueue(); err != nil {
 						return nil, err
 					}
 					break
@@ -952,17 +994,18 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 				}
 			}
 			if clean {
-				if ctxErr := ctx.Err(); ctxErr != nil {
+				if ctxErr := waitCtx.Err(); ctxErr != nil {
 					return nil, ctxErr
 				}
 				if d.Probe() != Alive {
 					return nil, errors.New("wslock: own supervisor died at gate")
 				}
-				if err = a.claimQueueGate(); err != nil {
-					if errors.Is(err, context.Canceled) {
+				if err = a.claimQueueGate(waitCtx); err != nil {
+					if errors.Is(err, errQueueCancelled) {
 						// Dequeue won. Drop the tentative held phase, then let
 						// the caller mark its user stop before we exit. The
 						// consumed token prevents any subsequent admission.
+						disarmGate()
 						if err = a.publish("waiting"); err != nil {
 							return nil, err
 						}
@@ -972,19 +1015,51 @@ func (l *Lock) AcquireWithOptions(ctx context.Context, d Domain, opts AcquireOpt
 					}
 					return nil, err
 				}
+				if err = waitCtx.Err(); err != nil {
+					return nil, err
+				}
 				l.event("Acquired", a.entry.id, identity)
+				if err = waitCtx.Err(); err != nil {
+					return nil, err
+				}
+				// QoS belongs to the caller. Its synchronous setup still
+				// precedes the final handoff of this tentative lease.
 				a.startElasticQoS(ctx)
+				if err = waitCtx.Err(); err != nil {
+					return nil, err
+				}
 				return a, nil
 			}
 		}
-		if ctxErr := ctx.Err(); ctxErr != nil {
+		if ctxErr := waitCtx.Err(); ctxErr != nil {
 			return nil, ctxErr
 		}
-		if err = a.pause(ctx); err != nil {
+		if err = a.pause(waitCtx); err != nil {
 			return nil, err
 		}
 	}
 }
+
+// A failed acquisition has no caller to release the lease. Fence independently
+// of the failed wait, then let ReleaseContext prove emptiness and finish.
+// Even a partial finish can leave a live record handle for Abandon to close.
+func (a *Lease) withdrawAcquisition() error {
+	a.stopElasticQoS()
+	a.stopHeartbeat()
+	fenceCtx, cancelFence := context.WithTimeout(context.Background(), acquireDrainTimeout)
+	err := a.domain.Fence(fenceCtx)
+	cancelFence()
+	if err != nil {
+		return errors.Join(ErrDomainNotEmpty, err, a.Abandon())
+	}
+	releaseCtx, cancelRelease := context.WithTimeout(context.Background(), acquireDrainTimeout)
+	defer cancelRelease()
+	if err := a.ReleaseContext(releaseCtx); err != nil {
+		return errors.Join(err, a.Abandon())
+	}
+	return nil
+}
+
 func (a *Lease) finish() error {
 	defer a.closeSampler()
 	if err := a.publish("done"); err != nil {

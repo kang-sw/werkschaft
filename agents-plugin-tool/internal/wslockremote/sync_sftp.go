@@ -183,6 +183,7 @@ func isDefaultSSHProgram(goos, sshProgram string) bool {
 }
 
 func (d sftpSyncDriver) Push(ctx context.Context, p SyncPlan) error {
+	guardFrom(ctx).observable()
 	if err := validateExcludes(p.Excludes); err != nil {
 		return err
 	}
@@ -343,7 +344,7 @@ func pushSftp(ctx context.Context, p SyncPlan, program, root, dir string, entrie
 	if err != nil {
 		return err
 	}
-	defer abortOnCancel(ctx, ch)()
+	defer ch.abortSync(ctx)()
 	aborted := false
 	defer func() {
 		if err != nil && !aborted {
@@ -382,6 +383,8 @@ func pushSftp(ctx context.Context, p SyncPlan, program, root, dir string, entrie
 	if header.Stage == "" {
 		return fmt.Errorf("worker omitted sftp staging directory")
 	}
+	stopProgress := ch.trackSync(ctx)
+	defer stopProgress()
 	remote := make(map[string]syncMessage)
 	for {
 		m, err := readMessage(ch)
@@ -495,6 +498,9 @@ func pushSftp(ctx context.Context, p SyncPlan, program, root, dir string, entrie
 	if err := writeMessage(ch, syncMessage{Done: true, Archive: packed}); err != nil {
 		return err
 	}
+	stopProgress()
+	finishBatch := guardFrom(ctx).sftpBatch(packed && len(needed) > 0 || count > 0)
+	defer finishBatch()
 	var sftpDiag diagnosticBuffer
 	archiveHash := ""
 	var archiveSize int64
@@ -563,6 +569,7 @@ func pushSftp(ctx context.Context, p SyncPlan, program, root, dir string, entrie
 			}
 		}
 	}
+	finishBatch()
 	// This is the apply signal: no content is sent over the worker mux.
 	if err := writeMessage(ch, syncMessage{Done: true, SHA256: archiveHash, Size: archiveSize}); err != nil {
 		return err
@@ -672,6 +679,8 @@ func serveSftpPush(ctx context.Context, ch *Channel, workspace, root, dir string
 	if err := writeMessage(ch, syncMessage{Stage: remoteStage, LazyHash: header.LazyHash}); err != nil {
 		return err
 	}
+	stopProgress := ch.trackSync(ctx)
+	defer stopProgress()
 	for _, e := range remote {
 		hash := ""
 		if e.Type == "file" && !header.LazyHash {
@@ -707,6 +716,8 @@ func serveSftpPush(ctx context.Context, ch *Channel, workspace, root, dir string
 	for _, m := range desired {
 		local[m.Entry.Path] = *m.Entry
 	}
+	stopProgress()
+	upload := end.Archive && len(needed) > 0
 	expected := make(map[string]entry, len(needed))
 	for _, m := range needed {
 		e := *m.Entry
@@ -714,8 +725,13 @@ func serveSftpPush(ctx context.Context, ch *Channel, workspace, root, dir string
 			return fmt.Errorf("delta disagrees with manifest at %q", e.Path)
 		}
 		expected[e.Path] = e
+		if e.Type == "file" && m.SHA256 != "metadata" {
+			upload = true
+		}
 	}
+	finishBatch := guardFrom(ctx).sftpBatch(upload)
 	apply, err := readMessage(ch)
+	finishBatch()
 	if err != nil {
 		return err
 	}
@@ -780,6 +796,9 @@ func serveSftpPush(ctx context.Context, ch *Channel, workspace, root, dir string
 		// children keep their parent directory alive through removeEntry.
 		sort.Slice(remote, func(i, j int) bool { return len(remote[i].Path) > len(remote[j].Path) })
 		for _, e := range remote {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			if _, ok := local[e.Path]; ok {
 				continue
 			}
@@ -797,6 +816,9 @@ func serveSftpPush(ctx context.Context, ch *Channel, workspace, root, dir string
 			}
 		}
 		for i := len(desired) - 1; i >= 0; i-- {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			e := *desired[i].Entry
 			if e.Type == "dir" {
 				target, err := checkedPath(root, e.Path, false)

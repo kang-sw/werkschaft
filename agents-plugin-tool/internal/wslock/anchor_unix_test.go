@@ -15,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 )
 
 func anchorTestSpec(t *testing.T, argv ...string) AnchorSpec {
@@ -32,7 +31,7 @@ func newTestAnchor(t *testing.T, s AnchorSpec) Anchor {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 5*time.Second))
+		ctx, cancel := wstestutil.WaitContext(t)
 		defer cancel()
 		_ = a.Fence(ctx)
 		_ = a.Close()
@@ -65,7 +64,7 @@ func TestAnchorAbort(t *testing.T) {
 	if a.Probe() != Dead {
 		t.Fatal("aborted anchor not dead")
 	}
-	if err := a.Admit(StartGatePayload{}); err == nil {
+	if err := a.Admit(context.Background(), StartGatePayload{}); err == nil {
 		t.Fatal("admitted after abort")
 	}
 	if _, err := os.Stat(filepath.Join(s.Dir, "marker")); !os.IsNotExist(err) {
@@ -83,7 +82,7 @@ func TestAnchorLookupFailure(t *testing.T) {
 	defer f.Close()
 	s.Stderr = f
 	a := newTestAnchor(t, s)
-	got := a.Admit(StartGatePayload{})
+	got := a.Admit(context.Background(), StartGatePayload{})
 	if got == nil || got.Error() != want.Error() {
 		t.Fatalf("lookup %v want %v", got, want)
 	}
@@ -128,7 +127,7 @@ func TestAnchorEnvironmentDirArgvStdio(t *testing.T) {
 	if st, err := s.Stdout.Stat(); err != nil || st.Size() != 0 {
 		t.Fatal("output before admission", err)
 	}
-	if err := a.Admit(StartGatePayload{Env: map[string]string{"PATH": bin, "VALUE": "literal $() `text` = ; quote'", "line": "caller-line"}}); err != nil {
+	if err := a.Admit(context.Background(), StartGatePayload{Env: map[string]string{"PATH": bin, "VALUE": "literal $() `text` = ; quote'", "line": "caller-line"}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.Abort(); err != nil {
@@ -158,7 +157,7 @@ func TestAnchorPeerFence(t *testing.T) {
 			s.Stdin = r
 			a := newTestAnchor(t, s)
 			if admitted {
-				if err := a.Admit(StartGatePayload{}); err != nil {
+				if err := a.Admit(context.Background(), StartGatePayload{}); err != nil {
 					t.Fatal(err)
 				}
 				wstestutil.Wait(t, "payload entered", func() (bool, string) {
@@ -174,7 +173,7 @@ func TestAnchorPeerFence(t *testing.T) {
 			if peer.Probe() != Alive {
 				t.Fatal("peer not alive")
 			}
-			ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 5*time.Second))
+			ctx, cancel := wstestutil.WaitContext(t)
 			defer cancel()
 			if err := peer.Fence(ctx); err != nil {
 				t.Fatal(err)
@@ -196,7 +195,7 @@ func TestAnchorSignalNiceIdentity(t *testing.T) {
 	a := newTestAnchor(t, s)
 	identity := a.Identity()
 	nice := 19
-	if err := a.Admit(StartGatePayload{Nice: &nice}); err != nil {
+	if err := a.Admit(context.Background(), StartGatePayload{Nice: &nice}); err != nil {
 		t.Fatal(err)
 	}
 	var pid int
@@ -236,7 +235,7 @@ func TestAnchorResolver(t *testing.T) {
 	}
 	for _, pair := range [][2]string{{"BAD-KEY", "x"}, {"OK", "bad\nvalue"}, {"OK", "bad\x00value"}} {
 		a := newTestAnchor(t, anchorTestSpec(t, "/bin/true"))
-		if err := a.Admit(StartGatePayload{Env: map[string]string{pair[0]: pair[1]}}); err == nil {
+		if err := a.Admit(context.Background(), StartGatePayload{Env: map[string]string{pair[0]: pair[1]}}); err == nil {
 			t.Fatal("invalid env accepted")
 		}
 		anchorCode(t, a, 125)
@@ -253,7 +252,7 @@ func TestAnchorShellVariables(t *testing.T) {
 	defer f.Close()
 	s.Stdout = f
 	a := newTestAnchor(t, s)
-	if err := a.Admit(StartGatePayload{Env: map[string]string{"line": "caller line", "path": "caller path", "value": "overlay"}}); err != nil {
+	if err := a.Admit(context.Background(), StartGatePayload{Env: map[string]string{"line": "caller line", "path": "caller path", "value": "overlay"}}); err != nil {
 		t.Fatal(err)
 	}
 	anchorCode(t, a, 0)
@@ -284,7 +283,7 @@ func TestAnchorExecutableFormat(t *testing.T) {
 			defer stderr.Close()
 			s.Stderr = stderr
 			a := newTestAnchor(t, s)
-			err = a.Admit(StartGatePayload{})
+			err = a.Admit(context.Background(), StartGatePayload{})
 			var start *PayloadStartError
 			if tc.code == 126 && !errors.As(err, &start) {
 				t.Fatalf("Admit=%v", err)
@@ -305,7 +304,7 @@ func TestAnchorExecutableFormat(t *testing.T) {
 	t.Run("native", func(t *testing.T) {
 		s := anchorTestSpec(t, "/bin/sh", "-c", "exit 0")
 		a := newTestAnchor(t, s)
-		if err := a.Admit(StartGatePayload{}); err != nil {
+		if err := a.Admit(context.Background(), StartGatePayload{}); err != nil {
 			t.Fatal(err)
 		}
 		anchorCode(t, a, 0)
@@ -330,7 +329,7 @@ func TestAnchorExecutableFormat(t *testing.T) {
 		}
 		s.Argv = []string{path}
 		a := newTestAnchor(t, s)
-		if err := a.Admit(StartGatePayload{}); err != nil {
+		if err := a.Admit(context.Background(), StartGatePayload{}); err != nil {
 			t.Fatal(err)
 		}
 		anchorCode(t, a, 0)
@@ -356,7 +355,7 @@ func TestAnchorPayloadPIDLifecycle(t *testing.T) {
 			t.Fatalf("Identity().PID = %d, want > 0", identityPID)
 		}
 
-		if err := a.Admit(StartGatePayload{}); err != nil {
+		if err := a.Admit(context.Background(), StartGatePayload{}); err != nil {
 			t.Fatalf("Admit: %v", err)
 		}
 		admittedPID := a.PayloadPID()
@@ -392,7 +391,7 @@ func TestAnchorPayloadPIDLifecycle(t *testing.T) {
 		if got := a.PayloadPID(); got != 0 {
 			t.Fatalf("post-abort PayloadPID = %d, want 0", got)
 		}
-		if err := a.Admit(StartGatePayload{}); err == nil {
+		if err := a.Admit(context.Background(), StartGatePayload{}); err == nil {
 			t.Fatal("Admit after Abort succeeded, want error")
 		}
 		if got := a.PayloadPID(); got != 0 {
@@ -403,7 +402,7 @@ func TestAnchorPayloadPIDLifecycle(t *testing.T) {
 	t.Run("lookup_failure_127", func(t *testing.T) {
 		s := anchorTestSpec(t, "wslock-anchor-does-not-exist")
 		a := newTestAnchor(t, s)
-		if err := a.Admit(StartGatePayload{}); err == nil {
+		if err := a.Admit(context.Background(), StartGatePayload{}); err == nil {
 			t.Fatal("Admit lookup succeeded, want error")
 		}
 		anchorCode(t, a, 127)
@@ -420,7 +419,7 @@ func TestAnchorPayloadPIDLifecycle(t *testing.T) {
 		}
 		s.Argv = []string{path}
 		a := newTestAnchor(t, s)
-		err := a.Admit(StartGatePayload{})
+		err := a.Admit(context.Background(), StartGatePayload{})
 		var startErr *PayloadStartError
 		if !errors.As(err, &startErr) {
 			t.Fatalf("Admit = %v, want *PayloadStartError", err)
@@ -434,7 +433,7 @@ func TestAnchorPayloadPIDLifecycle(t *testing.T) {
 	t.Run("invalid_env_overlay", func(t *testing.T) {
 		s := anchorTestSpec(t, "/bin/true")
 		a := newTestAnchor(t, s)
-		if err := a.Admit(StartGatePayload{Env: map[string]string{"BAD-KEY": "x"}}); err == nil {
+		if err := a.Admit(context.Background(), StartGatePayload{Env: map[string]string{"BAD-KEY": "x"}}); err == nil {
 			t.Fatal("Admit accepted invalid env key")
 		}
 		anchorCode(t, a, 125)
@@ -459,7 +458,7 @@ func TestAnchorPayloadPIDLifecycle(t *testing.T) {
 		if got := a.PayloadPID(); got != 0 {
 			t.Fatalf("pre-admission PayloadPID = %d, want 0", got)
 		}
-		if err := a.Admit(StartGatePayload{}); err != nil {
+		if err := a.Admit(context.Background(), StartGatePayload{}); err != nil {
 			t.Fatalf("Admit = %v, want nil (pre-check passes on #!)", err)
 		}
 		admittedPID := a.PayloadPID()
