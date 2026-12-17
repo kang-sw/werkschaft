@@ -48,34 +48,28 @@ func (d *Daemon) childSupportMembership(ids []string) (map[string]bool, bool) {
 		return map[string]bool{}, true
 	}
 	if d == nil || d.support == nil {
-		return map[string]bool{}, true
+		return nil, false
 	}
-	if owner, ok := d.support.(interface {
+	owner, ok := d.support.(interface {
 		ArchiveSupportMembership([]string) (map[string]bool, bool)
-	}); ok {
-		out := make(map[string]bool, len(ids))
-		for start := 0; start < len(ids); start += 64 {
-			end := min(start+64, len(ids))
-			part, known := owner.ArchiveSupportMembership(ids[start:end])
-			if !known {
-				return nil, false
-			}
-			for _, id := range ids[start:end] {
-				if part[id] {
-					out[id] = true
-				}
+	})
+	if !ok {
+		return nil, false
+	}
+	out := make(map[string]bool, len(ids))
+	for start := 0; start < len(ids); start += 64 {
+		end := min(start+64, len(ids))
+		part, known := owner.ArchiveSupportMembership(ids[start:end])
+		if !known {
+			return nil, false
+		}
+		for _, id := range ids[start:end] {
+			if part[id] {
+				out[id] = true
 			}
 		}
-		return out, true
 	}
-	if owner, ok := d.support.(interface{ ArchiveSupportIDs() []string }); ok {
-		out := make(map[string]bool)
-		for _, id := range owner.ArchiveSupportIDs() {
-			out[id] = true
-		}
-		return out, true
-	}
-	return nil, false
+	return out, true
 }
 
 func (a *sessionArchive) collectChildEvidence(ctx context.Context, groupIDs []string) (childExpiryEvidence, error) {
@@ -273,101 +267,210 @@ func (a *sessionArchive) sessionFromRow(id string, row wsmeta.CatalogRow) (Sessi
 	return Session{}, false
 }
 
+// childAncestorStatus inspects one ancestor node. Errors and uncertain
+// metadata fail closed; a proven-absent node is reported as not present.
+func (a *sessionArchive) childAncestorStatus(ctx context.Context, id string) (parent string, lead bool, closed bool, present bool, err error) {
+	if a == nil || !ValidReplyID(id) {
+		return "", false, false, false, ErrArchiveMissing
+	}
+	rtKnown := false
+	if a.rt != nil {
+		pf := a.rt.ArchiveFacts([]string{id})[id]
+		if pf.Known {
+			rtKnown, present, lead, closed, parent = true, true, pf.Lead, pf.Closed || pf.Retired, pf.Parent
+		}
+	}
+	if a.daemon != nil || a.meta != nil {
+		rec, has, uncertain := a.lookupExpiryRecord(ctx, id)
+		if uncertain {
+			return "", false, false, false, errors.New("child expiry ancestry metadata unavailable")
+		}
+		if has {
+			present = true
+			recClosed := rec.ClosedAt != "" || rec.HandedOffAt != "" || rec.retired()
+			if !rtKnown {
+				lead, closed = rec.Lead, recClosed
+			} else {
+				// Conflicting durable facts fail closed by taking the more
+				// protective union; disagreeing parent links are ambiguous.
+				lead = lead || rec.Lead
+				closed = closed || recClosed
+			}
+			if rec.Parent != nil && rec.Parent.ReplyID != "" {
+				if parent != "" && parent != rec.Parent.ReplyID {
+					return "", false, false, false, errors.New("child expiry ancestry parent conflict")
+				}
+				parent = rec.Parent.ReplyID
+			}
+		}
+	}
+	if !present && a.meta != nil {
+		rows, err := a.meta.CatalogGet(ctx, []string{id})
+		if err != nil {
+			return "", false, false, false, err
+		}
+		if row, ok := rows[id]; ok {
+			present = true
+			if row.ExpiryClass == "retired_lead" {
+				lead, closed = true, true
+			} else if row.ExpiryClass == "closed_subagent" {
+				lead = false
+			}
+		}
+	}
+	return parent, lead, closed, present, nil
+}
+
 // closedLeadStatus classifies parentID as a closed/retired lead (true), an
 // open lead (false), or unknown. Unknown never enables independent child GC.
 func (a *sessionArchive) closedLeadStatus(ctx context.Context, parentID string) (lead bool, closed bool) {
-	if a == nil || !ValidReplyID(parentID) {
-		return false, false
+	lead, closed, known, err := a.closedLeadStatusChecked(ctx, parentID)
+	if err != nil || !known {
+		// Unknown parent metadata never enables independent child GC.
+		return true, true
 	}
+	return lead, closed
+}
+
+func (a *sessionArchive) closedLeadStatusChecked(ctx context.Context, parentID string) (lead, closed, known bool, err error) {
+	if a == nil || !ValidReplyID(parentID) {
+		return false, false, true, nil
+	}
+	rtKnown, rtLead, rtClosed := false, false, false
 	if a.rt != nil {
 		pf := a.rt.ArchiveFacts([]string{parentID})[parentID]
 		if pf.Known {
-			if pf.Lead {
-				return true, pf.Closed || pf.Retired
-			}
-			return false, false
+			rtKnown, rtLead, rtClosed = true, pf.Lead, pf.Closed || pf.Retired
 		}
 	}
-	if rec, has, uncertain := a.lookupExpiryRecord(ctx, parentID); has {
+	if a.daemon != nil || a.meta != nil {
+		rec, has, uncertain := a.lookupExpiryRecord(ctx, parentID)
 		if uncertain {
-			return true, true // fail closed
+			return false, false, false, errors.New("child expiry parent metadata unavailable")
 		}
-		if rec.Lead {
-			return true, rec.ClosedAt != "" || rec.HandedOffAt != "" || rec.retired()
+		if has {
+			if rtKnown {
+				return rtLead || rec.Lead, rtClosed || rec.ClosedAt != "" || rec.HandedOffAt != "" || rec.retired(), true, nil
+			}
+			if rec.Lead {
+				return true, rec.ClosedAt != "" || rec.HandedOffAt != "" || rec.retired(), true, nil
+			}
+			return false, false, true, nil
 		}
-		return false, false
+	}
+	if rtKnown {
+		return rtLead, rtClosed, true, nil
 	}
 	if a.meta != nil {
-		if rows, err := a.meta.CatalogGet(ctx, []string{parentID}); err == nil {
-			if prow, ok := rows[parentID]; ok {
-				if prow.ExpiryClass == "retired_lead" {
-					return true, true
-				}
-				if prow.Location == wsmeta.ArchiveArchived && prow.ExpiryClass != "" {
-					return false, false
-				}
+		rows, err := a.meta.CatalogGet(ctx, []string{parentID})
+		if err != nil {
+			return false, false, false, err
+		}
+		if prow, ok := rows[parentID]; ok {
+			if prow.ExpiryClass == "retired_lead" {
+				return true, true, true, nil
 			}
+			if prow.Location == wsmeta.ArchiveArchived && prow.ExpiryClass != "" {
+				return false, false, true, nil
+			}
+			return false, false, true, nil
 		}
 	}
-	return false, false
+	return false, false, true, nil
 }
 
 // childExpiryGroup discovers the group that must be expired atomically with id.
-// Closed lead groups include the lead and every related member; children of an
-// open parent expire in their own subtree without pulling the parent in.
+// Closed lead groups include the lead and every related member; nested seeds
+// climb through their ancestors so an inner descendant cannot bypass the lead
+// group veto. Children of an open parent expire in their own subtree without
+// pulling the parent in.
 func (a *sessionArchive) childExpiryGroup(ctx context.Context, id string, row wsmeta.CatalogRow, raw json.RawMessage, rt ArchiveRuntimeFacts) ([]string, string, error) {
 	if a == nil || !ValidReplyID(id) {
 		return nil, "", ErrArchiveMissing
 	}
-	parentID := rt.Parent
-	if parentID == "" && len(raw) > 0 {
-		if rec, latest, ok := parseRawRecordClock(raw); ok {
-			if rec.Parent != nil {
-				parentID = rec.Parent.ReplyID
-			}
-			if !rt.Known {
-				rt = runtimeFromRecord(rec, latest)
-			}
+	var seedRec sessionGCRecord
+	hasSeedRec := false
+	if len(raw) > 0 {
+		rec, latest, ok := parseRawRecordClock(raw)
+		if !ok {
+			return nil, "", errors.New("child expiry seed record malformed")
 		}
+		seedRec, hasSeedRec = rec, true
+		if !rt.Known {
+			rt = runtimeFromRecord(rec, latest)
+		}
+	}
+	recParent := ""
+	if hasSeedRec && seedRec.Parent != nil {
+		recParent = seedRec.Parent.ReplyID
+	}
+	if rt.Known && rt.Parent != "" && recParent != "" && rt.Parent != recParent {
+		return nil, "", errors.New("child expiry seed parent conflict")
+	}
+	parentID := rt.Parent
+	if parentID == "" {
+		parentID = recParent
 	}
 	if parentID == "" && rt.MiniOwnerReplyID != "" && row.GroupID == rt.MiniOwnerReplyID {
 		parentID = rt.MiniOwnerReplyID
 	}
-	leadClosed := false
-	leadOpen := false
-	if parentID != "" && ValidReplyID(parentID) {
-		lead, closed := a.closedLeadStatus(ctx, parentID)
-		if lead {
-			leadClosed = closed
-			leadOpen = !closed
+	// Walk up the parent chain (bounded) to find a closed lead ancestor or an
+	// open lead boundary. Non-lead ancestors belong to the same closed group.
+	var chain []string // leaf-first non-lead ancestors
+	var leadID, openLeadID string
+	seenAnc := map[string]bool{id: true}
+	cur := parentID
+	for steps := 0; cur != "" && steps < 32; steps++ {
+		if !ValidReplyID(cur) || seenAnc[cur] {
+			return nil, "", errors.New("child expiry ancestry ambiguous")
 		}
+		seenAnc[cur] = true
+		parent, lead, closed, present, err := a.childAncestorStatus(ctx, cur)
+		if err != nil {
+			return nil, "", err
+		}
+		if !present {
+			break
+		}
+		if lead {
+			if closed {
+				leadID = cur
+			}
+			openLeadID = cur
+			break
+		}
+		if parent == "" {
+			return nil, "", errors.New("child expiry ancestry ambiguous")
+		}
+		chain = append(chain, cur)
+		cur = parent
 	}
 	seen := map[string]bool{id: true}
-	var group []string
-	root := id
-	if leadClosed {
-		root = parentID
-		if !seen[parentID] {
-			seen[parentID] = true
-			group = append(group, parentID)
+	group := make([]string, 0, len(chain)+2)
+	if leadID != "" {
+		seen[leadID] = true
+		group = append(group, leadID)
+	}
+	for i := len(chain) - 1; i >= 0; i-- {
+		if seen[chain[i]] {
+			continue
 		}
+		seen[chain[i]] = true
+		group = append(group, chain[i])
 	}
 	group = append(group, id)
 	if discovery, ok := a.rt.(SessionArchiveRelations); ok {
-		frontier := []string{root}
-		if len(frontier) == 0 || frontier[0] == "" {
-			frontier = []string{id}
-		}
+		frontier := append([]string(nil), group...)
 		for len(frontier) > 0 && len(group) < archiveExpiryDelBudget+1 {
 			var next []string
 			for _, related := range discovery.ArchiveRelatedIDs(frontier) {
 				if related == "" || !ValidReplyID(related) || seen[related] {
 					continue
 				}
-				if !leadClosed && related == parentID {
+				if openLeadID != "" && related == openLeadID {
 					continue
 				}
-				if leadOpen && related == parentID {
+				if leadID == "" && related == parentID {
 					continue
 				}
 				seen[related] = true
@@ -380,8 +483,8 @@ func (a *sessionArchive) childExpiryGroup(ctx context.Context, id string, row ws
 			frontier = next
 		}
 	}
-	if leadClosed {
-		return group, parentID, nil
+	if leadID != "" {
+		return group, leadID, nil
 	}
 	return group, "", nil
 }
@@ -430,7 +533,6 @@ func (a *sessionArchive) proveChildGroupPre(ctx context.Context, ids []string, l
 			ids:      append([]string(nil), ids...),
 			leadID:   leadID,
 			rows:     map[string]wsmeta.CatalogRow{},
-			runtime:  map[string]ArchiveRuntimeFacts{},
 			bases:    map[string]int64{},
 			fresh:    map[string]Registration{},
 			sessions: map[string]Session{},
@@ -476,7 +578,9 @@ func (a *sessionArchive) proveChildGroupPre(ctx context.Context, ids []string, l
 	if p.runtime == nil {
 		p.runtime = map[string]ArchiveRuntimeFacts{}
 		if a.rt != nil {
-			p.runtime = a.rt.ArchiveFacts(p.ids)
+			for id, f := range a.rt.ArchiveFacts(p.ids) {
+				p.runtime[id] = f
+			}
 		}
 	}
 	if p.probes == nil {
@@ -520,7 +624,9 @@ func (a *sessionArchive) proveChildGroupPre(ctx context.Context, ids []string, l
 		}
 		rt := p.runtime[id]
 		if !rt.Known {
-			if requireRuntime && row.Location != wsmeta.ArchiveArchived {
+			// Hot runner state must be proven by the runner; synthesizing a cold
+			// runtime for a hot child would bypass its live/generation vetoes.
+			if requireRuntime || row.Location != wsmeta.ArchiveArchived {
 				return nil, nil
 			}
 			rt = runtimeFromRecord(rec, rawLatest)
@@ -644,75 +750,63 @@ func leadRecordEligible(rec sessionGCRecord, rawLatest time.Time, reg Registrati
 // releaseProof verifies that an already-quarantined/detached child group can
 // release its catalog evidence: the key store proved absence, durable/support
 // and common records are gone, and all session directories and trash are gone.
-func (a *sessionArchive) childGroupReleaseReady(ctx context.Context, p *childGroupProof, now time.Time, retention time.Duration) (bool, map[string]int64, error) {
-	if p == nil || len(p.ids) == 0 {
-		return false, nil, nil
+func (a *sessionArchive) childGroupReleaseVeto(p *childGroupProof, ev childExpiryEvidence, now time.Time, retention time.Duration) (bool, map[string]int64) {
+	if p == nil || len(p.ids) == 0 || !ev.supportKnown || !ev.keyKnown {
+		return false, nil
 	}
-	ev, err := a.collectChildEvidence(ctx, p.ids)
-	if err != nil {
-		return false, nil, err
-	}
-	if !ev.supportKnown || !ev.keyKnown {
-		return false, nil, nil
-	}
-	rows, err := a.meta.CatalogGet(ctx, p.ids)
-	if err != nil {
-		return false, nil, err
-	}
-	p.rows = rows
-	var runtime map[string]ArchiveRuntimeFacts
-	if a.rt != nil {
-		runtime = a.rt.ArchiveFacts(p.ids)
-	}
+	cutoff := now.Add(-retention)
 	bases := make(map[string]int64, len(p.ids))
 	for _, id := range p.ids {
-		row, ok := rows[id]
+		row, ok := p.rows[id]
 		if !ok || (row.Location != wsmeta.ArchiveHot && row.Location != wsmeta.ArchivePendingHot && row.Location != wsmeta.ArchiveArchived) {
-			return false, nil, nil
+			return false, nil
 		}
-		if ev.support[id] || ev.durable[id] || !ev.absent[id] {
-			return false, nil, nil
+		if ev.support[id] || ev.durable[id] || !ev.absent[id] || len(ev.records[id]) != 0 {
+			return false, nil
 		}
-		if len(ev.records[id]) != 0 {
-			return false, nil, nil
-		}
-		rt := runtime[id]
+		rt := p.runtime[id]
 		if rt.Known {
 			if rt.Resident || rt.Busy || rt.TurnOpen || rt.ExecLive > 0 || rt.CronHeld || rt.CronScheduled || rt.UnreadMail > 0 || rt.CompanionRole != "" || rt.MiniOwnerReplyID != "" || rt.MiniReplyID != "" {
-				return false, nil, nil
+				return false, nil
+			}
+			for _, at := range []time.Time{rt.CreatedAt, rt.LastActiveAt, rt.EndedAt} {
+				if !at.IsZero() && !at.Before(cutoff) {
+					return false, nil
+				}
 			}
 			switch row.ExpiryClass {
 			case "closed_subagent":
 				if rt.Lead || (!rt.Closed && !rt.Retired) {
-					return false, nil, nil
+					return false, nil
 				}
 			case "retired_lead":
 				if !rt.Lead || (!rt.Closed && !rt.Retired) {
-					return false, nil, nil
+					return false, nil
 				}
 			}
 		}
 		switch row.ExpiryClass {
 		case "closed_subagent":
 			if row.ExpiryBasisAt <= 0 || row.UnreadMail > 0 || row.OpenAsks > 0 || row.OpenAcks > 0 {
-				return false, nil, nil
+				return false, nil
 			}
 			basis := max(row.ExpiryBasisAt, row.PromotedAt)
-			if !expiryDeadlineReached(time.UnixMilli(basis), retention, now) {
-				return false, nil, nil
+			// Child expiry keeps the strict cutoff through release.
+			if !time.UnixMilli(basis).Before(cutoff) {
+				return false, nil
 			}
 			bases[id] = basis
 		case "retired_lead":
 			if p.leadID == "" || id != p.leadID || row.ExpiryBasisAt <= 0 || row.UnreadMail > 0 || row.OpenAsks > 0 || row.OpenAcks > 0 {
-				return false, nil, nil
+				return false, nil
 			}
 			basis := max(row.ExpiryBasisAt, row.PromotedAt)
-			if !expiryDeadlineReached(time.UnixMilli(basis), retention, now) {
-				return false, nil, nil
+			if !time.UnixMilli(basis).Before(cutoff) {
+				return false, nil
 			}
 			bases[id] = basis
 		default:
-			return false, nil, nil
+			return false, nil
 		}
 		// The original directory, archived directory, and quarantine trash must
 		// all be gone before catalog release; unknown stat errors defer.
@@ -722,64 +816,102 @@ func (a *sessionArchive) childGroupReleaseReady(ctx context.Context, p *childGro
 		}
 		for _, path := range paths {
 			if _, err := os.Lstat(path); !os.IsNotExist(err) {
-				return false, nil, nil
+				return false, nil
 			}
 		}
 	}
-	return true, bases, nil
+	return true, bases
 }
 
-func (a *sessionArchive) releaseChildGroup(ctx context.Context, p *childGroupProof, bases map[string]int64) (int, error) {
-	if p == nil {
+func (a *sessionArchive) childGroupReleaseReady(ctx context.Context, p *childGroupProof, now time.Time, retention time.Duration) (bool, map[string]int64, error) {
+	if p == nil || len(p.ids) == 0 {
+		return false, nil, nil
+	}
+	ev, err := a.collectChildEvidence(ctx, p.ids)
+	if err != nil {
+		return false, nil, err
+	}
+	rows, err := a.meta.CatalogGet(ctx, p.ids)
+	if err != nil {
+		return false, nil, err
+	}
+	p.rows = rows
+	p.runtime = map[string]ArchiveRuntimeFacts{}
+	if a.rt != nil {
+		for id, f := range a.rt.ArchiveFacts(p.ids) {
+			p.runtime[id] = f
+		}
+	}
+	p.evidence.absent, p.evidence.keyKnown = ev.absent, ev.keyKnown
+	ready, bases := a.childGroupReleaseVeto(p, ev, now, retention)
+	return ready, bases, nil
+}
+
+// releaseChildGroupCore atomically releases catalog evidence and expiry marks
+// for a proven-gone group. Callers invalidate caches after releasing archive.mu.
+func (a *sessionArchive) releaseChildGroupCore(ctx context.Context, p *childGroupProof, bases map[string]int64) (int, error) {
+	if p == nil || len(p.ids) == 0 {
 		return 0, nil
 	}
-	released := 0
+	entries := make([]wsmeta.ChildExpiryReleaseEntry, 0, len(p.ids))
 	for _, id := range p.ids {
 		row := p.rows[id]
 		basis := bases[id]
 		if basis <= 0 {
 			basis = max(row.ExpiryBasisAt, row.PromotedAt)
 		}
-		var err error
-		if row.ExpiryClass == "closed_subagent" {
-			var ok bool
-			ok, err = a.meta.ReleaseChildExpiry(ctx, id, basis)
-			if err == nil && !ok {
-				err = ErrArchiveMissing
-			}
-		} else {
-			err = a.meta.ExpireCommit(ctx, id)
+		if basis <= 0 {
+			return 0, ErrArchiveMissing
 		}
-		if err != nil {
-			return released, err
-		}
-		a.finishExpiredCache(id)
-		released++
+		entries = append(entries, wsmeta.ChildExpiryReleaseEntry{ReplyID: id, Basis: basis, Child: row.ExpiryClass == "closed_subagent"})
 	}
-	return released, nil
+	ok, err := a.meta.ReleaseChildExpiryGroup(ctx, entries)
+	if err != nil {
+		return 0, err
+	}
+	if !ok {
+		return 0, ErrArchiveMissing
+	}
+	return len(p.ids), nil
 }
 
-// revalidateChildGroupLocked refreshes non-key evidence and re-runs the shared
-// proof under the archive lock. Key absence evidence was collected outside the
-// lock and is intentionally retained so SQL key probes never run while locked.
-func (a *sessionArchive) revalidateChildGroupLocked(ctx context.Context, p *childGroupProof, leadID string, now time.Time, retention time.Duration, requireRuntime bool) (*childGroupProof, error) {
+func (a *sessionArchive) finishChildGroupCache(p *childGroupProof) {
 	if p == nil {
-		return nil, nil
+		return
 	}
+	for _, id := range p.ids {
+		a.finishExpiredCache(id)
+	}
+}
+
+func (a *sessionArchive) releaseChildGroup(ctx context.Context, p *childGroupProof, bases map[string]int64) (int, error) {
+	deleted, err := a.releaseChildGroupCore(ctx, p, bases)
+	if err != nil {
+		return deleted, err
+	}
+	a.finishChildGroupCache(p)
+	return deleted, nil
+}
+
+var errChildExpiryClaimChanged = errors.New("child expiry claim changed")
+
+// refreshChildGroupEvidenceLocked refreshes non-key evidence under archive.mu.
+// Key absence is retained from the outside-lock probe so sessions.db SQL never
+// runs while the archive lock is held.
+func (a *sessionArchive) refreshChildGroupEvidenceLocked(ctx context.Context, p *childGroupProof) error {
 	rows, err := a.meta.CatalogGet(ctx, p.ids)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	p.rows = rows
 	support, supportKnown := a.daemon.childSupportMembership(p.ids)
-	p.evidence.support, p.evidence.supportKnown = support, supportKnown
 	records := make(map[string]json.RawMessage)
 	durable := make(map[string]bool)
 	for start := 0; start < len(p.ids); start += 64 {
 		end := min(start+64, len(p.ids))
 		r, d, err := a.meta.SessionGCRecords(ctx, p.ids[start:end])
 		if err != nil {
-			return nil, err
+			return err
 		}
 		for id, raw := range r {
 			records[id] = raw
@@ -790,12 +922,28 @@ func (a *sessionArchive) revalidateChildGroupLocked(ctx context.Context, p *chil
 			}
 		}
 	}
+	p.evidence.support, p.evidence.supportKnown = support, supportKnown
 	p.evidence.records, p.evidence.durable = records, durable
+	p.runtime = map[string]ArchiveRuntimeFacts{}
 	if a.rt != nil {
-		p.runtime = a.rt.ArchiveFacts(p.ids)
-	} else {
-		p.runtime = map[string]ArchiveRuntimeFacts{}
+		for id, f := range a.rt.ArchiveFacts(p.ids) {
+			p.runtime[id] = f
+		}
 	}
+	return nil
+}
+
+// revalidateChildGroupLocked refreshes non-key evidence and re-runs the shared
+// proof under the archive lock. Key absence evidence was collected outside the
+// lock and is intentionally retained so SQL key probes never run while locked.
+func (a *sessionArchive) revalidateChildGroupLocked(ctx context.Context, p *childGroupProof, leadID string, now time.Time, retention time.Duration, requireRuntime bool) (*childGroupProof, error) {
+	if p == nil {
+		return nil, nil
+	}
+	if err := a.refreshChildGroupEvidenceLocked(ctx, p); err != nil {
+		return nil, err
+	}
+	p.probes = nil
 	p.bases = map[string]int64{}
 	p.fresh = map[string]Registration{}
 	p.sessions = map[string]Session{}
@@ -823,10 +971,66 @@ func (a *sessionArchive) childGroupDirsAbsent(rows map[string]wsmeta.CatalogRow,
 	return true
 }
 
+func (a *sessionArchive) releaseQuarantinedChildGroup(ctx context.Context, p *childGroupProof, now time.Time, retention time.Duration, requireMark string, requireAll bool) (int, bool, error) {
+	if p == nil || len(p.ids) == 0 {
+		return 0, false, nil
+	}
+	ev, err := a.collectChildEvidence(ctx, p.ids)
+	if err != nil {
+		return 0, false, err
+	}
+	p.evidence.absent, p.evidence.keyKnown = ev.absent, ev.keyKnown
+	var deleted int
+	ready := false
+	func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		release := a.lane(p.ids)
+		defer release()
+		if err = a.refreshChildGroupEvidenceLocked(ctx, p); err != nil {
+			return
+		}
+		marks, markErr := a.meta.ExpiryMarked(ctx, p.ids)
+		if markErr != nil {
+			err = markErr
+			return
+		}
+		if requireAll {
+			if len(marks) != len(p.ids) {
+				err = errChildExpiryClaimChanged
+				return
+			}
+		} else if requireMark != "" {
+			if _, ok := marks[requireMark]; !ok {
+				err = errChildExpiryClaimChanged
+				return
+			}
+		} else if len(marks) > 0 {
+			err = errChildExpiryClaimChanged
+			return
+		}
+		var bases map[string]int64
+		ready, bases = a.childGroupReleaseVeto(p, p.evidence, now, retention)
+		if !ready {
+			return
+		}
+		deleted, err = a.releaseChildGroupCore(context.WithoutCancel(ctx), p, bases)
+	}()
+	if err != nil || !ready {
+		return 0, false, err
+	}
+	a.finishChildGroupCache(p)
+	return deleted, true, nil
+}
+
 func (a *sessionArchive) expireChildGroup(ctx context.Context, groupIDs []string, leadID string, now time.Time, retention time.Duration) (int, bool, error) {
 	// Already-quarantined groups retain catalog evidence and may release now
 	// once key absence and every other release condition are proven.
-	if rows, err := a.meta.CatalogGet(ctx, groupIDs); err == nil && len(rows) == len(groupIDs) {
+	rows, err := a.meta.CatalogGet(ctx, groupIDs)
+	if err != nil {
+		return 0, false, err
+	}
+	if len(rows) == len(groupIDs) {
 		hasChild := false
 		for _, id := range groupIDs {
 			if rows[id].ExpiryClass == "closed_subagent" {
@@ -835,19 +1039,11 @@ func (a *sessionArchive) expireChildGroup(ctx context.Context, groupIDs []string
 			}
 		}
 		if hasChild && a.childGroupDirsAbsent(rows, groupIDs) {
-			marked, err := a.meta.ExpiryMarked(ctx, groupIDs)
-			if err != nil {
-				return 0, false, err
-			}
-			if len(marked) > 0 {
+			p := &childGroupProof{ids: append([]string(nil), groupIDs...), leadID: leadID, rows: rows}
+			deleted, _, err := a.releaseQuarantinedChildGroup(ctx, p, a.now(), retention, "", false)
+			if errors.Is(err, errChildExpiryClaimChanged) {
 				return 0, false, nil
 			}
-			p := &childGroupProof{ids: append([]string(nil), groupIDs...), leadID: leadID, rows: rows}
-			ready, bases, err := a.childGroupReleaseReady(ctx, p, a.now(), retention)
-			if err != nil || !ready {
-				return 0, false, err
-			}
-			deleted, err := a.releaseChildGroup(context.WithoutCancel(ctx), p, bases)
 			return deleted, false, err
 		}
 	}
@@ -858,22 +1054,24 @@ func (a *sessionArchive) expireChildGroup(ctx context.Context, groupIDs []string
 	if p == nil {
 		return 0, false, nil
 	}
-	rawRuntime := map[string]ArchiveRuntimeFacts{}
-	if a.rt != nil {
-		rawRuntime = a.rt.ArchiveFacts(groupIDs)
-	}
-	var hotRuntimeIDs []string
+	var hotChildIDs []string
 	for _, id := range groupIDs {
-		if p.rows[id].Location != wsmeta.ArchiveArchived && rawRuntime[id].Known {
-			hotRuntimeIDs = append(hotRuntimeIDs, id)
+		row := p.rows[id]
+		if row.Location != wsmeta.ArchiveArchived && row.ExpiryClass == "closed_subagent" {
+			if !p.runtime[id].Known {
+				// A hot child needs its real runner generation; never invent
+				// runtime facts or pass a lead to the child planner.
+				return 0, false, nil
+			}
+			hotChildIDs = append(hotChildIDs, id)
 		}
 	}
 	var commit ChildGCCommit
-	if len(hotRuntimeIDs) > 0 {
+	if len(hotChildIDs) > 0 {
 		if gp, ok := a.daemon.agents.(ChildGCGroupPlanner); ok {
-			commit = gp.PrepareChildGCGroup(ctx, hotRuntimeIDs)
-		} else if cp, ok := a.daemon.agents.(ChildGCPlanner); ok && len(hotRuntimeIDs) == 1 {
-			commit = cp.PrepareChildGC(ctx, hotRuntimeIDs[0])
+			commit = gp.PrepareChildGCGroup(ctx, hotChildIDs)
+		} else if cp, ok := a.daemon.agents.(ChildGCPlanner); ok && len(hotChildIDs) == 1 {
+			commit = cp.PrepareChildGC(ctx, hotChildIDs[0])
 		}
 		if commit == nil {
 			return 0, false, nil
@@ -898,6 +1096,10 @@ func (a *sessionArchive) expireChildGroup(ctx context.Context, groupIDs []string
 	}
 	var moved []expiryMemberPlan
 	var runnerFinish func()
+	detachCalled := false
+	detachFailed := false
+	detachSucceeded := false
+	var rollbackSafe []string
 	a.mu.Lock()
 	release := a.lane(groupIDs)
 	unlockAll := func() {
@@ -921,28 +1123,61 @@ func (a *sessionArchive) expireChildGroup(ctx context.Context, groupIDs []string
 	}
 	now = a.now()
 	p, err = a.revalidateChildGroupLocked(ctx, p, leadID, now, retention, false)
+	if errors.Is(err, errChildExpiryClaimChanged) {
+		unlockAll()
+		return 0, false, nil
+	}
 	if err != nil || p == nil {
 		unlockAll()
 		return 0, false, err
 	}
-	captured := make(map[string]bool, len(groupIDs)+1)
+	inGroup := make(map[string]bool, len(groupIDs))
 	for _, id := range groupIDs {
-		captured[id] = true
+		inGroup[id] = true
 	}
+	allowedOutside := make(map[string]bool)
 	for _, id := range groupIDs {
-		if parent := p.runtime[id].Parent; parent != "" {
-			captured[parent] = true
+		parents := []string{p.runtime[id].Parent}
+		if raw := p.evidence.records[id]; len(raw) > 0 {
+			if rec, _, ok := parseRawRecordClock(raw); ok && rec.Parent != nil {
+				parents = append(parents, rec.Parent.ReplyID)
+			}
+		}
+		for _, parent := range parents {
+			if parent == "" || inGroup[parent] || allowedOutside[parent] {
+				continue
+			}
+			_, lead, closed, present, err := a.childAncestorStatus(ctx, parent)
+			if err != nil {
+				unlockAll()
+				return 0, false, nil
+			}
+			if !present {
+				continue
+			}
+			if lead && !closed {
+				allowedOutside[parent] = true
+				continue
+			}
+			// A closed lead or non-lead ancestor outside the revalidated group
+			// means the discovered group is stale.
+			unlockAll()
+			return 0, false, nil
 		}
 	}
 	if discovery, ok := a.rt.(SessionArchiveRelations); ok {
 		for _, rel := range discovery.ArchiveRelatedIDs(groupIDs) {
-			if !captured[rel] {
+			if !inGroup[rel] && !allowedOutside[rel] {
 				unlockAll()
 				return 0, false, nil
 			}
 		}
 	}
 	plan := make([]expiryMemberPlan, 0, len(groupIDs))
+	hotChildSet := make(map[string]bool, len(hotChildIDs))
+	for _, id := range hotChildIDs {
+		hotChildSet[id] = true
+	}
 	for _, id := range groupIDs {
 		r := p.rows[id]
 		if a.recentAdmission(id) {
@@ -1019,7 +1254,14 @@ func (a *sessionArchive) expireChildGroup(ctx context.Context, groupIDs []string
 				return 0, false, nil
 			}
 		}
-		plan = append(plan, expiryMemberPlan{id: id, loc: r.Location, src: src, trash: a.expiringDir(id), hosted: hosted})
+		plan = append(plan, expiryMemberPlan{id: id, loc: r.Location, src: src, trash: a.expiringDir(id), hosted: hosted, runnerHandled: hotChildSet[id]})
+	}
+	// Re-probe every member before any catalog/disk mutation.
+	for _, id := range groupIDs {
+		if p.probes[id] == nil || !p.probes[id]() {
+			unlockAll()
+			return 0, false, nil
+		}
 	}
 	for _, id := range groupIDs {
 		if p.rows[id].ExpiryClass == "closed_subagent" {
@@ -1030,60 +1272,87 @@ func (a *sessionArchive) expireChildGroup(ctx context.Context, groupIDs []string
 			}
 		}
 	}
-	for _, id := range groupIDs {
-		if p.probes[id] == nil || !p.probes[id]() {
-			unlockAll()
-			return 0, false, nil
-		}
-	}
 	if err := os.MkdirAll(filepath.Join(a.dir, sessionsExpiringDirName), 0o755); err != nil {
 		unlockAll()
 		return 0, false, err
 	}
 	nowMs := now.UnixMilli()
-	clearMarks := func() {
+	markedIDs := make([]string, 0, len(plan))
+	clearIDs := func(ids []string) {
 		noCancel := context.WithoutCancel(ctx)
-		for _, m := range plan {
-			_ = a.meta.ClearExpiryMark(noCancel, m.id)
+		for _, id := range ids {
+			_ = a.meta.ClearExpiryMark(noCancel, id)
 		}
+	}
+	allPlanIDs := make([]string, len(plan))
+	for i, m := range plan {
+		allPlanIDs[i] = m.id
 	}
 	for _, m := range plan {
 		mark := wsmeta.ExpiryMark{ReplyID: m.id, State: wsmeta.ExpiryPending, Location: string(m.loc),
 			Trash: filepath.ToSlash(filepath.Join(sessionsExpiringDirName, m.id)), CreatedAt: nowMs, UpdatedAt: nowMs}
 		if err := a.meta.MarkExpiry(ctx, mark); err != nil {
-			clearMarks()
+			clearIDs(markedIDs)
 			unlockAll()
 			return 0, false, err
 		}
+		markedIDs = append(markedIDs, m.id)
 	}
+	// Detach runs under runner.mu when a planner owns the group; it may only
+	// perform bounded direct renames, never retry sleeps or SQL.
 	detach := func() bool {
+		detachCalled = true
 		var done []expiryMemberPlan
-		for _, m := range plan {
+		for i, m := range plan {
 			a.expiryDirsTouched.Add(1)
-			if err := renameRetry(ctx, a.rename, m.src, m.trash); err != nil {
-				noCancel := context.WithoutCancel(ctx)
-				for i := len(done) - 1; i >= 0; i-- {
-					_ = renameRetry(noCancel, a.rename, done[i].trash, done[i].src)
+			if err := a.rename(m.src, m.trash); err != nil {
+				safe := []string{m.id}
+				for j := i + 1; j < len(plan); j++ {
+					safe = append(safe, plan[j].id)
+				}
+				var unsafe []string
+				for j := len(done) - 1; j >= 0; j-- {
+					d := done[j]
+					if rerr := a.rename(d.trash, d.src); rerr == nil {
+						safe = append(safe, d.id)
+					} else {
+						unsafe = append(unsafe, d.id)
+					}
+					a.invalidate(d.id)
 				}
 				a.invalidate(m.id)
-				for _, moved := range done {
-					a.invalidate(moved.id)
-				}
+				_ = unsafe
+				rollbackSafe = safe
+				detachFailed = true
 				return false
 			}
 			done = append(done, m)
 		}
+		detachSucceeded = true
 		return true
 	}
 	if commit != nil {
 		runnerFinish = commit(detach)
 		if runnerFinish == nil {
-			clearMarks()
+			if !detachCalled {
+				clearIDs(allPlanIDs)
+			} else if detachFailed {
+				clearIDs(rollbackSafe)
+			}
 			unlockAll()
 			return 0, false, nil
 		}
 	} else if !detach() {
-		clearMarks()
+		clearIDs(rollbackSafe)
+		unlockAll()
+		return 0, false, nil
+	}
+	if detachFailed || !detachSucceeded {
+		if !detachCalled {
+			clearIDs(allPlanIDs)
+		} else if detachFailed {
+			clearIDs(rollbackSafe)
+		}
 		unlockAll()
 		return 0, false, nil
 	}
@@ -1098,8 +1367,8 @@ func (a *sessionArchive) expireChildGroup(ctx context.Context, groupIDs []string
 	cleanupFailed := false
 	for _, m := range moved {
 		hosted := m.hosted
-		if runnerFinish != nil && m.loc != wsmeta.ArchiveArchived {
-			hosted = false // runner commit already detached and cleaned this member
+		if runnerFinish != nil && m.runnerHandled {
+			hosted = false // runner commit already detached and cleaned this child
 		}
 		if err := a.reconcileExpiredOwner(ctx, m.id, m.loc, hosted, false); err != nil {
 			if ctx.Err() == nil {
@@ -1118,237 +1387,566 @@ func (a *sessionArchive) expireChildGroup(ctx context.Context, groupIDs []string
 	if cleanupFailed {
 		return 0, false, nil
 	}
-	ready, bases, err := a.childGroupReleaseReady(ctx, p, a.now(), retention)
+	p.ids = append([]string(nil), groupIDs...)
+	p.leadID = leadID
+	deleted, ready, err := a.releaseQuarantinedChildGroup(ctx, p, a.now(), retention, "", true)
+	if errors.Is(err, errChildExpiryClaimChanged) {
+		return 0, false, nil
+	}
 	if err != nil {
 		return 0, false, err
 	}
 	if !ready {
-		// Quarantine and cleanup are durable; preserve catalog evidence while
-		// clearing the in-flight claim so cache GC can remove proven-expired keys.
-		noCancel := context.WithoutCancel(ctx)
+		// Quarantine and cleanup are durable; clear the in-flight claim under
+		// the lane so a competing claim is rechecked before mutation.
+		a.mu.Lock()
+		release := a.lane(groupIDs)
 		for _, id := range groupIDs {
-			_ = a.meta.ClearExpiryMark(noCancel, id)
+			_ = a.meta.ClearExpiryMark(context.WithoutCancel(ctx), id)
 		}
+		release()
+		a.mu.Unlock()
 		return 0, false, nil
 	}
-	deleted, err := a.releaseChildGroup(context.WithoutCancel(ctx), p, bases)
-	if err != nil {
-		return deleted, false, err
-	}
 	return deleted, false, nil
+}
+
+func sameReplyIDSet(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	seen := make(map[string]bool, len(a))
+	for _, id := range a {
+		if seen[id] {
+			return false
+		}
+		seen[id] = true
+	}
+	for _, id := range b {
+		if !seen[id] {
+			return false
+		}
+	}
+	return true
+}
+
+func childRetryRecordQuiet(rec sessionGCRecord, latest time.Time, cutoff time.Time, lead bool) bool {
+	if rec.HostPID != 0 || rec.HolderID != "" || rec.TurnOpen || rec.Alive || rec.Holding || rec.UnreadMail > 0 ||
+		rec.CompanionRole != "" || rec.MiniOwnerReplyID != "" ||
+		len(rec.Mail) > 0 || len(rec.Queued) > 0 || len(rec.PendingReports) > 0 || len(rec.Reports) > 0 ||
+		rec.HeldTurn != nil || rec.QuotaContinuation != nil || rec.PendingCompaction != nil || rec.DurableTurn != nil {
+		return false
+	}
+	if latest.IsZero() || !latest.Before(cutoff) {
+		return false
+	}
+	if lead {
+		return rec.Lead && rec.Parent == nil
+	}
+	return !rec.Lead && rec.Parent != nil && rec.Parent.ReplyID != "" && (rec.ClosedAt != "" || rec.HandedOffAt != "")
+}
+
+func childRetryRuntimeQuiet(rt ArchiveRuntimeFacts, class string, cutoff time.Time) bool {
+	if !rt.Known {
+		return true
+	}
+	if rt.Resident || rt.Busy || rt.TurnOpen || rt.ExecLive > 0 || rt.CronHeld || rt.CronScheduled || rt.UnreadMail > 0 ||
+		rt.CompanionRole != "" || rt.MiniOwnerReplyID != "" || rt.MiniReplyID != "" {
+		return false
+	}
+	for _, at := range []time.Time{rt.CreatedAt, rt.LastActiveAt, rt.EndedAt} {
+		if !at.IsZero() && !at.Before(cutoff) {
+			return false
+		}
+	}
+	switch class {
+	case "closed_subagent":
+		return !rt.Lead && (rt.Closed || rt.Retired)
+	case "retired_lead":
+		return rt.Lead && (rt.Closed || rt.Retired)
+	}
+	return false
+}
+
+func childGroupPathSet(a *sessionArchive, rows map[string]wsmeta.CatalogRow, id string) []string {
+	paths := []string{SessionDir(a.dir, id), a.expiringDir(id)}
+	if row, ok := rows[id]; ok && row.Location == wsmeta.ArchiveArchived && validArchiveBucket(row.BucketDate) {
+		paths = append(paths, ArchivedSessionDir(a.dir, row.BucketDate, id))
+	}
+	return paths
+}
+
+func (a *sessionArchive) childGroupHeldProbes(rows map[string]wsmeta.CatalogRow, ids []string) ([]func() bool, bool) {
+	probes := make([]func() bool, 0, len(ids))
+	for _, id := range ids {
+		for _, path := range childGroupPathSet(a, rows, id) {
+			if !archiveExists(path) {
+				continue
+			}
+			probe := wsinbox.ProbeHeldEmpty(wsinbox.Dir(path))
+			if probe == nil {
+				return nil, false
+			}
+			probes = append(probes, probe)
+		}
+	}
+	return probes, true
+}
+
+func childRetryRegistrationQuiet(id, trash string, now, cutoff time.Time) bool {
+	raw, err := os.ReadFile(filepath.Join(trash, registrationFileName))
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	if err != nil {
+		return false
+	}
+	var reg Registration
+	if json.Unmarshal(raw, &reg) != nil {
+		return false
+	}
+	if reg.ReplyID != "" && reg.ReplyID != id {
+		return false
+	}
+	if reg.Live(now) {
+		return false
+	}
+	for _, stamp := range []string{reg.RegisteredAt, reg.HeartbeatAt, reg.EndedAt, reg.LastCallAt, reg.HostStoppedAt} {
+		if stamp == "" {
+			continue
+		}
+		t, err := time.Parse(time.RFC3339Nano, stamp)
+		if err != nil || t.IsZero() || !t.Before(cutoff) {
+			return false
+		}
+	}
+	if last := reg.LastSeen(); !last.IsZero() && !last.Before(cutoff) {
+		return false
+	}
+	return true
+}
+
+func (a *sessionArchive) childGroupRetryFreshLocked(ctx context.Context, p *childGroupProof, now time.Time, retention time.Duration) ([]func() bool, bool) {
+	if p == nil || !p.evidence.supportKnown {
+		return nil, false
+	}
+	cutoff := now.Add(-retention)
+	for _, id := range p.ids {
+		row, ok := p.rows[id]
+		if !ok || (row.ExpiryClass != "closed_subagent" && row.ExpiryClass != "retired_lead") {
+			return nil, false
+		}
+		if row.ExpiryBasisAt <= 0 || row.UnreadMail > 0 || row.OpenAsks > 0 || row.OpenAcks > 0 {
+			return nil, false
+		}
+		if !time.UnixMilli(max(row.ExpiryBasisAt, row.PromotedAt)).Before(cutoff) {
+			return nil, false
+		}
+		if p.evidence.support[id] || p.evidence.durable[id] {
+			return nil, false
+		}
+		lead := row.ExpiryClass == "retired_lead"
+		if lead && (p.leadID == "" || id != p.leadID) {
+			return nil, false
+		}
+		if raw := p.evidence.records[id]; len(raw) > 0 {
+			rec, latest, ok := parseRawRecordClock(raw)
+			if !ok || (rec.ReplyID != "" && rec.ReplyID != id) || !childRetryRecordQuiet(rec, latest, cutoff, lead) {
+				return nil, false
+			}
+		}
+		if !childRetryRuntimeQuiet(p.runtime[id], row.ExpiryClass, cutoff) {
+			return nil, false
+		}
+		trash := a.expiringDir(id)
+		if archiveExists(trash) && !childRetryRegistrationQuiet(id, trash, now, cutoff) {
+			return nil, false
+		}
+	}
+	if !p.evidence.keyKnown {
+		return nil, false
+	}
+	for _, id := range p.ids {
+		if !p.evidence.absent[id] {
+			return nil, false
+		}
+	}
+	return a.childGroupHeldProbes(p.rows, p.ids)
 }
 
 // retryChildExpiryMark revalidates child recovery evidence and resumes safe
 // cleanup without unconditional ExpireCommit/CatalogDelete.
 func (a *sessionArchive) retryChildExpiryMark(ctx context.Context, mark wsmeta.ExpiryMark, row wsmeta.CatalogRow, leadID string, groupIDs []string, now time.Time, retention time.Duration) (bool, error) {
-	rows, err := a.meta.CatalogGet(ctx, groupIDs)
-	if err != nil {
-		return false, err
-	}
-	hasChild := false
-	for _, id := range groupIDs {
-		if rows[id].ExpiryClass == "closed_subagent" {
-			hasChild = true
-			break
-		}
-	}
-	if !hasChild {
+	if a == nil || a.meta == nil || len(groupIDs) == 0 {
 		return false, nil
 	}
-	ev, err := a.collectChildEvidence(ctx, groupIDs)
-	if err != nil {
-		return false, err
-	}
-	deferVeto := func() (bool, error) {
-		if ctx.Err() == nil {
-			a.rotateExpiryPartial(ctx, mark.ReplyID, mark.UpdatedAt)
+	// sessions.db key probes stay outside archive.mu; the lane serializes
+	// retry and release claims over the same mark set.
+	absent, keyKnown := a.daemon.childKeyAbsence(ctx, groupIDs)
+	var deleted int
+	var released *childGroupProof
+	var retErr error
+	func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		release := a.lane(groupIDs)
+		defer release()
+		curMarks, err := a.meta.ExpiryMarked(ctx, []string{mark.ReplyID})
+		if err != nil {
+			retErr = err
+			return
 		}
-		return false, nil
-	}
-	if !ev.supportKnown || !ev.keyKnown {
-		return deferVeto()
-	}
-	var runtime map[string]ArchiveRuntimeFacts
-	if a.rt != nil {
-		runtime = a.rt.ArchiveFacts(groupIDs)
-	}
-	for _, id := range groupIDs {
-		r, ok := rows[id]
-		if !ok || (r.ExpiryClass != "closed_subagent" && r.ExpiryClass != "retired_lead") {
-			return deferVeto()
+		curMark, hasMark := curMarks[mark.ReplyID]
+		if !hasMark {
+			return
 		}
-		if r.ExpiryBasisAt <= 0 || r.UnreadMail > 0 || r.OpenAsks > 0 || r.OpenAcks > 0 || ev.support[id] || ev.durable[id] || !ev.absent[id] {
-			return deferVeto()
+		rotate := func() {
+			a.rotateExpiryPartial(ctx, curMark.ReplyID, curMark.UpdatedAt)
 		}
-		if !expiryDeadlineReached(time.UnixMilli(max(r.ExpiryBasisAt, r.PromotedAt)), retention, now) {
-			return deferVeto()
+		markRows, err := a.meta.CatalogGet(ctx, []string{mark.ReplyID})
+		if err != nil {
+			retErr = err
+			return
 		}
-		rt := runtime[id]
-		if rt.Known && (rt.Resident || rt.Busy || rt.TurnOpen || rt.ExecLive > 0 || rt.CronHeld || rt.CronScheduled || rt.UnreadMail > 0 || rt.CompanionRole != "" || rt.MiniOwnerReplyID != "" || rt.MiniReplyID != "" || !rt.Closed && !rt.Retired) {
-			return deferVeto()
+		row, has := markRows[mark.ReplyID]
+		if !has {
+			// A surviving mark without its catalog proof cannot be classified.
+			rotate()
+			return
 		}
-	}
-	trash := a.expiringDir(mark.ReplyID)
-	trashExists := archiveExists(trash)
-	if !trashExists {
-		// Determine whether the original directory is still present (crash after
-		// MarkExpiry before rename) or cleanup already removed it.
-		origExists := false
-		if mark.State == wsmeta.ExpiryPending {
-			if row.Location == wsmeta.ArchiveArchived {
-				if validArchiveBucket(row.BucketDate) {
-					origExists = archiveExists(ArchivedSessionDir(a.dir, row.BucketDate, mark.ReplyID))
-				}
-			} else {
-				origExists = archiveExists(SessionDir(a.dir, mark.ReplyID))
-			}
+		if row.Location == wsmeta.ArchiveArchived && !validArchiveBucket(row.BucketDate) {
+			rotate()
+			return
 		}
-		if origExists {
-			// Pre-rename interruption: leave the session untouched for a fresh pass.
+		trash := a.expiringDir(mark.ReplyID)
+		trashExists := archiveExists(trash)
+		orig := SessionDir(a.dir, mark.ReplyID)
+		if row.Location == wsmeta.ArchiveArchived {
+			orig = ArchivedSessionDir(a.dir, row.BucketDate, mark.ReplyID)
+		}
+		origExists := archiveExists(orig)
+		if origExists && !trashExists {
+			// Crash after MarkExpiry(pending) before rename (or a restored
+			// rollback): nothing was quarantined, so clearing the claim is safe
+			// regardless of key-store availability and leaves a fresh pass.
 			if err := a.meta.ClearExpiryMark(ctx, mark.ReplyID); err != nil {
-				return false, err
+				retErr = err
+				return
 			}
 			a.invalidate(mark.ReplyID)
-			return false, nil
+			return
 		}
-		if !a.childGroupDirsAbsent(rows, groupIDs) {
-			return deferVeto()
+		if origExists {
+			// Both the original and quarantine tree exist: ambiguous crash state.
+			rotate()
+			return
+		}
+		rows, err := a.meta.CatalogGet(ctx, groupIDs)
+		if err != nil {
+			retErr = err
+			return
+		}
+		if len(rows) != len(groupIDs) {
+			rotate()
+			return
+		}
+		freshGroup, freshLead, isChild, classified := a.childMarkGroup(ctx, mark.ReplyID, row)
+		if !classified || !isChild || freshLead != leadID || !sameReplyIDSet(freshGroup, groupIDs) {
+			// Stale group membership or ambiguous discovery vetoes the claim.
+			rotate()
+			return
 		}
 		p := &childGroupProof{ids: append([]string(nil), groupIDs...), leadID: leadID, rows: rows}
-		ready, bases, err := a.childGroupReleaseReady(ctx, p, now, retention)
+		if err := a.refreshChildGroupEvidenceLocked(ctx, p); err != nil {
+			retErr = err
+			return
+		}
+		p.evidence.absent, p.evidence.keyKnown = absent, keyKnown
+		probes, fresh := a.childGroupRetryFreshLocked(ctx, p, now, retention)
+		if !fresh {
+			// This covers unavailable/present key evidence, newly protected
+			// records/clocks/durable/support membership, and held inboxes.
+			rotate()
+			return
+		}
+		if trashExists {
+			if err := ctx.Err(); err != nil {
+				retErr = err
+				return
+			}
+			for _, probe := range probes {
+				if !probe() {
+					rotate()
+					return
+				}
+			}
+			hosted := p.runtime[mark.ReplyID].Known || len(p.evidence.records[mark.ReplyID]) != 0 || a.isHostedForExpiry(ctx, mark.ReplyID)
+			if err := a.reconcileExpiredOwner(ctx, mark.ReplyID, wsmeta.ArchiveLocation(mark.Location), hosted, false); err != nil {
+				if ctx.Err() == nil {
+					rotate()
+				}
+				retErr = err
+				return
+			}
+			for _, probe := range probes {
+				if !probe() {
+					rotate()
+					return
+				}
+			}
+			a.expiryDirsTouched.Add(1)
+			if err := a.removeTrash(trash); err != nil {
+				rotate()
+				retErr = err
+				return
+			}
+			if err := a.refreshChildGroupEvidenceLocked(ctx, p); err != nil {
+				rotate()
+				retErr = err
+				return
+			}
+			p.evidence.absent, p.evidence.keyKnown = absent, keyKnown
+			ready, bases := a.childGroupReleaseVeto(p, p.evidence, now, retention)
+			if !ready {
+				// Quarantine is durable; keep catalog evidence and release the
+				// in-flight claim under the lane so another pass can proceed.
+				if err := a.meta.ClearExpiryMark(ctx, mark.ReplyID); err != nil {
+					retErr = err
+				}
+				return
+			}
+			nowMarks, err := a.meta.ExpiryMarked(ctx, []string{mark.ReplyID})
+			if err != nil {
+				retErr = err
+				return
+			}
+			if _, ok := nowMarks[mark.ReplyID]; !ok {
+				return
+			}
+			n, err := a.releaseChildGroupCore(context.WithoutCancel(ctx), p, bases)
+			if err != nil {
+				retErr = err
+				return
+			}
+			deleted = n
+			released = p
+			return
+		}
+		// Quarantine directories are already gone. Only a fully proven
+		// post-quarantine group releases its catalog and surviving mark.
+		ready, bases := a.childGroupReleaseVeto(p, p.evidence, now, retention)
+		if !ready {
+			rotate()
+			return
+		}
+		nowMarks, err := a.meta.ExpiryMarked(ctx, []string{mark.ReplyID})
 		if err != nil {
-			return false, err
+			retErr = err
+			return
 		}
-		if ready {
-			deleted, err := a.releaseChildGroup(context.WithoutCancel(ctx), p, bases)
-			return deleted > 0, err
+		if _, ok := nowMarks[mark.ReplyID]; !ok {
+			return
 		}
-		if err := a.meta.ClearExpiryMark(context.WithoutCancel(ctx), mark.ReplyID); err != nil {
-			return false, err
+		n, err := a.releaseChildGroupCore(context.WithoutCancel(ctx), p, bases)
+		if err != nil {
+			retErr = err
+			return
 		}
-		return false, nil
+		deleted = n
+		released = p
+	}()
+	if released != nil {
+		a.finishChildGroupCache(released)
 	}
-	// Trash exists: finish owner cleanup and removal for this member, then
-	// release the whole group only when every release condition holds.
-	probe := wsinbox.ProbeHeldEmpty(wsinbox.Dir(trash))
-	if probe == nil || !probe() {
-		return deferVeto()
-	}
-	hosted := len(ev.records[mark.ReplyID]) != 0 || a.isHostedForExpiry(ctx, mark.ReplyID)
-	if err := a.reconcileExpiredOwner(ctx, mark.ReplyID, wsmeta.ArchiveLocation(mark.Location), hosted, false); err != nil {
-		if ctx.Err() == nil {
-			a.rotateExpiryPartial(ctx, mark.ReplyID, mark.UpdatedAt)
-		}
-		return false, err
-	}
-	a.expiryDirsTouched.Add(1)
-	if err := a.removeTrash(trash); err != nil {
-		a.rotateExpiryPartial(ctx, mark.ReplyID, mark.UpdatedAt)
-		return false, err
-	}
-	p := &childGroupProof{ids: append([]string(nil), groupIDs...), leadID: leadID, rows: rows}
-	ready, bases, err := a.childGroupReleaseReady(ctx, p, now, retention)
-	if err != nil {
-		return false, err
-	}
-	if ready {
-		deleted, err := a.releaseChildGroup(context.WithoutCancel(ctx), p, bases)
-		return deleted > 0, err
-	}
-	// Keep catalog evidence; clear the in-flight mark so cache GC can remove
-	// the proven-expired key and a later pass can release the catalog.
-	if err := a.meta.ClearExpiryMark(context.WithoutCancel(ctx), mark.ReplyID); err != nil {
-		return false, err
-	}
-	return false, nil
+	return deleted > 0, retErr
 }
 
-func (a *sessionArchive) childMarkGroup(ctx context.Context, id string, row wsmeta.CatalogRow) ([]string, string, bool) {
-	var raw json.RawMessage
-	if recs, _, err := a.meta.SessionGCRecords(ctx, []string{id}); err == nil {
-		raw = recs[id]
+func (a *sessionArchive) childMarkGroup(ctx context.Context, id string, row wsmeta.CatalogRow) ([]string, string, bool, bool) {
+	if a == nil || a.meta == nil || !ValidReplyID(id) {
+		return nil, "", false, false
 	}
+	recs, _, err := a.meta.SessionGCRecords(ctx, []string{id})
+	if err != nil {
+		return nil, "", false, false
+	}
+	raw := recs[id]
 	rt := ArchiveRuntimeFacts{}
 	if a.rt != nil {
 		rt = a.rt.ArchiveFacts([]string{id})[id]
 	}
-	childSeed := row.ExpiryClass == "closed_subagent"
-	if !childSeed && len(raw) > 0 {
-		if rec, _, ok := parseRawRecordClock(raw); ok && rec.Parent != nil && !rec.Lead {
-			childSeed = true
+	var seedRec sessionGCRecord
+	hasRec := false
+	if len(raw) > 0 {
+		rec, _, ok := parseRawRecordClock(raw)
+		if !ok {
+			// Malformed common-record evidence could hide a child link or clock.
+			return nil, "", false, false
 		}
+		seedRec, hasRec = rec, true
+	}
+	if hasRec && seedRec.Parent != nil && rt.Known && rt.Parent != "" && rt.Parent != seedRec.Parent.ReplyID {
+		return nil, "", false, false
+	}
+	childSeed := row.ExpiryClass == "closed_subagent"
+	if !childSeed && hasRec && seedRec.Parent != nil && !seedRec.Lead {
+		childSeed = true
+	}
+	if !childSeed && rt.Known && rt.Parent != "" && !rt.Lead && row.ExpiryClass != "retired_lead" {
+		childSeed = true
 	}
 	var group []string
 	var leadID string
 	if childSeed {
-		group, leadID, _ = a.childExpiryGroup(ctx, id, row, raw, rt)
+		group, leadID, err = a.childExpiryGroup(ctx, id, row, raw, rt)
+		if err != nil || len(group) == 0 {
+			return nil, "", false, false
+		}
 	} else {
 		cand := wsmeta.ExpiryCandidate{ReplyID: id, Location: row.Location, ExpiryClass: row.ExpiryClass, ExpiryBasisAt: row.ExpiryBasisAt}
-		group, _, _ = a.discoverExpiryGroup(ctx, cand, row)
+		group, _, err = a.discoverExpiryGroup(ctx, cand, row)
+		if err != nil || len(group) == 0 {
+			return nil, "", false, false
+		}
+	}
+	if len(group) > archiveExpiryDelBudget+1 {
+		return nil, "", false, false
 	}
 	rows, err := a.meta.CatalogGet(ctx, group)
 	if err != nil {
-		return nil, "", false
+		return nil, "", false, false
+	}
+	if len(rows) != len(group) {
+		if !childSeed && len(group) == 1 && group[0] == id && len(rows) == 0 {
+			return group, "", false, true
+		}
+		return nil, "", false, false
 	}
 	hasChild := false
 	for gid, gr := range rows {
-		if gr.ExpiryClass == "closed_subagent" {
+		switch gr.ExpiryClass {
+		case "closed_subagent":
 			hasChild = true
-			if leadID == "" && row.ExpiryClass == "retired_lead" {
-				leadID = gid
+		case "retired_lead":
+			if leadID != "" && leadID != gid {
+				return nil, "", false, false
 			}
+			leadID = gid
+		default:
+			if gr.ReplyID == id && len(rows) == 1 && row.ExpiryClass != "closed_subagent" && !hasChild {
+				continue
+			}
+			return nil, "", false, false
 		}
 	}
 	if row.ExpiryClass == "retired_lead" {
 		leadID = id
 	}
-	return group, leadID, hasChild
+	if leadID != "" {
+		if r, ok := rows[leadID]; !ok || r.ExpiryClass != "retired_lead" {
+			return nil, "", false, false
+		}
+	}
+	if !hasChild {
+		return group, leadID, false, true
+	}
+	return group, leadID, true, true
+}
+
+func (a *sessionArchive) childGroupQuarantineReady(ctx context.Context, group []string, leadID string, rows map[string]wsmeta.CatalogRow, now time.Time, retention time.Duration) bool {
+	if a == nil || a.daemon == nil || a.meta == nil || len(group) == 0 || len(rows) != len(group) {
+		return false
+	}
+	if support, known := a.daemon.childSupportMembership(group); !known {
+		return false
+	} else {
+		records := make(map[string]json.RawMessage)
+		durable := make(map[string]bool)
+		for start := 0; start < len(group); start += 64 {
+			end := min(start+64, len(group))
+			r, d, err := a.meta.SessionGCRecords(ctx, group[start:end])
+			if err != nil {
+				return false
+			}
+			for id, raw := range r {
+				records[id] = raw
+			}
+			for id, ok := range d {
+				if ok {
+					durable[id] = true
+				}
+			}
+		}
+		runtime := map[string]ArchiveRuntimeFacts{}
+		if a.rt != nil {
+			for id, f := range a.rt.ArchiveFacts(group) {
+				runtime[id] = f
+			}
+		}
+		absent := make(map[string]bool, len(group))
+		for _, id := range group {
+			absent[id] = true
+		}
+		p := &childGroupProof{
+			ids: append([]string(nil), group...), leadID: leadID, rows: rows, runtime: runtime,
+			evidence: childExpiryEvidence{absent: absent, keyKnown: true, support: support, supportKnown: true, records: records, durable: durable},
+		}
+		if _, ok := a.childGroupRetryFreshLocked(ctx, p, now, retention); !ok {
+			return false
+		}
+		for _, id := range group {
+			row := rows[id]
+			if archiveExists(SessionDir(a.dir, id)) {
+				return false
+			}
+			if row.Location == wsmeta.ArchiveArchived {
+				if !validArchiveBucket(row.BucketDate) || archiveExists(ArchivedSessionDir(a.dir, row.BucketDate, id)) {
+					return false
+				}
+			}
+		}
+		return true
+	}
+}
+
+func (a *sessionArchive) childKVGroupMarkedAllowed(ctx context.Context, id string, row wsmeta.CatalogRow, now time.Time, retention time.Duration) bool {
+	group, leadID, isChild, classified := a.childMarkGroup(ctx, id, row)
+	if !classified || !isChild || len(group) == 0 {
+		return false
+	}
+	rows, err := a.meta.CatalogGet(ctx, group)
+	if err != nil || len(rows) != len(group) {
+		return false
+	}
+	return a.childGroupQuarantineReady(ctx, group, leadID, rows, now, retention)
 }
 
 // childKVGroupBlocked prevents cache/key GC from deleting one member of a
 // closed lead group while any member lacks the shared child proof.
 func (a *sessionArchive) childKVGroupBlocked(ctx context.Context, id string, row wsmeta.CatalogRow, now time.Time, retention time.Duration) bool {
-	group, leadID, isChild := a.childMarkGroup(ctx, id, row)
-	if !isChild || leadID == "" || len(group) == 0 {
+	group, leadID, isChild, classified := a.childMarkGroup(ctx, id, row)
+	if !classified {
+		return true
+	}
+	if !isChild || len(group) == 0 {
 		return false
 	}
-	if rows, err := a.meta.CatalogGet(ctx, group); err != nil || len(rows) != len(group) {
+	rows, err := a.meta.CatalogGet(ctx, group)
+	if err != nil || len(rows) != len(group) {
 		return true
-	} else if a.childGroupDirsAbsent(rows, group) {
-		// Post-quarantine key GC: directories are gone, but the group still
-		// must pass the shared durable/support/record/clock/runtime vetoes.
-		ev, err := a.collectChildEvidence(ctx, group)
-		if err != nil || !ev.supportKnown || !ev.keyKnown {
-			return true
+	}
+	// Once any member is quarantined the shared post-quarantine proof covers
+	// every catalog/key release condition; never query session keys here.
+	quarantined := false
+	for _, gid := range group {
+		if a.childGroupDirsAbsent(rows, []string{gid}) {
+			quarantined = true
+			break
 		}
-		var runtime map[string]ArchiveRuntimeFacts
-		if a.rt != nil {
-			runtime = a.rt.ArchiveFacts(group)
-		}
-		for _, gid := range group {
-			row, ok := rows[gid]
-			if !ok || ev.support[gid] || ev.durable[gid] || len(ev.records[gid]) != 0 {
-				return true
-			}
-			if row.ExpiryBasisAt <= 0 || row.UnreadMail > 0 || row.OpenAsks > 0 || row.OpenAcks > 0 {
-				return true
-			}
-			if !expiryDeadlineReached(time.UnixMilli(max(row.ExpiryBasisAt, row.PromotedAt)), retention, now) {
-				return true
-			}
-			rt := runtime[gid]
-			if rt.Known {
-				if rt.Resident || rt.Busy || rt.TurnOpen || rt.ExecLive > 0 || rt.CronHeld || rt.CronScheduled || rt.UnreadMail > 0 || rt.CompanionRole != "" || rt.MiniOwnerReplyID != "" || rt.MiniReplyID != "" {
-					return true
-				}
-				if row.ExpiryClass == "closed_subagent" && (rt.Lead || (!rt.Closed && !rt.Retired)) {
-					return true
-				}
-				if row.ExpiryClass == "retired_lead" && (!rt.Lead || (!rt.Closed && !rt.Retired)) {
-					return true
-				}
-			}
-		}
+	}
+	if quarantined {
+		return !a.childGroupQuarantineReady(ctx, group, leadID, rows, now, retention)
+	}
+	if leadID == "" {
 		return false
 	}
 	p, err := a.proveChildGroup(ctx, group, leadID, now, retention, false)

@@ -294,7 +294,12 @@ func (a *sessionArchive) retryExpiryMark(ctx context.Context, mark wsmeta.Expiry
 		return false, err
 	}
 	if row, has := rows[id]; has {
-		groupIDs, leadID, isChild := a.childMarkGroup(ctx, id, row)
+		groupIDs, leadID, isChild, classified := a.childMarkGroup(ctx, id, row)
+		if !classified {
+			// Ambiguous SQL/discovery evidence never falls back to the generic
+			// ExpireCommit path.
+			return false, nil
+		}
 		if isChild {
 			return a.retryChildExpiryMark(ctx, mark, row, leadID, groupIDs, a.now(), a.retention())
 		}
@@ -585,15 +590,28 @@ func (a *sessionArchive) discoverExpiryGroup(ctx context.Context, cand wsmeta.Ex
 	var isChild bool
 	if row.Location == wsmeta.ArchiveArchived {
 		if !validArchiveBucket(row.BucketDate) {
-			return nil, "", nil
+			return nil, "", errors.New("archived expiry bucket invalid")
 		}
-		if !rt.Known {
-			if rec, hasRec, uncertain := a.lookupExpiryRecord(ctx, id); hasRec && !uncertain {
+		if rec, hasRec, uncertain := a.lookupExpiryRecord(ctx, id); uncertain {
+			return nil, "", errors.New("expiry group metadata unavailable")
+		} else if hasRec {
+			if rt.Known && rt.Parent != "" && rec.Parent != nil && rec.Parent.ReplyID != "" && rt.Parent != rec.Parent.ReplyID {
+				return nil, "", errors.New("expiry group parent conflict")
+			}
+			if !rt.Known {
 				rt.Known = true
 				rt.Lead = rec.Lead
 				rt.MiniOwnerReplyID = rec.MiniOwnerReplyID
 				if rec.Parent != nil {
 					rt.Parent = rec.Parent.ReplyID
+				}
+			} else {
+				rt.Lead = rt.Lead || rec.Lead
+				if rt.Parent == "" && rec.Parent != nil {
+					rt.Parent = rec.Parent.ReplyID
+				}
+				if rt.MiniOwnerReplyID == "" {
+					rt.MiniOwnerReplyID = rec.MiniOwnerReplyID
 				}
 			}
 		}
@@ -619,10 +637,10 @@ func (a *sessionArchive) discoverExpiryGroup(ctx context.Context, cand wsmeta.Ex
 			// A mini-assistant never expires independently of its owner.
 			if _, ok := a.idx.PeekSession(miniOwner); ok {
 				add(miniOwner)
-			} else if rows, err := a.meta.CatalogGet(ctx, []string{miniOwner}); err == nil {
-				if _, ok := rows[miniOwner]; ok {
-					add(miniOwner)
-				}
+			} else if rows, err := a.meta.CatalogGet(ctx, []string{miniOwner}); err != nil {
+				return nil, "", err
+			} else if _, ok := rows[miniOwner]; ok {
+				add(miniOwner)
 			}
 		}
 	}
@@ -659,6 +677,7 @@ type expiryMemberPlan struct {
 	src           string
 	trash         string
 	hosted        bool
+	runnerHandled bool
 	forgotAlready bool
 }
 
@@ -691,8 +710,16 @@ func (a *sessionArchive) expireCandidate(ctx context.Context, cand wsmeta.Expiry
 		rtSeed = a.rt.ArchiveFacts([]string{cand.ReplyID})[cand.ReplyID]
 	}
 	childSeed := row.ExpiryClass == "closed_subagent"
+	if !childSeed && rtSeed.Known && rtSeed.Parent != "" && !rtSeed.Lead {
+		childSeed = true
+	}
 	if !childSeed && len(rawSeed) > 0 {
-		if rec, _, ok := parseRawRecordClock(rawSeed); ok && rec.Parent != nil && !rec.Lead {
+		rec, _, ok := parseRawRecordClock(rawSeed)
+		if !ok {
+			tried[cand.ReplyID] = true
+			return 0, false, nil
+		}
+		if rec.Parent != nil && !rec.Lead {
 			childSeed = true
 		}
 	}

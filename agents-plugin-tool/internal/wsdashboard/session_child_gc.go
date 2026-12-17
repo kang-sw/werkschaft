@@ -148,6 +148,12 @@ func (d *Daemon) pruneClosedChildren(ctx context.Context, now time.Time) (remove
 				continue
 			}
 		}
+		group, groupLead, groupIsChild, groupKnown := a.childMarkGroup(ctx, id, rows[id])
+		if !groupKnown || (groupIsChild && groupLead != "") || len(group) != 1 {
+			// Closed lead groups (including nested descendant seeds) and
+			// ambiguous group discovery expire only through the archive path.
+			continue
+		}
 		if runtime[id].Known {
 			if groupPlanner, ok := d.agents.(ChildGCGroupPlanner); ok {
 				commit = groupPlanner.PrepareChildGCGroup(ctx, []string{id})
@@ -182,6 +188,14 @@ func (d *Daemon) pruneClosedChildren(ctx context.Context, now time.Time) (remove
 			}
 			rec, agent := d.agentRecord(id)
 			row := rows[id]
+			freshRows, rowErr := d.meta.CatalogGet(ctx, []string{id})
+			if rowErr != nil || len(freshRows) != 1 {
+				return false, false, rowErr
+			}
+			row = freshRows[id]
+			if group, groupLead, groupIsChild, groupKnown := a.childMarkGroup(ctx, id, row); !groupKnown || (groupIsChild && groupLead != "") || len(group) != 1 {
+				return false, false, nil
+			}
 			marked, markErr := d.meta.ExpiryMarked(ctx, []string{id})
 			if markErr != nil {
 				return false, false, markErr

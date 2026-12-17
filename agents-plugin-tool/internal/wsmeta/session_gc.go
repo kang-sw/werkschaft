@@ -166,6 +166,88 @@ func (s *Store) ReleaseChildExpiry(ctx context.Context, id string, basis int64) 
 	return s.childExpiry(ctx, id, basis, true)
 }
 
+// ChildExpiryReleaseEntry is one member of an atomic child-group release.
+// Child members delete a closed_subagent proof; retired_leads delete their
+// retired_lead row after the same intake checks as ExpireCommit.
+type ChildExpiryReleaseEntry struct {
+	ReplyID string
+	Basis   int64
+	Child   bool
+}
+
+// ReleaseChildExpiryGroup atomically removes every member of a proven gone
+// child group and its expiry marks. Any failed proof rolls the whole group back.
+func (s *Store) ReleaseChildExpiryGroup(ctx context.Context, entries []ChildExpiryReleaseEntry) (bool, error) {
+	if len(entries) == 0 {
+		return false, nil
+	}
+	ids := make([]string, 0, len(entries))
+	for _, e := range entries {
+		if err := validReplyID(e.ReplyID); err != nil {
+			return false, err
+		}
+		if e.Basis <= 0 {
+			return false, fmt.Errorf("wsmeta: child expiry basis must be positive")
+		}
+		ids = append(ids, e.ReplyID)
+	}
+	affected := false
+	err := s.archiveWrite(ctx, durable, func(tx *sql.Tx) error {
+		affected = false
+		for _, e := range entries {
+			if e.Child {
+				res, err := tx.ExecContext(driverCtx(ctx),
+					"DELETE FROM session_archive_catalog WHERE "+childExpiryProof+" AND NOT EXISTS (SELECT 1 FROM agent_records r WHERE r.reply_id=session_archive_catalog.reply_id)",
+					e.ReplyID, e.Basis, e.Basis)
+				if err != nil {
+					return err
+				}
+				n, err := res.RowsAffected()
+				if err != nil {
+					return err
+				}
+				if n != 1 {
+					return errArchiveUnchanged
+				}
+				continue
+			}
+			var intents int
+			if err := tx.QueryRowContext(driverCtx(ctx), "SELECT count(*) FROM session_archive_intents WHERE reply_id = ?", e.ReplyID).Scan(&intents); err != nil {
+				return err
+			}
+			if intents > 0 {
+				return fmt.Errorf("%w: %s", ErrIntentPending, e.ReplyID)
+			}
+			res, err := tx.ExecContext(driverCtx(ctx),
+				"DELETE FROM session_archive_catalog WHERE reply_id=? AND location IN ('hot','pending-hot','archive') AND expiry_class='retired_lead' AND expiry_basis_at>0 AND expiry_basis_at<=? AND promoted_at<=? AND unread_mail=0 AND open_asks=0 AND open_acks=0 AND NOT EXISTS (SELECT 1 FROM durable_agent_records d WHERE d.reply_id=session_archive_catalog.reply_id) AND NOT EXISTS (SELECT 1 FROM agent_records r WHERE r.reply_id=session_archive_catalog.reply_id)",
+				e.ReplyID, e.Basis, e.Basis)
+			if err != nil {
+				return err
+			}
+			n, err := res.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if n != 1 {
+				return errArchiveUnchanged
+			}
+		}
+		if err := deleteArchiveIDsTx(ctx, tx, ids,
+			"session_layout_shadow",
+			"session_archive_intents",
+			"session_index_acks",
+			"session_index",
+			"session_archive_hot_due",
+			"session_archive_expiry",
+		); err != nil {
+			return err
+		}
+		affected = true
+		return nil
+	})
+	return affected && err == nil, err
+}
+
 func (s *Store) childExpiry(ctx context.Context, id string, basis int64, release bool) (bool, error) {
 	if err := validReplyID(id); err != nil {
 		return false, err

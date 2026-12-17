@@ -301,7 +301,12 @@ func (d *Daemon) runSessionGC(ctx context.Context, now time.Time, registered []R
 			return nil, err
 		} else {
 			for id := range marked {
-				delete(allowed, id)
+				// A surviving child-group claim may release its key only under the
+				// shared proven post-quarantine proof; catalog and mark remain for
+				// the coordinated expiry pass to release once the key is gone.
+				if !d.archive.childKVGroupMarkedAllowed(ctx, id, rows[id], now, retention) {
+					delete(allowed, id)
+				}
 			}
 		}
 		ok, err = ready(ctx)
