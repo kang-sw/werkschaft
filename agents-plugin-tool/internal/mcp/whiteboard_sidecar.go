@@ -24,46 +24,6 @@ type boardSidecarMarker struct {
 	BoardKey string `json:"board_key"`
 }
 
-// The immutable type-5 marker lives in sessions.db's board_sidecar column.
-// Production issuance commits the marker with the key claim; this test-only
-// helper preserves the write-once check and never replaces an existing
-// identity, even on retry.
-func (s *sessionStore) writeBoardSidecarMarker(key, boardKey string) error {
-	if !sessionKeyFilenamePattern.MatchString(key) || !sessionKeyFilenamePattern.MatchString(boardKey) || key == boardKey {
-		return errSessionNotFound
-	}
-	d, err := s.dirs()
-	if err != nil {
-		return errors.New("cannot lock whiteboard executor identity")
-	}
-	data, err := json.Marshal(boardSidecarMarker{ChildKey: key, BoardKey: boardKey})
-	if err != nil {
-		return err
-	}
-	unlock := s.lockSessionKey(d, key)
-	defer unlock()
-
-	var written bool
-	if err := s.withSessionDB(d, func(db *sessionDB) error {
-		if err := db.ensureKey(key); err != nil {
-			return err
-		}
-		var werr error
-		written, werr = db.writeBoardSidecarOnce(key, data)
-		return werr
-	}); err != nil {
-		if errors.Is(err, errSessionNotFound) {
-			return errors.New("cannot write whiteboard executor identity")
-		}
-		return errors.New("cannot write whiteboard executor identity")
-	}
-	if !written {
-		return errors.New("whiteboard executor identity already exists or is inaccessible")
-	}
-	s.invalidateBoardSidecar(key)
-	return nil
-}
-
 // Issuers can be on other connections, including standalone stores with
 // no shared record cache. Fence in-flight reads without retaining a map of
 // retired keys. A hash collision only causes a cold lookup.
@@ -109,21 +69,11 @@ func (s *sessionStore) invalidateBoardSidecar(key string) {
 // A malformed or unreadable marker restricts the child but grants nothing.
 // Only immutable identity is cached. The current binding is always read live.
 func (s *sessionStore) boardSidecarBoardKey(key string) (string, bool) {
-	return s.readBoardSidecarMarker(key, true)
-}
-
-// Admission and recovery require fresh evidence even if the key was pruned.
-// Other callers can probe an unpublished claim, so a marker miss alone is
-// never sufficient to cache absence.
-func (s *sessionStore) readBoardSidecarMarker(key string, useCache bool) (string, bool) {
 	d, err := s.dirs()
 	if err != nil || !sessionKeyFilenamePattern.MatchString(key) {
 		return "", true
 	}
-	if useCache {
-		return s.lookupBoardSidecar(d, key, false)
-	}
-	return s.readBoardSidecarMarkerFresh(d, key)
+	return s.lookupBoardSidecar(d, key, false)
 }
 
 type boardSidecarProof struct {
@@ -244,28 +194,6 @@ func decodeBoardSidecarMarker(key string, data []byte) (string, bool) {
 	return m.BoardKey, true
 }
 
-func (s *sessionStore) readBoardSidecarMarkerFresh(d sessionDirs, key string) (string, bool) {
-	var boardKey string
-	var marked bool
-	err := s.withSessionDB(d, func(db *sessionDB) error {
-		raw, exists, isNull, qerr := db.readBoardSidecarColumn(key, true)
-		if qerr != nil {
-			boardKey, marked = "", true
-			return nil
-		}
-		if !exists || isNull {
-			boardKey, marked = "", false
-			return nil
-		}
-		boardKey, marked = decodeBoardSidecarMarker(key, raw)
-		return nil
-	})
-	if err != nil {
-		return "", true
-	}
-	return boardKey, marked
-}
-
 // lookupBoardSidecar uses the bounded generation-safe classification cache.
 // The listing already read the child record; a row that vanished during that
 // walk stays private (marked=true) rather than caching absence.
@@ -305,41 +233,6 @@ func (s *sessionStore) lookupBoardSidecarDB(d sessionDirs, db *sessionDB, key st
 	}
 	cache.store(cacheKey, entry)
 	return entry.boardKey, entry.marked
-}
-
-// inspectFresh reads key's identity straight from sessions.db, bypassing the
-// in-memory identity cache so a pruned credential cannot be resurrected.
-func (s *sessionStore) inspectFresh(d sessionDirs, key string) (sessionEntry, bool, error) {
-	if !sessionKeyFilenamePattern.MatchString(key) {
-		return sessionEntry{}, false, nil
-	}
-	var entry sessionEntry
-	var found bool
-	err := s.withSessionDB(d, func(db *sessionDB) error {
-		if err := db.ensureKey(key); err != nil {
-			return err
-		}
-		raw, exists, qerr := db.readIdentityColumn(key)
-		if qerr != nil || !exists {
-			return qerr
-		}
-		record, perr := parseSessionIdentity(raw)
-		if perr != nil {
-			return perr
-		}
-		entry = sessionEntry{
-			root:          record.Root,
-			scope:         toolRole(record.Scope),
-			parent:        record.Parent,
-			companionRole: record.CompanionRole,
-		}
-		found = true
-		return nil
-	})
-	if err != nil {
-		return sessionEntry{}, false, err
-	}
-	return entry, found, nil
 }
 
 func (s *Server) boardSidecarLead(key string) (wsagent.Record, bool) {
