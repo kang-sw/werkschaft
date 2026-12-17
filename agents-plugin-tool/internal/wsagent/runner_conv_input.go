@@ -215,7 +215,7 @@ func (c *conv) tellHeldSenders(checkout, reason string) {
 // one and reported, does not grade steer unsupported. The transport
 // selects acknowledged delivery when available, otherwise plain stdin.
 func (c *conv) steersMail() bool {
-	if c.deferRecordPersist || !c.turn || c.proc == nil || c.replaying || c.wrapHold || c.closed || c.hidden || c.compactPending != nil || c.compacting || c.compactCommand || c.frozenCut() || c.turnAlarmCheckOnly {
+	if c.deferRecordPersist || !c.turn || c.proc == nil || c.replaying || c.wrapHold || c.closed || c.hidden || c.compactPending != nil || c.compacting || c.compactCommand || c.frozenCut() || c.unansweredSavePending || c.turnAlarmCheckOnly {
 		return false
 	}
 	c.mu.Lock()
@@ -710,10 +710,9 @@ func (c *conv) kickInput() {
 	// A command preempts the pending report; mixed external input also loses
 	// alarm-only provenance. Failed sends may retry as ordinary activity.
 	c.alarmCheckPending, c.alarmCheckReport = false, ""
-	parts := make([]string, len(inputs))
+	parts := queuedInputTexts(inputs)
 	var workerInstructionParts []string
-	for i, input := range inputs {
-		parts[i] = input.Text
+	for _, input := range inputs {
 		// Exec and daemon system notices are never a worker instruction.
 		if !c.rec.Lead && cmd == nil && !input.Exec && !input.SystemNotice {
 			if t := strings.TrimSpace(input.Text); t != "" {

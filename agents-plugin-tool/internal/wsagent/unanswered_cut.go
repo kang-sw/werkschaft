@@ -38,6 +38,9 @@ func (rec *Record) rebindUnanswered() {
 	next := *j
 	next.Progress = rec.unansweredProgress()
 	next.Stage, next.Fence = pc.Stage, j.handoffFence(pc)
+	if pc.Stage == compactStageRetired {
+		next.QueueRetired = true
+	}
 	rec.UnansweredInputs = &next
 }
 

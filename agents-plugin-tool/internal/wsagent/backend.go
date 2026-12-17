@@ -348,10 +348,13 @@ type processControls struct {
 	mcp      mcpController
 	steer    steerer
 	reports  reportSteerer
-	commands commandRunner
-	turns    turnProber
-	recovery workerRecoverer
-	reset    conversationResetter
+	// queuedSteers survives a turn abort. Leads can also have a queue
+	// even when the steer call itself confirms submission.
+	queuedSteers reportSteerer
+	commands     commandRunner
+	turns        turnProber
+	recovery     workerRecoverer
+	reset        conversationResetter
 	// replacesTurn marks a steer that ends the running turn and starts
 	// another (agy's replacement prompt) rather than joining it: a tool
 	// call in flight loses its turn to it.
@@ -403,6 +406,7 @@ func controlsFor(proc Process) processControls {
 	c.mcp, _ = proc.(mcpController)
 	c.steer, _ = proc.(steerer)
 	c.reports, _ = proc.(reportSteerer)
+	c.queuedSteers = c.reports
 	c.commands, _ = proc.(commandRunner)
 	c.turns, _ = proc.(turnProber)
 	c.recovery, _ = proc.(workerRecoverer)

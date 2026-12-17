@@ -9,16 +9,17 @@ import (
 // as immutable, including when preparing a durable transaction on a Record copy.
 // A cut freezes the accepted prefix until the matching continuation commits.
 type unansweredJournal struct {
-	Progress  *unansweredProgress `json:"progress,omitempty"`
-	TurnID    string              `json:"turn_id"`
-	StartedAt int64               `json:"started_at,omitempty"`
-	StartSeq  uint64              `json:"start_seq,omitempty"`
-	Sends     uint64              `json:"sends,omitempty"`
-	RequestID string              `json:"request_id,omitempty"`
-	Stage     string              `json:"stage,omitempty"`
-	Fence     string              `json:"fence,omitempty"`
-	IssuedFor string              `json:"issued_for,omitempty"`
-	Entries   []unansweredInput   `json:"entries"`
+	Progress     *unansweredProgress `json:"progress,omitempty"`
+	TurnID       string              `json:"turn_id"`
+	StartedAt    int64               `json:"started_at,omitempty"`
+	StartSeq     uint64              `json:"start_seq,omitempty"`
+	Sends        uint64              `json:"sends,omitempty"`
+	RequestID    string              `json:"request_id,omitempty"`
+	Stage        string              `json:"stage,omitempty"`
+	Fence        string              `json:"fence,omitempty"`
+	QueueRetired bool                `json:"queue_retired,omitempty"`
+	IssuedFor    string              `json:"issued_for,omitempty"`
+	Entries      []unansweredInput   `json:"entries"`
 }
 
 // Accepted is the cross-source acceptance sequence. Zero denotes a candidate

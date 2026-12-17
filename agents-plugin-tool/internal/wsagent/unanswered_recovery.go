@@ -81,7 +81,18 @@ func (c *conv) recoverUnanswered() bool {
 		rec.UnansweredInputs = nil
 		return true
 	}
-	if durable || j.RequestID != "" {
+	if durable {
+		return false
+	}
+	if j.RequestID != "" {
+		// A missing holder cannot retain a backend queue. A fresh process
+		// must never receive a clear intended for the previous holder.
+		if rec.HolderID == "" && !j.QueueRetired {
+			next := *j
+			next.QueueRetired = true
+			rec.UnansweredInputs = &next
+			return true
+		}
 		return false
 	}
 	var fresh []string

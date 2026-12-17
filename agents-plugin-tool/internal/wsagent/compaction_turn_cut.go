@@ -210,16 +210,20 @@ func (c *conv) recordDurableCutCheckpoint() {
 	}
 }
 
-func (c *conv) retryDurableCutContinuation() bool {
-	if !c.compactCutResume {
+func (c *conv) retryCutContinuation() bool {
+	if !c.compactCutResume && !c.frozenCut() {
 		return false
 	}
 	c.compactResume = true
+	c.retryCut()
+	return true
+}
+
+func (c *conv) retryCut() {
 	if !c.compactCutRetried && !c.closed && !c.quitting {
 		c.compactCutRetried = true
 		c.signalInbox()
 	}
-	return true
 }
 
 // leverHoldCap bounds how long queued input waits, after a turn that

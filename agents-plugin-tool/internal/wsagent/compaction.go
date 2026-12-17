@@ -7,7 +7,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -1207,6 +1206,9 @@ func (c *conv) compactIdle() bool {
 	if c.summaryPending != nil || c.compacting || c.compactCommand {
 		return true
 	}
+	if c.frozenCut() && !c.retireCutQueue() {
+		return true
+	}
 	if (strings.HasPrefix(c.compactNote, restartRestoreMarker) || strings.HasPrefix(c.compactNote, compactionRestoreMarker)) && !c.r.startupReady() {
 		return true
 	}
@@ -1478,53 +1480,7 @@ postCompact:
 		if c.r.durableProcess(c.rec.Backend) {
 			return c.compactDurableContinue()
 		}
-		mail := slices.Clone(c.record().Mail)
-		note := c.compactionContinuationNote(mail)
-		text := strings.TrimSpace(note) + "\n\nContinue the work that was pending."
-		if !c.rec.Lead {
-			text += "\n\n" + wscompact.WorkerConvergenceDirective(c.compactTurnRotations, compactTurnRotationCap)
-		}
-		if c.rec.Lead {
-			text = c.appendAmbient(text, c.rec.WhiteboardOnly)
-		}
-		c.compactResume = false
-		if err := c.sendStandalonePrompt(true, func() error { return c.proc.Send(text) }); err != nil {
-			c.abandonStandaloneCut("continuation after compaction: " + err.Error())
-			c.compactResumeInternal = false
-			c.clearPendingCompactionResume()
-			if checkout, ok := releasedInput(err); ok {
-				c.dropReleasedInput("continuation after compaction", checkout)
-				return false
-			}
-			c.setStatus(func() { c.lastErr = err.Error() })
-			return false
-		}
-		c.submittedRemoteMail(mail...)
-		c.update(func(rec *Record) {
-			consumeCompactionMail(rec, mail)
-			// Consume the handoff and skip its holder lines together. The
-			// accepted continuation keeps the task's start time and send mark.
-			if c.compactCutResume && rec.Parent != nil && rec.TurnOpen {
-				rec.TurnStartSeq = max(c.seq, c.lineOpen)
-			}
-			rec.cancelPendingCompaction()
-		})
-		c.compactCutResume = false
-		c.trimHeldSenders()
-		c.clearPendingNote()
-		// Post-compaction continuations open normal steerable turns for both leads and workers.
-		c.compactInternalTurn, c.compactResumeInternal = false, false
-		c.turnDaemonInternal = true
-		c.markIdleCompactionContinuationTurn()
-		c.beginTurn(false)
-		// A steered notice held through the rotation joins this turn now.
-		c.mu.Lock()
-		held := c.held
-		c.mu.Unlock()
-		if held > 0 {
-			c.signalInbox()
-		}
-		return true
+		return c.compactNativeContinue()
 	}
 	// A restart marker restores context on the next real input (compactInput).
 	// It alone is no work to resume, even when mailbox mail has not yet
@@ -2322,17 +2278,4 @@ func (c *conv) queueRestore(cause RestoreCause) {
 		return
 	}
 	c.compactNote = marker
-}
-
-// Continuations deliver all held mail, rather than the bounded evidence preview.
-// Callers consume Mail only after send acceptance or durable input commit.
-func (c *conv) compactionContinuationNote(mails []string) string {
-	note := c.renderPendingNote(c.compactNote)
-	if len(mails) > 0 {
-		held := "<held-mail>\n" + wscompact.EscapeFramingCloseTags(strings.Join(c.mailLegend(mails, nil), "\n\n")) + "\n</held-mail>"
-		note = insertBeforeRestoreClose(note, held)
-	}
-	note = new(wscompact.MailProjection).Project(note)
-	c.measurePendingCompactionNote(c.compactNote, note)
-	return note
 }

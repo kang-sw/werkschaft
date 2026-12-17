@@ -479,7 +479,7 @@ func (s steeredReport) requeued() string {
 // retain recovery tracking; plain stdin transfers ownership on write. The
 // caller checked that its turn runs and replay has finished.
 func (c *conv) steerWorker() {
-	if c.rec.Parent == nil {
+	if c.rec.Parent == nil || c.frozenCut() || c.unansweredSavePending {
 		return
 	}
 	ctl := controlsFor(c.proc)
@@ -625,7 +625,7 @@ func (c *conv) takeSteerLive(text string, mark uint64, live []wslive.Event) {
 func (c *conv) takeSteerLiveWith(text string, mark uint64, live []wslive.Event, genuine bool) {
 	if c.r.durableProcess(c.rec.Backend) {
 		if p, ok := c.proc.(durableSteerProcess); ok && c.turn && c.rec.DurableTurn != nil && !c.rec.Lead &&
-			!c.wrapHold && c.compactPending == nil && !c.compacting && !c.compactCommand &&
+			!c.wrapHold && c.compactPending == nil && !c.compacting && !c.compactCommand && !c.frozenCut() && !c.unansweredSavePending &&
 			!c.turnAlarmCheckOnly && (genuine || !c.compactInternalTurn) {
 			queued := false
 			c.admitInput(func() {
@@ -651,7 +651,7 @@ func (c *conv) takeSteerLiveWith(text string, mark uint64, live []wslive.Event, 
 	caps := c.caps
 	c.mu.Unlock()
 	if st != nil && (caps == nil || caps.Allows(ItemSteer)) && c.turn && !c.rec.Lead && !c.replaying &&
-		!c.wrapHold && c.compactPending == nil && !c.compacting && !c.compactCommand &&
+		!c.wrapHold && c.compactPending == nil && !c.compacting && !c.compactCommand && !c.frozenCut() && !c.unansweredSavePending &&
 		!c.turnAlarmCheckOnly && (genuine || !c.compactInternalTurn) {
 		seq := c.steerSeq
 		if confirmed {
@@ -756,6 +756,11 @@ func (c *conv) steerTaken(text string, quiet bool) {
 // steerTakenIdentity matches an accepted echo by its pre-mask identity when
 // present, and by exact text otherwise.
 func (c *conv) steerTakenIdentity(text string, id steerIdentity, quiet bool) {
+	// After a cut a surviving queue belongs to retirement. An echo of
+	// an accepted copy cannot identify a still-pending identical input.
+	if c.frozenCut() && controlsFor(c.proc).queuedSteers != nil {
+		return
+	}
 	// A quiet tagged echo was applied at or before the saved cursor and must
 	// not consume a later identical steer. Reattach also delivers unseen
 	// echoes beyond the cursor, which still need matching.
@@ -832,18 +837,23 @@ func (c *conv) unsteer(recovered bool) {
 		return
 	}
 	ctl := controlsFor(c.proc)
+	// A restored frozen queue may have lost the final acknowledgement.
+	// Its untaken suffix stays local until the idle clear succeeds.
+	retire := c.frozenCut() && ctl.queuedSteers != nil
 	if ctl.replacesTurn {
 		if !recovered {
 			return
 		}
-	} else {
+	} else if !retire || !recovered {
 		for _, s := range c.steered {
 			if s.Seq > c.steerAnswers {
 				return
 			}
 		}
 	}
-	if st := ctl.reports; st != nil {
+	// The cut retires a surviving backend queue once, including both
+	// accepted and unconfirmed copies, before dispatching compaction.
+	if st := ctl.reports; st != nil && !retire {
 		if err := st.ClearSteered(); err != nil {
 			fmt.Fprintf(c.r.opts.Log, "agent %s: drop the steered reports the run did not take: %v\n", c.rec.ReplyID, err)
 			c.stopProcess("")

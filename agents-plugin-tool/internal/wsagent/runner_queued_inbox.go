@@ -137,6 +137,16 @@ func (c *conv) endInboxDrain() {
 	}
 }
 
+// queuedInputTexts preserves the canonical dashboard envelopes without
+// replaying delivery receipts, board actions or live events.
+func queuedInputTexts(inputs []QueuedInput) []string {
+	parts := make([]string, len(inputs))
+	for i, input := range inputs {
+		parts[i] = input.Text
+	}
+	return parts
+}
+
 func queuedFromRecords(recs []wsinbox.Record, from uint64, lead, keepClaims bool) []QueuedInput {
 	var queue []QueuedInput
 	var extraClaims []string
