@@ -284,6 +284,7 @@ func prepareLockRemote(opts *lockControllerOptions) (wslockremote.Profile, wsloc
 		}
 	}
 	s.GuardProcesses = append([]string(nil), p.GuardProcesses...)
+	s.GuardProcessGlobs = append([]string(nil), p.GuardProcessGlobs...)
 	s.GuardOverrideFile = p.GuardOverrideFile
 	if !opts.Remote.Hold {
 		s.MaxCPUCount = p.MaxCPUCount

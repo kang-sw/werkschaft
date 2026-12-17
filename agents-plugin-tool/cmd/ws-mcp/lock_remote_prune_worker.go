@@ -52,7 +52,7 @@ func startRemotePruneWith(s wslockremote.Control, lockRoot string, diagnostic io
 		raw, e := json.Marshal(remotePrunePayload{
 			Root: s.RemoteRoot, LockRoot: lockRoot, TTLHours: s.PruneTTLHours, MaxBytes: s.PruneMaxBytes,
 			GocacheMaxBytes: s.PruneGocacheMaxBytes, GocacheProtectHours: s.PruneGocacheProtectHours,
-			GuardProcesses: s.GuardProcesses, GuardOverrideFile: s.GuardOverrideFile,
+			GuardProcesses: s.GuardProcesses, GuardProcessGlobs: s.GuardProcessGlobs, GuardOverrideFile: s.GuardOverrideFile,
 			MinFreeBytes: s.PruneMinFreeBytes, CacheSubpaths: s.PruneCacheSubpaths, CacheMaxBytes: s.PruneCacheMaxBytes,
 		})
 		if e != nil {
@@ -80,7 +80,7 @@ func lockRemotePruneWith(argv []string, prune func(remotePruneOptions) error) in
 	if json.Unmarshal([]byte(argv[0]), &values) != nil || !filepath.IsAbs(values.Root) || !filepath.IsAbs(values.LockRoot) {
 		return 0
 	}
-	o := remotePruneOptions{Root: values.Root, LockRoot: values.LockRoot, TTLHours: values.TTLHours, MaxBytes: values.MaxBytes, GocacheMaxBytes: values.GocacheMaxBytes, GocacheProtectHours: values.GocacheProtectHours, GuardProcesses: values.GuardProcesses, GuardOverrideFile: values.GuardOverrideFile,
+	o := remotePruneOptions{Root: values.Root, LockRoot: values.LockRoot, TTLHours: values.TTLHours, MaxBytes: values.MaxBytes, GocacheMaxBytes: values.GocacheMaxBytes, GocacheProtectHours: values.GocacheProtectHours, GuardProcesses: values.GuardProcesses, GuardProcessGlobs: values.GuardProcessGlobs, GuardOverrideFile: values.GuardOverrideFile,
 		MinFreeBytes: values.MinFreeBytes, CacheSubpaths: values.CacheSubpaths, CacheMaxBytes: values.CacheMaxBytes}
 	// A single bounded-size diagnostic is replaced once per sweep, outside all
 	// payload/sync roots; no growing log, and no inherited controller pipe.
@@ -107,6 +107,7 @@ func lockRemotePruneWith(argv []string, prune func(remotePruneOptions) error) in
 
 type remotePrunePayload struct {
 	GuardProcesses      []string `json:"GuardProcesses,omitempty"`
+	GuardProcessGlobs   []string `json:"GuardProcessGlobs,omitempty"`
 	GuardOverrideFile   string   `json:"GuardOverrideFile,omitempty"`
 	Root, LockRoot      string
 	TTLHours            int
@@ -118,4 +119,27 @@ type remotePrunePayload struct {
 	MinFreeBytes  int64    `json:",omitempty"`
 	CacheSubpaths []string `json:",omitempty"`
 	CacheMaxBytes int64    `json:",omitempty"`
+}
+
+// UnmarshalJSON rejects null or mistyped GuardProcessGlobs values instead of
+// decoding them into a zero value that would silently disable the opt-in guard.
+func (p *remotePrunePayload) UnmarshalJSON(data []byte) error {
+	type payloadAlias remotePrunePayload
+	aux := struct {
+		*payloadAlias
+		GuardProcessGlobs json.RawMessage `json:"GuardProcessGlobs,omitempty"`
+	}{payloadAlias: (*payloadAlias)(p)}
+	if err := json.Unmarshal(data, &aux); err != nil {
+		return err
+	}
+	if aux.GuardProcessGlobs == nil {
+		p.GuardProcessGlobs = nil
+		return nil
+	}
+	globs, err := wslockremote.DecodeGuardProcessGlobsJSON(aux.GuardProcessGlobs)
+	if err != nil {
+		return err
+	}
+	p.GuardProcessGlobs = globs
+	return nil
 }

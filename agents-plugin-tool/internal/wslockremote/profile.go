@@ -48,6 +48,7 @@ type Profile struct {
 	RemoteEnv         map[string]string `json:"remote_env,omitempty"`
 	MaxCPUCount       int               `json:"max_cpu_count,omitempty"`
 	GuardProcesses    []string          `json:"guard_processes,omitempty"`
+	GuardProcessGlobs []string          `json:"guard_process_globs,omitempty"`
 	GuardOverrideFile string            `json:"guard_override_file,omitempty"`
 	FetchExcludes     []string          `json:"fetch_excludes,omitempty"`
 	FetchIncludes     []string          `json:"fetch_includes,omitempty"`
@@ -190,6 +191,7 @@ func ParseProfiles(raw string) (map[string]Profile, error) { return parseProfile
 
 // ValidateProfilesJSON rejects unknown fields on writes.
 func ValidateProfilesJSON(raw string) error { _, err := parseProfiles(raw, true); return err }
+
 func parseProfiles(raw string, strict bool) (map[string]Profile, error) {
 	if !strings.HasPrefix(strings.TrimSpace(raw), "{") {
 		return nil, fmt.Errorf("%s must be a JSON object", ProfilesConfigKey)
@@ -211,10 +213,18 @@ func parseProfiles(raw string, strict bool) (map[string]Profile, error) {
 			return nil, err
 		}
 		for field, value := range fields {
+			// encoding/json also accepts folded field names. Only the new
+			// list needs the added checks. Keep legacy field validation intact.
+			if strings.EqualFold(field, "guard_process_globs") {
+				if !utf8.Valid(value) {
+					return nil, fmt.Errorf("profile %q: %s must be valid UTF-8", name, field)
+				}
+				field = "guard_process_globs"
+			}
 			switch field {
 			case "host", "user", "port", "identity_file", "remote_root", "keepalive_sec", "default_timeout_sec", "remote_bin_path", "sync_excludes", "os_hint",
 				"sync_driver", "sync_external_cmd", "symlink_policy", "prune_ttl_hours", "prune_max_bytes", "probe_cpu_percent", "probe_cpu_window_sec",
-				"control_transport", "remote_links", "remote_env", "max_cpu_count", "guard_processes", "guard_override_file", "fetch_excludes", "fetch_includes", "prune_gocache_max_bytes", "prune_gocache_protect_hours", "compression",
+				"control_transport", "remote_links", "remote_env", "max_cpu_count", "guard_processes", "guard_process_globs", "guard_override_file", "fetch_excludes", "fetch_includes", "prune_gocache_max_bytes", "prune_gocache_protect_hours", "compression",
 				"prune_min_free_bytes", "warn_free_bytes", "prune_cache_subpaths", "prune_cache_max_bytes":
 				if string(bytes.TrimSpace(value)) == "null" {
 					return nil, fmt.Errorf("profile %q: %s must not be null", name, field)
@@ -373,7 +383,7 @@ func (p Profile) validate() error {
 	if p.MaxCPUCount < 0 {
 		return fmt.Errorf("max_cpu_count must be 0 (unset) or positive")
 	}
-	if err := ValidateGuardProcesses(p.GuardProcesses); err != nil {
+	if err := ValidateProcessGuards(p.GuardProcesses, p.GuardProcessGlobs); err != nil {
 		return err
 	}
 	if err := ValidateGuardOverrideFile(p.GuardOverrideFile); err != nil {

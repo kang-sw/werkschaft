@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -960,5 +961,156 @@ func TestPruneCacheProfileAndControlJSONCompat(t *testing.T) {
 	var future Control
 	if err := json.Unmarshal([]byte(`{"type":"start","prune_cache_subpaths":["target"],"prune_cache_max_bytes":123,"future":true}`), &future); err != nil || future.PruneCacheMaxBytes != 123 {
 		t.Fatal(future, err)
+	}
+}
+
+func TestProfileGuardProcessGlobs(t *testing.T) {
+	valid := []struct {
+		name     string
+		literals []string
+		globs    []string
+	}{
+		{"glob patterns", nil, []string{"inspect*", "tgv-*.exe", "app-?", "[a-z]*", "[*]", "*??", "??*"}},
+		{"legacy literal metacharacters", []string{"*", "**", "*.exe", "?", "[", "[unclosed", "inspect*", "[a-z]"}, nil},
+		{"literals and globs coexist", []string{"*", "[", "inspect*"}, []string{"tgv-*.exe", "app-?"}},
+		{"empty glob list", []string{"render.exe"}, []string{}},
+		{"uppercase exe suffix", nil, []string{"INSPECT*.EXE", "APP-?.Exe"}},
+		{"non-trailing exe suffix", nil, []string{"app.exe.exe", "app..exe"}},
+	}
+	for _, tc := range valid {
+		t.Run(tc.name, func(t *testing.T) {
+			fields := map[string]any{}
+			if tc.literals != nil {
+				fields["guard_processes"] = tc.literals
+			}
+			if tc.globs != nil {
+				fields["guard_process_globs"] = tc.globs
+			}
+			raw := wave2bProfileJSON(fields)
+			profiles, err := ParseProfiles(raw)
+			if err != nil {
+				t.Fatalf("lenient read rejected %s: %v", raw, err)
+			}
+			if err := ValidateProfilesJSON(raw); err != nil {
+				t.Fatalf("strict write rejected %s: %v", raw, err)
+			}
+			p := profiles["build"]
+			if !slices.Equal(p.GuardProcesses, tc.literals) || !slices.Equal(p.GuardProcessGlobs, tc.globs) {
+				t.Fatalf("parsed literals=%v globs=%v, want %v %v", p.GuardProcesses, p.GuardProcessGlobs, tc.literals, tc.globs)
+			}
+		})
+	}
+
+	invalid := []struct {
+		name   string
+		fields map[string]any
+	}{
+		{"null field", map[string]any{"guard_process_globs": nil}},
+		{"wrong type string", map[string]any{"guard_process_globs": "inspect*"}},
+		{"wrong type number", map[string]any{"guard_process_globs": 1}},
+		{"wrong type object", map[string]any{"guard_process_globs": map[string]any{"pattern": "inspect*"}}},
+		{"null element", map[string]any{"guard_process_globs": []any{nil}}},
+		{"number element", map[string]any{"guard_process_globs": []any{1}}},
+		{"object element", map[string]any{"guard_process_globs": []any{map[string]any{}}}},
+		{"bool element", map[string]any{"guard_process_globs": []any{true}}},
+		{"empty pattern", map[string]any{"guard_process_globs": []string{""}}},
+		{"untrimmed pattern", map[string]any{"guard_process_globs": []string{" inspect*"}}},
+		{"control character", map[string]any{"guard_process_globs": []string{"inspect*\n"}}},
+		{"too long pattern", map[string]any{"guard_process_globs": []string{strings.Repeat("a", 257)}}},
+		{"slash separator", map[string]any{"guard_process_globs": []string{"bin/app*"}}},
+		{"backslash separator", map[string]any{"guard_process_globs": []string{`bin\app*`}}},
+		{"malformed open class", map[string]any{"guard_process_globs": []string{"inspect["}}},
+		{"malformed suffix after wildcard", map[string]any{"guard_process_globs": []string{"inspect*["}}},
+		{"malformed class with exe suffix", map[string]any{"guard_process_globs": []string{"inspect[.exe"}}},
+		{"malformed range with exe suffix", map[string]any{"guard_process_globs": []string{"app[a-.exe"}}},
+		{"empty normalized exe suffix", map[string]any{"guard_process_globs": []string{".exe"}}},
+		{"empty normalized upper exe suffix", map[string]any{"guard_process_globs": []string{".EXE"}}},
+		{"universal star", map[string]any{"guard_process_globs": []string{"*"}}},
+		{"universal double star", map[string]any{"guard_process_globs": []string{"**"}}},
+		{"universal star exe suffix", map[string]any{"guard_process_globs": []string{"*.exe"}}},
+		{"universal star upper exe suffix", map[string]any{"guard_process_globs": []string{"*.EXE"}}},
+		{"universal question star", map[string]any{"guard_process_globs": []string{"?*"}}},
+		{"universal star question", map[string]any{"guard_process_globs": []string{"*?"}}},
+		{"universal question star exe suffix", map[string]any{"guard_process_globs": []string{"?*.exe"}}},
+		{"universal star question exe suffix", map[string]any{"guard_process_globs": []string{"*?.exe"}}},
+		{"universal repeated star question", map[string]any{"guard_process_globs": []string{"***?"}}},
+		{"universal question repeated star", map[string]any{"guard_process_globs": []string{"?**"}}},
+	}
+	for _, tc := range invalid {
+		t.Run(tc.name, func(t *testing.T) {
+			assertWave2bProfileRejected(t, tc.fields)
+		})
+	}
+	for _, tc := range []struct {
+		name string
+		raw  string
+	}{
+		{"case-folded null field", `{"build":{"host":"build-host","remote_root":"/srv/build","Guard_Process_Globs":null}}`},
+		{"invalid raw UTF-8", "{\"build\":{\"host\":\"build-host\",\"remote_root\":\"/srv/build\",\"guard_process_globs\":[\"app-\xff\"]}}"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := ParseProfiles(tc.raw); err == nil {
+				t.Fatalf("lenient read accepted %s", tc.raw)
+			}
+			if err := ValidateProfilesJSON(tc.raw); err == nil {
+				t.Fatalf("strict write accepted %s", tc.raw)
+			}
+		})
+	}
+}
+
+func TestProfileGuardProcessGlobBounds(t *testing.T) {
+	literals := func(n int) []string {
+		out := make([]string, n)
+		for i := range out {
+			out[i] = fmt.Sprintf("lit-%d.exe", i)
+		}
+		return out
+	}
+	globs := func(n int) []string {
+		out := make([]string, n)
+		for i := range out {
+			out[i] = fmt.Sprintf("app-%d*", i)
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name                    string
+		literalCount, globCount int
+		valid                   bool
+	}{
+		{"combined 128", 64, 64, true},
+		{"literals 128", 128, 0, true},
+		{"globs 128", 0, 128, true},
+		{"combined 129 literal heavy", 128, 1, false},
+		{"combined 129 glob heavy", 1, 128, false},
+		{"globs 129", 0, 129, false},
+		{"literals 129", 129, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fields := map[string]any{}
+			if tc.literalCount > 0 {
+				fields["guard_processes"] = literals(tc.literalCount)
+			}
+			if tc.globCount > 0 {
+				fields["guard_process_globs"] = globs(tc.globCount)
+			}
+			if !tc.valid {
+				assertWave2bProfileRejected(t, fields)
+				return
+			}
+			raw := wave2bProfileJSON(fields)
+			profiles, err := ParseProfiles(raw)
+			if err != nil {
+				t.Fatalf("lenient read rejected: %v", err)
+			}
+			if err := ValidateProfilesJSON(raw); err != nil {
+				t.Fatalf("strict write rejected: %v", err)
+			}
+			p := profiles["build"]
+			if len(p.GuardProcesses) != tc.literalCount || len(p.GuardProcessGlobs) != tc.globCount {
+				t.Fatalf("counts = %d+%d, want %d+%d", len(p.GuardProcesses), len(p.GuardProcessGlobs), tc.literalCount, tc.globCount)
+			}
+		})
 	}
 }
