@@ -100,7 +100,7 @@ function bootstrap(opts = {}) {
     function region(name) { return doc.querySelector('[data-region="' + name + '"]'); }
     function topicKey(n) { return n && n.getAttribute ? n.getAttribute("data-topic") : null; }
     function reducedMotion() { return false; }
-    var boardPending = {}, boardSnap = null;
+    var boardPending = {}, boardSnap = null, boardJsonActive = false;
     function boardFlushViewed() {}
     function wsT(k) { return k; }
     var resets = []; function onSessionReset(f) { resets.push(f); }
