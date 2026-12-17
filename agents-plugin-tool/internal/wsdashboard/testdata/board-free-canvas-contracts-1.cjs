@@ -203,3 +203,102 @@ test('13. 500-card applyFree full pass resolves selection/edit snapshot once wit
   assert.equal(nodes[150].getAttribute('data-wb-offwindow'), 'hidden', 'ordinary off-window topic hides');
   assert.equal(ph.getAttribute('data-wb-offwindow'), 'hidden', 'inert overview placeholder hides');
 });
+
+test('applyFree snapshots a backward drag across a closed page before writing any card', () => {
+  const { ctx, board, bcol, nodes } = makeFreeCanvasWorld(Array.from({ length: 48 }, (_, i) => ({ topic: 't' + i })));
+  const page = board.appendChild(makeEl('div', { cls: ['closed-page'] }));
+  nodes.slice(21).forEach(n => page.appendChild(n));
+  const start = nodes[20].appendChild(makeEl('span')), end = nodes[22].appendChild(makeEl('span'));
+  let writing = false, reads = 0, ranges = 0, intersections = 0;
+  const selection = {
+    isCollapsed: false, anchorNode: end, focusNode: start, rangeCount: 1,
+    getRangeAt(i) {
+      assert.equal(writing, false);
+      assert.equal(i, 0);
+      ranges++;
+      return {
+        startContainer: start, endContainer: end, collapsed: false,
+        intersectsNode(n) {
+          assert.equal(writing, false);
+          assert.ok(n === board, 'only the board needs an intersection check');
+          intersections++;
+          return true;
+        },
+      };
+    },
+  };
+  ctx.getSelection = () => { assert.equal(writing, false); reads++; return selection; };
+  selectionChanged(ctx);
+  reads = 0;
+  ctx.virtualHasSelection = () => assert.fail('per-card selection probe');
+  const model = ctx.BoardViewport.model();
+  model.setItems(nodes.map(n => ctx.anchorId(n)), () => 300);
+  const place = ctx.BoardViewportDOM.place;
+  ctx.BoardViewportDOM.place = (...args) => { writing = true; place(...args); };
+  ctx.BoardViewportDOM.applyFree(bcol, board, nodes, { start: 0, end: 4 }, model, { boardOriginY: 0, topPadding: 0 }, 0, 4, true);
+  assert.equal(reads, 1);
+  assert.equal(ranges, 1);
+  assert.ok(intersections <= 1);
+  assert.deepEqual(nodes.slice(19, 24).map(n => n.getAttribute('data-wb-offwindow')),
+    ['hidden', 'parked', 'parked', 'parked', 'hidden']);
+});
+
+test('canvas snapshot clips disjoint ranges at board offsets even when both selection endpoints share a topic', () => {
+  const { ctx, board, nodes } = makeFreeCanvasWorld(Array.from({ length: 36 }, (_, i) => ({ topic: 't' + i })));
+  const leaf = nodes[29].appendChild(makeEl('span'));
+  const ranges = [
+    { startContainer: board, startOffset: 20, endContainer: board, endOffset: 22 },
+    { startContainer: leaf, endContainer: leaf },
+  ];
+  const seen = [];
+  ctx.getSelection = () => ({
+    isCollapsed: false, anchorNode: leaf, focusNode: leaf, rangeCount: ranges.length,
+    getRangeAt(i) {
+      seen.push(i);
+      return { ...ranges[i], collapsed: false, intersectsNode: n => n === board };
+    },
+  });
+  selectionChanged(ctx);
+  const snap = ctx.virtualExemptSnapshot();
+  assert.deepEqual(seen, [0, 1]);
+  assert.deepEqual([19, 20, 21, 22, 28, 29, 30].map(i => snap.isParked(nodes[i])),
+    [false, true, true, false, false, true, false]);
+  assert.deepEqual(seen, [0, 1]);
+});
+
+test('canvas snapshot resolves one topic and live frames without range reads and releases them on the next pass', () => {
+  const { ctx, board, nodes } = makeFreeCanvasWorld(Array.from({ length: 36 }, (_, i) => ({ topic: 't' + i })));
+  Object.assign(ctx, {
+    cchips: null, ctext: null, frameCapSchedule() {}, boardSelectionReleased() {},
+    hasWindowCapture: () => false, returnedWindowCaptureSlots: () => [],
+  });
+  vm.runInContext(selectionsSrc, ctx);
+  const frames = [23, 24, 25].map(i => nodes[i].appendChild(makeEl('iframe', { cls: ['doc-frame'] })));
+  const owner = ctx.WsBoardSelection;
+  frames.forEach(f => owner.report(f, 'selected'));
+  frames[2].remove();
+  const leaf = nodes[20].appendChild(makeEl('span'));
+  ctx.getSelection = () => ({
+    isCollapsed: false, anchorNode: leaf, focusNode: leaf, rangeCount: 1,
+    getRangeAt() { assert.fail('single topic requested a range'); },
+  });
+  selectionChanged(ctx);
+  ctx.anchorCards = () => assert.fail('selection enumerated the board');
+  Object.defineProperty(board, 'childNodes', { get() { assert.fail('selection walked board children'); } });
+  owner.frameIn = () => assert.fail('per-card frame probe');
+  const collect = owner.collectFrameTopics;
+  let collections = 0;
+  owner.collectFrameTopics = topics => { collections++; collect(topics); };
+  const snap = ctx.virtualExemptSnapshot();
+  assert.equal(collections, 1);
+  owner.report(frames[0], '');
+  ctx.getSelection = () => ({ isCollapsed: true });
+  selectionChanged(ctx);
+  assert.deepEqual([20, 21, 23, 24, 25].map(i => snap.isParked(nodes[i])), [true, false, true, true, false]);
+  assert.equal(collections, 1);
+  const frameOnly = ctx.virtualExemptSnapshot();
+  assert.deepEqual([20, 23, 24].map(i => frameOnly.isParked(nodes[i])), [false, false, true]);
+  assert.equal(collections, 2);
+  owner.dispose(frames[1]);
+  assert.equal(ctx.virtualExemptSnapshot().isParked(nodes[24]), false);
+});

@@ -556,12 +556,46 @@
     }
     return null;
   }
+  // Only board and closed-page children are canvas slots. Clip a range to
+  // those sibling runs, skipping card bodies and unrelated pages entirely.
+  function virtualRangeCards(range, selected) {
+    var board = region("board"), start = range.startContainer, end = range.endContainer;
+    if (!board || !range.intersectsNode(board)) return;
+    function boundary(box, node, offset, after) {
+      if (node === box) return box.childNodes[offset] || null;
+      if (!box.contains(node)) return after ? null : box.firstChild;
+      while (node.parentNode !== box) node = node.parentNode;
+      return after ? node.nextSibling : node;
+    }
+    function collect(box) {
+      var stop = boundary(box, end, range.endOffset, true);
+      for (var n = boundary(box, start, range.startOffset, false); n && n !== stop; n = n.nextSibling) {
+        if (n.nodeType !== 1) continue;
+        if (n.classList.contains("closed-page")) collect(n);
+        else if (n.hasAttribute("data-topic")) selected.add(n);
+      }
+    }
+    collect(board);
+  }
   // Pre-loop snapshot for applyFree: resolves selection, active element,
   // composing, and held-frame topics once before iterating over cards.
   function virtualExemptSnapshot() {
     var sel = virtualLiveSelection();
     var selTopic = sel ? virtualTopicOf(sel.anchorNode) : null;
     var selFocusTopic = sel ? virtualTopicOf(sel.focusNode) : null;
+    var selected = new Set();
+    if (selTopic) selected.add(selTopic);
+    if (selFocusTopic) selected.add(selFocusTopic);
+    if (sel) {
+      var count = sel.rangeCount;
+      if (count > 1 || !selTopic || selTopic !== selFocusTopic) {
+        for (var i = 0; i < count; i++) {
+          var range = sel.getRangeAt(i);
+          if (!range.collapsed) virtualRangeCards(range, selected);
+        }
+      }
+    }
+    if (window.WsBoardSelection) window.WsBoardSelection.collectFrameTopics(selected);
     var act = doc && doc.activeElement, editTopic = null;
     if (act) {
       var actTopic = virtualTopicOf(act);
@@ -582,9 +616,7 @@
         if (!card || (card.hasAttribute && card.hasAttribute("data-overview-placeholder"))) return false;
         if (!card.hasAttribute || !card.hasAttribute("data-topic")) return true;
         if (card === virtualHydrating || virtualExemptSet.has(card)) return true;
-        if (card === selTopic || card === selFocusTopic || card === editTopic || card === compTopic || card === heldTopic) return true;
-        if (window.WsBoardSelection && window.WsBoardSelection.frameIn(card)) return true;
-        if (sel && virtualHasSelection(card, sel)) return true;
+        if (selected.has(card) || card === editTopic || card === compTopic || card === heldTopic) return true;
         if (popupKey || replyKey) {
           var k = topicKey(card);
           if (k === popupKey || k === replyKey) return true;

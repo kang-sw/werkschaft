@@ -602,19 +602,23 @@
   // Sandboxed frames can each have a live selection. A mention button can
   // disappear independently (or be absent entirely on a read-only page).
   var frameSelections = new Set(), hostSelectionHeld = false;
+  function liveSelectedFrame(ref) {
+    var f = ref.deref();
+    if (f && f.isConnected !== false) return f;
+    frameSelections.delete(ref);
+    return null;
+  }
   function selectedFrame(f) {
     for (var ref of frameSelections) {
-      var current = ref.deref();
-      if (!current || current.isConnected === false) frameSelections.delete(ref);
-      else if (f === current) return ref;
+      var current = liveSelectedFrame(ref);
+      if (current && current === f) return ref;
     }
     return null;
   }
   function frameSelectionIn(root) {
     for (var ref of frameSelections) {
-      var f = ref.deref();
-      if (!f || f.isConnected === false) frameSelections.delete(ref);
-      else if (root.contains(f)) return true;
+      var f = liveSelectedFrame(ref);
+      if (f && root.contains(f)) return true;
     }
     return false;
   }
@@ -640,6 +644,12 @@
   window.WsBoardSelection = {
     frameActive: function (f) { return !!selectedFrame(f); },
     frameIn: frameSelectionIn,
+    collectFrameTopics: function (topics) {
+      for (var ref of frameSelections) {
+        var topic = selectionContainer(liveSelectedFrame(ref));
+        if (topic) topics.add(topic);
+      }
+    },
     activeIn: function (root) { return frameSelectionIn(root) || hostSelectionIn(root); },
     report: function (f, text) {
       var previous = selectedFrame(f);
