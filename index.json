@@ -486,7 +486,14 @@
       "registered_at": "2026-12-16T00:40:15Z"
     },
     "261217-bug-agy-hashed-mcp-tool-name-normalization": {
-      "registered_at": "2026-12-17T01:13:23Z"
+      "registered_at": "2026-12-17T01:13:23Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-17T05:02:19Z"
+      }
     },
     "261217-bug-locks-idle-telemetry-status-and-hello-identity": {
       "registered_at": "2026-12-17T00:55:32Z"
@@ -517,19 +524,6 @@
         "touched_at": "2026-12-17T04:16:09Z",
         "impl": {
           "branch": "impl/develop/ice-nape-kung"
-        }
-      }
-    },
-    "261217-bug-wsrationale-literal-path-sqlite-cache": {
-      "registered_at": "2026-12-17T01:55:16Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-17T04:44:48Z",
-        "impl": {
-          "branch": "impl/develop/aged-given-ultra"
         }
       }
     },
