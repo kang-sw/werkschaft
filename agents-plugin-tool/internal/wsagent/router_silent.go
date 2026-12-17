@@ -133,11 +133,7 @@ func (r *Runner) routerExploreSpec(lead Record) (SpawnSpec, error) {
 	if err != nil {
 		return SpawnSpec{}, err
 	}
-	// Agy can execute commands under user always-allow rules without
-	// requesting approval. Only admit harnesses with a WS-only loadout.
-	switch harness {
-	case BackendClaude, BackendCodex, BackendPiRPC, BackendWerk:
-	default:
+	if r.isolatedLaunchSupport(harness) == nil {
 		return SpawnSpec{}, errors.New("the explore backend cannot isolate native tools")
 	}
 	profile := r.opts.Backends[harness].WorkerProfile

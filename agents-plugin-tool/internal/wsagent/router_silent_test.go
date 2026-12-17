@@ -25,9 +25,15 @@ type silentFixture struct {
 
 func newSilentFixture(t *testing.T) *silentFixture {
 	t.Helper()
+	return newSilentFixtureWithCutover(t, nil)
+}
+
+func newSilentFixtureWithCutover(t *testing.T, support *ExecCutoverSupport) *silentFixture {
+	t.Helper()
 	store := admissionStore(t)
 	h, got := agentHarness(t, func(o *Options) {
 		reg := o.Backends[BackendClaude]
+		reg.ExecCutover = support
 		reg.LeadProfile = "lead-claude"
 		reg.PermissionModes = []string{"auto", "default"}
 		o.Backends[BackendClaude] = reg
@@ -177,6 +183,52 @@ func (f *silentFixture) gone(t *testing.T, w silentWorker) {
 		t.Fatal("reused retired explorer")
 	}
 	f.quiet(t)
+}
+
+func TestRouterExploreRegistration(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		support *ExecCutoverSupport
+		want    bool
+	}{
+		{"minimal registration", nil, true},
+		{"launch removal", &ExecCutoverSupport{}, true},
+		{"no native tools", &ExecCutoverSupport{NoNativeTools: true}, true},
+		{"prompt refusal overrides builtin", &ExecCutoverSupport{RejectTools: []string{"shell"}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newSilentFixtureWithCutover(t, tc.support)
+			spec, err := f.runner.routerExploreSpec(f.lead)
+			if (err == nil) != tc.want {
+				t.Fatalf("explore eligibility = %v, want %v (error %v)", err == nil, tc.want, err)
+			}
+			if tc.want && (spec.silent == nil || spec.PermissionLevel != PermissionReadOnly) {
+				t.Fatal("eligible explorer lost silent read-only restrictions")
+			}
+		})
+	}
+}
+
+func TestRouterExploreLaunchSupport(t *testing.T) {
+	for _, tc := range []struct {
+		backend           string
+		isolates, removes bool
+	}{
+		{BackendClaude, true, true},
+		{BackendCodex, true, true},
+		{BackendPiRPC, true, true},
+		{BackendWerk, true, false},
+		{BackendAgy, false, false},
+		{"unknown", false, false},
+	} {
+		r := &Runner{opts: Options{Backends: map[string]BackendRegistration{tc.backend: {}}}}
+		if got := r.isolatedLaunchSupport(tc.backend) != nil; got != tc.isolates {
+			t.Errorf("%s isolation = %v, want %v", tc.backend, got, tc.isolates)
+		}
+		if got := r.removesNativeToolsAtLaunch(tc.backend); got != tc.removes {
+			t.Errorf("%s removal = %v, want %v", tc.backend, got, tc.removes)
+		}
+	}
 }
 
 func TestSilentReportPrivateKey(t *testing.T) {
