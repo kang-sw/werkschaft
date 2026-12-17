@@ -148,11 +148,118 @@ func TestQueryParityCachedVsUncached(t *testing.T) {
 			}
 		}
 	}
-	// A literal-pathspec scan stays on git and never consults the source.
-	before := src.count()
-	assertParity(t, root, wsrationale.Options{Paths: []string{"src/**"}}, src)
-	if src.count() != before {
-		t.Fatal("literal-pathspec scan consulted the cache")
+}
+
+func TestLiteralPathCacheParity(t *testing.T) {
+	root := buildParityRepo(t)
+	commitOn(t, root, "2026-03-21", map[string]string{"src-old/a.go": "other"}, "sibling\n\n## AI Context\n- sibling prefix\n")
+	commitOn(t, root, "2026-03-22", map[string]string{"src/e.go": "e", "docs/extra.txt": "extra"},
+		"mixed\n\n## AI Context\n- mixed change for 260105-feat-alpha\n")
+	m := newTestManager(t, "", Options{DeltaLimit: 1000})
+	src := &recordingSource{inner: m.Source(nil)}
+	for _, tc := range []struct {
+		name string
+		opts wsrationale.Options
+	}{
+		{"directory", wsrationale.Options{Paths: []string{"src"}}},
+		{"recursive", wsrationale.Options{Paths: []string{"src/**"}}},
+		{"side", wsrationale.Options{Paths: []string{"src/a.go"}}},
+		{"secondary", wsrationale.Options{Paths: []string{"src/b.go"}}},
+		{"octopus", wsrationale.Options{Paths: []string{"src/c.go"}}},
+		{"union", wsrationale.Options{Paths: []string{"src/b.go", "docs/*"}, Order: "time"}},
+		{"postfilter", wsrationale.Options{Paths: []string{"src/[ae].go"}, Limit: 1}},
+		{"inheritance", wsrationale.Options{Paths: []string{"src/e.go"}, Detail: wsrationale.DetailFull}},
+		{"since_default", wsrationale.Options{Paths: []string{"src"}, Since: "2026-03-05"}},
+		{"since_commit", wsrationale.Options{Paths: []string{"src"}, Since: "2026-03-05", Kinds: []string{"commit"}}},
+		{"empty", wsrationale.Options{Paths: []string{"absent"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := tc.opts
+			want := runQuery(t, root, opts)
+			if (tc.name == "secondary" || tc.name == "octopus") && want.ScannedCommits < 2 {
+				t.Fatalf("fixture missed secondary-parent merge: %+v", want)
+			}
+			before := src.count()
+			opts.CommitSource = src
+			r := &countingRunner{}
+			got, err := wsrationale.Query(context.Background(), r, root, opts)
+			if err != nil || !reflect.DeepEqual(got, want) {
+				t.Fatalf("cached %+v err=%v, want raw %+v", got, err, want)
+			}
+			// Only the query runner is instrumented, independently of cache sync.
+			if src.count() != before+1 || len(r.calls) != 1 {
+				t.Fatalf("expected one cache hit and one selection walk, errors %v calls %q", src.errs, r.calls)
+			}
+			args := r.calls[0]
+			if slices.Contains(args, "--since-as-filter=2026-02-26") != (tc.name == "since_commit") {
+				t.Fatalf("unexpected since selection for %s: %q", tc.name, args)
+			}
+			if !slices.Contains(args, "--format=%H") || !slices.Contains(args, "--full-history") ||
+				!slices.Contains(args, "--no-patch") || slices.Contains(args, "--name-only") ||
+				!strings.Contains(strings.Join(args, " "), "-n 20001 ") {
+				t.Fatalf("expected bounded OID selection only, got %q", args)
+			}
+		})
+	}
+}
+
+type literalSource struct {
+	set   wsrationale.CommitSet
+	ok    bool
+	err   error
+	calls int
+}
+
+func (s *literalSource) Commits(context.Context, string, wsrationale.CommitQuery) (wsrationale.CommitSet, bool, error) {
+	s.calls++
+	return s.set, s.ok, s.err
+}
+
+func TestLiteralPathCacheFallback(t *testing.T) {
+	root := initRepo(t)
+	commitOn(t, root, "2026-01-01", map[string]string{"src/a.go": "a"}, "old\n\n## AI Context\n- retained\n")
+	commitOn(t, root, "2026-01-02", map[string]string{"other": "x"}, "noise")
+	history := expectedCommits(t, root)
+	recent := history[:1]
+	bad := history[1]
+	bad.Date = ""
+	opts := wsrationale.Options{Paths: []string{"src"}}
+	want := runQuery(t, root, opts)
+	if want.ScannedCommits != 1 || want.Truncated {
+		t.Fatalf("bad raw fixture: %+v", want)
+	}
+	for _, tc := range []struct {
+		name  string
+		src   *literalSource
+		walks int
+	}{
+		{"disabled", nil, 1},
+		{"declined", &literalSource{}, 1},
+		{"too_large", &literalSource{err: ErrRepoTooLarge}, 1},
+		{"read_error", &literalSource{err: errors.New("read failed")}, 1},
+		{"incomplete_window", &literalSource{ok: true, set: wsrationale.CommitSet{Commits: recent, TruncatedAt: 1}}, 1},
+		{"missing_oid", &literalSource{ok: true, set: wsrationale.CommitSet{Commits: recent}}, 2},
+		{"invalid_payload", &literalSource{ok: true, set: wsrationale.CommitSet{Commits: []wsrationale.Commit{bad}}}, 2},
+		{"duplicate_oid", &literalSource{ok: true, set: wsrationale.CommitSet{Commits: append(history, history[1])}}, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			query := opts
+			if tc.src != nil {
+				query.CommitSource = tc.src
+			}
+			r := &countingRunner{}
+			got, err := wsrationale.Query(context.Background(), r, root, query)
+			if err != nil || !reflect.DeepEqual(got, want) {
+				t.Fatalf("fallback %+v err=%v, want %+v", got, err, want)
+			}
+			if tc.src != nil && tc.src.calls != 1 {
+				t.Fatalf("source called %d times", tc.src.calls)
+			}
+			if len(r.calls) != tc.walks || !slices.Contains(r.calls[tc.walks-1], "--name-only") ||
+				!slices.Contains(r.calls[tc.walks-1], ":(top,literal)src") {
+				t.Fatalf("want %d walks ending with payload fallback, got %q", tc.walks, r.calls)
+			}
+		})
 	}
 }
 

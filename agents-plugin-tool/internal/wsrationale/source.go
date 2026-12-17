@@ -2,11 +2,14 @@ package wsrationale
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"io"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsgit"
 )
 
 // Commit is one immutable commit as the uncached pathless scan reads it:
@@ -50,9 +53,8 @@ type CommitSet struct {
 	TruncatedAt int
 }
 
-// CommitSource supplies the commits of a pathless queryScan (no pathspec:
-// unfiltered, since-only, and the unsupported-prefix global fallback) from a
-// store other than a fresh git walk.
+// CommitSource supplies pathless history, optionally filtered by since.
+// For literal pathspecs queryScan selects OIDs separately with Git.
 type CommitSource interface {
 	// Commits selects from root's HEAD in rev-list order. A source limited
 	// to a recent window must report TruncatedAt even for filtered scans.
@@ -167,9 +169,9 @@ func SinceFilterUnix(since string, now time.Time) (int64, error) {
 	return time.Date(cushion.Year(), cushion.Month(), cushion.Day(), now.Hour(), now.Minute(), now.Second(), 0, zone).Unix(), nil
 }
 
-// sourceCommits asks src for a pathless scan's commits, reporting served=false
-// whenever the source cannot answer so the caller runs the bounded git scan.
-func sourceCommits(ctx context.Context, src CommitSource, root, since string) ([]rawCommit, int, bool) {
+// sourceCommits returns a zero window on every miss so only the fallback
+// scan can report truncation in that case.
+func sourceCommits(ctx context.Context, src CommitSource, runner wsgit.Runner, root, since string, pathspecs []string) ([]rawCommit, int, bool) {
 	q := CommitQuery{Since: since}
 	if since != "" {
 		boundary, err := SinceFilterUnix(since, time.Now())
@@ -182,12 +184,72 @@ func sourceCommits(ctx context.Context, src CommitSource, root, since string) ([
 	if err != nil || !ok {
 		return nil, 0, false
 	}
+	if len(pathspecs) > 0 {
+		// Even a window with no matches can hide older matching commits.
+		if set.TruncatedAt != 0 || ctx.Err() != nil {
+			return nil, 0, false
+		}
+		return selectPathCommits(ctx, runner, root, since, pathspecs, set.Commits)
+	}
 	out := make([]rawCommit, len(set.Commits))
 	for i, c := range set.Commits {
 		if i%ctxCheckStride == 0 && ctx.Err() != nil {
 			return nil, 0, false
 		}
-		out[i] = rawCommit{hash: c.Hash, date: c.Date, subject: c.Subject, body: c.Body, paths: c.Paths}
+		out[i] = c.raw()
 	}
 	return out, set.TruncatedAt, true
+}
+
+func (c Commit) raw() rawCommit {
+	return rawCommit{hash: c.Hash, date: c.Date, subject: c.Subject, body: c.Body, paths: c.Paths}
+}
+
+// Git can select a merge because of a secondary parent even when the
+// cached first-parent diff omits the path. Keep Git's order and count the
+// extra OID before any final glob filtering.
+func selectPathCommits(ctx context.Context, runner wsgit.Runner, root, since string, pathspecs []string, commits []Commit) ([]rawCommit, int, bool) {
+	args, err := scanLogArgs([]string{"log", "--no-patch", "--format=%H"}, "", since, pathspecs)
+	if err != nil {
+		return nil, 0, false
+	}
+	// At most scanCap+1 fixed-width OIDs, even for large commit bodies.
+	data, err := runner.RunGit(ctx, root, args...)
+	if err != nil || ctx.Err() != nil {
+		return nil, 0, false
+	}
+	oids := bytes.Fields(data)
+	if len(oids) > scanCap+1 {
+		return nil, 0, false
+	}
+	if len(oids) == 0 {
+		return nil, 0, true
+	}
+	positions := make(map[string]int, len(oids))
+	for i, oid := range oids {
+		positions[string(oid)] = i
+	}
+	out := make([]rawCommit, len(oids))
+	matched := 0
+	for i := range commits {
+		if i%ctxCheckStride == 0 && ctx.Err() != nil {
+			return nil, 0, false
+		}
+		c := &commits[i]
+		if pos, ok := positions[c.Hash]; ok {
+			if out[pos].hash != "" || c.Date == "" {
+				return nil, 0, false
+			}
+			out[pos] = c.raw()
+			matched++
+		}
+	}
+	if matched != len(oids) {
+		// HEAD may have moved since the source read. Never serve a partial join.
+		return nil, 0, false
+	}
+	if len(out) > scanCap {
+		return out[:scanCap], scanCap, true
+	}
+	return out, 0, true
 }
