@@ -56,9 +56,11 @@ func (c *pageCache) getSince(p *sharedPage, src pageSource, refresh bool, genera
 			return pageRender{err: err}, 0
 		}
 		prev := p.published()
-		// Initial hits need no index access. After admission, a racing
-		// publication must belong to the registration we just checked.
-		if !valid || !src.sameRegistration(prev.r.row) {
+		// A tree hit compares with the current RAM registration without
+		// awaiting demand; a pending row keeps its registration. After
+		// admission, a racing publication must belong to the registration
+		// we just checked.
+		if !valid || (prev.rendered && !src.sameRegistration(prev.r.row)) {
 			prev = publishedPage{}
 		}
 		if prev.rendered && p.generation.Load() != generation && (!refresh || p.fullGeneration > generation) {

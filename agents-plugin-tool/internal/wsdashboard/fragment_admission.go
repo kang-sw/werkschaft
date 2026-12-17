@@ -57,11 +57,21 @@ func (src pageSource) fragmentCurrent() bool {
 }
 
 // Pending can change without replacement. Only the same registration can
-// supply a last-good tree or the inputs to a live-only refresh.
+// supply a last-good tree or the inputs to a live-only refresh. Before a
+// tree admits, compare with the current RAM token so an eligible
+// same-registration hit still skips demand while pending.
 func (src pageSource) sameRegistration(row fragmentRow) bool {
-	if src.admitted == nil {
+	if src.admitted != nil {
+		row.pending = src.admitted.pending
+		return row.entry != nil && row == *src.admitted
+	}
+	if src.fragment == nil {
 		return true
 	}
-	row.pending = src.admitted.pending
-	return row.entry != nil && row == *src.admitted
+	if row.entry == nil {
+		return false
+	}
+	current := src.fragment.fragmentRow(src.key.replyID)
+	row.pending = current.pending
+	return row == current
 }

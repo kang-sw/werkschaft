@@ -21,8 +21,9 @@ import (
 
 const demandTree = "?regions=tree"
 
-// Keep the real page readers and publication cache, without a listener,
-// periodic refreshes, or background hydration competing for the same IDs.
+// Keep the real page readers, publication cache, and registration listener,
+// with its scheduled rereads held, and without periodic refreshes or
+// background hydration competing for the same IDs.
 func demandFixture(t *testing.T, ids ...string) *pageFixture {
 	t.Helper()
 	home := wstestutil.CanonicalTempDir(t)
