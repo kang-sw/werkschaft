@@ -94,8 +94,9 @@ const plain = value => JSON.parse(JSON.stringify(value));
       }
     }
     await page.route('**/support/choices', route => route.fulfill({ json: { harnesses: [
-      { harness: 'claude', available: true, models: [{ id: 'haiku' }, { id: 'claude-sonnet-4-6' }, { id: 'opus' }], efforts: ['low', 'medium', 'high', 'max'] },
-      { harness: 'codex', available: true, models: [{ id: 'gpt-5.6-luna' }, { id: 'openai-codex/gpt-5.6-luna' }], efforts: ['low', 'medium', 'high'] },
+      { harness: 'claude', available: true, models: [{ id: 'haiku' }, { id: 'claude-sonnet-4-6' }, { id: 'opus' },
+        ...Array.from({ length: 12 }, (_, i) => ({ id: 'claude-extra-' + i }))], efforts: ['low', 'medium', 'high', 'max'] },
+      { harness: 'codex', available: true, models: [{ id: 'gpt-5.6-luna' }, { id: 'openai-codex/gpt-5.6-luna', display_name: 'Codex: Luna Pro' }], efforts: ['low', 'medium', 'high'] },
       { harness: 'pi-rpc', available: true, models: [{ id: 'openai-codex/gpt-5.6-luna' }], efforts: ['low', 'medium', 'high'] },
       { harness: 'werk', available: true, models: [{ id: 'openrouter/openai/gpt-6-luna-pro' }], efforts: ['low', 'medium', 'high'] }
     ] } }));
@@ -333,12 +334,16 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await slot('small').locator('.tr-bundle-harness').selectOption('codex');
     const longModel = 'openai-codex/gpt-5.6-luna';
     await slot('small').locator('.tr-bundle-model').fill('openai-codex');
-    const popup = modal.locator('.scb-pop:not([hidden])');
-    const longOption = popup.locator('.scb-opt-id', { hasText: longModel });
+    const popup = modal.locator('.ws-model-pop[data-ready]');
+    const longOption = popup.locator('.ws-model-option[role=option] .ws-model-secondary', { hasText: longModel });
     await longOption.waitFor();
     assert.ok(await popup.evaluate(el => el.getBoundingClientRect().width) >= 380, 'model popup is at least 380px wide');
     assert.equal(await longOption.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true, 'long model ID is not truncated');
+    assert.equal(await popup.locator('.ws-model-primary').textContent(), 'Codex: Luna Pro');
+    if (shots) await page.screenshot({ path: shot('bundle-modal-multi-picker.png'), animations: 'disabled' });
     await longOption.click();
+    await slot('small').locator('.tr-bundle-model:focus[aria-expanded=false]').waitFor();
+    assert.equal(await popup.count(), 0);
     await slot('small').locator('.tr-bundle-effort').selectOption('high');
     await slot('medium').locator('.tr-bundle-effort').selectOption('low');
     assert.equal(await modal.locator('.bm-row-paste:enabled').count(), 0, 'Paste waits for a copied row');
@@ -479,12 +484,15 @@ const plain = value => JSON.parse(JSON.stringify(value));
     assert.equal(await badge(), null);
     await slot('small').locator('.tr-bundle-harness').selectOption('claude');
     const model = slot('small').locator('.tr-bundle-model');
-    const options = modal.locator('.scb-pop:visible .scb-opt-id');
+    const options = popup.locator('.ws-model-option[role=option] .ws-model-primary');
     await model.fill('clson46');
     await options.first().waitFor();
     assert.deepEqual(await options.allTextContents(), ['claude-sonnet-4-6']);
     await model.press('ArrowDown');
+    assert.equal(await model.getAttribute('aria-activedescendant'), await popup.getByRole('option').getAttribute('id'));
     await model.press('Enter');
+    assert.equal(await popup.count(), 0);
+    assert.equal(await model.evaluate(el => el === document.activeElement), true);
     await apply();
     await save();
     assert.equal((await view('global')).stored.bundles['cost-saver'].slots.small.model, 'claude-sonnet-4-6');
