@@ -88,9 +88,13 @@ type Record struct {
 	Section    string                   `json:"-"`
 	Status     string                   `json:"-"`
 	Date       string                   `json:"date"`
-	Subject    string                   `json:"subject,omitempty"`
-	Text       string                   `json:"text"`
-	Paths      []string                 `json:"paths,omitempty"`
+	// committerUnix is the commit's committer timestamp in seconds (%ct);
+	// zero for tickets and undated records. Same-day ordering breaks ties
+	// with it before Pointer, newest committer timestamp first.
+	committerUnix int64
+	Subject       string   `json:"subject,omitempty"`
+	Text          string   `json:"text"`
+	Paths         []string `json:"paths,omitempty"`
 	// Stems is in canonical priority order for commit records (touched
 	// ticket documents, then `## Ticket Updates` mentions, then first
 	// mention; see prioritizeStems); the primary thread is the first stem
@@ -166,8 +170,10 @@ type Result struct {
 	ScannedCommits int          `json:"scanned_commits"`
 	Truncated      bool         `json:"truncated"`
 	Omitted        []string     `json:"omitted"`
-	// NextBefore is the `<date>|<pointer>` cursor of the last retained record
-	// when an older page remains (order "time" only).
+	// NextBefore is the `<date>|<ts>|<pointer>` cursor of the last retained
+	// record when an older page remains (order "time" only). Readers also
+	// accept legacy `<date>` and `<date>|<pointer>` cursors, and old readers
+	// can parse the new form only as text; see parseBefore.
 	NextBefore string `json:"next_before,omitempty"`
 
 	// isSite drives the compact `site:` line and is not serialized.
@@ -698,18 +704,11 @@ func effectiveLimit(limit int) int {
 	return limit
 }
 
-// sortRecords orders records by relevance (score desc, then date desc, then
-// hash) or time (date desc, then hash). Pointer breaks final ties for stability.
+// sortRecords orders records with recordRanksBefore: relevance score desc,
+// then date desc, committer timestamp desc, and pointer asc.
 func sortRecords(records []Record, order string) {
 	sort.SliceStable(records, func(i, j int) bool {
-		a, b := records[i], records[j]
-		if order == "relevance" && a.Score != b.Score {
-			return a.Score > b.Score
-		}
-		if a.Date != b.Date {
-			return a.Date > b.Date
-		}
-		return a.Pointer() < b.Pointer()
+		return recordRanksBefore(records[i], records[j], order)
 	})
 }
 
@@ -854,12 +853,18 @@ func threadKey(t Thread) string {
 }
 
 // recordRanksBefore reports whether a should sort before b under the order.
+// Date desc, then committer timestamp desc (newest first; zero for tickets
+// and undated records falls after timestamped commits on the same date), then
+// pointer asc as the final tie-breaker.
 func recordRanksBefore(a, b Record, order string) bool {
 	if order == "relevance" && a.Score != b.Score {
 		return a.Score > b.Score
 	}
 	if a.Date != b.Date {
 		return a.Date > b.Date
+	}
+	if a.committerUnix != b.committerUnix {
+		return a.committerUnix > b.committerUnix
 	}
 	return a.Pointer() < b.Pointer()
 }
