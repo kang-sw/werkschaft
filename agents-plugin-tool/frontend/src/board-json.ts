@@ -33,6 +33,7 @@ import {
   type TranslateFn,
 } from "./board-json/protect.ts";
 import {
+  boardUpdateFacts,
   createBoardJsonState,
   DEFAULT_UNPROTECTED_MAX_BYTES,
   DEFAULT_UNPROTECTED_MAX_ENTRIES,
@@ -49,6 +50,7 @@ import type {
 } from "./board-json/types.ts";
 
 export {
+  boardUpdateFacts,
   boardOrderSlots,
   panelVersions,
   patchBoardShell,

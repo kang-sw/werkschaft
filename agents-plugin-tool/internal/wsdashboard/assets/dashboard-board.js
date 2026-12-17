@@ -83,8 +83,8 @@
     try {
     if (board && window.WsCards && window.WsCards.dragging && window.WsCards.dragging()) { boardDragHeld = { hash: hash, html: html }; return; }
     if (board && typeof boardJsonPrepare === "function" && html && html.boardJson) {
-      var jsonApply = boardJsonPrepare(hash, html);
-      if (jsonApply) { jsonApply.dispose = function () {}; return jsonApply; }
+      var jsonApply = boardJsonPrepare(hash, html, still);
+      if (jsonApply) { if (!jsonApply.dispose) jsonApply.dispose = function () {}; return jsonApply; }
     }
     // A rail render from before the layout change this page saw applied
     // would undo it on screen until the next one: it is dropped, and the
@@ -99,10 +99,18 @@
       headHeld = null;
     }
     if (board) {
-      if (typeof BoardScroll !== "undefined") boardUpdate = BoardScroll.beginUpdate("board");
+      // Mixed fallback is still inside the keyed transaction. Only an
+      // independent legacy apply needs a new outer viewport capture.
+      var shared = typeof boardJsonLegacyApply !== "undefined" && boardJsonLegacyApply && boardJsonLegacyApply.token;
+      if (!shared && typeof BoardScroll !== "undefined") boardUpdate = BoardScroll.beginUpdate("board");
       deferred = null;
       html = streamInputResolve(name, hash, html);
       var canonical = typeof html === "string" ? null : html;
+      var arrivals = 0;
+      if (boardUpdate && canonical && boardLatest && boardLatest.hash !== hash && boardLatest.html) {
+        arrivals = canonical.boardJson ? boardJsonUpdate(hash, canonical).arrivals :
+          boardLegacyArrivals(boardLatest.html, canonical);
+      }
       boardOffered = !boardLatest || boardLatest.hash !== hash ? { hash: hash, previous: boardLatest ? boardLatest.html : boardRendered, input: canonical } : null;
       boardLatest = { hash: hash, html: canonical };
       var boardPrev = boardRendered;
@@ -146,6 +154,7 @@
     var apply = function () {
       var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("board", { op: "swap", region: name }) : null;
       try {
+        if (boardUpdate && boardUpdate.gen !== BoardScroll.generation()) return;
         if (name === "tree" || name === "rail" || board) {
           if (window.WsOverview && window.WsOverview.notifyAgentsChanged) window.WsOverview.notifyAgentsChanged();
         }
@@ -317,6 +326,10 @@
           if (window.WsOverview && window.WsOverview.refresh) window.WsOverview.refresh();
           if (!boardRelease) boardReturnApply();
           if (typeof boardJsonApplied === "function") boardJsonApplied(boardLatest && boardLatest.html, boardPrev);
+          if (boardUpdate) {
+            boardUpdate.arrivals = arrivals;
+            if (still) boardUpdate.follow = false;
+          }
           boardApplied();
         }
         if (kept) kept.h.apply();
@@ -657,6 +670,28 @@
   // editing, overview and dragging may defer several events; the newest input
   // must include all earlier changes even though none has reached morphBoard.
   // Canonical nodes are parsed once, then cloned only for changed sections.
+  // Classic delivery has no projections. Only inspect changed canonical
+  // sections, never hydrated history, placeholders or formatted live DOM.
+  function boardLegacyArrivals(previous, next) {
+    var count = 0;
+    function entries(section, visit) {
+      if (!section) return;
+      q(".wb-entry[data-entry]", section).forEach(function (row) {
+        if (row.getAttribute("data-kind") === "system" || row.classList.contains("historical")) return;
+        visit(row.getAttribute("data-entry"));
+        var reply = row.getAttribute("data-reply-entry");
+        if (reply) visit(reply);
+      });
+    }
+    next.order.forEach(function (name) {
+      var before = previous.topics[name], after = next.topics[name];
+      if (before === after || (before && topicSeen(before) === topicSeen(after))) return;
+      var known = new Set();
+      entries(before, function (id) { known.add(id); });
+      entries(after, function (id) { if (!known.has(id)) { known.add(id); count++; } });
+    });
+    return count;
+  }
   function boardInputFull(html) {
     var nodes = Array.prototype.slice.call((typeof html === "string" ? frag(html) : html).childNodes), topics = Object.create(null), order = [], before = [], after = [], past = false;
     for (var i = 0; i < nodes.length; i++) {

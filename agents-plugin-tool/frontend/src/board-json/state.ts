@@ -17,6 +17,45 @@ export const DEFAULT_UNPROTECTED_MAX_ENTRIES = 512;
 
 export const TOPIC_HASH_PATTERN = /^[0-9a-f]{16}$/;
 
+// Compare canonical projections, independent of held leaves or mounted ranges.
+// A paired reply can live inside the panel node and be absent from entries_order.
+// Panel aliases, system folds and historical versions are not new messages.
+export function boardUpdateFacts(previous: TopicProjection | undefined, next: TopicProjection) {
+  if (previous?.th === next.th) return { layout: false, arrivals: [] as string[] };
+  const added = new Set<string>();
+  const keys = next.entries_order ?? [];
+  for (const id of keys) {
+    const entry = next.entries?.[id];
+    if (entry && entry.kind !== "system" && !entry.historical && !previous?.entries?.[id]) added.add(id);
+  }
+  for (const id of Object.keys(next.pairings ?? {})) {
+    const reply = next.entries?.[id];
+    if (reply?.parent && !previous?.entries?.[id]) added.add(id);
+  }
+  const arrivals = Array.from(added);
+
+  // A recap or title patch needs no synchronous geometry. ResizeObserver
+  // still accounts for wrapping. Compare body keys, including rewritten
+  // leaves inside unchanged stream rows and panel slots.
+  const body = (topic: TopicProjection, key: string) => {
+    const node = topic.nodes[key];
+    return node && node.kind !== "head" && node.kind !== "recap" && node.kind !== "topic";
+  };
+  const layout = !previous || arrivals.length > 0 ||
+    keys.length !== previous.entries_order?.length ||
+    keys.some((id, index) => previous.entries_order[index] !== id) ||
+    Object.keys(next.nodes).some(key => {
+      if (!body(next, key)) return false;
+      const before = previous.nodes[key], after = next.nodes[key]!;
+      return !before || before.ref !== after.ref ||
+        before.slots?.length !== after.slots?.length ||
+        after.slots?.some((id, i) => before.slots?.[i] !== id) ||
+        before.children?.length !== after.children?.length ||
+        after.children?.some((id, i) => before.children?.[i] !== id);
+    }) || Object.keys(previous.nodes).some(key => !next.nodes[key] && body(previous, key));
+  return { layout, arrivals };
+}
+
 export interface FragmentLookup {
   get(hash: string): RenderedFragment | undefined;
   has(hash: string): boolean;

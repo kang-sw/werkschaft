@@ -650,6 +650,31 @@
   var pills = { top: wraps.top.firstChild, bot: wraps.bot.firstChild };
   var target = { top: {}, bot: {} };
 
+  // Independent of the pending-update and question controls. The viewport
+  // publishes a scalar, so a count change never needs a visibility pass.
+  var unread = null;
+  st.showUnread = function () {
+    if (!unread && !st.unread) return;
+    if (!unread) {
+      unread = d.createElement("button");
+      unread.type = "button";
+      unread.className = "oq-unread";
+      unread.title = wsT("js.convo.jump.bottom");
+      unread.onclick = function () { if (st.tail) st.tail(); };
+      wraps.bot.appendChild(unread);
+    }
+    unread.hidden = !st.unread;
+    var label = wsT("js.alerthist.unread_pill", st.unread);
+    unread.textContent = "↓ " + label;
+    unread.setAttribute("aria-label", label + " · " + unread.title);
+  };
+  st.showUnread();
+  function clearUnread() {
+    if (unread) unread.onclick = null;
+    st.showUnread = null;
+    st.unread = 0;
+  }
+
   // The host is the scroll root when it scrolls on its own (the dashboard's
   // board column); otherwise the window scrolls.
   var setupRedraw = null;
@@ -657,6 +682,7 @@
   var setupCancelled = false;
   st.off = function () {
     setupCancelled = true;
+    clearUnread();
     [wraps.top, wraps.bot].forEach(function (w) { if (w.parentNode) w.parentNode.removeChild(w); });
   };
   function setup() {
@@ -1041,6 +1067,7 @@
   st.off = function () {
     if (stopped) return;
     stopped = true;
+    clearUnread();
     offNotes();
     st.update = st.syncTopicBars = st.isHeld = st.toggleHold = st.visibleOpenAsks = st.holdVisibleOpenAsks = st.onBulkHoldState = null;
     io.disconnect();

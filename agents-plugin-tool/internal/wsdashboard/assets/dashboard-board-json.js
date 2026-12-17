@@ -118,7 +118,7 @@
             boardJsonComposition = mod.createCompositionTracker(doc);
             boardJsonCreate();
             // A cached older module can initialize but lacks the keyed transition hooks.
-            if (typeof mod.panelVersions !== "function" || typeof mod.boardOrderSlots !== "function" ||
+            if (typeof mod.boardUpdateFacts !== "function" || typeof mod.panelVersions !== "function" || typeof mod.boardOrderSlots !== "function" ||
                 typeof mod.defaultIsProtected !== "function" || typeof boardJsonCtrl.virtualHeader !== "function") {
               throw new Error("Incompatible board module");
             }
@@ -171,6 +171,9 @@
     boardJsonStats[snapshot ? "snapshots" : "deltas"]++;
     var sh = boardJsonCtrl.shell(), old = boardJsonInput;
     var shellChanged = sh.ref !== boardJsonShellRef;
+    // A reveal or reconnect may be coalesced with subsequent deltas before
+    // the region queue drains. Never turn that bulk apply into live motion.
+    var restoring = snapshot || pageHidden() || !!(old && old.snapshot && boardLatest?.html !== old);
     if (shellChanged) { boardJsonShell = boardJsonCtrl.assembleShell(); boardJsonShellRef = sh.ref; }
     var frameChanged = !snapshot && Object.keys(ev.content_dict || {}).some(function (key) { return ev.content_dict[key].kind === "framed_doc"; });
     // Several deltas can land before a write. Compare the final permutation
@@ -184,7 +187,7 @@
       // Revision-only deltas share immutable captures, with no topic walk
       // and no prototype chain retaining prior transport inputs.
       var same = Object.defineProperties({}, Object.getOwnPropertyDescriptors(old));
-      same.rev = boardJsonCtrl.rev(); same.initial = false;
+      same.rev = boardJsonCtrl.rev(); same.initial = false; same.snapshot = restoring;
       boardJsonInput = same;
       return same;
     }
@@ -209,7 +212,7 @@
       }
       afterHTML += t.after;
     });
-    var input = { boardJson: true, topics: topics, order: order, before: [], hashes: hashes, projections: projections, rev: boardJsonCtrl.rev(), shellHTML: boardJsonShell, initial: snapshot && !old };
+    var input = { boardJson: true, topics: topics, order: order, before: [], hashes: hashes, projections: projections, rev: boardJsonCtrl.rev(), shellHTML: boardJsonShell, initial: snapshot && !old, snapshot: restoring };
     Object.defineProperty(input, "after", boardJsonLazyAfter(afterHTML + boardJsonShell));
     boardJsonInput = input;
     return input;
@@ -323,7 +326,24 @@
     anchorRelayout(false);
     return true;
   }
-  function boardJsonPrepare(hash, input) {
+  // Compare the last offered canonical revision, not the partially displayed
+  // projection. Held leaves and their retries must never replay an arrival.
+  function boardJsonUpdate(hash, input) {
+    var latest = boardLatest && boardLatest.html;
+    var update = { layout: false, arrivals: 0 };
+    if (!input.projections || !latest?.projections || boardLatest.hash === hash) return update;
+    update.layout = boardJsonOrderDirty && (latest.order.length !== input.order.length ||
+      input.order.some(function (name, i) { return latest.order[i] !== name; }));
+    boardJsonDirty.forEach(function (name) {
+      var next = input.projections[name];
+      if (!next) return;
+      var facts = boardJsonModule.boardUpdateFacts(latest.projections[name], next);
+      if (facts.layout) update.layout = true;
+      if (!input.snapshot) update.arrivals += facts.arrivals.length;
+    });
+    return update;
+  }
+  function boardJsonPrepare(hash, input, still) {
     if (boardJsonLegacyApply || !boardJsonActive || !input || !input.boardJson) return null;
     if (input !== boardJsonInput) { boardJsonStats.slowReasons.coalesced++; return function () {}; }
     var el = region("board"), fallback = false;
@@ -336,8 +356,33 @@
     if (input.initial && allMatch) { boardJsonSlow = false; boardJsonAppliedShell = input.shellHTML; boardJsonAdoptAll(); }
     if (overview) { boardJsonStats.slowReasons.overview++; boardJsonStats.slow++; return null; }
     if (boardJsonSlow) { boardJsonStats.slow++; return null; }
-    return function () {
-      if (input !== boardJsonInput) { boardJsonStats.slowReasons.coalesced++; return; }
+    var change = boardJsonUpdate(hash, input);
+    var token = change.layout ? BoardScroll.beginUpdate("board") : null;
+    var done = false;
+    function finish() {
+      if (done) return;
+      done = true;
+      if (token) BoardScroll.commitUpdate(token);
+    }
+    function apply() {
+      if (done) return;
+      try {
+        if (input !== boardJsonInput || (token && token.gen !== BoardScroll.generation())) {
+          boardJsonStats.slowReasons.coalesced++;
+          return;
+        }
+        var fresh = !boardLatest || boardLatest.hash !== hash;
+        patch();
+        if (token) {
+          token.arrivals = fresh ? change.arrivals : 0;
+          if (still) token.follow = false;
+        }
+      } finally { finish(); }
+    }
+    apply.dispose = finish;
+    return apply;
+
+    function patch() {
       var previous = boardRendered, latest = boardLatest, unpatched = Object.create(null);
       var reorder = boardJsonOrderDirty && previous && previous.order &&
         (previous.order.length !== input.order.length || input.order.some(function (key, i) { return previous.order[i] !== key; }));
@@ -441,7 +486,7 @@
       }
       if (fallback) {
         boardJsonStats.slow++;
-        boardJsonLegacyApply = true;
+        boardJsonLegacyApply = { token: token };
         // The fallback must offer this revision against the prior canonical
         // input, while boardRendered retains successful keyed patches.
         boardLatest = latest;
@@ -473,7 +518,7 @@
         boardPendingBadge();
       }
       boardHoldIndicators(); boardApplied();
-    };
+    }
   }
   function boardJsonApplied(input, previous) {
     if (!boardJsonActive || !input || !input.boardJson) return;
