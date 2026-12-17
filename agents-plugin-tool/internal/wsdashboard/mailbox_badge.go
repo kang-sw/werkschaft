@@ -4,6 +4,8 @@ import (
 	"html/template"
 	"strconv"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsinbox"
 )
 
 // mailboxContext is the viewing session's directory and git branch, used to
@@ -46,6 +48,15 @@ func entryHasMailbox(e ConvEntry) bool {
 		}
 	}
 	return false
+}
+
+// File tags outside this session still delimit opaque metadata.
+func skipBinfile(s string, start int) (int, bool) {
+	_, n, ok := wsinbox.ParseBinFileAt(s[start:])
+	if !ok {
+		return 0, false
+	}
+	return start + n, true
 }
 
 // skipTextref skips a valid byte-framed <textref id="#n" bytes="N">...</textref>
