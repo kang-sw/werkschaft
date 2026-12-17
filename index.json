@@ -478,19 +478,6 @@
     "261216-refactor-convo-scroll-read-write-phase-split": {
       "registered_at": "2026-12-16T00:40:15Z"
     },
-    "261217-bug-compaction-boundary-unanswered-steer-carryover": {
-      "registered_at": "2026-12-17T05:57:39Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-17T08:08:18Z",
-        "impl": {
-          "branch": "impl/develop/wasp-mulch-froth"
-        }
-      }
-    },
     "261217-bug-locks-idle-telemetry-status-and-hello-identity": {
       "registered_at": "2026-12-17T00:55:32Z"
     },
@@ -526,6 +513,9 @@
     },
     "261217-feat-tier-routing-reset-keep-custom-bundles": {
       "registered_at": "2026-12-17T11:54:53Z"
+    },
+    "261217-feat-unified-session-controls-panel": {
+      "registered_at": "2026-12-17T12:15:08Z"
     },
     "261217-feat-werkschaft-harness-disable-toggle": {
       "registered_at": "2026-12-17T03:09:04Z"
