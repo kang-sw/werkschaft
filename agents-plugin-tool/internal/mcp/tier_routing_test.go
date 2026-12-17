@@ -609,16 +609,28 @@ func TestDirectPiConfigResolveAgentHarnessAlias(t *testing.T) {
 		return got
 	}
 
-	// Fresh explicit harness "pi" expands to pi-rpc, both as a bare tier and as
-	// an explicit pi.<size> token.
+	// Fresh explicit harness "pi" expands to pi-rpc as a bare tier, and every
+	// explicit pi.<size> token expands to the canonical pi-rpc.<size> slot.
 	for _, args := range []map[string]any{
 		{"tier": "small", "harness": "pi"},
 		{"tier": "small", "harness": "PI"},
-		{"tier": "pi.small", "harness": "claude"},
 	} {
 		got := resolve(args)
 		if got.Backend != wsagent.BackendPiRPC || got.Model != "pi-rpc-small" || got.ResolvedFrom != wsagent.BackendPiRPC {
 			t.Errorf("%+v = %+v, want canonical pi-rpc.small", args, got)
+		}
+	}
+	resolver := wsagent.NewTierBindingResolver(opts, f.s.agentBackends()...)
+	for _, size := range wsconfig.TierSizes {
+		args := map[string]any{"tier": "pi." + size, "harness": "claude"}
+		got := resolve(args)
+		wantModel := "pi-rpc-" + size
+		if got.Backend != wsagent.BackendPiRPC || got.Model != wantModel || got.ResolvedFrom != wsagent.BackendPiRPC {
+			t.Errorf("%+v = %+v, want canonical pi-rpc.%s", args, got, size)
+		}
+		model, effort, compat, ok := f.s.renderTierBindingCompat("claude", "claude", "pi."+size, opts, resolver, "")
+		if !ok || model != wantModel || effort != "low" || compat != "pi-rpc."+size {
+			t.Errorf("render pi.%s = model %q effort %q compat %q ok %v, want canonical %s/low/pi-rpc.%s", size, model, effort, compat, ok, wantModel, size)
 		}
 	}
 

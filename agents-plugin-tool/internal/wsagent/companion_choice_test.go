@@ -292,29 +292,59 @@ func (b *choiceReportedBackend) sessionChoices() ([]ModelChoice, []string) {
 }
 
 func TestCompanionChoiceFreshPiPresetCanonicalizesAndResolves(t *testing.T) {
-	env, st, src := newChoiceTestWith(t, func(regs map[string]BackendRegistration) {
+	customize := func(regs map[string]BackendRegistration) {
 		reg := BuiltinBackendRegistrations()[BackendPiRPC]
 		reg.Backend = &switchTestBackend{}
 		regs[BackendPiRPC] = reg
+	}
+	setPiTiers := func(t *testing.T, cfg wsconfig.Options) {
+		t.Helper()
+		for _, size := range wsconfig.TierSizes {
+			if _, err := wsconfig.SetGlobalAgentsTierForHarness(cfg, size, "", "pi-rpc-"+size, BackendPiRPC, "low"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, size := range wsconfig.TierSizes {
+		t.Run(size, func(t *testing.T) {
+			env, st, src := newChoiceTestWith(t, customize)
+			setPiTiers(t, env.runner.opts.Config)
+			w := choicePost(t, env, st.ID, "companion-choice", fmt.Sprintf(`{"preset":"pi.%s"}`, size))
+			if w.Code != http.StatusOK {
+				t.Fatalf("fresh pi.%s preset = %d %s", size, w.Code, w.Body.String())
+			}
+			var got State
+			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.Model != "pi-rpc-"+size || got.Effort != "low" || got.Backend != BackendPiRPC {
+				t.Fatalf("fresh pi.%s preset state = %+v, want canonical pi-rpc.%s binding", size, got, size)
+			}
+			selector, _, active, err := wsconfig.CompanionWorkSelection(src.opts)
+			if err != nil || selector != "pi-rpc."+size || active || src.saves != 1 {
+				t.Fatalf("selector=%q active=%v saves=%d err=%v, want canonical pi-rpc.%s preset", selector, active, src.saves, err, size)
+			}
+		})
+	}
+	t.Run("explicit-harness-pi", func(t *testing.T) {
+		env, st, src := newChoiceTestWith(t, customize)
+		setPiTiers(t, env.runner.opts.Config)
+		w := choicePost(t, env, st.ID, "companion-choice", `{"harness":"pi","model":"pi-rpc-large"}`)
+		if w.Code != http.StatusOK {
+			t.Fatalf("fresh explicit pi harness = %d %s", w.Code, w.Body.String())
+		}
+		var got State
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Backend != BackendPiRPC || got.Model != "pi-rpc-large" {
+			t.Fatalf("fresh explicit pi harness state = %+v, want canonical pi-rpc", got)
+		}
+		selector, choice, active, err := wsconfig.CompanionWorkSelection(src.opts)
+		if err != nil || !active || !wsconfig.IsCompanionWorkMarker(selector) || choice.Harness != BackendPiRPC || choice.Model != "pi-rpc-large" || src.saves != 1 {
+			t.Fatalf("selector=%q choice=%+v active=%v saves=%d err=%v, want canonical direct pi-rpc choice", selector, choice, active, src.saves, err)
+		}
 	})
-	if _, err := wsconfig.SetGlobalAgentsTierForHarness(env.runner.opts.Config, "small", "", "pi-rpc-small", BackendPiRPC, "low"); err != nil {
-		t.Fatal(err)
-	}
-	w := choicePost(t, env, st.ID, "companion-choice", `{"preset":"pi.small"}`)
-	if w.Code != http.StatusOK {
-		t.Fatalf("fresh pi.small preset = %d %s", w.Code, w.Body.String())
-	}
-	var got State
-	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
-		t.Fatal(err)
-	}
-	if got.Model != "pi-rpc-small" || got.Effort != "low" {
-		t.Fatalf("fresh preset state = %+v, want canonical pi-rpc small binding", got)
-	}
-	selector, _, active, err := wsconfig.CompanionWorkSelection(src.opts)
-	if err != nil || selector != "pi-rpc.small" || active || src.saves != 1 {
-		t.Fatalf("selector=%q active=%v saves=%d err=%v, want canonical pi-rpc.small preset", selector, active, src.saves, err)
-	}
 }
 
 func TestCompanionChoiceMalformedPiPresetRejected(t *testing.T) {

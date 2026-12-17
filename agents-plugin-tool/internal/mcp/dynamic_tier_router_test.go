@@ -141,7 +141,6 @@ type dynamicRouterSpawnFixture struct {
 	cfg        wsconfig.Options
 	claudeWork *routeBackend
 	codexWork  *routeBackend
-	piRPCWork  *routeBackend
 	claudePool *dynamicRouterFakeBackend
 	codexPool  *dynamicRouterFakeBackend
 	piRPCPool  *dynamicRouterFakeBackend
@@ -270,7 +269,6 @@ func newDynamicRouterSpawnFixture(t *testing.T, configure ...func(*wsagent.Optio
 		cfg:        cfg,
 		claudeWork: claudeWork,
 		codexWork:  codexWork,
-		piRPCWork:  piRPCWork,
 		claudePool: claudePool,
 		codexPool:  codexPool,
 		piRPCPool:  piRPCPool,
@@ -470,14 +468,42 @@ func TestDynamicTierRouterRejectsRetiredDirectTierHarness(t *testing.T) {
 func TestDirectPiAliasClassifierCanonicalResolutionAndNoncanonicalOutput(t *testing.T) {
 	f := newDynamicRouterSpawnFixture(t)
 	setGlobalConfigForTest(t, f.server, f.key, wsconfig.ItemAgentTierRoutingDynamic, "true")
-	if _, err := wsconfig.SetGlobalAgentsTierForHarness(f.cfg, "small", "", "pi-rpc-mini-test", wsagent.BackendPiRPC, "high"); err != nil {
-		t.Fatal(err)
+	piModel := func(size string) string {
+		if size == "small" {
+			return "pi-rpc-mini-test"
+		}
+		return "pi-rpc-" + size + "-test"
 	}
-	// A fresh selector write through config.tune canonicalizes before storage.
-	if out := callToolWithKey(t, f.server, 2, f.key, "config.tune", map[string]any{
-		"key": wsconfig.ItemAgentTierRoutingDynamicClassifier, "value": "pi.small",
-	}); strings.Contains(out, "error") {
-		t.Fatalf("tune classifier = %q", out)
+	for _, size := range wsconfig.TierSizes {
+		if _, err := wsconfig.SetGlobalAgentsTierForHarness(f.cfg, size, "", piModel(size), wsagent.BackendPiRPC, "high"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Every fresh selector write through config.tune canonicalizes before
+	// storage and resolves the matching canonical slot. Small stays last so
+	// the existing pool exercise below selects pi-rpc.small.
+	for i := len(wsconfig.TierSizes) - 1; i >= 0; i-- {
+		size := wsconfig.TierSizes[i]
+		if out := callToolWithKey(t, f.server, 2, f.key, "config.tune", map[string]any{
+			"key": wsconfig.ItemAgentTierRoutingDynamicClassifier, "value": "pi." + size,
+		}); strings.Contains(out, "error") {
+			t.Fatalf("tune classifier pi.%s = %q", size, out)
+		}
+		res := f.server.sessionResolver(f.key, builtinConfigDefaults())
+		got, err := res.Get(f.key, wsconfig.ItemAgentTierRoutingDynamicClassifier)
+		if err != nil || got.Value != "pi-rpc."+size {
+			t.Fatalf("stored classifier = %+v, %v; want canonical pi-rpc.%s", got, err, size)
+		}
+		acquire, ok := f.server.resolveDynamicClassifier(got.Value, wsagent.BackendClaude, f.cfg)
+		if !ok || acquire.Harness != wsagent.BackendPiRPC || acquire.Model != piModel(size) || acquire.Effort != "high" {
+			t.Fatalf("resolveDynamicClassifier pi.%s = %+v ok=%v, want %s/%s/high", size, acquire, ok, wsagent.BackendPiRPC, piModel(size))
+		}
+		if !f.server.validateDynamicTierChoice("pi-rpc."+size, wsagent.BackendClaude, f.cfg) {
+			t.Fatalf("validateDynamicTierChoice rejected canonical pi-rpc.%s", size)
+		}
+		if f.server.validateDynamicTierChoice("pi."+size, wsagent.BackendClaude, f.cfg) {
+			t.Fatalf("validateDynamicTierChoice accepted noncanonical classifier output pi.%s", size)
+		}
 	}
 	res := f.server.sessionResolver(f.key, builtinConfigDefaults())
 	if got, err := res.Get(f.key, wsconfig.ItemAgentTierRoutingDynamicClassifier); err != nil || got.Value != "pi-rpc.small" {
