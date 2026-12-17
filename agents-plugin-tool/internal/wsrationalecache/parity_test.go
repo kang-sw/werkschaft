@@ -390,19 +390,36 @@ func TestCachedScanHasNoScanCap(t *testing.T) {
 	if src.count() != 1 {
 		t.Fatalf("cache did not serve: %v", src.errs)
 	}
-	// Both pages hit the default record limit. Only the uncached scan
-	// stops reading history at the commit cap.
-	if !uncached.Truncated || !cached.Truncated {
-		t.Fatalf("expected both pages truncated by limit: uncached=%v cached=%v", uncached.Truncated, cached.Truncated)
-	}
+	// All commits share the stemless thread. Only Git's scan cap truncates
+	// the history, and neither scan leaves a thread-limit continuation.
 	capNote := fmt.Sprintf("truncated at %d", scanCap)
-	if uncached.ScannedCommits != scanCap || !slices.Contains(uncached.Omitted, capNote) {
-		t.Fatalf("uncached scanned %d omitted=%v, want the %d cap", uncached.ScannedCommits, uncached.Omitted, scanCap)
+	for _, tc := range []struct {
+		name  string
+		res   wsrationale.Result
+		count int
+		notes []string
+	}{
+		{"uncached", uncached, scanCap, []string{capNote}},
+		{"cached", cached, total, nil},
+	} {
+		r := tc.res
+		if r.ScannedCommits != tc.count || r.Truncated != (tc.count == scanCap) ||
+			!slices.Equal(r.Omitted, tc.notes) || r.NextBefore != "" {
+			t.Fatalf("%s scanned=%d truncated=%v omitted=%v cursor=%q", tc.name, r.ScannedCommits, r.Truncated, r.Omitted, r.NextBefore)
+		}
+		if len(r.Threads) != 1 || r.Threads[0].Stem != "" {
+			t.Fatalf("%s got %d threads, want one stemless thread", tc.name, len(r.Threads))
+		}
+		if n := len(r.Threads[0].Records); n != tc.count {
+			t.Fatalf("%s got %d records, want %d", tc.name, n, tc.count)
+		}
 	}
-	if cached.ScannedCommits != total || slices.Contains(cached.Omitted, capNote) {
-		t.Fatalf("cached scanned %d omitted=%v, want all %d commits without a scan cap", cached.ScannedCommits, cached.Omitted, total)
-	}
-	if !reflect.DeepEqual(uncached.Threads, cached.Threads) {
-		t.Fatalf("newest records differ:\nuncached %+v\ncached   %+v", uncached.Threads, cached.Threads)
+	for i, record := range cached.Threads[0].Records {
+		if want := fmt.Sprintf("decision %d about synthetic history", total-i); record.Text != want {
+			t.Fatalf("cached record %d = %q, want %q", i, record.Text, want)
+		}
+		if i < scanCap && !reflect.DeepEqual(uncached.Threads[0].Records[i], record) {
+			t.Fatalf("record %d differs: uncached %+v cached %+v", i, uncached.Threads[0].Records[i], record)
+		}
 	}
 }
