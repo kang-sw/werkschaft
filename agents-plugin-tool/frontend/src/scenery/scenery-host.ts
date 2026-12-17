@@ -131,6 +131,7 @@ export function mount(options: MainHostOptions): SceneryHostHandle {
     });
   }
   return mountSceneryRenderer({
+    stageSky: !!options.asyncInit,
     canvas, gl, external, raf, cancelRaf: cancel, setTimeout: setTimer, clearTimeout: cancelTimer,
     devicePixelRatio: () => win?.devicePixelRatio || 1,
     documentHidden: () => !!doc.hidden,

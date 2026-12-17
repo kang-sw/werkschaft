@@ -6,21 +6,33 @@ var InitCancelled = class extends Error {
     super("Scenery initialization cancelled");
   }
 };
-function advance(steps, tasks) {
-  const start = performance.now();
-  const result = steps.next();
+function recordStage(tasks, start, result) {
   tasks.onStage?.({ name: result.done ? "initialization finalize" : result.value, ms: performance.now() - start });
-  return result;
 }
 function runInitSync(steps, tasks = {}) {
   try {
     for (; ; ) {
       if (tasks.cancelled?.()) throw new InitCancelled();
-      const result = advance(steps, tasks);
+      const start = performance.now();
+      const result = steps.next();
+      recordStage(tasks, start, result);
       if (result.done) return result.value;
     }
   } finally {
     steps.return(void 0);
+  }
+}
+function withInitGeometry(gl, staged, build2) {
+  if (!staged) return build2();
+  const vao = gl.getParameter(gl.VERTEX_ARRAY_BINDING);
+  const buffer = gl.getParameter(gl.ARRAY_BUFFER_BINDING);
+  try {
+    return build2();
+  } finally {
+    if (!gl.isContextLost()) {
+      gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    }
   }
 }
 function trackInitResources(context) {
@@ -39,10 +51,15 @@ function trackInitResources(context) {
       const value = Reflect.get(target, key, target);
       if (typeof value !== "function") return value;
       if (!methods.has(key)) methods.set(key, (...args) => {
+        const deleting = String(key).startsWith("delete");
+        if (deleting && target.isContextLost()) return;
         const result = Reflect.apply(value, target, args);
         const remove = pairs[String(key)];
-        if (remove && result) deletes.set(result, () => Reflect.apply(Reflect.get(target, remove), target, [result]));
-        if (String(key).startsWith("delete") && args[0]) deletes.delete(args[0]);
+        if (remove) {
+          if (!result) throw new Error("WebGL allocation failed: " + String(key));
+          deletes.set(result, () => Reflect.apply(Reflect.get(target, remove), target, [result]));
+        }
+        if (deleting && args[0]) deletes.delete(args[0]);
         return result;
       });
       return methods.get(key);
@@ -54,7 +71,7 @@ function trackInitResources(context) {
       deletes.clear();
     },
     dispose() {
-      for (const remove of [...deletes.values()].reverse()) remove();
+      if (!context.isContextLost()) for (const remove of [...deletes.values()].reverse()) remove();
       deletes.clear();
     }
   };
@@ -1998,23 +2015,32 @@ function layoutSchedulerFor(win) {
 var makeProgram = compileProgram;
 function makeTarget(gl, w, h, wrapS, wrapT, halfFloat = false) {
   const tex = gl.createTexture();
-  gl.bindTexture(gl.TEXTURE_2D, tex);
-  if (halfFloat) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
-  else gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrapS);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrapT);
-  gl.bindTexture(gl.TEXTURE_2D, null);
-  const fbo = gl.createFramebuffer();
-  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
-  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE && (halfFloat || !gl.isContextLost())) {
-    gl.deleteFramebuffer(fbo);
-    gl.deleteTexture(tex);
-    throw new Error("sky-base: render target incomplete");
+  if (!tex) throw new Error("sky-base: target texture allocation failed");
+  let fbo = null;
+  try {
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    if (halfFloat) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+    else gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrapS);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrapT);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    fbo = gl.createFramebuffer();
+    if (!fbo) throw new Error("sky-base: framebuffer allocation failed");
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+      throw new Error("sky-base: render target incomplete");
+    }
+    return { tex, fbo, w, h, halfFloat };
+  } catch (error) {
+    if (!gl.isContextLost()) {
+      if (fbo) gl.deleteFramebuffer(fbo);
+      gl.deleteTexture(tex);
+    }
+    throw error;
   }
-  return { tex, fbo, w, h, halfFloat };
 }
 function makeSolid(gl, rgba, wrapT) {
   const tex = gl.createTexture();
@@ -2027,51 +2053,96 @@ function makeSolid(gl, rgba, wrapT) {
   gl.bindTexture(gl.TEXTURE_2D, null);
   return tex;
 }
-function* buildNoiseSteps(gl, vao, parallel, noiseSize = NOISE_SIZE) {
+function withInitTexture(gl, staged, target, upload) {
+  if (!staged) return upload();
+  const texture = gl.getParameter(target === gl.TEXTURE_3D ? gl.TEXTURE_BINDING_3D : gl.TEXTURE_BINDING_2D);
+  try {
+    return upload();
+  } finally {
+    if (!gl.isContextLost()) gl.bindTexture(target, texture);
+  }
+}
+function withInitTargets(gl, staged, allocate) {
+  if (!staged) return allocate();
+  const draw = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING);
+  const read = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+  try {
+    return withInitTexture(gl, staged, gl.TEXTURE_2D, allocate);
+  } finally {
+    if (!gl.isContextLost()) {
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, draw);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, read);
+    }
+  }
+}
+function* buildNoiseSteps(gl, vao, parallel, noiseSize = NOISE_SIZE, staged = false) {
   const gen = yield* compileProgramSteps(gl, FULLSCREEN_VERTEX, NOISE_FRAGMENT, "sky noise", parallel);
   const tex = gl.createTexture();
   const fbo = gl.createFramebuffer();
   let complete = false;
   try {
-    const levels = Math.floor(Math.log2(noiseSize)) + 1;
-    gl.bindTexture(gl.TEXTURE_3D, tex);
-    gl.texStorage3D(gl.TEXTURE_3D, levels, gl.RGBA8, noiseSize, noiseSize, noiseSize);
-    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    for (const axis of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) {
-      gl.texParameteri(gl.TEXTURE_3D, axis, gl.REPEAT);
-    }
-    gl.bindTexture(gl.TEXTURE_3D, null);
+    withInitTexture(gl, staged, gl.TEXTURE_3D, () => {
+      const levels = Math.floor(Math.log2(noiseSize)) + 1;
+      gl.bindTexture(gl.TEXTURE_3D, tex);
+      gl.texStorage3D(gl.TEXTURE_3D, levels, gl.RGBA8, noiseSize, noiseSize, noiseSize);
+      gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      for (const axis of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) {
+        gl.texParameteri(gl.TEXTURE_3D, axis, gl.REPEAT);
+      }
+      gl.bindTexture(gl.TEXTURE_3D, null);
+    });
     yield "sky noise storage";
     for (let first = 0; first < noiseSize; first += 8) {
-      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-      gl.useProgram(gen.program);
-      gl.bindVertexArray(vao);
-      gl.viewport(0, 0, noiseSize, noiseSize);
-      gl.uniform1f(gen.u.uSize, noiseSize);
-      for (let z = first; z < Math.min(first + 8, noiseSize); z++) {
-        gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, tex, 0, z);
-        if (z === 0 && gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE && !gl.isContextLost()) {
-          throw new Error("sky-base: 3D noise layer not renderable");
+      const target = staged ? gl.DRAW_FRAMEBUFFER : gl.FRAMEBUFFER;
+      const saved = staged ? {
+        draw: gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING),
+        program: gl.getParameter(gl.CURRENT_PROGRAM),
+        vao: gl.getParameter(gl.VERTEX_ARRAY_BINDING),
+        viewport: gl.getParameter(gl.VIEWPORT)
+      } : null;
+      try {
+        gl.bindFramebuffer(target, fbo);
+        gl.useProgram(gen.program);
+        gl.bindVertexArray(vao);
+        gl.viewport(0, 0, noiseSize, noiseSize);
+        gl.uniform1f(gen.u.uSize, noiseSize);
+        for (let z = first; z < Math.min(first + 8, noiseSize); z++) {
+          gl.framebufferTextureLayer(target, gl.COLOR_ATTACHMENT0, tex, 0, z);
+          if (z === 0 && gl.checkFramebufferStatus(target) !== gl.FRAMEBUFFER_COMPLETE && !gl.isContextLost()) {
+            throw new Error("sky-base: 3D noise layer not renderable");
+          }
+          gl.uniform1f(gen.u.uSlice, (z + 0.5) / noiseSize);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
         }
-        gl.uniform1f(gen.u.uSlice, (z + 0.5) / noiseSize);
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      } finally {
+        if (!gl.isContextLost()) {
+          gl.bindFramebuffer(target, saved ? saved.draw : null);
+          gl.bindVertexArray(saved ? saved.vao : null);
+          if (saved) {
+            gl.useProgram(saved.program);
+            const v = saved.viewport;
+            gl.viewport(v[0], v[1], v[2], v[3]);
+          }
+        }
       }
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      gl.bindVertexArray(null);
       yield "sky noise slices";
     }
-    gl.bindTexture(gl.TEXTURE_3D, tex);
-    gl.generateMipmap(gl.TEXTURE_3D);
-    gl.bindTexture(gl.TEXTURE_3D, null);
+    withInitTexture(gl, staged, gl.TEXTURE_3D, () => {
+      gl.bindTexture(gl.TEXTURE_3D, tex);
+      gl.generateMipmap(gl.TEXTURE_3D);
+      gl.bindTexture(gl.TEXTURE_3D, null);
+    });
     yield "sky noise mipmap";
     complete = true;
     return tex;
   } finally {
-    if (!complete) gl.deleteTexture(tex);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.deleteFramebuffer(fbo);
-    gl.deleteProgram(gen.program);
+    if (!gl.isContextLost()) {
+      if (!complete) gl.deleteTexture(tex);
+      if (!staged) gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.deleteFramebuffer(fbo);
+      gl.deleteProgram(gen.program);
+    }
   }
 }
 var SAVE_CAPS = [
@@ -2353,7 +2424,10 @@ function resolveSkyProfile(profile, tierOrLayers = 1, enabledLayers) {
 }
 
 // src/scenery/sky-tier.ts
-function createUnitTargets(gl, profile, index) {
+function supportsHalfFloatTargets(gl) {
+  return !!(gl.getExtension("EXT_color_buffer_float") || gl.getExtension("EXT_color_buffer_half_float"));
+}
+function createUnitTargets(gl, profile, index, halfFloatSupported) {
   const shadow = index === SHADOW_UNIT;
   const spec = shadow ? void 0 : profile.layers[index];
   const w = shadow ? profile.shadowSize : spec.w, h = shadow ? profile.shadowSize : spec.h;
@@ -2363,11 +2437,12 @@ function createUnitTargets(gl, profile, index) {
     const allocate = (halfFloat2) => {
       for (let i = 0; i < 3; i++) targets.push(makeTarget(gl, w, h, gl.REPEAT, shadow ? gl.REPEAT : gl.CLAMP_TO_EDGE, halfFloat2));
     };
-    const halfFloat = !shadow && !!(gl.getExtension("EXT_color_buffer_float") || gl.getExtension("EXT_color_buffer_half_float"));
+    const halfFloat = !shadow && (halfFloatSupported ?? supportsHalfFloatTargets(gl));
     if (halfFloat) {
       try {
         allocate(true);
-      } catch {
+      } catch (error) {
+        if (gl.isContextLost()) throw error;
         for (const target of targets) {
           gl.deleteFramebuffer(target.fbo);
           gl.deleteTexture(target.tex);
@@ -2399,6 +2474,7 @@ function createUnitTargets(gl, profile, index) {
       pendingSnap: null
     };
   } catch (error) {
+    if (gl.isContextLost()) throw error;
     for (const target of targets) {
       gl.deleteFramebuffer(target.fbo);
       gl.deleteTexture(target.tex);
@@ -2406,27 +2482,38 @@ function createUnitTargets(gl, profile, index) {
     throw error;
   }
 }
-function reallocateUnitTargets(gl, res, profile) {
-  const replacements = [];
-  try {
-    for (const unit of res.units) if (unit) replacements.push(createUnitTargets(gl, profile, unit.index));
-  } catch (error) {
-    for (const unit of replacements) for (const t of [unit.A, unit.B, unit.S]) {
-      gl.deleteFramebuffer(t.fbo);
-      gl.deleteTexture(t.tex);
-    }
-    throw error;
-  }
-  for (const target of res.targets) {
+function deleteUnitTargets(gl, targets) {
+  if (gl.isContextLost()) return;
+  for (const target of targets) {
     gl.deleteFramebuffer(target.fbo);
     gl.deleteTexture(target.tex);
   }
-  res.targets = [];
-  for (const next of replacements) {
-    Object.assign(res.units[next.index], next);
-    res.targets.push(next.A, next.B, next.S);
+}
+function createTierBank(gl, live, profile) {
+  const bank = { ...live, profile, units: live.units.map(() => null), targets: [] };
+  const halfFloat = supportsHalfFloatTargets(gl);
+  function allocate(index, staged) {
+    withInitTargets(gl, staged, () => {
+      const unit = createUnitTargets(gl, profile, index, halfFloat);
+      bank.units[index] = unit;
+      bank.targets.push(unit.A, unit.B, unit.S);
+    });
   }
-  res.profile = allocatedProfile(profile, res);
+  return { bank, allocate };
+}
+function reallocateUnitTargets(gl, res, profile) {
+  const { bank, allocate } = createTierBank(gl, res, profile);
+  try {
+    for (const unit of res.units) if (unit) allocate(unit.index, false);
+    bank.profile = allocatedProfile(profile, bank);
+  } catch (error) {
+    deleteUnitTargets(gl, bank.targets);
+    throw error;
+  }
+  deleteUnitTargets(gl, res.targets);
+  res.units = bank.units;
+  res.targets = bank.targets;
+  res.profile = bank.profile;
 }
 function allocatedProfile(profile, res) {
   return { ...profile, vram: estimateSkyVramBytes(
@@ -2459,9 +2546,11 @@ function warmUpUnit(gl, unit, snap, setupUnit) {
       gl.blitFramebuffer(0, 0, w, h, 0, 0, unit.w, unit.h, gl.COLOR_BUFFER_BIT, gl.LINEAR);
     }
   } finally {
-    gl.disable(gl.SCISSOR_TEST);
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
-    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+    if (!gl.isContextLost()) {
+      gl.disable(gl.SCISSOR_TEST);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+    }
   }
   return w * h;
 }
@@ -2472,14 +2561,18 @@ function* buildSkyResources(context, profile, tasks, display) {
     throw new Error("sky-base.js requires a WebGL2 context");
   }
   const resources = trackInitResources(context), gl = resources.gl;
-  const saved = saveGL(gl);
+  const staged = !!tasks.signal;
+  const saved = staged ? null : saveGL(gl);
   const made = { targets: [], programs: [], units: [], profile, noiseSize: profile.noiseSize, precipCount: profile.precipCount };
   let complete = false;
   try {
-    gl.activeTexture(gl.TEXTURE0);
+    const halfFloat = staged ? supportsHalfFloatTargets(gl) : void 0;
+    if (!staged) gl.activeTexture(gl.TEXTURE0);
     made.vao = gl.createVertexArray();
-    made.fallbackLayer = makeSolid(gl, [0, 0, 0, 255], gl.CLAMP_TO_EDGE);
-    made.fallbackShadow = makeSolid(gl, [255, 255, 255, 255], gl.REPEAT);
+    withInitTexture(gl, staged, gl.TEXTURE_2D, () => {
+      made.fallbackLayer = makeSolid(gl, [0, 0, 0, 255], gl.CLAMP_TO_EDGE);
+      made.fallbackShadow = makeSolid(gl, [255, 255, 255, 255], gl.REPEAT);
+    });
     yield "sky context prep";
     for (const [key, vs, fs] of [
       ["transmittance", FULLSCREEN_VERTEX, TRANSMITTANCE_FRAGMENT],
@@ -2496,7 +2589,7 @@ function* buildSkyResources(context, profile, tasks, display) {
       made[key] = yield* compileProgramSteps(gl, vs, fs, "sky " + key, tasks.parallelCompile);
       made.programs.push(made[key]);
     }
-    made.noise = yield* buildNoiseSteps(gl, made.vao, tasks.parallelCompile, profile.noiseSize);
+    made.noise = yield* buildNoiseSteps(gl, made.vao, tasks.parallelCompile, profile.noiseSize, staged);
     const quad2 = new Float32Array([
       -1,
       -1,
@@ -2519,32 +2612,34 @@ function* buildSkyResources(context, profile, tasks, display) {
       drops[i * 4 + 2] = prng();
       drops[i * 4 + 3] = (i + prng()) / profile.precipCount;
     }
-    made.precipVao = gl.createVertexArray();
-    gl.bindVertexArray(made.precipVao);
-    made.precipQuadBuf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, made.precipQuadBuf);
-    gl.bufferData(gl.ARRAY_BUFFER, quad2, gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    made.precipInstBuf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, made.precipInstBuf);
-    gl.bufferData(gl.ARRAY_BUFFER, drops, gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(1);
-    gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 0, 0);
-    gl.vertexAttribDivisor(1, 1);
-    gl.bindVertexArray(null);
+    withInitGeometry(gl, staged, () => {
+      made.precipVao = gl.createVertexArray();
+      gl.bindVertexArray(made.precipVao);
+      made.precipQuadBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, made.precipQuadBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, quad2, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      made.precipInstBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, made.precipInstBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, drops, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 0, 0);
+      gl.vertexAttribDivisor(1, 1);
+      gl.bindVertexArray(null);
+    });
     yield "sky precipitation geometry";
     for (let i = 0; i <= SHADOW_UNIT; i++) {
       if (i === 2 || !profile.enabledMask[i]) {
         made.units.push(null);
         continue;
       }
-      const unit = createUnitTargets(gl, profile, i);
+      const unit = withInitTargets(gl, staged, () => createUnitTargets(gl, profile, i, halfFloat));
       made.units.push(unit);
       made.targets.push(unit.A, unit.B, unit.S);
       yield "sky render targets";
     }
-    made.air = makeAtmosphere(gl);
+    made.air = withInitTargets(gl, staged, () => makeAtmosphere(gl));
     made.profile = allocatedProfile(profile, made);
     complete = true;
     return made;
@@ -2950,7 +3045,6 @@ function buildSeededComposition(seed, resolvedArch, baseM, coverage, preset) {
 
 // src/scenery/sky-bake-setup.ts
 function createSkySnapshots(ctx) {
-  const { params, theta, effectiveCloudBase, resolvedArchetype } = ctx;
   const compCache = /* @__PURE__ */ new Map();
   function compFor(snap) {
     const covBucket = Math.round(clamp(snap.coverage, 0, 1) * 12);
@@ -2966,7 +3060,27 @@ function createSkySnapshots(ctx) {
     }
     return c;
   }
-  function makeSnap(index, quality, lead) {
+  function capture(profile) {
+    const base = ctx.effectiveCloudBase(), archetype = ctx.resolvedArchetype();
+    const params = { ...ctx.params };
+    const makeSnap = snapshotMaker({
+      profile,
+      params,
+      theta: ctx.theta.slice(),
+      sunW: ctx.sunW.slice(),
+      evo: ctx.evo,
+      timestamp: ctx.timestamp,
+      light: ctx.light,
+      effectiveCloudBase: () => base,
+      resolvedArchetype: () => archetype
+    });
+    return { profile, params, makeSnap };
+  }
+  return { compFor, makeSnap: snapshotMaker(ctx), capture };
+}
+function snapshotMaker(ctx) {
+  const { params, theta, effectiveCloudBase, resolvedArchetype } = ctx;
+  return function makeSnap(index, quality, lead) {
     function phase(i) {
       const layer = ctx.profile.layers[i];
       return Math.round(-theta[i] * layer.w / layer.period) / layer.w;
@@ -2992,8 +3106,20 @@ function createSkySnapshots(ctx) {
       atmosphere: [params.haze + 2 * params.fogBoost, params.overcast, params.nightFactor],
       refAltitude: params.refAltitudeM
     };
+  };
+}
+function withSkyBake(gl, res, draw) {
+  const saved = saveGL(gl);
+  try {
+    for (const c of SAVE_CAPS) gl.disable(gl[c]);
+    gl.colorMask(true, true, true, true);
+    gl.bindVertexArray(res.vao);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    return draw();
+  } finally {
+    restoreGL(gl, saved);
   }
-  return { compFor, makeSnap };
 }
 function createSkyBakeSetup(gl, ctx) {
   function setupUnit(unit, snap, q, size) {
@@ -3319,14 +3445,14 @@ function createSkyFade(ctx) {
   let reducedMotion = false;
   const morphOrder = () => ROUND_ROBIN.filter((i) => i !== 2 && ctx.profile.enabledMask[i]);
   const modeFade = () => MORPH_FADE[ctx.params.morphTickMode];
-  function startStage(unit, burst) {
+  function startStage(unit, burst, source = ctx) {
     if (burst && unit.fade < 1) unit.fadeDur = Math.min(unit.fadeDur, BURST_FADE);
     unit.pendingPromote = false;
     unit.pendingBurst = false;
     unit.pendingSnap = null;
-    const lead = stageLead(unit, ctx.profile, ctx.params.morphTickMode, ctx.frameDt, burst);
-    const q = QUALITY[ctx.params.quality] || QUALITY.balanced;
-    const snap = ctx.makeSnap(unit.index, ctx.params.quality, lead);
+    const lead = stageLead(unit, source.profile, source.params.morphTickMode, source.frameDt, burst);
+    const q = QUALITY[source.params.quality] || QUALITY.balanced;
+    const snap = source.makeSnap(unit.index, source.params.quality, lead);
     unit.S.snapshot = snap;
     unit.stage = { snap, q, done: 0, burst, lead };
   }
@@ -3471,6 +3597,7 @@ function createSkyBase(gl, options = {}, tasks = {}) {
 }
 function assembleSkyBase(gl, options, profile, initialResources) {
   let pendingPreviews = [];
+  let pendingTier = null;
   let res = initialResources;
   let contextDirty = false;
   let disposed = false;
@@ -3553,12 +3680,18 @@ function assembleSkyBase(gl, options, profile, initialResources) {
   const canvas = gl.canvas;
   const onLost = (event) => {
     event.preventDefault();
+    destroyResources();
     contextDirty = true;
   };
   if (canvas && typeof canvas.addEventListener === "function") {
     canvas.addEventListener("webglcontextlost", onLost);
   }
+  function discardTier() {
+    if (pendingTier) deleteUnitTargets(gl, pendingTier.targets);
+    pendingTier = null;
+  }
   function destroyResources() {
+    discardTier();
     if (!res) return;
     if (!contextDirty && !gl.isContextLost()) {
       destroySkyResources(gl, res);
@@ -3873,7 +4006,7 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     }
   }
   const layerShift = (i) => mod(-theta[i] / profile.layers[i].period, 1);
-  const { compFor, makeSnap } = createSkySnapshots({
+  const { compFor, makeSnap, capture } = createSkySnapshots({
     params,
     theta,
     get timestamp() {
@@ -3904,17 +4037,32 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     if (unit.stage.done > before) activeBakeLayer = unit.index;
     return unit.stage.done - before;
   }
-  function previewUnit(unit) {
-    const snap = makeSnap(unit.index, params.quality, 0);
-    bakePxThisFrame += warmUpUnit(gl, unit, snap, setupUnit);
+  const liveFrame = {
+    get profile() {
+      return profile;
+    },
+    get frameDt() {
+      return frameClock.frameDt;
+    },
+    get units() {
+      return res?.units ?? [];
+    },
+    params,
+    makeSnap,
+    differs,
+    bakeStage
+  };
+  function warmPreview(unit, source = liveFrame, setup = setupUnit) {
+    const snap = source.makeSnap(unit.index, source.params.quality, 0);
+    const pixels2 = warmUpUnit(gl, unit, snap, setup);
     unit.snap = { ...snap, quality: "preview" };
     unit.fade = 1;
     unit.burstFade = false;
-    unit.stage = null;
-    unit.pendingBurst = false;
-    unit.pendingPromote = false;
-    unit.pendingSnap = null;
-    fades.startStage(unit, true);
+    fades.startStage(unit, true, source);
+    return pixels2;
+  }
+  function previewUnit(unit) {
+    bakePxThisFrame += warmPreview(unit);
     activeBakeLayer = unit.index;
   }
   function previewAll() {
@@ -3925,7 +4073,13 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     } else if (pendingPreviews.length) {
       previewUnit(res.units[pendingPreviews.shift()]);
     }
+    markPreviewReady();
+  }
+  function markPreviewReady() {
     ready = true;
+    cold = false;
+    presetChanged = false;
+    compositionDirty = false;
   }
   function differs(unit, snap) {
     if (snap.preset !== params.preset || snap.quality !== params.quality || snap.weather !== params.weather) return true;
@@ -3934,32 +4088,102 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     if (Math.abs(snap.base - effectiveCloudBase()) > 25) return true;
     return angleBetween(snap.sunW, sunW) > SUN_REBAKE_RAD || snap.refAltitude !== params.refAltitudeM || Math.abs(snap.atmosphere[2] - params.nightFactor) > 0.03 || Math.abs(snap.atmosphere[1] - params.overcast) > 0.02 || Math.abs(snap.atmosphere[0] - (params.haze + 2 * params.fogBoost)) > 0.02;
   }
-  const fades = createSkyFade({
-    get profile() {
-      return profile;
-    },
-    get units() {
-      return res?.units ?? [];
-    },
-    params,
-    get frameDt() {
-      return frameClock.frameDt;
-    },
-    makeSnap,
-    differs,
-    bakeStage
-  });
+  const fades = createSkyFade(liveFrame);
+  function checkBank(bank) {
+    if (disposed || contextDirty || bank !== res && bank !== pendingTier || gl.isContextLost()) {
+      throw new InitCancelled();
+    }
+  }
+  function* previewBank(bank) {
+    checkBank(bank);
+    const source = { ...capture(bank.profile), frameDt: frameClock.frameDt };
+    const setup = createSkyBakeSetup(gl, { res: bank, compFor });
+    let pixels2 = 0, lastLayer = -1, ms = 0;
+    const air = source.makeSnap(0, source.params.quality, 0);
+    {
+      const start = nowMs();
+      withSkyBake(gl, bank, () => updateAtmosphere(gl, bank, air, bank !== res && ready));
+      ms += nowMs() - start;
+    }
+    yield "sky preview atmosphere";
+    for (const unit of bank.units) {
+      if (!unit) continue;
+      checkBank(bank);
+      const start = nowMs();
+      pixels2 += withSkyBake(gl, bank, () => {
+        setup.bindNoise();
+        return warmPreview(unit, source, setup.setupUnit);
+      });
+      ms += nowMs() - start;
+      lastLayer = unit.index;
+      yield "sky preview unit " + unit.index;
+    }
+    checkBank(bank);
+    return { pixels: pixels2, lastLayer, ms };
+  }
+  function finishPreview(stats) {
+    pendingPreviews = [];
+    fades.reset();
+    markPreviewReady();
+    activeBakeLayer = stats.lastLayer;
+    bakePxThisFrame = stats.pixels;
+    compositePxThisFrame = 0;
+    bakeMs = stats.ms;
+    recordStats();
+  }
+  function* previewSteps() {
+    if (!res) throw new InitCancelled();
+    ready = false;
+    cold = true;
+    updateWind();
+    advanceClocks(frameClock.frameDelta(0, 0));
+    finishPreview(yield* previewBank(res));
+  }
+  function* tierSteps(tier) {
+    if (!res || disposed) return;
+    const next = resolveSkyProfile(options.profile, tier, options.enabledLayers);
+    discardTier();
+    if (next.tier === profile.tier) return;
+    const live = res;
+    checkBank(live);
+    const { bank, allocate } = createTierBank(gl, live, next);
+    pendingTier = bank;
+    try {
+      for (const unit of live.units) {
+        if (!unit) continue;
+        checkBank(bank);
+        allocate(unit.index, true);
+        yield "sky tier targets " + unit.index;
+      }
+      bank.profile = allocatedProfile(next, bank);
+      const stats = yield* previewBank(bank);
+      res = bank;
+      profile = bank.profile;
+      pendingTier = null;
+      updateWind();
+      advanceClocks(frameClock.frameDelta(0, Number.NaN));
+      finishPreview(stats);
+      deleteUnitTargets(gl, live.targets);
+    } finally {
+      if (pendingTier === bank) discardTier();
+    }
+  }
   function setTier(tier) {
     if (disposed) return;
     const next = resolveSkyProfile(options.profile, tier, options.enabledLayers);
+    discardTier();
     if (next.tier === profile.tier) return;
     if (res && !contextDirty && !gl.isContextLost()) {
       const saved = saveGL(gl);
-      const doomed = new Set(res.targets.map((t) => t.tex));
+      const retired = res.targets;
       try {
         gl.activeTexture(gl.TEXTURE0);
         reallocateUnitTargets(gl, res, next);
-        dropDeletedTextureBindings(saved, doomed);
+        dropDeletedTextureBindings(saved, new Set(retired.map((t) => t.tex)));
+        for (const target of retired) {
+          if (saved.drawFb === target.fbo) saved.drawFb = null;
+          if (saved.readFb === target.fbo) saved.readFb = null;
+        }
       } finally {
         restoreGL(gl, saved);
       }
@@ -4003,23 +4227,13 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     }
     const dt = frameClock.frameDelta(dtSec, nowSec);
     advanceClocks(dt);
-    let saved = null;
-    try {
-      saved = saveGL(gl);
-      for (const c of SAVE_CAPS) gl.disable(gl[c]);
-      gl.colorMask(true, true, true, true);
-      gl.bindVertexArray(res.vao);
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, null);
+    withSkyBake(gl, res, () => {
       if (!matchesAtmosphere(res.air.view, sunW[1], params.haze + 2 * params.fogBoost, params.overcast, params.nightFactor)) {
         updateAtmosphere(gl, res, makeSnap(0, params.quality, 0), false);
       }
       bindNoise();
       if (cold || presetChanged || compositionDirty) {
         previewAll();
-        cold = false;
-        presetChanged = false;
-        compositionDirty = false;
       } else if (pendingPreviews.length) {
         previewUnit(res.units[pendingPreviews.shift()]);
       } else if (params.cloudsEnabled || fades.isTransitioning()) {
@@ -4027,9 +4241,7 @@ function assembleSkyBase(gl, options, profile, initialResources) {
         fades.scheduleChanges();
         fades.runBakes(dt);
       }
-    } finally {
-      restoreGL(gl, saved);
-    }
+    });
     recordStats();
     bakeMs = nowMs() - started;
   }
@@ -4212,6 +4424,8 @@ function assembleSkyBase(gl, options, profile, initialResources) {
   }
   return {
     setRuntimeBlend,
+    previewSteps,
+    tierSteps,
     setTier,
     setReducedMotion: fades.setReducedMotion,
     setParams,

@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createSceneryMount, SCENERY_MAIN_THREAD_HOOKS, sceneryWorkerEligible } from './scenery-mount.ts';
-import type { HostOptions } from './scenery-host.ts';
+import { controlledTasks, fakeGL } from './testing/sky-fixture.ts';
+import { seedOffsetsFor } from './sky-presets.ts';
+import { mount, type HostOptions } from './scenery-host.ts';
 import type { SceneryHostHandle, WeatherStatePayload } from './types.ts';
 import { fakeHost } from './testing/worker-doubles.ts';
 import type { FakeWindowOptions } from './testing/worker-doubles.ts';
@@ -103,6 +105,86 @@ test('selector: mount routes ineligible options to the main-thread renderer with
   assert.deepEqual(calls, ['main']);
   assert.equal(win.workers.length, 0);
 });
+
+for (const [worker, parallel] of [[false, false], [true, true]] as const) {
+  test(`selector: ${worker ? 'failed worker with KHR' : 'direct fallback without KHR'} stages the real meadow mount`, async t => {
+    const { win, options, host } = managerOptions({ worker });
+    const queue = controlledTasks(), base = fakeGL({ trackTextures: true });
+    const stages: string[] = [], frames: FrameRequestCallback[] = [];
+    const polls = new Map<WebGLProgram, number>();
+    const extension = { COMPLETION_STATUS_KHR: 987654 };
+    let ready = 0;
+    const mounter = createSceneryMount({
+      workerSource: () => SOURCE, retainedWeather: () => null, broadcastMain() {},
+      mountMain(main) {
+        return mount({ ...main, yieldTask: queue.yieldTask,
+          raf: fn => frames.push(fn), cancelRaf: () => { frames.length = 0; },
+          glFactory: canvas => new Proxy(base.gl, { get(gl, key) {
+            if (key === 'canvas') return canvas;
+            if (key === 'getExtension') return (name: string) =>
+              parallel && name === 'KHR_parallel_shader_compile' ? extension : null;
+            if (key === 'getProgramParameter') return (program: WebGLProgram, name: number) => {
+              if (name !== extension.COMPLETION_STATUS_KHR) return gl.getProgramParameter(program, name);
+              const n = (polls.get(program) ?? 0) + 1;
+              polls.set(program, n);
+              return n > 1;
+            };
+            return Reflect.get(gl, key);
+          } }),
+        });
+      },
+    });
+    const h = mounter.mount({ ...options, onInitStage: name => stages.push(name), onReady: () => ready++ });
+    t.after(() => h.dispose());
+    h.setPresentation({ visible: true, width: 800, height: 600 });
+    assert.equal(win.workers.length, Number(worker));
+    if (worker) {
+      const original = host.querySelector('canvas');
+      assert.equal(queue.pending, 0);
+      win.worker.fail();
+      assert.notEqual(host.querySelector('canvas'), original);
+    }
+    assert.equal(base.calls.some(c => c.name === 'compileShader'), false);
+    let changed = false;
+    while (!h.isReady()) {
+      assert.ok(stages.length < 1000, 'initialization must make progress');
+      assert.equal(ready, 0);
+      assert.equal(frames.length, 0);
+      assert.equal(h.getStats().frames, 0);
+      const before = stages.length;
+      base.calls.length = 0;
+      await queue.step();
+      assert.equal(stages.length, before + 1);
+      const stage = stages.at(-1)!;
+      const count = (name: string) => base.calls.filter(c => c.name === name).length;
+      assert.equal(count('linkProgram'), Number(stage.endsWith(' compile') && stage !== 'parallel shader compile'), stage);
+      assert.equal(count('getShaderParameter'), stage.endsWith(' uniforms') ? 2 : 0, stage);
+      assert.equal(count('blitFramebuffer'), Number(stage.startsWith('sky preview unit')), stage);
+      if (!changed && stage === (worker ? 'sky preview unit 4' : 'meadow grass instances')) {
+        h.applyWeatherState({ seed: 8765, weather: 'rain' });
+        changed = true;
+      } else if (changed && stage === 'sky preview unit 1') {
+        const seed = base.calls.find(c => c.name === 'uniform3fv' && (c.args[0] as { name: string }).name === 'uSeedOffset');
+        assert.deepEqual(seed?.args[1], seedOffsetsFor(8765).uv);
+      }
+    }
+    const preview = ['sky preview atmosphere', ...[0, 1, 3, 4].map(i => 'sky preview unit ' + i)];
+    assert.deepEqual(stages.filter(s => s.startsWith('sky preview')), [...preview, ...preview]);
+    const programs = stages.filter(s => s.endsWith(' uniforms')).length;
+    assert.ok(programs > 5);
+    assert.equal(h.getInitStats().parallelCompile, parallel);
+    assert.equal(stages.filter(s => s.endsWith(' wait')).length, parallel ? programs : 0);
+    assert.equal(polls.size, parallel ? programs : 0);
+    for (const count of polls.values()) assert.equal(count, 2);
+    assert.equal(ready, 1);
+    assert.equal(frames.length, 1);
+    frames.shift()!(0);
+    assert.equal(h.getStats().frames, 1);
+    assert.equal(h.getStats().seed, 8765);
+    h.dispose();
+    assert.equal(base.live.size, 0);
+  });
+}
 
 test('selector: applyWeatherState broadcasts to main mounts and forwards only to worker-mode proxies', () => {
   const calls: string[] = [];
