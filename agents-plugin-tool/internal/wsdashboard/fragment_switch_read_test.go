@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -20,36 +21,60 @@ import (
 // This source uses the real session read/build/render pipeline, with the same
 // no-board content shape DashboardSessionSource returns before board creation.
 func TestSwitchReadFreshValidation(t *testing.T) {
-	f := startPageFixture(t)
+	setup := time.Now()
+	now := time.Date(setup.Year(), setup.Month(), setup.Day(), setup.Hour(), setup.Minute(), 50, 0, setup.Location())
+	f := startStaticRefreshFixtureAt(t, now)
 	f.src.putPage("livesession", PageContent{})
-	src := f.d.sessionSwitchReadSource(wsdevassets.Embedded(), nil, "livesession", "en", "", nil)
+	var badges tierBadgeCache
+	badges.close()
+	pages := f.d.fragmentReader("livesession", "en", false)
+	pages.now = func() time.Time { return now }
+	pages.badges = &badges
+	src := f.d.switchReadSourceForReader(context.Background(), wsdevassets.Embedded(), nil, "livesession", "", nil, pages)
+	if pages.coldID == "" {
+		src.fragment = pages.index
+	}
 	p := f.d.cache.acquire(src.key, nil)
 	defer f.d.cache.release(src.key, p)
 	read := func() pageRender { return f.d.cache.renderSwitch(p, src, true) }
 	read()
 	before := read() // first publication has no pre-read stamp
 	generation, renders, reads := p.generation.Load(), f.d.stats.SessionRenders.Load(), f.src.readCount("livesession")
+	p.mu.Lock()
+	beforePub := p.published()
+	p.mu.Unlock()
 	timing := &ServerTiming{}
 	src.timing = timing
 	after := read()
+	diagnose := func(label string, changed *pageRender) string {
+		p.mu.Lock()
+		pub := p.published()
+		p.mu.Unlock()
+		changedEqual := false
+		if changed != nil {
+			changedEqual = changed.view == after.view
+		}
+		return fmt.Sprintf("%s: view_equal=%t changed_view_equal=%t generation=%d->%d renders=%d->%d reads=%d->%d stamp=%q->%q stamp_ok=%t->%t timing=%q",
+			label, after.view == before.view, changedEqual, generation, p.generation.Load(), renders, f.d.stats.SessionRenders.Load(), reads, f.src.readCount("livesession"), beforePub.stamp, pub.stamp, beforePub.stampOK, pub.stampOK, timing.header())
+	}
 	if after.view != before.view || p.generation.Load() != generation || f.d.stats.SessionRenders.Load() != renders {
-		t.Fatal("unchanged fresh read did not reuse publication")
+		t.Fatal(diagnose("unchanged fresh read did not reuse publication", nil))
 	}
 	if f.src.readCount("livesession") <= reads || !strings.Contains(timing.header(), `render;`) || !strings.Contains(timing.header(), `desc="reuse"`) {
-		t.Fatalf("reuse skipped fresh read or timing: %s", timing.header())
+		t.Fatalf("reuse skipped fresh read or timing: %s (%s)", timing.header(), diagnose("reuse timing", nil))
 	}
 	// A prior publication with different dependency inputs must not be reused,
 	// even if its stamp matches (the constructor owns the final input check).
 	mismatch := before
 	mismatch.inputs = refreshInputs{ids: []string{"different"}}
 	if got := src.render(&liveRender{prev: mismatch}); got.view == before.view {
-		t.Fatal("input mismatch reused publication")
+		t.Fatal(diagnose("input mismatch reused publication", &got))
 	}
 	// No broker wake: only the snapshot file changes, while metadata still match.
-	at := f.d.cache.broker.current()
-	writeSnapshot(t, f.dir, "livesession", &wslive.Snapshot{SchemaVersion: 1, Adapter: "pi", UpdatedAt: time.Now().UnixMilli(), HeartbeatMs: 30000,
+	brokerAt := f.d.cache.broker.current()
+	writeSnapshot(t, f.dir, "livesession", &wslive.Snapshot{SchemaVersion: 1, Adapter: "pi", UpdatedAt: now.UnixMilli(), HeartbeatMs: 30000,
 		Lead: wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseReplying}, Reply: &wslive.Reply{Text: "changed without a broker wake"}}})
-	if f.d.cache.broker.current() != at {
+	if f.d.cache.broker.current() != brokerAt {
 		t.Fatal("fixture unexpectedly raised a wake")
 	}
 	changed := read()
@@ -58,7 +83,7 @@ func TestSwitchReadFreshValidation(t *testing.T) {
 		found = found || strings.Contains(string(region.content()), "changed without a broker wake")
 	}
 	if changed.view == after.view || !found {
-		t.Fatal("silent snapshot change reused stale render")
+		t.Fatal(diagnose("silent snapshot change reused stale render", &changed))
 	}
 }
 func fullDocumentFragmentFor(snap *wsdevassets.Snapshot, p sessionPageData) ([]byte, error) {

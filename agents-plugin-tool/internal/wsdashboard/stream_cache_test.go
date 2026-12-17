@@ -318,7 +318,12 @@ func (f *pageFixture) waitSkipping(t *testing.T) {
 
 func startStaticRefreshFixture(t *testing.T) *pageFixture {
 	t.Helper()
-	f := startPageFixture(t, withRefresh, func(o *DaemonOptions) { o.noArchiveWorker = true })
+	return startStaticRefreshFixtureAt(t, time.Now())
+}
+
+func startStaticRefreshFixtureAt(t *testing.T, now time.Time) *pageFixture {
+	t.Helper()
+	f := startPageFixtureAt(t, now, withRefresh, func(o *DaemonOptions) { o.noArchiveWorker = true })
 	if f.d.archive != nil {
 		wstestutil.WaitSignal(t, "archive startup ready", f.d.archive.expiryReady)
 	}
