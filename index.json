@@ -508,6 +508,9 @@
         }
       }
     },
+    "261217-bug-compaction-boundary-unanswered-steer-carryover": {
+      "registered_at": "2026-12-17T05:57:39Z"
+    },
     "261217-bug-locks-idle-telemetry-status-and-hello-identity": {
       "registered_at": "2026-12-17T00:55:32Z"
     },
