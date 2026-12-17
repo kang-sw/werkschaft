@@ -98,7 +98,7 @@ type openRouterKeyedState struct {
 	discoveryEpoch uint64
 	lastDiscovery  time.Time
 	discoveryForce bool
-	discovering    bool // A discovery pass is executing under s.mu.
+	discovering    bool // Guarded by s.mu while discovery runs outside the lock.
 	discover       func() piOpenRouterDiscovery
 	store          any
 	workerStarted  bool
