@@ -13,6 +13,7 @@ import { createBridge, observeProviderErrors } from "./pirpc_bridge.mjs";
 import login from "./pi_login_bridge.mjs";
 import { SessionModels, openRouterTarget } from "./model-metadata.mjs";
 import { CompactionPolicy } from "./compaction-policy.mjs";
+import { SessionCheckpoint, RESTORE_COMMAND } from "./session-checkpoint.mjs";
 
 export class SessionNotFound extends Error {}
 
@@ -141,13 +142,17 @@ export async function openSession(frame, channel, shared) {
 
 export async function bindSession(runtime, channel, control) {
   // Child.close owns disposal even if RPC binding fails partway through open.
+  const checkpoint = new SessionCheckpoint(() => runtime.session);
   channel.session = {
     abort: () => runtime.session.abort(),
     dispose: () => runtime.dispose(),
   };
   const { handleInputLine, busy } = await runRpcMode(runtime, {
     dialogs: channel.dialogs, close: channel.close,
-    send: event => channel.send(control ? control.models.filterUsage(event) : event),
+    send: event => {
+      const observed = checkpoint.observe(event);
+      return channel.send(control ? control.models.filterUsage(observed) : observed);
+    },
   });
   channel.session.input = async command => {
     const { type, id } = command;
@@ -157,6 +162,11 @@ export async function bindSession(runtime, channel, control) {
         const data = await control.policy.change(runtime.session, command.wsManagedCompaction, busy);
         return channel.send({ ...envelope, success: true, data });
       }
+      if (type === RESTORE_COMMAND) {
+        return channel.send(checkpoint.restore(command, busy));
+      }
+      if (type === "prompt") checkpoint.preparePrompt(command);
+      else if (type === "steer" || type === "follow_up") checkpoint.noteInput();
       if (!commands.has(type)) {
         return channel.send({ type: "response", id, success: false, error: "Unsupported RPC command" });
       }
