@@ -1,13 +1,34 @@
 // composite-classify.cjs: a scheduler flush counts toward ambientRefitFlush
 // only when every forced layout in it is the shell rail.js botOver refit
 // ((4985)=a); a mixed or non-botOver flush stays in the strict
-// schedulerReadPassFlush count.
+// scheduler count for the traced surface.
 'use strict';
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const fs = require('node:fs');
 const path = require('node:path');
-const { FLUSH_PHASE_LINES, GESTURE_LOOP, abortVerdict, attachOutcome, isAmbientRefit, rangeVerdict, retentionChecks, tallyFlushes, flushPhase, schedulerBucket, stackRoute, sumByIsolate } = require('./composite-classify.cjs');
+const { assertScrollCeilings, FLUSH_PHASE_LINES, GESTURE_LOOP, abortVerdict, attachOutcome, isAmbientRefit, rangeVerdict, retentionChecks, tallyFlushes, flushPhase, schedulerBucket, stackRoute, sumByIsolate } = require('./composite-classify.cjs');
+
+test('the frozen scroll ceilings keep the visible idle callback separate', () => {
+  const { ceilings } = require('./composite-budget.json');
+  assertScrollCeilings(ceilings);
+  assert.equal(ceilings.idleRaf, 1);
+  assert.equal(ceilings.ambientRefitFlush, 0);
+});
+
+test('a relaxed or missing scroll ceiling fails before traces are measured', () => {
+  const { ceilings } = require('./composite-budget.json');
+  const relaxed = {
+    boardRailForced: 1, bcolNonDeferredForced: 1, ambientRefitFlush: 1,
+    bcolSchedulerFlush: 2, schedulerReadPassFlush: 2, convoScrollForced: 15,
+  };
+  for (const [key, value] of Object.entries(relaxed)) {
+    for (const invalid of [value, undefined, '0', -1, 0.5]) {
+      assert.throws(() => assertScrollCeilings({ ...ceilings, [key]: invalid }), new RegExp(key));
+    }
+  }
+  assertScrollCeilings({ ...ceilings, bcolSchedulerFlush: 0, convoScrollForced: 0 });
+});
 
 const RAIL = 'wsdashboard/assets/rail.js';
 const botOver = { functionName: 'botOver' };
