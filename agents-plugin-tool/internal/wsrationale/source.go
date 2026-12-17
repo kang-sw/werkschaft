@@ -202,7 +202,7 @@ func sourceCommits(ctx context.Context, src CommitSource, runner wsgit.Runner, r
 }
 
 func (c Commit) raw() rawCommit {
-	return rawCommit{hash: c.Hash, date: c.Date, subject: c.Subject, body: c.Body, paths: c.Paths}
+	return rawCommit{hash: c.Hash, date: c.Date, committerUnix: c.CommitterUnix, subject: c.Subject, body: c.Body, paths: c.Paths}
 }
 
 // Git can select a merge because of a secondary parent even when the

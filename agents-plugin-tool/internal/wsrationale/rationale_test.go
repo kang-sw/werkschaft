@@ -614,18 +614,21 @@ func TestLimitCap(t *testing.T) {
 		}
 		return b.String()
 	}
-	// 50 bullets per commit: the 100-record cap lands exactly on a commit
-	// boundary, so no (date, pointer) group extends the page past it.
+	// Three separate pointer groups share the no-ticket thread. Even a
+	// limit above the maximum must leave all 150 records on one page.
 	commitFixture(t, root, "2026-01-01", map[string]string{"a.txt": "1"}, body("a", 50))
 	commitFixture(t, root, "2026-01-02", map[string]string{"b.txt": "2"}, body("b", 50))
 	commitFixture(t, root, "2026-01-03", map[string]string{"c.txt": "3"}, body("c", 50))
 
 	res := query(t, root, Options{Limit: 500})
-	if got := totalRecords(res); got != 100 {
-		t.Fatalf("limit cap should return 100 records, got %d", got)
+	if len(res.Threads) != 1 || res.Threads[0].Stem != "" || totalRecords(res) != 150 || res.Truncated || len(res.Omitted) != 0 || res.NextBefore != "" {
+		t.Fatalf("single thread: threads=%d records=%d truncated=%t omitted=%v cursor=%q", len(res.Threads), totalRecords(res), res.Truncated, res.Omitted, res.NextBefore)
 	}
-	if !containsOmit(res.Omitted, "50 records past limit") {
-		t.Fatalf("expected exact records-past-limit note, got %v", res.Omitted)
+	var got jsonResult
+	data := FormatJSONBounded(res, CompactByteCeiling-1)
+	if json.Unmarshal([]byte(data), &got) != nil || got.Truncated || got.NextBefore != "" || len(got.Omitted) != 0 ||
+		len(got.Threads) != 1 || got.Threads[0].TotalRecords != 150 || len(got.Threads[0].Records) != 3 {
+		t.Fatalf("quote cap must only affect displayed records: %s", data)
 	}
 	if res.ScannedCommits != 3 {
 		t.Fatalf("scanned commits should be 3, got %d", res.ScannedCommits)
@@ -734,7 +737,7 @@ func TestBoundedFormats(t *testing.T) {
 	large := Result{}
 	for i := 0; i < 120; i++ {
 		// Distinct pointers: each record is its own (date, pointer) unit.
-		large.Threads = append(large.Threads, Thread{Stem: "duplicate", Records: []Record{{Kind: "commit", Hash: fmt.Sprintf("%012d", i), Text: huge}}})
+		large.Threads = append(large.Threads, Thread{Stem: fmt.Sprintf("260101-feat-t%d", i), Records: []Record{{Kind: "commit", Hash: fmt.Sprintf("%012d", i), Text: huge}}})
 	}
 	for _, detail := range []string{DetailCompact, DetailFull} {
 		t.Run(detail, func(t *testing.T) {
@@ -751,10 +754,10 @@ func TestBoundedFormats(t *testing.T) {
 			if 120-kept == 0 {
 				t.Fatal("text budget omitted nothing; want trimming to actually drop records")
 			}
-			if !strings.HasPrefix(lines[len(lines)-1], "omitted:") || !strings.Contains(lines[len(lines)-1], fmt.Sprintf("%d records omitted by byte budget", 120-kept)) {
+			if !strings.HasPrefix(lines[len(lines)-1], "omitted:") || !strings.Contains(lines[len(lines)-1], fmt.Sprintf("%d threads omitted by byte budget", 120-kept)) {
 				t.Fatalf("footer: %s", lines[len(lines)-1])
 			}
-			if want := fmt.Sprintf("next_before: |%012d\n", kept-1); !strings.Contains(text, want) {
+			if want := fmt.Sprintf("next_before: |0|%012d\n", kept-1); !strings.Contains(text, want) {
 				t.Fatalf("text cursor: want %q", want)
 			}
 			data := FormatJSONBounded(large, 32768)
@@ -784,10 +787,10 @@ func TestBoundedFormats(t *testing.T) {
 			if detail == DetailFull && clipped == 0 {
 				t.Fatal("JSON budget kept no clipped record; want the oversized fixture text clipped to the 4096-byte cap with the ellipsis marker")
 			}
-			if !strings.Contains(strings.Join(got.Omitted, ";"), fmt.Sprintf("%d records omitted by byte budget", 120-count)) {
+			if !strings.Contains(strings.Join(got.Omitted, ";"), fmt.Sprintf("%d threads omitted by byte budget", 120-count)) {
 				t.Fatalf("omission count: %v", got.Omitted)
 			}
-			if got.NextBefore != fmt.Sprintf("|%012d", count-1) {
+			if got.NextBefore != fmt.Sprintf("|0|%012d", count-1) {
 				t.Fatalf("JSON cursor: %q", got.NextBefore)
 			}
 			if large.Threads[0].Records[0].Text != huge {
@@ -902,6 +905,8 @@ func formatStreamCommit(hash, date, subject, body string, paths ...string) strin
 	b.WriteString(fieldSep)
 	b.WriteString(date)
 	b.WriteString(fieldSep)
+	b.WriteString("1767225600") // %ct
+	b.WriteString(fieldSep)
 	b.WriteString(subject)
 	b.WriteString(fieldSep)
 	b.WriteString(body)
@@ -914,11 +919,11 @@ func formatStreamCommit(hash, date, subject, body string, paths ...string) strin
 }
 
 type pipeEarlyStopStreamRunner struct {
-	headPayload    string
-	tailPayload    string
-	consumeErr     error
-	tailWriteErr   error
-	tailWriteDone  chan struct{}
+	headPayload   string
+	tailPayload   string
+	consumeErr    error
+	tailWriteErr  error
+	tailWriteDone chan struct{}
 }
 
 func (r *pipeEarlyStopStreamRunner) RunGit(context.Context, string, ...string) ([]byte, error) {
@@ -1258,18 +1263,20 @@ func TestParseCommitStreamReaderBoundariesAndParity(t *testing.T) {
 		}
 		want := []rawCommit{
 			{
-				hash:    "aaaa1111",
-				date:    "2026-01-01",
-				subject: "large commit",
-				body:    largeBody,
-				paths:   []string{"a/large.go", "b/small.go"},
+				hash:          "aaaa1111",
+				date:          "2026-01-01",
+				committerUnix: 1767225600,
+				subject:       "large commit",
+				body:          largeBody,
+				paths:         []string{"a/large.go", "b/small.go"},
 			},
 			{
-				hash:    "bbbb2222",
-				date:    "2026-01-02",
-				subject: "second commit",
-				body:    smallBody,
-				paths:   []string{"c/second.go"},
+				hash:          "bbbb2222",
+				date:          "2026-01-02",
+				committerUnix: 1767225600,
+				subject:       "second commit",
+				body:          smallBody,
+				paths:         []string{"c/second.go"},
 			},
 		}
 		if !reflect.DeepEqual(got, want) {
@@ -1286,9 +1293,9 @@ func TestParseCommitStreamReaderBoundariesAndParity(t *testing.T) {
 		v3 := formatStreamCommit("3333cccc", "2026-01-03", "valid three", "## AI Context\n- three\n", "three.go")
 
 		leadingBlank := recSep + "   \n\t\n"
-		tooFewFields := recSep + "deadbeef" + fieldSep + "2026-01-01" + fieldSep + "missing-body" + bodyEnd + "ignored.go\n"
+		tooFewFields := recSep + "deadbeef" + fieldSep + "2026-01-01" + fieldSep + "1767225600" + fieldSep + "missing-body" + bodyEnd + "ignored.go\n"
 		interleavedBlank := recSep + "\n  \n"
-		emptyHash := recSep + "   " + fieldSep + "2026-01-02" + fieldSep + "empty-hash" + fieldSep + "## AI Context\n- skip\n" + bodyEnd + "skip.go\n"
+		emptyHash := formatStreamCommit("   ", "2026-01-02", "empty-hash", "## AI Context\n- skip\n", "skip.go")
 
 		rawTwo := leadingBlank + v1 + tooFewFields + interleavedBlank + emptyHash + v2 + recSep + "  "
 		wantTwo := parseCommitStream([]byte(rawTwo))

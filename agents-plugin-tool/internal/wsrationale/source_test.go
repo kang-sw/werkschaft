@@ -36,7 +36,7 @@ func gitOutput(t *testing.T, root string, env []string, args ...string) string {
 
 // TestParseCommitLogRoundTrip checks that ParseCommitLog reads the same
 // per-commit fields as the uncached scan's parser for root, merge, empty,
-// and whitespace-heavy commits, plus the committer timestamp and zone.
+// and whitespace-heavy commits, plus the cache-specific committer zone.
 func TestParseCommitLogRoundTrip(t *testing.T) {
 	root := initRepo(t)
 	commitFixture(t, root, "2026-01-01", map[string]string{"a.txt": "1", "dir/b.txt": "2"},
@@ -76,7 +76,8 @@ func TestParseCommitLogRoundTrip(t *testing.T) {
 	meta := strings.Fields(gitOutput(t, root, nil, "log", "--format=%H %ct %ci"))
 	for i, c := range parsed {
 		l := legacy[i]
-		if c.Hash != l.hash || c.Date != l.date || c.Subject != l.subject || c.Body != l.body || !reflect.DeepEqual(c.Paths, l.paths) {
+		if c.Hash != l.hash || c.Date != l.date || c.CommitterUnix != l.committerUnix ||
+			c.Subject != l.subject || c.Body != l.body || !reflect.DeepEqual(c.Paths, l.paths) {
 			t.Fatalf("commit %d differs:\ncache  %+v\nlegacy %+v", i, c, l)
 		}
 		// %ci is "YYYY-MM-DD HH:MM:SS +ZZZZ": five fields per line with %H %ct.
