@@ -21,8 +21,8 @@ const (
 )
 
 type degenerationANSIParser struct {
-	state degenerationANSIState
-	count int
+	state    degenerationANSIState
+	utf8Need uint8
 }
 
 func (p *degenerationANSIParser) feed(b byte) {
@@ -30,102 +30,108 @@ func (p *degenerationANSIParser) feed(b byte) {
 	case degenerationANSINormal:
 		if b == 0x1b {
 			p.state = degenerationANSIEsc
-			p.count = 0
+			p.utf8Need = 0
 		}
 	case degenerationANSIEsc:
+		p.utf8Need = 0
 		switch {
 		case b == '[':
 			p.state = degenerationANSICSI
-			p.count = 0
 		case b == ']':
 			p.state = degenerationANSIOSC
-			p.count = 0
 		case b == 'P' || b == 'X' || b == '^' || b == '_':
 			p.state = degenerationANSIString
-			p.count = 0
 		case b >= 0x20 && b <= 0x2f:
 			p.state = degenerationANSIIntermediate
-			p.count = 0
 		case b == 0x1b:
 			p.state = degenerationANSIEsc
-			p.count = 0
 		default:
 			p.state = degenerationANSINormal
 		}
 	case degenerationANSICSI:
-		p.count++
-		if b == 0x1b {
+		switch {
+		case b == 0x1b:
 			p.state = degenerationANSIEsc
-			p.count = 0
-			return
-		}
-		if p.count > 64 || b < 0x20 || b == 0x7f {
+			p.utf8Need = 0
+		case b >= 0x40 && b <= 0x7e:
 			p.state = degenerationANSINormal
-			return
-		}
-		if b >= 0x40 && b <= 0x7e {
+		case b >= 0x20 && b <= 0x3f:
+			// Parameter and intermediate bytes.
+		default:
 			p.state = degenerationANSINormal
 		}
 	case degenerationANSIOSC:
-		p.count++
-		if b == 0x07 || b == 0x9c {
-			p.state = degenerationANSINormal
-			return
-		}
-		if b == 0x1b {
-			p.state = degenerationANSIOSCEsc
-			return
-		}
-		if p.count > 512 {
-			p.state = degenerationANSINormal
-		}
+		p.feedString(b, true)
 	case degenerationANSIOSCEsc:
-		if b == '\\' {
+		switch b {
+		case '\\':
 			p.state = degenerationANSINormal
-			return
-		}
-		if b == 0x1b {
+			p.utf8Need = 0
+		case 0x1b:
 			p.state = degenerationANSIOSCEsc
-			return
+		default:
+			p.state = degenerationANSIOSC
 		}
-		p.state = degenerationANSIOSC
 	case degenerationANSIString:
-		p.count++
-		if b == 0x9c {
-			p.state = degenerationANSINormal
-			return
-		}
-		if b == 0x1b {
-			p.state = degenerationANSIStringEsc
-			return
-		}
-		if p.count > 512 {
-			p.state = degenerationANSINormal
-		}
+		p.feedString(b, false)
 	case degenerationANSIStringEsc:
-		if b == '\\' {
+		switch b {
+		case '\\':
 			p.state = degenerationANSINormal
-			return
-		}
-		if b == 0x1b {
+			p.utf8Need = 0
+		case 0x1b:
 			p.state = degenerationANSIStringEsc
-			return
+		default:
+			p.state = degenerationANSIString
 		}
-		p.state = degenerationANSIString
 	case degenerationANSIIntermediate:
-		p.count++
-		if b == 0x1b {
+		switch {
+		case b == 0x1b:
 			p.state = degenerationANSIEsc
-			p.count = 0
-			return
-		}
-		if p.count > 8 || b < 0x20 || b == 0x7f {
+			p.utf8Need = 0
+		case b >= 0x30 && b <= 0x7e:
 			p.state = degenerationANSINormal
-			return
-		}
-		if b >= 0x30 && b <= 0x7e {
+		case b >= 0x20 && b <= 0x2f:
+			// Intermediate bytes.
+		default:
 			p.state = degenerationANSINormal
 		}
+	}
+}
+
+func (p *degenerationANSIParser) feedString(b byte, allowBEL bool) {
+	// OSC/DCS payloads may carry UTF-8 text; a 0x9c continuation byte is not ST.
+	if p.utf8Need > 0 {
+		if b >= 0x80 && b <= 0xbf {
+			p.utf8Need--
+			return
+		}
+		p.utf8Need = 0
+	}
+	if b == 0x1b {
+		p.utf8Need = 0
+		if allowBEL {
+			p.state = degenerationANSIOSCEsc
+		} else {
+			p.state = degenerationANSIStringEsc
+		}
+		return
+	}
+	if allowBEL && b == 0x07 {
+		p.state = degenerationANSINormal
+		return
+	}
+	if b == 0x9c {
+		p.state = degenerationANSINormal
+		return
+	}
+	switch {
+	case b >= 0xc2 && b <= 0xdf:
+		p.utf8Need = 1
+	case b >= 0xe0 && b <= 0xef:
+		p.utf8Need = 2
+	case b >= 0xf0 && b <= 0xf4:
+		p.utf8Need = 3
 	}
 }
 
@@ -160,13 +166,7 @@ func (d *degenerationDetector) sanitizedSample() string {
 	if d.total > len(d.ring) {
 		start = d.total - len(d.ring)
 	}
-	var parser degenerationANSIParser
-	if start > 0 && d.leadLen > 0 {
-		lead := d.lead[len(d.lead)-d.leadLen:]
-		for _, b := range lead {
-			parser.feed(b)
-		}
-	}
+	parser := d.evictParser
 	at := func(i int) byte {
 		return d.ring[i&degenerationWindowMask]
 	}
@@ -184,6 +184,7 @@ func (d *degenerationDetector) sanitizedSample() string {
 	n := 0
 	pendingSpace := false
 	replacement := [3]byte{0xef, 0xbf, 0xbd}
+	var runeBuf [4]byte
 	for i := start; i < d.total; {
 		if n == len(out) {
 			break
@@ -203,9 +204,8 @@ func (d *degenerationDetector) sanitizedSample() string {
 			case b < 0x20 || b == 0x7f:
 				// Drop non-whitespace controls.
 			default:
-				var one [1]byte
-				one[0] = b
-				if !degenerationAppendRune(&out, &n, &pendingSpace, one[:], 1) {
+				runeBuf[0] = b
+				if !degenerationAppendRune(&out, &n, &pendingSpace, runeBuf[:], 1) {
 					return string(out[:n])
 				}
 			}
@@ -213,8 +213,7 @@ func (d *degenerationDetector) sanitizedSample() string {
 			continue
 		}
 
-		var tmp [4]byte
-		tmp[0] = b
+		runeBuf[0] = b
 		need := 1
 		switch {
 		case b >= 0xc2 && b <= 0xdf:
@@ -229,9 +228,9 @@ func (d *degenerationDetector) sanitizedSample() string {
 			avail = rem
 		}
 		for j := 1; j < avail; j++ {
-			tmp[j] = at(i + j)
+			runeBuf[j] = at(i + j)
 		}
-		r, size := utf8.DecodeRune(tmp[:avail])
+		r, size := utf8.DecodeRune(runeBuf[:avail])
 		if r == utf8.RuneError && size == 1 {
 			if need > 1 && avail > 1 && avail < need {
 				size = avail
@@ -248,7 +247,7 @@ func (d *degenerationDetector) sanitizedSample() string {
 			}
 		} else if unicode.IsControl(r) {
 			// Drop non-whitespace controls.
-		} else if !degenerationAppendRune(&out, &n, &pendingSpace, tmp[:], size) {
+		} else if !degenerationAppendRune(&out, &n, &pendingSpace, runeBuf[:], size) {
 			return string(out[:n])
 		}
 		i += size

@@ -11,13 +11,18 @@ const (
 	degenerationMaxShortPeriod = 64
 	degenerationMinRepeats     = 32
 	degenerationBrokenTagMin   = 2 * 1024
+	degenerationBrokenTagSpan  = 2 * 1024
+	degenerationBrokenTagCount = 8
 	degenerationNoProgressMax  = 96 * 1024
 	degenerationEntropyMinBits = 2.5
 	degenerationLeadSize       = 64
 	degenerationTagHistory     = 8
-	degenerationLZTableSize    = 1024
+	degenerationLZIndexBits    = 11
+	degenerationLZTableSize    = 1 << degenerationLZIndexBits
 	degenerationLZLongMatch    = 512
 	degenerationLZMediumMatch  = 256
+	degenerationCollapseRatioN = 3
+	degenerationCollapseRatioD = 5
 )
 
 const (
@@ -43,18 +48,21 @@ var degenerationBrokenToolTags = [...]string{
 // and latches until Reset is called.
 type degenerationDetector struct {
 	ring [degenerationWindowSize]byte
-	lead [degenerationLeadSize]byte
 
-	leadLen int
 	total   int
 	tripped bool
+
+	// evictParser holds the ANSI parser state immediately before the retained
+	// ring window. Streaming each evicted byte into it keeps the window start
+	// accurate without copying a lead prefix on every byte.
+	evictParser degenerationANSIParser
 
 	repRun [degenerationMaxShortPeriod + 1]int32
 
 	tagPos  [degenerationTagHistory]int
 	tagNext int
 
-	lzPos [degenerationLZTableSize]int32
+	lzPos [degenerationLZTableSize]uint16
 	lzGen [degenerationLZTableSize]uint16
 	gen   uint16
 }
@@ -69,12 +77,7 @@ func (d *degenerationDetector) Feed(delta string) *degenerationTrip {
 		b := delta[i]
 		idx := d.total & degenerationWindowMask
 		if d.total >= degenerationWindowSize {
-			old := d.ring[idx]
-			copy(d.lead[:], d.lead[1:])
-			d.lead[len(d.lead)-1] = old
-			if d.leadLen < len(d.lead) {
-				d.leadLen++
-			}
+			d.evictParser.feed(d.ring[idx])
 		}
 		d.ring[idx] = b
 		d.total++
@@ -90,7 +93,7 @@ func (d *degenerationDetector) Feed(delta string) *degenerationTrip {
 func (d *degenerationDetector) Reset() {
 	d.total = 0
 	d.tripped = false
-	d.leadLen = 0
+	d.evictParser = degenerationANSIParser{}
 	d.repRun = [degenerationMaxShortPeriod + 1]int32{}
 	d.tagPos = [degenerationTagHistory]int{}
 	d.tagNext = 0
@@ -112,8 +115,8 @@ func (d *degenerationDetector) checkByte(b byte) *degenerationTrip {
 		}
 	}
 
-	tagHit := false
 	if b == '>' {
+		tagHit := false
 		for _, tag := range degenerationBrokenToolTags {
 			if d.hasSuffix(tag) {
 				d.tagPos[d.tagNext] = d.total
@@ -122,16 +125,16 @@ func (d *degenerationDetector) checkByte(b byte) *degenerationTrip {
 				break
 			}
 		}
-	}
-	if d.total >= degenerationBrokenTagMin && (tagHit || d.total == degenerationBrokenTagMin) {
-		recent := 0
-		for _, pos := range d.tagPos {
-			if pos > 0 && d.total-pos <= degenerationWindowSize {
-				recent++
+		if tagHit && d.total >= degenerationBrokenTagMin {
+			recent := 0
+			for _, pos := range d.tagPos {
+				if pos > 0 && d.total-pos <= degenerationBrokenTagSpan {
+					recent++
+				}
 			}
-		}
-		if recent >= 2 {
-			return d.trip(degenerationSignalBrokenToolTag)
+			if recent >= degenerationBrokenTagCount {
+				return d.trip(degenerationSignalBrokenToolTag)
+			}
 		}
 	}
 
@@ -190,6 +193,9 @@ func (d *degenerationDetector) entropyCollapsed() bool {
 	return d.compressionCollapsed(start, n)
 }
 
+// compressionCollapsed reports sustained collapse across the whole entropy
+// window. Requiring a long match together with broad matched coverage rejects
+// one duplicated chunk embedded in unrelated data.
 func (d *degenerationDetector) compressionCollapsed(start, n int) bool {
 	d.gen++
 	if d.gen == 0 {
@@ -205,7 +211,7 @@ func (d *degenerationDetector) compressionCollapsed(start, n int) bool {
 			prev = int(d.lzPos[slot])
 		}
 		d.lzGen[slot] = d.gen
-		d.lzPos[slot] = int32(i)
+		d.lzPos[slot] = uint16(i)
 		if prev >= 0 && prev < i && d.windowEqual(start+prev, start+i, 4) {
 			length := 4
 			for i+length < n && d.ring[(start+prev+length)&degenerationWindowMask] == d.ring[(start+i+length)&degenerationWindowMask] {
@@ -218,17 +224,17 @@ func (d *degenerationDetector) compressionCollapsed(start, n int) bool {
 			for k := 1; k < length && i+k+4 <= n; k++ {
 				s := d.lzSlot(start + i + k)
 				d.lzGen[s] = d.gen
-				d.lzPos[s] = int32(i + k)
+				d.lzPos[s] = uint16(i + k)
 			}
 			i += length
 			continue
 		}
 		i++
 	}
-	if maxMatch >= degenerationLZLongMatch {
-		return true
+	if maxMatch < degenerationLZLongMatch {
+		return false
 	}
-	return maxMatch >= degenerationLZMediumMatch && matched*2 >= n
+	return matched*degenerationCollapseRatioD >= n*degenerationCollapseRatioN
 }
 
 func (d *degenerationDetector) windowEqual(a, b, count int) bool {
@@ -246,5 +252,5 @@ func (d *degenerationDetector) lzSlot(abs int) int {
 	b2 := uint32(d.ring[(abs+2)&degenerationWindowMask])
 	b3 := uint32(d.ring[(abs+3)&degenerationWindowMask])
 	h := (b0 << 24) | (b1 << 16) | (b2 << 8) | b3
-	return int((h * 2654435761) >> 22)
+	return int((h * 2654435761) >> (32 - degenerationLZIndexBits))
 }
