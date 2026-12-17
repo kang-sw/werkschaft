@@ -638,7 +638,7 @@ func TestTopicRailStickyHead(t *testing.T) {
 		`if (shadow) shadow.classList.add("wb-stuck");`,
 		`found.forEach(function (t) { put(stickOf(t), "--wb-rail-top", vals.top); });`,
 		`window.wsLayoutScheduler.cancelOwner(job.owner);`,
-		"clearPanel(panelStuck);\n    if (stuck) stuck.classList.remove(\"wb-stuck\");\n    stuck = null;",
+		"clearPanel(panelStuck);\n    if (stuck) stuck.classList.remove(\"wb-stuck\");\n    stuck = panelStuck = null;",
 		`var OPEN_PANELS = 'details.entry-panel[open]:not([data-max]), div.entry-panel[data-open]:not([data-max]):not(.msg)';`,
 		`function headOf(p) { return p.querySelector(p.tagName === 'DETAILS' ? ':scope > summary' : ':scope > .entry-panel-head'); }`,
 		`if (item.tools) probe.appendChild(item.tools.cloneNode(true));`,
