@@ -131,9 +131,7 @@
     return { bytes: bytes, over: bytes > TEXTREF_MAX_BYTES };
   }
   function textMarkerNums(text) {
-    var out = {}, re = new RegExp(TEXT_MARKER, "g"), m;
-    while ((m = re.exec(String(text || "")))) out[+m[1]] = true;
-    return out;
+    return attachmentMarkerNums(text, TEXT_MARKER);
   }
   function allTextNums() { return textMarkerNums(ctext ? ctext.value : ""); }
   function nextTextNum() {
@@ -155,9 +153,7 @@
   }
   function deleteTextMarkers(n) {
     if (!ctext) return;
-    var re = new RegExp("\\[Text #" + n + "\\] ?", "g"), v = ctext.value, spans = [], m;
-    while ((m = re.exec(v))) spans.push([m.index, m.index + m[0].length]);
-    spans.reverse().forEach(function (sp) { editField(ctext, sp[0], sp[1], ""); });
+    deleteAttachmentMarkers(ctext, "\\[Text #" + n + "\\] ?");
   }
   function dropTextRef(it) {
     var i = textRefs.indexOf(it);
