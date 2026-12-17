@@ -1012,6 +1012,48 @@ func (a *sessionArchive) expireAbsentHotRetiredLead(ctx context.Context, id stri
 	return deleted, false, nil
 }
 
+// singletonRetiredLeadGroup reports whether row and its discovered group form
+// the standalone retired_lead claim handled by the shared quarantine proof.
+func singletonRetiredLeadGroup(row wsmeta.CatalogRow, id, leadID string, group []string) bool {
+	return ValidReplyID(id) && row.ExpiryClass == "retired_lead" &&
+		leadID == id && len(group) == 1 && group[0] == id
+}
+
+// standaloneRetiredLeadMarkGroup requires a completed non-child classification
+// around the singleton retired_lead predicate; ordinary non-child marks never
+// qualify.
+func standaloneRetiredLeadMarkGroup(row wsmeta.CatalogRow, id, leadID string, group []string, isChild, classified bool) bool {
+	return classified && !isChild && singletonRetiredLeadGroup(row, id, leadID, group)
+}
+
+// standaloneRetiredLeadBlocked rechecks the release protections shared by
+// marked key eligibility and recovery for a strictly classified singleton
+// retired_lead: admission/promotion cooldowns, pending intent state, live
+// runner record presence, and relation classification. Quarantine, age,
+// runtime, held and durable evidence is checked by the shared quarantine proof.
+func (a *sessionArchive) standaloneRetiredLeadBlocked(ctx context.Context, id string, row wsmeta.CatalogRow, group []string, leadID string, isChild, classified bool, now time.Time) (bool, error) {
+	if !standaloneRetiredLeadMarkGroup(row, id, leadID, group, isChild, classified) {
+		return true, nil
+	}
+	if a.recentAdmission(id) {
+		return true, nil
+	}
+	if row.PromotedAt > 0 && now.Sub(time.UnixMilli(row.PromotedAt)) < 24*time.Hour {
+		return true, nil
+	}
+	if _, hasIntent, err := a.meta.IntentFor(ctx, id); err != nil {
+		return true, err
+	} else if hasIntent {
+		return true, nil
+	}
+	if a.daemon != nil {
+		if _, ok := a.daemon.agentRecord(id); ok {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // revalidateRetiredLeadReleaseLocked rechecks the singleton retired_lead claim
 // under archive.mu and its lane: recovery/intent state, fresh row, admission,
 // runtime record, and ownership relations. Key absence stays the outside-lock
@@ -1031,24 +1073,12 @@ func (a *sessionArchive) revalidateRetiredLeadReleaseLocked(ctx context.Context,
 	if !ok || row.ExpiryClass != "retired_lead" || (row.Location != wsmeta.ArchiveHot && row.Location != wsmeta.ArchivePendingHot) {
 		return errChildExpiryClaimChanged
 	}
-	if a.recentAdmission(id) {
-		return errChildExpiryClaimChanged
-	}
-	if row.PromotedAt > 0 && now.Sub(time.UnixMilli(row.PromotedAt)) < 24*time.Hour {
-		return errChildExpiryClaimChanged
-	}
-	if _, hasIntent, err := a.meta.IntentFor(ctx, id); err != nil {
-		return err
-	} else if hasIntent {
-		return errChildExpiryClaimChanged
-	}
-	if a.daemon != nil {
-		if _, ok := a.daemon.agentRecord(id); ok {
-			return errChildExpiryClaimChanged
-		}
-	}
 	group, freshLead, isChild, classified := a.childMarkGroup(ctx, id, row)
-	if !classified || isChild || freshLead != p.leadID || len(group) != 1 || group[0] != id {
+	blocked, err := a.standaloneRetiredLeadBlocked(ctx, id, row, group, freshLead, isChild, classified, now)
+	if err != nil {
+		return err
+	}
+	if blocked || freshLead != p.leadID {
 		return errChildExpiryClaimChanged
 	}
 	return nil
@@ -1070,8 +1100,12 @@ func (a *sessionArchive) releaseQuarantinedChildGroup(ctx context.Context, p *ch
 		defer a.mu.Unlock()
 		release := a.lane(p.ids)
 		defer release()
-		if err = a.refreshChildGroupEvidenceLocked(ctx, p); err != nil {
-			return
+		// The retired-lead revalidation recovers intents before refreshing
+		// evidence under this lock; avoid a duplicate fetch before it.
+		if !p.recheckRetiredLead {
+			if err = a.refreshChildGroupEvidenceLocked(ctx, p); err != nil {
+				return
+			}
 		}
 		marks, markErr := a.meta.ExpiryMarked(ctx, p.ids)
 		if markErr != nil {
@@ -1747,11 +1781,22 @@ func (a *sessionArchive) retryChildExpiryMark(ctx context.Context, mark wsmeta.E
 			return
 		}
 		freshGroup, freshLead, isChild, classified := a.childMarkGroup(ctx, mark.ReplyID, row)
-		standaloneLead := row.ExpiryClass == "retired_lead" && leadID == mark.ReplyID && len(groupIDs) == 1 && groupIDs[0] == mark.ReplyID
-		if !classified || freshLead != leadID || !sameReplyIDSet(freshGroup, groupIDs) || isChild == standaloneLead {
+		standaloneLead := standaloneRetiredLeadMarkGroup(row, mark.ReplyID, freshLead, freshGroup, isChild, classified)
+		if !classified || freshLead != leadID || !sameReplyIDSet(freshGroup, groupIDs) || (!isChild && !standaloneLead) {
 			// Stale group membership or ambiguous discovery vetoes the claim.
 			rotate()
 			return
+		}
+		if standaloneLead {
+			blocked, err := a.standaloneRetiredLeadBlocked(ctx, mark.ReplyID, row, freshGroup, freshLead, isChild, classified, now)
+			if err != nil {
+				retErr = err
+				return
+			}
+			if blocked {
+				rotate()
+				return
+			}
 		}
 		p := &childGroupProof{ids: append([]string(nil), groupIDs...), leadID: leadID, rows: rows}
 		if err := a.refreshChildGroupEvidenceLocked(ctx, p); err != nil {
@@ -1990,8 +2035,14 @@ func (a *sessionArchive) childGroupQuarantineReady(ctx context.Context, group []
 			ids: append([]string(nil), group...), leadID: leadID, rows: rows, runtime: runtime,
 			evidence: childExpiryEvidence{absent: absent, keyKnown: true, support: support, supportKnown: true, records: records, durable: durable},
 		}
-		if _, ok := a.childGroupRetryFreshLocked(ctx, p, now, retention); !ok {
+		probes, ok := a.childGroupRetryFreshLocked(ctx, p, now, retention)
+		if !ok {
 			return false
+		}
+		for _, probe := range probes {
+			if probe == nil || !probe() {
+				return false
+			}
 		}
 		for _, id := range group {
 			row := rows[id]
@@ -2010,12 +2061,22 @@ func (a *sessionArchive) childGroupQuarantineReady(ctx context.Context, group []
 
 func (a *sessionArchive) childKVGroupMarkedAllowed(ctx context.Context, id string, row wsmeta.CatalogRow, now time.Time, retention time.Duration) bool {
 	group, leadID, isChild, classified := a.childMarkGroup(ctx, id, row)
-	if !classified || !isChild || len(group) == 0 {
+	if !classified || len(group) == 0 {
+		return false
+	}
+	standaloneLead := standaloneRetiredLeadMarkGroup(row, id, leadID, group, isChild, classified)
+	if !isChild && !standaloneLead {
 		return false
 	}
 	rows, err := a.meta.CatalogGet(ctx, group)
 	if err != nil || len(rows) != len(group) {
 		return false
+	}
+	if standaloneLead {
+		blocked, err := a.standaloneRetiredLeadBlocked(ctx, id, rows[id], group, leadID, isChild, classified, now)
+		if err != nil || blocked {
+			return false
+		}
 	}
 	return a.childGroupQuarantineReady(ctx, group, leadID, rows, now, retention)
 }
