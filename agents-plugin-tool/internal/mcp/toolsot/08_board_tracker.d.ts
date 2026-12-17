@@ -140,6 +140,7 @@ declare namespace ws {
      * Terminal results map each key to completed, noop, failed or partial. Completed requires a confirmed write. Noop means no change was needed. Inspect per-key errors and committed item, panel and entry IDs before retrying partial work. Interrupted turns or invalid reports can retain committed IDs.
      * @wireDesc Opted-in hosted leads only. Delegate board changes to a persistent executor. Busy requests fail without queuing. Match results by request_id and intent key. Check errors and committed IDs before retrying partial work.
      * @returnsGo mcp.boardExecuteResult
+     * @catalogReturn auto
      * @tier 1
      * @brief Delegate keyed board changes and receive committed IDs per intent.
      */

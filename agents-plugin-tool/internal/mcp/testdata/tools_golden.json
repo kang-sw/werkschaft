@@ -4584,7 +4584,7 @@
     "name": "session.list_user_commands"
   },
   {
-    "description": "Show a short floating speech quip on the Werkschaft companion stage.",
+    "description": "Requires a companion host. Available to unmarked leads and to companion-body leads in laptop posture. Displays a floating speech bubble on the Werkschaft companion stage.",
     "inputSchema": {
       "properties": {
         "session_key": {
@@ -4608,7 +4608,7 @@
     "name": "companion.speak"
   },
   {
-    "description": "Set the companion facial expression (idle, idle_doze, focused, half_lid, cry, happy, wink, merong, annoyed).",
+    "description": "Requires a companion host. Available to unmarked leads and to companion-body leads in laptop posture. Choose idle, idle_doze, focused, half_lid, cry, happy, wink, merong or annoyed.",
     "inputSchema": {
       "properties": {
         "expression": {
@@ -4632,7 +4632,7 @@
     "name": "companion.face"
   },
   {
-    "description": "Trigger a companion gesture and optional prop (e.g. wave, point, headrub, coffee, knock_startle, annoyed_tap, wakeup_jolt, phone_buzz, phone_pickup, phone_typing, phone_putdown, phone_merong_facedown).",
+    "description": "Requires a companion host. Available to unmarked leads and to companion-body leads in laptop posture. Gestures include wave, point, headrub, coffee, knock_startle, annoyed_tap, wakeup_jolt, phone_buzz, phone_pickup, phone_typing, phone_putdown and phone_merong_facedown.",
     "inputSchema": {
       "properties": {
         "gesture": {
@@ -4660,7 +4660,7 @@
     "name": "companion.motion"
   },
   {
-    "description": "[Deprecated T0 alias] Companion Messenger now connects directly to Brain and VRM phone motion is driven by client reflex and Puppeteer; returns a structured deprecation notice without acquiring a lease.",
+    "description": "Deprecated T0 alias for companion-body leads in either posture. Returns only a JSON notice. Companion Messenger connects directly to Brain. Client reflex and Puppeteer drive VRM motion. This call acquires no phone lease.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -4677,7 +4677,7 @@
     "name": "companion.phone_pickup"
   },
   {
-    "description": "[Deprecated T0 alias] Companion Messenger now connects directly to Brain; returns a structured deprecation notice without blocking on phone posture.",
+    "description": "Deprecated T0 alias for companion-body leads in either posture. Returns only a JSON notice. Companion Messenger connects directly to Brain. This call never waits for phone posture.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -4694,7 +4694,7 @@
     "name": "companion.phone_read"
   },
   {
-    "description": "[Deprecated T0 alias] Companion Messenger now connects directly to Brain; returns a structured deprecation notice without writing to the legacy phone store.",
+    "description": "Deprecated T0 alias for companion-body leads in either posture. Returns only a JSON notice. Companion Messenger connects directly to Brain. This call leaves the legacy phone store untouched.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -4722,7 +4722,7 @@
     "name": "companion.phone_send"
   },
   {
-    "description": "[Deprecated T0 alias] VRM phone putdown is now driven automatically by client reflex and Puppeteer; returns a structured deprecation notice without blocking on leases.",
+    "description": "Deprecated T0 alias for companion-body leads in either posture. Returns only a JSON notice. Client reflex and Puppeteer handle VRM putdown automatically. This call never waits for a lease.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -4730,7 +4730,7 @@
           "type": "string"
         },
         "next": {
-          "description": "Legacy next state: \"ambient\" or \"work\".",
+          "description": "Legacy next state (ignored).",
           "enum": [
             "ambient",
             "work"
@@ -4742,7 +4742,7 @@
           "type": "string"
         },
         "style": {
-          "description": "Legacy putdown style: \"normal\" or \"facedown_merong\".",
+          "description": "Legacy putdown style (ignored).",
           "enum": [
             "normal",
             "facedown_merong"
@@ -4755,7 +4755,7 @@
     "name": "companion.phone_putdown"
   },
   {
-    "description": "[Deprecated T0 alias] Companion Messenger now runs directly on the Mobile Full Lead (Brain) without a Body-to-Brain FIFO; returns a structured deprecation notice.",
+    "description": "Deprecated T0 alias for companion-body leads in either posture. Returns only a JSON notice. Companion Messenger connects directly to the Mobile Full Lead (Brain) without a Body-to-Brain FIFO.",
     "inputSchema": {
       "properties": {
         "brief": {
@@ -4779,15 +4779,15 @@
     "name": "companion.delegate_work"
   },
   {
-    "description": "Broadcast a companion visual/speech beat and wait interruptibly for delay_ms (default 3000 ms, clamped to 1500–6000 ms), waking immediately on an incoming user message, glass knock, or shutdown. Allowed at both phone and laptop posture for companion-body.",
+    "description": "A companion-body lead with an act host can broadcast visuals or speech in phone or laptop posture. Limit 12 calls per turn. A user message, glass knock or shutdown interrupts the wait immediately.",
     "inputSchema": {
       "properties": {
         "delay_ms": {
-          "description": "Optional pacing wait in milliseconds (omitted defaults to 3000 ms; provided values clamp to 1500–6000 ms).",
+          "description": "Wait in ms. Defaults to 3000. Clamped to 1500-6000.",
           "type": "integer"
         },
         "expression": {
-          "description": "Optional facial expression ID (e.g. idle, focused, happy, wink, merong, annoyed, cry).",
+          "description": "Expression ID (e.g. idle, focused, happy, wink, merong, annoyed, cry).",
           "type": "string"
         },
         "format": {
@@ -4795,19 +4795,19 @@
           "type": "string"
         },
         "fx": {
-          "description": "Optional visual effect badge ID (e.g. sparkle, sweat, question, exclamation).",
+          "description": "Effect badge ID (e.g. sparkle, sweat, question, exclamation).",
           "type": "string"
         },
         "gesture": {
-          "description": "Optional gesture ID (e.g. wave, point, headrub, coffee, knock_startle, phone_typing) or an action key from the ACTIONS block.",
+          "description": "Gesture ID (e.g. wave, point, headrub, coffee, knock_startle, phone_typing) or an action key from the ACTIONS block.",
           "type": "string"
         },
         "prop": {
-          "description": "Optional prop ID (e.g. smartphone, drone, coffee, mail).",
+          "description": "Prop ID (e.g. smartphone, drone, coffee, mail).",
           "type": "string"
         },
         "quip": {
-          "description": "Optional alias for speech.",
+          "description": "Fallback if speech is blank.",
           "type": "string"
         },
         "session_key": {
@@ -4815,7 +4815,7 @@
           "type": "string"
         },
         "speech": {
-          "description": "Optional short floating speech/quip bubble text (clamped to 140 runes).",
+          "description": "Floating bubble text, clamped to 140 runes.",
           "type": "string"
         }
       },
@@ -4824,7 +4824,7 @@
     "name": "companion.act"
   },
   {
-    "description": "Append a portable personal/rapport memory to the active Soul's per-machine JSONL shard after deterministic 2-layer secret/PII scrubbing (secrets rejected; paths/emails/URLs held in Settings approval queue; ticket stems/project names downgraded to Local Episodes). Never accesses ws/note.*.",
+    "description": "Requires a companion-work lead and a memory host. Append to the active Soul's per-machine JSONL shard after deterministic two-layer privacy screening. The scrubber rejects secrets, holds paths, emails and URLs for owner approval in Settings, and routes ticket stems and project names to Local Episodes. Never accesses ws/note.*.",
     "inputSchema": {
       "properties": {
         "content": {
@@ -4836,7 +4836,7 @@
           "type": "string"
         },
         "kind": {
-          "description": "Optional category (e.g. preference, rapport, milestone, trait, note). Defaults to note.",
+          "description": "Free-form category, e.g. preference, rapport, milestone or trait. Blank defaults to note.",
           "type": "string"
         },
         "project_key": {
@@ -4863,7 +4863,7 @@
     "name": "companion.remember_soul"
   },
   {
-    "description": "Record a machine-local project episode in SQLite FTS5 (never synced to Portable Soul and never accesses ws/note.*).",
+    "description": "Requires a companion-work lead and a memory host. Stores the episode in machine-local SQLite FTS5. Never syncs to Portable Soul or accesses ws/note.*.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -4898,7 +4898,7 @@
     "name": "companion.remember_episode"
   },
   {
-    "description": "Search Portable Soul shards (daemon RAM hot cache) and/or machine-local episodes (SQLite FTS5). Never accesses ws/note.*.",
+    "description": "Requires a companion-work lead and a memory host. Searches Portable Soul shards in the daemon RAM cache, local episodes in SQLite FTS5 or both. Never accesses ws/note.*.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -4918,7 +4918,7 @@
           "type": "string"
         },
         "scope": {
-          "description": "Memory layer scope: \"all\" (default), \"soul\" (Portable Soul RAM cache), or \"episodes\" (Local Episodes FTS5).",
+          "description": "Defaults to both layers.",
           "enum": [
             "all",
             "soul",
@@ -4936,7 +4936,7 @@
     "name": "companion.recall_memory"
   },
   {
-    "description": "List all machine-global Dashboard Memos shared across every workspace and shown in Dashboard Memo.",
+    "description": "Requires a companion-work lead and a memo host. Dashboard Memo displays the same machine-wide list in every workspace.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -4953,7 +4953,7 @@
     "name": "memo.list"
   },
   {
-    "description": "Add a machine-global Dashboard Memo (max 8000 UTF-8 bytes after trimming) and broadcast live to open dashboard tabs.",
+    "description": "Requires a companion-work lead and a memo host. Creates a memo shared across all workspaces and broadcasts it live to open dashboard tabs.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -4977,7 +4977,7 @@
     "name": "memo.add"
   },
   {
-    "description": "Edit an existing machine-global Dashboard Memo by id (max 8000 UTF-8 bytes after trimming) and broadcast live to open dashboard tabs.",
+    "description": "Requires a companion-work lead and a memo host. Replaces the memo across all workspaces and broadcasts the change live to open dashboard tabs.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -5006,7 +5006,7 @@
     "name": "memo.edit"
   },
   {
-    "description": "Delete a machine-global Dashboard Memo by id and broadcast live to open dashboard tabs.",
+    "description": "Requires a companion-work lead and a memo host. Removes the memo across all workspaces and broadcasts the deletion live to open dashboard tabs.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -5536,11 +5536,10 @@
     "name": "daemon.monitor"
   },
   {
-    "description": "List dashboard sessions (metadata only, no message bodies). Defaults to the caller's workspace (companion-work: all). Rows show hosted, board/open-ask/focus flags, and, if active and hosted, a mailbox address (id:reply-id) for mailbox.send.",
+    "description": "Hosted leads need a history host and history opt-in. Open top-level companion-work guests can read listed sessions without opting in. Metadata only. Rows show hosted, board, open asks and focus flags, plus mailbox.send addresses (id:reply-id) for active hosted sessions.",
     "inputSchema": {
       "properties": {
         "format": {
-          "description": "\"json\" for structured output.",
           "type": "string"
         },
         "include_children": {
@@ -5560,7 +5559,6 @@
           "type": "string"
         },
         "session_key": {
-          "description": "Your ws session key.",
           "type": "string"
         },
         "since": {
@@ -5568,7 +5566,7 @@
           "type": "string"
         },
         "status": {
-          "description": "Status filter (default \"all\").",
+          "description": "Defaults to \"all\".",
           "enum": [
             "active",
             "archived",
@@ -5582,7 +5580,7 @@
           "type": "string"
         },
         "workspace": {
-          "description": "Workspace path, or \"all\" (default: current).",
+          "description": "Workspace path or \"all\". Defaults to current, or \"all\" for companion-work.",
           "type": "string"
         }
       },
@@ -5591,15 +5589,13 @@
     "name": "conv.sessions"
   },
   {
-    "description": "FTS5 search of conversation display rings. Defaults to the caller's workspace (companion-work: all); workspace \"all\" searches every one.",
+    "description": "Hosted leads need a history host and history opt-in. Open top-level companion-work guests can read listed sessions without opting in. Search conversation display rings across workspaces with workspace=\"all\".",
     "inputSchema": {
       "properties": {
         "format": {
-          "description": "\"json\" for structured output.",
           "type": "string"
         },
         "kinds": {
-          "description": "Entry kinds (user, reply, mail, tools, command, ...).",
           "items": {
             "type": "string"
           },
@@ -5618,27 +5614,25 @@
           "type": "string"
         },
         "query": {
-          "description": "Words or quoted phrases (required).",
+          "description": "Words or quoted phrases.",
           "type": "string"
         },
         "session_id": {
-          "description": "Restrict the search to one session reply-id.",
           "type": "string"
         },
         "session_key": {
-          "description": "Your ws session key.",
           "type": "string"
         },
         "since": {
-          "description": "Inclusive lower time bound (RFC3339 or YYYY-MM-DD UTC).",
+          "description": "Inclusive start (RFC3339 or YYYY-MM-DD UTC).",
           "type": "string"
         },
         "snippet_chars": {
-          "description": "Snippet chars per hit. Default 200; max 500.",
+          "description": "Characters per hit. Default 200, max 500.",
           "type": "integer"
         },
         "status": {
-          "description": "Status filter (default \"all\").",
+          "description": "Defaults to \"all\".",
           "enum": [
             "active",
             "archived",
@@ -5648,11 +5642,11 @@
           "type": "string"
         },
         "until": {
-          "description": "Inclusive upper time bound (RFC3339 or YYYY-MM-DD UTC).",
+          "description": "Inclusive end (RFC3339 or YYYY-MM-DD UTC).",
           "type": "string"
         },
         "workspace": {
-          "description": "Workspace path or \"all\" (default: current).",
+          "description": "Workspace path or \"all\". Defaults to current, or \"all\" for companion-work.",
           "type": "string"
         }
       },
@@ -5664,19 +5658,18 @@
     "name": "conv.search"
   },
   {
-    "description": "Compact chronological index of one session's conversation ring entries (entry_id, timestamp, kind, preview, byte size, truncated flag) without full message bodies.",
+    "description": "Hosted leads need a history host and history opt-in. Open top-level companion-work and mini-assistant guests can read listed sessions without opting in. Mini-assistants can only use conv.history, conv.read, conv.board and conv.workspace in this group. Returns chronological entry IDs, timestamps, kinds, previews, byte sizes and truncation flags without full bodies.",
     "inputSchema": {
       "properties": {
         "after": {
-          "description": "Cursor: entries strictly after this entry_id.",
+          "description": "Strictly after this entry_id.",
           "type": "string"
         },
         "before": {
-          "description": "Cursor: entries strictly before this entry_id.",
+          "description": "Strictly before this entry_id.",
           "type": "string"
         },
         "format": {
-          "description": "\"json\" for structured output.",
           "type": "string"
         },
         "kinds": {
@@ -5691,15 +5684,14 @@
           "type": "integer"
         },
         "session_id": {
-          "description": "Target session reply-id (required).",
+          "description": "Target session reply-id.",
           "type": "string"
         },
         "session_key": {
-          "description": "Your ws session key.",
           "type": "string"
         },
         "since": {
-          "description": "Inclusive lower time bound (RFC3339 or YYYY-MM-DD UTC).",
+          "description": "Inclusive start (RFC3339 or YYYY-MM-DD UTC).",
           "type": "string"
         },
         "snippet_chars": {
@@ -5707,7 +5699,7 @@
           "type": "integer"
         },
         "until": {
-          "description": "Inclusive upper time bound (RFC3339 or YYYY-MM-DD UTC).",
+          "description": "Inclusive end (RFC3339 or YYYY-MM-DD UTC).",
           "type": "string"
         }
       },
@@ -5719,15 +5711,15 @@
     "name": "conv.history"
   },
   {
-    "description": "Read one ring entry's display text (entry_id, paged by byte_offset/max_bytes) or a window around around_entry_id; ids accept a unique prefix. Prose is verbatim; companion-work omits tool output and mail bodies by default.",
+    "description": "Hosted leads need a history host and history opt-in. Open top-level companion-work and mini-assistant guests can read listed sessions without opting in. Use entry_id for byte paging or around_entry_id for a window. Prose is verbatim. Entry IDs accept unique prefixes.",
     "inputSchema": {
       "properties": {
         "around_entry_id": {
-          "description": "Center entry of a window read; excludes entry_id.",
+          "description": "Window center. Excludes entry_id.",
           "type": "string"
         },
         "byte_offset": {
-          "description": "Byte offset when paging one entry_id read (default 0).",
+          "description": "Start byte for entry_id. Default 0.",
           "type": "integer"
         },
         "context_after": {
@@ -5739,19 +5731,18 @@
           "type": "integer"
         },
         "entry_id": {
-          "description": "Entry to read; excludes around_entry_id.",
+          "description": "Single entry. Excludes around_entry_id.",
           "type": "string"
         },
         "format": {
-          "description": "\"json\" for structured output.",
           "type": "string"
         },
         "include_mail_content": {
-          "description": "Keep mail and wake bodies (companion default false).",
+          "description": "Keep mail and wake bodies. Guest default false.",
           "type": "boolean"
         },
         "include_tool_output": {
-          "description": "Keep tool arguments whole and command output (companion default false).",
+          "description": "Keep full tool arguments and command output. Guest default false.",
           "type": "boolean"
         },
         "max_bytes": {
@@ -5759,11 +5750,10 @@
           "type": "integer"
         },
         "session_id": {
-          "description": "Target session reply-id (required).",
+          "description": "Target session reply-id.",
           "type": "string"
         },
         "session_key": {
-          "description": "Your ws session key.",
           "type": "string"
         }
       },
@@ -5775,7 +5765,7 @@
     "name": "conv.read"
   },
   {
-    "description": "Highlight a session in the dashboard rail (with an optional message entry jump badge) and optionally revive an archived or non-pruned closed top-level lead session.",
+    "description": "Requires a hosted lead and a history host. History opt-in applies even to companion-work. Highlight a session in the dashboard rail with an optional message jump badge. Revival is limited to archived or non-pruned closed top-level leads.",
     "inputSchema": {
       "properties": {
         "entry_id": {
@@ -5799,7 +5789,7 @@
           "type": "boolean"
         },
         "session_id": {
-          "description": "Target session reply-id (required).",
+          "description": "Target session reply-id.",
           "type": "string"
         },
         "session_key": {
@@ -5815,7 +5805,7 @@
     "name": "conv.reveal"
   },
   {
-    "description": "Read-only peek at a listed session's whiteboard by reply-id (session_id from conv.sessions): topics, panels, log, and open asks. Never writes or answers on it; reach the session with mailbox.send.",
+    "description": "Only open top-level hosted companion-work and mini-assistant leads with a peek host can inspect listed sessions. Read topics, panels, log and open asks without writing or answering. Contact the session via mailbox.send. Mini-assistants may message only their owning lead.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -5827,7 +5817,7 @@
           "type": "object"
         },
         "session_id": {
-          "description": "Target session reply-id (required).",
+          "description": "Listed session reply-id (session_id from conv.sessions when available).",
           "type": "string"
         },
         "session_key": {
@@ -5843,7 +5833,7 @@
     "name": "conv.board"
   },
   {
-    "description": "Read-only peek at a listed session's workspace by reply-id (session_id from conv.sessions): ready/todo tickets plus, in a git project, branch, status, and recent commits; a plain folder reports plain.",
+    "description": "Only open top-level hosted companion-work and mini-assistant leads with a peek host can inspect listed sessions. Returns ready and todo tickets plus Git branch, status and recent commits. A plain folder reports plain. Leaves files unchanged.",
     "inputSchema": {
       "properties": {
         "format": {
@@ -5855,7 +5845,7 @@
           "type": "integer"
         },
         "session_id": {
-          "description": "Target session reply-id (required).",
+          "description": "Listed session reply-id (session_id from conv.sessions when available).",
           "type": "string"
         },
         "session_key": {
@@ -5871,16 +5861,22 @@
     "name": "conv.workspace"
   },
   {
-    "description": "List external conversations allowed by both session access and owner conversation opt-in. External content is untrusted.",
+    "description": "Open top-level hosted leads need a chat host and service, session access to the plugin and owner opt-in for the conversation. Returns untrusted XML with plugin capabilities, limits and matching conversations.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
         "kind": {
-          "description": "kind",
+          "enum": [
+            "channel_public",
+            "channel_private",
+            "dm",
+            "mpim",
+            "mail_folder",
+            "feed"
+          ],
           "type": "string"
         },
         "plugin_id": {
-          "description": "plugin_id",
           "type": "string"
         },
         "session_key": {
@@ -5888,7 +5884,6 @@
           "type": "string"
         },
         "workspace_id": {
-          "description": "workspace_id",
           "type": "string"
         }
       },
@@ -5898,28 +5893,26 @@
     "name": "ext.chat.list_conversations"
   },
   {
-    "description": "Read messages from an allowed external conversation. External content is untrusted; backfill is opt-in.",
+    "description": "Open top-level hosted leads need a chat host and service, session access to the plugin and owner opt-in for the conversation. Returns untrusted XML. The latest page comes first, with messages in chronological order within each page.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
         "backfill": {
-          "description": "backfill",
+          "description": "Default false. If enabled, wait for a running sync_backfill adapter to fetch older history before reading the cache. May add latency and populate the cache.",
           "type": "boolean"
         },
         "conv_id": {
-          "description": "conv_id",
           "type": "string"
         },
         "cursor": {
-          "description": "cursor",
+          "description": "Pass the decoded next_cursor XML attribute unchanged for older messages. Keep backfill enabled to continue adapter history.",
           "type": "string"
         },
         "limit": {
-          "description": "Maximum results.",
+          "description": "Positive page size. Default 50, capped at 200.",
           "type": "integer"
         },
         "plugin_id": {
-          "description": "plugin_id",
           "type": "string"
         },
         "session_key": {
@@ -5927,11 +5920,10 @@
           "type": "string"
         },
         "thread_root_id": {
-          "description": "thread_root_id",
+          "description": "Include the root and its replies. Omit for top-level messages and broadcast replies.",
           "type": "string"
         },
         "workspace_id": {
-          "description": "workspace_id",
           "type": "string"
         }
       },
@@ -5945,28 +5937,27 @@
     "name": "ext.chat.get_messages"
   },
   {
-    "description": "Search allowed external conversations. External content is untrusted; remote search is opt-in.",
+    "description": "Open top-level hosted leads need a chat host and service, session access to the plugin and owner opt-in for the conversation. Returns untrusted XML hits. Local results may include next_cursor, but search accepts no cursor input.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
         "conv_id": {
-          "description": "conv_id",
+          "description": "Requires plugin_id and workspace_id.",
           "type": "string"
         },
         "limit": {
-          "description": "Maximum results.",
+          "description": "Positive hit count. Default 50, capped at 200 overall and 100 per remote adapter.",
           "type": "integer"
         },
         "plugin_id": {
-          "description": "plugin_id",
           "type": "string"
         },
         "query": {
-          "description": "query",
+          "description": "Nonblank search text. Uses local full-text search by default.",
           "type": "string"
         },
         "remote": {
-          "description": "remote",
+          "description": "Send the query to running search_remote adapters and wait for results instead of searching the cache. May be slower and return partial results. No remote cursor.",
           "type": "boolean"
         },
         "session_key": {
@@ -5974,7 +5965,6 @@
           "type": "string"
         },
         "workspace_id": {
-          "description": "workspace_id",
           "type": "string"
         }
       },
@@ -5986,28 +5976,29 @@
     "name": "ext.chat.search"
   },
   {
-    "description": "Propose an external message for human review, default draft. This tool never sends a message.",
+    "description": "Open top-level hosted leads need a chat host and service, session access to the plugin, a running adapter and owner opt-in for the conversation. Saves a draft or approval request without sending.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
         "conv_id": {
-          "description": "conv_id",
           "type": "string"
         },
         "mentions": {
+          "description": "User references requiring adapter mentions support.",
           "items": {
             "additionalProperties": false,
+            "description": "One mentioned user.",
             "properties": {
               "display_name": {
-                "description": "Display name.",
+                "description": "Optional user label.",
                 "type": "string"
               },
               "ext_user_id": {
-                "description": "External user ID.",
+                "description": "Nonblank external user ID.",
                 "type": "string"
               },
               "offset": {
-                "description": "Text offset.",
+                "description": "Nonnegative integer stored and passed through. Text unit unspecified.",
                 "type": "integer"
               }
             },
@@ -6019,7 +6010,7 @@
           "type": "array"
         },
         "mode": {
-          "description": "Human review mode (default draft).",
+          "description": "Default draft. Approval must be enabled for this conversation.",
           "enum": [
             "draft",
             "approval"
@@ -6027,31 +6018,25 @@
           "type": "string"
         },
         "plugin_id": {
-          "description": "plugin_id",
           "type": "string"
         },
         "reply_to_ext_msg_id": {
-          "description": "reply_to_ext_msg_id",
           "type": "string"
         },
         "session_key": {
-          "description": "Your ws session key.",
           "type": "string"
         },
         "text_md": {
-          "description": "text_md",
           "type": "string"
         },
         "thread_broadcast": {
-          "description": "thread_broadcast",
+          "description": "Broadcast to the main conversation. Requires thread_root_id and adapter support.",
           "type": "boolean"
         },
         "thread_root_id": {
-          "description": "thread_root_id",
           "type": "string"
         },
         "workspace_id": {
-          "description": "workspace_id",
           "type": "string"
         }
       },
@@ -6066,24 +6051,23 @@
     "name": "ext.chat.propose_message"
   },
   {
-    "description": "Propose an external reaction for human review, default draft. This tool never executes a reaction.",
+    "description": "Open top-level hosted leads need a chat host and service, session access to the plugin, a running adapter and owner opt-in for the conversation. Saves a reaction for human review without applying it.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
         "conv_id": {
-          "description": "conv_id",
           "type": "string"
         },
         "emoji": {
-          "description": "emoji",
+          "description": "Use a reaction supported by the adapter.",
           "type": "string"
         },
         "ext_msg_id": {
-          "description": "ext_msg_id",
+          "description": "Committed target message ID. Pending IDs are invalid.",
           "type": "string"
         },
         "mode": {
-          "description": "Human review mode (default draft).",
+          "description": "Default draft. Approval must be enabled for this conversation.",
           "enum": [
             "draft",
             "approval"
@@ -6091,7 +6075,6 @@
           "type": "string"
         },
         "plugin_id": {
-          "description": "plugin_id",
           "type": "string"
         },
         "session_key": {
@@ -6099,7 +6082,6 @@
           "type": "string"
         },
         "workspace_id": {
-          "description": "workspace_id",
           "type": "string"
         }
       },
@@ -6476,19 +6458,17 @@
     "name": "computer_use"
   },
   {
-    "description": "Search your own retained history across compactions (audit events and conversation ring), or an owned descendant's via target. Each snippet is at most 1 KiB. One call scans at most 64 MiB of audit history, then sets scan_capped; next_cursor continues. Hits carry source and id for transcript.read.",
+    "description": "Hosted leads and workers with a transcript host can search retained audit and ring history without history opt-in. Use next_cursor to continue after the 64 MiB audit scan cap. See ws/doc for hit details.",
     "inputSchema": {
       "properties": {
         "cursor": {
-          "description": "next_cursor of the previous call.",
+          "description": "Pass the previous next_cursor.",
           "type": "string"
         },
         "format": {
-          "description": "\"json\" for structured output.",
           "type": "string"
         },
         "kinds": {
-          "description": "Event kinds, e.g. user, tool_result.",
           "items": {
             "type": "string"
           },
@@ -6515,7 +6495,6 @@
           "type": "string"
         },
         "session_key": {
-          "description": "Your ws session key.",
           "type": "string"
         },
         "since": {
@@ -6534,7 +6513,7 @@
           "type": "array"
         },
         "target": {
-          "description": "Owned descendant's session key or id:\u003creply-id\u003e; default you.",
+          "description": "Defaults to you. For owned descendants use a session key or id:\u003creply-id\u003e.",
           "type": "string"
         },
         "until": {
@@ -6550,7 +6529,7 @@
     "name": "transcript.search"
   },
   {
-    "description": "Read verbatim records of your own retained history from one source, or an owned descendant's via target. With id: that record plus before/after neighbours (each max 20). Without id: forward pages from the oldest retained record (limit default 20, max 100). max_bytes default 64 KiB, max 1 MiB; a longer record continues via next_cursor. history_evicted: the id or span is older than retained history.",
+    "description": "Requires a hosted lead or worker with a transcript host. No conv_history_access opt-in needed. Read one record with neighbors or page forward from the oldest retained record without id. Long records continue via next_cursor. history_evicted means the requested ID or span predates retained history.",
     "inputSchema": {
       "properties": {
         "after": {
@@ -6562,11 +6541,10 @@
           "type": "integer"
         },
         "cursor": {
-          "description": "next_cursor of the previous call.",
+          "description": "Pass the previous next_cursor.",
           "type": "string"
         },
         "format": {
-          "description": "\"json\" for structured output.",
           "type": "string"
         },
         "id": {
@@ -6582,7 +6560,6 @@
           "type": "integer"
         },
         "session_key": {
-          "description": "Your ws session key.",
           "type": "string"
         },
         "source": {
@@ -6594,7 +6571,7 @@
           "type": "string"
         },
         "target": {
-          "description": "Owned descendant's session key or id:\u003creply-id\u003e; default you.",
+          "description": "Defaults to you. For owned descendants use a session key or id:\u003creply-id\u003e.",
           "type": "string"
         }
       },

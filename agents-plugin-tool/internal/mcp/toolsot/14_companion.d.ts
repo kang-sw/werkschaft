@@ -2,9 +2,9 @@
 declare namespace ws {
   namespace companion {
     /**
-     * Show a short floating speech quip on the Werkschaft companion stage.
+     * Requires a companion host. Available to unmarked leads and to companion-body leads in laptop posture. Displays a floating speech bubble on the Werkschaft companion stage.
      * @tier 2
-     * @brief Show a short floating speech quip on the Werkschaft companion stage.
+     * @brief Show a short floating quip on the Werkschaft companion stage.
      */
     function speak(args: {
       /**
@@ -26,9 +26,9 @@ declare namespace ws {
 declare namespace ws {
   namespace companion {
     /**
-     * Set the companion facial expression (idle, idle_doze, focused, half_lid, cry, happy, wink, merong, annoyed).
+     * Requires a companion host. Available to unmarked leads and to companion-body leads in laptop posture. Choose idle, idle_doze, focused, half_lid, cry, happy, wink, merong or annoyed.
      * @tier 2
-     * @brief Set the companion facial expression; ws/doc lists expression ids.
+     * @brief Set the companion facial expression. See ws/doc for expression IDs.
      */
     function face(args: {
       /**
@@ -50,9 +50,9 @@ declare namespace ws {
 declare namespace ws {
   namespace companion {
     /**
-     * Trigger a companion gesture and optional prop (e.g. wave, point, headrub, coffee, knock_startle, annoyed_tap, wakeup_jolt, phone_buzz, phone_pickup, phone_typing, phone_putdown, phone_merong_facedown).
+     * Requires a companion host. Available to unmarked leads and to companion-body leads in laptop posture. Gestures include wave, point, headrub, coffee, knock_startle, annoyed_tap, wakeup_jolt, phone_buzz, phone_pickup, phone_typing, phone_putdown and phone_merong_facedown.
      * @tier 2
-     * @brief Trigger a companion gesture with optional prop and duration; actions depend on the active rig.
+     * @brief Trigger a rig-specific gesture with an optional prop and duration.
      */
     function motion(args: {
       /**
@@ -78,10 +78,10 @@ declare namespace ws {
 declare namespace ws {
   namespace companion {
     /**
-     * [Deprecated T0 alias] Companion Messenger now connects directly to Brain and VRM phone motion is driven by client reflex and Puppeteer; returns a structured deprecation notice without acquiring a lease.
+     * Deprecated T0 alias for companion-body leads in either posture. Returns only a JSON notice. Companion Messenger connects directly to Brain. Client reflex and Puppeteer drive VRM motion. This call acquires no phone lease.
      * @returnsGo mcp.companionDeprecatedAliasResult
      * @tier 2
-     * @brief Deprecated phone alias: returns a deprecation notice. Messenger and the companion client now drive phone interactions.
+     * @brief Deprecated. Phone pickup is automatic. This call acquires no lease.
      */
     function phone_pickup(args: {
       /**
@@ -99,10 +99,10 @@ declare namespace ws {
 declare namespace ws {
   namespace companion {
     /**
-     * [Deprecated T0 alias] Companion Messenger now connects directly to Brain; returns a structured deprecation notice without blocking on phone posture.
+     * Deprecated T0 alias for companion-body leads in either posture. Returns only a JSON notice. Companion Messenger connects directly to Brain. This call never waits for phone posture.
      * @returnsGo mcp.companionDeprecatedAliasResult
      * @tier 2
-     * @brief [Deprecated T0 alias] Companion Messenger now connects directly to Brain; returns a structured deprecation notice without blocking on phone posture.
+     * @brief Deprecated. Companion Messenger connects directly to Brain. No messages returned.
      */
     function phone_read(args: {
       /**
@@ -120,10 +120,10 @@ declare namespace ws {
 declare namespace ws {
   namespace companion {
     /**
-     * [Deprecated T0 alias] Companion Messenger now connects directly to Brain; returns a structured deprecation notice without writing to the legacy phone store.
+     * Deprecated T0 alias for companion-body leads in either posture. Returns only a JSON notice. Companion Messenger connects directly to Brain. This call leaves the legacy phone store untouched.
      * @returnsGo mcp.companionDeprecatedAliasResult
      * @tier 2
-     * @brief [Deprecated T0 alias] Companion Messenger now connects directly to Brain; returns a structured deprecation notice without writing to the legacy phone store.
+     * @brief Deprecated. Companion Messenger handles replies. This call sends nothing.
      */
     function phone_send(args: {
       /**
@@ -149,10 +149,10 @@ declare namespace ws {
 declare namespace ws {
   namespace companion {
     /**
-     * [Deprecated T0 alias] VRM phone putdown is now driven automatically by client reflex and Puppeteer; returns a structured deprecation notice without blocking on leases.
+     * Deprecated T0 alias for companion-body leads in either posture. Returns only a JSON notice. Client reflex and Puppeteer handle VRM putdown automatically. This call never waits for a lease.
      * @returnsGo mcp.companionDeprecatedAliasResult
      * @tier 2
-     * @brief [Deprecated T0 alias] VRM phone putdown is now driven automatically by client reflex and Puppeteer; returns a structured deprecation notice without blocking on leases.
+     * @brief Deprecated. Phone putdown is automatic. This call changes no posture.
      */
     function phone_putdown(args: {
       /**
@@ -160,7 +160,7 @@ declare namespace ws {
        */
       format?: string;
       /**
-       * Legacy next state: "ambient" or "work".
+       * Legacy next state (ignored).
        */
       next?: "ambient" | "work";
       /**
@@ -168,7 +168,7 @@ declare namespace ws {
        */
       session_key?: string;
       /**
-       * Legacy putdown style: "normal" or "facedown_merong".
+       * Legacy putdown style (ignored).
        */
       style?: "normal" | "facedown_merong";
     }): Record<string, unknown>;
@@ -178,10 +178,10 @@ declare namespace ws {
 declare namespace ws {
   namespace companion {
     /**
-     * [Deprecated T0 alias] Companion Messenger now runs directly on the Mobile Full Lead (Brain) without a Body-to-Brain FIFO; returns a structured deprecation notice.
+     * Deprecated T0 alias for companion-body leads in either posture. Returns only a JSON notice. Companion Messenger connects directly to the Mobile Full Lead (Brain) without a Body-to-Brain FIFO.
      * @returnsGo mcp.companionDeprecatedAliasResult
      * @tier 2
-     * @brief [Deprecated T0 alias] Companion Messenger now runs directly on the Mobile Full Lead (Brain) without a Body-to-Brain FIFO; returns a structured deprecation notice.
+     * @brief Deprecated. Brain handles Messenger work directly. This call queues nothing.
      */
     function delegate_work(args: {
       /**
@@ -203,18 +203,18 @@ declare namespace ws {
 declare namespace ws {
   namespace companion {
     /**
-     * Broadcast a companion visual/speech beat and wait interruptibly for delay_ms (default 3000 ms, clamped to 1500–6000 ms), waking immediately on an incoming user message, glass knock, or shutdown. Allowed at both phone and laptop posture for companion-body.
+     * A companion-body lead with an act host can broadcast visuals or speech in phone or laptop posture. Limit 12 calls per turn. A user message, glass knock or shutdown interrupts the wait immediately.
      * @returnsGo wsdashboard.CompanionActResult
      * @tier 2
-     * @brief Broadcast a visual or speech beat and wait briefly; user input or shutdown interrupts the wait. Set cosmetic_only for silent motion.
+     * @brief Broadcast a visual or speech beat and wait until timeout, user input or shutdown.
      */
     function act(args: {
       /**
-       * Optional pacing wait in milliseconds (omitted defaults to 3000 ms; provided values clamp to 1500–6000 ms).
+       * Wait in ms. Defaults to 3000. Clamped to 1500-6000.
        */
       delay_ms?: int;
       /**
-       * Optional facial expression ID (e.g. idle, focused, happy, wink, merong, annoyed, cry).
+       * Expression ID (e.g. idle, focused, happy, wink, merong, annoyed, cry).
        */
       expression?: string;
       /**
@@ -222,19 +222,19 @@ declare namespace ws {
        */
       format?: string;
       /**
-       * Optional visual effect badge ID (e.g. sparkle, sweat, question, exclamation).
+       * Effect badge ID (e.g. sparkle, sweat, question, exclamation).
        */
       fx?: string;
       /**
-       * Optional gesture ID (e.g. wave, point, headrub, coffee, knock_startle, phone_typing) or an action key from the ACTIONS block.
+       * Gesture ID (e.g. wave, point, headrub, coffee, knock_startle, phone_typing) or an action key from the ACTIONS block.
        */
       gesture?: string;
       /**
-       * Optional prop ID (e.g. smartphone, drone, coffee, mail).
+       * Prop ID (e.g. smartphone, drone, coffee, mail).
        */
       prop?: string;
       /**
-       * Optional alias for speech.
+       * Fallback if speech is blank.
        */
       quip?: string;
       /**
@@ -242,7 +242,7 @@ declare namespace ws {
        */
       session_key?: string;
       /**
-       * Optional short floating speech/quip bubble text (clamped to 140 runes).
+       * Floating bubble text, clamped to 140 runes.
        */
       speech?: string;
     }): Record<string, unknown>;
@@ -252,10 +252,10 @@ declare namespace ws {
 declare namespace ws {
   namespace companion {
     /**
-     * Append a portable personal/rapport memory to the active Soul's per-machine JSONL shard after deterministic 2-layer secret/PII scrubbing (secrets rejected; paths/emails/URLs held in Settings approval queue; ticket stems/project names downgraded to Local Episodes). Never accesses ws/note.*.
+     * Requires a companion-work lead and a memory host. Append to the active Soul's per-machine JSONL shard after deterministic two-layer privacy screening. The scrubber rejects secrets, holds paths, emails and URLs for owner approval in Settings, and routes ticket stems and project names to Local Episodes. Never accesses ws/note.*.
      * @returnsGo wsdashboard.RememberSoulResult
      * @tier 2
-     * @brief Append portable rapport memory after privacy scrubbing. Sensitive personal references require owner review; project facts stay local.
+     * @brief Save portable rapport memory. Personal references may need review. Project facts stay local.
      */
     function remember_soul(args: {
       /**
@@ -267,7 +267,7 @@ declare namespace ws {
        */
       format?: string;
       /**
-       * Optional category (e.g. preference, rapport, milestone, trait, note). Defaults to note.
+       * Free-form category, e.g. preference, rapport, milestone or trait. Blank defaults to note.
        */
       kind?: string;
       /**
@@ -289,10 +289,10 @@ declare namespace ws {
 declare namespace ws {
   namespace companion {
     /**
-     * Record a machine-local project episode in SQLite FTS5 (never synced to Portable Soul and never accesses ws/note.*).
+     * Requires a companion-work lead and a memory host. Stores the episode in machine-local SQLite FTS5. Never syncs to Portable Soul or accesses ws/note.*.
      * @returnsGo wsdashboard.CompanionEpisode
      * @tier 2
-     * @brief Record a machine-local project episode in SQLite FTS5 (never synced to Portable Soul and never accesses ws/note.*).
+     * @brief Record a project episode locally, outside Portable Soul and workspace notes.
      */
     function remember_episode(args: {
       /**
@@ -322,10 +322,10 @@ declare namespace ws {
 declare namespace ws {
   namespace companion {
     /**
-     * Search Portable Soul shards (daemon RAM hot cache) and/or machine-local episodes (SQLite FTS5). Never accesses ws/note.*.
+     * Requires a companion-work lead and a memory host. Searches Portable Soul shards in the daemon RAM cache, local episodes in SQLite FTS5 or both. Never accesses ws/note.*.
      * @returnsGo wsdashboard.CompanionRecallResult
      * @tier 2
-     * @brief Search Portable Soul shards (daemon RAM hot cache) and/or machine-local episodes (SQLite FTS5).
+     * @brief Find portable memories or local project episodes. Omit the query for recent memories.
      */
     function recall_memory(args: {
       /**
@@ -345,7 +345,7 @@ declare namespace ws {
        */
       query?: string;
       /**
-       * Memory layer scope: "all" (default), "soul" (Portable Soul RAM cache), or "episodes" (Local Episodes FTS5).
+       * Defaults to both layers.
        */
       scope?: "all" | "soul" | "episodes";
       /**
