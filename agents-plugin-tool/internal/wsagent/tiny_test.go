@@ -47,6 +47,7 @@ func newTinyDecisionRunner(t *testing.T, configure func(*wsconfig.Options)) (*Ru
 			return MCPCommand{Command: "/bin/ws-mcp", Args: []string{"serve", "--stdio", "--root", root}}, nil
 		},
 	})
+	t.Cleanup(runner.Close)
 	return runner, cfg, newFakeSupervisorPool()
 }
 
@@ -63,7 +64,7 @@ func TestTinyAcquireResolvesDefaultsAndSmallFallbackAcrossHarnesses(t *testing.T
 		{BackendCodex, AcquireSpec{Harness: BackendCodex, Model: "gpt-5.6-luna", Effort: "low", Mode: PureOneShot, SystemPrompt: "decision system"}},
 		{BackendAgy, AcquireSpec{Harness: BackendAgy, Model: "gemini-4-hydrogen", Effort: "low", Mode: PureOneShot, SystemPrompt: "decision system"}},
 		{BackendPiRPC, AcquireSpec{Harness: BackendPiRPC, Model: "pi-small", Effort: "high", Mode: PureOneShot, SystemPrompt: "decision system"}},
-		{BackendWerk, AcquireSpec{Harness: BackendWerk, Model: "werk-small", Effort: "high", Mode: PureOneShot, SystemPrompt: "decision system"}},
+		{BackendWerk, AcquireSpec{Harness: BackendWerk, Provider: wsconfig.WerkDefaultProvider, Model: "werk-small", Effort: "high", Mode: PureOneShot, SystemPrompt: "decision system"}},
 	}
 	for _, tc := range cases {
 		got, err := runner.tinyAcquire(pool, t.TempDir(), "reply-"+tc.harness, tc.harness, "decision system")

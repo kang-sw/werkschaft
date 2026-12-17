@@ -12,7 +12,7 @@ func newTinyTestOptions(t *testing.T) Options {
 	return Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
 }
 
-func TestResolveTinyDefaultsAndSmallFallbackAcrossHarnesses(t *testing.T) {
+func TestTinyResolveDefaultsAndSmallFallbackAcrossHarnesses(t *testing.T) {
 	opts := newTinyTestOptions(t)
 	cases := []struct {
 		harness string
@@ -48,7 +48,7 @@ func TestResolveTinyDefaultsAndSmallFallbackAcrossHarnesses(t *testing.T) {
 	}
 }
 
-func TestResolveTinyExplicitGlobalOverridesHarnessDefaults(t *testing.T) {
+func TestTinyResolveExplicitGlobalOverridesHarnessDefaults(t *testing.T) {
 	opts := newTinyTestOptions(t)
 	resolver := NewResolver(opts, nil, nil, nil)
 	raw := `{"harness":"codex","model":"gpt-explicit","effort":"low"}`
@@ -180,19 +180,18 @@ func TestTinyScalarOverridesSurviveLegacyWriterUnrelatedWriteAndReopen(t *testin
 		t.Fatal(err)
 	}
 	tinyRaw := `{"harness":"codex","model":"gpt-legacy","effort":"low"}`
-	raw, err := json.Marshal(map[string]any{
-		"schema_version": 1,
-		"future":         map[string]bool{"flag": true},
-		"overrides": map[string]string{
-			ItemAgentTiny:                 tinyRaw,
-			ItemAgentUserMessagePreRouter: "true",
-			"unknown.setting":             "old",
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
+	writer := NewResolver(opts, nil, nil, nil)
+	for key, value := range map[string]string{
+		ItemAgentTiny:                 tinyRaw,
+		ItemAgentUserMessagePreRouter: "true",
+		"unknown.setting":             "old",
+	} {
+		if err := writer.Set(key, value, SetOptions{ExplicitScope: ScopeGlobal}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
+	raw, err := os.ReadFile(path)
+	if err != nil {
 		t.Fatal(err)
 	}
 

@@ -93,7 +93,7 @@ func TestDynamicTierRouterTinyConfigValidationAndMalformedFailOpen(t *testing.T)
 	}
 	if out := callToolWithKey(t, f.server, 2, f.key, "config.tune", map[string]any{
 		"key": wsconfig.ItemAgentTiny, "value": `{"harness":"claude"}`,
-	}); !strings.Contains(out, wsconfig.ItemAgentTiny) {
+	}); !strings.Contains(out, wsconfig.ItemAgentTiny+" requires") {
 		t.Fatalf("malformed tiny tune = %q, want validation error naming %s", out, wsconfig.ItemAgentTiny)
 	}
 	if out := callToolWithKey(t, f.server, 3, f.key, "config.tune", map[string]any{
@@ -115,12 +115,12 @@ func TestDynamicTierRouterTinyConfigValidationAndMalformedFailOpen(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(path)
+	configBytes, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var doc wsconfig.Config
-	if err := json.Unmarshal(raw, &doc); err != nil {
+	if err := json.Unmarshal(configBytes, &doc); err != nil {
 		t.Fatal(err)
 	}
 	doc.Overrides[wsconfig.ItemAgentTiny] = `{broken`
@@ -133,7 +133,7 @@ func TestDynamicTierRouterTinyConfigValidationAndMalformedFailOpen(t *testing.T)
 	}
 	wsconfig.InvalidatePath(path)
 
-	raw = callToolWithKey(t, f.server, 4, f.key, "agent.spawn", map[string]any{
+	raw := callToolWithKey(t, f.server, 4, f.key, "agent.spawn", map[string]any{
 		"prompt":    "inspect repo",
 		"tier":      "medium",
 		"authority": "read-only",
