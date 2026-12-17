@@ -19,12 +19,12 @@ func (d *Daemon) childExpiryBasis(now time.Time, row wsmeta.CatalogRow, reg Regi
 		return 0, false
 	}
 	if rec.ReplyID != id || rec.Lead || rec.Parent == nil || rec.Parent.ReplyID == "" || (rec.ClosedAt == "" && rec.HandedOffAt == "") ||
-		rec.Alive || rec.Holding || rec.HostPID != 0 || rec.HolderID != "" || rec.UnreadMail > 0 || rec.PendingReports > 0 || rec.CompanionRole != "" || rec.MiniOwnerReplyID != "" ||
+		rec.Alive || rec.Holding || rec.HostPID != 0 || rec.HolderID != "" || rec.UnreadMail > 0 || rec.CompanionRole != "" || rec.MiniOwnerReplyID != "" ||
 		rec.Backend == "" || !d.sessionGCHarness(rec.Backend) {
 		return 0, false
 	}
 	if !r.Known || r.Lead || (!r.Closed && !r.Retired) || r.Parent != rec.Parent.ReplyID || r.Resident || r.Busy || r.TurnOpen || r.ExecLive > 0 || r.CronHeld || r.CronScheduled ||
-		r.UnreadMail > 0 || r.PendingReports > 0 || r.CompanionRole != "" || r.MiniOwnerReplyID != "" || r.MiniReplyID != "" {
+		r.UnreadMail > 0 || r.CompanionRole != "" || r.MiniOwnerReplyID != "" || r.MiniReplyID != "" {
 		return 0, false
 	}
 	// A verified removed project has no indexed registration. Preserve its

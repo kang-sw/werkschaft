@@ -190,7 +190,7 @@ func TestSessionGCRuntimeProtection(t *testing.T) {
 	cases := map[string]ArchiveRuntimeFacts{
 		"resident": {Resident: true}, "busy": {Busy: true}, "turn": {TurnOpen: true}, "exec": {ExecLive: 1},
 		"cron-held": {CronHeld: true}, "cron-scheduled": {CronScheduled: true}, "cron-uncertain": {CronUnverified: true},
-		"mail": {UnreadMail: 1}, "reports": {PendingReports: 1}, "companion": {CompanionRole: "pet"},
+		"mail": {UnreadMail: 1}, "companion": {CompanionRole: "pet"},
 		"mini-owner": {MiniOwnerReplyID: "owner"}, "mini": {MiniReplyID: "mini"},
 		"active": {Known: true}, "fresh-ended": {EndedAt: time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)},
 		"fresh-active":  {LastActiveAt: time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)},

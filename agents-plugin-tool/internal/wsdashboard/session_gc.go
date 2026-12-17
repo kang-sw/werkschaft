@@ -144,7 +144,7 @@ func (d *Daemon) runSessionGC(ctx context.Context, now time.Time, registered []R
 				}
 			}
 			r := runtime[id]
-			if r.Resident || r.Busy || r.TurnOpen || r.ExecLive > 0 || r.CronHeld || r.CronScheduled || r.CronUnverified || r.UnreadMail > 0 || r.PendingReports > 0 || r.CompanionRole != "" || r.MiniOwnerReplyID != "" || r.MiniReplyID != "" {
+			if r.Resident || r.Busy || r.TurnOpen || r.ExecLive > 0 || r.CronHeld || r.CronScheduled || r.CronUnverified || r.UnreadMail > 0 || r.CompanionRole != "" || r.MiniOwnerReplyID != "" || r.MiniReplyID != "" {
 				continue
 			}
 			if r.Known && !r.Closed && !r.Retired {

@@ -264,7 +264,7 @@ func (d *Daemon) childGCSession(id string) (s Session, found, certain bool) {
 }
 
 func childGCRuntimeProtected(r ArchiveRuntimeFacts) bool {
-	return r.Lead || r.Known && !r.Closed && !r.Retired || r.Resident || r.Busy || r.TurnOpen || r.ExecLive > 0 || r.CronHeld || r.CronScheduled || r.UnreadMail > 0 || r.PendingReports > 0 || r.CompanionRole != "" || r.MiniOwnerReplyID != "" || r.MiniReplyID != ""
+	return r.Lead || r.Known && !r.Closed && !r.Retired || r.Resident || r.Busy || r.TurnOpen || r.ExecLive > 0 || r.CronHeld || r.CronScheduled || r.UnreadMail > 0 || r.CompanionRole != "" || r.MiniOwnerReplyID != "" || r.MiniReplyID != ""
 }
 
 func childGCExpired(row wsmeta.CatalogRow, now time.Time, retention time.Duration) bool {
