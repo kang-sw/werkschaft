@@ -51,6 +51,105 @@ function clockWorld() {
     get reads() { return reads; }, get cancels() { return c.anchorUserScroll; }, get actual() { return actual; } };
 }
 
+test('same-task layout flush leaves nested board batches open until the outer commit', () => {
+  const w = clockWorld(), scheduler = w.win.wsLayoutScheduler;
+  const outer = w.b.beginUpdate('outer'), inner = w.b.beginUpdate('inner');
+  const reads = w.reads;
+  assert.equal(scheduler.pending().reads, 1, 'measure is waiting on the shared queue');
+  scheduler.flush();
+  assert.ok(w.b.keeping());
+  assert.equal(w.reads, reads);
+  w.b.commitUpdate(inner);
+  assert.ok(w.b.keeping());
+  w.b.commitUpdate(outer);
+  assert.equal(w.b.keeping(), null);
+  assert.equal(w.reads, reads + 1, 'only the outer commit samples the column');
+  assert.equal(w.frames.size, 0);
+});
+
+test('a batch left open after a same-task flush closes on the next frame', async () => {
+  const w = clockWorld(), token = w.b.beginUpdate('leaked');
+  w.win.wsLayoutScheduler.flush();
+  await Promise.resolve();
+  assert.ok(w.b.keeping(), 'the task boundary alone cannot commit');
+  assert.equal(w.frames.size, 1);
+  const reads = w.reads;
+  w.tick();
+  assert.equal(w.b.keeping(), null);
+  assert.equal(w.reads, reads + 1);
+  w.b.commitUpdate(token);
+  assert.equal(w.reads, reads + 1, 'late commit cannot run another frame');
+  assert.equal(w.frames.size, 0);
+});
+
+test('without animation frames the shared scheduler applies viewport changes synchronously', () => {
+  const w = world(8), { ctx, bcol } = w;
+  w.flushRaf();
+  delete ctx.requestAnimationFrame;
+  delete ctx.cancelAnimationFrame;
+  bcol.clientHeight = 620;
+  ctx.BoardViewport.invalidate(ctx.VP_DIRTY.viewport);
+  assert.equal(bcol.style.getPropertyValue('--board-h'), '620px');
+  assert.equal(ctx.wsLayoutScheduler.pending().frame, false);
+  assert.equal(w.timers.size, 0, 'no timer needed to apply the resize');
+});
+
+test('zero-content ResizeObserver deliveries distinguish hidden and padded client boxes', () => {
+  const w = world(8, 0), { ctx, bcol } = w;
+  const ro = w.ros.find(r => r.observed.has(bcol));
+  ctx.getComputedStyle = n => ({ overflowY: n.overflowY, paddingTop: '8.4px' });
+  function resize(width, height) {
+    bcol.clientWidth = Math.round(width);
+    bcol.clientHeight = Math.round(height);
+    ro.cb([{ target: bcol, contentRect: { width: 0, height: 0 },
+      borderBoxSize: [{ inlineSize: width, blockSize: height }] }]);
+    w.flushMicrotasks();
+  }
+  resize(0, 0);
+  assert.equal(ctx.BoardViewport.ready(), false);
+  assert.equal(bcol.style.getPropertyValue('--board-h'), '');
+  resize(16.8, 16.8);
+  assert.equal(ctx.BoardViewport.ready(), true);
+  assert.equal(bcol.style.getPropertyValue('--board-h'), '17px');
+  assert.equal(bcol.style.getPropertyValue('--board-pad-top'), '8.4px');
+});
+
+test('swap boot places the mounting selection before the next nested geometry reader', () => {
+  const { ctx, board, nodes, bcol } = world(10);
+  const viewport = ctx.BoardViewport;
+  viewport.reset();
+  nodes.forEach(n => board.appendChild(n));
+  viewport.bind(bcol);
+  ctx.swapBoot = true;
+  let snapshot;
+  ctx.wsReadPhase(() => {
+    viewport.select(nodes[5], { force: true });
+    // The pill samples geometry in the next read round of the same pass.
+    ctx.wsReadPhase(() => {
+      snapshot = [ctx.wsLayoutScheduler.phase(), viewport.ready(), bcol.scrollTop];
+    });
+  });
+  ctx.wsLayoutFlush();
+  assert.ok(bcol.scrollTop > 0);
+  assert.deepEqual(snapshot, ['read', true, bcol.scrollTop]);
+});
+
+test('teardown between measure and apply cancels board writes and preserves sibling jobs', () => {
+  const w = clockWorld(), scheduler = w.win.wsLayoutScheduler;
+  w.b.jump(900, { behavior: 'smooth' });
+  w.native(400);
+  w.col.fire('wheel', { deltaY: 20 });
+  const writes = w.writes.length;
+  let sibling = false;
+  scheduler.readPhase(() => w.b.dispose());
+  scheduler.writePhase(() => { sibling = true; });
+  w.tick();
+  assert.equal(sibling, true);
+  assert.equal(w.writes.length, writes, 'cancelled smooth scroll cannot write after dispose');
+  assert.equal(w.frames.size, 0);
+  assert.equal(w.timers.size, 0);
+});
+
 test('one owner clamps/skips writes and consumes coalesced and delayed native attribution', () => {
   const w = clockWorld(), { b } = w;
   assert.equal(b.set(0, 'geometry'), false);
