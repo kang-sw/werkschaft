@@ -939,6 +939,7 @@ func (c *conv) loop() {
 		}
 		c.syncLoopBusy()
 		c.syncModelWaitFallback()
+		policyWake, policyTimer := c.piPolicySignals()
 		var idleC, actionC, leverC, compactC, modelWaitC, modelWaitDrainC, modelWaitCancelC, modelWaitBackoffC, quotaC, spawnC, bgGraceC, streamC <-chan time.Time
 		idleNudgeC := c.idleNudge.timerC
 		mailDebounceC := c.mailDebounce.timerC
@@ -979,6 +980,10 @@ func (c *conv) loop() {
 			inboxC, events = nil, nil
 		}
 		select {
+		case <-policyWake:
+			// Recheck the generation before the next select.
+		case <-policyTimer:
+			c.piPolicyTimedOut()
 		case admit := <-c.boardAdmission:
 			admit()
 		case <-boardDone:

@@ -20,6 +20,7 @@ import (
 type piFixtureOpen struct {
 	Type, Cwd, AgentDir string
 	Args                []string
+	WSManagedCompaction bool
 	MCP                 *struct{ URL, Token string }
 }
 
@@ -102,9 +103,16 @@ type piFixtureHolders struct {
 	opened map[string]piFixtureSession
 }
 
+func (f *piFixtureHolders) managedCompaction(id string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.opened[id].managed
+}
+
 type piFixtureSession struct {
-	flags []string
-	auth  [sha256.Size]byte
+	managed bool
+	flags   []string
+	auth    [sha256.Size]byte
 }
 
 func (f *piFixtureHolders) Input(id string, data []byte, eof bool) error {
@@ -138,7 +146,7 @@ func (f *piFixtureHolders) Input(id string, data []byte, eof bool) error {
 		}
 	}
 	f.mu.Lock()
-	f.opened[id] = piFixtureSession{flags: open.flags(), auth: piFixtureAuth(open.MCP.URL, open.MCP.Token)}
+	f.opened[id] = piFixtureSession{managed: open.WSManagedCompaction, flags: open.flags(), auth: piFixtureAuth(open.MCP.URL, open.MCP.Token)}
 	f.mu.Unlock()
 	return nil
 }

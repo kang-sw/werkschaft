@@ -285,6 +285,9 @@ func (c *conv) idleCompactionNudgeTimedOut() {
 		}
 		return
 	}
+	if !c.syncPiCompactionPolicy() {
+		return
+	}
 	prompt := c.idleCompactionNudgePrompt()
 	committed := false
 	if c.refreshHolding() {

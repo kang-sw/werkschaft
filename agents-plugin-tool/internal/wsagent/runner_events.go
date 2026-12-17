@@ -88,9 +88,13 @@ func (c *conv) handle(ev Event) {
 		// Wait for ownership validation and holder replay before asking
 		// for the current model. A wrapped ring may have lost get_state.
 		if pi, ok := c.proc.(*pirpcProcess); ok {
-			pi.send(map[string]any{"type": "get_state", "id": pi.nextKindID("reattachState")})
+			pi.probeCompactionPolicy("reattachState")
 		}
 		c.replayDone(ev.ReplayLost)
+	case ev.piPolicyReply != nil:
+		if !quiet {
+			c.handlePiPolicyReply(ev.piPolicyReply)
+		}
 	case ev.piSelectionChanged:
 		if pi, ok := c.proc.(*pirpcProcess); ok {
 			var window int64

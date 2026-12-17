@@ -389,6 +389,19 @@ func (m *pirpcMapper) mapPiLine(line []byte, replies lineReplies, seq uint64, ev
 func (m *pirpcMapper) handleResponse(ev pirpcEnvelope, replies lineReplies) []Event {
 	var out []Event
 	kind := pirpcIDKind(ev.ID)
+	// Deliver policy answers in stream order, after any native compact_end.
+	// A synchronous control waiter could overtake those queued events.
+	switch kind {
+	case "getState":
+		if ev.Command != "get_state" {
+			replies.answer(ev.ID, controlAnswer{err: "unexpected Pi state response"})
+			return nil
+		}
+	case "compactionPolicy", "policyState":
+		return []Event{{piPolicyReply: &ev}}
+	case "reattachState":
+		out = append(out, Event{piPolicyReply: &ev})
+	}
 	var selectionErr error
 	request := m.pendingModel
 	if request != nil && ev.ID == request.requestID {

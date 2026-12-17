@@ -99,7 +99,8 @@ func pirpcOpenLine(spec StartSpec, cwd string) ([]byte, error) {
 func pirpcOpenLineWithMetadata(spec StartSpec, cwd string, metadata *piModelMetadata) ([]byte, error) {
 	frame := map[string]any{
 		"type": "open", "cwd": cwd, "agentDir": spec.AccountConfigDir,
-		"args": pirpcArgs(spec, "builtin:ws-bridge"),
+		"args":                pirpcArgs(spec, "builtin:ws-bridge"),
+		"wsManagedCompaction": spec.wsManagedCompaction,
 	}
 	if metadata != nil {
 		if !validPiModelMetadata(metadata) || metadata.ID != openRouterModelID(spec.Provider, spec.Model) {
@@ -347,6 +348,7 @@ type pirpcProcess struct {
 	*streamProcess
 	m       *pirpcMapper
 	backend PiRPCBackend
+	policy  piCompactionPolicy
 	// The runner loop owns the settings to restore on an explicit rejection.
 	beforeSwitch *piPreviousSettings
 	epoch        string
@@ -398,11 +400,15 @@ func (p *pirpcProcess) callContext(ctx context.Context, kind string, req map[str
 }
 
 func (p *pirpcProcess) open(ctx context.Context, spec StartSpec) error {
-	if _, err := p.callContext(ctx, "getState", map[string]any{"type": "get_state"}); err != nil {
+	raw, err := p.callContext(ctx, "getState", map[string]any{"type": "get_state"})
+	if err != nil {
 		if (spec.SessionID != "" || spec.SessionFile != "") && (missingNativeSessionMessage(err.Error()) || missingNativeSessionMessage(p.stderr.String())) {
 			err = &missingNativeSessionError{cause: fmt.Errorf("%w: %s", err, strings.TrimSpace(p.stderr.String()))}
 		}
 		return fmt.Errorf("get_state: %w", err)
+	}
+	if err := p.policy.open(raw, spec.wsManagedCompaction); err != nil {
+		return err
 	}
 	if !spec.Ephemeral {
 		// Best-effort warm of model and thinking-level choices for this slot.
