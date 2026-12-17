@@ -63,6 +63,11 @@ func TestOpenFollowupsDropsResolvedAndCarriesCommit(t *testing.T) {
 	}, nil))
 	commitFixture(t, root, "2026-10-02", map[string]string{"a.txt": "2"}, followupMessage("fix: minor thing", nil, []string{"amber-latch-dwelled"}))
 
+	commits, err := scanBodies(context.Background(), wsgit.ExecRunner{}, root, "HEAD")
+	if err != nil || len(commits) != 2 || commits[1].committerUnix == 0 ||
+		commits[1].subject != "chore(review): stamp" || !strings.Contains(commits[1].body, "cobalt-rift-oaken") {
+		t.Fatalf("scanBodies lost timestamp, subject or follow-ups: %+v, err=%v", commits, err)
+	}
 	res := openFollowups(t, root, FollowupOptions{})
 	if len(res.Followups) != 1 {
 		t.Fatalf("open = %#v, want only cobalt-rift-oaken", res.Followups)

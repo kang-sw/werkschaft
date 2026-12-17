@@ -255,7 +255,7 @@ func TestBeforeRelevanceFiltersBeforeRanking(t *testing.T) {
 		// Newer records score higher, so a post-ranking filter would let
 		// limit spend its slots on records the cursor then discards.
 		records = append(records, Record{Kind: "commit", Hash: fixtureHash(i), Date: fmt.Sprintf("2026-04-%02d", 1+i),
-			Text: strings.Repeat("elephant ", 1+i) + strings.Repeat("pad ", 8-i)})
+			Stems: []string{fmt.Sprintf("260401-feat-s%d", i)}, Text: strings.Repeat("elephant ", 1+i) + strings.Repeat("pad ", 8-i)})
 	}
 	res := testAssemble(records, Options{Query: "elephant", Before: "2026-04-05", Limit: 2}, "", "")
 	page := pageRecords(res)
@@ -508,7 +508,7 @@ func TestOversizedGroupClippedAndSkipped(t *testing.T) {
 	for j := 0; j < 10; j++ {
 		fmt.Fprintf(&body, "- giant bullet %d %s\n", j, strings.Repeat("z", 1000))
 	}
-	records := commitRecords(rawCommit{hash: fixtureHash(0), date: "2026-06-02", body: body.String()})
+	records := commitRecords(rawCommit{hash: fixtureHash(0), date: "2026-06-02", committerUnix: 1780358400, body: body.String()})
 	records = append(records, commitRecords(rawCommit{hash: fixtureHash(1), date: "2026-06-01", body: "## AI Context\n- small follow-up\n"})...)
 
 	for _, tc := range []struct {
@@ -521,7 +521,7 @@ func TestOversizedGroupClippedAndSkipped(t *testing.T) {
 		if len(data) > tc.budget || json.Unmarshal([]byte(data), &got) != nil {
 			t.Fatalf("%s: invalid (%d bytes)", tc.detail, len(data))
 		}
-		if !got.Truncated || !containsOmit(got.Omitted, noteTextClipped) || got.NextBefore != "2026-06-02|"+fixtureHash(0) {
+		if !got.Truncated || !containsOmit(got.Omitted, noteTextClipped) || got.NextBefore != "2026-06-02|1780358400|"+fixtureHash(0) {
 			t.Fatalf("%s: clipped group summary: %s", tc.detail, data)
 		}
 		if len(got.Threads) != 1 || got.Threads[0].Records[0].Pointer != fixtureHash(0) {
@@ -531,7 +531,7 @@ func TestOversizedGroupClippedAndSkipped(t *testing.T) {
 		// whole; full text cannot.
 		if plain := FormatText(res); len(plain) > tc.budget {
 			text := FormatTextBounded(res, tc.budget)
-			if len(text) > tc.budget || !strings.Contains(text, "next_before: 2026-06-02|"+fixtureHash(0)+"\n") || !strings.Contains(text, noteTextClipped) {
+			if len(text) > tc.budget || !strings.Contains(text, "next_before: 2026-06-02|1780358400|"+fixtureHash(0)+"\n") || !strings.Contains(text, noteTextClipped) {
 				t.Fatalf("%s: text clip:\n%s", tc.detail, text)
 			}
 		} else if tc.detail == DetailFull {
@@ -590,7 +590,7 @@ func TestInvalidSourceDateCursorRoundTrip(t *testing.T) {
 		if totalRecords(res) != 1 || !allRecordTexts(res)[want] {
 			t.Fatalf("page %d after %q: %+v", i, opts.Before, res)
 		}
-		if i == 1 && res.NextBefore != "|260199-feat-other#Decisions" || i == 2 && res.NextBefore != "" {
+		if i == 1 && res.NextBefore != "|0|260199-feat-other#Decisions" || i == 2 && res.NextBefore != "" {
 			t.Fatalf("page %d cursor %q", i, res.NextBefore)
 		}
 		opts.Before = res.NextBefore
@@ -602,11 +602,12 @@ func TestInvalidSourceDateCursorRoundTrip(t *testing.T) {
 
 func TestLimitTruncationBothOrders(t *testing.T) {
 	root := initRepo(t)
-	commitFixture(t, root, "2026-01-01", map[string]string{"file": "a"}, "old\n\n## AI Context\n- first\n")
-	hash := commitFixture(t, root, "2026-01-02", map[string]string{"file": "b"}, "new\n\n## AI Context\n- second\n")
+	commitFixture(t, root, "2026-01-01", map[string]string{"file": "a"}, "old\n\n## AI Context\n- first 260101-feat-old\n")
+	hash := commitFixture(t, root, "2026-01-02", map[string]string{"file": "b"}, "new\n\n## AI Context\n- second 260102-feat-new\n")
+	unix := strings.TrimSpace(gitOut(t, root, "show", "-s", "--format=%ct", hash))
+	cursor := "2026-01-02|" + unix + "|" + hash
 	for _, order := range []string{"time", "relevance"} {
 		t.Run(order, func(t *testing.T) {
-			cursor := "2026-01-02|" + hash
 			for _, before := range []string{"", cursor} {
 				res := query(t, root, Options{Order: order, Limit: 1, Before: before})
 				var got jsonResult

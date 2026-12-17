@@ -150,6 +150,48 @@ func TestQueryParityCachedVsUncached(t *testing.T) {
 	}
 }
 
+func TestTimestampParityCachedVsGit(t *testing.T) {
+	// Fix the identity and dates so the newer committer timestamp has
+	// both the larger hash and the earlier author time on the same day.
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	for _, role := range []string{"AUTHOR", "COMMITTER"} {
+		t.Setenv("GIT_"+role+"_NAME", "Test User")
+		t.Setenv("GIT_"+role+"_EMAIL", "test@example.com")
+	}
+	root := initRepo(t)
+	older := commitAt(t, root, "2026-01-01T02:00:00Z", "2026-01-01T00:00:10Z", nil,
+		"change 10\n\n## AI Context\n- 260101-feat-change-0 decision\n")
+	newer := commitAt(t, root, "2026-01-01T01:00:00Z", "2026-01-01T00:00:11Z", nil,
+		"change 11\n\n## AI Context\n- 260101-feat-change-1 decision\n")
+	if newer <= older {
+		t.Fatalf("fixture needs timestamp order opposing hash order: newer=%s older=%s", newer, older)
+	}
+
+	src := &recordingSource{inner: newTestManager(t, "", Options{}).Source(nil)}
+	opts := wsrationale.Options{Order: "time", Limit: 1}
+	for i, hash := range []string{newer, older} {
+		opts.CommitSource = nil
+		raw := runQuery(t, root, opts)
+		opts.CommitSource = src
+		cached := runQuery(t, root, opts)
+		if src.count() != i+1 {
+			t.Fatalf("cache did not serve page %d: %v", i, src.errs)
+		}
+		if !reflect.DeepEqual(cached, raw) || wsrationale.FormatJSON(cached) != wsrationale.FormatJSON(raw) {
+			t.Fatalf("page %d differs:\ncached %+v\nGit %+v", i, cached, raw)
+		}
+		cursor := ""
+		if i == 0 {
+			cursor = "2026-01-01|1767225611|" + newer
+		}
+		if len(raw.Threads) != 1 || len(raw.Threads[0].Records) != 1 || raw.Threads[0].Records[0].Hash != hash || raw.NextBefore != cursor {
+			t.Fatalf("page %d: want %s and cursor %q, got %+v", i, hash, cursor, raw)
+		}
+		opts.Before = raw.NextBefore
+	}
+}
+
 func TestLiteralPathCacheParity(t *testing.T) {
 	root := buildParityRepo(t)
 	commitOn(t, root, "2026-03-21", map[string]string{"src-old/a.go": "other"}, "sibling\n\n## AI Context\n- sibling prefix\n")

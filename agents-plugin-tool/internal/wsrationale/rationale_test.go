@@ -754,7 +754,7 @@ func TestBoundedFormats(t *testing.T) {
 			if !strings.HasPrefix(lines[len(lines)-1], "omitted:") || !strings.Contains(lines[len(lines)-1], fmt.Sprintf("%d records omitted by byte budget", 120-kept)) {
 				t.Fatalf("footer: %s", lines[len(lines)-1])
 			}
-			if want := fmt.Sprintf("next_before: |%012d\n", kept-1); !strings.Contains(text, want) {
+			if want := fmt.Sprintf("next_before: |0|%012d\n", kept-1); !strings.Contains(text, want) {
 				t.Fatalf("text cursor: want %q", want)
 			}
 			data := FormatJSONBounded(large, 32768)
@@ -787,7 +787,7 @@ func TestBoundedFormats(t *testing.T) {
 			if !strings.Contains(strings.Join(got.Omitted, ";"), fmt.Sprintf("%d records omitted by byte budget", 120-count)) {
 				t.Fatalf("omission count: %v", got.Omitted)
 			}
-			if got.NextBefore != fmt.Sprintf("|%012d", count-1) {
+			if got.NextBefore != fmt.Sprintf("|0|%012d", count-1) {
 				t.Fatalf("JSON cursor: %q", got.NextBefore)
 			}
 			if large.Threads[0].Records[0].Text != huge {
@@ -902,6 +902,8 @@ func formatStreamCommit(hash, date, subject, body string, paths ...string) strin
 	b.WriteString(fieldSep)
 	b.WriteString(date)
 	b.WriteString(fieldSep)
+	b.WriteString("1767225600") // %ct
+	b.WriteString(fieldSep)
 	b.WriteString(subject)
 	b.WriteString(fieldSep)
 	b.WriteString(body)
@@ -914,11 +916,11 @@ func formatStreamCommit(hash, date, subject, body string, paths ...string) strin
 }
 
 type pipeEarlyStopStreamRunner struct {
-	headPayload    string
-	tailPayload    string
-	consumeErr     error
-	tailWriteErr   error
-	tailWriteDone  chan struct{}
+	headPayload   string
+	tailPayload   string
+	consumeErr    error
+	tailWriteErr  error
+	tailWriteDone chan struct{}
 }
 
 func (r *pipeEarlyStopStreamRunner) RunGit(context.Context, string, ...string) ([]byte, error) {
@@ -1258,18 +1260,20 @@ func TestParseCommitStreamReaderBoundariesAndParity(t *testing.T) {
 		}
 		want := []rawCommit{
 			{
-				hash:    "aaaa1111",
-				date:    "2026-01-01",
-				subject: "large commit",
-				body:    largeBody,
-				paths:   []string{"a/large.go", "b/small.go"},
+				hash:          "aaaa1111",
+				date:          "2026-01-01",
+				committerUnix: 1767225600,
+				subject:       "large commit",
+				body:          largeBody,
+				paths:         []string{"a/large.go", "b/small.go"},
 			},
 			{
-				hash:    "bbbb2222",
-				date:    "2026-01-02",
-				subject: "second commit",
-				body:    smallBody,
-				paths:   []string{"c/second.go"},
+				hash:          "bbbb2222",
+				date:          "2026-01-02",
+				committerUnix: 1767225600,
+				subject:       "second commit",
+				body:          smallBody,
+				paths:         []string{"c/second.go"},
 			},
 		}
 		if !reflect.DeepEqual(got, want) {
@@ -1286,9 +1290,9 @@ func TestParseCommitStreamReaderBoundariesAndParity(t *testing.T) {
 		v3 := formatStreamCommit("3333cccc", "2026-01-03", "valid three", "## AI Context\n- three\n", "three.go")
 
 		leadingBlank := recSep + "   \n\t\n"
-		tooFewFields := recSep + "deadbeef" + fieldSep + "2026-01-01" + fieldSep + "missing-body" + bodyEnd + "ignored.go\n"
+		tooFewFields := recSep + "deadbeef" + fieldSep + "2026-01-01" + fieldSep + "1767225600" + fieldSep + "missing-body" + bodyEnd + "ignored.go\n"
 		interleavedBlank := recSep + "\n  \n"
-		emptyHash := recSep + "   " + fieldSep + "2026-01-02" + fieldSep + "empty-hash" + fieldSep + "## AI Context\n- skip\n" + bodyEnd + "skip.go\n"
+		emptyHash := formatStreamCommit("   ", "2026-01-02", "empty-hash", "## AI Context\n- skip\n", "skip.go")
 
 		rawTwo := leadingBlank + v1 + tooFewFields + interleavedBlank + emptyHash + v2 + recSep + "  "
 		wantTwo := parseCommitStream([]byte(rawTwo))

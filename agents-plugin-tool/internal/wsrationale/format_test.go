@@ -106,16 +106,16 @@ func TestJSONMetadataFloorPreservesIdentityAndCounts(t *testing.T) {
 }
 
 func TestOversizedGroupFloorContinuation(t *testing.T) {
-	records := commitRecords(rawCommit{hash: "latest", date: "2026-01-02", subject: strings.Repeat("x", 5<<10), body: "## AI Context\n- first\n- second\n"})
-	records = append(records, Record{Kind: "commit", Hash: "older", Date: "2026-01-01", Text: "older"})
+	records := commitRecords(rawCommit{hash: "latest", date: "2026-01-02", committerUnix: 1767312000, subject: strings.Repeat("x", 5<<10), body: "## AI Context\n- first\n- second\n"})
+	records = append(records, Record{Kind: "commit", Hash: "older", Date: "2026-01-01", Text: "older", Stems: []string{"260101-feat-older"}})
 	for _, tc := range []struct {
 		name         string
 		count, limit int
 		cursor       string
 	}{
 		{"terminal", 2, 1, ""},
-		{"byteCut", 3, 3, "2026-01-02|latest"},
-		{"limitCut", 3, 1, "2026-01-02|latest"},
+		{"byteCut", 3, 3, "2026-01-02|1767312000|latest"},
+		{"limitCut", 3, 1, "2026-01-02|1767312000|latest"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			res := testAssemble(records[:tc.count], Options{Limit: tc.limit}, "", "")
@@ -138,11 +138,11 @@ func TestOversizedGroupFloorContinuation(t *testing.T) {
 
 func TestFullTextGroupFloor(t *testing.T) {
 	records := commitRecords(rawCommit{hash: fixtureHash(0), date: "2026-02-02", body: "## AI Context\n" + strings.Repeat("- bullet\n", 1500)})
-	records = append(records, Record{Kind: "commit", Hash: "older", Date: "2026-02-01"})
+	records = append(records, Record{Kind: "commit", Hash: "older", Date: "2026-02-01", Stems: []string{"260201-feat-older"}})
 	res := testAssemble(records, Options{Detail: DetailFull}, "", "")
 	res.ScannedCommits = 42
 	text := FormatTextBounded(res, 32768)
-	cursor := "2026-02-02|" + fixtureHash(0)
+	cursor := "2026-02-02|0|" + fixtureHash(0)
 	if !strings.HasPrefix(text, "next_before: "+cursor+"\nomitted: scanned 42 commits; ") ||
 		!strings.Contains(text, noteTextClipped) || !strings.Contains(text, "1 records past limit") || !strings.Contains(text, "1500 records omitted by byte budget") || len(text) > 32768 {
 		t.Fatalf("text floor: %q", text)
@@ -159,7 +159,7 @@ func TestTrimRebuildsThreadMetadata(t *testing.T) {
 	res := testAssemble(records, Options{}, "", "")
 	data := FormatJSONBounded(res, CompactByteCeiling-1)
 	var got jsonResult
-	if json.Unmarshal([]byte(data), &got) != nil || len(got.Threads) != 1 || got.NextBefore != "2026-01-02|new" {
+	if json.Unmarshal([]byte(data), &got) != nil || len(got.Threads) != 1 || got.NextBefore != "2026-01-02|0|new" {
 		t.Fatalf("trim: %s", data)
 	}
 	th := got.Threads[0]
@@ -282,7 +282,7 @@ func TestFullJSONSharedPathGroup(t *testing.T) {
 	data := FormatJSONBounded(res, 32767)
 	var got jsonResult
 	if len(data) > 32767 || json.Unmarshal([]byte(data), &got) != nil || !got.Truncated ||
-		got.NextBefore != "2026-01-02|first" || !containsOmit(got.Omitted, noteFieldsClipped) ||
+		got.NextBefore != "2026-01-02|0|first" || !containsOmit(got.Omitted, noteFieldsClipped) ||
 		len(got.Threads) != 1 || len(got.Threads[0].Records) != 64 {
 		t.Fatalf("bad group summary: %d bytes, %v, cursor %q", len(data), got.Omitted, got.NextBefore)
 	}
