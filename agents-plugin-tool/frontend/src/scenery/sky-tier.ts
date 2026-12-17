@@ -26,7 +26,11 @@ export function evaluateTierCandidate(currentTier: SkyTier, cssW: number, cssH: 
   return currentTier === 1 ? (pixels >= TIER_PROMOTE_PIXELS ? 2 : 1) : (pixels <= TIER_DEMOTE_PIXELS ? 1 : 2);
 }
 
-export function createUnitTargets(gl: WebGL2RenderingContext, profile: ResolvedSkyProfile, index: number): SkyUnit {
+export function supportsHalfFloatTargets(gl: WebGL2RenderingContext): boolean {
+  return !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
+}
+
+export function createUnitTargets(gl: WebGL2RenderingContext, profile: ResolvedSkyProfile, index: number, halfFloatSupported?: boolean): SkyUnit {
   const shadow = index === SHADOW_UNIT;
   const spec = shadow ? undefined : profile.layers[index]!;
   const w = shadow ? profile.shadowSize : spec!.w, h = shadow ? profile.shadowSize : spec!.h;
@@ -36,11 +40,12 @@ export function createUnitTargets(gl: WebGL2RenderingContext, profile: ResolvedS
     const allocate = (halfFloat: boolean) => {
       for (let i = 0; i < 3; i++) targets.push(makeTarget(gl, w, h, gl.REPEAT, shadow ? gl.REPEAT : gl.CLAMP_TO_EDGE, halfFloat));
     };
-    const halfFloat = !shadow && !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
+    const halfFloat = !shadow && (halfFloatSupported ?? supportsHalfFloatTargets(gl));
     if (halfFloat) {
       try {
         allocate(true);
-      } catch {
+      } catch (error) {
+        if (gl.isContextLost()) throw error;
         for (const target of targets) { gl.deleteFramebuffer(target.fbo); gl.deleteTexture(target.tex); }
         targets.length = 0;
       }
@@ -54,6 +59,7 @@ export function createUnitTargets(gl: WebGL2RenderingContext, profile: ResolvedS
       pendingPromote: false, pendingBurst: false, burstFade: false, pendingFadeDur: 0, pendingSnap: null,
     };
   } catch (error) {
+    if (gl.isContextLost()) throw error;
     for (const target of targets) { gl.deleteFramebuffer(target.fbo); gl.deleteTexture(target.tex); }
     throw error;
   }
