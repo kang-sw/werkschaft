@@ -456,19 +456,6 @@
     "261216-bug-session-switch-fresh-read-hydration-503": {
       "registered_at": "2026-12-16T12:28:11Z"
     },
-    "261216-bug-wsagent-ephemeral-pool-containment-and-bounds": {
-      "registered_at": "2026-12-16T11:09:11Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-16T23:51:52Z",
-        "impl": {
-          "branch": "impl/develop/vest-mower-sleet"
-        }
-      }
-    },
     "261216-bug-wsview-katex-dollar-boundary-and-chart-feedback": {
       "registered_at": "2026-12-16T13:54:43Z"
     },
@@ -540,7 +527,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-17T02:19:16Z"
+        "touched_at": "2026-12-17T02:20:15Z",
+        "impl": {
+          "branch": "impl/develop/dole-emote-mangy"
+        }
       }
     },
     "261217-bug-wslock-pre-admission-timeout-and-bounded-admit": {
