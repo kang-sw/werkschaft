@@ -528,7 +528,14 @@
       "registered_at": "2026-12-17T03:09:04Z"
     },
     "261217-fix-ci-test-hygiene-and-flake-stabilization-batch": {
-      "registered_at": "2026-12-17T00:18:12Z"
+      "registered_at": "2026-12-17T00:18:12Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-17T12:52:15Z"
+      }
     }
   }
 }
