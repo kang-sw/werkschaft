@@ -106,7 +106,7 @@ func TestModelPickerAssetWiring(t *testing.T) {
 	if strings.Contains(settingsCSS, pickerCSS) {
 		t.Fatal("SettingsCSSFile must not duplicate dashboard-model-picker.css already in FrameCSSFile")
 	}
-	if strings.Contains(a.tierRoutingCSS, pickerCSS) || strings.Contains(a.tierRoutingScript, "WsModelPicker") {
+	if strings.Contains(a.tierRoutingCSS, pickerCSS) || strings.Contains(a.tierRoutingScript, "window.WsModelPicker = WsModelPicker;") {
 		t.Fatal("lazy tier-routing assets must not duplicate the model picker CSS or singleton")
 	}
 	settingsScript := string(a.data.SettingsScript)
@@ -149,7 +149,7 @@ func TestModelPickerShipsInMentionAndSettingsBundles(t *testing.T) {
 			t.Fatalf("%s must define window.WsModelPicker exactly once, got %d", name, got)
 		}
 	}
-	if strings.Contains(assets.tierRoutingScript, "WsModelPicker") {
+	if strings.Contains(assets.tierRoutingScript, "window.WsModelPicker = WsModelPicker;") {
 		t.Fatal("tierRoutingScript must not redefine WsModelPicker on lazy load")
 	}
 	picker := strings.Index(settings, "window.WsModelPicker = WsModelPicker;")

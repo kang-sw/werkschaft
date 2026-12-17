@@ -538,11 +538,21 @@ test('outside dismissal preserves triggers; nested combobox and Escape close one
   const { card, win, doc } = await mountEditor();
   card.querySelector('.tr-add-group').click();
   const pop = card.querySelector('[data-tier-inspector]');
-  const menu = doc.createElement('ul');
-  menu.className = 'scb-pop';
-  doc.body.append(menu);
-  doc.dispatchEvent({type: 'pointerdown', target: menu});
-  assert.equal(card.querySelector('[data-tier-inspector]'), pop);
+  // A genuine portaled model picker is owned by the trigger inside the panel.
+  const input = doc.createElement('input');
+  pop.append(input);
+  const picker = win.WsModelPicker.attach(input, {
+    label: 'Model', tr: win.wsT, choices: () => [{harness: 'codex', id: 'model-a'}], onPick() {}
+  });
+  picker.open();
+  const modelList = doc.body.querySelector('.ws-model-pop .ws-model-list');
+  assert.ok(modelList, 'model popup portals to the body');
+  assert.ok(win.WsModelPicker.owns(pop, modelList));
+  assert.equal(win.WsModelPicker.owns(pop, doc.body), false);
+  doc.dispatchEvent({type: 'pointerdown', target: modelList});
+  assert.equal(card.querySelector('[data-tier-inspector]'), pop, 'owned portal does not dismiss the panel');
+  picker.dispose();
+  input.remove();
   let comboOpen = true;
   win.WsSettingsCombobox = { closeActive() { const wasOpen = comboOpen; comboOpen = false; return wasOpen; } };
   const escape = () => win.dispatchEvent({type: 'keydown', key: 'Escape', target: pop, preventDefault() {}, stopPropagation() {}});
@@ -1402,7 +1412,10 @@ test('Escape closes combobox, badge popover, inline rename, then modal while gra
   assert.equal(chip.getAttribute('aria-expanded'), 'true');
   d.querySelector('.bm-model-wrap .scb-btn').click();
   await tick();
-  assert.ok(d.querySelector('.scb-pop'));
+  const popup = d.querySelector('.ws-model-pop');
+  assert.ok(popup);
+  assert.ok(f.win.WsModelPicker.owns(d, popup.querySelector('.ws-model-list')), 'dialog owns its portaled picker');
+  assert.equal(f.win.WsModelPicker.owns(d, f.doc.body), false);
   assert.equal(key(d.querySelector('.tr-bundle-model'), 'Escape'), false, 'Escape default prevented');
   assert.equal(f.win.WsSettingsCombobox.closeActive(), false, 'first Escape closed popup');
   assert.ok(d.querySelector('.bm-tier-badge-pop'));
