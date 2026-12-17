@@ -28,12 +28,15 @@ export function stageLead(unit: SkyUnit, profile: ResolvedSkyProfile, mode: stri
   return Math.max(bakeSec, remainingFade) + fade / 2;
 }
 
-interface FadeContext {
+export interface SkyStageContext {
   readonly profile: ResolvedSkyProfile;
-  readonly units: readonly (SkyUnit | null)[];
   readonly params: SkyParams;
   readonly frameDt: number;
   makeSnap(index: number, quality: string, lead: number): SkySnapshot;
+}
+
+interface FadeContext extends SkyStageContext {
+  readonly units: readonly (SkyUnit | null)[];
   differs(unit: SkyUnit, snap: SkySnapshot): boolean;
   bakeStage(unit: SkyUnit, count: number): number;
 }
@@ -44,14 +47,14 @@ export function createSkyFade(ctx: FadeContext) {
   const morphOrder = () => ROUND_ROBIN.filter(i => i !== 2 && ctx.profile.enabledMask[i]);
   const modeFade = () => MORPH_FADE[ctx.params.morphTickMode as keyof typeof MORPH_FADE];
 
-  function startStage(unit: SkyUnit, burst: boolean) {
+  function startStage(unit: SkyUnit, burst: boolean, source: SkyStageContext = ctx) {
     if (burst && unit.fade < 1) unit.fadeDur = Math.min(unit.fadeDur, BURST_FADE);
     unit.pendingPromote = false;
     unit.pendingBurst = false;
     unit.pendingSnap = null;
-    const lead = stageLead(unit, ctx.profile, ctx.params.morphTickMode, ctx.frameDt, burst);
-    const q = QUALITY[ctx.params.quality as keyof typeof QUALITY] || QUALITY.balanced;
-    const snap = ctx.makeSnap(unit.index, ctx.params.quality, lead);
+    const lead = stageLead(unit, source.profile, source.params.morphTickMode, source.frameDt, burst);
+    const q = QUALITY[source.params.quality as keyof typeof QUALITY] || QUALITY.balanced;
+    const snap = source.makeSnap(unit.index, source.params.quality, lead);
     unit.S.snapshot = snap;
     unit.stage = {snap, q, done: 0, burst, lead};
   }

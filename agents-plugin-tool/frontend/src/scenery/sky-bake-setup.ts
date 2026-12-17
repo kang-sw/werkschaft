@@ -1,5 +1,6 @@
 import {clamp, mod} from './math-utils.ts';
 import {updateAtmosphere} from './sky-atmosphere.ts';
+import {saveGL, restoreGL, SAVE_CAPS} from './sky-gl.ts';
 import {PRESET_DATA, seedOffsetsFor, archetypeTraits, RISE_SPEED, TILE_W, TILE_H} from './sky-presets.ts';
 import type {SkyParams, SkyResources, SkySnapshot, SkyUnit} from './sky-engine-types.ts';
 import type {BakeSize} from './sky-tier.ts';
@@ -21,7 +22,6 @@ interface SnapshotContext {
 }
 
 export function createSkySnapshots(ctx: SnapshotContext) {
-  const {params, theta, effectiveCloudBase, resolvedArchetype} = ctx;
   const compCache = new Map<string, SeededComposition>();
   function compFor(snap: SkySnapshot) {
     const covBucket = Math.round(clamp(snap.coverage, 0, 1) * 12);
@@ -38,7 +38,24 @@ export function createSkySnapshots(ctx: SnapshotContext) {
     return c;
   }
 
-  function makeSnap(index: number, quality: string, lead: number) {
+  // The live frame and its arrays keep changing between preview tasks.
+  function capture(profile: ResolvedSkyProfile) {
+    const base = ctx.effectiveCloudBase(), archetype = ctx.resolvedArchetype();
+    const params = {...ctx.params};
+    const makeSnap = snapshotMaker({
+      profile, params, theta: ctx.theta.slice(), sunW: ctx.sunW.slice(),
+      evo: ctx.evo, timestamp: ctx.timestamp, light: ctx.light,
+      effectiveCloudBase: () => base, resolvedArchetype: () => archetype,
+    });
+    return {profile, params, makeSnap};
+  }
+
+  return {compFor, makeSnap: snapshotMaker(ctx), capture};
+}
+
+function snapshotMaker(ctx: SnapshotContext) {
+  const {params, theta, effectiveCloudBase, resolvedArchetype} = ctx;
+  return function makeSnap(index: number, quality: string, lead: number) {
     // Snap the atlas origin to an integer column. Only morphology is
     // extrapolated. Both banks then interpolate identical adjacent rays.
     function phase(i: number) {
@@ -66,12 +83,23 @@ export function createSkySnapshots(ctx: SnapshotContext) {
       atmosphere: [params.haze + 2 * params.fogBoost, params.overcast, params.nightFactor] as Vec3,
       refAltitude: params.refAltitudeM,
     };
-  }
-
-
-  return {compFor, makeSnap};
+  };
 }
 
+// A frame or another renderer can bind different resources between slices.
+export function withSkyBake<T>(gl: WebGL2RenderingContext, res: SkyResources, draw: () => T): T {
+  const saved = saveGL(gl);
+  try {
+    for (const c of SAVE_CAPS) gl.disable(gl[c]!);
+    gl.colorMask(true, true, true, true);
+    gl.bindVertexArray(res.vao);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    return draw();
+  } finally {
+    restoreGL(gl, saved);
+  }
+}
 
 export function createSkyBakeSetup(gl: WebGL2RenderingContext, ctx: {
   res: SkyResources | null;
