@@ -420,3 +420,32 @@ test("syncPairedToolRows demotes redundant whiteboard and mail wrappers across a
   assert.equal(byCall("c13").classList.contains("au-paired"), false, "other-server prefix is not paired");
   assert.equal(byCall("c6").classList.contains("au-paired"), false, "next turn without wbupdate card stays prominent");
 });
+
+test("syncPairedToolRows strips only one AGY prefix before pairing sent mail", () => {
+  const { harness } = require("./conv-live-harness.cjs");
+  const h = harness({});
+  const cases = [
+    ["mcp_ws_mailbox_send", true],
+    ["mcp_wsflow_mailbox_send", true],
+    ["mcp__ws__mailbox_send", true],
+    ["ws/mailbox.send", true],
+    ["mcp_ws_ws_git_status", false],
+    ["mcp_ws_mcp_git_status", false],
+    ["mcp_ws_mcp_ws_mailbox_send", false],
+    ["mcp_ws_ws.do", false],
+    ["mcp_ws_mcp__ws__do", false],
+    ["mcp_wsflow_e9b3c778_ws.mailbox.send", false],
+    ["mcp_ws_mcp__ws__mailbox_send", false],
+  ];
+  const rows = cases.map(([name], i) =>
+    `<li><details class="au-call-details"><summary class="conv-row au-row au-done" data-sumi="tool" data-call="c${i}"><span class="au-tool" title="${name}">${name}</span></summary></details></li>`
+  );
+  h.merge(
+    '<div class="au-tools" data-entry="001"><ol class="au-calls">' + rows.join("") + '</ol></div>' +
+    '<details class="mailline turn-trigger sent" data-entry="002"></details>'
+  );
+  cases.forEach(([name, paired], i) => {
+    const row = h.box.querySelector(`summary.au-row[data-call="c${i}"]`);
+    assert.equal(row.classList.contains("au-paired"), paired, name);
+  });
+});

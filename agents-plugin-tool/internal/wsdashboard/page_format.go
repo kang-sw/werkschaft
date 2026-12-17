@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -534,6 +535,29 @@ func makeAuditToolsCtx(entry string, at int64, atRFC string, tools *wslive.ToolS
 	return auditToolsCtx{Entry: entry, AtUTC: formatAtRFC(at, atRFC), Tools: tools, DoAnchors: a}
 }
 
+// auditBatchNames keeps the raw tool names in the tooltip when a batch
+// has no per-call metadata. Prefer exact tallies over the adapter's name list.
+func auditBatchNames(lang string, b wslive.ToolBatch) (title, label string) {
+	var names []string
+	if len(b.Tools) > 0 {
+		names = make([]string, len(b.Tools))
+		for i, t := range b.Tools {
+			names[i] = t.Name
+		}
+	} else {
+		names = slices.Clone(b.Names)
+	}
+	count := wsi18n.Plural(lang, "batch.calls", b.Calls)
+	title = strings.Join(names, ", ")
+	if title == "" {
+		return count, count
+	}
+	for i, name := range names {
+		names[i] = toolName(name)
+	}
+	return title + " · " + count, strings.Join(names, ", ") + " · " + count
+}
+
 // buildAuditCallRows constructs flat audit rows and ws/do membership in one
 // traversal. Final emission follows collected index links so later outer rows
 // can own their earlier children without rescanning the summary.
@@ -622,27 +646,9 @@ func buildAuditRows(lang string, s *wslive.ToolSummary, anchors map[string]strin
 			continue
 		}
 		if b.Calls > 0 {
-			names := b.Names
-			if len(b.Tools) > 0 {
-				names = make([]string, len(b.Tools))
-				for i, t := range b.Tools {
-					names[i] = toolName(t.Name)
-				}
-			} else {
-				cp := make([]string, len(b.Names))
-				for i, n := range b.Names {
-					cp[i] = toolName(n)
-				}
-				names = cp
-			}
-			short := strings.Join(names, ", ")
-			if short == "" {
-				short = wsi18n.Plural(lang, "batch.calls", b.Calls)
-			} else {
-				short = short + " · " + wsi18n.Plural(lang, "batch.calls", b.Calls)
-			}
+			title, short := auditBatchNames(lang, b)
 			row := auditCallRow{
-				Name:      short,
+				Name:      title,
 				ShortName: short,
 				Category:  turnBatchCategory(b),
 				Failed:    b.Failed > 0,

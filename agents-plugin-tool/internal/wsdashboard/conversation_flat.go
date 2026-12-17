@@ -57,12 +57,13 @@ func sortedDoSeqs(a map[string]string) []string {
 }
 func callSumi(name string) string {
 	trimmed := strings.TrimSpace(name)
+	var tool string
 	if suffix, ok := agyMCPToolSuffix(trimmed); ok {
-		trimmed = suffix
+		tool = strings.ToLower(suffix)
+	} else {
+		tool = sumiMCP.ReplaceAllString(strings.ToLower(trimmed), "")
+		tool = sumiWS.ReplaceAllString(tool, "")
 	}
-	tool := strings.ToLower(trimmed)
-	tool = sumiMCP.ReplaceAllString(tool, "")
-	tool = sumiWS.ReplaceAllString(tool, "")
 	tool = sumiSeparators.Replace(tool)
 	switch {
 	case tool == "whiteboard_update" || strings.HasPrefix(tool, "wb:"):

@@ -223,12 +223,15 @@
     var tn = row.querySelector ? row.querySelector(".au-tool") : null;
     var raw = tn ? String((tn.getAttribute && tn.getAttribute("title")) || tn.textContent || "") : "";
     // Validate the hashed alias on the original spelling before case folding.
-    var unaliased = raw.trim().replace(/^mcp_ws(?:flow)?(?:_[0-9a-f]{8})?_/, "");
-    var norm = unaliased.toLowerCase()
-      .replace(/^mcp__[^_]+__/, "")
-      .replace(/^mcp_ws(?:flow)?_/, "")
-      .replace(/^ws(?:flow)?[./]/, "")
-      .replace(/[./]/g, "_");
+    var original = raw.trim();
+    var unaliased = original.replace(/^mcp_ws(?:flow)?(?:_[0-9a-f]{8})?_/, "");
+    var norm = unaliased.toLowerCase();
+    if (unaliased === original) {
+      norm = norm.replace(/^mcp__[^_]+__/, "")
+        .replace(/^mcp_ws(?:flow)?_/, "")
+        .replace(/^ws(?:flow)?[./]/, "");
+    }
+    norm = norm.replace(/[./]/g, "_");
     if (norm === "whiteboard_update" || norm.indexOf("wb:") === 0) return "wb";
     if (norm === "mailbox_send" || norm === "mail_send") return "send";
     if (norm === "mailbox_recv" || norm === "mailbox_receive" || norm === "mailbox_read" ||

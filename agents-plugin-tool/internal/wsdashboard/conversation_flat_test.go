@@ -244,6 +244,14 @@ func TestFlatDoRowsAndSumi(t *testing.T) {
 		"mcp_ws_E9B3C778_whiteboard_update": "tool",
 		"mcp_ws_nothex99_whiteboard_update": "tool",
 		"mcp_ws_e9b3c77_whiteboard_update":  "tool",
+		"mcp_ws_ws_git_status":              "tool",
+		"mcp_ws_mcp_git_status":             "tool",
+		"mcp_ws_mcp_ws_mailbox_send":        "tool",
+		"mcp_ws_ws.do":                      "tool",
+		"mcp_ws_mcp__ws__do":                "tool",
+		"mcp_wsflow_e9b3c778_ws.do":         "tool",
+		"mcp_wsflow_do":                     "wsdo",
+		"mcp__ws__do":                       "wsdo",
 		"Read":                              "tool",
 	} {
 		if got := callSumi(name); got != want {
@@ -274,25 +282,27 @@ func TestToolFamilyCategoryAGYAliases(t *testing.T) {
 }
 
 func TestAuditToolRowKeepsRawAliasedNameInTitle(t *testing.T) {
-	calls := []wslive.ToolCallArgs{{ID: "a1", Name: "mcp_ws_e9b3c778_do"}}
-	rows := buildAuditCallRows("en", flatSummary(calls...), nil)
-	if len(rows) != 1 || rows[0].Name != "mcp_ws_e9b3c778_do" || rows[0].ShortName != "do" || rows[0].Sumi != "wsdo" {
-		t.Fatalf("row = %+v", rows)
-	}
-	a, err := loadDashboardAssets()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var buf bytes.Buffer
-	ctx := makeAuditToolsCtx("e1", 0, "", flatSummary(calls...), nil)
-	if err := a.templateFor("en").ExecuteTemplate(&buf, "audittools", ctx); err != nil {
-		t.Fatal(err)
-	}
-	raw := buf.String()
-	for _, want := range []string{`title="mcp_ws_e9b3c778_do"`, `>do</span>`, `data-sumi="wsdo"`} {
-		if !strings.Contains(raw, want) {
-			t.Errorf("rendered row lacks %q: %s", want, raw)
-		}
+	const name = "mcp_ws_e9b3c778_do"
+	for _, tc := range []struct {
+		kind               string
+		batch              wslive.ToolBatch
+		title, label, sumi string
+	}{
+		{"detail", wslive.ToolBatch{Calls: 1, CallArgs: []wslive.ToolCallArgs{{ID: "a1", Name: name}}}, name, "do", "wsdo"},
+		{"names", wslive.ToolBatch{Calls: 1, Names: []string{name}}, name + " · 1 call", "do · 1 call", "tool"},
+		{"tally", wslive.ToolBatch{Calls: 1, Tools: []wslive.ToolTally{{Name: name, Calls: 1}}}, name + " · 1 call", "do · 1 call", "tool"},
+		{"mixed", wslive.ToolBatch{Calls: 2, Names: []string{name, "Read"}}, name + ", Read · 2 calls", "do, Read · 2 calls", "tool"},
+		{"anonymous", wslive.ToolBatch{Calls: 1}, "1 call", "1 call", "tool"},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			summary := &wslive.ToolSummary{Calls: tc.batch.Calls, Batches: []wslive.ToolBatch{tc.batch}}
+			ctx := makeAuditToolsCtx("e1", 0, "", summary)
+			html := renderNamed(t, "audittools", ctx)
+			want := `<span class="au-tool" title="` + tc.title + `">` + tc.label + `</span>`
+			if !strings.Contains(html, want) || !strings.Contains(html, `data-sumi="`+tc.sumi+`"`) {
+				t.Errorf("want %s and data-sumi=%q in %s", want, tc.sumi, html)
+			}
+		})
 	}
 }
 
