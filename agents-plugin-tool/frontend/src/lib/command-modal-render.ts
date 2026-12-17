@@ -776,7 +776,7 @@ export function renderHarnessPicker(els: ModalElements, opts: HarnessPickerOptio
   let picker: ModelPicker | null = null;
   if (pickedHarness && (heldModel || activeOpt?.models?.length || activeOpt?.efforts?.length)) {
     const controls = el(doc, "div", "cq-hpick-fields");
-    let modelSel: HTMLButtonElement | null = null;
+    let modelSel: HTMLButtonElement | HTMLSelectElement | null = null;
     let effortSel: HTMLSelectElement | null = null;
 
     // Mini-chat advertises string IDs only. Preserve the held override even
@@ -788,18 +788,29 @@ export function renderHarnessPicker(els: ModalElements, opts: HarnessPickerOptio
       const label = opts.tr("js.cq.harness.model");
       const lbl = el(doc, "label", "cq-hpick-field");
       lbl.append(el(doc, "span", "cq-hpick-flbl", label));
-      const trigger = el(doc, "button", "cq-hpick-sel");
-      trigger.type = "button";
-      trigger.value = curModel;
-      const choices: ModelChoice[] = Array.from(ids, id => ({
-        harness: pickedHarness, id, isDefault: activeOpt?.default_model ? id === activeOpt.default_model : undefined,
-      }));
-      picker = doc.defaultView!.WsModelPicker.attach(trigger, {
-        label, tr: opts.tr, choices: () => choices,
-        onPick: () => trigger.dispatchEvent(new Event("change", { bubbles: true })),
-      });
-      modelSel = trigger;
-      lbl.append(trigger);
+      const api = doc.defaultView?.WsModelPicker;
+      if (api) {
+        const trigger = el(doc, "button", "cq-hpick-sel");
+        trigger.type = "button";
+        trigger.value = curModel;
+        const choices: ModelChoice[] = Array.from(ids, id => ({
+          harness: pickedHarness, id, isDefault: activeOpt?.default_model ? id === activeOpt.default_model : undefined,
+        }));
+        picker = api.attach(trigger, {
+          label, tr: opts.tr, choices: () => choices,
+          onPick: () => trigger.dispatchEvent(new Event("change", { bubbles: true })),
+        });
+        modelSel = trigger;
+      } else {
+        modelSel = el(doc, "select", "cq-hpick-sel");
+        for (const id of ids) {
+          const option = el(doc, "option", "", id);
+          option.value = id;
+          modelSel.append(option);
+        }
+        modelSel.value = curModel;
+      }
+      lbl.append(modelSel);
       controls.append(lbl);
     }
 

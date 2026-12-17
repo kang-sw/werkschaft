@@ -44,6 +44,7 @@ export interface ModelPickerAPI {
 
 declare global {
   interface Window {
-    WsModelPicker: ModelPickerAPI;
+    /** Source builds can omit the generated classic script. */
+    WsModelPicker?: ModelPickerAPI;
   }
 }

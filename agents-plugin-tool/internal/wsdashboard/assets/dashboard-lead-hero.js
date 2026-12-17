@@ -298,7 +298,7 @@
     var initial = o.selection();
     model.value = String(initial && initial.model || "");
     model.disabled = true;
-    var picker = window.WsModelPicker.attach(model, {
+    var picker = window.WsModelPicker?.attach(model, {
       label: wsT("js.sup.model"),
       tr: wsT,
       choices: function () { return items; },
@@ -432,10 +432,10 @@
         H.backend = cur;
         clearTarget();
         H.err = "";
-        picker.close(false);
+        picker?.close(false);
       }
       if (H.target && !targets.some(function (h) { return String(h.harness) === H.target; })) {
-        picker.close(false);
+        picker?.close(false);
         clearTarget();
       }
       var busy = !!gates.inFlight, off = busy || !gates.canControl || gates.isChild;
@@ -460,7 +460,7 @@
       // A staged preset keeps its server-resolved effort as listed.
       if (hasT && !H.preset && H.tEffort && efforts.indexOf(H.tEffort) < 0) H.tEffort = evalue = "";
       if (hasT && H.preset && H.tEffort && efforts.length && efforts.indexOf(H.tEffort) < 0) efforts = efforts.concat([H.tEffort]);
-      H.mOff = off || !entries.length;
+      H.mOff = !picker || off || !entries.length;
       H.eOff = off || !efforts.length;
       items = needsModel(harness) ? [] : [{ harness: harness, id: "", isDefault: true }];
       var found = !mval;
@@ -476,7 +476,12 @@
       lmenuHide(mTag, !hasT);
       if (model.value !== mval) model.value = mval;
       if (model.disabled !== H.mOff) model.disabled = H.mOff;
-      picker.refresh();
+      if (picker) picker.refresh();
+      else {
+        var heldModel = items.find(function (item) { return item.id === mval; });
+        text(model, heldModel?.label || mval || wsT("js.sup.default"));
+        if (model.title !== mval) model.title = mval;
+      }
       // A synchronous save disables the newly focused button. Restore it
       // only if the user has not moved focus elsewhere during the request.
       if (restoreModelFocus && !busy) {
@@ -524,7 +529,7 @@
       if (!st || !p || !o.choosePreset || gates.inFlight || !gates.canControl || gates.isChild) return;
       var cur = String(st.harness || ""), h = String(p.harness || "");
       if (!presetReachable(p, cur, targets)) return;
-      picker.close(false);
+      picker?.close(false);
       H.err = "";
       if (!h || h === cur) {
         clearTarget();
@@ -549,7 +554,7 @@
       var gates = o.gates(), entry = o.targets().filter(function (h) { return h.harness === k; })[0];
       if (!st || gates.inFlight || !gates.canControl || gates.isChild || !entry || !entry.available) return;
       var next = k === String(st.harness || "") ? "" : k;
-      picker.close(false);
+      picker?.close(false);
       if (next === H.target) return;
       clearTarget();
       if (next && o.pickTarget(next) === "commit") { o.commit(next, "", "", completed); return; }
@@ -606,7 +611,7 @@
     go.addEventListener("click", function () {
       draw();
       if (go.disabled) return;
-      picker.close(false);
+      picker?.close(false);
       // An empty refresh disables new picks but leaves the staged choice intact.
       if (H.preset && o.choosePreset) o.choosePreset(H.preset, completed);
       else o.commit(H.target, H.tModel, H.eOff ? "" : H.tEffort, completed, {
@@ -617,7 +622,7 @@
     // open starts the harness switch afresh (no target picked), the focus
     // on the pill bar with focus.
     function open(focus) {
-      picker.close(false);
+      picker?.close(false);
       clearTarget();
       H.err = "";
       draw();
@@ -634,7 +639,7 @@
     }
     function reset() {
       restoreModelFocus = false;
-      picker.close(false);
+      picker?.close(false);
       items = [];
       if (!model.disabled) model.disabled = true;
       if (lmenuTipOn === tTip) tTip.hide();
@@ -645,12 +650,12 @@
     function dispose() {
       disposed = true;
       reset();
-      picker.dispose();
+      picker?.dispose();
     }
     // back closes the open model list (the focus back on its trigger);
     // false when none is open.
     function back() {
-      return picker.close(true);
+      return !!picker?.close(true);
     }
     function focus() {
       if (!model.disabled) { model.focus(); return; }

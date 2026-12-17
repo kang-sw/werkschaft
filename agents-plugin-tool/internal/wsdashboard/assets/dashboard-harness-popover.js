@@ -118,13 +118,13 @@
       document.body.appendChild(el);
       p = harnessPopover = { el: el };
       function outside(target) {
-        return !p.el.hidden && !p.trigger.contains(target) && !p.el.contains(target) && !window.WsModelPicker.owns(p.el, target);
+        return !p.el.hidden && !p.trigger.contains(target) && !p.el.contains(target) && !window.WsModelPicker?.owns(p.el, target);
       }
       document.addEventListener("pointerdown", function (e) {
         if (outside(e.target)) { e.preventDefault(); harnessPopoverClose(true); }
       }, true);
       document.addEventListener("keydown", function (e) {
-        if (p.el.hidden || e.key !== "Escape" || window.WsModelPicker.owns(p.el, e.target)) return;
+        if (p.el.hidden || e.key !== "Escape" || window.WsModelPicker?.owns(p.el, e.target)) return;
         e.preventDefault(); e.stopPropagation();
         if (lmenuTipHide() || p.card.back()) return;
         harnessPopoverClose(true);

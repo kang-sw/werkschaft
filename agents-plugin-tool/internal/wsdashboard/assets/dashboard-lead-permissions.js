@@ -503,10 +503,10 @@
       return { row: r, sel: s };
     }
     var choices = [];
-    var m = row(wsT("js.sup.model"), rpBtn("spsm mono"));
+    var m = row(wsT("js.sup.model"), window.WsModelPicker ? rpBtn("spsm mono") : mk("select", "spsm mono"));
     m.sel.value = "";
     m.sel.disabled = true;
-    R.picker = window.WsModelPicker.attach(m.sel, {
+    R.picker = window.WsModelPicker?.attach(m.sel, {
       label: wsT("js.sup.model"), tr: wsT,
       choices: function () { return choices; },
       onPick: function (value) {
@@ -564,7 +564,8 @@
       own = ownNote = extra = "";
       cur.modes = modes;
       cur.model = v.model || "";
-      if (m.sel.value !== cur.model) m.sel.value = cur.model;
+      if (!R.picker) leadOptions(m.sel, models.map(function (item) { return item.value; }), cur.model);
+      else if (m.sel.value !== cur.model) m.sel.value = cur.model;
       choices = [{ harness: harness, id: "", isDefault: true }].concat(models);
       if (cur.model && !models.some(function (item) { return item.value === cur.model; })) {
         var held = keep ? leadModelPick(cur.model) : { model: cur.model, provider: v.provider };
@@ -591,13 +592,13 @@
         var disabled = busyNow || unavailable || (!models.length && !(keep && cur.model));
         if (m.sel.disabled !== disabled) {
           m.sel.disabled = disabled;
-          R.picker.refresh();
+          R.picker?.refresh();
         }
         e.sel.disabled = busy || unavailable || (!efforts.length && !v.effort);
         p.sel.disabled = busy || unavailable || !modes.length || !!own;
       };
       R.disable(false);
-      R.picker.refresh();
+      R.picker?.refresh();
       R.notes(harness, v.active);
     };
     // notes writes the lines under the mode and the effort; active is the

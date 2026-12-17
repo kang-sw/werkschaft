@@ -350,9 +350,7 @@ function makeEnv(opts = {}) {
   const rawDocDispatch = doc.dispatchEvent;
   doc.dispatchEvent = function (ev) { docEvents.push(ev); return rawDocDispatch.call(this, ev); };
   vm.createContext(c);
-  installModelPicker(c, { classes: { Node, Element, HTMLInputElement } });
-  // Load layout scheduler before picker is used; installModelPicker already ran
-  // layout-phase.js and model-picker-classic.mjs in this context.
+  if (!opts.withoutModelPicker) installModelPicker(c, { classes: { Node, Element, HTMLInputElement } });
   const source = fs.readFileSync(__dirname + '/assets/dashboard-lead-permissions.js', 'utf8');
   const modal = fs.readFileSync(__dirname + '/assets/dashboard-new-session.js', 'utf8');
   vm.runInContext(fs.readFileSync(__dirname + '/assets/dashboard-tier-picker.js', 'utf8') + source + modal, c);

@@ -305,7 +305,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     if (!pickerOpen) return false;
     pickerOpen = false;
     const focused = doc.activeElement?.closest(".cq-hpick")
-      || (modelPicker && els && win.WsModelPicker.owns(els.pickerHost, doc.activeElement));
+      || (modelPicker && els && win.WsModelPicker?.owns(els.pickerHost, doc.activeElement));
     modelPicker?.dispose();
     modelPicker = null;
     if (els) els.pickerHost.hidden = true;

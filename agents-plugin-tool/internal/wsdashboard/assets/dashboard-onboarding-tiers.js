@@ -273,7 +273,7 @@
       ui.stateEl.textContent = label;
       ui.stateEl.setAttribute("data-tone", tone);
       ui.modelSel.disabled = ts.busy || !r.editable;
-      ui.picker.refresh();
+      ui.picker?.refresh();
       ui.effortSel.disabled = ts.busy || !r.editable || (!draft.model && !ui.effortChoices.length);
       ui.resetBtn.disabled = ts.busy || !r.editable || (!dirty && !r.globalOverride);
     }
@@ -408,15 +408,21 @@
 
       var modelWrap = el("label", "wob-ht-ctrl");
       modelWrap.appendChild(el("span", "wob-ht-lbl", t("js.onboarding.tiers.model")));
-      var modelSel = button("wob-ht-select");
+      var modelSel = window.WsModelPicker ? button("wob-ht-select") : el("select", "wob-ht-select");
       modelSel.setAttribute("data-onboarding-tier-model", r.tier);
       modelSel.value = draft.model;
       var models = modelChoicesFor(st.harnessId, hChoice, r, draft);
-      var picker = window.WsModelPicker.attach(modelSel, {
+      var picker = window.WsModelPicker?.attach(modelSel, {
         label: r.tier + " " + t("js.onboarding.tiers.model"), tr: t,
         choices: function () { return models; },
         onPick: function () { modelSel.dispatchEvent(new Event("change", { bubbles: true })); }
       });
+      if (!picker) {
+        modelSel.setAttribute("aria-label", r.tier + " " + t("js.onboarding.tiers.model"));
+        var ids = models.map(function (m) { return m.id; });
+        if (!draft.model) ids.unshift("");
+        populateSelect(modelSel, ids, draft.model, t("js.sup.default"));
+      }
       modelWrap.appendChild(modelSel);
       row.appendChild(modelWrap);
 
@@ -477,7 +483,7 @@
     }
 
     function disposeRows() {
-      Object.keys(st.rowsUI).forEach(function (tier) { st.rowsUI[tier].picker.dispose(); });
+      Object.keys(st.rowsUI).forEach(function (tier) { st.rowsUI[tier].picker?.dispose(); });
       st.rowsUI = {};
     }
 
@@ -575,7 +581,7 @@
     }
 
     var offSeen = ctx.onSeen(function (seen) {
-      if (!seen) Object.keys(st.rowsUI).forEach(function (tier) { st.rowsUI[tier].picker.close(); });
+      if (!seen) Object.keys(st.rowsUI).forEach(function (tier) { st.rowsUI[tier].picker?.close(); });
     });
     ts.activeSync = render;
     render();

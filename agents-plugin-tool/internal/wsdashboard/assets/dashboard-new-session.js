@@ -148,10 +148,15 @@
     modelInput.type = "text";
     modelInput.value = P.model;
     modelInput.setAttribute("data-model-input", "1");
-    var modelToggle = modelAnchor.appendChild(rpBtn("ns-cb-tg", "▾"));
-    modelToggle.tabIndex = -1;
-    modelToggle.setAttribute("aria-hidden", "true");
-    var modelPicker = window.WsModelPicker.attach(modelInput, {
+    var modelToggle;
+    if (window.WsModelPicker) {
+      modelToggle = modelAnchor.appendChild(rpBtn("ns-cb-tg", "▾"));
+      modelToggle.tabIndex = -1;
+      modelToggle.setAttribute("aria-hidden", "true");
+    } else {
+      modelInput.setAttribute("aria-label", wsT("js.sup.model"));
+    }
+    var modelPicker = window.WsModelPicker?.attach(modelInput, {
       label: wsT("js.sup.model"), tr: wsT, anchor: modelAnchor, toggle: modelToggle,
       choices: function () {
         var items = leadModelChoices(P.harness, "", true);
@@ -363,7 +368,7 @@
       modelAnchor.toggleAttribute("data-off", modelInput.disabled);
       if (doc.activeElement !== modelInput && modelInput.value !== P.model) modelInput.value = P.model;
       // The shared input handler already filtered the popup for this keystroke.
-      if (!typing || changed) modelPicker.refresh();
+      if (!typing || changed) modelPicker?.refresh();
       drawModelTag();
       var notice = h && h.model_notice || "";
       if (modelNote.textContent !== notice) modelNote.textContent = notice;
@@ -839,8 +844,8 @@
       else if (read && rpLive(P, gen) && P.loading) { P.recheckChoices = true; }
       if (read) leadChoices(arrived, arrived, live);
     };
-    P.back = function () { return tierPick.close() || modelPicker.close(true); };
+    P.back = function () { return tierPick.close() || !!modelPicker?.close(true); };
     P.focus = function () { (hbtn[P.harness] && !hbtn[P.harness].disabled ? hbtn[P.harness] : xBtn).focus(); };
-    P.close = function () { tierPick.close(); modelPicker.close(); permFullDrop(); };
+    P.close = function () { tierPick.close(); modelPicker?.close(); permFullDrop(); };
     return P;
   }

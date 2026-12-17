@@ -324,6 +324,14 @@ var WsSettingsCombobox = (function () {
     chev.textContent = "▾";
     btn.appendChild(chev);
     wrap.appendChild(input);
+    // A source build may omit the picker. Keep native input/change and the
+    // control lifecycle used by tier rows and bundle editors, without a toggle.
+    if (opts.modelHarness && !window.WsModelPicker) {
+      btn.disabled = true;
+      function noop() {}
+      return { node: wrap, input: input, button: btn, open: noop, close: function () { return false; },
+        refresh: noop, dispose: noop };
+    }
     wrap.appendChild(btn);
 
     if (opts.modelHarness) return attachModel(input, wrap, btn, opts, translate);

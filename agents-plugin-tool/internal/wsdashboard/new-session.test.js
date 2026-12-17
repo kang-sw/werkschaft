@@ -6,6 +6,36 @@ const { readAssetSource } = require('./testdata/asset-source.cjs');
 
 const { makeEnv } = require('./new-session-fixture.cjs');
 
+test('without the model picker New Session launches a custom ID with native mode and effort', () => {
+  let posted;
+  const env = makeEnv({
+    withoutModelPicker: true,
+    supChoices: { harnesses: [{
+      harness: 'claude', lead: true, available: true, models: [{ id: 'opus' }],
+      efforts: ['low', 'high'], permission_modes: ['auto', 'plan']
+    }] },
+    railPost(path, body) { posted = { path, body }; }
+  });
+  const { p, btn, modelInput, start } = env;
+  assert.equal(env.win.WsModelPicker, undefined);
+  p.open('root', 'name', btn);
+  assert.equal(modelInput.disabled, false);
+  assert.equal(env.modelToggle, undefined);
+  env.typeModel('custom/preview');
+  env.doc.fire('change', modelInput);
+  env.doc.fire('blur', modelInput);
+  env.pickMode('plan');
+  env.pickEffort('high');
+  assert.equal(p.back(), false);
+  assert.equal(start.disabled, false);
+  start.events.click({ target: start });
+  assert.equal(posted.path, '/agents/leads');
+  assert.equal(posted.body.model, 'custom/preview');
+  assert.equal(posted.body.mode, 'plan');
+  assert.equal(posted.body.effort, 'high');
+  p.close();
+});
+
 test('new session saves only successful starts and restores available per-harness choices', () => {
   let raw = '{bad', pending, reply, writes = 0;
   const hs = [
