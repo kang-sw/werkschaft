@@ -479,7 +479,14 @@
       "registered_at": "2026-12-16T00:40:15Z"
     },
     "261217-bug-locks-idle-telemetry-status-and-hello-identity": {
-      "registered_at": "2026-12-17T00:55:32Z"
+      "registered_at": "2026-12-17T00:55:32Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-17T12:52:04Z"
+      }
     },
     "261217-epic-consolidate-adapter-shards-into-core-holder": {
       "registered_at": "2026-12-17T02:24:19Z"
