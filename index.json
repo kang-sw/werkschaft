@@ -486,7 +486,7 @@
         "email": "ki6080@gmail.com",
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
-        "phase": "active",
+        "phase": "closed",
         "touched_at": "2026-12-17T02:20:56Z",
         "impl": {
           "branch": "impl/develop/boat-xbox-putt"
@@ -523,9 +523,6 @@
           "branch": "impl/develop/book-polo-mango"
         }
       }
-    },
-    "261217-bug-wslock-pre-admission-timeout-and-bounded-admit": {
-      "registered_at": "2026-12-17T00:18:23Z"
     },
     "261217-chore-codify-three-process-budget-and-exceptions": {
       "registered_at": "2026-12-17T02:24:11Z"
