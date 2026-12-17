@@ -87,8 +87,14 @@ test("interrupt timeout is bounded to an active request and reset cancels it", a
 
 test("unmounted interrupt uses the existing POST fallback and ignores returned envelopes", async () => {
   const f = fixture(); f.mounted(false); f.live({ running: true });
-  f.request(async () => ({ returned: ["<ws:user>held</ws:user>"] }));
+  const pending = deferred<object>();
+  f.request(async url => url.endsWith("/interrupt") ? pending.promise : wire());
+  const first = f.controls.action("interrupt");
+  assert.equal(f.view.disabled, true);
   await f.controls.action("interrupt");
+  assert.equal(f.requests.length, 1);
+  pending.resolve({ returned: ["<ws:user>held</ws:user>"] });
+  await first;
   assert.deepEqual(f.requests, [{ url: "/agents/s1/interrupt", body: {} }, { url: "/agents/s1", body: undefined }]);
   assert.equal(f.posted.length, 0); assert.equal(f.view.disabled, false); assert.equal(f.timers.size, 0);
 });

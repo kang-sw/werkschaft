@@ -70,6 +70,7 @@
       brainActionError: "",
       brainCloseArmTimer: null,
       brainInterruptTimer: null,
+      brainInterruptHold: null,
       brainClosed: false,
       brainStateVersion: 0,
       brainGeneration: 0,
@@ -299,6 +300,8 @@
       popupPlacement = null;
       F.releaseSettingsPopup?.();
       F.clearBrainControls?.();
+      S.brainInterruptHold?.destroy();
+      S.brainInterruptHold = null;
       S.cancel?.abort();
       S.cancel = null;
       try { S.resizer?.destroy?.(); } catch (_) { /* best effort */ }

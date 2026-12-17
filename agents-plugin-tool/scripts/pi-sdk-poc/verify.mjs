@@ -13,6 +13,7 @@ import { createInterface } from "node:readline";
 import { gunzipSync } from "node:zlib";
 import { waitUntil } from "../../internal/wstestutil/js/testwait.mjs";
 import resolveCommand from "./resolve-command.cjs";
+import { verifyModels } from "./verify-models.mjs";
 
 // Run the Windows search algorithm against a case-insensitive file fixture
 // on every build machine. No process state changes or host PATH probes.
@@ -295,13 +296,14 @@ function checkTurn(slot, events) {
 }
 
 const common = ["-ns", "-np", "--no-themes", "-na", "-nc"];
-function openLine(s, extra = [], ephemeral = false) {
+function openLine(s, extra = [], ephemeral = false, control = {}) {
   return JSON.stringify({
+    ...control,
     type: "open", cwd: s.cwd, agentDir: s.agentDir, mcp: ephemeral ? undefined : s.mcp,
     args: [
       "--mode", "rpc", "-ne",
       ...(ephemeral ? ["--no-session", "-nbt"] : ["-e", "builtin:mcp", "-e", "builtin:ws-bridge", "--session-dir", s.sessionDir]),
-      ...common, "--model", s.provider + "/test", "--thinking", "low",
+      ...common, "--model", s.provider + "/" + (s.modelId ?? "test"), "--thinking", "low",
       "--append-system-prompt", "instructions-" + s.tag, "--append-system-prompt", "append.txt", ...extra,
     ],
   });
@@ -386,9 +388,13 @@ async function verify(binary, electron) {
     function send(slot, stream, line) {
       host.stdin.write((mux ? JSON.stringify({ vchild: slot.id, stream, line }) : line) + "\n");
     }
-    async function next(slot, stream = "stdout") {
+    async function next(slot, stream = "stdout", allowFailure = false) {
       const box = inbox(mux ? slot.id : undefined);
-      if (!box.frames.length) {
+      if (allowFailure) {
+        // A negative acknowledgement may be required to release an HTTP
+        // fixture. Detect deadlock at the shared wait budget.
+        await waitUntil("Pi response for " + slot.id, () => box.frames.length || !running.has(host));
+      } else if (!box.frames.length) {
         box.arrived = Promise.withResolvers();
         await Promise.race([box.arrived.promise, exited]);
       }
@@ -400,7 +406,7 @@ async function verify(binary, electron) {
       if (mode === "--print" || mode === "--pty") return frame.line;
       const event = JSON.parse(frame.line);
       assert.notEqual(event.type, "extension_error", event.error);
-      if (event.type === "response") assert.ok(event.success, event.error);
+      if (event.type === "response" && !allowFailure) assert.ok(event.success, event.error);
       return event;
     }
     function command(s, type, fields = {}) {
@@ -933,6 +939,7 @@ async function verify(binary, electron) {
     ]);
     console.log("PASS disposal before exit after abort failure, no exit on disposal failure during open");
     console.log("PASS WASM loading, opening UI response, malformed provider headers");
+    await verifyModels({ dir, slots, listen, start, openLine, secrets });
     await shared();
     await dedicated();
     await proxies();

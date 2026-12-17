@@ -21,7 +21,12 @@ export interface VegaLiteBridge {
   mountChart(block: ChartBlockSpec, deps: ChartMountDeps): ChartController;
 }
 
-export interface ChartMountDeps { doc: Document; global: WsViewGlobal }
+export interface ChartMountDeps {
+  doc: Document;
+  global: WsViewGlobal;
+  /** Terminal failure, with the same reason as the local error card. */
+  onError?: (reason: string) => void;
+}
 
 export interface Palette {
   bg: string; fg: string; card: string; muted: string; mutedFg: string;

@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Werkschaft · 세션 컨트롤 패널 레이아웃 3종</title>
+<link rel="stylesheet" href="./styles.css">
+<script defer src="./app.js"></script>
+</head>
+<body data-view="all">
+<header class="pagehead">
+  <div class="brand">◈ Werkschaft <small>세션 컨트롤 패널 · 레이아웃 탐색</small></div>
+  <h1>세션 컨트롤 패널 — 레이아웃 3종</h1>
+  <p class="lede">같은 Werkschaft 다크 톤 위에서 입력창 우하단 트리거 패널의 정보 구조와 조작 리듬을 세 가지로 비교합니다. 각 시안의 트리거를 눌러 패널을 여닫고, 모든 스위치를 직접 조작해 보세요.</p>
+  <div class="toolbar">
+    <div class="seg" id="viewSeg" role="group" aria-label="시안 보기">
+      <button type="button" data-view="all" class="on" aria-pressed="true">3종 비교</button>
+      <button type="button" data-view="A" aria-pressed="false">시안 A</button>
+      <button type="button" data-view="B" aria-pressed="false">시안 B</button>
+      <button type="button" data-view="C" aria-pressed="false">시안 C</button>
+    </div>
+    <div class="statebox">
+      <span class="state-lbl">세션 상태</span>
+      <div class="seg small" id="busySeg" role="group" aria-label="세션 상태">
+        <button type="button" data-busy="0" class="on" aria-pressed="true">유휴</button>
+        <button type="button" data-busy="1" aria-pressed="false">작업 중</button>
+      </div>
+    </div>
+    <button type="button" id="resetBtn" class="ghostbtn">초기화</button>
+  </div>
+  <p class="tips"><b>조작 팁</b> <code>화이트보드 전용</code> 해제는 스위치를 <code>1.5초</code> 길게 누르세요. 세션 상태를 <code>작업 중</code>으로 바꾸면 <code>사이드카 에이전트 사용</code>이 잠깁니다. 고영향 권한 변경 시 <code>재시작 필요</code> 배지가 표시됩니다.</p>
+</header>
+
+<main id="board" class="board">
+
+  <article class="variant" data-variant="A">
+    <div class="vhead">
+      <div class="vtop"><span class="vtag">시안 A</span><h2>우선순위 스택</h2></div>
+      <p>한 줄 세로 흐름으로 모드와 권한을 순서대로 읽게 해, 처음 열어도 맥락을 놓치지 않습니다.</p>
+    </div>
+    <div class="stage">
+      <div class="stagehead"><span>세션 컨트롤 통합</span><span class="stage-meta">agy · <b data-busy-label>유휴</b></span></div>
+      <div class="conversation">
+        <div class="msg-meta">나 · 17:26</div>
+        <p>세션 모드와 권한을 함께 확인할 수 있게 정리해 주세요.</p>
+        <div class="reply">세 곳에서 동일한 설정을 확인하고 변경할 수 있습니다.<br><small>변경 사항은 현재 세션에 바로 반영됩니다.</small></div>
+      </div>
+      <div class="composer">
+        <div class="panel-wrap" data-panel-wrap="A">
+          <section class="panel panel-a" id="panel-A" role="dialog" aria-label="세션 컨트롤 (시안 A)"></section>
+        </div>
+        <div class="cfield">메시지로 에이전트에게 요청…</div>
+        <div class="cfoot">
+          <span class="model">agy · Gemini 4 · xhigh</span>
+          <span class="status">준비됨</span>
+          <div class="cfoot-actions">
+            <button type="button" class="iconbtn" aria-label="파일 첨부" title="파일 첨부">＋</button>
+            <button type="button" class="trigger" data-trigger="A" aria-expanded="true" aria-controls="panel-A">
+              <svg class="trig-icon" viewBox="0 0 16 17" aria-hidden="true"><path d="M2 4h12M2 11h12M5 1v6M10 8v6"/></svg>
+              <span class="trig-label">세션 모드</span>
+              <i class="trig-dot" hidden></i>
+              <span class="trig-count" hidden></span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </article>
+
+  <article class="variant" data-variant="B">
+    <div class="vhead">
+      <div class="vtop"><span class="vtag">시안 B</span><h2>2단 분할 콘솔</h2></div>
+      <p>모드(왼쪽)와 권한(오른쪽)을 나란히 펼쳐, 스크롤 없이 현재 설정과 위험 권한을 대조합니다.</p>
+    </div>
+    <div class="stage">
+      <div class="stagehead"><span>세션 컨트롤 통합</span><span class="stage-meta">agy · <b data-busy-label>유휴</b></span></div>
+      <div class="conversation">
+        <div class="msg-meta">나 · 17:26</div>
+        <p>세션 모드와 권한을 함께 확인할 수 있게 정리해 주세요.</p>
+        <div class="reply">세 곳에서 동일한 설정을 확인하고 변경할 수 있습니다.<br><small>변경 사항은 현재 세션에 바로 반영됩니다.</small></div>
+      </div>
+      <div class="composer">
+        <div class="panel-wrap" data-panel-wrap="B">
+          <section class="panel panel-b" id="panel-B" role="dialog" aria-label="세션 컨트롤 (시안 B)"></section>
+        </div>
+        <div class="cfield">메시지로 에이전트에게 요청…</div>
+        <div class="cfoot">
+          <span class="model">agy · Gemini 4 · xhigh</span>
+          <span class="status">준비됨</span>
+          <div class="cfoot-actions">
+            <button type="button" class="iconbtn" aria-label="파일 첨부" title="파일 첨부">＋</button>
+            <button type="button" class="trigger" data-trigger="B" aria-expanded="true" aria-controls="panel-B">
+              <svg class="trig-icon" viewBox="0 0 16 17" aria-hidden="true"><path d="M2 4h12M2 11h12M5 1v6M10 8v6"/></svg>
+              <span class="trig-label">세션 모드</span>
+              <i class="trig-dot" hidden></i>
+              <span class="trig-count" hidden></span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </article>
+
+  <article class="variant" data-variant="C">
+    <div class="vhead">
+      <div class="vtop"><span class="vtag">시안 C</span><h2>탭형 하단 시트</h2></div>
+      <p>상단 요약을 고정하고 탭으로 한 그룹씩 보여줘, 좁은 화면에서도 복잡도를 낮춥니다.</p>
+    </div>
+    <div class="stage">
+      <div class="stagehead"><span>세션 컨트롤 통합</span><span class="stage-meta">agy · <b data-busy-label>유휴</b></span></div>
+      <div class="conversation">
+        <div class="msg-meta">나 · 17:26</div>
+        <p>세션 모드와 권한을 함께 확인할 수 있게 정리해 주세요.</p>
+        <div class="reply">세 곳에서 동일한 설정을 확인하고 변경할 수 있습니다.<br><small>변경 사항은 현재 세션에 바로 반영됩니다.</small></div>
+      </div>
+      <div class="composer">
+        <div class="panel-wrap" data-panel-wrap="C">
+          <section class="panel panel-c" id="panel-C" role="dialog" aria-label="세션 컨트롤 (시안 C)"></section>
+        </div>
+        <div class="cfield">메시지로 에이전트에게 요청…</div>
+        <div class="cfoot">
+          <span class="model">agy · Gemini 4 · xhigh</span>
+          <span class="status">준비됨</span>
+          <div class="cfoot-actions">
+            <button type="button" class="iconbtn" aria-label="파일 첨부" title="파일 첨부">＋</button>
+            <button type="button" class="trigger" data-trigger="C" aria-expanded="true" aria-controls="panel-C">
+              <svg class="trig-icon" viewBox="0 0 16 17" aria-hidden="true"><path d="M2 4h12M2 11h12M5 1v6M10 8v6"/></svg>
+              <span class="trig-label">세션 모드</span>
+              <i class="trig-dot" hidden></i>
+              <span class="trig-count" hidden></span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </article>
+
+</main>
+
+<footer class="pagefoot">
+  <span id="notice" role="status" aria-live="polite">준비됨 · 변경 사항은 현재 세션에 즉시 반영됩니다.</span>
+  <span class="footnote">모드만 새 세션에 기억 · 고영향 권한은 항상 꺼짐으로 시작 · 모든 변경은 메모리에서만 시뮬레이션됩니다.</span>
+</footer>
+</body>
+</html>

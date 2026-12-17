@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 1fc2a4c62b7cfe94
 sage-review-completeness-reviewed: 1fc2a4c62b7cfe94
+completed: 2026-12-17
 ---
 
 # Transition production approval-waiting spinning rings to B1 1Hz binary blink and fix harness-badge-shading mockup .hbr glitch
@@ -121,3 +122,12 @@ Replacing rotation with a stationary stepped binary blink gives approval-waiting
      - Blue running badge still runs the unchanged SVG rounded-rect chase.
      - Check rail `24x15` and `19x12`, crown clearance, HUD `24x24` and the Workpanel `~10x10` dot and halo in both themes. Also exercise production CSS on `22x22` crowned rail and `32x32` HUD reference fixtures, without resizing production controls.
      - `prefers-reduced-motion: reduce` freezes all 3 permission surfaces at static `opacity: 1`.
+
+### Result (9bd693248df4) - 2026-12-17
+
+- Applied B1 to the rail and Agent HUD perimeters and the Workpanel dot in both layouts. The 1 Hz opacity step alternates between 1 and 0.18. Reduced motion keeps every indicator at full opacity. A separate outline keeps unread attention steady. Running and Exec stopping retain their sweeps. Only the clipped running arcs rotate in the shading mockup.
+- Compatibility remains T0. The existing rail template, HUD and Workpanel state handlers still supply the same selectors. The shipped changes affect five CSS fragments and leave authorization, protocol and stored data unchanged.
+- Chromium passed `TestDigitalMotionBrowser` and `TestIndicatorCompositingBrowser` across 66 compositor cases. The production fixture checked both blink plateaus and transitions at 0/499/500/999/1000 ms, unread clearing, pause and resume. Active paint took 3.956 ms over 10 seconds. Paused paint, updates and indicator callbacks were zero. Compared 18 temporary captures of the production fixture, shading preview and approved B1 in dark and light at 0 ms, 500 ms and reduced motion. All matched for badge sizes, crown clearance, HUD rings and both dot layouts. Removed the temporary captures after review.
+- Frontend build and generated asset parity passed with one existing bundle size warning. Frontend verification passed 6,822 tests with six unrelated skips. Focused rail, Workpanel and animation tests and all three wait and platform guards passed. The browser fixture drains the shell and session layout queues before tracing and uses a static success specimen because successful Exec jobs leave the strip immediately.
+- Lead independent full four-lens review of `4c7a574491..9bd693248d` returned `clear` in round 1 (`c9e9e8ed-01-findings.md`), with no candidate findings. Independent Chromium checks measured 3.91 ms active paint and zero paused paints.
+- Four pre-existing Minor follow-ups remain separate. BASE-1 covers the live popover handler omitting both Workpanel dots from its pause list (`dashboard-rail-popovers.js:613`). The fixture checks explicit class application. BASE-2 through BASE-4 cover the crown drop shadow, retired voice LED keyframe and existing `:has()` selectors in `frontend-idle.test.js:87,149,283`. All three failures also reproduced on the base commit.

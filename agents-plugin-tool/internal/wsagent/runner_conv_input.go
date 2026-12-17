@@ -439,7 +439,7 @@ func (c *conv) refuseStart(refused *admissionRefusal) {
 
 func (c *conv) kickInput() {
 	c.retrySteerClaims()
-	if c.boardRoute.Load() != nil {
+	if c.boardRoute.Load() != nil || !c.syncPiCompactionPolicy() {
 		return
 	}
 	// compactIdle itself can fail to settle an abandoned continuation
@@ -566,6 +566,10 @@ func (c *conv) kickInput() {
 			return
 		}
 		c.setStatus(func() { c.wakeRefused = false })
+	}
+	// A mode change can race the launch handshake. Keep input undrained.
+	if !c.syncPiCompactionPolicy() {
+		return
 	}
 	// Cancellation can race a slow start while the loop cannot service
 	// the owner's callback. Withdraw the prompt before the first drain.

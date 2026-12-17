@@ -36,6 +36,13 @@ const renderBarrier = f => f.evaluate(() => new Promise(r => requestAnimationFra
       return { page, frame, frameEl, log };
     }
 
+    // A marker from the same frame drains earlier postMessages, including when no report is expected.
+    async function renderReports(page, frame) {
+      await frame.evaluate(() => parent.postMessage({ chartReportsDone: true }, '*'));
+      await page.waitForFunction(() => window.events.some(m => m?.chartReportsDone));
+      return page.evaluate(() => window.events.filter(m => m?.wbDoc === 'render-error'));
+    }
+
     async function chartMetrics(frame) {
       return frame.evaluate(() => {
         const union = rects => rects.reduce((u, r) => u ? { left: Math.min(u.left, r.left), top: Math.min(u.top, r.top), right: Math.max(u.right, r.right), bottom: Math.max(u.bottom, r.bottom) } : { left: r.left, top: r.top, right: r.right, bottom: r.bottom }, null);
@@ -184,6 +191,14 @@ const renderBarrier = f => f.evaluate(() => new Promise(r => requestAnimationFra
     assert.match(badState.reasons[2], /bind input type "image"/);
     assert.equal(badState.inputs, 0, 'no bind inputs');
     assert.equal(badState.pwned, undefined, 'bind handler never ran');
+    const docKey = await bad.frame.locator('meta[name="wb-doc-key"]').evaluate(meta => meta.content);
+    assert.match(docKey, /^entry:e[1-9][0-9]*$/);
+    const report = { wbDoc: 'render-error', docKey, kind: 'chart', view: 1 };
+    assert.deepEqual(await renderReports(bad.page, bad.frame), [
+      { ...report, chart: 1, error: 'invalid JSON' },
+      { ...report, chart: 2, error: badState.reasons[1] },
+      { ...report, chart: 3, error: badState.reasons[2] }
+    ], 'one report per chart, without JSON previews or stacks');
     const srcdoc = await bad.page.evaluate(() => window.frameSrcdoc);
     const own = new Set([...srcdoc.matchAll(/(?:src|href)="([^"]+)"/g)].map(x => new URL(x[1], base + '/').href));
     assert([...own].some(u => u.includes(chartAsset)), 'chart frame loads its bundle');
@@ -191,6 +206,38 @@ const renderBarrier = f => f.evaluate(() => new Promise(r => requestAnimationFra
     assert.deepEqual(stray, [], 'requests beyond the frame\'s own assets');
     assert.deepEqual(bad.log.errors, [], 'bad spec console errors');
     await bad.page.close();
+
+    // Vega can log an invalid axis format while fulfilling runAsync.
+    const axis = await open('axis');
+    const shells = axis.frame.locator('.wsv-chart-shell');
+    const bars = shells.nth(0).locator('.wsv-chart-stage svg .role-mark path');
+    const fallback = shells.nth(1).locator('.wsv-chart-err-reason');
+    await bars.nth(1).waitFor();
+    await fallback.waitFor();
+    await renderBarrier(axis.frame);
+    const axisKey = await axis.frame.locator('meta[name="wb-doc-key"]').evaluate(meta => meta.content);
+    assert.match(axisKey, /^entry:e[1-9][0-9]*$/);
+    const reason = 'render failed: invalid format: #,##0.00';
+    assert.deepEqual(await renderReports(axis.page, axis.frame), [
+      { wbDoc: 'render-error', docKey: axisKey, kind: 'chart', view: 1, chart: 2, error: reason }
+    ], 'only the failed chart reports a single bounded diagnostic');
+    assert.equal(await fallback.textContent(), reason);
+    assert.equal(await shells.nth(1).locator('.wsv-chart-stage svg').count(), 0);
+    assert.equal(await bars.count(), 2, 'valid .2f sibling draws both bars');
+    assert.equal(await shells.nth(0).locator('.wsv-chart-err').count(), 0);
+    await axis.page.close();
+
+    // Currency in the article must not consume markup through the chart's "$schema" key.
+    const currency = await open('currency', { csp: true });
+    const article = currency.frame.locator('article.wsv-art-root');
+    await article.locator('.wsv-chart-stage svg .role-mark path').nth(3).waitFor();
+    assert.equal(await article.locator('.wsv-em').textContent(), '$1.26');
+    assert.equal(await article.locator('.wsv-metric-value').textContent(), '$0.268');
+    assert.equal(await article.locator('.ws-math, .katex').count(), 0);
+    assert.equal(await article.locator('.wsv-chart-title').textContent(), 'Spend');
+    assert.deepEqual(await renderReports(currency.page, currency.frame), []);
+    await assertHarnessClean(currency, 'currency article');
+    await currency.page.close();
 
     // 6. Field-bound javascript: href refused by loader.sanitize; the safe
     //    sibling proves the click -> sanitize -> open path is wired.
@@ -273,6 +320,8 @@ const renderBarrier = f => f.evaluate(() => new Promise(r => requestAnimationFra
     assert.equal(rstate.shells, 0);
     assert.equal(rstate.stages, 0);
     assert.equal(rstate.bridge, 'undefined');
+    assert.equal(await rframe.locator('meta[name="wb-doc-key"]').count(), 0);
+    assert.deepEqual(await renderReports(rpage, rframe), [], 'Remote Chat fallback stays local');
     assert.deepEqual(rlog.requests.filter(u => !u.startsWith(base + '/remote') && !u.startsWith(base + '/__remote-chat.mjs')), [], 'Remote Chat requests');
     assert.deepEqual(rlog.errors, [], 'Remote Chat console errors');
     await rpage.close();

@@ -1,3 +1,4 @@
+const { interruptPost } = require('./hold-gestures.cjs');
 const assert = require('node:assert/strict');
 
 module.exports = async function lifecycle(ctx) {
@@ -172,7 +173,7 @@ module.exports = async function lifecycle(ctx) {
   await input.press('Enter');
   await control('stream', { rid: cfg.miniA, text: 'Stop acceptance running marker' });
   await page.locator('.cq .ccomp[data-running="true"] .cc-stop').waitFor();
-  await page.locator('.cq .cc-stop').click();
+  await interruptPost(page, '.cq .cc-stop', `/s/${cfg.leadA}/mini-chat/stop`, { name: 'compact', key: 'Space' });
   await page.waitForFunction(() => document.querySelector('.cq .ccomp')?.dataset.running !== 'true');
   assert.equal((await state(cfg.leadA)).running, false);
   console.log('PASS explicit digest error/success confirmation and Stop cancellation');
@@ -333,7 +334,7 @@ module.exports = async function lifecycle(ctx) {
   assert.equal(await page.locator('.cq-frame-host > iframe').count(), 1, 'stale initial GET preserves new mini frame');
   assert.equal(await page.locator('.cq-frame-host').evaluate(el => el.hidden), false, 'stale initial GET keeps frame host visible');
   assert.equal(await page.locator('.cq .ccomp').getAttribute('data-running'), 'true', 'stale initial GET preserves Stop state');
-  await page.locator('.cq .cc-stop').click();
+  await interruptPost(page, '.cq .cc-stop', `/s/${cfg.leadA}/mini-chat/stop`);
   await page.waitForFunction(() => document.querySelector('.cq .ccomp')?.dataset.running !== 'true');
   assert.equal((await state(cfg.leadA)).running, false);
   console.log('PASS stale initial GET invalidated across ensure/send');

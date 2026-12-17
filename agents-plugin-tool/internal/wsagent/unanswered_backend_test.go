@@ -208,7 +208,13 @@ func unansweredAdapter(t *testing.T, c *conv, mux bool) *unansweredWire {
 		m := newPiRPCMapper("s", "", false)
 		m.mapLine([]byte(`{"type":"agent_start"}`), nopReplies{})
 		w.stream = newStreamProcess(m, pirpcProtocol{})
-		c.proc = &pirpcProcess{streamProcess: w.stream, m: m, epoch: "test"}
+		proc := &pirpcProcess{streamProcess: w.stream, m: m, epoch: "test"}
+		// Model a fresh launch whose host acknowledged the default ws-owned
+		// compaction policy open validation; an unacknowledged process holds
+		// input until the policy is verified.
+		proc.policy.managed.Store(true)
+		proc.policy.target, proc.policy.checked, proc.policy.gen = true, true, compactionConfigGen.Load()
+		c.proc = proc
 	}
 	w.stream.child = w
 	if c.rec.Backend == BackendAgy {

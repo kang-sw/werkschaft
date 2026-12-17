@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: a29eac976466c739
 sage-review-completeness-reviewed: a29eac976466c739
+completed: 2026-12-17
 ---
 
 # Appearance-Tab Harness Badge Shading Preset Selector (`S0`–`S7`, Default `S7`)
@@ -81,3 +82,21 @@ Werkschaft Dashboard renders harness badges (`.hb`, `.up-hb`, `.hud-emblem`) wit
 - **Verification:**
   - Add unit/browser checks verifying: default/invalid `localStorage` resolves to `s7`; switching presets in Appearance updates `localStorage`, root `data-hb-style`, and the parent dashboard live across the iframe bridge; `S0` matches the current flat appearance, including native Pi and `codex_openai` insets, muted archived Pi and custom colors. Check that a text-only override retains the native fill. Verify a reload, unavailable storage, and immediate updates on the shell and already mounted dashboard frames using the existing origin and source checks.
   - Perform a side-by-side visual capture comparison of the live dashboard badges (default `S7` plus sampled presets across rail, usage, and HUD, dark/light themes, built-in + custom colors) against `ai-docs/assets/mockups/261216/harness-badge-shading/index.html`. Select S7 explicitly in the mockup. Check that shading leaves running and approval indicators visible.
+
+### Result (9617b3cb5d) - 2026-12-17
+
+- `9617b3cb5d` added eight localized previews in all 11 languages. The shared head bootstrap reads `ws_dashboard_hb_style` before paint and defaults to S7. The validated settings bridge updates the shell, session frames and compact Messenger even when browser storage is denied. In that case the selection lasts only for the current dashboard. Compatibility remains T0. The base ignores the key and reopening the new build restores a saved value (`dashboard.tmpl:28–45`).
+- The HUD already uses `.hb`, so it shares the rail rules. Usage badges retain their `data-k` colors. Separate fill, ink and edge variables preserve flat S0, Pi and OpenAI insets, archived opacity and independent bundle text and color overrides. Badge markup and renderers stayed unchanged.
+- `cf7b49b8f6` repaired the two Important findings. HB-1 loads the real bootstrap in both Messenger fixtures. HB-2 waits for the preview to replace the outgoing inspector before checking the rendered badge label.
+
+**Verification**
+
+- The frontend build and package asset check passed with one existing size warning for `remote-chat.mjs` (1.1 MB). `npm run --prefix frontend verify` passed type checking, contracts and test groups (4,454/4,457, 2,320/2,323, 56/56 and 1/1, six skips). Focused Go checks passed for badge and frame contracts, locale parity, `TestJSTestwaitRatchet`, `TestTestwaitRatchet` and `TestWindowsTestStaticGuards`.
+- Chromium passed `TestAppearanceBadgeStyleBrowser` with storage available and denied, `TestBundleBadgeSurfacesBrowser` and `TestTierRoutingBadgesBrowser`. After the repair, both consecutive tier-routing runs passed with screenshots disabled and the two Messenger suites passed 13/13. The JS wait ratchet and `git diff --check` passed again.
+- Compared `/private/tmp/ws-badge-AfwL1B/comparison.png` side by side with `ai-docs/assets/mockups/261216/harness-badge-shading/index.html`. S7 (explicitly selected), S0, S3 and S6 matched in light and dark themes across rail, usage and HUD samples, including built-in and custom colors. All 72 gradient comparisons matched. Running and approval indicators remained visible.
+- Independent full review covered correctness, fit, tests and performance over `b41d48036ce2ca79da4ce4dd28a8084649db1b6c..cf7b49b8f6fa039b5625cee768cb6f803cf41e4b`. R1 (`4e9b5bb4-01-findings.md`) and R2 (`8494a076-01-findings.md`) are under `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@c0670dfb/review-paths/`. R2 cleared HB-1 and HB-2 with no open Critical or Important findings. It verified 13/13 Messenger tests, 117/117 Messenger and composer checks, three consecutive Chromium tier-routing runs and the JS wait ratchet.
+
+**Deferred items**
+
+- The lead deferred Minor HB-3, aligning the preference key label at `dashboard-settings-appearance.js:969` with adjacent Appearance controls.
+- Three unrelated assertions in `frontend-settings.test.js:130,183,1648` also failed on the base revision. Their expected lists omit the Messenger theme, deprecated `compaction.summary_mode` and two tier-routing badge rows respectively. The lead accepted these as outside scope.

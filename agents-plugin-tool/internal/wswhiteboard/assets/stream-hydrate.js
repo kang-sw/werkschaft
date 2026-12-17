@@ -109,6 +109,7 @@
           // Standalone keeps also measure the resulting reading offset.
           rec.placeholderKeep = kept;
           window.wsReadPhase(function () {
+            if (rollingHosts.get(h) !== rec) return;
             rec.placeholderKeep = null;
             var write = kept.measure();
             if (write) window.wsWritePhase(write, job);
@@ -124,6 +125,7 @@
   function dropFillProbe(rec) {
     if (!rec.probe) return;
     rec.probe.box.remove();
+    fillProbes.delete(rec.probe.box);
     rec.probe = null;
   }
   // Only an uncovered, loadable gap needs a folded row's expanded height.
@@ -154,6 +156,7 @@
       copy.querySelectorAll('details.wb-lfold:not([open])').forEach(function (f) { f._wbMeasureCopy = true; f.open = true; });
       box.appendChild(copy);
     });
+    fillProbes.add(box);
     document.body.appendChild(box);
     rec.probe = { box: box, rows: rows, epoch: foldEpoch, width: width };
     resume(h);

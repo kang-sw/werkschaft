@@ -142,14 +142,14 @@
 .up-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 10px 14px 12px; display: flex; flex-direction: column; gap: 10px; }
 
 /* Harness badges (namespaced .up-hb to avoid dashboard.css .hb::before rules) */
-.up-hb { display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 22px; height: 15px; padding: 0 4px; border-radius: 4px; font: 800 9.5px/1 ui-rounded, var(--wb-sans, sans-serif); white-space: nowrap; }
+.up-hb { background: var(--hb-fill); color: var(--hb-ink); box-shadow: var(--hb-edge, none); display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 22px; height: 15px; padding: 0 4px; border-radius: 4px; font: 800 9.5px/1 ui-rounded, var(--wb-sans, sans-serif); white-space: nowrap; }
 .up-hb.sm { min-width: 17px; height: 12.5px; padding: 0 3px; border-radius: 3.5px; font-size: 8.5px; }
-.up-hb[data-k="claude"] { background: var(--k-claude); color: #ffffff; }
-.up-hb[data-k="codex"] { background: var(--k-codex-bg); color: var(--k-codex-fg); box-shadow: inset 0 0 0 1px var(--k-codex-stroke); }
-.up-hb[data-k="agyg"], .up-hb[data-k="agy"] { background: var(--k-agyg); color: #ffffff; }
-.up-hb[data-k="agyc"] { background: var(--k-agyc); color: #ffffff; }
-.up-hb[data-k="werk"] { background: #2f6f5e; color: #ffffff; }
-.up-hb[data-k="pi-rpc"] { background: #0b0b0c; color: #e6e6e6; box-shadow: inset 0 0 0 1px #5a5a5a; }
+.up-hb[data-k="claude"] { --hb-fill: var(--k-claude); --hb-ink: #ffffff; }
+.up-hb[data-k="codex"] { --hb-fill: var(--k-codex-bg); --hb-ink: var(--k-codex-fg); --hb-edge: inset 0 0 0 1px var(--k-codex-stroke); }
+.up-hb[data-k="agyg"], .up-hb[data-k="agy"] { --hb-fill: var(--k-agyg); --hb-ink: #ffffff; }
+.up-hb[data-k="agyc"] { --hb-fill: var(--k-agyc); --hb-ink: #ffffff; }
+.up-hb[data-k="werk"] { --hb-fill: #2f6f5e; --hb-ink: #ffffff; }
+.up-hb[data-k="pi-rpc"] { --hb-fill: #0b0b0c; --hb-ink: #e6e6e6; --hb-edge: inset 0 0 0 1px #5a5a5a; }
 
 /* Unified 2-chart panels */
 .up-charts { display: block; flex: none; }

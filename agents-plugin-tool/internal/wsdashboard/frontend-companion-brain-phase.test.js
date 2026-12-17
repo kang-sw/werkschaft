@@ -353,6 +353,7 @@ function loadMessengerBridge({ fetchImpl } = {}) {
   const ctx = vm.createContext(sandbox);
   vm.runInContext(readAsset("dashboard-companion-messenger-md.js"), ctx);
   vm.runInContext(readAsset("dashboard-companion-messenger-resize.js"), ctx);
+  require("./testdata/appearance-bootstrap.cjs")(win);
   vm.runInContext(readAsset("dashboard-companion-messenger-control.js"), ctx);
   vm.runInContext(readAsset("dashboard-companion-messenger.js"), ctx);
 

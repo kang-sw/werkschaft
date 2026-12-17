@@ -11,6 +11,9 @@
 //   - opted-in: VRM companion visible and scenery on; pure-scroll trace, a
 //     visible idle window (animation alive, bounded frame work, no forced
 //     layout), hide/reveal with wake, A -> B -> A.
+// Both profiles finish with a pre-baseline A check, one warmup rail-click
+// B -> A roundtrip to reach the warm A baseline, and three measured
+// rail-click B -> A returns on the same document and board column.
 // Every number is checked against the frozen ceilings of
 // composite-budget.json; nothing is derived per run. A failure prints the full
 // observed report with the deployed identity (checkout HEAD, live source and
@@ -18,12 +21,14 @@
 // exact source. WS_COMPOSITE_CALIBRATE=1 prints the report without enforcing
 // (calibration only; the Go test refuses it under WS_REQUIRE_BROWSER_GATE=1).
 // WS_COMPOSITE_INJECT=forced-layout|dom-leak|detached-leak|redundant-range
-// or {topic-stream,history-gap}-{root,listener} injects a deliberate offender.
+// or {topic-stream,history-gap}-{root,listener}|swap-retained-frame injects
+// a deliberate offender.
 'use strict';
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
+const { isDeepStrictEqual } = require('node:util');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const { applyDefaultTimeouts, suiteBudgetMs, waitUntil } = require('../../wstestutil/js/testwait.cjs');
@@ -405,7 +410,7 @@ const probe = inject => {
     }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-loading', 'class'] });
   };
   if (document.documentElement) watch(); else document.addEventListener('DOMContentLoaded', watch);
-  if (inject && /[?&]frame=1/.test(location.search)) {
+  if (inject && inject !== 'swap-retained-frame' && /[?&]frame=1/.test(location.search)) {
     // Deliberate offenders (mutation self-check only).
     document.addEventListener('scroll', () => {
       if (inject === 'forced-layout') { document.body.style.setProperty('--cmp', String(Math.random())); void document.body.offsetHeight; }
@@ -597,16 +602,25 @@ async function rendererSessions(tab, cdp, frames) {
 // is uncertain, or a frame session that fails mid-sample, drops that
 // session and answers { ok: false } so the caller retries against a fresh
 // frame set; a live frame that keeps failing times the sample out.
-async function rendererCounters(tab, cdp, frames) {
+async function rendererCounters(tab, cdp, frames, withFrames) {
   const { sessions, uncertain } = await rendererSessions(tab, cdp, frames);
   if (uncertain.length) return { ok: false, detail: 'renderer attachment uncertain: ' + uncertain.join('; ') };
-  const samples = [];
+  const samples = [], frameCounts = new Map();
   for (const { s, f } of sessions) {
     try {
       await s.send('HeapProfiler.collectGarbage');
       const d = await s.send('Memory.getDOMCounters');
       const iso = await s.send('Runtime.getIsolateId');
       samples.push({ isolate: iso && iso.id, nodes: d.nodes, documents: d.documents, jsEventListeners: d.jsEventListeners });
+      // Memory.getDOMCounters omits Blink's Frames counter. Read it on
+      // the same post-GC target, once per isolate like sumByIsolate.
+      if (withFrames && !frameCounts.has(iso.id)) {
+        await s.send('Performance.enable');
+        try {
+          const { metrics } = await s.send('Performance.getMetrics');
+          frameCounts.set(iso.id, metrics.find(m => m.name === 'Frames')?.value);
+        } finally { await s.send('Performance.disable'); }
+      }
     } catch (e) {
       if (!f) throw new Error('main renderer DOM counters unavailable: ' + (e.message || e));
       frameSessions.delete(f);
@@ -615,6 +629,13 @@ async function rendererCounters(tab, cdp, frames) {
     }
   }
   const sum = sumByIsolate(samples);
+  if (withFrames) {
+    sum.frames = 0;
+    for (const count of frameCounts.values()) {
+      assert.ok(Number.isSafeInteger(count) && count > 0, 'missing or invalid Performance Frames counter: ' + count);
+      sum.frames += count;
+    }
+  }
   if (!(sum.nodes > 0 && sum.documents > 0)) return { ok: false, detail: 'empty renderer counters ' + JSON.stringify(sum) };
   return { ok: true, sum };
 }
@@ -623,7 +644,7 @@ async function rendererCounters(tab, cdp, frames) {
 // renderers' node counts after a full GC (3761). Light samples during
 // traversal only track the connected peak and the caches; they carry no
 // renderer counters and so no unexplained count.
-async function measure(tab, cdp, light) {
+async function measure(tab, cdp, light, { withFrames = false } = {}) {
   // One frame set is counted twice over: every live document answers with
   // its connected nodes and every renderer holding one of those frames with
   // its counters (shared frames only when positively identified). A frame
@@ -650,7 +671,7 @@ async function measure(tab, cdp, light) {
     if (why.length) return { ok: false, detail: why.join('; ') };
     let counters = null;
     if (!light) {
-      const r = await rendererCounters(tab, cdp, frames);
+      const r = await rendererCounters(tab, cdp, frames, withFrames);
       if (!r.ok) return r;
       counters = r.sum;
     }
@@ -672,6 +693,7 @@ async function measure(tab, cdp, light) {
     perDoc: docs.map(d => ({ url: d.url.slice(0, 48), nodes: d.nodes })).filter(d => d.nodes > 200),
     renderer: dom ? dom.nodes : null, documents: dom ? dom.documents : null, listeners: dom ? dom.jsEventListeners : null,
     rendererTargets: dom ? dom.targets : null, renderers: dom ? dom.renderers : null,
+    ...(withFrames ? { rendererFrames: dom.frames } : {}),
     unexplained: dom ? dom.nodes - connected - detachedLedger : null,
     detachedLedger, transitions, templates,
     boardBytes: sum('board'), boardEntries: sum('entries', 'board'), whiteboardBytes: sum('whiteboard'),
@@ -1144,6 +1166,205 @@ async function switchTo(tab, rid) {
     const f = document.querySelector('.sframe.on');
     return f && f.contentWindow && f.contentWindow.location.pathname === '/s/' + rid && f.contentDocument.documentElement.getAttribute('data-rid') === rid;
   }, rid);
+}
+
+// The original switch warms A. Keep its document and column identities
+// weak, even if a fallback navigation or a column replacement regresses.
+function swapIdentity(init) {
+  const cmp = window.__cmp, col = document.getElementById('bcol');
+  if (init) {
+    cmp.owners = new WeakSet([document, col]);
+    cmp.outgoing = [];
+  }
+  return {
+    rid: document.documentElement.dataset.rid, doc: cmp.doc,
+    sameDocument: cmp.owners?.has(document), sameColumn: cmp.owners?.has(col),
+    active: window.frameElement.matches('iframe.sframe.on') && new URLSearchParams(location.search).get('frame') === '1',
+    sessions: parent.document.querySelectorAll('iframe.sframe').length, cacheLimit: parent.WsShell.cacheLimit,
+    rail: window.wbRail?.host === col && window.wbRail.sessionID,
+  };
+}
+
+// Only live bodies leaving A or B count here. The board renderer also
+// keeps inert canonical copies, so a class census alone is ambiguous.
+// Do not dereference until measure() has collected every renderer.
+function markOutgoing([selector, inject]) {
+  const cmp = window.__cmp;
+  const mark = (kind, query) => {
+    for (const node of document.querySelectorAll(query)) {
+      cmp.outgoing.push({ kind, rid: document.documentElement.dataset.rid, ref: new WeakRef(node) });
+    }
+  };
+  mark('frame', 'iframe.doc-frame');
+  mark('body', '#r-board .topic-stream, #r-board .history-live, .doc-body, .centries > [data-entry]');
+  if (inject) {
+    // One real host held solely by an observer callback is enough to
+    // regress, even if Chromium discards the iframe's child document.
+    const old = document.querySelector(selector);
+    const observer = new ResizeObserver(() => { cmp.retainedConnected = old.isConnected; });
+    observer.observe(old);
+    cmp.leak.push(observer);
+  }
+}
+
+function outgoingCounts() {
+  const counts = { trackedFrames: 0, trackedBodies: 0, detachedFrames: 0, detachedBodies: 0, stillConnected: 0, bySession: {} };
+  for (const { kind, rid, ref } of window.__cmp.outgoing) {
+    if (kind === 'frame') counts.trackedFrames++;
+    else counts.trackedBodies++;
+    const node = ref.deref();
+    if (!node) continue;
+    counts.bySession[rid] = (counts.bySession[rid] || 0) + 1;
+    if (node.isConnected) counts.stillConnected++;
+    else if (kind === 'frame') counts.detachedFrames++;
+    else counts.detachedBodies++;
+  }
+  return counts;
+}
+
+function activeResidency(selector) {
+  const keys = (query, attr) => [...document.querySelectorAll(query)].map(n => n.getAttribute(attr)).sort();
+  const mounted = [...document.querySelectorAll(selector)];
+  return {
+    topics: keys('#r-board section.topic[data-topic]:not([data-wb-virtual]):not([data-wb-stub])', 'data-topic'),
+    board: keys('#r-board [data-entry]', 'data-entry'),
+    conversation: keys('.centries > [data-entry]', 'data-entry'),
+    hosts: mounted.map(n => [n.dataset.topic, n.dataset.docKey]).sort(),
+    sandboxed: mounted.every(n => n.sandbox.contains('allow-scripts') && !n.sandbox.contains('allow-same-origin')),
+    docked: window.WsCards.list('panel').filter(c => c.pinned && window.WsCards.isDocked(c.el)).length,
+  };
+}
+
+function stickyOffsets() {
+  const col = document.getElementById('bcol'), css = getComputedStyle(col);
+  const head = [...col.querySelectorAll('#r-board section.topic > .tophead')].find(h =>
+    !h.closest('[data-wb-offwindow]') && h.offsetHeight && getComputedStyle(h).visibility === 'visible');
+  return {
+    topic: head?.parentElement.dataset.topic,
+    inset: parseFloat(css.getPropertyValue('--wb-rail-inset')) || 0,
+    top: head && parseFloat(head.style.getPropertyValue('--wb-rail-top')),
+    sticky: head && getComputedStyle(head).position === 'sticky',
+    height: col.clientHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom),
+  };
+}
+
+// The class change exercises the host MutationObserver. Changing only
+// CSS rules then resizes the observed content box without another host
+// mutation. Neither step manually refreshes the rail or wraps observers.
+async function exerciseRail(tab, frame, label) {
+  const before = await frame.evaluate(stickyOffsets);
+  const offsets = { before };
+  try {
+    await frame.evaluate(inset => {
+      const style = document.createElement('style');
+      style.id = 'cmp-rail';
+      style.textContent = '#bcol.cmp-rail { --wb-rail-inset: ' + inset + 'px !important }';
+      document.head.appendChild(style);
+      document.getElementById('bcol').classList.add('cmp-rail');
+    }, before.inset + 3);
+    await settle(tab, frame, label + ' rail mutation');
+    offsets.mutation = await frame.evaluate(stickyOffsets);
+    await frame.evaluate(inset => {
+      const rule = document.getElementById('cmp-rail').sheet.cssRules[0];
+      rule.style.setProperty('--wb-rail-inset', inset + 'px', 'important');
+      rule.style.setProperty('padding-bottom', '7px', 'important');
+    }, before.inset + 6);
+    await settle(tab, frame, label + ' rail resize');
+    offsets.resize = await frame.evaluate(stickyOffsets);
+  } finally {
+    await frame.evaluate(() => {
+      document.getElementById('bcol').classList.remove('cmp-rail');
+      document.getElementById('cmp-rail')?.remove();
+    });
+  }
+  await settle(tab, frame, label + ' rail restored');
+  offsets.restored = await frame.evaluate(stickyOffsets);
+  return offsets;
+}
+
+async function measureRevisits(tab, frame, cdp, name, drainHistory) {
+  const samples = report.profiles[name].revisits = [];
+  const identify = async (label, rid, init = false) => {
+    const state = await frame.evaluate(swapIdentity, init);
+    check(name, label + ' same active session document and #bcol',
+      state.rid === rid && state.rail === rid && state.sameDocument && state.sameColumn &&
+      state.active && state.sessions === 1 && state.cacheLimit === 1,
+      state, rid + ' in the original frame=1');
+    return state;
+  };
+  const visit = async (label, rid, inject = false) => {
+    await frame.evaluate(markOutgoing, [TOPIC_HOST, inject]);
+    await switchTo(tab, rid);
+    await settle(tab, frame, label);
+    await drainHistory(label);
+    return identify(label, rid);
+  };
+  // Start from the original A after traversal and the initial switch, keep its
+  // pre-baseline rail exercise and checks, then warm up with one B -> A
+  // roundtrip before recording the warm A baseline and three measured returns.
+  for (let i = -1; i <= 3; i++) {
+    const label = i < 0 ? 'pre-baseline A' : i ? 'revisit ' + i : 'warm A';
+    const row = { cycle: i };
+    if (i < 0) {
+      report.profiles[name].revisitWarmup = row;
+      row.identity = await identify(label, 'livesession', true);
+    } else {
+      samples.push(row);
+      row.peer = await visit(i ? label + ' B' : 'warmup B', 'livepeer', i === 1 && INJECT === 'swap-retained-frame');
+      row.identity = await visit(i ? label + ' A' : label, 'livesession');
+    }
+    row.rail = await exerciseRail(tab, frame, label);
+    const { before, mutation, resize, restored } = row.rail;
+    check(name, label + ' sticky offsets follow mutation, resize and restoration',
+      Object.values(row.rail).every(r => r.sticky && r.top === r.inset) &&
+      mutation.inset === before.inset + 3 && resize.inset === before.inset + 6 && resize.height !== mutation.height &&
+      restored.inset === before.inset && restored.height === before.height, row.rail, 'sticky top = host inset at each step');
+
+    await drainHistory(label);
+    await settle(tab, frame, label + ' sample');
+    const active = row.active = await frame.evaluate(activeResidency, TOPIC_HOST);
+    active.anchor = await frame.evaluate(topAnchor);
+    const m = await measure(tab, cdp, false, { withFrames: true });
+    row.outgoing = await frame.evaluate(outgoingCounts);
+    Object.assign(row, {
+      nodes: m.renderer, documents: m.documents, frames: m.rendererFrames, liveFrames: m.frames,
+      connected: m.connected, docFrames: m.docFrames, topicDocs: m.topicDocs, sandboxedDocs: m.sandboxedDocs,
+      rendererTargets: m.rendererTargets, renderers: m.renderers, transitions: m.transitions,
+      detachedLedger: m.detachedLedger, unexplained: m.unexplained, leakHeld: m.leakHeld,
+    });
+    check(name, label + ' active A with mounted sandboxed panel',
+      active.topics.length && active.board.length && active.conversation.length && active.docked && active.sandboxed &&
+      active.hosts.some(([topic, key]) => topic?.startsWith('livesession topic ') && key) &&
+      active.hosts.length === m.sandboxedDocs && m.sandboxedDocs === m.topicDocs && m.topicDocs <= C.docFrames,
+      { hosts: active.hosts, docked: active.docked, sandboxed: m.sandboxedDocs }, 'mounted A panel within doc frame cap');
+    check(name, label + ' doc frames', m.docFrames <= C.docFrames, m.docFrames, C.docFrames);
+    check(name, label + ' connected DOM under ceiling', m.connected <= C.connectedPeak, m.connected, C.connectedPeak);
+    check(name, label + ' settled transitions', m.transitions === 0, m.transitions, 0);
+    check(name, label + ' detached body DOM', m.detachedLedger === 0 && row.outgoing.detachedBodies === 0,
+      { ledger: m.detachedLedger, bodies: row.outgoing.detachedBodies }, 0);
+    check(name, label + ' retained outgoing doc frames', row.outgoing.detachedFrames === 0, row.outgoing.detachedFrames, 0);
+    check(name, label + ' outgoing bodies and frames disconnected', row.outgoing.stillConnected === 0, row.outgoing.stillConnected, 0);
+    check(name, label + ' unexplained nodes', Number.isSafeInteger(m.unexplained) && m.unexplained <= C.unexplainedNodes,
+      m.unexplained, C.unexplainedNodes);
+    if (i < 0) continue;
+    const prev = i ? samples[i - 1] : report.profiles[name].revisitWarmup;
+    check(name, label + ' outgoing frame and body coverage',
+      row.outgoing.trackedFrames > prev.outgoing.trackedFrames && row.outgoing.trackedBodies > prev.outgoing.trackedBodies &&
+      row.outgoing.trackedFrames >= i + 1 && row.outgoing.trackedBodies >= i + 1,
+      row.outgoing, 'at least one frame and body per cycle');
+    if (!i) continue;
+    const first = samples[0];
+    row.growth = row.unexplained - samples[i - 1].unexplained;
+    row.ratio = row.nodes / first.nodes;
+    const changed = Object.keys(active).filter(k => !isDeepStrictEqual(active[k], first.active[k]));
+    if (row.liveFrames !== first.liveFrames) changed.push('liveFrames');
+    if (row.docFrames !== first.docFrames) changed.push('docFrames');
+    check(name, label + ' same active A residency', !changed.length, changed, []);
+    check(name, label + ' Documents', row.documents <= first.documents, row.documents, first.documents);
+    check(name, label + ' Frames', row.frames <= first.frames, row.frames, first.frames);
+    check(name, label + ' Nodes vs warm A', row.ratio < 2, row.ratio, '<2');
+    check(name, label + ' adjacent unexplained growth', row.growth <= C.unexplainedGrowth, row.growth, C.unexplainedGrowth);
+  }
 }
 
 // topAnchor names the first topic whose box crosses the board's top edge.
@@ -1888,6 +2109,11 @@ async function runProfile(browser, name) {
     // cancellation (its document gone) is not an error.
     await drainHistory(name + ' after A -> B -> A');
     check(name, 'lazy history reads answered without error after A -> B -> A', history.errors.length === 0, JSON.parse(JSON.stringify(history)), 'no errors');
+    // Leave the original switch trace, samples and history totals intact.
+    R.history = { ...history, errors: history.errors.slice() };
+    await measureRevisits(tab, frame, cdp, name, drainHistory);
+    await drainHistory(name + ' revisits');
+    check(name, 'lazy history reads answered without error through revisits', history.errors.length === 0, history.errors, []);
     check(name, 'no page errors', errors.length === 0, errors.slice(0, 5), []);
   } catch (e) {
     // A profile that throws is a failure; the other profile still runs so

@@ -13,7 +13,7 @@ function style() {
   return {values, setProperty(k: string, v: string) { values[k] = v; }, removeProperty(k: string) { delete values[k]; }};
 }
 function boot(raw: string | null, denied = false) {
-  const root = {style: style()};
+  const root = {dataset: {hbStyle: ""}, style: style()};
   const listeners: Record<string, (e: {key: string | null}) => void> = {};
   const win = {
     get localStorage() { if (denied) throw new Error('blocked'); return {getItem: () => raw}; },
@@ -37,6 +37,18 @@ test('head bootstrap and TypeScript share sanitizer and application behavior', (
     assert.deepEqual(parseFonts(raw), {});
   }
   assert.deepEqual(boot('{"ui":"serif"}', true).root.style.values, {});
+});
+test('badge style is normalized before paint, including denied storage and resets', () => {
+  for (const raw of [null, '', 's8', 'S0', 's03', ' s4', 's6 ']) {
+    assert.equal(boot(raw).root.dataset.hbStyle, 's7');
+  }
+  assert.equal(boot('s1', true).root.dataset.hbStyle, 's7');
+  const fixture = boot('s0');
+  assert.equal(fixture.root.dataset.hbStyle, 's0');
+  fixture.change('s5', 'ws_dashboard_hb_style');
+  assert.equal(fixture.root.dataset.hbStyle, 's5');
+  fixture.change(null, null);
+  assert.equal(fixture.root.dataset.hbStyle, 's7');
 });
 test('storage updates reapply all five areas and remove stale overrides', () => {
   const fixture = boot('{"ui":"serif"}');

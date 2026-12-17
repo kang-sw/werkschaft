@@ -1,3 +1,5 @@
+import { holdConfirm, type HoldOptions } from '../lib/hold-confirm.ts';
+
 export interface Limits { max_text_bytes?: number; max_attachments_per_msg?: number; max_attachment_bytes?: number; supported_reactions?: string[] }
 export interface Plugin { plugin_id: string; name: string; domains: string[]; capabilities: string[]; capabilities_known: boolean; limits: Limits; status: string; enabled: boolean }
 export interface Drawer { drawer_id: string; plugin_id: string; domain: 'chat' | 'mail'; workspace_ext_id: string; label: string; accent: string; hidden: boolean; plugin_status: string; auth_state: string; unread_count: number; unread_mention_count: number; workspace_removed: boolean }
@@ -70,10 +72,10 @@ export function icon(name: string): SVGSVGElement {
 export function report(error: unknown, host: HTMLElement): void { host.textContent = error instanceof Error ? error.message : String(error); }
 export function field(label: string, input: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement): HTMLLabelElement { const n = el('label','ec-field'); n.append(el('span','',label),input); return n; }
 
-export function holdButton(label:string, action:()=>void):HTMLButtonElement {
+export function holdButton(label:string, action:()=>void, options?: HoldOptions):HTMLButtonElement {
   const n=button(label,()=>{},'ec-button danger');
   n.title=tr("js.hold.hint");
-  const hold=(window as Window & {WsHoldConfirm?:{attach(el:HTMLElement,opts:{onConfirm():void}):unknown}}).WsHoldConfirm;
-  if(hold)hold.attach(n,{onConfirm:action});else n.disabled=true;
+  const hold=holdConfirm(window);
+  if(hold)hold.attach(n,{...options,onConfirm:action});else n.disabled=true;
   return n;
 }

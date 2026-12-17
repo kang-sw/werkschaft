@@ -8,7 +8,6 @@ import (
 
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/text"
-	"github.com/yuin/goldmark/util"
 	xhtml "golang.org/x/net/html"
 )
 
@@ -49,7 +48,6 @@ func expandChartSources(env Env, body string, inert []int, prior []int) (string,
 		positions := make(map[string][]int)
 		literal, diagram := false, false
 		codeEnds := chartCodeEnds(body, start, end)
-		mathMissing := false
 		missingFence := map[byte]int{}
 		// A single forward pass consumes chart bodies, comments and malformed tags.
 		for i := start; i < end; {
@@ -76,9 +74,6 @@ func expandChartSources(env Env, body string, inert []int, prior []int) (string,
 							}
 						}
 					}
-					if isBlankLineStr(body[i:lineEnd(body, i, end)]) {
-						mathMissing = false
-					}
 					if next := scanBlockMath(body, i, end); next > 0 {
 						i = next
 						continue
@@ -98,13 +93,10 @@ func expandChartSources(env Env, body string, inert []int, prior []int) (string,
 					}
 					continue
 				}
-				if body[i] == '$' && !mathMissing {
+				if body[i] == '$' {
 					if next := scanInlineMath(body, i, end); next > 0 {
 						i = next
 						continue
-					}
-					if i+1 < end && body[i+1] != '$' && !util.IsSpace(body[i+1]) {
-						mathMissing = true
 					}
 				}
 				if body[i] == '<' {

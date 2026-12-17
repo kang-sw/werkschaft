@@ -124,6 +124,7 @@
     scroll: { y: "number" },
     hash: { hash: "string" },
     theme: { theme: "string" },
+    "badge-style": { badgeStyle: "string" },
     appearance: { fontMessenger: "string" },
     settings: { layout: "string", input: "string" },
     "rail-layout": { width: "number", collapsed: "boolean" },
@@ -176,6 +177,7 @@
       else if (t === "record") { if (!v || typeof v !== "object" || Array.isArray(v)) return null; }
       else if (typeof v !== t) return null;
     }
+    if ("badgeStyle" in m && (typeof m.badgeStyle !== "string" || !/^s[0-7]$/.test(m.badgeStyle))) return null;
     if (/^camera-/.test(m.wsShell) && !camera(m)) return null;
     if (m.wsShell === "layout" && ("toastOverlap" in m && typeof m.toastOverlap !== "boolean" || "popover" in m && typeof m.popover !== "boolean")) return null;
     if (m.wsShell === "scenery" || m.wsShell === "scenery-state" || m.wsShell === "scenery-action") {

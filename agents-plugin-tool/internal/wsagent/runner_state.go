@@ -16,6 +16,15 @@ const (
 	StatusHandedOff = "handed_off"
 )
 
+// ModelMetadataWarning describes only the current runtime's fallback limits.
+type ModelMetadataWarning struct {
+	Model         string `json:"model"`
+	Source        string `json:"source"`
+	ContextWindow int64  `json:"contextWindow"`
+	MaxTokens     int64  `json:"maxTokens"`
+	PricingKnown  bool   `json:"pricingKnown"`
+}
+
 // State is one conversation as the REST routes report it. It never carries
 // the ws session key.
 type State struct {
@@ -135,10 +144,11 @@ type State struct {
 	// DashboardControlAccess is the persisted opt-in for ws/daemon.* tools,
 	// and DashboardControlAccessEffective is the live process's attach-time
 	// snapshot (equals DashboardControlAccess when no process is running).
-	DashboardControlAccess          bool   `json:"dashboard_control_access,omitempty"`
-	DashboardControlAccessEffective bool   `json:"dashboard_control_access_effective,omitempty"`
-	PluginIsolation                 string `json:"plugin_isolation,omitempty"`
-	PluginWarning                   string `json:"plugin_warning,omitempty"`
+	DashboardControlAccess          bool                  `json:"dashboard_control_access,omitempty"`
+	DashboardControlAccessEffective bool                  `json:"dashboard_control_access_effective,omitempty"`
+	PluginIsolation                 string                `json:"plugin_isolation,omitempty"`
+	PluginWarning                   string                `json:"plugin_warning,omitempty"`
+	ModelMetadataWarning            *ModelMetadataWarning `json:"model_metadata_warning,omitempty"`
 	// Approvals are the tool permission prompts waiting for an answer,
 	// oldest first.
 	Approvals []ApprovalRequest `json:"approvals,omitempty"`

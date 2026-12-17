@@ -137,6 +137,14 @@ type BackendRegistration struct {
 	// for no special behavior.
 	Permission PermissionPolicy
 	Lifecycle  LifecyclePolicy
+	// LaunchCompactionPolicy marks a backend whose fresh hosted launch
+	// proposes the configured ws/native compaction owner with open and holds
+	// input until the process confirms it through get_state.
+	LaunchCompactionPolicy bool
+	// SharedSummaryCatalog marks a backend whose summary windows share the
+	// public OpenRouter model-catalogue key and whose failed probe may recover
+	// the window from that catalogue.
+	SharedSummaryCatalog bool
 	// WebResearch declares isolated native search capability and fallback order.
 	// Runtime-only: no profile, config, or record shape includes this policy.
 	WebResearch WebResearchPolicy

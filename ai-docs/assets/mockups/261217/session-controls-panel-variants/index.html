@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Werkschaft · 세션 컨트롤 패널 자유 시안 3종</title>
+<link rel="stylesheet" href="./styles.css">
+<script defer src="./app.js"></script>
+</head>
+<body data-view="all">
+<header class="topbar">
+  <div class="brandrow">
+    <div class="brand">◈ Werkschaft <span>세션 컨트롤 · 자유 시안</span></div>
+    <h1>세션 컨트롤 패널 — 자유 시안 3종</h1>
+    <p class="lede">입력창 우하단 트리거에서 열리는 통합 토글 패널을 세 가지 서로 다른 다크 테마 방향으로 탐색합니다. 트리거를 누르면 패널이 열리고 닫히며, 모든 스위치가 실제로 조작됩니다.</p>
+    <p class="tips"><b>조작 팁</b> 화이트보드 전용 해제는 1.5초 길게 누르기 · 세션 상태를 <i>작업 중</i>으로 바꾸면 사이드카 전환이 잠깁니다.</p>
+  </div>
+  <div class="controls">
+    <div class="seg" role="tablist" aria-label="시안 보기">
+      <button type="button" data-view="all" class="on" role="tab">3종 비교</button>
+      <button type="button" data-view="v1" role="tab">시안 1</button>
+      <button type="button" data-view="v2" role="tab">시안 2</button>
+      <button type="button" data-view="v3" role="tab">시안 3</button>
+    </div>
+    <div class="statebox">
+      <span class="state-lbl">세션 상태</span>
+      <div class="seg small" id="busySeg" aria-label="세션 상태">
+        <button type="button" data-busy="0" class="on">유휴</button>
+        <button type="button" data-busy="1">작업 중</button>
+      </div>
+    </div>
+    <button type="button" id="resetBtn" class="ghostbtn">초기화</button>
+  </div>
+</header>
+
+<main id="board">
+
+  <!-- 시안 1 · 흑요석 글래스 -->
+  <section class="variant v1" data-variant="v1">
+    <div class="vhead">
+      <div class="vtop"><span class="vtag">시안 1</span><h2>흑요석 글래스</h2></div>
+      <p>깊은 흑요석 캔버스 위에 떠 있는 반투명 유리 패널과 얇은 블루 글로우 스위치 — 차분하고 프리미엄한 몰입형 톤.</p>
+    </div>
+    <div class="scene">
+      <div class="panel" data-panelwrap="v1" role="dialog" aria-label="세션 컨트롤 (시안 1)">
+        <div class="phead">
+          <div class="phead-main">
+            <span class="eyebrow">세션 컨트롤</span>
+            <h3>현재 세션 설정</h3>
+          </div>
+          <span class="pstatus"><i></i>공유 중</span>
+        </div>
+        <div class="panel-body" data-panel="v1"></div>
+        <div class="pfoot"><span>변경사항 즉시 공유</span><span>개정 12</span></div>
+      </div>
+      <div class="composer">
+        <div class="composer-top"><span class="placeholder">메시지로 에이전트에게 요청…</span></div>
+        <div class="composer-foot">
+          <span class="caption-chip">agy · 루트 리드</span>
+          <button type="button" class="trigger" data-trigger="v1" aria-expanded="true" aria-label="세션 모드 설정 열기">
+            <span class="trig-icon"><svg viewBox="0 0 16 17" aria-hidden="true"><path d="M2 4h12M2 11h12M5 1v6M10 8v6"/></svg></span>
+            <span class="trig-label">세션 모드</span>
+            <span class="trig-dot" hidden></span>
+            <span class="trig-count" hidden></span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 시안 2 · 하드웨어 콘솔 -->
+  <section class="variant v2" data-variant="v2">
+    <div class="vhead">
+      <div class="vtop"><span class="vtag">시안 2</span><h2>하드웨어 콘솔</h2></div>
+      <p>각진 계기판 패널과 촉각적인 로커 스위치, 모드(청록)·권한(호박) 채널 색상 — 밀도 높고 신뢰감 있는 계측기 톤.</p>
+    </div>
+    <div class="scene">
+      <div class="panel" data-panelwrap="v2" role="dialog" aria-label="세션 컨트롤 (시안 2)">
+        <div class="phead">
+          <div class="phead-main">
+            <span class="eyebrow">세션 제어 · 개정 12</span>
+            <h3>세션 제어 콘솔</h3>
+          </div>
+          <span class="pstatus"><i></i>연결됨</span>
+        </div>
+        <div class="panel-body" data-panel="v2"></div>
+        <div class="pfoot"><span>동기화됨 · 자동 저장</span><span>고영향 권한 · 새 세션 초기화</span></div>
+      </div>
+      <div class="composer">
+        <div class="composer-top"><span class="placeholder">메시지로 에이전트에게 요청…</span></div>
+        <div class="composer-foot">
+          <span class="caption-chip">agy · 루트 리드</span>
+          <button type="button" class="trigger" data-trigger="v2" aria-expanded="true" aria-label="세션 모드 설정 열기">
+            <span class="trig-icon"><svg viewBox="0 0 16 17" aria-hidden="true"><path d="M2 4h12M2 11h12M5 1v6M10 8v6"/></svg></span>
+            <span class="trig-label">세션 모드</span>
+            <span class="trig-dot" hidden></span>
+            <span class="trig-count" hidden></span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 시안 3 · 소프트 레이어 -->
+  <section class="variant v3" data-variant="v3">
+    <div class="vhead">
+      <div class="vtop"><span class="vtag">시안 3</span><h2>소프트 레이어</h2></div>
+      <p>둥근 카드가 겹겹이 쌓인 레이어 구조와 민트빛 청크 스위치, 부드러운 파스텔 대비 — 친근하고 가벼운 톤.</p>
+    </div>
+    <div class="scene">
+      <div class="panel" data-panelwrap="v3" role="dialog" aria-label="세션 컨트롤 (시안 3)">
+        <div class="phead">
+          <span class="picon"><svg viewBox="0 0 16 17" aria-hidden="true"><path d="M2 4h12M2 11h12M5 1v6M10 8v6"/></svg></span>
+          <div class="phead-main">
+            <h3>세션 컨트롤</h3>
+            <small>모드와 권한을 한곳에서</small>
+          </div>
+          <span class="pstatus">공유 중</span>
+        </div>
+        <div class="panel-body" data-panel="v3"></div>
+        <div class="pfoot"><span>고영향 권한은 새 세션에서 항상 꺼짐</span><span>개정 12</span></div>
+      </div>
+      <div class="composer">
+        <div class="composer-top"><span class="placeholder">메시지로 에이전트에게 요청…</span></div>
+        <div class="composer-foot">
+          <span class="caption-chip">agy · 루트 리드</span>
+          <button type="button" class="trigger" data-trigger="v3" aria-expanded="true" aria-label="세션 모드 설정 열기">
+            <span class="trig-icon"><svg viewBox="0 0 16 17" aria-hidden="true"><path d="M2 4h12M2 11h12M5 1v6M10 8v6"/></svg></span>
+            <span class="trig-label">세션 모드</span>
+            <span class="trig-dot" hidden></span>
+            <span class="trig-count" hidden></span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+</main>
+</body>
+</html>

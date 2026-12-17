@@ -267,6 +267,7 @@ not stage it unless explicitly requested.
 - Skill/agent authoring: `ai-docs/manuals/skill-authoring.md`
 - Codex behavior notes: `ai-docs/manuals/codex-integration.md`
 - MCP operational runbook: `ai-docs/manuals/ws-mcp.md`
+- Steady-state process budget & exceptions: `ai-docs/manuals/performance.md` Rule 6 and `ai-docs/manuals/ws-mcp.md` Session holders
 - Release compatibility tiers: `ai-docs/manuals/release-compatibility.md`
 - Frontend authoring & runtime contract: `ai-docs/manuals/frontend-authoring.md`
 - Dashboard & mockup visual style guide: `ai-docs/manuals/dashboard-style.md`

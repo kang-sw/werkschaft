@@ -11,6 +11,8 @@ import { resolveModelScope } from "./node_modules/@earendil-works/pi-coding-agen
 import { runRpcMode } from "./node_modules/@earendil-works/pi-coding-agent/dist/modes/rpc/rpc-mode.js";
 import { createBridge, observeProviderErrors } from "./pirpc_bridge.mjs";
 import login from "./pi_login_bridge.mjs";
+import { SessionModels, openRouterTarget } from "./model-metadata.mjs";
+import { CompactionPolicy } from "./compaction-policy.mjs";
 
 export class SessionNotFound extends Error {}
 
@@ -60,7 +62,7 @@ function configureSlotHttp(settings) {
   httpReady = true;
 }
 
-async function createRuntime(cwd, agentDir, parsed, extensions, probeSignal) {
+async function createRuntime(cwd, agentDir, parsed, extensions, probeSignal, control) {
   const settings = () => SettingsManager.create(cwd, agentDir, { projectTrusted: parsed.projectTrustOverride });
   const initialSettings = settings();
   configureSlotHttp(initialSettings);
@@ -68,6 +70,7 @@ async function createRuntime(cwd, agentDir, parsed, extensions, probeSignal) {
   const sessionManager = await history(parsed, cwd, dir ? resolve(cwd, dir) : undefined);
   async function create(target) {
     const settingsManager = target.sessionManager === sessionManager ? initialSettings : settings();
+    control?.policy.install(settingsManager);
     const services = await createAgentSessionServices({
       cwd, agentDir, settingsManager,
       resourceLoaderOptions: {
@@ -82,14 +85,35 @@ async function createRuntime(cwd, agentDir, parsed, extensions, probeSignal) {
     if (resourceLoader.getExtensions().errors.length || diagnostics.some(d => d.type === "error")) {
       throw Error("Pi extension setup failed");
     }
+    const models = control && new SessionModels(modelRuntime);
+    if (models && parsed.session && target.sessionManager === sessionManager) {
+      models.restoreUsage(sessionManager.getEntries());
+    }
+    const args = control?.selection ?? parsed;
+    const id = openRouterTarget(args);
+    models?.prepare(id, control.metadata);
     const patterns = settingsManager.getEnabledModels();
     const scope = patterns?.length ? await resolveModelScope(patterns, modelRuntime) : [];
     const resumed = target.sessionManager.buildSessionContext().messages.length > 0;
-    const selection = buildSessionOptions(parsed, scope, resumed, modelRuntime, settingsManager);
+    const selection = buildSessionOptions(args, scope, resumed, modelRuntime, settingsManager);
     if (selection.diagnostics.some(d => d.type === "error")) throw Error("Invalid model");
+    // Resolve from the registered inventory even if the SDK omits its
+    // custom-id diagnostic. Never launch a fabricated OpenRouter clone.
+    if (models && (id !== undefined || selection.options.model?.provider === "openrouter")) {
+      const exact = modelRuntime.getModel("openrouter", id ?? selection.options.model.id);
+      if (!exact || selection.diagnostics.some(d => d.message.includes("Using custom model id"))) {
+        throw Error("Invalid OpenRouter selection");
+      }
+      selection.options.model = exact;
+    }
     observeProviderErrors(modelRuntime);
     const created = await createAgentSessionFromServices({ ...target, services, ...selection.options });
-    if (created.session.model && (parsed.thinking || selection.cliThinkingFromModel)) {
+    if (control) {
+      control.policy.apply(created.session);
+      control.models = models;
+      models.active = models.injected;
+    }
+    if (created.session.model && (args.thinking || selection.cliThinkingFromModel)) {
       created.session.setThinkingLevel(created.session.thinkingLevel);
     }
     return { ...created, services, diagnostics };
@@ -108,25 +132,93 @@ const commands = new Set([
 export async function openSession(frame, channel, shared) {
   const parsed = validate(frame, shared);
   const { cwd, agentDir, mcp } = frame;
-  const runtime = await createRuntime(cwd, agentDir, parsed, mcp ? createBridge(agentDir, mcp) : [], channel.probes.signal);
-  await bindSession(runtime, channel);
+  const control = {
+    policy: new CompactionPolicy(frame.wsManagedCompaction), metadata: frame.modelMetadata, selection: parsed,
+  };
+  const runtime = await createRuntime(cwd, agentDir, parsed, mcp ? createBridge(agentDir, mcp) : [], channel.probes.signal, control);
+  await bindSession(runtime, channel, control);
 }
 
-export async function bindSession(runtime, channel) {
+export async function bindSession(runtime, channel, control) {
   // Child.close owns disposal even if RPC binding fails partway through open.
   channel.session = {
     abort: () => runtime.session.abort(),
     dispose: () => runtime.dispose(),
   };
-  const handle = await runRpcMode(runtime, channel);
-  channel.session.input = command => {
+  const { handleInputLine, busy } = await runRpcMode(runtime, {
+    dialogs: channel.dialogs, close: channel.close,
+    send: event => channel.send(control ? control.models.filterUsage(event) : event),
+  });
+  channel.session.input = async command => {
     const { type, id } = command;
-    if (!commands.has(type)) {
-      channel.send({ type: "response", id, success: false, error: "Unsupported RPC command" });
-      return;
+    const envelope = { type: "response", id, command: type };
+    try {
+      if (type === "ws_compaction_policy") {
+        const data = await control.policy.change(runtime.session, command.wsManagedCompaction, busy);
+        return channel.send({ ...envelope, success: true, data });
+      }
+      if (!commands.has(type)) {
+        return channel.send({ type: "response", id, success: false, error: "Unsupported RPC command" });
+      }
+      if (type === "set_model") {
+        return channel.send(await setModel(runtime.session, control, command, handleInputLine));
+      }
+      if (type === "new_session") {
+        // Pi tears down the old session before calling our factory. Capture
+        // the live selection, including defaults, restored models and effort.
+        const { model, thinkingLevel } = runtime.session;
+        if (model) {
+          control.selection = { ...control.selection, provider: model.provider, model: model.id, thinking: thinkingLevel };
+          control.metadata = control.models.active;
+        }
+      }
+      const response = await handleInputLine(command);
+      if (!response) return; // prompt acknowledges asynchronously
+      const { models, policy } = control;
+      if (response.success) {
+        const { data } = response;
+        if (type === "get_state") {
+          data.wsManagedCompaction = policy.managed;
+          data.model = models.project(data.model);
+        } else if (type === "get_available_models") {
+          data.models = models.inventory(data.models);
+        } else if (type === "get_session_stats" && models.unknownCost) {
+          delete data.cost;
+        }
+      }
+      channel.send(type === "get_messages" || type === "compact" ? models.filterUsage(response) : response);
+    } catch (error) {
+      channel.send({ ...envelope, success: false, error: error.message });
     }
-    return handle(command);
   };
+}
+
+async function setModel(session, control, command, handle) {
+  const { models } = control;
+  const previousInjection = models.injected;
+  const { provider, modelId, modelMetadata } = command;
+  const previous = session.model;
+  const thinking = session.thinkingLevel;
+  let committed = false;
+  try {
+    models.prepare(provider === "openrouter" ? modelId : undefined, modelMetadata);
+    const response = await handle(command);
+    if (!response.success) return response;
+    response.data = models.project(response.data);
+    models.active = response.data.wsMetadata;
+    committed = true;
+    return response;
+  } finally {
+    if (!committed) {
+      // Pi checks auth before mutating the agent, but a transcript write
+      // or extension can still fail after it has assigned the new model.
+      if (session.model !== previous) {
+        session.agent.state.model = previous;
+        session.agent.state.thinkingLevel = thinking;
+      }
+      if (models.injected !== previousInjection) models.register(previousInjection);
+    }
+  }
 }
 
 // Native login starts with an empty slot, before any model is available.

@@ -36,7 +36,6 @@ func TestExpandChartSourcesLiteralNoReads(t *testing.T) {
 		"<ws:view></ws:view>" + chart,
 		"<ws:view><v:article>`" + chart + "`</v:article></ws:view>",
 		"<ws:view>\n```\n" + chart + "\n```\n</ws:view>",
-		"<ws:view>$" + chart + "$</ws:view>",
 		"<ws:view>\n$$\n" + chart + "\n$$\n</ws:view>",
 		"<ws:view><ws:act name=\"test\">" + chart + "</ws:act></ws:view>",
 		"<ws:view><ws:wref q=\"1\">" + chart + "</ws:wref></ws:view>",
@@ -51,6 +50,42 @@ func TestExpandChartSourcesLiteralNoReads(t *testing.T) {
 		if err != nil || got != source {
 			t.Errorf("%q: got %q, %v", source, got, err)
 		}
+	}
+}
+
+func TestExpandChartSourcesDollarWrappedAndRefusal(t *testing.T) {
+	b := newSrcBoard(t)
+	b.write(t, "spec.json", `{"mark":"bar"}`)
+	for _, tc := range []struct{ name, source, want string }{
+		{
+			"inline dollar-wrapped chart",
+			`<ws:view>$<v:chart src="spec.json"/>$</ws:view>`,
+			"<ws:view>$<v:chart>\n{\"mark\":\"bar\"}\n</v:chart>$</ws:view>",
+		},
+		{
+			"article currency and inline chart",
+			`<ws:view><v:article><v:em>$1.26</v:em> <v:metric label="Unit" value="$0.268"/> $<v:chart src="spec.json"/>$</v:article></ws:view>`,
+			"<ws:view><v:article><v:em>$1.26</v:em> <v:metric label=\"Unit\" value=\"$0.268\"/> $<v:chart>\n{\"mark\":\"bar\"}\n</v:chart>$</v:article></ws:view>",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := expandChartSources(b.env, tc.source, nil, nil)
+			if err != nil || got != tc.want {
+				t.Fatalf("got %q, %v; want %q", got, err, tc.want)
+			}
+		})
+	}
+
+	for _, tc := range []struct{ name, source string }{
+		{"inline dollar-wrapped missing src", `<ws:view>$<v:chart src="missing.json"/>$</ws:view>`},
+		{"article currency before missing src", `<ws:view><v:article><v:em>$1.26</v:em> <v:metric label="Unit" value="$0.268"/><v:chart src="missing.json"/></v:article></ws:view>`},
+		{"inline dollar-wrapped chart with inline body conflict", `<ws:view>$<v:chart src="spec.json">{"mark":"line"}</v:chart>$</ws:view>`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got, err := expandChartSources(b.env, tc.source, nil, nil); err == nil {
+				t.Fatalf("expected expansion error, got %q", got)
+			}
+		})
 	}
 }
 
@@ -145,4 +180,50 @@ func TestExpandChartSourcesStackState(t *testing.T) {
 			t.Fatalf("literal expansion: got %q, %v", got, err)
 		}
 	}
+}
+
+func TestExpandChartSourcesCurrencyVerbBacktickNoRead(t *testing.T) {
+	// Literal backslash verb: price, formula containing a backtick, then a
+	// backtick-quoted chart. The formula consumes its own backtick so the
+	// later code span still hides missing.json.
+	const fragment = "<v:em>$1.26</v:em> $\\verb|`|$ and `<v:chart src=\"missing.json\"/>`"
+	t.Run("literal code chart is preserved without lookup", func(t *testing.T) {
+		b := newSrcBoard(t)
+		var calls []string
+		b.env.ResolveChartSource = func(path string) (string, string, func(), error) {
+			calls = append(calls, path)
+			return b.root, path, func() {}, nil
+		}
+		source := "<ws:view><v:article>" + fragment + "</v:article></ws:view>"
+		got, err := expandChartSources(b.env, source, nil, nil)
+		if err != nil || got != source {
+			t.Fatalf("got %q, %v; want unchanged %q", got, err, source)
+		}
+		if len(calls) != 0 {
+			t.Fatalf("resolved literal code chart: %v", calls)
+		}
+	})
+	t.Run("adjacent active chart expands once", func(t *testing.T) {
+		b := newSrcBoard(t)
+		b.write(t, "spec.json", `{"mark":"bar"}`)
+		var calls []string
+		b.env.ResolveChartSource = func(path string) (string, string, func(), error) {
+			calls = append(calls, path)
+			return b.root, path, func() {}, nil
+		}
+		source := "<ws:view><v:article>" + fragment + ` <v:chart src="spec.json"/></v:article></ws:view>`
+		got, err := expandChartSources(b.env, source, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(calls) != 1 || calls[0] != "spec.json" {
+			t.Fatalf("resolver calls = %v, want [spec.json]", calls)
+		}
+		if !strings.Contains(got, fragment) {
+			t.Fatalf("literal fragment changed: %q", got)
+		}
+		if !strings.Contains(got, "<v:chart>\n{\"mark\":\"bar\"}\n</v:chart>") {
+			t.Fatalf("active chart not expanded: %q", got)
+		}
+	})
 }

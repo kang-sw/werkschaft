@@ -85,7 +85,32 @@ func (c *conv) handle(ev Event) {
 	case ev.LineEnd:
 		c.lineEnd(ev.Seq)
 	case ev.ReplayDone:
+		// Wait for ownership validation and holder replay before asking
+		// for the current model. A wrapped ring may have lost get_state.
+		if pi, ok := c.proc.(*pirpcProcess); ok {
+			pi.probeCompactionPolicy("reattachState")
+		}
 		c.replayDone(ev.ReplayLost)
+	case ev.piPolicyReply != nil:
+		if !quiet {
+			c.handlePiPolicyReply(ev.piPolicyReply)
+		}
+	case ev.piSelectionChanged:
+		if pi, ok := c.proc.(*pirpcProcess); ok {
+			var window int64
+			if selected := pi.m.selection.Load(); selected != nil {
+				window = selected.window
+			}
+			c.setStatus(func() {
+				if c.contextWindow != window {
+					c.contextWindow, c.contextCompaction = window, nil
+				}
+			})
+		}
+		c.changed(quiet)
+		if !quiet {
+			c.watched()
+		}
 	case ev.acpReplay != nil:
 		if c.replaying {
 			c.modelWaitPending = ev.acpReplay.pendingTools
@@ -973,13 +998,36 @@ func (c *conv) setDashboardControlAccess(enabled bool) error {
 	return nil
 }
 
-func (c *conv) setSettings(model, effort *string) {
+type piPreviousSettings struct {
+	model, effort, bundle, tier string
+}
+
+func (c *conv) setSettings(model, effort *string) error {
+	pi, isPi := c.proc.(*pirpcProcess)
+	retry := isPi && model != nil && pi.needsModelRefresh()
+	// An idle rejection can be returned synchronously without publishing
+	// or persisting any part of the requested model/effort pair.
+	selected, restart := false, false
+	if isPi && model != nil && !c.turn && !c.replaying && !c.dirtyPermission {
+		rec := c.record()
+		if *model != rec.Model || retry {
+			err := pi.SetModel(piModelTarget(rec.Provider, *model))
+			if errors.Is(err, errPiModelRejected) {
+				return err
+			}
+			selected, restart = err == nil, err != nil
+		}
+	}
 	c.update(func(rec *Record) {
+		if isPi && !selected && !restart && model != nil && (*model != rec.Model || retry) && pi.beforeSwitch == nil {
+			pi.beforeSwitch = &piPreviousSettings{rec.Model, rec.Effort, rec.TierBundle, rec.TierBundleTier}
+			c.dirtyModel = true
+		}
 		if model != nil && *model != rec.Model {
 			rec.TierBundle = ""
 			rec.TierBundleTier = ""
 			rec.Model = *model
-			c.dirtyModel = true
+			c.dirtyModel = !selected
 		}
 		if effort != nil && *effort != rec.Effort {
 			rec.TierBundle = ""
@@ -988,9 +1036,13 @@ func (c *conv) setSettings(model, effort *string) {
 			c.dirtyEffort = true
 		}
 	})
+	if restart {
+		c.stopProcess("")
+	}
 	if !c.turn {
 		c.applySettings()
 	}
+	return nil
 }
 
 // setConvHistoryAccess persists the lead's conv_history_access flag without
@@ -1035,8 +1087,29 @@ func (c *conv) applySettings() {
 		c.launchedNativeAuto != (c.r.configuredLeadApprovalStrategy(rec, c.dir) == ApprovalStrategyNativeAuto)) {
 		restart = true
 	}
-	if model && !restart && controls.SetModel(rec.Model) != nil {
-		restart = true
+	if model && !restart {
+		target := rec.Model
+		pi, isPi := c.proc.(*pirpcProcess)
+		if isPi {
+			target = piModelTarget(rec.Provider, target)
+		}
+		err := controls.SetModel(target)
+		if isPi && pi.beforeSwitch != nil && errors.Is(err, errPiModelRejected) {
+			// An explicit refusal leaves the host on its previous selection.
+			// Undo the queued settings as a unit, including a paired effort.
+			prev := pi.beforeSwitch
+			c.update(func(r *Record) {
+				r.Model, r.Effort = prev.model, prev.effort
+				r.TierBundle, r.TierBundleTier = prev.bundle, prev.tier
+			})
+			effort = false
+			c.changed(false)
+		} else if err != nil {
+			restart = true
+		}
+		if isPi {
+			pi.beforeSwitch = nil
+		}
 	}
 	if effort && !restart && controls.SetEffort(rec.Effort) != nil {
 		restart = true

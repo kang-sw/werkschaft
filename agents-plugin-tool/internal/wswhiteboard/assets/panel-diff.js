@@ -10,7 +10,7 @@
   }
   if (window.wbPanelDiff) { bind(window.wbPanelDiff); window.wbPanelDiff.init(document); return; }
   var d = document, active = null, serial = 0, timer = 0, restoring = false, states = new Set();
-  var framed = !!d.querySelector('meta[name="wb-doc-key"]');
+  var framed = !!d.querySelector('meta[name="wb-doc-key"]'), awaitingBoard = false;
   function t(key) { return window.wsT.apply(window, arguments); }
   function nodes(root) {
     var out = [];
@@ -60,7 +60,7 @@
     });
   }
   function close(restore) {
-    clearTimeout(timer);
+    clearTimeout(timer); timer = 0;
     if (!active) return;
     var o = active; active = null;
     window.wsLayoutScheduler.cancelOwner(o);
@@ -70,10 +70,12 @@
       restoring = true; o.hit.focus(); restoring = false;
     }
   }
-  function later() {
+  function later(e) {
+    var o = active;
+    if (!o || (e && e.currentTarget !== o.hit && e.currentTarget !== o.pop)) return;
     clearTimeout(timer);
     timer = setTimeout(function () {
-      if (active && !active.pinned && !active.pop.contains(d.activeElement) && active.hit !== d.activeElement) close(false);
+      if (active === o && !o.pinned && !o.pop.contains(d.activeElement) && o.hit !== d.activeElement) close(false);
     }, 160);
   }
   function place(o) {
@@ -124,6 +126,7 @@
     return node;
   }
   function show(item, pinned) {
+    if (!attached(item.state)) return;
     clearTimeout(timer);
     if (framed) return; // An opaque frame cannot place an unclipped overlay.
     if (active && active.hit === item.hit) { if (pinned && item.change.k !== 'new') pin(active); return; }
@@ -153,10 +156,15 @@
       var footer = el('div', 'pdg-pf'), link = el('a', '', t("js.wb.diff.full", data.prior.Version)); link.href = '#' + data.prior.ID;
       footer.append(el('span', 'hint', t("js.wb.diff.hint")), el('span', 'sp'), link);
       pop.append(head, el('div', 'pdg-pl', section), content, footer);
-      pb.addEventListener('click', function () { if (active.pinned) close(true); else pin(active); });
-      cb.addEventListener('click', function () { close(true); });
+      pb.addEventListener('click', function () {
+        if (!active || active.pop !== pop) return;
+        if (active.pinned) close(true); else pin(active);
+      });
+      cb.addEventListener('click', function () { if (active && active.pop === pop) close(true); });
       link.addEventListener('click', function (e) {
-        e.preventDefault(); var id = data.prior.ID; close(false);
+        e.preventDefault();
+        if (!active || active.pop !== pop) return;
+        var id = data.prior.ID; close(false);
         var target = window.wbHistory && window.wbHistory.loadTarget ? window.wbHistory.loadTarget(d, id) : null;
         if (!target) {
           target = d.getElementById(id);
@@ -181,9 +189,10 @@
     item.hit.setAttribute('aria-controls', pop.id); item.hit.setAttribute('aria-expanded', 'true');
     active = { pop: pop, hit: item.hit, block: item.block, change: change, pinned: false };
     item.hit.classList.add('hot'); item.block.classList.add('pdg-hot');
-    pop.addEventListener('pointerenter', function () { clearTimeout(timer); });
+    function stay() { if (active && active.pop === pop) clearTimeout(timer); }
+    pop.addEventListener('pointerenter', stay);
     pop.addEventListener('pointerleave', later);
-    pop.addEventListener('focusin', function () { clearTimeout(timer); });
+    pop.addEventListener('focusin', stay);
     pop.addEventListener('focusout', later);
     if (pinned && change.k !== 'new') pin(active);
     place(active);
@@ -313,8 +322,11 @@
   }
   function relayout(root) {
     var body = root && root.closest ? root.closest('.doc-body') : null;
-    if (body && body.wbPanelDiff) layout(body.wbPanelDiff);
-    else states.forEach(function (state) { if (state.body.isConnected) layout(state); });
+    if (body) {
+      if (body.wbPanelDiff) layout(body.wbPanelDiff);
+      return;
+    }
+    states.forEach(function (state) { if (state.body.isConnected) layout(state); });
   }
   function resolveVisibleAnchor(item) {
     var block = item.block;
@@ -430,7 +442,11 @@
     }, job);
   }
   function initBody(body) {
-    if (body.wbPanelDiff) { layout(body.wbPanelDiff); return; }
+    if (body.wbPanelDiff) {
+      if (attached(body.wbPanelDiff)) states.add(body.wbPanelDiff);
+      layout(body.wbPanelDiff);
+      return;
+    }
     var comments = [], walk = d.createTreeWalker(body, NodeFilter.SHOW_COMMENT), c, raw;
     while ((c = walk.nextNode())) {
       if (c.data.indexOf('wbpdg:') === 0) comments.push(c);
@@ -513,6 +529,7 @@
     }
   }
   function init(root) {
+    awaitingBoard = false;
     states.forEach(function (state) { if (!attached(state)) stop(state); });
     root.querySelectorAll('.doc-body:not(.framed)').forEach(initBody);
     root.querySelectorAll('.pdg-chip').forEach(function (chip) {
@@ -525,9 +542,22 @@
     });
     if (active && !active.hit.isConnected) close(false);
   }
-  window.wbPanelDiff = { init: init, rebind: rebind, relayout: relayout, registerView: registerView };
+  function reset() {
+    awaitingBoard = true;
+    close(false);
+    states.forEach(function (state) {
+      // The old board is still connected. Revoke its identity before any
+      // queued resize, geometry or interaction callback can reuse it.
+      if (state.body.wbPanelDiff === state) delete state.body.wbPanelDiff;
+      stop(state);
+      state.observer = null;
+      state.layer.remove();
+    });
+    states.clear();
+  }
+  window.wbPanelDiff = { init: init, rebind: rebind, relayout: relayout, registerView: registerView, reset: reset };
   bind(window.wbPanelDiff);
-  d.addEventListener('wbhistoryload', function (e) { init(e.detail.root); });
+  d.addEventListener('wbhistoryload', function (e) { if (!awaitingBoard) init(e.detail.root); });
   d.addEventListener('keydown', function (e) { if (e.key === 'Escape') close(true); });
   d.addEventListener('toggle', function (e) {
     if (e.target.querySelectorAll) e.target.querySelectorAll('.doc-body').forEach(function (b) { if (b.wbPanelDiff) layout(b.wbPanelDiff); });
@@ -550,7 +580,8 @@
   d.addEventListener('ws-page-visibility', syncVisibility);
   window.addEventListener('pagehide', suspend);
   window.addEventListener('pageshow', function (e) { if (e.persisted) syncVisibility(); });
-  window.addEventListener('resize', function () { init(d); });
-  window.addEventListener('load', function () { init(d); });
+  function refresh() { if (!awaitingBoard) init(d); }
+  window.addEventListener('resize', refresh);
+  window.addEventListener('load', refresh);
   init(d);
 })();

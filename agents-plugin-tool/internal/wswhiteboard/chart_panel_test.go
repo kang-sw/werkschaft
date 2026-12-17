@@ -291,6 +291,46 @@ TOKEN`), env)
 	}
 }
 
+func TestChartPanelRefusalCurrencyArticleAdvisoryAndMissingSrc(t *testing.T) {
+	b := newSrcBoard(t)
+	env := b.env
+	t.Run("currency article chart advisory commits with actionable warning", func(t *testing.T) {
+		st := &State{}
+		source := `<ws:view><v:article title="Pricing"><v:beat num="01" title="Cost"><v:em>$1.26</v:em> per request <v:metric label="Unit" value="$0.268"/><v:chart title="Spend">{"$schema":"https://vega.github.io/schema/vega/v5.json","mark":"bar"}</v:chart></v:beat></v:article></ws:view>`
+		out, problems := Apply(st, chartPanelXML(source), env)
+		if len(problems) > 0 || out.Accepted == 0 || len(out.Warnings) == 0 {
+			t.Fatalf("expected non-blocking warning, out=%+v problems=%v", out, problems)
+		}
+		got := strings.Join(out.Warnings, "\n")
+		for _, want := range []string{`p1 (e1):`, `warning: ws:view`, `$schema must be a Vega-Lite`, `(chart 1 "Spend")`} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("warnings = %q, want %q", got, want)
+			}
+		}
+		if stored := entries(t, st, "t")[0].Text; stored != source {
+			t.Fatalf("authored source changed: %s", stored)
+		}
+	})
+
+	t.Run("missing src after currency article refuses whole update", func(t *testing.T) {
+		st := &State{}
+		chartPanelApply(t, st, env, chartPanelXML(`<ws:view><v:article><v:em>$1.26</v:em> TOKEN</v:article></ws:view>`))
+		before := selectorJSON(t, st)
+		replacement := `<ws:view><v:article><v:beat num="01" title="Cost"><v:em>$1.26</v:em> <v:metric label="Unit" value="$0.268"/><v:chart title="Spend" src="missing.json"/></v:beat></v:article></ws:view>`
+		out, problems := Apply(st, chartPanelXML(chartPanelChange("TOKEN", replacement)), env)
+		if len(problems) == 0 || out.Accepted != 0 {
+			t.Fatalf("missing src accepted: accepted=%d problems=%v", out.Accepted, problems)
+		}
+		if after := selectorJSON(t, st); after != before {
+			t.Fatal("refused src changed board state")
+		}
+		joined := strings.Join(problems, "\n")
+		if !strings.Contains(joined, "missing.json") && !strings.Contains(joined, "no such file") {
+			t.Fatalf("problems = %q, want missing src path", joined)
+		}
+	})
+}
+
 func TestChartPanelSelectionFailureAtomicity(t *testing.T) {
 	for _, tc := range []struct {
 		name           string

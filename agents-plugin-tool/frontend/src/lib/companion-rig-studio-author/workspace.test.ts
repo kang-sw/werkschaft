@@ -522,12 +522,37 @@ test("Pane 4 binds reply_id, hydrates authority, preserves legacy state, and val
 });
 
 test("Pane 4 Interrupt, Stop, armed Close, and explicit restart keep the expected chat lifetime", async () => {
-  const f = await fixture(), frame = f.nodes.get("studioChat")!, badge = f.nodes.get("studioAgentStatus")!;
+  let confirm!: (held: boolean) => void, eligible!: () => boolean;
+  let cancellations = 0, destroyed = false;
+  const f = await fixture({
+    attach(el, opts) {
+      assert.equal(el.id, "studioAgentInterrupt");
+      assert.equal(opts.duration, 500);
+      assert.equal(opts.rejectText, "js.interrupt.hold.reject");
+      confirm = held => opts.onConfirm(el, held);
+      eligible = () => !!opts.canStart?.(el);
+      return { sync() {}, cancel() { cancellations++; }, destroy() { destroyed = true; } };
+    },
+  });
+  const frame = f.nodes.get("studioChat")!, badge = f.nodes.get("studioAgentStatus")!;
   const click = (id: string) => f.nodes.get(id)!.listeners.get("click")!({});
   const send = (data: object) => f.messages.get("message")!({ origin: "http://studio.test", source: frame.contentWindow, data });
   send({ wsCompanionCompact: "agent-state", rid: "session", status: "running", running: true, process: true, canControl: true });
-  click("studioAgentInterrupt");
-  assert.deepEqual(frame.messages.at(-1), { wsCompanionCompact: "interrupt" });
+  const before = frame.messages.length;
+  f.nodes.get("studioAgentInterrupt")!.listeners.get("click")?.({});
+  confirm(false);
+  assert.equal(frame.messages.length, before);
+  assert.equal(eligible(), true);
+  const mounted = cancellations;
+  click("studioChatCollapse");
+  assert.equal(eligible(), false);
+  assert.ok(cancellations > mounted);
+  click("studioChatToggle");
+  assert.equal(eligible(), true);
+  confirm(true);
+  assert.equal(eligible(), false);
+  confirm(true);
+  assert.deepEqual(frame.messages.slice(before), [{ wsCompanionCompact: "interrupt" }]);
   assert.equal(f.nodes.get("studioAgentInterrupt")!.disabled, true);
   send({ wsCompanionCompact: "interrupt-result", rid: "session", ok: true });
   assert.equal(f.nodes.get("studioAgentInterrupt")!.disabled, false);
@@ -553,6 +578,12 @@ test("Pane 4 Interrupt, Stop, armed Close, and explicit restart keep the expecte
   assert.equal(f.requests.at(-1), "/agents/session");
   assert.equal(frame.hidden, false); assert.equal(frame.src, "/s/session?studio=1");
   assert.equal(f.nodes.get("studioAgentClosed")!.hidden, true);
+  const beforeHide = cancellations;
+  f.messages.get("pagehide")!({ persisted: true });
+  assert.ok(cancellations > beforeHide);
+  assert.equal(destroyed, false);
+  f.messages.get("pagehide")!({ persisted: false });
+  assert.equal(destroyed, true);
 });
 
 test("pagehide clears context and closes SSE; persisted and missing-stream pageshow reopen and hydrate without spawning", async () => {

@@ -1,6 +1,7 @@
 "use strict";
 
 // Run by TestReplySplitBrowser against a disposable dashboard daemon.
+const { hold } = require("./hold-gestures.cjs");
 const assert = require("node:assert/strict");
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [session, control] = process.argv.slice(2);
@@ -85,6 +86,7 @@ async function readTick(frame) {
       } });
     });
     const page = await context.newPage();
+    require('../../wstestutil/js/testwait.cjs').applyDefaultTimeouts(page);
     const errors = [];
     page.on("pageerror", e => errors.push(e.message));
     await page.route("**/reply-split-fixture", route => route.fulfill({
@@ -126,14 +128,18 @@ async function readTick(frame) {
     assert.equal(full.display, "flex");
     assert.equal(full.gap, 4);
     assert.ok(full.gap < full.outerGap, JSON.stringify(full));
-    assert.deepEqual(full.radii, [6, 12]);
+    assert.deepEqual(full.radii, [12, 12]);
     assert.deepEqual(full.contain, ["paint", "paint"]);
     assert.deepEqual(full.headers, [true, false]);
     assert.deepEqual(full.actions, [true, true]);
     await copyBlocks(frame, replay, key);
 
     const toggle = frame.locator("#wbonly");
-    await toggle.click();
+    await hold(frame, "#wbonly", {
+      key: "Enter",
+      ready: async () => assert.equal(await toggle.getAttribute("aria-pressed"), "false"),
+    });
+    await frame.waitForSelector('#wbonly[aria-pressed="true"]');
     assert.equal(await replay.isVisible(), true, "prompt posture preserves the original reply");
     assert.equal(await frame.locator('[data-wb-clone-entry]').count(), 0);
     assert.equal(await frame.locator('#r-entries [data-entry="' + key + '"]').count(), 1);
@@ -141,12 +147,12 @@ async function readTick(frame) {
     await frame.hover("#wbonly");
     await page.mouse.down();
     await frame.waitForSelector('#wbonly[data-hold-state="holding"]');
-    const hold = await toggle.evaluate(el => {
+    const bar = await toggle.evaluate(el => {
       const before = getComputedStyle(el, "::before");
       return { animation: before.animationName, duration: before.animationDuration };
     });
-    assert.equal(hold.animation, "d-hold-bar");
-    assert.equal(hold.duration, "1.5s");
+    assert.equal(bar.animation, "d-hold-bar");
+    assert.equal(bar.duration, "1.5s");
     await frame.waitForSelector('#wbonly[data-hold-state="ready"]');
     await page.mouse.up();
     await frame.waitForSelector('#wbonly[aria-pressed="false"]');

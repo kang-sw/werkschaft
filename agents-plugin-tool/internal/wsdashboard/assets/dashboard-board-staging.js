@@ -198,22 +198,39 @@
     nf.wbNext = true;
     nf.wbOld = of;
     of.wbOut = true;
-    nf.addEventListener("load", function () { frameShow(nf); });
-    setTimeout(function () { frameReveal(nf); }, frameRevealMs);
+    // A later morph can detach the pair before the session ends. Keep
+    // cancellation reachable until either the paint or the fallback wins.
+    var pending = frameNext.pending || (frameNext.pending = new Set());
+    pending.add(nf);
+    nf.addEventListener("load", function () { if (nf.wbNext) frameShow(nf); }, { once: true });
+    var timer = setTimeout(function () { timer = 0; frameReveal(nf); }, frameRevealMs);
+    nf.wbCancelReveal = function () {
+      if (timer) clearTimeout(timer);
+      if (nf.wbRevealFrame) cancelAnimationFrame(nf.wbRevealFrame);
+      nf.wbRevealFrame = 0;
+      nf.wbCancelReveal = null;
+      pending.delete(nf);
+    };
   }
   // frameShow reveals pending frame f once it has loaded and drawn: a
   // frame revealed in the frame it loads in can still show blank for a
   // frame, so the reveal waits two frames more.
-  function frameShow(f) {
-    if (f.wbShowing) return;
+  function frameShow(f, secondPaint) {
+    if (f.wbShowing && !secondPaint) return;
     f.wbShowing = true;
-    requestAnimationFrame(function () { requestAnimationFrame(function () { frameReveal(f); }); });
+    f.wbRevealFrame = requestAnimationFrame(function () {
+      if (!f.wbCancelReveal) return;
+      f.wbRevealFrame = 0;
+      if (secondPaint) frameReveal(f);
+      else frameShow(f, true);
+    });
   }
   // frameReveal shows pending frame f in its old frame's place, at the old
   // frame's height, and asks it for its height, which the frame message
   // handler sets (easing to it in a moving swap, wbGrow). A frame no longer
   // on the page (a later swap replaced it) is left alone.
   function frameReveal(f) {
+    if (f.wbCancelReveal) f.wbCancelReveal();
     if (!f.wbNext || !f.isConnected) return;
     var scrollOwner = window.WsBoardScroll, update = scrollOwner && scrollOwner.beginUpdate("frame-reveal");
     try {

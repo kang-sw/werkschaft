@@ -54,7 +54,8 @@
   var rowLedger = window.wsResidencyLedger;
   var rowHTML = rowLedger ? rowLedger.createByteCache('whiteboard', { name: 'whiteboard-row-html', droppable: false }) : new Map();
   var rowRecords = new Map(), rollingHosts = new Map(), rollingSequence = 0, composingRow = null;
-  var rollingAnchors = new Map(), liveOwners = new Set();
+  var rollingAnchors = new Map(), liveOwners = new Set(), fillProbes = new Set();
+  var historyNotifications = new Map();
   var ROLL_MARGIN = 200;
   function autoHistory() { return !rowLedger || rowLedger.canAutoExpand('whiteboard'); }
   function rollingRows(h) {
@@ -200,7 +201,7 @@
     list.forEach(function (e) { e.at = seq.length; seq.push(e); });
   }
   function rollingRead(h, opt) {
-    if (h.isConnected === false) { window.wsWritePhase(rollingSweep); return; }
+    if (h.isConnected === false) { window.wsWritePhase(rollingSweep, { owner: 'history-residency', key: 'sweep' }); return; }
     var topic = h.closest('.topic'), rec = rollingHosts.get(h);
     if (!rec) return;
     var paused = pagePaused() && !opt.force, blocked = topicBlocked(topic) && !opt.offscreenTopic;
@@ -347,6 +348,7 @@
     rec.intent = Object.assign(rec.intent || {}, opt || {});
     if (!(opt && opt.lease)) rec.intent.full = true;
     window.wsReadPhase(function () {
+      if (rollingHosts.get(h) !== rec) return;
       var intent = rec.intent; rec.intent = {};
       intent.leaseOnly = !intent.full;
       rollingRead(h, intent);
@@ -427,6 +429,7 @@
   function forgetTopic(key, opts) { collectRowCache(key, key !== undefined && !!(opts && opts.force)); }
   function dropHost(rec, h) {
     rollingHosts.delete(h);
+    rec.clear = null;
     if (rec.placeholderKeep) rec.placeholderKeep.end();
     dropFillProbe(rec);
     // Both watches observe the topic, which may outlive this history.
@@ -434,8 +437,8 @@
     h._wbFoldWatch = h._wbFillWatch = null;
     h._wbHistoryBound = h._wbHistoryOut = h._wbRevealed = h._wbCachedHeightPending = false;
     if (h._wbHistoryFoldRetry) window.clearTimeout(h._wbHistoryFoldRetry);
-    if (h._wbHistoryNotify) window.cancelAnimationFrame(h._wbHistoryNotify);
-    h._wbHistoryFoldRetry = h._wbHistoryNotify = 0;
+    h._wbHistoryFoldRetry = 0;
+    cancelHistoryNotification(h);
     releaseHistory(h);
     rec.watches.forEach(dropWatch);
     rec.anchors.forEach(function (release) { release(); });
@@ -472,6 +475,11 @@
   }
   function resetRolling() {
     rollingHosts.forEach(dropHost);
+    // admitted() can also publish on a topic without a rolling host.
+    historyNotifications.forEach(function (_, h) { cancelHistoryNotification(h); });
+    // Orphaned measurement boxes share their class with live histories.
+    fillProbes.forEach(function (box) { box.remove(); });
+    fillProbes.clear();
     rollingHosts.clear(); rowRecords.clear(); rowHTML.clear(); composingRow = null;
     if (window.wsLayoutScheduler) window.wsLayoutScheduler.cancelOwner('history-residency');
   }
@@ -500,15 +508,24 @@
     gap.querySelector('[data-load="down"]').hidden = !before.some(function (n) { return n.matches('.timeline-row'); });
     syncGapAttrs(gap);
   }
+  function cancelHistoryNotification(h) {
+    var pending = historyNotifications.get(h);
+    if (!pending) return;
+    historyNotifications.delete(h);
+    window.cancelAnimationFrame(pending.frame);
+  }
   // fresh: the caller's own rolling write already counted its rows.
   function admitted(h, fresh) {
     histories(h).forEach(function (host) { var rec = rollingHosts.get(host); if (rec && !fresh) rec.recount = true; queueRolling(host); });
     if (panelState) h.querySelectorAll('.entry-panel[data-key]').forEach(panelState.restore);
     if (window.wbAgo) window.wbAgo(h);
     if (window.wbBindBoard) window.wbBindBoard(h);
-    if (!h._wbHistoryNotify) {
-      h._wbHistoryNotify = window.requestAnimationFrame(function () {
-        h._wbHistoryNotify = false;
+    if (!historyNotifications.has(h)) {
+      var pending = {};
+      historyNotifications.set(h, pending);
+      pending.frame = window.requestAnimationFrame(function () {
+        if (historyNotifications.get(h) !== pending) return;
+        historyNotifications.delete(h);
         if (h.isConnected !== false) h.dispatchEvent(new CustomEvent('wbhistoryload', { bubbles: true, detail: { root: h } }));
       });
     }

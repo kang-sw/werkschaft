@@ -1,0 +1,425 @@
+// Run through verify.mjs so both runtimes exercise the audited dist bundle.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import { join } from "node:path";
+import { waitUntil } from "../../internal/wstestutil/js/testwait.mjs";
+
+const provider = "openrouter";
+const kimi = "moonshotai/kimi-k2.7-code";
+const catalog = {
+  provider, id: "deepseek/deepseek-v4.1-flash-1214", source: "catalog",
+  contextWindow: 1_000_000, maxTokens: 32_768, reasoning: true, input: ["text", "image"],
+  cost: { input: 0.04, output: 0.2, cacheRead: 0.01, cacheWrite: 0.05 },
+};
+const neutral = {
+  provider, id: "fixture/unknown:free", source: "provisional", contextWindow: 128000, maxTokens: 8192,
+};
+const policy = "ws_compaction_policy";
+
+function completion(res, model, input, content) {
+  // Let Pi derive component prices. No provider-supplied total masks a bad rate.
+  const usage = {
+    prompt_tokens: input + 30, completion_tokens: 8, total_tokens: input + 38,
+    prompt_tokens_details: { cached_tokens: 20, cache_write_tokens: 10 },
+  };
+  const chunks = [
+    { choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: null }] },
+    { choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage },
+  ];
+  res.writeHead(200, { "content-type": "text/event-stream" });
+  for (const chunk of chunks) {
+    res.write("data: " + JSON.stringify({ id: "chatcmpl-test", object: "chat.completion.chunk", model, ...chunk }) + "\n\n");
+  }
+  res.end("data: [DONE]\n\n");
+}
+
+function checkUsage(events, model, input) {
+  const assistant = events.find(e => e.type === "message_end" && e.message.role === "assistant")?.message;
+  assert.equal(assistant?.stopReason, "stop", assistant?.errorMessage);
+  assert.equal(assistant.model, model.id);
+  const { usage } = assistant;
+  assert.equal(usage.totalTokens, input + 38);
+  for (const [key, value] of Object.entries({ input, output: 8, cacheRead: 20, cacheWrite: 10 })) {
+    assert.equal(usage[key], value);
+    if (model.cost) assert.ok(Math.abs(usage.cost[key] - value * model.cost[key] / 1e6) < 1e-12, key);
+  }
+  if (!model.cost) {
+    for (const event of events) {
+      for (const item of [event, event.message, event.entry?.message, event.assistantMessageEvent?.message,
+        ...(event.messages ?? [])]) {
+        if (item?.usage) assert.ok(!("cost" in item.usage), "Unknown price in " + event.type);
+      }
+    }
+  }
+  return usage;
+}
+
+export async function verifyModels({ dir, slots, listen, start, openLine, secrets }) {
+  const agentDir = join(dir, "openrouter");
+  fs.mkdirSync(agentDir);
+  const [managed, native] = slots.map(s => {
+    const sessionDir = join(agentDir, s.id);
+    fs.mkdirSync(sessionDir);
+    return { ...s, provider, agentDir, sessionDir };
+  });
+  const key = randomUUID();
+  secrets.push(key);
+  const requests = [];
+  let expectSummary = false, held;
+  const baseUrl = await listen((req, res, body) => {
+    assert.equal(req.url, "/chat/completions");
+    assert.ok(req.headers.authorization === "Bearer " + key);
+    assert.equal(req.headers["x-fixture"], "provider");
+    assert.equal(req.headers["x-original"], body.model === kimi ? "kimi" : undefined);
+    assert.equal(body.stream, true);
+    requests.push(body.model);
+    const text = JSON.stringify(body.messages.at(-1).content);
+    if (text.includes("HOLD_SUMMARY") || text.includes("<conversation>")) {
+      assert.ok(expectSummary && !held, "Unexpected or competing summaries");
+      held = () => completion(res, body.model, 100, "fixture summary");
+    } else {
+      completion(res, body.model, text.includes("HIGH_USAGE") ? 999000 : 100, "fixture reply");
+    }
+  });
+  const modelsFile = join(agentDir, "models.json");
+  const modelsJSON = JSON.stringify({ providers: { openrouter: {
+    baseUrl, headers: { "X-Fixture": "provider" },
+    modelOverrides: { [kimi]: { headers: { "X-Original": "kimi" } } },
+  } } });
+  fs.writeFileSync(modelsFile, modelsJSON);
+  fs.writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ openrouter: { type: "api_key", key } }));
+  const settingsFile = join(agentDir, "settings.json");
+  const preferences = {
+    steeringMode: "all", cacheWarming: "off", retry: { enabled: false, provider: { maxRetries: 0 } },
+    compaction: { enabled: true, keepRecentTokens: 24, reserveTokens: 16384 },
+  };
+  const save = () => fs.writeFileSync(settingsFile, JSON.stringify(preferences));
+  function checkDisk() {
+    const disk = JSON.parse(fs.readFileSync(settingsFile));
+    assert.deepEqual(disk.compaction, preferences.compaction);
+    assert.equal(disk.steeringMode, preferences.steeringMode);
+    assert.equal(fs.readFileSync(modelsFile, "utf8"), modelsJSON);
+  }
+  save();
+  // The isolated host has no ambient credentials. Also trap any attempts to
+  // use a non-loopback endpoint if provider composition regresses.
+  const host = start("--mux", [], { PI_CODING_AGENT_DIR: agentDir, HTTPS_PROXY: baseUrl, HTTP_PROXY: baseUrl });
+  function open(s, modelId, control, sessionFile) {
+    const extra = sessionFile ? ["-nbt", "--session", sessionFile] : ["-nbt"];
+    host.send(s, "open", openLine({ ...s, modelId }, extra, false, control));
+  }
+  const inventory = async s => (await host.rpc(s, "get_available_models")).models;
+  async function state(s, managed, enabled) {
+    const info = await host.rpc(s, "get_state");
+    assert.equal(info.wsManagedCompaction, managed);
+    assert.equal(info.autoCompactionEnabled, enabled);
+    return info;
+  }
+  async function change(s, wsManagedCompaction, autoCompactionEnabled) {
+    assert.deepEqual(await host.rpc(s, policy, { wsManagedCompaction }), { wsManagedCompaction, autoCompactionEnabled });
+    await state(s, wsManagedCompaction, autoCompactionEnabled);
+    checkDisk();
+  }
+  async function refused(s, type, fields, error) {
+    const id = host.command(s, type, fields);
+    let response;
+    do {
+      response = await host.next(s, "stdout", true);
+      assert.notEqual(response.type, "compaction_end", "Policy reply arrived after compaction");
+    } while (response.type !== "response");
+    assert.equal(response.id, id);
+    if (type !== "set_auto_compaction") assert.equal(response.command, type);
+    assert.equal(response.success, false);
+    assert.match(response.error, error);
+  }
+
+  open(native, kimi);
+  const original = (await state(native, false, true)).model;
+  assert.equal(original.id, kimi);
+  assert.equal(original.wsBundled, true);
+  assert.ok(!("wsMetadata" in original));
+  assert.equal(original.baseUrl, baseUrl);
+  const bundled = await inventory(native);
+  assert.ok(bundled.some(m => m.provider === provider && m.id === kimi));
+  assert.ok(!bundled.some(m => m.provider === provider && m.id === catalog.id));
+
+  function injected(model, dto) {
+    assert.deepEqual(model.wsMetadata, dto);
+    assert.ok(!("wsBundled" in model));
+    assert.equal(model.provider, provider);
+    assert.equal(model.id, dto.id);
+    assert.equal(model.api, "openai-completions");
+    assert.equal(model.baseUrl, baseUrl);
+    assert.equal(model.contextWindow, dto.contextWindow);
+    assert.equal(model.maxTokens, dto.maxTokens ?? 8192);
+    assert.equal(model.reasoning, dto.reasoning ?? false);
+    assert.deepEqual(model.input, dto.input ?? ["text"]);
+    assert.equal(model.thinkingLevelMap, undefined);
+    assert.equal(model.compat, undefined);
+    if (dto.cost) assert.deepEqual(model.cost, dto.cost);
+    else assert.ok(!("cost" in model));
+  }
+  async function select(s, dto) {
+    const selected = await host.rpc(s, "set_model", { provider, modelId: dto.id, modelMetadata: dto });
+    injected(selected, dto);
+    assert.deepEqual((await host.rpc(s, "get_state")).model, selected);
+    assert.equal((await host.rpc(s, "get_session_stats")).contextUsage.contextWindow, dto.contextWindow);
+  }
+  open(managed, catalog.id, { modelMetadata: catalog, wsManagedCompaction: true });
+  const initial = await state(managed, true, false);
+  injected(initial.model, catalog);
+  assert.equal(initial.steeringMode, "all");
+  assert.deepEqual(await inventory(managed), bundled);
+  await state(native, false, true);
+  await refused(managed, "set_auto_compaction", { enabled: true }, /Unsupported RPC command/);
+  await refused(managed, policy, { wsManagedCompaction: "false" }, /Invalid compaction policy/);
+  await state(managed, true, false);
+  checkDisk();
+
+  // Two turns leave a complete earlier turn to summarize. The same reported
+  // usage must cross Pi's threshold in the native sibling only.
+  const high = "HIGH_USAGE " + "context ".repeat(32);
+  await select(native, catalog);
+  for (const s of [managed, native]) {
+    const seed = checkUsage(await host.turn(s, "seed"), catalog, 100);
+    const stats = await host.rpc(s, "get_session_stats");
+    assert.equal(stats.contextUsage.contextWindow, catalog.contextWindow);
+    assert.equal(stats.cost, seed.cost.total);
+    assert.deepEqual(stats.tokens, { input: 100, output: 8, cacheRead: 20, cacheWrite: 10, total: 138 });
+  }
+  const managedTurn = await host.turn(managed, high);
+  const usage = checkUsage(managedTurn, catalog, 999000);
+  assert.ok(!managedTurn.some(e => ["compaction_start", "compaction_end"].includes(e.type)));
+  assert.equal(requests.length, 3);
+  console.log("PASS local OpenRouter SSE", catalog.id, initial.model.contextWindow, initial.model.maxTokens,
+    "component cost", usage.cost, "managed auto-compactions 0");
+
+  // Hold the HTTP response through the policy reply. A busy refusal must
+  // precede completion and leave the old owner in charge until an idle retry.
+  async function duringCompaction(s, reason, target) {
+    expectSummary = true;
+    const manual = reason === "manual";
+    const id = manual ? host.command(s, "compact", { customInstructions: "HOLD_SUMMARY" }) : host.prompt(s, high);
+    const events = [];
+    for (;;) {
+      const event = await host.next(s);
+      events.push(event);
+      assert.notEqual(event.type, "agent_settled", "Expected native compaction");
+      if (event.type === "response") {
+        assert.equal(event.id, id);
+        assert.equal(event.command, "prompt");
+      }
+      if (event.type === "compaction_start") {
+        assert.equal(event.reason, reason);
+        break;
+      }
+    }
+    await waitUntil("Pi submitted the summary", () => !!held);
+    try {
+      await refused(s, policy, { wsManagedCompaction: target }, /busy/);
+    } finally {
+      expectSummary = false;
+      held();
+      held = undefined;
+    }
+    events.push(...await host.collect(s, manual ? new Map([[id, "compact"]]) : new Map(), !manual));
+    const end = events.filter(e => e.type === "compaction_end");
+    assert.equal(end.length, 1);
+    assert.equal(end[0].reason, reason);
+    assert.equal(end[0].aborted, false);
+    assert.match(end[0].result.summary, /fixture summary/);
+    if (!manual) checkUsage(events, catalog, 999000);
+    await state(s, !target, target);
+  }
+  await duringCompaction(native, "threshold", true);
+  await duringCompaction(managed, "manual", false);
+  await change(native, true, false);
+  await host.rpc(native, "new_session");
+  injected((await state(native, true, false)).model, catalog);
+  checkUsage(await host.turn(native, "seed"), catalog, 100);
+  const switched = await host.turn(native, high);
+  checkUsage(switched, catalog, 999000);
+  assert.ok(!switched.some(e => ["compaction_start", "compaction_end"].includes(e.type)));
+  await change(native, false, true);
+  fs.writeFileSync(settingsFile, "{");
+  await refused(managed, policy, { wsManagedCompaction: false }, /reload Pi settings/);
+  await state(managed, true, false);
+  preferences.compaction.enabled = false;
+  preferences.steeringMode = "one-at-a-time";
+  save();
+  await change(managed, false, false);
+  await change(managed, true, false);
+  preferences.compaction.enabled = true;
+  save();
+  await change(managed, false, true);
+  await change(managed, true, false);
+  await state(native, false, true);
+  console.log("PASS same-home managed/manual and native/threshold compaction, busy refusal, disk reload and policy acknowledgements");
+
+  // Fail after Pi has assigned the new model. A validation failure alone
+  // would never exercise restoration of the agent and registered inventory.
+  const second = { ...catalog, id: "fixture/second", contextWindow: 512000, maxTokens: 16384 };
+  const sessionFile = initial.sessionFile;
+  fs.renameSync(sessionFile, sessionFile + ".saved");
+  fs.mkdirSync(sessionFile);
+  try {
+    await refused(managed, "set_model", { provider, modelId: second.id, modelMetadata: second },
+      /EISDIR|EACCES|EPERM/);
+  } finally {
+    fs.rmdirSync(sessionFile);
+    fs.renameSync(sessionFile + ".saved", sessionFile);
+  }
+  const restored = await state(managed, true, false);
+  assert.deepEqual(restored.model, initial.model);
+  assert.equal(restored.thinkingLevel, initial.thinkingLevel);
+  checkUsage(await host.turn(managed, "restored"), catalog, 100);
+
+  // Every valid field is individually bounded. Exceeding the aggregate
+  // envelope also violates the field allowlist or a field limit.
+  const oversized = { ...second, extra: "x".repeat(4096) };
+  const invalid = [
+    null, [], { ...second, provider: "other" }, { ...second, source: "custom" },
+    { ...second, contextWindow: 0 }, { ...second, contextWindow: 100000001 },
+    { ...second, maxTokens: 1.5 }, { ...second, maxTokens: 100000001 },
+    { ...second, reasoning: 1 }, { ...second, input: ["image"] }, { ...second, compat: {} },
+    { ...second, cost: { input: 0 } }, { ...second, cost: { ...second.cost, output: -1 } },
+    { ...second, cost: { ...second.cost, cacheRead: null } }, oversized,
+    { ...neutral, contextWindow: 262144 }, { ...neutral, maxTokens: 235929 },
+    { ...neutral, cost: catalog.cost }, { ...neutral, reasoning: false }, { ...neutral, input: ["text", "image"] },
+    { ...neutral, id: "single" }, { ...neutral, id: "x/y/z" }, { ...neutral, id: "x/a b" },
+    { ...neutral, id: "x/" + "é".repeat(255) + "a" },
+  ];
+  for (const modelMetadata of invalid) {
+    await refused(managed, "set_model", { provider, modelId: modelMetadata?.id ?? second.id, modelMetadata },
+      /Invalid model metadata/);
+  }
+  await refused(managed, "set_model", { provider, modelId: second.id, modelMetadata: catalog }, /Invalid model metadata/);
+  assert.deepEqual((await state(managed, true, false)).model, initial.model);
+  for (const control of [{ modelMetadata: oversized }, { modelMetadata: catalog }, { wsManagedCompaction: 1 }]) {
+    const bad = { ...managed, id: "bad" };
+    open(bad, second.id, control);
+    host.command(bad, "get_state");
+    assert.equal((await host.next(bad, "stderr")).line, "Pi RPC session failed");
+    assert.equal((await host.next(bad, "exit")).code, 1);
+  }
+  await select(managed, { ...neutral, id: "x/" + "é".repeat(255) });
+  await select(managed, second);
+  await select(managed, { ...second, source: "stale" });
+  await host.rpc(managed, "new_session");
+  const successor = await state(managed, true, false);
+  assert.notEqual(successor.sessionId, initial.sessionId);
+  assert.equal(successor.steeringMode, preferences.steeringMode);
+  injected(successor.model, { ...second, source: "stale" });
+  assert.deepEqual(await inventory(managed), bundled);
+  const selected = await host.rpc(managed, "set_model", {
+    provider, modelId: kimi, modelMetadata: { ...second, id: kimi },
+  });
+  assert.deepEqual(selected, original);
+  assert.deepEqual((await state(managed, true, false)).model, original);
+  const kimiUsage = checkUsage(await host.turn(managed, "original"), original, 100);
+  assert.equal(requests.at(-1), kimi);
+  await select(managed, neutral);
+  await select(managed, { provider, id: "fixture/unpriced", source: "catalog", contextWindow: 100000000 });
+  const fallback = await host.rpc(managed, "set_model", { provider, modelId: neutral.id });
+  injected(fallback, neutral);
+  assert.deepEqual(await inventory(managed), bundled);
+  await host.close(managed);
+  console.log("PASS metadata bounds, failed selection rollback, original transport, inventory, stale selection and managed successor");
+
+  // Start with no metadata at all, then recover on the same literal ID.
+  open(managed, neutral.id, { wsManagedCompaction: true });
+  injected((await state(managed, true, false)).model, neutral);
+  checkUsage(await host.turn(managed, "unpriced"), neutral, 100);
+  const stats = await host.rpc(managed, "get_session_stats");
+  assert.equal(stats.contextUsage.contextWindow, neutral.contextWindow);
+  assert.ok(!("cost" in stats));
+  const recovered = { ...catalog, id: neutral.id };
+  await select(managed, recovered);
+  checkUsage(await host.turn(managed, "recovered"), recovered, 100);
+  const history = (await host.rpc(managed, "get_messages")).messages.filter(m => m.role === "assistant");
+  assert.equal(history.length, 2);
+  assert.ok(!("cost" in history[0].usage));
+  assert.ok(history[1].usage.cost.total > 0);
+  const mixedStats = await host.rpc(managed, "get_session_stats");
+  assert.ok(!("cost" in mixedStats));
+  assert.deepEqual(await inventory(managed), bundled);
+  assert.deepEqual(await inventory(native), bundled);
+  await host.close(managed);
+
+  // Reopen the actual SDK transcript under recovered rates. The zero placeholder
+  // and the later estimate have no durable proof of which rates Pi applied.
+  const assistants = async () => (await host.rpc(managed, "get_messages")).messages.filter(m => m.role === "assistant");
+  const resume = file => open(managed, recovered.id, { modelMetadata: recovered, wsManagedCompaction: true }, file);
+  const raw = fs.readFileSync(stats.sessionFile, "utf8");
+  const entries = raw.trim().split("\n").map(line => JSON.parse(line));
+  const stored = entries.filter(e => e.message?.role === "assistant");
+  assert.equal(stored[0].message.usage.cost.total, 0);
+  assert.deepEqual(stored[1].message.usage.cost, history[1].usage.cost);
+  resume(stats.sessionFile);
+  const reopened = await host.rpc(managed, "get_session_stats");
+  assert.equal(reopened.sessionId, stats.sessionId);
+  assert.equal(reopened.contextUsage.contextWindow, recovered.contextWindow);
+  assert.equal(reopened.tokens.total, mixedStats.tokens.total);
+  assert.ok(!("cost" in reopened));
+  assert.deepEqual((await assistants()).map(m => m.usage.cost), [undefined, undefined]);
+  assert.equal(fs.readFileSync(stats.sessionFile, "utf8"), raw);
+  const fresh = checkUsage(await host.turn(managed, "priced after resume"), recovered, 100);
+  await select(managed, neutral);
+  assert.deepEqual((await assistants()).map(m => m.usage.cost), [undefined, undefined, fresh.cost]);
+  await select(managed, recovered);
+  assert.ok(!("cost" in await host.rpc(managed, "get_session_stats")));
+  await host.rpc(managed, "new_session");
+  const clean = checkUsage(await host.turn(managed, "clean successor"), recovered, 100);
+  assert.equal((await host.rpc(managed, "get_session_stats")).cost, clean.cost.total);
+  assert.deepEqual((await assistants()).map(m => m.usage.cost), [clean.cost]);
+  await host.close(managed);
+
+  // Reproduce a pre-fix clone using the real bundled Kimi component prices.
+  // Reuse the SDK's entry shape and vary only the stored usage and attribution.
+  const legacy = { ...history[1], model: catalog.id, usage: kimiUsage };
+  const billed = { total: 0.00001126, totalFromProvider: true };
+  const reported = { ...legacy, usage: { ...kimiUsage, cost: { ...kimiUsage.cost, ...billed } } };
+  const bundledMessage = { ...legacy, model: kimi };
+  const unrelated = { ...history[1], provider: "other" };
+  async function fixture(messages, extra) {
+    const file = join(managed.sessionDir, randomUUID() + ".jsonl");
+    const timestamp = new Date().toISOString();
+    const rows = messages.map((message, i) => ({
+      type: "message", id: String(i + 1), parentId: i ? String(i) : null, timestamp, message,
+    }));
+    if (extra) rows.push({ id: "extra", parentId: rows.at(-1).id, timestamp, ...extra });
+    const header = { ...entries[0], id: randomUUID() };
+    fs.writeFileSync(file, [header, ...rows].map(row => JSON.stringify(row) + "\n").join(""));
+    resume(file);
+    const stats = await host.rpc(managed, "get_session_stats");
+    assert.equal(stats.assistantMessages, messages.length);
+    const costs = (await assistants()).map(m => m.usage.cost);
+    await host.close(managed);
+    return { stats, costs };
+  }
+  const clone = await fixture([legacy, reported, bundledMessage, unrelated]);
+  assert.ok(!("cost" in clone.stats));
+  assert.deepEqual(clone.costs, [undefined, billed, kimiUsage.cost, unrelated.usage.cost]);
+  const summary = { type: "compaction", summary: "earlier turn", firstKeptEntryId: "2", tokensBefore: 138 };
+  const compacted = await fixture([legacy, bundledMessage], summary);
+  assert.deepEqual(compacted.costs, [kimiUsage.cost]);
+  assert.ok(!("cost" in compacted.stats));
+  const warmed = await fixture([bundledMessage], {
+    type: "usage", kind: "cache_warm", provider, model: catalog.id, usage: kimiUsage,
+  });
+  assert.ok(!("cost" in warmed.stats));
+  const summaryUsage = { ...summary, usage: kimiUsage };
+  const ambiguous = await fixture([reported, bundledMessage], summaryUsage);
+  assert.ok(!("cost" in ambiguous.stats));
+  const cleanSummary = await fixture([unrelated, bundledMessage], summaryUsage);
+  assert.equal(cleanSummary.stats.cost, unrelated.usage.cost.total + kimiUsage.cost.total + kimiUsage.cost.total);
+  const trusted = await fixture([reported, bundledMessage, unrelated]);
+  assert.deepEqual(trusted.costs, [billed, kimiUsage.cost, unrelated.usage.cost]);
+  assert.equal(trusted.stats.cost, billed.total + kimiUsage.cost.total + unrelated.usage.cost.total);
+  console.log("PASS cold resume, unknown and legacy costs, pre-compaction stats, billed totals and clean successor");
+  await host.close(native);
+  await host.stop();
+  checkDisk();
+  console.log("PASS cold provisional ID, absent unknown costs and same-ID catalog recovery");
+}

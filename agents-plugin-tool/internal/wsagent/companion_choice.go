@@ -209,7 +209,7 @@ func (c *conv) prepareCompanionSettings(model, effort *string, save func(string,
 		if err := c.checkModelSetting(model); err != nil {
 			return nil, err
 		}
-		return func() error { c.setSettings(model, effort); return nil }, nil
+		return func() error { return c.setSettings(model, effort) }, nil
 	}
 	rec := c.record()
 	choice := wsconfig.CompanionModelChoice{Harness: rec.Backend, Provider: rec.Provider, Model: rec.Model, Effort: rec.Effort}

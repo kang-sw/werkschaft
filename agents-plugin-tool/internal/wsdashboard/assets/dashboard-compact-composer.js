@@ -245,6 +245,14 @@
     sub.append(mk(doc, "span", "spin"), icon(doc, "agents"), mk(doc, "span", "slabel"));
     inst.subLabel = sub.lastChild;
     sbw.append(sub);
+    var stopHold = null, stopTarget, pendingStops = new Set();
+    function syncStopBusy() {
+      var busy = pendingStops.has(stopTarget);
+      if (stop.disabled !== busy) {
+        stop.disabled = busy;
+        stop.classList.toggle("busy", busy);
+      }
+    }
     if (tb.stop) badges.append(stop);
     badges.append(sbw);
 
@@ -349,13 +357,20 @@
       if (bar.hidden === any) bar.hidden = !any;
     }
     bar.hidden = true;
-    inst.setRunning = function (running) {
+    inst.setRunning = function (running, target) {
       var changed = st.running !== !!running;
       st.running = !!running;
       if (changed && win.parent !== win && win.location && /(?:^|[?&])studio=1(?:&|$)/.test(win.location.search)) {
         win.parent.postMessage({ wsCompanionCompact: "studio-state", busy: st.running }, win.location.origin);
       }
-      if (tb.stop) stop.hidden = !st.running;
+      if (tb.stop) {
+        // An omitted target is the single-session default. Null suspends
+        // only Stop, preserving the running state through modal close/reset.
+        stop.hidden = !st.running || target === null;
+        if (stopHold && (stop.hidden || target !== stopTarget)) stopHold.cancel();
+        stopTarget = target;
+        syncStopBusy();
+      }
       var label = typeof o.onSteer === "function" && isBusy() && o.sendWhileRunning !== false ? tr("js.composer.send.busy", "Follow-up · hold 0.75s to Steer") : sendLabel;
       send.title = label; send.setAttribute("aria-label", label);
       if (el.dataset.running !== String(st.running)) el.dataset.running = String(st.running);
@@ -520,7 +535,25 @@
       onSteer: typeof o.onSteer === "function" ? function () { o.onSteer(inst); } : null
     }));
     on(send, "click", followUp);
-    on(stop, "click", function () { if (o.onStop) o.onStop(inst); });
+    if (tb.stop && o.onStop && win.WsHoldConfirm?.attach) {
+      stopHold = win.WsHoldConfirm.attach(stop, {
+        duration: 500,
+        rejectText: tr("js.interrupt.hold.reject", "Hold 0.5s to interrupt"),
+        canStart: function () { return !disposed && st.running && !stop.hidden && !stop.disabled; },
+        onConfirm: async function (el, held) {
+          var target = stopTarget;
+          if (!held || pendingStops.has(target)) return;
+          pendingStops.add(target);
+          syncStopBusy();
+          try { await o.onStop(inst); }
+          finally {
+            pendingStops.delete(target);
+            if (!disposed) syncStopBusy();
+          }
+        }
+      });
+      off.push(function () { stopHold.destroy(); });
+    }
     on(mic, "click", function () { if (o.onMic) o.onMic(inst); });
     function pick(kind) {
       return function () {

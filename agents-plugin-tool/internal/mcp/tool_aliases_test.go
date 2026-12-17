@@ -134,12 +134,42 @@ func (b boundCallers) CallerBackend(conversation, capability string) string {
 	return b.backends["token:"+capability]
 }
 
+func (b boundCallers) IsRouterExplore(id string) bool {
+	return b.Runner != nil && b.Runner.IsRouterExplore(id)
+}
+
 func descriptorRegistrations() map[string]wsagent.BackendRegistration {
 	return map[string]wsagent.BackendRegistration{
 		wsagent.BackendClaude: {LeadProfile: wsagent.LeadProfileClaude, ManualHarness: "claude"},
 		wsagent.BackendPi:     {LeadProfile: wsagent.LeadProfilePi},
 		wsagent.BackendAgy: {LeadProfile: wsagent.LeadProfileAgy, PermissionModes: wsagent.AgyPermissionModes,
 			ToolNameScheme: wsagent.ToolNameSchemeSanitize, CallFallback: true, DirectTools: []string{"todo.list", "workflow_manual"}, ToolsAlwaysLoad: true, ManualHarness: wsagent.BackendAgy, PlaybookCommands: true},
+	}
+}
+
+func TestRouterExploreNilRunnerGuard(t *testing.T) {
+	t.Parallel()
+
+	var nilRunner *wsagent.Runner
+	if nilRunner.IsRouterExplore("any") {
+		t.Fatal("nil Runner reported a router explore conversation")
+	}
+	if _, ok := nilRunner.RouterExploreRoot("any", "key"); ok {
+		t.Fatal("nil Runner reported a router explore root")
+	}
+	if nilRunner.RouterExploreActive("any", "key") || nilRunner.RouterTranscriptOwns("any", "key", "lead") {
+		t.Fatal("nil Runner reported a router explore binding")
+	}
+	if (boundCallers{}).IsRouterExplore("any") {
+		t.Fatal("nil-embedded boundCallers reported a router explore conversation")
+	}
+	s := NewServerWithOptions(ServerOptions{
+		Root: t.TempDir(), Version: "test", Env: os.Environ(), Harness: wsagent.BackendClaude,
+		Conversation: "conv-nil-runner", CallerBinding: boundCallers{},
+	})
+	t.Cleanup(s.Close)
+	if s.routerExplore || s.isRouterExplore(s.conversation) {
+		t.Fatal("server with a nil-embedded boundCallers marked its conversation as router explore")
 	}
 }
 

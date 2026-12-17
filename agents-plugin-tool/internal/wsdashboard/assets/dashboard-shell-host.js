@@ -138,13 +138,6 @@
     m.wsShell = kind;
     try { ent.el.contentWindow.postMessage(m, location.origin); } catch (x) { /* unloading */ }
   }
-  function shBroadcastTheme(theme, except) {
-    shFrames.forEach(function (ent) { if (ent !== except) shSend(ent, "theme", { theme: theme }); });
-    if (shSettingsEntry) shSend(shSettingsEntry, "theme", { theme: theme });
-    if (window.WsCompanionMessenger && typeof window.WsCompanionMessenger.syncTheme === "function") {
-      window.WsCompanionMessenger.syncTheme(theme);
-    }
-  }
   function shSettingsView() {
     var r = region("rail");
     var model = r ? q(".rws", r).map(function (ws) {
@@ -188,7 +181,9 @@
       railPopClose(false);
       var entry = { el: frame, href: dest.href, focus: focus };
       frame.addEventListener("load", function () {
-        if (shSettingsEntry === entry) shSend(entry, "theme", { theme: root.getAttribute("data-theme") === "light" ? "light" : "dark" });
+        if (shSettingsEntry !== entry) return;
+        shSend(entry, "theme", { theme: root.getAttribute("data-theme") === "light" ? "light" : "dark" });
+        shSend(entry, "badge-style", { badgeStyle: root.getAttribute("data-hb-style") });
       });
       shSettingsEntry = entry;
       frame.src = dest.src;
@@ -706,6 +701,7 @@
   // Private UI state only: no daemon protocol or persistence contract changes.
   function shSettings(ent) {
     var settings = { layout: layoutMode, input: inputMode, stageFill: typeof stageFill !== "undefined" && !!stageFill, extraMotion: typeof extraMotion === "undefined" ? true : !!extraMotion };
+    if (root.hasAttribute("data-hb-style")) settings.badgeStyle = root.getAttribute("data-hb-style");
     if (root.hasAttribute("data-desktop-titlebar")) settings.titlebarInset = shCaptionInset;
     shSend(ent, "settings", settings);
   }
