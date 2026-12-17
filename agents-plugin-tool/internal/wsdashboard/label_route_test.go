@@ -33,6 +33,105 @@ func (f *pageFixture) waitLabel(t *testing.T, id, label string) {
 	})
 }
 
+// TestLabelRouteImmediatePublish pins the label route's synchronous
+// publication before its response: two rapid writes and a clear are visible
+// to an immediate root GET and the session revision without waiting for the
+// asynchronous re-read, while another session and the source read count stay
+// untouched.
+func TestLabelRouteImmediatePublish(t *testing.T) {
+	f := startStoredRailFixture(t)
+	idx := f.d.index
+	// Keep scheduled re-reads in their cooldown so any observed change came
+	// from publication, not a background source read.
+	idx.lanesMu.Lock()
+	if idx.lastScheduled == nil {
+		idx.lastScheduled = map[string]time.Time{}
+	}
+	future := time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)
+	idx.lastScheduled["livesession"] = future
+	idx.lastScheduled["boardsession"] = future
+	idx.lanesMu.Unlock()
+	readsBefore := f.src.readCounts()
+	session := func(id string) Session {
+		t.Helper()
+		s, ok := f.d.Index().Session(id)
+		if !ok {
+			t.Fatalf("session %s missing from index", id)
+		}
+		return s
+	}
+	railRow := func(page, id string) string {
+		t.Helper()
+		rail := regexp.MustCompile(`(?s)<aside id="rail"[^>]*>(.*?)</aside>`).FindStringSubmatch(page)
+		if rail == nil {
+			t.Fatal("root lacks the shell's session rail")
+		}
+		row := regexp.MustCompile(`(?s)<a class="rl" href="/s/` + regexp.QuoteMeta(id) + `">(.*?)</a>`).FindStringSubmatch(rail[1])
+		if row == nil {
+			t.Fatalf("root rail lacks %s", id)
+		}
+		return row[1]
+	}
+	postLabel := func(id, body, want string) {
+		t.Helper()
+		code, raw := f.labelPost(t, id, body)
+		if code != http.StatusOK || strings.TrimSpace(raw) != `{"label":"`+want+`"}` {
+			t.Fatalf("label %s %s = %d %s, want 200 %q", id, body, code, raw, want)
+		}
+	}
+	// Give another session a label first so its row can be checked for changes.
+	initialBoard := session("boardsession")
+	postLabel("boardsession", `{"label":"peer"}`, "peer")
+	board := session("boardsession")
+	if board.Label != "peer" || board.Rev != initialBoard.Rev+1 {
+		t.Fatalf("boardsession after label = %+v, want label peer rev %d", board, initialBoard.Rev+1)
+	}
+	live := session("livesession")
+	_, page := get(t, f.base+"/")
+	if row := railRow(page, "boardsession"); !strings.Contains(row, `<span class="rid lbl">peer</span>`) {
+		t.Fatalf("root rail boardsession row after label lacks peer: %s", row)
+	}
+	postLabel("livesession", `{"label":"one"}`, "one")
+	if got := session("livesession"); got.Label != "one" || got.Rev != live.Rev+1 {
+		t.Fatalf("livesession after first write = %+v, want label one rev %d", got, live.Rev+1)
+	}
+	if got := session("boardsession"); got.Label != board.Label || got.Rev != board.Rev {
+		t.Fatalf("unrelated boardsession changed by livesession write: %+v, want %+v", got, board)
+	}
+	_, page = get(t, f.base+"/")
+	if row := railRow(page, "livesession"); !strings.Contains(row, `<span class="rid lbl">one</span>`) {
+		t.Fatalf("root rail livesession row after first write lacks one: %s", row)
+	}
+	postLabel("livesession", `{"label":"two"}`, "two")
+	if got := session("livesession"); got.Label != "two" || got.Rev != live.Rev+2 {
+		t.Fatalf("livesession after second write = %+v, want label two rev %d", got, live.Rev+2)
+	}
+	if got := session("boardsession"); got.Label != board.Label || got.Rev != board.Rev {
+		t.Fatalf("unrelated boardsession changed by second livesession write: %+v, want %+v", got, board)
+	}
+	_, page = get(t, f.base+"/")
+	if row := railRow(page, "livesession"); !strings.Contains(row, `<span class="rid lbl">two</span>`) || strings.Contains(row, `<span class="rid lbl">one</span>`) {
+		t.Fatalf("root rail livesession row after second write lacks two or kept one: %s", row)
+	}
+	postLabel("livesession", `{"label":"   "}`, "")
+	if got := session("livesession"); got.Label != "" || got.Rev != live.Rev+3 {
+		t.Fatalf("livesession after clear = %+v, want clear rev %d", got, live.Rev+3)
+	}
+	if got := session("boardsession"); got.Label != board.Label || got.Rev != board.Rev {
+		t.Fatalf("unrelated boardsession changed by livesession clear: %+v, want %+v", got, board)
+	}
+	_, page = get(t, f.base+"/")
+	if row := railRow(page, "livesession"); !strings.Contains(row, `<span class="rid">livesession</span>`) || strings.Contains(row, `<span class="rid lbl">two</span>`) {
+		t.Fatalf("root rail livesession row after clear does not show the reply-id: %s", row)
+	}
+	if row := railRow(page, "boardsession"); !strings.Contains(row, `<span class="rid lbl">peer</span>`) {
+		t.Fatalf("root rail boardsession row lost its label after livesession clear: %s", row)
+	}
+	if after := f.src.readCounts(); after["livesession"] != readsBefore["livesession"] || after["boardsession"] != readsBefore["boardsession"] || len(after) != len(readsBefore) {
+		t.Fatalf("label publication triggered session reads: before %v after %v", readsBefore, after)
+	}
+}
+
 // TestLabelRouteSavesShowsAndResets pins the display label: a POST stores
 // the trimmed label in the session directory and answers it; the session
 // page's head, tab title, and rail row, and the root shell's session list,
