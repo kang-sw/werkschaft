@@ -48,6 +48,40 @@ function report(t, margin, visible, box) {
   drain();
 }
 doc.addEventListener("toggle", frameToggle, true);
+window.WsBoardSelection = (function () {
+  var frames = new Set();
+  function selectedFrame(f) {
+    for (var ref of frames) {
+      var current = ref.deref();
+      if (!current || current.isConnected === false) frames.delete(ref);
+      else if (f === current) return ref;
+    }
+    return null;
+  }
+  function frameIn(root) {
+    for (var ref of frames) {
+      var current = ref.deref();
+      if (!current || current.isConnected === false) frames.delete(ref);
+      else if (root.contains(current)) return true;
+    }
+    return false;
+  }
+  return {
+    frameActive: function (f) { return !!selectedFrame(f); },
+    frameIn: frameIn,
+    activeIn: function (root) { return frameIn(root); },
+    report: function (f, text) {
+      var previous = selectedFrame(f);
+      if (!!previous === !!text) return;
+      if (previous) frames.delete(previous);
+      else frames.add(new WeakRef(f));
+    },
+    dispose: function (f) {
+      var ref = selectedFrame(f);
+      if (ref) frames.delete(ref);
+    }
+  };
+})();
 
 function topic(name, kids) { return new El("section", { "class": "topic", "data-topic": name }, kids); }
 var A1 = frame("topic:a"), A2 = frame("entry:a1"), B1 = frame("topic:b"), C1 = frame("topic:c"), K1 = frame("card:k");
@@ -117,7 +151,7 @@ check("the frame mounted again takes the swap's first-height marks", el(pa1).wbK
 
 // Frames the page holds stay mounted.
 var held = [el(pa1), el(pa2), el(C1)];
-el(pa1).wbOut = true; el(pa2).wbHoldSelection = true;
+el(pa1).wbOut = true; window.WsBoardSelection.report(el(pa2), "selected");
 doc.activeElement = el(C1);
 report(A, FAR, false); report(C, FAR, false);
 check("held frames stay mounted", held.every(function (f) { return f.parentNode; }));

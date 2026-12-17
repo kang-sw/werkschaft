@@ -5,6 +5,46 @@ const {
   observedBoard, loadStream, appendHistory, observeWalks,
 } = require('./board-virtualize-harness.cjs');
 
+function boardSelection() {
+  const frames = new Set();
+  let env = null;
+  function selectedFrame(f) {
+    for (const ref of frames) {
+      const current = ref.deref();
+      if (!current || current.isConnected === false) frames.delete(ref);
+      else if (f === current) return ref;
+    }
+    return null;
+  }
+  function frameIn(root) {
+    for (const ref of frames) {
+      const current = ref.deref();
+      if (!current || current.isConnected === false) frames.delete(ref);
+      else if (root.contains(current)) return true;
+    }
+    return false;
+  }
+  return {
+    bind(context) { env = context; },
+    frameActive(f) { return !!selectedFrame(f); },
+    frameIn,
+    activeIn(root) { return frameIn(root); },
+    report(f, text) {
+      const previous = selectedFrame(f);
+      if (!!previous === !!text) return;
+      if (previous) frames.delete(previous);
+      else frames.add(new WeakRef(f));
+      if (env && env.WsBoardVirtual) env.WsBoardVirtual.markExemptDirty(f);
+      if (env && env.frameCapSchedule) env.frameCapSchedule();
+      if (previous && env && env.boardSelectionReleased) env.boardSelectionReleased(f);
+    },
+    dispose(f) {
+      const ref = selectedFrame(f);
+      if (ref) frames.delete(ref);
+    },
+  };
+}
+
 test('BoardViewport model computes visibleRange and mountRange from scrollTop and viewH without selection input', () => {
   const { ctx } = loadVirtualWorld();
   const m = ctx.createBoardViewportModel();
@@ -28,6 +68,7 @@ test('BoardViewport model computes visibleRange and mountRange from scrollTop an
 });
 
 test('WsBoardVirtual.reconcile strictly exempts bcards, docked, overview-live, maximized, terminals, active edits, and held selections', () => {
+  let selectedFrame = null;
   const nodes = [
     makeTopic('active'),
     makeTopic('near1'),
@@ -38,13 +79,21 @@ test('WsBoardVirtual.reconcile strictly exempts bcards, docked, overview-live, m
     (() => { const n = makeTopic('max'); n.setAttribute('data-max', '1'); return n; })(),
     makeTopic('pty', { withTerm: true }),
     (() => { const n = makeTopic('edit'); const ta = makeEl('textarea'); ta.value = 'draft'; n.appendChild(ta); return n; })(),
-    (() => { const n = makeTopic('sel'); const f = makeEl('iframe', { class: 'doc-frame' }); f.wbHoldSelection = true; n.appendChild(f); return n; })(),
+    (() => { const n = makeTopic('sel'); const f = makeEl('iframe', { class: 'doc-frame' }); selectedFrame = f; n.appendChild(f); return n; })(),
     makeTopic('far-normal'),
   ];
-  const { ctx } = loadVirtualWorld(nodes);
+  const selection = boardSelection();
+  const { ctx } = loadVirtualWorld(nodes, false, { ctx: { WsBoardSelection: selection } });
+  selection.bind(ctx);
+  selection.report(selectedFrame, 'selected');
   ctx.WsBoardVirtual.reconcile({ nearSet: new Set(nodes.slice(0, 3)), full: true });
   for (let i = 0; i < 10; i++) assert.equal(nodes[i].hasAttribute('data-wb-virtual'), false, `exempt or near slot ${i} stays hydrated`);
   assert.equal(nodes[10].hasAttribute('data-wb-virtual'), true, 'far normal topic collapses');
+  assert.equal(selection.frameActive(selectedFrame), true);
+  assert.equal(selection.activeIn(nodes[9]), true);
+  selection.report(selectedFrame, '');
+  ctx.WsBoardVirtual.reconcile({ nearSet: new Set(nodes.slice(0, 3)), full: true });
+  assert.equal(nodes[9].hasAttribute('data-wb-virtual'), true, 'released selection lets the offscreen topic collapse');
 });
 
 test('WsBoardVirtual.reconcile defers during scrubbing and hydrates all when unbounded', () => {

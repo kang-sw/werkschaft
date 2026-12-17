@@ -696,6 +696,110 @@ function classicScript(doc: FixtureDocument, raw: string) {
   return source;
 }
 
+test("continuity restores explicit actions and keyboard tabs against the replacement's own targets", t => {
+  const f = fixture(t);
+  const markup = (labels: string[], toggle: string, kind = "report") =>
+    `<ws:view key="metrics" kind="${kind}" state="tab=0;open=true;region=east;unit=${labels[0]}">
+      <v:tabs state="tab">${labels.map(label => `<v:tab label="${label}"><p>${label}</p></v:tab>`).join("")}</v:tabs>
+      <v:trigger ws-toggle="open=${toggle}">Toggle</v:trigger>
+      <v:trigger ws-set="region=west">West</v:trigger>
+      <v:when expr="open == true"><p>Details</p></v:when>
+    </ws:view>`;
+  const first = f.mount(markup(["A", "B"], "true"));
+  first.root.querySelectorAll(".wsv-tab")[0]!.emit("keydown", { key: "ArrowRight" });
+  requireNode(first.root, "[data-ws-toggle]").emit("click");
+  requireNode(first.root, "[data-ws-set]").emit("click");
+  const saved = first.view.continuity.snapshot();
+  assert.deepEqual(saved, [
+    ["metrics", "report", "tab", "tab", "label:B", ""],
+    ["metrics", "report", "toggle", "open", "true", ""],
+    ["metrics", "report", "set", "region", "west", "west"]
+  ]);
+  first.view.destroy();
+  assert.deepEqual(first.view.continuity.snapshot(), []);
+  assert.equal(first.view.continuity.restore(saved), true);
+
+  const next = f.mount(markup(["C", "A", "B"], "true"));
+  assert.equal(next.view.continuity.restore(saved), false);
+  assert.deepEqual({ ...next.view.state }, { tab: "2", open: "", region: "west", unit: "C" });
+  assert.equal(requireNode(next.root, '[aria-selected="true"]').textContent, "B");
+  assert.equal(requireNode(next.root, ".wsv-when").hidden, true);
+
+  for (const labels of [["C", "A"], ["C", "B", "B"]]) {
+    const partial = f.mount(markup(labels, "other")).view;
+    assert.equal(partial.continuity.restore(saved), true);
+    assert.deepEqual({ ...partial.state }, { tab: "0", open: "true", region: "west", unit: "C" });
+    assert.deepEqual(partial.continuity.snapshot(), saved.slice(2));
+  }
+  const changed = f.mount(markup(["A", "B"], "true", "summary")).view;
+  assert.equal(changed.continuity.restore(saved), true);
+  assert.deepEqual(changed.continuity.snapshot(), []);
+  assert.equal(changed.state.region, "east");
+});
+
+function recordViewChoices(global: WsViewGlobal) {
+  const events: { rows: string[][]; reset: boolean }[] = [];
+  const bridge: NonNullable<WsViewGlobal["wbDocViews"]> = {
+    publish(rows, reset) { events.push({ rows, reset }); },
+    restore() { assert.fail("bootstrap must install restore"); }
+  };
+  global.wbDocViews = bridge;
+  return { events, bridge };
+}
+
+test("classic document limits recent scalar choices across views and releases destroyed owners", t => {
+  const f = fixture(t);
+  const { events, bridge } = recordViewChoices(f.global);
+  const triggers = Array.from({ length: 34 }, (_, i) => `<v:trigger ws-set="k${i}=on">${i}</v:trigger>`);
+  classicScript(f.doc, `<ws:view key="many">${triggers.join("")}<v:trigger ws-set="big=${"x".repeat(129)}">Big</v:trigger></ws:view>`);
+  classicScript(f.doc, '<ws:view key="other"><v:trigger ws-toggle="open=true">Other</v:trigger></ws:view>');
+  const [many, other] = f.bootstrap();
+  assert.ok(many && other);
+  const buttons = (many.el as unknown as FixtureNode).querySelectorAll("[data-ws-set]");
+  assert.equal(buttons.length, 35);
+  for (const button of buttons) button.emit("click");
+  const saved = many.continuity.snapshot();
+  assert.deepEqual(saved.map(row => row[3]), triggers.slice(2).map((_, i) => "k" + (i + 2)));
+  const toggle = requireNode(other.el as unknown as FixtureNode, "[data-ws-toggle]");
+  toggle.emit("click");
+  const latest = events.at(-1)!;
+  assert.deepEqual(latest.rows, [...saved.slice(1), ["other", "", "toggle", "open", "true", "true"]]);
+  assert.ok(events.every(event => event.rows.length <= 32 && !event.reset));
+  const published = events.length;
+  bridge.restore([["other", "", "toggle", "open", "true", ""]]);
+  assert.equal(events.length, published + 1);
+  assert.deepEqual(events.at(-1), latest, "late restore cannot replace local edits");
+  assert.equal(other.state.open, "true");
+  many.destroy();
+  buttons[0]!.emit("click");
+  assert.deepEqual(many.continuity.snapshot(), []);
+  toggle.emit("click");
+  assert.deepEqual(events.at(-1)!.rows, [["other", "", "toggle", "open", "true", ""]]);
+});
+
+test("classic continuity accepts a singleton without a key and refuses ambiguous owners", t => {
+  const f = fixture(t);
+  const { events, bridge } = recordViewChoices(f.global);
+  const markup = '<ws:view><v:trigger ws-toggle="open=true">Toggle</v:trigger></ws:view>';
+  classicScript(f.doc, markup);
+  const [single] = f.bootstrap();
+  const row = ["", "", "toggle", "open", "true", "true"];
+  bridge.restore([row, [...row, "extra"]]);
+  bridge.restore(Array(33).fill(row));
+  assert.deepEqual(events, []);
+  bridge.restore([row]);
+  assert.equal(single!.state.open, "true");
+  assert.deepEqual(events.pop(), { rows: [row], reset: false });
+  single!.destroy();
+  classicScript(f.doc, markup);
+  for (let i = 0; i < 2; i++) classicScript(f.doc, markup.replace("<ws:view", '<ws:view key="dup"'));
+  const ambiguous = f.bootstrap();
+  assert.equal(ambiguous.length, 4);
+  bridge.restore([row, ["dup", ...row.slice(1)]]);
+  assert.deepEqual(events, [{ rows: [], reset: true }]);
+  assert.ok(ambiguous.every(instance => instance.state.open === undefined));
+});
+
 test("classic bootstrap isolates failed views and preserves source numbers through the next mount", async t => {
   const f = fixture(t);
   const meta = f.doc.doc.createElement("meta");

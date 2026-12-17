@@ -2,6 +2,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
+const { readAssetSource } = require('./asset-source.cjs');
 const { createWorld, fn } = require('./board-scroll-update-harness.cjs');
 
 function reading(count = 24, at = 3, options) {
@@ -35,6 +36,141 @@ const at = o => (o.originY ? ' at origin ' + o.originY + '+' + o.clientTop + '/b
 function placedTop(w, n) {
   return n && n.parentNode === w.board ? parseFloat(n.style.top) : NaN;
 }
+
+function tailWorld() {
+  const w = reading(8, 6);
+  w.c.matchMedia = () => ({ matches: false });
+  w.native(w.c.BoardScroll.model().maxScroll());
+  w.fire('scrollend');
+  w.drain();
+  assert.equal(w.c.BoardScroll.ready(), true);
+  w.resetStats();
+  return w;
+}
+const glides = w => w.events.filter(e => e[0] === 'scrollTo' && e[2] === 'smooth').map(e => e[1]);
+
+for (const gesture of ['wheel', 'drag']) {
+  for (const stage of ['before capture', 'before patch', 'before scroll write']) {
+    test(gesture + ' ' + stage + ' invalidates tail intent while preserving unread arrivals', () => {
+      const w = tailWorld(), { BoardScroll: b, wbPill: pill } = w.c;
+      const target = w.top - 120;
+      function interrupt() {
+        if (gesture === 'wheel') {
+          w.fire('wheel', { deltaY: -120 });
+          w.native(target);
+        } else {
+          w.fire('pointerdown', { pointerId: 42 });
+          assert.equal(b.drag({ on: true, id: 42, scr: w.bcol }, -120), true);
+        }
+      }
+      if (stage === 'before capture') interrupt();
+      const token = b.beginUpdate('board');
+      assert.equal(token.follow, stage !== 'before capture');
+      if (stage === 'before patch') interrupt();
+      w.nodes.at(-1).h += 112;
+      token.arrivals = 2;
+      if (stage === 'before scroll write') {
+        // The first read plans a tail glide, then the second read delivers
+        // the competing input before the scheduler drains either write.
+        w.c.wsReadPhase(() => b.commitUpdate(token));
+        w.c.wsReadPhase(interrupt);
+      } else b.commitUpdate(token);
+      w.drain();
+      if (gesture === 'drag') w.fire('pointerup', { pointerId: 42 });
+      w.fire('scrollend');
+      w.drain();
+      b.commitUpdate(token);
+      w.nodes.at(-1).h += 68;
+      w.resize(w.nodes.at(-1));
+      w.drain();
+      assert.deepEqual(glides(w), []);
+      assert.equal(w.top, target);
+      assert.equal(pill.unread, 2);
+      assert.equal(b.keeping(), null);
+      assert.equal(b.active(), false);
+      assert.equal(b.destination(), null);
+      assert.equal(w.stats.finalReads, 0);
+    });
+  }
+}
+
+test('a live glide retargets late panel growth and interrupted arrivals stay unread until explicit navigation', () => {
+  const w = tailWorld(), { BoardScroll: b, wbPill: pill } = w.c;
+  const token = b.beginUpdate('board'), last = w.nodes.at(-1), start = w.top;
+  last.h += 125;
+  token.arrivals = 3;
+  b.commitUpdate(token);
+  w.drain();
+  assert.deepEqual(glides(w), [start + 125]);
+  w.native(start + 50);
+  w.drain();
+  last.h += 80;
+  w.resize(last);
+  w.drain();
+  assert.deepEqual(glides(w), [start + 125, start + 205]);
+  w.fire('wheel', { deltaY: -90 });
+  w.native(start - 40);
+  w.fire('scrollend');
+  w.drain();
+  assert.equal(w.top, start - 40);
+  assert.equal(pill.unread, 3);
+  assert.equal(pill.tail(), true);
+  w.drain();
+  assert.equal(w.top, b.model().maxScroll());
+  assert.equal(pill.unread, 0);
+  assert.equal(b.active(), false);
+  b.reset();
+  assert.equal(pill.tail, null);
+  assert.equal(pill.unread, 0);
+});
+
+test('drag after a followed arrival uses the current board extent even after a native pill echo', () => {
+  const w = createWorld(8), b = w.c.BoardScroll;
+  w.select(6);
+  assert.equal(w.c.wbPill.tail(), true);
+  w.drain();
+  const previous = w.top;
+  w.native(previous);
+  w.fire('scrollend');
+  w.drain();
+  const token = b.beginUpdate('board');
+  w.nodes.at(-1).h += 128;
+  token.arrivals = 2;
+  b.commitUpdate(token);
+  w.drain();
+  assert.equal(w.top, previous + 128);
+  assert.equal(w.top, b.model().maxScroll());
+  w.fire('pointerdown', { pointerId: 42 });
+  assert.equal(b.drag({ on: true, id: 42, scr: w.bcol }, -110), true);
+  w.fire('pointerup', { pointerId: 42 });
+  w.drain();
+  assert.equal(w.top, previous + 18, 'drag must not clamp to the earlier native maximum');
+});
+
+test('restoring a cached topic above a reading row composes with an arrival without replay or refetch', () => {
+  const w = centered(reading()), c = w.c, b = c.BoardScroll, above = w.nodes[2];
+  const head = w.el('div', { cls: ['tophead'] });
+  above.insertBefore(head, above.firstChild);
+  // The lightweight DOM has no HTMLTemplateElement. Parse cached segments
+  // with its regular fragment parser when production assigns innerHTML.
+  const create = c.doc.createElement;
+  c.doc.createElement = tag => tag === 'template' ? {
+    set innerHTML(html) { this.content = c.frag(html); },
+  } : create(tag);
+  c.boardStubWant = () => assert.fail('cached restore requested the body');
+  const token = b.beginUpdate('board');
+  assert.equal(c.virtualCollapse(above), true);
+  assert.equal(above.querySelector('#read-t2'), null);
+  assert.equal(c.virtualHydrate(above), true);
+  assert.ok(above.querySelector('#read-t2'));
+  above.querySelector('[data-before]').h += 71;
+  token.arrivals = 1;
+  b.commitUpdate(token);
+  w.drain();
+  stable(w);
+  assert.equal(c.wbPill.unread, 1);
+  assert.equal(b.keeping(), null);
+});
 
 test('nested beginUpdate/commitUpdate handles close synchronously, double commit is inert', () => {
   const w = reading(), b = w.c.BoardScroll;
@@ -529,4 +665,251 @@ test('S88-I2: center anchor rebases named parent and card offsets with picked en
     dirty(w3, 'fallback-card-clamp', true); b3.commitUpdate(u2); w3.drain();
     near(w3.offset(w3.card) + 220, w3.before + 20, 'card fallback clamps to bottom using rebased offset' + at(o));
   }
+});
+
+test('board-json skips section rebind, wbForm and pill redraw on metadata-only mutations while binding real insertions and lifecycle changes', () => {
+  const w = createWorld(2), c = w.c;
+  const resetHandlers = [];
+  c.onSessionReset = f => resetHandlers.push(f);
+  c.shell = false;
+  c.boardHome = () => {};
+  c.boardApplyPending = () => {};
+  c.boardApplied = () => {};
+  c.boardPending = Object.create(null);
+  c.boardOffered = null;
+  c.boardChanges = [];
+  c.boardRendered = null;
+  c.boardLatest = null;
+  c.syncWbUpdateItems = () => {};
+  c.anchorNode = k => w.board.querySelector('[data-topic="' + k.slice(2) + '"]');
+
+  const calls = { bind: [], wbForm: 0, historyInit: [], historyCapture: [], ago: [], indexFrames: 0, pillUpdate: 0, replyBind: [], queued: [] };
+  c.queueRegionApply = req => { calls.queued.push(req); };
+  c.wbBindBoard = target => { calls.bind.push(target); if (c.wbHistory) c.wbHistory.init(target); };
+  c.wbForm = () => { calls.wbForm++; };
+  c.wbAgo = root => { calls.ago.push(root); };
+  c.indexFrames = () => { calls.indexFrames++; };
+  c.wbPill = { pending: 0, home: c.boardHome, apply: c.boardApplyPending, update() { calls.pillUpdate++; } };
+  c.WsTopicReply = { isOpen: () => false, activeTopic: () => '', activeBar: () => null, bind(root) { calls.replyBind.push(root); } };
+  c.wbHistory = {
+    ...c.kit,
+    init(root) { calls.historyInit.push(root); },
+    capture(sec) { calls.historyCapture.push(sec); return []; },
+  };
+  c.boardPendingNames = () => Object.keys(c.boardPending);
+  c.boardRecordPending = () => { c.boardChanges = Object.keys(c.boardPending).map(k => ({ names: [k] })); };
+  c.boardPendingBadge = () => {
+    c.wbPill.pending = c.boardPendingNames().length;
+    c.wbPill.home = c.boardHome;
+    c.wbPill.apply = c.boardApplyPending;
+    c.wbPill.update();
+  };
+
+  vm.runInContext(readAssetSource('wsdashboard', 'dashboard-board-json.js'), c, { filename: 'dashboard-board-json.js' });
+
+  const applied = new Map(), topics = new Map();
+  let nextPatch = () => ({ status: 'patched', deferred: [], conflicts: [], inserted: [], mutations: 0 });
+  let ctrlOpts = null;
+  c.boardJsonModule = {
+    ...require('../../../frontend/src/board-json.ts'),
+    defaultIsProtected: () => false,
+    patchBoardShell: () => true,
+    appendHTML() {},
+    createCompositionTracker: () => ({ isComposing: () => false, dispose() {} }),
+    createBoardJson(opts) {
+      ctrlOpts = opts;
+      return {
+        resetProjection() { applied.clear(); topics.clear(); },
+        applied: name => applied.get(name),
+        topic: name => topics.get(name),
+        adopt: () => false,
+        forgetApplied: name => applied.delete(name),
+        patchTopic(sec, name) { return nextPatch(sec, name); },
+        stats: () => ({}),
+      };
+    },
+  };
+  c.boardJsonComposition = c.boardJsonModule.createCompositionTracker();
+  c.boardJsonCreate();
+  c.boardJsonActive = true;
+  c.boardJsonSlow = false;
+  c.boardJsonAppliedShell = 'shell-v1';
+
+  const sec0 = w.board.querySelector('[data-topic="t0"]');
+  const sec1 = w.board.querySelector('[data-topic="t1"]');
+  const hist = w.el('div', { cls: ['wb-history'] });
+  hist.appendChild(w.el('div', { cls: ['history-live'] }));
+  sec0.appendChild(hist);
+  const asks = w.el('div', { cls: ['tbody', 'wb-asks'] });
+  sec0.appendChild(asks);
+
+  const makeTopic = (name, th, entries = ['e1'], itemsOrder = ['i1'], status = 'open') => ({
+    name, th, after: '',
+    entries_order: entries.slice(),
+    entries: Object.fromEntries(entries.map(e => [e, { node: e, kind: 'entry' }])),
+    items_order: itemsOrder.slice(),
+    items: Object.fromEntries(itemsOrder.map(id => [id, { node: id, class: 'policy', status }])),
+    settled_items: [],
+  });
+  const makeInput = (rev, t0, t1) => {
+    const tMap = Object.create(null);
+    tMap.t0 = sec0.cloneNode(true); tMap.t1 = sec1.cloneNode(true);
+    return { boardJson: true, order: ['t0', 't1'], topics: tMap, hashes: { t0: t0.th, t1: t1.th }, rev, shellHTML: 'shell-v1', before: [], after: [] };
+  };
+
+  applied.set('t0', makeTopic('t0', 'th0-a'));
+  applied.set('t1', makeTopic('t1', 'th1-a', [], []));
+  topics.set('t0', makeTopic('t0', 'th0-b'));
+  topics.set('t1', makeTopic('t1', 'th1-a', [], []));
+
+  const resetCalls = () => {
+    calls.bind.length = calls.historyInit.length = calls.historyCapture.length = calls.ago.length = calls.replyBind.length = 0;
+    calls.wbForm = calls.indexFrames = calls.pillUpdate = 0;
+  };
+
+  // 1. Metadata/header-only mutation with unchanged history & items: zero section rebind, zero wbForm, zero pill redraw.
+  nextPatch = (sec, name) => {
+    if (name === 't0') {
+      sec.setAttribute('data-th', 'th0-b');
+      applied.set('t0', topics.get('t0'));
+      return { status: 'patched', deferred: [], conflicts: [], inserted: [], mutations: 2 };
+    }
+    return { status: 'patched', deferred: [], conflicts: [], inserted: [], mutations: 0 };
+  };
+  let inp = makeInput('r2', topics.get('t0'), topics.get('t1'));
+  c.boardJsonInput = inp;
+  c.boardJsonPrepare('r2', inp)();
+  assert.equal(calls.bind.length, 0);
+  assert.equal(calls.historyInit.length, 0);
+  assert.equal(calls.historyCapture.length, 0);
+  assert.equal(calls.wbForm, 0);
+  assert.equal(calls.indexFrames, 0);
+  assert.equal(calls.pillUpdate, 0);
+  assert.deepEqual(calls.ago, [sec0]);
+
+  // 2. Non-interactive metadata node insertion (.trecap) skips vpBindSec and wbForm.
+  resetCalls();
+  const recap = w.el('div', { cls: ['trecap'] });
+  sec0.insertBefore(recap, hist);
+  applied.set('t0', topics.get('t0'));
+  topics.set('t0', makeTopic('t0', 'th0-c'));
+  nextPatch = (_sec, name) => name === 't0'
+    ? (applied.set('t0', topics.get('t0')), { status: 'patched', deferred: [], conflicts: [], inserted: [recap], mutations: 1 })
+    : { status: 'patched', deferred: [], conflicts: [], inserted: [], mutations: 0 };
+  inp = makeInput('r3', topics.get('t0'), topics.get('t1'));
+  c.boardJsonInput = inp;
+  c.boardJsonPrepare('r3', inp)();
+  assert.equal(calls.bind.length, 0);
+  assert.equal(calls.wbForm, 0);
+  assert.equal(calls.historyInit.length, 0);
+  assert.equal(calls.indexFrames, 1);
+
+  // 3. Real control insertion inside .tbody.wb-asks binds .tbody.wb-asks, never section or .wb-history.
+  resetCalls();
+  const askCard = w.el('div', { cls: ['card', 'policy'], attrs: { 'data-id': '2' } });
+  asks.appendChild(askCard);
+  topics.set('t0', makeTopic('t0', 'th0-d', ['e1'], ['i1', 'i2']));
+  nextPatch = (_sec, name) => name === 't0'
+    ? (applied.set('t0', topics.get('t0')), { status: 'patched', deferred: [], conflicts: [], inserted: [askCard], mutations: 1 })
+    : { status: 'patched', deferred: [], conflicts: [], inserted: [], mutations: 0 };
+  inp = makeInput('r4', topics.get('t0'), topics.get('t1'));
+  c.boardJsonInput = inp;
+  c.boardJsonPrepare('r4', inp)();
+  assert.deepEqual(calls.bind, [asks]);
+  assert.equal(calls.bind.includes(sec0), false);
+  assert.equal(calls.wbForm, 1);
+  assert.equal(calls.pillUpdate, 1);
+
+  // 4. Direct .wb-treply insertion binds WsTopicReply without passing section to vpBindSec.
+  resetCalls();
+  const treply = w.el('div', { cls: ['wb-treply'], attrs: { 'data-treply-topic': 't0' } });
+  sec0.appendChild(treply);
+  topics.set('t0', makeTopic('t0', 'th0-e', ['e1'], ['i1', 'i2']));
+  nextPatch = (_sec, name) => name === 't0'
+    ? (applied.set('t0', topics.get('t0')), { status: 'patched', deferred: [], conflicts: [], inserted: [treply], mutations: 1 })
+    : { status: 'patched', deferred: [], conflicts: [], inserted: [], mutations: 0 };
+  inp = makeInput('r5', topics.get('t0'), topics.get('t1'));
+  c.boardJsonInput = inp;
+  c.boardJsonPrepare('r5', inp)();
+  assert.deepEqual(calls.replyBind, [sec0]);
+  assert.equal(calls.bind.length, 0);
+  assert.equal(calls.wbForm, 0);
+
+  // 5. History membership change captures history and binds section.
+  resetCalls();
+  topics.set('t0', makeTopic('t0', 'th0-f', ['e1', 'e2'], ['i1', 'i2']));
+  nextPatch = (_sec, name) => name === 't0'
+    ? (applied.set('t0', topics.get('t0')), { status: 'patched', deferred: [], conflicts: [], inserted: [], mutations: 1 })
+    : { status: 'patched', deferred: [], conflicts: [], inserted: [], mutations: 0 };
+  inp = makeInput('r6', topics.get('t0'), topics.get('t1'));
+  c.boardJsonInput = inp;
+  c.boardJsonPrepare('r6', inp)();
+  assert.deepEqual(calls.historyCapture, [sec0]);
+  assert.deepEqual(calls.bind, [sec0]);
+  assert.deepEqual(calls.historyInit, [sec0]);
+  assert.equal(calls.pillUpdate, 1);
+
+  // 6. Conflict dismissal binds inserted replacement safely and marks reconciliation dirty.
+  resetCalls();
+  const corrWrap = w.el('div', { cls: ['timeline-ask'] });
+  const corrBtn = w.el('button', { attrs: { 'data-bpc-trigger': '1' } });
+  corrWrap.appendChild(corrBtn);
+  asks.appendChild(corrWrap);
+  ctrlOpts.onConflictDismissed('t0', 'i1', { status: 'patched', deferred: [], conflicts: [], inserted: [corrBtn], mutations: 1 });
+  assert.deepEqual(calls.bind, [corrWrap]);
+  assert.equal(calls.bind.includes(sec0), false);
+
+  // 7. Pending badge updates both when deferred appears and when it clears back to 0.
+  resetCalls();
+  topics.set('t0', makeTopic('t0', 'th0-g', ['e1', 'e2'], ['i1', 'i2']));
+  nextPatch = (_sec, name) => name === 't0'
+    ? { status: 'deferred', deferred: ['i1'], conflicts: [], inserted: [], mutations: 0 }
+    : { status: 'patched', deferred: [], conflicts: [], inserted: [], mutations: 0 };
+  inp = makeInput('r7', topics.get('t0'), topics.get('t1'));
+  c.boardJsonInput = inp;
+  c.boardJsonPrepare('r7', inp)();
+  assert.equal(c.wbPill.pending, 1);
+  assert.equal(calls.pillUpdate, 1);
+
+  resetCalls();
+  nextPatch = (_sec, name) => name === 't0'
+    ? (applied.set('t0', topics.get('t0')), { status: 'patched', deferred: [], conflicts: [], inserted: [], mutations: 0 })
+    : { status: 'patched', deferred: [], conflicts: [], inserted: [], mutations: 0 };
+  inp = makeInput('r8', topics.get('t0'), topics.get('t1'));
+  c.boardJsonInput = inp;
+  c.boardJsonPrepare('r8', inp)();
+  assert.equal(c.wbPill.pending, 0);
+  assert.equal(calls.pillUpdate, 1);
+
+  // 8. Capture the incoming order before patching. Only rebind the form
+  // when a change actually reaches the applied projection on release.
+  resetCalls();
+  const prior = applied.get('t0');
+  const incoming = makeTopic('t0', 'th0-h', ['e2', 'e1'], ['i1', 'i2']);
+  incoming.items.i1.held = true;
+  topics.set('t0', incoming);
+  nextPatch = (_sec, name) => {
+    if (name !== 't0') return { status: 'patched', deferred: [], conflicts: [], inserted: [], mutations: 0 };
+    assert.deepEqual(calls.historyCapture, [sec0]);
+    applied.set(name, { ...incoming, th: prior.th, items: prior.items });
+    return { status: 'deferred', deferred: ['i1'], conflicts: [], inserted: [], mutations: 1 };
+  };
+  inp = makeInput('r9', incoming, topics.get('t1'));
+  c.boardJsonInput = inp;
+  c.boardJsonPrepare('r9', inp)();
+  assert.equal(calls.wbForm, 0);
+  resetCalls();
+  nextPatch = (_sec, name) => {
+    applied.set(name, topics.get(name));
+    return { status: 'patched', deferred: [], conflicts: [], inserted: [], mutations: name === 't0' ? 1 : 0 };
+  };
+  c.boardJsonPrepare('r9', inp)();
+  assert.equal(calls.historyCapture.length, 0);
+  assert.equal(calls.wbForm, 1);
+
+  // 9. Session reset downgrades cleanly.
+  resetHandlers.forEach(fn => fn());
+  assert.equal(applied.size, 0);
+  assert.equal(topics.size, 0);
+  assert.equal(c.boardJsonPrepare('r9', inp), null);
 });

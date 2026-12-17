@@ -124,6 +124,29 @@
 .history-gap[data-gap-dir="both"] .gap-actions button:active { background: color-mix(in srgb, var(--wb-primary) 20%, transparent); }
 .history-gap[data-gap-dir="both"] .gap-actions button:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: -2px; background: color-mix(in srgb, var(--wb-primary) 10%, transparent); }
 .wb-entry { min-width: 0; overflow-wrap: anywhere; }
+/* The live transaction animates opacity and translation only. Keep paint
+   inside the card without clipping its controls or introducing DOM children. */
+[data-wb-motion] { position: relative; }
+[data-wb-motion]::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  opacity: 0;
+  inset: 0;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--wb-primary) 14%, transparent);
+}
+[data-wb-motion="entry"]::after {
+  inset: 0 0 auto auto;
+  width: min(36px, 100%);
+  height: min(18px, max(0px, 100% - 2px));
+  color: var(--wb-primary);
+  background:
+    radial-gradient(circle at 18% 54%, currentColor 1.5px, transparent 2px),
+    radial-gradient(circle at 40% 26%, currentColor 1px, transparent 1.5px),
+    radial-gradient(circle at 57% 70%, currentColor 1.5px, transparent 2px),
+    radial-gradient(circle at 78% 40%, currentColor 1px, transparent 1.5px);
+}
 /* log rows: role badge, then body with its time inline on the first line */
 .entry-line { display: flex; align-items: baseline; gap: 8px; padding: 0 6px; border-radius: 6px; font-size: 12px; line-height: 1.6; color: var(--wb-muted-fg); }
 .entry-line:hover { background: var(--wb-wash); }

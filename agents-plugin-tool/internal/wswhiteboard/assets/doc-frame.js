@@ -44,6 +44,21 @@
   // never uses a claimed entry/topic locator to attribute a selection.
   function post(m) { m.docKey = docKey; window.parent.postMessage(m, "*"); }
 
+  // The classic compiler registers only inside a board entry. Replacements
+  // arrive over the same parent + document gate as theme and size messages.
+  var viewGeneration = 0, viewRevision = 0;
+  if (/^entry:e[1-9][0-9]*$/.test(docKey)) {
+    window.wbDocViews = {
+      publish: function (rows, reset) {
+        if (!viewGeneration) return;
+        post({ wbDoc: "view-state", generation: viewGeneration, revision: viewRevision, rows: rows, reset: reset });
+      }
+    };
+    d.addEventListener("DOMContentLoaded", function () {
+      if (window.wbDocViews.restore) post({ wbDoc: "view-ready" });
+    }, { once: true });
+  }
+
   // Additive handshake: an older host ignores the request and the existing
   // local preview remains available. Never move the source iframe itself.
   var diagramRequest = null, diagramSeq = 0, focusedDiagram = false;
@@ -330,6 +345,14 @@
     else if (e.data.wbDoc === "diagram-refit" && focusedDiagram) {
       var fit = d.querySelector('.wsv-focused-diagram [data-cam="fit"]');
       if (fit) fit.click();
+    }
+    else if (e.data.wbDoc === "view-restore" && window.wbDocViews && window.wbDocViews.restore) {
+      var generation = e.data.generation, revision = e.data.revision;
+      if (!Number.isSafeInteger(generation) || generation < 1 || (viewGeneration && generation !== viewGeneration) ||
+          !Number.isSafeInteger(revision) || revision <= viewRevision) return;
+      viewGeneration = generation;
+      viewRevision = revision;
+      window.wbDocViews.restore(e.data.rows);
     }
     else if (e.data.wbDoc === "pause") pauseFrame(e.data.paused === true);
     else if (e.data.wbDoc === "size") {

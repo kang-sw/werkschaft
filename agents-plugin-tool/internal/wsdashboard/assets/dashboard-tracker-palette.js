@@ -101,6 +101,7 @@
     var nav = paletteNav;
     if (!nav) return;
     nav.cancelled = true;
+    if (nav.wait) nav.wait();
     paletteEnd(nav);
     if (nav.controller) nav.controller.abort();
   }
@@ -146,8 +147,16 @@
     // Pending board updates apply first, so the jump reads the newest board.
     function applied() {
       return new Promise(function (resolve) {
+        function cancel() {
+          // A newer palette pick may already own the active lease.
+          if (paletteNav === nav) paletteCancel();
+          else resolve();
+        }
+        nav.wait = resolve;
         (function step() {
-          if (current() && window.wbPill && window.wbPill.apply && !window.wbPill.apply(step)) return;
+          if (current() && window.wbPill && window.wbPill.apply &&
+              !window.wbPill.apply(step, { topic: row.topic, cancel: cancel })) return;
+          nav.wait = null;
           resolve();
         })();
       });

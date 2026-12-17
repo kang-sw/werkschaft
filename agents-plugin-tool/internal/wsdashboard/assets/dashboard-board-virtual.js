@@ -280,9 +280,13 @@
     virtualSelectionLive = !!(sel && !sel.isCollapsed);
     return virtualSelectionLive ? sel : null;
   }
-  function virtualHasSelection(s) {
-    var sel = virtualLiveSelection();
-    return !!(sel && ((sel.anchorNode && s.contains(sel.anchorNode)) || (sel.focusNode && s.contains(sel.focusNode))));
+  function virtualHasSelection(s, sel = virtualLiveSelection()) {
+    if (!sel) return false;
+    if ((sel.anchorNode && s.contains(sel.anchorNode)) || (sel.focusNode && s.contains(sel.focusNode))) return true;
+    for (var i = 0; i < sel.rangeCount; i++) {
+      if (sel.getRangeAt(i).intersectsNode(s)) return true;
+    }
+    return false;
   }
   // Keep weak host identities even before trackRolling assigns an owner.
   // A host can acquire or change owners without a child-list mutation.
@@ -460,7 +464,7 @@
     });
   }
   if (doc.addEventListener) {
-    doc.addEventListener("compositionstart", function (e) { virtualComposing = e.target; virtualMarkExemptDirty(e.target); });
+    doc.addEventListener("compositionstart", function (e) { virtualComposing = new WeakRef(e.target); virtualMarkExemptDirty(e.target); });
     doc.addEventListener("compositionend", function (e) { virtualComposing = null; virtualMarkExemptDirty(e.target); });
     ["focusin", "focusout", "input", "change", "selectionchange"].forEach(function (type) {
       doc.addEventListener(type, function (e) {
@@ -502,7 +506,7 @@
   }
   function virtualHasActiveEdit(s) {
     if (!s) return false;
-    if (virtualComposing && s.contains(virtualComposing)) return true;
+    if (virtualComposing && s.contains(virtualComposing.deref())) return true;
     var act = doc.activeElement;
     if (act && act !== s && s.contains && s.contains(act)) {
       var h = s.querySelector && s.querySelector(":scope > .tophead");
@@ -512,7 +516,7 @@
     var topic = s.getAttribute("data-topic"), popup = window.BoardPopupComposer && window.BoardPopupComposer.shared();
     if (popup && popup.isOpen() && popup.currentTarget().topic === topic) return true;
     if (window.WsTopicReply && window.WsTopicReply.isOpen() && window.WsTopicReply.activeTopic() === topic) return true;
-    if (s.querySelector('.wb-treply[data-treply-open="1"]')) return true;
+    if (s.querySelector('.wb-treply[data-treply-open="1"], .wb-csr-conflict')) return true;
     var notes = window.WsBoardNotes, i;
     if (notes && (notes.has("topic:" + topic) || notes.entries("panel:").some(function (entry) { return entry.topic === topic && entry.text.trim(); }) || notes.entries("item:").some(function (entry) {
       return entry.text.trim() && (entry.topic === topic || !!s.querySelector('[data-id="' + vpEsc(entry.id) + '"]'));
@@ -526,7 +530,7 @@
     var fs = s.querySelectorAll("iframe.doc-frame");
     for (var i = 0; i < fs.length; i++) {
       var f = fs[i];
-      if (f.wbNext || f.wbOut || f.wbHoldSelection || f === doc.activeElement || (typeof mpend !== "undefined" && mpend && mpend.frame === f)) return true;
+      if (f.wbNext || f.wbOut || (window.WsBoardSelection && window.WsBoardSelection.frameActive(f)) || f === doc.activeElement || (typeof mpend !== "undefined" && mpend && mpend.frame === f)) return true;
     }
     return false;
   }
@@ -552,12 +556,46 @@
     }
     return null;
   }
+  // Only board and closed-page children are canvas slots. Clip a range to
+  // those sibling runs, skipping card bodies and unrelated pages entirely.
+  function virtualRangeCards(range, selected) {
+    var board = region("board"), start = range.startContainer, end = range.endContainer;
+    if (!board || !range.intersectsNode(board)) return;
+    function boundary(box, node, offset, after) {
+      if (node === box) return box.childNodes[offset] || null;
+      if (!box.contains(node)) return after ? null : box.firstChild;
+      while (node.parentNode !== box) node = node.parentNode;
+      return after ? node.nextSibling : node;
+    }
+    function collect(box) {
+      var stop = boundary(box, end, range.endOffset, true);
+      for (var n = boundary(box, start, range.startOffset, false); n && n !== stop; n = n.nextSibling) {
+        if (n.nodeType !== 1) continue;
+        if (n.classList.contains("closed-page")) collect(n);
+        else if (n.hasAttribute("data-topic")) selected.add(n);
+      }
+    }
+    collect(board);
+  }
   // Pre-loop snapshot for applyFree: resolves selection, active element,
   // composing, and held-frame topics once before iterating over cards.
   function virtualExemptSnapshot() {
     var sel = virtualLiveSelection();
     var selTopic = sel ? virtualTopicOf(sel.anchorNode) : null;
     var selFocusTopic = sel ? virtualTopicOf(sel.focusNode) : null;
+    var selected = new Set();
+    if (selTopic) selected.add(selTopic);
+    if (selFocusTopic) selected.add(selFocusTopic);
+    if (sel) {
+      var count = sel.rangeCount;
+      if (count > 1 || !selTopic || selTopic !== selFocusTopic) {
+        for (var i = 0; i < count; i++) {
+          var range = sel.getRangeAt(i);
+          if (!range.collapsed) virtualRangeCards(range, selected);
+        }
+      }
+    }
+    if (window.WsBoardSelection) window.WsBoardSelection.collectFrameTopics(selected);
     var act = doc && doc.activeElement, editTopic = null;
     if (act) {
       var actTopic = virtualTopicOf(act);
@@ -566,7 +604,7 @@
         if (!h || !h.contains(act) || /^(INPUT|TEXTAREA|SELECT|IFRAME)$/.test(act.tagName) || act.isContentEditable) editTopic = actTopic;
       }
     }
-    var compTopic = virtualTopicOf(virtualComposing);
+    var compTopic = virtualTopicOf(virtualComposing && virtualComposing.deref());
     var heldTopic = typeof mpend !== "undefined" && mpend && mpend.frame ? virtualTopicOf(mpend.frame) : null;
     var popup = window.BoardPopupComposer && window.BoardPopupComposer.shared ? window.BoardPopupComposer.shared() : null;
     var popupKey = popup && popup.isOpen && popup.isOpen() ? popup.currentTarget().topic : null;
@@ -578,7 +616,7 @@
         if (!card || (card.hasAttribute && card.hasAttribute("data-overview-placeholder"))) return false;
         if (!card.hasAttribute || !card.hasAttribute("data-topic")) return true;
         if (card === virtualHydrating || virtualExemptSet.has(card)) return true;
-        if (card === selTopic || card === selFocusTopic || card === editTopic || card === compTopic || card === heldTopic) return true;
+        if (selected.has(card) || card === editTopic || card === compTopic || card === heldTopic) return true;
         if (popupKey || replyKey) {
           var k = topicKey(card);
           if (k === popupKey || k === replyKey) return true;
@@ -702,6 +740,7 @@
     if (!h || k === null) return false;
     var snap = o && o.snapshot ? o.snapshot : virtualCaptureForCollapse(s, !!(o && o.cold), o && o.preScrollTop);
     if (typeof doc.createElement !== "function") return false;
+    window.wbLatestLog?.cancel?.(s);
     if (typeof unmountFrames === "function") unmountFrames(s);
     // Cold excluded bodies have no recency yet. Beyond the idle allowance
     // go straight to the demand stub, without serializing, indexing or
@@ -813,7 +852,53 @@
     if (Math.abs(idx - ci) <= (tight ? Math.max(0, slots) : virtualNearSlots)) return true;
     return !tight && !!anchorSized.bounded && virtualIsItemExempt(virtualDescribeFlags(s));
   }
-  function virtualStashUpdate(live, inc) {
+  // The JSON patcher has proved every non-header branch unchanged. Preserve
+  // serialized history (including expanded ranges) and the live placeholder.
+  function virtualStashHeader(live, inc) {
+    var k = topicKey(live), prior = live.getAttribute("data-th"), revision = inc.getAttribute("data-th");
+    var rec = virtualStore.get(k) || virtualEvictedMeta.get(k), cached = boardBodyCache.get(k);
+    var head = live.querySelector(":scope > .tophead"), incoming = inc.querySelector(":scope > .tophead");
+    if (!head || !incoming || !prior || !revision || k === null || k !== topicKey(inc) ||
+        !live.hasAttribute("data-wb-virtual") ||
+        (rec && (rec.revision !== prior || rec.generation !== virtualGeneration())) ||
+        (cached && (!rec || cached.revision !== prior || cached.generation !== rec.generation))) return false;
+    virtualDrainTransition(k);
+    if (rec) {
+      rec.revision = revision;
+      if (rec.hash === prior) rec.hash = revision;
+      if (rec.oversized === prior) rec.oversized = revision;
+    }
+    if (cached) {
+      var body = Object.assign({}, cached, { revision: revision });
+      // A full-section stash also serves offscreen search. Refresh its
+      // canonical string without parsing or materializing a detached body.
+      if (body.isFullSection) body.html = boardJsonCtrl.assembleTopic(k);
+      // The history epoch, route and incarnation still own admission. Only
+      // advance the exact old topic suffix on ranges in these same segments.
+      if (body.ranges) body.ranges = body.ranges.map(function (pair) {
+        var binding = pair[1];
+        return typeof binding === "string" && binding.endsWith("\n" + prior) ?
+          [pair[0], binding.slice(0, -prior.length) + revision] : pair;
+      });
+      boardBodyCache.set(k, body, { owner: "topic:" + k });
+    }
+    // Carry only server attributes. Height, filter state and rail offsets
+    // belong to the live placeholder and must survive this write.
+    ["style", "hidden", "data-wb-stub", "data-wb-fold-owner"].forEach(function (name) {
+      if (live.hasAttribute(name)) inc.setAttribute(name, live.getAttribute(name));
+    });
+    virtualSyncAttrs(live, inc);
+    if (head.hasAttribute("style")) incoming.setAttribute("style", head.getAttribute("style"));
+    virtualSyncAttrs(head, incoming);
+    head.replaceChildren.apply(head, vpSlice.call(incoming.childNodes));
+    if (window.WsCards) window.WsCards.decorate(live);
+    vpBindSec(head);
+    fmtTimes(head);
+    vpInvVirtual(k);
+    return true;
+  }
+  function virtualStashUpdate(live, inc, headerOnly) {
+    if (headerOnly) return virtualStashHeader(live, inc);
     if (!inc || typeof inc.outerHTML !== "string") return false;
     if (!live || !inc || !live.hasAttribute("data-wb-virtual") || !anchorSized.bounded || virtualIsNearNode(live)) return false;
     var k = topicKey(live); if (k === null) return false;

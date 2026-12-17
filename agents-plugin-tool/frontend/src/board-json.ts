@@ -12,6 +12,9 @@ import {
   type HydrateFn,
 } from "./board-json/insert.ts";
 import {
+  boardOrderSlots,
+  panelVersions,
+  virtualTopicHeader,
   patchTopicDOM,
   type ConflictInfo,
   type PatchResult,
@@ -22,14 +25,18 @@ import { patchBoardShell } from "./board-json/shell.ts";
 import {
   CONFLICT_CLASS,
   CONFLICT_DISMISS_CLASS,
+  clearLocalDraft,
   createCompositionTracker,
   defaultIsProtected,
+  removeConflictIndicator,
+  selectionIn,
   type CompositionTracker,
   type ConflictKind,
   type IsProtectedFn,
   type TranslateFn,
 } from "./board-json/protect.ts";
 import {
+  boardUpdateFacts,
   createBoardJsonState,
   DEFAULT_UNPROTECTED_MAX_BYTES,
   DEFAULT_UNPROTECTED_MAX_ENTRIES,
@@ -45,7 +52,12 @@ import type {
   TopicProjection,
 } from "./board-json/types.ts";
 
+export { appliedItemsChanged, historyOrderChanged } from "./board-json/projection.ts";
+
 export {
+  boardUpdateFacts,
+  boardOrderSlots,
+  panelVersions,
   patchBoardShell,
   assembleNode,
   validateTh,
@@ -81,17 +93,31 @@ export type {
   TranslateFn,
 };
 
+/** Bridge for draft owners outside a projected card (popup editors and notes).
+ * Read at action time. Only release the exact owner whose draft was copied or
+ * explicitly discarded. A changed draft or stale owner must veto release.
+ */
+export interface BoardDraftOwner {
+  isCurrent?(card: Element): boolean;
+  revision?(card: Element): number | undefined;
+  text(card: Element): string | null;
+  release(card: Element, expected: string | null): boolean;
+}
+
 export interface BoardJsonOptions {
+  readonly draftOwner?: BoardDraftOwner;
   readonly hydrate?: HydrateFn;
   readonly isProtected?: IsProtectedFn;
-  readonly composing?: () => boolean;
+  readonly composing?: CompositionTracker["isComposing"];
   readonly wsT: TranslateFn;
   readonly replaceSlot?: ReplaceSlotFn;
+  readonly replacePanelFrame?: (old: Element, incoming: Element) => void;
   readonly caps?: BoardJsonCaps;
   readonly onConflictDismissed?: (topicName: string, key: string, result: PatchResult) => void;
 }
 
 export interface BoardJsonController {
+  resetProjection(): void;
   applySnapshot(snapshot: BoardJsonSnapshot): ApplySnapshotResult;
   applyDelta(delta: BoardJsonDelta): ApplyDeltaResult;
   rev(): string | null;
@@ -103,6 +129,7 @@ export interface BoardJsonController {
   assembleShell(): string;
   captureTopic(name: string): (() => string) | null;
   assembleTopic(name: string): string | null;
+  virtualHeader(section: Element, prev: TopicProjection): Element | null;
   adopt(section: Element): boolean;
   patchTopic(section: Element, name: string): PatchResult;
   forgetApplied(name: string): boolean;
@@ -111,13 +138,41 @@ export interface BoardJsonController {
 }
 
 export function createBoardJson(options: BoardJsonOptions): BoardJsonController {
-  const state = createBoardJsonState(options.caps);
+  let state = createBoardJsonState(options.caps);
+  let generation = 0;
   const isProtected: IsProtectedFn =
-    options.isProtected ?? ((el: Element) => defaultIsProtected(el, options.composing));
+    (el) => defaultIsProtected(el, options.composing) || !!options.isProtected?.(el);
 
-  // Track live section elements for topics with deferred patches so retryDeferred()
-  // and conflict dismiss buttons can reconcile them synchronously.
-  const deferredSections = new Map<string, Element>();
+  // Projection retries stop on removal or fallback. A connected section can
+  // still own explicit actions while legacy staging holds its live controls.
+  const deferredSections = new Map<string, WeakRef<Element>>();
+  const notices = new WeakMap<Element, WeakRef<Element>>();
+
+  function conflictActions(name: string, owner: WeakRef<Element>) {
+    function isCurrent(card: Element): boolean {
+      const section = owner.deref();
+      return !!section?.isConnected && section.getAttribute("data-topic") === name &&
+        section.contains(card) && notices.get(section) === owner &&
+        (deferredSections.get(name) === owner || !state.applied(name)) &&
+        options.draftOwner?.isCurrent?.(card) !== false &&
+        !options.composing?.(card) && !selectionIn(card);
+    }
+    return {
+      generation: () => generation,
+      isCurrent,
+      onDismissConflict(key: string, card: Element) {
+        const section = owner.deref();
+        if (!section || !isCurrent(card)) return;
+        let result = runPatch(section, name, new Set([key]));
+        if (result.status === "fallback" && section.contains(card)) {
+          clearLocalDraft(card);
+          if (removeConflictIndicator(card)) result = { ...result, mutations: result.mutations + 1 };
+          if (!section.querySelector("." + CONFLICT_CLASS)) notices.delete(section);
+        }
+        options.onConflictDismissed?.(name, key, result);
+      },
+    };
+  }
 
   function runPatch(section: Element, name: string, forceKeys?: ReadonlySet<string>): PatchResult {
     const next = state.topic(name);
@@ -130,36 +185,59 @@ export function createBoardJson(options: BoardJsonOptions): BoardJsonController 
     if (
       !deferredSections.has(name) &&
       !forceKeys?.size &&
-      prev.th === next.th &&
+      prev === next &&
       section.getAttribute("data-th") === next.th
     ) {
       return { status: "patched", deferred: [], conflicts: [], inserted: [], mutations: 0 };
     }
 
+    const tracked = deferredSections.get(name);
+    const owner = tracked?.deref() === section ? tracked : new WeakRef(section);
     const res = patchTopicDOM(section, prev, next, state.dict(), {
       hydrate: options.hydrate,
       isProtected,
       wsT: options.wsT,
       replaceSlot: options.replaceSlot,
-      forceKeys,
-      onDismissConflict(key: string) {
-        const dismissResult = runPatch(section, name, new Set([key]));
-        options.onConflictDismissed?.(name, key, dismissResult);
+      replacePanelFrame: options.replacePanelFrame,
+      isPanelProtected(entry) {
+        // The focused sheet controls move connected with their panel. Check
+        // every other protection source, including selections and external notes.
+        const doc = entry.ownerDocument, active = doc.activeElement;
+        if (!active || !entry.contains(active) || !active.matches(".d-min, .d-max, .sheet-width")) {
+          return isProtected(entry);
+        }
+        const selection = doc.defaultView?.getSelection();
+        if (selection && !selection.isCollapsed) return true;
+        return !!options.isProtected?.(entry) || Array.from(entry.querySelectorAll(
+          "input, textarea, .bpc-pending-pill, [data-bpc-trigger], [data-opt], [data-v]",
+        )).some(isProtected);
       },
+      forceKeys,
+      draftOwner: options.draftOwner,
+      ...conflictActions(name, owner),
     });
 
     if (res.status === "patched") {
+      notices.delete(section);
       deferredSections.delete(name);
       if (res.appliedProjection) {
         state.markApplied(name, res.appliedProjection);
       }
     } else if (res.status === "deferred") {
-      deferredSections.set(name, section);
+      deferredSections.set(name, owner);
+      if (res.conflicts.length) notices.set(section, owner);
+      else notices.delete(section);
       if (res.appliedProjection) {
         state.markApplied(name, res.appliedProjection);
       }
     } else {
       deferredSections.delete(name);
+      // A failed locate can leave a notice in the live section. Retire the
+      // synthetic projection so its unresolved keys cannot recreate the bar.
+      if (section.querySelector("." + CONFLICT_CLASS)) {
+        notices.set(section, owner);
+        state.forgetApplied(name);
+      }
     }
 
     return {
@@ -172,6 +250,13 @@ export function createBoardJson(options: BoardJsonOptions): BoardJsonController 
   }
 
   return {
+    resetProjection() {
+      // Transport downgrade in this session. A new session creates a new controller.
+      if (state.rev() === null) return;
+      generation++;
+      deferredSections.clear();
+      state = createBoardJsonState(options.caps);
+    },
     applySnapshot(snapshot) {
       const result = state.applySnapshot(snapshot);
       if (result.ok) {
@@ -236,12 +321,20 @@ export function createBoardJson(options: BoardJsonOptions): BoardJsonController 
       return assembleTopicHTML(t, state.dict());
     },
 
+    virtualHeader(section, prev) {
+      const next = state.topic(prev.name);
+      return next ? virtualTopicHeader(section, prev, next, state.dict()) : null;
+    },
+
     adopt(section: Element): boolean {
       const name = section.getAttribute("data-topic");
       const th = section.getAttribute("data-th");
       if (!name || !th) return false;
       const canonical = state.topic(name);
       if (!canonical || canonical.th !== th) return false;
+      // A partial section still carries its last complete hash, even when a
+      // subsequent revision undoes the change that originally caused the hold.
+      if (deferredSections.get(name)?.deref() === section || notices.has(section)) return false;
       deferredSections.delete(name);
       state.markApplied(name, canonical);
       return true;
@@ -260,8 +353,9 @@ export function createBoardJson(options: BoardJsonOptions): BoardJsonController 
       const results: Record<string, PatchResult> = {};
       const entries = Array.from(deferredSections.entries());
       for (const [name, tracked] of entries) {
-        const section = sections?.get(name) ?? tracked;
-        if (!section) {
+        const section = sections?.get(name) ?? tracked.deref();
+        if (!section || !section.isConnected) {
+          state.forgetApplied(name);
           deferredSections.delete(name);
           continue;
         }

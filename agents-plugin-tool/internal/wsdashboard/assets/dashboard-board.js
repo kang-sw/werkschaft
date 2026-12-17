@@ -83,8 +83,8 @@
     try {
     if (board && window.WsCards && window.WsCards.dragging && window.WsCards.dragging()) { boardDragHeld = { hash: hash, html: html }; return; }
     if (board && typeof boardJsonPrepare === "function" && html && html.boardJson) {
-      var jsonApply = boardJsonPrepare(hash, html);
-      if (jsonApply) { jsonApply.dispose = function () {}; return jsonApply; }
+      var jsonApply = boardJsonPrepare(hash, html, still);
+      if (jsonApply) { if (!jsonApply.dispose) jsonApply.dispose = function () {}; return jsonApply; }
     }
     // A rail render from before the layout change this page saw applied
     // would undo it on screen until the next one: it is dropped, and the
@@ -99,14 +99,34 @@
       headHeld = null;
     }
     if (board) {
-      if (typeof BoardScroll !== "undefined") boardUpdate = BoardScroll.beginUpdate("board");
+      // Mixed fallback is still inside the keyed transaction. Only an
+      // independent legacy apply needs a new outer viewport capture.
+      var shared = typeof boardJsonLegacyApply !== "undefined" && boardJsonLegacyApply && boardJsonLegacyApply.token;
+      if (!shared && typeof BoardScroll !== "undefined") boardUpdate = BoardScroll.beginUpdate("board");
       deferred = null;
       html = streamInputResolve(name, hash, html);
       var canonical = typeof html === "string" ? null : html;
+      var change = shared && boardJsonLegacyApply.change;
+      if (boardUpdate && canonical && boardLatest && boardLatest.hash !== hash && boardLatest.html) {
+        if (canonical.boardJson) change = boardJsonUpdate(hash, canonical);
+        else {
+          change = { arrivals: 0 };
+          var livePatch = typeof boardMotionLive !== "undefined" && boardMotionLive?.deref() === canonical;
+          change.arrivals = boardLegacyArrivals(boardLatest.html, canonical, livePatch ? change : null);
+        }
+      }
       boardOffered = !boardLatest || boardLatest.hash !== hash ? { hash: hash, previous: boardLatest ? boardLatest.html : boardRendered, input: canonical } : null;
       boardLatest = { hash: hash, html: canonical };
       var boardPrev = boardRendered;
-      html = boardStageInput(boardLatest.html || html);
+      var staged = boardStageInput(boardLatest.html || html);
+      if (staged === null && typeof html === "string") {
+        // The next release retries only this unkeyable snapshot.
+        boardLatest.raw = html;
+        boardRecordPending(); boardPendingBadge();
+        finish();
+        return;
+      }
+      html = staged;
     }
     var pin = (name === "entries" || name === "convlive") && pinned();
     // #rlist owns rail scrolling. Other panes' contents do not move during
@@ -138,6 +158,7 @@
     var apply = function () {
       var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("board", { op: "swap", region: name }) : null;
       try {
+        if (boardUpdate && boardUpdate.gen !== BoardScroll.generation()) return;
         if (name === "tree" || name === "rail" || board) {
           if (window.WsOverview && window.WsOverview.notifyAgentsChanged) window.WsOverview.notifyAgentsChanged();
         }
@@ -221,6 +242,11 @@
                 }
                 var taken = n && n.__wbVirtualTaken || null;
                 if (taken) delete n.__wbVirtualTaken;
+                // Match the actual installed section, including a retained
+                // frame graft. Staged, virtual and restored bodies stay still.
+                var target = change && change.motion;
+                if (!taken && target && !boardPending[target.topic] && topicKey(n) === target.topic &&
+                    !n.hasAttribute("data-wb-virtual")) target.section = n;
                 // Materialize the reader's older pages before restoring disclosures
                 // and frame heights, including immutable panel versions off the tail.
                 if (window.wbHistory) {
@@ -308,8 +334,14 @@
           if (typeof boardDialSync === "function") boardDialSync();
           if (window.WsOverview && window.WsOverview.refresh) window.WsOverview.refresh();
           if (!boardRelease) boardReturnApply();
-          if (typeof boardJsonApplied === "function") boardJsonApplied(boardLatest && boardLatest.html);
+          if (typeof boardJsonApplied === "function") boardJsonApplied(boardLatest && boardLatest.html, boardPrev);
+          if (boardUpdate) {
+            boardUpdate.arrivals = change ? change.arrivals : 0;
+            if (still) boardUpdate.follow = false;
+          }
           boardApplied();
+          if (!shared && !still && change && typeof boardMotionPlay === "function" &&
+              (canonical.boardJson ? !canonical.snapshot : livePatch)) boardMotionPlay(change, canonical);
         }
         if (kept) kept.h.apply();
         if (stageJank) stageMark(null);
@@ -630,6 +662,7 @@
     });
     changed.forEach(function (c) { if (ins.indexOf(c.n) >= 0) keepTopicHead(c.old, c.n); });
     window.WsCards.settle(el, plan);
+    if (typeof boardMotionPrune === "function") boardMotionPrune();
     frameKept(reuse);
     // Fetched older pages are absent from the capped server snapshot.
     if (ovPh && el.contains(ovPh) && ovPh.closest(".closed-page")) ovSeen = true;
@@ -659,26 +692,6 @@
     }
     return { topics: topics, order: order, before: before, after: after };
   }
-  function boardInputPatch(prev, ev) {
-    if (!prev || !ev || typeof ev.hash !== "string" || !Array.isArray(ev.order) || !Array.isArray(ev.topics)) return null;
-    var topics = Object.create(null), changes = Object.create(null);
-    for (var i = 0; i < ev.topics.length; i++) {
-      var t = ev.topics[i];
-      if (!t || typeof t.key !== "string" || typeof t.hash !== "string" || typeof t.html !== "string" || Object.prototype.hasOwnProperty.call(changes, t.key)) return null;
-      var parsed = frag(t.html), n = parsed.firstElementChild;
-      if (!n || parsed.childNodes.length !== 1 || topicKey(n) !== t.key || n.getAttribute("data-th") !== t.hash) return null;
-      changes[t.key] = n;
-    }
-    for (var j = 0; j < ev.order.length; j++) {
-      var key = ev.order[j];
-      if (typeof key !== "string" || Object.prototype.hasOwnProperty.call(topics, key)) return null;
-      var node = changes[key] || prev.topics[key];
-      if (!node) return null;
-      topics[key] = node;
-    }
-    if (Object.keys(changes).some(function (key) { return !Object.prototype.hasOwnProperty.call(topics, key); })) return null;
-    return { topics: topics, order: ev.order.slice(), before: prev.before, after: prev.after };
-  }
   function boardNodes(input, live) {
     if (typeof input === "string") return Array.prototype.slice.call(frag(input).childNodes);
     function clone(n) { return n.cloneNode(true); }
@@ -690,9 +703,4 @@
       var n = input.topics[key];
       return old && boardSeen["t:" + key] === topicSeen(n) ? old : clone(n);
     }), input.after.map(clone));
-  }
-  function boardInputFragment(input) {
-    var f = doc.createDocumentFragment();
-    boardNodes(input).forEach(function (n) { f.appendChild(n); });
-    return f;
   }

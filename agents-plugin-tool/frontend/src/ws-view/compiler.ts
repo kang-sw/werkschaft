@@ -4,6 +4,7 @@ import { enhanceCodeBlocks, preserveCodeBinding } from "./code-blocks.ts";
 import { errorText, nextViewNumber, renderErrorReporter } from "./feedback.ts";
 import { viewT } from "./i18n-theme.ts";
 import { createTermController } from "./terms.ts";
+import { createContinuity } from "./continuity.ts";
 import { buildInteractiveCanvas } from "./canvas.ts";
 import type { ChartBlockSpec, ChartController, DiagramController, DiffPayload, LocatorEntry, PopoverEntry, ResolvedDiffItem, TermChipElement, ViewFocusSnapshot, ViewInstance, WsViewGlobal } from "./types.ts";
 
@@ -12,6 +13,7 @@ type CompiledNode = CompiledElement | (DocumentFragment & { __wsvPortaled?: bool
 interface TabButtonEntry {
   btn: HTMLButtonElement;
   val: string;
+  choice: string;
   panel: HTMLDivElement | null;
 }
 interface TabGroupMeta {
@@ -113,6 +115,7 @@ export function createView(
   let tabGroupSeq = 0;
   const tabGroupMeta = new WeakMap<HTMLElement, TabGroupMeta>();
   let state = parseStateSpec(srcRoot.getAttribute("state"));
+  const continuity = createContinuity(srcRoot, state, sync);
   let watchers: Array<() => void> = [];
   let popovers: PopoverEntry[] = [];
   let mermaidControllers: DiagramController[] = [];
@@ -154,37 +157,37 @@ export function createView(
 
   const termController = createTermController({ doc, global, viewEl, cleanups, hydrateViewMath });
 
-  function applyAction(el: Element) {
-    let changed = false;
-    let wsSet = el.getAttribute("data-ws-set");
-    let wsToggle = el.getAttribute("data-ws-toggle");
-    if (wsSet) {
-      let pairs = parseStateSpec(wsSet);
-      Object.keys(pairs).forEach(function (k) {
-        if (state[k] !== pairs[k]) { state[k] = pairs[k]!; changed = true; }
-      });
-    }
-    if (wsToggle) {
-      let t = wsToggle.trim();
-      let eq = t.indexOf("=");
-      if (eq < 0) { state[t] = state[t] ? "" : "true"; changed = true; }
-      else {
-        let tk = t.slice(0, eq).trim(), tv = stripQuotes(t.slice(eq + 1).trim());
-        state[tk] = state[tk] === tv ? "" : tv;
-        changed = true;
-      }
-    }
-    if (changed) sync();
-  }
-
   function bindInteractiveAttrs(srcEl: Element, outEl: HTMLElement | SVGElement) {
     let wsSet = srcEl.getAttribute("ws-set");
     let wsToggle = srcEl.getAttribute("ws-toggle");
     let activeWhen = srcEl.getAttribute("active-when");
-    if (wsSet) outEl.setAttribute("data-ws-set", wsSet);
-    if (wsToggle) outEl.setAttribute("data-ws-toggle", wsToggle);
-
-    let hasAction = !!(wsSet || wsToggle);
+    const hasAction = !!(wsSet || wsToggle);
+    const pairs = wsSet ? Object.entries(parseStateSpec(wsSet)) : [];
+    const t = (wsToggle || "").trim(), eq = t.indexOf("=");
+    const toggleKey = eq < 0 ? t : t.slice(0, eq).trim();
+    const toggleValue = eq < 0 ? "true" : stripQuotes(t.slice(eq + 1).trim());
+    if (wsSet) {
+      outEl.setAttribute("data-ws-set", wsSet);
+      for (const [name, value] of pairs) continuity.action("set", name, value);
+    }
+    if (wsToggle) {
+      outEl.setAttribute("data-ws-toggle", wsToggle);
+      continuity.action("toggle", toggleKey, toggleValue);
+    }
+    function applyAction() {
+      let changed = false;
+      pairs.forEach(([name, value], index) => {
+        if (state[name] !== value) { state[name] = value; changed = true; }
+        continuity.choose("set", name, value, !wsToggle && index === pairs.length - 1);
+      });
+      if (wsToggle) {
+        const active = eq < 0 ? !!state[toggleKey] : state[toggleKey] === toggleValue;
+        state[toggleKey] = active ? "" : toggleValue;
+        continuity.choose("toggle", toggleKey, toggleValue);
+        changed = true;
+      }
+      if (changed) sync();
+    }
     if (hasAction) {
       if (outEl.tagName !== "BUTTON") {
         outEl.setAttribute("role", "button");
@@ -192,23 +195,18 @@ export function createView(
         outEl.addEventListener("keydown", function (event) {
           const ev = event as KeyboardEvent;
           if (isChipEvent(ev)) return;
-          if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); applyAction(outEl); }
+          if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); applyAction(); }
         });
       }
-      outEl.addEventListener("click", function (ev) { if (isChipEvent(ev)) return; ev.stopPropagation(); applyAction(outEl); });
+      outEl.addEventListener("click", function (ev) { if (isChipEvent(ev)) return; ev.stopPropagation(); applyAction(); });
     }
     if (activeWhen || wsSet || wsToggle) {
       preserveCodeBinding(outEl);
       watchers.push(function () {
         let isAct = false;
         if (activeWhen) isAct = evalExpr(activeWhen, state);
-        else if (wsToggle) {
-          let t = wsToggle.trim(), eq = t.indexOf("=");
-          isAct = eq < 0 ? !!state[t] : state[t.slice(0, eq).trim()] === stripQuotes(t.slice(eq + 1).trim());
-        } else if (wsSet) {
-          let pairs = parseStateSpec(wsSet), keys = Object.keys(pairs);
-          isAct = keys.length > 0 && keys.every(function (k) { return String(state[k] || "") === pairs[k]; });
-        }
+        else if (wsToggle) isAct = eq < 0 ? !!state[toggleKey] : state[toggleKey] === toggleValue;
+        else if (pairs.length) isAct = pairs.every(([name, value]) => String(state[name] || "") === value);
         outEl.setAttribute("data-ws-active", isAct ? "true" : "false");
         if (outEl.tagName === "BUTTON" || outEl.getAttribute("role") === "button") {
           outEl.setAttribute("aria-pressed", isAct ? "true" : "false");
@@ -820,7 +818,10 @@ export function createView(
       let buttons: TabButtonEntry[] = [];
       let inlinePanels: HTMLDivElement[] = [];
       Array.from(el.children).filter(function (c) { return c.tagName.toLowerCase() === "v:tab"; }).forEach(function (tabSrc, idx) {
-        let val = tabSrc.getAttribute("value") || String(idx);
+        const explicit = tabSrc.getAttribute("value"), label = tabSrc.getAttribute("label");
+        const val = explicit || String(idx);
+        const choice = explicit ? "value:" + explicit : label ? "label:" + label : "";
+        continuity.tab(sk, choice, val);
         if (state[sk] === undefined && idx === 0) state[sk] = val;
         let tabId = groupId + "-tab-" + idx;
         let btn = doc.createElement("button");
@@ -829,7 +830,7 @@ export function createView(
         btn.setAttribute("id", tabId);
         btn.setAttribute("role", "tab");
         btn.textContent = tabSrc.getAttribute("label") || val;
-        btn.addEventListener("click", function () { state[sk] = val; sync(); });
+        btn.addEventListener("click", function () { state[sk] = val; continuity.choose("tab", sk, choice); sync(); });
         btn.addEventListener("keydown", function (event) {
           const ev = event as KeyboardEvent;
           if (ev.altKey || ev.ctrlKey || ev.metaKey || !buttons.length) return;
@@ -844,6 +845,7 @@ export function createView(
           (target.btn as HTMLElement & { focus?: () => void }).focus?.();
           (target.btn as HTMLElement & { scrollIntoView?: (opts?: ScrollIntoViewOptions) => void }).scrollIntoView?.({ block: "nearest", inline: "nearest" });
           state[sk] = target.val;
+          continuity.choose("tab", sk, target.choice);
           sync();
         });
         bar.appendChild(btn);
@@ -866,7 +868,7 @@ export function createView(
           locatorMap!.set(tabLoc, tabTarget);
           containerBodyMap!.set(tabLoc, { host: tabTarget, block: tabTarget });
         }
-        buttons.push({ btn, val, panel });
+        buttons.push({ btn, val, choice, panel });
       });
       watchers.push(function () {
         let anyActive = false;
@@ -992,7 +994,7 @@ export function createView(
     }
     if (tag === "v:mermaid") {
       let idx = parseInt(el.getAttribute("data-wsv-mmd-idx") || "", 10);
-      return prep.mmdBlocks[idx] ? buildInteractiveCanvas(prep.mmdBlocks[idx]!, { doc, global, state, cleanups, popovers, mermaidControllers, termController, compileHtmlFragment, hydrateViewMath }) : null;
+      return prep.mmdBlocks[idx] ? buildInteractiveCanvas(prep.mmdBlocks[idx]!, { doc, global, state, continuity, cleanups, popovers, mermaidControllers, termController, compileHtmlFragment, hydrateViewMath }) : null;
     }
     if (tag === "v:chart") {
       // The JSON body never reaches the HTML parser; an index-less chart is unclosed.
@@ -1158,12 +1160,14 @@ export function createView(
   let instance: ViewInstance = {
     el: viewEl,
     state: state,
+    continuity,
     diagrams: mermaidControllers,
     charts: chartControllers,
     ready: readyPromise,
     sync: sync,
     rerenderMermaid: function () { return Promise.all(mermaidControllers.map(function (c) { return c.render(); })).then(sync); },
     destroy: function () {
+      continuity.destroy();
       termController.closeTermPopover();
       termController.clearTermTimers();
       doc.removeEventListener("click", onDocClick);

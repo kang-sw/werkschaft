@@ -2,7 +2,7 @@ const {test, assert, createHarness, defaultStreamBundle, topicHtml, makeRowsRang
   require('../../wsdashboard/frontend-loaf-phase2-harness.cjs');
 function world() {
   return createHarness(defaultStreamBundle().replace('window.wbHistory = {',
-    'window.phase4 = {progress:progressBatch, fill:fillBatch, apply:rangeApply, identity:rangeIdentity, load:load, enqueue:enqueueHydrate, schedule:scheduleSlice, flush:flushPausedSlices}; window.wbHistory = {'));
+    'window.phase4 = {makeSpacer, rowHTML, progress:progressBatch, fill:fillBatch, apply:rangeApply, identity:rangeIdentity, load:load, enqueue:enqueueHydrate, schedule:scheduleSlice, flush:flushPausedSlices}; window.wbHistory = {'));
 }
 function loaded(h) {
   const board = h.mount(topicHtml('large', {gapRows:makeRowsRange(1,200,1),gapCount:200,anchor:201}));
@@ -13,6 +13,29 @@ function loaded(h) {
 function timers(h) {
   const due = [...h.timerQueue.values()]; h.timerQueue.clear(); due.forEach(fn=>fn());
 }
+test('rolling eviction cancels the live effect before caching a row', () => {
+  const h = world(), {host} = loaded(h);
+  const row = host.querySelector('.history-live').children.at(-1);
+  const entry = row.querySelector('.wb-entry'), order = [];
+  entry.setAttribute('data-wb-motion', 'entry');
+  h.window.wbLatestLog.cancel = root => {
+    assert.equal(root, row);
+    assert.equal(entry.getAttribute('data-wb-motion'), 'entry');
+    order.push('cancel');
+    entry.removeAttribute('data-wb-motion');
+  };
+  // The harness does not serialize DOM. Reflect the transient attribute
+  // at the instant the real spacer implementation reads outerHTML.
+  Object.defineProperty(row, 'outerHTML', {get() {
+    order.push('serialize');
+    return entry.hasAttribute('data-wb-motion') ?
+      rowHtml(201).replace('<article', '<article data-wb-motion="entry"') : rowHtml(201);
+  }});
+  const spacer = h.window.phase4.makeSpacer(host, row, 20);
+  assert.deepEqual(order, ['cancel', 'serialize']);
+  assert.equal(h.window.phase4.rowHTML.get(spacer.getAttribute('data-wb-history-cache')), rowHtml(201));
+});
+
 test('loaded histories yield bounded visible slices and apply anchors at each boundary', async () => {
   const h=world(), w=loaded(h);
   h.window.phase4.load(w.host,w.gap,'up');

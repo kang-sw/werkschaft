@@ -190,12 +190,21 @@ function focusedHooks() {
 (async () => {
   const browser = await chromium.launch({headless:true});
   try {
-    const context = await browser.newContext({viewport:{width:1440,height:1000},locale:'en-US',reducedMotion:'reduce'});
-    await context.addInitScript(transportProbe, transport);
-    const injections = [];
+    const submissions=[], injections=[];
+    async function boardContext() {
+      const context = await browser.newContext({viewport:{width:1440,height:1000},locale:'en-US',reducedMotion:'reduce'});
+      require('../../wstestutil/js/testwait.cjs').applyDefaultTimeouts(context);
+      context.on('request', req=>{
+        const path=new URL(req.url()).pathname;
+        if (req.method()==='POST' && /\/(message|steer|steer-all|answer|reply)$/.test(path)) submissions.push(path);
+      });
+      await context.addInitScript(transportProbe, transport);
+      await context.route('**/s/**', instrument);
+      return context;
+    }
     // Expose closure state only in this fixture. Scheduling, patching and legacy
     // fallback remain the shipped implementations; wrappers only count calls.
-    await context.route('**/s/**', async route => {
+    async function instrument(route) {
       if (route.request().resourceType() !== 'script') return route.continue();
       const response = await route.fetch();
       let body = await response.text();
@@ -204,7 +213,7 @@ function focusedHooks() {
       if (found) injections.push(found);
       if (found) body = body.replace(marker, () => `
         window.__jsonTest = {
-          state: () => ({pending:Object.keys(boardPending), retry:boardJsonRetryPending,
+          state: () => ({pending:Object.keys(boardPending), changes:boardChanges.length, retry:boardJsonRetryPending,
             queued:pendingRegions.has("board"), dirty:boardJsonReconcileDirty,
             th:boardJsonInput?.hashes.alpha}),
           slow: () => { boardJsonSlow = true; },
@@ -224,7 +233,8 @@ function focusedHooks() {
         (${focusedHooks})();
       ` + marker);
       await route.fulfill({response, body});
-    });
+    }
+    const context = await boardContext();
     const tab = await context.newPage(), errors=[];
     tab.on('pageerror', e=>errors.push(e.message));
     async function open(tab, origin=base) {
@@ -261,8 +271,21 @@ function focusedHooks() {
         input.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true,data:'draft'}));
         input.dispatchEvent(new CompositionEvent('compositionupdate',{bubbles:true,data:'draft'}));
         const option=card.querySelector('.opt[data-opt="a"]'); option.setAttribute('aria-pressed','true');
-        window.__identity={section,card,input,option,frame:section.querySelector('iframe.doc-frame')};
+        window.__identity={section,card,input,option,frame:section.querySelector('iframe.doc-frame'),
+          entries:section.querySelectorAll('.wb-entry').length};
       });
+    }
+    async function closeDraft(tab, frame, kind) {
+      // Escape saves the note and uncovers the conflict actions behind the popup.
+      await frame.evaluate(()=>__identity.input.focus());
+      await tab.keyboard.press('Escape');
+      await frame.waitForFunction(()=>!BoardPopupComposer.shared().isOpen() &&
+        !__jsonTest.state().queued && !__jsonTest.state().retry);
+      assert.deepEqual(await frame.evaluate(()=>{
+        const card=__identity.card;
+        return [document.querySelector('.card.policy')===card, WsBoardNotes.get('item:'+card.dataset.id)?.text,
+          card.querySelector('.wb-csr-conflict')?.dataset.wbCsrConflictKind, __jsonTest.state().pending];
+      }),[true,'unsent IME draft',kind,['alpha']],'closing the editor retains the original card, note and conflict');
     }
     // A renamed or duplicated listener line must fail here, not as a later
     // timeout or as counters that silently never move.
@@ -296,10 +319,16 @@ function focusedHooks() {
       console.log('WS_CAPTURE '+name+' data:image/jpeg;base64,'+text);
       assert(captured<40*1024,'captures stay under 40 KiB encoded: '+captured);
     }
+    async function shot(tab, name) {
+      const dir=process.env.WS_BOARD_HOLD_SHOTS;
+      if (dir && transport==='ws') await tab.screenshot({path:require('node:path').join(dir,'board-'+name+'.png')});
+    }
     const summary = {};
     async function focusedBoardChecks() {
       await update('reset');
-      const focusTab=await context.newPage();
+      // A new tab alone can restore a prior scenario's saved pick for the same item.
+      const focusContext=await boardContext();
+      const focusTab=await focusContext.newPage();
       focusTab.on('pageerror', e=>errors.push(e.message));
       const batches=[];
       await focusTab.route(/\/board\/topics\?/, async route=>{
@@ -312,7 +341,7 @@ function focusedHooks() {
       await assertInjected(focus);
       await focus.waitForFunction(()=>window.__wsBoardJsonStats?.snapshots===1);
       await drained(focus);
-      const cdp=await context.newCDPSession(focusTab);
+      const cdp=await focusContext.newCDPSession(focusTab);
       // Native composition: Chromium itself raises the events.
       async function compose(text, steps, during) {
         for (const step of steps) await cdp.send('Input.imeSetComposition',{text:step,selectionStart:step.length,selectionEnd:step.length});
@@ -325,11 +354,20 @@ function focusedHooks() {
         shown:document.querySelector('section.topic[data-topic="alpha"]').getAttribute('data-th')}));
       const row=(state,type)=>state.events[type]||{seen:0,composed:[],owned:0,queued:0};
 
-      // Item 5: an exposed append waits behind the pill, so the board has
-      // pending work for the whole of both compositions.
-      await update('append');
-      await focus.waitForFunction(()=>window.wbPill?.pending>0 && window.__jsonTest.state().pending.includes('alpha'));
-      await drained(focus);
+      // An open empty editor holds its own revision, without inventing a
+      // draft. The unrelated chat composer must not retry that pending work.
+      await focus.evaluate(()=>{
+        window.__boardCard=document.querySelector('section.topic[data-topic="alpha"] .card.policy');
+        __boardCard.querySelector('.note-toggle').click();
+        const popup=BoardPopupComposer.shared();
+        window.__boardEditor=popup.getEditorElement();
+        window.__noteKey=popup.currentTarget().key;
+      });
+      assert.deepEqual(await focus.evaluate(()=>[BoardPopupComposer.shared().getValue(),
+        __boardCard.querySelector('.opt[aria-pressed="true"]')?.dataset.opt]),['',undefined],'no prior answer or note');
+      await update('revise-empty');
+      await focus.waitForFunction(()=>window.wbPill?.pending===1 && window.__jsonTest.state().pending.includes('alpha'));
+      assert.equal(await focus.locator('.wb-csr-conflict').count(),0,'an open empty pen has no draft to resolve');
       // This session has no adapter, so its page renders no chat composer. Mount
       // the template's composer markup outside the board with the shipped input.
       const COMPOSER='#ctext + .wsc-editor';
@@ -342,6 +380,7 @@ function focusedHooks() {
         window.WsInput.attach(document.getElementById('ctext'),{managedKeydown:true,features:{markdown:true,capsules:true,autoGrow:true}});
       });
       await focus.locator(COMPOSER).focus();
+      await focus.waitForFunction(()=>!__jsonTest.state().retry && !__jsonTest.state().queued);
       const idleBoard=await retryState();
       await compose('한글 입력',['ㅎ','하','한','한ㄱ','한그','한글','한글 이','한글 입','한글 입려','한글 입력'],
         ()=>capture(focusTab,focus,'composer-composing',['#composer'],{style:READABLE}));
@@ -356,18 +395,20 @@ function focusedHooks() {
       assert.equal(typed.retries,idleBoard.retries,'chat composition runs no board retry');
       assert.deepEqual([typed.shown,typed.pill,typed.pending],[idleBoard.shown,idleBoard.pill,idleBoard.pending],'pending edit is untouched');
 
-      // The same composition in the board's own popup editor retries once and
-      // still leaves the read-staged revision to the pill.
-      await focus.evaluate(()=>{
-        const card=document.querySelector('section.topic[data-topic="alpha"] .card.policy');
-        card.querySelector('.note-toggle').click();
-        const input=window.BoardPopupComposer.shared().getEditorElement();
-        input.focus(); window.__boardEditor=input;
-      });
+      // A real remote same-item edit lands before Chromium commits the Korean text.
+      await focus.evaluate(()=>window.__boardEditor.focus());
       const beforeBoard=await retryState();
       let uncommitted=null;
       await compose('보드 메모',['ㅂ','보','보드','보드 메','보드 메모'],async()=>{
-        await drained(focus);
+        const before=await focus.evaluate(()=>__wsBoardJsonStats.deferred);
+        await update('revise-composing');
+        await focus.waitForFunction(n=>__wsBoardJsonStats.deferred>n && !__jsonTest.state().queued,before);
+        assert.deepEqual(await focus.evaluate(()=>[
+          document.activeElement===__boardEditor, BoardPopupComposer.shared().getEditorElement()===__boardEditor,
+          __boardEditor.value??__boardEditor.textContent, __boardCard===document.querySelector('.card.policy'),
+          __jsonTest.state().changes
+        ]),[true,true,'보드 메모',true,1]);
+        await shot(focusTab,'korean-ime');
         uncommitted=await retryState();
         assert.equal(row(uncommitted,'compositionend').seen,row(beforeBoard,'compositionend').seen,'composition is still open');
         await focus.evaluate(()=>window.BoardPopupComposer.shared().getElement().setAttribute('data-capture','popup'));
@@ -376,24 +417,68 @@ function focusedHooks() {
       await focus.waitForFunction(n=>window.__wsBoardJsonStats.retries>n && !window.__jsonTest.state().retry,uncommitted.retries);
       const noted=await retryState();
       assert.deepEqual(row(noted,'compositionend').composed.slice(row(beforeBoard,'compositionend').composed.length),['보드 메모'],'one native board compositionend reached the listener');
-      // The commit's input event raises wb:note-change first, so compositionend
-      // joins the retry already pending. Ownership shows the target was accepted.
+      // Ordinary note input stays local. Composition completion retries once.
       assert(row(noted,'compositionend').owned>row(uncommitted,'compositionend').owned,'the board editor owns its compositionend');
       assert.equal(noted.retries-uncommitted.retries,1,'the commit runs one board retry');
       assert.equal(await focus.evaluate(()=>window.BoardPopupComposer.shared().getValue()),'보드 메모');
-      assert.deepEqual([noted.shown,noted.pending],[beforeBoard.shown,['alpha']],'a retry does not release read staging');
+      assert.deepEqual([noted.shown,noted.pill,noted.pending],[beforeBoard.shown,1,['alpha']],'commit retains the conflicting external draft');
+      await focus.locator('[data-wb-csr-conflict-kind="changed"]').waitFor();
       await focus.evaluate(()=>window.wbPill.apply());
+      assert.deepEqual(await focus.evaluate(()=>[window.BoardPopupComposer.shared().getValue(),
+        window.BoardPopupComposer.shared().getEditorElement()===window.__boardEditor,
+        document.querySelector('.card.policy')===window.__boardCard,
+        window.__jsonTest.state().pending]),['보드 메모',true,true,['alpha']],'the pill cannot discard a draft');
+      await capture(focusTab,focus,'released-draft',['[data-capture="popup"]']);
+
+      // Closing the popup leaves the note in its real external store. Control
+      // only the clipboard boundary, including an outstanding permission prompt.
+      await focusTab.keyboard.press('Escape');
+      const copy=focus.locator('.wb-csr-conflict-copy');
+      await focus.waitForFunction(()=>!BoardPopupComposer.shared().isOpen() && !__jsonTest.state().retry);
+      const saved=()=>focus.evaluate(()=>[
+        WsBoardNotes.get(window.__noteKey)?.text, window.__boardCard===document.querySelector('.card.policy'),
+        document.querySelectorAll('.wb-csr-conflict').length, __jsonTest.state().pending
+      ]);
+      assert.deepEqual(await saved(),['보드 메모',true,1,['alpha']]);
+      await shot(focusTab,'conflict');
+      await focus.evaluate(()=>{
+        window.writes=[];
+        Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+          writeText(text) {
+            writes.push(text);
+            if (writes.length===1) return Promise.reject(new Error('denied'));
+            if (writes.length===2) return new Promise(resolve=>{window.finishCopy=resolve;});
+            return Promise.resolve();
+          }
+        }});
+      });
+      await copy.click();
+      await focus.locator('.wb-csr-conflict-error').waitFor({state:'visible'});
+      assert.deepEqual(await saved(),['보드 메모',true,1,['alpha']],'denied clipboard retains the note');
+      await shot(focusTab,'copy-denied');
+
+      await copy.click();
+      await focus.locator('.card.policy .note-toggle').click();
+      const edited='수정한 보드 메모';
+      const editor=await focus.evaluateHandle(()=>BoardPopupComposer.shared().getEditorElement());
+      await editor.fill(edited);
+      await focusTab.keyboard.press('Escape');
+      await focus.waitForFunction(text=>!BoardPopupComposer.shared().isOpen() &&
+        WsBoardNotes.get(window.__noteKey)?.text===text && !__jsonTest.state().retry,edited);
+      await focus.evaluate(()=>window.finishCopy());
+      await drained(focus);
+      assert.deepEqual(await saved(),[edited,true,1,['alpha']],'a stale clipboard completion cannot discard a later edit');
+      await copy.click();
       await focus.waitForFunction(()=>{
         const s=window.__jsonTest.state();
-        return !s.pending.length && !s.queued && !window.wbPill.pending &&
-          document.querySelector('section.topic[data-topic="alpha"]').getAttribute('data-th')===s.th;
+        return !s.pending.length && !s.queued && !s.retry && !window.wbPill.pending &&
+          document.querySelector('section.topic[data-topic="alpha"]').dataset.th===s.th;
       });
-      assert.deepEqual(await focus.evaluate(()=>[window.BoardPopupComposer.shared().getValue(),
-        window.BoardPopupComposer.shared().getEditorElement()===window.__boardEditor]),['보드 메모',true],'release keeps the board draft');
-      assert.notEqual(await focus.evaluate(()=>window.__jsonTest.state().th),noted.shown,'release shows the new revision');
+      assert.deepEqual(await focus.evaluate(()=>writes),['보드 메모','보드 메모',edited],'each click copies the exact current note');
+      assert.deepEqual(await saved(),[undefined,false,0,[]],'successful copy releases the exact saved draft');
+      assert.equal(await focus.locator('.card.policy .cbar .title').textContent(),'Revised choice composing');
+      await shot(focusTab,'copy-applied');
       await capture(focusTab,focus,'released-topic',['section.topic[data-topic="alpha"]'],{width:420,height:280});
-      await capture(focusTab,focus,'released-draft',['[data-capture="popup"]']);
-      await focus.evaluate(()=>{ window.BoardPopupComposer.shared().discard(); document.activeElement?.blur(); });
       summary.ime={composer:{compositionend:row(typed,'compositionend').seen-row(idleBoard,'compositionend').seen,boardQueued:typed.queued-idleBoard.queued},
         board:{compositionend:row(noted,'compositionend').seen-row(beforeBoard,'compositionend').seen,commitRetries:noted.retries-uncommitted.retries}};
 
@@ -515,7 +600,7 @@ function focusedHooks() {
       assert.equal(settled.sweeps.boardIndexes,settled.sweeps.lookupSlices,'the final sweep indexes once per lookup slice');
       assert.equal(settled.sweeps.leakedPasses,0);
       summary.chips={unbounded:sweeps.unbounded,sliced:sweeps.sliced,search:{batches:batches.length,sweepsAtResolve:searched.atResolve.started,final:settled.sweeps}};
-      await focusTab.close();
+      await focusContext.close();
       if (captures) summary.captureBytes=captured;
       console.log('focused '+JSON.stringify(summary));
     }
@@ -546,6 +631,7 @@ function focusedHooks() {
       }, protection);
       await update('append');
       await page.waitForFunction(()=>window.__jsonTest.state().pending.includes('alpha'));
+      assert.equal(await page.locator('.wb-csr-conflict').count(),0,'transient focus and composition are not drafts');
       assert.equal(await page.evaluate(()=>document.querySelector('section.topic[data-topic="alpha"]').getAttribute('data-th')),before);
       const fallbackBefore=await page.evaluate(()=>window.__jsonTest.calls.boardJsonApplied||0);
       const gated=await page.evaluate(kind=>{
@@ -580,8 +666,9 @@ function focusedHooks() {
     await draft(page);
     for(let i=1;i<=3;i++) {
       await update('append');
-      await page.waitForFunction(n=>window.__wsBoardJsonStats.deltas>=n,i+3);
-      await page.evaluate(()=>new Promise(requestAnimationFrame));
+      await page.waitForFunction(n=>window.__wsBoardJsonStats.deltas>=n && !__jsonTest.state().queued &&
+        __identity.section.querySelectorAll('.wb-entry').length>__identity.entries,i+3);
+      await page.evaluate(()=>{__identity.entries=__identity.section.querySelectorAll('.wb-entry').length;});
       assert.deepEqual(await page.evaluate(()=>{
         const x=window.__identity;
         return [x.section===document.querySelector('section.topic[data-topic="alpha"]'),x.card===document.getElementById(x.card.id),
@@ -595,7 +682,11 @@ function focusedHooks() {
     assert(await page.evaluate(()=>window.__wsBoardJsonStats.patched>0),'gate reached fast patching');
 
     await update('settle');
-    await page.locator('.wb-csr-conflict').waitFor({state:'attached'});
+    await page.locator('[data-wb-csr-conflict-kind="settled"]').waitFor({state:'attached'});
+    const heldAnchor=()=>page.evaluate(()=>[
+      document.querySelectorAll('#item-1').length, document.getElementById('item-1')===__identity.card
+    ]);
+    assert.deepEqual(await heldAnchor(),[1,true],'the protected card owns the only item anchor');
     assert.equal(await page.evaluate(()=>window.BoardPopupComposer.shared().getValue()),'unsent IME draft');
     // Blur/compositionend retries must preserve a remaining pressed draft.
     const retries=await page.evaluate(()=>window.__wsBoardJsonStats.retries);
@@ -608,9 +699,17 @@ function focusedHooks() {
     const noteRetries=await page.evaluate(()=>window.__wsBoardJsonStats.retries);
     await page.evaluate(()=>document.dispatchEvent(new Event('wb:note-change',{bubbles:true})));
     await page.waitForFunction(n=>window.__wsBoardJsonStats.retries>n,noteRetries);
+    await closeDraft(tab,page,'settled');
+    assert.deepEqual(await heldAnchor(),[1,true],'retries preserve the original navigation target');
     const dismissCalls=await page.evaluate(()=>({...window.__jsonTest.calls}));
     await page.locator('.wb-csr-conflict-dismiss').click();
     await page.waitForFunction(()=>!document.querySelector('.wb-csr-conflict') && !window.__jsonTest.state().retry);
+    assert.deepEqual(await page.evaluate(()=>{
+      const question=__identity.section.querySelector('.timeline-ask[data-history-item="1"] .original-question.policy');
+      return [document.querySelectorAll('#item-1').length, document.getElementById('item-1')===question,
+        __identity.card.isConnected];
+    }),[1,true,false],'Discard transfers the unique item anchor to the settled history question');
+    assert.equal(await page.evaluate(()=>WsBoardNotes.has('item:'+__identity.card.dataset.id)),false,'Discard clears the saved note');
     for(const name of ['bindCapsuleNotes','applySent','syncChips','syncWbUpdateItems']) {
       assert(await page.evaluate(({name,before})=>(window.__jsonTest.calls[name]||0)>(before[name]||0),{name,before:dismissCalls}),name+' reconciles after synchronous dismissal');
     }
@@ -703,17 +802,8 @@ function focusedHooks() {
     });
     await draft(deletion);
     await update('delete');
-    // The shared read guard may stage this deletion behind the pill when its
-    // changed rows are exposed (observed in this fresh tab: pending=1,
-    // data-board-held=moved, old bytes kept). The draft must survive the hold,
-    // and the user's pill release must still reach keyed conflict deferral.
-    await deletion.waitForFunction(()=>window.__wsBoardJsonStats.deltas>=1 &&
-      (window.wbPill?.pending>0 || document.querySelector('.wb-csr-conflict')));
-    if (await deletion.evaluate(()=>!document.querySelector('.wb-csr-conflict') && window.wbPill.pending>0)) {
-      assert.equal(await deletion.evaluate(()=>window.BoardPopupComposer.shared().getValue()),'unsent IME draft','draft survives the staged deletion');
-      await deletion.evaluate(()=>window.wbPill.apply());
-    }
-    await deletion.locator('.wb-csr-conflict').waitFor({state:'attached'}).catch(async error=>{
+    // A keyed deletion must expose the conflict without pill intervention.
+    await deletion.locator('[data-wb-csr-conflict-kind="deleted"]').waitFor({state:'attached'}).catch(async error=>{
       console.error('deletion diagnostics',await deletion.evaluate(()=>({
         stats:window.__wsBoardJsonStats, messages:window.__messages.slice(-6),
         card:document.getElementById(window.__identity.card.id)?.outerHTML
@@ -721,8 +811,13 @@ function focusedHooks() {
       throw error;
     });
     assert.equal(await deletion.evaluate(()=>window.BoardPopupComposer.shared().getValue()),'unsent IME draft');
+    await deletion.evaluate(()=>{
+      window.__identity.input.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}));
+    });
+    await closeDraft(deletionTab,deletion,'deleted');
     await deletion.locator('.wb-csr-conflict-dismiss').click();
     await deletion.waitForFunction(()=>!document.getElementById(window.__identity.card.id));
+    assert.equal(await deletion.evaluate(()=>WsBoardNotes.has('item:'+__identity.card.dataset.id)),false);
     await deletionTab.close();
 
     await focusedBoardChecks();
@@ -752,6 +847,7 @@ function focusedHooks() {
     assert.equal(await unsupported.evaluate(()=>window.__queries.some(v=>new URL(v).searchParams.has('board_json_v1'))),true);
     assert.equal(await unsupported.evaluate(()=>window.__messages.some(m=>m.event==='board-topics'||m.event==='region'&&m.data.name==='board')),true);
     assert.equal(await unsupported.evaluate(()=>window.__wsBoardJsonStats.snapshots),0);
+    assert.deepEqual(submissions,[],'conflict retries, Copy and Discard never submit');
     assert.deepEqual(errors,[]);
     console.log(transport+': live input/IME/frame identities; settle/delete conflicts; deferred retry; atomic recovery; matching/mismatched resume; legacy downgrade, opt-out, unsupported source passed');
   } finally {await browser.close();}

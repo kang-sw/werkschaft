@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -51,6 +52,9 @@ func TestBoardJSONLiveBrowser(t *testing.T) {
 				}
 				if _, problems := wswhiteboard.Apply(st, xml, wswhiteboard.Env{Now: time.Date(2026, 12, 1, 0, tick, 0, 0, time.UTC)}); len(problems) > 0 {
 					t.Errorf("apply: %v", problems)
+				}
+				if revision, ok := strings.CutPrefix(op, "revise-"); ok {
+					st.Items[0].Title = "Revised choice " + revision
 				}
 				if op == "settle" {
 					st.Items[0].Status = wswhiteboard.StatusAnswered

@@ -1,8 +1,19 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import test from "node:test";
+import vm from "node:vm";
+import * as boardJson from "../board-json.ts";
 import { TestDocument, TestElement } from "../ws-view/test-dom.ts";
 import { patchTopicDOM } from "./patch.ts";
-import { defaultIsProtected } from "./protect.ts";
+import {
+  CONFLICT_CLASS,
+  CONFLICT_KIND_ATTR,
+  createCompositionTracker,
+  defaultIsProtected,
+  localDraftText,
+  selectionIn,
+} from "./protect.ts";
 import type { TopicProjection, RenderedFragment } from "./types.ts";
 
 function fixture(count: number, selector = "row") {
@@ -192,4 +203,1217 @@ test("expanded and draft-preview wb-treply stay protected across keyed CSR patch
   assert.ok(res2.deferred.includes("treply"));
   assert.equal(section.children[section.children.length - 1], treply, "live treply DOM node preserved across ref change");
   assert.equal((ta as unknown as { value: string }).value, "in-progress draft");
+});
+
+// Deterministic keyed topic fixture for protection, partial retry and conflict tests.
+function patcherDocument() {
+  const doc = new TestDocument(), rawCreate = doc.createElement.bind(doc);
+  const adapted = new WeakSet<TestElement>();
+  function adapt(el: TestElement): TestElement {
+    if (adapted.has(el)) return el;
+    adapted.add(el);
+    const attrs = el.attributes;
+    Object.defineProperty(el, "attributes", { configurable: true, value: new Proxy(attrs, {
+      // Array.prototype.slice probes indexed attribute existence before reading.
+      has(target, prop) {
+        return typeof prop === "string" && /^\d+$/.test(prop) ? Number(prop) < target.size : Reflect.has(target, prop);
+      },
+      get(target, prop) {
+        if (prop === "length") return target.size;
+        if (typeof prop === "string" && /^\d+$/.test(prop)) {
+          const entry = Array.from(target.entries())[Number(prop)];
+          return entry ? { name: entry[0], value: entry[1] } : undefined;
+        }
+        const value = Reflect.get(target, prop, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    }) });
+    Object.defineProperty(el, "localName", { configurable: true, get: () => el.tagName.toLowerCase() });
+    Object.defineProperty(el, "outerHTML", { get() {
+      const tag = el.dom.localName;
+      const attributes = Array.from(attrs, ([name, value]) => ` ${name}="${value}"`).join("");
+      const body = el.children.length ? el.children.map(child => child.dom.outerHTML).join("") : el.textContent;
+      return `<${tag}${attributes}>${body}</${tag}>`;
+    } });
+    const baseMatches = el.matches.bind(el);
+    el.matches = (selector: string): boolean => selector.split(",").some(raw => {
+      let s = raw.trim();
+      const nth = /:nth-child\((\d+)\)$/.exec(s);
+      if (nth) {
+        if (el.parentNode?.children.indexOf(el) !== Number(nth[1]) - 1) return false;
+        s = s.replace(/:nth-child\(\d+\)$/, "");
+      }
+      const id = /#([\w-]+)/.exec(s);
+      if (id) {
+        if (el.id !== id[1]) return false;
+        s = s.replace(/#[\w-]+/, "");
+      }
+      return baseMatches(s);
+    });
+    el.querySelectorAll = (selector: string): TestElement[] => selector.split(",").flatMap(raw => {
+      let s = raw.trim();
+      const direct = s.startsWith(":scope > ");
+      if (direct) s = s.slice(9);
+      const walk = (parent: TestElement): TestElement[] => parent.children.flatMap(child => [
+        ...(child.matches(s) ? [child] : []), ...(!direct ? walk(child) : []),
+      ]);
+      return walk(el);
+    });
+    Object.defineProperty(el, "remove", { configurable: true, value: () => { el.parentNode?.removeChild(el); } });
+    Object.defineProperty(el, "replaceWith", { configurable: true, value: (node: TestElement) => {
+      const parent = el.parentNode;
+      if (!parent) return;
+      parent.insertBefore(node, el);
+      parent.removeChild(el);
+    } });
+    Object.defineProperty(el, "replaceChildren", { configurable: true, value: (...nodes: TestElement[]) => {
+      el.textContent = "";
+      for (const node of nodes) el.appendChild(node);
+    } });
+    const insert = el.insertBefore.bind(el);
+    Object.defineProperty(el, "moveBefore", { value: insert });
+    Object.defineProperty(el, "insertBefore", { configurable: true, value: (node: TestElement, ref: TestElement | null) => {
+      if (node.tagName !== "#FRAGMENT") return insert(node, ref);
+      for (const child of [...node.children]) {
+        if (child.parentNode) child.parentNode.removeChild(child);
+        insert(child, ref);
+      }
+      return node;
+    } });
+    return el;
+  }
+  doc.createElement = (tag: string): TestElement => {
+    const el = adapt(rawCreate(tag));
+    if (tag !== "template") return el;
+    const content = adapt(rawCreate("#fragment"));
+    Object.defineProperty(el, "content", { configurable: true, value: content });
+    Object.defineProperty(el, "innerHTML", { configurable: true, set(html: string) {
+      content.innerHTML = html;
+      const walk = (parent: TestElement): void => parent.children.forEach(child => { adapt(child); walk(child); });
+      walk(content);
+    } });
+    return el;
+  };
+  return doc;
+}
+
+function parseRoot(doc: TestDocument, html: string): TestElement {
+  const template = doc.createElement("template");
+  template.innerHTML = html;
+  const content = (template as unknown as { content: TestElement }).content;
+  const root = content.children[0]!;
+  content.removeChild(root);
+  return root;
+}
+
+function leafMarkup(id: string, version: string): string {
+  return `<article class="entry" id="${id}" data-rev="${version}"><p class="body">${version} body</p><textarea class="reply-input"></textarea></article>`;
+}
+
+function putFragment(dict: Map<string, RenderedFragment>, hash: string, html: string): void {
+  dict.set(hash, { hash, kind: "node", html });
+}
+
+function boardFixture(leaves: Array<{ key: string; id: string; html: string; slots?: string[] }>) {
+  const doc = patcherDocument(), dict = new Map<string, RenderedFragment>();
+  putFragment(dict, "root", '<section class="topic"><wb-children></wb-children></section>');
+  putFragment(dict, "live", '<div class="history-live"><wb-children></wb-children></div>');
+  const nodes: TopicProjection["nodes"] = {
+    topic: { kind: "topic", ref: "root", match: "section.topic", children: ["live"] },
+    live: { kind: "stream", ref: "live", match: ".history-live", children: leaves.map(leaf => leaf.key) },
+  };
+  const items: TopicProjection["items"] = {}, items_order: string[] = [];
+  const section = doc.createElement("section"), host = doc.createElement("div");
+  section.className = "topic";
+  section.setAttribute("data-topic", "alpha");
+  section.setAttribute("data-th", "0000000000000001");
+  host.className = "history-live";
+  section.appendChild(host);
+  doc.body.appendChild(section);
+  const byKey = new Map<string, TestElement>();
+  for (const leaf of leaves) {
+    const ref = leaf.key + "-v1";
+    putFragment(dict, ref, leaf.html);
+    nodes[leaf.key] = {
+      kind: "entry", ref, match: "#" + leaf.id, ...(leaf.slots ? { slots: leaf.slots } : {}),
+    };
+    items[leaf.key] = { node: leaf.key, class: "answer", status: "open" };
+    items_order.push(leaf.key);
+    const root = parseRoot(doc, leaf.html);
+    host.appendChild(root);
+    byKey.set(leaf.key, root);
+  }
+  const prev = {
+    name: "alpha", label: "alpha", state: "discussing", updated_at: "",
+    counts: { open: 0, answered: 0, held: 0, ack: 0 },
+    relations: { agents: [], tickets: [], topics: [], deps: [] },
+    th: "0000000000000001", after: "\n", root: "topic", nodes,
+    entries_order: [], entries: {}, items_order, items, settled_items: [], pairings: {},
+  } as TopicProjection;
+  return { doc, section, host, prev, dict, byKey };
+}
+
+function setDraft(field: TestElement, value: string): void {
+  Object.defineProperty(field, "value", { configurable: true, writable: true, value });
+  Object.defineProperty(field, "defaultValue", { configurable: true, writable: true, value: "" });
+}
+
+function fieldValue(field: TestElement): string {
+  return (field as unknown as { value: string }).value;
+}
+
+function setActiveElement(doc: TestDocument, active: TestElement | null): void {
+  Object.defineProperty(doc, "activeElement", { configurable: true, writable: true, value: active });
+}
+
+function setSelection(doc: TestDocument, selected: TestElement): { collapse(): void } {
+  const state = {
+    isCollapsed: false,
+    rangeCount: 1,
+    getRangeAt: () => ({
+      collapsed: false,
+      intersectsNode: (node: unknown): boolean => {
+        const el = node as TestElement;
+        return !!selected && (el === selected || el.contains(selected) || selected.contains(el));
+      },
+    }),
+  };
+  Object.defineProperty(doc, "defaultView", { configurable: true, value: { getSelection: () => state } });
+  return {
+    collapse() { state.isCollapsed = true; },
+  };
+}
+
+function conflictBars(card: TestElement): TestElement[] {
+  return card.querySelectorAll("." + CONFLICT_CLASS);
+}
+
+function elementById(root: TestElement, id: string): TestElement {
+  const found = root.querySelector("#" + id);
+  if (!found) throw new Error("missing #" + id);
+  return found;
+}
+
+test("selection, focus, IME and external drafts defer only their own items", () => {
+  const leaves = [
+    { key: "a", id: "item-a", html: leafMarkup("item-a", "v1") },
+    { key: "b", id: "item-b", html: leafMarkup("item-b", "v1") },
+  ];
+  // Selection range protects only the card it intersects; collapse releases it.
+  const selected = boardFixture(leaves);
+  const body = selected.byKey.get("a")!.querySelector(".body")!;
+  const selection = setSelection(selected.doc, body);
+  const selectedNext = structuredClone(selected.prev);
+  selectedNext.th = "0000000000000002";
+  for (const key of ["a", "b"]) {
+    const id = key === "a" ? "item-a" : "item-b", ref = key + "-v2";
+    selectedNext.nodes[key]!.ref = ref;
+    putFragment(selected.dict, ref, leafMarkup(id, "v2"));
+  }
+  const originalA = selected.byKey.get("a")!;
+  const selectedOpts = { isProtected: (el: Element) => defaultIsProtected(el), wsT: (k: string) => k };
+  const selectedRes = patchTopicDOM(selected.section.dom, selected.prev, selectedNext, selected.dict, selectedOpts);
+  assert.equal(selectedRes.status, "deferred");
+  assert.deepEqual(selectedRes.deferred, ["a"]);
+  assert.equal(selected.host.children[0], originalA, "selected item keeps node identity");
+  assert.equal(originalA.getAttribute("data-rev"), "v1");
+  assert.equal(selected.byKey.get("b")!.getAttribute("data-rev"), "v2", "safe sibling updates immediately");
+  assert.equal(selectedRes.conflicts.length, 0, "selection alone is transient and has no conflict action");
+  assert.equal(originalA.querySelector(".body"), body);
+  assert.equal(body.textContent, "v1 body");
+  selection.collapse();
+  const selectedRetry = patchTopicDOM(selected.section.dom, selectedRes.appliedProjection!, selectedNext, selected.dict, selectedOpts);
+  assert.equal(selectedRetry.status, "patched");
+  assert.equal(originalA.getAttribute("data-rev"), "v2");
+  assert.equal(selected.section.dom.getAttribute("data-th"), selectedNext.th);
+
+  // Focused empty field protects without creating a draft conflict.
+  const focused = boardFixture(leaves);
+  const field = focused.byKey.get("a")!.querySelector(".reply-input")!;
+  setActiveElement(focused.doc, field);
+  const focusedNext = structuredClone(focused.prev);
+  focusedNext.th = "0000000000000002";
+  for (const key of ["a", "b"]) {
+    const id = key === "a" ? "item-a" : "item-b", ref = key + "-v2";
+    focusedNext.nodes[key]!.ref = ref;
+    putFragment(focused.dict, ref, leafMarkup(id, "v2"));
+  }
+  const focusedRes = patchTopicDOM(focused.section.dom, focused.prev, focusedNext, focused.dict, selectedOpts);
+  assert.equal(focusedRes.status, "deferred");
+  assert.deepEqual(focusedRes.deferred, ["a"]);
+  assert.equal(focusedRes.conflicts.length, 0);
+  assert.equal(conflictBars(focused.byKey.get("a")!).length, 0);
+  setActiveElement(focused.doc, null);
+  assert.equal(patchTopicDOM(focused.section.dom, focusedRes.appliedProjection!, focusedNext, focused.dict, selectedOpts).status, "patched");
+
+  // Active IME composition guards its owner even after focus leaves; end releases it.
+  const ime = boardFixture(leaves);
+  const imeField = ime.byKey.get("a")!.querySelector(".reply-input")!;
+  const tracker = createCompositionTracker(imeField.dom);
+  imeField.emit("compositionstart");
+  setActiveElement(ime.doc, null);
+  const imeNext = structuredClone(ime.prev);
+  imeNext.th = "0000000000000002";
+  for (const key of ["a", "b"]) {
+    const id = key === "a" ? "item-a" : "item-b", ref = key + "-v2";
+    imeNext.nodes[key]!.ref = ref;
+    putFragment(ime.dict, ref, leafMarkup(id, "v2"));
+  }
+  const imeOpts = { isProtected: (el: Element) => defaultIsProtected(el, tracker.isComposing), wsT: (k: string) => k };
+  const imeRes = patchTopicDOM(ime.section.dom, ime.prev, imeNext, ime.dict, imeOpts);
+  assert.equal(imeRes.status, "deferred");
+  assert.deepEqual(imeRes.deferred, ["a"]);
+  assert.equal(ime.byKey.get("b")!.getAttribute("data-rev"), "v2", "focused sibling is not held by another item's IME");
+  imeField.emit("compositionend");
+  assert.equal(patchTopicDOM(ime.section.dom, imeRes.appliedProjection!, imeNext, ime.dict, imeOpts).status, "patched");
+  tracker.dispose();
+
+  // A real draft stays protected after blur and exposes a copyable conflict.
+  const draft = boardFixture(leaves);
+  const draftField = draft.byKey.get("a")!.querySelector(".reply-input")!;
+  setDraft(draftField, "unsent answer");
+  const draftNext = structuredClone(draft.prev);
+  draftNext.th = "0000000000000002";
+  for (const key of ["a", "b"]) {
+    const id = key === "a" ? "item-a" : "item-b", ref = key + "-v2";
+    draftNext.nodes[key]!.ref = ref;
+    putFragment(draft.dict, ref, leafMarkup(id, "v2"));
+  }
+  const draftRes = patchTopicDOM(draft.section.dom, draft.prev, draftNext, draft.dict, selectedOpts);
+  assert.equal(draftRes.status, "deferred");
+  assert.equal(fieldValue(draftField), "unsent answer");
+  assert.equal(localDraftText(draft.byKey.get("a")!.dom), "unsent answer");
+  assert.equal(draftRes.conflicts.length, 1);
+  assert.equal(draftRes.conflicts[0]!.kind, "changed");
+  const bar = conflictBars(draft.byKey.get("a")!)[0]!;
+  assert.equal(bar.getAttribute(CONFLICT_KIND_ATTR), "changed");
+  assert.equal(bar.querySelector(".wb-csr-conflict-copy")!.textContent, "js.wb.copy");
+  assert.equal(bar.querySelector(".wb-csr-conflict-dismiss")!.textContent, "js.delivery.discard");
+  setDraft(draftField, "");
+  setActiveElement(draft.doc, null);
+  const blurred = patchTopicDOM(draft.section.dom, draftRes.appliedProjection!, draftNext, draft.dict, selectedOpts);
+  assert.equal(blurred.status, "deferred", "conflict survives blur and clearing the field until resolved");
+  assert.equal(blurred.mutations, 0, "already attached conflict notice does not duplicate");
+  assert.equal(conflictBars(draft.byKey.get("a")!).length, 1);
+
+  // External draft owners (notes/popup editors) guard their card and surface conflicts.
+  const external = boardFixture(leaves);
+  const externalCard = external.byKey.get("a")!;
+  const owner = {
+    text: (card: Element) => card === externalCard.dom ? "note draft" : null,
+    release: () => true,
+  };
+  const externalNext = structuredClone(external.prev);
+  externalNext.th = "0000000000000002";
+  for (const key of ["a", "b"]) {
+    const id = key === "a" ? "item-a" : "item-b", ref = key + "-v2";
+    externalNext.nodes[key]!.ref = ref;
+    putFragment(external.dict, ref, leafMarkup(id, "v2"));
+  }
+  const externalRes = patchTopicDOM(external.section.dom, external.prev, externalNext, external.dict, {
+    ...selectedOpts, draftOwner: owner,
+  });
+  assert.equal(externalRes.status, "deferred");
+  assert.deepEqual(externalRes.deferred, ["a"]);
+  assert.equal(externalCard.getAttribute("data-rev"), "v1");
+  assert.equal(external.byKey.get("b")!.getAttribute("data-rev"), "v2");
+  assert.equal(externalRes.conflicts.length, 1);
+  assert.equal(conflictBars(externalCard).length, 1);
+});
+
+test("partial retry applies safe siblings and latest-only updates for changed and deleted items", () => {
+  const leaves = [
+    { key: "i1", id: "item-1", html: leafMarkup("item-1", "v1") },
+    { key: "s0", id: "safe-0", html: leafMarkup("safe-0", "v1") },
+    { key: "d1", id: "item-2", html: leafMarkup("item-2", "v1") },
+    { key: "s1", id: "safe-1", html: leafMarkup("safe-1", "v1") },
+  ];
+  const f = boardFixture(leaves);
+  const draftI1 = f.byKey.get("i1")!.querySelector(".reply-input")!;
+  const draftD1 = f.byKey.get("d1")!.querySelector(".reply-input")!;
+  setDraft(draftI1, "draft kept");
+  setDraft(draftD1, "draft deleted-warning");
+  const originalI1 = f.byKey.get("i1")!, originalD1 = f.byKey.get("d1")!;
+
+  const next1 = structuredClone(f.prev);
+  next1.th = "0000000000000002";
+  next1.nodes.i1!.ref = "i1-v2";
+  putFragment(f.dict, "i1-v2", leafMarkup("item-1", "v2"));
+  next1.nodes.s0!.ref = "s0-v2";
+  putFragment(f.dict, "s0-v2", leafMarkup("safe-0", "v2"));
+  delete next1.nodes.d1;
+  delete next1.items.d1;
+  next1.items_order = next1.items_order.filter(k => k !== "d1");
+  delete next1.nodes.s1;
+  delete next1.items.s1;
+  next1.items_order = next1.items_order.filter(k => k !== "s1");
+  next1.nodes.n0 = { kind: "entry", ref: "n0-v1", match: "#new-0" };
+  putFragment(f.dict, "n0-v1", leafMarkup("new-0", "v1"));
+  next1.nodes.live!.children = ["i1", "s0", "n0"];
+
+  const opts = { isProtected: (el: Element) => defaultIsProtected(el), wsT: (k: string) => k };
+  const first = patchTopicDOM(f.section.dom, f.prev, next1, f.dict, opts);
+  assert.equal(first.status, "deferred");
+  assert.deepEqual(first.deferred.sort(), ["d1", "i1"]);
+  assert.deepEqual(first.conflicts.map(c => [c.key, c.kind]).sort(), [["d1", "deleted"], ["i1", "changed"]]);
+  assert.equal(f.section.dom.getAttribute("data-th"), f.prev.th, "partial section keeps last complete hash");
+  assert.deepEqual(f.host.children, [originalI1, f.byKey.get("s0")!, originalD1, elementById(f.host, "new-0")]);
+  assert.equal(f.byKey.get("s0")!.getAttribute("data-rev"), "v2", "safe sibling updated");
+  assert.equal(fieldValue(draftI1), "draft kept");
+  assert.equal(fieldValue(draftD1), "draft deleted-warning");
+  assert.deepEqual(conflictBars(originalI1).map(b => b.getAttribute(CONFLICT_KIND_ATTR)), ["changed"]);
+  assert.deepEqual(conflictBars(originalD1).map(b => b.getAttribute(CONFLICT_KIND_ATTR)), ["deleted"]);
+  const applied1 = first.appliedProjection!;
+  assert.equal(applied1.th, f.prev.th);
+  assert.deepEqual(applied1.nodes.live!.children, ["i1", "s0", "d1", "n0"]);
+  assert.equal(applied1.nodes.i1!.ref, "i1-v1");
+  assert.equal(applied1.items.i1!.status, "open");
+  assert.equal(applied1.items.d1!.status, "open");
+  assert.ok(applied1.items_order.includes("d1"));
+
+  // A later revision updates only to its latest bytes; old drafts stay untouched.
+  const next2 = structuredClone(next1);
+  next2.th = "0000000000000003";
+  next2.nodes.i1!.ref = "i1-v3";
+  putFragment(f.dict, "i1-v3", leafMarkup("item-1", "v3"));
+  next2.nodes.s0!.ref = "s0-v3";
+  putFragment(f.dict, "s0-v3", leafMarkup("safe-0", "v3"));
+  next2.nodes.n0!.ref = "n0-v2";
+  putFragment(f.dict, "n0-v2", leafMarkup("new-0", "v2"));
+  const second = patchTopicDOM(f.section.dom, applied1, next2, f.dict, opts);
+  assert.equal(second.status, "deferred");
+  assert.equal(f.byKey.get("s0")!.getAttribute("data-rev"), "v3", "safe sibling jumps straight to latest");
+  assert.equal(elementById(f.host, "new-0").getAttribute("data-rev"), "v2");
+  assert.equal(originalI1.getAttribute("data-rev"), "v1", "intermediate protected revision never lands");
+  assert.equal(fieldValue(draftI1), "draft kept");
+  assert.equal(originalD1.getAttribute("data-rev"), "v1");
+  assert.equal(fieldValue(draftD1), "draft deleted-warning");
+  assert.equal(conflictBars(originalI1).length, 1, "one bounded conflict notice per item");
+  assert.equal(conflictBars(originalD1).length, 1);
+  const applied2 = second.appliedProjection!;
+  assert.equal(applied2.th, f.prev.th);
+  assert.equal(applied2.nodes.i1!.ref, "i1-v1");
+
+  // Retrying the same latest bytes while still held is mutation-free.
+  const repeat = patchTopicDOM(f.section.dom, applied2, next2, f.dict, opts);
+  assert.equal(repeat.status, "deferred");
+  assert.equal(repeat.mutations, 0);
+  assert.equal(conflictBars(originalI1).length, 1);
+  assert.equal(conflictBars(originalD1).length, 1);
+});
+
+for (const existing of [true, false]) {
+  test(`protected settlement keeps one item anchor with a ${existing ? "previous" : "new"} history question`, () => {
+    const question = (rev: string) => `<article class="timeline-ask" data-history-item="1"><div class="srow" data-rev="${rev}"${rev === "open" ? "" : ' id="item-1"'}></div></article>`;
+    const f = boardFixture([{ key: "item-1", id: "item-1", html: leafMarkup("item-1", "open") }]);
+    const card = f.byKey.get("item-1")!;
+    f.prev.nodes["item-1"]!.kind = "card";
+    f.prev.items["item-1"]!.class = "policy";
+    setDraft(card.querySelector(".reply-input")!, "unsent");
+    const ask = { kind: "ask" as const, match: 'article.timeline-ask[data-history-item="1"]', ref: "open" };
+    if (existing) {
+      putFragment(f.dict, "open", question("open"));
+      f.prev.nodes["ask:1"] = ask;
+      f.prev.nodes.live!.children!.unshift("ask:1");
+      f.host.insertBefore(parseRoot(f.doc, question("open")), card);
+    }
+
+    const next = structuredClone(f.prev);
+    next.th = "0000000000000002";
+    delete next.nodes["item-1"];
+    next.items = {};
+    next.items_order = [];
+    next.settled_items = [{ id: "item-1", node: "ask:1", class: "policy", status: "answered" }];
+    next.nodes.live!.children = ["ask:1", "ask:10"];
+    if (!existing) {
+      putFragment(f.dict, "row", '<div class="timeline-row"><wb-children></wb-children></div>');
+      next.nodes.row = { kind: "row", ref: "row", match: ".timeline-row", children: next.nodes.live!.children };
+      next.nodes.live!.children = ["row"];
+    }
+    next.nodes["ask:1"] = { ...ask, ref: "settled" };
+    next.nodes["ask:10"] = { kind: "ask", match: 'article.timeline-ask[data-history-item="10"]', ref: "other" };
+    putFragment(f.dict, "settled", question("settled"));
+    putFragment(f.dict, "other", '<article class="timeline-ask" data-history-item="10"><div id="item-10"></div></article>');
+    const opts = { isProtected: defaultIsProtected, wsT: (key: string) => key };
+    const first = patchTopicDOM(f.section.dom, f.prev, next, f.dict, opts);
+    assert.equal(first.status, "deferred");
+    assert.deepEqual(first.conflicts.map(c => c.kind), ["settled"]);
+    assert.equal(f.section.querySelectorAll("#item-1").length, 1);
+    assert.equal(elementById(f.section, "item-1"), card);
+    assert.equal(first.appliedProjection!.nodes["ask:1"]?.ref, existing ? "open" : undefined);
+    const sibling = elementById(f.section, "item-10");
+
+    const latest = structuredClone(next);
+    latest.th = "0000000000000003";
+    latest.nodes["ask:1"]!.ref = "latest";
+    putFragment(f.dict, "latest", question("latest"));
+    const retry = patchTopicDOM(f.section.dom, first.appliedProjection!, latest, f.dict, opts);
+    assert.equal(retry.status, "deferred");
+    assert.equal(retry.mutations, 0);
+    assert.equal(elementById(f.section, "item-10"), sibling);
+    // Reopening before explicit resolution must leave no stale settled question.
+    const reopened = structuredClone(f.prev);
+    reopened.nodes["ask:10"] = next.nodes["ask:10"]!;
+    if (existing) reopened.nodes.live!.children!.push("ask:10");
+    else {
+      reopened.nodes.row = { ...next.nodes.row!, children: ["ask:10"] };
+      reopened.nodes.live!.children!.push("row");
+    }
+    const revert = patchTopicDOM(f.section.dom, retry.appliedProjection!, reopened, f.dict, opts);
+    assert.equal(revert.status, "deferred");
+    assert.equal(f.section.querySelectorAll("#item-1").length, 1);
+    assert.equal(elementById(f.section, "item-1"), card);
+    assert.equal(f.section.querySelector(".srow")?.getAttribute("data-rev"), existing ? "open" : undefined);
+    const release = patchTopicDOM(f.section.dom, revert.appliedProjection!, latest, f.dict, {
+      ...opts, forceKeys: new Set(["item-1"]),
+    });
+    assert.equal(release.status, "patched");
+    assert.equal(release.appliedProjection, latest);
+    assert.equal(f.section.querySelectorAll("#item-1").length, 1);
+    assert.equal(elementById(f.section, "item-1").getAttribute("data-rev"), "latest");
+    assert.equal(elementById(f.section, "item-10"), sibling);
+    assert.equal(f.section.contains(card), false);
+  });
+}
+
+test("partial retry preserves displayed hash and slots across a remote revert", () => {
+  const slotHtml = (rev: string) => `
+    <article class="entry" id="item-slot" data-rev="${rev}"><div class="slot-host"><wb-frag data-ref="slot-one"></wb-frag></div><textarea class="reply-input"></textarea></article>`;
+  const leaves = [
+    { key: "slot", id: "item-slot", html: slotHtml("v1"), slots: ["slot-one"] },
+    { key: "hash", id: "item-hash", html: leafMarkup("item-hash", "v1") },
+    { key: "safe", id: "safe", html: leafMarkup("safe", "v1") },
+  ];
+  const f = boardFixture(leaves);
+  putFragment(f.dict, "slot-one", '<p class="slot-body" data-slot="one">one</p>');
+  const slotRoot = f.byKey.get("slot")!, hashRoot = f.byKey.get("hash")!, safeRoot = f.byKey.get("safe")!;
+  // Initial displayed slot fragment is inserted into its host.
+  const slotHost = slotRoot.querySelector(".slot-host")!;
+  slotHost.appendChild(parseRoot(f.doc, '<p class="slot-body" data-slot="one">one</p>'));
+  setDraft(slotRoot.querySelector(".reply-input")!, "slot draft");
+  setDraft(hashRoot.querySelector(".reply-input")!, "hash draft");
+
+  const next1 = structuredClone(f.prev);
+  next1.th = "0000000000000002";
+  next1.nodes.slot!.slots = ["slot-two"];
+  putFragment(f.dict, "slot-two", '<p class="slot-body" data-slot="two">two</p>');
+  next1.nodes.hash!.ref = "hash-v2";
+  putFragment(f.dict, "hash-v2", leafMarkup("item-hash", "v2"));
+  next1.nodes.safe!.ref = "safe-v2";
+  putFragment(f.dict, "safe-v2", leafMarkup("safe", "v2"));
+  const opts = { isProtected: (el: Element) => defaultIsProtected(el), wsT: (k: string) => k };
+  const first = patchTopicDOM(f.section.dom, f.prev, next1, f.dict, opts);
+  assert.equal(first.status, "deferred");
+  assert.deepEqual(first.deferred.sort(), ["hash", "slot"]);
+  assert.equal(slotRoot.querySelector(".slot-body")!.getAttribute("data-slot"), "one", "protected slot stays displayed");
+  assert.equal(hashRoot.getAttribute("data-rev"), "v1");
+  assert.equal(safeRoot.getAttribute("data-rev"), "v2");
+  assert.equal(first.appliedProjection!.nodes.slot!.slots![0], "slot-one");
+  assert.equal(first.appliedProjection!.nodes.hash!.ref, "hash-v1");
+
+  // Remote revert to displayed hash and slot plus a safe sibling move.
+  const reverted = structuredClone(f.prev);
+  reverted.th = "0000000000000003";
+  reverted.nodes.safe!.ref = "safe-v3";
+  putFragment(f.dict, "safe-v3", leafMarkup("safe", "v3"));
+  const retry = patchTopicDOM(f.section.dom, first.appliedProjection!, reverted, f.dict, opts);
+  assert.equal(retry.status, "deferred", "conflict remains until explicit resolution");
+  assert.equal(slotRoot.querySelector(".slot-body")!.getAttribute("data-slot"), "one");
+  assert.equal(slotRoot.querySelector(".slot-body")!.parentNode, slotHost, "slot host identity retained");
+  assert.equal(hashRoot.getAttribute("data-rev"), "v1");
+  assert.equal(safeRoot.getAttribute("data-rev"), "v3");
+  assert.equal(conflictBars(slotRoot).length, 1);
+  assert.equal(conflictBars(hashRoot).length, 1);
+  assert.equal(retry.appliedProjection!.nodes.slot!.slots![0], "slot-one");
+  assert.equal(retry.appliedProjection!.nodes.hash!.ref, "hash-v1");
+});
+
+test("forceKeys discards conflicts, restores canonical changed markup and removes deleted items", () => {
+  const leaves = [
+    { key: "a", id: "item-a", html: leafMarkup("item-a", "v1") },
+    { key: "b", id: "item-b", html: leafMarkup("item-b", "v1") },
+  ];
+  const f = boardFixture(leaves);
+  const aRoot = f.byKey.get("a")!, field = aRoot.querySelector(".reply-input")!;
+  setDraft(field, "draft to discard");
+  setDraft(f.byKey.get("b")!.querySelector(".reply-input")!, "deleted draft to discard");
+  const next = structuredClone(f.prev);
+  next.th = "0000000000000002";
+  next.nodes.a!.ref = "a-v2";
+  putFragment(f.dict, "a-v2", leafMarkup("item-a", "v2"));
+  delete next.nodes.b;
+  delete next.items.b;
+  next.items_order = next.items_order.filter(k => k !== "b");
+  next.nodes.live!.children = ["a"];
+  const opts = { isProtected: (el: Element) => defaultIsProtected(el), wsT: (k: string) => k };
+  const deferred = patchTopicDOM(f.section.dom, f.prev, next, f.dict, opts);
+  assert.equal(deferred.status, "deferred");
+  assert.equal(deferred.conflicts.length, 2);
+  const release = patchTopicDOM(f.section.dom, deferred.appliedProjection!, next, f.dict, {
+    ...opts, forceKeys: new Set(["a", "b"]),
+  });
+  assert.equal(release.status, "patched");
+  assert.equal(f.section.dom.getAttribute("data-th"), next.th);
+  const restored = elementById(f.host, "item-a");
+  assert.notEqual(restored, aRoot, "explicit resolution replaces the dirty card instead of morphing it");
+  assert.equal(restored.getAttribute("data-rev"), "v2");
+  assert.equal(conflictBars(restored).length, 0);
+  assert.equal(f.host.querySelector("#item-b"), null, "resolved deleted item is removed");
+});
+
+test("history order changes affect layout independently of applied items", () => {
+  const { prev } = boardFixture([]);
+  prev.entries_order = ["e1", "e2"];
+  const next = structuredClone(prev);
+  next.th = "0000000000000002";
+  assert.equal(boardJson.historyOrderChanged(undefined, next), false);
+  assert.equal(boardJson.historyOrderChanged(prev, next), false);
+  assert.equal(boardJson.boardUpdateFacts(prev, next).layout, false);
+  for (const order of [["e2", "e1"], ["e1"], ["e1", "e2", "e3"]]) {
+    next.entries_order = order;
+    assert.equal(boardJson.historyOrderChanged(prev, next), true);
+    assert.deepEqual(boardJson.boardUpdateFacts(prev, next), { layout: true, arrivals: [] });
+    assert.equal(boardJson.appliedItemsChanged(prev, next), false);
+  }
+});
+
+test("applied items compare ordered active and settled facts even under a retained hash", () => {
+  const { prev } = boardFixture(["a", "b"].map(key => ({ key, id: key, html: leafMarkup(key, "v1") })));
+  prev.settled_items = ["c", "d"].map(id => ({ id, class: "policy", status: "answered" }));
+  assert.equal(boardJson.appliedItemsChanged(undefined, undefined), false);
+  assert.equal(boardJson.appliedItemsChanged(undefined, prev), true);
+  assert.equal(boardJson.appliedItemsChanged(prev, structuredClone(prev)), false);
+  const changes: Array<(topic: TopicProjection) => void> = [
+    t => t.items_order.reverse(), t => t.items_order.pop(), t => delete t.items.a,
+    t => t.items.a!.node = "new", t => t.items.a!.class = "check",
+    t => t.items.a!.status = "assumed", t => t.items.a!.entry = "e1",
+    t => t.settled_items.reverse(), t => t.settled_items.pop(),
+    t => t.settled_items[0]!.node = "old", t => t.settled_items[0]!.class = "check",
+    t => t.settled_items[0]!.status = "assumed",
+  ];
+  for (const change of changes) {
+    const next = structuredClone(prev);
+    change(next);
+    assert.equal(boardJson.appliedItemsChanged(prev, next), true, String(change));
+    assert.equal(boardJson.historyOrderChanged(prev, next), false);
+  }
+});
+
+test("omitted held matches false for both patch protection and form binding", () => {
+  const { prev, section, dict } = boardFixture([{ key: "a", id: "a", html: leafMarkup("a", "v1") }]);
+  for (const held of [false, true]) {
+    const next = structuredClone(prev);
+    next.items.a!.held = held;
+    assert.equal(boardJson.appliedItemsChanged(prev, next), held);
+    const result = patchTopicDOM(section.dom, prev, next, dict, { isProtected: () => true, wsT: key => key });
+    assert.equal(result.status, held ? "deferred" : "patched");
+    assert.deepEqual(result.deferred, held ? ["a"] : []);
+    assert.equal(boardJson.appliedItemsChanged(prev, result.appliedProjection!), false);
+  }
+});
+
+test("unchanged projections perform zero mutations and keep node identity", () => {
+  const f = boardFixture([
+    { key: "a", id: "item-a", html: leafMarkup("item-a", "v1") },
+    { key: "b", id: "item-b", html: leafMarkup("item-b", "v1") },
+  ]);
+  const before = f.host.children.slice(), aRoot = f.byKey.get("a")!, bRoot = f.byKey.get("b")!;
+  const same = structuredClone(f.prev);
+  const res = patchTopicDOM(f.section.dom, f.prev, same, f.dict, {
+    isProtected: () => true, wsT: (k: string) => k,
+  });
+  assert.equal(res.status, "patched");
+  assert.equal(res.mutations, 0);
+  assert.deepEqual(res.deferred, []);
+  assert.deepEqual(res.conflicts, []);
+  assert.equal(f.host.children[0], aRoot);
+  assert.equal(f.host.children[1], bRoot);
+  assert.deepEqual(f.host.children, before);
+  assert.equal(f.section.dom.getAttribute("data-th"), f.prev.th);
+});
+
+// Drive real keyed admission and legacy staging. Only the host placement and
+// region/frame queues are synchronous test doubles, drained at causal barriers.
+function retainedDraftFixture() {
+  const f = boardFixture(["1", "2"].map(id => ({
+    key: "item-" + id, id: "item-" + id, html: leafMarkup("item-" + id, "v1"),
+  })));
+  const { doc, section, prev, dict } = f;
+  const card = f.byKey.get("item-1")!, sibling = f.byKey.get("item-2")!;
+  card.setAttribute("data-id", "1");
+  const field = card.querySelector("textarea")!;
+  setDraft(field, "local");
+  const choice = doc.createElement("button");
+  choice.className = "opt";
+  choice.setAttribute("data-opt", "yes");
+  choice.setAttribute("aria-pressed", "true");
+  card.appendChild(choice);
+  const check = doc.createElement("input");
+  Object.assign(check, { type: "checkbox", defaultChecked: false, checked: true });
+  card.appendChild(check);
+  const saved = { key: "item:1", topic: "alpha", text: "note", updatedAt: 1 };
+  const notes = new Map([[saved.key, saved]]);
+  const copied: string[] = [];
+  let write = Promise.resolve();
+  const selection = setSelection(doc, sibling);
+  selection.collapse();
+  Object.assign(doc.doc.defaultView!, {
+    navigator: { clipboard: { writeText(text: string) { copied.push(text); return write; } } },
+  });
+  Object.assign(doc, { getElementById: (id: string) => doc.querySelector(`[id="${id}"]`) });
+  const noop = () => {};
+  const queued: Array<() => void> = [], reset: Array<() => void> = [];
+  const ctx: vm.Context = vm.createContext({
+    doc, framed: false, deferred: null, boardDragHeld: null,
+    onSessionReset: (fn: () => void) => reset.push(fn),
+    wsT: (key: string) => key, pageHidden: () => false, boardBoxes: () => [doc.body],
+    inBoard: (el: TestElement) => doc.body.contains(el), region: () => doc.body,
+    anchorNode: () => doc.body.firstElementChild, anchorVisibleCards: () => [section],
+    q: (sel: string, root: TestElement) => root.querySelectorAll(sel.replace("input:not(:disabled)", "input")),
+    frag(html: string) { const el = doc.createElement("div"); el.innerHTML = html; return el; },
+    WsBoardNotes: { get: notes.get.bind(notes), delete: notes.delete.bind(notes), entries: () => [...notes.values()] },
+    WsBoardSelection: { frameIn: () => false, activeIn: selectionIn },
+    BoardScroll: { beginUpdate: () => ({ gen: 1 }), generation: () => 1, commitUpdate: noop },
+    syncBoardNote: noop, indexFrames: noop, bindCapsuleNotes: noop, applySent: noop, syncChips: noop,
+    requestAnimationFrame: (fn: () => void) => queued.push(fn),
+    queueRegionApply: (ev: { hash: string; html: unknown }) => queued.push(() => ctx.swap("board", ev.hash, ev.html)),
+    swap(_region: string, hash: string, html: unknown) {
+      const apply = ctx.boardJsonPrepare(hash, html);
+      if (apply) return apply();
+      const before = ctx.boardRendered;
+      ctx.boardLatest = { hash, html };
+      const staged = ctx.boardStageInput(html);
+      const [next] = ctx.boardNodes(staged, { "t:alpha": doc.body.firstElementChild });
+      if (next !== doc.body.firstElementChild) {
+        section.dom.remove();
+        section.isConnected = false;
+        if (next) doc.body.appendChild(next);
+      }
+      ctx.boardRecordPending();
+      ctx.boardPendingBadge();
+      ctx.boardJsonApplied(html, before);
+    },
+  });
+  ctx.window = ctx;
+  const asset = (name: string) => readFileSync(new URL("../../../internal/wsdashboard/assets/dashboard-board" + name + ".js", import.meta.url), "utf8");
+  const board = asset("");
+  vm.runInContext(board.slice(board.indexOf("  var boardSeen ="), board.indexOf("  // boardSeed takes")) +
+    board.slice(board.indexOf("  function boardNodes(")) + asset("-staging") + asset("-json"), ctx);
+  ctx.boardJsonModule = boardJson;
+  ctx.boardJsonComposition = createCompositionTracker(doc.doc);
+  ctx.boardJsonCreate();
+  const ctrl = ctx.boardJsonCtrl as boardJson.BoardJsonController;
+  putFragment(dict, "root", '<section class="topic" data-topic="alpha"><wb-children></wb-children></section>');
+  putFragment(dict, "shell", "");
+  function snapshot(rev: string, alpha?: TopicProjection): boardJson.BoardJsonSnapshot {
+    return { rev, topic_order: alpha ? ["alpha"] : [], topics: alpha ? { alpha } : {},
+      content_dict: Object.fromEntries(dict),
+      board_shell: { ref: "shell", mermaid: false, math: false, count_policy: 0, count_acks: 0, lazy_history: true } };
+  }
+  function receive(event: boardJson.BoardJsonSnapshot | boardJson.BoardJsonDelta) {
+    const input = ctx.boardJsonReceive(event, "topics" in event);
+    assert.ok(input);
+    ctx.swap("board", input.rev, input);
+  }
+  ctx.boardSeen["t:alpha"] = prev.th;
+  receive(snapshot("initial", prev));
+  const changed = structuredClone(prev);
+  changed.th = "0000000000000002";
+  changed.nodes["item-1"]!.ref = "changed";
+  putFragment(dict, "changed", leafMarkup("item-1", "v2"));
+  receive({ base_rev: "initial", rev: "changed", topic_upserts: { alpha: changed }, content_dict: Object.fromEntries(dict) });
+  const bar = conflictBars(card)[0]!;
+  assert.ok(bar);
+  function stage(kind: string) {
+    if (kind === "delta") {
+      receive({ base_rev: "changed", rev: "removed", topic_order: [], topic_removes: ["alpha"] });
+    } else if (kind === "snapshot") {
+      receive(snapshot("removed"));
+    } else if (kind === "fallback") {
+      const latest = structuredClone(changed);
+      latest.th = "0000000000000003";
+      latest.nodes["item-1"]!.ref = "latest";
+      putFragment(dict, "latest", leafMarkup("item-1", "v3"));
+      f.host.className = "unexpected";
+      receive(snapshot("replacement", latest));
+      assert.equal(ctx.boardJsonStats.fallback, 1);
+    } else {
+      ctx.boardJsonDowngrade();
+      ctx.swap("board", "legacy", { order: [], topics: {}, hashes: {}, before: [], after: [] });
+    }
+    assert.equal(ctrl.stats().appliedCount, 0);
+    assert.deepEqual(Object.keys(ctrl.retryDeferred()), []);
+    assert.equal(ctx.boardApplyPending(), false, "explicit apply preserves held draft");
+    assert.equal(ctx.boardPending.alpha, "edit");
+    assert.equal(doc.body.firstElementChild, section);
+    assert.equal(conflictBars(card)[0], bar);
+  }
+  function click(action: string) { bar.querySelector(".wb-csr-conflict-" + action)!.emit("click"); }
+  function drain() { for (const fn of queued.splice(0)) fn(); assert.equal(queued.length, 0); }
+  function startCopy() {
+    let resolve!: () => void;
+    write = new Promise<void>(done => { resolve = done; });
+    click("copy");
+    return async () => { resolve(); await write; await Promise.resolve(); };
+  }
+  return { ctx, ctrl, doc, field, card, sibling, saved, notes, copied, section, bar, stage, click, drain, startCopy,
+    reset: () => reset.forEach(fn => fn()), snapshot, changed };
+}
+
+for (const kind of ["delta", "snapshot", "fallback", "downgrade"]) {
+  for (const action of ["copy", "dismiss"]) {
+    test(`retained draft resolves via ${action} after ${kind}`, async () => {
+      const f = retainedDraftFixture();
+      f.stage(kind);
+      if (action === "copy") {
+        const finish = f.startCopy();
+        assert.deepEqual(f.copied, ["yes\nlocal\nok\nnote"]);
+        assert.equal(f.notes.size, 1);
+        assert.equal(f.ctx.boardPending.alpha, "edit");
+        await finish();
+      } else {
+        f.click("dismiss");
+        assert.deepEqual(f.copied, []);
+      }
+      assert.equal(f.notes.size, 0);
+      assert.equal(localDraftText(f.card.dom), null);
+      assert.equal(conflictBars(f.card).length, 0);
+      f.drain();
+      assert.deepEqual(Object.keys(f.ctx.boardPending), []);
+      assert.equal(f.ctx.wbPill.pending, 0);
+      assert.equal(f.section.isConnected, false);
+      const active = f.doc.querySelectorAll('[id="item-1"]');
+      assert.equal(active.length, kind === "fallback" ? 1 : 0);
+      if (kind === "fallback") assert.equal(active[0]!.getAttribute("data-rev"), "v3");
+    });
+  }
+}
+
+test("retained draft release preserves sibling controls, selection and IME until their own release", () => {
+  const f = retainedDraftFixture();
+  f.stage("delta");
+  const other = f.sibling.querySelector("textarea")!;
+  setDraft(other, "keep");
+  const selection = setSelection(f.doc, f.sibling);
+  f.doc.emit("compositionstart", { target: other });
+  f.ctx.virtualComposing = new WeakRef(other);
+  f.click("dismiss");
+  f.drain();
+  assert.equal(f.ctx.boardPending.alpha, "selection");
+  assert.equal(fieldValue(other), "keep");
+  assert.equal(f.doc.body.firstElementChild, f.section);
+  assert.equal(f.ctx.boardJsonComposition.isComposing(f.sibling), true);
+  selection.collapse();
+  assert.equal(f.ctx.boardApplyPending(), false);
+  assert.equal(f.ctx.boardPending.alpha, "edit");
+  setDraft(other, "");
+  assert.equal(f.ctx.boardApplyPending(), false);
+  f.ctx.virtualComposing = null;
+  f.doc.emit("compositionend", { target: other });
+  f.drain();
+  assert.equal(f.ctx.wbPill.pending, 0);
+  assert.equal(f.doc.body.children.length, 0);
+});
+
+test("retained draft rejects changed or stale clipboard owners", async () => {
+  for (const reason of ["text", "revision", "composition", "selection", "detached", "session", "reused", "downgrade"]) {
+    const f = retainedDraftFixture();
+    f.stage("snapshot");
+    const finish = f.startCopy();
+    assert.equal(f.copied.length, 1);
+    if (reason === "text") setDraft(f.field, "new draft");
+    if (reason === "revision") f.saved.updatedAt++;
+    if (reason === "composition") f.doc.emit("compositionstart", { target: f.field });
+    if (reason === "selection") setSelection(f.doc, f.card);
+    if (reason === "detached") f.section.dom.remove();
+    if (reason === "session") f.reset();
+    if (reason === "reused") {
+      assert.ok(f.ctrl.applySnapshot(f.snapshot("new", f.changed)).ok);
+      const replacement = parseRoot(f.doc, f.ctrl.assembleTopic("alpha")!);
+      f.doc.body.insertBefore(replacement, f.section);
+      assert.ok(f.ctrl.adopt(replacement.dom));
+    }
+    if (reason === "downgrade") f.ctx.boardJsonDowngrade();
+    await finish();
+    if (["detached", "session", "reused", "composition", "selection"].includes(reason)) f.click("dismiss");
+    assert.equal(f.notes.size, 1, reason);
+    assert.equal(conflictBars(f.card)[0], f.bar, reason);
+    assert.equal(fieldValue(f.field), reason === "text" ? "new draft" : "local", reason);
+  }
+});
+
+// Use the classic adapter's real receive/prepare/write boundary and counters.
+// The card placement stub records planned slots. Chromium exercises actual moves.
+function transitionFixture() {
+  const { makeTopic, appendHistory, loadVirtualWorld } = createRequire(import.meta.url)(
+    "../../../internal/wsdashboard/testdata/board-virtualize-harness.cjs",
+  );
+  function panel(id: string, current: boolean) {
+    return `<article id="${id}" data-entry="${id}" data-panel="p1"><details class="entry-panel" ${current ? 'id="p1"' : ""}><summary data-version="${id}"></summary></details></article>`;
+  }
+  const { section, prev, doc, dict } = boardFixture([{ key: "e1", id: "e1", html: panel("e1", true) }]);
+  prev.items = {};
+  prev.items_order = [];
+  prev.entries_order = ["e1"];
+  prev.entries.e1 = prev.entries.p1 = { node: "e1", kind: "panel", panel: "p1", current: true };
+  putFragment(dict, "root", '<section class="topic" data-topic="alpha"><wb-children></wb-children></section>');
+  putFragment(dict, "shell", "");
+  const beta = makeTopic("beta", { rev: prev.th, detailOpen: true });
+  beta.ownerDocument = doc;
+  const head = beta.firstElementChild;
+  head.ownerDocument = doc;
+  head.replaceChildren = (...nodes: TestElement[]) => {
+    for (const child of head.children) head.removeChild(child);
+    for (const child of nodes) head.appendChild(child);
+  };
+  const { host } = appendHistory(beta, 3);
+  host._wbRangeSettled = "1\nsession\nboard\n" + prev.th;
+  const other: TopicProjection = {
+    ...prev, name: "beta", label: "beta", entries: {}, entries_order: [],
+    nodes: {
+      topic: { kind: "topic", ref: "beta", match: "section.topic", children: ["head", "body", "history"] },
+      head: { kind: "head", ref: "head", match: ".tophead" },
+      body: { kind: "doc", ref: "body", match: ".tdoc" },
+      history: { kind: "stream", ref: "history", match: ".wb-history" },
+    },
+  };
+  putFragment(dict, "beta", '<section class="topic" data-topic="beta"><wb-children></wb-children></section>');
+  putFragment(dict, "head", head.outerHTML);
+  putFragment(dict, "body", beta.children[1].outerHTML);
+  putFragment(dict, "history", host.outerHTML);
+  const { ctx, board } = loadVirtualWorld([section, beta]);
+  const placements: Node[][] = [], swaps: string[] = [];
+  const commits: number[] = [];
+  const commit = ctx.BoardScroll.commitUpdate;
+  ctx.BoardScroll.commitUpdate = (token: { reason: string; arrivals?: number }) => {
+    if (token.reason === "board") commits.push(token.arrivals ?? 0);
+    commit(token);
+  };
+  const noop = () => {};
+  Object.assign(ctx, {
+    boardLatest: null, boardRendered: null, boardSeen: {}, boardHome: noop, boardApplyPending: noop,
+    onSessionReset: noop, wsT: (key: string) => key, math: noop, bindCapsuleNotes: noop, syncChips: noop,
+    boardAdmitUserCloses: noop, boardRecordPending: noop, boardPendingBadge: noop, boardHoldIndicators: noop,
+    boardApplied: noop, boardPendingNames: () => Object.keys(ctx.boardPending), pageHidden: () => false,
+    anchorRelayout: noop, anchorNode: (key: string) => key === "t:alpha" ? section : beta,
+    q: (sel: string, root: Element) => root.querySelectorAll(sel),
+    swap: (_region: string, hash: string) => swaps.push(hash),
+    queueRegionApply: ({ hash, html }: { hash: string; html: unknown }) => ctx.boardJsonPrepare(hash, html)(),
+  });
+  ctx.doc.addEventListener = noop;
+  ctx.wbHistory.capture = () => [{ loaded: ["e1"], pending: [], rows: ["e1", "e2", "e3"] }];
+  board.moveBefore = board.insertBefore;
+  Object.assign(ctx.WsCards, {
+    toolbar: () => null, docked: () => [], weave: (nodes: Node[]) => nodes,
+    settle: (_board: Element, nodes: Node[]) => placements.push(nodes),
+  });
+  vm.runInContext(readFileSync(new URL("../../../internal/wsdashboard/assets/dashboard-board-json.js", import.meta.url), "utf8"), ctx);
+  ctx.boardJsonModule = boardJson;
+  ctx.boardJsonComposition = boardJson.createCompositionTracker();
+  ctx.boardJsonCreate();
+  const ctrl = ctx.boardJsonCtrl as boardJson.BoardJsonController;
+  const initial = ctx.boardJsonReceive({
+    rev: "bj1:r1", topic_order: ["alpha", "beta"], topics: { alpha: prev, beta: other },
+    board_shell: { ref: "shell", mermaid: false, math: false, count_policy: 0, count_acks: 0, lazy_history: true },
+    content_dict: Object.fromEntries(dict),
+  } satisfies boardJson.BoardJsonSnapshot, true);
+  assert.ok(initial);
+  ctx.boardJsonPrepare(initial.rev, initial)();
+
+  function version() {
+    const next = structuredClone(prev);
+    next.th = "0000000000000002";
+    next.entries_order = ["e1", "e2", "e3"];
+    next.entries.e1 = { node: "e1", kind: "panel", panel: "p1", historical: true };
+    next.entries.e2 = next.entries.p1 = { node: "e2", kind: "panel", panel: "p1", current: true };
+    next.entries.e3 = { node: "e3", kind: "log" };
+    next.nodes.live!.children = next.entries_order;
+    next.nodes.e1!.ref = "historical";
+    next.nodes.e2 = { kind: "entry", ref: "current", match: "#e2" };
+    next.nodes.e3 = { kind: "entry", ref: "log", match: "#e3" };
+    putFragment(dict, "historical", panel("e1", false));
+    putFragment(dict, "current", panel("e2", true));
+    putFragment(dict, "log", '<article id="e3" data-entry="e3">safe</article>');
+    return next;
+  }
+  function header() {
+    const next = structuredClone(other);
+    next.th = "0000000000000003";
+    next.nodes.head!.ref = "new-head";
+    putFragment(dict, "new-head", '<div class="tophead" data-rev="v2"><span class="updated"></span></div>');
+    return next;
+  }
+  function receive(changes: Partial<boardJson.BoardJsonDelta>) {
+    const delta = { base_rev: ctrl.rev()!, rev: "bj1:r" + (ctx.boardJsonStats.deltas + 2),
+      content_dict: Object.fromEntries(dict), ...changes };
+    const input = ctx.boardJsonReceive(delta, false);
+    assert.ok(input);
+    return { input, delta, write: ctx.boardJsonPrepare(input.rev, input) };
+  }
+  return { ctrl, ctx, stats: ctx.boardJsonStats, initial, placements, swaps, commits, receive, version, header, section, beta, head, host, doc };
+}
+
+test("canonical arrivals omit system folds, historical panels and aliases and count paired replies once", () => {
+  const { initial, version } = transitionFixture();
+  const previous: TopicProjection = initial.projections.alpha;
+  const next = version();
+  next.entries_order.push("fold", "old");
+  next.entries.fold = { node: "fold", kind: "system" };
+  next.entries.old = { node: "old", kind: "panel", historical: true };
+  next.entries.p1!.parent = "e2";
+  next.entries.e4 = { node: "e2", kind: "reply", parent: "e2" };
+  next.pairings = { e4: { reply: "e4", panel: "p1", panel_entry: "e2", anchor: "e4" } };
+  assert.deepEqual(boardJson.boardUpdateFacts(previous, next), { layout: true, arrivals: ["e2", "e3", "e4"] });
+  const standalone = structuredClone(next);
+  standalone.th = "0000000000000003";
+  standalone.entries_order.push("e4");
+  standalone.entries.e4 = { node: "e4", kind: "reply" };
+  assert.deepEqual(boardJson.boardUpdateFacts(previous, standalone).arrivals, ["e2", "e3", "e4"]);
+  assert.deepEqual(boardJson.boardUpdateFacts(next, standalone), { layout: true, arrivals: [] });
+  const rewritten = structuredClone(next);
+  rewritten.th = "0000000000000004";
+  rewritten.nodes.e3!.slots = ["new-body"];
+  assert.deepEqual(boardJson.boardUpdateFacts(next, rewritten), { layout: true, arrivals: [] });
+});
+
+test("adapter retires stale, disposed and duplicate writes without losing dirty arrivals", () => {
+  const { ctx, initial, version, receive, commits, header } = transitionFixture();
+  const alpha = version();
+  const stale = receive({ topic_upserts: { alpha } });
+  const current = receive({ topic_upserts: { beta: header() } });
+  assert.equal(ctx.boardLatest.html.projections.alpha, initial.projections.alpha);
+  assert.equal(current.input.projections.alpha, alpha);
+  assert.deepEqual([...ctx.boardJsonDirty], ["alpha", "beta"]);
+  stale.write();
+  current.write.dispose();
+  current.write();
+  assert.deepEqual(commits, [0, 0]);
+  assert.equal(ctx.BoardScroll.keeping(), null);
+  const retry = ctx.boardJsonPrepare(current.input.rev, current.input);
+  retry();
+  retry();
+  retry.dispose();
+  assert.equal(ctx.boardLatest.html, current.input);
+  assert.equal(ctx.boardJsonDirty.size, 0);
+  assert.deepEqual(commits, [0, 0, 2]);
+  assert.equal(ctx.BoardScroll.keeping(), null);
+});
+
+test("adapter patches a panel version and historical alias without legacy replacement", () => {
+  const { section, stats, receive, version, ctrl, swaps } = transitionFixture();
+  const shell = elementById(section, "p1");
+  const next = version();
+  receive({ topic_upserts: { alpha: next } }).write();
+  assert.deepEqual([stats.slow, stats.slowReasons.panelVersion, stats.fallback, swaps.length], [0, 0, 0, 0]);
+  assert.deepEqual([stats.patched, stats.inserted, stats.mutations], [1, 3, 4]);
+  assert.equal(elementById(section, "p1"), shell);
+  assert.equal(shell.parentNode?.id, "e2");
+  assert.equal(shell.firstElementChild?.getAttribute("data-version"), "e2");
+  assert.equal(elementById(section, "e1").querySelector("#p1"), null);
+  assert.equal(ctrl.applied("alpha"), ctrl.topic("alpha"));
+  assert.equal(section.getAttribute("data-th"), next.th);
+});
+
+test("adapter applies the last permutation once despite stale writes, duplicates and a revision-only tail", () => {
+  const { ctx, ctrl, stats, receive, section, beta, placements, swaps } = transitionFixture();
+  const order = receive({ topic_order: ["beta", "alpha"] });
+  const tail = receive({});
+  order.write();
+  assert.equal(placements.length, 0);
+  tail.write();
+  assert.deepEqual([stats.slow, stats.slowReasons.order, stats.fallback, swaps.length], [0, 0, 0, 0]);
+  assert.equal(stats.slowReasons.coalesced, 1);
+  assert.equal(placements.length, 1);
+  assert.equal(placements[0]![0], beta);
+  assert.equal(placements[0]![1], section.dom);
+  assert.equal(ctx.boardRendered, tail.input);
+  for (const replay of [tail.delta, order.delta]) assert.equal(ctx.boardJsonReceive(replay, false), null);
+  assert.equal(ctrl.rev(), tail.input.rev);
+  assert.deepEqual(ctrl.order(), ["beta", "alpha"]);
+  assert.deepEqual([stats.deltas, stats.mutations, stats.patched, placements.length], [2, 0, 0, 1]);
+});
+
+test("adapter advances a collapsed header and restores the exact loaded range without a fetch", () => {
+  const { ctx, ctrl, stats, beta, head, host, receive, header, swaps } = transitionFixture();
+  const released: Element[] = [];
+  ctx.wbHistory.releasePending = (child: Element) => released.push(child);
+  ctx.boardStubWant = () => assert.fail("cached body requested again");
+  assert.equal(ctx.virtualCollapse(beta), true);
+  assert.ok(released.includes(host));
+  assert.equal(host.parentNode, null);
+  const cached = ctx.boardBodyCache.get("beta"), next = header();
+  const { input, write } = receive({ topic_upserts: { beta: next } });
+  write();
+  assert.deepEqual([stats.slow, stats.slowReasons.virtual, stats.fallback, swaps.length], [0, 0, 0, 0]);
+  assert.deepEqual([stats.patched, stats.mutations, stats.inserted], [1, 1, 0]);
+  assert.equal(ctx.boardRendered, input);
+  assert.equal(ctx.boardSeen["t:beta"], next.th);
+  assert.equal(ctx.boardRendered.projections.beta, ctrl.topic("beta"));
+  assert.equal(ctrl.applied("beta"), undefined);
+  assert.equal(beta.firstElementChild, head);
+  assert.equal(beta.children.length, 1);
+  assert.ok(head.querySelector(".updated"));
+  assert.equal(ctx.boardBodyCache.get("beta").segments, cached.segments);
+  assert.equal(ctx.virtualHydrate(beta), true);
+  const restored = beta.querySelector(".wb-history");
+  assert.notEqual(restored, host);
+  assert.equal(restored._wbRangeSettled, "1\nsession\nboard\n" + next.th);
+  assert.deepEqual(restored.querySelectorAll(".timeline-row").map((el: Element) => el.getAttribute("data-row")), ["e1", "e2", "e3"]);
+  assert.equal(beta.querySelector("details").open, true);
+  assert.equal(ctrl.applied("beta"), ctrl.topic("beta"));
+  assert.equal(ctx.boardBodyCache.has("beta"), false);
+  assert.equal(ctx.virtualStore.has("beta"), false);
+});
+
+test("held panel keeps its alias while the log and virtual header advance, then retries once", () => {
+  const { ctx, ctrl, stats, receive, version, header, section, beta, doc, initial, swaps, commits } = transitionFixture();
+  assert.equal(ctx.virtualCollapse(beta), true);
+  const shell = elementById(section, "p1");
+  const selection = setSelection(doc, shell);
+  const next = version(), other = header();
+  const { input, write } = receive({ topic_upserts: { alpha: next, beta: other } });
+  write();
+  const safe = elementById(section, "e3");
+  assert.equal(safe.textContent, "safe");
+  assert.equal(shell.parentNode?.id, "e1");
+  assert.equal(section.querySelector("#e2"), null);
+  assert.deepEqual(Object.keys(ctx.boardPending), ["alpha"]);
+  assert.equal(ctx.boardRendered.projections.alpha, ctrl.applied("alpha"));
+  assert.equal(ctx.boardRendered.projections.alpha.entries.p1.node, "e1");
+  assert.equal(input.projections.alpha.entries.p1.node, "e2");
+  assert.equal(ctx.boardLatest.html.projections.alpha, input.projections.alpha);
+  assert.deepEqual(commits, [2]);
+  assert.equal(ctx.boardRendered.hashes.alpha, initial.hashes.alpha);
+  assert.equal(ctx.boardRendered.hashes.beta, other.th);
+  assert.deepEqual([stats.deferred, stats.mutations], [1, 2]);
+  selection.collapse();
+  ctx.boardJsonRetry();
+  ctx.boardJsonRetry();
+  assert.equal(ctx.boardRendered, input);
+  assert.equal(shell.parentNode?.id, "e2");
+  assert.equal(elementById(section, "e3"), safe);
+  assert.equal(ctrl.applied("alpha"), ctrl.topic("alpha"));
+  assert.deepEqual(Object.keys(ctx.boardPending), []);
+  assert.deepEqual(commits, [2], "releasing a held leaf never replays arrivals");
+  assert.deepEqual([stats.retries, stats.mutations, stats.slow, stats.fallback, swaps.length], [1, 5, 0, 0, 0]);
+});
+
+test("adapter rejects ambiguous panel identity before touching the live article or its safe sibling", () => {
+  const { section, stats, receive, version, ctrl, swaps, ctx, initial } = transitionFixture();
+  const shell = elementById(section, "p1");
+  shell.id = "wrong-panel";
+  const before = section.dom.outerHTML;
+  const { input, write } = receive({ topic_upserts: { alpha: version() } });
+  write();
+  assert.deepEqual([stats.slow, stats.slowReasons.panelVersion, stats.fallback, stats.mutations], [1, 1, 1, 0]);
+  assert.deepEqual(swaps, [input.rev]);
+  assert.equal(section.dom.outerHTML, before);
+  assert.equal(ctx.boardRendered.hashes.alpha, initial.hashes.alpha);
+  assert.equal(ctx.boardRendered.projections.alpha, ctrl.applied("alpha"));
+  assert.notEqual(ctx.boardRendered.hashes.alpha, ctrl.topic("alpha")!.th);
+});
+
+test("a protected virtual head retries against its displayed revision and refuses changed body bytes", () => {
+  const { ctx, ctrl, doc, beta, head, header, receive, stats, initial, swaps } = transitionFixture();
+  assert.equal(ctx.virtualCollapse(beta), true);
+  const selection = setSelection(doc, head);
+  const next = header();
+  const { input, write } = receive({ topic_upserts: { beta: next } });
+  write();
+  assert.equal(ctx.boardRendered.projections.beta, initial.projections.beta);
+  assert.equal(ctx.boardRendered.hashes.beta, initial.hashes.beta);
+  assert.equal(ctrl.topic("beta")!.th, next.th);
+  assert.equal(stats.mutations, 0);
+  selection.collapse();
+  ctx.boardJsonRetry();
+  assert.equal(ctx.boardRendered, input);
+  assert.equal(beta.getAttribute("data-th"), next.th);
+  assert.deepEqual([stats.deferred, stats.retries, stats.mutations, stats.slow], [1, 1, 1, 0]);
+  const changed = structuredClone(next);
+  changed.th = "0000000000000004";
+  changed.nodes.body!.ref = "replacement";
+  const fault = receive({ topic_upserts: { beta: changed },
+    content_dict: { replacement: { hash: "replacement", kind: "node", html: '<div class="tdoc">new</div>' } } });
+  fault.write();
+  assert.deepEqual(swaps, [fault.input.rev]);
+  assert.deepEqual([stats.slowReasons.virtual, stats.mutations], [1, 1]);
+  assert.equal(ctx.boardRendered.projections.beta, input.projections.beta);
+  assert.equal(ctx.boardBodyCache.get("beta").revision, next.th);
+});
+
+test("motion offers only modified live leaves and stops collecting after a second edit", () => {
+  const { version } = transitionFixture();
+  const before = version();
+  before.nodes.a = { kind: "card", match: "#item-2", ref: "policy" };
+  before.nodes.b = { kind: "card", match: "#check-3", ref: "check" };
+  const after = structuredClone(before);
+  after.th = "0000000000000003";
+  function offers() {
+    const edits: string[][] = [];
+    const facts = boardJson.boardUpdateFacts(before, after, (key, id) => edits.push([key, id]));
+    assert.deepEqual(facts, boardJson.boardUpdateFacts(before, after));
+    return edits;
+  }
+  after.nodes.e1!.ref = "older";
+  after.entries.e2!.current = false;
+  after.nodes.e2!.ref = "badge";
+  after.nodes.extra = { kind: "card", match: "#item-4", ref: "new" };
+  assert.deepEqual(offers(), []);
+  after.nodes.b!.ref = "revised-check";
+  assert.deepEqual(offers(), [["b", "check-3"]]);
+  after.nodes.a!.ref = "revised-policy";
+  assert.deepEqual(offers(), [["a", "item-2"], ["b", "check-3"]]);
+  after.nodes.e3!.slots = ["revised-log"];
+  assert.deepEqual(offers(), [["e3", "e3"], ["a", "item-2"]]);
+  after.entries.e4 = { node: "e2", kind: "reply", parent: "e2" };
+  after.pairings.e4 = { reply: "e4", panel: "p1", panel_entry: "e2", anchor: "e4" };
+  assert.deepEqual(offers(), [], "a paired arrival takes priority over edits");
+});
+
+test("a burst retires its first observer and a missed intersection cannot replay on scroll", () => {
+  const { ctx, initial, section, beta } = transitionFixture();
+  const row = section.querySelector("article")!;
+  row.className = "wb-entry";
+  const deliveries: Array<(rows: Partial<IntersectionObserverEntry>[]) => void> = [];
+  let disconnected = 0, now = 0;
+  Object.assign(ctx, {
+    Date: { now: () => now },
+    addEventListener() {}, removeEventListener() {},
+    IntersectionObserver: class {
+      constructor(callback: typeof deliveries[number]) { deliveries.push(callback); }
+      observe(target: Element) { assert.equal(target, row); }
+      disconnect() { disconnected++; }
+    },
+  });
+  ctx.doc.getElementById = () => row;
+  Object.defineProperty(row, "isConnected", { value: true });
+  Object.assign(row, { animate() { assert.fail("stale animation"); } });
+  function offer() {
+    const previous = ctx.boardLatest.html;
+    const next = { ...initial, snapshot: false };
+    ctx.boardMotionDelta(previous, next);
+    ctx.boardLatest = { html: next };
+    ctx.boardJsonInput = next;
+    ctx.boardMotionPlay({ arrivals: 1, motion: { section, kind: "entry", id: row.id } }, next);
+  }
+  offer();
+  assert.equal(deliveries.length, 1);
+  ctx.wbLatestLog.cancel(beta);
+  assert.equal(disconnected, 0, "unrelated eviction preserves pending motion");
+  now += 100;
+  offer();
+  assert.equal(ctx.boardMotionActive, null);
+  assert.equal(disconnected, 1);
+  assert.equal(deliveries.length, 1);
+  now += 201;
+  offer();
+  assert.equal(deliveries.length, 2);
+  const visible = [{ isIntersecting: true, intersectionRatio: 1 }];
+  deliveries[0]!(visible);
+  assert.equal(ctx.boardMotionActive.node, row);
+  deliveries[1]!([{ isIntersecting: false, intersectionRatio: 0 }]);
+  deliveries[1]!(visible);
+  assert.equal(disconnected, 2);
+  assert.equal(ctx.boardMotionActive, null);
+  assert.equal(row.hasAttribute("data-wb-motion"), false);
 });
