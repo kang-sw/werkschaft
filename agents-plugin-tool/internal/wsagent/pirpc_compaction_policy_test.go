@@ -243,34 +243,6 @@ func TestPiRPCCompactionPolicyTimeoutReadback(t *testing.T) {
 	}
 }
 
-func (f *piHostedFixture) simulateReattach(t *testing.T) {
-	t.Helper()
-	f.c.doT(t, func(failf func(string, ...any)) {
-		s := &f.proc.policy
-		s.managed.Store(false)
-		s.legacy = false
-		s.checked = false
-		s.gen, s.target = 0, false
-		s.pending, s.probeGen = "", 0
-		s.timer = nil
-	})
-}
-
-func (f *piHostedFixture) gateReattachProbes(t *testing.T) {
-	t.Helper()
-	prev := f.holders.onInput
-	if prev == nil {
-		t.Fatal("hosted fixture has no input handler")
-	}
-	f.holders.onInput = func(holder string, data []byte, eof bool) {
-		var req struct{ ID, Type string }
-		if json.Unmarshal(data, &req) == nil && req.Type == "get_state" && pirpcIDKind(req.ID) == "reattachState" {
-			return
-		}
-		prev(holder, data, eof)
-	}
-}
-
 func (f *piHostedFixture) reattachProbeIDs() []string {
 	var ids []string
 	for _, line := range f.holders.inputs(f.holder, "get_state") {
@@ -286,10 +258,19 @@ func (f *piHostedFixture) probeReattachPolicy(t *testing.T) string {
 	t.Helper()
 	var id string
 	f.c.doT(t, func(failf func(string, ...any)) {
+		// Reset and probe in one loop step so idle policy sync cannot
+		// mistake the unconfirmed owner for native mode.
+		s := &f.proc.policy
+		s.managed.Store(false)
+		s.legacy = false
+		s.checked = false
+		s.gen, s.target = 0, false
+		s.pending, s.probeGen = "", 0
+		s.timer = nil
 		f.proc.probeCompactionPolicy("reattachState")
-		id = f.proc.policy.pending
-		if pirpcIDKind(id) != "reattachState" || f.proc.policy.timer == nil {
-			failf("reattach probe not armed: id=%q timer=%v", id, f.proc.policy.timer != nil)
+		id = s.pending
+		if pirpcIDKind(id) != "reattachState" || s.timer == nil {
+			failf("reattach probe not armed: id=%q timer=%v", id, s.timer != nil)
 		}
 	})
 	wstestutil.Wait(t, "reattach policy probe written", func() (bool, string) {
@@ -300,6 +281,9 @@ func (f *piHostedFixture) probeReattachPolicy(t *testing.T) string {
 		}
 		return false, "probe " + id + " not written"
 	})
+	if n := len(f.holders.inputs(f.holder, "ws_compaction_policy")); n != 0 {
+		t.Fatalf("unexpected policy mutations before reattach confirmation: %d", n)
+	}
 	return id
 }
 
@@ -323,8 +307,6 @@ func TestPiRPCCompactionPolicyReattachTimeoutLateReply(t *testing.T) {
 		t.Run(fmt.Sprintf("managed=%v", managed), func(t *testing.T) {
 			f := newPiHostedFixture(t, true, managed, false)
 			f.finishTurn(t)
-			f.simulateReattach(t)
-			f.gateReattachProbes(t)
 			id := f.probeReattachPolicy(t)
 			f.send(f.id, "queued during reattach timeout")
 			if n := len(f.holders.inputs(f.holder, "prompt")); n != 1 {
@@ -395,8 +377,6 @@ func TestPiRPCCompactionPolicyReattachAmbiguousHolds(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newPiHostedFixture(t, true, true, false)
 			f.finishTurn(t)
-			f.simulateReattach(t)
-			f.gateReattachProbes(t)
 			id := f.probeReattachPolicy(t)
 			f.send(f.id, "held during ambiguous reattach reply")
 			f.outPolicyReply(t, tc.line(id))
@@ -435,8 +415,6 @@ func TestPiRPCCompactionPolicyLegacyReattachConfirmation(t *testing.T) {
 	t.Run("direct", func(t *testing.T) {
 		f := newPiHostedFixture(t, true, false, false)
 		f.finishTurn(t)
-		f.simulateReattach(t)
-		f.gateReattachProbes(t)
 		id := f.probeReattachPolicy(t)
 		f.send(f.id, "queued for legacy reattach")
 		f.outPolicyReply(t, legacyReattachReply(id, true))
@@ -458,8 +436,6 @@ func TestPiRPCCompactionPolicyLegacyReattachConfirmation(t *testing.T) {
 	t.Run("retry-preserves-kind", func(t *testing.T) {
 		f := newPiHostedFixture(t, true, false, false)
 		f.finishTurn(t)
-		f.simulateReattach(t)
-		f.gateReattachProbes(t)
 		id := f.probeReattachPolicy(t)
 		f.send(f.id, "queued across legacy retry")
 		f.c.doT(t, func(failf func(string, ...any)) {

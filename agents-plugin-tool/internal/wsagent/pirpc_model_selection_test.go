@@ -83,7 +83,8 @@ func (f *piHostedFixture) input(holder string, data []byte, eof bool) {
 	reason := ""
 	switch req.Type {
 	case "get_state":
-		if pirpcIDKind(req.ID) == "policyState" {
+		switch pirpcIDKind(req.ID) {
+		case "policyState", "reattachState":
 			return
 		}
 		f.host.mu.Lock()
