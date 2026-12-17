@@ -506,7 +506,14 @@
       "registered_at": "2026-12-15T15:36:41Z"
     },
     "261216-feat-user-message-ephemeral-pre-router": {
-      "registered_at": "2026-12-16T14:55:12Z"
+      "registered_at": "2026-12-16T14:55:12Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-17T02:20:04Z"
+      }
     },
     "261216-feat-whiteboard-realtime-inplace-update-and-motion": {
       "registered_at": "2026-12-16T04:32:49Z"
