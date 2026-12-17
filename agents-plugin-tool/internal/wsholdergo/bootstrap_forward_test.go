@@ -1,13 +1,13 @@
 package wsholdergo
 
 import (
-	"bufio"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -40,62 +40,43 @@ func readForwarderIdentity(r io.Reader) (Record, error) {
 	return child, nil
 }
 
-// segmentedReader returns one configured chunk per Read so framing boundaries
-// are deterministic regardless of transport packetization.
-type segmentedReader struct {
-	chunks [][]byte
-}
-
-func (r *segmentedReader) Read(p []byte) (int, error) {
-	for len(r.chunks) > 0 && len(r.chunks[0]) == 0 {
-		r.chunks = r.chunks[1:]
-	}
-	if len(r.chunks) == 0 {
-		return 0, io.EOF
-	}
-	n := copy(p, r.chunks[0])
-	r.chunks[0] = r.chunks[0][n:]
-	return n, nil
-}
-
 // A replacement image can forward an existing generation's readiness and
 // remain alive after that generation shuts down. Its executable must not stay
 // locked after a successful launchCore return.
 func TestBootstrapJoinsReadinessForwarder(t *testing.T) {
-	for i, tc := range []struct {
-		name     string
-		coalesce bool
+	const identityJSON = `{"pid":7}`
+	for _, tc := range []struct {
+		name string
+		read io.Reader
 	}{
-		{name: "coalesced", coalesce: true},
-		{name: "split", coalesce: false},
+		{name: "coalesced", read: strings.NewReader(identityJSON + "\n\x01")},
+		{name: "split", read: io.MultiReader(strings.NewReader(identityJSON), strings.NewReader("\n"), strings.NewReader("\x01"))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			testBootstrapJoinsReadinessForwarder(t, i, tc.coalesce)
+			got, err := readForwarderIdentity(tc.read)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.PID != 7 {
+				t.Fatalf("decoded identity PID = %d, want 7", got.PID)
+			}
 		})
 	}
 	t.Run("rejects_invalid_marker", func(t *testing.T) {
-		base, err := json.Marshal(recordFixture(t))
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, tc := range []struct {
-			name    string
-			payload []byte
-		}{
-			{name: "wrong_marker", payload: append(append(append([]byte{}, base...), '\n'), 2)},
-			{name: "wrong_newline", payload: append(append(append([]byte{}, base...), ' '), 1)},
-			{name: "truncated_marker", payload: append(append([]byte{}, base...), '\n')},
+		for _, payload := range []string{
+			identityJSON + "\n\x02",
+			identityJSON + " \x01",
+			identityJSON + "\n",
 		} {
-			t.Run(tc.name, func(t *testing.T) {
-				if _, err := readForwarderIdentity(&segmentedReader{chunks: [][]byte{tc.payload}}); err == nil {
-					t.Fatal("readForwarderIdentity accepted invalid framing")
-				}
-			})
+			if _, err := readForwarderIdentity(strings.NewReader(payload)); err == nil {
+				t.Fatal("readForwarderIdentity accepted invalid framing")
+			}
 		}
 	})
+	testBootstrapJoinsReadinessForwarder(t)
 }
 
-func testBootstrapJoinsReadinessForwarder(t *testing.T, variant int, coalesce bool) {
+func testBootstrapJoinsReadinessForwarder(t *testing.T) {
 	t.Helper()
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -124,7 +105,9 @@ func testBootstrapJoinsReadinessForwarder(t *testing.T, variant int, coalesce bo
 		cancel()
 		wstestutil.WaitSignal(t, "forwarder launch completed", done)
 	})
-	_ = listener.(*net.TCPListener).SetDeadline(wstestutil.WaitDeadline(t))
+	if err := listener.(*net.TCPListener).SetDeadline(wstestutil.WaitDeadline(t)); err != nil {
+		t.Fatal(err)
+	}
 	conn, err := listener.Accept()
 	if err != nil {
 		t.Fatal(err)
@@ -134,27 +117,10 @@ func testBootstrapJoinsReadinessForwarder(t *testing.T, variant int, coalesce bo
 		t.Fatal(err)
 	}
 	forwarded := recordFixture(t)
-	forwarded.Port += variant
 	if err := json.NewEncoder(conn).Encode(forwarded); err != nil {
 		t.Fatal(err)
 	}
-	raw := bufio.NewReader(conn)
-	line, err := raw.ReadBytes('\n')
-	if err != nil {
-		t.Fatalf("read forwarded child record: %v", err)
-	}
-	var marker [1]byte
-	if _, err := io.ReadFull(raw, marker[:]); err != nil {
-		t.Fatalf("read control EOF marker: %v", err)
-	}
-	payload := append(append([]byte{}, line...), marker[0])
-	var chunks [][]byte
-	if coalesce {
-		chunks = [][]byte{payload}
-	} else {
-		chunks = [][]byte{line[:len(line)-1], line[len(line)-1:], marker[:]}
-	}
-	child, err := readForwarderIdentity(&segmentedReader{chunks: chunks})
+	child, err := readForwarderIdentity(conn)
 	if err != nil {
 		t.Fatal(err)
 	}
