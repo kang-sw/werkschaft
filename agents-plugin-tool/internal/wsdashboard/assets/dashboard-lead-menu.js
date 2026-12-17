@@ -235,10 +235,28 @@
       if (!st || !st.process) { stop.note.textContent = wsT("js.lead.stopped"); return; }
       stop.note.textContent = canClickStop(st) ? wsT("js.lead.stop.note") : holdHintNote(wsT("js.lead.stop.note"));
     }
-    function drawArchiveNote(st) {
-      archive.note.textContent = wsT(st && st.hidden ? "js.lead.unarchive.note" : "js.lead.archive.note");
-    }
-    close.note.textContent = wsT("js.lead.close.note");
+    P.syncArchive = function () {
+      var st = state();
+      if (!st) return;
+      var target = railArchiveTarget(P.rid, st, inRow), hidden = !target.child && !!st.hidden;
+      var note = target.reason ? wsT(target.reason) : wsT(hidden ? "js.lead.unarchive.note" : "js.lead.archive.note", target.name);
+      archive.b.disabled = !!target.reason || P.busy || !st.can_control || leadGone(st) || st.id !== P.rid ||
+        target.busy || !!subagentClosing[P.rid] || leadActions.has(P.rid);
+      if (archive.b.title !== note) {
+        archive.b.setAttribute("aria-description", note);
+        archive.b.title = note;
+      }
+      archive.b.classList.toggle("archive-child", target.child);
+      if (archive.b.getAttribute("data-hidden") !== String(hidden)) {
+        archive.b.setAttribute("data-hidden", String(hidden));
+        archive.b.replaceChild(gIcon(hidden ? "archive-restore" : "archive"), archive.b.firstChild);
+        archT.textContent = wsT(hidden ? "js.lead.unarchive" : "js.lead.archive");
+        archive.b.setAttribute("aria-label", archT.textContent);
+      }
+      setText(archive.note, note);
+      setText(close.note, wsT("js.lead.close.note", target.name));
+      close.b.disabled = P.busy || !!subagentClosing[P.rid] || leadActions.has(P.rid);
+    };
     // state is the session's last read state.
     function state() { return inRow ? P.st : lead.st; }
     // bgTasks is the background task count of the last read state.
@@ -334,7 +352,7 @@
           else toast(wsT("js.hold.hint"));
           return;
         }
-        var msg = action === "hide" || action === "unhide" ? archErr(action, st, s) : leadErr(st, s);
+        var msg = leadErr(st, s);
         // A daemon without the selection route changed nothing; its support
         // is read again, and nothing is resent on the legacy route.
         var refused = (action === "settings/permission" || action === "settings/dashboard-control") && permRefused(st);
@@ -459,10 +477,11 @@
       }
     });
     archive.b.addEventListener("click", function () {
-      if (!canActOn(archive.b, function (st) { return !st.is_child; })) return;
-      var action = state().hidden ? "unhide" : "hide";
-      railPopClose(false);
-      act(action, {});
+      if (!canActOn(archive.b, function (st) { return st.id === P.rid && st.lead && !st.is_child; })) return;
+      var target = railArchiveTarget(P.rid, state(), inRow);
+      if (target.reason || target.busy || archive.b.getAttribute("data-hidden") !== String(!!state().hidden)) { P.syncArchive(); return; }
+      railPopClose(true);
+      railToggleArchive(target.dm, target.name);
     });
     close.b.addEventListener("click", function () {
       if (!canActOn(close.b)) return;
@@ -756,18 +775,10 @@
       var stale = authStale(st);
       restart.b.hidden = !broken.length && !stale;
       restart.b.disabled = P.busy;
-      archive.b.hidden = !!st.is_child;
-      archive.b.disabled = P.busy;
-      if (archive.b.getAttribute("data-hidden") !== String(!!st.hidden)) {
-        archive.b.setAttribute("data-hidden", String(!!st.hidden));
-        archive.b.replaceChild(gIcon(st.hidden ? "archive-restore" : "archive"), archive.b.firstChild);
-        archT.textContent = wsT(st.hidden ? "js.lead.unarchive" : "js.lead.archive");
-      }
-      drawArchiveNote(st);
+      P.syncArchive();
       restart.note.textContent = stale
         ? wsT(st.auth_refresh_queued ? "js.lead.restart.auth_queued" : authBusy(st) ? "js.lead.restart.auth_busy" : "js.lead.restart.auth_note")
         : broken.length ? wsT("js.lead.restart.note", broken.join(", ")) : "";
-      close.b.disabled = P.busy || !!subagentClosing[P.rid];
       err.textContent = text;
       err.hidden = !text;
     };
@@ -784,10 +795,8 @@
       extChatListSig = "";
       extChatRows = [];
       if (extChatList.children.length) extChatList.textContent = "";
-      if (inRow) {
-        P.rid = id;
-        P.st = null;
-      }
+      P.rid = inRow ? id : rid;
+      if (inRow) P.st = null;
       if (hero) hero.reset();
       P.draw();
       var redraw = function () { if (P.live(gen)) { P.draw(); railPopPlace(); } };

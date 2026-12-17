@@ -567,6 +567,8 @@
     var b = railPopBtn();
     if (!b) { railPopClose(false); return; }
     var dirty = !rp.placeClean || b !== prevBtn;
+    if (rp.kind === "row") rp.P.sess?.syncArchive();
+    if (rp.kind === "sess") rp.P.syncArchive();
     if (rp.P.sync) {
       b = rp.P.sync(b);
       if (!b) { railPopClose(false); return; }

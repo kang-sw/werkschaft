@@ -231,7 +231,20 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 .rail .drgrip:not([data-drag="1"]),
 :root:not([data-can-control]) .rail :is(.rs.ended, .rs.archived) .drgrip { display: none; }
 .rdragging.drno, .rdragging.drno * { cursor: not-allowed !important; }
-.drhint { position: fixed; z-index: 47; padding: 4px 8px; border-radius: 6px; background: var(--wb-fg); color: var(--wb-bg); font-size: 12px; font-weight: 600; white-space: nowrap; box-shadow: var(--wb-shadow-hi); pointer-events: none; }
+/* Clamp against the hint's own size without measuring during a drag. */
+.drhint {
+  position: fixed; z-index: 47; left: var(--hint-x); top: var(--hint-y);
+  transform: translate(min(0px, 100vw - var(--hint-x) - 100% - 8px), min(0px, 100vh - var(--hint-y) - 100% - 8px));
+  width: max-content; max-width: min(344px, 100vw - 16px); box-sizing: border-box; overflow-wrap: anywhere;
+  padding: 4px 8px; border-radius: 6px; background: var(--wb-fg); color: var(--wb-bg);
+  font-size: 12px; font-weight: 600; box-shadow: var(--wb-shadow-hi); pointer-events: none;
+}
+.drhint[data-life] {
+  --hint-tone: var(--wb-primary);
+  padding: 8px 10px; border-radius: 10px; line-height: 1.45;
+  background: color-mix(in srgb, var(--hint-tone) 14%, var(--wb-card)); color: var(--wb-fg);
+}
+.drhint[data-life="del"] { --hint-tone: var(--wb-fail); }
 /* a hosted lead's drop on another workspace or worktree opens the Move/Clone
    modal: that workspace (or worktree) takes a primary tint, and the hint
    reads as an action, not a refusal */
@@ -350,7 +363,8 @@ dialog.rdeldlg.ws-confirm > .rail-close {
 .rail .dracts button { display: inline-grid; place-items: center; width: 20px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--wb-muted-fg); cursor: pointer; }
 .rail .dracts .i { width: 13px; height: 13px; stroke-width: 1.6; }
 .rail .dracts button:hover, .rail .dracts button:focus-visible { color: var(--wb-primary); background: var(--wb-muted); outline: none; }
-.rail .drarch.busy, .rail .drstop.busy { opacity: .55; cursor: progress; }
+.rail .drarch.busy, .rail .drarch:disabled, .rail .drstop.busy { opacity: .55; cursor: progress; }
+.rail .dracts :is(.drarch, .d-rarchive-trash):focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -1.5px; }
 .rail .drstop { position: relative; overflow: hidden; isolation: isolate; }
 .rail .drstop .i { position: relative; z-index: 1; }
 .rail .drstop.d-stop-safe { color: var(--wb-muted-fg); }

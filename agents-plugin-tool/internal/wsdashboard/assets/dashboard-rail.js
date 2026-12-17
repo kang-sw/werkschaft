@@ -216,10 +216,7 @@
     if (memoPad) memoPad.sync(rid);
     WsRail.markRevive(q(".rs", r), revBusy);
     q(".d-rarchive-trash", r).forEach(markArchiveTrash);
-    q(".drarch", r).forEach(function (b) {
-      var row = b.closest(".rs");
-      b.classList.toggle("busy", !!archBusy && !!row && row.getAttribute("data-rid") === archBusy);
-    });
+    q(".drarch", r).forEach(markArchiveButton);
     q(".drstop", r).forEach(function (b) {
       var row = b.closest(".rs");
       var id = row && row.getAttribute("data-rid");

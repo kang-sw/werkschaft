@@ -42,6 +42,8 @@ html:not([data-sysopen]) .rail .drstop { display: none; }
 .rpop .spact > * { position: relative; z-index: 1; }
 .rpop .spact:hover:not(:disabled) { background: var(--wb-muted); }
 .rpop .spact:disabled { opacity: .45; cursor: default; }
+.rpop .spact.archive-child:disabled { opacity: 1; color: var(--wb-muted-fg); cursor: help; background: var(--wb-wash); }
+.rpop .spact .gs { white-space: normal; overflow-wrap: anywhere; }
 .rpop .spact:focus-visible { outline: 1.5px solid var(--wb-primary); }
 .rpop .spact .i { width: 14px; height: 14px; flex: none; margin-top: 2px; }
 .rpop .spact .gs { display: grid; font-size: 11.5px; color: var(--wb-muted-fg); font-weight: 400; }

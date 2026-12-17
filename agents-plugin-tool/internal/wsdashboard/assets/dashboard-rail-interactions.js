@@ -361,9 +361,9 @@
     rdLineEl.style.top = box.top + "px";
     rdLineEl.hidden = false;
   }
-  var rdHintMig = false, rdHintText = "", rdHintDrno = false;
-  function rdHintShow(text, mig, x, y) {
-    var drno = !mig;
+  var rdHintMig = false, rdHintText = "", rdHintDrno = false, rdHintLife = "";
+  function rdHintShow(text, mig, x, y, life) {
+    var drno = !mig && !life;
     if (rdHintDrno !== drno) { rdHintDrno = drno; root.classList.toggle("drno", drno); }
     if (!rdHintEl) {
       rdHintEl = doc.body.appendChild(doc.createElement("div"));
@@ -371,9 +371,14 @@
       rdHintEl.setAttribute("role", "status");
     }
     if (rdHintMig !== !!mig) { rdHintMig = !!mig; rdHintEl.classList.toggle("rmig", rdHintMig); }
+    if (rdHintLife !== (life || "")) {
+      rdHintLife = life || "";
+      if (life) rdHintEl.setAttribute("data-life", life);
+      else rdHintEl.removeAttribute("data-life");
+    }
     if (rdHintText !== text) { rdHintText = text; rdHintEl.textContent = text; }
-    rdHintEl.style.left = Math.round(x + 14) + "px";
-    rdHintEl.style.top = Math.round(y + 16) + "px";
+    rdHintEl.style.setProperty("--hint-x", Math.round(x + 14) + "px");
+    rdHintEl.style.setProperty("--hint-y", Math.round(y + 16) + "px");
     if (rdHintEl.hidden) rdHintEl.hidden = false;
   }
   // rdHint shows why a drop is refused (why, a WsRail.dropRefusal value)
@@ -671,7 +676,7 @@
       return;
     }
     rdDwell(d, "");
-    var activeRows = d.labels ? [] : WsRail.activeTopRows(hit?.box || dm?.box);
+    var activeRows = hit?.section === "active" && !d.labels ? WsRail.activeTopRows(hit.box || dm?.box) : [];
     var res = WsRail.lifecycleDrop(dm, hit, { canControl: canCtrl, activeRows: activeRows });
     if (!res) {
       rdLifeMark(null); rdLine(null); rdHint(""); d.life = null; d.noop = true;
@@ -679,17 +684,20 @@
     }
     if (res.refusal) {
       rdLifeMark(null); rdLine(null); d.life = null; d.noop = true;
-      rdHint(res.refusal, x, y);
+      if (hit?.section === "arch" && res.refusal === "child_life") rdHintShow(wsT("js.rail.archive.child"), false, x, y);
+      else rdHint(res.refusal, x, y);
       return;
     }
-    if (res.noop) {
-      rdLifeMark(null); rdLine(null); rdHint(""); d.life = null; d.noop = true;
+    if (res.noop || railLifeBusy(res)) {
+      rdLifeMark(null); rdLine(null); d.life = null; d.noop = true;
+      rdHintShow(wsT(res.noop ? "js.rail.drag.unchanged" : "js.rail.drag.pending", railName(d.item)), false, x, y);
       return;
     }
-    rdHint("");
+    res.sourceSection = dm.section;
     d.life = res;
     d.noop = false;
     if (res.targetSection === "active") {
+      rdHint("");
       rdLifeMark(null);
       if (d.labels && d.labels.nodes.length) {
         var plan = d.labels.restore(hit.targetRow || over.closest(".rlabel-folder"), hit.frac >= 0.5);
@@ -701,6 +709,9 @@
     } else {
       rdLine(null);
       rdLifeMark(hit.targetEl, res.targetSection, hit.kind);
+      var key = res.action === "delete" ? "js.rail.close.preview" :
+        res.action === "reopen-archive" ? "js.rail.archive.reopen" : "js.rail.archive.preview";
+      rdHintShow(wsT(key, railName(d.item)), false, x, y, res.targetSection);
     }
   }
   // rdOver places the drop at the pointer (x, y): a session row's by
@@ -881,19 +892,43 @@
     if (act === "unarchive") return archErr("unhide", status, text);
     return leadErr(status, text);
   }
-  function railExecLife(plan) {
-    if (!plan || plan.action === "delete" || !plan.rid || !plan.url || lifeBusy[plan.rid] || leadActions.has(plan.rid)) return;
+  function railLifeBusy(plan) {
+    var id = plan.rid;
+    if (lifeBusy[id] || leadActions.has(id) || stopBusy === id) return true;
+    return (plan.action === "archive" || plan.action === "unarchive") && !!(archBusy || closeArchiveBusy || subagentClosing[id]);
+  }
+  function railExecLife(plan, name) {
+    if (!plan || plan.action === "delete" || !plan.rid || !plan.url || !root.hasAttribute("data-can-control") || railLifeBusy(plan)) return;
+    var visibility = plan.action === "archive" || plan.action === "unarchive";
+    if (visibility) {
+      archBusy = plan.rid;
+      leadActions.add(plan.rid);
+      syncArchiveControls();
+    }
     lifeBusy[plan.rid] = plan.action;
-    var heldSwap = plan.targetSection === "active";
+    var heldSwap = !!plan.restore;
     if (heldSwap) railSaving++;
     railPost(plan.url, plan.body || {}, function (status, v, s) {
       delete lifeBusy[plan.rid];
+      if (visibility) {
+        archBusy = "";
+        leadActions.delete(plan.rid);
+        syncArchiveControls();
+        if (rid === plan.rid && (hostedPage || handedPage)) {
+          leadEpoch++;
+          if (status === 200 && v.id === rid) lead.st = v;
+          else leadFetch();
+          leadDraw();
+        }
+        if (rp.kind === "row" && rp.ws === plan.rid) rp.P.sess?.fetch();
+      }
       if (status < 200 || status >= 300) {
         if (heldSwap) railSaving--;
         toast(lifeErr(plan.action, status, s));
         if (heldSwap) railRelease();
         return;
       }
+      if (visibility) toast(wsT(plan.action === "archive" ? "js.rail.archive.success" : "js.rail.unarchive.success", name));
       if (plan.action === "reopen-active" || plan.action === "reopen-archive") clearRailClosed(plan.rid);
       if (heldSwap) {
         var moveOp = plan.restore && plan.restore.op;
@@ -903,9 +938,12 @@
         railSaving--;
         if (!moveOp) railRelease();
       }
-    });
+    }, visibility ? 30000 : 0);
   }
   function rdDropLife(item, plan) {
+    var source = WsRail.rowMeta(item);
+    if (!source || source.rid !== plan.rid || !WsRail.lifecycleEligibility(source, root.hasAttribute("data-can-control")).eligible ||
+        source.section !== plan.sourceSection) return;
     if (plan.action === "delete") {
       requestRailClose(plan.rid, item.querySelector(".rl") || item, function (id) {
         var dm = WsRail.rowMeta(railCloseRow(id));
@@ -913,7 +951,7 @@
       });
       return;
     }
-    railExecLife(plan);
+    railExecLife(plan, railName(item));
   }
   // rdDrop shows a session row's drop (z, from WsRail.dropZone) at once
   // (WsRail.moveRow) and posts its op, with an undo that puts the rows back.

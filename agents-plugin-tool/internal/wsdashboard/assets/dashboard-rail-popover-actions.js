@@ -75,6 +75,13 @@
       P.rows = [];
       (src ? q(".rs", src) : []).forEach(function (r) {
         var c = r.cloneNode(true), hb = r.querySelector(".hb[data-h]");
+        if (P.k === "arch") {
+          var name = railName(r);
+          q(".drarch, .d-rarchive-trash", c).forEach(function (b) {
+            b.title = wsT(b.classList.contains("drarch") ? "js.rail.unarchive.preview" : "js.rail.close.preview", name);
+            b.setAttribute("aria-label", b.title);
+          });
+        }
         q("template, .drgrip, .drren, .kidtog", c).forEach(function (n) { n.parentNode.removeChild(n); });
         P.rows.push({ el: c, hay: (r.getAttribute("data-rid") || "") + " " + (hb ? hb.getAttribute("data-h") : "") + " " + r.textContent });
         frag.appendChild(c);
@@ -86,8 +93,7 @@
       WsRail.markRevive(els, revBusy);
       els.forEach(function (r) {
         q(".d-rarchive-trash", r).forEach(markArchiveTrash);
-        var b = r.querySelector(".drarch");
-        if (b) b.classList.toggle("busy", !!archBusy && r.getAttribute("data-rid") === archBusy);
+        q(".drarch", r).forEach(markArchiveButton);
       });
       filter();
       list.scrollTop = top;
@@ -241,7 +247,28 @@
       railMarks();
     });
   }
-  var closeArchiveBusy = "";
+  var closeArchiveBusy = "", archBusy = "";
+  function markArchiveButton(btn) {
+    var active = archBusy && btn.closest(".rs").getAttribute("data-rid") === archBusy;
+    // Keep the submitting button focusable through keyed popup replacements.
+    btn.disabled = !!closeArchiveBusy || (!!archBusy && !active);
+    btn.classList.toggle("busy", !!active);
+    if (active) {
+      btn.setAttribute("aria-disabled", "true");
+      btn.setAttribute("aria-busy", "true");
+    } else {
+      btn.removeAttribute("aria-disabled");
+      btn.removeAttribute("aria-busy");
+    }
+  }
+  function syncArchiveControls() {
+    if (railEl) {
+      q(".drarch", railEl).forEach(markArchiveButton);
+      q(".d-rarchive-trash", railEl).forEach(markArchiveTrash);
+    }
+    if (rp.kind === "row") rp.P.sess?.syncArchive();
+    if (rp.kind === "sess") rp.P.syncArchive();
+  }
   function markArchiveTrash(btn) {
     // The active opener must stay focusable on cancel, including after fill().
     var active = closeArchiveBusy && btn.closest(".rs").getAttribute("data-rid") === closeArchiveBusy;
@@ -254,26 +281,51 @@
     if (!id || !row.classList.contains("archived") || btn.disabled || closeArchiveBusy || archBusy || !root.hasAttribute("data-sysopen")) return;
     closeArchiveBusy = id;
     try {
-      q(".d-rarchive-trash", railEl).forEach(markArchiveTrash);
+      syncArchiveControls();
       await requestRailClose(id, btn, function (target) {
-        return root.hasAttribute("data-sysopen") && railCloseRow(target)?.classList.contains("archived");
+        var dm = WsRail.rowMeta(railCloseRow(target));
+        return root.hasAttribute("data-sysopen") && dm?.section === "arch" &&
+          WsRail.lifecycleEligibility(dm, root.hasAttribute("data-can-control")).eligible;
       });
     } finally {
       closeArchiveBusy = "";
-      q(".d-rarchive-trash", railEl).forEach(markArchiveTrash);
+      syncArchiveControls();
     }
   }
-  var archBusy = "";
-  function railArchive(btn) { // also the archived popup's rows (rpFoldMake)
-    var row = btn.closest(".rs"), id = row ? row.getAttribute("data-rid") || "" : "", act = btn.getAttribute("data-act") || "";
-    if (!id || archBusy || closeArchiveBusy || leadActions.has(id) || (act !== "hide" && act !== "unhide")) return;
-    archBusy = id;
-    railMarks();
-    railPost("/agents/" + encodeURIComponent(id) + "/" + act, {}, function (status, v, s) {
-      archBusy = "";
-      railMarks();
-      if (status !== 200) toast(archErr(act, status, s));
-    });
+  // A row menu needs its current keyed source. A session frame can also
+  // have a layout parent in the shell, even for a hosted lead.
+  function railArchiveTarget(id, st, inRow) {
+    var owner = framed ? shParentDoc() : doc;
+    var row = inRow ? railPopBtn()?.closest(".rs") : owner.querySelector('#r-rail .rs[data-rid="' + CSS.escape(id) + '"]');
+    var section = st.hidden ? "arch" : "active";
+    var dm = row ? WsRail.rowMeta(row) : { rid: id, section: section, hosted: !!st.lead, child: !!st.is_child };
+    var name = row ? railName(row) : region("head")?.querySelector(".sname")?.getAttribute("data-label") || st.label || id;
+    var child = !!st.is_child || dm.child;
+    var eligibility = WsRail.lifecycleEligibility(dm, root.hasAttribute("data-can-control"));
+    var reason = "";
+    if (child) reason = "js.rail.archive.child";
+    else if (!st.lead) reason = "js.rail.drag.hosted";
+    else if (!eligibility.eligible) reason = WsRail.layoutRefusal(eligibility.refusal);
+    else if ((inRow && !row) || dm.rid !== id || dm.section !== section) reason = "js.rail.layout.retry";
+    return { dm: dm, name: name, child: child, reason: reason, busy: !!archBusy || !!closeArchiveBusy || stopBusy === id };
+  }
+  // Button restores have no placement intent. Only a drag supplies a layout op.
+  function railToggleArchive(dm, name) {
+    if (!dm || (dm.section !== "active" && dm.section !== "arch")) return;
+    var target = { section: dm.section === "active" ? "arch" : "active" };
+    var plan = WsRail.lifecycleDrop(dm, target, { canControl: root.hasAttribute("data-can-control") });
+    if (plan.action !== "archive" && plan.action !== "unarchive") return;
+    delete plan.restore;
+    railExecLife(plan, name);
+  }
+  function railArchive(btn) {
+    var row = btn.closest(".rs"), id = row && row.getAttribute("data-rid"), act = btn.getAttribute("data-act");
+    if (!id || btn.disabled || btn.getAttribute("aria-disabled") === "true" || !root.hasAttribute("data-sysopen")) return;
+    // Fold popup copies omit the grip and rename button. Read eligibility
+    // and the unprojected label from the current source before posting.
+    var source = railCloseRow(id), dm = WsRail.rowMeta(source);
+    if (!dm || (act !== "hide" && act !== "unhide") || dm.section !== (act === "hide" ? "active" : "arch")) return;
+    railToggleArchive(dm, railName(source));
   }
   // archErr is the message for a refused archive or unarchive. A 409 archive
   // is the runner's retryable "holder scan pending"; a 500 one is a holder
