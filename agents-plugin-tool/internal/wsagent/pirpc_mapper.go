@@ -41,9 +41,10 @@ type pirpcEnvelope struct {
 	Aborted   bool              `json:"aborted"`
 	// SDK usage stamps applied before output buffering/replay. They keep
 	// identity and original observation time stable across replay.
-	WsUsageID    string `json:"wsUsageID"`
-	WsObservedAt int64  `json:"wsObservedAt"`
-	Timestamp    int64  `json:"timestamp"`
+	WsUsageID               string `json:"wsUsageID"`
+	WsObservedAt            int64  `json:"wsObservedAt"`
+	WsOpenRouterFingerprint string `json:"wsOpenRouterFingerprint"`
+	Timestamp               int64  `json:"timestamp"`
 	// compaction events
 	Reason       string `json:"reason"`
 	ErrorMessage string `json:"errorMessage"`
@@ -738,7 +739,7 @@ func (m *pirpcMapper) handleMessageEnd(env pirpcEnvelope, replaying bool, eviden
 		at := m.piUsageAt(wireTime, env.WsObservedAt, replaying)
 		td, hasTD := normalizeTokenUsageDelta(u.tokenDelta(
 			provider, deltaModel, piUsageEventMessage,
-			piUsageStableEventID(piUsageEventMessage, provider, msg.ResponseID, env.WsUsageID), at))
+			piUsageStableEventID(piUsageEventMessage, provider, msg.ResponseID, env.WsUsageID), env.WsOpenRouterFingerprint, at))
 		total := u.TotalTokens
 		if total == 0 {
 			total = u.Input + u.Output + u.CacheRead + u.CacheWrite
@@ -913,7 +914,7 @@ func (m *pirpcMapper) handleCompactionEnd(ev pirpcEnvelope, replies lineReplies,
 		at := m.piUsageAt(wireTime, ev.WsObservedAt, replaying)
 		td, ok := normalizeTokenUsageDelta(result.Usage.tokenDelta(
 			provider, model, piUsageEventCompaction,
-			piUsageStableEventID(piUsageEventCompaction, provider, result.ResponseID, ev.WsUsageID), at))
+			piUsageStableEventID(piUsageEventCompaction, provider, result.ResponseID, ev.WsUsageID), ev.WsOpenRouterFingerprint, at))
 		if ok {
 			out.TokenUsages = []TokenUsageDelta{td}
 		}

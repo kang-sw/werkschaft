@@ -30,6 +30,269 @@
       return !!source && (source.events > 0 || source.tokens > 0 || source.usd > 0);
     }
 
+    // Key-scoped projections share the token matrix's source-presence rules.
+    // A missing collection means an older response. An empty one explicitly
+    // suppresses the compatibility singleton and its combined history.
+    var orSlots = null, orSelected = null, orLegacy = null, orByPi = new Map();
+    function setOpenRouterKey(slot) {
+      if (orSelected?.id !== slot?.id) {
+        werkFilter = werkPinKey = werkHoverModel = werkPendingDraw = null;
+      }
+      orSelected = slot;
+    }
+    // The visible footer shares the popover's bounded RAM reads, including
+    // while discovery has no keys. Hold the batch until pending clears so
+    // the last pending response cannot schedule another round.
+    var followPopover = false;
+    function clearFollowUps() {
+      if (!followUps.length) return;
+      followUps.forEach(function (id) { window.clearTimeout(id); });
+      followUps = [];
+    }
+    function endPopoverFollowUps() {
+      followPopover = false;
+      if (data.openRouterPending !== true) clearFollowUps();
+    }
+    function followUp(force) {
+      if (force && shown) {
+        clearFollowUps();
+        followPopover = true;
+      }
+      if (!followPopover && data.openRouterPending !== true) return clearFollowUps();
+      if (doc.hidden || followUps.length) return;
+      var batch = [2000, 11000, 32000].map(function (ms, index, delays) {
+        return window.setTimeout(function () {
+          if (batch !== followUps || doc.hidden) return;
+          if (index === delays.length - 1) endPopoverFollowUps();
+          refresh(false);
+        }, ms);
+      });
+      followUps = batch;
+    }
+    function applyUsagePayload(next, force) {
+      data = next && Array.isArray(next.entries) ? next : { entries: [], warnPercent: 80, critPercent: 95 };
+      mergeResetSummary(data);
+      followUp(force);
+      var legacy = data.openRouterUnattributed;
+      orSlots = Array.isArray(data.openRouterSlots) ? data.openRouterSlots : legacy ? [] : null;
+      orByPi.clear();
+      (orSlots || []).forEach(function (slot) {
+        (slot.piSlots || []).forEach(function (id) { orByPi.set(id, slot); });
+      });
+      setOpenRouterKey(orSlots && (orSlots.find(function (slot) { return slot.id === orSelected?.id; }) ||
+        orSlots.find(function (slot) { return slot.shared; }) ||
+        orSlots.find(function (slot) { return slot.activePiSlot; }) || orSlots[0] || null));
+
+      // Lifetime and detail cover overlapping events. Prefer the lifetime
+      // projection even when its reported total is explicitly zero.
+      orLegacy = null;
+      if (legacy) {
+        var usage = legacy.usage || {}, rows = usage.models;
+        orLegacy = werkTotals();
+        if (!rows?.length && !Number.isFinite(usage.totalCostUsd)) rows = legacy.history?.modelBuckets;
+        (rows || []).forEach(function (row) { werkAdd(orLegacy, row); });
+        if (Number.isFinite(usage.totalCostUsd)) {
+          orLegacy.known = true;
+          orLegacy.cost = usage.totalCostUsd;
+        }
+        if (!rows?.length) orLegacy.tok = (usage.totalInputTokens || 0) + (usage.totalOutputTokens || 0);
+      }
+    }
+
+    function werkTotals() {
+      return { cost: 0, tok: 0, requests: 0, known: false, sources: {}, unpriced: 0,
+        legacyCost: 0, legacyTokens: 0, harnesses: Object.create(null) };
+    }
+
+    // costUsd already includes all three sources and historical spend. Only
+    // source presence can distinguish reported zero from an empty wire field.
+    function werkAdd(sum, row) {
+      var tokens = Number.isFinite(row.tokens) ? row.tokens :
+        (row.inputTokens || 0) + (row.outputTokens || 0) + (row.cacheWriteTokens || 0);
+      var legacy = !row.costSources && !row.harnesses && row.unpricedTokens == null;
+      var legacyCost = row.legacyCostUsd || (legacy ? row.costUsd : 0) || 0;
+      var cost = legacyCost, known = false;
+      sum.tok += tokens;
+      sum.requests += row.requests || 0;
+      sum.unpriced += row.unpricedTokens || 0;
+      sum.legacyCost += legacyCost;
+      sum.legacyTokens += row.legacyTokens || (legacy ? tokens : 0);
+      TM_COST_SOURCES.forEach(function (key) {
+        var part = row.costSources && row.costSources[key];
+        if (!tmSourcePresent(part)) return;
+        var source = sum.sources[key] || (sum.sources[key] = { usd: 0, tokens: 0 });
+        source.usd += part.usd || 0;
+        source.tokens += part.tokens || 0;
+        cost += part.usd || 0;
+        known = true;
+      });
+      if (Number.isFinite(row.costUsd)) cost = row.costUsd;
+      sum.cost += cost;
+      known = known || cost > 0;
+      if (known) sum.known = true;
+      (row.harnesses || []).forEach(function (h) {
+        var sub = sum.harnesses[h.harness] || (sum.harnesses[h.harness] = werkTotals());
+        werkAdd(sub, h);
+      });
+      return { cost: cost, tok: tokens, known: known };
+    }
+
+    function werkShare(value, total) {
+      if (!total || value == null) return "—";
+      if (value > 0 && value < total * 0.001) return "<0.1%";
+      if (value < total && value > total * 0.9995) return ">99.9%";
+      return werkPct(value / total, 1);
+    }
+    function werkCostText(sum) { return sum.known ? werkUsd(sum.cost) : "—"; }
+    function werkHarnessRows(sum) {
+      return Object.keys(sum.harnesses).sort().map(function (id) {
+        var h = sum.harnesses[id], name = id === "pi" ? "Pi" : id === "werk" ? "Werk" : id;
+        return { id: id, l: name, v: werkCostText(h) + " (" + werkShare(h.known ? h.cost : null, sum.cost) +
+          ") · " + formatMatrixTokens(h.tok) + " " + t("keyTok") + " (" + werkShare(h.tok, sum.tok) + ")" };
+      });
+    }
+    function werkBucketHarnessRows(sum) {
+      return werkHarnessRows(sum).map(function (row) {
+        row.l += " · " + t("werkTip3hInc");
+        return row;
+      });
+    }
+    function werkSourceRows(sum) {
+      var rows = [];
+      TM_COST_SOURCES.forEach(function (id) {
+        var part = sum.sources[id];
+        if (part) rows.push({ id: id, l: tmDTr(id), v: werkUsd(part.usd) + " · " + formatMatrixTokens(part.tokens) + " " + t("keyTok") });
+      });
+      if (sum.legacyCost || sum.legacyTokens) rows.push({ id: "legacy", l: t("werkLegacy"),
+        v: (sum.legacyCost ? werkUsd(sum.legacyCost) : "—") + " · " + formatMatrixTokens(sum.legacyTokens) + " " + t("keyTok") });
+      if (sum.unpriced || (!sum.known && !sum.legacyTokens)) rows.push({ id: "unmatched", l: tmDTr("unmatched"),
+        v: formatMatrixTokens(sum.unpriced) + " " + t("keyTok") });
+      return rows;
+    }
+
+    function buildWerkViewModel(now) {
+      var orEntry = werkOpenRouterEntry(), woEntry = werkOpenAIEntry();
+      var or = (orEntry && orEntry.openrouter) || null, wk = (woEntry && woEntry.werk) || null;
+      var wh = orSelected ? orSelected.history : data.werkHistory;
+      var bMs = (wh && typeof wh.bucketMs === "number" && wh.bucketMs > 0) ? wh.bucketMs : WERK_BUCKET_MS;
+      var windowEnd = (wh && typeof wh.windowEnd === "number" && wh.windowEnd > 0) ? wh.windowEnd : (Math.floor(now / bMs) + 1) * bMs;
+      var windowStart = windowEnd - 56 * bMs;
+
+      var todayMid = new Date(now);
+      todayMid.setHours(0, 0, 0, 0);
+      var todayStartMs = todayMid.getTime(), wdFmt;
+      try { wdFmt = new Intl.DateTimeFormat(locale(), { weekday: "short" }); }
+      catch (_) { wdFmt = { format: function (dt) { return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][dt.getDay()]; } }; }
+      var days = [], curDay = new Date(windowStart), i, b;
+      curDay.setHours(0, 0, 0, 0);
+      while (curDay.getTime() < windowEnd) {
+        var nextDt = new Date(curDay.getFullYear(), curDay.getMonth(), curDay.getDate() + 1);
+        var sMs = curDay.getTime(), eMs = nextDt.getTime();
+        var vStart = Math.max(windowStart, sMs), vEnd = Math.min(windowEnd, eMs);
+        if (vEnd > vStart) days.push({ m: curDay.getMonth() + 1, d: curDay.getDate(), wd: wdFmt.format(curDay), startMs: sMs, endMs: eMs, visStart: vStart, visEnd: vEnd, isToday: sMs === todayStartMs });
+        curDay = nextDt;
+      }
+
+      var rawModels = new Map(), total = werkTotals(), windowCosts = new Array(56).fill(0);
+      var mbRows = (wh && Array.isArray(wh.modelBuckets)) ? wh.modelBuckets : [];
+      var targetProvider = orEntry || werkHasHistory() ? "openrouter" : "openai";
+      for (i = 0; i < mbRows.length; i++) {
+        var row = mbRows[i];
+        if (!row || row.provider !== targetProvider) continue;
+        var bs = Number(row.bucketStart) || 0, bIdx = Math.floor((bs - windowStart) / bMs);
+        if (bIdx < 0 || bIdx >= 56) continue;
+        var dIdx = days.findIndex(function (day) { return bs >= day.startMs && bs < day.endMs; });
+        var id = row.model || "unknown", rec = rawModels.get(id);
+        if (!rec) {
+          rec = werkTotals();
+          rec.id = id;
+          rec.name = werkPrettyModel(id);
+          rec.short = werkShortModel(rec.name);
+          rec.rows = [];
+          rawModels.set(id, rec);
+        }
+        var part = werkAdd(rec, row);
+        rec.rows.push({ row: row, b: bIdx, d: dIdx, part: part });
+        werkAdd(total, row);
+        windowCosts[bIdx] += part.cost;
+      }
+      if (!werkMetricUserSet) werkMetric = total.cost === 0 && total.tok > 0 ? "tok" : "cost";
+      var rawList = Array.from(rawModels.values());
+      var shortNames = new Set(), ambiguous = new Set();
+      rawList.forEach(function (rec) {
+        if (shortNames.has(rec.short)) ambiguous.add(rec.short);
+        shortNames.add(rec.short);
+      });
+      rawList.forEach(function (rec) {
+        if (ambiguous.has(rec.short)) rec.short = werkShortModel(rec.id);
+      });
+      rawList.sort(function (a, c) {
+        var va = werkMetric === "tok" ? a.tok : a.cost, vc = werkMetric === "tok" ? c.tok : c.cost;
+        if (vc !== va) return vc - va;
+        if (c.tok !== a.tok) return c.tok - a.tok;
+        if (c.cost !== a.cost) return c.cost - a.cost;
+        return a.id < c.id ? -1 : a.id > c.id ? 1 : 0;
+      });
+
+      var weeklyCost = total.cost, weeklyTok = total.tok, avgDaily = weeklyCost / 7;
+
+      var creditsRestricted = !!(or && or.creditsRestricted);
+      var hasLiveBalance = !!(orEntry && or && typeof or.balance === "number" && Number.isFinite(or.balance) && !creditsRestricted);
+      var balance = hasLiveBalance ? or.balance : null;
+      var totalCredits = (or && typeof or.totalCredits === "number" && Number.isFinite(or.totalCredits) && or.totalCredits > 0) ? or.totalCredits : 0;
+      var limitRemaining = (or && typeof or.limitRemaining === "number" && Number.isFinite(or.limitRemaining)) ? or.limitRemaining : null;
+      var runway = (hasLiveBalance && avgDaily > 1e-6) ? (balance / avgDaily) : null;
+      var tone = "ok";
+      if (hasLiveBalance) {
+        if (balance <= 0 || (runway !== null && runway < 3)) tone = "fail";
+        else if (runway !== null && runway < 7) tone = "warn";
+      }
+
+      var obsByB = Object.create(null), topupByB = Object.create(null);
+      var bbRows = (wh && Array.isArray(wh.balanceBuckets)) ? wh.balanceBuckets : [];
+      for (i = 0; i < bbRows.length; i++) {
+        var bb = bbRows[i];
+        if (!bb) continue;
+        var bbi = Math.floor(((Number(bb.bucketStart) || 0) - windowStart) / bMs);
+        if (bbi < 0 || bbi >= 56) continue;
+        obsByB[bbi] = bb;
+        if (typeof bb.topupUsd === "number" && Number.isFinite(bb.topupUsd) && bb.topupUsd > 1e-6) topupByB[bbi] = (topupByB[bbi] || 0) + bb.topupUsd;
+      }
+
+      var bpts = null, topups = [], totalTopup7d = 0;
+      if (hasLiveBalance) {
+        bpts = new Array(57);
+        bpts[56] = balance;
+        for (b = 55; b >= 0; b--) {
+          var obs = obsByB[b], hasObs = b < 55 && obs && typeof obs.balance === "number" && Number.isFinite(obs.balance);
+          var endBal = hasObs ? obs.balance : bpts[b + 1];
+          if (hasObs) bpts[b + 1] = obs.balance;
+          var balBeforeSpend = endBal + windowCosts[b], tu = topupByB[b] || 0;
+          if (tu > 1e-6) {
+            var before = Math.max(0, balBeforeSpend - tu);
+            topups.push({ b: b, amt: tu, before: before, after: balBeforeSpend });
+            totalTopup7d += tu;
+            bpts[b] = before;
+          } else {
+            bpts[b] = Math.max(0, balBeforeSpend);
+          }
+        }
+        topups.sort(function (a, c) { return a.b - c.b; });
+      }
+
+      var oai = wk ? {
+        paused: !!wk.planPaused, tokens: (Number(wk.totalInputTokens) || 0) + (Number(wk.totalOutputTokens) || 0), cost: Number(wk.totalCostUsd) || 0,
+        models: (wk.models || []).map(function (r) { return [werkPrettyModel(r.model), (Number(r.inputTokens) || 0) + (Number(r.outputTokens) || 0), Number(r.costUsd) || 0]; })
+      } : null;
+      return {
+        orEntry: orEntry, oai: oai, hasOpenRouter: targetProvider === "openrouter", hasLiveBalance: hasLiveBalance,
+        creditsRestricted: creditsRestricted, keyRejected: !!(orEntry && orEntry.status === "key rejected"), keyPending: !!(orEntry && orEntry.pending),
+        balance: balance, totalCredits: totalCredits, limitRemaining: limitRemaining, runway: runway, tone: tone,
+        windowStart: windowStart, windowEnd: windowEnd, bucketMs: bMs, days: days, rawModels: rawModels, rawList: rawList, total: total,
+        weeklyCost: weeklyCost, weeklyTok: weeklyTok, avgDaily: avgDaily, bpts: bpts, topups: topups, totalTopup7d: totalTopup7d
+      };
+    }
+
     function tmHasPrice(totals) {
       return !!totals && (totals.pricedTokens > 0 || totals.pricedUSD > 0 ||
         !!totals.costSources && TM_COST_SOURCES.some(function (key) { return tmSourcePresent(totals.costSources[key]); }));

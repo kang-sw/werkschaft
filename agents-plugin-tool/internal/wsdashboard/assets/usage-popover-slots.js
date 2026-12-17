@@ -431,20 +431,22 @@
       if (slot.active) id.appendChild(el("span", "up-acct-badge active", t("acctActive")));
       return id;
     }
-    function acctShell(cls, harness, hName, slot) {
+    function acctShell(cls, harness, hName, slot, holdTarget) {
       var r = el("div", cls);
       r.setAttribute("data-slot-harness", harness);
       r.setAttribute("data-slot-id", slot.id);
       r.setAttribute("data-active", String(!!slot.active));
-      if (!slot.active) wireHold(r, harness, hName, slot);
+      if (!slot.active) wireHold(holdTarget || r, harness, hName, slot);
       return r;
     }
     function buildAcctRow(def, hName, slot, now) {
-      var h = def.harness, r = acctShell("up-acct-row", h, hName, slot);
-      r.appendChild(acctHead("up-acct-id", slot));
+      // Keep the account switch and the usage selector as sibling controls.
+      var h = def.harness, head = acctHead("up-acct-id", slot);
+      var r = acctShell("up-acct-row", h, hName, slot, def.noQuota && orByPi.has(slot.id) && head);
+      r.appendChild(head);
       if (def.noQuota) {
         // Non-quota rows never carry data-k nor drive setFocus/setPreview.
-        r.appendChild(el("div", "up-hr-status", t("piNoQuotaNote")));
+        r.appendChild(el("div", "up-hr-status")).appendChild(piOpenRouterPill(slot.id));
       } else if (slot.active) {
         r.setAttribute("data-k", def.k);
         appendLiveCells(r, def, now);
@@ -649,6 +651,7 @@
       if (!popover) return;
       var g = popover.querySelector(".up-grp1");
       if (!g) return;
+      var piFocus = getAttr(doc.activeElement, "data-pi-slot");
       var prevSess = popover.querySelector(".up-sess");
       var prevSessBody = prevSess ? prevSess.querySelector(".up-sess-body") : null;
       var savedSessScroll = prevSessBody ? prevSessBody.scrollTop : 0;
@@ -713,7 +716,7 @@
       // Managed Pi (pi-rpc) rows carry no data-k so hover/click never
       // locks or dims Claude/Codex/Agy quota charts or rows.
       var piSlots = switcherOn ? slotsOf("pi-rpc") : [];
-      if (switcherOn && piSlots.length > 0 && ((accountData && accountData.pi_runtime && accountData.pi_runtime.installed) || piSlots.length > 1)) {
+      if (showPiSlots(piSlots)) {
         var piDef = defForHarness("pi-rpc", "");
         if (piSlots.length > 1) {
           rows.appendChild(buildAcctGroup(piDef, "Pi", piSlots, now));
@@ -726,7 +729,7 @@
           piId.appendChild(el("span", "up-pill sm", slotLabel(piSlots[0])));
           piRow.appendChild(piId);
           var piSt = el("div", "up-hr-status");
-          piSt.appendChild(el("span", "", t("piNoQuotaNote")));
+          piSt.appendChild(piOpenRouterPill(piSlots[0].id));
           var piManage = el("a", "usage-manage-link", t("manageAccounts"));
           piManage.href = "/settings?section=account&provider=pi-rpc";
           if (openSettings) {
@@ -746,4 +749,8 @@
       }
       g.appendChild(rows);
       drawSessions(savedSessScroll);
+      if (piFocus) {
+        var pill = queryAll(g, "up-or-pi").find(function (button) { return getAttr(button, "data-pi-slot") === piFocus; });
+        if (pill) pill.focus({ preventScroll: true });
+      }
     }

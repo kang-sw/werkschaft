@@ -115,13 +115,19 @@ func (s *planUsageStore) buildPiCostEvent(d HarnessTokenUsageDelta, at int64) (w
 	if model == "" {
 		model = "(unknown)"
 	}
+	provider := strings.TrimSpace(d.Provider)
+	fingerprint := ""
+	if provider == wsmeta.ProviderOpenRouter {
+		fingerprint = normalizeOpenRouterFingerprint(d.OpenRouterFingerprint)
+	}
 	var werk *wsmeta.WerkUsageDetail
 	if d.Werk != nil {
 		detail := *d.Werk
 		werk = &detail
 	}
 	return wsmeta.HarnessCostEvent{
-		Werk: werk,
+		Werk:                  werk,
+		OpenRouterFingerprint: fingerprint,
 		SessionTokenUsageTurn: wsmeta.SessionTokenUsageTurn{
 			EventID:          eventID,
 			TsMs:             at,
@@ -138,7 +144,7 @@ func (s *planUsageStore) buildPiCostEvent(d HarnessTokenUsageDelta, at int64) (w
 			CacheWriteTokens: cw,
 			Turns:            turns,
 		},
-		Provider:    strings.TrimSpace(d.Provider),
+		Provider:    provider,
 		ProjectRoot: strings.TrimSpace(d.ProjectRoot),
 		EventKind:   strings.TrimSpace(d.EventKind),
 		Cost:        cost,

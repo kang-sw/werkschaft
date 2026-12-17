@@ -23,8 +23,10 @@ func (s *planUsageStore) entryCredentials() planUsageCredentials {
 	m := s.projectedDetection()
 	c.plan, c.codex, c.codexMatch = m.plan, m.codex, m.codexMatchToken
 	c.werkID, _ = s.openAIUsageIdentity()
-	if orStore := s.openRouterStore(); orStore != nil {
-		c.orConfigured, c.orMasked, c.orRejected, c.orGen = orStore.OpenRouterUsageMeta()
+	if s != nil && s.credentials != nil {
+		if orStore, ok := s.credentials.(openRouterMetaStore); ok {
+			c.orConfigured, c.orMasked, c.orRejected, c.orGen = orStore.OpenRouterUsageMeta()
+		}
 	}
 	return c
 }

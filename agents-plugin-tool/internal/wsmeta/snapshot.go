@@ -34,6 +34,10 @@ type Snapshot struct {
 	WerkModelUsageDaily      map[WerkModelUsageDailyKey]WerkModelUsageDaily
 	UsageProjectWorkspaces   map[string]UsageProjectWorkspace
 	OpenRouterBalanceBuckets map[int64]OpenRouterBalanceBucket
+	// OpenRouterKeyBalances holds identity-scoped balance history keyed by
+	// canonical lowercase SHA-256 fingerprint and then 3-hour bucket start.
+	// The legacy singleton OpenRouterBalanceBuckets stays shared-key only.
+	OpenRouterKeyBalances map[string]map[int64]OpenRouterBalanceBucket
 	// OpenRouterUsage holds preaggregated admitted ledger subsets for provider
 	// openrouter across pi-rpc and werk, including cost-absent and explicit-zero
 	// events. BucketStart 0 rows are lifetime aggregates (including carry rows);
@@ -225,6 +229,7 @@ func (s *Store) Load(ctx context.Context) (*Snapshot, error) {
 		WerkModelUsageDaily:      map[WerkModelUsageDailyKey]WerkModelUsageDaily{},
 		UsageProjectWorkspaces:   map[string]UsageProjectWorkspace{},
 		OpenRouterBalanceBuckets: map[int64]OpenRouterBalanceBucket{},
+		OpenRouterKeyBalances:    map[string]map[int64]OpenRouterBalanceBucket{},
 		BootstrapDismissals:      map[string]int64{},
 		BootstrapStaleDismissals: map[BootstrapStaleDismissalKey]int64{},
 		ImportIssues:             map[string]CaptureIssue{},
@@ -515,6 +520,26 @@ func loadSnapshot(ctx context.Context, q querier, snap *Snapshot) error {
 				return err
 			}
 			snap.OpenRouterBalanceBuckets[b.BucketStart] = b
+			return nil
+		}},
+		{`SELECT fingerprint, bucket_start, balance_usd, total_credits, total_usage, topup_usd, updated_at FROM openrouter_key_balance_buckets ORDER BY fingerprint, bucket_start`, func(r scanner) error {
+			var fingerprint string
+			var b OpenRouterBalanceBucket
+			if err := r.Scan(
+				&fingerprint, &b.BucketStart, &b.BalanceUSD, &b.TotalCredits, &b.TotalUsage, &b.TopupUSD, &b.UpdatedAt,
+			); err != nil {
+				return err
+			}
+			fingerprint = normalizeOpenRouterFingerprint(fingerprint)
+			if fingerprint == "" {
+				return nil
+			}
+			buckets := snap.OpenRouterKeyBalances[fingerprint]
+			if buckets == nil {
+				buckets = map[int64]OpenRouterBalanceBucket{}
+				snap.OpenRouterKeyBalances[fingerprint] = buckets
+			}
+			buckets[b.BucketStart] = b
 			return nil
 		}},
 		{`SELECT repo_key, dismissed_at FROM bootstrap_prompt_dismissals`, func(r scanner) error {

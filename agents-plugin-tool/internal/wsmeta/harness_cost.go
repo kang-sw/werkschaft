@@ -34,6 +34,8 @@ type WerkUsageDetail struct {
 // HarnessCostEvent is the unit of admission for both usage and spend.
 // The embedded turn supplies the original identity, time and token denominator.
 type HarnessCostEvent struct {
+	// OpenRouterFingerprint is SHA-256 hex from credential use. Empty means unattributed.
+	OpenRouterFingerprint string `json:"-"`
 	SessionTokenUsageTurn
 	Werk        *WerkUsageDetail
 	Provider    string
