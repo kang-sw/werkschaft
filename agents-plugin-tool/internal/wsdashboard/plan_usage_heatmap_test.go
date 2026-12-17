@@ -243,12 +243,41 @@ func TestHeatmapPricingModelsAliasesAndWire(t *testing.T) {
 	}
 	for _, hv := range harnesses {
 		for _, row := range hv.Hourly {
-			if len(row) != 10 {
-				t.Fatalf("hour must contain only offset and nine totals: %v", row)
+			if len(row) != 11 {
+				t.Fatalf("hour must contain only offset and ten totals: %v", row)
 			}
-			for _, key := range []string{"offset", "input", "output", "cacheRead", "cacheWrite", "turns", "pricedUSD", "pricedTokens", "unpricedTokens", "unmatchedModelRows"} {
+			for _, key := range []string{"offset", "input", "output", "cacheRead", "cacheWrite", "turns", "costSources", "pricedUSD", "pricedTokens", "unpricedTokens", "unmatchedModelRows"} {
 				if row[key] == nil {
 					t.Fatalf("missing hour %s", key)
+				}
+			}
+			var sources map[string]struct {
+				USD    float64 `json:"usd"`
+				Tokens int64   `json:"tokens"`
+			}
+			if err = json.Unmarshal(row["costSources"], &sources); err != nil {
+				t.Fatalf("cost sources: %v", err)
+			}
+			for _, key := range []string{"provider_actual", "pi_estimate", "pricing_catalog_estimate"} {
+				if _, ok := sources[key]; !ok {
+					t.Fatalf("missing hour cost source %s: %v", key, sources)
+				}
+			}
+			var pricedUSD float64
+			var pricedTokens int64
+			if err = json.Unmarshal(row["pricedUSD"], &pricedUSD); err != nil {
+				t.Fatalf("priced USD: %v", err)
+			}
+			if err = json.Unmarshal(row["pricedTokens"], &pricedTokens); err != nil {
+				t.Fatalf("priced tokens: %v", err)
+			}
+			catalog := sources["pricing_catalog_estimate"]
+			if math.Abs(catalog.USD-pricedUSD) > 1e-9 || catalog.Tokens != pricedTokens {
+				t.Fatalf("catalog-only share = %+v, priced = %g/%d", catalog, pricedUSD, pricedTokens)
+			}
+			for _, key := range []string{"provider_actual", "pi_estimate"} {
+				if sources[key].USD != 0 || sources[key].Tokens != 0 {
+					t.Fatalf("unexpected reported share %s: %+v", key, sources[key])
 				}
 			}
 		}
