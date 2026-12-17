@@ -109,6 +109,27 @@ func (p *pirpcProcess) invalidatePrompt() uint64 {
 	return revision
 }
 
+// Recheck the private binding at the stream's write-lock boundary. A retry
+// queued behind another RPC must not reach the SDK after router revocation.
+type piPromptAdmissionContext struct {
+	context.Context
+	cancel context.CancelFunc
+	owns   func() bool
+}
+
+func (c piPromptAdmissionContext) Err() error {
+	if !c.owns() {
+		c.cancel()
+	}
+	return c.Context.Err()
+}
+
+func (p *pirpcProcess) sendDegenerationPrompt(ctx context.Context, text string, owns func() bool) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	return p.sendPrompt(piPromptAdmissionContext{Context: ctx, cancel: cancel, owns: owns}, text, true)
+}
+
 // restoreDegeneration only restores. The actor must authorize the later prompt
 // after cancellation, ownership and tool-execution checks have run again.
 func (p *pirpcProcess) restoreDegeneration(ctx context.Context, checkpoint json.RawMessage) error {

@@ -216,8 +216,10 @@ func (c *conv) degenerationResult(res degenerationResult) {
 		}
 		// An interrupt/inbox wake can be queued alongside this result. Drain
 		// it before authorizing replay, using the normal cancellation flow.
-		c.checkInterrupt()
-		c.refreshHeld()
+		if c.silent == nil {
+			c.checkInterrupt()
+			c.refreshHeld()
+		}
 		if res.err != nil || !c.degenerationRetryAllowed(d) || c.proc != d.proc ||
 			d.proc.promptSnapshot().revision != d.revision || d.proc.m.running() ||
 			capturePiMapperSeed(d.proc).turnSeq != d.seed.turnSeq {
@@ -229,8 +231,21 @@ func (c *conv) degenerationResult(res degenerationResult) {
 		ctx, cancel := context.WithCancel(context.Background())
 		d.cancel = cancel
 		pi, text := d.proc, d.capture.text
+		var owns func() bool
+		if s := c.silent; s != nil {
+			key := c.rec.WSKey
+			owns = func() bool {
+				return !pi.m.degenerationToolStarted() && c.r.routerExploreOwns(c.id, key, s.leadID)
+			}
+		}
 		c.degenerationAsync(d, degenerationResultSend, func() (err error) {
-			if checkout := c.admitInput(func() { err = pi.sendPrompt(ctx, text, true) }); checkout != "" {
+			if checkout := c.admitInput(func() {
+				if owns != nil {
+					err = pi.sendDegenerationPrompt(ctx, text, owns)
+				} else {
+					err = pi.sendPrompt(ctx, text, true)
+				}
+			}); checkout != "" {
 				return &inputReleasedError{checkout: checkout}
 			}
 			return err
@@ -248,7 +263,7 @@ func (c *conv) degenerationResult(res degenerationResult) {
 		// A fast retry can have already completed, cleared d, and admitted
 		// successor input before this response. The identity/phase gate above
 		// prevents a late ack from arming a completed turn's watchdog.
-		if c.turn && !d.cancelled && !c.interruptAsked {
+		if c.silent == nil && c.turn && !d.cancelled && !c.interruptAsked {
 			c.startModelWait(c.r.opts.Now())
 		}
 		c.signalInbox()
@@ -300,7 +315,7 @@ func (c *conv) retireDegenerationProcess(d *convDegeneration, err error) {
 	// Retire the old event epoch completely, including its final LineEnd,
 	// before a replacement installs a holder with sequences starting at zero.
 	for ev := range pi.Events() {
-		if ev.LineEnd {
+		if ev.LineEnd && c.silent == nil {
 			c.lineEnd(ev.Seq)
 		}
 		if ev.toolStarted {
@@ -332,6 +347,12 @@ func (c *conv) maybeCompleteDegeneration() {
 		return
 	}
 	if d.phase != degenerationPhaseL1 && d.phase != degenerationPhaseL2 {
+		return
+	}
+	// Private routers use --no-session. Disposal loses their in-memory
+	// checkpoint, so L2 must never admit a replacement or fresh conversation.
+	if c.silent != nil && d.phase == degenerationPhaseL2 {
+		c.settleDegeneration(d)
 		return
 	}
 	if d.retryUsed || !c.degenerationRetryAllowed(d) {
@@ -387,6 +408,15 @@ func (c *conv) degenerationRetryAllowed(d *convDegeneration) bool {
 		c.degenerationFenced || d.toolLatched || c.degenerationToolLatchedNow() {
 		return false
 	}
+	if !d.capture.valid || d.capture.text == "" || !validPiCheckpoint(d.capture.checkpoint) {
+		return false
+	}
+	if !d.retryUsed && d.proc.promptSnapshot().revision != d.capture.revision {
+		return false
+	}
+	if s := c.silent; s != nil {
+		return c.proc == d.proc && c.r.routerExploreOwns(c.id, c.rec.WSKey, s.leadID)
+	}
 	if len(c.steered) != 0 || len(c.pendingSteerClaims) != 0 || len(c.pendingSteerLive) != 0 || c.hasGenuineSteerOrMail() {
 		return false
 	}
@@ -415,12 +445,6 @@ func (c *conv) degenerationRetryAllowed(d *convDegeneration) bool {
 	if level != PermissionReadOnly && level != PermissionWorkdirWrite {
 		return false
 	}
-	if !d.capture.valid || d.capture.text == "" || !validPiCheckpoint(d.capture.checkpoint) {
-		return false
-	}
-	if !d.retryUsed && d.proc.promptSnapshot().revision != d.capture.revision {
-		return false
-	}
 	return c.r.admitWorkerRecord(c.record()) == nil
 }
 
@@ -429,6 +453,11 @@ func (c *conv) settleDegeneration(d *convDegeneration) {
 		return
 	}
 	diagnostic := piDegenerationDiagnostic(d.trip)
+	if c.silent != nil {
+		c.reply = ""
+		c.settleRouterTurn(TurnResult{ID: c.id, Status: TurnFailed, Error: degenerationAbortedError, diagnostic: diagnostic, mark: c.turnMark})
+		return
+	}
 	c.resetDegenerationForNewTurn()
 	c.degenerationMailDiagnostic = diagnostic
 	c.reply = ""
