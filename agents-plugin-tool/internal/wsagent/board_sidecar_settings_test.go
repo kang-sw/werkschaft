@@ -302,3 +302,205 @@ func TestBoardSidecarAmbient(t *testing.T) {
 		})
 	}
 }
+
+func TestBoardSidecarPrerequisiteCreation(t *testing.T) {
+	h := permissionHarness(t)
+	h.opts.ReserveWhiteboardSidecarChange = allowBoardModeChange
+	h.start()
+	wstestutil.WaitSignal(t, "initial holder scan", h.runner.rejoined)
+
+	cases := []struct {
+		name               string
+		whiteboardFirst    string
+		whiteboardSidecar  string
+		wantStatus         int
+		wantWhiteboardOnly bool
+		wantSidecar        bool
+	}{
+		{"omitted-default", "", "", http.StatusCreated, true, false},
+		{"omitted-sidecar-false", "", "false", http.StatusCreated, true, false},
+		{"omitted-sidecar-true", "", "true", http.StatusCreated, true, true},
+		{"false-sidecar-omitted", "false", "", http.StatusCreated, false, false},
+		{"false-sidecar-false", "false", "false", http.StatusCreated, false, false},
+		{"false-sidecar-true", "false", "true", http.StatusBadRequest, false, false},
+		{"true-sidecar-omitted", "true", "", http.StatusCreated, true, false},
+		{"true-sidecar-false", "true", "false", http.StatusCreated, true, false},
+		{"true-sidecar-true", "true", "true", http.StatusCreated, true, true},
+	}
+	for _, path := range []string{"/leads", "/leads/permission"} {
+		for _, tc := range cases {
+			t.Run(strings.TrimPrefix(path, "/")+"/"+tc.name, func(t *testing.T) {
+				body := map[string]any{"root": h.root, "harness": BackendClaude}
+				if path == "/leads/permission" {
+					body["permission_level"] = "read-only"
+				}
+				switch tc.whiteboardFirst {
+				case "false":
+					body["whiteboard_first"] = false
+				case "true":
+					body["whiteboard_first"] = true
+				}
+				switch tc.whiteboardSidecar {
+				case "false":
+					body["whiteboard_sidecar"] = false
+				case "true":
+					body["whiteboard_sidecar"] = true
+				}
+				beforeList, beforeKeys := len(h.runner.List()), h.keys.n
+				res := h.route(localBrowser, http.MethodPost, "/agents"+path, body)
+				if res.status != tc.wantStatus {
+					t.Fatalf("%s: %d %s, want %d", path, res.status, res.body, tc.wantStatus)
+				}
+				if tc.wantStatus != http.StatusCreated {
+					if !strings.Contains(res.body, "whiteboard_sidecar requires whiteboard_first") {
+						t.Fatalf("wrong rejection: %s", res.body)
+					}
+					if len(h.runner.List()) != beforeList || h.keys.n != beforeKeys {
+						t.Fatal("rejected creation left a partial lead or key")
+					}
+					return
+				}
+				st := decodeState(t, res)
+				if st.ID == "" || st.WhiteboardOnly != tc.wantWhiteboardOnly || st.WhiteboardSidecar != tc.wantSidecar {
+					t.Fatalf("created state = %+v, want whiteboard_only=%v sidecar=%v", st, tc.wantWhiteboardOnly, tc.wantSidecar)
+				}
+				rec := h.record(st.ID)
+				if rec.WhiteboardOnly != tc.wantWhiteboardOnly || rec.BoardSidecarEnabled != tc.wantSidecar {
+					t.Fatalf("persisted record = whiteboard_only %v sidecar %v", rec.WhiteboardOnly, rec.BoardSidecarEnabled)
+				}
+				if len(h.runner.List()) != beforeList+1 {
+					t.Fatalf("list grew by %d, want 1", len(h.runner.List())-beforeList)
+				}
+			})
+		}
+	}
+}
+
+func TestBoardSidecarPrerequisiteLive(t *testing.T) {
+	h := permissionHarness(t)
+	var reservationBusy atomic.Bool
+	h.opts.ReserveWhiteboardSidecarChange = func(string) (func(), error) {
+		if reservationBusy.Load() {
+			return nil, errors.New("reserved")
+		}
+		return func() {}, nil
+	}
+	h.start()
+	wstestutil.WaitSignal(t, "initial holder scan", h.runner.rejoined)
+	first := true
+	st, err := h.runner.CreateLead(BackendClaude, h.root, LeadOptions{WhiteboardFirst: &first, Model: "sonnet"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := st.ID
+	if !st.WhiteboardOnly || st.WhiteboardSidecar {
+		t.Fatalf("created lead = %+v", st)
+	}
+	if st, err = h.runner.SetWhiteboardSidecar(id, true); err != nil || !st.WhiteboardSidecar {
+		t.Fatalf("enable sidecar: %+v, %v", st, err)
+	}
+	if _, err := h.runner.SetWhiteboardOnlyState(id, false); err != nil {
+		t.Fatalf("disable whiteboard_only: %v", err)
+	}
+	if st = h.state(id); st.WhiteboardOnly || !st.WhiteboardSidecar {
+		t.Fatalf("turning whiteboard_only off changed the opt-in: %+v", st)
+	}
+	if rec := h.record(id); rec.WhiteboardOnly || !rec.BoardSidecarEnabled {
+		t.Fatalf("persisted opt-in changed: whiteboard_only=%v sidecar=%v", rec.WhiteboardOnly, rec.BoardSidecarEnabled)
+	}
+	// Idempotent enable retries remain available with whiteboard_only off.
+	if st, err = h.runner.SetWhiteboardSidecar(id, true); err != nil || !st.WhiteboardSidecar || st.WhiteboardOnly {
+		t.Fatalf("idempotent enable after whiteboard_only off: %+v, %v", st, err)
+	}
+	h.restart()
+	wstestutil.WaitSignal(t, "holder scan after restart", h.runner.rejoined)
+	if st = h.state(id); st.WhiteboardOnly || !st.WhiteboardSidecar || st.Model != "sonnet" {
+		t.Fatalf("restored state = %+v", st)
+	}
+	if rec := h.record(id); rec.WhiteboardOnly || !rec.BoardSidecarEnabled || rec.Model != "sonnet" {
+		t.Fatalf("restored record = whiteboard_only %v sidecar %v model %q", rec.WhiteboardOnly, rec.BoardSidecarEnabled, rec.Model)
+	}
+	if st, err = h.runner.SetWhiteboardSidecar(id, true); err != nil || !st.WhiteboardSidecar || st.WhiteboardOnly {
+		t.Fatalf("idempotent enable after restart: %+v, %v", st, err)
+	}
+	// Idle disable remains available with whiteboard_only off, and is idempotent.
+	if st, err = h.runner.SetWhiteboardSidecar(id, false); err != nil || st.WhiteboardSidecar {
+		t.Fatalf("disable after whiteboard_only off: %+v, %v", st, err)
+	}
+	if st, err = h.runner.SetWhiteboardSidecar(id, false); err != nil || st.WhiteboardSidecar || h.record(id).BoardSidecarEnabled {
+		t.Fatalf("idempotent disable after whiteboard_only off: %+v, %v", st, err)
+	}
+
+	// Busy admission rejects before any state change.
+	if _, err := h.runner.SetWhiteboardOnlyState(id, true); err != nil {
+		t.Fatal(err)
+	}
+	reservationBusy.Store(true)
+	_, err = h.runner.SetWhiteboardSidecar(id, true)
+	var busy *requestError
+	if !errors.As(err, &busy) || busy.status != http.StatusConflict || !strings.Contains(err.Error(), "busy") {
+		t.Fatalf("reservation busy error = %v", err)
+	}
+	if st = h.state(id); st.WhiteboardSidecar || h.record(id).BoardSidecarEnabled {
+		t.Fatal("busy admission changed sidecar state")
+	}
+	reservationBusy.Store(false)
+
+	// Enabling with whiteboard_only off returns 409 and leaves the whole record untouched.
+	if _, err := h.runner.SetWhiteboardOnlyState(id, false); err != nil {
+		t.Fatal(err)
+	}
+	before := h.record(id)
+	res := h.route(localBrowser, http.MethodPost, "/agents/"+id+"/settings", map[string]any{"whiteboard_sidecar": true})
+	if res.status != http.StatusConflict || !strings.Contains(res.body, "whiteboard_only") {
+		t.Fatalf("enable without whiteboard_only = %d %s", res.status, res.body)
+	}
+	after := h.record(id)
+	if string(mustJSON(t, before)) != string(mustJSON(t, after)) {
+		t.Fatalf("rejected enable changed the record:\nbefore %s\nafter %s", mustJSON(t, before), mustJSON(t, after))
+	}
+	if st = h.state(id); st.WhiteboardSidecar || st.WhiteboardOnly || st.Process || st.Model != "sonnet" {
+		t.Fatalf("rejected enable changed state: %+v", st)
+	}
+	_, err = h.runner.SetWhiteboardSidecar(id, true)
+	if !errors.As(err, &busy) || busy.status != http.StatusConflict || !strings.Contains(err.Error(), "whiteboard_only") {
+		t.Fatalf("direct prerequisite error = %v", err)
+	}
+}
+
+func TestBoardSidecarBusyAdmission(t *testing.T) {
+	h := permissionHarness(t)
+	h.opts.ReserveWhiteboardSidecarChange = allowBoardModeChange
+	h.start()
+	wstestutil.WaitSignal(t, "initial holder scan", h.runner.rejoined)
+	first := true
+	st, err := h.runner.CreateLead(BackendClaude, h.root, LeadOptions{WhiteboardFirst: &first, WhiteboardSidecar: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := st.ID
+	h.send(id, "hold")
+	holder := h.holder(id)
+	wstestutil.Wait(t, "turn input reaches holder", func() (bool, string) {
+		return len(h.userInputs(holder)) == 1, "waiting for user input"
+	})
+	before := h.record(id)
+	res := h.route(localBrowser, http.MethodPost, "/agents/"+id+"/settings", map[string]any{"whiteboard_sidecar": false})
+	if res.status != http.StatusConflict {
+		t.Fatalf("busy sidecar disable = %d %s", res.status, res.body)
+	}
+	if after := h.record(id); !after.BoardSidecarEnabled || string(mustJSON(t, before)) != string(mustJSON(t, after)) {
+		t.Fatal("busy rejection changed the record")
+	}
+	if _, err := h.runner.SetWhiteboardSidecar(id, false); !errors.Is(err, ErrConversationBusy) {
+		t.Fatalf("direct busy disable = %v", err)
+	}
+	if st = h.state(id); !st.WhiteboardSidecar {
+		t.Fatal("busy rejection changed the state")
+	}
+	h.holders.out(holder, turnLines("sess-1", "u1", "ok")...)
+	h.idle(id)
+	if st, err = h.runner.SetWhiteboardSidecar(id, false); err != nil || st.WhiteboardSidecar {
+		t.Fatalf("idle disable after busy turn: %+v, %v", st, err)
+	}
+}
