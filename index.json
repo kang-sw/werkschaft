@@ -514,6 +514,9 @@
     "261217-bug-pirpc-uncatalogued-kimi-fallback-and-dual-compaction": {
       "registered_at": "2026-12-17T02:37:16Z"
     },
+    "261217-bug-session-swap-detached-docframe-and-observer-retention": {
+      "registered_at": "2026-12-17T05:51:31Z"
+    },
     "261217-bug-wslock-pre-admission-timeout-and-bounded-admit": {
       "registered_at": "2026-12-17T00:18:23Z",
       "lease": {
