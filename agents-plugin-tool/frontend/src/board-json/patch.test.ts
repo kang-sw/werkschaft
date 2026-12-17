@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import test from "node:test";
+import vm from "node:vm";
+import * as boardJson from "../board-json.ts";
 import { TestDocument, TestElement } from "../ws-view/test-dom.ts";
 import { patchTopicDOM } from "./patch.ts";
 import {
@@ -209,6 +213,10 @@ function patcherDocument() {
     adapted.add(el);
     const attrs = el.attributes;
     Object.defineProperty(el, "attributes", { configurable: true, value: new Proxy(attrs, {
+      // Array.prototype.slice probes indexed attribute existence before reading.
+      has(target, prop) {
+        return typeof prop === "string" && /^\d+$/.test(prop) ? Number(prop) < target.size : Reflect.has(target, prop);
+      },
       get(target, prop) {
         if (prop === "length") return target.size;
         if (typeof prop === "string" && /^\d+$/.test(prop)) {
@@ -262,6 +270,7 @@ function patcherDocument() {
       for (const node of nodes) el.appendChild(node);
     } });
     const insert = el.insertBefore.bind(el);
+    Object.defineProperty(el, "moveBefore", { value: insert });
     Object.defineProperty(el, "insertBefore", { configurable: true, value: (node: TestElement, ref: TestElement | null) => {
       if (node.tagName !== "#FRAGMENT") return insert(node, ref);
       for (const child of [...node.children]) {
@@ -769,4 +778,248 @@ test("unchanged projections perform zero mutations and keep node identity", () =
   assert.equal(f.host.children[1], bRoot);
   assert.deepEqual(f.host.children, before);
   assert.equal(f.section.dom.getAttribute("data-th"), f.prev.th);
+});
+
+// Use the classic adapter's real receive/prepare/write boundary and counters.
+// The card placement stub records planned slots. Chromium exercises actual moves.
+function transitionFixture() {
+  const { makeTopic, appendHistory, loadVirtualWorld } = createRequire(import.meta.url)(
+    "../../../internal/wsdashboard/testdata/board-virtualize-harness.cjs",
+  );
+  function panel(id: string, current: boolean) {
+    return `<article id="${id}" data-entry="${id}" data-panel="p1"><details class="entry-panel" ${current ? 'id="p1"' : ""}><summary data-version="${id}"></summary></details></article>`;
+  }
+  const { section, prev, doc, dict } = boardFixture([{ key: "e1", id: "e1", html: panel("e1", true) }]);
+  prev.items = {};
+  prev.items_order = [];
+  prev.entries_order = ["e1"];
+  prev.entries.e1 = prev.entries.p1 = { node: "e1", kind: "panel", panel: "p1", current: true };
+  putFragment(dict, "root", '<section class="topic" data-topic="alpha"><wb-children></wb-children></section>');
+  putFragment(dict, "shell", "");
+  const beta = makeTopic("beta", { rev: prev.th, detailOpen: true });
+  beta.ownerDocument = doc;
+  const head = beta.firstElementChild;
+  head.ownerDocument = doc;
+  head.replaceChildren = (...nodes: TestElement[]) => {
+    for (const child of head.children) head.removeChild(child);
+    for (const child of nodes) head.appendChild(child);
+  };
+  const { host } = appendHistory(beta, 3);
+  host._wbRangeSettled = "1\nsession\nboard\n" + prev.th;
+  const other: TopicProjection = {
+    ...prev, name: "beta", label: "beta", entries: {}, entries_order: [],
+    nodes: {
+      topic: { kind: "topic", ref: "beta", match: "section.topic", children: ["head", "body", "history"] },
+      head: { kind: "head", ref: "head", match: ".tophead" },
+      body: { kind: "doc", ref: "body", match: ".tdoc" },
+      history: { kind: "stream", ref: "history", match: ".wb-history" },
+    },
+  };
+  putFragment(dict, "beta", '<section class="topic" data-topic="beta"><wb-children></wb-children></section>');
+  putFragment(dict, "head", head.outerHTML);
+  putFragment(dict, "body", beta.children[1].outerHTML);
+  putFragment(dict, "history", host.outerHTML);
+  const { ctx, board } = loadVirtualWorld([section, beta]);
+  const placements: Node[][] = [], swaps: string[] = [];
+  const noop = () => {};
+  Object.assign(ctx, {
+    boardLatest: null, boardRendered: null, boardSeen: {}, boardHome: noop, boardApplyPending: noop,
+    onSessionReset: noop, wsT: (key: string) => key, math: noop, bindCapsuleNotes: noop, syncChips: noop,
+    boardAdmitUserCloses: noop, boardRecordPending: noop, boardPendingBadge: noop, boardHoldIndicators: noop,
+    boardApplied: noop, boardPendingNames: () => Object.keys(ctx.boardPending), pageHidden: () => false,
+    anchorRelayout: noop, anchorNode: (key: string) => key === "t:alpha" ? section : beta,
+    q: (sel: string, root: Element) => root.querySelectorAll(sel),
+    swap: (_region: string, hash: string) => swaps.push(hash),
+    queueRegionApply: ({ hash, html }: { hash: string; html: unknown }) => ctx.boardJsonPrepare(hash, html)(),
+  });
+  ctx.doc.addEventListener = noop;
+  ctx.wbHistory.capture = () => [{ loaded: ["e1"], pending: [], rows: ["e1", "e2", "e3"] }];
+  board.moveBefore = board.insertBefore;
+  Object.assign(ctx.WsCards, {
+    toolbar: () => null, docked: () => [], weave: (nodes: Node[]) => nodes,
+    settle: (_board: Element, nodes: Node[]) => placements.push(nodes),
+  });
+  vm.runInContext(readFileSync(new URL("../../../internal/wsdashboard/assets/dashboard-board-json.js", import.meta.url), "utf8"), ctx);
+  ctx.boardJsonModule = boardJson;
+  ctx.boardJsonComposition = boardJson.createCompositionTracker();
+  ctx.boardJsonCreate();
+  const ctrl = ctx.boardJsonCtrl as boardJson.BoardJsonController;
+  const initial = ctx.boardJsonReceive({
+    rev: "bj1:r1", topic_order: ["alpha", "beta"], topics: { alpha: prev, beta: other },
+    board_shell: { ref: "shell", mermaid: false, math: false, count_policy: 0, count_acks: 0, lazy_history: true },
+    content_dict: Object.fromEntries(dict),
+  } satisfies boardJson.BoardJsonSnapshot, true);
+  assert.ok(initial);
+  ctx.boardJsonPrepare(initial.rev, initial)();
+
+  function version() {
+    const next = structuredClone(prev);
+    next.th = "0000000000000002";
+    next.entries_order = ["e1", "e2", "e3"];
+    next.entries.e1 = { node: "e1", kind: "panel", panel: "p1", historical: true };
+    next.entries.e2 = next.entries.p1 = { node: "e2", kind: "panel", panel: "p1", current: true };
+    next.entries.e3 = { node: "e3", kind: "log" };
+    next.nodes.live!.children = next.entries_order;
+    next.nodes.e1!.ref = "historical";
+    next.nodes.e2 = { kind: "entry", ref: "current", match: "#e2" };
+    next.nodes.e3 = { kind: "entry", ref: "log", match: "#e3" };
+    putFragment(dict, "historical", panel("e1", false));
+    putFragment(dict, "current", panel("e2", true));
+    putFragment(dict, "log", '<article id="e3" data-entry="e3">safe</article>');
+    return next;
+  }
+  function header() {
+    const next = structuredClone(other);
+    next.th = "0000000000000003";
+    next.nodes.head!.ref = "new-head";
+    putFragment(dict, "new-head", '<div class="tophead" data-rev="v2"><span class="updated"></span></div>');
+    return next;
+  }
+  function receive(changes: Partial<boardJson.BoardJsonDelta>) {
+    const delta = { base_rev: ctrl.rev()!, rev: "bj1:r" + (ctx.boardJsonStats.deltas + 2),
+      content_dict: Object.fromEntries(dict), ...changes };
+    const input = ctx.boardJsonReceive(delta, false);
+    assert.ok(input);
+    return { input, delta, write: ctx.boardJsonPrepare(input.rev, input) };
+  }
+  return { ctrl, ctx, stats: ctx.boardJsonStats, initial, placements, swaps, receive, version, header, section, beta, head, host, doc };
+}
+
+test("adapter patches a panel version and historical alias without legacy replacement", () => {
+  const { section, stats, receive, version, ctrl, swaps } = transitionFixture();
+  const shell = elementById(section, "p1");
+  const next = version();
+  receive({ topic_upserts: { alpha: next } }).write();
+  assert.deepEqual([stats.slow, stats.slowReasons.panelVersion, stats.fallback, swaps.length], [0, 0, 0, 0]);
+  assert.deepEqual([stats.patched, stats.inserted, stats.mutations], [1, 3, 4]);
+  assert.equal(elementById(section, "p1"), shell);
+  assert.equal(shell.parentNode?.id, "e2");
+  assert.equal(shell.firstElementChild?.getAttribute("data-version"), "e2");
+  assert.equal(elementById(section, "e1").querySelector("#p1"), null);
+  assert.equal(ctrl.applied("alpha"), ctrl.topic("alpha"));
+  assert.equal(section.getAttribute("data-th"), next.th);
+});
+
+test("adapter applies the last permutation once despite stale writes, duplicates and a revision-only tail", () => {
+  const { ctx, ctrl, stats, receive, section, beta, placements, swaps } = transitionFixture();
+  const order = receive({ topic_order: ["beta", "alpha"] });
+  const tail = receive({});
+  order.write();
+  assert.equal(placements.length, 0);
+  tail.write();
+  assert.deepEqual([stats.slow, stats.slowReasons.order, stats.fallback, swaps.length], [0, 0, 0, 0]);
+  assert.equal(stats.slowReasons.coalesced, 1);
+  assert.equal(placements.length, 1);
+  assert.equal(placements[0]![0], beta);
+  assert.equal(placements[0]![1], section.dom);
+  assert.equal(ctx.boardRendered, tail.input);
+  for (const replay of [tail.delta, order.delta]) assert.equal(ctx.boardJsonReceive(replay, false), null);
+  assert.equal(ctrl.rev(), tail.input.rev);
+  assert.deepEqual(ctrl.order(), ["beta", "alpha"]);
+  assert.deepEqual([stats.deltas, stats.mutations, stats.patched, placements.length], [2, 0, 0, 1]);
+});
+
+test("adapter advances a collapsed header and restores the exact loaded range without a fetch", () => {
+  const { ctx, ctrl, stats, beta, head, host, receive, header, swaps } = transitionFixture();
+  const released: Element[] = [];
+  ctx.wbHistory.releasePending = (child: Element) => released.push(child);
+  ctx.boardStubWant = () => assert.fail("cached body requested again");
+  assert.equal(ctx.virtualCollapse(beta), true);
+  assert.ok(released.includes(host));
+  assert.equal(host.parentNode, null);
+  const cached = ctx.boardBodyCache.get("beta"), next = header();
+  const { input, write } = receive({ topic_upserts: { beta: next } });
+  write();
+  assert.deepEqual([stats.slow, stats.slowReasons.virtual, stats.fallback, swaps.length], [0, 0, 0, 0]);
+  assert.deepEqual([stats.patched, stats.mutations, stats.inserted], [1, 1, 0]);
+  assert.equal(ctx.boardRendered, input);
+  assert.equal(ctx.boardSeen["t:beta"], next.th);
+  assert.equal(ctx.boardRendered.projections.beta, ctrl.topic("beta"));
+  assert.equal(ctrl.applied("beta"), undefined);
+  assert.equal(beta.firstElementChild, head);
+  assert.equal(beta.children.length, 1);
+  assert.ok(head.querySelector(".updated"));
+  assert.equal(ctx.boardBodyCache.get("beta").segments, cached.segments);
+  assert.equal(ctx.virtualHydrate(beta), true);
+  const restored = beta.querySelector(".wb-history");
+  assert.notEqual(restored, host);
+  assert.equal(restored._wbRangeSettled, "1\nsession\nboard\n" + next.th);
+  assert.deepEqual(restored.querySelectorAll(".timeline-row").map((el: Element) => el.getAttribute("data-row")), ["e1", "e2", "e3"]);
+  assert.equal(beta.querySelector("details").open, true);
+  assert.equal(ctrl.applied("beta"), ctrl.topic("beta"));
+  assert.equal(ctx.boardBodyCache.has("beta"), false);
+  assert.equal(ctx.virtualStore.has("beta"), false);
+});
+
+test("held panel keeps its alias while the log and virtual header advance, then retries once", () => {
+  const { ctx, ctrl, stats, receive, version, header, section, beta, doc, initial, swaps } = transitionFixture();
+  assert.equal(ctx.virtualCollapse(beta), true);
+  const shell = elementById(section, "p1");
+  const selection = setSelection(doc, shell, "held");
+  const next = version(), other = header();
+  const { input, write } = receive({ topic_upserts: { alpha: next, beta: other } });
+  write();
+  const safe = elementById(section, "e3");
+  assert.equal(safe.textContent, "safe");
+  assert.equal(shell.parentNode?.id, "e1");
+  assert.equal(section.querySelector("#e2"), null);
+  assert.deepEqual(Object.keys(ctx.boardPending), ["alpha"]);
+  assert.equal(ctx.boardRendered.projections.alpha, ctrl.applied("alpha"));
+  assert.equal(ctx.boardRendered.projections.alpha.entries.p1.node, "e1");
+  assert.equal(input.projections.alpha.entries.p1.node, "e2");
+  assert.equal(ctx.boardRendered.hashes.alpha, initial.hashes.alpha);
+  assert.equal(ctx.boardRendered.hashes.beta, other.th);
+  assert.deepEqual([stats.deferred, stats.mutations], [1, 2]);
+  selection.collapse();
+  ctx.boardJsonRetry();
+  ctx.boardJsonRetry();
+  assert.equal(ctx.boardRendered, input);
+  assert.equal(shell.parentNode?.id, "e2");
+  assert.equal(elementById(section, "e3"), safe);
+  assert.equal(ctrl.applied("alpha"), ctrl.topic("alpha"));
+  assert.deepEqual(Object.keys(ctx.boardPending), []);
+  assert.deepEqual([stats.retries, stats.mutations, stats.slow, stats.fallback, swaps.length], [1, 5, 0, 0, 0]);
+});
+
+test("adapter rejects ambiguous panel identity before touching the live article or its safe sibling", () => {
+  const { section, stats, receive, version, ctrl, swaps, ctx, initial } = transitionFixture();
+  const shell = elementById(section, "p1");
+  shell.id = "wrong-panel";
+  const before = section.dom.outerHTML;
+  const { input, write } = receive({ topic_upserts: { alpha: version() } });
+  write();
+  assert.deepEqual([stats.slow, stats.slowReasons.panelVersion, stats.fallback, stats.mutations], [1, 1, 1, 0]);
+  assert.deepEqual(swaps, [input.rev]);
+  assert.equal(section.dom.outerHTML, before);
+  assert.equal(ctx.boardRendered.hashes.alpha, initial.hashes.alpha);
+  assert.equal(ctx.boardRendered.projections.alpha, ctrl.applied("alpha"));
+  assert.notEqual(ctx.boardRendered.hashes.alpha, ctrl.topic("alpha")!.th);
+});
+
+test("a protected virtual head retries against its displayed revision and refuses changed body bytes", () => {
+  const { ctx, ctrl, doc, beta, head, header, receive, stats, initial, swaps } = transitionFixture();
+  assert.equal(ctx.virtualCollapse(beta), true);
+  const selection = setSelection(doc, head, "header");
+  const next = header();
+  const { input, write } = receive({ topic_upserts: { beta: next } });
+  write();
+  assert.equal(ctx.boardRendered.projections.beta, initial.projections.beta);
+  assert.equal(ctx.boardRendered.hashes.beta, initial.hashes.beta);
+  assert.equal(ctrl.topic("beta")!.th, next.th);
+  assert.equal(stats.mutations, 0);
+  selection.collapse();
+  ctx.boardJsonRetry();
+  assert.equal(ctx.boardRendered, input);
+  assert.equal(beta.getAttribute("data-th"), next.th);
+  assert.deepEqual([stats.deferred, stats.retries, stats.mutations, stats.slow], [1, 1, 1, 0]);
+  const changed = structuredClone(next);
+  changed.th = "0000000000000004";
+  changed.nodes.body!.ref = "replacement";
+  const fault = receive({ topic_upserts: { beta: changed },
+    content_dict: { replacement: { hash: "replacement", kind: "node", html: '<div class="tdoc">new</div>' } } });
+  fault.write();
+  assert.deepEqual(swaps, [fault.input.rev]);
+  assert.deepEqual([stats.slowReasons.virtual, stats.mutations], [1, 1]);
+  assert.equal(ctx.boardRendered.projections.beta, input.projections.beta);
+  assert.equal(ctx.boardBodyCache.get("beta").revision, next.th);
 });
