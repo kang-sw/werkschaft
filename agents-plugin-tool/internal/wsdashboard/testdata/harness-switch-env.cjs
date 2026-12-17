@@ -105,6 +105,15 @@ function makeEnv(opts = {}) {
       this.offsetHeight = 24;
       const classes = new Set(this.cls.split(/\s+/).filter(Boolean));
       const self = this;
+      this._setClasses = function (v) {
+        classes.clear();
+        String(v == null ? '' : v).split(/\s+/).filter(Boolean).forEach(k => classes.add(k));
+        self.cls = [...classes].join(' ');
+      };
+      Object.defineProperty(this, 'className', {
+        get() { return self.cls; },
+        set(v) { self._setClasses(v); }
+      });
       this._dataset = {};
       this.dataset = new Proxy(this._dataset, {
         get(t, p) { return t[p]; },
@@ -181,7 +190,7 @@ function makeEnv(opts = {}) {
     setAttribute(k, v) {
       v = String(v);
       this.attrs[k] = v;
-      if (k === 'class') this.cls = v;
+      if (k === 'class') this._setClasses(v);
       if (k.startsWith('data-')) {
         const camelKey = k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
         this._dataset[camelKey] = v;
@@ -521,6 +530,7 @@ function heroParts(P) {
     const body = doc && doc.body;
     const roots = body ? [hero, ...body.children].filter(Boolean) : [hero];
     for (const root of roots) {
+      if (root.matches && root.matches('.ws-model-pop')) return root;
       const found = root.querySelector ? root.querySelector('.ws-model-pop') : null;
       if (found) return found;
     }
