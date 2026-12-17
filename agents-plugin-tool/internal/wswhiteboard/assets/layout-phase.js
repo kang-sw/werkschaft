@@ -81,44 +81,36 @@ var wsLayoutInstance = (function (win) {
       if (gen < state.gen) return { queued: false, cancel: function () {} };
       state.gen = gen;
       previous = state[slot];
-      // Late-stage requeues cannot revive a job in the batch being drained.
+      // Late-stage requeues cannot revive a job in the batch being drained;
+      // a different-intent replacement of a draining write is deferred too.
       if (previous && previous.active && list.indexOf(previous) < 0 &&
-          ((slot === "post" && (phase === "post-write-read" || trailingStage)) ||
-           (slot === "write" && (phase === "post-write-read" || trailingStage)))) {
+          (((slot === "post" || slot === "write") && (phase === "post-write-read" || trailingStage)) ||
+           (list === writes && scrollOnly !== !!previous.scrollOnly))) {
         retire(previous); previous = null;
         // retire may have released the now-idle entry; this queue reuses it.
         if (keys.get(job.key) !== state) keys.set(job.key, state);
         if (owners.get(owner) !== keys) owners.set(owner, keys);
-      } else if (previous && previous.active && list === writes &&
-                 scrollOnly !== !!previous.scrollOnly && list.indexOf(previous) < 0) {
-        // Intent cannot change position inside the batch being drained; defer.
-        retire(previous); previous = null;
-        if (keys.get(job.key) !== state) keys.set(job.key, state);
-        if (owners.get(owner) !== keys) owners.set(owner, keys);
       }
     }
+    var previousActive = !!(previous && previous.active);
     var previousScrollOnly = !!(previous && previous.scrollOnly);
-    var step = previous && previous.active ? previous : { owner: owner, active: true };
+    var step = previousActive ? previous : { owner: owner, active: true };
     var token = {};
     step.fn = fn; step.job = job; step.token = token; step.state = state; step.gen = state ? state.gen : undefined;
     if (scrollOnly) step.scrollOnly = true;
     else if (step.scrollOnly) delete step.scrollOnly;
-    if (!(previous && previous.active)) {
+    var intentChanged = previousActive && scrollOnly !== previousScrollOnly;
+    if (!previousActive || intentChanged) {
+      if (intentChanged) {
+        var from = list.indexOf(step);
+        if (from >= 0) list.splice(from, 1);
+      }
+      // New and moved jobs join the tail of their destination FIFO group.
       if (scrollOnly) {
-        // Scroll-only corrections stay a FIFO prefix before ordinary writes.
         var at = 0;
         while (at < list.length && list[at].scrollOnly) at++;
         list.splice(at, 0, step);
       } else list.push(step);
-    } else if (scrollOnly !== previousScrollOnly) {
-      // An intent change on a still-queued write moves it to its FIFO group.
-      var from = list.indexOf(step);
-      if (from >= 0) {
-        list.splice(from, 1);
-        var insertAt = 0;
-        while (insertAt < list.length && list[insertAt].scrollOnly) insertAt++;
-        list.splice(insertAt, 0, step);
-      }
     }
     pending.add(step);
     if (state) state[slot] = step;
