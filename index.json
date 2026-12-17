@@ -498,7 +498,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "track/0.56",
         "phase": "active",
-        "touched_at": "2026-12-17T13:20:55Z"
+        "touched_at": "2026-12-17T13:22:16Z",
+        "impl": {
+          "branch": "impl/track/0.56/gnat-flame-blurt"
+        }
       }
     },
     "261217-epic-consolidate-adapter-shards-into-core-holder": {
