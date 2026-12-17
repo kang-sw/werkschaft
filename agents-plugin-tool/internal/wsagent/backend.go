@@ -700,6 +700,7 @@ type Event struct {
 // TokenUsageDelta carries one normalized per-turn or per-message token usage
 // delta from any harness. Input is always raw non-cached input tokens (>= 0).
 type TokenUsageDelta struct {
+	Werk        *wsmeta.WerkUsageDetail
 	Provider    string
 	EventKind   string
 	Cost        wsmeta.ReportedCost

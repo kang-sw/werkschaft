@@ -115,7 +115,13 @@ func (s *planUsageStore) buildPiCostEvent(d HarnessTokenUsageDelta, at int64) (w
 	if model == "" {
 		model = "(unknown)"
 	}
+	var werk *wsmeta.WerkUsageDetail
+	if d.Werk != nil {
+		detail := *d.Werk
+		werk = &detail
+	}
 	return wsmeta.HarnessCostEvent{
+		Werk: werk,
 		SessionTokenUsageTurn: wsmeta.SessionTokenUsageTurn{
 			EventID:          eventID,
 			TsMs:             at,

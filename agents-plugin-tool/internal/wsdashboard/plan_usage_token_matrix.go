@@ -46,6 +46,7 @@ var tokenMatrixCanonicalHarnesses = []string{
 // delta from a wsagent backend into the dashboard's RAM cache and debounced
 // wsmeta WAL store. Input is raw non-cached input tokens.
 type HarnessTokenUsageDelta struct {
+	Werk                  *wsmeta.WerkUsageDetail
 	Provider              string
 	EventKind             string
 	Cost                  wsmeta.ReportedCost
