@@ -364,7 +364,14 @@
       "registered_at": "2026-12-14T14:14:06Z"
     },
     "261214-epic-pi-sdk-multiplexer-bundle-and-pirpc-replacement": {
-      "registered_at": "2026-12-14T13:17:26Z"
+      "registered_at": "2026-12-14T13:17:26Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "docs/close-pi-sdk-multiplexer-epic",
+        "phase": "closed",
+        "touched_at": "2026-12-17T22:04:56Z"
+      }
     },
     "261214-epic-unified-ci-test-criteria-and-wait-ratchet": {
       "registered_at": "2026-12-14T10:47:36Z"
