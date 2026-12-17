@@ -6,6 +6,7 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -231,6 +232,145 @@ func TestEphemeralPoolTokenUsagePiRPCHookSanitizesAndDeliversExactlyOnce(t *test
 	wantUsage := EphemeralCallUsage{Input: 296, Output: 3, CacheRead: 256}
 	if len(calls) != 1 || calls[0].Status != EphemeralStatusSucceeded || calls[0].Usage == nil || *calls[0].Usage != wantUsage {
 		t.Fatalf("audit calls = %+v, want one succeeded call with usage %+v", calls, wantUsage)
+	}
+}
+
+type ephemeralPiStreamChild struct {
+	proc    *pirpcProcess
+	onWrite func([]byte)
+}
+
+func (c *ephemeralPiStreamChild) name() string { return "pi-ephemeral-stream-stub" }
+func (c *ephemeralPiStreamChild) write(line []byte) error {
+	if c.onWrite != nil {
+		c.onWrite(line)
+	}
+	return nil
+}
+func (c *ephemeralPiStreamChild) kill() {}
+func (c *ephemeralPiStreamChild) stop(<-chan struct{}) {
+	if c.proc != nil {
+		c.proc.streamProcess.finish(nil)
+	}
+}
+
+type ephemeralFixedBackend struct{ proc Process }
+
+func (b ephemeralFixedBackend) Start(context.Context, StartSpec) (Process, error) {
+	return b.proc, nil
+}
+
+func TestEphemeralPoolTokenUsagePiRPCDegenerationDrainsQueuedUsage(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(1700000000, 0)
+	observed := time.UnixMilli(1700000001234)
+	total := 0.00001126
+	costInput := 0.0001776
+	costOutput := 0.000009
+	costRead := 0.00003072
+	costWrite := 0.0
+	providerTrue := true
+	failed := strings.Repeat("failed-ephemeral-payload ", 128)
+	messageEnd := degenerationLine(t, map[string]any{
+		"type": "message_end",
+		"message": map[string]any{
+			"role": "assistant", "responseId": "gen-ephemeral-degen",
+			"provider": "openrouter", "model": "deepseek/deepseek-v4.1-flash-1214",
+			"timestamp": 1700000001234, "stopReason": "aborted", "errorMessage": "Request aborted",
+			"content": []map[string]string{{"type": "text", "text": failed}},
+			"usage": map[string]any{
+				"input": 296, "output": 3, "cacheRead": 256, "cacheWrite": 0, "totalTokens": 555,
+				"cost": map[string]any{
+					"input": costInput, "output": costOutput, "cacheRead": costRead, "cacheWrite": costWrite,
+					"total": total, "totalFromProvider": true,
+				},
+			},
+		},
+	})
+	for _, settlement := range []bool{false, true} {
+		name := "no_settlement"
+		if settlement {
+			name = "with_settlement"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			m := newPiRPCMapper("pi-ephemeral-degen", "", true)
+			m.provider = "openrouter"
+			m.model = "deepseek/deepseek-v4.1-flash-1214"
+			proc := &pirpcProcess{streamProcess: newStreamProcess(m, pirpcProtocol{}), m: m, epoch: "test"}
+			child := &ephemeralPiStreamChild{proc: proc}
+			var fed sync.Once
+			child.onWrite = func(line []byte) {
+				var req struct {
+					ID string `json:"id"`
+				}
+				if json.Unmarshal(line, &req) != nil || req.ID == "" {
+					return
+				}
+				fed.Do(func() {
+					proc.feed([]byte(`{"type":"agent_start"}`), 0, false)
+					proc.feed([]byte(`{"type":"message_start","message":{"role":"assistant"}}`), 0, false)
+					proc.feed(degenerationUpdate(t, "text_delta", strings.Repeat("و", 2048)), 0, false)
+					proc.feed(messageEnd, 0, false)
+					if settlement {
+						proc.feed([]byte(`{"type":"agent_settled","aborted":true}`), 0, false)
+					}
+				})
+				proc.answer(req.ID, controlAnswer{ok: true})
+			}
+			proc.child = child
+			var mu sync.Mutex
+			var got []TokenUsageDelta
+			pool := NewEphemeralPool(EphemeralPoolOptions{
+				Backends:    map[string]Backend{BackendPiRPC: ephemeralFixedBackend{proc: proc}},
+				ScratchRoot: dir, SweepInterval: -1,
+				Now:                func() time.Time { return now },
+				ResolveAccountSlot: func(string, string) (string, error) { return dir, nil },
+				OnTokenUsage: func(d TokenUsageDelta) {
+					mu.Lock()
+					got = append(got, d)
+					mu.Unlock()
+				},
+			})
+			ctx, cancel := wstestutil.WaitContext(t)
+			defer cancel()
+			reply, err := pool.Execute(ctx, EphemeralRequest{
+				Acquire:     AcquireSpec{Harness: BackendPiRPC, AccountSlotID: "client-a", Model: " slot-model ", Provider: " openrouter "},
+				Prompt:      "question",
+				Attribution: EphemeralAttribution{Session: "caller"},
+			})
+			if err == nil || err.Error() != degenerationAbortedError || reply != "" {
+				t.Fatalf("Execute = (%q, %v), want empty reply and %s", reply, err, degenerationAbortedError)
+			}
+			if closeErr := pool.Close(); closeErr != nil {
+				t.Fatal(closeErr)
+			}
+			mu.Lock()
+			callbacks := append([]TokenUsageDelta(nil), got...)
+			mu.Unlock()
+			wantCost := wsmeta.ReportedCost{
+				Total: &total, Input: &costInput, Output: &costOutput, CacheRead: &costRead, CacheWrite: &costWrite,
+				TotalFromProvider: &providerTrue,
+			}
+			want := TokenUsageDelta{
+				Provider: "openrouter", EventKind: piUsageEventMessage, Cost: wantCost,
+				At: observed, Harness: BackendPiRPC, AccountKey: "client-a",
+				Model: "openrouter/deepseek/deepseek-v4.1-flash-1214",
+				Input: 296, Output: 3, CacheRead: 256, CacheWrite: 0,
+				EventID:               piUsageStableEventID(piUsageEventMessage, "openrouter", "gen-ephemeral-degen", ""),
+				SourceEventTokenUsage: true,
+			}
+			if len(callbacks) != 1 || !reflect.DeepEqual(callbacks[0], want) {
+				t.Fatalf("callbacks after cleanup = %+v, want exactly [%+v]", callbacks, want)
+			}
+			calls := pool.CallLog().List("caller").Calls
+			wantUsage := EphemeralCallUsage{Input: 296, Output: 3, CacheRead: 256}
+			if len(calls) != 1 || calls[0].Status != EphemeralStatusFailed ||
+				calls[0].ErrorCode == nil || *calls[0].ErrorCode != EphemeralErrTurnFailed ||
+				calls[0].Usage == nil || *calls[0].Usage != wantUsage {
+				t.Fatalf("audit calls after cleanup = %+v, want one failed call with usage %+v", calls, wantUsage)
+			}
+		})
 	}
 }
 

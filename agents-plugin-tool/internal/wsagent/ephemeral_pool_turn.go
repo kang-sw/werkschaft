@@ -130,6 +130,36 @@ func (p *EphemeralPool) runTurn(ctx context.Context, slot *ephemeralSlot, req Ep
 		cp := usage
 		return &cp
 	}
+	consumeUsage := func(ev Event) {
+		if split := ev.acpOutput; split != nil {
+			usage.ThoughtTokens = &split.thought
+			usage.VisibleOutputTokens = &split.visible
+			hasUsage = true
+		}
+		for _, delta := range ev.TokenUsages {
+			if norm, ok := normalizeTokenUsageDelta(delta); ok {
+				usage.Input += norm.Input
+				usage.Output += norm.Output
+				usage.CacheRead += norm.CacheRead
+				usage.CacheWrite += norm.CacheWrite
+				hasUsage = true
+				if sourceEventUsage {
+					p.emitEphemeralPiTokenUsage(slot, norm)
+				} else if modelUsage != nil {
+					model := norm.Model
+					if model == "" {
+						model = slot.key.model
+					}
+					total := modelUsage[model]
+					total.Input += norm.Input
+					total.Output += norm.Output
+					total.CacheRead += norm.CacheRead
+					total.CacheWrite += norm.CacheWrite
+					modelUsage[model] = total
+				}
+			}
+		}
+	}
 	terminal := false
 	var terminalReply string
 	var terminalErr error
@@ -163,35 +193,27 @@ func (p *EphemeralPool) runTurn(ctx context.Context, slot *ephemeralSlot, req Ep
 			if ev.SessionID != "" {
 				slot.sessionID = ev.SessionID
 			}
-			if split := ev.acpOutput; split != nil {
-				usage.ThoughtTokens = &split.thought
-				usage.VisibleOutputTokens = &split.visible
-				hasUsage = true
-			}
-			for _, delta := range ev.TokenUsages {
-				if norm, ok := normalizeTokenUsageDelta(delta); ok {
-					usage.Input += norm.Input
-					usage.Output += norm.Output
-					usage.CacheRead += norm.CacheRead
-					usage.CacheWrite += norm.CacheWrite
-					hasUsage = true
-					if sourceEventUsage {
-						p.emitEphemeralPiTokenUsage(slot, norm)
-					} else if modelUsage != nil {
-						model := norm.Model
-						if model == "" {
-							model = slot.key.model
+			consumeUsage(ev)
+			if ev.degeneration != nil {
+				// The marker/trip already sits at the head of the queue while a
+				// separately queued usage report (message_end/compaction_end) may
+				// follow it. Drain only events already buffered before teardown
+				// discards them, without waiting for settlement or more network I/O.
+			drain:
+				for {
+					select {
+					case queued, ok := <-events:
+						if !ok {
+							break drain
 						}
-						total := modelUsage[model]
-						total.Input += norm.Input
-						total.Output += norm.Output
-						total.CacheRead += norm.CacheRead
-						total.CacheWrite += norm.CacheWrite
-						modelUsage[model] = total
+						if queued.SessionID != "" {
+							slot.sessionID = queued.SessionID
+						}
+						consumeUsage(queued)
+					default:
+						break drain
 					}
 				}
-			}
-			if ev.degeneration != nil {
 				return "", usagePtr(), modelUsage, false, errors.New(degenerationAbortedError)
 			}
 			if ev.Live != nil {
