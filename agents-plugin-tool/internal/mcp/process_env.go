@@ -214,6 +214,8 @@ type ServerOptions struct {
 	// launcher connection. Only it attributes hosted exec jobs: a supplied
 	// session_key grants a root, never ownership.
 	Conversation string
+	// RouterExplore is a deny-only launch fact supplied by the daemon.
+	RouterExplore bool
 	// FileWrites is the bound session's filesystem context and durable
 	// intent recorder. A launcher hello never supplies it.
 	FileWrites       *FileWriteSession
@@ -425,6 +427,7 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 			s.recordReader = reader
 		}
 	}
+	s.routerExplore = opts.RouterExplore || s.isRouterExplore(s.conversation)
 	s.directCall = opts.DirectCall
 	s.directStdio = opts.DirectStdio
 	s.ensureDaemon = opts.EnsureDaemon

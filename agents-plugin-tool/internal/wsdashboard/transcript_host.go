@@ -120,6 +120,12 @@ type AgentWSKeyLookupHost interface {
 // lineage, closed/archived via the persisted record parent chain. Anything else (sibling, unrelated, other project,
 // unknown) → ErrTranscriptNotOwned with the SAME message (no existence oracle).
 func (d *Daemon) TranscriptResolveTarget(ctx context.Context, callerReplyID, target string) (string, error) {
+	return d.TranscriptResolveTargetFor(ctx, callerReplyID, "", target)
+}
+
+// TranscriptResolveTargetFor also checks the authenticated caller's live
+// router binding. The key comes from the hosted connection, never tool args.
+func (d *Daemon) TranscriptResolveTargetFor(ctx context.Context, callerReplyID, callerKey, target string) (string, error) {
 	callerReplyID = strings.TrimSpace(callerReplyID)
 	if d == nil || !ValidReplyID(callerReplyID) {
 		return "", ErrTranscriptNotOwned
@@ -137,37 +143,44 @@ func (d *Daemon) TranscriptResolveTarget(ctx context.Context, callerReplyID, tar
 	if id == callerReplyID {
 		return callerReplyID, nil
 	}
-	if !d.transcriptOwns(callerReplyID, id) {
+	if _, ok := d.transcriptOwns(callerReplyID, callerKey, id); !ok {
 		return "", ErrTranscriptNotOwned
 	}
 	return id, nil
 }
 
-// transcriptOwns walks target's agent-record parent chain (the runner's live,
-// parked and closed records, which mirror the persisted Record.Parent chain)
-// upward; only a chain reaching caller owns it. Upward and sideways targets
-// never match because the walk only ever moves toward the root.
-func (d *Daemon) transcriptOwns(caller, target string) bool {
+// transcriptOwns returns the target key from the same snapshot used for
+// authorization so a disappearing record cannot defeat output scrubbing.
+func (d *Daemon) transcriptOwns(caller, callerKey, target string) (string, bool) {
 	if !ValidReplyID(caller) || !ValidReplyID(target) || caller == target {
-		return false
+		return "", false
 	}
 	snap, ok := d.agentRecord(target)
 	if !ok {
-		return false
+		return "", false
 	}
+	targetKey := snap.WSKey
+	if snap.Lead && targetKey != "" && callerKey != "" {
+		if host, ok := d.agents.(interface {
+			RouterTranscriptOwns(callerID, callerKey, leadID string) bool
+		}); ok && host.RouterTranscriptOwns(caller, callerKey, target) {
+			return targetKey, true
+		}
+	}
+	// Ordinary ownership walks only upwards from the requested target.
 	for depth := 0; snap.Parent != nil && depth < maxMetaLineageDepth; depth++ {
 		parent := snap.Parent.ReplyID
 		if parent == caller {
-			return true
+			return targetKey, true
 		}
 		if !ValidReplyID(parent) || parent == target {
-			return false
+			return "", false
 		}
 		if snap, ok = d.agentRecord(parent); !ok {
-			return false
+			return "", false
 		}
 	}
-	return false
+	return "", false
 }
 
 // transcriptScope is one request's resolved target and retained sources.
@@ -189,11 +202,16 @@ func (d *Daemon) transcriptScope(caller, callerKey, target string) (transcriptSc
 	if target == "" {
 		target = caller
 	}
-	if target != caller && !d.transcriptOwns(caller, target) {
-		return transcriptScope{}, ErrTranscriptNotOwned
+	var targetKey string
+	if target != caller {
+		var ok bool
+		targetKey, ok = d.transcriptOwns(caller, callerKey, target)
+		if !ok {
+			return transcriptScope{}, ErrTranscriptNotOwned
+		}
 	}
 	sc := transcriptScope{caller: caller, id: target, fp: caller + "\x00" + target}
-	for _, k := range []string{callerKey, d.transcriptWSKey(caller), d.transcriptWSKey(target)} {
+	for _, k := range []string{callerKey, d.transcriptWSKey(caller), targetKey} {
 		if k = strings.TrimSpace(k); k != "" {
 			sc.secrets = append(sc.secrets, k)
 		}

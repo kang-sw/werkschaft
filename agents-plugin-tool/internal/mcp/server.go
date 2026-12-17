@@ -138,8 +138,9 @@ type Server struct {
 	// exec returns the daemon's hosted exec jobs and conversation is the
 	// hosted conversation this connection's trusted binding names
 	// (server_exec_hosted.go); nil and empty where there is none.
-	exec         func() *execjob.Hosted
-	conversation string
+	exec          func() *execjob.Hosted
+	conversation  string
+	routerExplore bool
 	// cron returns the daemon's scheduler (ServerOptions.Cron); nil where
 	// there is none.
 	cron func() *wscron.Scheduler

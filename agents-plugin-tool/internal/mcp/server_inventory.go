@@ -351,6 +351,9 @@ func (s *Server) filteredTools() []map[string]any {
 }
 
 func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []map[string]any {
+	if s.routerExplore && !s.routerExploreActive() {
+		return []map[string]any{}
+	}
 	s.webResearchToolsForRole(markerEntry)
 	namespace := s.runtimeNamespace()
 	descriptor := s.connectionDescriptor()
@@ -645,6 +648,9 @@ func publicToolDefinition(tool map[string]any, advertisedName, namespace string)
 }
 
 func (s *Server) toolAllowed(name string) bool {
+	if s.routerExplore && !wsagent.IsRouterExploreTool(name) {
+		return false
+	}
 	// Only a descriptor opting into fallback exposes the envelope. The
 	// inner tool is still checked separately, including its allowlist.
 	if name == "call" {

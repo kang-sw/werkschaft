@@ -59,6 +59,12 @@ func (s *Server) callToolInternal(ctx context.Context, req request, opts dispatc
 	if opts.doInner || opts.callInner {
 		params.Name = s.canonicalInnerToolName(params.Name)
 	}
+	if refusal := s.routerExploreRefusal(params.Name, params.Arguments); refusal != "" {
+		return toolErrorTextResponse(req.ID, refusal)
+	}
+	if s.routerExplore {
+		opts.suppressPiggyback = true
+	}
 	webResearchAllowed := s.webResearchTools()
 	if opts.doInner {
 		if toolInputSchema(params.Name) == nil {
