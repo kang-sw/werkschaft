@@ -569,7 +569,9 @@ func TestLineageChildrenSidecar(t *testing.T) {
 		if cached(executor) {
 			t.Fatal("marker mutation left stale cache entry")
 		}
-		assertChildKeys(t, mustChildren(t, store, board, 0), executor, ordinary)
+		want := []string{executor, ordinary}
+		sort.Strings(want)
+		assertChildKeys(t, mustChildren(t, store, board, 0), want...)
 		sessionTestExec(t, store, executor, `UPDATE sessions SET board_sidecar = ? WHERE key = ?`, marker, executor)
 		if cached(executor) {
 			t.Fatal("marker restore left stale cache entry")

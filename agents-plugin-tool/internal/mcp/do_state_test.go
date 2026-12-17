@@ -25,9 +25,17 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-func newBoundDoStateCallServer(t *testing.T, root string) *Server {
+// newBoundDoStateCallServer builds a server whose sessions.db is exclusively
+// bound under env's state roots (nil: the process environment). Parallel tests
+// pass an existing server's environ() so the restarted server resolves the
+// same isolated cache root and connection environment.
+func newBoundDoStateCallServer(t *testing.T, root string, env []string) *Server {
 	t.Helper()
-	cacheRoot, err := wsstate.CacheRoot(wsstate.Options{})
+	stateOpts := wsstate.Options{Env: env}
+	if env != nil {
+		stateOpts.CacheHome = newProcEnv(env).get(wsstate.EnvCacheHome)
+	}
+	cacheRoot, err := wsstate.CacheRoot(stateOpts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +44,7 @@ func newBoundDoStateCallServer(t *testing.T, root string) *Server {
 	if err := caches.BindSessions(cacheRoot); err != nil {
 		t.Fatalf("BindSessions: %v", err)
 	}
-	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", SessionRecords: caches})
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env, SessionRecords: caches})
 	s.descriptor = connectionDescriptor{callFallback: true}
 	s.descriptorResolved = true
 	t.Cleanup(s.Close)
@@ -49,7 +57,7 @@ func boundDoTestServer(t *testing.T) *Server {
 	t.Setenv(envAllowedTools, "")
 	root := t.TempDir()
 	initGit(t, root)
-	return newBoundDoStateCallServer(t, root)
+	return newBoundDoStateCallServer(t, root, nil)
 }
 
 func doStateProjectDir(t *testing.T, s *Server, root string) string {
@@ -625,7 +633,7 @@ func TestDoStateCompanionBodyReadsExistingDBZeroWrites(t *testing.T) {
 
 			// Fresh server with no open do-state registry simulates post-restart read
 			// while the daemon keeps sessions.db bound under its EXCLUSIVE handle.
-			fresh := newBoundDoStateCallServer(t, seedSrv.root)
+			fresh := newBoundDoStateCallServer(t, seedSrv.root, seedSrv.environ())
 			if phone {
 				host := &testCompanionHost{}
 				if _, _, err := host.store.PhonePickup(bodyKey); err != nil {
