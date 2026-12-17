@@ -1,4 +1,5 @@
 import { createView, focusDiagram, refreshTheme } from "./compiler.ts";
+import { nextViewNumber, renderErrorReporter } from "./feedback.ts";
 import { evalExpr } from "./dsl.ts";
 import { initSharedMermaid } from "./i18n-theme.ts";
 import type { DiffPayload, WsViewGlobal } from "./types.ts";
@@ -11,7 +12,7 @@ export function bootstrapClassicViews(globalObj: WsViewGlobal, doc: Document): v
     for (let i = 0; i < muts.length; i++) {
       if (muts[i]!.attributeName === "data-theme") themeChanged = true;
     }
-    if (themeChanged) void refreshTheme();
+    if (themeChanged) void refreshTheme().catch(() => { /* Initial failures are reported per view. */ });
   }).observe(doc.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
 
   doc.querySelectorAll('script[type="text/ws-view"][data-wsv-escape]').forEach(function (source) {
@@ -24,8 +25,16 @@ export function bootstrapClassicViews(globalObj: WsViewGlobal, doc: Document): v
     if (diffAttr) {
       try { diffPayload = JSON.parse(diffAttr) as DiffPayload; } catch { diffPayload = null; }
     }
-    createView((source.textContent || "").split(escape).join("<"), target, diffPayload, source);
-    if (globalObj.wbPanelDiff && globalObj.wbPanelDiff.rebind) globalObj.wbPanelDiff.rebind(source, target);
+    const view = nextViewNumber(doc);
+    const onError = renderErrorReporter(doc, globalObj, view);
+    try {
+      const instance = createView((source.textContent || "").split(escape).join("<"), target, diffPayload, source, view);
+      if (instance) void instance.ready.catch(onError);
+      else onError("view has no root element");
+      globalObj.wbPanelDiff?.rebind?.(source, target);
+    } catch (e) {
+      onError(e);
+    }
   });
   globalObj.WsView = { mount: createView, refreshTheme, focusDiagram, evalExpr };
 }

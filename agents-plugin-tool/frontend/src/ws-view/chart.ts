@@ -5,6 +5,7 @@
 import type { Loader, View as VegaView } from "vega";
 import { alpha, isDarkTheme, resolvePalette } from "./i18n-theme.ts";
 import { chartSourceRows, isPlainObject, VIEW_CHILD_LISTS } from "./chart-sources.ts";
+import { errorText } from "./feedback.ts";
 import { safeURL } from "./sanitize.ts";
 import type { ChartBlockSpec, ChartController, ChartMountDeps, VegaLiteBridge } from "./types.ts";
 
@@ -552,11 +553,6 @@ export function createChartView(bridge: VegaLiteBridge, spec: JsonObject, config
   return view;
 }
 
-function errorText(e: unknown): string {
-  const msg = e instanceof Error ? e.message : String(e);
-  return msg.split("\n")[0]!.slice(0, 240) || "unknown error";
-}
-
 function clip(s: string, n: number): string {
   return s.length > n ? s.slice(0, n - 1) + "…" : s;
 }
@@ -668,6 +664,7 @@ export function createChartController(block: ChartBlockSpec, deps: ChartControll
       card.appendChild(details);
     }
     shell.appendChild(card);
+    try { deps.onError?.(reason); } catch { /* Feedback must not break rendering. */ }
   }
 
   function ensureTip(): HTMLDivElement {
@@ -728,6 +725,10 @@ export function createChartController(block: ChartBlockSpec, deps: ChartControll
   const result = validateAndSanitizeChartSpec(source, attrs);
   const bridge = deps.bridge !== undefined ? deps.bridge : (global.__wbVegaLite || null);
 
+  function renderFailed(gen: number, error: unknown) {
+    if (live && gen === generation) showError("render failed: " + errorText(error));
+  }
+
   function renderFull(width: number, compact: boolean) {
     if (!result.ok || !bridge) return;
     const gen = ++generation;
@@ -736,32 +737,25 @@ export function createChartController(block: ChartBlockSpec, deps: ChartControll
     themeDirty = false;
     renderedWidth = width;
     renderedCompact = compact;
-    let next: VegaView;
     try {
       const prepared = prepareChartSpec(result, width, compact);
       fitsContainer = prepared.fitsContainer;
-      next = createChartView(bridge, prepared.spec, buildVegaThemeConfig(doc, compact), stage, onTooltip);
+      view = createChartView(bridge, prepared.spec, buildVegaThemeConfig(doc, compact), stage, onTooltip);
+      void view.runAsync().catch(e => renderFailed(gen, e));
     } catch (e) {
-      showError("render failed: " + errorText(e));
-      return;
+      renderFailed(gen, e);
     }
-    view = next;
-    next.runAsync().then(undefined, function (e: unknown) {
-      if (live && gen === generation) showError("render failed: " + errorText(e));
-    });
   }
 
   function resizeView(width: number) {
     renderedWidth = width;
     if (!fitsContainer || !view) return;
-    const gen = generation;
+    const gen = ++generation;
     try {
       view.width(width);
-      view.runAsync().then(undefined, function (e: unknown) {
-        if (live && gen === generation) showError("render failed: " + errorText(e));
-      });
+      void view.runAsync().catch(e => renderFailed(gen, e));
     } catch (e) {
-      showError("render failed: " + errorText(e));
+      renderFailed(gen, e);
     }
   }
 
