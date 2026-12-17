@@ -956,11 +956,11 @@ func (s *SessionMigrationStores) CopyAttachments(ctx context.Context, srcReplyID
 	return nil
 }
 
-// CopyAgenda copies srcKey's agenda.json (partAgenda) into dstKey under the
+// CopyAgenda copies srcKey's agenda part (partAgenda) into dstKey under the
 // session store's record lock and atomic-write discipline, keeping shared
-// record caches coherent so dstKey's first <ws-restore> sees it. A missing
-// source agenda is a no-op; todos.json, key.json, and whiteboard.json are
-// never copied.
+// record caches and compaction summaries coherent so dstKey's first
+// <ws-restore> sees it. A missing or empty source agenda is a no-op; todos,
+// key identity, and whiteboard are never copied.
 func (s *SessionMigrationStores) CopyAgenda(ctx context.Context, srcKey, dstKey string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -979,33 +979,32 @@ func (s *SessionMigrationStores) CopyAgenda(ctx context.Context, srcKey, dstKey 
 		return err
 	}
 
-	s.sessions.mu.Lock()
-	record, _, loadErr := s.sessions.loadRecord(d, srcKey, partAgenda, nil)
-	s.sessions.mu.Unlock()
+	var (
+		record  sessionRecord
+		loadErr error
+	)
+	func() {
+		unlock := s.sessions.lockSessionKey(d, srcKey)
+		defer unlock()
+		record, loadErr = s.sessions.loadRecordWithBoard(d, srcKey, partAgenda, nil, nil)
+	}()
 
 	var srcAgenda map[string]json.RawMessage
 	switch {
 	case loadErr == nil:
 		srcAgenda = record.Agenda
 	case errors.Is(loadErr, errSessionNotFound):
-		// Fall back to direct agenda.json read if key.json is absent; a
-		// missing agenda.json is a no-op.
-		_, v, err := readRecordFile(d.partPath(srcKey, partAgenda), func() any {
-			return new(map[string]json.RawMessage)
-		})
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("copy agenda: read source agenda: %w", err)
-		}
-		srcAgenda = *v.(*map[string]json.RawMessage)
+		// A missing source key or agenda is a no-op.
+		return nil
 	default:
 		return fmt.Errorf("copy agenda: load source %s: %w", srcKey, loadErr)
 	}
 
 	if len(srcAgenda) == 0 {
 		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 
 	if stage := wsagent.CloneStageFromContext(ctx); stage != nil {
@@ -1017,6 +1016,9 @@ func (s *SessionMigrationStores) CopyAgenda(ctx context.Context, srcKey, dstKey 
 	}
 
 	return s.sessions.mutateRecord(dstKey, partAgenda, func(dst *sessionRecord) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		dst.Agenda = cloned
 		return nil
 	})
@@ -1129,29 +1131,32 @@ func (s *SessionMigrationStores) discardAgenda(key string) error {
 	if err != nil {
 		return err
 	}
-	err = s.sessions.mutateRecord(key, partAgenda, func(rec *sessionRecord) error {
-		if len(rec.Agenda) == 0 {
-			return errRecordUnchanged
-		}
-		rec.Agenda = nil
-		return nil
-	})
-	if err == nil {
+	unlock := s.sessions.lockSessionKey(d, key)
+	defer unlock()
+	rec, err := s.sessions.loadRecordWithBoard(d, key, partAgenda, nil, nil)
+	if errors.Is(err, errSessionNotFound) {
 		return nil
 	}
-	// If key.json is already absent, still clean up any stray agenda.json
-	// without touching anything else.
-	agendaPath := d.partPath(key, partAgenda)
-	if _, statErr := wsstate.Stat(d.partPath(key, partKey)); errors.Is(statErr, fs.ErrNotExist) {
-		if rmErr := os.Remove(agendaPath); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
-			return rmErr
-		}
-		if c := s.sessions.recordCache(d); c != nil {
-			c.putMissing(agendaPath)
-		}
+	if err != nil {
+		return err
+	}
+	if len(rec.Agenda) == 0 {
 		return nil
 	}
-	return err
+	return s.writeAgendaLocked(d, key, &rec, nil)
+}
+
+// writeAgendaLocked persists one agenda part while the caller holds the key
+// lock, refreshing any primed compaction summary after the SQL commit.
+func (s *SessionMigrationStores) writeAgendaLocked(d sessionDirs, key string, rec *sessionRecord, agenda map[string]json.RawMessage) error {
+	prev := rec.Agenda
+	rec.Agenda = agenda
+	if err := s.sessions.writeParts(d, key, rec, partAgenda); err != nil {
+		rec.Agenda = prev
+		return err
+	}
+	s.sessions.cacheCompactionSummary(d, key, *rec, partAgenda, partAgenda)
+	return nil
 }
 
 // evictAndRemoveDir closes any held BoardDB for dir under its slot admission
