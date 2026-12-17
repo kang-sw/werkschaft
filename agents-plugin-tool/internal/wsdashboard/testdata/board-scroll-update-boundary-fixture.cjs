@@ -100,6 +100,9 @@ function bootstrap(opts = {}) {
     var histories = function () { return q('.wb-history'); };
     var syncGapAttrs = function () {}, panelState = null, initialOps = null;
     var resume = function () {}, bandBoard = function () {};
+    // History residency is outside this board ownership fixture.
+    function trackRolling() {} function rollingSweep() {}
+    function queueRolling() {} function releasePending() {}
     var topicVisible = function () { return true; }, fillLater = function () {};
     var fill = function () {}, progressBatch = function () {};
     ${historySource(opts.history)}

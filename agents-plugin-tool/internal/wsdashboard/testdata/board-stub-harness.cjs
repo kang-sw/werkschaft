@@ -3,6 +3,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const src = [
+  '../../wswhiteboard/assets/layout-phase.js',
   'dashboard-board-virtual.js',
   'dashboard-board-stub.js',
   'dashboard-board-gesture.js',
@@ -267,13 +268,20 @@ function world(names, whole, opts = {}) {
       this.port2 = { close() {}, postMessage: () => taskQueue.push(() => this.port1.onmessage()) };
     }
   };
-  if (opts.raf) ctx.requestAnimationFrame = fn => { calls.frames.push(fn); return calls.frames.length; };
+  if (opts.raf) {
+    ctx.requestAnimationFrame = fn => { calls.frames.push(fn); return fn; };
+    ctx.cancelAnimationFrame = fn => { const i = calls.frames.indexOf(fn); if (i >= 0) calls.frames.splice(i, 1); };
+  }
   if (opts.store) ctx.sessionStorage = { getItem: k => (k in opts.store ? opts.store[k] : null), setItem: (k, v) => { opts.store[k] = String(v); }, removeItem: k => { delete opts.store[k]; } };
   ctx.wbHistory = { capture: () => [], init: () => {}, restore: () => {} };
   ctx.WsCards = { isDocked: () => false, decorate: () => {} };
   vm.createContext(ctx);
   if (opts.ledger) vm.runInContext(fs.readFileSync(path.join(__dirname, '../../wswhiteboard/assets/residency-ledger.js'), 'utf8'), ctx);
   vm.runInContext(src, ctx);
+  // This clock counts stub pacing callbacks and retries. Drive layout at
+  // each tick separately so rich-content writes don't count as stub slices.
+  const layout = ctx.wsLayoutScheduler;
+  layout.holdFrames();
   ctx.anchorSized.bounded = true;
   ctx.boardRendered = canon();
   ctx.boardLatest = { hash: 'h', html: canon() };
@@ -284,8 +292,8 @@ function world(names, whole, opts = {}) {
       const nearSet = new Set(nodes.slice(Math.max(0, idx - 2), Math.min(nodes.length, idx + 3)));
       ctx.virtualReconcile({ nearSet });
     },
-    runTimers() { const t = calls.timers.splice(0); t.forEach(x => x.fn()); return t; },
-    runFrame() { const f = calls.frames.splice(0); f.forEach(fn => fn()); return f.length; },
+    runTimers() { const t = calls.timers.splice(0); t.forEach(x => x.fn()); layout.flush(); return t; },
+    runFrame() { const f = calls.frames.splice(0); f.forEach(fn => fn()); layout.flush(); return f.length; },
   };
 }
 

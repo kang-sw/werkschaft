@@ -9,6 +9,7 @@ const vm = require('node:vm');
 const { readAssetSource } = require('./asset-source.cjs');
 const G = require('../assets/gallery.js');
 const anchorSrc = [
+  'wb/layout-phase.js',
   'dashboard-board-virtual.js',
   'dashboard-board-gesture.js',
   'dashboard-board-free-canvas.js',
@@ -151,8 +152,8 @@ function world(spec, opt = {}) {
     },
     boardBoxes: () => [board], editing: () => false, reducedMotion: () => true, wsT: s => s, setTimeout() { return 1; }, clearTimeout() {}, postTheme() {}, convoFrameHeights() {}, shHidden: false, deferred: null, boardDragHeld: null, boardOverviewHeld: null, heldSwap: null, raf: [],
     queueMicrotask(fn) { g.raf.push(fn); },
-    requestAnimationFrame(fn) { g.raf.push(fn); return g.raf.length; },
-    cancelAnimationFrame(id) { g.raf[id - 1] = () => {}; },
+    requestAnimationFrame(fn) { g.raf.push(fn); return fn; },
+    cancelAnimationFrame(fn) { const i = g.raf.indexOf(fn); if (i >= 0) g.raf.splice(i, 1); },
     getComputedStyle: n => { C.d.style++; return { overflowY: n.overflowY || 'visible', paddingTop: '0px' }; },
     applyBoard(staged) {
       staged.order.forEach(k => {
@@ -172,6 +173,7 @@ function world(spec, opt = {}) {
       c.boardRecordPending(); c.boardPendingBadge(); c.boardApplied();
     },
   };
+  Object.assign(g.window, { requestAnimationFrame: g.requestAnimationFrame, cancelAnimationFrame: g.cancelAnimationFrame });
   c = vm.createContext(g);
   c.root = root;
   vm.runInContext(shipped, c);

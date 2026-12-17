@@ -269,6 +269,7 @@ test('Important 6: wbHistory.sweep prunes disconnected handles from activeWatche
 test('Minor 2: real BoardViewport controller integration with inside-topic placeholder growth, hydration, and reset', async () => {
   // Load real BoardViewport Option B controller + real wbHistory in one VM.
   const boardSources = [
+    'wb/layout-phase.js',
     'dashboard-board-virtual.js',
     'dashboard-board-gesture.js',
     'dashboard-board-free-canvas.js',

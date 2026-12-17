@@ -27,6 +27,7 @@ const galleryJs = readAssetSource('wsdashboard', 'gallery.js');
 const cardsJs = readAssetSource('wsdashboard', 'cards.js');
 const overviewJs = readAssetSource('wsdashboard', 'overview.js');
 const anchorJs = [
+  'wb/layout-phase.js',
   'dashboard-board-virtual.js',
   'dashboard-board-gesture.js',
   'dashboard-board-free-canvas.js',

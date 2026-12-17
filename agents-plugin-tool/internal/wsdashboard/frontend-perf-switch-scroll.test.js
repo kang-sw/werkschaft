@@ -318,6 +318,13 @@ test('free-canvas scroll tick uses cached heights, single scrollTop read, rAF sc
     configurable: true,
   });
 
+  // This board serializes plain topic bodies and rehydrates them through
+  // a template when the mounted window moves.
+  function body(text) {
+    const node = makeEl('div', { cls: ['tbody'], text });
+    node.outerHTML = '<div class="tbody">' + text + '</div>';
+    return node;
+  }
   const topics = [];
   for (let i = 0; i < 24; i++) {
     const sec = makeEl('section', {
@@ -327,7 +334,7 @@ test('free-canvas scroll tick uses cached heights, single scrollTop read, rAF sc
       onReadOffsetHeight: () => { offsetHeightReads++; },
     });
     sec.appendChild(makeEl('div', { cls: ['tophead'] }));
-    sec.appendChild(makeEl('div', { cls: ['tbody'], text: 'body-' + i }));
+    sec.appendChild(body('body-' + i));
     board.appendChild(sec);
     topics.push(sec);
   }
@@ -361,7 +368,13 @@ test('free-canvas scroll tick uses cached heights, single scrollTop read, rAF sc
       scrollingElement: root,
       documentElement: root,
       elementsFromPoint: () => [],
-      createElement: tag => makeEl(tag),
+      createElement(tag) {
+        if (tag !== 'template') return makeEl(tag);
+        return { set innerHTML(html) {
+          this.content = makeEl('fragment');
+          this.content.appendChild(body(html.match(/>(body-\d+)</)[1]));
+        } };
+      },
       addEventListener(type, fn) { (docListeners.get(type) || docListeners.set(type, []).get(type)).push(fn); },
       dispatchEvent(ev) { for (const fn of (docListeners.get(ev.type) || [])) fn(ev); },
     },
@@ -387,7 +400,8 @@ test('free-canvas scroll tick uses cached heights, single scrollTop read, rAF sc
   ctx.doc.addEventListener('ws-board-scroll-idle', () => idleEvents++);
 
   vm.createContext(ctx);
-  vm.runInContext(anchorSrc + '\nanchorInit();', ctx);
+  Object.assign(ctx.window, { requestAnimationFrame: ctx.requestAnimationFrame, cancelAnimationFrame: ctx.cancelAnimationFrame });
+  vm.runInContext(readAssetSource('wswhiteboard', 'layout-phase.js') + anchorSrc + '\nanchorInit();', ctx);
 
   // Jump cleanly to card 10 so cards are in the middle of the board.
   ctx.WsBoardAnchor = ctx.window.WsBoardAnchor;

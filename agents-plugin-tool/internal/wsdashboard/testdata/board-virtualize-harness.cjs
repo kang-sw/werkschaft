@@ -5,6 +5,7 @@ const vm = require('node:vm');
 const { readAssetSource } = require('./asset-source.cjs');
 
 const anchorSrc = [
+  '../../wswhiteboard/assets/layout-phase.js',
   'dashboard-board-virtual.js',
   'dashboard-board-gesture.js',
   'dashboard-board-free-canvas.js',
@@ -279,6 +280,8 @@ function loadVirtualWorld(nodes = [], ledger = false, extra = {}) {
   vm.createContext(ctx);
   if (ledger) vm.runInContext(fs.readFileSync(path.join(__dirname, '../../wswhiteboard/assets/residency-ledger.js'), 'utf8'), ctx);
   vm.runInContext(anchorSrc, ctx);
+  // Preserve explicit delivery probes for individual ledger tests.
+  if (extra.ctx?.wsWritePhase) ctx.wsWritePhase = extra.ctx.wsWritePhase;
   ctx.anchorSized.bounded = true;
   return { ctx, board, bcol, calls };
 }
@@ -344,7 +347,6 @@ function observedBoard(topics) {
     },
   });
   const { ctx } = world;
-  vm.runInContext(readAssetSource('wswhiteboard', 'layout-phase.js'), ctx);
   function fire(type, target = ctx.doc) {
     for (const fn of listeners.get(type) || []) fn({ type, target });
   }
