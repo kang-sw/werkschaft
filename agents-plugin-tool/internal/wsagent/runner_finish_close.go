@@ -2,13 +2,140 @@ package wsagent
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsinbox"
 )
 
+func abnormalExitNoticeText(rec Record, reason string) string {
+	norm := strings.Join(strings.Fields(reason), " ")
+	if norm == "" {
+		norm = "exited abnormally"
+	}
+	label := strings.Join(strings.Fields(rec.Label), " ")
+	addr := AgentAddress(rec.ReplyID)
+	if label != "" {
+		return fmt.Sprintf("child %s (%s) exited before normal settlement (%s)", label, addr, norm)
+	}
+	return fmt.Sprintf("child %s exited before normal settlement (%s)", addr, norm)
+}
+
+func (c *conv) parentQuotaOrClosed(parent ParentRef, nowMs int64) bool {
+	if c.r == nil || parent.ReplyID == "" || parent.ReplyID == c.id {
+		return true
+	}
+	if p := c.r.resident(parent.ReplyID); p != nil {
+		v := p.quotaView()
+		return v.closed || c.r.quotaExhausted(v, nowMs)
+	}
+	c.r.mu.Lock()
+	parked := c.r.parked[parent.ReplyID]
+	rec, hasClosed := c.r.closedRecordLocked(parent.ReplyID)
+	c.r.mu.Unlock()
+	if !hasClosed {
+		return false
+	}
+	if !parked && rec.ClosedAt != "" {
+		return true
+	}
+	v := quotaView{
+		lead:          rec.Lead,
+		qc:            cloneQuotaContinuation(rec.QuotaContinuation),
+		backend:       rec.Backend,
+		model:         rec.Model,
+		accountSlotID: rec.AccountSlotID,
+		rec:           rec,
+	}
+	return c.r.quotaExhausted(v, nowMs)
+}
+
+// notifyAbnormalExit posts a one-line system mailbox notice to a
+// ParentConversation parent when a child exits abnormally or has unsettled
+// sends voided before normal settlement.
+func (c *conv) notifyAbnormalExit(reason string) {
+	if send := c.prepareAbnormalExit(reason); send != nil {
+		send()
+	}
+}
+
+// prepareAbnormalExit snapshots abnormal-exit eligibility before close clears
+// TurnOpen, returning a send closure that marks close notification under c.mu
+// and delivers the notice once the close succeeds.
+func (c *conv) prepareAbnormalExit(reason string) func() {
+	if c == nil || c.r == nil || c.silent != nil {
+		return nil
+	}
+	c.mu.Lock()
+	rec := c.rec
+	parent := rec.Parent
+	if rec.Lead || parent == nil || parent.Kind != ParentConversation || parent.ReplyID == "" {
+		c.mu.Unlock()
+		return nil
+	}
+	if c.expiring || c.abnormalCloseNotified {
+		c.mu.Unlock()
+		return nil
+	}
+	if c.owned != nil {
+		switch c.owned.state.Load() {
+		case ownedInline, ownedCancelled:
+			c.mu.Unlock()
+			return nil
+		}
+	}
+	cancelled := reason == "cancelled"
+	var eligible bool
+	var cancelledMark uint64
+	if cancelled {
+		// voidCancelled already advanced c.voided = c.sends before calling us.
+		cancelledMark = c.voided
+		eligible = cancelledMark > c.settled.mark
+	} else {
+		eligible = rec.TurnOpen || c.sends > max(c.settled.mark, c.voided)
+	}
+	c.mu.Unlock()
+
+	if !eligible {
+		return nil
+	}
+	parentRef := *parent
+	if c.parentQuotaOrClosed(parentRef, c.r.now().UnixMilli()) {
+		return nil
+	}
+	text := abnormalExitNoticeText(rec, reason)
+	return func() {
+		c.mu.Lock()
+		if c.abnormalCloseNotified {
+			c.mu.Unlock()
+			return
+		}
+		if cancelled {
+			if cancelledMark <= c.cancelledNoticeMark {
+				c.mu.Unlock()
+				return
+			}
+			c.cancelledNoticeMark = cancelledMark
+		} else {
+			c.abnormalCloseNotified = true
+		}
+		c.mu.Unlock()
+		if c.parentQuotaOrClosed(parentRef, c.r.now().UnixMilli()) {
+			return
+		}
+		_ = c.r.postParentNotice(parentRef, text)
+	}
+}
+
 // finishClose is the rest of a close, once the conversation is marked
 // closed. It runs in the loop.
 func (c *conv) finishClose() {
+	c.notifyAbnormalExit("closed")
+	c.mu.Lock()
+	if c.holding || c.holdingShell {
+		c.holding, c.holdingShell = false, false
+		c.syncStateLocked()
+	}
+	c.mu.Unlock()
 	if c.rec.Lead && c.rec.Parent == nil {
 		if err := c.r.computerUse.CloseConversation(c.rec.ReplyID, c.r.opts.Dir); err != nil {
 			fmt.Fprintf(c.r.opts.Log, "agent %s: computer use cleanup: %v\n", c.rec.ReplyID, err)
@@ -42,7 +169,6 @@ func (c *conv) finishClose() {
 		c.r.opts.OnRevokeDaemonGrants(c.rec.ReplyID)
 	}
 	c.collectionClosed()
-	c.hold(nil)
 	c.dropHeld()
 	_ = wsinbox.DiscardClaims(c.inbox)
 	c.live.setAdapter("")

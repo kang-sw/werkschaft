@@ -1,63 +1,111 @@
-// Embedded ws MCP & provider-response bridge extension for managed Pi v1.5.2.
-// Loaded via: pi --mode rpc -ne -e builtin:mcp -e <cached-ws-bridge.mjs> ...
-// Zero external npm dependencies; reads credentials exclusively from env.
+// Built into the host. Credentials live only in the per-open transport closure.
+import { Agent } from "undici";
+import { StreamableHttpTransport } from "@earendil-works/pi-mcp";
+import { createMcpExtension } from "@earendil-works/pi-coding-agent";
+import { loadMcpConfig } from "./node_modules/@earendil-works/pi-coding-agent/dist/extensions/mcp/config.js";
+import { createDefaultTransport } from "./node_modules/@earendil-works/pi-coding-agent/dist/extensions/mcp/runtime.js";
 
-export default function (pi) {
-  const url = (process.env.WS_MCP_SESSION_URL || "").trim();
-  const token = (process.env.WS_MCP_SESSION_TOKEN || "").trim();
+const clientName = "ws-pi-rpc-bridge";
+// Always use a direct connection for the private endpoint, independent of
+// proxy settings and hostname. Share only the pool, never the auth headers.
+const direct = new Agent({ allowH2: false, connections: 8, maxOrigins: 64 });
 
-  if (url && token && typeof pi.registerMcpServer === "function") {
-    pi.registerMcpServer("ws", {
-      url,
-      headers: { Authorization: `Bearer ${token}` },
-      exposure: "direct",
-      lifecycle: "eager",
-      clientInfo: { name: "ws-pi-rpc-bridge" },
-    });
+// Pi 1.5.2 hardcodes "pi" in McpServerConnection.connectOnce. Limit the
+// initialize correction to this connection, including on reconnect.
+class BridgeTransport extends StreamableHttpTransport {
+  send(message, options) {
+    if (message.method === "initialize") {
+      const { params } = message;
+      message = { ...message, params: {
+        ...params, clientInfo: { ...params.clientInfo, name: clientName },
+      } };
+    }
+    return super.send(message, options);
   }
+}
 
-  if (typeof pi.on === "function") {
+function retryAfter(record) {
+  try {
+    const headers = new Headers(record);
+    return headers.get("retry-after") || headers.get("x-ratelimit-reset-requests") || "";
+  } catch {
+    // One malformed, unrelated field must not cost us a valid Retry-After.
+    try {
+      const entries = Array.isArray(record) ? record : Object.entries(record);
+      for (const key of ["retry-after", "x-ratelimit-reset-requests"]) {
+        const pair = entries.find(item => typeof item?.[0] === "string" && item[0].toLowerCase() === key);
+        if (pair) return new Headers([pair]).get(key);
+      }
+    } catch { /* Keep the status even when the retry delay is unusable. */ }
+    return "";
+  }
+}
+
+export function createBridge(agentDir, { url, token }) {
+  const endpoint = new URL(url);
+  if (!["http:", "https:"].includes(endpoint.protocol) || typeof token !== "string" || !token.trim()) {
+    throw Error("Invalid bridge credentials");
+  }
+  const mcp = createMcpExtension({
+    loadConfig(ctx) {
+      const loaded = loadMcpConfig({ agentDir, cwd: ctx.cwd, projectTrusted: ctx.isProjectTrusted() });
+      loaded.servers = loaded.servers.filter(entry => entry.name !== "ws");
+      return loaded;
+    },
+    createTransport(entry, cwd, auth) {
+      if (entry.name !== "ws") return createDefaultTransport(entry, cwd, auth);
+      return new BridgeTransport({
+        url: endpoint, headers: { Authorization: "Bearer " + token },
+        // The private route is fixed. Never forward credentials on a redirect
+        // or include an HTTP error body in a Pi diagnostic.
+        async fetch(input, init) {
+          const response = await fetch(input, { ...init, dispatcher: direct, redirect: "error" });
+          if (response.ok) return response;
+          await response.body?.cancel();
+          return new Response(null, { status: response.status });
+        },
+      });
+    },
+  });
+  return [mcp, pi => {
+    // Use a non-routable descriptor for Pi's registry and diagnostics. The
+    // authorization marker disables Pi's automatic OAuth discovery for ws.
+    pi.registerMcpServer("ws", {
+      url: "https://ws.invalid/", headers: { Authorization: "private" },
+      exposure: "direct", lifecycle: "eager", clientInfo: { name: clientName },
+    });
     pi.on("after_provider_response", (event, ctx) => {
-      try {
-        const status = Number(event?.status ?? event?.response?.status ?? 0);
-        if (status !== 429 && status !== 529) {
-          return;
-        }
-        const headers = event?.headers ?? event?.response?.headers;
-        let retryAfter = "";
-        if (headers) {
-          if (typeof headers.get === "function") {
-            retryAfter =
-              headers.get("retry-after") ||
-              headers.get("x-ratelimit-reset-requests") ||
-              "";
-          } else if (typeof headers === "object") {
-            for (const [key, value] of Object.entries(headers)) {
-              const lower = String(key).toLowerCase();
-              if (
-                lower === "retry-after" ||
-                (!retryAfter && lower === "x-ratelimit-reset-requests")
-              ) {
-                retryAfter = Array.isArray(value)
-                  ? String(value[0] ?? "")
-                  : String(value ?? "");
-              }
-            }
-          }
-        }
-        const payload = {
-          ws_pi_event: "provider_response",
-          status,
-          retry_after: retryAfter,
-          provider: String(event?.provider ?? event?.model?.provider ?? ""),
-          model: String(event?.model?.id ?? event?.model ?? ""),
-        };
-        if (ctx?.ui && typeof ctx.ui.notify === "function") {
-          ctx.ui.notify(JSON.stringify(payload), "warning");
-        }
-      } catch {
-        // Fire-and-forget: never block or mutate provider responses.
+      const status = Number(event.status);
+      if (status === 429 || status === 529) {
+        ctx.ui.notify(JSON.stringify({
+          ws_pi_event: "provider_response", status, retry_after: retryAfter(event.headers),
+          provider: ctx.model?.provider ?? "", model: ctx.model?.id ?? "",
+        }), "warning");
       }
     });
-  }
+  }];
+}
+
+// These SDK clients throw on non-2xx before Pi calls onResponse. Observe
+// those responses on the individual request. Other adapters (pi-messages,
+// Codex, Bedrock) already call onResponse, and Google rejects custom fetch.
+const throwsBeforeResponse = new Set([
+  "openai-completions", "openai-responses", "azure-openai-responses", "anthropic-messages",
+]);
+export function observeProviderErrors(runtime) {
+  const stream = runtime.streamSimple.bind(runtime);
+  runtime.streamSimple = (model, context, options) => {
+    if (!options?.onResponse || !throwsBeforeResponse.has(model.api)) return stream(model, context, options);
+    const request = options.fetch ?? globalThis.fetch;
+    return stream(model, context, {
+      ...options,
+      async fetch(...args) {
+        const response = await request(...args);
+        if (response.status === 429 || response.status === 529) {
+          await options.onResponse({ status: response.status, headers: response.headers }, model);
+        }
+        return response;
+      },
+    });
+  };
 }

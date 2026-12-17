@@ -14,9 +14,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wspiruntime"
 )
 
-// Native Pi login drives `pi --mode rpc` with the embedded pi_login_bridge.mjs
+// Native Pi login drives the isolated SDK host with its bundled login bridge
 // extension over plain stdio pipes (no PTY) and relays the bridge's WSLOGIN
 // frames to browsers as SSE events. Secrets (prompt answers, tokens, API keys)
 // are written to the child's stdin only and are never logged, stored in the
@@ -66,7 +67,7 @@ type piNativeController struct {
 	last     *piNativeAttempt
 
 	// Test hooks (zero in production).
-	command     func(binPath, bridgePath string) (string, []string, map[string]string)
+	command     func(*exec.Cmd)
 	maxTimeout  time.Duration
 	idleTimeout time.Duration
 	heartbeat   time.Duration
@@ -116,10 +117,6 @@ func (c *piNativeController) stop(d *Daemon) {
 	if att != nil {
 		d.finishPiNative(att, "cancelled", "daemon_closed", "")
 	}
-}
-
-func (d *Daemon) piLoginOrNativeRunning() bool {
-	return d.piLogin.isRunning() || d.piNative.isRunning()
 }
 
 type piNativeAttempt struct {
@@ -285,28 +282,18 @@ func piNativeEnvAllowed(upper string) bool {
 
 // spawnPiBridge starts the Pi login bridge for spec with piped stdio. The
 // child's stderr goes to the null device: it is never logged or relayed.
-func (d *Daemon) spawnPiBridge(spec piNativeSpec) (*exec.Cmd, io.WriteCloser, io.ReadCloser, error) {
-	binPath := d.piRuntime.Status().BinaryPath
-	bridge, err := d.piRuntime.LoginBridgePath()
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	exe := binPath
-	args := []string{"--mode", "rpc", "--no-session", "-ne", "-ns", "-np", "--no-themes", "-na", "-nc", "-e", bridge}
+func (d *Daemon) spawnPiBridge(runtime wspiruntime.RuntimeStatus, spec piNativeSpec) (*exec.Cmd, io.WriteCloser, io.ReadCloser, error) {
+	cmd := exec.Command(runtime.BinaryPath, runtime.EntryPath, "--login")
 	env := piNativeEnv(spec)
-	if hook := d.piNative.command; hook != nil {
-		var extra map[string]string
-		exe, args, extra = hook(binPath, bridge)
-		for k, v := range extra {
-			env[k] = v
-		}
-	}
-	cmd := exec.Command(exe, args...)
 	cmd.Dir = spec.dir
 	cmd.Env = make([]string, 0, len(env))
 	for k, v := range env {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
+	if hook := d.piNative.command; hook != nil {
+		hook(cmd)
+	}
+	cmd.Env = runtime.Env(cmd.Env)
 	configureSlotLoginCmd(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

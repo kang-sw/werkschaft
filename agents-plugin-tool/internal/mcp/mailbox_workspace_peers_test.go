@@ -86,7 +86,8 @@ func TestMailboxWorkspacePeersRolesFormatsAndReadOnly(t *testing.T) {
 }
 
 func TestMailboxWorkspacePeersDaemonForwardingAndCall(t *testing.T) {
-	f := newLiveFixture(t, true)
+	t.Parallel()
+	f := newParallelLiveFixture(t, true)
 	key, err := f.server.sessions.mint(f.root, roleDelegate, f.keyA)
 	if err != nil {
 		t.Fatal(err)

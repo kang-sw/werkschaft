@@ -49,6 +49,8 @@ type returnDocBaseline struct {
 }
 
 func TestDocReturnShapePreservesExistingSurfaces(t *testing.T) {
+	t.Parallel()
+
 	hash := func(text string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(text))) }
 	if os.Getenv(envRegenReturnShapeBaseline) == "1" {
 		raw, err := json.MarshalIndent(liveReturnDocBaseline(t, hash), "", "  ")
@@ -138,8 +140,8 @@ func TestDocReturnShapePreservesExistingSurfaces(t *testing.T) {
 			t.Errorf("%s JSON auto-injection changed", detail.Name)
 		}
 	}
-	if shaped != 92 {
-		t.Fatalf("shaped tools=%d want 92", shaped)
+	if shaped != 102 {
+		t.Fatalf("shaped tools=%d want 102", shaped)
 	}
 }
 
@@ -179,7 +181,8 @@ func liveReturnDocBaseline(t *testing.T, hash func(string) string) returnDocBase
 	return baseline
 }
 
-func returnShapeCoveragePolicy(entry ToolCatalogEntry, generic []string) (allowed, required bool) {
+func returnShapeCoveragePolicy(entry ToolCatalogEntry) (allowed, required bool) {
+	generic := []string{"Record<string, unknown>", "Record<string, unknown>[]", "Record<string, unknown>[] | Record<string, unknown>"}
 	if slices.Contains(generic, entry.ReturnType) {
 		return true, true
 	}
@@ -190,6 +193,8 @@ func returnShapeCoveragePolicy(entry ToolCatalogEntry, generic []string) (allowe
 }
 
 func TestDocReturnShapeBindings(t *testing.T) {
+	t.Parallel()
+
 	files, err := filepath.Glob("toolsot/*.d.ts")
 	if err != nil {
 		t.Fatal(err)
@@ -203,12 +208,11 @@ func TestDocReturnShapeBindings(t *testing.T) {
 		goTags += strings.Count(string(b), "@returnsGo ")
 		explicitTags += strings.Count(string(b), "@returnShape ")
 	}
-	if goTags != 64 || explicitTags != 28 {
-		t.Fatalf("bindings Go=%d explicit=%d want 64/28", goTags, explicitTags)
+	if goTags != 65 || explicitTags != 37 {
+		t.Fatalf("bindings Go=%d explicit=%d want 65/37", goTags, explicitTags)
 	}
-	generic := []string{"Record<string, unknown>", "Record<string, unknown>[]", "Record<string, unknown>[] | Record<string, unknown>"}
 	for _, entry := range toolCatalog {
-		allowed, required := returnShapeCoveragePolicy(entry, generic)
+		allowed, required := returnShapeCoveragePolicy(entry)
 		hasShape := entry.ReturnShape != ""
 		if required && !hasShape {
 			t.Errorf("%s generic return %q is missing ReturnShape", entry.Name, entry.ReturnType)
@@ -233,7 +237,7 @@ func TestDocReturnShapeBindings(t *testing.T) {
 		{"string-without-format", ToolCatalogEntry{ReturnType: "string", HasFormatParam: false}, false, false},
 		{"concrete-object", ToolCatalogEntry{ReturnType: "{ ok: boolean }", HasFormatParam: true}, false, false},
 	} {
-		allowed, required := returnShapeCoveragePolicy(tc.entry, generic)
+		allowed, required := returnShapeCoveragePolicy(tc.entry)
 		if allowed != tc.wantAllowed || required != tc.wantRequired {
 			t.Errorf("%s: got allowed=%v required=%v, want %v/%v", tc.name, allowed, required, tc.wantAllowed, tc.wantRequired)
 		}
@@ -241,6 +245,8 @@ func TestDocReturnShapeBindings(t *testing.T) {
 }
 
 func TestDocBoardReturnShapeFlattening(t *testing.T) {
+	t.Parallel()
+
 	tool, _ := generatedToolDefByName("conv.board")
 	detail, _ := ToolCatalogDetailForTool(tool, BriefCatalogOptions{})
 	before, _, _ := strings.Cut(formatDocDetail(detail), "\n\nReturns")
@@ -270,7 +276,7 @@ func TestDocReturnShapeJSONThroughHandler(t *testing.T) {
 	t.Setenv(envAllowedTools, "")
 	s := newCallTestServer(t.TempDir())
 	defer s.Close()
-	for _, name := range []string{"git.status", "doc"} {
+	for _, name := range []string{"git.status", "doc", "do"} {
 		var got map[string]any
 		docJSON(t, s, "", map[string]any{"tool": name}, &got)
 		meta, _ := ToolCatalogMetadata(name)
@@ -278,14 +284,16 @@ func TestDocReturnShapeJSONThroughHandler(t *testing.T) {
 			t.Fatalf("%s returns mismatch: %v", name, shape)
 		}
 	}
-	overview := docList(t, s, "", nil)
-	raw, err := json.Marshal(overview)
-	if err != nil {
-		t.Fatal(err)
+	meta, _ := ToolCatalogMetadata("doc")
+	for _, fragment := range []string{"count: number", "tools: {", "parameters: {", "returns?: string", "| { description: string }"} {
+		if !strings.Contains(meta.ReturnShape, fragment) {
+			t.Errorf("doc JSON union missing %q", fragment)
+		}
 	}
 	var payload map[string]any
-	if err := json.Unmarshal(raw, &payload); err != nil {
-		t.Fatal(err)
+	docJSON(t, s, "", nil, &payload)
+	if len(payload["tools"].([]any)) == 0 {
+		t.Fatal("empty overview")
 	}
 	keys := make([]string, 0, len(payload))
 	for key := range payload {

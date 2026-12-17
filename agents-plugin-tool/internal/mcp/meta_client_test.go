@@ -151,20 +151,20 @@ func TestMetaClientRecoversAfterExternalDaemonStarts(t *testing.T) {
 }
 
 func TestMetaClientWithDaemonMetaErrors(t *testing.T) {
-	cache := t.TempDir()
-	cfg := t.TempDir()
+	t.Parallel()
+	cache := wstestutil.CanonicalTempDir(t)
+	cfg := wstestutil.CanonicalTempDir(t)
 	root := t.TempDir()
-	t.Setenv("WS_CACHE_HOME", cache)
-	t.Setenv("WS_CONFIG_HOME", cfg)
 	initGit(t, root)
 
 	s := NewServerWithOptions(ServerOptions{
 		Root:    root,
+		Env:     []string{"WS_CACHE_HOME=" + cache, "WS_CONFIG_HOME=" + cfg},
 		Version: "test",
 	})
 	defer s.Close()
 
-	dir, err := wsdashboard.Dir("")
+	dir, err := wsdashboard.Dir(cache)
 	if err != nil {
 		t.Fatal(err)
 	}

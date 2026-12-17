@@ -81,6 +81,7 @@ class FakeWindow extends EventEmitter {
   unmaximize() { this.maximized = false; this.calls.push(['unmaximize']); }
   close() { this.calls.push(['close']); }
   isFocused() { return true; }
+  isVisible() { return !this.minimized; }
   getContentBounds() { return { ...this.bounds }; }
 }
 

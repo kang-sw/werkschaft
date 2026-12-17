@@ -5,12 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -46,12 +44,19 @@ func (h *exploreTestHost) AgentSpawnPlaybook(c wsagent.AgentCaller, req wsagent.
 	return res, err
 }
 
+type exploreChildMail struct {
+	recipient string
+	env       wsmailbox.Envelope
+	hold      *wsagent.CollectionMailHold
+}
+
 type exploreTestFixture struct {
 	piFixture
 	host    *exploreTestHost
 	backend *mcpResearchBackend
 	clock   *mcpResearchClock
-	reports atomic.Int32
+	mu      sync.Mutex
+	mails   []exploreChildMail
 }
 
 func newExploreTestFixture(t *testing.T) *exploreTestFixture {
@@ -67,7 +72,6 @@ func newExploreTestFixture(t *testing.T) *exploreTestFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = wsmailbox.ClosePersistent() })
-	report := AgentTurnReporter(io.Discard)
 	runner := wsagent.NewRunner(wsagent.Options{
 		Dir: t.TempDir(), ExplicitHome: t.TempDir(), Keys: keys,
 		Backends: map[string]wsagent.BackendRegistration{wsagent.BackendClaude: reg},
@@ -81,9 +85,14 @@ func newExploreTestFixture(t *testing.T) *exploreTestFixture {
 		},
 		SlotAuthPreflight: func(string, string) error { return nil },
 		WSMCP:             func(string) (wsagent.MCPCommand, error) { return wsagent.MCPCommand{Command: "fixture"}, nil },
-		Report: func(rep wsagent.TurnReport) {
-			report(rep)
-			f.reports.Add(1)
+		ChildMail: func(recipient string, env wsmailbox.Envelope, hold *wsagent.CollectionMailHold) error {
+			if err := PostChildMail(recipient, env, hold); err != nil {
+				return err
+			}
+			f.mu.Lock()
+			f.mails = append(f.mails, exploreChildMail{recipient: recipient, env: env, hold: hold})
+			f.mu.Unlock()
+			return nil
 		},
 	})
 	runner.SetEndpoint("http://127.0.0.1:1")
@@ -120,25 +129,35 @@ func (f *exploreTestFixture) process(t *testing.T) mcpResearchStart {
 	return start
 }
 
-func (f *exploreTestFixture) closed(t *testing.T, spawn exploreTestSpawn, reports int32) {
+func (f *exploreTestFixture) closed(t *testing.T, spawn exploreTestSpawn, mails int) []wsagent.ClaimedMail {
 	t.Helper()
 	id := strings.TrimPrefix(spawn.res.Address, "id:")
-	wstestutil.Wait(t, "explorer closed and report path finished", func() (bool, string) {
+	wstestutil.Wait(t, "explorer closed and child mail path finished", func() (bool, string) {
 		st, err := f.host.Get(id)
-		return err == nil && st.Status == wsagent.StatusClosed && !st.Process, fmt.Sprintf("%+v, %v", st, err)
+		return err == nil && st.Status == wsagent.StatusClosed && !st.Process && !st.Holding, fmt.Sprintf("%+v, %v", st, err)
 	})
-	f.host.Runner.Close() // Join all report/close work before negative assertions.
+	f.host.Runner.Close() // Join all child-mail/close work before negative assertions.
 	dir, err := wsdashboard.Dir("")
 	if err != nil {
 		t.Fatal(err)
 	}
 	mail, err := NewLeadMailbox(dir).Drain(f.root, f.key, nil)
-	if err != nil || len(mail) != int(reports) {
-		t.Fatalf("mailbox reports = %+v, %v; want %d", mail, err, reports)
+	if err != nil || len(mail) != mails {
+		t.Fatalf("mailbox reports = %+v, %v; want %d", mail, err, mails)
 	}
-	if got := f.reports.Load(); got != reports {
-		t.Fatalf("report callbacks = %d, want %d", got, reports)
+	f.mu.Lock()
+	gotMails := append([]exploreChildMail(nil), f.mails...)
+	f.mu.Unlock()
+	if len(gotMails) != mails {
+		t.Fatalf("ChildMail calls = %d, want %d", len(gotMails), mails)
 	}
+	parentID := f.server.mailboxReplyID(f.key)
+	for _, m := range gotMails {
+		if m.recipient != parentID || m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || m.hold != nil {
+			t.Fatalf("ChildMail envelope = %+v, want recipient=%s replyTo=%s", m, parentID, wsmailbox.ReplyIDPrefix+id)
+		}
+	}
+	return mail
 }
 
 func exploreResult(t *testing.T, res response) whiteboardExploreResult {
@@ -209,6 +228,14 @@ func TestWhiteboardExploreInlineAndFailure(t *testing.T) {
 				}
 			}
 			f.closed(t, spawn, 0)
+			id := strings.TrimPrefix(spawn.res.Address, "id:")
+			wantStatus := wsagent.TurnDone
+			if mode == "failed" {
+				wantStatus = wsagent.TurnFailed
+			}
+			if rec, ok := f.host.RecordByReplyID(id); !ok || rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != wantStatus {
+				t.Fatalf("explorer record = %+v (ok=%v), want %s", rec, ok, wantStatus)
+			}
 			f.clock.mu.Lock()
 			stopped := timer.stopped
 			f.clock.mu.Unlock()
@@ -253,7 +280,14 @@ func TestWhiteboardExploreAsyncOwnership(t *testing.T) {
 				}
 			}
 			proc.proc.reply("Summary\nMailbox report.")
-			f.closed(t, spawn, 1)
+			mail := f.closed(t, spawn, 1)
+			id := strings.TrimPrefix(spawn.res.Address, "id:")
+			if mail[0].Sender != id || !strings.Contains(mail[0].Text, "Summary\nMailbox report.") {
+				t.Fatalf("drained mailbox = %+v, want sender=%s", mail, id)
+			}
+			if rec, ok := f.host.RecordByReplyID(id); !ok || rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != wsagent.TurnDone {
+				t.Fatalf("explorer record = %+v (ok=%v)", rec, ok)
+			}
 			select {
 			case <-spawn.req.Owned.Done():
 				t.Fatal("async report also delivered inline")
@@ -453,6 +487,8 @@ func TestWhiteboardExploreForwarderRefused(t *testing.T) {
 }
 
 func TestWhiteboardExploreResultShapes(t *testing.T) {
+	t.Parallel()
+
 	for i, result := range []whiteboardExploreResult{
 		{Status: "completed", AgentID: "id:fixture", Report: ""},
 		{Status: "async", AgentID: "id:fixture", Note: whiteboardExploreAsyncNote},

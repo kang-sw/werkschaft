@@ -59,6 +59,9 @@ func (c *conv) restoreWorkerMCP() {
 			logOutcome("restored")
 			if c.r.takeMCPWaitMiss(rec.MCPToken) {
 				logOutcome("missed wait before restoration")
+				// The missed request may have cost the process its ws
+				// tools: replayDone checks them once.
+				c.rejoinMCPCheck = true
 			}
 		}
 		return
@@ -182,7 +185,7 @@ func (c *conv) crossHarnessRetired() {
 func downgradeSettledChild(child, parent Record) bool {
 	if !child.heldWorker() || !child.TurnOpen || child.TurnStartedAt == 0 ||
 		child.Parent == nil || child.Parent.Kind != ParentConversation ||
-		parent.TurnOpen || parent.HeldTurn != nil || parent.LastTurn == nil ||
+		parent.TurnOpen || parent.LastTurn == nil ||
 		parent.Sends > parent.LastTurn.Mark || len(parent.Mail) != 0 || len(parent.Queued) != 0 {
 		return false
 	}
@@ -235,7 +238,7 @@ func (c *conv) retireDowngradedWorker(hp holderProcess, wake bool) bool {
 	// Keep the detached association until Stop succeeds. A failed Stop may
 	// already have removed the holder, so retry before the ordinary list/gone
 	// path, which would publish a second terminal result for this turn.
-	if err := c.r.opts.Holders.Stop(rec.HolderID); err != nil && !errors.Is(err, wsholder.ErrUnknownHolder) {
+	if err := stopHolder(c.r.opts.Holders, rec.HolderID); err != nil {
 		c.setStatus(func() { c.lastErr = fmt.Sprintf("retire downgraded worker: %v", err) })
 		return true
 	}
@@ -249,6 +252,23 @@ func (c *conv) retireDowngradedWorker(hp holderProcess, wake bool) bool {
 		rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0
 		rec.Capability = ""
 		rec.forgetMCP()
+		// Reconcile only sends covered by the retired turn so voidCancelled/Close
+		// emit no spurious abnormal-exit notice while later queued/held sends stay live.
+		covered := min(rec.TurnMark, rec.Sends)
+		if covered == 0 && len(rec.Queued) == 0 && len(rec.Steered) == 0 && rec.Drained > 0 {
+			covered = min(rec.Drained, rec.Sends)
+		}
+		if covered > rec.Voided {
+			rec.Voided = covered
+		}
+		if c.voided < rec.Voided {
+			c.voided = rec.Voided
+		}
+		for send := range c.deliverySenders {
+			if send <= c.voided {
+				delete(c.deliverySenders, send)
+			}
+		}
 	})
 	c.setStatus(func() { c.turn = false })
 	c.replaying, c.replayAsked = false, false
@@ -259,7 +279,11 @@ func (c *conv) retireDowngradedWorker(hp holderProcess, wake bool) bool {
 	}
 	c.workerRetiring = false
 	c.seqDirty, c.live.ringDirty = false, false
+	c.refreshHolding()
 	c.writeRegistration()
+	if parent := c.r.resident(rec.Parent.ReplyID); parent != nil {
+		parent.signalSpawn()
+	}
 	// Inbox signals consumed while retirement was retrying could not kick.
 	// Recheck the retained input now that this child may launch a new turn,
 	// unless a deliberate Stop or close ended it.

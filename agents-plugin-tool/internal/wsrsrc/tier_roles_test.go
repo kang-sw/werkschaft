@@ -86,6 +86,7 @@ func TestShippedPackagesTierRolesScan(t *testing.T) {
 // primary work: role -> parent and the playbook's unchanged size. A playbook
 // that declares tier: must be listed here, and the retained tree must carry it.
 var shippedTierRoleInventory = map[string][2]string{
+	"whiteboard-executor":          {"@lead.medium", "medium"},
 	"whiteboard-explore":           {"explore:*", "small"},
 	"wsflow-guide":                 {"explore:*", "small"},
 	"playbook-web-research":        {"", "small"},
@@ -102,6 +103,7 @@ var shippedTierRoleInventory = map[string][2]string{
 	"ship-handler":                 {"orchestrate:*", "large"},
 	"review-handler":               {"orchestrate:*", "large"},
 	"reviewer":                     {"review:*", "large"},
+	"code-review-integration":      {"review:*", "large"},
 	"code-review-correctness":      {"review:*", "large"},
 	"code-review-performance":      {"review:*", "large"},
 	"code-review-lite":             {"review:*", "medium"},
@@ -118,7 +120,7 @@ var shippedTierRoleInventory = map[string][2]string{
 	// Supervisor stages fall through to Caller with their own default sizes.
 	"worker-supervisor-triage": {"", "small"},
 	"worker-supervisor-alert":  {"", "medium"},
-	"compaction-summary":       {"", "medium"},
+	"compaction-summary":       {"", "small"},
 }
 
 // Every tier-declaring playbook carries its role and default parent, with
@@ -179,7 +181,7 @@ func TestShippedHandlersDeclareAtLeastTheirReviewersTier(t *testing.T) {
 	rank := map[string]int{"small": 1, "medium": 2, "large": 3, "xlarge": 4}
 	handlers := map[string][]string{
 		"ticket-handler": {"ticket-reviewer-design", "ticket-reviewer-completeness", "ticket-fact-populator"},
-		"review-handler": {"code-review-lite", "reviewer", "code-review-performance", "code-review-correctness", "code-review-fit", "code-review-test"},
+		"review-handler": {"code-review-integration", "code-review-lite", "reviewer", "code-review-performance", "code-review-correctness", "code-review-fit", "code-review-test"},
 	}
 	for _, dir := range []string{"agents-plugin-wsflow"} {
 		root := filepath.Join("..", "..", "..", dir, "rsrc")

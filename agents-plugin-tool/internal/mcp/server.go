@@ -25,17 +25,29 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdo"
 	"github.com/kang-sw/devenv/internal/wsdoc"
 	"github.com/kang-sw/devenv/internal/wsdostate"
+	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsindex"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsnote"
+	"github.com/kang-sw/devenv/internal/wsrationalecache"
 	"github.com/kang-sw/devenv/internal/wsremote"
 	"github.com/kang-sw/devenv/internal/wsweb"
 )
 
 type Server struct {
-	doStatesMu               sync.Mutex
-	doStates                 *wsdostate.DoStateStores
-	doStatesOwned            bool
+	generatedPathTokens generatedPathTokenStore
+	doStatesMu          sync.Mutex
+	doStates            *wsdostate.DoStateStores
+	doStatesOwned       bool
+	// rationaleCache* is the rationale.query commit cache (rationale_cache.go):
+	// daemon-injected, or created on first use and owned by a standalone server.
+	// Hosted marks a daemon-hosted server without an injected manager (no
+	// cache); Closed stops Close's successors from creating another.
+	rationaleCacheMu         sync.Mutex
+	rationaleCache           *wsrationalecache.Manager
+	rationaleCacheOwned      bool
+	rationaleCacheHosted     bool
+	rationaleCacheClosed     bool
 	doLimits                 wsdo.Limits
 	codeModeConnectionOnce   sync.Once
 	codeModeConnectionBypass bool
@@ -93,8 +105,9 @@ type Server struct {
 	leadDelegationGate *LeadDelegationGate
 	leadGateIdentity   leadGateIdentity
 	leadGateArtifacts  leadGateArtifacts
-	// whiteboardExploreTimer injects the sync window for deterministic tests.
+	// Inject the synchronous windows for deterministic tests.
 	whiteboardExploreTimer func(time.Duration) (<-chan time.Time, func())
+	whiteboardExecuteTimer func(time.Duration) (<-chan time.Time, func())
 	// agents is the dashboard daemon's runner.
 	agents                    AgentHost
 	companion                 CompanionHost
@@ -125,8 +138,10 @@ type Server struct {
 	// exec returns the daemon's hosted exec jobs and conversation is the
 	// hosted conversation this connection's trusted binding names
 	// (server_exec_hosted.go); nil and empty where there is none.
-	exec         func() *execjob.Hosted
-	conversation string
+	exec          func() *execjob.Hosted
+	conversation  string
+	routerExplore bool
+	routerBoard   *boardExecution // pinned at authenticated connection setup, never downgraded to an explorer
 	// cron returns the daemon's scheduler (ServerOptions.Cron); nil where
 	// there is none.
 	cron func() *wscron.Scheduler
@@ -146,6 +161,7 @@ type Server struct {
 	fileWrites         *FileWriteSession
 	webFetchOpts       wsweb.Options
 	webResearch        WebResearchHost
+	rationaleRunner    wsgit.Runner
 	recordExecLaunch   func(context.Context, execjob.ModelLaunch) (bool, error)
 	approvalStrategy   func() string
 	// agentBackendSource exposes the daemon's registered backend descriptors

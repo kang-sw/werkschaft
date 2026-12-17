@@ -3,7 +3,10 @@ package wsagent
 import (
 	"fmt"
 	"net/http"
+	"strings"
 
+	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -94,7 +97,34 @@ func (c *conv) authRefresh(mode string, confirmedBackgroundTasks int) error {
 
 func (c *conv) authRefreshRestart() error {
 	fmt.Fprintf(c.r.opts.Log, "agent %s: restart to refresh credentials\n", c.rec.ReplyID)
+	c.drainShardsForAuthRefresh()
 	return c.restartProcess()
+}
+
+// drainShardsForAuthRefresh force-drains current shards for c's slot only
+// when recovering from an active login failure whose slot has not already
+// advanced via AccountSignedIn and whose restart is eligible to proceed.
+func (c *conv) drainShardsForAuthRefresh() {
+	if c == nil || c.r == nil || c.r.stopping.Load() {
+		return
+	}
+	rec := c.record()
+	if !rec.Lead || c.closed || rec.ClosedAt != "" || rec.handedOff() {
+		return
+	}
+	sh, ok := c.r.opts.Holders.(wsholder.ShardHost)
+	if !ok {
+		return
+	}
+	harness := strings.TrimSpace(rec.Backend)
+	if !c.r.credSlotEligible(harness) ||
+		!c.loginFailure() ||
+		c.execNotBound(rec) != nil ||
+		c.released() != "" ||
+		c.r.slotCredGen(harness, rec.AccountSlotID) > c.startCredGen {
+		return
+	}
+	sh.DrainShards(harness, wscred.NormalizeAccountSlotID(rec.AccountSlotID), 0)
 }
 
 // authRefreshDue reports whether the session still needs a refresh: a live
@@ -126,9 +156,8 @@ func (c *conv) authRefreshPending() bool {
 // authRefreshAfterSettingsStop honors a queued refresh once when the turn
 // end's settings change stopped the process (applySettings) and nothing
 // else started one: the refresh promised a live process, so it starts now
-// with the current credentials. A quota failover's continuation, its pooled
-// rotation and pending compaction work keep their own start. It runs in the
-// loop.
+// with the current credentials. Pooled rotation and pending compaction work
+// keep their own start. It runs in the loop.
 func (c *conv) authRefreshAfterSettingsStop(settingsStopped bool) {
 	if !settingsStopped || !c.authRefreshQueued || c.proc != nil || c.closed || c.turn {
 		return

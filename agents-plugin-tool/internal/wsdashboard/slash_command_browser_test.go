@@ -273,7 +273,7 @@ function markerNums(text) { var out = {}, re = new RegExp(MARKER, "g"), m; while
 function marker(n) { return "[Image #" + n + "]"; }
 function attachSrc(n) { return n; } function restoreTopics() { return []; } function shiftMentions() {}
 function putChip() {} function setItem() {} function validMentions() { return []; } function renderChips() {} function renderImgs() {}
-`+slashSection(t, dash)+restore+send+`
+`+slashSection(t, dash)+restore+send+composerFilePrelude+`
 setCommands([["compact", "", "builtin"]]);
 restoreHeld([{ text: "", command: { name: "compact", args: "focus" } }]);
 check("a lone command restores as the selection", [cmdSel, ctext.value, ccmd.hidden], [{ name: "compact", args: null }, "focus", false]);

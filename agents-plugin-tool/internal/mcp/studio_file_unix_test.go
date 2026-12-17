@@ -12,6 +12,8 @@ import (
 )
 
 func TestStudioFilePinnedParentSwap(t *testing.T) {
+	t.Parallel()
+
 	root, outside := t.TempDir(), t.TempDir()
 	for _, dir := range []string{filepath.Join(root, "parent"), outside} {
 		if err := os.MkdirAll(dir, 0700); err != nil {
@@ -48,6 +50,8 @@ func TestStudioFilePinnedParentSwap(t *testing.T) {
 
 // Interpose after source open/Fstat and immediately before link publication.
 func TestStudioFileRenameSourceSwap(t *testing.T) {
+	t.Parallel()
+
 	for _, kind := range []string{"directory", "symlink"} {
 		for _, overwrite := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/overwrite=%v", kind, overwrite), func(t *testing.T) {
@@ -133,6 +137,8 @@ func TestStudioFileRenameSourceSwap(t *testing.T) {
 }
 
 func TestStudioFileRenamePreservesOpenWriter(t *testing.T) {
+	t.Parallel()
+
 	for _, overwrite := range []bool{false, true} {
 		t.Run(fmt.Sprint(overwrite), func(t *testing.T) {
 			root := t.TempDir()
@@ -192,6 +198,8 @@ func TestStudioFileRenamePreservesOpenWriter(t *testing.T) {
 }
 
 func TestStudioFileRenameCleanupSwap(t *testing.T) {
+	t.Parallel()
+
 	for _, overwrite := range []bool{false, true} {
 		t.Run(fmt.Sprintf("overwrite=%v", overwrite), func(t *testing.T) {
 			root := t.TempDir()

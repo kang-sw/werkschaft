@@ -10,37 +10,39 @@ import (
 	core "github.com/kang-sw/devenv/internal/wsholdergo"
 )
 
-// Scan runs Core discovery before the legacy scan, whose exit hooks may read
-// this hub's listing (Run).
+// Scan always performs a full census. Release both non-shard locks
+// before waiting for shard discovery, including on the first explicit scan.
 func (h *Hub) Scan() {
-	h.startupMu.Lock()
-	defer h.startupMu.Unlock()
-	h.scan()
+	h.scanNonShards(false)
+	if h.shardDiscovery != nil {
+		h.shardScanMu.Lock()
+		defer h.shardScanMu.Unlock()
+		h.scanShardsLocked()
+	}
 }
 
-func (h *Hub) scan() {
-	h.scanCore()
+// ScanForStartup waits only for the terminal and legacy startup inventory.
+func (h *Hub) ScanForStartup() {
+	h.ScanForRunnerStartup()
+}
+
+// Legacy exit hooks consult the Core listing, so Core must come first.
+func (h *Hub) scanNonShards(reuse bool) {
+	h.startupMu.Lock()
+	defer h.startupMu.Unlock()
+	if reuse {
+		h.mu.Lock()
+		complete := h.initialScanned && !h.incomplete
+		h.mu.Unlock()
+		if complete && !h.opts.Legacy.List().Incomplete {
+			return
+		}
+	}
+	h.scanCoreWithBudget(30 * time.Second)
 	h.opts.Legacy.Scan()
 	h.mu.Lock()
 	h.initialScanned = true
 	h.mu.Unlock()
-}
-
-// ScanForStartup reuses a complete census; explicit Scan always discovers anew.
-func (h *Hub) ScanForStartup() {
-	h.startupMu.Lock()
-	defer h.startupMu.Unlock()
-	h.mu.Lock()
-	complete := h.initialScanned && !h.incomplete
-	h.mu.Unlock()
-	if complete && !h.opts.Legacy.List().Incomplete {
-		return
-	}
-	h.scan()
-}
-
-func (h *Hub) scanCore() {
-	h.scanCoreWithBudget(30 * time.Second)
 }
 
 func (h *Hub) scanCoreWithBudget(budget time.Duration) {
@@ -70,6 +72,7 @@ func (h *Hub) scanManager(ctx context.Context, manager, drain *core.Manager, kin
 	if manager == nil && drain == nil {
 		return
 	}
+	var marked []string
 	var records []core.Discovered
 	var errs []error
 	if manager != nil {
@@ -83,17 +86,31 @@ func (h *Hub) scanManager(ctx context.Context, manager, drain *core.Manager, kin
 		for _, d := range found {
 			if d.Record.ID != "" {
 				h.drainOnly[d.Record.ID] = true
+				marked = append(marked, d.Record.ID)
 			}
 		}
 		h.mu.Unlock()
 		records = append(records, found...)
 		errs = append(errs, err)
 	}
+	if kind == "shard" {
+		for _, d := range records {
+			if d.Record.ID != "" && (d.Authenticated || !d.Dead) && !h.ownsShard(d.Record.ID) {
+				marked = append(marked, d.Record.ID)
+			}
+		}
+		h.mu.Lock()
+		for _, id := range marked {
+			h.drainOnly[id] = true
+		}
+		h.mu.Unlock()
+	}
 	h.scanRecords(ctx, records, kind, errors.Join(errs...))
 	// Forget drain marks whose records never became generations (dead or
-	// reclaimed entries). scanMu excludes retirement until this returns.
+	// reclaimed entries). Only clean up our own marks: the other namespace
+	// can be between marking and pinning its generations.
 	h.mu.Lock()
-	for id := range h.drainOnly {
+	for _, id := range marked {
 		if h.generations[id] == nil {
 			delete(h.drainOnly, id)
 		}
@@ -104,16 +121,18 @@ func (h *Hub) scanManager(ctx context.Context, manager, drain *core.Manager, kin
 func (h *Hub) scanRecords(ctx context.Context, records []core.Discovered, kind string, err error) {
 	defer h.requestRetirement()
 	completeDiscovery := err == nil
-	h.mu.Lock()
-	h.incomplete = h.incomplete || err != nil
-	h.mu.Unlock()
+	if err != nil {
+		h.mu.Lock()
+		h.markIncompleteLocked(kind)
+		h.mu.Unlock()
+	}
 	seen := map[string]bool{}
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, 8)
 	for _, d := range records {
 		if ctx.Err() != nil {
 			h.mu.Lock()
-			h.incomplete = true
+			h.markIncompleteLocked(kind)
 			h.mu.Unlock()
 			completeDiscovery = false
 			break
@@ -147,7 +166,7 @@ func (h *Hub) scanRecords(ctx context.Context, records []core.Discovered, kind s
 				h.generations[id] = g
 			}
 			g.err = d.Err
-			h.incomplete = true
+			h.markIncompleteLocked(kind)
 			h.mu.Unlock()
 			continue
 		}
@@ -166,13 +185,16 @@ func (h *Hub) scanRecords(ctx context.Context, records []core.Discovered, kind s
 				c, err = h.attachRecord(ctx, d.Record)
 				if err != nil {
 					h.mu.Lock()
-					h.incomplete = true
+					h.markIncompleteLocked(kind)
 					h.mu.Unlock()
 					return
 				}
 				g = h.adopt(d.Record, c)
 			}
 			h.census(ctx, g, c)
+			if kind == "shard" {
+				h.drainScannedShard(ctx, g, c)
+			}
 		}()
 	}
 	wg.Wait()
@@ -186,14 +208,7 @@ func (h *Hub) scanRecords(ctx context.Context, records []core.Discovered, kind s
 				continue
 			}
 			if !seen[id] && g.setupUsers == 0 && g.inflight == 0 && g.liveClientLocked() == nil {
-				delete(h.generations, id)
-				delete(h.drainOnly, id)
-				g.wakeReclaimLocked()
-				for _, e := range h.entries {
-					if e.generation == g {
-						h.retireEntryLocked(e)
-					}
-				}
+				h.forgetGenerationLocked(id, g)
 			}
 		}
 		h.mu.Unlock()
@@ -218,13 +233,23 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 			h.mu.Lock()
 			if only == nil {
 				g.err = err
-				h.incomplete = true
+				h.markIncompleteLocked(g.record.Kind)
 			}
 			h.mu.Unlock()
 			return
 		}
 		for _, st := range inv.Children {
-			if st.State == "reserved" || st.Acked {
+			if st.State == "reserved" {
+				continue
+			}
+			if st.Acked {
+				h.mu.Lock()
+				if e := h.entries[h.rawIDs[st.ChildID]]; e != nil && e.generation == g && e.exitSeen &&
+					(only == nil || e.role == *only) && (g.record.Kind == "shard" || e.needsReattach) {
+					e.status.Acked = true
+					h.retireEntryLocked(e)
+				}
+				h.mu.Unlock()
 				continue
 			}
 			h.mu.Lock()
@@ -246,7 +271,7 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 					e = h.newEntryLocked(g, st)
 					e.needsReattach = true
 					if only == nil {
-						h.incomplete = true
+						h.markIncompleteLocked(g.record.Kind)
 					}
 					h.mu.Unlock()
 					continue
@@ -258,7 +283,8 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 				if err != nil {
 					h.mu.Lock()
 					if only == nil {
-						g.err, h.incomplete = err, true
+						g.err = err
+						h.markIncompleteLocked(g.record.Kind)
 					}
 					h.mu.Unlock()
 					continue
@@ -275,7 +301,7 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 			if roleErr != nil {
 				e.needsReattach = true
 				if only == nil {
-					h.incomplete = true
+					h.markIncompleteLocked(g.record.Kind)
 				}
 				h.mu.Unlock()
 				continue
@@ -308,7 +334,7 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 					}
 					e.needsReattach = true
 					if only == nil {
-						h.incomplete = true
+						h.markIncompleteLocked(g.record.Kind)
 					}
 					h.mu.Unlock()
 					continue
@@ -424,7 +450,9 @@ func (h *Hub) dispatchEvent(g *generation, c *core.Client, ev core.Event) {
 		if ev.Op == "detached" && ev.AttachmentEpoch > e.detachedEpoch {
 			e.detachedEpoch = ev.AttachmentEpoch
 		}
-		e.enqueueLocked(delivery{event: ev, client: c})
+		if e.enqueueLocked(delivery{event: ev, client: c}) && ev.Op == "exit" && g.record.Kind == "shard" {
+			e.shardExitClient = c
+		}
 	}
 	h.mu.Unlock()
 }
@@ -437,7 +465,7 @@ func (h *Hub) demux(g *generation, role connectionRole, c *core.Client) {
 		h.dispatchEvent(g, c, ev)
 	}
 	h.mu.Lock()
-	if h.closed || g.clients[role] != c {
+	if h.closed || h.generations[g.record.ID] != g || g.clients[role] != c {
 		h.mu.Unlock()
 		return
 	}
@@ -450,6 +478,12 @@ func (h *Hub) demux(g *generation, role connectionRole, c *core.Client) {
 			e.needsReattach = true
 			e.status.AttachmentEpoch = 0
 		}
+	}
+	if g.record.Kind == "shard" {
+		scan := h.shardScan
+		h.mu.Unlock()
+		h.reconnectShard(g, role, c, scan)
+		return
 	}
 	h.wg.Add(1)
 	h.mu.Unlock()
@@ -487,21 +521,14 @@ func (h *Hub) demux(g *generation, role connectionRole, c *core.Client) {
 				cancel()
 				h.endSetup(setup)
 				if err != nil {
-					h.Scan()
+					h.scanNonShards(false)
 				}
 			} else {
-				h.Scan()
+				h.scanNonShards(false)
 			}
 			h.mu.Lock()
-			connected := g.clients[role] != nil && g.clients[role].Err() == nil
+			connected := h.roleConnectedLocked(g, role)
 			closed := h.closed || h.generations[g.record.ID] != g
-			for _, e := range h.entries {
-				// A displaced entry belongs to the reclaim loop: a foreign-owned
-				// child must not keep this loop scanning every second.
-				if e.generation == g && e.role == role && e.status.State != "reserved" && e.needsReattach && !e.displaced {
-					connected = false
-				}
-			}
 			h.mu.Unlock()
 			if closed || connected {
 				return
@@ -510,8 +537,24 @@ func (h *Hub) demux(g *generation, role connectionRole, c *core.Client) {
 		}
 	}()
 }
+
+// roleConnectedLocked reports whether role recovery has no pending attachments.
+// The caller holds Hub.mu.
+func (h *Hub) roleConnectedLocked(g *generation, role connectionRole) bool {
+	if g.clients[role] == nil || g.clients[role].Err() != nil {
+		return false
+	}
+	for _, e := range h.entries {
+		// Displaced entries belong to the reclaim loop.
+		if e.generation == g && e.role == role && e.status.State != "reserved" && e.needsReattach && !e.displaced {
+			return false
+		}
+	}
+	return true
+}
+
 func translate(ev core.Event) wsholder.Event {
-	v := wsholder.Event{Event: ev.Op, Seq: ev.Seq, Stream: ev.Stream, Data: ev.Data, Partial: ev.Partial, From: ev.FromSeq, To: ev.ToSeq, Conn: ev.AttachmentEpoch,
+	v := wsholder.Event{Event: ev.Op, PayloadPID: ev.PayloadPID, Seq: ev.Seq, Stream: ev.Stream, Data: ev.Data, Partial: ev.Partial, From: ev.FromSeq, To: ev.ToSeq, Conn: ev.AttachmentEpoch,
 		At: ev.At, Anchor: ev.Anchor, Index: ev.Index, Next: ev.Next, Through: ev.Through, Sent: ev.Sent, Dropped: ev.Dropped, Final: ev.Final, LostBefore: ev.LostBefore}
 	if ev.Op == "output" {
 		offset, combined := int64(ev.StreamOffset), int64(ev.CombinedOffset)
@@ -544,7 +587,19 @@ func (h *Hub) deliver(id string, e *entry) {
 		case <-h.done:
 			return
 		case <-e.done:
-			return
+			if e.generation == nil || e.generation.record.Kind != "shard" {
+				return
+			}
+			for {
+				select {
+				case <-h.done:
+					return
+				case d := <-e.queue:
+					h.deliverOne(id, e, d, &auditEpoch)
+				default:
+					return
+				}
+			}
 		case d := <-e.queue:
 			h.deliverOne(id, e, d, &auditEpoch)
 			h.resync(e)
@@ -559,7 +614,7 @@ func (h *Hub) deliver(id string, e *entry) {
 func (h *Hub) resync(e *entry) {
 	h.mu.Lock()
 	c := e.overflowClient
-	if !e.resyncPending || len(e.queue) != 0 || c == nil || e.clientLocked() != c || c.Err() != nil {
+	if !e.resyncPending || len(e.queue) != 0 || c == nil || e.clientLocked() != c || c.Err() != nil || h.entries[e.id] != e {
 		h.mu.Unlock()
 		return
 	}
@@ -593,7 +648,7 @@ func (h *Hub) resync(e *entry) {
 		// Mark needsReattach so neither Status refreshes nor census's
 		// updateStatusLocked can hide the failed resync behind the old epoch.
 		e.needsReattach = true
-		h.incomplete = true
+		h.markIncompleteLocked(e.generation.record.Kind)
 	}
 	h.mu.Unlock()
 }
@@ -652,6 +707,14 @@ func (h *Hub) deliverOne(id string, e *entry, d delivery, auditEpoch *uint64) {
 			return
 		}
 	}
+	if ev.Op == "payload_pid" && ev.PayloadPID > 0 {
+		e.status.PayloadPID = ev.PayloadPID
+	}
+	// Attach status recovers admission events lost before subscription or resync.
+	payloadPID := e.status.PayloadPID
+	if ev.Op == "exit" && ev.PayloadPID == 0 {
+		ev.PayloadPID = payloadPID
+	}
 	sinks := append([]wsholder.Sink(nil), h.sinks...)
 	audit := e.status.Audit
 	next := e.attachedNext
@@ -697,6 +760,10 @@ func (h *Hub) deliverOne(id string, e *entry, d delivery, auditEpoch *uint64) {
 		e.status.PID = 0
 		if !e.exitSeen {
 			e.exitSeen = true
+			h.dirtyShardLocked(e.generation)
+			if e.generation.shard.pending() {
+				h.requestRetirement()
+			}
 			close(e.exitDelivered)
 		}
 	}
@@ -715,9 +782,16 @@ func (h *Hub) deliverOne(id string, e *entry, d delivery, auditEpoch *uint64) {
 		}
 	}
 	h.mu.Unlock()
+	if recovery == nil && ev.Op == "replay_done" && payloadPID > 0 {
+		// A census attach can precede ReplayRestored. Refresh identity without
+		// releasing the restored job's output and exit barrier.
+		for _, sink := range sinks {
+			sink.HolderEvent(id, wsholder.Event{Event: "payload_pid", PayloadPID: payloadPID})
+		}
+	}
 	if recovery != nil && ev.Op == "replay_done" {
 		for _, sink := range sinks {
-			sink.HolderEvent(id, wsholder.Event{Event: "exec_replay_done"})
+			sink.HolderEvent(id, wsholder.Event{Event: "exec_replay_done", PayloadPID: payloadPID})
 		}
 		// Clearing the consumer gate precedes the durable retry. Both calls
 		// run outside Hub.mu and transportMu, on the ordered delivery worker.
@@ -734,6 +808,24 @@ func (h *Hub) deliverOne(id string, e *entry, d delivery, auditEpoch *uint64) {
 		_ = h.persistExit(e)
 	}
 }
+
+type onExitPersistError struct{ err error }
+
+func (e onExitPersistError) Error() string { return e.err.Error() }
+func (e onExitPersistError) Unwrap() error { return e.err }
+
+func fallbackShardStartedAt(genStartedAt, stoppedAt string) string {
+	for _, candidate := range []string{genStartedAt, stoppedAt} {
+		if candidate == "" {
+			continue
+		}
+		if t, err := time.Parse(time.RFC3339Nano, candidate); err == nil && !t.IsZero() {
+			return candidate
+		}
+	}
+	return ""
+}
+
 func (h *Hub) persistExit(e *entry) error {
 	e.persistMu.Lock()
 	defer e.persistMu.Unlock()
@@ -748,6 +840,7 @@ func (h *Hub) persistExit(e *entry) error {
 	}
 	st := e.status
 	c := e.clientLocked()
+	persisted := e.shardDurable
 	h.mu.Unlock()
 	exit := st.Exit
 	if c == nil {
@@ -760,33 +853,61 @@ func (h *Hub) persistExit(e *entry) error {
 		return wsholder.ErrDetached
 	}
 	if st.StartedAt == "" {
-		ctx, cancel := h.callContext()
-		current, err := c.Status(ctx, e.raw)
-		cancel()
-		if err != nil {
-			return err
+		var current core.Status
+		var err error
+		if c.Err() == nil {
+			ctx, cancel := h.callContext()
+			current, err = c.Status(ctx, e.raw)
+			cancel()
+		} else {
+			err = c.Err()
 		}
-		h.mu.Lock()
-		e.updateStatusLocked(current)
-		st = e.status
-		h.mu.Unlock()
+		if err == nil {
+			h.mu.Lock()
+			e.updateStatusLocked(current)
+			st = e.status
+			h.mu.Unlock()
+		} else if e.generation.record.Kind != "shard" || c.Err() == nil {
+			return err
+		} else {
+			st.StartedAt = fallbackShardStartedAt(e.generation.record.StartedAt, exit.StoppedAt)
+		}
 	}
-	started, _ := time.Parse(time.RFC3339Nano, st.StartedAt)
-	desc := wsholder.Descriptor{ID: e.id, Session: st.Session, StartedAt: float64(started.UnixNano()) / float64(time.Second)}
+	var startedAt float64
+	if st.StartedAt != "" {
+		if started, parseErr := time.Parse(time.RFC3339Nano, st.StartedAt); parseErr == nil && !started.IsZero() {
+			startedAt = float64(started.UnixNano()) / float64(time.Second)
+		}
+	}
+	desc := wsholder.Descriptor{ID: e.id, Session: st.Session, StartedAt: startedAt}
 	durable := wsholder.Exit{ExitCode: &exit.Code, Signal: signalNumber(exit.Signal), Reason: exit.Reason, StoppedAt: exit.StoppedAt, Detail: exit.Detail}
 	if exit.Signal != "" && durable.Signal == nil {
 		durable.Reason = exit.Signal
 	}
 	var err error
-	if e.generation.record.Kind != "pty" && h.opts.OnExit != nil {
+	if !persisted && e.generation.record.Kind != "pty" && h.opts.OnExit != nil {
 		err = h.opts.OnExit(desc, durable)
+		if err != nil && e.generation.record.Kind == "shard" {
+			err = onExitPersistError{err: err}
+		}
 	}
 	if err == nil {
+		persisted = true
 		ctx, cancel := h.callContext()
 		err = c.Ack(ctx, e.raw)
+		if err != nil && e.generation.record.Kind == "shard" && c.Err() != nil && h.shardRetiredOnDisk(ctx, e.generation.record) {
+			err = nil
+		}
 		cancel()
 	}
 	h.mu.Lock()
+	if persisted && e.generation.record.Kind == "shard" {
+		e.shardDurable = true
+		// Retirement may have raced the failed Ack and its disk probe.
+		if h.generations[e.generation.record.ID] != e.generation {
+			err = nil
+		}
+	}
 	e.persistErr = err
 	if err == nil {
 		e.status.Acked = true
@@ -804,6 +925,9 @@ func (h *Hub) persistExit(e *entry) error {
 // The caller holds Hub.mu.
 func (e *entry) updateStatusLocked(st core.Status) {
 	previous := e.status
+	if st.PayloadPID <= 0 {
+		st.PayloadPID = previous.PayloadPID
+	}
 	st.Acked = st.Acked || previous.Acked
 	st.AttachmentEpoch = max(st.AttachmentEpoch, previous.AttachmentEpoch)
 	st.NextSeq = max(st.NextSeq, previous.NextSeq)

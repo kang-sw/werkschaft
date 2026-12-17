@@ -25,6 +25,7 @@
   const el = G.el, btn = G.btn;
   const NEW_GROUP_KEY = "ws.settings.tierNewGroup";
   const EDIT_BUNDLE_KEY = "ws.settings.tierEditBundle";
+  const MAX_UNDO = 50;
 
   async function call(path, body) {
     const opts = { credentials: "same-origin", cache: "no-store" };
@@ -58,6 +59,11 @@
       seq: 0, saving: false, flash: "", late: false, modelReload: ""
     };
     const sc = () => S.scopes[S.scope];
+    // Inspector choices that are not routing yet, kept outside its DOM because
+    // every graph edit rebuilds it: incomplete concrete input and chosen modes by
+    // pointer, and nodes whose size exceptions are open with none stored.
+    const inspectorState = { pending: new Map(), expanded: new Set() };
+    function clearInspectorState() { inspectorState.pending.clear(); inspectorState.expanded.clear(); }
     const card = el("section", "sgroup tr-card");
     card.dataset.configKey = ctx.entry.key;
     card.dataset.tierRouting = "1";
@@ -89,7 +95,13 @@
 
     // ---- the draft
     const dirty = (scope) => !M.same(M.norm(S.scopes[scope].cur), M.norm(S.scopes[scope].saved)) || Boolean(S.scopes[scope].pendingRename) || (scope === "global" && Boolean(TB) && TB.dirty(S.scopes.global));
-    const snap = (s) => ({ cur: M.clone(s.cur), pendingRename: M.clone(s.pendingRename), label: s.label, badges: M.clone(s.badges) });
+    // TB.stage and TB.reconcile replace badge maps immutably, so snapshots share
+    // unchanged badges and tierBadges by identity while cloning mutable routing state.
+    const snap = (s) => ({ cur: M.clone(s.cur), pendingRename: M.clone(s.pendingRename), label: s.label, badges: s.badges, tierBadges: s.tierBadges });
+    function pushUndo(s) {
+      s.undo.push(snap(s));
+      if (s.undo.length > MAX_UNDO) s.undo.splice(0, s.undo.length - MAX_UNDO);
+    }
     function ensureCur() {
       const s = sc();
       if (s.cur === null || s.cur === undefined) {
@@ -104,9 +116,10 @@
     function edit(label, fn, flash) {
       if (!editable || !S.view || S.saving) return;
       const s = sc();
-      s.undo.push(snap(s));
+      pushUndo(s);
       const routing = ensureCur();
       fn(routing, s);
+      if (window.WsTierPins && S.scope === "global") window.WsTierPins.pruneDraftPins(routing, s.saved);
       if (TB && S.scope === "global") TB.reconcile(s);
       M.normalize(S.view, routing);
       s.label = label;
@@ -117,15 +130,17 @@
       const s = sc();
       if (S.saving || !s.undo.length) return;
       const u = s.undo.pop();
-      s.cur = u.cur;
-      s.pendingRename = u.pendingRename || null;
+      s.cur = M.clone(u.cur);
+      s.pendingRename = M.clone(u.pendingRename) || null;
       s.badges = u.badges;
+      s.tierBadges = u.tierBadges;
       s.label = u.label;
       refresh();
     }
     async function discard() {
       const s = sc();
       if (S.saving || (!s.notice && !dirty(S.scope))) return;
+      clearInspectorState();
       if (s.notice) {
         S.saving = true;
         renderDock();
@@ -135,10 +150,11 @@
         await refresh();
         return;
       }
-      s.undo.push(snap(s));
+      pushUndo(s);
       s.cur = M.clone(s.saved);
       s.pendingRename = null;
       s.badges = M.clone(s.savedBadges);
+      s.tierBadges = M.clone(s.savedTierBadges);
       s.label = "";
       refresh();
     }
@@ -147,7 +163,8 @@
     function resetScope() {
       const s = sc();
       if (S.saving || (M.norm(s.cur) === null && !s.pendingRename)) return;
-      s.undo.push(snap(s));
+      clearInspectorState();
+      pushUndo(s);
       s.cur = null;
       s.pendingRename = null;
       if (TB && S.scope === "global") TB.reconcile(s);
@@ -194,7 +211,7 @@
       if (!result.ok) throw Object.assign(new Error(result.error), { code: result.code });
       if (stale && stale()) return null;
       const s = S.scopes[scope];
-      s.base = result.json;
+      s.base = M.annotate(result.json);
       if (fresh) {
         s.saved = result.json.stored || null;
         s.revision = result.json.revision || "";
@@ -229,6 +246,7 @@
       const pendingBundle = S.scope === "global" ? consumePending(EDIT_BUNDLE_KEY) : "";
       S.loading = true;
       S.loadError = "";
+      clearInspectorState();
       renderAll();
       try {
         for (const scName of activeScopes()) {
@@ -260,7 +278,7 @@
       }
       if (disposed) return false;
       S.loading = false;
-      S.view = view;
+      S.view = M.annotate(view);
       if (S.selected?.type === "node" && !M.findNode(view, S.selected.name)) S.selected = null;
       if (S.drag) S.late = true; else renderAll();
       return true;
@@ -281,6 +299,8 @@
         }
         const badges = scope === "global" && TB ? TB.saveBody(s) : undefined;
         if (badges) request.badges = badges;
+        const tierBadges = scope === "global" && TB && TB.saveTierBody ? TB.saveTierBody(s) : undefined;
+        if (tierBadges) request.tier_badges = tierBadges;
       }
       const result = await call("/api/config/" + (value === null ? "reset" : "set"), request);
       if (!result.ok) {
@@ -358,7 +378,9 @@
     const groupControls = el("div", "tr-group-controls");
     const host = {
       groupControls: groupControls,
-      S: S, root: card, editable: editable, edit: edit, toast: toast, select: select, setBare: setBare, setHover: setHover,
+      S: S, root: card, editable: editable, inspectorState: inspectorState,
+      refreshInspector: function () { if (!disposed && S.selected && S.view) floating.open(); },
+      edit: edit, toast: toast, select: select, setBare: setBare, setHover: setHover,
       editGlobal: function (name) {
         if (!ctx.openScope || !ctx.canOpenScope || !ctx.canOpenScope("global")) return;
         if (name) { try { sessionStorage.setItem(EDIT_BUNDLE_KEY, name); } catch (error) { /* best effort */ } }
@@ -633,7 +655,7 @@
       if (disposed) return;
       const oldScroll = body.querySelector(".gscroll");
       const scrollLeft = oldScroll ? oldScroll.scrollLeft : 0;
-      floating.close();
+      floating.close(true);
       body.replaceChildren();
       if (observer) { observer.disconnect(); observer = null; }
       if (unsupported) {
@@ -748,6 +770,7 @@
       await Promise.all(activeScopes().map(async function (scope) {
         const preserve = preserveInputs || dirty(scope);
         await loadScope(scope, !preserve);
+        if (!preserve && scope === S.scope) clearInspectorState();
         if (preserve) {
           conflict = true;
           S.scopes[scope].notice = tr("js.settings.transfer.draft_conflict");
@@ -850,7 +873,7 @@
       window.removeEventListener("pointercancel", cancelPan);
       body.removeEventListener("click", panClick, true);
       body.removeEventListener("lostpointercapture", lostPanCapture);
-      floating.close();
+      floating.close(true);
       bundleModal.dispose();
       if (observer) observer.disconnect();
       if (dockObserver) dockObserver.disconnect();

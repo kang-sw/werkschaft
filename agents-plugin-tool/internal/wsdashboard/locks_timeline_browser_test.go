@@ -24,6 +24,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wslockhistory"
 	"github.com/kang-sw/devenv/internal/wslockremote"
 	"github.com/kang-sw/devenv/internal/wslockview"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestFrontendLocksNodeSuite runs the timeline's pure helpers, its idle timer
@@ -70,9 +71,7 @@ func TestLocksTimelineBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
-	}
+	wstestutil.RequirePlaywright(t)
 	shots := os.Getenv("WS_LOCKS_TIMELINE_SHOTS")
 	if shots != "" && !filepath.IsAbs(shots) {
 		t.Fatal("WS_LOCKS_TIMELINE_SHOTS must be absolute")
@@ -123,7 +122,7 @@ func TestLocksTimelineBrowser(t *testing.T) {
 	}
 	defer h.Close()
 	f.d.SetLockHistory(h)
-	f.d.SetLockProfiles([]string{"builder"})
+	identityProfiles(f.d, map[string]string{"builder": "fixture-generation"})
 	// The local profile configures `pool` at two slots; history below once ran
 	// four, so pool#2 and pool#3 are retired rows. Never read the OS profile.
 	f.d.localLockLanes.mu.Lock()
@@ -171,7 +170,7 @@ func TestLocksTimelineBrowser(t *testing.T) {
 	}
 	wake := func(id, lane, event, remote string, started int64) {
 		t.Helper()
-		if err := p.Wake(wslockview.WakeMeta{Domain: id, Lane: lane, Profile: "builder", Event: event, Details: wslockview.Details{StartedAt: started}, Remote: json.RawMessage(remote)}); err != nil {
+		if err := p.Wake(wslockview.WakeMeta{ProfileFingerprint: "fixture-generation", Domain: id, Lane: lane, Profile: "builder", Event: event, Details: wslockview.Details{StartedAt: started}, Remote: json.RawMessage(remote)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -264,19 +263,19 @@ func TestLocksTimelineBrowser(t *testing.T) {
 				},
 			}
 			s0Remote, _ := json.Marshal(map[string]any{"state": "running", "holder": map[string]any{"pid": 4401}, "capacity": 3, "slot": 0, "slots": []int{0}, "priority": wslock.PriorityUser, "job_breakaway": true, "lanes": map[string]wslock.Snapshot{"multi": multiSnap}})
-			if err := p.Wake(wslockview.WakeMeta{Domain: w2Slot0, Lane: "multi", Profile: "builder", Event: "held", Details: wslockview.Details{StartedAt: ago(10 * time.Minute), JobBreakaway: true}, Capacity: 3, Slot: 0, Slots: []int{0}, Priority: wslock.PriorityUser, Notice: "wslock: job_breakaway enabled for this run; broken-away child helpers are outside JobObject Empty() accounting", Remote: s0Remote}); err != nil {
+			if err := p.Wake(wslockview.WakeMeta{ProfileFingerprint: "fixture-generation", Domain: w2Slot0, Lane: "multi", Profile: "builder", Event: "held", Details: wslockview.Details{StartedAt: ago(10 * time.Minute), JobBreakaway: true}, Capacity: 3, Slot: 0, Slots: []int{0}, Priority: wslock.PriorityUser, Notice: "wslock: job_breakaway enabled for this run; broken-away child helpers are outside JobObject Empty() accounting", Remote: s0Remote}); err != nil {
 				t.Fatal(err)
 			}
 			s1Remote, _ := json.Marshal(map[string]any{"state": "running", "holder": map[string]any{"pid": 4402}, "capacity": 3, "slot": 1, "slots": []int{1}})
-			if err := p.Wake(wslockview.WakeMeta{Domain: w2Slot1, Lane: "multi", Profile: "builder", Event: "held", Details: wslockview.Details{StartedAt: ago(8 * time.Minute)}, Capacity: 3, Slot: 1, Slots: []int{1}, Remote: s1Remote}); err != nil {
+			if err := p.Wake(wslockview.WakeMeta{ProfileFingerprint: "fixture-generation", Domain: w2Slot1, Lane: "multi", Profile: "builder", Event: "held", Details: wslockview.Details{StartedAt: ago(8 * time.Minute)}, Capacity: 3, Slot: 1, Slots: []int{1}, Remote: s1Remote}); err != nil {
 				t.Fatal(err)
 			}
 			qRemote, _ := json.Marshal(map[string]any{"state": "queued", "position": 1, "capacity": 3, "exclusive": true, "priority": wslock.PriorityUser})
-			if err := p.Wake(wslockview.WakeMeta{Domain: w2Queue, Lane: "multi", Profile: "builder", Event: "queued", Capacity: 3, Exclusive: true, Priority: wslock.PriorityUser, Remote: qRemote}); err != nil {
+			if err := p.Wake(wslockview.WakeMeta{ProfileFingerprint: "fixture-generation", Domain: w2Queue, Lane: "multi", Profile: "builder", Event: "queued", Capacity: 3, Exclusive: true, Priority: wslock.PriorityUser, Remote: qRemote}); err != nil {
 				t.Fatal(err)
 			}
 			exRemote, _ := json.Marshal(map[string]any{"state": "running", "holder": map[string]any{"pid": 4403}, "capacity": 2, "slot": 0, "slots": []int{0, 1}, "exclusive": true, "priority": wslock.PriorityUser, "lanes": map[string]wslock.Snapshot{"excl-lane": exclSnap}})
-			if err := p.Wake(wslockview.WakeMeta{Domain: w2Excl, Lane: "excl-lane", Profile: "builder", Event: "held", Details: wslockview.Details{StartedAt: ago(12 * time.Minute)}, Capacity: 2, Slot: 0, Slots: []int{0, 1}, Exclusive: true, Priority: wslock.PriorityUser, Remote: exRemote}); err != nil {
+			if err := p.Wake(wslockview.WakeMeta{ProfileFingerprint: "fixture-generation", Domain: w2Excl, Lane: "excl-lane", Profile: "builder", Event: "held", Details: wslockview.Details{StartedAt: ago(12 * time.Minute)}, Capacity: 2, Slot: 0, Slots: []int{0, 1}, Exclusive: true, Priority: wslock.PriorityUser, Remote: exRemote}); err != nil {
 				t.Fatal(err)
 			}
 		case "calls":
@@ -362,9 +361,7 @@ func TestLocksDeclaredLanesBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
-	}
+	wstestutil.RequirePlaywright(t)
 	shots := os.Getenv("WS_LOCKS_TIMELINE_SHOTS")
 	if shots != "" && !filepath.IsAbs(shots) {
 		t.Fatal("WS_LOCKS_TIMELINE_SHOTS must be absolute")
@@ -385,7 +382,17 @@ func TestLocksDeclaredLanesBrowser(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
+	previousAssets := wsdevassets.Current().Root
+	t.Cleanup(func() { wsdevassets.Swap(previousAssets) })
 	wsdevassets.Revert()
+	if shots != "" {
+		// This test process owns the source mount; no external daemon is touched.
+		source, err := wsdevassets.Open(filepath.Join("..", ".."))
+		if err != nil {
+			t.Fatal(err)
+		}
+		wsdevassets.Swap(source)
+	}
 
 	f := startComposerFixture(t, func(o *DaemonOptions) {
 		o.Port = 0
@@ -414,10 +421,10 @@ func TestLocksDeclaredLanesBrowser(t *testing.T) {
 	f.d.localLockLanes.valid = false
 	f.d.localLockLanes.mu.Unlock()
 
-	f.d.SetLockProfiles([]string{"multi-box", "elastic-box"})
+	identityProfiles(f.d, map[string]string{"multi-box": "fixture-generation", "elastic-box": "fixture-generation"})
 
 	// Relay declared_lanes on both remote profiles and let them settle idle.
-	if err := p.Wake(wslockview.WakeMeta{
+	if err := p.Wake(wslockview.WakeMeta{ProfileFingerprint: "fixture-generation",
 		Domain:  "init-multi",
 		Lane:    "default",
 		Profile: "multi-box",
@@ -426,7 +433,7 @@ func TestLocksDeclaredLanesBrowser(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.Wake(wslockview.WakeMeta{
+	if err := p.Wake(wslockview.WakeMeta{ProfileFingerprint: "fixture-generation",
 		Domain:  "init-elastic",
 		Lane:    "default",
 		Profile: "elastic-box",
@@ -448,12 +455,19 @@ func TestLocksDeclaredLanesBrowser(t *testing.T) {
 	}
 
 	// multi-box: active-range history, lower/higher out-of-range parallel history,
-	// exclusive legacy run (must not create #3 or #5 rows), and capacity-1 solo#1
-	// out-of-range history with an exclusive span covering solo#1.
+	// exclusive legacy run (must not create #3 or #5 rows), capacity-1 solo#1
+	// out-of-range history with an exclusive span covering solo#1, and unassigned
+	// cancelled waits (plain and legacy-zero exclusive on multi-slot/single-slot lanes).
+	elasticOldID := uuid.NewString()
+	record(wslockhistory.Entry{AttemptID: elasticOldID, HostID: "elastic-box", Lane: "default", Capacity: 6, SlotIndex: slot(2), Outcome: wslock.OutcomePass, ExitCode: &code0, Command: "elastic old window", StartedAt: ago(12 * time.Hour), FinishedAt: ago(11 * time.Hour)})
 	p4ID := uuid.NewString()
 	pExclID := uuid.NewString()
 	s1ID := uuid.NewString()
 	sExclID := uuid.NewString()
+	pCancelID := uuid.NewString()
+	pExclCancelID := uuid.NewString()
+	sCancelID := uuid.NewString()
+	sExclCancelID := uuid.NewString()
 	record(wslockhistory.Entry{AttemptID: uuid.NewString(), HostID: "multi-box", Lane: "default", Capacity: 1, Outcome: wslock.OutcomePass, ExitCode: &code0, Command: "go vet ./...", StartedAt: ago(55 * time.Minute), FinishedAt: ago(45 * time.Minute)})
 	record(wslockhistory.Entry{AttemptID: uuid.NewString(), HostID: "multi-box", Lane: "lite", Capacity: 4, SlotIndex: slot(0), Outcome: wslock.OutcomePass, ExitCode: &code0, Command: "npm run typecheck", StartedAt: ago(75 * time.Minute), FinishedAt: ago(62 * time.Minute)})
 	record(wslockhistory.Entry{AttemptID: uuid.NewString(), HostID: "multi-box", Lane: "lite", Capacity: 4, SlotIndex: slot(2), Outcome: wslock.OutcomePass, ExitCode: &code0, Command: "npm test", StartedAt: ago(135 * time.Minute), FinishedAt: ago(120 * time.Minute)})
@@ -462,23 +476,60 @@ func TestLocksDeclaredLanesBrowser(t *testing.T) {
 	record(wslockhistory.Entry{AttemptID: uuid.NewString(), HostID: "multi-box", Lane: "parallel", Capacity: 6, SlotIndex: slot(2), Outcome: wslock.OutcomePass, ExitCode: &code0, Command: "go test ./internal/gamma", StartedAt: ago(185 * time.Minute), FinishedAt: ago(170 * time.Minute)})
 	record(wslockhistory.Entry{AttemptID: p4ID, HostID: "multi-box", Lane: "parallel", Capacity: 6, SlotIndex: slot(4), Outcome: wslock.OutcomeFail, ExitCode: &code2, Command: "go test ./internal/delta", StartedAt: ago(155 * time.Minute), FinishedAt: ago(140 * time.Minute)})
 	record(wslockhistory.Entry{AttemptID: pExclID, HostID: "multi-box", Lane: "parallel", Capacity: 6, SlotIndex: slot(0), Slots: []int{0, 1, 2, 3, 4, 5}, Exclusive: true, Outcome: wslock.OutcomePass, ExitCode: &code0, Command: "make dist-full", StartedAt: ago(240 * time.Minute), FinishedAt: ago(225 * time.Minute)})
+	record(wslockhistory.Entry{AttemptID: pCancelID, HostID: "multi-box", Lane: "parallel", Capacity: 2, Outcome: wslock.OutcomeCancelled, Command: "go test ./internal/cancel-wait", EnqueuedAt: ago(112 * time.Minute), StartedAt: 0, FinishedAt: ago(110 * time.Minute)})
+	record(wslockhistory.Entry{AttemptID: pExclCancelID, HostID: "multi-box", Lane: "parallel", Capacity: 2, SlotIndex: slot(0), Exclusive: true, Outcome: wslock.OutcomeCancelled, Command: "make dist-cancel", EnqueuedAt: ago(102 * time.Minute), StartedAt: 0, FinishedAt: ago(100 * time.Minute)})
 	record(wslockhistory.Entry{AttemptID: uuid.NewString(), HostID: "multi-box", Lane: "solo", Capacity: 2, SlotIndex: slot(0), Outcome: wslock.OutcomePass, ExitCode: &code0, Command: "make release-check", StartedAt: ago(60 * time.Minute), FinishedAt: ago(50 * time.Minute)})
 	record(wslockhistory.Entry{AttemptID: s1ID, HostID: "multi-box", Lane: "solo", Capacity: 2, SlotIndex: slot(1), Outcome: wslock.OutcomePass, ExitCode: &code0, Command: "make legacy-solo", StartedAt: ago(130 * time.Minute), FinishedAt: ago(115 * time.Minute)})
 	record(wslockhistory.Entry{AttemptID: sExclID, HostID: "multi-box", Lane: "solo", Capacity: 2, SlotIndex: slot(0), Slots: []int{0, 1}, Exclusive: true, Outcome: wslock.OutcomePass, ExitCode: &code0, Command: "make solo-excl", StartedAt: ago(210 * time.Minute), FinishedAt: ago(195 * time.Minute)})
+	record(wslockhistory.Entry{AttemptID: sCancelID, HostID: "multi-box", Lane: "solo", Capacity: 1, Outcome: wslock.OutcomeCancelled, Command: "make solo-cancel", EnqueuedAt: ago(82 * time.Minute), StartedAt: 0, FinishedAt: ago(80 * time.Minute)})
+	record(wslockhistory.Entry{AttemptID: sExclCancelID, HostID: "multi-box", Lane: "solo", Capacity: 1, SlotIndex: slot(0), Exclusive: true, Outcome: wslock.OutcomeCancelled, Command: "make solo-excl-cancel", EnqueuedAt: ago(72 * time.Minute), StartedAt: 0, FinishedAt: ago(70 * time.Minute)})
 
 	idsJSON, _ := json.Marshal(map[string]string{
-		"p4":    p4ID,
-		"pExcl": pExclID,
-		"s1":    s1ID,
-		"sExcl": sExclID,
+		"elasticOld":  elasticOldID,
+		"p4":          p4ID,
+		"pExcl":       pExclID,
+		"s1":          s1ID,
+		"sExcl":       sExclID,
+		"pCancel":     pCancelID,
+		"pExclCancel": pExclCancelID,
+		"sCancel":     sCancelID,
+		"sExclCancel": sExclCancelID,
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", "testdata/locks-declared-lanes.browser.cjs", f.base, shots, string(idsJSON))
 	out, err := cmd.CombinedOutput()
 	t.Log(string(out))
 	if err != nil {
 		t.Fatalf("Chromium declared-lanes test: %v", err)
+	}
+
+	retained := map[string]wslockhistory.Entry{}
+	for _, entry := range h.Snapshot().Entries {
+		retained[entry.AttemptID] = entry
+	}
+	for _, tc := range []struct {
+		id         string
+		wantLegacy bool
+	}{
+		{pCancelID, false},
+		{pExclCancelID, true},
+		{sCancelID, false},
+		{sExclCancelID, true},
+	} {
+		entry, ok := retained[tc.id]
+		if !ok {
+			t.Fatalf("unassigned cancellation %s missing from retained store", tc.id)
+		}
+		if entry.Outcome != wslock.OutcomeCancelled || entry.StartedAt != 0 || len(entry.Slots) != 0 {
+			t.Fatalf("retained cancellation %s mutated: %+v", tc.id, entry)
+		}
+		if tc.wantLegacy && (entry.SlotIndex == nil || *entry.SlotIndex != 0 || !entry.Exclusive) {
+			t.Fatalf("legacy-zero exclusive cancellation %s lost raw evidence: %+v", tc.id, entry)
+		}
+		if !tc.wantLegacy && (entry.SlotIndex != nil || entry.Exclusive) {
+			t.Fatalf("plain cancellation %s unexpected slot/excl evidence: %+v", tc.id, entry)
+		}
 	}
 }

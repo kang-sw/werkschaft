@@ -41,7 +41,8 @@ func decodeGrep(t *testing.T, text string) fsGrepResult {
 }
 
 func TestFSGlobTraversalPagingAndTypes(t *testing.T) {
-	fx := newFSFixture(t, "codex")
+	t.Parallel()
+	fx := newParallelFSFixture(t, "codex")
 	mustWrite(t, fx.root, ".gitignore", "ignored/\n*.tmp\n")
 	for _, name := range []string{"a.go", "z.go", "src/b.go", "src/c.ts", "src/a.tmp", "ignored/hide.go", ".git/never.go"} {
 		mustWrite(t, fx.root, name, "x")
@@ -166,7 +167,8 @@ func TestFSGlobRigStudioConfinementAndOmittedKey(t *testing.T) {
 }
 
 func TestFSGrepLegacyIgnoreDefaultAndOptIn(t *testing.T) {
-	fx := newFSFixture(t, "codex")
+	t.Parallel()
+	fx := newParallelFSFixture(t, "codex")
 	mustWrite(t, fx.root, "g/.gitignore", "hidden.txt\n")
 	mustWrite(t, fx.root, "g/hidden.txt", "needle\n")
 	mustWrite(t, fx.root, "g/visible.txt", "needle\n")
@@ -186,7 +188,8 @@ func TestFSGrepLegacyIgnoreDefaultAndOptIn(t *testing.T) {
 }
 
 func TestFSGrepContextModesPagingAndJSON(t *testing.T) {
-	fx := newFSFixture(t, "codex")
+	t.Parallel()
+	fx := newParallelFSFixture(t, "codex")
 	mustWrite(t, fx.root, "a.txt", "zero\nHit.one\ntwo\nthree\nfour\nfive\nHIT.ONE\nseven\n")
 	mustWrite(t, fx.root, "b.txt", "Hit.one\nHit.one\n")
 	text, failed := fx.call("fs.grep", map[string]any{"path": "a.txt", "pattern": "hit.one", "literal": true, "case_insensitive": true, "before": 1, "after": 1})
@@ -276,11 +279,99 @@ func fsSearchFixtureRoot(t *testing.T, path string) string {
 }
 
 func TestFSGrepWideContextMakesProgress(t *testing.T) {
-	fx := newFSFixture(t, "codex")
+	t.Parallel()
+	fx := newParallelFSFixture(t, "codex")
 	mustWrite(t, fx.root, "context.txt", strings.Repeat(strings.Repeat("x", 500)+"\n", 20)+"hit\n"+strings.Repeat(strings.Repeat("x", 500)+"\n", 20))
 	text, failed := fx.call("fs.grep", map[string]any{"path": "context.txt", "pattern": "hit", "before": 20, "after": 20})
 	if failed || len(text) > fsResultBudget || !strings.Contains(text, "context.txt:21:hit") || !strings.Contains(text, "context cut") {
 		t.Fatalf("context budget %d: %v %s", len(text), failed, text)
+	}
+}
+
+// fsGrepContextWant renders the text reply for c.txt (lines l1..l9, hit on
+// line 5) with the given resolved before/after context.
+func fsGrepContextWant(before, after int) string {
+	var b strings.Builder
+	for i := 5 - before; i <= 5+after; i++ {
+		if i == 5 {
+			b.WriteString("c.txt:5:hit\n")
+			continue
+		}
+		fmt.Fprintf(&b, "c.txt-%d-l%d\n", i, i)
+	}
+	return b.String()
+}
+
+func TestFSGrepContextLinesFollowsRgDashC(t *testing.T) {
+	fx := newFSFixture(t, "codex")
+	mustWrite(t, fx.root, "c.txt", "l1\nl2\nl3\nl4\nhit\nl6\nl7\nl8\nl9\n")
+	cases := []struct {
+		name          string
+		args          map[string]any
+		before, after int
+	}{
+		{"context only", map[string]any{"context_lines": 1}, 1, 1},
+		{"explicit before 0", map[string]any{"context_lines": 2, "before": 0}, 0, 2},
+		{"explicit after wins", map[string]any{"context_lines": 1, "after": 2}, 1, 2},
+		{"explicit after 0", map[string]any{"context_lines": 3, "after": 0}, 3, 0},
+		{"zero", map[string]any{"context_lines": 0}, 0, 0},
+		{"zero with before", map[string]any{"context_lines": 0, "before": 1}, 1, 0},
+		{"negative clamps before fallback", map[string]any{"context_lines": -1, "before": 2}, 2, 0},
+		{"float integer", map[string]any{"context_lines": 2.0}, 2, 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			args := map[string]any{"path": "c.txt", "pattern": "hit"}
+			for k, v := range tc.args {
+				args[k] = v
+			}
+			text, failed := fx.call("fs.grep", args)
+			if want := fsGrepContextWant(tc.before, tc.after); failed || text != want {
+				t.Fatalf("%v: %v %q want %q", tc.args, failed, text, want)
+			}
+		})
+	}
+
+	// context_lines alone passes the advanced gate: separators and JSON slices.
+	mustWrite(t, fx.root, "a.txt", "zero\nHit.one\ntwo\nthree\nfour\nfive\nHIT.ONE\nseven\n")
+	text, failed := fx.call("fs.grep", map[string]any{"path": "a.txt", "pattern": `(?i)hit\.one`, "context_lines": 1})
+	if want := "a.txt-1-zero\na.txt:2:Hit.one\na.txt-3-two\n--\na.txt-6-five\na.txt:7:HIT.ONE\na.txt-8-seven\n"; failed || text != want {
+		t.Fatalf("context-only separator: %v %q want %q", failed, text, want)
+	}
+	text, failed = fx.call("fs.grep", map[string]any{"path": "c.txt", "pattern": "hit", "context_lines": 2, "after": 0, "format": "json"})
+	result := decodeGrep(t, text)
+	if failed || result.Matches == nil || len(*result.Matches) != 1 {
+		t.Fatalf("context JSON: %v %s", failed, text)
+	}
+	if m := (*result.Matches)[0]; len(m.Before) != 2 || m.Before[0].Text != "l3" || m.Before[1].Text != "l4" || len(m.After) != 0 {
+		t.Fatalf("context JSON slices: %s", text)
+	}
+
+	// Out-of-range values clamp to 20 per side, like before/after.
+	var wide strings.Builder
+	for i := 1; i <= 45; i++ {
+		if i == 23 {
+			wide.WriteString("hit\n")
+		} else {
+			fmt.Fprintf(&wide, "w%d\n", i)
+		}
+	}
+	mustWrite(t, fx.root, "wide.txt", wide.String())
+	text, failed = fx.call("fs.grep", map[string]any{"path": "wide.txt", "pattern": "hit", "context_lines": 25, "format": "json"})
+	result = decodeGrep(t, text)
+	if failed || result.Matches == nil || len(*result.Matches) != 1 {
+		t.Fatalf("clamped JSON: %v %s", failed, text)
+	}
+	if m := (*result.Matches)[0]; len(m.Before) != 20 || len(m.After) != 20 || m.Before[0].Line != 3 || m.After[19].Line != 43 {
+		t.Fatalf("context_lines 25 not clamped to 20: %s", text)
+	}
+
+	// Non-integers reach the handler on direct MCP and are refused there.
+	for _, bad := range []any{"1", 1.5, nil, true} {
+		text, failed = fx.call("fs.grep", map[string]any{"path": "c.txt", "pattern": "hit", "context_lines": bad})
+		if !failed || !strings.Contains(text, "context_lines must be an integer") {
+			t.Fatalf("context_lines %#v: %v %q", bad, failed, text)
+		}
 	}
 }
 
@@ -312,6 +403,8 @@ func TestFSGlobAndJSONGrepProtectCredentialAliases(t *testing.T) {
 }
 
 func TestFSGrepExplicitOptionsPreserveGitfileReads(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	mustWrite(t, root, ".git", "gitdir: elsewhere\n")
 	legacy, err := fsGrep(root, root, "gitdir", "")
@@ -326,7 +419,8 @@ func TestFSGrepExplicitOptionsPreserveGitfileReads(t *testing.T) {
 }
 
 func TestFSGrepPathGlobs(t *testing.T) {
-	fx := newFSFixture(t, "codex")
+	t.Parallel()
+	fx := newParallelFSFixture(t, "codex")
 	names := []string{"other.go", "internal/mcp/a.go", "internal/mcp/a_test.go", "internal/mcp/sub/keep.go"}
 	for _, name := range names {
 		mustWrite(t, fx.root, name, "needle\n")

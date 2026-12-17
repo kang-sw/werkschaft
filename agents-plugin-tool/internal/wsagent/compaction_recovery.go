@@ -14,19 +14,124 @@ func (c *conv) replayCompaction(ev wslive.Event) {
 }
 
 func (c *conv) replayCompactionSeq(ev wslive.Event, seq uint64) {
-	if pc := c.rec.PendingCompaction; pc != nil && pc.Stage == compactStageRunning && seq > 0 && seq <= pc.AfterSeq {
+	// Only a dispatched command can complete a frozen cut. A holder
+	// may replay compact events even after its checkpoint was saved.
+	if c.frozenCut() && c.rec.PendingCompaction.Stage != compactStageRunning {
 		return
+	}
+	// A previous command's result cannot complete or invalidate a later
+	// request, even when the later one is still queued for dispatch.
+	if pc := c.rec.PendingCompaction; pc != nil && seq > 0 && seq <= pc.AfterSeq &&
+		(pc.Stage == compactStageRunning || pc.Stage == compactStageQueued) {
+		return
+	}
+	if c.replayAbort != nil {
+		c.replayAbort.compaction = true
 	}
 	switch ev.Phase {
 	case wslive.CompactStart:
 		c.compacting = true
+		c.replayOpenedCompaction = true
 		c.replayCompactEnded, c.replayCompactFailed = false, false
 	case wslive.CompactEnd:
 		c.compacting = false
-		c.replayCompactEnded, c.replayCompactFailed = !c.rec.Lead, false
+		c.replayOpenedCompaction = false
+		c.replayCompactEnded, c.replayCompactFailed = c.tracksNativeHandoff(), false
 	case wslive.CompactFailed:
 		c.compacting = false
-		c.replayCompactFailed, c.replayCompactEnded = !c.rec.Lead, false
+		c.replayOpenedCompaction = false
+		c.replayCompactFailed, c.replayCompactEnded = c.tracksNativeHandoff(), false
+	}
+}
+
+func (c *conv) compactCommandConfirmed(turnErr string, compactCommand bool) bool {
+	if turnErr != "" || c.summaryReason == wslive.TurnAborted || (!compactCommand && !c.turn) {
+		return false
+	}
+	return c.r.opts.Backends[c.rec.Backend].CompactionProtocol().CommandEndConfirms
+}
+
+// settleQuietReplayedCompaction closes a compaction lifecycle opened during
+// quiet holder replay without emitting live ring entries or inferred-compaction
+// restores. It returns true when it cleared c.compactCommand or c.compacting.
+func (c *conv) settleQuietReplayedCompaction(confirmed bool) bool {
+	if !c.replayOpenedCompaction {
+		return false
+	}
+	c.replayOpenedCompaction = false
+	settled := false
+	if c.compactCommand && c.summaryPending == nil {
+		c.compactCommand = false
+		settled = true
+	}
+	if c.compacting {
+		c.compacting = false
+		c.live.clearReplayedCompaction()
+		if c.tracksNativeHandoff() {
+			c.replayCompactEnded, c.replayCompactFailed = confirmed, !confirmed
+		}
+		settled = true
+	}
+	return settled
+}
+
+// Both normal rejoin and dead-session recovery end replay here. Workers
+// first reconcile the persisted command with the replayed outcome.
+func (c *conv) reconcileCompactionReplay() {
+	c.replayOpenedCompaction = false
+	if c.r.durableProcess(c.rec.Backend) {
+		return
+	}
+	defer c.publishCompaction(false)
+	if c.tracksNativeHandoff() {
+		c.reconcileWorkerCompactionReplay()
+	}
+	if !c.compacting {
+		return
+	}
+	if c.turn || c.compactCommand {
+		c.armCompactWatchdog()
+		return
+	}
+	// No command or turn remains to produce a completion boundary.
+	failed := wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: "compaction ended before daemon reattached"}
+	c.compactEvent(failed)
+	c.apply(failed)
+}
+
+func (c *conv) reconcileWorkerCompactionReplay() {
+	if c.replayCompactFailed {
+		if c.frozenCut() {
+			c.abandonStandaloneCut("replayed compaction failed")
+			c.compactCutResume = false
+		}
+		c.replayCompactFailed, c.replayCompactEnded = false, false
+		c.compacting, c.compactResume, c.compactResumeInternal, c.compactCommand = false, false, false, false
+		c.compactOrigin = ""
+		if c.rec.PendingCompaction != nil {
+			c.update((*Record).cancelPendingCompaction)
+		}
+		return
+	}
+	if c.replayCompactEnded {
+		c.replayCompactEnded = false
+		c.compacting, c.compactCommand = false, false
+		if c.compactResume {
+			c.queueRestore(RestoreCompaction)
+			c.appendRestoreInstructions()
+			c.persistWorkerPendingCompaction(compactStageCompleted, 0)
+		}
+		return
+	}
+	if pc := c.rec.PendingCompaction; pc != nil && pc.Stage == compactStageRunning && !c.compacting {
+		// Non-quiet replay processed CompactEnd or CompactFailed while c.replaying
+		// was true; reconcile disk PendingCompaction with the resulting memory state.
+		c.compactCommand = false
+		if c.compactResume {
+			c.persistWorkerPendingCompaction(compactStageCompleted, 0)
+		} else {
+			c.update((*Record).cancelPendingCompaction)
+		}
 	}
 }
 

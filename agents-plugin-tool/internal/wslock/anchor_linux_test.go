@@ -3,6 +3,7 @@
 package wslock
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"github.com/google/uuid"
@@ -37,7 +38,7 @@ func TestAnchorLinuxImageAndStart(t *testing.T) {
 	if image != want {
 		t.Fatalf("anchor image %s want %s", image, want)
 	}
-	if err := a.Admit(StartGatePayload{}); err != nil {
+	if err := a.Admit(context.Background(), StartGatePayload{}); err != nil {
 		t.Fatal(err)
 	}
 	wstestutil.Wait(t, "payload image", func() (bool, string) {
@@ -60,7 +61,7 @@ func TestAnchorLinuxCallerDeath(t *testing.T) {
 			os.Exit(1)
 		}
 		if os.Getenv("WSLOCK_ANCHOR_ADMIT") == "1" {
-			if err := a.Admit(StartGatePayload{}); err != nil {
+			if err := a.Admit(context.Background(), StartGatePayload{}); err != nil {
 				os.Exit(2)
 			}
 		}

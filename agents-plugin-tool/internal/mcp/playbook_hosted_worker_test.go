@@ -29,6 +29,7 @@ func hostedWorkerRenderFixture(t *testing.T, backend string) (*piRecordFixture, 
 	// Setup's login resolved a descriptor before the worker identity existed.
 	// Its connection starts after the runner has installed that identity.
 	f.s = NewServer(f.root, "test")
+	t.Cleanup(f.s.Close)
 	f.s.recordReader = f.records
 	f.s.agentBackendSource = wsagent.NewRunner(wsagent.Options{Backends: wsagent.BuiltinBackendRegistrations()})
 	return f, key

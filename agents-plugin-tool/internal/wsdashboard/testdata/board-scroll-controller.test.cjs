@@ -51,6 +51,231 @@ function clockWorld() {
     get reads() { return reads; }, get cancels() { return c.anchorUserScroll; }, get actual() { return actual; } };
 }
 
+test('same-task layout flush leaves nested board batches open until the outer commit', () => {
+  const w = clockWorld(), scheduler = w.win.wsLayoutScheduler;
+  const outer = w.b.beginUpdate('outer'), inner = w.b.beginUpdate('inner');
+  const reads = w.reads;
+  assert.equal(scheduler.pending().reads, 1, 'measure is waiting on the shared queue');
+  scheduler.flush();
+  assert.ok(w.b.keeping());
+  assert.equal(w.reads, reads);
+  w.b.commitUpdate(inner);
+  assert.ok(w.b.keeping());
+  w.b.commitUpdate(outer);
+  assert.equal(w.b.keeping(), null);
+  assert.equal(w.reads, reads + 1, 'only the outer commit samples the column');
+  assert.equal(w.frames.size, 0);
+});
+
+test('a batch left open after a same-task flush closes on the next frame', async () => {
+  const w = clockWorld(), token = w.b.beginUpdate('leaked');
+  w.win.wsLayoutScheduler.flush();
+  await Promise.resolve();
+  assert.ok(w.b.keeping(), 'the task boundary alone cannot commit');
+  assert.equal(w.frames.size, 1);
+  const reads = w.reads;
+  w.tick();
+  assert.equal(w.b.keeping(), null);
+  assert.equal(w.reads, reads + 1);
+  w.b.commitUpdate(token);
+  assert.equal(w.reads, reads + 1, 'late commit cannot run another frame');
+  assert.equal(w.frames.size, 0);
+});
+
+test('without animation frames the shared scheduler applies viewport changes synchronously', () => {
+  const w = world(8), { ctx, bcol } = w;
+  w.flushRaf();
+  delete ctx.requestAnimationFrame;
+  delete ctx.cancelAnimationFrame;
+  bcol.clientHeight = 620;
+  ctx.BoardViewport.invalidate(ctx.VP_DIRTY.viewport);
+  assert.equal(bcol.style.getPropertyValue('--board-h'), '620px');
+  assert.equal(ctx.wsLayoutScheduler.pending().frame, false);
+  assert.equal(w.timers.size, 0, 'no timer needed to apply the resize');
+});
+
+test('zero-content ResizeObserver deliveries distinguish hidden and padded client boxes', () => {
+  const w = world(8, 0), { ctx, bcol } = w;
+  const ro = w.ros.find(r => r.observed.has(bcol));
+  ctx.getComputedStyle = n => ({ overflowY: n.overflowY, paddingTop: '8.4px' });
+  function resize(width, height) {
+    bcol.clientWidth = Math.round(width);
+    bcol.clientHeight = Math.round(height);
+    ro.cb([{ target: bcol, contentRect: { width: 0, height: 0 },
+      borderBoxSize: [{ inlineSize: width, blockSize: height }] }]);
+    w.flushMicrotasks();
+  }
+  resize(0, 0);
+  assert.equal(ctx.BoardViewport.ready(), false);
+  assert.equal(bcol.style.getPropertyValue('--board-h'), '');
+  resize(16.8, 16.8);
+  assert.equal(ctx.BoardViewport.ready(), true);
+  assert.equal(bcol.style.getPropertyValue('--board-h'), '17px');
+  assert.equal(bcol.style.getPropertyValue('--board-pad-top'), '8.4px');
+});
+
+test('swap boot places the mounting selection before the next nested geometry reader', () => {
+  const { ctx, board, nodes, bcol } = world(10);
+  const viewport = ctx.BoardViewport;
+  viewport.reset();
+  nodes.forEach(n => board.appendChild(n));
+  viewport.bind(bcol);
+  ctx.swapBoot = true;
+  let snapshot;
+  ctx.wsReadPhase(() => {
+    viewport.select(nodes[5], { force: true });
+    // The pill samples geometry in the next read round of the same pass.
+    ctx.wsReadPhase(() => {
+      snapshot = [ctx.wsLayoutScheduler.phase(), viewport.ready(), bcol.scrollTop];
+    });
+  });
+  ctx.wsLayoutFlush();
+  assert.ok(bcol.scrollTop > 0);
+  assert.deepEqual(snapshot, ['read', true, bcol.scrollTop]);
+});
+
+test('teardown between measure and apply cancels board writes and preserves sibling jobs', () => {
+  const w = clockWorld(), scheduler = w.win.wsLayoutScheduler;
+  w.b.jump(900, { behavior: 'smooth' });
+  w.native(400);
+  w.col.fire('wheel', { deltaY: 20 });
+  const writes = w.writes.length;
+  let sibling = false;
+  scheduler.readPhase(() => w.b.dispose());
+  scheduler.writePhase(() => { sibling = true; });
+  w.tick();
+  assert.equal(sibling, true);
+  assert.equal(w.writes.length, writes, 'cancelled smooth scroll cannot write after dispose');
+  assert.equal(w.frames.size, 0);
+  assert.equal(w.timers.size, 0);
+});
+
+function correctionWorld(delta = 60) {
+  const w = world(10), { ctx, bcol, nodes } = w, log = [];
+  ctx.Date = { now: () => 0 };
+  ctx.WsBoardAnchor.select(nodes[4], { smooth: false });
+  w.flushRaf();
+  w.fire('scroll'); // Consume the selection echo before testing the resize.
+  w.flushRaf();
+  assert.equal(ctx.BoardScroll.state(), 'READING');
+  bcol.scrollWrites.length = 0;
+
+  const rail = ctx.doc.body.appendChild(ctx.doc.createElement('aside'));
+  const applyFree = ctx.BoardViewportDOM.applyFree;
+  ctx.BoardViewportDOM.applyFree = (...args) => {
+    log.push('apply');
+    applyFree(...args);
+  };
+  ctx.boardDialScroll = () => log.push('publish');
+  ctx.wsWritePhase(() => {
+    rail.style.top = '12px';
+    log.push(['rail', ctx.BoardScroll.applying()]);
+  }, { owner: 'rail', key: 'sticky' });
+
+  const before = bcol.scrollTop, height = nodes[2].offsetHeight + delta;
+  function grow(afterMeasure) {
+    w.fireCardResize(nodes[2], height);
+    // The observer's microtask queues the board read. A nested reader runs
+    // after that measure in the same pass, before either write can run.
+    ctx.wsReadPhase(() => ctx.wsReadPhase(() => {
+      log.push(['measured', ctx.BoardViewport.model().heights[2]]);
+      afterMeasure?.();
+    }));
+    assert.deepEqual(bcol.scrollWrites, []);
+    w.flushMicrotasks();
+  }
+  return { ...w, log, grow, before, height };
+}
+
+for (const raf of [true, false]) {
+  test('anchor correction precedes dirty rail writes and preserves native echo, rAF=' + raf, () => {
+    const w = correctionWorld(), { ctx, bcol, before, log } = w;
+    const { set } = Object.getOwnPropertyDescriptor(bcol, 'scrollTop');
+    Object.defineProperty(bcol, 'scrollTop', { set(value) {
+      log.push([ctx.wsLayoutScheduler.phase(), value, ctx.BoardScroll.applying()]);
+      set.call(this, value);
+      w.fire('scroll');
+      w.fire('scrollend');
+      log.push(ctx.BoardScroll.state());
+    } });
+    assert.ok(before + 60 <= bcol.scrollHeight - bcol.clientHeight);
+    w.grow(() => ctx.wsWritePhase(() => log.push('tail')));
+    assert.deepEqual(log, [
+      ['measured', w.height], ['write', before + 60, true], 'READING',
+      ['rail', false], 'apply', 'publish', 'tail',
+    ]);
+    assert.equal(bcol.scrollTop, before + 60);
+    w.flushRaf();
+    if (!raf) {
+      delete ctx.requestAnimationFrame;
+      delete ctx.cancelAnimationFrame;
+    }
+    // A synchronous scrollend must not have consumed the correction echo
+    // during reconciliation. Without rAF the native listener flushes inline.
+    log.length = 0;
+    w.fire('scroll');
+    if (raf) w.flushRaf();
+    assert.deepEqual(log, ['apply', 'publish']);
+    assert.equal(ctx.BoardScroll.state(), 'READING');
+    assert.deepEqual(bcol.scrollWrites, [before + 60]);
+    assert.equal(w.timers.size, 0);
+  });
+}
+
+test('anchor correction waits for board apply when the old scroll extent is too short', () => {
+  const delta = 3000;
+  const w = correctionWorld(delta), { bcol, before, log } = w;
+  const target = before + delta, expandedHeight = w.board.stageH + delta;
+  assert.ok(target > bcol.scrollHeight - bcol.clientHeight);
+  const { set } = Object.getOwnPropertyDescriptor(bcol, 'scrollTop');
+  Object.defineProperty(bcol, 'scrollTop', { set(value) {
+    log.push(['scroll', value, w.board.stageH]);
+    set.call(this, value);
+  } });
+  w.grow();
+  assert.deepEqual(log, [
+    ['measured', w.height], ['rail', false], 'apply', ['scroll', target, expandedHeight], 'publish',
+  ]);
+  assert.ok(target <= bcol.scrollHeight - bcol.clientHeight);
+  assert.deepEqual(bcol.scrollWrites, [target]);
+});
+
+for (const action of ['wheel', 'suspend', 'dispose']) {
+  test('anchor correction drops both writes when a later read triggers ' + action, () => {
+    const w = correctionWorld(), { ctx, bcol, log } = w;
+    w.grow(() => {
+      if (action === 'wheel') w.fire('wheel', { deltaY: 30 });
+      else ctx.BoardScroll[action]();
+    });
+    assert.deepEqual(log, [['measured', w.height], ['rail', false]]);
+    assert.equal(ctx.BoardScroll.state(), action === 'wheel' ? 'GESTURING' : 'IDLE');
+    w.flushRaf();
+    assert.deepEqual(bcol.scrollWrites, []);
+    assert.equal(bcol.scrollTop, w.before);
+    assert.deepEqual(log.slice(2), action === 'wheel' ? ['apply', 'publish'] : []);
+    assert.equal(ctx.BoardScroll.applying(), false);
+  });
+}
+
+test('anchor correction restores applying and skips its companion frame if the setter throws', () => {
+  const w = correctionWorld(), { ctx, bcol, log } = w;
+  const descriptor = Object.getOwnPropertyDescriptor(bcol, 'scrollTop');
+  const failure = new Error('scroll setter failed');
+  Object.defineProperty(bcol, 'scrollTop', { set(value) {
+    log.push(['failed', value, ctx.BoardScroll.applying()]);
+    throw failure;
+  } });
+  w.grow();
+  assert.throws(() => w.fireMs(0), error => error === failure);
+  assert.deepEqual(log, [['measured', w.height], ['failed', w.before + 60, true], ['rail', false]]);
+  assert.equal(ctx.BoardScroll.applying(), false);
+  assert.equal(bcol.scrollTop, w.before);
+  Object.defineProperty(bcol, 'scrollTop', descriptor);
+  ctx.BoardScroll.jump(w.before + 120);
+  assert.deepEqual(bcol.scrollWrites, [w.before + 120]);
+  assert.deepEqual(log.slice(3), ['apply', 'publish']);
+});
+
 test('one owner clamps/skips writes and consumes coalesced and delayed native attribution', () => {
   const w = clockWorld(), { b } = w;
   assert.equal(b.set(0, 'geometry'), false);

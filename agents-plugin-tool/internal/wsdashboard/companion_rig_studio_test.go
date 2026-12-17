@@ -215,6 +215,7 @@ func TestCompanionRigStudioAuthorBoot(t *testing.T) {
 	}
 	writeAsset("companion-rig-studio.tmpl", tmpl)
 	writeAsset("dashboard-companion-rig-studio.css", []byte("/* test */"))
+	writeAsset("dashboard-hold-confirm.css", []byte("/* hold test */"))
 	writeAsset("dashboard-titlebar.css", []byte("/* titlebar test */"))
 	writeAsset("dashboard-companion-rig-studio-author.css", []byte("/* author test */"))
 	writeAsset("dashboard-companion-rig-studio-layout.css", []byte("/* layout test */"))
@@ -351,7 +352,7 @@ func TestCompanionRigStudioAudioDuckRelay(t *testing.T) {
 // in source-only builds. Studio keeps its existing nonce and CSP.
 func TestCompanionRigStudioCaptureResponder(t *testing.T) {
 	src := rigStudioAuthorDevRoot(t)
-	for _, name := range append([]string{"companion-rig-studio.tmpl", "dashboard-companion-rig-studio.css", "dashboard-companion-rig-studio-author.css", "dashboard-companion-rig-studio-layout.css", "dashboard-companion-rig-studio-markup.css", "dashboard-titlebar.css"}, companionRigStudioScriptFiles...) {
+	for _, name := range append([]string{"companion-rig-studio.tmpl", "dashboard-companion-rig-studio.css", "dashboard-companion-rig-studio-author.css", "dashboard-companion-rig-studio-layout.css", "dashboard-companion-rig-studio-markup.css", "dashboard-titlebar.css", "dashboard-hold-confirm.css"}, companionRigStudioScriptFiles...) {
 		body := []byte("/* fixture */")
 		if name == "companion-rig-studio.tmpl" {
 			var err error

@@ -41,7 +41,6 @@ func TestArchiveTierOpenParentChild(t *testing.T) {
 		{"parked", func(f *archiveFacts) { f.Runtime.Closed = false; f.Session.EndedAt = ""; f.Runtime.Parked = true }, 0},
 		// Static pins block an open-parent child (unlike (3729)=b).
 		{"unread mail", func(f *archiveFacts) { f.Runtime.UnreadMail = 1 }, 5},
-		{"pending reports", func(f *archiveFacts) { f.Runtime.PendingReports = 1 }, 5},
 		{"open asks", func(f *archiveFacts) { f.Session.OpenAskIDs = "1" }, 5},
 		{"open acks", func(f *archiveFacts) { f.Session.OpenAckIDs = "1" }, 5},
 		{"policy", func(f *archiveFacts) { f.Session.CountPolicy = 1 }, 5},
@@ -65,7 +64,6 @@ func TestArchiveTierOpenParentChild(t *testing.T) {
 		{"promotion cooldown", func(f *archiveFacts) { f.Catalog.PromotedAt = now.Add(-time.Hour).UnixMilli() }, 5},
 		// (3729)=b is unchanged for closed parents: static pins are exempt.
 		{"closed parent ignores mail", func(f *archiveFacts) { f.ParentClosed = true; f.Runtime.UnreadMail = 1 }, 1},
-		{"closed parent ignores reports", func(f *archiveFacts) { f.ParentClosed = true; f.Runtime.PendingReports = 1 }, 1},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -89,18 +87,17 @@ func openParentFacts(now time.Time) map[string]archiveFacts {
 	lead := reg("lead", false)
 	lead.HeartbeatAt = now.Format(time.RFC3339)
 	return map[string]archiveFacts{
-		"lead":     {Session: Session{Registration: lead}, Runtime: ArchiveRuntimeFacts{Known: true, Lead: true, MiniReplyID: "mini"}},
-		"mini":     {Session: Session{Registration: reg("mini", true)}, Runtime: ArchiveRuntimeFacts{Known: true, Retired: true, MiniOwnerReplyID: "lead"}},
-		"c1":       {Session: Session{Registration: reg("c1", true)}, Runtime: ArchiveRuntimeFacts{Known: true, Closed: true, Parent: "lead"}},
-		"c1g":      {Session: Session{Registration: reg("c1g", true)}, Runtime: ArchiveRuntimeFacts{Known: true, Closed: true, Parent: "c1"}},
-		"c2":       {Session: Session{Registration: reg("c2", true)}, Runtime: ArchiveRuntimeFacts{Known: true, Closed: true, Parent: "lead"}},
-		"c2g":      {Session: Session{Registration: reg("c2g", true)}, Runtime: ArchiveRuntimeFacts{Known: true, Closed: true, Parent: "c2", ExecLive: 1}},
-		"worker":   {Session: Session{Registration: reg("worker", true)}, Runtime: ArchiveRuntimeFacts{Known: true, Retired: true, Parent: "lead"}},
-		"waiting":  {Session: Session{Registration: reg("waiting", false)}, Runtime: ArchiveRuntimeFacts{Known: true, Parent: "lead"}},
-		"mailsub":  {Session: Session{Registration: reg("mailsub", true)}, Runtime: ArchiveRuntimeFacts{Known: true, Closed: true, Parent: "lead", UnreadMail: 2}},
-		"c3":       {Session: Session{Registration: reg("c3", true)}, Runtime: ArchiveRuntimeFacts{Known: true, Closed: true, Parent: "lead", MiniReplyID: "c3mini"}},
-		"c3mini":   {Session: Session{Registration: reg("c3mini", false)}, Runtime: ArchiveRuntimeFacts{Known: true, MiniOwnerReplyID: "c3", TurnOpen: true}},
-		"reportsb": {Session: Session{Registration: reg("reportsb", true)}, Runtime: ArchiveRuntimeFacts{Known: true, Closed: true, Parent: "lead", PendingReports: 1}},
+		"lead":    {Session: Session{Registration: lead}, Runtime: ArchiveRuntimeFacts{Known: true, Lead: true, MiniReplyID: "mini"}},
+		"mini":    {Session: Session{Registration: reg("mini", true)}, Runtime: ArchiveRuntimeFacts{Known: true, Retired: true, MiniOwnerReplyID: "lead"}},
+		"c1":      {Session: Session{Registration: reg("c1", true)}, Runtime: ArchiveRuntimeFacts{Known: true, Closed: true, Parent: "lead"}},
+		"c1g":     {Session: Session{Registration: reg("c1g", true)}, Runtime: ArchiveRuntimeFacts{Known: true, Closed: true, Parent: "c1"}},
+		"c2":      {Session: Session{Registration: reg("c2", true)}, Runtime: ArchiveRuntimeFacts{Known: true, Closed: true, Parent: "lead"}},
+		"c2g":     {Session: Session{Registration: reg("c2g", true)}, Runtime: ArchiveRuntimeFacts{Known: true, Closed: true, Parent: "c2", ExecLive: 1}},
+		"worker":  {Session: Session{Registration: reg("worker", true)}, Runtime: ArchiveRuntimeFacts{Known: true, Retired: true, Parent: "lead"}},
+		"waiting": {Session: Session{Registration: reg("waiting", false)}, Runtime: ArchiveRuntimeFacts{Known: true, Parent: "lead"}},
+		"mailsub": {Session: Session{Registration: reg("mailsub", true)}, Runtime: ArchiveRuntimeFacts{Known: true, Closed: true, Parent: "lead", UnreadMail: 2}},
+		"c3":      {Session: Session{Registration: reg("c3", true)}, Runtime: ArchiveRuntimeFacts{Known: true, Closed: true, Parent: "lead", MiniReplyID: "c3mini"}},
+		"c3mini":  {Session: Session{Registration: reg("c3mini", false)}, Runtime: ArchiveRuntimeFacts{Known: true, MiniOwnerReplyID: "c3", TurnOpen: true}},
 	}
 }
 
@@ -267,11 +264,11 @@ func TestArchiveEvictOpenParentTier1Detach(t *testing.T) {
 	if moved != 1 {
 		t.Fatalf("moved=%d, want only c1's subtree", moved)
 	}
-	loc := archiveLocation(t, a, "c1", "c1g", "worker", "lead", "mini", "waiting", "c2", "c2g", "mailsub", "reportsb", "c3", "c3mini")
+	loc := archiveLocation(t, a, "c1", "c1g", "worker", "lead", "mini", "waiting", "c2", "c2g", "mailsub", "c3", "c3mini")
 	for id, want := range map[string]wsmeta.ArchiveLocation{
 		"c1": wsmeta.ArchiveArchived, "c1g": wsmeta.ArchiveArchived,
 		"worker": wsmeta.ArchiveHot, "lead": wsmeta.ArchiveHot, "mini": wsmeta.ArchiveHot, "waiting": wsmeta.ArchiveHot,
-		"c2": wsmeta.ArchiveHot, "c2g": wsmeta.ArchiveHot, "mailsub": wsmeta.ArchiveHot, "reportsb": wsmeta.ArchiveHot,
+		"c2": wsmeta.ArchiveHot, "c2g": wsmeta.ArchiveHot, "mailsub": wsmeta.ArchiveHot,
 		"c3": wsmeta.ArchiveHot, "c3mini": wsmeta.ArchiveHot,
 	} {
 		if loc[id] != want {
@@ -365,9 +362,9 @@ func TestArchiveOpenParentRecheckUnderLane(t *testing.T) {
 			f.UnreadMail = 1
 			rt.facts["c1"] = f
 		}, true},
-		{"pending reports", func(t *testing.T, a *sessionArchive, rt *openParentRuntime) {
+		{"busy", func(t *testing.T, a *sessionArchive, rt *openParentRuntime) {
 			f := rt.facts["c1"]
-			f.PendingReports = 1
+			f.Busy = true
 			rt.facts["c1"] = f
 		}, true},
 		{"exec in subtree", func(t *testing.T, a *sessionArchive, rt *openParentRuntime) {

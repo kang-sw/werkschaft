@@ -3,6 +3,7 @@ package mcp
 import (
 	"fmt"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsdoc"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
 	"github.com/kang-sw/devenv/internal/wsstate"
 	"io/fs"
@@ -245,6 +246,11 @@ func (s *Server) readPlaybook(name, keyStr string, callerContext map[string]stri
 	if err != nil {
 		return "", err
 	}
+	if name == whiteboardPlaybookName && s.sidecarLeadPrompt(keyStr) {
+		// The shared renderer returned the guide. Diagram, emoji and XML
+		// additions are for the executor's own read only.
+		return body, nil
+	}
 	// The remaining manual knob variants run after rendering;
 	// ticket knob markers resolve in the shared render core.
 	knobResolver := s.sessionResolver(keyStr, builtinConfigDefaults())
@@ -273,9 +279,28 @@ func (s *Server) readPlaybook(name, keyStr string, callerContext map[string]stri
 		return "", err
 	}
 
-	if name == whiteboardPlaybookName || name == trackerPlaybookName {
+	if name == trackerPlaybookName && s.sidecarLeadPrompt(keyStr) {
+		section, err := commandSyntaxSection(rsrcRoot)
+		if err != nil {
+			return "", err
+		}
+		body = strings.TrimRight(body, "\n") + "\n\n" + trackerCommandSyntax(section)
+	} else if name == whiteboardPlaybookName || name == trackerPlaybookName {
 		if body, err = appendCommandSyntax(rsrcRoot, body); err != nil {
 			return "", err
+		}
+	}
+	// Executors have no convention.read tool. Serve the same view grammar
+	// as the full lead prompt with their board reference.
+	if name == whiteboardPlaybookName && s.boardSidecarCaller(keyStr) {
+		if entry, found := s.lookupSession(keyStr); found {
+			if _, ok := s.boardSidecarFor(keyStr, entry); ok {
+				views, err := wsdoc.ReadConvention("ws-view")
+				if err != nil {
+					return "", err
+				}
+				body += "\n\n" + strings.TrimSpace(views)
+			}
 		}
 	}
 	// Only an authenticated hosted top-level lead with a positively matched

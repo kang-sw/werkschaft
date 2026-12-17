@@ -69,9 +69,7 @@ type overviewAgentItem struct {
 	Git                *overviewAgentGit    `json:"git,omitempty"`
 	RSSBytes           uint64               `json:"rssBytes,omitempty"`
 	UnreadMail         int                  `json:"unreadMail,omitempty"`
-	PendingReports     int                  `json:"pendingReports,omitempty"`
 	BgJobs             int                  `json:"bgJobs,omitempty"`
-	LastTurn           *AgentTurnSnapshot   `json:"lastTurn,omitempty"`
 	Children           []overviewAgentChild `json:"children,omitempty"`
 	Href               string               `json:"href"`
 }
@@ -288,7 +286,7 @@ func (p *overviewProjection) item(id string) (overviewAgentItem, bool) {
 	active := !closed && !failed && (running || alive || row.Compacting)
 	item := overviewAgentItem{ReplyID: id, Label: rec.Label, Harness: rec.Backend, Model: rec.Model, Effort: rec.Effort, Tier: rec.Tier,
 		StartedAtMs: overviewMillis(rec.CreatedAt), LastActiveAtMs: overviewMillis(rec.LastActiveAt), ActiveMs: rec.ActiveMs,
-		UnreadMail: rec.UnreadMail, PendingReports: rec.PendingReports, LastTurn: rec.LastTurn, Href: "/s/" + id}
+		UnreadMail: rec.UnreadMail, Href: "/s/" + id}
 	if item.Label == "" {
 		item.Label = row.Label
 	}
@@ -385,9 +383,6 @@ func (p *overviewProjection) item(id string) (overviewAgentItem, bool) {
 		}
 		if at := overviewStamp(rec.ClosedAt); at != 0 {
 			item.EndedAtMs = at
-		}
-		if item.EndedAtMs == 0 && rec.LastTurn != nil {
-			item.EndedAtMs = overviewMillis(rec.LastTurn.FinishedAt)
 		}
 	}
 	workDir := rec.Cwd

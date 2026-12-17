@@ -28,6 +28,8 @@ func requireInstruction(t *testing.T, item todoItem) string {
 // absence of any documentation step: the write-time doc pass is retired, so
 // review is the only optional block left.
 func TestDeriveImplementTodos(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		needReview bool
 		want       []string
@@ -53,6 +55,8 @@ func TestDeriveImplementTodos(t *testing.T) {
 }
 
 func TestDeriveImplementTodosFromVerdictTitles(t *testing.T) {
+	t.Parallel()
+
 	got := deriveImplementTodosFromVerdict(implementTodoVerdict{
 		Delegation:  "delegated",
 		ReviewAlloc: "single",
@@ -71,6 +75,8 @@ func TestDeriveImplementTodosFromVerdictTitles(t *testing.T) {
 
 // The static worker include supplies impl-playbook; only project-declared anchor reads stay dynamic.
 func TestDeriveImplementTodoInstructionsEditGuardrails(t *testing.T) {
+	t.Parallel()
+
 	const declaredClause = "read ai-docs/tickets/idea/demo-anchor.md when target touches plugin architecture, adapter boundaries, "
 	for _, clause := range []string{"", declaredClause} {
 		got := deriveImplementTodosFromVerdict(implementTodoVerdict{
@@ -92,6 +98,8 @@ func TestDeriveImplementTodoInstructionsEditGuardrails(t *testing.T) {
 }
 
 func TestImplementReviewStructuredWrappers(t *testing.T) {
+	t.Parallel()
+
 	for _, partition := range []string{"correctness", "fit", "test"} {
 		t.Run(partition, func(t *testing.T) {
 			review := implementReviewInstruction(implementTodoVerdict{ReviewAlloc: "partitioned: " + partition})
@@ -110,6 +118,8 @@ func TestImplementReviewStructuredWrappers(t *testing.T) {
 }
 
 func TestImplementReviewInstructionReviewerOwnsArtifact(t *testing.T) {
+	t.Parallel()
+
 	for _, alloc := range []string{"partitioned: correctness, test", "lite", "single", "full"} {
 		t.Run(alloc, func(t *testing.T) {
 			review := implementReviewInstruction(implementTodoVerdict{ReviewAlloc: alloc})
@@ -132,6 +142,8 @@ func TestImplementReviewInstructionReviewerOwnsArtifact(t *testing.T) {
 }
 
 func TestDeriveImplementTodoInstructionsPartitionedReview(t *testing.T) {
+	t.Parallel()
+
 	got := deriveImplementTodosFromVerdict(implementTodoVerdict{
 		Delegation:  "delegated",
 		BranchPlan:  implementBranchPlan{Action: "continue", CurrentBranch: "implement/demo"},
@@ -145,7 +157,7 @@ func TestDeriveImplementTodoInstructionsPartitionedReview(t *testing.T) {
 	if !strings.Contains(review, "Use fresh read-only reviewers via agent.spawn_playbook when advertised") || !strings.Contains(review, "otherwise playbook.render and your spawn idiom") {
 		t.Fatalf("review instruction missing named template guidance: %q", review)
 	}
-	if strings.Contains(review, "fit") {
+	if strings.Contains(review, "code-review-fit") {
 		t.Fatalf("review instruction mentioned unselected fit partition: %q", review)
 	}
 	for _, want := range implementReviewRoundWants() {
@@ -163,13 +175,10 @@ func TestDeriveImplementTodoInstructionsPartitionedReview(t *testing.T) {
 // All full review allocations share repair ownership, bounded rounds, and scoped regression review.
 func implementReviewRoundWants() []string {
 	return []string{
-		"Fix findings yourself by severity (no relay-only wrapper delegate; an elevated orchestrator may assign bounded repair leaves)",
-		"note Minor findings in the summary only",
-		"At most two rounds",
-		"Round 2 uses a fresh reviewer to verify Round 1 fixes",
-		"may block on regressions or Critical defects introduced by the repair",
-		"without opening unrelated findings on pre-existing code (list any under unresolved)",
-		"An unresolved Critical after Round 2 stops the run (blocked / retry)",
+		"Critical", "Important", "unresolved:", "file:line",
+		"in-envelope", "surrounding-code", "lead", "Minor",
+		"At most two rounds", "Round 2", "fresh reviewer",
+		"Accepted dispositions", "<prior-sha>..<head>", "blocked / retry",
 	}
 }
 
@@ -200,6 +209,8 @@ func implementReviewRoundForbidden() []string {
 }
 
 func TestDeriveImplementTodoInstructionsBarePartitionedReviewFallback(t *testing.T) {
+	t.Parallel()
+
 	got := deriveImplementTodosFromVerdict(implementTodoVerdict{
 		Delegation:  "delegated",
 		BranchPlan:  implementBranchPlan{Action: "continue", CurrentBranch: "implement/demo"},
@@ -227,6 +238,8 @@ func TestDeriveImplementTodoInstructionsBarePartitionedReviewFallback(t *testing
 // is installed, and the final gate carries the verification guidance with no
 // clause promising a documentation closeout the skeleton can no longer run.
 func TestDeriveImplementTodoInstructionsFinalGate(t *testing.T) {
+	t.Parallel()
+
 	got := deriveImplementTodosFromVerdict(implementTodoVerdict{
 		Delegation:  "delegated",
 		BranchPlan:  implementBranchPlan{Action: "continue", CurrentBranch: "implement/demo"},
@@ -254,6 +267,8 @@ func TestDeriveImplementTodoInstructionsFinalGate(t *testing.T) {
 // Both todo paths prohibit worker merging and hand the confirmation signal
 // to the lead, including when skip is explicitly selected.
 func TestDeriveImplementTodoInstructionsMergeConfirmSkip(t *testing.T) {
+	t.Parallel()
+
 	for _, action := range []string{"continue", "create"} {
 		skip := deriveImplementTodosFromVerdict(implementTodoVerdict{
 			Delegation:  "delegated",
@@ -316,6 +331,8 @@ func TestDeriveImplementTodoInstructionsMergeConfirmSkip(t *testing.T) {
 // deletes the fully-landed leftover before creating, and never promises a plain
 // create-over that a raw `git switch -c` would fail on.
 func TestDeriveImplementTodoInstructionsRecreate(t *testing.T) {
+	t.Parallel()
+
 	verdict := deriveImplementTodosFromVerdict(implementTodoVerdict{
 		Delegation:  "delegated",
 		BranchPlan:  implementBranchPlan{Action: "recreate", CurrentBranch: "develop", TargetBranch: "impl/develop/leftover", MergeTarget: "develop", MergeConfirm: "ask"},
@@ -336,6 +353,8 @@ func TestDeriveImplementTodoInstructionsRecreate(t *testing.T) {
 }
 
 func TestDeriveImplementTodoInstructionsBranchStop(t *testing.T) {
+	t.Parallel()
+
 	got := deriveImplementTodosFromVerdict(implementTodoVerdict{
 		Delegation:  "delegated",
 		BranchPlan:  implementBranchPlan{Action: "stop", Reason: "merge target required while already on an implementation branch"},
@@ -361,6 +380,8 @@ func TestDeriveImplementTodoInstructionsBranchStop(t *testing.T) {
 // lead, matching the shipped ticket-worker stop (e). The superseded bounded
 // multi-round Critical branch and its ceiling elevation must be gone.
 func TestDeriveImplementTodoInstructionsCriticalStop(t *testing.T) {
+	t.Parallel()
+
 	got := deriveImplementTodosFromVerdict(implementTodoVerdict{
 		Delegation:  "delegated",
 		BranchPlan:  implementBranchPlan{Action: "continue", CurrentBranch: "implement/demo"},
@@ -389,6 +410,8 @@ func TestDeriveImplementTodoInstructionsCriticalStop(t *testing.T) {
 // the unfixed-Important unresolved line — and none of the two-round protocol,
 // which an unknown allocation would otherwise fall into.
 func TestDeriveImplementTodoInstructionsLiteReview(t *testing.T) {
+	t.Parallel()
+
 	got := deriveImplementTodosFromVerdict(implementTodoVerdict{
 		Delegation:  "delegated",
 		BranchPlan:  implementBranchPlan{Action: "continue", CurrentBranch: "implement/demo"},
@@ -404,10 +427,11 @@ func TestDeriveImplementTodoInstructionsLiteReview(t *testing.T) {
 		"Run `code-review-lite` for correctness/test integrity",
 		"plus `code-review-performance:medium` in parallel unless the diff has no runtime code or assets",
 		"docs, tickets, localization tables, or static notes only",
-		"Fix findings yourself by severity (no relay-only wrapper delegate; an elevated orchestrator may assign bounded repair leaves)",
-		"Lite is one pass with no re-review: fix Critical and Important findings once",
-		"An unfixable Critical stops the run (blocked / retry)",
-		"list any unfixed Important under unresolved with its reason",
+		"in-envelope",
+		"One pass, no re-review",
+		"blocked / retry",
+		"unresolved:",
+		"Do not call review.stamp on impl/* branches; stamping is lead-only on the configured review track.",
 	} {
 		if !strings.Contains(review, want) {
 			t.Fatalf("lite review instruction missing %q: %q", want, review)
@@ -421,6 +445,8 @@ func TestDeriveImplementTodoInstructionsLiteReview(t *testing.T) {
 }
 
 func TestImplementFinalGateRecordsBeforeHandoff(t *testing.T) {
+	t.Parallel()
+
 	gate := implementFinalActionInstruction(implementTodoVerdict{BranchPlan: implementBranchPlan{Action: "continue"}})
 	if !strings.HasPrefix(gate, "Record and commit ### Result (<short-hash>) - YYYY-MM-DD") {
 		t.Fatalf("record must precede handoff: %s", gate)
@@ -436,15 +462,17 @@ func TestImplementFinalGateRecordsBeforeHandoff(t *testing.T) {
 }
 
 func TestImplementReviewCarriesRangeAndTierCeiling(t *testing.T) {
+	t.Parallel()
+
 	for _, alloc := range []string{"lite", "single", "partitioned: correctness, fit, test", "partitioned"} {
 		text := implementReviewInstruction(implementTodoVerdict{ReviewAlloc: alloc})
-		for _, want := range []string{"commit range <base>..<head>", "clamp its :<size> to your own tier", "record the downgrade under omitted:", "an elevated orchestrator may assign bounded repair leaves"} {
+		for _, want := range []string{"commit range <base>..<head>", "clamp its :<size> to your own tier", "record the downgrade under omitted:", "bounded repair leaves"} {
 			if !strings.Contains(text, want) {
 				t.Errorf("%s missing %q: %s", alloc, want, text)
 			}
 		}
 		if alloc != "lite" {
-			for _, want := range []string{"Round 1 findings artifact path", "repair range <prior-sha>..<head>"} {
+			for _, want := range []string{"Round 1", "findings", "repair range <prior-sha>..<head>"} {
 				if !strings.Contains(text, want) {
 					t.Errorf("%s missing %q", alloc, want)
 				}
@@ -453,7 +481,28 @@ func TestImplementReviewCarriesRangeAndTierCeiling(t *testing.T) {
 	}
 }
 
+func TestImplementReviewInstructionForbidsReviewStamp(t *testing.T) {
+	t.Parallel()
+
+	for _, alloc := range []string{"lite", "single", "partitioned: correctness, test", "partitioned"} {
+		t.Run(alloc, func(t *testing.T) {
+			todos := deriveImplementTodosFromVerdict(implementTodoVerdict{
+				Delegation:  "delegated",
+				BranchPlan:  implementBranchPlan{Action: "continue", CurrentBranch: "impl/demo/demo"},
+				ReviewAlloc: alloc,
+				NeedReview:  true,
+			})
+			review := requireInstruction(t, todoByKey(t, todos, "review"))
+			if !strings.Contains(review, "Do not call review.stamp on impl/* branches; stamping is lead-only on the configured review track.") {
+				t.Fatalf("%s review instruction missing review.stamp prohibition: %q", alloc, review)
+			}
+		})
+	}
+}
+
 func TestImplementMissingFactsBlocksEdit(t *testing.T) {
+	t.Parallel()
+
 	for _, status := range []string{"absent", "unreadable"} {
 		text := implementEditInstruction(implementTodoVerdict{RouteFactsStatus: status, BranchPlan: implementBranchPlan{Action: "continue"}})
 		if text != "Do not start source edits: route facts are missing; report blocked / revise." {
@@ -463,6 +512,8 @@ func TestImplementMissingFactsBlocksEdit(t *testing.T) {
 }
 
 func TestImplementFinalGateAdHocOmitsTicketClosure(t *testing.T) {
+	t.Parallel()
+
 	for _, needReview := range []bool{false, true} {
 		todos := deriveImplementTodosFromVerdict(implementTodoVerdict{
 			RouteFactsStatus: "ad-hoc",
@@ -479,6 +530,61 @@ func TestImplementFinalGateAdHocOmitsTicketClosure(t *testing.T) {
 			if !strings.Contains(gate, want) {
 				t.Errorf("ad-hoc final gate lacks %q: %s", want, gate)
 			}
+		}
+	}
+}
+
+// Check each lead reply independently so full's protocol cannot satisfy lite.
+func TestImplementReviewScopeReplyOptions(t *testing.T) {
+	review := implementReviewInstruction(implementTodoVerdict{
+		ReviewPhase: "full", ReviewOverride: "auto",
+		ReviewAlloc: "partitioned: correctness, fit, test, performance",
+	})
+	if !strings.Contains(review, "review-scope") {
+		t.Fatal(review)
+	}
+	_, options, ok := strings.Cut(review, "\nskip: ")
+	if !ok {
+		t.Fatal(review)
+	}
+	skip, options, ok := strings.Cut(options, "\nlite: ")
+	if !ok {
+		t.Fatal(review)
+	}
+	lite, full, ok := strings.Cut(options, "\nfull: ")
+	if !ok {
+		t.Fatal(review)
+	}
+	if !strings.Contains(skip, "omitted:") || strings.Contains(skip, "code-review-") {
+		t.Fatal(skip)
+	}
+	for _, token := range []string{"code-review-lite", "code-review-performance:medium", "runtime code or assets", "One pass, no re-review", "unresolved:"} {
+		if !strings.Contains(lite, token) {
+			t.Fatalf("lite missing %q: %s", token, lite)
+		}
+	}
+	for _, token := range []string{"code-review-correctness", "code-review-fit", "code-review-test", "code-review-performance", "At most two rounds", "blocked / retry"} {
+		if !strings.Contains(full, token) {
+			t.Fatalf("full missing %q: %s", token, full)
+		}
+	}
+	if strings.Contains(lite, "At most two rounds") {
+		t.Fatal(lite)
+	}
+	for _, option := range []string{skip, lite} {
+		for _, forbidden := range []string{"Round 2", "code-review-correctness", "code-review-fit", "code-review-test"} {
+			if strings.Contains(option, forbidden) {
+				t.Fatalf("option carries %q: %s", forbidden, option)
+			}
+		}
+	}
+	if strings.Contains(full, "code-review-lite") {
+		t.Fatal(full)
+	}
+
+	for _, option := range []string{skip, lite, full} {
+		if !strings.Contains(option, "Do not call review.stamp") {
+			t.Fatal(option)
 		}
 	}
 }

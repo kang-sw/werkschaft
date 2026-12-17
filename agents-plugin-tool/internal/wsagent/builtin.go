@@ -128,10 +128,13 @@ var ChildSafeWSTools = []string{
 	"todo.reorder",
 }
 
-// childSafeWSToolsFor returns the ChildSafeWSTools subset admitted by p: when
-// p.WSTools is non-empty, only safe tools present in p.WSTools are returned;
-// otherwise ChildSafeWSTools itself.
+// childSafeWSToolsFor projects the read-only harness approvals. The executor
+// profile needs its exact tools, including board updates. Only MCP can admit
+// them against the daemon-issued marker and current binding.
 func childSafeWSToolsFor(p Profile) []string {
+	if slices.Equal(p.WSTools, BoardSidecarWSTools) {
+		return slices.Clone(BoardSidecarWSTools)
+	}
 	if len(p.WSTools) == 0 {
 		return slices.Clone(ChildSafeWSTools)
 	}

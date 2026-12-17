@@ -1,0 +1,10 @@
+{
+  "key": "rule.lead-ui-mockup-live-source-preflight",
+  "value": "Before proposing UI mockups or live-source mounts, check ai-docs/manuals/live-ui-workflow.md (Trap 4): pure assets/ edits -> live-source swap right after first green FE build; new TS entries, Go bundle/template structs, or wsi18n -> Go rebuild needed (use /lead-mockup first for greenfield/A-B preview).",
+  "priority": 89,
+  "written_at": "2026-12-16T08:58:45Z",
+  "visible": true,
+  "expose_to_workers": false,
+  "updated_at": "2026-12-16T08:58:45Z",
+  "reason": "Owner (5332)=a 2026-12-16: promote the live-ui-workflow Trap 4 preflight into a repo-layer rule note for UI-mockup and live-source mount proposals"
+}

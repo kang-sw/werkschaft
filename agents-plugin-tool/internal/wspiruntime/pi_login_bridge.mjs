@@ -1,5 +1,5 @@
 // Embedded ws native-login bridge extension for managed Pi v1.5.2.
-// Loaded via: pi --mode rpc --no-session -ne -ns -np --no-themes -na -nc -e <this file>
+// Bundled as an inline extension for the isolated --login process.
 // Drives ctx.modelRegistry.runtime.login()/logout() and relays the
 // AuthInteraction (prompts + events) to the ws daemon over the RPC
 // extension-UI sub-protocol:
@@ -48,9 +48,9 @@ function deviceId() {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${v}-${variant}-${h.slice(20, 32)}`;
 }
 
-function credentials(rt) {
+async function credentials(rt) {
   try {
-    return (rt.listCredentials() || []).map((c) => ({
+    return ((await rt.listCredentials()) || []).map((c) => ({
       providerId: String(c.providerId ?? ""),
       type: String(c.type ?? ""),
     }));
@@ -149,6 +149,6 @@ async function run(ctx) {
     if (ac.signal.aborted) return fail("cancelled", "login cancelled");
     return fail("login_failed", "login failed" /* never forward err.message: it may echo provider internals */);
   }
-  emit(ctx, { type: "done", providers: credentials(rt) });
+  emit(ctx, { type: "done", providers: await credentials(rt) });
   finish(0);
 }

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/execjob"
+	"github.com/kang-sw/devenv/internal/gitbatch"
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wschat"
@@ -28,6 +29,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsnote"
 	"github.com/kang-sw/devenv/internal/wspathenv"
+	"github.com/kang-sw/devenv/internal/wsrationalecache"
 	"github.com/kang-sw/devenv/internal/wsremote"
 	"github.com/kang-sw/devenv/internal/wsrsrc"
 	"github.com/kang-sw/devenv/internal/wsstate"
@@ -63,6 +65,13 @@ type ServerOptions struct {
 	RegistrationLookup func(dir, replyID string) (wsdashboard.Registration, bool)
 	// DoStates is daemon-owned; servers only close their own fallback registry.
 	DoStates *wsdostate.DoStateStores
+	// GeneratedPathTokens borrows the daemon's metadata store. A nil option
+	// selects the process-wide fallback for standalone and legacy servers.
+	GeneratedPathTokens generatedPathTokenStore
+	// RationaleCache is the daemon's rationale.query commit cache, owned and
+	// closed by the daemon. nil on a daemon-hosted server (Live set) means no
+	// cache; a standalone server creates and owns one on its first query.
+	RationaleCache *wsrationalecache.Manager
 	// AuditSink receives inner ws/do call envelopes. Append must honor the wsaudit.Sink non-blocking contract.
 	AuditSink wsaudit.Sink
 	// BoardOwner identifies daemon-owned servers even before the dashboard binds.
@@ -194,6 +203,8 @@ type ServerOptions struct {
 	// launcher connection. Only it attributes hosted exec jobs: a supplied
 	// session_key grants a root, never ownership.
 	Conversation string
+	// RouterExplore is a deny-only launch fact supplied by the daemon.
+	RouterExplore bool
 	// FileWrites is the bound session's filesystem context and durable
 	// intent recorder. A launcher hello never supplies it.
 	FileWrites       *FileWriteSession
@@ -303,6 +314,9 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	s.registrationLookup = opts.RegistrationLookup
 	s.endpoint = opts.Endpoint
 	s.doStates = opts.DoStates
+	s.generatedPathTokens = opts.GeneratedPathTokens
+	s.rationaleCache = opts.RationaleCache
+	s.rationaleCacheHosted = opts.Live != nil
 	s.leadDelegationGate = opts.LeadDelegationGate
 	if s.leadDelegationGate == nil {
 		s.leadDelegationGate = fallbackLeadDelegationGate
@@ -401,6 +415,16 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 			s.recordReader = reader
 		}
 	}
+	workerKey := s.getenv(wsagent.EnvAgentSessionKey)
+	s.routerExplore = opts.RouterExplore || wsagent.IsRouterExploreKey(workerKey) || s.isRouterExplore(s.conversation)
+	if opts.RouterExplore {
+		s.routerBoard = s.sessions.boards.routerWorker(workerKey)
+	}
+	if s.routerExplore && !opts.RouterExplore {
+		// A launch projection can name the conversation. Keep its restrictions,
+		// but only a token-resolved hello can authenticate the private caller.
+		s.conversation = ""
+	}
 	s.worktreeChildren = opts.WorktreeChildren
 	if s.worktreeChildren == nil && opts.Agents != nil {
 		if reader, ok := opts.Agents.(WorktreeChildrenReader); ok {
@@ -477,6 +501,15 @@ func (s *Server) gitRunner() wsgit.ExecRunner {
 	return wsgit.ExecRunner{Environ: s.environ}
 }
 
+// rationaleGitRunner is the git runner for rationale.query, binding process
+// trees via gitbatch and capping streaming/output diagnostics.
+func (s *Server) rationaleGitRunner() wsgit.Runner {
+	if s.rationaleRunner != nil {
+		return s.rationaleRunner
+	}
+	return wsgit.ExecRunner{Environ: s.environ, Output: gitbatch.RunOutput, Stream: gitbatch.RunStream}
+}
+
 // rsrcRoot selects build-owned resources using package identity, never the
 // caller's resource path. The dev checkout is read from the daemon process by
 // wspackage, not from this connection's environment.
@@ -517,16 +550,16 @@ func (s *Server) hostedSessionKey() string {
 	return s.hostedKey
 }
 
-// resolveHostedSession reads the caller's hosted-session variables. The
-// daemon sets them on the harness it spawns, and every process below that
-// harness inherits them: a second harness the session starts, a CLI call
-// from its shell. So the key holds only for a server whose harness is the
-// process the session's registration names as host_pid:
+// resolveHostedSession uses the authenticated conversation when present.
+// A launcher can inherit the hosted variables from an ancestor, so without
+// token authentication it must prove that its own harness is the dedicated
+// process named by the registration.
 //
 //   - envHostedSession off, or no key, row path, or harness PID: not hosted.
 //     The harness PID comes from the launcher, so a ws-mcp started without
 //     it is never hosted.
-//   - host_pid equal to the harness PID: hosted.
+//   - shared holder: only the authenticated conversation can identify it.
+//   - dedicated host_pid equal to the harness PID: hosted.
 //   - host_pid another process: not hosted, silently. The variables were
 //     inherited.
 //   - host_pid zero or absent, or the row unreadable: the daemon writes the
@@ -541,8 +574,12 @@ func (s *Server) resolveHostedSession() string {
 	// bound s.conversation from its per-session token; when its key's reply-id
 	// matches that authenticated conversation, honor it directly even when the
 	// durable process has no separate OS harness PID (OwnerPID == 0).
-	if s.conversation != "" && key != "" && wsmailbox.ReplyID(key) == s.conversation {
-		return key
+	if s.conversation != "" {
+		if key != "" && wsmailbox.ReplyID(key) == s.conversation {
+			return key
+		}
+		// Never fall back to PID equality across authenticated conversations.
+		return ""
 	}
 	row := strings.TrimSpace(s.getenv(envHostedSessionRow))
 	harness := s.harnessPID()
@@ -551,10 +588,12 @@ func (s *Server) resolveHostedSession() string {
 	}
 	deadline := time.Now().Add(hostedRowWait)
 	for {
-		switch pid := hostedRowPID(row); {
-		case pid == harness:
+		switch reg := readHostedRow(row); {
+		case reg.SharedHolderID != "":
+			return ""
+		case reg.HostPID == harness:
 			return key
-		case pid > 0:
+		case reg.HostPID > 0:
 			return ""
 		}
 		if !time.Now().Before(deadline) {
@@ -571,18 +610,14 @@ func (s *Server) resolveHostedSession() string {
 	return ""
 }
 
-// hostedRowPID is the host_pid of the registration file at path; zero when
-// the file is unreadable, does not parse, or names none.
-func hostedRowPID(path string) int {
+// readHostedRow returns the zero registration while the row is unavailable.
+func readHostedRow(path string) wsdashboard.Registration {
 	raw, err := os.ReadFile(path)
-	if err != nil {
-		return 0
-	}
 	var row wsdashboard.Registration
-	if err := json.Unmarshal(raw, &row); err != nil {
-		return 0
+	if err != nil || json.Unmarshal(raw, &row) != nil {
+		return wsdashboard.Registration{}
 	}
-	return row.HostPID
+	return row
 }
 
 // DropHarnessSessionEnv removes from this process's environment the
@@ -737,6 +772,7 @@ func (s *Server) Close() {
 	if stores != nil {
 		_ = stores.Close()
 	}
+	s.closeRationaleCache()
 	if s.stopWorkerWatch != nil {
 		s.stopWorkerWatch()
 	}

@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// entryAttachmentNames returns all valid image and <textfile> attachment names
+// entryAttachmentNames returns all valid attachment names
 // referenced directly inside attachDir by e.
 func entryAttachmentNames(attachDir string, e Entry) []string {
 	var names []string
@@ -19,24 +19,26 @@ func entryAttachmentNames(attachDir string, e Entry) []string {
 		}
 	}
 	for _, p := range e.Parts {
-		if !strings.Contains(p, textFileOpenPrefix) {
+		if !strings.Contains(p, textFileOpenPrefix) && !strings.Contains(p, binFileOpenPrefix) {
 			continue
 		}
 		for _, part := range ParseTextBlocks(p) {
-			if part.TextFile == nil {
-				continue
-			}
-			if n, ok := TextAttachmentName(attachDir, part.TextFile.Path); ok {
-				names = append(names, n)
+			if part.TextFile != nil {
+				if n, ok := TextAttachmentName(attachDir, part.TextFile.Path); ok {
+					names = append(names, n)
+				}
+			} else if part.BinFile != nil {
+				if n, ok := BinAttachmentName(attachDir, part.BinFile.Path); ok {
+					names = append(names, n)
+				}
 			}
 		}
 	}
 	return names
 }
 
-// trimDrained trims the drained records of the inbox at dir to the newest
-// DrainedCap, then deletes the attachments (images and text files) the trimmed
-// records listed that no held entry and no remaining record lists.
+// trimDrained keeps the newest DrainedCap records and deletes attachments
+// from the trimmed records only when no other entry references them.
 func trimDrained(dir string) {
 	drained := DrainedDir(dir)
 	names, err := entryNames(drained)
@@ -102,11 +104,9 @@ func referencedAttachments(dir string) map[string]bool {
 	return out
 }
 
-// SweepAttachments deletes each attachment of the inbox at dir that was last
-// modified more than maxAge before now and that no held entry, no drained
-// record, and no name in keep lists: an image whose message was cancelled and
-// never sent again. The dashboard daemon runs it under its inbox lock on each
-// message write, keeping the attachments that write references.
+// SweepAttachments deletes attachments older than maxAge unless an inbox
+// entry references them or keep lists them. The dashboard daemon runs it
+// under its inbox lock on each message write, keeping that write's refs.
 func SweepAttachments(dir string, now time.Time, maxAge time.Duration, keep ...string) {
 	attachDir := AttachmentsDir(dir)
 	des, err := wsstate.ReadDir(attachDir)
@@ -115,14 +115,15 @@ func SweepAttachments(dir string, now time.Time, maxAge time.Duration, keep ...s
 	}
 	var old []string
 	for _, de := range des {
-		if !de.Type().IsRegular() || (!ValidAttachmentName(de.Name()) && !ValidTextAttachmentName(de.Name())) {
+		name := de.Name()
+		if !de.Type().IsRegular() || (!ValidAttachmentName(name) && !ValidTextAttachmentName(name) && !ValidBinaryAttachmentName(name)) {
 			continue
 		}
 		info, err := de.Info()
 		if err != nil || now.Sub(info.ModTime()) <= maxAge {
 			continue
 		}
-		old = append(old, de.Name())
+		old = append(old, name)
 	}
 	if len(old) == 0 {
 		return

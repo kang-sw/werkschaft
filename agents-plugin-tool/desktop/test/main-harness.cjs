@@ -1,0 +1,172 @@
+'use strict';
+// Exercise the real main process and IPC handlers without launching Electron.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const Module = require('node:module');
+const os = require('node:os');
+const path = require('node:path');
+const { FakeWindow, FakeWebContents, FakeIpcMain, FakeClock, senderEvent } = require('./e1-fakes.cjs');
+
+const PIN = 'http://127.0.0.1:39417';
+
+async function startApp(ctx, { platform = 'darwin', trayPresent = true, speech = null, audioDuck = null, powerMonitor,
+  nativeBridges = false, contentTracing = null, clock = new FakeClock() } = {}) {
+  const { EventEmitter } = require('node:events');
+  const { installNativeBridges } = require('../electron/native-bridges.cjs');
+  const file = require.resolve('../electron/main.cjs'), requireFromMain = Module.createRequire(file);
+  const source = fs.readFileSync(file, 'utf8');
+  const windows = [], exits = [], logs = [], startup = [];
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-main-'));
+  // Keep the first ring even after close. Its idle barrier covers replacement
+  // hosts writing to the same log directory.
+  let ring;
+  ctx.after(async () => {
+    hooks.finalize?.();
+    await ring?.whenIdle();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const mainProcess = Object.assign(new EventEmitter(), {
+    platform, resourcesPath: path.join(root, 'resources'), stderr: { write() {} },
+    versions: { electron: '41.0.1', chrome: '146.0.0' },
+  });
+  const appPaths = new Map([['downloads', root]]);
+  let started, exitOptions, cardOptions, appMenu, bridgeOptions;
+  const loadCalls = [], restoreReasons = [];
+  powerMonitor = powerMonitor || new EventEmitter();
+  const hooks = {};
+  const app = new EventEmitter();
+  Object.assign(app, { setName() {}, requestSingleInstanceLock: () => true,
+    setPath(key, value) { appPaths.set(key, value); }, getPath: key => appPaths.get(key),
+    whenReady() {
+      startup.push('ready');
+      return { then(fn) { started = Promise.resolve().then(fn); return started; } };
+    },
+    isPackaged: true, getVersion: () => '1.0.0', exit: code => exits.push(code), isReady: () => true });
+  class Window extends FakeWindow {
+    constructor(options) {
+      const contents = new FakeWebContents(); super(contents); windows.push(this);
+      this.options = options;
+      this.loaded = [];
+      this.reloads = [];
+      contents.id = windows.length;
+      contents.mainFrame.origin = PIN;
+      contents.reloadIgnoringCache = () => this.reloads.push('force');
+      contents.reload = () => this.reloads.push('normal');
+      contents.setZoomFactor = value => { this.zoom = value; };
+      contents.getZoomFactor = () => this.zoom || 1;
+      contents.loadURL = async url => { this.loaded.push(url); contents.navigate(url); };
+      contents.setWindowOpenHandler = handler => { this.openHandler = handler; };
+    }
+    loadURL(url) { return this.webContents.loadURL(url); }
+    isFullScreen() { return false; }
+    hide() { this.calls.push(['hide']); }
+  }
+  class Runtime extends EventEmitter {
+    pin = { url: PIN + '/', origin: PIN };
+    pinned() { return this.pin; }
+    async connect() { return this.pin; }
+    async recover() { return { url: PIN + '/', origin: PIN, keepDocument: true }; }
+    startWatch() {} startAutoFetch() {} stopWatch() {} stopAutoFetch() {}
+  }
+  class Tray {
+    constructor() { if (!trayPresent) throw new Error('no tray host'); }
+    setToolTip() {} setContextMenu() {} on() {} destroy() {}
+  }
+  const ipcMain = new FakeIpcMain();
+  const views = [];
+  class View {
+    constructor(options) {
+      this.options = options;
+      this.webContents = new FakeWebContents();
+      this.webContents.loadFile = () => {};
+      views.push(this);
+    }
+    setBounds(bounds) { this.bounds = bounds; }
+  }
+  const clipboardTexts = [];
+  const electron = { Notification: require('./e1-fakes.cjs').FakeNotification, app, powerMonitor, contentTracing, clipboard: { writeText: p => clipboardTexts.push(p) }, BrowserWindow: Window, WebContentsView: View, ipcMain, Tray,
+    crashReporter: { start(options) {
+      startup.push({ options, directory: app.getPath('crashDumps'), exists: fs.existsSync(app.getPath('crashDumps')) });
+    } },
+    Menu: { buildFromTemplate: template => template, setApplicationMenu(menu) { appMenu = menu; } },
+    nativeImage: { createEmpty: () => ({}) },
+    session: { defaultSession: { registerPreloadScript() {}, setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } } };
+  const identity = requireFromMain('./identity.cjs');
+  const stubs = {
+    electron,
+    './speech-loader.cjs': {
+      loadSpeech(options) { loadCalls.push(['speech', options]); return speech; },
+      loadAudioDuck(options) { loadCalls.push(['audioDuck', options]); return audioDuck; },
+    },
+    './identity.cjs': { ...identity, applyAppIdentity: () => identity.paths(root) },
+    './runtime-manager.cjs': { RuntimeManager: Runtime },
+    './zoom.cjs': { openZoom: () => ({ current: () => 1.5, finish() {} }) },
+    './close.cjs': { createExitController: options => { exitOptions = options; return {}; } },
+    './browser-cards.cjs': { BrowserCards: class {
+      constructor(options) { cardOptions = options; }
+      setZoom(value) { this.zoom = value; }
+      focusedContents() { return this.focused || null; }
+      closeAll() {}
+    } },
+    ...(contentTracing ? { './downloads.cjs': { installDownloads: () => ({ reservations: new (requireFromMain('./downloads.cjs').Reservations)() }) } } : {}),
+    './shell-log.cjs': { createShellLog: () => message => logs.push(message) },
+  };
+  if (nativeBridges) stubs['./native-bridges.cjs'] = {
+    installNativeBridges(options) {
+      bridgeOptions = options;
+      const api = installNativeBridges(options);
+      const restore = api.audioDuckRestore;
+      api.audioDuckRestore = reason => { restoreReasons.push(reason); return restore(reason); };
+      return api;
+    },
+  };
+  const core = new Set([
+    './crash-breadcrumbs.cjs', './crash-diagnostics.cjs', './local-pages.cjs', './frontend-dump-shortcut.cjs', './companion-shortcut.cjs',
+    './devtools-shortcut.cjs', './ipc-channels.cjs', './navigation.cjs', './main-policy.cjs', './tray-menu.cjs',
+    './speech-loader.cjs', './window-chrome.cjs', './trace-capture.cjs', './trace-shortcut.cjs',
+  ]);
+  require('node:vm').runInNewContext(source + `
+Object.assign(hooks, {
+  state, menuAction, recover, waitForConnection, finalize,
+  runtime: () => runtime, pages: () => localPages, setConnect: fn => { connect = fn; },
+});`, {
+    hooks,
+    require(name) {
+      if (Object.hasOwn(stubs, name)) return stubs[name];
+      if (name.startsWith('node:') || core.has(name)) return requireFromMain(name);
+      throw Object.assign(new Error(`Missing ${name}`), { code: 'MODULE_NOT_FOUND' });
+    },
+    __dirname: path.dirname(file), process: mainProcess, Date: class extends Date { static now() { return clock.now(); } },
+    setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
+  }, { filename: file });
+  await started;
+  await hooks.waitForConnection();
+  assert.deepEqual(exits, [], logs.join('\n'));
+  assert.equal(windows.length, 1);
+  ring = hooks.state.main.breadcrumbs;
+  return { ring, windows, Window, exits, logs, hooks, app, ipcMain, views, exitOptions, cardOptions, appMenu,
+    bridgeOptions, clipboardTexts, loadCalls, powerMonitor, restoreReasons, clock, startup, mainProcess, root,
+    runtime: hooks.runtime(), pages: hooks.pages(), main: windows[0], contents: windows[0].webContents };
+}
+
+const rendererLoss = { reason: 'crashed', exitCode: -9 };
+function crashWindow(window, details = rendererLoss) {
+  window.webContents.emit('render-process-gone', {}, details);
+}
+
+function sendBreadcrumb(s, seq, { event = senderEvent(s.contents), message = 'loading', fatal = false } = {}) {
+  const { DASHBOARD } = require('../electron/ipc-channels.cjs');
+  s.ipcMain.deliver(DASHBOARD.FRONTEND_BREADCRUMBS, event, {
+    entries: [{ seq, t: s.clock.now(), kind: 'error', message, session: 'demo', tab: 'terminal' }], fatal,
+  });
+}
+
+async function crashFiles(s) {
+  await s.ring.whenIdle();
+  const logs = path.join(s.root, 'logs');
+  if (!fs.existsSync(logs)) return [];
+  return fs.readdirSync(logs).filter(file => /^crash-breadcrumbs-\d+\.json$/.test(file))
+    .map(file => JSON.parse(fs.readFileSync(path.join(logs, file), 'utf8')));
+}
+
+module.exports = { PIN, startApp, rendererLoss, crashWindow, sendBreadcrumb, crashFiles };

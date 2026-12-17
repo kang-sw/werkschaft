@@ -13,6 +13,8 @@ import (
 )
 
 func TestMailboxReplyIDFixedSessionsAcrossRestart(t *testing.T) {
+	t.Parallel()
+
 	for key, want := range map[string]string{
 		"amber-tide-fox":    "headlessroutineremodelerpassage",
 		"other-session-key": "staunchmarriedungluetrapezoid",
@@ -31,6 +33,8 @@ func TestMailboxReplyIDFixedSessionsAcrossRestart(t *testing.T) {
 // (undelivered mail is never dropped by reaping); a fresh entry is kept
 // regardless of its queue state.
 func TestReapStaleReplyIDsRemovesOnlyStaleEmptyEntries(t *testing.T) {
+	t.Parallel()
+
 	now := time.Now().UTC()
 	stale := now.Add(-wsmailbox.ReplyRetention - time.Hour).Format(time.RFC3339)
 	fresh := now.Add(-time.Minute).Format(time.RFC3339)

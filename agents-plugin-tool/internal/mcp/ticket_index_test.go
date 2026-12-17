@@ -121,13 +121,12 @@ func ixTicket(title string) string { return "---\ntitle: " + title + "\n---\n# "
 
 func newIxEnv(t *testing.T) *ixEnv {
 	t.Helper()
-	useLeadProfile(t)
-	// Isolate from the developer's global and system git config (signing,
-	// hooks, url rewrites); each repository sets its own identity.
-	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	// No t.Setenv, so callers may run under t.Parallel(). TestMain already
+	// scrubs inherited WS_* (the lead profile) and isolates git from the
+	// developer's global and system config; every repository here names its
+	// branches explicitly and sets its own identity. The index state lives in
+	// each clone's git dir, and the sessions and project state under TestMain's
+	// WS_CACHE_HOME / WS_CONFIG_HOME are keyed by session key and project path.
 	dir := t.TempDir()
 	origin := filepath.Join(dir, "origin.git")
 	clock := &ixClock{now: time.Now().UTC().Truncate(time.Second)}
@@ -138,6 +137,53 @@ func newIxEnv(t *testing.T) *ixEnv {
 	}
 	seedIxOriginRepo(t, dir, origin, filepath.Join(dir, "seed"))
 	return &ixEnv{t: t, dir: dir, origin: origin, clock: clock}
+}
+
+// newInitializedIxEnv gives each scenario a private origin and a checkout
+// with a fresh index cache. Only the Git files and the clock epoch are
+// shared as a template. Servers, sessions and clocks belong to each case.
+func newInitializedIxEnv(t *testing.T) (*ixEnv, *ixCheckout) {
+	t.Helper()
+	build := func(t *testing.T) (*ixEnv, *ixCheckout) {
+		e := newIxEnv(t)
+		x := e.clone("x", "a@example.com")
+		x.init()
+		return e, x
+	}
+	key, ok := testGitEnvKey("ixInitialized")
+	if !ok {
+		return build(t)
+	}
+	type seed struct {
+		dir string
+		now time.Time
+		tpl *ixEnvTemplate
+	}
+	base := cachedTestFixture(t, key, func(t *testing.T) seed {
+		e, x := build(t)
+		dir := newTestTemplateDir(t, "ws-mcp-ix-initialized-")
+		copyTestTree(t, e.origin, filepath.Join(dir, "origin.git"))
+		copyTestTree(t, x.root, filepath.Join(dir, "x"))
+		// Init adds only the private index ref. An ordinary second clone
+		// still starts with the same branches and no local index cache.
+		snap, err := snapshotGitRefs(e.origin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return seed{dir, e.clock.Now(), &ixEnvTemplate{cloneDir: e.tpl.cloneDir, originSnap: snap}}
+	})
+	return copyInitializedIxEnv(t, base.dir, base.now, base.tpl)
+}
+
+func copyInitializedIxEnv(t *testing.T, src string, now time.Time, tpl *ixEnvTemplate) (*ixEnv, *ixCheckout) {
+	t.Helper()
+	dir := t.TempDir()
+	copyTestTree(t, src, dir)
+	e := &ixEnv{t: t, dir: dir, origin: filepath.Join(dir, "origin.git"), clock: &ixClock{now: now}, tpl: tpl}
+	root := filepath.Join(dir, "x")
+	runGit(t, root, "remote", "set-url", "origin", e.origin)
+	refreshCopiedGitIndex(t, root)
+	return e, e.login(root)
 }
 
 // ixCheckout is one checkout (a clone or a worktree of one) with its own
@@ -234,7 +280,8 @@ func (e *ixEnv) login(root string) *ixCheckout {
 	s := NewServer(root, "test")
 	e.t.Cleanup(s.Close)
 	runner := &ixRunner{counts: map[string]int{}}
-	s.indexOpts = wsindex.Options{Runner: runner, Now: e.clock.Now, WriteTimeout: 10 * time.Second}
+	// Parallel fixture discovery needs the same load tolerance as writes.
+	s.indexOpts = wsindex.Options{Runner: runner, Now: e.clock.Now, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second}
 	key, _ := parseLoginResponse(e.t, callLogin(e.t, s, int(ixCallID.Add(1)), root, nil))
 	return &ixCheckout{env: e, root: root, server: s, key: key, runner: runner}
 }
@@ -558,6 +605,8 @@ func (e *ixEnv) landOnDevelop(stem, from, to string) {
 // with no validation; the mutating tools print exactly what they print
 // without an origin.
 func TestIndexAbsentVerbsAnswerPlainOK(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	local := t.TempDir()
 	initGit(t, local)
@@ -616,6 +665,8 @@ func TestIndexAbsentVerbsAnswerPlainOK(t *testing.T) {
 // A10: a clone that never saw an index, offline after its absence TTL,
 // still gets the plain index-absent ok.
 func TestA10NeverSeenOfflineAcquireIsIndexAbsent(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	x := e.clone("x", "x@example.com")
 	x.offline()
@@ -628,6 +679,8 @@ func TestA10NeverSeenOfflineAcquireIsIndexAbsent(t *testing.T) {
 // A12: the check mode reports each state and leaves no trace outside
 // initialized.
 func TestA12InitCheckStates(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	local := t.TempDir()
 	initGit(t, local)
@@ -663,6 +716,8 @@ func TestA12InitCheckStates(t *testing.T) {
 // tickets.index_init is lead-only: a delegate or leaf session key is refused
 // at the capability gate and creates no index ref.
 func TestIndexInitRejectsNonLeadKeys(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	x := e.clone("x", "x@example.com")
 	for _, role := range []toolRole{roleDelegate, roleLeaf} {
@@ -685,6 +740,8 @@ func TestIndexInitRejectsNonLeadKeys(t *testing.T) {
 // An origin with no branches (a clone whose work was never pushed) inits an
 // index with zero registrations: the local tickets are not origin's.
 func TestInitOnUnpushedOriginRegistersNothing(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	empty := filepath.Join(e.dir, "empty.git")
 	runGit(t, e.dir, "init", "--quiet", "--bare", "-b", "main", empty)
@@ -710,6 +767,8 @@ func TestInitOnUnpushedOriginRegistersNothing(t *testing.T) {
 // A6, A7, A8: concurrent init creates once and adopts once; registrations
 // come from origin's declared review-track, not the local checkout.
 func TestInitRegistersOriginReviewTrackOnce(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	// develop on origin gains a ticket main does not have.
 	scratch := filepath.Join(e.dir, "scratch")
@@ -764,6 +823,8 @@ func TestInitRegistersOriginReviewTrackOnce(t *testing.T) {
 // track the caller no longer has checked out; the owner match still refuses
 // another email, another clone, or a track that does not hold the lease.
 func TestReleaseExplicitTrack(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	x := e.clone("x", "a@example.com")
 	y := e.clone("y", "b@example.com")
@@ -795,6 +856,8 @@ func TestReleaseExplicitTrack(t *testing.T) {
 
 // E4, E5 (acquire refusal) and I17 (offline hint).
 func TestAcquireRefusesTicketClosedOnOrigin(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	x := e.clone("x", "a@example.com")
 	z := e.clone("z", "c@example.com")
@@ -825,6 +888,8 @@ func TestAcquireRefusesTicketClosedOnOrigin(t *testing.T) {
 
 // E1 (through close and prune) and E2.
 func TestCloseLeaseAndPruneOnLanding(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	x := e.clone("x", "a@example.com")
 	x.init()
@@ -861,6 +926,8 @@ func TestCloseLeaseAndPruneOnLanding(t *testing.T) {
 // fetched is not pruned, and once a plain git fetch brings it in, the next
 // write prunes it with no fetch of the review-track.
 func TestNonAcquireWritePrunesFromLocalTrackingRef(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	x := e.clone("x", "a@example.com")
 	x.init()
@@ -901,6 +968,8 @@ func TestNonAcquireWritePrunesFromLocalTrackingRef(t *testing.T) {
 // by the library-level wsindex tests. A flushed entry's worktree path stays
 // local: it reaches neither index.json nor the index history.
 func TestOfflineWritesRecordSequentiallyAndFlush(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	x := e.clone("x", "a@example.com")
 	x.init()
@@ -964,6 +1033,8 @@ func TestOfflineWritesRecordSequentiallyAndFlush(t *testing.T) {
 
 // I3, I10: a conflicting pending acquire is dropped loudly; others apply.
 func TestFlushDropsConflictsAndKeepsTheRest(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	x := e.clone("x", "a@example.com")
 	y := e.clone("y", "b@example.com")
@@ -998,6 +1069,8 @@ func TestFlushDropsConflictsAndKeepsTheRest(t *testing.T) {
 
 // I2, I12: an offline override records its holder and applies only against it.
 func TestOfflineOverrideReplay(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	x := e.clone("x", "a@example.com")
 	y := e.clone("y", "b@example.com")
@@ -1033,6 +1106,8 @@ func TestOfflineOverrideReplay(t *testing.T) {
 // I4: a pending acquire of a ticket that landed meanwhile is dropped with
 // the origin-closed report. I13: pending releases.
 func TestFlushOriginClosedAndReleases(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	x := e.clone("x", "a@example.com")
 	y := e.clone("y", "b@example.com")
@@ -1066,6 +1141,8 @@ func TestFlushOriginClosedAndReleases(t *testing.T) {
 
 // B1: simultaneous acquires of one unregistered stem: one winner.
 func TestB1ConcurrentAcquireOneWinner(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	clones := []*ixCheckout{e.clone("x", "a@example.com"), e.clone("y", "b@example.com"), e.clone("z", "c@example.com")}
 	clones[0].init()
@@ -1110,6 +1187,8 @@ func TestB1ConcurrentAcquireOneWinner(t *testing.T) {
 // B4, E8: piggyback registration racing acquire leaves one registration
 // and the acquirer's lease; two clones registering one stem converge.
 func TestB4RegistrationRacesAcquire(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	x := e.clone("x", "a@example.com")
 	y := e.clone("y", "b@example.com")
@@ -1144,6 +1223,8 @@ func TestB4RegistrationRacesAcquire(t *testing.T) {
 // origin branch, and a pruned local-only registration is re-registered by the
 // next piggyback.
 func TestB5GCRacesAcquire(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	x := e.clone("x", "a@example.com")
 	y := e.clone("y", "b@example.com")
@@ -1236,6 +1317,8 @@ func bgCtx() context.Context { return context.Background() }
 // meanwhile; the worker's impl-record acquire keeps the cache and makes no
 // remote call.
 func TestLeaseAcquireBypassesCachedAbsence(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	x := e.clone("x", "a@example.com")
 	worker := e.clone("w", "a@example.com")
@@ -1270,12 +1353,16 @@ func TestLeaseAcquireBypassesCachedAbsence(t *testing.T) {
 
 // An explicit cross-clone takeover replays with its audit reason.
 func TestTicketsAcquireOfflineCloneOverride(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	x := e.clone("x", "a@example.com")
 	x2 := e.clone("x2", "a@example.com")
 	x.init()
 	x.acquire(stemAlpha)
-	x2.query() // x2 has seen the index
+	if out := x2.query("ticket_stem", stemAlpha); !strings.Contains(out, "held by a@example.com (track develop)") || !x2.hasRef(ixCacheRef) {
+		t.Fatalf("offline setup did not observe alpha lease and cache the index: %s", out)
+	}
 	x2.offline()
 	x2.mustRefuse("tickets.acquire", ixArgs(stemAlpha), "dangerously_override_lease_status")
 	x2.mustRefuse("tickets.acquire", ixArgs(stemAlpha, "dangerously_override_lease_status", true), "reason")
@@ -1291,6 +1378,8 @@ func TestTicketsAcquireOfflineCloneOverride(t *testing.T) {
 // lines; the worker's impl record, release, JSON output, and replayed-entry
 // reports do not.
 func TestAcquireWarningRelaySuffix(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	x := e.clone("x", "a@example.com")
 	x2 := e.clone("x2", "a@example.com")
@@ -1361,42 +1450,47 @@ func TestAcquireWarningRelaySuffix(t *testing.T) {
 // C5: init and its check mode print the discard report of a pending log
 // recorded against an index that was deleted meanwhile.
 func TestIndexInitReportsDiscard(t *testing.T) {
+	t.Parallel()
+
 	const report = "ticket-index: 1 offline entries were discarded"
+	base, seed := newInitializedIxEnv(t)
+	seed.offline()
+	seed.acquire(stemBeta) // one pending entry
+	runGit(t, base.origin, "update-ref", "-d", wsindex.RemoteRef)
+	// Each copy reconnects the pending checkout to its own origin
+	// after the index deletion.
 	for _, mode := range []string{"create", "adopt", "check", "create json", "check json"} {
-		e := newIxEnv(t)
-		x := e.clone("x", "a@example.com")
-		x.init()
-		x.offline()
-		x.acquire(stemBeta) // one pending entry
-		x.online()
-		runGit(t, e.origin, "update-ref", "-d", wsindex.RemoteRef)
-		if mode != "create" && mode != "create json" {
-			e.clone("y", "b@example.com").init() // a new index: x's pending log no longer continues it
-		}
-		args := map[string]any{}
-		if strings.HasPrefix(mode, "check") {
-			args["check"] = true
-		}
-		if strings.HasSuffix(mode, "json") {
-			args["format"] = "json"
-		}
-		out := x.mustCall("tickets.index_init", args)
-		if mode == "adopt" && !strings.Contains(out, "status: adopted") {
-			t.Fatalf("%s: init output = %s", mode, out)
-		}
-		if strings.HasSuffix(mode, "json") {
-			var value struct {
-				Reports []string `json:"reports"`
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			e, x := copyInitializedIxEnv(t, base.dir, base.clock.Now(), base.tpl)
+			if mode != "create" && mode != "create json" {
+				e.clone("y", "b@example.com").init() // a new index: x's pending log no longer continues it
 			}
-			if err := json.Unmarshal([]byte(out), &value); err != nil || len(value.Reports) != 1 || !strings.HasPrefix(value.Reports[0], report) {
-				t.Fatalf("%s: json = %s (%v)", mode, out, err)
+			args := map[string]any{}
+			if strings.HasPrefix(mode, "check") {
+				args["check"] = true
 			}
-		} else if strings.Count(out, report) != 1 {
-			t.Fatalf("%s: init output = %s", mode, out)
-		}
-		if x.pendingCount() != 0 {
-			t.Fatalf("%s: pending log not discarded", mode)
-		}
+			if strings.HasSuffix(mode, "json") {
+				args["format"] = "json"
+			}
+			out := x.mustCall("tickets.index_init", args)
+			if mode == "adopt" && !strings.Contains(out, "status: adopted") {
+				t.Fatalf("%s: init output = %s", mode, out)
+			}
+			if strings.HasSuffix(mode, "json") {
+				var value struct {
+					Reports []string `json:"reports"`
+				}
+				if err := json.Unmarshal([]byte(out), &value); err != nil || len(value.Reports) != 1 || !strings.HasPrefix(value.Reports[0], report) {
+					t.Fatalf("%s: json = %s (%v)", mode, out, err)
+				}
+			} else if strings.Count(out, report) != 1 {
+				t.Fatalf("%s: init output = %s", mode, out)
+			}
+			if x.pendingCount() != 0 {
+				t.Fatalf("%s: pending log not discarded", mode)
+			}
+		})
 	}
 }
 
@@ -1404,6 +1498,8 @@ func TestIndexInitReportsDiscard(t *testing.T) {
 // the adopt fetch, init fails and still prints the discard report of the
 // pending log that failed adopt already dropped.
 func TestIndexInitAdoptErrorPrintsDiscardReport(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	x := e.clone("x", "a@example.com")
 	x.init()
@@ -1438,6 +1534,8 @@ func TestIndexInitAdoptErrorPrintsDiscardReport(t *testing.T) {
 // review-track from origin's default branch on the online paths, so acquire
 // refuses and pruning follows the same track init registered from.
 func TestOnlineTrackWithoutLocalOriginHEAD(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	x := e.clone("x", "a@example.com")
 	x.git("remote", "set-head", "origin", "-d") // the local fallback would now say main
@@ -1462,6 +1560,8 @@ func TestOnlineTrackWithoutLocalOriginHEAD(t *testing.T) {
 
 // F1: the acquire lookup finds a ticket hidden by sparse checkout.
 func TestAcquireFindsSparseHiddenTicket(t *testing.T) {
+	t.Parallel()
+
 	e := newIxEnv(t)
 	x := e.clone("x", "a@example.com")
 	x.init()
@@ -1478,6 +1578,8 @@ func TestAcquireFindsSparseHiddenTicket(t *testing.T) {
 const mcpExitCodeHelperEnv = "WSMCP_TEST_EXIT_CODE"
 
 func TestMCPExitCodeHelper(t *testing.T) {
+	t.Parallel()
+
 	raw := os.Getenv(mcpExitCodeHelperEnv)
 	if raw == "" {
 		return
@@ -1509,6 +1611,8 @@ func mcpExitCodeError(t *testing.T, code int) error {
 }
 
 func TestResolveIndexCallerAndAcquireTrackError(t *testing.T) {
+	t.Parallel()
+
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
@@ -1588,11 +1692,11 @@ func TestTicketsAcquirePropagatesSymbolicRefError(t *testing.T) {
 
 // Move and close refuse remote holders, preserve leases, and audit overrides.
 func TestMoveCloseGuard(t *testing.T) {
-	e := newIxEnv(t)
-	x := e.clone("x", "a@example.com")
+	t.Parallel()
+
+	e, x := newInitializedIxEnv(t)
 	x2 := e.clone("x2", "a@example.com")
 	y := e.clone("y", "b@example.com")
-	x.init()
 	x.acquire(stemAlpha)
 	x.acquire(stemBeta)
 	x.acquire(stemGamma)
@@ -1635,13 +1739,20 @@ func TestMoveCloseGuard(t *testing.T) {
 
 	x2.mustCall("tickets.move", map[string]any{"stem": stemBeta, "to": "todo", "dangerously_override_lease_status": true, "reason": "clone move"})
 	x2.mustCall("tickets.close", map[string]any{"stem": stemAlpha, "status": "done", "dangerously_override_lease_status": true, "reason": "clone close"})
+	registrations := e.index().Registrations
+	for _, stem := range []string{stemAlpha, stemBeta, stemGamma} {
+		if reg := registrations[stem]; reg == nil || reg.Lease == nil {
+			t.Fatalf("missing lease for %s after override", stem)
+		}
+	}
 	for _, stem := range []string{stemAlpha, stemBeta} {
-		if l := e.lease(stem); l.CloneID != e.lease(stemGamma).CloneID {
+		if registrations[stem].Lease.CloneID != registrations[stemGamma].Lease.CloneID {
 			t.Fatal("override transferred lease")
 		}
 	}
+	history = e.history()
 	for _, reason := range []string{"clone move", "clone close"} {
-		if !strings.Contains(e.history(), reason) {
+		if !strings.Contains(history, reason) {
 			t.Fatal("missing override audit")
 		}
 	}

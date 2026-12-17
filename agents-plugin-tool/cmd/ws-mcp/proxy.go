@@ -27,6 +27,8 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsdostate"
 	"github.com/kang-sw/devenv/internal/wsnote"
+	"github.com/kang-sw/devenv/internal/wsrationalecache"
+	"github.com/kang-sw/devenv/internal/wssplash"
 )
 
 // hostedCallLinger bounds how long the daemon process stays, after it has
@@ -49,6 +51,8 @@ type proxyHost struct {
 	sessionRecords *mcp.SessionRecordCaches
 	mini           *wsagent.MiniManager
 	doStates       *wsdostate.DoStateStores
+	// rationaleCache is the daemon-owned rationale.query commit cache.
+	rationaleCache *wsrationalecache.Manager
 	dir            string
 	port           int
 	lan            bool
@@ -65,10 +69,14 @@ type proxyHost struct {
 	// before it exits (it spawns the successor).
 	replacing  atomic.Bool
 	background sync.WaitGroup
-	// live is the daemon, bound once StartDaemon returned (the host is built
-	// before it): each hosted server hands its live snapshots to it in
-	// memory (mcp.ServerOptions.Live). A connection accepted before the
-	// binding writes its snapshot files as a ws-mcp of its own would.
+	// live is the daemon, bound before Serve via OnMetaReady (miniChat.bind)
+	// and OnAgentsReady (miniChat.start), and again via readers.bind once
+	// StartDaemon returns: each hosted server hands its live snapshots and
+	// shared daemon stores to it in memory (mcp.ServerOptions.Live,
+	// GeneratedPathTokens, etc.). When live is nil (such as on the legacy
+	// no-metadata fallback before readers.bind, or in an unbound host),
+	// connections fall back to process-local/file behavior as standalone
+	// ws-mcp does.
 	live atomic.Pointer[wsdashboard.Daemon]
 	// agents is the daemon's agent runner, where a hosted session's pi.*
 	// tools spawn its Pi subagents (mcp.ServerOptions.Agents); nil leaves
@@ -511,6 +519,7 @@ func desktopPredecessor(input io.Reader) (*wsdashboard.DaemonIdentity, error) {
 
 func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboard.EnsureOptions) (wsdashboard.Outcome, error)) {
 	serveRequested := consumeDaemonServeEnvironment()
+	progressRequested := consumeDaemonStartProgressEnvironment()
 	// Consume the launcher's ownership marker before spawning a successor.
 	const inheritedLock = "WS_MCP_LAUNCHER_START_LOCK_HELD"
 	inherited := os.Getenv(inheritedLock) == "1"
@@ -525,6 +534,12 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 	_ = fs.Parse(args)
 	if *independent && runtime.GOOS != "windows" {
 		fatal("daemon-start", fmt.Errorf("--require-independent-lifetime is Windows-only"))
+	}
+	desktopCaller := *desktop || *independent
+	if desktopCaller {
+		// Suppress standalone Win32 splash for both in-process serve and any
+		// detached SpawnDetached/PrepareDetachedSuccessor child (which inherits os.Environ()).
+		_ = os.Setenv(wssplash.EnvNoSplash, "1")
 	}
 	var predecessor *wsdashboard.DaemonIdentity
 	if *desktop {
@@ -603,7 +618,7 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 	}
 	var serving *daemonStartServe
 	if serveRequested && daemonServeImageAllowed(runtime.GOOS, exe, dir) && daemonServeLifetimeAllowed(runtime.GOOS, os.Getenv("WS_MCP_DAEMON_JOB_LIFETIME") == "1", daemonCurrentProcessInJob) {
-		serving = &daemonStartServe{ctx: ctx, dir: dir}
+		serving = &daemonStartServe{ctx: ctx, dir: dir, desktopStart: desktopCaller, progressEnabled: progressRequested}
 		opts.Log = daemonServeDiagnostics{}
 		opts.Spawn = serving.spawn
 		opts.PrepareSuccessor = serving.prepare
@@ -617,11 +632,10 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 	}
 	ep, _ := wsdashboard.ReadEndpoint(dir)
 	result := map[string]any{"outcome": outcome, "port": ep.Port, "pid": ep.PID, "version": ep.Version}
-	if serving != nil && serving.output != nil {
+	if serving != nil && serving.hasOutput() {
 		// Only this duplicated pipe receives the outcome. Daemon writers
 		// already use the normal detached destinations.
-		_ = json.NewEncoder(serving.output).Encode(result)
-		_ = serving.output.Close()
+		serving.writeOutcome(result)
 		if outcome != wsdashboard.OutcomeUnavailable && ep.PID == os.Getpid() {
 			os.Exit(<-serving.done)
 		}
@@ -651,6 +665,7 @@ func (h *proxyHost) mcpOptions(hello wsdashboard.ProxyHello) mcp.ServerOptions {
 		BoardOwner:         true,
 		Boards:             h.boards,
 		DoStates:           h.doStates,
+		RationaleCache:     h.rationaleCache,
 		WhiteboardSeen:     h.whiteboardSeen,
 		LeadDelegationGate: h.leadDelegationGate,
 		Root:               root,
@@ -667,6 +682,9 @@ func (h *proxyHost) mcpOptions(hello wsdashboard.ProxyHello) mcp.ServerOptions {
 		opts.RemotePeers, opts.RemoteClaims = h.remote, h.remote
 	}
 	if d := h.live.Load(); d != nil {
+		if store := d.Meta(); store != nil {
+			opts.GeneratedPathTokens = store
+		}
 		opts.AuditSink = d.AuditSink()
 		opts.Live = d
 		opts.Companion = d
@@ -707,6 +725,7 @@ func (h *proxyHost) mcpOptions(hello wsdashboard.ProxyHello) mcp.ServerOptions {
 	opts.UserAlerts = h
 	opts.UserCommandsDiscovery = h.userCommandsFor(hello.Conversation)
 	opts.Conversation = hello.Conversation
+	opts.RouterExplore = hello.RouterExplore
 	opts.ExecCutover = hello.ExecCutover
 	opts.NativeReadsRemoved = hello.NativeReadsRemoved
 	opts.DashboardControlAccess = hello.DashboardControlAccess

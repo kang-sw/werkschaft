@@ -3,6 +3,7 @@
 package wslock
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -46,7 +47,7 @@ func TestAnchorExecutableFormatRelativeDirectory(t *testing.T) {
 				t.Fatal(err)
 			}
 			a := newTestAnchor(t, s)
-			err := a.Admit(StartGatePayload{})
+			err := a.Admit(context.Background(), StartGatePayload{})
 			var start *PayloadStartError
 			if tc.code == 126 {
 				if !errors.As(err, &start) {
@@ -137,7 +138,7 @@ func TestAnchorExecutableFormatNativeRelative(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := newTestAnchor(t, s)
-	if err := a.Admit(StartGatePayload{}); err != nil {
+	if err := a.Admit(context.Background(), StartGatePayload{}); err != nil {
 		t.Fatal(err)
 	}
 	anchorCode(t, a, 0)

@@ -8,9 +8,10 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-// TestIdeShellPhase2BottomBarJS verifies WsRail.botFit compact step-down and
+// TestIdeShellPhase2BottomBarJS verifies botFit, live botWatch resizing and
 // upward viewport-clamped popover placement for #shell-bottom anchors.
 func TestIdeShellPhase2BottomBarJS(t *testing.T) {
 	if testing.Short() {
@@ -111,6 +112,62 @@ else {
 
 process.stdout.write(bad.join("\n"));
 `)
+	t.Run("botWatch", func(t *testing.T) {
+		wstestutil.RequirePlaywright(t)
+		runNode(t, "bottom bar usage label fit", `
+const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
+const {applyDefaultTimeouts} = require('../wstestutil/js/testwait.cjs');
+const {readAssetSource} = require('./testdata/asset-source.cjs');
+(async () => {
+  const browser = await chromium.launch({headless: true,
+    ...(process.env.WS_CHROMIUM_EXECUTABLE ? {executablePath: process.env.WS_CHROMIUM_EXECUTABLE} : {})});
+  try {
+    const page = await browser.newPage({viewport: {width: 340, height: 400}});
+    applyDefaultTimeouts(page);
+    await page.setContent('<!doctype html><div class="shell-bottom">' +
+      '<div class="bot-left"><span style="width:160px">Settings</span></div><div class="bot-center"></div>' +
+      '<div id="slot-bot-right" class="bot-right"><span>Locks</span><button class="usage-toggle">' +
+      '<span class="usage-mini">%</span><span class="usage-harness">Monthly plan usage and remaining balance</span>' +
+      '</button></div></div>');
+    for (const file of ['dashboard-ide-shell.css', 'usage.css']) {
+      await page.addStyleTag({content: readAssetSource('wsdashboard', file)});
+    }
+    await page.addScriptTag({content: readAssetSource('wswhiteboard', 'layout-phase.js')});
+    await page.addScriptTag({content: readAssetSource('wsdashboard', 'rail.js')});
+    await page.evaluate(() => window.WsRail.botWatch(document.querySelector('.shell-bottom'), window));
+    const fits = compact => page.waitForFunction(expected => {
+      const bar = document.querySelector('.shell-bottom');
+      const button = bar.querySelector('.usage-toggle');
+      const mini = button.querySelector('.usage-mini');
+      const label = button.querySelector('.usage-harness');
+      const right = button.parentElement.getBoundingClientRect();
+      const pill = button.getBoundingClientRect();
+      const visible = (expected ? mini : label).getBoundingClientRect();
+      return bar.classList.contains('bu') === expected &&
+        (getComputedStyle(mini).display !== 'none') === expected &&
+        (getComputedStyle(label).visibility === 'visible') !== expected &&
+        visible.width > 0 && visible.left >= pill.left - 0.5 && visible.right <= pill.right + 0.5 &&
+        pill.left >= right.left - 0.5 && pill.right <= right.right + 0.5;
+    }, compact);
+    await fits(true);
+    await page.setViewportSize({width: 900, height: 400});
+    await fits(false);
+    await page.setViewportSize({width: 340, height: 400});
+    await fits(true);
+    // drawFooter replaces the label nodes even while the compact trigger is visible.
+    await page.evaluate(() => {
+      const label = document.querySelector('.usage-harness');
+      const next = label.cloneNode(false);
+      next.textContent = '20%';
+      label.replaceWith(next);
+    });
+    await fits(false);
+    await page.evaluate(() => { document.querySelector('.usage-harness').textContent = 'Usage '.repeat(12); });
+    await fits(true);
+  } finally { await browser.close(); }
+})().catch(error => { console.error(error); process.exitCode = 1; });
+`)
+	})
 }
 
 // TestIdeShellRailSplitterAndSync runs dashboard-ide-shell.js and shell.js

@@ -16,6 +16,7 @@ import (
 
 func builtinConfigDefaults() map[string]string {
 	defaults := map[string]string{
+		wsconfig.ItemCodexAppServerMultiplexer:            codexAppServerMultiplexerKey.Default,
 		wsconfig.ComputerUsePathKey:                       computerUsePathKey.Default,
 		wsconfig.ComputerUseMirrorKey:                     computerUseMirrorKey.Default,
 		wsconfig.ItemHostedLeadIdleTimeoutSeconds:         leadIdleTimeoutKey.Default,
@@ -31,6 +32,7 @@ func builtinConfigDefaults() map[string]string {
 		wsconfig.ItemAgentQuotaContinuation:               "off",
 		wsconfig.ItemAgentTierRoutingExpose:               "off",
 		wsconfig.ItemAgentRejectBareSpawnTier:             "false",
+		wsconfig.ItemAgentUserMessagePreRouter:            userMessagePreRouterKey.Default,
 		wsconfig.ItemAgentTierRoutingDynamic:              tierRoutingDynamicKey.Default,
 		wsconfig.ItemWorkflowProfile:                      "direct",
 		wsconfig.ItemSageReview:                           "auto",

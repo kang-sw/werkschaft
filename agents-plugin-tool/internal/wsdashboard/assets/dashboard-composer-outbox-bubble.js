@@ -1,28 +1,32 @@
   // Build the held bubble from the accepted send.
   function outboxBubble(m) {
     var el = doc.createElement("div"), mh = doc.createElement("div"), bub = doc.createElement("div");
-    var steered = m.steered === true || (m.steered === undefined && !!(m.body && m.body.steer));
+    var canSteer = doc.querySelector("#r-convlive .clive")?.getAttribute("data-can-steer") !== "0";
+    var steered = canSteer && (m.steered === true || (m.steered === undefined && !!(m.body && m.body.steer)));
     var tpl = doc.querySelector("#heldacts");
     var src = doc.querySelector("#convo .msg .src.wb");
     var tag = steered
       ? (doc.querySelector("#r-convlive .steertag") || (tpl && tpl.content && tpl.content.querySelector(".steertag")))
-      : doc.querySelector("#r-convlive .heldtag:not(.steertag)");
-    if (steered && !tag) {
+      : (doc.querySelector("#r-convlive .heldtag:not(.steertag)") || (tpl && tpl.content && tpl.content.querySelector(".heldtag:not(.steertag)")));
+    if (tag) tag = tag.cloneNode(true);
+    else {
       tag = doc.createElement("span");
-      tag.className = "heldtag steertag";
+      tag.className = steered ? "heldtag steertag" : "heldtag";
       if (typeof wsT === "function") {
-        var stLabel = wsT("held.steer");
-        if (stLabel && stLabel !== "held.steer") tag.textContent = stLabel;
-        var stTitle = wsT("held.steer.title");
-        if (stTitle && stTitle !== "held.steer.title") tag.title = stTitle;
+        var labelKey = steered ? "held.steer" : "held.held";
+        var titleKey = steered ? "held.steer.title" : "held.held.title";
+        var stLabel = wsT(labelKey);
+        if (stLabel && stLabel !== labelKey) tag.textContent = stLabel;
+        var stTitle = wsT(titleKey);
+        if (stTitle && stTitle !== titleKey) tag.title = stTitle;
       }
     }
-    var steer = steered ? null : heldAct("steer", m.id), cancel = heldAct("cancel", m.id);
+    var steer = canSteer && !steered && !m.steerDeclined ? heldAct("steer", m.id) : null, cancel = heldAct("cancel", m.id);
     el.className = "msg user held";
     el.setAttribute("data-entry", m.id);
     mh.className = "mh";
     if (src) mh.appendChild(src.cloneNode(true));
-    if (tag) mh.appendChild(tag.cloneNode(true));
+    if (tag) mh.appendChild(tag);
     if (steer) mh.appendChild(steer);
     if (cancel) mh.appendChild(cancel);
     el.appendChild(mh);
@@ -104,15 +108,21 @@
     var bubbleTextRefs = strippedText.refs || [], backTextRefs = {};
     bubbleTextRefs.forEach(function (r) { if (!backTextRefs[r.n]) backTextRefs[r.n] = r; });
     var bubbleTextFiles = (strippedText.files || []).slice(), backTextFiles = {};
+    var bubbleBinFiles = [], backBinFiles = {};
     bubbleTextFiles.forEach(function (f) { if (!backTextFiles[f.n]) backTextFiles[f.n] = f; });
     (m.tfiles || []).forEach(function (f) {
-      if (!backTextFiles[f.n]) { backTextFiles[f.n] = f; bubbleTextFiles.push(f); }
+      if (f.binary) addBinFile(f);
+      else if (!backTextFiles[f.n]) { backTextFiles[f.n] = f; bubbleTextFiles.push(f); }
     });
+    var fileMarker = bubbleBinFiles.length && new RegExp("^" + BIN_MARKER);
+    function addBinFile(f) {
+      if (!backBinFiles[f.n]) { backBinFiles[f.n] = f; bubbleBinFiles.push(f); }
+    }
     function hydrateProseInto(parent, prose) {
       if (!prose) return;
       var wsc = window.WsCapsules;
       var hasMailbox = prose.indexOf("<mailbox ") >= 0 && !!(wsc && typeof wsc.parseMailboxTag === "function");
-      if (!backChips.length && !backTopics.length && !backMentions.length && !backPicks.length && !backConsoles.length && !bubbleTextRefs.length && !bubbleTextFiles.length && !hasMailbox) {
+      if (!backChips.length && !backTopics.length && !backMentions.length && !backPicks.length && !backConsoles.length && !bubbleTextRefs.length && !bubbleTextFiles.length && !bubbleBinFiles.length && prose.indexOf("<") < 0) {
         appendImageTags(parent, prose);
         return;
       }
@@ -121,13 +131,12 @@
       while (i < prose.length) {
         var ch = prose.charAt(i);
         if (ch === "<") {
-          if (prose.slice(i, i + 9) === "<textref " && wsc && typeof wsc.skipTextref === "function") {
-            var tend = wsc.skipTextref(prose, i);
-            if (tend > i) { i = tend; continue; }
-          }
-          if (prose.slice(i, i + 10) === "<textfile " && wsc && typeof wsc.skipTextfile === "function") {
-            var tfend = wsc.skipTextfile(prose, i);
-            if (tfend > i) { i = tfend; continue; }
+          var end = wsc.skipAttachment(prose, i);
+          if (end > i) {
+            if (i > last) appendImageTags(parent, prose.slice(last, i));
+            appendText(parent, prose.slice(i, end));
+            i = last = end;
+            continue;
           }
           if (hasMailbox && prose.slice(i, i + 9) === "<mailbox ") {
             var mb = wsc.parseMailboxTag(prose, i);
@@ -279,6 +288,13 @@
               parent.appendChild(cpill);
               usedConsole[cni] = true;
               i += 10 + cnlen; last = i; continue;
+            }
+          } else if (fileMarker && prose.startsWith("[File #", i)) {
+            var fm = fileMarker.exec(prose.slice(i));
+            if (fm && backBinFiles[+fm[1]]) {
+              if (i > last) appendImageTags(parent, prose.slice(last, i));
+              parent.appendChild(makeBinFileTag(backBinFiles[+fm[1]]));
+              i += fm[0].length; last = i; continue;
             }
           } else if ((bubbleTextRefs.length || bubbleTextFiles.length) && prose.slice(i, i + 7) === "[Text #") {
             var tm = /^\[Text #([1-9][0-9]{0,5})\]/.exec(prose.slice(i));
@@ -632,7 +648,7 @@
     if (chips.firstChild) bub.appendChild(chips);
     if (part && part.firstChild) bub.appendChild(part);
     var loosePics = m.pics.filter(function (p) { return !boundImage[p.n]; });
-    if (loosePics.length || bubbleTextRefs.length || bubbleTextFiles.length) {
+    if (loosePics.length || bubbleTextRefs.length || bubbleTextFiles.length || bubbleBinFiles.length) {
       var th = doc.createElement("div");
       th.className = "thumbs";
       loosePics.forEach(function (p) {
@@ -652,6 +668,7 @@
       if (typeof makeTextFileThumb === "function") {
         bubbleTextFiles.forEach(function (f) { th.appendChild(makeTextFileThumb(f)); });
       }
+      bubbleBinFiles.forEach(function (f) { th.appendChild(makeBinFileThumb(f)); });
       bub.appendChild(th);
     }
     if (bub.firstChild) el.appendChild(bub);

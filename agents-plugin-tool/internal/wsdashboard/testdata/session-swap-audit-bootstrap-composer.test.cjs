@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { heldFilesSource } = require('./composer-files-harness.cjs');
 const { makeFakeDOM } = require('./audit-rows-fake-dom.cjs');
 const source = name => fs.readFileSync(path.join(__dirname, '../assets', name + '.js'), 'utf8');
 const extractFn = (src, name) => {
@@ -365,6 +366,7 @@ test('successful cancel survives a warm swap and merges once after the origin dr
   c.validCloseRequests = c.validPicks = c.validConsoles = list => list || [];
   h.run(source('dashboard-composer-input'));
   c.grow = () => {};
+  h.run(heldFilesSource(c.window));
   h.run(source('dashboard-composer-restore'));
   loadCancelEntry(h);
   c.cancelEntry('held', () => assert.fail('unexpected refusal'));
@@ -496,6 +498,7 @@ test('pre-boot cancel while re-booting the same session waits for its draft and 
   c.setItem = c.grow = c.shiftMentions = c.renderChips = c.syncMarkers = c.renderImgs = () => {};
   c.validCloseRequests = c.validPicks = c.validConsoles = list => list || [];
   h.run(source('dashboard-composer-input'));
+  h.run(heldFilesSource(c.window));
   h.run(source('dashboard-composer-restore'));
   loadCancelEntry(h);
   h.boot('s1');

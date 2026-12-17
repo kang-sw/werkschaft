@@ -11,6 +11,8 @@ import (
 // Every date renderer adds start immediately before due, without changing
 // any bytes when start is absent (including the card's explicit due none).
 func TestTrackerStartDateRenderers(t *testing.T) {
+	t.Parallel()
+
 	start, due := "2026-11-15", "2026-11-20"
 	for _, withDue := range []bool{false, true} {
 		t.Run(map[bool]string{false: "start-only", true: "start-and-due"}[withDue], func(t *testing.T) {
@@ -64,6 +66,8 @@ func TestTrackerStartDateRenderers(t *testing.T) {
 // dropped, in-review, idea, fallback-held, and done counts,
 // and an admin's outside-subtree members under their own heading.
 func TestTrackerTeamScopeRendersTheWorkloadRollup(t *testing.T) {
+	t.Parallel()
+
 	last := "2026-11-05T10:00:00Z"
 	v := &wstrackerhost.StoreView{
 		View: &wstracker.View{

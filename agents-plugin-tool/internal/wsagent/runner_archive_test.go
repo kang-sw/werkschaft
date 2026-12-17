@@ -37,7 +37,6 @@ func TestArchiveFactsMemoryAndLifecycle(t *testing.T) {
 			rec.CompanionRole = "companion-body"
 		}
 		rec.Mail = []string{"mail"}
-		rec.PendingReports = []PendingReport{{ID: "report"}}
 		r.loadClosed(rec)
 	}
 	resident := archiveAgentRecord("resident")
@@ -50,7 +49,7 @@ func TestArchiveFactsMemoryAndLifecycle(t *testing.T) {
 	if len(facts) != 5 || !facts["closed"].Retired || facts["held"].Retired || !facts["held"].Busy || facts["mini"].MiniOwnerReplyID != "owner" || facts["companion"].CompanionRole != "companion-body" || !facts["resident"].Resident || !facts["resident"].TurnOpen || !facts["resident"].Busy {
 		t.Fatalf("facts=%+v", facts)
 	}
-	if facts["closed"].UnreadMail != 1 || facts["closed"].PendingReports != 1 || !facts["closed"].CronUnverified {
+	if facts["closed"].UnreadMail != 1 || facts["closed"].Busy || !facts["closed"].CronUnverified {
 		t.Fatal(facts["closed"])
 	}
 	r.mu.Lock()
@@ -316,7 +315,6 @@ func TestArchiveDetachStaticPinsOnlyProtectNonEnded(t *testing.T) {
 				rec.ClosedAt = ""
 			}
 			rec.Mail = []string{"retained mail"}
-			rec.PendingReports = []PendingReport{{ID: "retained-report"}}
 			raw, _ := json.Marshal(rec)
 			if err := store.PutRecord(context.Background(), rec.ReplyID, "", raw); err != nil {
 				t.Fatal(err)
@@ -336,9 +334,58 @@ func TestArchiveDetachStaticPinsOnlyProtectNonEnded(t *testing.T) {
 			if err := json.Unmarshal(stored.JSON, &retained); err != nil {
 				t.Fatal(err)
 			}
-			if len(retained.Mail) != 1 || len(retained.PendingReports) != 1 {
+			if len(retained.Mail) != 1 {
 				t.Fatal("durable static pins lost")
 			}
 		})
+	}
+}
+
+func TestRunnerExpireArchivedPurgesDetachedRecordAndRespectsRevival(t *testing.T) {
+	dir := t.TempDir()
+	store, snap := openCutoverTestMeta(t, dir)
+	r := NewRunner(Options{Dir: dir})
+	r.SetMeta(store, snap)
+	defer r.Close()
+
+	// 1. Detached closed lead: ArchiveDetach drops RAM only; ExpireArchived purges SQLite rows.
+	rec := archiveAgentRecord("expdetached")
+	rec.Lead = true
+	raw, _ := json.Marshal(rec)
+	if err := store.PutRecord(context.Background(), rec.ReplyID, "", raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.AdoptArchived(rec.ReplyID); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.ArchiveDetach(rec.ReplyID); err != nil {
+		t.Fatalf("ArchiveDetach: %v", err)
+	}
+	if _, ok, err := store.Record(context.Background(), rec.ReplyID); err != nil || !ok {
+		t.Fatalf("expected SQLite record to survive ArchiveDetach: ok=%v err=%v", ok, err)
+	}
+	if err := r.ExpireArchived(rec.ReplyID); err != nil {
+		t.Fatalf("ExpireArchived detached: %v", err)
+	}
+	if _, ok, err := store.Record(context.Background(), rec.ReplyID); err != nil || ok {
+		t.Fatalf("SQLite record survived ExpireArchived: ok=%v err=%v", ok, err)
+	}
+
+	// 2. Parked (non-retired, revived) lead: ExpireArchived refuses with ErrArchiveBusy.
+	parked := archiveAgentRecord("expparked01")
+	parked.Lead = true
+	parked.ClosedAt = ""
+	rawParked, _ := json.Marshal(parked)
+	if err := store.PutRecord(context.Background(), parked.ReplyID, "", rawParked); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.AdoptArchived(parked.ReplyID); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.ExpireArchived(parked.ReplyID); !errors.Is(err, wsdashboard.ErrArchiveBusy) {
+		t.Fatalf("ExpireArchived parked = %v, want ErrArchiveBusy", err)
+	}
+	if _, ok, err := store.Record(context.Background(), parked.ReplyID); err != nil || !ok {
+		t.Fatalf("parked SQLite record lost after ErrArchiveBusy: ok=%v err=%v", ok, err)
 	}
 }

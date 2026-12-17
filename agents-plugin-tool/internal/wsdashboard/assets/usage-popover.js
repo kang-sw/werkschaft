@@ -851,6 +851,7 @@
             window.WsHoldConfirm.cancelAll();
             return true;
           }
+          if (tokenRenderCleanup && tokenRenderCleanup.back && tokenRenderCleanup.back()) return true;
           if (closeResetsModal(true)) return true;
           if (!col1.hidden && focusLocked) return unlockFocus();
           return false;

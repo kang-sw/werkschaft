@@ -18,7 +18,8 @@ import (
 // ending the loop, and a subsequent ordinary request on the same session
 // succeeds.
 func TestServeStdioFramingHandlesLargeToolAndSurvivesOversize(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()

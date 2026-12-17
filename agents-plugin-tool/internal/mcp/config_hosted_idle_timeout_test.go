@@ -56,6 +56,8 @@ func TestConfigHostedLeadIdleTimeout(t *testing.T) {
 }
 
 func TestHostedIdleTimeoutExcludedFromAdapterManifests(t *testing.T) {
+	t.Parallel()
+
 	for _, name := range []string{"config-manifest.json", "agy-config-manifest.json", "dashboard-config-manifest.json"} {
 		path := "../../../agents-plugin-wsflow/" + name
 		manifest := readManifestJSON(t, path)

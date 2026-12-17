@@ -83,13 +83,14 @@ func (r *wsViewRenderer) render(w util.BufWriter, src []byte, node ast.Node, ent
 	}
 	v := node.(*wsViewBlock)
 	raw := v.source(src)
-	resolved, mermaid, viewMath, actToken := preprocessViewActions(raw, r.page)
+	resolved, mermaid, viewMath, viewChart, actToken := preprocessViewActions(raw, r.page)
 	r.page.hasView = true
 	r.page.viewMermaid = r.page.viewMermaid || mermaid
 	r.page.viewMath = r.page.viewMath || viewMath
+	r.page.viewChart = r.page.viewChart || viewChart
 	if r.page.replyViewKey != "" {
 		i := len(r.page.replyViews)
-		r.page.replyViews = append(r.page.replyViews, replyView{source: resolved, mermaid: mermaid, math: viewMath, actToken: actToken})
+		r.page.replyViews = append(r.page.replyViews, replyView{source: resolved, mermaid: mermaid, math: viewMath, chart: viewChart, actToken: actToken})
 		_, err := w.WriteString(`<div data-wbref="` + r.page.refTrustPrefix + "V" + strconv.Itoa(i) + `"></div>
 `)
 		return ast.WalkSkipChildren, err
@@ -207,6 +208,45 @@ func stackDiagramSource(stack []string) bool {
 	return inDiagram
 }
 
+// stackChartSource reports whether the stack is inside an active <v:chart>
+// raw JSON body. Unlike v:mermaid, <v:chart> has no nested v:* children.
+func stackChartSource(stack []string) bool {
+	inDiagram := false
+	for _, tag := range stack {
+		if isLiteralHTMLTag(tag) {
+			return false
+		}
+		switch tag {
+		case "v:mermaid":
+			inDiagram = true
+		case "v:node", "v:scene", "v:beat":
+			inDiagram = false
+		case "v:chart":
+			if !inDiagram {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// matchChartEndTag checks whether s starts with </v:chart\s*> (case-insensitive)
+// using a zero-allocation byte scan so repeated unclosed fragments stay O(N).
+func matchChartEndTag(s string) (xhtml.Token, int, bool) {
+	const prefix = "</v:chart"
+	if len(s) <= len(prefix) || s[0] != '<' || s[1] != '/' || !strings.EqualFold(s[:len(prefix)], prefix) {
+		return xhtml.Token{}, 0, false
+	}
+	i := len(prefix)
+	for i < len(s) && (refSpace(s[i]) || s[i] == '\f') {
+		i++
+	}
+	if i >= len(s) || s[i] != '>' {
+		return xhtml.Token{}, 0, false
+	}
+	return xhtml.Token{Type: xhtml.EndTagToken, Data: "v:chart"}, i + 1, true
+}
+
 func tokenizerHasNonEmptyAttr(z *xhtml.Tokenizer, hasAttr bool, want string) bool {
 	for hasAttr {
 		var k, v []byte
@@ -231,11 +271,11 @@ func resolveViewReferences(source string, lookup ReferenceLookup) (string, bool)
 // between block <v:*> boundaries render with viewArticleMarkdown(), keeping
 // <v:mermaid> diagram source and literal HTML elements intact.
 func preprocessView(source string, p *pageData) (string, bool, bool) {
-	resolved, mermaid, math, _ := preprocessViewActions(source, p)
+	resolved, mermaid, math, _, _ := preprocessViewActions(source, p)
 	return resolved, mermaid, math
 }
 
-func preprocessViewActions(source string, p *pageData) (string, bool, bool, string) {
+func preprocessViewActions(source string, p *pageData) (string, bool, bool, bool, string) {
 	if p == nil {
 		p = &pageData{}
 	}
@@ -253,9 +293,9 @@ func preprocessViewActions(source string, p *pageData) (string, bool, bool, stri
 	var b strings.Builder
 	var stack []string
 	var articleCtx *viewArticleCtx
-	last, mermaid, math := 0, false, false
+	last, mermaid, math, chart := 0, false, false, false
 	for i := 0; i < len(source); {
-		if !stackHasLiteral(stack) && !stackDiagramSource(stack) {
+		if !stackHasLiteral(stack) && !stackDiagramSource(stack) && !stackChartSource(stack) {
 			if i == 0 || source[i-1] == '\n' {
 				if next := scanFencedCode(source, i, len(source)); next > 0 {
 					i = next
@@ -283,6 +323,22 @@ func preprocessViewActions(source string, p *pageData) (string, bool, bool, stri
 		}
 		literal := stackHasLiteral(stack)
 		inDiagramSource := stackDiagramSource(stack)
+		inChartSource := stackChartSource(stack)
+		if !literal && !inDiagramSource && inChartSource {
+			if tok, rawLen, ok := matchChartEndTag(source[i:]); ok {
+				controls.observe(tok)
+				for j := len(stack) - 1; j >= 0; j-- {
+					if stack[j] == "v:chart" {
+						stack = stack[:j]
+						break
+					}
+				}
+				i += rawLen
+				continue
+			}
+			i++
+			continue
+		}
 		escaped := false
 		for j := i - 1; j >= 0 && source[j] == '\\'; j-- {
 			escaped = !escaped
@@ -344,6 +400,9 @@ func preprocessViewActions(source string, p *pageData) (string, bool, bool, stri
 				if tag == "v:mermaid" && !literal {
 					mermaid = true
 				}
+				if tag == "v:chart" && !literal && !inDiagramSource {
+					chart = true
+				}
 				if tag == "v:term" && !literal && !inDiagramSource {
 					for _, a := range token.Attr {
 						if a.Key == "formula" && strings.TrimSpace(a.Val) != "" {
@@ -364,7 +423,7 @@ func preprocessViewActions(source string, p *pageData) (string, bool, bool, stri
 					last = i
 					continue
 				}
-				if tt != xhtml.SelfClosingTagToken && !voidTags[tag] {
+				if tt != xhtml.SelfClosingTagToken && !voidTags[tag] && (tag != "v:chart" || (!literal && !inDiagramSource)) {
 					stack = append(stack, tag)
 				}
 			}
@@ -375,6 +434,7 @@ func preprocessViewActions(source string, p *pageData) (string, bool, bool, stri
 	if articleCtx != nil {
 		mermaid = mermaid || articleCtx.mermaid || articleCtx.child.Mermaid
 		math = math || articleCtx.math || articleCtx.child.hasMath
+		chart = chart || articleCtx.chart
 		for _, relay := range articleCtx.child.relays {
 			p.recordImageRelay(relay)
 		}
@@ -385,7 +445,7 @@ func preprocessViewActions(source string, p *pageData) (string, bool, bool, stri
 	if !usedAction {
 		actToken = ""
 	}
-	return b.String(), mermaid, math, actToken
+	return b.String(), mermaid, math, chart, actToken
 }
 
 type viewArticleCtx struct {
@@ -393,6 +453,7 @@ type viewArticleCtx struct {
 	controls *inlineRestoreContext
 	mermaid  bool
 	math     bool
+	chart    bool
 	runSeq   int
 }
 
@@ -429,7 +490,7 @@ func (c *viewArticleCtx) processRange(s string, start, end int, stopAtArticleClo
 		if pos <= segStart {
 			return
 		}
-		if stackDiagramSource(vstack) {
+		if stackDiagramSource(vstack) || stackChartSource(vstack) {
 			out.WriteString(s[segStart:pos])
 		} else {
 			keepSingleP := stopAtArticleClose
@@ -440,6 +501,25 @@ func (c *viewArticleCtx) processRange(s string, start, end int, stopAtArticleClo
 		}
 	}
 	for i := start; i < end; {
+		if stackChartSource(vstack) {
+			if s[i] == '<' {
+				if _, rawLen, ok := matchChartEndTag(s[i:end]); ok {
+					flush(i)
+					out.WriteString(s[i : i+rawLen])
+					for j := len(vstack) - 1; j >= 0; j-- {
+						if vstack[j] == "v:chart" {
+							vstack = vstack[:j]
+							break
+						}
+					}
+					i += rawLen
+					segStart = i
+					continue
+				}
+			}
+			i++
+			continue
+		}
 		if stackDiagramSource(vstack) {
 			if s[i] != '<' {
 				i++
@@ -588,6 +668,9 @@ func (c *viewArticleCtx) processRange(s string, start, end int, stopAtArticleClo
 				if tag == "v:mermaid" {
 					c.mermaid = true
 				}
+				if tag == "v:chart" {
+					c.chart = true
+				}
 				if stopAtArticleClose && tag == "v:article" {
 					articleDepth++
 				}
@@ -595,6 +678,9 @@ func (c *viewArticleCtx) processRange(s string, start, end int, stopAtArticleClo
 			case xhtml.SelfClosingTagToken:
 				if tag == "v:mermaid" {
 					c.mermaid = true
+				}
+				if tag == "v:chart" {
+					c.chart = true
 				}
 			case xhtml.EndTagToken:
 				if stopAtArticleClose && tag == "v:article" {
@@ -1143,34 +1229,11 @@ func scanInlineCode(s string, i, end int) int {
 }
 
 func scanInlineMath(s string, i, end int) int {
-	if i+1 >= end || s[i] != '$' || s[i+1] == '$' {
+	if i >= end || isEscapedAt(s, i) {
 		return 0
 	}
-	if isEscapedAt([]byte(s), i) || util.IsSpace(s[i+1]) {
-		return 0
-	}
-	for j := i + 1; j < end; j++ {
-		if s[j] == '\\' {
-			j++
-			continue
-		}
-		if s[j] == '\n' {
-			nextEOL := lineEnd(s, j+1, end)
-			if isBlankLineStr(s[j+1 : nextEOL]) {
-				return 0
-			}
-			continue
-		}
-		if s[j] != '$' {
-			continue
-		}
-		if j == i+1 || s[j-1] == '\n' || util.IsSpace(s[j-1]) {
-			continue
-		}
-		if j+1 < end && s[j+1] >= '0' && s[j+1] <= '9' {
-			continue
-		}
-		return j + 1
+	if n := inlineMathSpan(s[i:end]); n > 0 {
+		return i + n
 	}
 	return 0
 }

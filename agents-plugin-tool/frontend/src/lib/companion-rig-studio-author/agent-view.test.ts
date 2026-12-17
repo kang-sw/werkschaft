@@ -28,14 +28,18 @@ function fixture() {
 
 test("mountStudioChatPane collapses the chat below 1100px and the toggle mirrors the state", () => {
   const { els, doc } = fixture();
-  mountStudioChatPane(doc, STUDIO_CHAT_AUTO_COLLAPSE_PX - 1);
+  let collapsed = 0;
+  mountStudioChatPane(doc, STUDIO_CHAT_AUTO_COLLAPSE_PX - 1, () => { collapsed++; });
+  assert.equal(collapsed, 1);
   assert.equal(els.studioApp.classes.has("rsa-chat-collapsed"), true);
   assert.equal(els.studioChatToggle.attrs.get("aria-pressed"), "false");
   assert.equal(els.studioChatToggle.classes.has("rs-on"), false);
   els.studioChatToggle.click();
   assert.equal(els.studioApp.classes.has("rsa-chat-collapsed"), false, "✦ restores at any width");
   assert.equal(els.studioChatToggle.attrs.get("aria-pressed"), "true");
+  assert.equal(collapsed, 1, "reopening leaves holds alone");
   els.studioChatCollapse.click();
+  assert.equal(collapsed, 2, "collapsing retires active holds");
   assert.equal(els.studioApp.classes.has("rsa-chat-collapsed"), true);
   assert.equal(els.studioChatToggle.attrs.get("aria-pressed"), "false", "header collapse keeps the toggle in sync");
 });

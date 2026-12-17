@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -473,20 +474,34 @@ func TestACPDeadWorkerRecoveryPublishesOnceAcrossDaemonRestart(t *testing.T) {
 	h.runner.Close()
 	h.holders.restart()
 	h.startAt("http://127.0.0.1:1")
-	eventually(t, "recovered worker rejoined", func() bool {
+	wstestutil.Wait(t, "recovered worker rejoined", func() (bool, string) {
 		c := h.runner.conv(id)
 		ready := false
 		if c != nil {
 			c.do(func() { ready = !c.replaying && c.turn })
 		}
-		return ready
+		return ready, fmt.Sprintf("conv=%v ready=%v", c != nil, ready)
 	})
 	h.holders.out(fresh,
 		`{"method":"session/update","params":{"sessionId":"agy-s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"recovered worker result"}}}}`,
 		`{"jsonrpc":"2.0","id":"`+prompt+`","result":{"stopReason":"end_turn"}}`)
-	eventually(t, "one terminal worker report", func() bool { return len(got.list()) == 1 })
-	if result := got.list()[0].Result; result.Status != TurnDone || result.Message != "recovered worker result" {
-		t.Fatalf("worker completion = %+v", result)
+	wstestutil.Wait(t, "one terminal worker child mail", func() (bool, string) {
+		mails := got.lead()
+		return len(mails) == 1, fmt.Sprintf("mails=%d", len(mails))
+	})
+	if mails := got.list(); len(mails) != 1 {
+		t.Fatalf("unexpected child mails = %+v", mails)
+	}
+	if m := got.lead()[0]; m.recipient != leadParent.ReplyID || m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || m.env.Content != "recovered worker result" || m.hold != nil {
+		t.Fatalf("worker completion mail = %+v", m)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "recovered worker result" {
+		t.Fatalf("worker completion Wait = %+v, err=%v", res, err)
+	}
+	if rec, st := h.record(id), h.state(id); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone || st.Holding {
+		t.Fatalf("worker completion state: rec=%+v st=%+v", rec, st)
 	}
 	if len(agyPromptIDs(h, fresh)) != 1 || h.holders.opCount("launch") != 2 {
 		t.Fatal("rejoin duplicated the accepted continuation")
@@ -615,7 +630,7 @@ func TestACPDeadSessionCloseDuringAcceptedPromptWrite(t *testing.T) {
 		h.runner.Close()
 		close(closed)
 	}()
-	wstestutil.WaitFor(t, 0, "Close to begin", func() (bool, string) {
+	wstestutil.Wait(t, "Close to begin", func() (bool, string) {
 		h.runner.mu.Lock()
 		defer h.runner.mu.Unlock()
 		return h.runner.closing, "the runner is not closing yet"
@@ -740,7 +755,10 @@ func TestACPDeadWorkerAfterNativeCompactionKeepsTask(t *testing.T) {
 				c.handle(Event{Live: &wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactEnd}})
 			})
 			h.holders.out(old, `{"jsonrpc":"2.0","id":"`+agyPromptIDs(h, old)[0]+`","result":{"stopReason":"end_turn"}}`)
-			eventually(t, "continuation after native compaction", func() bool { return len(agyPromptIDs(h, old)) == 2 })
+			wstestutil.Wait(t, "continuation after native compaction", func() (bool, string) {
+				n := len(agyPromptIDs(h, old))
+				return n == 2, fmt.Sprintf("prompts=%d", n)
+			})
 			h.quiesce(id)
 			continuation := string(h.holders.acpInputs(old, "session/prompt")[1])
 			if !strings.Contains(continuation, "Continue the work that was pending.") || strings.Contains(continuation, initial) {
@@ -751,12 +769,13 @@ func TestACPDeadWorkerAfterNativeCompactionKeepsTask(t *testing.T) {
 				h.runner.Close()
 				h.holders.restart()
 				h.startAt("http://127.0.0.1:1")
-				eventually(t, "native continuation rejoined", func() bool {
+				wstestutil.Wait(t, "native continuation rejoined", func() (bool, string) {
 					ready := false
-					if c := h.runner.conv(id); c != nil {
+					c := h.runner.conv(id)
+					if c != nil {
 						c.do(func() { ready = !c.replaying && c.turn })
 					}
-					return ready
+					return ready, fmt.Sprintf("conv=%v ready=%v", c != nil, ready)
 				})
 			}
 			h.holders.out(old, acpFailureLine(prompt, -32602, "Session not found: "+old))
@@ -780,9 +799,23 @@ func TestACPDeadWorkerAfterNativeCompactionKeepsTask(t *testing.T) {
 				t.Fatal("native continuation recovery published an intermediate report")
 			}
 			finishDeadACPTurn(t, h, id, fresh, 0)
-			eventually(t, "one completed worker report", func() bool { return len(got.list()) == 1 })
-			if got.list()[0].Result.Status != TurnDone {
-				t.Fatalf("worker result = %+v", got.list()[0].Result)
+			wstestutil.Wait(t, "one completed worker child mail", func() (bool, string) {
+				mails := got.lead()
+				return len(mails) == 1, fmt.Sprintf("mails=%d", len(mails))
+			})
+			if mails := got.list(); len(mails) != 1 {
+				t.Fatalf("unexpected child mails = %+v", mails)
+			}
+			if m := got.lead()[0]; m.recipient != leadParent.ReplyID || m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || m.env.Content != "(no final message)" || m.hold != nil {
+				t.Fatalf("worker child mail = %+v", m)
+			}
+			ctx, cancel := wstestutil.WaitContext(t)
+			defer cancel()
+			if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone {
+				t.Fatalf("worker Wait = %+v, err=%v", res, err)
+			}
+			if rec, st := h.record(id), h.state(id); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone || st.Holding {
+				t.Fatalf("worker state: rec=%+v st=%+v", rec, st)
 			}
 		})
 	}

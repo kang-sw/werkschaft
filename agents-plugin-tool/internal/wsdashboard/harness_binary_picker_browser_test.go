@@ -15,6 +15,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestHarnessBinaryPickerBrowser verifies the Settings -> Account Option A
@@ -25,9 +26,7 @@ func TestHarnessBinaryPickerBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run harness binary picker in cached Chromium")
-	}
+	wstestutil.RequirePlaywright(t)
 	if _, err := os.Stat(filepath.Join("assets", "generated", "harness-binary-picker-classic.mjs")); err != nil {
 		if os.Getenv("WS_REQUIRE_FRONTEND_BUILD") == "1" {
 			t.Fatalf("harness-binary-picker-classic.mjs missing: %v", err)

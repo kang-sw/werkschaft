@@ -60,7 +60,10 @@ func (c *hostedCLI) root(root string) string {
 	return c.absolute(root)
 }
 func (c *hostedCLI) config() wsconfig.Options {
-	return wsconfig.Options{ConfigHome: c.getenv(wsconfig.EnvConfigHome), CacheHome: c.getenv(wsstate.EnvCacheHome), RepoRoot: c.root("."), Env: c.env}
+	return c.configForRoot(".")
+}
+func (c *hostedCLI) configForRoot(root string) wsconfig.Options {
+	return wsconfig.Options{ConfigHome: c.getenv(wsconfig.EnvConfigHome), CacheHome: c.getenv(wsstate.EnvCacheHome), RepoRoot: wsagent.CanonicalWorktreePath(c.root(root)), Env: c.env}
 }
 func (c *hostedCLI) state() wsstate.Options {
 	return wsstate.Options{CacheHome: c.getenv(wsstate.EnvCacheHome), Env: c.env}
@@ -85,6 +88,7 @@ func (c *hostedCLI) server(root string) *mcp.Server {
 	opts.Endpoint = c.host.endpoint
 	opts.RegistrationLookup = c.host.registration
 	opts.DoStates = c.host.doStates
+	opts.RationaleCache = c.host.rationaleCache
 	opts.WhiteboardSeen = c.host.whiteboardSeen
 	opts.LeadDelegationGate = c.host.leadDelegationGate
 	opts.Notes = c.host.notes
@@ -111,6 +115,9 @@ func (c *hostedCLI) server(root string) *mcp.Server {
 	}
 	if d := c.host.live.Load(); d != nil {
 		opts.Live = d
+		if store := d.Meta(); store != nil {
+			opts.GeneratedPathTokens = store
+		}
 	}
 	server := mcp.NewServerWithOptions(opts)
 	if c.serverReady != nil {
@@ -520,8 +527,7 @@ func (c *hostedCLI) ticketsCommand(args []string) int {
 			result, err = wsdoc.TicketsClose(c.root(*root), c.runner(), wsdoc.TicketCloseOptions{TicketStem: *stem, Status: status, Resolution: resolution, Today: time.Now().Format("2006-01-02"), Env: c.env, Plain: plain})
 		} else {
 			verb = "moved"
-			opts := c.config()
-			opts.RepoRoot = c.root(*root)
+			opts := c.configForRoot(*root)
 			resolver := wsconfig.NewResolver(opts, nil, nil, nil)
 			design, _ := resolver.Get("", wsconfig.ItemSageReviewDesign)
 			completeness, _ := resolver.Get("", wsconfig.ItemSageReview)

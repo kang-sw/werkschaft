@@ -4,23 +4,23 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
-	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 const (
@@ -44,13 +44,17 @@ func pirpcStandin(logPath string) {
 	logEnc := json.NewEncoder(f)
 	outEnc := json.NewEncoder(os.Stdout)
 
-	cwd, _ := os.Getwd()
-	_ = logEnc.Encode(map[string]any{
-		"kind": "boot",
-		"argv": os.Args[1:],
-		"env":  os.Environ(),
-		"cwd":  cwd,
-	})
+	args := piFixtureArgs("--stdio")
+	cwd, err := os.Getwd()
+	sc := bufio.NewScanner(os.Stdin)
+	sc.Buffer(make([]byte, 64<<10), 16<<20+1)
+	var open piFixtureOpen
+	if err != nil || len(args) != 1 || !sc.Scan() || json.Unmarshal(sc.Bytes(), &open) != nil ||
+		!open.valid(os.Getenv("PI_CODING_AGENT_DIR")) ||
+		wstestutil.CanonicalPath(open.Cwd) != wstestutil.CanonicalPath(cwd) {
+		os.Exit(2)
+	}
+	_ = logEnc.Encode(pirpcLogRecord{Kind: "boot", Argv: args, Flags: open.flags(), Env: piFixtureEnv(), Cwd: cwd})
 
 	var (
 		streaming  bool
@@ -75,12 +79,8 @@ func pirpcStandin(logPath string) {
 		_ = outEnc.Encode(v)
 	}
 
-	sc := bufio.NewScanner(os.Stdin)
-	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	for sc.Scan() {
-		raw := append([]byte(nil), sc.Bytes()...)
-		_ = logEnc.Encode(map[string]any{"kind": "in", "raw": json.RawMessage(raw)})
-
+		raw := sc.Bytes()
 		var req struct {
 			ID                 string `json:"id"`
 			Type               string `json:"type"`
@@ -91,17 +91,20 @@ func pirpcStandin(logPath string) {
 			CustomInstructions string `json:"customInstructions"`
 			Cancelled          bool   `json:"cancelled"`
 		}
-		if json.Unmarshal(raw, &req) != nil {
-			continue
+		if json.Unmarshal(raw, &req) != nil || req.Type == "open" || req.Type == "" {
+			os.Exit(2)
 		}
+		_ = logEnc.Encode(map[string]any{"kind": "in", "raw": json.RawMessage(raw)})
 		switch req.Type {
 		case "get_state":
 			replyOK(req.ID, "get_state", map[string]any{
-				"sessionId":     sessionID,
-				"sessionFile":   "/tmp/pi-sess-001.jsonl",
-				"isStreaming":   streaming,
-				"isCompacting":  compacting,
-				"thinkingLevel": thinking,
+				"sessionId":             sessionID,
+				"wsManagedCompaction":   open.WSManagedCompaction,
+				"autoCompactionEnabled": !open.WSManagedCompaction,
+				"sessionFile":           "/tmp/pi-sess-001.jsonl",
+				"isStreaming":           streaming,
+				"isCompacting":          compacting,
+				"thinkingLevel":         thinking,
 				"model": map[string]any{
 					"provider":      provider,
 					"id":            modelID,
@@ -110,7 +113,10 @@ func pirpcStandin(logPath string) {
 			})
 		case "get_available_models":
 			if os.Getenv(pirpcStandinHangProbeEnv) == "1" {
-				time.Sleep(30 * time.Second)
+				if err := os.WriteFile(logPath+".waiting", nil, 0o600); err != nil {
+					os.Exit(2)
+				}
+				piFixtureHang()
 				continue
 			}
 			if failMode := os.Getenv(pirpcStandinModelsErrEnv); failMode != "" {
@@ -233,7 +239,7 @@ func pirpcStandin(logPath string) {
 			case "exit":
 				os.Exit(0)
 			case "hang":
-				time.Sleep(30 * time.Second)
+				continue // No response. Keep reading until the parent closes stdin.
 			default:
 				sessionID += "+"
 				replyOK(req.ID, "new_session", map[string]any{"cancelled": false})
@@ -244,39 +250,9 @@ func pirpcStandin(logPath string) {
 	}
 }
 
-func TestPiRPCLaunchArgsEnvAndUninstalledFailClosed(t *testing.T) {
+func TestPiRPCLaunchArgsEnvAndPrivateOpen(t *testing.T) {
 	t.Parallel()
-	// 1. Uninstalled runtime fails closed without touching HTTP or downloading.
-	var httpHits atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		httpHits.Add(1)
-		http.Error(w, "unexpected download", http.StatusInternalServerError)
-	}))
-	defer srv.Close()
-
-	cacheDir := t.TempDir()
-	mgr := wspiruntime.NewManager(wspiruntime.Options{
-		CacheRoot: cacheDir,
-		BaseURL:   srv.URL + "/",
-	})
-	backend := PiRPCBackend{Runtime: mgr}
-	_, err := backend.Start(context.Background(), StartSpec{
-		Root:       t.TempDir(),
-		Dir:        t.TempDir(),
-		MCPSession: &MCPSession{URL: "http://127.0.0.1:9999/mcp", Token: "secret-tok"},
-	})
-	if err == nil || !strings.Contains(err.Error(), "managed Pi runtime is not installed") {
-		t.Fatalf("Start while uninstalled = %v, want managed Pi runtime is not installed", err)
-	}
-	if httpHits.Load() != 0 {
-		t.Fatalf("Start triggered %d HTTP requests; must never auto-download", httpHits.Load())
-	}
-
-	// 2. Args verification: workspace-write vs read-only cutover, ephemeral, and absence of -nt.
-	bridgePath, err := mgr.BridgePath()
-	if err != nil {
-		t.Fatalf("BridgePath: %v", err)
-	}
+	const bridgePath = "builtin:ws-bridge"
 	wwArgs := pirpcArgs(StartSpec{
 		Dir:             "/tmp/sess",
 		Model:           "openrouter/anthropic/claude-3.7-sonnet",
@@ -349,9 +325,9 @@ func TestPiRPCLaunchArgsEnvAndUninstalledFailClosed(t *testing.T) {
 		}
 	}
 
-	// 3. Env verification: required vars present, tokens in env only, parent harness vars scrubbed, PI_OFFLINE unset.
+	// The SDK receives authenticated credentials only through private stdin.
 	slotDir := filepath.Join(t.TempDir(), "pi-slot-work")
-	env := pirpcEnv(StartSpec{
+	spec := StartSpec{
 		AccountConfigDir: slotDir,
 		MCPSession:       &MCPSession{URL: "http://127.0.0.1:4321/mcp/session", Token: "tok-secret-123"},
 		Env: []string{
@@ -364,30 +340,34 @@ func TestPiRPCLaunchArgsEnvAndUninstalledFailClosed(t *testing.T) {
 			"WS_PI_BAR=1",
 			"WS_MAILBOX=leaked",
 			"WS_HOSTED_SESSION=leaked",
+			"WS_HOSTED_SESSION_KEY=leaked", "WS_HOSTED_SESSION_ROW=leaked",
+			"WS_MCP_SESSION_URL=leaked", "ws_mcp_session_token=leaked",
+			"NODE_OPTIONS=leaked", "ELECTRON_RUN_AS_NODE=1",
 		},
-	})
+	}
+	cwd := t.TempDir()
+	data, err := pirpcOpenLine(spec, cwd)
+	var open piFixtureOpen
+	if err != nil || json.Unmarshal(data, &open) != nil || !open.valid(slotDir) ||
+		open.Cwd != cwd || open.MCP == nil || open.MCP.URL != spec.MCPSession.URL ||
+		open.MCP.Token != spec.MCPSession.Token || !slices.Equal(open.Args, pirpcArgs(spec, bridgePath)) {
+		t.Fatal("authenticated private open did not match the session")
+	}
+	env := (wspiruntime.RuntimeStatus{}).Env(pirpcEnv(spec))
 	envMap := map[string]string{}
 	for _, kv := range env {
 		k, v, _ := strings.Cut(kv, "=")
-		envMap[k] = v
+		envMap[strings.ToUpper(k)] = v
 	}
 	if envMap["PI_SKIP_VERSION_CHECK"] != "1" || envMap["PI_TELEMETRY"] != "0" {
-		t.Errorf("missing Pi hygiene env: %v", envMap)
+		t.Error("missing Pi hygiene env")
 	}
 	if envMap["PI_CODING_AGENT_DIR"] != filepath.Clean(slotDir) {
 		t.Errorf("PI_CODING_AGENT_DIR = %q, want %q", envMap["PI_CODING_AGENT_DIR"], filepath.Clean(slotDir))
 	}
-	if envMap[EnvMCPSessionURL] != "http://127.0.0.1:4321/mcp/session" || envMap[EnvMCPSessionToken] != "tok-secret-123" {
-		t.Errorf("missing canonical MCP session env: url=%q token=%q", envMap[EnvMCPSessionURL], envMap[EnvMCPSessionToken])
-	}
-	for _, forbidden := range []string{"PI_OFFLINE", "CLAUDECODE", "CODEX_HOME", "ORCA_FOO", "WS_PI_BAR", "WS_MAILBOX", "WS_HOSTED_SESSION"} {
+	for _, forbidden := range []string{EnvMCPSessionURL, EnvMCPSessionToken, "PI_OFFLINE", "CLAUDECODE", "CODEX_HOME", "ORCA_FOO", "WS_PI_BAR", "WS_MAILBOX", EnvHostedSession, EnvHostedSessionKey, EnvHostedSessionRow, "NODE_OPTIONS", "ELECTRON_RUN_AS_NODE"} {
 		if _, ok := envMap[forbidden]; ok {
-			t.Errorf("forbidden env var leaked into child env: %s=%q", forbidden, envMap[forbidden])
-		}
-	}
-	for _, a := range wwArgs {
-		if strings.Contains(a, "tok-secret-123") {
-			t.Fatalf("MCP token leaked into argv: %v", wwArgs)
+			t.Errorf("forbidden env var leaked into child env: %s", forbidden)
 		}
 	}
 }
@@ -466,16 +446,8 @@ func TestPiRPCProtocolRoundTripAndControls(t *testing.T) {
 	if err := proc.Send("say hello"); err != nil {
 		t.Fatalf("Send: %v", err)
 	}
-	select {
-	case <-settled:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for agent_settled")
-	}
-	select {
-	case <-gotStats:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for post-settlement get_session_stats")
-	}
+	wstestutil.WaitSignal(t, "agent_settled", settled)
+	wstestutil.WaitSignal(t, "post-settlement get_session_stats", gotStats)
 
 	// Control RPC round-trips.
 	if err := pp.SetModel("openrouter/anthropic/claude-3.7-sonnet"); err != nil {
@@ -513,7 +485,7 @@ func TestPiRPCProtocolRoundTripAndControls(t *testing.T) {
 	}
 
 	_ = proc.Close()
-	<-done
+	wstestutil.WaitSignal(t, "Pi event drain", done)
 
 	mu.Lock()
 	evCopy := slices.Clone(events)
@@ -556,30 +528,14 @@ func TestPiRPCProtocolRoundTripAndControls(t *testing.T) {
 			sawHarness, sawSession, sawReply, sawStatus, saw429, saw529, sawCompactStart, sawCompactEnd)
 	}
 
-	// Verify wire log recorded nested set_model split, compact customInstructions,
-	// auto-cancelled confirm dialog, and non-empty MCP token in env (not argv).
-	logBytes, err := os.ReadFile(logPath)
-	if err != nil {
-		t.Fatalf("read standin log: %v", err)
+	// The stand-in accepts exactly one private open before the first RPC.
+	records := readPirpcLog(t, logPath)
+	if len(records) < 2 || records[0].Kind != "boot" || !slices.Equal(records[0].Argv, []string{"--stdio"}) ||
+		!slices.Contains(records[0].Flags, "bash") || records[1].reqType() != "get_state" {
+		t.Fatal("expected isolated SDK launch, exec cutover and initial get_state")
 	}
 	var sawSetModel, sawCompact, sawDialogCancel bool
-	for _, line := range strings.Split(strings.TrimSpace(string(logBytes)), "\n") {
-		var rec struct {
-			Kind string          `json:"kind"`
-			Argv []string        `json:"argv"`
-			Env  []string        `json:"env"`
-			Raw  json.RawMessage `json:"raw"`
-		}
-		if json.Unmarshal([]byte(line), &rec) != nil {
-			continue
-		}
-		if rec.Kind == "boot" {
-			for _, a := range rec.Argv {
-				if strings.Contains(a, "tok-roundtrip") {
-					t.Fatalf("token leaked into standin argv: %v", rec.Argv)
-				}
-			}
-		}
+	for _, rec := range records {
 		if rec.Kind == "in" {
 			var m map[string]any
 			if json.Unmarshal(rec.Raw, &m) != nil {
@@ -620,10 +576,11 @@ func TestPiRPCFollowUpAndAbortDuringActiveTurn(t *testing.T) {
 	mgr := wspiruntime.NewManager(wspiruntime.Options{CacheRoot: t.TempDir()})
 	b := PiRPCBackend{Runtime: mgr, Command: exe}
 	proc, err := b.Start(context.Background(), StartSpec{
-		Root:       t.TempDir(),
-		Dir:        t.TempDir(),
-		MCPSession: &MCPSession{URL: "http://127.0.0.1:4568/mcp", Token: "tok-hold"},
-		Env:        append(os.Environ(), pirpcStandinLogEnv+"="+logPath, pirpcStandinHoldEnv+"=1"),
+		Root:             t.TempDir(),
+		Dir:              t.TempDir(),
+		AccountConfigDir: t.TempDir(),
+		MCPSession:       &MCPSession{URL: "http://127.0.0.1:4568/mcp", Token: "tok-hold"},
+		Env:              append(os.Environ(), pirpcStandinLogEnv+"="+logPath, pirpcStandinHoldEnv+"=1"),
 	})
 	if err != nil {
 		t.Fatalf("Start: %v", err)
@@ -632,7 +589,9 @@ func TestPiRPCFollowUpAndAbortDuringActiveTurn(t *testing.T) {
 
 	turnStarted := make(chan struct{}, 1)
 	aborted := make(chan bool, 1)
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		for ev := range proc.Events() {
 			if ev.TurnStart {
 				select {
@@ -652,11 +611,7 @@ func TestPiRPCFollowUpAndAbortDuringActiveTurn(t *testing.T) {
 	if err := proc.Send("first turn"); err != nil {
 		t.Fatalf("Send prompt: %v", err)
 	}
-	select {
-	case <-turnStarted:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for TurnStart")
-	}
+	wstestutil.WaitSignal(t, "Pi TurnStart", turnStarted)
 
 	pp := proc.(*pirpcProcess)
 	running, err := pp.TurnRunning()
@@ -670,22 +625,14 @@ func TestPiRPCFollowUpAndAbortDuringActiveTurn(t *testing.T) {
 	if err := proc.Interrupt(); err != nil {
 		t.Fatalf("Interrupt: %v", err)
 	}
-	select {
-	case wasAborted := <-aborted:
-		if !wasAborted {
-			t.Fatal("TurnEnd reason was not aborted")
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for aborted agent_settled")
+	if wasAborted, _ := wstestutil.WaitSignalOr(t, "aborted agent_settled", nil, aborted); !wasAborted {
+		t.Fatal("TurnEnd reason was not aborted")
 	}
-
-	logBytes, err := os.ReadFile(logPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(logBytes)
-	if !strings.Contains(text, `"type":"follow_up"`) || !strings.Contains(text, `"type":"abort"`) {
-		t.Fatalf("expected follow_up and abort in wire log, got:\n%s", text)
+	_ = proc.Close()
+	wstestutil.WaitSignal(t, "Pi event drain", done)
+	records := readPirpcLog(t, logPath)
+	if pirpcLogCount(records, "in", "follow_up") != 1 || pirpcLogCount(records, "in", "abort") != 1 {
+		t.Fatal("expected one follow_up and one abort")
 	}
 }
 
@@ -754,26 +701,152 @@ func TestPiRPCChoicesCacheAndColdProbe(t *testing.T) {
 	}
 }
 
-func TestPiRPCSharedRuntimeBinderAndLeadPermissionRestart(t *testing.T) {
-	// 1. Shared runtime binder: WithPiRuntime & Options.PiRuntime inject the
-	// shared manager without freezing WS_CACHE_HOME in BuiltinBackendRegistrations.
-	cacheA := t.TempDir()
-	cacheB := t.TempDir()
-	if resolved, err := filepath.EvalSymlinks(cacheA); err == nil {
-		cacheA = resolved
+func TestPiRuntimeReadinessGatesWarmChoicesAndLaunch(t *testing.T) {
+	t.Setenv("WS_DESKTOP_ELECTRON_BINARY", "")
+	t.Setenv(pirpcStandinLogEnv, filepath.Join(t.TempDir(), "unexpected-probe.jsonl"))
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if resolved, err := filepath.EvalSymlinks(cacheB); err == nil {
-		cacheB = resolved
+	root, home := t.TempDir(), t.TempDir()
+	available := true
+	opts := wspiruntime.Options{
+		CacheRoot: root,
+		LookPath: func(name string) (string, error) {
+			if name != "node" || !available {
+				return "", os.ErrNotExist
+			}
+			return exe, nil
+		},
+		Probe: func(_ context.Context, path string, electron bool) (string, error) {
+			if path != exe || electron {
+				return "", errors.New("unexpected host")
+			}
+			return "v22.19.0", nil
+		},
 	}
-	t.Setenv("WS_CACHE_HOME", cacheA)
-	pathA := BuiltinBackendRegistrations()[BackendPiRPC].Backend.(ChoiceLister).Executable()
-	t.Setenv("WS_CACHE_HOME", cacheB)
-	pathB := BuiltinBackendRegistrations()[BackendPiRPC].Backend.(ChoiceLister).Executable()
-	if pathA == pathB || !strings.HasPrefix(pathA, cacheA) || !strings.HasPrefix(pathB, cacheB) {
-		t.Fatalf("BuiltinBackendRegistrations froze WS_CACHE_HOME: pathA=%q pathB=%q", pathA, pathB)
+	mgr := wspiruntime.NewManager(opts)
+	b := PiRPCBackend{Runtime: mgr, ResolveHome: func() string { return home }}
+	_, reg := b.registration()
+	runner := NewRunner(Options{Dir: t.TempDir(), Backends: map[string]BackendRegistration{BackendPiRPC: reg}})
+	t.Cleanup(runner.Close)
+	support := NewSupport(SupportOptions{Runner: runner, Dir: t.TempDir()})
+	ctx := context.Background()
+	recordPiRPCChoices(home, []ModelChoice{{ID: "test/model"}}, []string{"low"})
+	t.Cleanup(func() { ClearPiRPCChoices(home) })
+	choices := func() SupportHarness { return harnessByName(t, support.Choices(ctx), BackendPiRPC) }
+	st := mgr.Status()
+	if !st.Installed || b.Executable() != exe || !filepath.IsAbs(st.EntryPath) ||
+		st.EntryPath != filepath.Join(st.InstallDir, "pi-mux-host.mjs") {
+		t.Fatalf("fresh SDK readiness failed: %s", st.Error)
+	}
+	if h := choices(); !h.Available || h.Error != "" || len(h.Models) != 1 || h.Models[0].ID != "test/model" {
+		t.Fatal("ready SDK did not publish cached choices")
 	}
 
-	sharedMgr := wspiruntime.NewManager(wspiruntime.Options{CacheRoot: cacheA})
+	// Launch revalidation preempts even a warm status and choices cache.
+	spec := StartSpec{Root: t.TempDir(), AccountConfigDir: home, Ephemeral: true}
+	checkUnavailable := func(reason string) {
+		t.Helper()
+		if models, efforts, err := b.Choices(ctx); err == nil || !strings.Contains(err.Error(), reason) || len(models)+len(efforts) != 0 {
+			t.Fatalf("stale choices survived %s failure: %v", reason, err)
+		}
+		if h := choices(); h.Available || !strings.Contains(h.Error, reason) || len(h.Models)+len(h.Efforts) != 0 || b.Executable() != "" {
+			t.Fatalf("support reused cached choices after %s failure", reason)
+		}
+		if proc, err := b.Start(ctx, spec); err == nil || !strings.Contains(err.Error(), reason) {
+			if proc != nil {
+				_ = proc.Close()
+			}
+			t.Fatalf("start did not reject %s failure: %v", reason, err)
+		}
+		if _, err := b.oneShotCommand(ctx, nil, []string{"PI_CODING_AGENT_DIR=" + home}); err == nil || !strings.Contains(err.Error(), reason) {
+			t.Fatalf("print did not reject %s failure: %v", reason, err)
+		}
+		if restarted := wspiruntime.NewManager(opts).Status(); restarted.Installed || !strings.Contains(restarted.Error, reason) {
+			t.Fatalf("restart overlooked %s failure", reason)
+		}
+	}
+	available = false
+	checkUnavailable("Node")
+	available = true
+	mgr.Invalidate()
+	if !choices().Available {
+		t.Fatal("support missed restored host")
+	}
+	// A regular file obstructing the content-addressed directory cannot
+	// be repaired as a missing asset. The executable alone is insufficient.
+	if err := os.Rename(st.InstallDir, st.InstallDir+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(st.InstallDir, []byte("blocked"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	checkUnavailable("SDK")
+	if err := os.Remove(st.InstallDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(st.InstallDir+".saved", st.InstallDir); err != nil {
+		t.Fatal(err)
+	}
+	mgr.Invalidate()
+	if !choices().Available || !wspiruntime.NewManager(opts).Status().Installed {
+		t.Fatal("restored SDK did not recover after invalidation and restart")
+	}
+
+	// Check the actual resolved entry and argv, without executing the host.
+	for _, mode := range []string{"--stdio", "--mux"} {
+		launch := spec
+		if mode == "--mux" {
+			launch.Ephemeral = false
+			launch.Holder = &holderChild{host: newShardFakeHolders(t)}
+		}
+		cmd, err := b.launchCommand(ctx, launch, launch.Root)
+		if err != nil || !slices.Equal(cmd.Args, []string{exe, st.EntryPath, mode}) {
+			t.Fatalf("wrong SDK entry for %s: %v", mode, err)
+		}
+	}
+	args := pirpcOneShotArgs("test/model", "low")
+	cmd, err := b.oneShotCommand(ctx, args, []string{"PI_CODING_AGENT_DIR=" + home})
+	if err != nil || !slices.Equal(cmd.Args, append([]string{exe, st.EntryPath, "--print"}, args...)) {
+		t.Fatalf("wrong SDK print launch: %v", err)
+	}
+}
+
+func TestPiRPCRequiresHeldHostedSessions(t *testing.T) {
+	t.Parallel()
+	b := PiRPCBackend{Command: fakeHarness("pi")}
+	spec := StartSpec{Root: t.TempDir(), AccountConfigDir: t.TempDir(), MCPSession: &MCPSession{URL: "http://127.0.0.1:1/mcp", Token: "fixture-token"}}
+	for _, lead := range []*LeadSpec{nil, {}} {
+		spec.Lead = lead
+		spec.DaemonVersion = hostedPluginTestVersion
+		spec.Holder = nil
+		if _, err := b.Start(context.Background(), spec); err == nil || !strings.Contains(err.Error(), "session holder") {
+			t.Fatalf("holderless hosted start: %v", err)
+		}
+		spec.Holder = &holderChild{host: newFakeHolders(t)}
+		if _, err := b.Start(context.Background(), spec); err == nil || !strings.Contains(err.Error(), "shard holder") {
+			t.Fatalf("standard start on an unsupported holder: %v", err)
+		}
+	}
+	spec.Lead = &LeadSpec{Env: map[string]string{"CUSTOM_LEAD": "local", EnvMCPSessionToken: "override", EnvHostedSession: "override", "PI_OFFLINE": "1"}}
+	cmd, err := b.launchCommand(context.Background(), spec, spec.Root)
+	if err != nil || !slices.Equal(cmd.Args, []string{b.Command, "--stdio"}) || cmd.Dir != spec.Root || !slices.Contains(cmd.Env, "CUSTOM_LEAD=local") {
+		t.Fatalf("custom lead did not get an isolated SDK process: %v", err)
+	}
+	for _, pair := range cmd.Env {
+		if strings.Contains(pair, "override") || strings.HasPrefix(pair, "PI_OFFLINE=") || strings.Contains(pair, spec.MCPSession.Token) {
+			t.Fatal("custom lead injected a reserved setting")
+		}
+	}
+}
+
+func TestPiRPCSharedRuntimeBinderAndLeadPermissionRestart(t *testing.T) {
+	// Registration alone cannot enable an unverified host.
+	if path := BuiltinBackendRegistrations()[BackendPiRPC].Backend.(ChoiceLister).Executable(); path != "" {
+		t.Fatal("unbound Pi registration reported a host")
+	}
+	sharedMgr := wspiruntime.NewManager(wspiruntime.Options{CacheRoot: t.TempDir()})
 	regs := WithPiRuntime(BuiltinBackendRegistrations(), sharedMgr)
 	if bound, ok := regs[BackendPiRPC].Backend.(PiRPCBackend); !ok || bound.Runtime != sharedMgr {
 		t.Fatalf("WithPiRuntime did not bind shared manager: %+v", regs[BackendPiRPC].Backend)
@@ -784,20 +857,12 @@ func TestPiRPCSharedRuntimeBinderAndLeadPermissionRestart(t *testing.T) {
 		Backends:  BuiltinBackendRegistrations(),
 		PiRuntime: sharedMgr,
 	})
+	t.Cleanup(runnerWithOpt.Close)
 	if bound, ok := runnerWithOpt.opts.Backends[BackendPiRPC].Backend.(PiRPCBackend); !ok || bound.Runtime != sharedMgr {
 		t.Fatalf("Options.PiRuntime did not bind shared manager: %+v", runnerWithOpt.opts.Backends[BackendPiRPC].Backend)
 	}
 
-	// 2. Live lead permission-change & holder reattach via leadHarness + fakeHolders.
-	h := newLeadHarness(t)
-	h.opts.PiRuntime = sharedMgr
-	piReg := BuiltinBackendRegistrations()[BackendPiRPC]
-	piReg.Backend = PiRPCBackend{Runtime: sharedMgr, Command: fakeHarness("pi")}
-	h.opts.Backends[BackendPiRPC] = piReg
-	h.opts.WSMCP = func(root string) (MCPCommand, error) {
-		return MCPCommand{Command: "ws-mcp", Env: map[string]string{"WS_MCP_PROJECT_ROOT": root}}, nil
-	}
-
+	h, holders := newPiRPCFixture(t, sharedMgr)
 	// Enable exec cutover for pi-rpc via global override + fake exec jobs so
 	// launch flags flip between --exclude-tools bash and -nbt deterministically.
 	h.execJobs = newFakeExecJobs()
@@ -805,15 +870,6 @@ func TestPiRPCSharedRuntimeBinderAndLeadPermissionRestart(t *testing.T) {
 		wsconfig.ItemExecNativeToolRemoval + ".pi-rpc": "on",
 	})
 
-	var (
-		spawnMu   sync.Mutex
-		spawnArgs [][]string
-	)
-	h.holders.onSpawn = func(id string, spec wsholder.SpawnSpec) {
-		spawnMu.Lock()
-		spawnArgs = append(spawnArgs, slices.Clone(spec.Argv))
-		spawnMu.Unlock()
-	}
 	h.holders.onInput = func(id string, data []byte, eof bool) {
 		for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
 			if line == "" {
@@ -828,7 +884,7 @@ func TestPiRPCSharedRuntimeBinderAndLeadPermissionRestart(t *testing.T) {
 			}
 			switch req.Type {
 			case "get_state":
-				h.holders.out(id, `{"id":"`+req.ID+`","type":"response","command":"get_state","success":true,"data":{"sessionId":"pi-lead-1","isStreaming":false,"isCompacting":false}}`)
+				h.holders.out(id, `{"id":"`+req.ID+`","type":"response","command":"get_state","success":true,"data":{"sessionId":"pi-lead-1","wsManagedCompaction":true,"autoCompactionEnabled":false,"isStreaming":false,"isCompacting":false}}`)
 			case "get_available_models":
 				h.holders.out(id, `{"id":"`+req.ID+`","type":"response","command":"get_available_models","success":true,"data":{"models":[]}}`)
 			case "get_available_thinking_levels":
@@ -844,8 +900,6 @@ func TestPiRPCSharedRuntimeBinderAndLeadPermissionRestart(t *testing.T) {
 		}
 	}
 
-	// restart uses the harness endpoint, so keep the same route on rejoin.
-	h.endpoint = "http://127.0.0.1:1"
 	h.start()
 	st := h.lead(BackendPiRPC, LeadOptions{})
 	if st.PermissionLevel != PermissionWorkdirWrite || st.PermissionEnforcement != "advisory" {
@@ -860,11 +914,10 @@ func TestPiRPCSharedRuntimeBinderAndLeadPermissionRestart(t *testing.T) {
 	if hello, _, ok := h.runner.ResolveMCPToken(firstRecord.MCPToken); !ok || hello.NativeReadsRemoved || firstRecord.NativeReadsRemovedHolder != "" {
 		t.Fatal("workdir-write launch incorrectly removed native reads")
 	}
-	spawnMu.Lock()
-	if len(spawnArgs) != 1 || !slices.Contains(spawnArgs[0], "--exclude-tools") || !slices.Contains(spawnArgs[0], "bash") || slices.Contains(spawnArgs[0], "-nbt") {
-		t.Fatalf("first launch args = %v, want --exclude-tools bash", spawnArgs)
+	first := holders.sessionFlags(t, firstHolder, firstRecord)
+	if !slices.Contains(first, "--exclude-tools") || !slices.Contains(first, "bash") || slices.Contains(first, "-nbt") {
+		t.Fatalf("first private launch flags = %v, want --exclude-tools bash", first)
 	}
-	spawnMu.Unlock()
 
 	// Lower permission to read-only -> stops current process cleanly (no HTTP 400).
 	if _, err := h.runner.SetPermissionLevel(st.ID, PermissionReadOnly); err != nil {
@@ -885,11 +938,13 @@ func TestPiRPCSharedRuntimeBinderAndLeadPermissionRestart(t *testing.T) {
 	if hello, _, ok := h.runner.ResolveMCPToken(readOnlyRecord.MCPToken); !ok || !hello.NativeReadsRemoved || readOnlyRecord.NativeReadsRemovedHolder != secondHolder {
 		t.Fatal("read-only launch did not persist and bind native read removal")
 	}
-	spawnMu.Lock()
-	if len(spawnArgs) != 2 || !slices.Contains(spawnArgs[1], "-nbt") || slices.Contains(spawnArgs[1], "--exclude-tools") {
-		t.Fatalf("read-only relaunch args = %v, want -nbt", spawnArgs)
+	second := holders.sessionFlags(t, secondHolder, readOnlyRecord)
+	if !slices.Contains(second, "-nbt") || slices.Contains(second, "--exclude-tools") {
+		t.Fatalf("read-only private launch flags = %v, want -nbt", second)
 	}
-	spawnMu.Unlock()
+	if len(holders.launches()) != 2 || firstRecord.MCPToken == readOnlyRecord.MCPToken {
+		t.Fatal("permission restart must open a new shard child with a fresh token")
+	}
 
 	// Verify permission state stays truthful ("advisory", no fabricated native mode).
 	stRO := h.state(st.ID)
@@ -905,7 +960,7 @@ func TestPiRPCSharedRuntimeBinderAndLeadPermissionRestart(t *testing.T) {
 		t.Fatalf("expected holder %q to survive reattach; state=%+v holder=%q", secondHolder, reattached, h.holder(st.ID))
 	}
 	if reattached.Error != "" || strings.Contains(h.log.String(), "permission reconciliation") {
-		t.Fatalf("unexpected permission reconciliation error on reattach: err=%q log=%s", reattached.Error, h.log.String())
+		t.Fatal("unexpected permission reconciliation error on reattach")
 	}
 	if hello, _, ok := h.runner.ResolveMCPToken(readOnlyRecord.MCPToken); !ok || !hello.NativeReadsRemoved {
 		t.Fatal("lead rejoin lost native read removal")
@@ -1021,20 +1076,19 @@ func TestPiRPCChoicesErrorPropagationFailTTLAndInvalidation(t *testing.T) {
 	// 3. Support.listChoices caches failed pi-rpc probe under choicesFailTTL (30s),
 	// not choicesTTL (5m), and InvalidateChoices + ClearPiRPCChoices force immediate refresh.
 	now := time.Date(2026, 11, 29, 2, 0, 0, 0, time.UTC)
-	probeCalls := 0
 	var bWrap = PiRPCBackend{
 		Runtime:     wspiruntime.NewManager(wspiruntime.Options{CacheRoot: t.TempDir()}),
 		Command:     exe,
 		ResolveHome: func() string { return homeA },
 	}
-	regs := BuiltinBackendRegistrations()
-	piReg := regs[BackendPiRPC]
+	piReg := builtinRegistration(BackendPiRPC)
 	piReg.Backend = bWrap
-	regs[BackendPiRPC] = piReg
+	regs := map[string]BackendRegistration{BackendPiRPC: piReg}
 	runner := NewRunner(Options{
 		Dir:      t.TempDir(),
 		Backends: regs,
 	})
+	t.Cleanup(runner.Close)
 	s := NewSupport(SupportOptions{
 		Runner: runner,
 		Dir:    t.TempDir(),
@@ -1107,7 +1161,6 @@ func TestPiRPCChoicesErrorPropagationFailTTLAndInvalidation(t *testing.T) {
 	if _, statErr := os.Stat(logPath); statErr != nil {
 		t.Fatalf("InvalidateChoices(pi-rpc) did not trigger re-probe: %v", statErr)
 	}
-	_ = probeCalls
 
 	// InvalidateChoices("") clears every harness cache entry.
 	ClearPiRPCChoices("")
@@ -1134,39 +1187,35 @@ func TestPiRPCChoicesProbeUsesNoBuiltinToolsAndCancelsCleanly(t *testing.T) {
 	t.Setenv(pirpcStandinLogEnv, logPath)
 	home := filepath.Join(t.TempDir(), "pi-probe-home")
 
-	// Normal probe passes -nbt so builtin tools are never enabled during probing.
-	if _, _, err := probePiRPCChoices(context.Background(), exe, home); err != nil {
+	st := wspiruntime.RuntimeStatus{BinaryPath: exe}
+	if _, _, err := probePiRPCChoices(context.Background(), st, home); err != nil {
 		t.Fatalf("probePiRPCChoices: %v", err)
 	}
-	rawLog, err := os.ReadFile(logPath)
-	if err != nil {
-		t.Fatalf("read probe log: %v", err)
-	}
-	var sawBootNBT bool
-	for _, line := range strings.Split(strings.TrimSpace(string(rawLog)), "\n") {
-		var rec struct {
-			Kind string   `json:"kind"`
-			Argv []string `json:"argv"`
-		}
-		if json.Unmarshal([]byte(line), &rec) == nil && rec.Kind == "boot" && slices.Contains(rec.Argv, "-nbt") {
-			sawBootNBT = true
-		}
-	}
-	if !sawBootNBT {
-		t.Fatalf("probePiRPCChoices did not pass -nbt; log:\n%s", string(rawLog))
+	recs := readPirpcLog(t, logPath)
+	if len(recs) != 3 || !slices.Equal(recs[0].Argv, []string{"--stdio"}) ||
+		!slices.Contains(recs[0].Flags, "-nbt") || !slices.Contains(recs[0].Flags, "--no-session") ||
+		!slices.Contains(recs[0].Env, "PI_CODING_AGENT_DIR="+home) ||
+		recs[1].reqType() != "get_available_models" || recs[2].reqType() != "get_available_thinking_levels" {
+		t.Fatal("expected isolated, tool-free private open followed by the two probe requests")
 	}
 
-	// Context cancellation terminates the probe process tree promptly.
+	// Cancel only once the child is handling the requested probe.
 	t.Setenv(pirpcStandinHangProbeEnv, "1")
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
-	start := time.Now()
-	_, _, err = probePiRPCChoices(ctx, exe, home)
-	if err == nil {
-		t.Fatal("expected error from cancelled hanging probe")
-	}
-	if elapsed := time.Since(start); elapsed > 5*time.Second {
-		t.Fatalf("cancelled probe took too long to terminate: %v", elapsed)
+	result := make(chan error, 1)
+	go func() {
+		_, _, err := probePiRPCChoices(ctx, st, home)
+		result <- err
+	}()
+	wstestutil.Wait(t, "stand-in received hanging probe", func() (bool, string) {
+		_, err := os.Stat(logPath + ".waiting")
+		return err == nil, "waiting for second models request"
+	})
+	cancel()
+	err, _ = wstestutil.WaitSignalOr(t, "cancelled Pi probe exit", nil, result)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled probe: %v", err)
 	}
 }
 
@@ -1287,20 +1336,9 @@ func TestPiRPCReattachLeadStateReplayDedupAndWorkerRecovery(t *testing.T) {
 
 	// 2. End-to-end lead wrapped-ring reattach preserves Harness, BackgroundTasks=-1, and /compact,
 	//    and avoids Source collision on the next turn.
-	sharedMgr := wspiruntime.NewManager(wspiruntime.Options{CacheRoot: t.TempDir()})
-	h := newLeadHarness(t)
-	h.opts.PiRuntime = sharedMgr
+	h, holders := newPiRPCFixture(t, nil)
 	got := &reports{}
-	h.opts.Report = got.add
-	piReg := BuiltinBackendRegistrations()[BackendPiRPC]
-	piReg.Backend = PiRPCBackend{Runtime: sharedMgr, Command: fakeHarness("pi")}
-	piReg.WorkerCapable = true
-	piReg.WorkerProfile = AgentWorkerProfile(BackendPiRPC)
-	piReg.WorkerHTTPMCP = true
-	h.opts.Backends[BackendPiRPC] = piReg
-	h.opts.WSMCP = func(root string) (MCPCommand, error) {
-		return MCPCommand{Command: "ws-mcp", Env: map[string]string{"WS_MCP_PROJECT_ROOT": root}}, nil
-	}
+	h.opts.ChildMail = h.recordChildMail(got)
 	if _, err := wsconfig.SetGlobalAgentsTierForHarness(h.opts.Config, "small", "", "openai/gpt-5", BackendPiRPC, "low"); err != nil {
 		t.Fatal(err)
 	}
@@ -1338,6 +1376,7 @@ func TestPiRPCReattachLeadStateReplayDedupAndWorkerRecovery(t *testing.T) {
 
 			switch req.Type {
 			case "get_state":
+				managed := holders.managedCompaction(id)
 				streaming := false
 				sid := "pi-lead-reattach"
 				if isWorkerHolder {
@@ -1346,7 +1385,7 @@ func TestPiRPCReattachLeadStateReplayDedupAndWorkerRecovery(t *testing.T) {
 				}
 				h.holders.out(id, jsonLine(map[string]any{
 					"id": req.ID, "type": "response", "command": "get_state", "success": true,
-					"data": map[string]any{"sessionId": sid, "isStreaming": streaming, "isCompacting": false},
+					"data": map[string]any{"sessionId": sid, "isStreaming": streaming, "isCompacting": false, "wsManagedCompaction": managed, "autoCompactionEnabled": !managed},
 				}))
 			case "get_available_models":
 				h.holders.out(id, `{"id":"`+req.ID+`","type":"response","command":"get_available_models","success":true,"data":{"models":[]}}`)
@@ -1381,12 +1420,12 @@ func TestPiRPCReattachLeadStateReplayDedupAndWorkerRecovery(t *testing.T) {
 		}
 	}
 
-	h.endpoint = "http://127.0.0.1:1"
 	h.start()
 	leadSt := h.lead(BackendPiRPC, LeadOptions{})
 	h.send(leadSt.ID, "hello lead")
 	h.idle(leadSt.ID)
 	leadHolder := h.holder(leadSt.ID)
+	holders.sessionFlags(t, leadHolder, h.record(leadSt.ID))
 
 	// Wrap lead's holder ring so initial get_state and turn 1 records are dropped before restart,
 	// retaining only the final record so replay reports a gap and completes.
@@ -1394,13 +1433,14 @@ func TestPiRPCReattachLeadStateReplayDedupAndWorkerRecovery(t *testing.T) {
 	h.holders.trim(leadHolder, recsBefore-1)
 	h.restart()
 
-	eventually(t, "reattached lead restores bgTasks=-1 and /compact command", func() bool {
+	wstestutil.Wait(t, "reattached lead restores bgTasks=-1 and /compact command", func() (bool, string) {
 		st := h.state(leadSt.ID)
 		if !st.Process || st.Status != StatusIdle || st.BackgroundTasks != -1 {
-			return false
+			return false, fmt.Sprintf("process=%v status=%s bg=%d", st.Process, st.Status, st.BackgroundTasks)
 		}
 		snap := h.snapshot(leadSt.ID)
-		return slices.ContainsFunc(snap.Commands, func(c wslive.SlashCommand) bool { return c.Name == "compact" })
+		hasCompact := slices.ContainsFunc(snap.Commands, func(c wslive.SlashCommand) bool { return c.Name == "compact" })
+		return hasCompact, fmt.Sprintf("commands=%d", len(snap.Commands))
 	})
 
 	// Send another turn after wrapped reattach and verify ring gets a distinct non-colliding Source.
@@ -1410,14 +1450,14 @@ func TestPiRPCReattachLeadStateReplayDedupAndWorkerRecovery(t *testing.T) {
 	h.send(leadSt.ID, "second lead turn")
 	h.idle(leadSt.ID)
 	var replySources []string
-	eventually(t, "2 distinct reply Sources across wrapped reattach", func() bool {
+	wstestutil.Wait(t, "2 distinct reply Sources across wrapped reattach", func() (bool, string) {
 		replySources = replySources[:0]
 		for _, r := range h.ring(leadSt.ID) {
 			if r.Kind == wslive.RingReply {
 				replySources = append(replySources, r.Source)
 			}
 		}
-		return len(replySources) >= 2 && replySources[0] != replySources[1]
+		return len(replySources) >= 2 && replySources[0] != replySources[1], fmt.Sprintf("sources=%v", replySources)
 	})
 
 	// 3. End-to-end worker wrapped-ring reattach with TurnOpen recovers saved reply via get_messages.
@@ -1428,10 +1468,11 @@ func TestPiRPCReattachLeadStateReplayDedupAndWorkerRecovery(t *testing.T) {
 	}
 	workerID := agentID(spawnRes.Address)
 	workerHolder := h.holder(workerID)
-	eventually(t, "pi-rpc worker has open turn", func() bool {
+	wstestutil.Wait(t, "pi-rpc worker has open turn", func() (bool, string) {
 		rec := h.record(workerID)
-		return rec.TurnOpen && rec.HolderSeq > 0
+		return rec.TurnOpen && rec.HolderSeq > 0, fmt.Sprintf("open=%v seq=%d", rec.TurnOpen, rec.HolderSeq)
 	})
+	holders.sessionFlags(t, workerHolder, h.record(workerID))
 	startedAt := h.record(workerID).TurnStartedAt
 	if startedAt == 0 {
 		startedAt = time.Now().UnixMilli()
@@ -1448,18 +1489,21 @@ func TestPiRPCReattachLeadStateReplayDedupAndWorkerRecovery(t *testing.T) {
 	h.holders.trim(workerHolder, h.holders.records(workerHolder)-1)
 	h.restart()
 
-	eventually(t, "pi-rpc worker recovers final answer after wrapped-ring reattach", func() bool {
-		for _, r := range got.list() {
-			if r.Child.ID == workerID {
-				return r.Result.Status == TurnDone && r.Result.Message == "recovered pi-rpc answer"
-			}
-		}
-		return false
+	wstestutil.Wait(t, "pi-rpc worker recovers final answer after wrapped-ring reattach", func() (bool, string) {
+		mails := got.lead()
+		rec := h.record(workerID)
+		return len(mails) == 1 && !rec.TurnOpen, fmt.Sprintf("mails=%+v open=%v", mails, rec.TurnOpen)
 	})
-	for _, r := range got.list() {
-		if r.Child.ID == workerID && strings.Contains(r.Result.Error, "cannot reconcile RPC messages") {
-			t.Fatalf("unexpected recovery failure: %+v", r)
-		}
+	if m := got.lead()[0]; m.recipient != leadParent.ReplyID || m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+workerID || m.env.Content != "recovered pi-rpc answer" || m.hold != nil {
+		t.Fatalf("pi-rpc recovered child mail = %+v", m)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, workerID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "recovered pi-rpc answer" || strings.Contains(res.Error, "cannot reconcile RPC messages") {
+		t.Fatalf("pi-rpc recovered Wait = %+v, err=%v", res, err)
+	}
+	if rec, st := h.record(workerID), h.state(workerID); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone || st.Holding {
+		t.Fatalf("pi-rpc recovered state: open=%v holding=%v", rec.TurnOpen, st.Holding)
 	}
 
 	// 4. Direct unit checks: TurnRunning() aligns with m.inTurn (ignores standalone isCompacting)

@@ -129,6 +129,18 @@ button.chip.chip-auth:focus-visible { outline: 2px solid var(--wb-fail); outline
 .chip.hi-chip.is-unknown { background: var(--wb-muted); color: var(--wb-muted-fg); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-muted-fg) 38%, transparent); }
 .qcbox { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 0 12px 10px; }
 .qcbox[hidden] { display: none; }
+.mmwbox { display: grid; grid-template-columns: minmax(0, 1fr); padding: 0 12px 8px; }
+.mmwbox[hidden] { display: none; }
+.mmwrow { display: flex; align-items: flex-start; gap: 8px; padding: 8px 11px; border-radius: 10px; background: color-mix(in srgb, var(--wb-warn) 11%, var(--wb-card)); box-shadow: inset 3px 0 0 var(--wb-warn), var(--wb-shadow); font-size: 12.5px; line-height: 1.4; min-width: 0; }
+.mmwicon { flex: none; display: inline-flex; align-items: center; padding-top: 2px; color: var(--wb-warn-ink); }
+.mmwicon .i { width: 14px; height: 14px; }
+.mmwbody { display: grid; gap: 2px; min-width: 0; flex: 1 1 auto; }
+.mmwhd { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.mmwtitle { font-weight: 700; color: var(--wb-fg); }
+.mmwmodel { font-family: var(--wb-mono); font-size: 11.5px; padding: 1px 6px; border-radius: 6px; background: color-mix(in srgb, var(--wb-warn) 14%, var(--wb-card)); color: var(--wb-fg); overflow-wrap: anywhere; min-width: 0; }
+.mmwprice { font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: var(--wb-muted); color: var(--wb-muted-fg); white-space: nowrap; }
+.mmwprice.is-unknown { background: color-mix(in srgb, var(--wb-warn) 18%, var(--wb-card)); color: color-mix(in srgb, var(--wb-warn-ink) 86%, var(--wb-fg)); }
+.mmwdesc { font-size: 12px; color: var(--wb-muted-fg); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .qccard { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; padding: 10px 13px; border-radius: 10px; background: var(--wb-card); box-shadow: var(--wb-shadow); font-size: 13px; }
 .qccard-ready { background: color-mix(in srgb, var(--wb-fail) 8%, var(--wb-card)); }
 .qccard-scheduled { background: color-mix(in srgb, var(--wb-primary) 10%, var(--wb-card)); }
@@ -404,14 +416,14 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
 
 @container rail-s1 (max-width: 186px) {
   @media (hover: hover) {
-    .rail .rs:hover :is(.sbn, .ebn, .ubn) { display: none; }
+    .rail .rs:hover :is(.sbn, .ebn, .ubn, .cbn) { display: none; }
   }
-  :root:not([data-rail-ptr]) .rail .rs:focus-within :is(.sbn, .ebn, .ubn),
-  .rail .rs.d-holding :is(.sbn, .ebn, .ubn),
-  .rail .rs.d-rfocus :is(.sbn, .ebn, .ubn) { display: none; }
+  :root:not([data-rail-ptr]) .rail .rs:focus-within :is(.sbn, .ebn, .ubn, .cbn),
+  .rail .rs.d-holding :is(.sbn, .ebn, .ubn, .cbn),
+  .rail .rs.d-rfocus :is(.sbn, .ebn, .ubn, .cbn) { display: none; }
 }
 
-.rail :is(.sbn, .ebn, .qbn, .ubn) {
+.rail :is(.sbn, .ebn, .qbn, .ubn, .cbn) {
   position: relative;
   flex: none;
   display: inline-flex;
@@ -426,9 +438,9 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
   padding: 1px 6px 0 0;
   cursor: default;
 }
-.rail :is(.sbn, .ebn, .qbn, .ubn)[data-digits="2"] { padding-right: 10px; }
-.rail :is(.sbn, .ebn, .qbn, .ubn)[data-digits="3"] { padding-right: 14px; }
-.rail :is(.sbn, .ebn, .qbn, .ubn) .i {
+.rail :is(.sbn, .ebn, .qbn, .ubn, .cbn)[data-digits="2"] { padding-right: 10px; }
+.rail :is(.sbn, .ebn, .qbn, .ubn, .cbn)[data-digits="3"] { padding-right: 14px; }
+.rail :is(.sbn, .ebn, .qbn, .ubn, .cbn) .i {
   display: block;
   flex: none;
   width: 13px;
@@ -437,7 +449,7 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
   overflow: visible;
   color: var(--sbn-accent);
 }
-.rail :is(.sbn, .ebn, .qbn, .ubn) :is(.d-sbn-sub, .d-ebn-sub, .d-qbn-sub, .d-ubn-sub) {
+.rail :is(.sbn, .ebn, .qbn, .ubn, .cbn) :is(.d-sbn-sub, .d-ebn-sub, .d-qbn-sub, .d-ubn-sub, .d-cbn-sub) {
   position: absolute;
   right: 0;
   bottom: 0;
@@ -514,6 +526,13 @@ button.bgbadge:focus-visible { outline: 1.5px solid var(--wb-primary); outline-o
 .rail .ubn .i { width: 14.5px; height: 14.5px; color: var(--ubn-accent); fill: currentColor; stroke: none; filter: drop-shadow(0 0 2px var(--ubn-glow)); }
 .rail .wt-rollup-ubn { display: inline-flex; align-items: center; gap: 1.5px; font-size: 10.5px; font-weight: 750; font-variant-numeric: tabular-nums; color: var(--wb-fg); }
 .rail .wthd .wt-rollup-ubn .i { width: 11.5px; height: 11.5px; color: var(--ubn-accent); fill: currentColor; stroke: none; filter: drop-shadow(0 0 1.5px var(--ubn-glow)); }
+
+/* Scheduled prompt (cron/timer) badges use the green stroke clock glyph; count == 1 omits subscript padding. */
+.rail { --cbn-accent: var(--ubn-accent); --cbn-glow: var(--ubn-glow); }
+.rail .cbn:not([data-digits]) { padding-right: 0; }
+.rail .cbn .i { color: var(--cbn-accent); fill: none; stroke: currentColor; filter: drop-shadow(0 0 2px var(--cbn-glow)); }
+.rail .wt-rollup-cbn { display: inline-flex; align-items: center; gap: 1.5px; font-size: 10.5px; font-weight: 750; font-variant-numeric: tabular-nums; color: var(--wb-fg); }
+.rail .wthd .wt-rollup-cbn .i { width: 11px; height: 11px; color: var(--cbn-accent); fill: none; stroke: currentColor; filter: drop-shadow(0 0 1.5px var(--cbn-glow)); }
 
 /* Open asks retain the shared counter geometry and a distinct warm ink. */
 .rail { --rail-ask: #f58634; --rail-ask-glow: rgb(245 134 52 / .25); }

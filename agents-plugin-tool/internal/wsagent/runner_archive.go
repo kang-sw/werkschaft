@@ -42,8 +42,8 @@ func recordArchiveFacts(rec Record) wsdashboard.ArchiveRuntimeFacts {
 		Known: true, Closed: rec.ClosedAt != "", Retired: rec.ClosedAt != "" || rec.handedOff(),
 		Lead: rec.Lead, CompanionRole: rec.CompanionRole, MiniOwnerReplyID: rec.MiniOwnerReplyID,
 		LastActiveAt: parse(rec.LastActiveAt), CreatedAt: parse(rec.CreatedAt), EndedAt: parse(rec.ClosedAt),
-		UnreadMail: len(rec.Mail), PendingReports: len(rec.PendingReports), TurnOpen: rec.TurnOpen,
-		Busy: rec.HeldTurn != nil || rec.QuotaContinuation != nil || rec.PendingCompaction != nil || rec.DurableTurn != nil || rec.HolderID != "",
+		UnreadMail: len(rec.Mail), TurnOpen: rec.TurnOpen,
+		Busy: rec.QuotaContinuation != nil || rec.PendingCompaction != nil || rec.DurableTurn != nil || rec.HolderID != "",
 	}
 	if f.EndedAt.IsZero() && rec.handedOff() {
 		f.EndedAt = parse(rec.HandedOffAt)
@@ -125,7 +125,7 @@ func (r *Runner) ArchiveDetach(id string) error {
 	if s, found := r.closedIndex[id]; found {
 		f = s.archiveFacts
 	}
-	if f.TurnOpen || f.Busy || (!(f.Closed || f.Retired) && (f.UnreadMail != 0 || f.PendingReports != 0)) {
+	if f.TurnOpen || f.Busy || (!(f.Closed || f.Retired) && f.UnreadMail != 0) {
 		r.mu.Unlock()
 		return wsdashboard.ErrArchiveBusy
 	}
@@ -150,6 +150,9 @@ func (r *Runner) ArchiveDetach(id string) error {
 // AdoptArchived restores exactly one record after a promotion or rollback,
 // using startup's closed/handed-off classification without launching a process.
 func (r *Runner) AdoptArchived(id string) error {
+	if err := r.migrationAdmissionError(id); err != nil {
+		return err
+	}
 	r.archiveAdoptMu.Lock()
 	defer r.archiveAdoptMu.Unlock()
 	r.mu.Lock()
@@ -177,10 +180,16 @@ func (r *Runner) AdoptArchived(id string) error {
 	if err != nil {
 		return fmt.Errorf("adopt archived session %s: %w", id, err)
 	}
+	// A cold row may have bypassed startup reconciliation. Never publish
+	// an incomplete destination as parked or as reopenable history.
+	if rec.CloneIncomplete {
+		r.deferMigrationRecovery(id)
+		return conflict("cannot restore an incomplete session clone")
+	}
 	if r.durableProcess(rec.Backend) {
 		rec = durableHistoryProjection(rec)
 	}
-	if rec.ClosedAt != "" || rec.handedOff() || r.archiveClosedBackend(rec.Backend) {
+	if rec.ClosedAt != "" || rec.handedOff() || rec.RetiredNonRecoverable || r.RetiredByMove(id) || r.archiveClosedBackend(rec.Backend) {
 		r.loadClosed(rec)
 	} else {
 		r.loadParked(rec)
@@ -209,3 +218,53 @@ func (r *Runner) ArchiveRelatedIDs(ids []string) []string {
 }
 
 var _ wsdashboard.SessionArchiveRelations = (*Runner)(nil)
+var _ wsdashboard.SessionArchiveExpirer = (*Runner)(nil)
+
+// ExpireArchived purges durable runner state for a retention-expired archived
+// session after its directory has been quarantined. Refuses with ErrArchiveBusy
+// if the session was revived, has active exec jobs, or still has live descendants.
+func (r *Runner) ExpireArchived(id string) error {
+	if err := r.closeOwnedMini(id); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	if r.convs[id] != nil || r.parked[id] || r.unparking[id] != nil || r.expiring[id] != nil || r.execLive(id) != 0 || r.closing {
+		r.mu.Unlock()
+		return wsdashboard.ErrArchiveBusy
+	}
+	rec, ok, canDrop := r.canDropClosedLocked(id)
+	if !canDrop || (!ok && (r.hasLiveDescendantsLocked(safeStopParent(id, false), nil) || r.hasLiveDescendantsLocked(safeStopParent(id, true), nil))) {
+		r.mu.Unlock()
+		return wsdashboard.ErrArchiveBusy
+	}
+	r.removeClosedLocked(id)
+	delete(r.deadRefusals, id)
+	r.dropParkedLocked(id)
+	if ok {
+		r.unindexChildLocked(rec)
+	}
+	r.mu.Unlock()
+	r.pruneClosedBase()
+	if !ok && r.meta != nil {
+		if ar, found, err := r.meta.Record(context.Background(), id); err == nil && found {
+			if decoded, err := decodeRecord("expired archived record", id, ar.JSON); err == nil {
+				rec = decoded
+				ok = true
+			}
+		}
+	}
+	if !r.CronKnown(id) {
+		r.cronGone(id)
+		if ok && rec.ReplyID != "" {
+			r.removeWebResearchScratchOnPurge(rec)
+			r.deleteDurableRecord(rec)
+		} else if r.durableRecords != nil {
+			r.durableProjections.Delete(id)
+			if err := r.durableRecords.DeleteDurableAgentRecord(context.Background(), id); err != nil {
+				fmt.Fprintf(r.opts.Log, "agent %s: delete durable record: %v\n", id, err)
+			}
+		}
+		r.deleteMetaSession(id)
+	}
+	return nil
+}

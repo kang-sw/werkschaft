@@ -8,7 +8,8 @@ import (
 )
 
 func TestDoBlobs(t *testing.T) {
-	s, key := doTestServer(t)
+	t.Parallel()
+	s, key := newParallelDoTestServer(t)
 	payload := "`" + "${x}\r\n한"
 	for _, code := range []string{"return ws.blob('K');", "return await ws.local.set('blob-test',ws.blob('K'));"} {
 		args := map[string]any{"code": code, "session_key": key, "blobs": map[string]any{"K": payload}}

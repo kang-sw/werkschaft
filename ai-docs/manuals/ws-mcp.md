@@ -534,7 +534,7 @@ and key expiry does not delete active board databases.
   boundary (`daemon-minor-floor`, `/mcp` hello `SameMinor`, launcher
   `DaemonNewerMinor`). `0.55.x` binaries only access `<cache root>/sessions/`
   and `<cache root>/keys/`, never open `sessions.db`, and do not see
-  post-cutover writes (see `ai-docs/manuals/release-compatibility.md` Row 61).
+  post-cutover writes (see `ai-docs/manuals/release-compatibility.md` Row 62).
 
 ### Provider credential store
 
@@ -1484,9 +1484,12 @@ memory-first store: one restore-ring line per send and no `mailbox.json`
 while the daemon runs, with the usual history and reply-id handling. The
 runner watches every spawned child's mailbox (`Options.Mail`, the daemon's
 `LeadMailbox` in `internal/mcp/lead_mail.go`), awake or asleep, and claims
-what arrives. Each claimed message's body opens with a `[relation:
-parent|child|peer]` line, computed at claim time from the `Record.Parent`
-lineage (no Envelope field); system mail carries none. A running turn takes
+what arrives. At claim time, the daemon derives the local sender's relation
+from the `Record.Parent` lineage and prefixes the body with
+`[relation: parent]`, `[relation: child]`, or `[relation: peer]`. Remote
+senders use `[relation: remote]`, `[relation: remote-owner]`, or
+`[relation: remote-room]`. The relation has no `Envelope` field. System mail
+carries no relation header. A running turn takes
 the mail as a steer when the harness's catalog profile does not grade steer
 `unsupported` and the process has a steer handle. A child's steered mail
 is held like a steered report, so its turn's report covers it. Otherwise the mail waits in `Record.Mail` for the
@@ -1746,9 +1749,14 @@ Differences from a support conversation:
   The older FAQ's consumer-plan account-rotation warning is not a prohibition
   on supported ACP wrapping. Automatic companion tier selection still excludes
   agy as a conservative ws policy; explicit companion selection and supervisor
-  checks remain available. Existing 429 quota slot
-  failover is unchanged; 403, auth, suspension and revocation errors are
-  terminal and never trigger slot failover or stall retries.
+  checks remain available. Automatic quota-exhaustion account-slot failover
+  is removed across all harnesses, leaving manual and pending slot switches
+  intact. A 429 or usage-limit notice leaves the current and queued account
+  slot unchanged. A hosted lead schedules a same-slot delayed retry
+  (`agent.quota_continuation`) when enabled except on manual-only pauses, while
+  a failed worker turn sends a single exhaustion report to its parent
+  (`quota_hop`). On agy, 403, auth, suspension, and revocation errors remain
+  terminal and never trigger continuation or stall retries.
   No caller-backend restriction applies to agy spawn tiers, aliases, graph
   routes, bundles, profile-based creation, wakes or holder rejoins. Existing
   spawner stamps remain provenance, not agy admission requirements. The
@@ -1766,6 +1774,31 @@ Differences from a support conversation:
   `--allowedTools mcp__ws` rule, and a launch with no ws-mcp at all is
   refused. Its ws tools are `mcp__ws__*`, not `mcp__plugin_<pkg>_<pkg>__*`,
   so user permission rules written for the plugin names do not match them.
+- **Claude account-slot authentication.** Ordinary implicit default Claude
+  launches (slot-less or inherited default, including ephemeral, summary, and
+  web-research calls) remain CLI-managed so environment-only authentication
+  works without a credential file. Web research inherits the owner or active
+  slot even under explicit harness routing, with no explicit default account
+  request. Warm ephemeral pools separate implicit and explicit Claude defaults
+  so reuse never bypasses preflight. Named Claude slots, pending targets,
+  explicit default selections, explicit default ephemeral requests, and
+  inherited or explicitly routed named-slot web-research calls run credential
+  preflight before switching or launching, without redirecting missing named
+  slots to the default home. For the Claude default slot, the platform Keychain
+  bypass applies only when `platformClaudeKeychain()` is non-nil (macOS) and
+  `<defaultConfigDir>/.credentials.json` is absent (`fs.ErrNotExist`), so
+  Windows and Linux (and macOS when `.credentials.json` exists) validate the
+  disk file directly, while named slots still check `.credentials.json` or
+  their slot-scoped Keychain item. Preflight inspects `claudeAiOauth`
+  (`expiresAt` accepts numeric or quoted epochs normalized to milliseconds and
+  RFC3339Nano strings) and rejects when both `accessToken` and `refreshToken`
+  are empty or when `accessToken` is expired with no `refreshToken`, while a
+  non-empty `refreshToken` (including refresh-only payloads) or an
+  omitted/unknown `expiresAt` remains ready. A failed check rejects a manual
+  Switch Now before mutating the slot, pending target, cursor, or session
+  (including processless direct bindings), while authenticated switches keep
+  Path 2a transcript migration and `--resume` with Path 2b fresh-session
+  fallback after migration or resume failure or post-resume auth rejection.
 - **Codex app-server.** A hosted Codex lead uses one sustained `codex
   app-server` under the existing holder, with thread/start or thread/resume
   and thread.cliVersion as the catalog version. It shadows the installed
@@ -2642,11 +2675,13 @@ that candidate's `daemon-start --below-floor` after stopping the newer
 daemon. Its launcher admits and forwards the flag, and `StartDaemon` lowers
 the floor under the singleton lock before publishing the endpoint.
 
-Session holders: in steady state the dashboard runs **three `ws-mcp-dashboard`
-processes per owner/cache root**: the daemon, one **Core holder** (`kind=core`,
-pipe children, child IDs `gc-`, discovery records under `<dashboard dir>/live/holders-go/`),
-and one **PTY holder** (`kind=pty`, PTY/ConPTY children for `terminal` and
-`pi-login`, child IDs `gp-`, discovery records under `<dashboard dir>/live/holders-go/pty/`).
+Session holders: the steady-state resident `ws-mcp` process budget is **max 3
+per owner/cache root** in same-version steady state: the daemon, one **Core
+holder** (`kind=core`, pipe children, child IDs `gc-`, discovery records under
+`<dashboard dir>/live/holders-go/`), and one **PTY holder** (`kind=pty`,
+PTY/ConPTY children for `terminal` and `pi-login`, child IDs `gp-`, discovery
+records under `<dashboard dir>/live/holders-go/pty/`). No additional shard
+holder processes are part of the budget.
 Both Go holder kinds outlive daemon restarts and replacements (`internal/wsholdergo`,
 `internal/holderhub`) so live sessions survive while their holder and child stay
 alive (Windows holders marked not restart-safe have no such guarantee).
@@ -2659,6 +2694,34 @@ still discover, adopt, stop and retire generations left in
 `<dashboard dir>/holders-go[/pty]`; they never start a generation there, and a
 missing directory is an empty census. Rollback effects are listed under owner
 exception `(3794)=b` in `release-compatibility.md`.
+
+- **Closed conditional exception list:** Beyond the three steady-state
+  residents, only these processes are permitted, and any change requires owner
+  approval under `performance.md` Rule 8:
+  - **Remote host lock workers** (`lock-remote-*`): subcommand dispatch at
+    `cmd/ws-mcp/main.go:32-39`, with remote spawn sites such as
+    `lock_remote_tunnel.go:411-418`, `lock_remote_telemetry_stream.go:91-92`,
+    `lock_remote_prune_worker.go:61`, and `lock_remote_worker.go:257`. These run
+    on remote hosts, not as local steady-state residents.
+  - **Hash-mismatch or non-pipe native lock fallback**
+    (`cmd/ws-mcp/holder_lock.go:109-119`): `holderLockStarter` uses
+    `wsholdergo.NativeStarter()` only when the lock child spec is non-pipe, is
+    not a `lock` argv, or the executable hash mismatches the Core holder.
+  - **Direct CLI `serve --stdio` bridge** (`cmd/ws-mcp/main.go:54-55`;
+    Process Model launcher flow above).
+- **Scope and non-resident helpers:** the cap covers same-version steady state;
+  the other-hash holder generation drain above is documented transience, not a
+  steady-state spawn exception. One-shot non-resident utilities such as
+  `wssplash` (`startup-splash`, `cmd/ws-mcp/main.go:52-53`,
+  `dashboard.go:380-383`, `internal/wssplash/launcher.go:55-63`) do not count.
+  Legacy Python holders (`internal/wsholder/manager_launch.go:37-49`) are
+  drain-only and never newly launched; `lock-supervisor`
+  (`cmd/ws-mcp/main.go:44-49`) is dispatch-only compatibility with no
+  non-test production spawn caller. Current standalone `kind=shard` holders
+  (`holder.go:148-155`, `holderhub/shards.go:420-431`,
+  `wsholdergo/discovery.go:193-211`) are transitional pending
+  `261217-epic-consolidate-adapter-shards-into-core-holder`, which retires them
+  and adds static and runtime guard tests for the <=3 steady-state budget.
 
 - **Holder generations (`internal/holderhub`, `internal/wsholdergo`):** Each
   holder kind is selected by the daemon's captured executable content hash
@@ -2829,8 +2892,19 @@ Finding and starting the daemon (`DaemonLink` in the launcher):
    spawn (preserving `WS_DAEMON_BREAKAWAY_DENIED=5` retry). Both Python
    (`ws-mcp-launcher.py`) and Electron (`daemon-starter.cjs`) start the child
    detached/new-session, read the identity and outcome lines, close caller pipe
-   ends, and do not wait for the serving daemon to exit. Core/PTY holder
-   launches bind identity the same way via `WS_HOLDER_GO_IDENTITY_LINE=1` and
+   ends, and do not wait for the serving daemon to exit. When the caller sets
+   `WS_MCP_DAEMON_START_PROGRESS=1`, optional
+   `{"startup_progress":{"stage":<name>,"seq":<n>,"total":7}}` lines may appear
+   between the identity line and the terminal outcome line (stages in order:
+   `lock`, `metadata`, `subsystems`, `agents`, `server`, `index`, `ready`;
+   defined in `internal/wssplash/event.go`). Callers must skip lines carrying
+   `startup_progress` and treat only the JSON outcome line as terminal;
+   progress writes never block startup. On Windows, without
+   `WS_MCP_DAEMON_NO_SPLASH` (or desktop callers, CI, or SSH), a cold start
+   slower than the 250ms grace delay may show the internal
+   `ws-mcp startup-splash` helper subcommand window (`internal/wssplash`),
+   which is not a user-facing command. Core/PTY holder launches bind identity
+   the same way via `WS_HOLDER_GO_IDENTITY_LINE=1` and
    `WS_HOLDER_GO_EXPECTED_HASH`.
    A starter the dashboard does not apply to (no dashboard manifest, or
    `WS_MCP_NO_DASHBOARD=1`) does not decide the LAN mode, the same rule as
@@ -3109,6 +3183,8 @@ Current launcher inputs:
 | `WS_MCP_DAEMON_START_SERVE` | Internal opt-in (`1`): consumed and unset by `daemon-start`; when running from the target image (Windows canonical, macOS stable, Linux own exe) and allowed by job-lifetime rules, `daemon-start` wins arbitration and serves as the daemon in-process instead of spawning a second process. |
 | `WS_MCP_LAUNCHER_START_LOCK_HELD` | Internal starter-lock marker (`1`): consumed and unset by `daemon-start`; marks a caller (Python launcher or `scripts/dev.py`) that holds `launcher-start.lock` until reading the outcome and confirming health, so Go does not re-acquire it. |
 | `WS_MCP_DAEMON_JOB_LIFETIME` | Internal/test Windows job-containment opt-in (`1`): explicitly permits daemon breakaway fallback / in-process serving inside an existing Windows Job object; unset or `0` preserves breakaway enforcement (`WS_DAEMON_BREAKAWAY_DENIED=5` retry). |
+| `WS_MCP_DAEMON_NO_SPLASH` | `1` or `true` (case-insensitive, trimmed) disables the standalone Windows `startup-splash` helper (`wssplash.EnvNoSplash`). `daemon-start --desktop-start` / `--require-independent-lifetime` sets it in its own environment (`cmd/ws-mcp/proxy.go`), so in-process serving and any detached successor/daemon descendants inherit it; `scripts/dev.py` sets it for dev daemons; tests launching `ws-mcp dashboard` on Windows set it so no real splash window appears. |
+| `WS_MCP_DAEMON_START_PROGRESS` | Internal opt-in (`1`): consumed and unset by `daemon-start` (`consumeDaemonStartProgressEnvironment()` in `cmd/ws-mcp/daemon_start_serve.go`); the winner emits non-blocking `{"startup_progress":{"stage":...,"seq":...,"total":...}}` JSON lines on stdout ahead of the terminal outcome line. Set by `desktop/electron/daemon-launch.cjs` alongside `--desktop-start`. Its presence also suppresses the standalone splash (the desktop renders progress itself). Older runtimes ignore it (T0). |
 | `WS_HOLDER_GO_IDENTITY_LINE` | Internal holder bootstrap opt-in (`1`): instructs `ws-mcp holder serve` to emit `WS_EXECUTABLE_IDENTITY <sha256>` before printing its JSON discovery record (scrubbed before child launch). |
 | `WS_HOLDER_GO_EXPECTED_HASH` | Internal holder bootstrap expectation (`<sha256>`): verified by `ws-mcp holder serve` against `os.Executable()` during identity binding and scrubbed before child launch. |
 | `WS_MCP_BOOTSTRAP_BINARY` | Copy a prebuilt local binary into the runtime directory. |
@@ -3251,13 +3327,14 @@ long jobs, and `run_desktop_tests=true` on manual dispatch to force
 
 From `agents-plugin-tool`, `bash scripts/ci-test-shard.sh lite all` runs
 the default group with `-tags=browser -short`. Bare selectors add
-`-tags=heavy,browser`. The heavy matrix partitions the default group per OS: Ubuntu runs `mcp+wsagent+rest` as
-one joined `go test` invocation, whole `ws-mcp`, and `wsdashboard` 2-way;
-Windows runs `mcp` 6-way, `wsdashboard` 6-way, `wsagent` 4-way, and `ws-mcp` and
-`rest` 2-way. A joined selector (`A+B...` of the whole selectors `mcp`,
-`wsdashboard`, `ws-mcp`, `wsagent`, `rest`) runs their packages in one
-`go test` invocation. Run `long` separately when requested. `verify` checks
-full and lite partition coverage.
+`-tags=heavy,browser`. The heavy matrix covers the default group once per OS.
+Ubuntu runs `mcp`, `wsagent`, `rest`, and `ws-mcp` in separate jobs and splits
+`wsdashboard` into three shards. Windows splits `mcp` and `wsdashboard` into six
+shards each, `wsagent` into four, and `ws-mcp` and `rest` into two each.
+A joined selector
+(`A+B...` of the whole selectors `mcp`, `wsdashboard`, `ws-mcp`, `wsagent`,
+`rest`) runs their packages in one `go test` invocation. Run `long` separately
+when requested. `verify` checks full and lite partition coverage.
 
 Workflow `.github/workflows/ws-mcp-release.yml` requires a CI run on the
 tagged commit whose `ws-mcp CI verdict` job succeeded and whose every job
@@ -3452,11 +3529,14 @@ Hosted `exec.locked` runs and `lock probe` run inside the Core holder (`cmd/ws-m
 - **Fetch destination:** `fetch_dest: "."` and `"./"` normalize to the empty worktree-root prefix; both still require `profile` and `fetch_paths`.
 - **Working directory:** Relative `cwd` resolves from the session root. For remote locked runs, it maps into the synced remote workspace and must stay inside the session root (`remote cwd must be inside session root`). Unlocked remote probes (`exec.shell`/`exec.run` with `profile`) use the existing remote workspace without syncing or creating it; if that workspace is missing, an omitted `cwd` falls back to the remote root, while a supplied subdirectory `cwd` errors.
 - **Timing & output bounds:** `eta` is a Go duration string (e.g., `"15m"`, `"1h30m"`); `timeout_sec` is an integer `0..604800` (`0` disables); `max_bytes` is an integer inline preview limit (default `4096`, max `65536` — schema is `"integer"`, runtime conversion stays tolerant like `exec.shell`/`exec.run`, while `ws/do` static preflight rejects fractional values).
+- **Reason:** optional `reason` string (T0 additive; callers should always pass a brief explanation of why the lock is needed). Precedence: normalized explicit `reason` > normalized `toolCallReason(ctx)` fallback (`summary`, `toolSummary`, `tool_summary`). `normalizeLockedReason` strips invalid UTF-8, collapses whitespace, control, and Unicode `Cf` format runes to single spaces, and truncates to at most 512 valid UTF-8 bytes. Persisted as additive schema-1 `call_reason` columns on `exec_jobs` and `lock_history`, and projected to the dashboard Locks view as `call_reason` (distinct from lock outcome/guard `reason`).
 - **Scheduling:** `exclusive` (boolean), `priority` (`"normal"` default | `"user"`), `job_breakaway` (boolean, Windows-only).
+  - **Normal exclusive yield (`internal/wslock/owner_queue.go`):** When all live waiters advertise yield support on their v1 lease, normal `exclusive: true` waiters yield to eligible non-exclusive work. They add no demand, owner-round, or segment boundary to non-exclusive ranking, and admit only with zero holders, no earlier exclusive or legacy waiter, and no non-exclusive waiter able to advance before the next full barrier (`priority: "user"` exclusive or legacy waiter). Continuous non-exclusive traffic can therefore postpone a normal exclusive indefinitely.
+  - **Mixed-queue fallback & preserved invariants:** If any live waiter omits or reports false for the yield bit, the scan falls back to full-barrier ordering for the whole queue until every waiter supports yield. Held records always retain physical exclusion, and `priority: "user"` with `exclusive: true` (as well as legacy waiters) keeps full drain-barrier semantics even on priority-band overflow. `timeout_sec` still counts only post-admission execution time, never queue wait time.
 
-**Reply contract** (`formatHostedLock` in `agents-plugin-tool/internal/mcp/server_exec_locked.go`):
+**Reply contract** (`formatHostedLock` in `agents-plugin-tool/internal/mcp/server_exec_locked.go`, metadata, list, and launch hint in `agents-plugin-tool/internal/mcp/server_exec_hosted.go`):
 
-`exec.locked` returns plain text with the same base lines as `exec.shell`/`exec.run`, plus these lock lines in order (emitted only for locked jobs; unlocked `exec.shell`/`exec.run` replies are byte-identical with no lock lines):
+`exec.locked` returns plain text with the same base lines as `exec.shell`/`exec.run` (with `holder_pid` and optional `payload_pid` replacing `pid`), plus these lock lines in order (emitted only for locked jobs, while unlocked `exec.shell`/`exec.run` replies remain byte-identical with plain `pid` when known, no lock lines, and no PID lines in `exec.list`):
 
 1. `lock_state: <state>` (`queued` | `syncing` | `running` | `fetching` | `done` | `stopped`)
 2. `queue_position: <n>` (only when `lock_state` is `queued`)
@@ -3469,6 +3549,20 @@ Hosted `exec.locked` runs and `lock probe` run inside the Core holder (`cmd/ws-m
 9. `timeout_sec: <n>` (only when `> 0`)
 10. Ended jobs only: `lock_outcome: <outcome>`, `fetch_status: <json>`, and `fetch_error: <err>` (only when the fetch reported an error)
 11. `lock_notice: <notice>` (when non-empty)
+12. `exclusive_wait: <advice>` (T0 additive, launch reply only when `lock_state` is `queued`, `exclusive` is true, and `priority` is `"normal"` across immediate `async: true` or 30s sync-to-async conversion). It reports cached same-profile and effective-lane counts (`non-exclusive active=<n|unknown>, non-exclusive queued=<n|unknown>, exclusive ahead=<n|unknown>`) excluding self without blocking launch on a remote refresh, and advises `ws/exec.stop` plus a non-exclusive rerun. Counts include work beyond barriers and do not predict admission, and the line is omitted from `exec.tail`, `exec.stop`, `exec.list`, `priority: "user"`, admitted, and terminal replies.
+13. `hint: pass reason with a brief explanation of why this job needs the lock.` (launch reply only, when resolved `CallReason` is empty). It never replaces `lock_outcome`, `lock_notice`, or `exclusive_wait`, and is omitted from `exec.tail`, `exec.stop`, `exec.list`, and unlocked `exec.shell`/`exec.run` replies.
+
+While a hosted normal `exclusive: true` job remains queued, `Hosted` (`internal/execjob/hosted_exclusive_wait.go`) sends a steered system notice at 30-minute multiples (`30m`, `60m`, ...). It measures wait time from `CachedLockQueue().EnqueuedAt` (matching `LockEnqueuedAt`), falling back to persisted `StartedAt` across restarts, and coalesces missed intervals to the latest due step. Notices require affirmative `ObservedWaiting` evidence for the matching profile and effective lane, ignoring synthetic queued defaults and stale snapshots after refresh errors, and stop on admission or termination (never emitted for `priority: "user"`). Each notice admits under `exec:<id>:exclusive-wait-nudge:<step>` and is stored as `system:exec:<id>:exclusive-wait-nudge:<step>` (`SystemNotice: true` in `internal/wsagent/exec_seams.go`), leaving terminal `exec:` notices and `HostedJobRow.Notice` untouched.
+
+For locked jobs, `exec.locked`, `exec.tail` (including pattern search), and `exec.stop` emit `holder_pid` and optional `payload_pid` after `cwd` replacing `pid`. `exec.list` emits the same `holder_pid` and optional `payload_pid` lines immediately after the lock fields for locked jobs. Both PIDs appear only when known and are omitted when unknown. After a job exits, any reported `holder_pid` and `payload_pid` are historical values retained for inspection.
+
+- `holder_pid: <n>` reports the Core holder PID for in-process `ws-mcp lock` jobs, or the native lock controller PID under the native fallback.
+- `payload_pid: <n>` is optional and appears once local lock admission succeeds for local `run` and remote `mode: "hold"` jobs (reporting the admitted local payload PID on POSIX or Windows, or the admitted local hold PID for remote `hold`).
+- `payload_pid` is omitted while a job is queued, after lock abort (`125`), or on pre-admission launch failures (executable lookup failure `127` or pre-admission start failure `126`).
+- `payload_pid` is omitted for remote `run` and remote `probe` jobs because the payload runs on the remote host.
+- `payload_pid` is omitted under the native `ws-mcp lock` fallback when `ws-mcp lock` runs as a separate native child, leaving `holder_pid` as the native controller PID.
+- On POSIX, once the admission gate opens, a late runtime `exec` failure exits with a nonzero, shell-specific code (for example, macOS can return `1` for a missing interpreter) while `payload_pid` already reports the gate PID.
+- `payload_pid` is persisted in the job store and retained across child exit and daemon restarts, so `exec.tail`, `exec.stop`, and `exec.list` continue to report `holder_pid` and `payload_pid` after exit or restart.
 
 `fetch_error:` is a T0 additive line (older parsers ignore unknown lines), and `lock_notice:` now always preserves the lane-profile/stored notice instead of being overwritten by a fetch error.
 
@@ -3585,9 +3679,13 @@ For CI parity, follow `.github/workflows/ws-mcp-ci.yml`, the required test
 gate consumed by `.github/workflows/ws-mcp-release.yml`. Strip **all**
 inherited `WS_*` variables from hosted sessions; set only
 `WS_TEST_EMBEDDED_PACKAGES=1` and `WS_REQUIRE_FRONTEND_BUILD=1`.
-Leave `WS_PLAYWRIGHT_MODULE` unset unless intentionally opting into Chromium
-browser tests. From the repository root, this portable wrapper prepares inputs
-before asset drift checks and embedded Go tests:
+Leave `WS_PLAYWRIGHT_MODULE` unset unless intentionally overriding the module
+path. `internal/wstestutil/playwright.go` still discovers `playwright` from
+`NODE_PATH` even when `WS_PLAYWRIGHT_MODULE` is unset. Because the wrapper sets
+`CI="1"`, `scripts/ci-test-shard.sh` defaults `WS_ALLOW_PLAYWRIGHT_SKIP` to `1`
+so Node-only hosts skip unavailable Playwright, while explicit broken paths and
+resolved load or launch failures still fail. From the repository root, this
+portable wrapper prepares inputs before asset drift checks and embedded Go tests.
 
 ```bash
 python3 - <<'PY'
@@ -3624,11 +3722,18 @@ equivalence. Compare resolved identities rather than rejecting equivalent
 short and long spellings; retain confinement checks.
 
 
-Level 1 validates routine Go and MCP changes:
+Level 1 validates routine Go and MCP changes. With `CI` unset locally,
+`lite all` (`-tags=browser -short`) fails loud by default when Playwright is
+absent from `WS_PLAYWRIGHT_MODULE` and `NODE_PATH`. Pass
+`WS_ALLOW_PLAYWRIGHT_SKIP=1` on Node-only hosts to skip unavailable Playwright,
+noting that explicit broken paths and resolved load or launch failures still
+fail.
 
 ```bash
 cd agents-plugin-tool
 bash scripts/ci-test-shard.sh lite all
+# Node-only host without Playwright
+# WS_ALLOW_PLAYWRIGHT_SKIP=1 bash scripts/ci-test-shard.sh lite all
 # Only when explicitly requested:
 # bash scripts/ci-test-shard.sh long
 scripts/smoke-ws-mcp.sh ..
@@ -3691,3 +3796,18 @@ When editing `agents-plugin-tool/internal/mcp/toolsot/*.d.ts`, catalog rendering
   which reloads the manual primitives and restores the agenda/todo Session State.
   Do not call `ws.ferrule` to "re-enter" — it is non-idempotent and mints a new key,
   orphaning the prior state.
+
+### Debugging Live Dashboard APIs with an Owner-Provided Login URL
+
+Daemon state and cache directories (`<cache-root>/dashboard/`, `<cache-root>/sessions/`, etc.) are intentionally protected from `ws/agent.grant` and direct subagent file reads. When the owner explicitly shares a localhost dashboard `?login=<token>` URL during live debugging (for example, `http://127.0.0.1:<port>/s/<reply-id>?login=<token>`), inspect live daemon state through the authenticated dashboard HTTP API instead of attempting cache grants:
+
+1. **Delegate via `ops-runner:small`** (`authority: "workdir-write"`).
+2. **Authenticate with a temporary cookie jar and remove it in the same command:**
+   ```bash
+   ck=$(mktemp /tmp/ws-dash-ck.XXXXXX)
+   trap 'rm -f "$ck"' EXIT
+   curl -sS -c "$ck" -L -o /dev/null '<owner-provided-login-url>'
+   curl -sS -b "$ck" 'http://127.0.0.1:<port>/api/ephemeral/calls'
+   ```
+   (Common read-only debug endpoints include `/api/ephemeral/calls`, `/api/ephemeral/calls/<id>`, `/health`, and other dashboard JSON routes defined under `agents-plugin-tool/internal/wsdashboard/`.)
+3. **Strict token hygiene:** Never echo, log, commit, or paste the `?login=<token>` query value or session cookie bytes into chat, whiteboard entries, tickets, or repository files. Always clean up the cookie jar via `trap` in the same shell invocation.

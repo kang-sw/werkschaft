@@ -86,7 +86,7 @@ func queryLimit(n int) int {
 
 func (s *Store) Workspaces(ctx context.Context, pluginID string) ([]Workspace, error) {
 	var result []Workspace
-	err := s.cache.WithReadTx(ctx, func(tx *sql.Tx) error {
+	err := s.cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		var err error
 		result, err = readRows[Workspace](ctx, tx, `SELECT r.* FROM chat_workspaces r WHERE r.plugin_id=? AND r.tombstone=0 ORDER BY r.display_name,r.workspace_ext_id`, pluginID)
 		return err
@@ -105,7 +105,7 @@ func (s *Store) Conversations(ctx context.Context, q ConversationQuery) ([]Conve
 	}
 	query := `SELECT r.*,COALESCE(m.plain_fallback,'') AS preview_plain,COALESCE(m.text_md,'') AS preview_md,COALESCE(m.ts_ms,0) AS last_message_ts_ms,COALESCE(u.display_name,'') AS last_message_sender_name,COALESCE(p.agent_read_opt_in,0) AS agent_read_opt_in,COALESCE(p.allow_approval_mode,0) AS allow_approval_mode,COALESCE(p.local_last_read_ext_msg_id,'') AS local_last_read_ext_msg_id,COALESCE(p.local_last_read_ts_ms,0) AS local_last_read_ts_ms,COALESCE(p.pinned_local,0) AS pinned_local FROM chat_conversations r LEFT JOIN chat_conversation_host_prefs p ON p.plugin_id=r.plugin_id AND p.workspace_ext_id=r.workspace_ext_id AND p.conversation_ext_id=r.conversation_ext_id LEFT JOIN chat_messages m ON m.rowid=(SELECT latest.rowid FROM chat_messages latest WHERE latest.plugin_id=r.plugin_id AND latest.workspace_ext_id=r.workspace_ext_id AND latest.conversation_ext_id=r.conversation_ext_id AND latest.tombstone=0 AND latest.deleted_at_ms=0 AND (latest.thread_root_id='' OR latest.thread_broadcast=1) ORDER BY latest.sort_key DESC,latest.ext_msg_id DESC LIMIT 1) LEFT JOIN chat_users u ON u.plugin_id=m.plugin_id AND u.workspace_ext_id=m.workspace_ext_id AND u.ext_user_id=m.sender_ext_id AND u.tombstone=0 WHERE ` + where + ` ORDER BY pinned_local DESC,r.is_pinned DESC,r.last_activity_ts_ms DESC,r.conversation_ext_id`
 	var result []Conversation
-	err := s.cache.WithReadTx(ctx, func(tx *sql.Tx) error {
+	err := s.cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		var err error
 		rows, err := readRows[struct {
 			Conversation
@@ -162,7 +162,7 @@ func (s *Store) Messages(ctx context.Context, q MessageQuery) (MessagePage, erro
 	}
 	limit := queryLimit(q.Limit)
 	args = append(args, limit+1)
-	err := s.cache.WithReadTx(ctx, func(tx *sql.Tx) error {
+	err := s.cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		result = MessagePage{Messages: []Message{}}
 		messages, err := readRows[Message](ctx, tx, "SELECT r.*,COALESCE(u.display_name,'') AS sender_display_name,COALESCE(u.avatar_blob_id,'') AS sender_avatar_blob_id,COALESCE(u.is_self,0) AS sender_is_self FROM chat_messages r LEFT JOIN chat_users u ON u.plugin_id=r.plugin_id AND u.workspace_ext_id=r.workspace_ext_id AND u.ext_user_id=r.sender_ext_id AND u.tombstone=0 WHERE "+where+" ORDER BY r.sort_key"+order+",r.ext_msg_id"+order+" LIMIT ?", args...)
 		if err != nil {
@@ -197,7 +197,7 @@ func (s *Store) CommittedMessage(ctx context.Context, plugin, workspace, convers
 }
 func (s *Store) findMessage(ctx context.Context, plugin, workspace, conversation, field, value string) (Message, bool, error) {
 	var result []Message
-	err := s.cache.WithReadTx(ctx, func(tx *sql.Tx) error {
+	err := s.cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		condition := ""
 		if field == "client_msg_id" {
 			condition = " AND r.delivery_state='committed'"
@@ -213,7 +213,11 @@ func (s *Store) findMessage(ctx context.Context, plugin, workspace, conversation
 }
 func (s *Store) Users(ctx context.Context, q UserQuery) ([]User, error) {
 	var result []User
-	err := s.cache.WithReadTx(ctx, func(tx *sql.Tx) error { var err error; result, err = usersTx(ctx, tx, q); return err })
+	err := s.cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		var err error
+		result, err = usersTx(ctx, tx, q)
+		return err
+	})
 	return result, err
 }
 func usersTx(ctx context.Context, tx *sql.Tx, q UserQuery) ([]User, error) {
@@ -256,7 +260,7 @@ func usersTx(ctx context.Context, tx *sql.Tx, q UserQuery) ([]User, error) {
 }
 func (s *Store) OrgTree(ctx context.Context, pluginID, workspaceID string, native bool) (OrgTreeView, error) {
 	view := OrgTreeView{Nodes: []OrgNode{}, Users: []User{}, FallbackMode: "native"}
-	err := s.cache.WithReadTx(ctx, func(tx *sql.Tx) error {
+	err := s.cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		var err error
 		view.Nodes = []OrgNode{}
 		view.Users, err = usersTx(ctx, tx, UserQuery{PluginID: pluginID, WorkspaceID: workspaceID})
@@ -324,7 +328,7 @@ func (s *Store) Search(ctx context.Context, q SearchQuery) (SearchPage, error) {
 	query += " ORDER BY r.sort_key DESC,r.ext_msg_id DESC,r.plugin_id DESC,r.workspace_ext_id DESC,r.conversation_ext_id DESC LIMIT ?"
 	limit := queryLimit(q.Limit)
 	args = append(args, limit+1)
-	err := s.cache.WithReadTx(ctx, func(tx *sql.Tx) error {
+	err := s.cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		page.Hits = []SearchHit{}
 		page.NextCursor = ""
 		messages, err := readRows[Message](ctx, tx, query, args...)

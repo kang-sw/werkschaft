@@ -1,13 +1,28 @@
-// Pure frontend logic for file-backed large text attachments (<textfile>):
-// byte-framed parsing/stripping, filename cleaning, line counting, safe UTF-8
-// prefix decoding at arbitrary byte boundaries, and send-cap overflow promotion.
+// Byte-framed parsing and stripping for inline text and file attachments,
+// text previews and send-cap overflow promotion.
+import {
+  FILE_BLOCK_RESERVE as TEXTFILE_BLOCK_RESERVE,
+  FILE_NAME_MAX_BYTES as TEXTFILE_NAME_MAX_BYTES,
+  isSessionBinFile,
+  tryParseBinFileAt,
+  type ParsedBinFile,
+} from "./lib/binfile.ts";
+
+export {
+  FILE_MAX_BYTES as TEXTFILE_MAX_BYTES,
+  classifyDroppedFile,
+  isAbsoluteFilePath,
+  isValidBinaryAttachmentName,
+  skipBinFile,
+  type DroppedFile,
+  type ParsedBinFile,
+} from "./lib/binfile.ts";
+export { renumberDraftMarkers } from "./lib/draft-markers.ts";
+export { TEXTFILE_BLOCK_RESERVE, TEXTFILE_NAME_MAX_BYTES };
 
 export const TEXTFILE_INLINE_CAP_BYTES = 64 * 1024;
-export const TEXTFILE_MAX_BYTES = 10 * 1024 * 1024;
-export const TEXTFILE_BLOCK_RESERVE = 4096;
 export const TEXTFILE_PREVIEW_SLICE_BYTES = 64 * 1024;
 export const TEXTFILE_MAX_ATTACHMENTS = 8;
-export const TEXTFILE_NAME_MAX_BYTES = 120;
 
 const TEXT_ATTACHMENT_NAME_RE = /^[0-9a-f]{16}-[1-9][0-9]?\.txt$/;
 const TEXTREF_HEADER_RE = /^<textref id="#([1-9][0-9]{0,5})" bytes="(0|[1-9][0-9]{0,8})">$/;
@@ -40,6 +55,7 @@ export interface TextBlockPart {
   text?: string;
   ref?: ParsedTextRef;
   file?: ParsedTextFile;
+  bin?: ParsedBinFile;
 }
 
 export interface InlineTextCandidate {
@@ -52,6 +68,7 @@ export interface SendTextBudgetInput {
   mentions?: readonly string[];
   closeReasons?: readonly string[];
   inlineRefs: readonly InlineTextCandidate[];
+  /** File-backed text plus binary uploads and refs. Local path mentions count as prose. */
   existingFileCount: number;
   imageCount: number;
   maxBytes?: number;
@@ -208,6 +225,7 @@ function matchBytesAt(haystack: Uint8Array, at: number, needle: Uint8Array): boo
   return true;
 }
 
+const OPEN_BINFILE = utf8Encoder.encode("<file ");
 const OPEN_TEXTREF = utf8Encoder.encode("<textref ");
 const CLOSE_TEXTREF = utf8Encoder.encode("</textref>");
 const OPEN_TEXTFILE = utf8Encoder.encode("<textfile ");
@@ -290,11 +308,15 @@ function tryParseTextFileAt(
 
 /**
  * Single-pass byte-framed parser matching wsinbox.ParseTextBlocks.
- * Keeps <textref> bodies and <textfile> previews mutually opaque.
+ * Skips whole <textref> bodies and <textfile> previews before looking for more tags.
  */
 export function parseTextBlocks(text: string): TextBlockPart[] {
+  return scanTextBlocks(text);
+}
+
+function scanTextBlocks(text: string, acceptBin?: (bin: ParsedBinFile) => boolean): TextBlockPart[] {
   if (!text) return [];
-  if (!text.includes("<textref ") && !text.includes("<textfile ")) {
+  if (!text.includes("<textref ") && !text.includes("<textfile ") && !text.includes("<file ")) {
     return [{ text }];
   }
   const raw = utf8Encoder.encode(text);
@@ -306,30 +328,30 @@ export function parseTextBlocks(text: string): TextBlockPart[] {
       pos++;
       continue;
     }
+    let parsed: (TextBlockPart & { end: number }) | null = null;
     if (matchBytesAt(raw, pos, OPEN_TEXTREF)) {
-      const parsed = tryParseTextRefAt(raw, pos);
-      if (parsed) {
-        if (pos > plainStart) {
-          parts.push({ text: utf8Decoder.decode(raw.subarray(plainStart, pos)) });
-        }
-        parts.push({ ref: parsed.ref });
-        pos = parsed.end;
-        plainStart = pos;
-        continue;
-      }
+      parsed = tryParseTextRefAt(raw, pos);
     } else if (matchBytesAt(raw, pos, OPEN_TEXTFILE)) {
-      const parsed = tryParseTextFileAt(raw, pos);
-      if (parsed) {
-        if (pos > plainStart) {
-          parts.push({ text: utf8Decoder.decode(raw.subarray(plainStart, pos)) });
-        }
-        parts.push({ file: parsed.file });
+      parsed = tryParseTextFileAt(raw, pos);
+    } else if (matchBytesAt(raw, pos, OPEN_BINFILE)) {
+      parsed = tryParseBinFileAt(raw, pos);
+      if (parsed?.bin && acceptBin && !acceptBin(parsed.bin)) {
+        // Keep the original tag in the plain span, without re-serializing its metadata.
         pos = parsed.end;
-        plainStart = pos;
         continue;
       }
     }
-    pos++;
+    if (!parsed) {
+      pos++;
+      continue;
+    }
+    if (pos > plainStart) {
+      parts.push({ text: utf8Decoder.decode(raw.subarray(plainStart, pos)) });
+    }
+    const { end, ...part } = parsed;
+    parts.push(part);
+    pos = end;
+    plainStart = pos;
   }
   if (plainStart < raw.length) {
     parts.push({ text: utf8Decoder.decode(raw.subarray(plainStart, raw.length)) });
@@ -352,24 +374,26 @@ function formatTextFileRaw(tf: ParsedTextFile): string {
 }
 
 /**
- * Strips valid <textref> and accepted <textfile> blocks from text.
- * By default, acceptFile requires a valid text attachment basename so
- * client-side hydration leaves forged paths literal in the prose.
+ * Strip inline refs, accepted text files and binary files belonging to rid.
+ * Without a session ID, all binary tags stay literal.
  */
 export function stripTextBlocks(
   text: string,
   acceptFile: (tf: ParsedTextFile) => boolean = (tf) => tf.attachmentName !== "",
-): { text: string; refs: ParsedTextRef[]; files: ParsedTextFile[] } {
-  if (!text || (!text.includes("<textref ") && !text.includes("<textfile "))) {
-    return { text, refs: [], files: [] };
-  }
-  const parts = parseTextBlocks(text);
+  rid?: string,
+): { text: string; refs: ParsedTextRef[]; files: ParsedTextFile[]; bins?: ParsedBinFile[] } {
+  const parts = scanTextBlocks(text, (bin) => isSessionBinFile(bin, rid));
   const refs: ParsedTextRef[] = [];
   const files: ParsedTextFile[] = [];
+  const bins: ParsedBinFile[] = [];
   let kept = "";
   for (const part of parts) {
     if (part.ref) {
       refs.push(part.ref);
+      continue;
+    }
+    if (part.bin) {
+      bins.push(part.bin);
       continue;
     }
     if (part.file) {
@@ -387,13 +411,14 @@ export function stripTextBlocks(
     }
     kept += seg;
   }
-  if (refs.length === 0 && files.length === 0) {
+  if (refs.length === 0 && files.length === 0 && bins.length === 0) {
     return { text, refs: [], files: [] };
   }
   return {
     text: kept.replace(/^(?:\r?\n)+|(?:\r?\n)+$/g, ""),
     refs,
     files,
+    ...(bins.length ? { bins } : {}),
   };
 }
 

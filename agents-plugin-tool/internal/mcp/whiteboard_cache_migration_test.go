@@ -172,9 +172,10 @@ func cacheMigrationAssertArchive(t *testing.T, data []byte) {
 }
 
 func TestWhiteboardCacheMigrationEntryPointsPreserveLiveWALLegacy(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"readWhiteboard", "BoardArchive", "LookupMockup", "ReadMockupBundle", "SetBoardHold", "UserCloseBoardTopic"} {
 		t.Run(name, func(t *testing.T) {
-			f := newWhiteboardFixture(t)
+			f := newParallelWhiteboardFixture(t)
 			_, wantBundle := cacheMigrationLegacy(t, f)
 			legacy := legacyWhiteboardBoardDir(f.root, f.replyID())
 			before := cacheMigrationTree(t, legacy)
@@ -258,10 +259,11 @@ func cacheMigrationExpire(t *testing.T, stores *WhiteboardStores, id string) {
 }
 
 func TestWhiteboardCacheMigrationNeverRemigratesExistingCache(t *testing.T) {
+	t.Parallel()
 	for _, reopen := range []string{"held", "idle", "fresh-owner"} {
 		for _, legacyState := range []string{"different", "corrupt-legacy-db", "corrupt-root", "deleted-root"} {
 			t.Run(reopen+"/"+legacyState, func(t *testing.T) {
-				f := newWhiteboardFixture(t)
+				f := newParallelWhiteboardFixture(t)
 				legacy, _ := cacheMigrationLegacy(t, f)
 				stores := f.s.sessions.boards
 				cacheMigrationAssertState(t, cacheMigrationRead(t, stores, f.root, f.replyID()))
@@ -324,7 +326,8 @@ func TestWhiteboardCacheMigrationNeverRemigratesExistingCache(t *testing.T) {
 }
 
 func TestWhiteboardCacheMigrationMissingBoardStaysLazy(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	stores := f.s.sessions.boards
 	beforeExclude := excludeEntries(t, f.root)
 	if record, err := f.s.sessions.readWhiteboard(f.key); err != nil || record.Whiteboard != nil {
@@ -358,9 +361,10 @@ func TestWhiteboardCacheMigrationMissingBoardStaysLazy(t *testing.T) {
 }
 
 func TestWhiteboardCacheMigrationFaultsLeaveRetryableStaging(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []string{"migrate-crash-before-rename", "migrate-before-rename"} {
 		t.Run(stage, func(t *testing.T) {
-			f := newWhiteboardFixture(t)
+			f := newParallelWhiteboardFixture(t)
 			cacheMigrationLegacy(t, f)
 			legacy := legacyWhiteboardBoardDir(f.root, f.replyID())
 			before := cacheMigrationTree(t, legacy)
@@ -408,7 +412,8 @@ func TestWhiteboardCacheMigrationFaultsLeaveRetryableStaging(t *testing.T) {
 }
 
 func TestWhiteboardCacheMigrationLegacySweepBusyDoesNotCreateFreshBoard(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	cacheMigrationLegacy(t, f)
 	stores := f.s.sessions.boards
 	legacy := legacyWhiteboardBoardDir(f.root, f.replyID())
@@ -452,7 +457,8 @@ func TestWhiteboardCacheMigrationLegacySweepBusyDoesNotCreateFreshBoard(t *testi
 }
 
 func TestWhiteboardCacheMigrationPinsLegacyDuringCopy(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	cacheMigrationLegacy(t, f)
 	stores := f.s.sessions.boards
 	legacy := legacyWhiteboardBoardDir(f.root, f.replyID())
@@ -509,7 +515,8 @@ func TestWhiteboardCacheMigrationPinsLegacyDuringCopy(t *testing.T) {
 }
 
 func TestWhiteboardCacheMigrationBackgroundGCBothRootsUsesDaemonCensus(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	stores := f.s.sessions.boards
 	legacyRoot := filepath.Dir(legacyWhiteboardBoardDir(f.root, f.replyID()))
 	roots := []string{stores.boardsRoot(), legacyRoot}
@@ -566,7 +573,8 @@ func TestWhiteboardCacheMigrationBackgroundGCBothRootsUsesDaemonCensus(t *testin
 }
 
 func TestWhiteboardCacheMigrationPreFolderRecordFallback(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	stores := f.s.sessions.boards
 	want := &wswhiteboard.State{Seq: 7, Topics: []wswhiteboard.TopicDoc{{Name: "record", Body: "pre-folder session record"}}}
 	var reads int
@@ -597,7 +605,8 @@ func TestWhiteboardCacheMigrationPreFolderRecordFallback(t *testing.T) {
 }
 
 func TestWhiteboardCacheMigrationUnmigratedFolderStore(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	f.s.sessions.boardRetirement = &whiteboardRetirement{sweep: func(string, func() (map[string]bool, bool)) {}}
 	legacyDir := legacyWhiteboardBoardDir(f.root, f.replyID())
 	folder := wswhiteboard.FolderStore{Dir: legacyDir}
@@ -622,13 +631,14 @@ func TestWhiteboardCacheMigrationUnmigratedFolderStore(t *testing.T) {
 }
 
 func TestWhiteboardCacheMigrationExistingDirectoryNeverFallsBackToLegacy(t *testing.T) {
+	t.Parallel()
 	for _, corrupt := range []bool{false, true} {
 		name := "empty-cache-directory"
 		if corrupt {
 			name = "corrupt-cache-db"
 		}
 		t.Run(name, func(t *testing.T) {
-			f := newWhiteboardFixture(t)
+			f := newParallelWhiteboardFixture(t)
 			cacheMigrationLegacy(t, f)
 			legacyDir := legacyWhiteboardBoardDir(f.root, f.replyID())
 			before := cacheMigrationTree(t, legacyDir)
@@ -666,7 +676,8 @@ func TestWhiteboardCacheMigrationExistingDirectoryNeverFallsBackToLegacy(t *test
 }
 
 func TestWhiteboardCacheMigrationRetiredLegacyCannotResurrect(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	legacy, _ := cacheMigrationLegacy(t, f)
 	if err := legacy.Close(); err != nil {
 		t.Fatal(err)
@@ -703,7 +714,8 @@ func TestWhiteboardCacheMigrationRetiredLegacyCannotResurrect(t *testing.T) {
 }
 
 func TestWhiteboardCacheMigrationRetiredLegacyEmptyCensusCannotResurrect(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	legacy, _ := cacheMigrationLegacy(t, f)
 	if err := legacy.Close(); err != nil {
 		t.Fatal(err)

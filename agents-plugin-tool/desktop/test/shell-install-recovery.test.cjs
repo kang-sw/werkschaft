@@ -14,7 +14,7 @@ function gate() {
 }
 
 // Load the actual recovery entry point without Electron startup or disk state.
-function recovery(updater, runtime) {
+function recovery(updater, runtime, host = null) {
   const file = require.resolve('../electron/main.cjs');
   const requireFromMain = Module.createRequire(file);
   const ctx = {
@@ -24,12 +24,12 @@ function recovery(updater, runtime) {
       if (name === './identity.cjs') return { applyAppIdentity: () => ({}) };
       return requireFromMain(name);
     },
-    testUpdater: updater, testRuntime: runtime,
+    testUpdater: updater, testRuntime: runtime, testHost: host,
   };
   vm.runInNewContext(fs.readFileSync(file, 'utf8') +
     '\nupdater = testUpdater; runtime = testRuntime; updater.waitForConnection = waitForConnection;' +
     "\nupdater.on('install-settled', resumeRecovery);" +
-    '\nglobalThis.testRecover = recover;', ctx, { filename: file });
+    '\nstate.main = testHost; globalThis.testRecover = recover;', ctx, { filename: file });
   return ctx.testRecover;
 }
 
@@ -120,12 +120,16 @@ test('failed install after pre-drain reconnects even before the watcher reports 
   }) });
   updater.stagedBytes = async () => Buffer.alloc(0);
   updater.installPackage = async () => { events.push('install'); throw new Error('cancelled installer'); };
-  recovery(updater, { recover: async () => {
-    assert.equal(updater.installing, false);
-    events.push('recover');
-    reconnected.resolve();
-    return { url: 'http://127.0.0.1:1234/' };
-  } });
+  const pin = { url: 'http://127.0.0.1:1234/', origin: 'http://127.0.0.1:1234' };
+  recovery(updater, {
+    pinned: () => pin,
+    async recover() {
+      assert.equal(updater.installing, false);
+      events.push('recover');
+      reconnected.resolve();
+      return pin;
+    },
+  });
   assert.match(await updater.install({ version: '1.1.0' }, 'page'), /Could not install/);
   await reconnected.promise;
   assert.deepEqual(events, ['shutdown', 'stopped', 'install', 'recover']);
@@ -153,4 +157,49 @@ test('a loss suppressed during staged verification is replayed when verification
   fail.resolve();
   assert.match(await applying, /Could not install/);
   assert.equal(recoveries, 1, 'the one-shot loss needs no subsequent watcher event');
+});
+
+test('deferred renderer reload survives a failed install after draining a stale pin and is discarded on success', async () => {
+  const { FakeWindow, FakeWebContents } = require('./e1-fakes.cjs');
+  const pin = { origin: 'http://127.0.0.1:1234', url: 'http://127.0.0.1:1234/' };
+  for (const fails of [true, false]) {
+    const events = [], draining = gate(), resume = gate();
+    const contents = new FakeWebContents(pin.url + 's/current');
+    contents.reloadIgnoringCache = () => events.push('force');
+    contents.loadURL = async url => events.push(url);
+    const updater = new ShellUpdater({ paths: {}, quit: () => events.push('quit'), discoverDaemon: async () => ({
+      version: '1.0.0', shutdown: async () => events.push('shutdown'),
+      waitStopped: async () => { draining.resolve(); await resume.promise; },
+    }) });
+    updater.stagedBytes = async () => Buffer.alloc(0);
+    updater.installPackage = async () => {
+      events.push('install');
+      if (fails) throw new Error('installer cancelled');
+      return () => {};
+    };
+    const recover = recovery(updater, {
+      pinned: () => pin,
+      async recover() {
+        events.push(updater.installing ? 'premature' : 'recover');
+        return { ...pin, keepDocument: true };
+      },
+    }, { window: new FakeWindow(contents), contents, crashes: [] });
+    const result = updater.install({ version: '1.1.0' }, 'page');
+    await draining.promise;
+    await recover({ reload: true });
+    await recover();
+    assert.deepEqual(events, ['shutdown']);
+    resume.resolve();
+    const message = await result;
+    await updater.waitForConnection();
+    if (fails) {
+      assert.match(message, /Could not install/);
+      assert.deepEqual(events, ['shutdown', 'install', 'recover', 'force']);
+    } else {
+      assert.equal(message, null);
+      assert.deepEqual(events, ['shutdown', 'install', 'quit']);
+    }
+    await recover();
+    assert.equal(events.filter(event => event === 'force').length, fails ? 1 : 0);
+  }
 });

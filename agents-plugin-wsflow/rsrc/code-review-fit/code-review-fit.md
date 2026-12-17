@@ -21,6 +21,7 @@ Assigned partition: **Fit** (general reviewer contract appended below). Review w
 2. Code reuse: duplicate logic, reimplemented abstractions, bypassed helpers or extension points.
 3. Patterns: established local patterns are followed, and new patterns are justified.
 4. Test style: test file naming, fixture organization, and mock style only.
+5. Post-change surface consistency: once a symbol's signature, type, lifecycle, or export changes, check that renamed or updated call sites follow local naming and pattern conventions.
 
 ## Out of scope
 

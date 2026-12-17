@@ -17,6 +17,8 @@ import (
 // defaults are the store's built-in limits, so an instance without the
 // manifest behaves the same.
 func TestShippedAuditKnobsAreGlobalWithStoreDefaults(t *testing.T) {
+	t.Parallel()
+
 	def := wsauditstore.DefaultLimits()
 	want := map[string]int64{
 		wsauditstore.KeySessionCapMiB: def.SessionBytes >> 20,
@@ -50,6 +52,8 @@ func TestShippedAuditKnobsAreGlobalWithStoreDefaults(t *testing.T) {
 // or reset that would break the knob set is refused before it commits, a
 // valid one lands, and a stored breaking set loads clamped with warnings.
 func TestAuditKnobWriteBreakingTheSetIsRefused(t *testing.T) {
+	t.Parallel()
+
 	opts := wsconfig.Options{CacheHome: t.TempDir(), ConfigHome: t.TempDir()}
 	r := wsconfig.NewResolver(opts, nil, nil, nil)
 	global := wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}

@@ -2,6 +2,7 @@ package wsdashboard
 
 import (
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -57,6 +58,9 @@ func (d *Daemon) handleSessionFragment(w http.ResponseWriter, r *http.Request, r
 		http.Error(w, "unknown session", http.StatusNotFound)
 		return
 	}
+	if fragmentCancelled(w, r) {
+		return
+	}
 	if r.URL.Query().Get("regions") == "tree" {
 		d.serveTreeFragment(w, r, replyID)
 		return
@@ -68,6 +72,9 @@ func (d *Daemon) handleSessionFragment(w http.ResponseWriter, r *http.Request, r
 		return
 	case http.StatusNotFound:
 		http.Error(w, "unknown session", status)
+		return
+	}
+	if fragmentCancelled(w, r) {
 		return
 	}
 	timing := requestTiming(r)
@@ -90,9 +97,15 @@ func (d *Daemon) handleSessionFragment(w http.ResponseWriter, r *http.Request, r
 	started := timing.Start()
 	page.regions = frameLazyTree(frameWindowRegions(pr.regions, pr.entries, pr.board, r.URL.Query().Get("anchor")), pr.view)
 	timing.End("window", started, "")
+	if fragmentCancelled(w, r) {
+		return
+	}
 	started = timing.Start()
-	raw, err := sessionFragmentFor(snap, page)
+	raw, err := sessionFragmentForContext(r.Context(), snap, page)
 	timing.End("envelope", started, "")
+	if fragmentCancelled(w, r) {
+		return
+	}
 	if err != nil {
 		fmt.Fprintf(d.log, "dashboard: render fragment %s: %v\n", replyID, err)
 		if writeLiveAssetError(w, r, snap, err, false) {
@@ -105,6 +118,14 @@ func (d *Daemon) handleSessionFragment(w http.ResponseWriter, r *http.Request, r
 	serveNoStoreJSON(w, r, http.StatusOK, raw)
 }
 
+func fragmentCancelled(w http.ResponseWriter, r *http.Request) bool {
+	if r.Context().Err() == nil {
+		return false
+	}
+	http.Error(w, "session temporarily unavailable", http.StatusServiceUnavailable)
+	return true
+}
+
 // serveTreeFragment answers ?regions=tree from the shared render, as
 // handleBoardTopics reads it: no store read while the page's stream is open.
 func (d *Daemon) serveTreeFragment(w http.ResponseWriter, r *http.Request, replyID string) {
@@ -114,10 +135,22 @@ func (d *Daemon) serveTreeFragment(w http.ResponseWriter, r *http.Request, reply
 	lang, _ := requestLang(r)
 	theme := requestTheme(r)
 	timing.End("theme", started, "")
-	src := d.sessionPageSourceWithFor(snap, replyID, lang, theme, false, timing)
-	page := d.cache.acquire(src.key, timing)
-	pr, _ := d.cache.get(page, src, false)
-	d.cache.release(src.key, page)
+	pages := d.fragmentReader(replyID, lang, r.URL.Query().Get("copy") == "archive")
+	pages.timing = timing
+	src := d.sessionPageSourceForReader(snap, nil, replyID, theme, pages)
+	src.requestCtx = r.Context()
+	var pr pageRender
+	if pages.coldID != "" {
+		pr = src.renderUncached()
+	} else {
+		src.fragment = pages.index
+		page := d.cache.acquire(src.key, timing)
+		pr, _ = d.cache.get(page, src, false)
+		d.cache.release(src.key, page)
+	}
+	if fragmentCancelled(w, r) {
+		return
+	}
 	if writeLiveAssetError(w, r, snap, pr.assetErr, false) {
 		return
 	}
@@ -164,7 +197,9 @@ func (d *Daemon) framedPageFor(snap *wsdevassets.Snapshot, r *http.Request, repl
 	cold = cold.coldReader(replyID)
 	uncached := cold.coldID == replyID
 	if uncached {
-		src = d.sessionSwitchReadSource(snap, a, replyID, lang, theme, timing, cold.archiveCopy)
+		pages := d.pagesIn(lang)
+		pages.archiveCopy = cold.archiveCopy
+		src = d.switchReadSourceForReader(r.Context(), snap, a, replyID, theme, timing, pages)
 	}
 	var held *sharedPage
 	if !uncached {
@@ -208,6 +243,10 @@ func (d *Daemon) framedPageFor(snap *wsdevassets.Snapshot, r *http.Request, repl
 
 // switchPageFor mirrors framedPageFor, validating reuse only for fragments.
 func (d *Daemon) switchPageFor(snap *wsdevassets.Snapshot, r *http.Request, replyID string) (sessionPageData, pageRender, int) {
+	ctx := r.Context()
+	if err := ctx.Err(); err != nil {
+		return sessionPageData{}, pageRender{err: err}, http.StatusServiceUnavailable
+	}
 	a, err := loadDashboardAssetsFor(snap)
 	if err != nil {
 		return sessionPageData{}, pageRender{assetErr: err}, 0
@@ -217,26 +256,27 @@ func (d *Daemon) switchPageFor(snap *wsdevassets.Snapshot, r *http.Request, repl
 	lang, pref := requestLang(r)
 	theme := requestTheme(r)
 	timing.End("theme", started, "")
-	src := d.sessionSwitchReadSource(snap, a, replyID, lang, theme, timing)
-	cold := d.pagesIn(lang)
-	cold.archiveCopy = r.URL.Query().Get("copy") == "archive"
-	cold = cold.coldReader(replyID)
-	uncached := cold.coldID == replyID
-	if uncached {
-		src = d.sessionSwitchReadSource(snap, a, replyID, lang, theme, timing, cold.archiveCopy)
+	if err := ctx.Err(); err != nil {
+		return sessionPageData{}, pageRender{err: err}, http.StatusServiceUnavailable
 	}
+	src := d.sessionSwitchReadSourceContext(ctx, snap, a, replyID, lang, theme, timing, r.URL.Query().Get("copy") == "archive")
 	var held *sharedPage
-	if !uncached {
-		held = d.cache.acquire(src.key, timing)
-	}
 	var pr pageRender
-	if uncached {
-		pr = src.render(nil)
+	if src.fragment == nil {
+		pr = src.renderUncached()
 	} else {
+		held = d.cache.acquire(src.key, timing)
 		pr = d.cache.renderSwitch(held, src, !snap.Active())
+		if pr.row.entry == nil {
+			d.cache.release(src.key, held)
+			held = nil
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		pr = pageRender{err: err}
 	}
 	if pr.err != nil || !pr.ok || pr.view == nil {
-		if !uncached {
+		if held != nil {
 			d.cache.release(src.key, held)
 		}
 		if pr.err != nil {
@@ -245,7 +285,7 @@ func (d *Daemon) switchPageFor(snap *wsdevassets.Snapshot, r *http.Request, repl
 		return sessionPageData{}, pr, http.StatusNotFound
 	}
 	metaStart := timing.Start()
-	if !uncached {
+	if held != nil {
 		d.cache.holdFor(src.key, held, pageHandoffHold)
 	}
 	view := *pr.view
@@ -306,6 +346,10 @@ func sessionFragment(p sessionPageData) ([]byte, error) {
 }
 
 func sessionFragmentFor(snap *wsdevassets.Snapshot, p sessionPageData) ([]byte, error) {
+	return sessionFragmentForContext(context.Background(), snap, p)
+}
+
+func sessionFragmentForContext(ctx context.Context, snap *wsdevassets.Snapshot, p sessionPageData) ([]byte, error) {
 	a := p.resolvedAssets
 	var err error
 	if a == nil {
@@ -314,12 +358,18 @@ func sessionFragmentFor(snap *wsdevassets.Snapshot, p sessionPageData) ([]byte, 
 	if err != nil {
 		return nil, err
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	p.resolvedAssets = a
 	// Tokenize only the outer envelope; region bodies go straight to JSON.
 	skeleton := p
 	skeleton.regions = nil
 	doc, err := renderSessionPageDataFor(snap, skeleton)
 	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	out, err := splitFramedPage(doc)
@@ -331,7 +381,13 @@ func sessionFragmentFor(snap *wsdevassets.Snapshot, p sessionPageData) ([]byte, 
 	out.Boot.RID, out.Boot.Mode = p.ReplyID, p.Mode()
 	out.Regions = make(map[string]fragmentRegion, len(p.regions))
 	for name, r := range p.regions {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		out.Regions[name] = fragmentRegion{r.Hash, string(r.content())}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	return json.Marshal(out)
 }
@@ -424,10 +480,16 @@ func splitFramedPage(doc string) (fragmentAnswer, error) {
 // serveNoStoreJSON answers raw with status, never cached (no-store), with a
 // diagnostic ETag over its bytes, gzip-compressed when large.
 func serveNoStoreJSON(w http.ResponseWriter, r *http.Request, status int, raw []byte) {
+	if fragmentCancelled(w, r) {
+		return
+	}
 	timing := requestTiming(r)
 	envStart := timing.Start()
 	sum := sha256.Sum256(raw)
 	timing.End("envelope", envStart, "")
+	if fragmentCancelled(w, r) {
+		return
+	}
 	h := w.Header()
 	h.Set("ETag", `W/"`+hex.EncodeToString(sum[:16])+`"`)
 	h.Set("Cache-Control", "no-store")

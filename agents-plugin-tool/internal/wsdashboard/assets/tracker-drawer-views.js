@@ -263,7 +263,7 @@
     return h + '</div><div class="mtools">' + btn('sync', remote ? wsT("js.tk.sync.now") : wsT("js.tk.sync.closebatch"), {}, events ? 'primary' : '') + tools + '</div>';
   }
 
-  // The drawer layout, switched by the window width (layoutOf):
+  // The drawer layout, switched by the mounted sheet or page width (layoutOf):
   //   'a'      the Items panel (about two thirds) and one tab pane on the right holding
   //            Notifications, Support agent, Team, Activity, Data, one tab at a time;
   //   'd'      from about 1600px, three columns: Items | Notifications (always open) |
@@ -288,7 +288,7 @@
     });
   }
   function tabName(k) { return XTAB[k] ? TABS[k] : wsT(TABS[k]); }
-  function layoutOf() { var w = window.innerWidth; return w >= 1600 ? 'd' : w < 1000 ? 'narrow' : 'a'; }
+  function layoutOf(w = ui.width) { return w >= 1600 ? 'd' : w < 1000 ? 'narrow' : 'a'; }
   function tabState() { return (ui.tab[ui.store] = ui.tab[ui.store] || { side: 'notify', narrow: 'items' }); }
   function tabSig(k, v) {
     if (k === 'items') return VS.my.badge.join(',');
@@ -298,13 +298,21 @@
     return '';
   }
   function tabSeen() { return (ui.tabSeen[seenKey(ui.store)] = ui.tabSeen[seenKey(ui.store)] || {}); }
-  // the store's content is on screen: its drawer is open, or it is the store page
-  function viewing() { return ui.page ? ui.page === ui.store : ui.open === ui.store; }
-  function tabShown(k, v) { if (viewing()) tabSeen()[k] = tabSig(k, v); }
+  // The route owns the store while it is shown. A mounted gallery sheet
+  // alone is insufficient for painting, fetching details or marking seen.
+  function viewing() {
+    if (ui.page) return ui.page === ui.store;
+    return ui.docking ? ui.active && ui.dockStore === ui.store : !!ui.open && ui.open === ui.store;
+  }
+  // A managed thread replaces the tab area. The page's modal leaves it mounted.
+  function viewingTabs() {
+    return viewing() && (!ui.docking || (!document.hidden && (!!ui.page || !ui.win)));
+  }
+  function tabShown(k, v) { if (viewingTabs()) tabSeen()[k] = tabSig(k, v); }
   // Unread notifications count as new on first sight; every other tab starts as seen.
   // Only an open drawer shows or records anything (a closed one is not being looked at).
   function tabDot(k, v) {
-    if (!viewing()) return false;
+    if (!viewingTabs()) return false;
     var seen = tabSeen(), sig = tabSig(k, v);
     if (!(k in seen)) seen[k] = k === 'notify' ? '' : sig;
     // notifications: only an unread entry not there when last shown (reading or answering one is not news)
@@ -328,16 +336,40 @@
   // repeats the name); storeTitleHtml mutes the id.
   function storeTitle(st) { return st.label && st.label !== st.name ? st.label + ' (' + st.name + ')' : st.name; }
   function storeTitleHtml(st) { return st.label && st.label !== st.name ? '<b>' + esc(st.label) + '</b> <span class="muted">(' + esc(st.name) + ')</span>' : '<b>' + esc(st.name) + '</b>'; }
+  function dockTools(name) {
+    if (!ui.docking || ui.page) return '';
+    var global = ui.host === 'global', label = esc(global ? wsT("js.tk.drawer.float") : wsT("js.tk.drawer.dock"));
+    var storeLabel = esc(wsT("js.tk.drawer.store"));
+    return '<select id="tk-store-switch" aria-label="' + storeLabel + '" title="' + storeLabel + '">' +
+      order.map(function (id) {
+        return '<option value="' + esc(id) + '"' + (id === name ? ' selected' : '') + '>' +
+          esc(vss[id] ? storeTitle(vss[id].store) : id) + '</option>';
+      }).join('') + '</select><button type="button" class="btn" data-act="' + (global ? 'tk-float' : 'tk-dock') +
+      '" title="' + label + '">' + label + '</button>';
+  }
   function drawerHtml(name, v) {
-    var vs = VS;
-    // the Items panel holds the items or, under the header's Items | Wiki switch, the wiki
-    var MAKE = { items: function (v) { return AD.wiki && wk().mode === 'wiki' ? cardWiki(v, false) : cardPanel(v); }, wiki: function (v) { return cardWiki(v, true); }, notify: cardNotify, org: cardTeam, activity: cardActivity };
-    var h = '<div class="tk-title">' + storeTitleHtml(vs.store) + storeMenuBtn(name) + '<span class="grow"></span>' +
+    var vs = VS, L = ui.layout = layoutOf(), tabsVisible = viewingTabs();
+    var title = !tabsVisible ?
+      '<button type="button" class="btn tk-back" data-act="win-close"><svg class="i"><use href="#tki-back"/></svg>' + esc(wsT("js.tk.drawer.back")) + '</button>' :
+      '<span class="tk-store-name">' + storeTitleHtml(vs.store) + '</span>';
+    var h = '<div class="tk-title">' + title + storeMenuBtn(name) + '<span class="grow"></span>' + dockTools(name) +
       // the drawer links to the store page; the page links back to the session view
       (ui.page ? '<button class="btn" data-act="page-back"' + tipAttr(wsT("js.tk.drawer.back.tip")) + '><svg class="i"><use href="#tki-back"/></svg>' + wsT("js.tk.drawer.back") + '</button>' :
         '<a class="btn ib" href="#/' + esc(encodeURIComponent(name)) + '" aria-label="' + wsT("js.tk.drawer.page") + '"' + tipAttr(wsT("js.tk.drawer.page.tip", name)) + '><svg class="i"><use href="#tki-page"/></svg></a>') + '</div>';
     if (!vs.viewer.isMember) h += '<p class="err">' + wsT("js.tk.drawer.notmember", esc(v)) + '</p>';
-    var L = ui.layout = layoutOf(), ts = tabState(), specs = {};
+    if (!tabsVisible) return h + '<div class="tk-zones" data-layout="' + L + '"></div>';
+    var ts = tabState(), specs = {};
+    // Narrow Items is always the list. Carry the last narrow Items/Wiki
+    // choice to the wide switch even if a side tab was selected in between.
+    var MAKE = { items: function (v) { return L !== 'narrow' && AD.wiki && wk().mode === 'wiki' ? cardWiki(v, false) : cardPanel(v); }, wiki: function (v) { return cardWiki(v, true); }, notify: cardNotify, org: cardTeam, activity: cardActivity };
+    if (AD.wiki && (L === 'narrow' || ts.layout === 'narrow') && (ts.narrow === 'items' || ts.narrow === 'wiki')) wk().mode = ts.narrow;
+    if (L !== 'narrow' && ts.layout === 'narrow' && SIDE.indexOf(ts.narrow) >= 0) ts.side = ts.narrow;
+    ts.layout = L;
+    if (ui.docking) {
+      var primary = L === 'narrow' ? ts.narrow : AD.wiki ? wk().mode : 'items';
+      if (primary !== 'wiki') wkPause(name);
+      if (primary !== 'items' && ui.psr[name] && ui.psr[name].wantView) pauseSearch(name);
+    }
     function make(k) { return (specs[k] = specs[k] || (MAKE[k] ? MAKE[k](v) : XTAB[k].make(name, VS, H))); }
     if (L === 'narrow') {
       var all = ['items'].concat(AD.wiki ? ['wiki'] : []).concat(SIDE), act = all.indexOf(ts.narrow) >= 0 ? ts.narrow : 'items';

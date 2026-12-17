@@ -15,6 +15,8 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // newAgyCutoverHarness is an agy lead harness whose backend carries the
@@ -260,24 +262,53 @@ func TestAgyCutoverMapperSkipsBackgroundTracking(t *testing.T) {
 // auto-approval, which still answers its other requests. The refused
 // turn's empty reply is not its report: the parent hears from the worker
 // once the turn the instruction starts ends.
+func waitAgyCutoverChildMail(t *testing.T, h *leadHarness, got *reports, id, wantContent, wantWaitMsg string) {
+	t.Helper()
+	wstestutil.Wait(t, "the worker's child mail", func() (bool, string) {
+		mails := got.lead()
+		return len(mails) == 1, fmt.Sprintf("mails=%+v", mails)
+	})
+	if m := got.lead()[0]; m.recipient != leadParent.ReplyID || m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+id || m.env.Content != wantContent {
+		t.Fatalf("child mail = %+v", m)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != wantWaitMsg {
+		t.Fatalf("Wait = %+v, err=%v", res, err)
+	}
+	if rec, st := h.record(id), h.state(id); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone || st.Holding {
+		t.Fatalf("settled state: rec=%+v st=%+v", rec, st)
+	}
+}
+
 func TestAgyCutoverWorkerRefusesRunCommandAndHoldsItsReport(t *testing.T) {
 	t.Parallel()
-	h, got, _, holder := startAgyCutoverWorker(t, nil)
+	h, got, id, holder := startAgyCutoverWorker(t, nil)
 
 	// Worker auto-approval answers an ordinary request...
 	h.holders.out(holder, `{"jsonrpc":"2.0","method":"session/request_permission","params":{"sessionId":"agy-s1","toolCall":{"toolCallId":"w1","name":"write_to_file","title":"write"},"options":[{"optionId":"allow","kind":"allow_once"},{"optionId":"deny","kind":"reject_once"}]},"id":"8"}`)
-	eventually(t, "the auto-approved write", func() bool { return agyAnswered(h, holder, "8", "allow") })
+	wstestutil.Wait(t, "the auto-approved write", func() (bool, string) {
+		ok := agyAnswered(h, holder, "8", "allow")
+		return ok, fmt.Sprintf("answered=%v", ok)
+	})
 	// ...but never run_command: the daemon refuses it first.
 	h.holders.out(holder, agyRunCommandRequest("9", "k1")...)
-	eventually(t, "the refused run_command", func() bool { return agyAnswered(h, holder, "9", "deny") })
+	wstestutil.Wait(t, "the refused run_command", func() (bool, string) {
+		ok := agyAnswered(h, holder, "9", "deny")
+		return ok, fmt.Sprintf("answered=%v", ok)
+	})
 	if agyAnswered(h, holder, "9", "allow") {
 		t.Fatal("worker auto-approval allowed run_command")
 	}
 	h.holders.out(holder, agyRefusedUpdate("k1"), agyEndTurn(h, holder, 0))
 
-	eventually(t, "the instruction prompt", func() bool { return countInstruction(agyCutoverPrompts(t, h, holder)) == 1 })
-	if n := len(got.list()); n != 0 {
-		t.Fatalf("the refused turn reported to the parent: %+v", got.list())
+	wstestutil.Wait(t, "the instruction prompt", func() (bool, string) {
+		n := countInstruction(agyCutoverPrompts(t, h, holder))
+		return n == 1, fmt.Sprintf("instructions=%d", n)
+	})
+	h.runner.conv(id).do(func() {})
+	if mails := got.lead(); len(mails) != 0 {
+		t.Fatalf("the refused turn mailed the parent: %+v", mails)
 	}
 	// Passive policy text alone produced an acknowledgement and lost the
 	// held task in dogfooding. The successor prompt must demand task work.
@@ -291,10 +322,7 @@ func TestAgyCutoverWorkerRefusesRunCommandAndHoldsItsReport(t *testing.T) {
 	h.holders.out(holder,
 		`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ran it with exec_shell"}}}}`,
 		agyEndTurn(h, holder, 1))
-	eventually(t, "the worker's report", func() bool { return len(got.list()) == 1 })
-	if r := got.list()[0]; r.Result.Status != TurnDone || r.Result.Message != "ran it with exec_shell" {
-		t.Fatalf("report: %+v", r)
-	}
+	waitAgyCutoverChildMail(t, h, got, id, "ran it with exec_shell", "ran it with exec_shell")
 }
 
 // startAgyCutoverWorker starts a held cutover agy worker of a lead (setup,
@@ -304,7 +332,7 @@ func startAgyCutoverWorker(t *testing.T, setup func(*leadHarness, *agyFake)) (*l
 	t.Helper()
 	h, f := newAgyCutoverHarness(t)
 	got := &reports{}
-	h.opts.Report = got.add
+	h.opts.ChildMail = h.recordChildMail(got)
 	h.opts.WSMCP = func(string) (MCPCommand, error) { return MCPCommand{Command: "/unused/ws-mcp"}, nil }
 	reg := h.opts.Backends[BackendAgy]
 	// The shipped cross-harness refusal stays: the worker is spawned by a
@@ -329,20 +357,27 @@ func startAgyCutoverWorker(t *testing.T, setup func(*leadHarness, *agyFake)) (*l
 // prompted again past the cap: the turn past it reports to the parent.
 func TestAgyCutoverInstructionsAreCapped(t *testing.T) {
 	t.Parallel()
-	h, got, _, holder := startAgyCutoverWorker(t, nil)
+	h, got, id, holder := startAgyCutoverWorker(t, nil)
 	for turn := 0; turn <= cutoverInstructionCap; turn++ {
 		rpc, call := fmt.Sprintf("r%d", turn), fmt.Sprintf("k%d", turn)
 		h.holders.out(holder, agyRunCommandRequest(rpc, call)...)
-		eventually(t, "the refusal", func() bool { return agyAnswered(h, holder, rpc, "deny") })
+		wstestutil.Wait(t, "the refusal", func() (bool, string) {
+			ok := agyAnswered(h, holder, rpc, "deny")
+			return ok, fmt.Sprintf("answered=%v", ok)
+		})
 		h.holders.out(holder, agyRefusedUpdate(call), agyEndTurn(h, holder, turn))
 		if turn < cutoverInstructionCap {
-			eventually(t, "the next instruction", func() bool { return countInstruction(agyCutoverPrompts(t, h, holder)) == turn+1 })
-			if n := len(got.list()); n != 0 {
-				t.Fatalf("turn %d reported while its instruction was owed: %+v", turn, got.list())
+			wstestutil.Wait(t, "the next instruction", func() (bool, string) {
+				n := countInstruction(agyCutoverPrompts(t, h, holder))
+				return n == turn+1, fmt.Sprintf("instructions=%d", n)
+			})
+			h.runner.conv(id).do(func() {})
+			if mails := got.lead(); len(mails) != 0 {
+				t.Fatalf("turn %d mailed while its instruction was owed: %+v", turn, mails)
 			}
 		}
 	}
-	eventually(t, "the report past the cap", func() bool { return len(got.list()) == 1 })
+	waitAgyCutoverChildMail(t, h, got, id, "(no final message)", "")
 	if n := countInstruction(agyCutoverPrompts(t, h, holder)); n != cutoverInstructionCap {
 		t.Fatalf("instruction prompts = %d, want %d", n, cutoverInstructionCap)
 	}
@@ -790,20 +825,24 @@ func TestAgyCutoverInvokeSubagentPolicy(t *testing.T) {
 	}
 
 	t.Run("worker warns and redirects", func(t *testing.T) {
-		h, got, _, holder := startAgyCutoverWorker(t, nil)
+		h, got, id, holder := startAgyCutoverWorker(t, nil)
 		h.holders.out(holder, subagentLine("sub-w1"), agyEndTurn(h, holder, 0))
-		eventually(t, "worker redirect prompt", func() bool { return countInstruction(agyCutoverPrompts(t, h, holder)) == 1 })
+		wstestutil.Wait(t, "worker redirect prompt", func() (bool, string) {
+			n := countInstruction(agyCutoverPrompts(t, h, holder))
+			return n == 1, fmt.Sprintf("instructions=%d", n)
+		})
 		if !strings.Contains(h.log.String(), "a native subagent tool ran (sub-w1)") {
 			t.Fatalf("worker log missing native subagent warning: %s", h.log.String())
 		}
-		if len(got.list()) != 0 {
-			t.Fatalf("worker reported before follow-up turn: %+v", got.list())
+		h.runner.conv(id).do(func() {})
+		if mails := got.lead(); len(mails) != 0 {
+			t.Fatalf("worker mailed before follow-up turn: %+v", mails)
 		}
 		h.holders.out(holder,
 			`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"used ws exec"}}}}`,
 			agyEndTurn(h, holder, 1),
 		)
-		eventually(t, "worker report", func() bool { return len(got.list()) == 1 })
+		waitAgyCutoverChildMail(t, h, got, id, "used ws exec", "used ws exec")
 	})
 
 	t.Run("lead with prefer_native_subagent=false warns and redirects", func(t *testing.T) {

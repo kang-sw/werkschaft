@@ -79,6 +79,9 @@ type StartSpec struct {
 	// Ephemeral launches a lightweight non-persistent process without session
 	// directory, holder, audit, or ws-MCP plumbing (for EphemeralPool).
 	Ephemeral bool
+	// A silent router worker keeps authenticated read-only MCP across
+	// turns but shares the ephemeral process and native history lifetime.
+	silentReport bool
 	// WebResearchOnly restricts both persistent and ephemeral helpers to web tools.
 	WebResearchOnly bool
 	// SystemPrompt is inline system prompt text appended without writing a
@@ -88,6 +91,10 @@ type StartSpec struct {
 	// whose backend declares LifecyclePolicy.EphemeralIsolatedStateDir so the
 	// user's home harness state directory is untouched.
 	ephemeralStateDir string
+	// ephemeralChildStarted records the actual exit barrier before Start
+	// returns, including when a later handshake fails after launch. A bounded
+	// Close alone cannot prove that the child has released its state.
+	ephemeralChildStarted func(exited <-chan struct{})
 	// WSMCP is the ws-mcp server to attach, carrying the profile's ws tool
 	// allowlist; nil when the profile allows no ws tool.
 	WSMCP *MCPCommand
@@ -165,6 +172,9 @@ type StartSpec struct {
 	// reattachedPromptAfter is the holder sequence before the worker's
 	// outstanding daemon-sent prompt. Nil means there is no such prompt.
 	reattachedPromptAfter *uint64
+	reattachedPiCut       piReattachedCut
+	// wsManagedCompaction selects the session-local Pi override before first input.
+	wsManagedCompaction bool
 
 	// audit is the session's audit capture tap (Options.AuditSink); nil
 	// captures nothing.
@@ -242,8 +252,9 @@ type Process interface {
 	SetModel(model string) error
 	SetEffort(effort string) error
 	// Close ends the process: it closes the child's input, waits a grace
-	// period, then terminates and finally kills it. It returns once the
-	// child has exited; Events is closed by then.
+	// period, then terminates and finally kills it. On success the child
+	// has exited and Events is closed. A shutdown timeout leaves the
+	// stream open until the actual exit.
 	Close() error
 }
 
@@ -339,10 +350,13 @@ type processControls struct {
 	mcp      mcpController
 	steer    steerer
 	reports  reportSteerer
-	commands commandRunner
-	turns    turnProber
-	recovery workerRecoverer
-	reset    conversationResetter
+	// queuedSteers survives a turn abort. Leads can also have a queue
+	// even when the steer call itself confirms submission.
+	queuedSteers reportSteerer
+	commands     commandRunner
+	turns        turnProber
+	recovery     workerRecoverer
+	reset        conversationResetter
 	// replacesTurn marks a steer that ends the running turn and starts
 	// another (agy's replacement prompt) rather than joining it: a tool
 	// call in flight loses its turn to it.
@@ -351,6 +365,17 @@ type processControls struct {
 	// delivery immediately: the harness confirms acceptance or refusal later
 	// through SteerAnswer / UserTaken (e.g. ACP session/prompt).
 	confirmSteer bool
+}
+
+// steerTransport selects the write handle and whether to journal a steer
+// until the harness acknowledges it. Workers prefer their report handle.
+// A plain stdin write has no acceptance event and must never be replayed
+// after it succeeds.
+func (c processControls) steerTransport(lead bool) (st steerer, confirmed bool) {
+	if !lead && c.reports != nil {
+		return c.reports, true
+	}
+	return c.steer, lead && c.confirmSteer
 }
 
 // turnReplacingSteerer is the optional-interface form of
@@ -383,6 +408,7 @@ func controlsFor(proc Process) processControls {
 	c.mcp, _ = proc.(mcpController)
 	c.steer, _ = proc.(steerer)
 	c.reports, _ = proc.(reportSteerer)
+	c.queuedSteers = c.reports
 	c.commands, _ = proc.(commandRunner)
 	c.turns, _ = proc.(turnProber)
 	c.recovery, _ = proc.(workerRecoverer)
@@ -472,10 +498,20 @@ const (
 	HarnessIdle    = "idle"
 )
 
+// A steerIdentity correlates an accepted echo with the exact text sent to
+// the backend. When present it is authoritative, since different inputs
+// can have the same redacted echo.
+type steerIdentity interface {
+	matches(text string) bool
+}
+
 // Event is one item of a process's output. Metadata such as Seq, Replay,
 // ToolBoundary, and FinalUsage accompanies the event it describes.
 type Event struct {
-	PermissionDenial *wslive.PermissionDenial
+	// piSelectionChanged invalidates the live session projection only.
+	piSelectionChanged bool
+	piPolicyReply      *pirpcEnvelope
+	PermissionDenial   *wslive.PermissionDenial
 	// ToolBoundary accompanies the final result of a tool batch. Forced
 	// batch closures at turn end are displayed but carry no boundary.
 	ToolBoundary bool
@@ -484,10 +520,10 @@ type Event struct {
 	// synthetic lines, local commands, or TurnStart/ModelContent), clearing
 	// a stale NoticeLogin failure once the session resumes real work.
 	GenuineActivity bool
-	boundary     compactBoundaryStamp
-	boundaryGate *compactBoundaryGate
-	toolStarted  bool
-	turnEnding   bool
+	boundary        compactBoundaryStamp
+	boundaryGate    *compactBoundaryGate
+	toolStarted     bool
+	turnEnding      bool
 	// Seq is the holder record sequence of the line the event came from;
 	// 0 for the daemon's own child. Replay marks a line the runner already
 	// applied under an earlier daemon: it rebuilds state and writes
@@ -576,6 +612,15 @@ type Event struct {
 	// MCPToolsAvailable reports a successful tool invocation, independently
 	// of transport status, to release the tool-table restart bound.
 	MCPToolsAvailable string
+	// MCPToolsMissing names a server whose expected tools a live (non-replay)
+	// init omitted while the same init reported it connected; it rides on an
+	// MCPCheck event. Internal stream intent only.
+	MCPToolsMissing string
+	// MCPInitToolsPresent names a server whose tools a live init listed. It
+	// clears only init-evicted tracking; unlike MCPToolsAvailable it never
+	// releases the tool-table restart bound, since a listed tool can still
+	// answer "No such tool available".
+	MCPInitToolsPresent string
 
 	// Live is a content event for the conversation's wslive state: a reply,
 	// the lead's tool batches, or usage figures. The runner applies turn
@@ -585,6 +630,9 @@ type Event struct {
 	// TokenUsages carries normalized per-model token deltas emitted during this
 	// stream event (live non-replay delivery triggers Options.OnTokenUsage).
 	TokenUsages []TokenUsageDelta
+	// An ephemeral ACP prompt has one terminal usage report. Keep its
+	// optional split separate from the deltas used for metering.
+	acpOutput *acpOutputBreakdown
 	// LiveCoalescesTurnEnd marks a live status immediately followed by this
 	// mapper's TurnEnd. File-only recovery can persist both in one snapshot.
 	LiveCoalescesTurnEnd bool
@@ -639,9 +687,12 @@ type Event struct {
 	// steer command (a child's report, children.go), in the order they
 	// were written; UserTaken is the text of a user message its run took
 	// (a prompt, or a steered message it worked in).
-	SteerAnswer       *SteerAnswer
-	UserTaken         string
-	durableSteerID    string
+	SteerAnswer    *SteerAnswer
+	UserTaken      string
+	userTakenID    steerIdentity // nil keeps exact UserTaken text matching
+	durableSteerID string
+	// answeredSteers identifies durable receipts included in this model request.
+	answeredSteers    []string
 	compactSteerReply *compactSteerReply
 }
 
@@ -740,28 +791,33 @@ func harnessEnv(env []string, dropPrefixes []string, keep map[string]bool, set m
 // its input closes, and then after SIGTERM, before it kills it.
 var closeGrace = 3 * time.Second
 
-// stopChild ends cmd, whose input stdin is: close stdin (a headless harness
-// exits at input EOF), then SIGTERM, then SIGKILL, waiting closeGrace after
-// each step. exited is closed once cmd.Wait returned.
-func stopChild(cmd *exec.Cmd, closeInput func() error, exited <-chan struct{}) {
-	_ = closeInput()
-	select {
-	case <-exited:
+// stopChild gives the harness one grace period each for EOF, SIGTERM
+// and forced termination. A blocked write can hold Close on the input
+// pipe, so start the grace period without waiting for Close to return.
+// Only the process waiter may publish exit, even after the final timeout.
+func stopChild(cmd *exec.Cmd, closeInput func() error, exited <-chan struct{}, kill func()) {
+	go func() { _ = closeInput() }()
+	wait := func() bool {
+		timer := time.NewTimer(closeGrace)
+		defer timer.Stop()
+		select {
+		case <-exited:
+			return true
+		case <-timer.C:
+			return false
+		}
+	}
+	if wait() {
 		return
-	case <-time.After(closeGrace):
 	}
 	if cmd.Process != nil {
 		_ = cmd.Process.Signal(syscall.SIGTERM)
 	}
-	select {
-	case <-exited:
+	if wait() {
 		return
-	case <-time.After(closeGrace):
 	}
-	if cmd.Process != nil {
-		_ = cmd.Process.Kill()
-	}
-	<-exited
+	kill()
+	wait()
 }
 
 // lookPath resolves a harness command; a test replaces it.

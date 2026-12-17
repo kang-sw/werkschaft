@@ -91,6 +91,7 @@ func callScopedTool(t *testing.T, root string, id int, name string, args map[str
 // block stays a bare array byte-identical to an unscoped board carrying the
 // same visible tickets.
 func TestTicketsListScopeAnnotationTextOnly(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	scoped := scopedTicketRepo(t, map[string]string{
 		"ai-docs/tickets/todo/260101-feat-visible.md": "---\ntitle: Visible\n---\n# Visible\n",
@@ -133,6 +134,7 @@ func TestTicketsListScopeAnnotationTextOnly(t *testing.T) {
 // formatTickets renders, so the flag could be dropped entirely and the test
 // would still pass.
 func TestTicketsStatusResolvesHiddenStemOverMCP(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := scopedTicketRepo(t, map[string]string{
 		"ai-docs/tickets/todo/260101-feat-visible.md": "---\ntitle: Visible\n---\n# Visible\n",
@@ -178,6 +180,7 @@ func TestTicketsStatusResolvesHiddenStemOverMCP(t *testing.T) {
 // "filtered out by your own arguments", so a status filter that selects no
 // status at all must not be blamed on the scope.
 func TestTicketsListScopeAnnotationSuppressedWhenFilterSelectsNothing(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	// A hidden .done ticket is what makes this bite: without one, the count
 	// would be zero for a reason unrelated to the archive gating.
@@ -205,6 +208,7 @@ func TestTicketsListScopeAnnotationSuppressedWhenFilterSelectsNothing(t *testing
 }
 
 func TestTicketsQueryPaginationBoundsTextAndJSONDiscovery(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	mustWrite(t, root, "ai-docs/_index.md", "# Index\n")
@@ -276,6 +280,7 @@ func TestTicketsQueryPaginationBoundsTextAndJSONDiscovery(t *testing.T) {
 }
 
 func TestTicketsQueryDefaultTextDiscoveryBoundedUnder8KiB(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	mustWrite(t, root, "ai-docs/_index.md", "# Index\n")
@@ -327,6 +332,7 @@ func TestTicketsQueryDefaultTextDiscoveryBoundedUnder8KiB(t *testing.T) {
 }
 
 func TestTicketsQueryPaginationRejectsInvalidDiscoveryArguments(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	mustWrite(t, root, "ai-docs/tickets/todo/260101-feat-page.md", "---\ntitle: Page\n---\n# Page\n")
@@ -395,6 +401,7 @@ func TestTicketsQueryPaginationSchemaDocumentsContract(t *testing.T) {
 // destination pre-flight passes and the write lands before `git mv` fails (an
 // occupied status-dir path is refused before any write).
 func TestTicketsCloseDeliversPartialMutationNoticeOverMCP(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("directory permission bits do not block file creation on Windows")
 	}
@@ -430,6 +437,7 @@ func TestTicketsCloseDeliversPartialMutationNoticeOverMCP(t *testing.T) {
 }
 
 func TestProjectTreeCarriesScopeAnnotation(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := scopedTicketRepo(t, map[string]string{
 		"ai-docs/tickets/todo/260101-feat-visible.md": "---\ntitle: Visible\n---\n# Visible\n",

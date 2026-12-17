@@ -21,6 +21,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wsusercmd"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
@@ -272,9 +273,10 @@ func (m *commandBrowserMiniManager) VerifyMiniOwnership(owner, id string) error 
 }
 
 func TestCommandShortcutAndMiniFrameBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	ensurePlaywrightBrowsersPath(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)

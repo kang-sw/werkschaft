@@ -49,11 +49,25 @@ func TestToolbarPageActionHooks(t *testing.T) {
 		`else if (fs) notifyFiles.shown();`,
 		`else notifyFiles.hidden();`,
 		`local: function () { return root.hasAttribute("data-sysopen"); }`,
-		`tail.setAttribute("data-closed-more", String(Math.max(0, (+more.getAttribute("data-closed-more") || 0) - count)))`,
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("missing toolbar page hook %s", want)
 		}
+	}
+	morph := regexp.MustCompile(`(?s)\n  function morphBoard\([^)]*\) \{.*?\n  \}\n`).FindString(js)
+	if morph == "" {
+		t.Fatal("dashboard.js has no morphBoard to carry the closed-page remainder hook")
+	}
+	rest := strings.Join(strings.Fields(morph), " ")
+	for _, step := range []string{
+		`var left = Math.max(0, (+more.getAttribute("data-closed-more") || 0) - count)`,
+		`tail.setAttribute("data-closed-more", String(left))`,
+	} {
+		_, after, ok := strings.Cut(rest, step)
+		if !ok {
+			t.Fatalf("closed-page remainder missing or out of order: %s", step)
+		}
+		rest = after
 	}
 	// The live column tabs (#ctabs) are retired: the conversation gallery's
 	// strip selects terminals and files, so no click handler reads them.

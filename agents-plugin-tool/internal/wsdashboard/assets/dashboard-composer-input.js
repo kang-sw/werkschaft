@@ -68,12 +68,15 @@
   // answer, or the server's refusal text. The third argument is true when
   // transport failed before a full response. A route is the session's own
   // unless it starts with "/", a daemon-wide route.
-  function post(route, body, done) {
+  function post(route, body, done, fromOutbox = false) {
     if ((route === "steer" || route === "steer-all") && typeof boardIncarnation === "string") body.boardIncarnation = boardIncarnation;
     if (!window.fetch) { done(false, wsT("js.post.nobrowser")); return; }
+    // Direct command sends also use /message, but have no routed receipt path.
+    var headers = { "Content-Type": "application/json" };
+    if (fromOutbox && route === "message" && routerStack && liveMode && !assetsSkewed && routerStack.available(rid)) headers["X-WS-Router"] = "1";
     fetch(route.charAt(0) === "/" ? route : "/s/" + rid + "/" + route, {
       method: "POST", credentials: "same-origin", cache: "no-store",
-      headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
+      headers: headers, body: JSON.stringify(body)
     }).then(function (r) {
       return r.text().then(function (s) {
         if (!r.ok) {

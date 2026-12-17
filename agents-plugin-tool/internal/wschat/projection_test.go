@@ -57,15 +57,18 @@ func chatUpsert(t *testing.T, cache *wsext.CacheStore, plugin string, records ..
 }
 func testSQL(t *testing.T, cache *wsext.CacheStore, query string, args ...any) {
 	t.Helper()
-	if err := cache.WithTx(context.Background(), func(tx *sql.Tx) error { _, err := tx.Exec(query, args...); return err }); err != nil {
+	if err := cache.WithTx(context.Background(), func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, query, args...)
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
 }
 func testCount(t *testing.T, cache *wsext.CacheStore, table, plugin string) int {
 	t.Helper()
 	var count int
-	if err := cache.WithReadTx(context.Background(), func(tx *sql.Tx) error {
-		return tx.QueryRow("SELECT count(*) FROM "+table+" WHERE plugin_id=?", plugin).Scan(&count)
+	if err := cache.WithReadTx(context.Background(), func(ctx context.Context, tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, "SELECT count(*) FROM "+table+" WHERE plugin_id=?", plugin).Scan(&count)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -102,9 +105,9 @@ func TestProjectorReconcilesPendingAndFailedOnlyAfterCommit(t *testing.T) {
 	var kinds []string
 	p := NewProjector(nil, nil, func(plugin string, events []wsext.ProjectionEvent) {
 		// Reentrant read proves CacheStore releases its mutex before callbacks.
-		if err := cache.WithReadTx(ctx, func(tx *sql.Tx) error {
+		if err := cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 			var count int
-			return tx.QueryRow("SELECT count(*) FROM chat_messages").Scan(&count)
+			return tx.QueryRowContext(ctx, "SELECT count(*) FROM chat_messages").Scan(&count)
 		}); err != nil {
 			t.Error(err)
 		}
@@ -131,7 +134,7 @@ func TestProjectorReconcilesPendingAndFailedOnlyAfterCommit(t *testing.T) {
 	}
 	// Hooks return events but cannot publish a rolled-back transaction.
 	before := len(kinds)
-	err := cache.WithTx(ctx, func(tx *sql.Tx) error {
+	err := cache.WithTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		_, err := p.OnUpsert(ctx, tx, "test-chat", wsext.ProjectedRecord{Type: "chat.message", Key: map[string]string{"workspace_id": "w", "conv_id": "c", "ext_msg_id": "rolled"}, Data: map[string]any{"ts_ms": 3}, UpdatedAt: 3})
 		if err != nil {
 			return err
@@ -182,15 +185,15 @@ func TestProjectorBackfillIdempotenceOrphanPurgeAndT0(t *testing.T) {
 		t.Fatalf("hidden backfill=(%+v,%v)", page, err)
 	}
 	testSQL(t, cache, "UPDATE chat_messages SET text_md='preserved' WHERE plugin_id='keep'")
-	if err := cache.WithTx(ctx, func(tx *sql.Tx) error { return p.Migrate(ctx, tx) }); err != nil {
+	if err := cache.WithTx(ctx, func(ctx context.Context, tx *sql.Tx) error { return p.Migrate(ctx, tx) }); err != nil {
 		t.Fatal(err)
 	}
 	var text, version string
-	if err := cache.WithReadTx(ctx, func(tx *sql.Tx) error {
-		if err := tx.QueryRow("SELECT text_md FROM chat_messages WHERE plugin_id='keep'").Scan(&text); err != nil {
+	if err := cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		if err := tx.QueryRowContext(ctx, "SELECT text_md FROM chat_messages WHERE plugin_id='keep'").Scan(&text); err != nil {
 			return err
 		}
-		return tx.QueryRow("SELECT value FROM meta WHERE key='schema_version'").Scan(&version)
+		return tx.QueryRowContext(ctx, "SELECT value FROM meta WHERE key='schema_version'").Scan(&version)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +206,9 @@ func TestProjectorBackfillIdempotenceOrphanPurgeAndT0(t *testing.T) {
 		testSQL(t, cache, `INSERT INTO chat_drawers(drawer_id,plugin_id,domain,label,created_at_ms,updated_at_ms) VALUES(?,?,'chat','Label',0,0)`, plugin, plugin)
 		testSQL(t, cache, `INSERT INTO chat_proposals(proposal_id,plugin_id,workspace_ext_id,conversation_ext_id,kind,mode,status,payload_json,created_at_ms,updated_at_ms) VALUES(?,?,'w','c','message','draft','draft_saved','{}',0,0)`, plugin, plugin)
 	}
-	if err := cache.WithTx(ctx, func(tx *sql.Tx) error { return NewProjector([]string{"keep"}, nil, nil).Migrate(ctx, tx) }); err != nil {
+	if err := cache.WithTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		return NewProjector([]string{"keep"}, nil, nil).Migrate(ctx, tx)
+	}); err != nil {
 		t.Fatal(err)
 	}
 	for _, table := range projectionTables {

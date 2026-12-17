@@ -10,7 +10,8 @@ import (
 )
 
 func TestHostedManualStaticAcrossVolatileEdits(t *testing.T) {
-	setupWorkflowManualNoteEnv(t)
+	t.Parallel()
+	env := parallelMailboxEnv(t)
 	root := t.TempDir()
 	reviewNudgeTestRepo(t, root)
 	mustWrite(t, root, "AGENTS.md", "<!-- Template Version: v0001 -->\n")
@@ -19,12 +20,12 @@ func TestHostedManualStaticAcrossVolatileEdits(t *testing.T) {
 	if err := wsreview.Append(root, wsreview.Entry{Base: frontier, Head: frontier, Verdict: wsreview.VerdictPass}); err != nil {
 		t.Fatal(err)
 	}
-	s := NewServer(root, "test")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	t.Cleanup(s.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, s, 1, root, nil))
 	render := HostedRender{Harness: "claude", PlaybookCommands: true}
 	t.Cleanup(func() { drainMCPBackground(t) })
-	baseline, err := RenderLeadManualParts(os.Environ(), root, render, key)
+	baseline, err := RenderLeadManualParts(env, root, render, key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,17 +44,17 @@ func TestHostedManualStaticAcrossVolatileEdits(t *testing.T) {
 	check := func(wants ...string) {
 		t.Helper()
 		t.Cleanup(func() { drainMCPBackground(t) })
-		parts, err := RenderLeadManualParts(os.Environ(), root, render, key)
+		parts, err := RenderLeadManualParts(env, root, render, key)
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { drainMCPBackground(t) })
-		manual, err := RenderLeadManual(os.Environ(), root, render, key)
+		manual, err := RenderLeadManual(env, root, render, key)
 		if err != nil || manual != baseline.Static || parts.Static != baseline.Static {
 			t.Fatalf("hosted static manual changed: %v", err)
 		}
 		t.Cleanup(func() { drainMCPBackground(t) })
-		standaloneServer, release, err := hostedRenderServer(os.Environ(), root, render, key, true)
+		standaloneServer, release, err := hostedRenderServer(env, root, render, key, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -68,14 +69,14 @@ func TestHostedManualStaticAcrossVolatileEdits(t *testing.T) {
 		if stateIndex < len(prefix) || notesIndex < stateIndex {
 			t.Fatal("standalone state and notes must follow static instructions and banners")
 		}
-		first, err := RenderHostedLeadStartState(os.Environ(), root, render, key)
+		first, err := RenderHostedLeadStartState(env, root, render, key)
 		if err != nil {
 			t.Fatal(err)
 		}
 		texts := []string{parts.Volatile, first.Text}
 		for _, cause := range []string{"compaction", "restart"} {
 			t.Cleanup(func() { drainMCPBackground(t) })
-			bundle, err := RenderHostedRestoreBundle(os.Environ(), root, render, key, cause, nil)
+			bundle, err := RenderHostedRestoreBundle(env, root, render, key, cause, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -106,10 +107,11 @@ func TestHostedManualStaticAcrossVolatileEdits(t *testing.T) {
 }
 
 func TestHostedLeadStartNoticesCommitOnlyOnDelivery(t *testing.T) {
-	setupWorkflowManualNoteEnv(t)
+	t.Parallel()
+	env := parallelMailboxEnv(t)
 	root := t.TempDir()
 	initGit(t, root)
-	s := NewServer(root, "test")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	t.Cleanup(s.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, s, 1, root, nil))
 	overflowCloneNotes(t, s, 2, key)
@@ -126,11 +128,11 @@ func TestHostedLeadStartNoticesCommitOnlyOnDelivery(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() { drainMCPBackground(t) })
-	if _, err := RenderLeadManual(os.Environ(), root, render, key); err != nil {
+	if _, err := RenderLeadManual(env, root, render, key); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { drainMCPBackground(t) })
-	parts, err := RenderLeadManualParts(os.Environ(), root, render, key)
+	parts, err := RenderLeadManualParts(env, root, render, key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +144,7 @@ func TestHostedLeadStartNoticesCommitOnlyOnDelivery(t *testing.T) {
 	assertNotConsumed()
 	for _, cause := range []string{"compaction", "restart"} {
 		t.Cleanup(func() { drainMCPBackground(t) })
-		bundle, err := RenderHostedRestoreBundle(os.Environ(), root, render, key, cause, nil)
+		bundle, err := RenderHostedRestoreBundle(env, root, render, key, cause, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -151,11 +153,11 @@ func TestHostedLeadStartNoticesCommitOnlyOnDelivery(t *testing.T) {
 		}
 	}
 	assertNotConsumed()
-	first, err := RenderHostedLeadStartState(os.Environ(), root, render, key)
+	first, err := RenderHostedLeadStartState(env, root, render, key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	retry, err := RenderHostedLeadStartState(os.Environ(), root, render, key)
+	retry, err := RenderHostedLeadStartState(env, root, render, key)
 	if err != nil || retry.Text != first.Text {
 		t.Fatalf("discarded render consumed notices: %v", err)
 	}
@@ -179,33 +181,34 @@ func TestHostedLeadStartNoticesCommitOnlyOnDelivery(t *testing.T) {
 	if err != nil || string(after) != retained {
 		t.Fatalf("delivery callback ran twice: before %s; after %s; %v", stamp, after, err)
 	}
-	later, err := RenderHostedLeadStartState(os.Environ(), root, render, key)
+	later, err := RenderHostedLeadStartState(env, root, render, key)
 	if err != nil || strings.Contains(later.Text, reviewTrackNudgeMarker) || strings.Contains(later.Text, notesOverflowMarker) {
 		t.Fatalf("delivered one-shot notices repeated: %v", err)
 	}
 }
 
 func TestHostedRestoreStandingContextIsLeadOnly(t *testing.T) {
-	setupWorkflowManualNoteEnv(t)
+	t.Parallel()
+	env := parallelMailboxEnv(t)
 	root := t.TempDir()
 	initGit(t, root)
 	runGit(t, root, "checkout", "-b", "impl/main/standing")
 	mustWrite(t, root, "AGENTS.md", "<!-- Template Version: v0001 -->\n")
 	mustWrite(t, root, "ai-docs/manuals/standing.md", "---\nsummary: Standing context\n---\n")
-	s := NewServer(root, "test")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	t.Cleanup(s.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, s, 1, root, nil))
 	callToolWithKey(t, s, 2, key, "note.write", map[string]any{
 		"layer": "worktree", "notes": []any{map[string]any{"key": "standing.note", "value": "current standing body"}},
 	})
 	render := HostedRender{Harness: "claude"}
-	first, err := RenderHostedLeadStartState(os.Environ(), root, render, key)
+	first, err := RenderHostedLeadStartState(env, root, render, key)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, cause := range []string{"compaction", "restart"} {
 		t.Cleanup(func() { drainMCPBackground(t) })
-		bundle, err := RenderHostedRestoreBundle(os.Environ(), root, render, key, cause, nil)
+		bundle, err := RenderHostedRestoreBundle(env, root, render, key, cause, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -220,7 +223,7 @@ func TestHostedRestoreStandingContextIsLeadOnly(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { drainMCPBackground(t) })
-			worker, err := RenderHostedRestoreBundle(os.Environ(), root, render, child, cause, nil)
+			worker, err := RenderHostedRestoreBundle(env, root, render, child, cause, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

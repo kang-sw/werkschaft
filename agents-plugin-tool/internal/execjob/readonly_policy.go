@@ -194,9 +194,35 @@ func checkReadOnlyArgvReach(argv []string, programs []string) error {
 			}
 		}
 	case "rg":
-		for _, a := range args {
-			if shortHas(a, "z") || longExact(a, "pre", "pre-glob", "search-zip", "hostname-bin") {
+		// Use the operand grammar's value boundaries, including attached values.
+		g := operandGrammars["rg"]
+		for i := 0; i < len(args); i++ {
+			a := args[i]
+			if a == "--" {
+				break
+			}
+			if longExact(a, "pre", "pre-glob", "search-zip", "hostname-bin") {
 				return refuse("rg %s runs a program", a)
+			}
+			if name := longName(a); name != "" {
+				if !strings.Contains(a, "=") && (inNames(name, g.longValue) || inNames(name, g.longPattern) || name == "file" || name == "ignore-file") {
+					i++
+				}
+				continue
+			}
+			if len(a) < 2 || a[0] != '-' {
+				continue
+			}
+			for j := 1; j < len(a); j++ {
+				if a[j] == 'z' {
+					return refuse("rg %s runs a program", a)
+				}
+				if strings.IndexByte(g.shortValue+g.shortPattern+"f", a[j]) >= 0 {
+					if j == len(a)-1 {
+						i++
+					}
+					break
+				}
 			}
 		}
 	}
@@ -216,7 +242,7 @@ func windowsWordRefusal(words []string) error {
 			return refuse("word %q: a single quote or control character (such as a line break) is refused on Windows, where the command line is parsed again by the MSYS runtime", w)
 		}
 		if strings.Contains(w, `"`) {
-			return refuse(`word %q: a literal double quote is refused on Windows: the MSYS runtime re-parses the rebuilt command line, which reads \" as an argument boundary and ignores backslash escapes, so a script-level \" escape cannot carry the quote through; rework the command to avoid the quote character`, w)
+			return refuse(`word %q: a literal double quote is refused on Windows: the MSYS runtime re-parses the rebuilt command line, which reads \" as an argument boundary and ignores backslash escapes, so a script-level \" escape cannot carry the quote through; rework the command to avoid the quote character; use ws/fs.grep for literal text/code searches`, w)
 		}
 		// Python quotes a word with whitespace (or an empty one) and doubles
 		// its trailing backslashes; MSYS keeps them doubled.
@@ -224,7 +250,7 @@ func windowsWordRefusal(words []string) error {
 			return refuse("word %q: a word with whitespace that ends in a backslash is refused on Windows, where the command line is parsed again by the MSYS runtime", w)
 		}
 		if strings.HasPrefix(w, "@") {
-			return refuse("word %q: a word starting with @ is refused on Windows, where the MSYS runtime reads it as a response file", w)
+			return refuse("word %q: a word starting with @ is refused on Windows, where the MSYS runtime reads it as a response file; use ws/fs.grep for literal text/code searches", w)
 		}
 	}
 	return nil

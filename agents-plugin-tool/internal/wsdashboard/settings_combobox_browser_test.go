@@ -23,9 +23,7 @@ func TestSettingsComboboxBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run the settings combobox Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	shots := os.Getenv("WS_COMBOBOX_SHOTS")
 	if shots == "" {
 		shots = os.Getenv("WS_LOOK_SHOTS")
@@ -100,9 +98,7 @@ func TestSettingsLegacyCleanupBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run the settings legacy cleanup Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	shots := os.Getenv("WS_LOOK_SHOTS")
 	if shots != "" && !filepath.IsAbs(shots) {
 		t.Fatal("WS_LOOK_SHOTS must be absolute")

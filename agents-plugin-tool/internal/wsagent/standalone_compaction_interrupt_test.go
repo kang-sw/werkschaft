@@ -130,7 +130,7 @@ func TestInterruptClearsQueuedCompactionIntent(t *testing.T) {
 }
 
 func TestExternalInterruptCancelsStage2BeforeTurnEnd(t *testing.T) {
-	r, b, c := rotationWorker(t, BackendCodex, wsconfig.CompactionModeWS)
+	r, b, c, got := nativeAutoWorker(t, BackendCodex, wsconfig.CompactionModeWS)
 	old := b.latest()
 	c.doT(t, func(failf func(string, ...any)) {
 		c.compactUsageFresh, c.compactTokens = true, 300_000
@@ -154,6 +154,7 @@ func TestExternalInterruptCancelsStage2BeforeTurnEnd(t *testing.T) {
 			failf("external cancellation rotated or continued after Stage 2 TurnEnd")
 		}
 	})
+	nativeAutoChildMail(t, r, c, got, "", "turn aborted", TurnInterrupted)
 	starts, _, _ := b.snapshot()
 	sends, commands := old.sent()
 	if len(starts) != 1 || len(sends) != 1 || len(commands) != 0 {

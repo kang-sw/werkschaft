@@ -649,6 +649,34 @@ test('instant capture enforces main-only gate, validation, active-stage refusal 
   assert.equal(timers.pending, 0);
 });
 
+test('review leaves Escape to the shell and only its current owner can release native suppression', async t => {
+  const { main, aux, key, capture, prepare, reply, cancel, events, calls, timers } = setup(t, 'darwin');
+  for (const target of [main, aux]) {
+    const id = 'review-' + target.id;
+    const baseline = target.webContents.listenerCount('before-input-event');
+    assert.equal(key(target, command), 1);
+    assert.deepEqual(events().at(-1), { type: 'shortcut', target: target.id });
+    assert.equal(await capture(target, id), true);
+    prepare(target);
+    reply(target);
+    await tick();
+    assert.equal(events().at(-1).frame.id, id);
+    const count = calls.length;
+    assert.equal(key(main, escape), 0);
+    assert.equal(key(target, escape), 0);
+    cancel('stale');
+    cancel(id, aux);
+    assert.equal(key(main), 0);
+    assert.equal(calls.length, count);
+    assert.equal(target.webContents.listenerCount('before-input-event'), baseline + 1);
+    cancel(id);
+    cancel(id);
+    assert.deepEqual(calls.slice(count), ['restore']);
+    assert.equal(target.webContents.listenerCount('before-input-event'), baseline);
+    assert.equal(timers.pending, 0);
+  }
+});
+
 test('persistent shortcut listeners detach on webContents destroyed and bridge dispose', t => {
   const { main, aux, ready, key, events, bridges } = setup(t);
   assert.equal(main.webContents.listenerCount('before-input-event'), 1);

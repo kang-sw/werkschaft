@@ -26,7 +26,7 @@ func (s *Server) handleGitStatus(id json.RawMessage, args, meta map[string]any) 
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
-	implTicket, err := activeImplTicket(root, result.Branch.Head, s.environ())
+	implTicket, err := activeImplTicket(root, result.Branch.Head, s.environ(), result.ChangedFiles)
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
@@ -138,7 +138,17 @@ func (s *Server) handleGitFollowups(id json.RawMessage, args, meta map[string]an
 	return toolTextResponse(id, wsrationale.FormatFollowups(result), err)
 }
 
+// rationaleJSONObserverKey scopes the strict formatter probe to one dispatch.
+type rationaleJSONObserverKey struct{}
+
 func (s *Server) handleRationaleQuery(ctx context.Context, id json.RawMessage, args, meta map[string]any) response {
+	for _, name := range []string{"before", "detail"} {
+		if value, present := args[name]; present {
+			if _, ok := value.(string); !ok {
+				return toolTextResponse(id, "", fmt.Errorf("%s must be a string; got %s", name, jsonValueTypeName(value)))
+			}
+		}
+	}
 	for _, name := range []string{"paths", "kinds"} {
 		value, present := args[name]
 		if err := typedArrayRejection(name, value, present); err != nil {
@@ -158,6 +168,8 @@ func (s *Server) handleRationaleQuery(ctx context.Context, id json.RawMessage, a
 		return toolTextResponse(id, "", err)
 	}
 	opts := wsrationale.Options{
+		Before:      optString(args["before"]),
+		Detail:      optString(args["detail"]),
 		Query:       optString(args["query"]),
 		Paths:       stringList(args["paths"]),
 		Site:        optString(args["site"]),
@@ -171,42 +183,59 @@ func (s *Server) handleRationaleQuery(ctx context.Context, id json.RawMessage, a
 		Order:       optString(args["order"]),
 		Limit:       intFromArgument(args["limit"], 0),
 	}
-	result, err := wsrationale.Query(ctx, s.gitRunner(), root, opts)
+	runner := s.rationaleGitRunner()
+	opts.CommitSource = s.rationaleCommitSource(runner)
+	result, err := wsrationale.Query(ctx, runner, root, opts)
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
-	var shas []string
-	seen := map[string]bool{}
-	for _, th := range result.Threads {
-		for _, r := range th.Records {
-			if r.Kind == "commit" && !seen[r.Hash] {
-				seen[r.Hash] = true
-				shas = append(shas, r.Hash)
-			}
-		}
-	}
-	rows := s.lookupCommitProvenance(ctx, root, shas)
-	for ti := range result.Threads {
-		for ri := range result.Threads[ti].Records {
-			r := &result.Threads[ti].Records[ri]
-			if r.Kind == "commit" {
-				if p, ok := rows[r.Hash]; ok {
-					r.Provenance = &p
+	if opts.Detail == wsrationale.DetailFull {
+		var shas []string
+		seen := map[string]bool{}
+		for _, th := range result.Threads {
+			for _, r := range th.Records {
+				if r.Kind == "commit" && !seen[r.Hash] {
+					seen[r.Hash] = true
+					shas = append(shas, r.Hash)
 				}
 			}
 		}
+		rows := s.lookupCommitProvenance(ctx, root, shas)
+		for ti := range result.Threads {
+			for ri := range result.Threads[ti].Records {
+				r := &result.Threads[ti].Records[ri]
+				if r.Kind == "commit" {
+					if p, ok := rows[r.Hash]; ok {
+						r.Provenance = &p
+					}
+				}
+			}
+		}
+
+	}
+	if opts.Detail != wsrationale.DetailFull {
+		if wantsJSON(args) {
+			return toolTextResponse(id, wsrationale.FormatJSONBounded(result, wsrationale.CompactByteCeiling-1)+"\n", nil)
+		}
+		return toolTextResponse(id, wsrationale.FormatTextBounded(result, wsrationale.CompactByteCeiling), nil)
 	}
 
 	if budget, inDo := wsdo.CallBudgetFrom(ctx); inDo {
 		// Inside ws/do: no 32 KiB record budget and no 4096-byte record
 		// text cut; the whole result fits the ceiling or fails closed. The
-		// record limit default and the scan caps stay.
-		text := wsrationale.FormatText(result)
+		// default thread limit and the scan caps stay.
+		const narrowing = "limit, paths, or a narrower query"
 		if wantsJSON(args) {
-			text = wsrationale.FormatJSON(result) + "\n"
+			observe, _ := ctx.Value(rationaleJSONObserverKey{}).(func(int, bool))
+			text, ok := wsrationale.FormatJSONWithinObserved(result, budget.Max()-1, observe)
+			if !ok {
+				return toolTextResponse(id, "", budget.Exceeded("rationale.query", -1, narrowing))
+			}
+			return toolTextResponse(id, text+"\n", nil)
 		}
+		text := wsrationale.FormatText(result)
 		if !budget.Fits(len(text)) {
-			return toolTextResponse(id, "", budget.Exceeded("rationale.query", len(text), "limit, paths, or a narrower query"))
+			return toolTextResponse(id, "", budget.Exceeded("rationale.query", len(text), narrowing))
 		}
 		return toolTextResponse(id, text, nil)
 	}
@@ -231,6 +260,14 @@ func (s *Server) handleGitMergeBase(id json.RawMessage, args, meta map[string]an
 }
 
 func (s *Server) handleGitMerge(ctx context.Context, id json.RawMessage, args, meta map[string]any) response {
+	var preReview string
+	if raw, present := args["pre_review"]; present {
+		var ok bool
+		preReview, ok = raw.(string)
+		if !ok || (preReview != "full" && preReview != "lite" && preReview != "skip") {
+			return toolTextResponse(id, "", fmt.Errorf("git.merge: pre_review must be full, lite, or skip"))
+		}
+	}
 	root, err := s.resolveToolRoot(args, meta)
 	if err != nil {
 		return toolTextResponse(id, "", err)
@@ -285,6 +322,9 @@ func (s *Server) handleGitMerge(ctx context.Context, id json.RawMessage, args, m
 		if trailer := p.Trailer(); trailer != "" {
 			trailers = []string{trailer}
 		}
+	}
+	if preReview != "" {
+		trailers = append(trailers, "Pre-Review: "+preReview)
 	}
 	result, err := mergeImplBranch(ctx, root, s.gitRunner(), branch, target, wsgit.CommitOptions{
 		Title: title, Description: description, AIContext: stringList(mergeAIContextRaw), UpdatedTickets: stringList(args["updated_tickets"]),

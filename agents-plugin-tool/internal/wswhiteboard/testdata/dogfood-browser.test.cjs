@@ -3,8 +3,9 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const http=require('node:http');
+const {applyDefaultTimeouts}=require('../../wstestutil/js/testwait.cjs');
 test('maximized Mermaid fills its frame, beat prose remains inline, and compile errors reach the host',
- {skip:!process.env.WS_PLAYWRIGHT_MODULE,timeout:60000},async(t)=>{
+ {skip:!process.env.WS_PLAYWRIGHT_MODULE},async(t)=>{
  let view;
  try {
   view=fs.readFileSync(path.join(__dirname,'../../wsdashboard/assets/generated/ws-view-classic.mjs'));
@@ -19,6 +20,7 @@ test('maximized Mermaid fills its frame, beat prose remains inline, and compile 
  const files={
   '/view.js':view,
   '/init.js':fs.readFileSync(path.join(assets,'mermaid-init.js')),
+  '/layout-phase.js':fs.readFileSync(path.join(assets,'layout-phase.js')),
   '/frame.js':fs.readFileSync(path.join(assets,'doc-frame.js')),
   '/view.css':fs.readFileSync(path.join(assets,'ws-view.css')),
   '/mermaid.js':fs.readFileSync(path.join(assets,'mermaid/mermaid.min.js')),
@@ -34,9 +36,10 @@ test('maximized Mermaid fills its frame, beat prose remains inline, and compile 
  try {
   browser=await chromium.launch({headless:true});
   const page=await browser.newPage({viewport:{width:1440,height:1000}});
+  applyDefaultTimeouts(page);
   await page.goto(base);
   const source='<ws:view state="tab=flow"><v:tabs state="tab"><v:tab value="flow" label="Flow"><v:mermaid height="460" title="&lt;ws:view&gt; &amp; notes">flowchart LR\n A[Alpha] --> B[Beta]\n<v:beat title="First" focus="A">Before <code>inline</code> after <strong>bold</strong>.</v:beat><v:beat title="Second" focus="B"><p>Paragraph</p><ul><li>List</li></ul></v:beat></v:mermaid></v:tab></v:tabs></ws:view>';
-  const makeDoc=source=>'<!doctype html><html><head><meta name="wb-doc-key" content="entry:e1"><link rel="stylesheet" href="'+base+'/view.css"><style>html,body{margin:0}.doc-body{padding:12px;box-sizing:border-box}</style></head><body><div class="doc-body"><script type="text/ws-view" data-wsv-escape="~LT~">'+source.replace(/</g,'~LT~')+'</script></div><script>function wbWatchChanges() {}</script><script src="'+base+'/mermaid.js"></script><script src="'+base+'/frame.js"></script><script src="'+base+'/init.js"></script><script src="'+base+'/view.js"></script></body></html>';
+  const makeDoc=source=>'<!doctype html><html><head><meta name="wb-doc-key" content="entry:e1"><link rel="stylesheet" href="'+base+'/view.css"><style>html,body{margin:0}.doc-body{padding:12px;box-sizing:border-box}</style></head><body><div class="doc-body"><script type="text/ws-view" data-wsv-escape="~LT~">'+source.replace(/</g,'~LT~')+'</script></div><script>function wbWatchChanges() {}</script><script src="'+base+'/mermaid.js"></script><script src="'+base+'/layout-phase.js"></script><script src="'+base+'/frame.js"></script><script src="'+base+'/init.js"></script><script src="'+base+'/view.js"></script></body></html>';
   await page.evaluate(srcdoc=>{
    const panel=document.createElement('details');panel.className='entry-panel';panel.open=true;panel.innerHTML='<summary>Panel</summary><div class="doc-body entry-body"></div>';
    const f=document.createElement('iframe');f.className='doc-frame';f.setAttribute('sandbox','allow-scripts');f.dataset.docKey='entry:e1';f.srcdoc=srcdoc;f.style.cssText='width:100%;height:500px;border:0';

@@ -40,6 +40,7 @@ function harness(noIO = false, opts = {}) {
     observe(n) { this.nodes.add(n); }
     unobserve(n) { this.nodes.delete(n); }
     disconnect() { this.nodes.clear(); }
+    takeRecords() { return []; }
     report(n, visible) { this.fn([{ target: n, isIntersecting: visible }]); }
   }
   class MO { constructor(fn) { this.fn = fn; mutations.push(this); } observe() {} disconnect() {} }

@@ -14,7 +14,7 @@ const BREAKAWAY_SIGNAL = 'WS_DAEMON_BREAKAWAY_DENIED=5';
 const SCRUBBED_ENV = [
   'WS_HOSTED_SESSION', 'WS_HOSTED_SESSION_KEY', 'WS_HOSTED_SESSION_ROW', 'WS_MCP_HARNESS_PID',
   'WS_MCP_PROJECT_ROOT', 'WS_MCP_DASHBOARD_DEV_SOURCE', 'WS_RSRC_DEV_CHECKOUT',
-  'WS_DASHBOARD_EXPECTED_HASH', 'WS_MCP_LAUNCHER_START_LOCK_HELD',
+  'WS_DASHBOARD_EXPECTED_HASH', 'WS_MCP_LAUNCHER_START_LOCK_HELD', 'WS_DESKTOP_ELECTRON_BINARY',
 ];
 
 const emptyLaunch = () => ({ spawned: false, started: false, exitCode: null, stderr: Buffer.alloc(0) });
@@ -54,11 +54,12 @@ function runStarter(options) {
 
 // The full daemon-start invocation for one candidate package.
 async function launchCandidate({ candidate, cache, identity = null, replace = false, platform = process.platform, env = process.env,
-  spawn, timers, now = Date.now, onSpawned = () => {}, timeoutMs = STARTER_TIMEOUT_MS, log = () => {} }) {
+  spawn, timers, now = Date.now, onSpawned = () => {}, onProgress = null, timeoutMs = STARTER_TIMEOUT_MS, log = () => {} }) {
   const deadline = now() + timeoutMs;
   const childEnv = scrubbedEnv(env, platform);
   Object.assign(childEnv, {
     WS_CACHE_HOME: cache,
+    WS_DESKTOP_ELECTRON_BINARY: process.execPath,
     WS_RSRC_ROOT: path.join(candidate.root, 'rsrc'),
     WS_SKILLS_ROOT: path.join(candidate.root, 'skills'),
     WS_MCP_CONFIG_MANIFESTS: candidate.configManifests.join(';'),
@@ -67,6 +68,7 @@ async function launchCandidate({ candidate, cache, identity = null, replace = fa
     CLAUDE_PLUGIN_ROOT: candidate.root,
     WS_MCP_DAEMON_JOB_LIFETIME: '0',
     WS_MCP_DAEMON_START_SERVE: '1',
+    WS_MCP_DAEMON_START_PROGRESS: '1',
   });
   const args = ['daemon-start', '--desktop-start', '--start-wait', '90s'];
   if (candidate.buildTime > 0) args.push('--build-time', String(candidate.buildTime));
@@ -94,7 +96,7 @@ async function launchCandidate({ candidate, cache, identity = null, replace = fa
       if (now() >= deadline) throw new Error('Daemon starter launch deadline exceeded');
       return await runStarter({ spawn, binary, args, cwd: candidate.root,
         env: { ...environment, ...(expectedHash ? { WS_DASHBOARD_EXPECTED_HASH: expectedHash } : {}) },
-        expectedHash, releasePublisher, input, timers, onSpawned: spawned, timeoutMs: Math.max(0, deadline - now()) });
+        expectedHash, releasePublisher, input, timers, onSpawned: spawned, onProgress, timeoutMs: Math.max(0, deadline - now()) });
     } catch (error) {
       releasePublisher();
       log('Daemon publication failed: ' + error.message);

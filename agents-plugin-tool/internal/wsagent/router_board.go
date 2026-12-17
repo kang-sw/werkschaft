@@ -1,0 +1,318 @@
+package wsagent
+
+import (
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsinbox"
+)
+
+const (
+	boardPre    = "sidecar-pre"
+	boardDirect = "sidecar-direct"
+)
+
+// A private worker borrows this exact Lead incarnation and reservation.
+// It never replaces the ordinary executor, even when none has spawned yet.
+type boardRoute struct {
+	lead                 *conv
+	gen                  uint64
+	boardKey, sidecarKey string
+	card                 wsdashboard.RouterCard
+	execution            BoardRouteExecution
+	bound                atomic.Bool
+	done                 chan struct{}
+}
+
+func (b *boardRoute) matches(rec Record) bool {
+	return rec.BoardSidecarEnabled && rec.OpenGen == b.gen && rec.WSKey == b.boardKey &&
+		rec.BoardSidecarKey == b.sidecarKey && !rec.CloneIncomplete && !rec.RetiredNonRecoverable
+}
+
+func (b *boardRoute) owns(rec Record) bool {
+	return b == nil || b.bound.Load() && b.matches(rec) && b.lead.boardRoute.Load() == b &&
+		b.lead.r.resident(rec.ReplyID) == b.lead
+}
+
+// RouterBoardOwner only recognizes the live, connected private executor.
+// RouterExploreRoot remains the common restricted identity check for both roles.
+func (r *Runner) RouterBoardOwner(callerID, callerKey string) (string, bool) {
+	c := r.resident(callerID)
+	if c == nil || c.silent == nil || c.silent.board == nil || !r.RouterExploreActive(callerID, callerKey) {
+		return "", false
+	}
+	return c.silent.board.boardKey, true
+}
+
+// The MCP adapter authenticates the connection (including stdio). A public
+// executor must still own a running request, its private lineage and marker.
+func (r *Runner) boardTranscriptOwns(c *conv, key, id string) bool {
+	if r.opts.BoardRouter == nil || IsRouterExploreKey(key) {
+		return false
+	}
+	lead, ok := r.routerLead(id)
+	if !ok || !lead.BoardSidecarEnabled || lead.BoardSidecarKey != key || r.isChildRecord(lead) ||
+		!r.opts.BoardRouter.BoundBoardSidecar(lead.WSKey, key) {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	rec := c.rec
+	return !c.closed && !c.parkedOut && !c.isForeign() && !c.hidden && !c.migrationHold.Load() &&
+		c.turn && c.proc != nil && rec.TurnOpen && rec.BoardSidecarRequest != "" &&
+		rec.ReplyID == c.id && rec.ClosedAt == "" && !rec.RetiredNonRecoverable &&
+		rec.BoardSidecarFor(lead.WSKey, key) && c.workerPermissionLevel == PermissionReadOnly
+}
+
+func (r *Runner) boardWorkerSpec(lead Record) (SpawnSpec, error) {
+	tier := "whiteboard-executor:medium"
+	if r.opts.TierRoles == nil {
+		tier = "@lead.medium"
+	}
+	spec, err := r.routerWorkerSpec(lead, tier, "Whiteboard executor")
+	spec.Playbook, spec.Role = "whiteboard-executor", "worker"
+	return spec, err
+}
+
+// Only complete formatting requests can opt into direct writes. A keyword
+// embedded in a longer instruction must never grant write permission.
+func boardHousekeeping(query string) bool {
+	switch strings.TrimSuffix(strings.ToLower(strings.Join(strings.Fields(query), " ")), ".") {
+	case "tidy whiteboard formatting only", "clean up board formatting only",
+		"clean up whiteboard formatting only", "format the whiteboard only",
+		"화이트보드 서식만 정리해줘", "화이트보드 서식만 정리해 주세요", "보드 서식만 정리해줘":
+		return true
+	}
+	return false
+}
+
+func (u *userRouter) boardTargets(c *conv, lead Record, entry wsinbox.Entry, targets routerTargets) {
+	r := c.r
+	if !lead.BoardSidecarEnabled || r.isChildRecord(lead) || c.boardModeBusy() || !r.startupReady() {
+		return
+	}
+	idle := false
+	if !c.do(func() { idle = c.boardIdle() }) || !idle {
+		return
+	}
+	if _, err := r.boardWorkerSpec(lead); err != nil {
+		return
+	}
+	query, plain := routerInput(entry, true)
+	add := func(name, description string, readOnly bool) {
+		targets[name] = routerTarget{description: description, board: name, admit: func(record wsinbox.Record) func() {
+			actual, ordinary := routerInput(record.Entry, true)
+			if actual != query || ordinary != plain || !ordinary && name != boardPre {
+				return nil
+			}
+			b := &boardRoute{lead: c, gen: lead.OpenGen, boardKey: lead.WSKey, sidecarKey: lead.BoardSidecarKey,
+				card: wsdashboard.RouterCard{ID: record.ID(), SentAt: record.Entry.SentAt, Query: actual, Route: name},
+				done: make(chan struct{})}
+			return u.admitBoard(b, record, readOnly)
+		}}
+	}
+	add(boardPre, "Record whiteboard answers, close requests or other mechanical board updates, then forward the original and committed changes to the Lead.", false)
+	if plain {
+		add(boardDirect, "Only pure read-only whiteboard questions or explicitly formatting-only board housekeeping. Never decisions, approvals or closure.", !boardHousekeeping(query))
+	}
+}
+
+// Loop only. In particular do not treat a processless Lead with pending
+// input, compaction, quota retry or child work as idle.
+func (c *conv) boardIdle() bool {
+	return !c.routerRetry.Load() && c.canKick() && !c.hasPendingKick() && !c.boardModeBusy() && !c.switchBusy(c.record()) &&
+		c.summaryPending == nil && c.compactPending == nil && !c.compactResume && !c.deferRecordPersist &&
+		!c.spawning && !c.hasQuotaContinuation() && c.modelWaitBackoffC == nil && !c.wrapHold &&
+		len(c.rec.Reports)+len(c.rec.DurableSteers)+len(c.rec.Steered)+len(c.rec.DurableInboxClaims) == 0 &&
+		len(c.inboxC)+len(c.mailC)+len(c.events) == 0 && !c.mailDebounce.armed.Load() && c.released() == "" &&
+		!c.hasActiveResidentChild(ParentRef{Kind: ParentLead, ReplyID: c.id})
+}
+
+// PageInput owns wmu. Never queue behind a loop step that may need wmu
+// or page locks. An idle loop can grant the pin in a single select step.
+// The callback must not run inboxChanged, write a record or call the store.
+func (b *boardRoute) pin() bool {
+	c := b.lead
+	granted := make(chan bool, 1)
+	select {
+	case c.boardAdmission <- func() {
+		granted <- b.matches(c.record()) && c.boardIdle() && c.boardRoute.CompareAndSwap(nil, b)
+	}:
+		return <-granted
+	default:
+		return false
+	}
+}
+
+func (b *boardRoute) unpin() {
+	b.lead.boardRoute.CompareAndSwap(b, nil)
+	close(b.done)
+}
+
+func (u *userRouter) admitBoard(b *boardRoute, record wsinbox.Record, readOnly bool) func() {
+	c, id := b.lead, b.card.ID
+	r := c.r
+	lead, live := r.routerLead(c.id)
+	if !live || !b.matches(lead) || r.isChildRecord(lead) || c.boardModeBusy() || r.boundBoardSidecarBusy(lead) {
+		return nil
+	}
+	spec, err := r.boardWorkerSpec(lead)
+	if err != nil || !c.reserveRouter(b.gen, b.card) {
+		return nil
+	}
+	req := BoardRouteRequest{BoardKey: b.boardKey, Input: record, ReadOnly: readOnly}
+	if b.card.Route == boardPre {
+		req.Checkpoint = func(report string) error { return wsinbox.CheckpointRouterForward(c.inbox, id, report) }
+	}
+	b.execution, err = r.opts.BoardRouter.ReserveBoardRoute(req)
+	accepted, pinned, joined := false, false, false
+	defer func() {
+		if accepted {
+			return
+		}
+		if b.execution != nil {
+			b.execution.Finish(TurnResult{Status: TurnInterrupted, Error: "admission declined"})
+			b.execution.Release()
+		}
+		c.cancelRouter(b.gen, id)
+		if pinned {
+			b.unpin()
+		}
+		if joined {
+			r.wg.Done()
+		}
+	}()
+	if err != nil || b.execution == nil {
+		return nil
+	}
+	pinned = b.pin()
+	if !pinned {
+		return nil
+	}
+	// Verify held and claimed names too. Signals can lag durable publication.
+	if names, err := wsinbox.Names(c.inbox); err != nil || len(names) != 0 {
+		return nil
+	}
+	if names, err := wsinbox.ClaimNames(c.inbox); err != nil || len(names) != 0 {
+		return nil
+	}
+	lead, live = r.routerLead(c.id)
+	if !live || !b.matches(lead) || r.boundBoardSidecarBusy(lead) ||
+		r.userRouter.Load() != u || !wsconfig.UserMessagePreRouterEnabled(r.opts.Config) {
+		return nil
+	}
+	r.mu.Lock()
+	if r.closing || r.stopping.Load() || r.convs[c.id] != c {
+		r.mu.Unlock()
+		return nil
+	}
+	r.wg.Add(1)
+	joined = true
+	r.mu.Unlock()
+	if b.card.Route == boardPre {
+		if err := wsinbox.StageRouterForward(c.inbox, record); err != nil {
+			r.logf("agent %s: stage board forward %s: %v", c.id, id, err)
+			return nil
+		}
+	}
+	// From this point the original can never fall through, even if shutdown
+	// wins the race with PageRoute.Start or the generation disappears.
+	accepted = true
+	c.startRouter(b.gen, id, "whiteboard-executor")
+	start := make(chan struct{})
+	go func() {
+		defer r.wg.Done()
+		defer b.unpin()
+		defer b.execution.Release()
+		result := TurnResult{Status: TurnInterrupted, Error: "whiteboard request interrupted"}
+		select {
+		case <-start:
+			u.notify(c.id)
+			result = b.run(spec)
+		case <-r.quit:
+		case <-c.done:
+		}
+		b.settle(result)
+		u.notify(c.id)
+	}()
+	return func() { close(start) }
+}
+
+func (b *boardRoute) run(spec SpawnSpec) TurnResult {
+	c := b.lead
+	r := c.r
+	lead, ok := r.routerLead(c.id)
+	if !ok || !b.matches(lead) {
+		return TurnResult{Status: TurnInterrupted, Error: "whiteboard request interrupted"}
+	}
+	prompt := b.execution.Prompt()
+	if strings.TrimSpace(prompt) == "" {
+		return TurnResult{Status: TurnFailed, Error: "missing whiteboard executor prompt"}
+	}
+	spec.silent.board = b
+	id, receipt, err := r.spawnRouterWorker(spec, prompt, make(chan TurnResult, 1))
+	if err != nil {
+		return TurnResult{Status: TurnFailed, Error: "could not launch whiteboard executor"}
+	}
+	defer r.closeRouterExplore(id)
+	expired, stop := r.opts.Timer(time.Minute)
+	defer stop()
+	select {
+	case res := <-receipt:
+		if res.ID == id {
+			return res
+		}
+	case <-expired:
+		return TurnResult{ID: id, Status: TurnInterrupted, Error: "whiteboard request timed out"}
+	case <-r.quit:
+	case <-c.done:
+	}
+	return TurnResult{ID: id, Status: TurnInterrupted, Error: "whiteboard request interrupted"}
+}
+
+func (b *boardRoute) settle(result TurnResult) {
+	c, id := b.lead, b.card.ID
+	b.bound.Store(false)
+	direct := b.card.Route == boardDirect
+	if direct && result.Status == TurnDone && strings.TrimSpace(result.Message) == "" {
+		result.Status, result.Error = TurnFailed, "whiteboard executor returned no answer"
+	}
+	report := b.execution.Finish(result)
+	answer := report
+	if !direct {
+		if err := wsinbox.CheckpointRouterForward(c.inbox, id, report); err != nil {
+			c.r.logf("agent %s: checkpoint board forward %s: %v", c.id, id, err)
+		}
+	} else if result.Status == TurnDone {
+		answer = result.Message
+	}
+	c.finishRouter(b.gen, id, result.Status, answer, routerCitations(answer))
+	if direct {
+		return
+	}
+	// A failed checkpoint leaves the latest verified interruption report.
+	// Publish that same obligation, never a replacement user message.
+	published, err := wsinbox.PublishRouterForward(c.inbox, id)
+	if err != nil {
+		c.routerRetry.Store(true)
+		c.r.logf("agent %s: publish board forward %s: %v", c.id, id, err)
+		return
+	}
+	if published {
+		c.signalInbox()
+	}
+}
+
+// Run only before actor registration or on its loop after a failed publish.
+// The same loop grants board pins, so a live forward cannot be recovered.
+func (c *conv) recoverBoardForwards() bool {
+	n, err := wsinbox.RecoverRouterForwards(c.inbox)
+	if err != nil && !c.routerRetry.Load() {
+		c.r.logf("agent %s: recover whiteboard forwards: %v", c.id, err)
+	}
+	c.routerRetry.Store(err != nil)
+	return n > 0
+}

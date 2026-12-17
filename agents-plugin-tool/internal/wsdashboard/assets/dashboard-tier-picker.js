@@ -53,11 +53,16 @@
         li.setAttribute("aria-selected", String(it.val === cur));
         if (it.disabled) li.setAttribute("aria-disabled", "true");
         if (it.title) li.title = it.title;
-        // A custom Global bundle badge: canonical span.hb, data-h the actual harness.
+        // A custom Global bundle badge or explicit native harness override: canonical span.hb, data-h the actual harness.
         if (it.badge && window.WsBundleBadge) {
           var hb = li.appendChild(mk("span", "hb sm"));
-          hb.setAttribute("data-h", it.badge.harness);
-          window.WsBundleBadge.apply(hb, it.badge);
+          hb.setAttribute("data-h", it.badge.harness || "");
+          if (it.badge.native) {
+            if (window.WsBundleBadge.clear) window.WsBundleBadge.clear(hb);
+            if (it.badge.title) hb.setAttribute("title", it.badge.title);
+          } else {
+            window.WsBundleBadge.apply(hb, it.badge);
+          }
         }
         li.appendChild(it.manual ? mk("i", null, it.label) : mk("span", null, it.label));
         if (it.sub) li.appendChild(mk("small", null, it.sub));
@@ -182,16 +187,36 @@
   // manual selection when the user edits any of the three fields.
   function leadTierPicker(box, usable, fill) {
     var T = { name: "", busy: false, note: "" };
-    function tiers() { return supChoices && Array.isArray(supChoices.tiers) ? supChoices.tiers : []; }
+    function isPinToken(name) {
+      var pins = typeof window !== "undefined" ? window.WsTierPins : null;
+      return !!(pins && typeof pins.isPinToken === "function" && pins.isPinToken(name));
+    }
+    function tiers() {
+      var list = supChoices && Array.isArray(supChoices.tiers) ? supChoices.tiers : [];
+      return list.filter(function (t) { return !isPinToken(t && t.name); });
+    }
     function find(name) { return tiers().filter(function (t) { return t.name === name; })[0]; }
     function shown(t) { return [t.harness, t.provider, t.model, t.effort].filter(Boolean).join(" · "); }
     function why(t) { return t.error || (usable(t) ? "" : wsT("js.lead.tier.off", t.harness || "")); }
-    // Custom Global bundle badges come from the existing tier-routing GET, read
-    // once per modal open (reset) and only while tiers are listed.
-    var BG = { gen: 0, at: -1, map: null };
+    // Custom Global bundle badges and per-tier overrides come from the existing
+    // tier-routing GET, read once per modal open (reset) and only while tiers are listed.
+    var BG = { gen: 0, at: -1, map: null, tiers: null };
     function badgeOf(t) {
-      var slug = t.bundle || t.name, b = BG.map && window.WsBundleBadge ? window.WsBundleBadge.resolve(BG.map, slug) : null;
-      return b ? { slug: slug, text: b.text, color: b.color, harness: t.harness || "", title: wsT("js.hb.bundle.title", slug, t.harness || "") } : null;
+      var B = window.WsBundleBadge;
+      if (!B || (!BG.map && !BG.tiers)) return null;
+      var slug = t.bundle || t.name;
+      var size = typeof t.tier_bundle_tier === "string" ? t.tier_bundle_tier : "";
+      var harness = t.harness || "";
+      var b = B.resolveTier ? B.resolveTier(BG.map, BG.tiers, slug, size, harness) : B.resolve(BG.map, slug);
+      if (b) {
+        var opts = { slug: slug, text: b.text, color: b.color, harness: harness, title: wsT("js.hb.bundle.title", slug, harness) };
+        if (size) opts.tier = size;
+        return opts;
+      }
+      if (B.isHarness && B.isHarness(BG.tiers, slug, size, harness)) {
+        return { native: true, harness: harness, title: harness };
+      }
+      return null;
     }
     function loadBadges() {
       if (BG.at === BG.gen || !window.WsBundleBadge || typeof fetch !== "function") return;
@@ -201,7 +226,9 @@
           .then(function (r) { return r && r.ok ? r.json() : null; })
           .then(function (v) {
             if (gen !== BG.gen || !v) return;
-            BG.map = window.WsBundleBadge.read(v.badges);
+            var B = window.WsBundleBadge;
+            BG.map = B.read(v.badges);
+            BG.tiers = B.readTiers ? B.readTiers(v.tier_badges) : {};
             combo.sync(false);
           })
           .catch(function () { /* badges stay default */ });
@@ -252,7 +279,7 @@
       T.name = "";
       T.draw();
     };
-    T.reset = function () { T.name = ""; BG.gen++; BG.map = null; T.draw(); };
+    T.reset = function () { T.name = ""; BG.gen++; BG.map = null; BG.tiers = null; T.draw(); };
     T.current = function () {
       var t = T.name && find(T.name);
       return t && !why(t) ? t : null;
@@ -363,7 +390,8 @@
 
   // Keep rail.js's shared leadBody contract while adding named-tier provenance.
   // The new-session form passes the selected resolution as an internal field;
-  // only an exact harness/provider/model/effort match earns tier_bundle.
+  // only an exact harness/provider/model/effort match earns tier_bundle (and
+  // optional tier_bundle_tier alongside a bare bundle slug).
   (function installTierBundleLeadBody() {
     if (typeof WsRail === "undefined" || typeof WsRail.leadBody !== "function") return;
     var base = WsRail.leadBody;
@@ -379,6 +407,11 @@
       var body = base(root, f), tier = f && f.tier_resolution;
       if (f && typeof f.tier_bundle === "string" && f.tier_bundle && matches(f, tier)) {
         body.tier_bundle = f.tier_bundle;
+        var tierSize = typeof tier.tier_bundle_tier === "string" ? tier.tier_bundle_tier.trim() : "";
+        var formTier = typeof f.tier_bundle_tier === "string" ? f.tier_bundle_tier.trim() : "";
+        if (tierSize && f.tier_bundle.indexOf(":") < 0 && (!formTier || formTier === tierSize)) {
+          body.tier_bundle_tier = tierSize;
+        }
       }
       return body;
     }

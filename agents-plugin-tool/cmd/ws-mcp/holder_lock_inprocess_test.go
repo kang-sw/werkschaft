@@ -16,7 +16,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/execjob"
@@ -111,7 +110,7 @@ func newInProcessHolderFixture(t *testing.T) *inProcessHolderFixture {
 	go func() { waitErr = cmd.Wait(); close(done) }()
 	f := &inProcessHolderFixture{t: t, bin: bin, root: root, locks: locks, config: config, env: env, cmd: cmd, done: done, events: &holderLockEvents{byID: map[string][]core.Event{}}}
 	t.Cleanup(func() {
-		ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 20*time.Second))
+		ctx, cancel := context.WithDeadline(context.Background(), wstestutil.WaitDeadline(t))
 		defer cancel()
 		shutdown := false
 		if f.client != nil {
@@ -144,7 +143,7 @@ func newInProcessHolderFixture(t *testing.T) *inProcessHolderFixture {
 			t.Logf("Core holder stderr on failure:\n%s", stderr.String())
 		}
 	})
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 30*time.Second))
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	wstestutil.Wait(t, "authenticated in-process Core holder", func() (bool, string) {
 		entries, err := core.Discover(ctx, core.DiscoveryOptions{CacheDir: root})
@@ -224,7 +223,7 @@ func (f *inProcessHolderFixture) lockArgs(domain string, flags ...string) []stri
 
 func (f *inProcessHolderFixture) spawnDetailed(t *testing.T, mode string, flags ...string) (string, core.Status, string, []string) {
 	t.Helper()
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 30*time.Second))
+	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.WaitDeadline(t))
 	defer cancel()
 	id, err := f.client.Reserve(ctx)
 	if err != nil {
@@ -273,7 +272,7 @@ func (f *inProcessHolderFixture) waitQueued(t *testing.T, id, domain string) {
 
 func (f *inProcessHolderFixture) status(t *testing.T, id string) core.Status {
 	t.Helper()
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 20*time.Second))
+	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.WaitDeadline(t))
 	defer cancel()
 	st, err := f.client.Status(ctx, id)
 	if err != nil {
@@ -307,7 +306,7 @@ func (f *inProcessHolderFixture) waitText(t *testing.T, id, text string) {
 func (f *inProcessHolderFixture) input(t *testing.T, id string, data string, eof bool) {
 	t.Helper()
 	st := f.status(t, id)
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 20*time.Second))
+	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.WaitDeadline(t))
 	defer cancel()
 	if _, err := f.client.Stdin(ctx, id, st.AttachmentEpoch, []byte(data), eof); err != nil {
 		t.Fatal(err)
@@ -317,7 +316,7 @@ func (f *inProcessHolderFixture) input(t *testing.T, id string, data string, eof
 func (f *inProcessHolderFixture) signal(t *testing.T, id, name string) {
 	t.Helper()
 	st := f.status(t, id)
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 20*time.Second))
+	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.WaitDeadline(t))
 	defer cancel()
 	if err := f.client.Signal(ctx, id, st.AttachmentEpoch, name); err != nil {
 		t.Fatal(err)
@@ -352,7 +351,7 @@ func TestInProcessCoreHolderGatePIDSlotsAndTrailer(t *testing.T) {
 	if !ok || outcome != wslock.OutcomePass || !strings.HasSuffix(stderr, wslock.FormatResult(firstDomain, wslock.OutcomePass, firstDone.Exit.Code, nil)) {
 		t.Fatalf("first lock trailer outcome=%q ok=%v stderr=%q", outcome, ok, stderr)
 	}
-	cliCtx, cliCancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 30*time.Second))
+	cliCtx, cliCancel := wstestutil.WaitContext(t)
 	defer cliCancel()
 	cli := exec.CommandContext(cliCtx, firstArgs[0], firstArgs[1:]...)
 	cli.Dir = f.root
@@ -387,7 +386,7 @@ func TestInProcessCoreHolderTERMKILLSOnlyTarget(t *testing.T) {
 		// to any child, so TERM is refused without touching either child and
 		// KILL is the only per-target signal to prove sibling isolation with.
 		st := f.status(t, first)
-		ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 20*time.Second))
+		ctx, cancel := context.WithDeadline(context.Background(), wstestutil.WaitDeadline(t))
 		err := f.client.Signal(ctx, first, st.AttachmentEpoch, "TERM")
 		cancel()
 		var refused *core.Error
@@ -459,7 +458,7 @@ func TestInProcessCoreHolderHostedStopQueued(t *testing.T) {
 
 func TestInProcessCoreHolderNativeFallbackMismatch(t *testing.T) {
 	f := newInProcessHolderFixture(t)
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 20*time.Second))
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	id, err := f.client.Reserve(ctx)
 	if err != nil {
@@ -493,7 +492,7 @@ func TestInProcessCoreHolderProbeUnreachableTrailer(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.config, "config.json"), raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 30*time.Second))
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	id, err := f.client.Reserve(ctx)
 	if err != nil {
@@ -562,7 +561,7 @@ func TestInProcessCoreAndPTYStopAllFenced(t *testing.T) {
 			t.Fatalf("listing=%+v ids=%v", listing, ids)
 		}
 	}
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 20*time.Second))
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	coreEntries, err := core.Discover(ctx, core.DiscoveryOptions{CacheDir: f.root})
 	if err != nil || len(coreEntries) != 1 {

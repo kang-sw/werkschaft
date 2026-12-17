@@ -38,7 +38,8 @@ func doMap(t *testing.T, fx *fsFixture, code string) map[string]any {
 }
 
 func TestDoFSReadTextReturnsWholeFileLosslessly(t *testing.T) {
-	fx := newFSFixture(t, "codex")
+	t.Parallel()
+	fx := newParallelFSFixture(t, "codex")
 	enableCatalogMode(t, fx.s, fx.key)
 	// 2500 lines of 600 bytes: past the 200-line default, the 2000-line
 	// clamp, the 512-byte line cut and the 4 KiB text budget (~1.5 MiB).
@@ -70,7 +71,8 @@ return {first: lines[0], count: lines.length, tail: lines[lines.length - 1], mor
 }
 
 func TestDoFSReadJSONWindowAndExplicitSlice(t *testing.T) {
-	fx := newFSFixture(t, "codex")
+	t.Parallel()
+	fx := newParallelFSFixture(t, "codex")
 	enableCatalogMode(t, fx.s, fx.key)
 	content, _ := fsDoBudgetLines(t, fx.root, "mid.txt", 300, 511) // 150 KiB
 
@@ -97,7 +99,8 @@ return {len: r.content.length, truncated: r.truncated, next: r.next_offset};`)
 }
 
 func TestDoFSReadOverCeilingFailsClosed(t *testing.T) {
-	fx := newFSFixture(t, "codex")
+	t.Parallel()
+	fx := newParallelFSFixture(t, "codex")
 	enableCatalogMode(t, fx.s, fx.key)
 	content, _ := fsDoBudgetLines(t, fx.root, "huge.txt", 4500, 1023) // 4.5 MB
 	ceiling := fmt.Sprint(wsdo.DefaultCallPayloadBytes)
@@ -132,7 +135,8 @@ return out;`)
 }
 
 func TestDoFSGrepLiftsLineCutsAndFailsClosed(t *testing.T) {
-	fx := newFSFixture(t, "codex")
+	t.Parallel()
+	fx := newParallelFSFixture(t, "codex")
 	enableCatalogMode(t, fx.s, fx.key)
 	long := "needle " + strings.Repeat("y", 5000)
 	mustWrite(t, fx.root, "long.txt", "a\n"+long+"\nb\n"+long+"\n")
@@ -180,8 +184,38 @@ return out;`)
 	}
 }
 
-func TestDoFSListAndGlobLiftTextBudgets(t *testing.T) {
+func TestDoFSGrepContextLines(t *testing.T) {
 	fx := newFSFixture(t, "codex")
+	enableCatalogMode(t, fx.s, fx.key)
+	mustWrite(t, fx.root, "c.txt", "l1\nl2\nl3\nl4\nhit\nl6\nl7\nl8\nl9\n")
+
+	got := doMap(t, fx, `const t = ws.fs.grep({path:"c.txt", pattern:"hit", context_lines: 1});
+const o = ws.fs.grep({path:"c.txt", pattern:"hit", context_lines: 2, before: 0});
+const j = ws.fs.grep({path:"c.txt", pattern:"hit", context_lines: 1, after: 2, format:"json"});
+const m = j.matches[0];
+return {text: t, override: o, before: m.before.map(x => x.text), after: m.after.map(x => x.text)};`)
+	if got["text"] != "c.txt-4-l4\nc.txt:5:hit\nc.txt-6-l6\n" || got["override"] != "c.txt:5:hit\nc.txt-6-l6\nc.txt-7-l7\n" ||
+		fmt.Sprint(got["before"]) != "[l4]" || fmt.Sprint(got["after"]) != "[l6 l7]" {
+		t.Fatalf("ws/do context_lines = %+v", got)
+	}
+
+	// Runtime non-integers fail the ws/do schema preflight before the handler.
+	got = doMap(t, fx, `const out = {};
+for (const v of ["1", 1.5, null]) {
+  try { ws.fs.grep({path:"c.txt", pattern:"hit", context_lines: v}); out[String(v)] = "returned"; } catch (e) { out[String(v)] = String(e.message); }
+}
+return out;`)
+	for _, key := range []string{"1", "1.5", "null"} {
+		msg, _ := got[key].(string)
+		if !strings.Contains(msg, "fs.grep: invalid arguments; the tool did not run.") || !strings.Contains(msg, "context_lines: expected integer") {
+			t.Fatalf("ws/do context_lines %s = %q", key, msg)
+		}
+	}
+}
+
+func TestDoFSListAndGlobLiftTextBudgets(t *testing.T) {
+	t.Parallel()
+	fx := newParallelFSFixture(t, "codex")
 	enableCatalogMode(t, fx.s, fx.key)
 	for i := 0; i < 600; i++ {
 		mustWrite(t, fx.root, fmt.Sprintf("many/entry-with-a-longer-name-%04d.txt", i), "")
@@ -213,6 +247,8 @@ return {listLines: l.split("\n").filter(x => x.endsWith(".txt")).length, listTru
 // fs.list and fs.glob cannot reach 4 MiB under their scan and page caps in a
 // test tree, so a small ceiling exercises their fail-closed paths directly.
 func TestFSListAndGlobFailClosedOverSmallCeiling(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	for i := 0; i < 50; i++ {
 		if err := os.WriteFile(filepath.Join(root, fmt.Sprintf("file-%02d.txt", i)), nil, 0o644); err != nil {

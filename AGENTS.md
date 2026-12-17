@@ -88,8 +88,9 @@ files for plugin or tooling code unless a ticket changes the layout.
 
 ### Delegation Gate
 
-- **Surgical-only delegation gate.** Restrict `delegate-implementer` to 1-2 file
-  obvious surgical fixes or urgent hotfixes (with independent
+- **Surgical-only delegation gate.** Restrict lead-level `/lead-delegate`
+  (`delegate-implementer` outside a ticketed `ticket-worker-elevated` run) to
+  1-2 file obvious surgical fixes or urgent hotfixes (with independent
   `code-review-lite`), require a ticket and `ticket-worker-elevated` for
   multi-file (`>2`), structural, contract, concurrency, Windows, or
   `large`-tier code changes, and forbid playbook-less/untagged direct code
@@ -266,6 +267,7 @@ not stage it unless explicitly requested.
 - Skill/agent authoring: `ai-docs/manuals/skill-authoring.md`
 - Codex behavior notes: `ai-docs/manuals/codex-integration.md`
 - MCP operational runbook: `ai-docs/manuals/ws-mcp.md`
+- Steady-state process budget & exceptions: `ai-docs/manuals/performance.md` Rule 6 and `ai-docs/manuals/ws-mcp.md` Session holders
 - Release compatibility tiers: `ai-docs/manuals/release-compatibility.md`
 - Frontend authoring & runtime contract: `ai-docs/manuals/frontend-authoring.md`
 - Dashboard & mockup visual style guide: `ai-docs/manuals/dashboard-style.md`

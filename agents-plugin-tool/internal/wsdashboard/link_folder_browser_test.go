@@ -14,6 +14,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -21,9 +22,10 @@ import (
 // reveal, context menu filtering, ~/ path handling, and 403 protected vs
 // 404 gone preview/tab error states against a live daemon in Chromium.
 func TestLinkFolderBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium link folder acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	if os.Getenv("PLAYWRIGHT_BROWSERS_PATH") == "" && runtime.GOOS == "darwin" {
 		if origHome := os.Getenv("HOME"); origHome != "" {
 			cached := filepath.Join(origHome, "Library", "Caches", "ms-playwright")

@@ -61,7 +61,25 @@ func nudgeImportSessions(t *testing.T, n *WhiteboardNudges) {
 func newNudgeFixture(t *testing.T) *nudgeFixture {
 	t.Helper()
 	setupMailboxTestEnv(t)
-	dir, err := wsdashboard.Dir("")
+	return newNudgeFixtureAt(t, "")
+}
+
+// newParallelNudgeFixture is newNudgeFixture for t.Parallel tests: the
+// scheduler and every fixture reader resolve the per-test cache root from
+// the scheduler's own cache path, never the process environment.
+func newParallelNudgeFixture(t *testing.T) *nudgeFixture {
+	t.Helper()
+	cacheHome := filepath.Join(t.TempDir(), "cache")
+	// The cache root exists before it is resolved (see newLiveFixture).
+	if err := os.MkdirAll(cacheHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return newNudgeFixtureAt(t, cacheHome)
+}
+
+func newNudgeFixtureAt(t *testing.T, cacheHome string) *nudgeFixture {
+	t.Helper()
+	dir, err := wsdashboard.Dir(cacheHome)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +115,7 @@ func (f *nudgeFixture) board(t *testing.T, commands string, now time.Time) {
 }
 func (f *nudgeFixture) queue(t *testing.T) []wsmailbox.Envelope {
 	t.Helper()
-	store, err := (wsmailbox.Paths{}).Store().LoadReply()
+	store, err := (wsmailbox.Paths{State: wsstate.Options{CacheHome: f.n.cache}}).Store().LoadReply()
 	if err != nil {
 		t.Fatal(err)
 	}

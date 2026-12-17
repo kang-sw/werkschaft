@@ -486,6 +486,7 @@ func (a *sessionArchive) upkeepIDs(ctx context.Context, ids []string, bf *wsmeta
 		}
 	}
 	var rows []wsmeta.CatalogRow
+	var hotBasis []wsmeta.CatalogRow
 	eligible := 0
 	if len(hot) > 0 {
 		facts, err := a.collectArchiveFacts(ctx, hot, false)
@@ -505,7 +506,9 @@ func (a *sessionArchive) upkeepIDs(ctx context.Context, ids []string, bf *wsmeta
 		a.hotMu.Lock()
 		for _, id := range hot {
 			f := facts[id]
-			if row, changed := archiveHotRow(f, now); changed {
+			row, changed := archiveHotRow(f, now)
+			hotBasis = append(hotBasis, row)
+			if changed {
 				rows = append(rows, row)
 				if archiveTier14(row.Tier) && !(f.Catalog.ReplyID != "" && archiveTier14(f.Catalog.Tier)) {
 					eligible++
@@ -561,6 +564,8 @@ func (a *sessionArchive) upkeepIDs(ctx context.Context, ids []string, bf *wsmeta
 		a.catalogWrites.Add(int64(len(rows)))
 		a.dueWrites.Add(int64(len(dueWrites)))
 	}
+	a.setHotExpiry(hotBasis)
+	a.dropHotExpiry(gone...)
 	a.commitRelSigs(sigs)
 	return eligible, nil
 }
@@ -760,6 +765,7 @@ func (a *sessionArchive) releaseBackfill() {
 }
 
 func (a *sessionArchive) runWorker(ctx context.Context) {
+	defer a.signalExpiryReady()
 	// The timer is injectable; production debounce never starts on a request lane.
 	timer := a.after
 	if timer == nil {
@@ -817,6 +823,7 @@ func (a *sessionArchive) runWorker(ctx context.Context) {
 	}) {
 		return
 	}
+	a.signalExpiryReady()
 	maintenance := time.NewTicker(coldReadIdle)
 	defer maintenance.Stop()
 	previous := a.hotCount()

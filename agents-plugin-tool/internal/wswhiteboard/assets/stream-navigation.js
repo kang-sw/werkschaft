@@ -80,6 +80,10 @@
       }
       return null;
     }
+    return landTarget(node, opts);
+  }
+  // Disclose, flash and scroll to a mounted target.
+  function landTarget(node, opts) {
     openTarget(node, opts);
     var panel = node.matches('.wb-entry.panel') ? node.querySelector('.entry-panel') : node.matches('.entry-panel') ? node : null;
     if (panel && !(opts && opts.quiet)) { setPanelOpen(panel, true); if (panelState) panelState.opened(panel); }
@@ -262,11 +266,15 @@
     // Resolve and own every scroller before capturing any reading anchor.
     var snap = kit.snapshot ? kit.snapshot() : null, scrollers = new Set();
     resolved.forEach(function (item) {
+      // The board owns the insertion of its serialized segments. They
+      // already contain the captured rows and need no nested anchor read.
+      if (item.h._wbCachedHeightPending) return;
       item.scroller = snap && snap.scroller ? snap.scroller(item.h) : kit.keep(item.h, { capture: false }).scroller;
       if (item.scroller) scrollers.add(item.scroller);
     });
     if (kit.own && scrollers.size) kit.own(Array.from(scrollers));
     resolved.forEach(function (item) {
+      if (item.h._wbCachedHeightPending) return;
       item.kept = kit.keep(item.h, item.scroller ? { scroller: item.scroller } : undefined);
     });
     resolved.forEach(function (item) {
@@ -306,24 +314,22 @@
         var fallback = gaps(h).find(function (g) { return Array.from(payload(g).children).some(function (n) { return n.getAttribute('data-row') === p.before; }); });
         var op = { row: row, gap: gap, fallback: fallback, direction: p.direction, height: p.height, loaded: !!p.loaded };
         if (op.loaded && !row.hasAttribute('data-wb-held')) loadedRows.add(row);
-        h._wbHistoryPending.push(op); items.push({ h: h, op: op });
+        h._wbHistoryPending.push(op);
+        if (h._wbCachedHeightPending) resume(h);
+        else items.push({ h: h, op: op });
       });
     });
     if (initialOps) Array.prototype.push.apply(initialOps, items);
     else progressBatch(items);
-    resolved.forEach(function (item) { item.kept.apply(); });
+    resolved.forEach(function (item) { if (item.kept) item.kept.apply(); });
   }
-  // The initial view always holds at least the bottom WINDOW_PX of history,
-  // cut like the expand button: whole rows from the bottom up, including the
-  // row that crosses the line. Server folds mark where a gap may start; only
-  // this client-side measure decides how much below it stays visible. Offscreen
-  // topics defer via fillLater instead of speculatively inserting rows.
+  // Whole rows through the bottom WINDOW_PX, including the crossing row.
   function fill(h) { fillBatch([h]); }
   // fillLater watches a topic via the shared 800px visibility band: on reveal
   // it mounts a reserved-height spinner placeholder strictly inside
   // section.topic (.wb-history), hydrates lazy gaps over sliced tasks, and
   // fills the bottom WINDOW_PX before clearing the placeholder.
-  function fillLater(h) {
+  function fillLater(h, measureOnly) {
     if (h._wbFillWatch) return;
     var topic = h.closest('section.topic') || h;
     var epoch = historyEpoch;
@@ -334,6 +340,7 @@
       h._wbFillWatch = null;
       h._wbRevealed = true;
       if (h.isConnected === false) return;
+      if (measureOnly && !h._wbHistoryFilling) { queueRolling(h); return; }
       if (lazyIn(topic) && !bounded()) {
         h._wbFillPending = true;
         hydrateTopic(topic).then(function () {
@@ -440,6 +447,10 @@
         return;
       }
       h._wbHistoryBound = true;
+      // A failed or interrupted attempt also sets _wbRangeAuto on a live
+      // binding. Only an admitted page spends the restored binding's page.
+      h._wbRangeAuto = !!h._wbRangeSettled && h._wbRangeSettled === rangeBinding(h);
+      if (!h._wbRangeAuto) h._wbRangeSettled = null;
       h._wbHistoryPending = [];
       trackRolling(h);
       // Kept before any load can exhaust and remove the last gap, so a fold
@@ -449,11 +460,15 @@
       h._wbGapShell = first ? shell(first) : null;
       fresh.push(h);
     });
-    // The server folds every row except the current state and latest batch;
-    // fill() then cuts the visible bottom window client-side. Batch disclosure
-    // writes before any result reads and share one capture per scroller.
+    // Cold binding owns its scrollers synchronously. A restored segment or
+    // scheduler insertion first needs a laid-out column in the rolling read.
     var snap = fresh.length && kit.snapshot ? kit.snapshot() : null;
-    var visibleFresh = fresh.filter(function (h) { return typeof topicVisible === 'function' ? topicVisible(h, snap) : true; });
+    var visibleFresh = fresh.filter(function (h) {
+      var live = h.querySelector('.history-live');
+      h._wbMeasureLive = !!(h._wbCachedHeightPending || window.wsLayoutScheduler.phase() ||
+        live && live.checkVisibility && !live.checkVisibility({ contentVisibilityAuto: true }));
+      return !h._wbMeasureLive && topicVisible(h, snap);
+    });
     var scrollerFirst = new Map(), kept = new Map();
     visibleFresh.forEach(function (h) {
       var scroller = snap && snap.scroller ? snap.scroller(h) : kit.keep(h, { capture: false }).scroller;
@@ -466,16 +481,24 @@
       h._wbHistoryHeight = Math.ceil(h.querySelector('.history-live').getBoundingClientRect().height);
       if (typeof recordLastHeight === 'function' && !h.querySelector('.history-gap[data-lazy]')) recordLastHeight(h, h._wbHistoryHeight);
     });
-    // Binding during a swap must not fill history in the swap's own frame.
-    // Offscreen histories can arm their visibility watch without geometry.
     fresh.forEach(function (h) {
+      // The rolling read still refreshes the live height. A complete
+      // segment or admitted page has no automatic window left to fill.
+      if (h._wbCachedHeightPending && (!h._wbGapShell || h._wbRangeAuto)) {
+        h._wbHistoryFilling = h._wbFillPending = false;
+        return;
+      }
       h._wbHistoryFilling = true;
-      if (topicVisible(h, snap)) resume(h); else fillLater(h);
+      if (h._wbMeasureLive || topicVisible(h, snap)) resume(h);
+      else fillLater(h);
     });
     kept.forEach(function (k) { k.apply(); });
     if (typeof watchDeferred === 'function') watchDeferred(root || document);
     window.wsWritePhase(rollingSweep, { owner: 'history-residency', key: 'sweep' });
     fresh.forEach(function (h) {
+      // Input stays local to the node, including when that same node reconnects.
+      if (h._wbHistoryListeners) return;
+      h._wbHistoryListeners = true;
       var pointerLoad = null;
       h.addEventListener('pointerdown', function (e) {
         pointerLoad = e.target.closest && e.target.closest('[data-load]');
@@ -510,9 +533,12 @@
         }
         load(h, gap, direction, null, true);
       });
+    });
+    fresh.forEach(function (h) {
       if (typeof ResizeObserver !== 'undefined') {
         var observer = new ResizeObserver(function (entries) {
-          if (h.isConnected === false) { observer.disconnect(); return; }
+          if (h._wbHistoryObserver !== observer) return;
+          if (h.isConnected === false) { releasePending(h); return; }
           var w = entries && entries.length ? entries[entries.length - 1].contentRect.width : h._wbLiveW;
           if (h._wbLiveW !== undefined && w !== h._wbLiveW) foldEpoch++;
           h._wbLiveW = w;
@@ -535,7 +561,7 @@
     var topic = h.closest('.topic');
     if (!topic || !h._wbGapShell) return;
     h._wbHistoryOut = false;
-    trackWatch(kit.watch(topic, {
+    h._wbFoldWatch = trackWatch(kit.watch(topic, {
       onChange: function (r) { if (r.visible) h._wbHistoryOut = false; },
       onOut: function () { h._wbHistoryOut = true; collapse(h); }
     }));
@@ -662,7 +688,8 @@
   }
   function flushPausedSlices() {
     if (pagePaused()) return;
-    if (resumeHistories.size || resumeActions.length) resume();
+    resumeHistories.forEach(function (h) { resume(h); });
+    if (resumeActions.length) resume();
     var list = pausedSlices.splice(0);
     list.forEach(function (item) { if (item.epoch === historyEpoch) scheduleSlice(item.fn, { label: item.label }); });
   }
@@ -746,8 +773,13 @@
     var own = !batch;
     batch = batch || rollBatch();
     if (batch.palette === undefined) batch.palette = paletteOpen();
-    if (batch.palette || rowProtection(row).length) return null;
+    if (batch.palette || rowProtection(row, batch.sel).length) return null;
     var key = row.getAttribute('data-row'), token = 'history-row:' + (++rollingSequence);
+    // An in-flight panel read belongs to the live row only.
+    if (h._wbFlights && h._wbFlights.size) row.querySelectorAll('.entry-body[data-loading]').forEach(function (body) {
+      var flight = rangeFlights.get(body);
+      if (flight) flight.cancel();
+    });
     var html = row.outerHTML;
     if (typeof html !== 'string') return null;
     rowHTML.set(token, html, { owner: 'history-topic:' + topicKeyOf(h), bytes: html.length * 2 });
@@ -800,23 +832,6 @@
     if (own) flushBatch(batch);
     return rows;
   }
-  function trackWatch(handle) {
-    if (!handle) return handle;
-    activeWatches.add(handle);
-    return handle;
-  }
-  function dropWatch(handle) {
-    if (!handle) return;
-    activeWatches.delete(handle);
-    if (kit && kit.unwatch) kit.unwatch(handle);
-  }
-  function sweepHistory() {
-    rollingSweep();
-    Array.from(activeWatches).forEach(function (handle) {
-      if (!handle || !handle.node || handle.node.isConnected === false) dropWatch(handle);
-    });
-    if (kit && kit.sweep) kit.sweep();
-  }
   function topicKeyOf(h) {
     if (!h || !h.getAttribute) return '';
     var k = h.getAttribute('data-history');
@@ -857,6 +872,8 @@
     if (!topic || topic.isConnected === false || topicBlocked(topic)) return;
     var live = h.querySelector && h.querySelector('.history-live');
     if (!live) return;
+    var rec = rollingHosts.get(h);
+    if (rec) rec.clear = null;
     var reserved = lastHeights.get(topicKeyOf(h)) || 0;
     if (reserved > 0) {
       live.style.minHeight = reserved + 'px';
@@ -875,27 +892,6 @@
       h.appendChild(ph);
     }
   }
-  function clearPlaceholder(h, inKeep, keepReserved) {
-    if (!h) return;
-    var live = h.querySelector && h.querySelector('.history-live');
-    var ph = h.querySelector && h.querySelector('[data-wb-history-placeholder]');
-    var hadReserved = !!(live && (live.hasAttribute('data-wb-reserved-h') || (live.style && live.style.minHeight)));
-    if (!ph && !hadReserved && !(h.hasAttribute && h.hasAttribute('data-loading'))) return;
-    var topic = h.closest && h.closest('section.topic');
-    var seen = kit.seen && kit.seen(topic || h, '0px');
-    var visible = seen ? seen.visible : topicVisible(h);
-    var kept = !inKeep && hadReserved && h.isConnected !== false && visible ? kit.keep(h) : null;
-    if (ph) {
-      if (ph.remove) ph.remove();
-      else if (ph.parentNode) ph.parentNode.removeChild(ph);
-    }
-    if (live && hadReserved && !keepReserved) {
-      if (live.style) live.style.minHeight = '';
-      if (live.removeAttribute) live.removeAttribute('data-wb-reserved-h');
-    }
-    if (h.removeAttribute) h.removeAttribute('data-loading');
-    if (kept) kept.apply();
-  }
   function resetHistory() {
     resetRolling();
     releasePending(document);
@@ -909,8 +905,17 @@
     hydrateScheduled = '';
     var pendingHydrates = hydrateQueue.splice(0);
     pendingHydrates.forEach(function (job) { if (job.onDone) job.onDone(0, true); });
-    Array.from(activeWatches).forEach(dropWatch);
+    Array.from(activeWatches).forEach(function (handle) {
+      // A deferred template can use the persistent board as its watch host.
+      var host = handle.node;
+      if (host && host._wbDeferredWatch === handle) {
+        host._wbDeferredWatch = null;
+        host._wbDeferredTpls.clear();
+      }
+      dropWatch(handle);
+    });
     activeWatches.clear();
+    if (kit.dispose) kit.dispose();
     if (resumeRafId && typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(resumeRafId);
     resumeRafId = 0;
     resumeHistories.clear();

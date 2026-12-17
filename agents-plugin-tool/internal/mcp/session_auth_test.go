@@ -91,8 +91,9 @@ func canonicalRootForTest(t *testing.T, root string) string {
 // --- Test 1: ws.ferrule returns a valid key and correct canonical root ---
 
 func TestLeadLoginReturnsKeyAndRoot(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 	root1 := t.TempDir()
 	root2 := t.TempDir()
 	initGit(t, root1)
@@ -101,7 +102,7 @@ func TestLeadLoginReturnsKeyAndRoot(t *testing.T) {
 	canonical1 := canonicalRootForTest(t, root1)
 	canonical2 := canonicalRootForTest(t, root2)
 
-	server := NewServer(root1, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root1, Version: "test", Env: env})
 
 	// Login for root1
 	resp1 := callLogin(t, server, 1, root1, nil)
@@ -158,13 +159,14 @@ func TestLeadLoginReturnsKeyAndRoot(t *testing.T) {
 }
 
 func TestFerruleWithParentSessionKeyRecordsParent(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 	root1 := t.TempDir()
 	root2 := t.TempDir()
 	initGit(t, root1)
 	initGit(t, root2)
-	server := NewServer(root1, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root1, Version: "test", Env: env})
 
 	parentResp := callLogin(t, server, 1, root1, nil)
 	if toolIsError(t, parentResp) {
@@ -190,11 +192,12 @@ func TestFerruleWithParentSessionKeyRecordsParent(t *testing.T) {
 }
 
 func TestFerruleWithoutParentSessionKeyMintsParentlessKey(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 	root := t.TempDir()
 	initGit(t, root)
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 
 	resp := callLogin(t, server, 1, root, nil)
 	if toolIsError(t, resp) {
@@ -211,11 +214,12 @@ func TestFerruleWithoutParentSessionKeyMintsParentlessKey(t *testing.T) {
 }
 
 func TestFerruleUnknownParentSessionKeyErrorsWithoutMint(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 	root := t.TempDir()
 	initGit(t, root)
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	before := sessionKeyFileCount(t, server)
 
 	resp := callLogin(t, server, 1, root, map[string]any{"parent_session_key": "missing-parent-00"})
@@ -232,11 +236,12 @@ func TestFerruleUnknownParentSessionKeyErrorsWithoutMint(t *testing.T) {
 }
 
 func TestFerruleEmptyParentSessionKeyBehavesAsAbsent(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 	root := t.TempDir()
 	initGit(t, root)
-	server := NewServer(root, "test")
+	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 
 	resp := callLogin(t, server, 1, root, map[string]any{"parent_session_key": "   "})
 	if toolIsError(t, resp) {
@@ -268,6 +273,7 @@ func sessionKeyFileCount(t *testing.T, server *Server) int {
 // --- Test 2: valid session_key resolves the bound root; concurrent calls do not clobber ---
 
 func TestSessionKeyResolvesRoot(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root1 := t.TempDir()
 	root2 := t.TempDir()
@@ -400,6 +406,7 @@ func TestSessionKeyResolvesRoot(t *testing.T) {
 // --- Test 3: unknown session_key returns the unknown_session re-login contract ---
 
 func TestUnknownSessionKeyReturnsError(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
@@ -442,6 +449,7 @@ func TestUnknownSessionKeyReturnsError(t *testing.T) {
 // --- Test 4: capability-scoped keys restrict tools; lead key allows all ---
 
 func TestCapabilityScopedKeyGatesTools(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
@@ -575,6 +583,7 @@ func TestCapabilityScopedKeyGatesTools(t *testing.T) {
 }
 
 func TestKeylessRootAwareCallRequiresSessionKey(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
@@ -596,6 +605,7 @@ func TestKeylessRootAwareCallRequiresSessionKey(t *testing.T) {
 }
 
 func TestSetupCallsReturnUnknownTool(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
@@ -627,15 +637,16 @@ func TestSetupCallsReturnUnknownTool(t *testing.T) {
 // no longer depends on a shared in-memory registry, so a subagent that starts
 // with its own MCP server instance can still resolve a lead-minted key.
 func TestSessionKeySurvivesFreshServerInstance(t *testing.T) {
+	t.Parallel()
 	useLeadProfile(t)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
 	root := t.TempDir()
 	initGit(t, root)
 	canonical := canonicalRootForTest(t, root)
 	mustWrite(t, root, "fresh-instance-marker.txt", "marker\n")
 
 	// Mint on the "lead" server, then discard it entirely.
-	leadServer := NewServer(root, "test")
+	leadServer := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	key, err := leadServer.sessions.mint(canonical, roleLead, "")
 	if err != nil {
 		t.Fatalf("mint: %v", err)
@@ -643,7 +654,7 @@ func TestSessionKeySurvivesFreshServerInstance(t *testing.T) {
 
 	// A brand-new server shares no in-memory state with leadServer; it must
 	// resolve the key purely from the sessions/<key>/key.json file.
-	freshServer := NewServer(root, "test")
+	freshServer := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	resp := callToolOnce(t, freshServer, 1, "git.status", map[string]any{"session_key": key})
 	if toolIsError(t, resp) {
 		t.Fatalf("fresh-instance git.status with minted key returned isError: %s", resp)
@@ -663,8 +674,9 @@ func TestSessionKeySurvivesFreshServerInstance(t *testing.T) {
 }
 
 func TestSessionMintRoundTripsParent(t *testing.T) {
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	server := NewServer("", "test")
+	t.Parallel()
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+	server := NewServerWithOptions(ServerOptions{Root: "", Version: "test", Env: env})
 
 	parentKey := "parent-key-00"
 	childKey, err := server.sessions.mint("/work/child", roleDelegate, parentKey)

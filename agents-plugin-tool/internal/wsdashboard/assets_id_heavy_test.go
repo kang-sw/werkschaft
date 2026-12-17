@@ -3,6 +3,7 @@
 package wsdashboard
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestAssetIDFollowsAssetContent pins the identity's input: the same assets
@@ -20,44 +22,62 @@ import (
 // or template gives another.
 func TestAssetIDFollowsAssetContent(t *testing.T) {
 	if testing.Short() {
-		t.Skip("rebuilds the embedded dashboard for every asset")
+		t.Skip("rebuilds the embedded dashboard and hashes each asset probe")
 	}
-	build := func(edit string) string {
+	build := func(read func(string) ([]byte, error)) *dashboardAssets {
 		t.Helper()
-		a, err := buildDashboardAssets(wsdevassets.Embedded(), func(name string) ([]byte, error) {
-			raw, err := embeddedDashboardAsset(name)
-			if name == edit {
-				raw = append(append([]byte{}, raw...), "\n/*edit*/"...)
-			}
-			return raw, err
-		})
+		a, err := buildDashboardAssets(wsdevassets.Embedded(), read)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return a.data.ID
+		return a
 	}
-	base := build("")
-	if base == "" || build("") != base {
-		t.Fatalf("the same assets gave identities %q and %q", base, build(""))
+	base := build(embeddedDashboardAsset).data.ID
+	if again := build(embeddedDashboardAsset).data.ID; base == "" || again != base {
+		t.Fatalf("the same assets gave identities %q and %q", base, again)
 	}
-	if a, _ := loadDashboardAssets(); a.data.ID != base {
+	a, err := loadDashboardAssets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.data.ID != base {
 		t.Errorf("the embedded assets' identity %q differs from a rebuild's %q", a.data.ID, base)
 	}
+	for _, name := range []string{"dashboard-ticks.js", "dashboard-motion.css", "tracker-items.css", "usage-charts.js", "memo.js", "dashboard.tmpl"} {
+		if build(editedEmbeddedAssets(map[string]string{name: "\n/*edit*/"})).data.ID == base {
+			t.Errorf("an edit to %s keeps the identity", name)
+		}
+	}
+
 	names := append([]string{}, dashboardScriptFiles...)
 	names = append(names, dashboardStyleFiles...)
 	names = append(names, trackerStyleFiles...)
 	names = append(names, usageScriptFiles...)
 	names = append(names, "dashboard.tmpl", "rail.js", "shell.js", "memo.js", "memo.css", "usage.css")
+	// Generated modules bypass the injected reader. Exercise them in the live tree.
+	embedded := names[:0]
+	edits := make(map[string]string)
 	for _, name := range names {
-		// Compiled modules bypass the injected reader (readWithWordNavFor serves
-		// them from the generated module set); the live-tree test below edits
-		// them where the dev source root actually reads them.
-		if generatedModuleName.MatchString(name) {
-			continue
+		if !generatedModuleName.MatchString(name) {
+			edits[name] = assetIDProbe(len(embedded))
+			embedded = append(embedded, name)
 		}
-		if build(name) == base {
-			t.Errorf("an edit to %s keeps the identity", name)
+	}
+	read := editedEmbeddedAssets(edits)
+	checkAssetIDProbes(t, build(read), read, embedded)
+	t.Logf("checked %d embedded assets", len(embedded))
+}
+
+func editedEmbeddedAssets(edits map[string]string) func(string) ([]byte, error) {
+	return func(name string) ([]byte, error) {
+		raw, err := embeddedDashboardAsset(name)
+		if err != nil {
+			return nil, err
 		}
+		if edit, ok := edits[name]; ok {
+			raw = append(bytes.Clone(raw), edit...)
+		}
+		return raw, nil
 	}
 }
 
@@ -78,7 +98,12 @@ func TestDevAssetsIDFollowsEverySourceFragment(t *testing.T) {
 		t.Fatalf("whiteboard stylesheet sources: %v, %v", whiteboard, err)
 	}
 	paths = append(paths, whiteboard...)
-	for _, path := range paths {
+
+	// Exercise real publication, invalidation and restore for each live category.
+	for _, path := range []string{
+		dash("dashboard-ticks.js"), dash("dashboard-motion.css"), dash("tracker-items.css"),
+		devFragmentPath(dash, wb, "lock-pool-classic.mjs"), whiteboard[0],
+	} {
 		t.Run(filepath.Base(path), func(t *testing.T) {
 			raw, err := os.ReadFile(path)
 			if err != nil {
@@ -96,10 +121,77 @@ func TestDevAssetsIDFollowsEverySourceFragment(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if err := wsdevassets.Current().BuildError(); err != nil {
+				t.Fatal(err)
+			}
 			if a.data.ID == base.data.ID {
 				t.Errorf("an edit to %s keeps the identity", path)
 			}
 		})
+	}
+
+	// The fixture owns this temporary tree, so leave the batch in place until cleanup.
+	before := wsdevassets.Current()
+	for i, path := range paths {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, append(raw, assetIDProbe(i)...), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wstestutil.WaitSignal(t, "marked live assets published", before.Changed())
+	snap := wsdevassets.Current()
+	marked, err := loadDashboardAssetsFor(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := snap.BuildError(); err != nil {
+		t.Fatal(err)
+	}
+	checkAssetIDProbes(t, marked, func(name string) ([]byte, error) {
+		return snap.Root.ReadFile(devAssetDir + "/" + name)
+	}, paths)
+	t.Logf("checked %d live source fragments", len(paths))
+}
+
+func assetIDProbe(i int) string {
+	return fmt.Sprintf("\n/* ws-asset-id-probe-%03d */\n", i)
+}
+
+func checkAssetIDProbes(t *testing.T, a *dashboardAssets, read func(string) ([]byte, error), names []string) {
+	t.Helper()
+	source := dashboardTemplateSource(func(name string) string {
+		raw, err := read(name)
+		if err != nil {
+			t.Fatalf("read %s: %v", name, err)
+		}
+		return string(raw)
+	})
+	payload := dashboardAssetIDPayload(a.data, source)
+	if got := hashDashboardAssetIDPayload(payload); got != a.data.ID {
+		t.Fatalf("marked payload hashes to %q, built ID is %q", got, a.data.ID)
+	}
+
+	// JSON escapes the surrounding newlines. Change every copy of the comment
+	// for one input at a time, reusing a single payload-sized scratch buffer.
+	scratch := make([]byte, len(payload))
+	for i, name := range names {
+		token := []byte(strings.TrimSpace(assetIDProbe(i)))
+		copy(scratch, payload)
+		offset := bytes.Index(scratch, token)
+		if offset < 0 {
+			t.Errorf("%s: missing %q in asset ID payload", name, token)
+			continue
+		}
+		for rest := scratch; offset >= 0; offset = bytes.Index(rest, token) {
+			rest[offset+len("/* ")] = 'W'
+			rest = rest[offset+len(token):]
+		}
+		if hashDashboardAssetIDPayload(scratch) == a.data.ID {
+			t.Errorf("changing the probe for %s keeps the identity", name)
+		}
 	}
 }
 

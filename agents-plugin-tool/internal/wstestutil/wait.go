@@ -205,6 +205,29 @@ func WaitSignal(t testing.TB, condition string, signal <-chan struct{}) {
 	}
 }
 
+// WaitSignalOr waits for a signal (or closure) or an early result under the
+// WaitContext budget. It returns the result and true if the producer finished
+// early. Otherwise it returns the zero value and false, leaving the result for
+// the caller to receive later. Closing result without a value fails the test.
+func WaitSignalOr[T any](t testing.TB, condition string, signal <-chan struct{}, result <-chan T) (T, bool) {
+	t.Helper()
+	ctx, cancel := WaitContext(t)
+	defer cancel()
+	var zero T
+	select {
+	case <-signal:
+		return zero, false
+	case v, ok := <-result:
+		if !ok {
+			t.Fatalf("waiting for %s: result channel closed without a value", condition)
+		}
+		return v, true
+	case <-ctx.Done():
+		t.Fatalf("waiting for %s: %v", condition, ctx.Err())
+		return zero, false
+	}
+}
+
 // WaitContext returns a context whose deadline is the global positive-wait
 // budget (see WaitDeadline). Unlike Wait/WaitFor/WaitSignal it starts one
 // breadcrumb goroutine that logs every 30s until the budget ends or the

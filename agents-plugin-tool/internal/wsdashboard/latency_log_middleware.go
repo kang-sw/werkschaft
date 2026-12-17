@@ -272,7 +272,7 @@ var latencySessionSubs = map[string]bool{
 	"notes": true, "usage": true, "image": true, "entry": true, "closed": true,
 	"events": true, "board/topics": true, "board/overview-agents": true,
 	"board/ref": true, "board/audit": true, "board/mockup": true, "board/holds": true,
-	"board/hold": true, "board/close": true, "board/mermaid-error": true,
+	"board/hold": true, "board/close": true, "board/mermaid-error": true, "board/render-error": true,
 	"board-export": true, "board.zip": true, "git": true, "git/status": true,
 	"git/log": true, "git/worktree/diff": true, "label": true, "hiring": true,
 	"worktrees": true, "worktrees/cleanup": true, "manuals": true,

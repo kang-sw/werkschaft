@@ -49,6 +49,7 @@ const (
 	EphemeralErrTurnFailed      = "turn_failed"
 	EphemeralErrInvalidJSON     = "invalid_json"
 	EphemeralErrSchemaViolation = "schema_violation"
+	EphemeralErrRejectedSummary = "rejected_summary"
 	EphemeralErrTimeout         = "timeout"
 	EphemeralErrCancelled       = "cancelled"
 )
@@ -60,13 +61,15 @@ type EphemeralCallFlags struct {
 	Rejected  bool `json:"rejected"`
 }
 
-// EphemeralCallUsage holds reported per-turn token counters. Absent (zero)
-// counters are omitted from JSON; nil means no usage was reported.
+// EphemeralCallUsage holds aggregate counters and an optional output
+// breakdown. A reported zero in the breakdown differs from an unknown count.
 type EphemeralCallUsage struct {
-	Input      int64 `json:"input,omitempty"`
-	Output     int64 `json:"output,omitempty"`
-	CacheRead  int64 `json:"cache_read,omitempty"`
-	CacheWrite int64 `json:"cache_write,omitempty"`
+	Input               int64  `json:"input,omitempty"`
+	Output              int64  `json:"output,omitempty"`
+	CacheRead           int64  `json:"cache_read,omitempty"`
+	CacheWrite          int64  `json:"cache_write,omitempty"`
+	ThoughtTokens       *int64 `json:"thought_tokens,omitempty"`
+	VisibleOutputTokens *int64 `json:"visible_output_tokens,omitempty"`
 }
 
 // EphemeralCallBody is one redacted and capped text body field.
@@ -77,24 +80,39 @@ type EphemeralCallBody struct {
 	Redactions    int    `json:"redactions"`
 }
 
+// EphemeralFoldDiagnostics describes one attempted projection. FixedBytes
+// includes repair space even on the first attempt. No prompt text is retained.
+type EphemeralFoldDiagnostics struct {
+	ObservedWindow  int    `json:"observed_window"`
+	EffectiveWindow int    `json:"effective_window"`
+	Source          string `json:"source"`
+	FixedBytes      int    `json:"fixed_bytes"`
+	DeltaBytes      int    `json:"delta_bytes"`
+	DeltaBudget     int    `json:"delta_budget"`
+	Pass            int    `json:"pass"`
+	Attempt         int    `json:"attempt"`
+	Validation      string `json:"validation,omitempty"`
+}
+
 // EphemeralCallSummary is one row returned by List.
 type EphemeralCallSummary struct {
-	ID        string              `json:"id"`
-	Seq       uint64              `json:"seq"`
-	Status    EphemeralCallStatus `json:"status"`
-	Role      string              `json:"role"`
-	Tier      string              `json:"tier"`
-	Session   string              `json:"session"`
-	Harness   string              `json:"harness"`
-	Model     string              `json:"model"`
-	Effort    string              `json:"effort"`
-	Mode      string              `json:"mode"`
-	CreatedAt int64               `json:"created_at"`
-	StartedAt *int64              `json:"started_at"`
-	EndedAt   *int64              `json:"ended_at"`
-	Usage     *EphemeralCallUsage `json:"usage"`
-	ErrorCode *string             `json:"error_code"`
-	Flags     EphemeralCallFlags  `json:"flags"`
+	ID        string                    `json:"id"`
+	Seq       uint64                    `json:"seq"`
+	Status    EphemeralCallStatus       `json:"status"`
+	Role      string                    `json:"role"`
+	Tier      string                    `json:"tier"`
+	Session   string                    `json:"session"`
+	Harness   string                    `json:"harness"`
+	Model     string                    `json:"model"`
+	Effort    string                    `json:"effort"`
+	Mode      string                    `json:"mode"`
+	CreatedAt int64                     `json:"created_at"`
+	StartedAt *int64                    `json:"started_at"`
+	EndedAt   *int64                    `json:"ended_at"`
+	Usage     *EphemeralCallUsage       `json:"usage"`
+	Fold      *EphemeralFoldDiagnostics `json:"fold,omitempty"`
+	ErrorCode *string                   `json:"error_code"`
+	Flags     EphemeralCallFlags        `json:"flags"`
 }
 
 // EphemeralCallList is the snapshot returned by List.
@@ -211,6 +229,7 @@ func (l *EphemeralCallLog) begin(req EphemeralRequest) string {
 			Effort:    strings.TrimSpace(req.Acquire.Effort),
 			Mode:      ephemeralModeString(req.Acquire.Mode),
 			CreatedAt: nowMs,
+			Fold:      cloneEphemeralValue(req.fold),
 		},
 		rawSystemPrompt: req.Acquire.SystemPrompt,
 		rawPrompt:       req.Prompt,
@@ -309,6 +328,16 @@ func (l *EphemeralCallLog) finish(id string, spec ephemeralFinishSpec) {
 	summary.Usage = cloneEphemeralUsage(spec.usage)
 	summary.ErrorCode = errCodePtr
 	summary.Flags = flags
+	if summary.Fold != nil {
+		switch {
+		case spec.rejected:
+			summary.Fold.Validation = "rejected"
+		case spec.status == EphemeralStatusSucceeded:
+			summary.Fold.Validation = "accepted"
+		default:
+			summary.Fold.Validation = "failed"
+		}
+	}
 
 	completedEntry := &ephemeralCompletedEntry{
 		detail: EphemeralCallDetail{
@@ -508,44 +537,38 @@ func ephemeralModeString(mode AcquireMode) string {
 	}
 }
 
+func cloneEphemeralValue[T any](v *T) *T {
+	if v == nil {
+		return nil
+	}
+	cp := *v
+	return &cp
+}
+
 func cloneEphemeralUsage(u *EphemeralCallUsage) *EphemeralCallUsage {
 	if u == nil {
 		return nil
 	}
 	cp := *u
-	return &cp
-}
-
-func cloneEphemeralBody(b *EphemeralCallBody) *EphemeralCallBody {
-	if b == nil {
-		return nil
-	}
-	cp := *b
+	cp.ThoughtTokens = cloneEphemeralValue(u.ThoughtTokens)
+	cp.VisibleOutputTokens = cloneEphemeralValue(u.VisibleOutputTokens)
 	return &cp
 }
 
 func cloneEphemeralSummary(s EphemeralCallSummary) EphemeralCallSummary {
-	if s.StartedAt != nil {
-		v := *s.StartedAt
-		s.StartedAt = &v
-	}
-	if s.EndedAt != nil {
-		v := *s.EndedAt
-		s.EndedAt = &v
-	}
+	s.StartedAt = cloneEphemeralValue(s.StartedAt)
+	s.EndedAt = cloneEphemeralValue(s.EndedAt)
 	s.Usage = cloneEphemeralUsage(s.Usage)
-	if s.ErrorCode != nil {
-		v := *s.ErrorCode
-		s.ErrorCode = &v
-	}
+	s.Fold = cloneEphemeralValue(s.Fold)
+	s.ErrorCode = cloneEphemeralValue(s.ErrorCode)
 	return s
 }
 
 func cloneEphemeralDetail(d EphemeralCallDetail) EphemeralCallDetail {
 	d.EphemeralCallSummary = cloneEphemeralSummary(d.EphemeralCallSummary)
-	d.SystemPrompt = cloneEphemeralBody(d.SystemPrompt)
-	d.Prompt = cloneEphemeralBody(d.Prompt)
-	d.Output = cloneEphemeralBody(d.Output)
-	d.Error = cloneEphemeralBody(d.Error)
+	d.SystemPrompt = cloneEphemeralValue(d.SystemPrompt)
+	d.Prompt = cloneEphemeralValue(d.Prompt)
+	d.Output = cloneEphemeralValue(d.Output)
+	d.Error = cloneEphemeralValue(d.Error)
 	return d
 }

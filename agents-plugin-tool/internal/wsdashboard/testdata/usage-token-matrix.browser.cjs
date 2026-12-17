@@ -4,7 +4,9 @@ const { mkdirSync } = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
-const { roster, total, quotaFixture, tokenFixture } = require('./usage-token-fixture.cjs');
+const { roster, total, quotaFixture, tokenFixture, telemetrySlots, pricedHistory } = require('./usage-token-fixture.cjs');
+const { exerciseHeatmap } = require('./usage-heatmap.browser.cjs');
+const { exerciseTelemetry } = require('./usage-telemetry.browser.cjs');
 const [base] = process.argv.slice(2);
 
 async function assertNoHorizontalOverflow(page, mode, width) {
@@ -46,6 +48,7 @@ async function captureReference(browser, mode, width, out) {
     const ctx = await browser.newContext({
       viewport: { width: 1440, height: 1000 },
       locale: 'ko-KR',
+      timezoneId: 'Asia/Seoul',
       colorScheme: 'dark',
       extraHTTPHeaders: { 'Accept-Language': 'ko-KR,ko;q=0.9' },
     });
@@ -56,8 +59,10 @@ async function captureReference(browser, mode, width, out) {
 
     const now = Date.now();
     await page.addInitScript(clock => { Date.now = () => clock; }, now);
-    let payload = { entries: quotaFixture(now), history: { samples: [] }, tokenMatrix: tokenFixture(now) };
+    let payload = { entries: quotaFixture(now), history: { samples: [] },
+      tokenMatrix: { ...tokenFixture(now), slots: telemetrySlots(now) } };
     await page.route('**/rail/usage*', route => route.fulfill({ json: payload }));
+    await page.route('**/rail/usage/heatmap*', route => route.fulfill({ json: pricedHistory(payload.tokenMatrix) }));
     await page.route('**/tracker/stores', route => route.fulfill({ json: { stores: [] } }));
     await page.goto(base + '/s/livesession');
     await page.locator('.usage-toggle').click();
@@ -70,6 +75,7 @@ async function captureReference(browser, mode, width, out) {
       await pop.locator('.up-as-opt[data-v="' + mode + '"]').click();
       assert.deepEqual(await pop.locator('.up-as-opt[aria-selected="true"]').evaluateAll(els => els.map(el => el.dataset.v)), [mode]);
       assert.equal(await pop.locator('.up-tm').count(), 0);
+      if (mode === 'heatmap') await pinned.locator('.up-tv-c-status[data-state="ready"]').waitFor({ state: 'attached' });
     };
     await pop.locator('.up-token-seg').waitFor();
     assert.deepEqual(await pop.locator('.up-as-opt').evaluateAll(els => els.map(el => el.dataset.v)), modes);
@@ -102,9 +108,11 @@ async function captureReference(browser, mode, width, out) {
     await lockQuotaPin();
     await select('heatmap');
     assert.equal(await pinned.locator('.up-tv-c-toolbar').count(), 1);
-    assert.equal(await pinned.locator('.up-tv-control').count(), roster.length + 4);
+    assert.deepEqual(await pinned.locator('select.up-tv-c-harness option').evaluateAll(els => els.map(el => el.value)), ['', ...roster]);
+    assert.equal(await pinned.locator('input.up-tv-c-model[role="combobox"]').count(), 1);
+    assert.equal(await pinned.locator('.up-tv-control').count(), 4);
     assert.equal(await pinned.locator('.up-tv-c-swatch').count(), 5);
-    assert.deepEqual(await pinned.locator('[data-metric]').evaluateAll(els => els.map(el => el.dataset.metric)), ['total', 'output', 'cacheRead']);
+    assert.deepEqual(await pinned.locator('[data-metric]').evaluateAll(els => els.map(el => el.dataset.metric)), ['total', 'output', 'cacheRead', 'pricedUSD']);
     assert.equal(await host.locator('.up-tv-c-toolbar').count(), 0);
     const heatmap = host.locator('.up-tv-c-grid');
     assert.equal(await heatmap.locator('.up-tv-c-cell').count(), 840);
@@ -192,17 +200,32 @@ async function captureReference(browser, mode, width, out) {
     await models.check();
     await assertFitsViewport(pop);
 
+    const out = process.env.WS_USAGE_CAPTURE_DIR;
+    if (out) mkdirSync(out, { recursive: true });
+    await exerciseTelemetry(page, pop, now, out);
+    await assertFitsViewport(pop);
+
     assert.equal(await page.locator('.usage-toggle').evaluate(node => !!node.closest('#shell-bottom')), true, 'geometry suite exercises the production bottom-bar anchor');
-    // Frame geometry is invariant across every tab, including viewport clamps.
+    // Frame size and y stay invariant; x follows the live bottom-bar anchor.
     for (const [width, height] of [[1440, 900], [1120, 800], [720, 800], [420, 800], [1280, 560]]) {
       await page.setViewportSize({ width, height });
       let reference;
       for (const mode of modes) {
         await select(mode);
-        const box = await pop.boundingBox();
+        // Bottom-bar siblings can move the toggle between modes. Sample both
+        // rectangles together so stale placement still fails against the live anchor.
+        const { box, toggle } = await pop.evaluate(node => ({
+          box: node.getBoundingClientRect().toJSON(),
+          toggle: node.ownerDocument.querySelector('.usage-toggle').getBoundingClientRect().toJSON(),
+        }));
+        const expectedX = Math.max(8, Math.min(toggle.right - box.width, width - box.width - 8));
+        assert.ok(Math.abs(box.x - expectedX) <= 1, mode + '/' + width + '/x: ' + JSON.stringify({ box, toggle, expectedX }));
         assert.ok(Math.abs(box.width - Math.min(1000, width - 16)) <= 1);
         assert.ok(Math.abs(box.height - Math.min(620, height - 84)) <= 1);
-        if (reference) for (const key of ['width', 'height', 'x', 'y']) assert.ok(Math.abs(box[key] - reference[key]) <= 1, mode + '/' + width + '/' + key);
+        if (reference) for (const key of ['width', 'height', 'y']) {
+          if (Math.abs(box[key] - reference[key]) <= 1) continue;
+          assert.fail(mode + '/' + width + '/' + key + ': ' + JSON.stringify({ box, reference, toggle }));
+        }
         reference = box;
         if (width === 1440 && ['matrix', 'telemetry'].includes(mode)) {
           const metrics = await pop.locator('.up-scroll').evaluate(node => ({ scroll: node.scrollHeight, client: node.clientHeight, overflow: getComputedStyle(node).overflowY }));
@@ -222,8 +245,6 @@ async function captureReference(browser, mode, width, out) {
       }
     }
 
-    const out = process.env.WS_USAGE_CAPTURE_DIR;
-    if (out) mkdirSync(out, { recursive: true });
     for (const width of [1000, 720, 420]) {
       await page.setViewportSize({ width: width + 16, height: 1000 });
       for (const mode of modes.slice(2)) {
@@ -330,6 +351,7 @@ async function captureReference(browser, mode, width, out) {
       }
       await pricingCtx.close();
     }
+    await exerciseHeatmap(ctx, base, out);
     assert.deepEqual(errors, []);
     console.log('PASS: five exclusive usage modes, quota lock and Escape, matrix expansion, heatmap hover and pin, telemetry controls, and 1000/720/420px layout');
   } finally {

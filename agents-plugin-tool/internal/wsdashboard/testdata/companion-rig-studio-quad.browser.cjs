@@ -3,13 +3,7 @@
 const assert = require('node:assert/strict');
 const zlib = require('node:zlib');
 
-let playwright;
-try {
-  playwright = require(process.env.WS_PLAYWRIGHT_MODULE || 'playwright');
-} catch (error) {
-  console.log('SKIP Playwright missing:', error.message);
-  process.exit(77);
-}
+const playwright = require(process.env.WS_PLAYWRIGHT_MODULE || 'playwright');
 const { chromium } = playwright;
 
 const [base, packId, altPackId] = process.argv.slice(2);
@@ -213,21 +207,15 @@ async function waitActivePane(page, id, pt) {
 }
 
 (async () => {
-  let browser;
-  try {
-    browser = await chromium.launch({
-      headless: true,
-      args: [
-        '--use-gl=angle',
-        '--use-angle=swiftshader',
-        '--enable-unsafe-swiftshader',
-        '--ignore-gpu-blocklist',
-      ],
-    });
-  } catch (error) {
-    console.log('SKIP Chromium missing:', error.message);
-    process.exit(77);
-  }
+  const browser = await chromium.launch({
+    headless: true,
+    args: [
+      '--use-gl=angle',
+      '--use-angle=swiftshader',
+      '--enable-unsafe-swiftshader',
+      '--ignore-gpu-blocklist',
+    ],
+  });
 
   const errors = [];
   try {

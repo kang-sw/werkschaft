@@ -167,7 +167,12 @@ type Error struct {
 	Detail string
 }
 
-func (e *Error) Error() string                    { return fmt.Sprintf("wsremote: %s: %s", e.Code, e.Detail) }
+func (e *Error) Error() string {
+	if e == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("wsremote: %s: %s", e.Code, e.Detail)
+}
 func refusal(code ErrorCode, detail string) error { return &Error{Code: code, Detail: detail} }
 
 // DurableInputHooks retains attribution separately from the runner's legacy

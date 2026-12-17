@@ -55,8 +55,14 @@ func smcStaleEligible(st smcState, cfg smcConfig, self int, listing, mustSee uin
 	return mask
 }
 
-// smcEvalWait evaluates Wave 1 (legacy) or Wave 2a waiting-phase slot admission.
-func smcEvalWait(st smcState, cfg smcConfig, self int, listing uint64, staleMask uint8) (canProceed bool, chosenMask uint8, sawUserAhead bool) {
+type smcClaim struct {
+	mask  uint8
+	guard bool
+}
+
+// smcEvalWait takes a single waiting snapshot. Only the head may use the
+// guard above base demand, regardless of which slot index happens to be free.
+func smcEvalWait(st smcState, cfg smcConfig, self int, listing uint64, staleMask uint8) (canProceed bool, claim smcClaim, sawUserAhead bool) {
 	c := st.contenders[self]
 	role := cfg.roles[self]
 	capacity := cfg.capacity
@@ -71,19 +77,24 @@ func smcEvalWait(st smcState, cfg smcConfig, self int, listing uint64, staleMask
 			_, ph := smcObservedGen(listing, j)
 			switch ph {
 			case smcPhaseHeld:
-				return false, 0, false
+				return false, smcClaim{}, false
 			case smcPhaseWaiting:
 				if smcTicketLess(st.contenders[j].ticket, j, c.ticket, self) {
-					return false, 0, false
+					return false, smcClaim{}, false
 				}
 			}
 		}
-		return true, 0, false
+		return true, smcClaim{}, false
 	}
 
 	var heldMask uint8
 	heldCount := 0
 	aheadDemand := 0
+	fresh := false
+	var ahead uint8
+	if cfg.schedulers[self].drr {
+		ahead = smcAheadMask(st, cfg, self, listing, staleMask)
+	}
 
 	for j := 0; j < cfg.numContenders; j++ {
 		if j == self {
@@ -93,6 +104,7 @@ func smcEvalWait(st smcState, cfg smcConfig, self int, listing uint64, staleMask
 		jRole := cfg.roles[j]
 		switch ph {
 		case smcPhaseHeld:
+			fresh = fresh || st.fresh[j] != 0
 			isStale := (staleMask & (uint8(1) << uint(j))) != 0
 			if jRole.isLegacy() {
 				if cfg.omitLegacyHeldFullMask {
@@ -118,7 +130,16 @@ func smcEvalWait(st smcState, cfg smcConfig, self int, listing uint64, staleMask
 				heldMask |= m & fullMask
 			}
 		case smcPhaseWaiting:
-			if smcTicketLess(st.contenders[j].ticket, j, c.ticket, self) {
+			before := smcTicketLess(st.contenders[j].ticket, j, c.ticket, self)
+			if cfg.schedulers[self].drr {
+				before = ahead&(1<<j) != 0
+			}
+			if before {
+				// Exclusive eligibility depends on the blocker set, not
+				// on how many slots those waiters would consume.
+				if role.isExclusive() {
+					return false, smcClaim{}, false
+				}
 				if role == smcRoleNormal && jRole.isUser() {
 					sawUserAhead = true
 				}
@@ -142,24 +163,29 @@ func smcEvalWait(st smcState, cfg smcConfig, self int, listing uint64, staleMask
 	}
 
 	if role.isExclusive() {
-		if heldCount == 0 && aheadDemand == 0 {
-			return true, fullMask, sawUserAhead
+		if heldCount == 0 {
+			return true, smcClaim{mask: fullMask}, sawUserAhead
 		}
-		return false, 0, sawUserAhead
+		return false, smcClaim{}, sawUserAhead
 	}
 
+	guard := cfg.baseSlots > 0 && heldCount+aheadDemand >= cfg.baseSlots
+	if guard && (aheadDemand != 0 || fresh) {
+		return false, smcClaim{}, sawUserAhead
+	}
 	if heldCount+aheadDemand < capacity {
 		for s := 0; s < capacity; s++ {
 			bit := uint8(1) << uint(s)
 			if heldMask&bit == 0 {
-				return true, bit, sawUserAhead
+				return true, smcClaim{mask: bit, guard: guard}, sawUserAhead
 			}
 		}
 	}
-	return false, 0, sawUserAhead
+	return false, smcClaim{}, sawUserAhead
 }
 
-// smcEvalGate evaluates Wave 1 (legacy) or Wave 2a Held Gate conflict/rollback.
+// smcEvalGate keeps slot arbitration in filename order. A tentative guard
+// must additionally revalidate against every other fresh held record.
 func smcEvalGate(st smcState, cfg smcConfig, self int, listing uint64, staleMask uint8) (outcome smcGateOutcome, sawStaleBlock bool, sawUserAhead bool) {
 	c := st.contenders[self]
 	role := cfg.roles[self]
@@ -209,6 +235,9 @@ func smcEvalGate(st smcState, cfg smcConfig, self int, listing uint64, staleMask
 			continue
 		}
 		jLess := smcTicketLess(st.contenders[j].ticket, j, c.ticket, self)
+		if c.flags&smcFlagGuard != 0 && st.fresh[j] != 0 && (jLess || !cfg.smallerOnlyCooldown) {
+			return smcGateWithdraw, false, sawUserAhead
+		}
 		jRole := cfg.roles[j]
 		isStale := (staleMask & (uint8(1) << uint(j))) != 0
 
@@ -268,6 +297,11 @@ func smcEvalGate(st smcState, cfg smcConfig, self int, listing uint64, staleMask
 		return smcGateCommit, false, sawUserAhead
 	}
 
+	// An ordinary extra-scan conflict sends the controller back to the
+	// primary gate. A cooldown conflict above withdraws on either scan.
+	if c.pc == smcPCExtraGate {
+		return smcGateWait, staleBlocked, sawUserAhead
+	}
 	if cfg.withdrawOnAnySmallerHeld {
 		if sawAnySmallerHeld {
 			return smcGateWithdraw, staleBlocked, sawUserAhead
@@ -297,7 +331,7 @@ func smcIsTerminalState(st smcState, cfg smcConfig) bool {
 			continue
 		}
 		c := st.contenders[i]
-		if c.pc != smcPCDone && !(c.pc == smcPCCrashed && !c.osDomainNonEmpty()) {
+		if c.pc != smcPCDone && !(cfg.stopArrivals && c.pc == smcPCInit) && !(c.pc == smcPCCrashed && !c.osDomainNonEmpty()) {
 			return false
 		}
 		if st.dir&smcProcAllBits(i) != 0 {
@@ -308,11 +342,17 @@ func smcIsTerminalState(st smcState, cfg smcConfig) bool {
 }
 
 func smcRunModelCheck(cfg smcConfig) smcStats {
+	if cfg.baseSlots > 0 && (cfg.nonAtomicGateScan || cfg.allowStaleENOENT || cfg.baseSlots >= cfg.capacity) {
+		panic("elastic scenarios require current atomic snapshots and base < capacity")
+	}
+	if cfg.literalTickets && cfg.reacquireNormal {
+		panic("literal tickets require finite arrivals")
+	}
 	maxStates := cfg.maxStates
 	if maxStates <= 0 {
 		maxStates = 2_000_000
 	}
-	recordEdges := cfg.checkLiveness || cfg.checkTargetStarve
+	recordEdges := cfg.checkLiveness || cfg.checkTargetStarve || cfg.checkRecurringNormal
 
 	start := smcInitialState(cfg)
 	smcCanonicalize(&start, cfg)
@@ -338,11 +378,18 @@ func smcRunModelCheck(cfg smcConfig) smcStats {
 
 	enqueue := func(parentIdx int32, depth uint16, next smcState, act smcAction, edgeActor uint8, isFault bool) bool {
 		smcCanonicalize(&next, cfg)
+		if cfg.baseSlots > 0 {
+			smcNormalizeFresh(&next, cfg)
+		}
+		if cfg.observe != nil {
+			cfg.observe(queue[parentIdx].state, act, next)
+		}
 		stats.transitions++
 
 		if kind, detail := smcCheckStateInvariants(next, cfg); kind != "" {
 			stats.violationKind = kind
 			stats.violationDetail = detail
+			stats.violationState = next
 			stats.witness = smcReconstructWitness(queue, parentIdx, act, next, cfg)
 			return false
 		}
@@ -370,6 +417,12 @@ func smcRunModelCheck(cfg smcConfig) smcStats {
 			}
 		}
 		if recordEdges {
+			// Keep the entire BFS for safety and every possible prefix.
+			// Once arrivals cease, unpublished actors are idle. Exclude both
+			// entry steps from reverse reachability and weak fairness.
+			if cfg.stopArrivals && (act.kind == smcActPublishWaiting || act.kind == smcActReacquireNormal) {
+				isFault = true
+			}
 			edges[parentIdx] = append(edges[parentIdx], smcEdge{
 				to:      toIdx,
 				actor:   edgeActor,
@@ -416,6 +469,31 @@ func smcRunModelCheck(cfg smcConfig) smcStats {
 			m1, _ := smcDecodeFencer(st.fencers[1])
 			if m0 != smcFencerIdle && m1 != smcFencerIdle {
 				stats.concurrentFencerStates++
+			}
+		}
+
+		// Time is its own weakly fair actor. A fresh held record cannot
+		// indefinitely prevent admission, even if its holder stays pinned.
+		if cfg.baseSlots > 0 {
+			for i, age := range st.fresh {
+				if age == 1 {
+					next := st
+					next.fresh[i] = 0
+					// Per (4403)=a, explore unrestricted gate delays for safety.
+					// Progress assumes an eventually stable suffix where each
+					// tentative guard validates within its positive cooldown.
+					// This transition ages the cooldown. The independent
+					// production gate timeout ends the attempt and is outside
+					// the model. Only suffix progress treats tentative
+					// cooldown expiry as a transient fault.
+					// Every reachable state, including this result, seeds
+					// those checks; admitted holders still age out fairly.
+					c := st.contenders[i]
+					delayed := cfg.stabilizeGuards && c.flags&smcFlagGuard != 0 && c.pc < smcPCInCritical
+					if !enqueue(parentIdx, depth, next, smcAction{kind: smcActExpire, actor: uint8(i)}, g4Actor+1, delayed) {
+						return stats
+					}
+				}
 			}
 		}
 
@@ -485,7 +563,8 @@ func smcRunModelCheck(cfg smcConfig) smcStats {
 				if cfg.arrivalSymmetry {
 					skip := false
 					for j := 0; j < i; j++ {
-						if cfg.roles[j] == role && st.contenders[j].pc == smcPCInit {
+						if cfg.roles[j] == role && cfg.schedulers[j] == cfg.schedulers[i] &&
+							st.contenders[j] == c && (!cfg.checkTargetStarve || i != cfg.starvationTarget && j != cfg.starvationTarget) {
 							skip = true
 							break
 						}
@@ -535,7 +614,7 @@ func smcRunModelCheck(cfg smcConfig) smcStats {
 
 			case smcPCWait:
 				staleElig := smcStaleEligible(st, cfg, i, st.dir, st.dir, false)
-				var chosenMasks [smcMaxCap + 2]uint8
+				var claims [smcMaxCap + 2]smcClaim
 				chosenCount := 0
 				userAheadSeen := false
 
@@ -547,13 +626,13 @@ func smcRunModelCheck(cfg smcConfig) smcStats {
 					if canProceed {
 						dup := false
 						for k := 0; k < chosenCount; k++ {
-							if chosenMasks[k] == chosen {
+							if claims[k] == chosen {
 								dup = true
 								break
 							}
 						}
 						if !dup {
-							chosenMasks[chosenCount] = chosen
+							claims[chosenCount] = chosen
 							chosenCount++
 						}
 					}
@@ -565,10 +644,17 @@ func smcRunModelCheck(cfg smcConfig) smcStats {
 					stats.userAheadOfNormalEvents++
 				}
 				for k := 0; k < chosenCount; k++ {
-					cm := chosenMasks[k]
+					claim := claims[k]
+					cm := claim.mask
 					next := st
 					next.contenders[i].pending = cm
-					if cfg.omitHeldGate {
+					if claim.guard {
+						next.contenders[i].flags |= smcFlagGuard
+						next.contenders[i].pc = smcPCGuardEvaluated
+						if !enqueue(parentIdx, depth, next, smcAction{kind: smcActGuardEvaluated, actor: actor, arg1: cm}, actor, false) {
+							return stats
+						}
+					} else if cfg.omitHeldGate {
 						next.contenders[i].pc = smcPCNoGatePublishHeld
 						if !enqueue(parentIdx, depth, next, smcAction{kind: smcActWaitBypassGate, actor: actor, arg1: cm}, actor, false) {
 							return stats
@@ -579,6 +665,13 @@ func smcRunModelCheck(cfg smcConfig) smcStats {
 							return stats
 						}
 					}
+				}
+
+			case smcPCGuardEvaluated:
+				next := st
+				next.contenders[i].pc = smcPCGatePublish
+				if !enqueue(parentIdx, depth, next, smcAction{kind: smcActWaitToGate, actor: actor, arg1: c.pending}, actor, false) {
+					return stats
 				}
 
 			case smcPCNoGatePublishHeld:
@@ -634,6 +727,9 @@ func smcRunModelCheck(cfg smcConfig) smcStats {
 				next.contenders[i].heldMask[smcHeldSlotIdx(newGen)] = c.pending
 				next.contenders[i].pending = 0
 				next.contenders[i].pc = smcPCGateUnlinkOld
+				if cfg.baseSlots > 0 && !role.isLegacy() {
+					next.fresh[i] = smcMaxContenders + 1
+				}
 				smcPublishBit(&next, n, smcFileBit(i, newGen))
 				if !enqueue(parentIdx, depth, next, smcAction{kind: smcActGatePublishHeld, actor: actor, arg1: newGen, arg2: c.pending}, actor, false) {
 					return stats
@@ -647,7 +743,7 @@ func smcRunModelCheck(cfg smcConfig) smcStats {
 					return stats
 				}
 
-			case smcPCGateScanBegin:
+			case smcPCGateScanBegin, smcPCExtraGate:
 				if cfg.nonAtomicGateScan {
 					next := st
 					next.contenders[i].pc = smcPCGateScanning
@@ -659,7 +755,7 @@ func smcRunModelCheck(cfg smcConfig) smcStats {
 					continue
 				}
 				staleElig := smcStaleEligible(st, cfg, i, st.dir, st.dir, false)
-				var canCommit, canWithdraw, staleBlockedSeen, userAheadSeen bool
+				var canCommit, canWithdraw, canWait, staleBlockedSeen, userAheadSeen bool
 				for sm := staleElig; ; sm = (sm - 1) & staleElig {
 					outcome, staleBlk, userAhead := smcEvalGate(st, cfg, i, st.dir, sm)
 					if staleBlk {
@@ -673,6 +769,8 @@ func smcRunModelCheck(cfg smcConfig) smcStats {
 						canCommit = true
 					case smcGateWithdraw:
 						canWithdraw = true
+					case smcGateWait:
+						canWait = true
 					}
 					if sm == 0 {
 						break
@@ -684,7 +782,20 @@ func smcRunModelCheck(cfg smcConfig) smcStats {
 				if userAheadSeen {
 					stats.userAheadOfNormalEvents++
 				}
-				if canCommit {
+				if canWait && c.pc == smcPCExtraGate {
+					next := st
+					next.contenders[i].pc = smcPCGateScanBegin
+					if !enqueue(parentIdx, depth, next, smcAction{kind: smcActGateWait, actor: actor}, actor, false) {
+						return stats
+					}
+				}
+				if canCommit && cfg.extraGate && c.pc == smcPCGateScanBegin {
+					next := st
+					next.contenders[i].pc = smcPCExtraGate
+					if !enqueue(parentIdx, depth, next, smcAction{kind: smcActExtraGate, actor: actor}, actor, false) {
+						return stats
+					}
+				} else if canCommit {
 					next := st
 					active := c.heldMask[smcHeldSlotIdx(c.curGen)]
 					if role.isLegacy() || role.isExclusive() {
@@ -824,6 +935,7 @@ func smcRunModelCheck(cfg smcConfig) smcStats {
 				newGen := c.curGen + 1
 				next.contenders[i].curGen = newGen
 				next.contenders[i].pc = smcPCWithdrawUnlinkOld
+				next.contenders[i].flags &^= smcFlagGuard
 				smcPublishBit(&next, n, smcFileBit(i, newGen))
 				if !enqueue(parentIdx, depth, next, smcAction{kind: smcActWithdrawPublishWaiting, actor: actor, arg1: newGen}, actor, false) {
 					return stats
@@ -833,7 +945,17 @@ func smcRunModelCheck(cfg smcConfig) smcStats {
 				next := st
 				smcUnlinkBit(&next, n, smcFileBit(i, c.curGen-1))
 				next.contenders[i].pc = smcPCWait
+				if cfg.baseSlots > 0 {
+					next.contenders[i].pc = smcPCRetry
+				}
 				if !enqueue(parentIdx, depth, next, smcAction{kind: smcActWithdrawUnlinkHeld, actor: actor, arg1: c.curGen - 1}, actor, false) {
+					return stats
+				}
+
+			case smcPCRetry:
+				next := st
+				next.contenders[i].pc = smcPCWait
+				if !enqueue(parentIdx, depth, next, smcAction{kind: smcActRetry, actor: actor}, actor, false) {
 					return stats
 				}
 
@@ -1019,14 +1141,10 @@ func smcRunModelCheck(cfg smcConfig) smcStats {
 			stats.revReachableStates = revCount
 			if termCount == 0 || trappedIdx >= 0 {
 				stats.violationKind = "DEADLOCK_OR_TRAP"
-				if termCount == 0 {
-					stats.violationDetail = "no clean terminal state is reachable"
-					stats.witness = smcReconstructPathToNode(queue, 0, cfg)
-				} else {
-					stats.violationDetail = fmt.Sprintf("reachable state %d cannot reach any clean terminal state via non-fault edges (%s)",
-						trappedIdx, smcFormatState(queue[trappedIdx].state, cfg))
-					stats.witness = smcReconstructPathToNode(queue, trappedIdx, cfg)
-				}
+				stats.violationState = queue[trappedIdx].state
+				stats.violationDetail = fmt.Sprintf("reachable state %d cannot reach any clean terminal state via non-fault edges (%s)",
+					trappedIdx, smcFormatState(queue[trappedIdx].state, cfg))
+				stats.witness = smcReconstructPathToNode(queue, trappedIdx, cfg)
 				return stats
 			}
 
@@ -1041,6 +1159,27 @@ func smcRunModelCheck(cfg smcConfig) smcStats {
 					len(fairSCC), smcFormatState(queue[fairSCC[0]].state, cfg))
 				stats.witness = smcFormatSCCWitness(queue, fairSCC, cfg)
 				return stats
+			}
+		}
+
+		if cfg.checkRecurringNormal {
+			// A fair infinite run with only finitely many entries by P has
+			// a suffix avoiding P's critical section, even after reacquisition.
+			for i := 0; i < cfg.numContenders; i++ {
+				if cfg.roles[i] != smcRoleNormal {
+					continue
+				}
+				inBad := make([]bool, len(queue))
+				for u := range queue {
+					inBad[u] = !queue[u].state.contenders[i].criticalDomainNonEmpty()
+				}
+				if fairSCC := smcFindFairBadSCC(edges, inBad); len(fairSCC) > 0 {
+					stats.fairBadSCCs = 1
+					stats.violationKind = "RECURRING_NORMAL_STARVATION"
+					stats.violationDetail = fmt.Sprintf("fair cycle excludes P%d", i)
+					stats.witness = smcFormatSCCWitness(queue, fairSCC, cfg)
+					return stats
+				}
 			}
 		}
 
@@ -1103,8 +1242,13 @@ func smcCheckReverseReachable(queue []smcBFSNode, edges [][]smcEdge, cfg smcConf
 	if revCount < nStates {
 		for u := 0; u < nStates; u++ {
 			if !revReach[u] {
-				firstTrapped = int32(u)
-				break
+				// Prefer an actual deadlock over a prefix leading to it.
+				if len(edges[u]) == 0 {
+					return termCount, revCount, int32(u)
+				}
+				if firstTrapped < 0 {
+					firstTrapped = int32(u)
+				}
 			}
 		}
 	}

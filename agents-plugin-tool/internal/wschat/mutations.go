@@ -110,7 +110,7 @@ func (s *Service) MarkRead(ctx context.Context, plugin string, p MarkReadParams)
 		return MarkReadResult{}, invalid("invalid read cursor")
 	}
 	var local MarkReadResult
-	err := s.cache.WithTx(ctx, func(tx *sql.Tx) error {
+	err := s.cache.WithTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		cursorTS := p.UpToTsMs
 		if cursorTS == 0 {
 			err := tx.QueryRowContext(ctx, `SELECT ts_ms FROM chat_messages WHERE plugin_id=? AND workspace_ext_id=? AND conversation_ext_id=? AND ext_msg_id=? AND tombstone=0 AND delivery_state='committed'`, plugin, p.WorkspaceID, p.ConversationExtID, p.UpToExtMsgID).Scan(&cursorTS)
@@ -202,7 +202,7 @@ func (s *Service) BlobFetch(ctx context.Context, plugin, ref, purpose string) (w
 // source record, atomically with the upsert, to avoid inventing a timestamp or
 // resurrecting a tombstone while recording the successful remote result.
 func (s *Service) upsertLiveMessage(ctx context.Context, plugin string, target MessageTarget, data map[string]any) error {
-	result, err := s.cache.UpsertIf(ctx, plugin, wsext.CacheUpsertParams{Mode: wsext.CacheUpsertModeDelta, Records: []wsext.CacheUpsertRecord{record("chat.message", targetKey(target), data)}}, func(tx *sql.Tx) (bool, error) {
+	result, err := s.cache.UpsertIf(ctx, plugin, wsext.CacheUpsertParams{Mode: wsext.CacheUpsertModeDelta, Records: []wsext.CacheUpsertRecord{record("chat.message", targetKey(target), data)}}, func(ctx context.Context, tx *sql.Tx) (bool, error) {
 		var live bool
 		err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ext_records WHERE plugin_id=? AND record_type='chat.message' AND tombstone=0 AND json_extract(key_json,'$.workspace_id')=? AND json_extract(key_json,'$.conv_id')=? AND json_extract(key_json,'$.ext_msg_id')=?)`, plugin, target.WorkspaceID, target.ConversationExtID, target.ExtMsgID).Scan(&live)
 		return live, err

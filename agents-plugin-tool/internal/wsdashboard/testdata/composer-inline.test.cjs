@@ -21,7 +21,7 @@ const context = vm.createContext({ wbTopicTarget: n => 'topic-' + Buffer.from(n)
   composerComputerUseIntercept: () => false,
   cexecSend: () => false,
   window: { WsCapsules: { command: () => null } }, ctext: field, cchips: {},
-  bselections: [], bmentions: [], wpicks: [], wconsoles: [], voiceInput: false, closeRequests: [], imgs: [], mpend: null,
+  bselections: [], bmentions: [], wpicks: [], wconsoles: [], voiceInput: false, closeRequests: [], imgs: [], textFiles: [], binFiles: [], mpend: null,
   allNums: () => ({}),
   restoring: false, draftStore: null, cmdSel: null, boardOwn: {}, boardIncarnation: '', rid: 'r1',
   inlineEditor: () => edit, inlineRows: kind => rows.filter(r => r.kind === kind),

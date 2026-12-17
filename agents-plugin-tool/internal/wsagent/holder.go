@@ -2,16 +2,20 @@ package wsagent
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsholder"
+	"github.com/kang-sw/devenv/internal/wsholdergo"
 )
 
 // A lead conversation's process runs under a session holder
@@ -159,6 +163,12 @@ func (t *holderTable) remove(id string, h *holderChild) {
 func (t *holderTable) HolderEvent(id string, ev wsholder.Event) {
 	t.mu.Lock()
 	h := t.procs[id]
+	if h != nil && h.admissionEvents != nil {
+		// Count before unlocking so removal fences even a callback that
+		// has looked up the old binding but has yet to enter event.
+		h.admissionEvents.Add(1)
+		defer h.admissionEvents.Done()
+	}
 	t.mu.Unlock()
 	if h != nil {
 		h.event(ev)
@@ -191,6 +201,23 @@ type holderChild struct {
 	// daemon replaced during that window finds the process in the record
 	// instead of sweeping it as an orphan (LeadSpec.Spawned for workers).
 	spawned func(id string, pid int)
+	// shardEnabled records whether the opt-in multiplexer setting is
+	// enabled for this launch.
+	shardEnabled  bool
+	shardVersions *shardVersionCache
+	shardLog      io.Writer
+	shardProfiles *shardProfiles
+	// credGen starts at the runner's sample. A backend that queues shard
+	// admission can resample after waiting, leaving the original sample
+	// on the conversation for conservative auth refresh detection.
+	credGen     uint64
+	slotCredGen func(harness, slot string) uint64
+	// shardKey, when non-nil, routes start through wsholder.ShardHost.LaunchShard
+	// instead of LaunchWith.
+	shardKey      *wsholder.ShardKey
+	shardStartErr func() error
+	// Only while a shard spawn is pending. Guarded by table.mu when listed.
+	admissionEvents *sync.WaitGroup
 
 	// Worker replay waits for record/descriptor ownership validation. The
 	// holder's replay reply precedes its events, so Scan can finish while
@@ -236,18 +263,74 @@ func (h *holderChild) start(p *streamProcess, cmd *exec.Cmd) error {
 	if err != nil {
 		return err
 	}
-	id, err := h.host.LaunchWith(wsholder.LaunchSpec{
+	launchSpec := wsholder.LaunchSpec{
 		Session:          raw,
 		RingBytes:        leadRingBytes,
 		RingCeilingBytes: leadRingCeilingBytes,
 		RingSkip:         h.ringSkip,
 		RingPulse:        h.ringPulse,
-	})
+	}
+	if sh, ok := h.host.(wsholder.ShardHost); ok && h.shardKey != nil {
+		return h.startShard(sh, launchSpec, cmd)
+	}
+	id, err := h.host.LaunchWith(launchSpec)
 	if err != nil {
 		return fmt.Errorf("start a session holder: %w", err)
 	}
+	return h.spawn(id, cmd)
+}
+
+// A sign-in can drain a reserved shard before Spawn admits the child.
+// Only a definite refusal lets us bind this process to another reservation.
+func (h *holderChild) startShard(sh wsholder.ShardHost, spec wsholder.LaunchSpec, cmd *exec.Cmd) error {
+	const maxAttempts = 3
+	key := *h.shardKey
+	h.admissionEvents = new(sync.WaitGroup)
+	defer func() {
+		h.shardStartErr = nil
+		h.table.mu.Lock()
+		h.admissionEvents = nil
+		h.table.mu.Unlock()
+	}()
+	for attempt := 1; ; attempt++ {
+		// Resample after the slot gate and on each retry, without raising
+		// the conversation's original sample used for auth refresh.
+		if h.slotCredGen != nil {
+			key.CredGen = max(key.CredGen, h.slotCredGen(key.Harness, key.Slot))
+		}
+		if h.shardStartErr != nil {
+			if err := h.shardStartErr(); err != nil {
+				return err
+			}
+		}
+		id, err := sh.LaunchShard(spec, key)
+		if err != nil {
+			err = fmt.Errorf("start a session holder: %w", err)
+		} else {
+			err = h.spawn(id, cmd)
+		}
+		var wire *wsholdergo.Error
+		if !errors.As(err, &wire) || wire.Code != "draining" || !wire.PreAdmission || wire.Uncertain ||
+			errors.Is(err, wsholder.ErrStopping) || errors.Is(err, errRunnerStopping) ||
+			errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return err
+		}
+		// spawn removed the binding. Drain callbacks and the capture's
+		// asynchronous adapter flush before reusing the process.
+		h.admissionEvents.Wait()
+		h.proc.closeAudit()
+		h.proc.waitForAudit()
+		h.proc.audit = nil
+		h.id = ""
+		if attempt >= maxAttempts {
+			return err
+		}
+	}
+}
+
+func (h *holderChild) spawn(id string, cmd *exec.Cmd) error {
 	h.id = id
-	p.startAudit(id)
+	h.proc.startAudit(id)
 	// Listed before the spawn, so no record of the child is missed.
 	h.auditAttach()
 	h.table.add(id, h)
@@ -258,10 +341,19 @@ func (h *holderChild) start(p *streamProcess, cmd *exec.Cmd) error {
 			env[name] = value
 		}
 	}
-	st, err := h.host.Spawn(id, wsholder.SpawnSpec{Argv: append([]string{cmd.Path}, cmd.Args[1:]...), Cwd: cmd.Dir, Env: env, Mode: "pipe", HTTP2Capture: h.http2Capture})
+	var st wsholder.ChildStatus
+	var err error
+	if h.shardStartErr != nil {
+		err = h.shardStartErr()
+	}
+	if err == nil {
+		st, err = h.host.Spawn(id, wsholder.SpawnSpec{Argv: append([]string{cmd.Path}, cmd.Args[1:]...), Cwd: cmd.Dir, Env: env, Mode: "pipe", HTTP2Capture: h.http2Capture})
+	}
 	if err != nil {
 		h.table.remove(id, h)
-		_ = h.host.Stop(id)
+		if stopErr := h.host.Stop(id); h.admissionEvents != nil && errors.Is(stopErr, wsholder.ErrStopping) {
+			err = errors.Join(err, stopErr)
+		}
 		return fmt.Errorf("start %s: %w", h.base, err)
 	}
 	h.pid = st.PID
@@ -333,7 +425,38 @@ func (h *holderChild) kill() {
 	h.mu.Lock()
 	h.killed = true
 	h.mu.Unlock()
-	go func() { _ = h.host.Stop(h.id) }()
+	go func(id string) { _ = h.host.Stop(id) }(h.id)
+}
+
+func inventoryHasHolder(inventory wsholder.Listing, id string) bool {
+	return slices.ContainsFunc(inventory.Holders, func(info wsholder.Info) bool { return info.ID == id })
+}
+
+// A shard can disappear from the index between a listing and Stop.
+// ErrUnknownHolderIncomplete wraps ErrUnknownHolder, so preserve it before
+// applying the legacy rule that an unknown holder is already gone.
+func stopHolder(host HolderHost, id string) error {
+	err := host.Stop(id)
+	if err == nil {
+		return nil
+	}
+	shard := shardStartup.covers(id)
+	if shard && errors.Is(err, wsholder.ErrUnknownHolderIncomplete) {
+		return err
+	}
+	if !errors.Is(err, wsholder.ErrUnknownHolder) {
+		return err
+	}
+	if shard {
+		inventory := holderInventory(host, id)
+		if inventory.Incomplete {
+			return wsholder.ErrUnknownHolderIncomplete
+		}
+		if inventoryHasHolder(inventory, id) {
+			return err
+		}
+	}
+	return nil
 }
 
 // stop closes the child's input, waits closeGrace for it to exit on its
@@ -352,7 +475,7 @@ func (h *holderChild) stop(exited <-chan struct{}) {
 			}
 		}
 	}
-	if err := h.host.Stop(h.id); err != nil && !errors.Is(err, wsholder.ErrUnknownHolder) {
+	if err := stopHolder(h.host, h.id); err != nil {
 		h.mu.Lock()
 		h.stopErr = err
 		h.mu.Unlock()
@@ -496,12 +619,18 @@ func (p *streamProcess) ReplayUntil(first, target uint64) {
 // StopError is why the holder could not be ended by Close, nil when it
 // ended (or the process is the daemon's own child).
 func (p *streamProcess) StopError() error {
-	if p.holder == nil {
+	return p.holder.stopError()
+}
+
+// A failed handshake returns no process, but StartSpec still names the
+// exact child the backend tried to stop.
+func (h *holderChild) stopError() error {
+	if h == nil {
 		return nil
 	}
-	p.holder.mu.Lock()
-	defer p.holder.mu.Unlock()
-	return p.holder.stopErr
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.stopErr
 }
 
 // holderProcess is what the runner reads from a process under a holder;

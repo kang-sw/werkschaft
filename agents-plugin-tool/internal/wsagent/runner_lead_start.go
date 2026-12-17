@@ -22,6 +22,14 @@ import (
 // holds for. The row says 0 until the process exists, so a harness that
 // reads it early waits rather than misreading an older PID.
 func (c *conv) startLead(rec Record, def Profile, attach bool) error {
+	return c.startLeadOnSlot(rec, def, attach, slotAdmission{})
+}
+
+func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted slotAdmission) error {
+	slotDir, err := c.r.launchSlotConfigDir(rec, attach, admitted)
+	if err != nil {
+		return err
+	}
 	c.sessionConfirmed, c.resumeInputs = false, nil
 	c.setStatus(func() { c.launchedNativeAuto, c.reattachedNativeAuto = false, false })
 	var launchedAuto, installed bool
@@ -151,7 +159,7 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 		Provider:         rec.Provider,
 		Effort:           rec.Effort,
 		AccountSlotID:    c.r.resolveAccountSlotID(rec.Backend, rec.AccountSlotID),
-		AccountConfigDir: c.r.resolveAccountSlotConfigDir(rec.Backend, rec.AccountSlotID),
+		AccountConfigDir: slotDir,
 		SessionID:        rec.SessionID,
 		Cwd:              rec.Cwd,
 		SessionFile:      rec.SessionFile,
@@ -290,6 +298,12 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	case attach && rec.MCPToken != "":
 		// The recorded token and hello, as the process was started with.
 		spec.MCPSession = c.r.attachMCP(rec.ReplyID, rec.MCPToken, rec.MCPEnv, rec.workDir(), rec.HostPID, rec.Backend)
+		// A request the process sent before the route was restored may
+		// have cost it its ws tools: check them once the replay is done.
+		if spec.MCPSession != nil && c.r.takeMCPWaitMiss(rec.MCPToken) {
+			fmt.Fprintf(c.r.opts.Log, "agent %s: ws-mcp missed wait before restoration\n", rec.ReplyID)
+			c.rejoinMCPCheck = true
+		}
 	case life.LeadHTTPMCP && !attach:
 		// The lead's ws-mcp goes over the daemon's HTTP route with a new
 		// token. Without a route a Claude lead runs the same server over
@@ -438,6 +452,19 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	var startCredGen uint64
 	if !attach {
 		startCredGen = c.r.slotCredGen(rec.Backend, spec.AccountSlotID)
+		if spec.Holder != nil {
+			spec.Holder.shardEnabled = c.shardEnabled
+			spec.Holder.credGen = startCredGen
+		}
+	}
+	// A delayed launch must never install a prompt captured under an
+	// earlier board mode, even when it resumes a stopped session.
+	if !attach && (rec.BoardSidecarEnabled != c.rec.BoardSidecarEnabled ||
+		rec.BoardSidecarEnabled && (!rec.topLevelInteractiveLead() || c.r.isChildRecord(rec))) {
+		c.r.revokeToken(rec.ReplyID)
+		c.spawning = false
+		c.writeRegistration()
+		return conflict("whiteboard sidecar settings changed during launch")
 	}
 	proc, err := c.startBackend(spec)
 	if c.spawning {
@@ -453,9 +480,7 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	if err != nil {
 		c.r.revokeToken(rec.ReplyID)
 		if spawned {
-			// The process the row named early is gone (the backend closed
-			// it); the deferred write says stopped.
-			c.update(func(rec *Record) { rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0 })
+			c.rollbackHolderStart(spec.Holder)
 		}
 		return err
 	}
@@ -510,6 +535,7 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	if (rec.CompanionRole == "" || rec.CompanionRole == companionRoleWork) && c.r.opts.LeadSessionState != nil &&
 		!strings.HasPrefix(c.compactNote, restartRestoreMarker) &&
 		!strings.HasPrefix(c.compactNote, compactionRestoreMarker) &&
+		!strings.HasPrefix(c.compactNote, "<ws-restore cause=\"compaction\"") &&
 		!strings.HasPrefix(c.compactNote, leadStartStateMarker) {
 		c.compactNote = leadStartStateMarker + c.compactNote
 	}
@@ -548,13 +574,17 @@ func (c *conv) retireHolder() error {
 	if id == "" {
 		return nil
 	}
-	for _, info := range c.r.opts.Holders.List().Holders {
-		if info.ID != id {
-			continue
-		}
-		if err := c.r.opts.Holders.Stop(id); err != nil && !errors.Is(err, wsholder.ErrUnknownHolder) {
+	shard := shardStartup.covers(id)
+	if shard && !c.r.scanDone() {
+		return wsholder.ErrUnknownHolderIncomplete
+	}
+	inventory := holderInventory(c.r.opts.Holders, id)
+	if inventoryHasHolder(inventory, id) {
+		if err := stopHolder(c.r.opts.Holders, id); err != nil {
 			return fmt.Errorf("the session's previous process could not be ended (holder %s): %w", id, err)
 		}
+	} else if shard && inventory.Incomplete {
+		return wsholder.ErrUnknownHolderIncomplete
 	}
 	c.update(func(rec *Record) {
 		rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0

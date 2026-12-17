@@ -76,6 +76,20 @@ func (a *AgentKeyStore) MintPlaybookChild(root, parentKey, role string) (string,
 	return key, credential, err
 }
 
+// MintBoardSidecarChild publishes a worker key only after its private
+// marker is in place. The subsequent Admit still has to bind the lead.
+func (a *AgentKeyStore) MintBoardSidecarChild(root, parentKey string) (string, wsagent.PlaybookCredential, error) {
+	parent, ok := a.store.lookup(parentKey)
+	if !ok || !parent.isTopLevelLead() || parent.companionRole != "" {
+		return "", wsagent.PlaybookCredential{}, fmt.Errorf("whiteboard executor requires a top-level lead")
+	}
+	key, err := a.store.mintSession(root, roleLead, parentKey, parentKey, "", parentKey)
+	if err != nil {
+		return "", wsagent.PlaybookCredential{}, fmt.Errorf("could not mint private whiteboard executor")
+	}
+	return key, wsagent.PlaybookCredential{Scope: string(roleLead), SpawnerKey: parentKey, Parented: true}, nil
+}
+
 // EnsurePlaybookChild restores the launch-time scope and lineage of a pruned
 // key. The conversation's record owns that identity even if the caller's key
 // was pruned as well.

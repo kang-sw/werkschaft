@@ -14,18 +14,17 @@ import (
 
 	"github.com/kang-sw/devenv/internal/gitbatch"
 	"github.com/kang-sw/devenv/internal/wsgit"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 const occupiedMoveStem = "260101-feat-occupied-move"
 
 func occupiedMoveFixture(t *testing.T, from string, tracked bool) (string, *Server, string) {
 	t.Helper()
-	useLeadProfile(t)
-	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
-	t.Setenv("WS_MCP_NO_DASHBOARD", "1")
+	// No t.Setenv, so callers may run under t.Parallel(): TestMain scrubs
+	// inherited WS_* and isolates git config, and the session and project
+	// state under its roots is keyed by session key and project path. The
+	// dashboard opt-out reaches the server through its connection env.
 	root := t.TempDir()
 	initGit(t, root)
 	runGit(t, root, "checkout", "-b", "develop")
@@ -39,7 +38,7 @@ func occupiedMoveFixture(t *testing.T, from string, tracked bool) (string, *Serv
 	if !tracked {
 		mustWrite(t, root, path, ixTicket("Move"))
 	}
-	s := NewServer(root, "test")
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: parallelTestEnv(t, "WS_MCP_NO_DASHBOARD=1")})
 	t.Cleanup(func() { s.Close() })
 	// Bind while develop is current, before the simulated external switch.
 	key, err := s.sessions.mint(canonicalRootForTest(t, root), roleLead, "")
@@ -65,6 +64,8 @@ func requireOccupiedMoveAbsent(t *testing.T, root, to string) {
 }
 
 func TestTicketsMoveOccupiedRootPreservesBytes(t *testing.T) {
+	t.Parallel()
+
 	for _, branch := range []string{"impl/develop/worker", "impl/worker"} {
 		for _, tracked := range []bool{false, true} {
 			for _, from := range []string{"todo", "ready"} {
@@ -106,6 +107,8 @@ func TestTicketsMoveOccupiedRootPreservesBytes(t *testing.T) {
 }
 
 func TestTicketsMoveOccupiedRootAllowedSessions(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name, branch, parent string
 		role                 toolRole
@@ -186,6 +189,8 @@ func TestTicketsMoveOccupiedRootAllowedSessions(t *testing.T) {
 // Agent workers carry parentless delegate keys. Even a server rooted elsewhere
 // must move/close only in the key's checkout, never the other worker's index.
 func TestTicketMutationsAgentWorkerBoundRoot(t *testing.T) {
+	t.Parallel()
+
 	for _, tool := range []string{"tickets.move", "tickets.close"} {
 		t.Run(tool, func(t *testing.T) {
 			root, _, _ := occupiedMoveFixture(t, "todo", true)
@@ -231,6 +236,8 @@ func TestTicketMutationsAgentWorkerBoundRoot(t *testing.T) {
 }
 
 func TestTicketsMoveOccupiedRootPrecedesConfigAndOwnershipRefresh(t *testing.T) {
+	t.Parallel()
+
 	for _, malformed := range []bool{false, true} {
 		t.Run(fmt.Sprintf("malformed-config=%t", malformed), func(t *testing.T) {
 			e := newIxEnv(t)
@@ -241,9 +248,12 @@ func TestTicketsMoveOccupiedRootPrecedesConfigAndOwnershipRefresh(t *testing.T) 
 			c.runner.reset()
 			if malformed {
 				mustWrite(t, c.root, ".ws-workflow/config.json", "{broken repo sage config\n")
-				if _, err := c.server.resolveSageReviewConfig(c.key); err == nil {
-					t.Fatal("fixture did not make sage config resolution fail")
-				}
+				// The repo config snapshot is invalidated by an asynchronous
+				// directory watch, which can lag the write under parallel load.
+				wstestutil.Wait(t, "malformed repo config fails sage config resolution", func() (bool, string) {
+					_, err := c.server.resolveSageReviewConfig(c.key)
+					return err != nil, fmt.Sprintf("err=%v", err)
+				})
 			}
 			branch := "impl/develop/worker"
 			runGit(t, c.root, "switch", "-c", branch)
@@ -264,6 +274,8 @@ func TestTicketsMoveOccupiedRootPrecedesConfigAndOwnershipRefresh(t *testing.T) 
 }
 
 func TestTicketsMoveOccupiedRootInspectionFailsClosed(t *testing.T) {
+	t.Parallel()
+
 	if runtime.GOOS == "windows" {
 		t.Skip("local POSIX Git shim")
 	}

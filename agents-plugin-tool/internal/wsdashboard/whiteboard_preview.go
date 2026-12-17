@@ -334,7 +334,7 @@ func previewViewSummary(source string) string {
 			continue
 		}
 		isArticle := tag == "v:article" && !articleSeen
-		isDiagram := tag == "v:mermaid" && diagram == ""
+		isDiagram := (tag == "v:mermaid" || tag == "v:chart") && diagram == ""
 		for hasAttr {
 			key, value, more := z.TagAttr()
 			hasAttr = more
@@ -352,10 +352,10 @@ func previewViewSummary(source string) string {
 				diagram = previewSummaryText(string(value), titleLimit)
 			}
 		}
-		if tag == "v:mermaid" && inLead {
+		if (tag == "v:mermaid" || tag == "v:chart") && inLead {
 			lead.addSpace()
 		}
-		if tag == "v:mermaid" && tt != xhtml.SelfClosingTagToken {
+		if (tag == "v:mermaid" || tag == "v:chart") && tt != xhtml.SelfClosingTagToken {
 			skip = tag
 		}
 		articleSeen = articleSeen || isArticle

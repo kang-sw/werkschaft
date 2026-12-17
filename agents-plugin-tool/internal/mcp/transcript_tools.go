@@ -19,7 +19,7 @@ const (
 // TranscriptHost bridges the MCP server to the dashboard daemon's
 // caller-scoped transcript search and verbatim reads (*wsdashboard.Daemon).
 // Unlike ConvHost there is no conv_history_access gate: the resolved target
-// (the caller or an owned descendant) is the whole scope.
+// is the whole scope. Only a live router binding can add the owning Lead.
 type TranscriptHost interface {
 	TranscriptSearch(ctx context.Context, req wsdashboard.TranscriptSearchRequest) (wsdashboard.TranscriptSearchResponse, error)
 	TranscriptRead(ctx context.Context, req wsdashboard.TranscriptReadRequest) (wsdashboard.TranscriptReadResponse, error)
@@ -37,7 +37,46 @@ func isTranscriptTool(name string) bool {
 // conversation) whose daemon answers them. Elsewhere a call by name gets the
 // explicit unsupported refusal.
 func (s *Server) transcriptListed() bool {
-	return s.conversation != "" && s.transcript != nil
+	if s.conversation == "" || s.transcript == nil {
+		return false
+	}
+	if s.routerExplore {
+		return s.routerExploreActive()
+	}
+	if !s.publicExecutorConnection() {
+		return true
+	}
+	id, key := s.transcriptCaller()
+	entry, found := s.lookupSession(key)
+	if !found || !s.boardSidecarCaller(key) {
+		return false
+	}
+	board, live := s.boardSidecarFor(key, entry)
+	host, ok := s.callerBinding.(interface {
+		RouterTranscriptOwns(callerID, callerKey, leadID string) bool
+	})
+	return live && ok && host.RouterTranscriptOwns(id, key, wsmailbox.ReplyID(board.boardKey))
+}
+
+// A missing marker cannot turn the executor into an ordinary worker.
+// A record can only restrict access here. The runner checks the fresh
+// marker, open request and live parent again for each transcript operation.
+func (s *Server) publicExecutorConnection() bool {
+	key := s.connectionSessionKey()
+	if s.routerExplore || s.conversation == "" || s.hostedSessionKey() != "" {
+		return false
+	}
+	// A resident record classifies ordinary workers without probing disk.
+	if reader := s.agentRecordReader(); reader != nil {
+		if rec, ok := reader.RecordByReplyID(s.conversation); ok {
+			return rec.Playbook == whiteboardExecutorPlaybook
+		}
+	}
+	if !s.boardSidecarCaller(key) {
+		return false
+	}
+	_, marked := s.sessions.boardSidecarBoardKey(key)
+	return marked
 }
 
 // transcriptCaller is the verified caller: the hosted conversation the
@@ -45,7 +84,9 @@ func (s *Server) transcriptListed() bool {
 // Neither ever comes from tool arguments.
 func (s *Server) transcriptCaller() (replyID, wsKey string) {
 	replyID = s.conversation
-	if key := s.hostedSessionKey(); key != "" && wsmailbox.ReplyID(key) == replyID {
+	// Workers carry their own key in the daemon-supplied worker environment.
+	// A matching token-bound conversation is required in either case.
+	if key := s.connectionSessionKey(); key != "" && wsmailbox.ReplyID(key) == replyID {
 		wsKey = key
 	}
 	return replyID, wsKey
@@ -71,7 +112,14 @@ func (s *Server) handleTranscriptTool(ctx context.Context, id json.RawMessage, n
 	if err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w", name, err))
 	}
-	target, err := s.transcript.TranscriptResolveTarget(ctx, caller, strings.TrimSpace(targetRaw))
+	var target string
+	if host, ok := s.transcript.(interface {
+		TranscriptResolveTargetFor(ctx context.Context, callerID, callerKey, target string) (string, error)
+	}); ok {
+		target, err = host.TranscriptResolveTargetFor(ctx, caller, callerKey, strings.TrimSpace(targetRaw))
+	} else {
+		target, err = s.transcript.TranscriptResolveTarget(ctx, caller, strings.TrimSpace(targetRaw))
+	}
 	if err != nil {
 		return s.transcriptError(id, name, err)
 	}

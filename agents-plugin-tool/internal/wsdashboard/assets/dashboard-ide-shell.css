@@ -121,6 +121,15 @@
   pointer-events: none;
   z-index: 1;
 }
+/* The full pill can claim the middle track less one grid gap, except
+   when the alert reserves that track. This empty box never sizes the grid. */
+.shell-bottom .bot-usage-room {
+  position: absolute;
+  grid-column: 2 / 4;
+  inset-inline: 8px 0;
+  height: 1px;
+  visibility: hidden;
+}
 /* Symmetric centring needs room for the left cell, the alert and a right cell
    as wide as the left one. With full labels (601-1099px) the auto middle track
    would claim up to 44vw first and squeeze #slot-bot-right to nothing, so a
@@ -130,6 +139,10 @@
 @media (max-width: 600px), (min-width: 1100px) {
   .shell-bottom:has(.talert:not([hidden])) {
     grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(0, 1fr);
+  }
+  .shell-bottom:has(.talert:not([hidden])) .bot-usage-room {
+    grid-column: 3 / 4;
+    inset-inline-start: 0;
   }
 }
 .shell-bottom .bot-left {
@@ -165,6 +178,20 @@
   justify-content: flex-end;
   gap: 6px;
   overflow: hidden;
+}
+/* Keep the label parts at their natural widths for ResizeObserver while
+   the mini trigger alone paints and takes up space in the right track. */
+.shell-bottom.bu .bot-right .usage-toggle {
+  position: relative;
+  overflow: clip;
+}
+.shell-bottom.bu .bot-right .usage-toggle > :not(.usage-mini) {
+  display: inline-flex;
+  flex: none;
+  visibility: hidden;
+}
+.shell-bottom.bu .bot-right .usage-toggle > .usage-mini {
+  position: absolute;
 }
 .shell-bottom .bot-btn {
   display: inline-flex;
@@ -889,29 +916,41 @@
   line-height: 1.35;
 }
 
-/* The pinned session frame's frozen overlay: the frozen window fitted
-   (contain) over the frame viewport; selection chrome reuses .pv-rc-*. It
-   stays under the shared capture note (.bpc-pop, --z-selection). */
-.pv-rc-layer.wcam-layer {
+/* The top-layer dialog and the PNG use the same outer viewport. */
+dialog.pv-rc-layer.wcam-layer {
   position: fixed;
   inset: 0;
-  z-index: calc(var(--z-modal, 70) + 2);
-  background: rgb(10 11 14 / .94);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  max-width: none;
+  max-height: none;
+  width: 100vw;
+  height: 100vh;
+  background: var(--wb-bg);
+  color: var(--wb-fg);
   outline: none;
 }
+.wcam-layer .bpc-pop { cursor: default; user-select: text; }
+.wcam-layer .wcam-feedback { color: var(--wb-warn-ink); font-weight: 600; }
+.wcam-layer .wcam-feedback:empty { display: none; }
 .wcam-layer .wcam-img {
   position: absolute;
   inset: 0;
+  z-index: 0;
   width: 100%;
   height: 100%;
   object-fit: contain;
   pointer-events: none;
   -webkit-user-drag: none;
 }
+.wcam-layer .pv-rc-atoolbar {
+  z-index: 6;
+}
 .wcam-layer .wcam-bar {
   position: absolute;
   top: 10px;
-  right: 10px;
+  right: calc(var(--tb-caption-w, 0px) + 10px);
   z-index: 5;
   display: flex;
   align-items: center;

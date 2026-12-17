@@ -3,21 +3,23 @@
 package wsdashboard
 
 import (
-	"context"
-	"os"
 	"os/exec"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestWindowCameraBrowser drives the status-bar window camera (ticket
 // 261212) in Chromium against the real dashboard bundle with a test-only
 // Desktop host mock: wide and compact placement right of #gear, the
 // no-session and older-host states, picker keyboard and cancellation, the
-// frozen overlay in the pinned session frame (draw, move, resize, reselect,
-// note retention, refused Apply and real protected Apply/persistence), no
+// outer modal over settings, shortcut focus and titlebar drag regions,
+// exact main and secondary crops, pinned Apply with lost and late replies,
+// the frozen overlay (draw, Step 2 annotation
+// drawing/erasing/undo-redo/clear/theme contrast, adjust move/resize, back to
+// edit, note retention, refused Apply and real protected Apply/persistence), no
 // camera writes before Apply or through cancel/re-arm with ordinary prose,
 // footer fit against the
 // real right telemetry in en/ko/de/fr/es/ja, Esc and close-button
@@ -27,15 +29,20 @@ import (
 // rejection, and the held recovery UI. Set
 // WS_CAMERA_SHOT_DIR to keep screenshots (never committed).
 func TestWindowCameraBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE and run without -short for Chromium window camera acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	ensurePlaywrightBrowsersPath(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, scenario := range []string{"layout", "fit", "order", "text", "owner", "nosession", "older", "picker", "flow", "escape", "reload", "receiver", "recovery", "full"} {
+	for _, scenario := range []string{
+		"layout", "fit", "order", "text", "owner", "nosession", "older", "picker",
+		"flow", "annotate", "escape", "reload", "receiver", "recovery", "full",
+		"modal", "secondary", "lostack", "lateack",
+	} {
 		t.Run(scenario, func(t *testing.T) {
 			f := startPageFixture(t)
 			writeSnapshot(t, f.dir, "livesession", liveSnap(time.Now(), wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}}))
@@ -50,9 +57,12 @@ func TestWindowCameraBrowser(t *testing.T) {
 					t.Fatal(err)
 				}
 				f.d.Index().Refresh()
-				waitFor(t, "histsession in the index", func() bool { _, ok := f.d.Index().Session("histsession"); return ok })
+				wstestutil.Wait(t, "histsession in the index", func() (bool, string) {
+					_, ok := f.d.Index().Session("histsession")
+					return ok, "waiting for saved history"
+				})
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			ctx, cancel := wstestutil.WaitContext(t)
 			defer cancel()
 			out, err := exec.CommandContext(ctx, node, "testdata/window-camera.browser.cjs", f.base, scenario).CombinedOutput()
 			t.Log(string(out))

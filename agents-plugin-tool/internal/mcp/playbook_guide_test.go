@@ -10,6 +10,8 @@ import (
 )
 
 func TestGuideSurfacesFollowManifest(t *testing.T) {
+	t.Parallel()
+
 	root := buildTestRsrcTree(t, map[string]string{
 		"guide-render/guide-render.md":                 "---\nkind: render\n---\n{{.GuideIndex}}",
 		"lead-workflow-manual/lead-workflow-manual.md": "---\nkind: print\n---\n{{.GuideTopics}}",
@@ -71,6 +73,8 @@ func TestGuideSurfacesFollowManifest(t *testing.T) {
 }
 
 func TestShippedGuideDocumentsLoadWithoutVars(t *testing.T) {
+	t.Parallel()
+
 	root := os.DirFS(filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"))
 	topics, err := wsrsrc.GuideTopics(root)
 	if err != nil {

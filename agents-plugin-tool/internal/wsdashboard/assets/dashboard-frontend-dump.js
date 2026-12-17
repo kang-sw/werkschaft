@@ -1,96 +1,4 @@
-/* Frontend dump orchestrator and gear-menu entry (Diagnostics group, below the UI stall log).
-   One click collects the shell and every cached session frame (dashboard-frontend-dump-collect.js),
-   zips it (dashboard-frontend-dump-zip.js) and saves werkschaft-frontend-dump-YYYYMMDD-HHMMSS.zip.
-   A page cannot observe a webview download, and the desktop webview silently drops blob: downloads,
-   so the first choice is the daemon writing the zip to Downloads itself (POST ?save=1): it answers the
-   real path or a real error. Only when that refuses (a remote viewer, a failing disk) does the page
-   fall back to a blob download (browsers) or the daemon's in-memory /api/frontend-dump echo
-   (desktop), neither of which can confirm the save, so the result says how it was delivered. */
-var WsFrontendDump = (function () {
-  "use strict";
-  var ROUTE = "/api/frontend-dump";
-  var MAX_BYTES = 48 * 1024 * 1024;
-  function pad(n) { return (n < 10 ? "0" : "") + n; }
-  function fileName(d) {
-    return "werkschaft-frontend-dump-" + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + "-" + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()) + ".zip";
-  }
-  // The desktop shell: its update bridge object (absent in builds without an updater and in
-  // secondary windows), the macOS user agent token, or the Windows WebView2 host object.
-  function isDesktop(win) {
-    var nav = win.navigator, ua = nav && nav.userAgent || "";
-    return !!(win.werkschaftDesktop || /Werkschaft\//.test(ua) || (win.chrome && win.chrome.webview));
-  }
-  function clickDownload(win, href, name) {
-    var doc = win.document, a = doc.createElement("a");
-    a.href = href;
-    a.download = name || "";
-    a.rel = "noopener";
-    a.style.display = "none";
-    // Anchored inside the gear menu so its outside-click handler does not close the menu mid-save.
-    var host = doc.getElementById("gmenu") || doc.body;
-    host.appendChild(a);
-    a.click();
-    a.remove();
-  }
-  function saveBlob(win, bytes, name) {
-    var url = win.URL.createObjectURL(new win.Blob([bytes], { type: "application/zip" }));
-    clickDownload(win, url, name);
-    setTimeout(function () { try { win.URL.revokeObjectURL(url); } catch (e) { /* gone */ } }, 60000);
-  }
-  // echo posts the zip to the daemon slot and navigates to its attachment URL.
-  function echo(win, bytes, name) {
-    // The daemon refuses larger bodies; fail here instead of uploading them first.
-    if (bytes.length > MAX_BYTES) return Promise.reject(new Error("dump over 48 MiB"));
-    return win.fetch(ROUTE + "?name=" + encodeURIComponent(name), { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/zip" }, body: bytes }).then(function (r) {
-      if (!r.ok) throw new Error("daemon " + r.status);
-      return r.json();
-    }).then(function (j) {
-      if (!j || !j.id) throw new Error("daemon answered without an id");
-      clickDownload(win, ROUTE + "?id=" + encodeURIComponent(j.id), name);
-    });
-  }
-  // saveOnDisk asks the daemon to write the zip to Downloads. It resolves {path} on success and null
-  // when the daemon DECLINES, so the caller falls back to a client download: 404 (a remote viewer),
-  // an answer without a path (an older daemon ignoring ?save=1) or a network error. Any other HTTP
-  // refusal or failure (5xx, 413, 415, 403, 429) is real: it rejects, so the user sees the failure
-  // instead of a blob download that nothing can confirm.
-  function saveOnDisk(win, bytes, name) {
-    return win.fetch(ROUTE + "?save=1&name=" + encodeURIComponent(name), { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/zip" }, body: bytes }).then(function (r) {
-      if (r.status === 404) return null;
-      if (!r.ok) throw new Error("daemon " + r.status);
-      return r.json().then(function (j) { return j && typeof j.path === "string" && j.path ? { path: j.path } : null; }, function () { return null; });
-    }, function () { return null; });
-  }
-  function deliver(win, bytes, name) {
-    var res = function (via) { return { name: name, bytes: bytes.length, via: via }; };
-    var viaClient = function () {
-      if (isDesktop(win)) return echo(win, bytes, name).then(function () { return res("daemon"); });
-      try { saveBlob(win, bytes, name); return res("blob"); } catch (e) {
-        return echo(win, bytes, name).then(function () { return res("daemon"); });
-      }
-    };
-    return saveOnDisk(win, bytes, name).then(function (saved) {
-      if (!saved) return viaClient();
-      var out = res("disk");
-      out.path = saved.path;
-      return out;
-    });
-  }
-  // run collects, zips and delivers; it resolves {name, bytes, via, path?} (via "disk" means the daemon
-  // wrote path) or rejects with the failing step.
-  function run(win, opts) {
-    var now = new Date(), name = fileName(now);
-    return WsDumpCollect.collectAll(win, opts).then(function (res) {
-      return WsDumpZip.build(res.files, { date: now }).then(function (bytes) {
-        // The daemon refuses larger bodies; fail here instead of uploading them first.
-        if (bytes.length > MAX_BYTES) throw new Error("dump over 48 MiB");
-        return deliver(win, bytes, name);
-      });
-    });
-  }
-
-  return { run: run, fileName: fileName };
-})();
+/* Gear-menu adapter for dashboard-frontend-dump-core.js. */
 if (typeof window !== "undefined") window.WsFrontendDump = WsFrontendDump;
 
 // tailPath keeps the end of a long path, where the file name is.
@@ -177,4 +85,155 @@ function frontendDumpMenuMount() {
   var jank = card.querySelector("#jank-open");
   card.insertBefore(btn, jank && jank.nextSibling ? jank.nextSibling : note);
   btn.addEventListener("click", frontendDumpTrigger);
+}
+
+// Perfetto trace capture (desktop shell only): a Diagnostics menu action and a status-bar
+// recording control over werkschaftDesktop.traceCapture. Every use needs the shell to declare
+// "trace-capture.v1" and the bridge to be callable; a plain browser, a legacy shell and a
+// malformed bridge get no UI and no calls. Ctrl+F9 is handled by the shell, shown here only.
+var TRACE_PHASES = { idle: 1, starting: 1, recording: 1, stopping: 1 };
+var TRACE_OUTCOMES = { failed: 1, saved: 1, "copy-failed": 1 };
+var traceUnsub = null, traceGen = 0, traceRev = -1, traceSnap = null, tracePending = false;
+var traceMenuBtn = null, traceRecBtn = null, traceLifecycleBound = false;
+function traceBridge() {
+  try {
+    if (window !== window.top || !window.WsDesktopCaps || typeof window.WsDesktopCaps.has !== "function" ||
+        !window.WsDesktopCaps.has("trace-capture.v1")) return null;
+    var api = window.werkschaftDesktop && window.werkschaftDesktop.traceCapture;
+    return api && typeof api.state === "function" && typeof api.toggle === "function" &&
+      typeof api.onChange === "function" ? api : null;
+  } catch (e) { return null; }
+}
+// traceSnapshot accepts only a well-formed snapshot; anything else is dropped as if never sent.
+// Own-property lookups keep prototype keys ("constructor", "toString") out of the enums, and
+// the revision must be a safe nonnegative integer.
+function traceSnapshot(s) {
+  if (!s || typeof s !== "object" || !Object.hasOwn(TRACE_PHASES, s.phase) ||
+      !Number.isSafeInteger(s.revision) || s.revision < 0) return null;
+  var out = { phase: s.phase, revision: s.revision };
+  if (typeof s.outcome === "string" && Object.hasOwn(TRACE_OUTCOMES, s.outcome)) out.outcome = s.outcome;
+  if (typeof s.fileName === "string" && s.fileName && s.fileName.length <= 255 && !/[\\/]/.test(s.fileName)) out.fileName = s.fileName;
+  return out;
+}
+function traceSubText(s) {
+  if (s.phase === "recording") return wsT("js.trace.sub.recording");
+  if (s.phase === "starting") return wsT("js.trace.sub.starting");
+  if (s.phase === "stopping") return wsT("js.trace.sub.stopping");
+  if (s.outcome === "saved") return s.fileName ? wsT("js.trace.saved", s.fileName) : wsT("js.fdump.saved");
+  if (s.outcome === "copy-failed") return wsT("js.trace.copyfailed", s.fileName || "");
+  if (s.outcome === "failed") return wsT("js.trace.failed");
+  return wsT("js.trace.sub.idle");
+}
+function traceRender() {
+  var s = traceSnap || { phase: "idle", revision: -1 }, busy = s.phase === "starting" || s.phase === "stopping";
+  if (traceMenuBtn) {
+    traceMenuBtn.setAttribute("data-trace-phase", s.phase);
+    traceMenuBtn.setAttribute("aria-disabled", busy ? "true" : "false");
+    traceMenuBtn.querySelector(".gk").textContent = s.phase === "recording" ? "■" : "●";
+    traceMenuBtn.querySelector(".gs").textContent = traceSubText(s);
+  }
+  if (traceRecBtn) {
+    traceRecBtn.hidden = s.phase === "idle";
+    traceRecBtn.setAttribute("data-trace-phase", s.phase);
+    traceRecBtn.setAttribute("aria-disabled", s.phase === "recording" ? "false" : "true");
+  }
+}
+// traceApply keeps the newest snapshot: a reply older than what is shown, or from before the
+// page last unbound, never overwrites it.
+function traceApply(raw, gen) {
+  var s = traceSnapshot(raw);
+  if (!s || gen !== traceGen || s.revision <= traceRev) return;
+  traceRev = s.revision;
+  traceSnap = s;
+  traceRender();
+}
+function traceToggle() {
+  var api = traceUnsub ? traceBridge() : null, gen = traceGen;
+  if (!api || tracePending || (traceSnap && (traceSnap.phase === "starting" || traceSnap.phase === "stopping"))) return;
+  tracePending = true;
+  Promise.resolve().then(function () { return api.toggle(); }).then(function (r) { traceApply(r, gen); }, function () {}).then(function () {
+    if (gen === traceGen) tracePending = false;
+  });
+}
+function traceUnbind() {
+  traceGen++;
+  tracePending = false;
+  var off = traceUnsub;
+  traceUnsub = null;
+  if (typeof off === "function") try { off(); } catch (e) { /* already gone */ }
+}
+// traceDropControls removes the mounted controls so a failed subscription never leaves dead
+// buttons behind.
+function traceDropControls() {
+  if (traceMenuBtn) { traceMenuBtn.remove(); traceMenuBtn = null; }
+  if (traceRecBtn) { traceRecBtn.remove(); traceRecBtn = null; }
+}
+function traceBind() {
+  if (traceUnsub || window !== window.top) return;
+  // No mounted control means nothing to render, read, or listen for.
+  if (!traceMenuBtn && !traceRecBtn) return;
+  var api = traceBridge();
+  if (!api) return;
+  var gen = ++traceGen, off;
+  try { off = api.onChange(function (s) { traceApply(s, gen); }); } catch (e) { off = null; }
+  if (typeof off !== "function") {
+    // An unusable subscription must not leave dead controls: drop them and stop here.
+    traceGen++;
+    traceDropControls();
+    return;
+  }
+  traceUnsub = off;
+  Promise.resolve().then(function () { return api.state(); }).then(function (r) { traceApply(r, gen); }, function () {});
+}
+function traceItem() {
+  var b = doc.createElement("button");
+  b.type = "button";
+  return b;
+}
+function traceMenuMount() {
+  if (window !== window.top || !traceBridge()) return;
+  var card = gmenu && gmenu.querySelector(".gmenu");
+  if (card && root && root.hasAttribute("data-sysopen") && !traceMenuBtn) {
+    var note = card.querySelector(".gn");
+    if (!card.querySelector("#jank-menu-head")) {
+      var head = doc.createElement("span");
+      head.id = "jank-menu-head";
+      head.className = "gt gt2";
+      head.textContent = wsT("js.jank.section");
+      card.insertBefore(head, note);
+    }
+    traceMenuBtn = traceItem();
+    traceMenuBtn.id = "trace-open";
+    traceMenuBtn.innerHTML = '<span class="gk"></span><span><span class="trace-label"></span><span class="gs"></span></span>';
+    traceMenuBtn.querySelector(".trace-label").textContent = wsT("js.trace.open");
+    var after = card.querySelector("#fdump-open") || card.querySelector("#jank-open");
+    card.insertBefore(traceMenuBtn, after && after.nextSibling ? after.nextSibling : note);
+    traceMenuBtn.addEventListener("click", traceToggle);
+  }
+  var slot = doc.getElementById("slot-bot-left");
+  if (slot && !traceRecBtn) {
+    traceRecBtn = traceItem();
+    traceRecBtn.id = "trace-rec";
+    traceRecBtn.className = "bot-btn trace-rec";
+    traceRecBtn.hidden = true;
+    traceRecBtn.title = wsT("js.trace.stop");
+    traceRecBtn.setAttribute("aria-label", wsT("js.trace.stop"));
+    traceRecBtn.innerHTML = '<span class="trace-dot" aria-hidden="true"></span><span class="bot-lbl"></span>';
+    traceRecBtn.querySelector(".bot-lbl").textContent = wsT("js.trace.indicator");
+    slot.appendChild(traceRecBtn);
+    traceRecBtn.addEventListener("click", function () {
+      if (traceSnap && traceSnap.phase === "recording") traceToggle();
+    });
+  }
+  if (!traceMenuBtn && !traceRecBtn) return;
+  traceRender();
+  traceBind();
+  // A failed subscription drops the controls; do not keep page listeners for them.
+  if (!traceMenuBtn && !traceRecBtn) return;
+  if (!traceLifecycleBound) {
+    traceLifecycleBound = true;
+    // The page never keeps a bridge subscription while hidden in the back/forward cache.
+    window.addEventListener("pagehide", traceUnbind);
+    window.addEventListener("pageshow", function (event) { if (event.persisted) traceBind(); });
+  }
 }

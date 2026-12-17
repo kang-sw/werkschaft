@@ -295,10 +295,17 @@ func TestDashboardKeyOffAndKeyOnServersOnOneRoot(t *testing.T) {
 	dir := dashboardSessionEnv(t)
 	fake := startFakeDaemon(t, dir, http.StatusNoContent, false)
 	root := dashboardGitRoot(t)
-	sOff, keyOff, _ := dashboardSessionServer(t, root, false)
+	sOff, keyOff, _ := newDashboardSessionServer(t, root, false, false)
+	var closeOffOnce sync.Once
+	closeOff := func() {
+		closeOffOnce.Do(func() {
+			sOff.Close()
+			joinDashboardNudges(t, sOff)
+		})
+	}
+	t.Cleanup(closeOff)
 	_, keyOn, loginRoot := dashboardSessionServer(t, root, true)
 	sOn := newTestBoardOwner(t, root, "test")
-	registerDashboardServerCleanup(t, sOn)
 	sOn.sessionHarness = "claude"
 
 	for _, c := range []struct {
@@ -311,9 +318,9 @@ func TestDashboardKeyOffAndKeyOnServersOnOneRoot(t *testing.T) {
 		}
 	}
 	waitForNudge(t, fake, wsmailbox.ReplyID(keyOn))
-	// The key-off session's calls queued nothing; the key-on nudges arrived,
-	// so a key-off nudge sent at the same time would have too.
-	time.Sleep(100 * time.Millisecond)
+	// Close and join sOff's nudge sender as a causal barrier proving its
+	// key-off call queued no nudge before inspecting fake.received().
+	closeOff()
 	for _, n := range fake.received() {
 		if n.ReplyID != wsmailbox.ReplyID(keyOn) || n.Project != loginRoot {
 			t.Fatalf("unexpected nudge %+v", n)

@@ -9,10 +9,11 @@ import (
 )
 
 func TestWorkflowManualAndStateReportWhiteboardReadErrors(t *testing.T) {
+	t.Parallel()
 	for _, tool := range []string{"workflow_manual", "workflow_state"} {
 		for _, failure := range []string{"missing_db", "corrupt_db", "draining"} {
 			t.Run(tool+"/"+failure, func(t *testing.T) {
-				f := newWhiteboardFixture(t)
+				f := newParallelWhiteboardFixture(t)
 				if err := f.s.sessions.enterMode(f.key, "recovery", json.RawMessage(`{"marker":"agenda-survives"}`), []todoItem{{Key: "recover", Title: "todo-survives", Status: todoWip}}); err != nil {
 					t.Fatal(err)
 				}

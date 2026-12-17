@@ -30,7 +30,7 @@ import (
 // builtin defaults (agent tiers, worktree_pool) never read the developer's
 // ~/.ws/config.json. It is unconditional: an inherited WS_CONFIG_HOME is a
 // real config just the same. Tests that need a config home set their own.
-var inheritedWSEnvExemptions = []string{"WS_TEST_EMBEDDED_PACKAGES"}
+var inheritedWSEnvExemptions = []string{"WS_TEST_EMBEDDED_PACKAGES", "WS_TEST_WAIT_TIMEOUT", "WS_WHITEBOARD_MEASURE_UPDATES"}
 
 func TestMain(m *testing.M) {
 	if os.Getenv("WS_TEST_INHERITED_ENV_SCRUBBED") != "1" {
@@ -48,15 +48,22 @@ func TestMain(m *testing.M) {
 // scrubInheritedWSEnv removes hosted-session WS_* values while retaining
 // explicit exemptions and test-fixture regeneration controls.
 func scrubInheritedWSEnv(exempt ...string) {
+	scrubWSEnv(os.Environ(), os.Unsetenv, exempt...)
+}
+
+// scrubWSEnv calls unset for every WS_* key in env that is not exempt (and not
+// WS_REGEN_*); tests pass a synthetic env and a recording unset so the live
+// process env is untouched.
+func scrubWSEnv(env []string, unset func(string) error, exempt ...string) {
 	keep := make(map[string]struct{}, len(exempt))
 	for _, key := range exempt {
 		keep[key] = struct{}{}
 	}
-	for _, entry := range os.Environ() {
+	for _, entry := range env {
 		key, _, _ := strings.Cut(entry, "=")
 		if strings.HasPrefix(key, "WS_") && !strings.HasPrefix(key, "WS_REGEN_") {
 			if _, ok := keep[key]; !ok {
-				_ = os.Unsetenv(key)
+				_ = unset(key)
 			}
 		}
 	}
@@ -110,10 +117,44 @@ func runTestMain(m *testing.M) int {
 }
 
 func TestInheritedWSEnvIsScrubbed(t *testing.T) {
+	t.Parallel()
+
 	for _, key := range []string{"WS_MCP_PI_TOKEN", "WS_MCP_PI_ENDPOINT"} {
 		if got := os.Getenv(key); got != "" {
 			t.Fatalf("%s = %q, want empty", key, got)
 		}
+	}
+}
+
+func TestScrubInheritedWSEnvPreservesTestWaitTimeout(t *testing.T) {
+	t.Parallel()
+	configHome := os.Getenv("WS_CONFIG_HOME")
+	env := []string{
+		"WS_TEST_WAIT_TIMEOUT=42s",
+		"WS_WHITEBOARD_MEASURE_UPDATES=3",
+		"WS_TEST_EMBEDDED_PACKAGES=1",
+		"WS_REGEN_FIXTURES=1",
+		"WS_UNRELATED_SCRUB_CHECK=drop",
+		"PATH=/usr/bin",
+	}
+	unset := make(map[string]bool)
+	scrubWSEnv(env, func(key string) error {
+		unset[key] = true
+		return nil
+	}, inheritedWSEnvExemptions...)
+	for _, preserved := range []string{"WS_TEST_WAIT_TIMEOUT", "WS_TEST_EMBEDDED_PACKAGES", "WS_WHITEBOARD_MEASURE_UPDATES", "WS_REGEN_FIXTURES", "PATH"} {
+		if unset[preserved] {
+			t.Fatalf("%s was unexpectedly unset", preserved)
+		}
+	}
+	if !unset["WS_UNRELATED_SCRUB_CHECK"] {
+		t.Fatalf("WS_UNRELATED_SCRUB_CHECK was not unset")
+	}
+	if len(unset) != 1 {
+		t.Fatalf("unset keys = %v, want only WS_UNRELATED_SCRUB_CHECK", unset)
+	}
+	if got := os.Getenv("WS_CONFIG_HOME"); got != configHome {
+		t.Fatalf("WS_CONFIG_HOME changed from %q to %q", configHome, got)
 	}
 }
 
@@ -299,6 +340,8 @@ func TestPromptRenderToolRemoved(t *testing.T) {
 }
 
 func TestNamespaceTermsSubstitution(t *testing.T) {
+	t.Parallel()
+
 	nonManglingCases := []struct {
 		input string
 		want  string
@@ -527,9 +570,15 @@ func TestExplicitAllowedToolsCannotBypassEffectiveRole(t *testing.T) {
 	}
 }
 
+// useLeadProfile asserts the lead tool profile: no WS_MCP_ALLOWED_TOOLS
+// allowlist in the process environment. TestMain scrubs every inherited WS_*
+// variable and no caller sets an allowlist before this check, so it reads
+// instead of t.Setenv and stays callable from t.Parallel tests.
 func useLeadProfile(t *testing.T) {
 	t.Helper()
-	t.Setenv("WS_MCP_ALLOWED_TOOLS", "")
+	if v := os.Getenv(envAllowedTools); v != "" {
+		t.Fatalf("useLeadProfile: %s=%q is set; the lead profile needs no allowlist", envAllowedTools, v)
+	}
 }
 
 func mustWrite(t *testing.T, root, rel, text string) {
@@ -833,6 +882,8 @@ func rawIDForTest(t *testing.T, raw json.RawMessage) string {
 }
 
 func TestServeStdioPingPreservesIDsAndIsNotAdvertised(t *testing.T) {
+	t.Parallel()
+
 	input := strings.Join([]string{
 		`{"jsonrpc":"2.0","id":17,"method":"ping"}`,
 		`{"jsonrpc":"2.0","id":"ping-string-id","method":"ping"}`,

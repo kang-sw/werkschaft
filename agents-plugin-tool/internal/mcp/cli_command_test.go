@@ -3,6 +3,8 @@ package mcp
 import "testing"
 
 func TestMailboxCLICommandName(t *testing.T) {
+	t.Parallel()
+
 	const fallback = "python3 <plugin>/bin/ws-mcp-launcher.py"
 	for _, command := range []string{
 		"ws-cli",

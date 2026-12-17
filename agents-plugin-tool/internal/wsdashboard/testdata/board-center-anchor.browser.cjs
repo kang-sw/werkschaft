@@ -183,18 +183,41 @@ for(const viewport of [{width:390,height:844},{width:1440,height:900}]) {
       // arrival in K, held while viewed and applied on demand.
       await page.evaluate(j=>WsBoardAnchor.select(document.getElementById('topic-'+j),{smooth:false}),J);
       await settled(page);
-      await page.evaluate(j=>{
-        const h=document.querySelector('#topic-'+j+' .wb-history'),gap=h.querySelector('.history-gap'),k=__fixture.keep(h);
-        Array.from(gap.querySelector('template').content.children).forEach(r=>{gap.before(r);__fixture.admitRow(r);});
-        gap.remove();k.apply();
-      },J);
+      const history='#topic-'+J+' .wb-history';
+      await page.locator(history+' .history-gap [data-load]:visible').click();
+      await page.waitForFunction(sel=>document.querySelectorAll(sel+' .history-live > .timeline-row').length===9,history);
       await settled(page);
-      assert.equal(await page.evaluate(j=>document.querySelectorAll('#topic-'+j+' .history-live > .timeline-row').length,J),9,'owner load admitted J rows');
-      await page.evaluate(k=>__fixture.toLine(document.getElementById('e'+(k*100+8))),K);
+      const admitted=await page.locator(history).evaluate(h=>({
+        ...__fixture.historySnapshot(h),height:h.querySelector('.history-live').getBoundingClientRect().height
+      }));
+      assert.deepEqual(admitted.rows,Array.from({length:9},(_,i)=>J+'-'+(i+1)),'owner load admitted J rows');
+      assert.deepEqual(admitted.loaded,admitted.rows.slice(0,4),'owner loaded the four gap rows');
+      // Bring K into the hydration window while J still intersects the column.
+      await page.evaluate(j=>WsBoardAnchor.select(document.getElementById('topic-'+(j+1)),{smooth:false}),J);
+      await page.waitForFunction(k=>document.getElementById('e'+(k*100+8)),K);
       await settled(page);
-      await track(page,'#e'+(K*100+8),'6 auto-fold above');
-      await page.waitForFunction(j=>!!document.querySelector('#topic-'+j+' .history-gap')&&document.querySelectorAll('#topic-'+j+' .history-live > .timeline-row').length===5,J,{timeout:8000});
+      assert.ok(await page.evaluate(j=>document.getElementById('topic-'+j).getBoundingClientRect().bottom>
+        document.getElementById('bcol').getBoundingClientRect().top,J),'J still visible before tracking');
+      // Start sampling in the navigation task, before the exit observer can
+      // enqueue the fold. Admitted rows roll into spacers, never back into gaps.
+      await page.evaluate(k=>{
+        const sel='#e'+(k*100+8);
+        __fixture.toLine(document.querySelector(sel));
+        __probe.track(sel,'6 auto-fold above');
+      },K);
+      await page.waitForFunction(sel=>document.querySelector(sel+' .history-live > .wb-history-spacer'),history);
       await idle(page,20);
+      const folded=await page.locator(history).evaluate(h=>{
+        const sp=h.querySelector('.wb-history-spacer');
+        return {snapshot:__fixture.historySnapshot(h),gaps:h.querySelectorAll('.history-gap').length,
+          count:Number(sp.dataset.count),height:sp.getBoundingClientRect().height};
+      });
+      assert.equal(folded.gaps,0,'exhausted gap stays exhausted');
+      assert.equal(folded.count,9,'one spacer covers all nine rows');
+      assert.deepEqual(folded.snapshot.rows,[],'no offscreen row remains mounted');
+      assert.deepEqual(folded.snapshot.evicted.map(r=>r.key),admitted.rows,'all rows cached in order');
+      assert.deepEqual(folded.snapshot.evicted.filter(r=>r.loaded).map(r=>r.key),admitted.loaded,'owner membership preserved');
+      assert.ok(folded.height>0&&Math.abs(folded.height-admitted.height)<=1,'spacer preserves the live height');
       await clean(page,'6 auto-fold above',10);
 
       await track(page,'#e'+(K*100+8),'6 wb:log held then applied');

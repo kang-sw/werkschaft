@@ -1,11 +1,12 @@
 package wsagent
 
 import (
+	"fmt"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -44,11 +45,10 @@ func TestAuthRefreshSafetyRotationPendingRecycleDispatchesNothing(t *testing.T) 
 	writeTestAgyAuth(t, slot.ConfigDir, "ya29.next")
 	b := &wsCompactBackend{}
 	log := new(logBuffer)
-	var mu sync.Mutex
-	var reports []TurnReport
+	gotMail := &reports{}
 	runner, _ := newMultiHarnessSlotRunner(t, t.TempDir(), reg, t.TempDir(), map[string]Backend{BackendAgy: b}, func(o *Options) {
 		o.Log = log
-		o.Report = func(rep TurnReport) { mu.Lock(); defer mu.Unlock(); reports = append(reports, rep) }
+		o.ChildMail = gotMail.add
 	})
 	pool := newControlledSummaryPool()
 	installPooledSummary(t, runner, pool)
@@ -60,13 +60,13 @@ func TestAuthRefreshSafetyRotationPendingRecycleDispatchesNothing(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "the worker's first send", func() bool {
+	wstestutil.Wait(t, "the worker's first send", func() (bool, string) {
 		q := b.latest()
 		if q == nil {
-			return false
+			return false, "no process yet"
 		}
 		s, _ := q.sent()
-		return len(s) == 1
+		return len(s) == 1, fmt.Sprintf("sends=%d", len(s))
 	})
 	c := runner.conv(worker.ID)
 	c.do(func() { c.idleAfter = time.Hour })
@@ -74,11 +74,22 @@ func TestAuthRefreshSafetyRotationPendingRecycleDispatchesNothing(t *testing.T) 
 	first.events <- Event{SessionID: "agy-worker-session"}
 	first.events <- Event{TurnStart: true}
 	first.events <- Event{TurnEnd: true}
-	eventually(t, "the worker's first turn to end with its process resident", func() bool {
-		var ok bool
-		c.do(func() { ok = !c.turn && c.proc != nil && c.rec.SessionID == "agy-worker-session" })
-		return ok
+	wstestutil.Wait(t, "the worker's first turn to end with its process resident", func() (bool, string) {
+		var turn, proc bool
+		var sid string
+		c.do(func() { turn, proc, sid = c.turn, c.proc != nil, c.rec.SessionID })
+		return !turn && proc && sid == "agy-worker-session", fmt.Sprintf("turn=%v proc=%v sid=%q", turn, proc, sid)
 	})
+	wstestutil.Wait(t, "first turn child mail", func() (bool, string) {
+		mails := gotMail.forRecipient(lead.ID)
+		return len(mails) == 1, fmt.Sprintf("mails=%+v", mails)
+	})
+	if m := gotMail.forRecipient(lead.ID)[0]; m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+worker.ID || m.env.Content != "(no final message)" {
+		t.Fatalf("first turn child mail = %+v", m)
+	}
+	if rec := c.record(); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+		t.Fatalf("first turn durable state = %+v", rec)
+	}
 	if starts, _, _ := b.snapshot(); len(starts) != 1 {
 		t.Fatalf("the fixture started %d processes before the recycle, want only the worker's", len(starts))
 	}
@@ -96,10 +107,10 @@ func TestAuthRefreshSafetyRotationPendingRecycleDispatchesNothing(t *testing.T) 
 	if _, err := runner.Deliver(worker.ID, Delivery{Text: token}); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "the pooled summary of the recycle's rotation", func() bool {
+	wstestutil.Wait(t, "the pooled summary of the recycle's rotation", func() (bool, string) {
 		pool.mu.Lock()
 		defer pool.mu.Unlock()
-		return len(pool.requests) == 1
+		return len(pool.requests) == 1, fmt.Sprintf("requests=%d", len(pool.requests))
 	})
 	pool.mu.Lock()
 	acquire := pool.requests[0].Acquire
@@ -121,6 +132,9 @@ func TestAuthRefreshSafetyRotationPendingRecycleDispatchesNothing(t *testing.T) 
 	if got := compactProcTokenSends(b, token); len(got) != 0 {
 		t.Fatalf("the input was dispatched while the rotation was pending: %v", got)
 	}
+	if mails := gotMail.list(); len(mails) != 1 {
+		t.Fatalf("unexpected child mail while rotation was pending: %+v", mails)
+	}
 	if starts, _, _ := b.snapshot(); len(starts) != 1 {
 		t.Fatalf("a process started before the rotation completed: %d starts", len(starts))
 	}
@@ -133,9 +147,10 @@ func TestAuthRefreshSafetyRotationPendingRecycleDispatchesNothing(t *testing.T) 
 	if err := awaitRotation(pending); err != nil {
 		t.Fatalf("the rotation failed: %v", err)
 	}
-	eventually(t, "the input on the rotated process", func() bool {
+	wstestutil.Wait(t, "the input on the rotated process", func() (bool, string) {
 		starts, _, _ := b.snapshot()
-		return len(starts) == 2 && compactProcTokenSends(b, token)[2] == 1
+		sends := compactProcTokenSends(b, token)
+		return len(starts) == 2 && sends[2] == 1, fmt.Sprintf("starts=%d sends=%v", len(starts), sends)
 	})
 	c.do(func() { stale = c.credentialStaleLocked() })
 	if got := compactProcTokenSends(b, token); len(got) != 1 || got[2] != 1 {

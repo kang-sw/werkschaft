@@ -121,7 +121,7 @@ type alarmE2EFixture struct {
 
 func alarmE2EReceive[T any](t *testing.T, what string, ch <-chan T) T {
 	t.Helper()
-	timer := time.NewTimer(time.Until(wstestutil.Deadline(t, 5*time.Second)))
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
 	defer timer.Stop()
 	select {
 	case v := <-ch:
@@ -173,7 +173,7 @@ func newAlarmE2E(t *testing.T) *alarmE2EFixture {
 	})
 	f.base = fmt.Sprintf("http://127.0.0.1:%d", f.daemon.Endpoint().Port)
 	f.runner.SetEndpoint(f.base)
-	f.client = &http.Client{Timeout: time.Until(wstestutil.Deadline(t, 30*time.Second))}
+	f.client = &http.Client{Timeout: time.Until(wstestutil.WaitDeadline(t))}
 	resp := f.http(http.MethodPost, "/auth/cookie", "", false)
 	var cookie struct{ Name, Value string }
 	f.decode(resp, &cookie, http.StatusOK)
@@ -493,7 +493,7 @@ func TestUserAlarmE2EBatchingAndInflightCancellation(t *testing.T) {
 	if err := json.Unmarshal([]byte(req.Prompt), &prompt); err != nil {
 		t.Fatal(err)
 	}
-	if len(prompt.Alarms) != 4 || !strings.Contains(prompt.Board, "Waiting for evidence") || len(prompt.Transcript) == 0 || req.Acquire.Mode != wsagent.PureOneShot || req.Attribution.Role != "alarm-watcher" || req.Attribution.Tier != "small" || !json.Valid(req.ResponseSchema) {
+	if len(prompt.Alarms) != 4 || !strings.Contains(prompt.Board, "Waiting for evidence") || len(prompt.Transcript) == 0 || req.Acquire.Mode != wsagent.PureOneShot || req.Acquire.Model != "haiku" || req.Acquire.Effort != "low" || req.Attribution.Role != "alarm-watcher" || req.Attribution.Tier != "tiny" || !json.Valid(req.ResponseSchema) {
 		t.Fatalf("Stage1 request=%+v prompt=%+v", req, prompt)
 	}
 	f.send("lead becomes busy")

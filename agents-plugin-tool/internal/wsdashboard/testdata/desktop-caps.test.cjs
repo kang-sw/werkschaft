@@ -392,3 +392,13 @@ test('relay fallback preserves secondary input source with and without the shell
     tracker.detachListeners();
   }
 });
+
+test('trace capability requires an explicit feature; bridge presence alone does not enable old shells', () => {
+  const bridge = { state() {}, toggle() {}, onChange() {} };
+  for (const features of [null, [], ['trace-capture.v1']]) {
+    const win = fakeWindow({ werkschaftDesktop: { traceCapture: bridge } });
+    if (features) win.__wsDesktopCaps = { shell: 'electron', apiVersion: 1, features };
+    load(win, CAPS);
+    assert.equal(win.WsDesktopCaps.has('trace-capture.v1'), !!features?.includes('trace-capture.v1'));
+  }
+});

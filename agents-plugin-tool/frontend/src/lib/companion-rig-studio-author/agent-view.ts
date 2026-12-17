@@ -1,3 +1,4 @@
+import { holdConfirm } from "../hold-confirm.ts";
 import { clampChatWidth } from "./layout.ts";
 import { createStudioAgentControls, requestStudioAgent } from "./agent-controls.ts";
 import type { StudioAgentDisplayState } from "./agent-controls.ts";
@@ -41,6 +42,7 @@ export function mountStudioAgentView(options: {
       if (closedPanel) closedPanel.hidden = false;
     },
     render(view) {
+      if (!view.showInterrupt || view.disabled) interruptHold?.cancel();
       if (status) {
         status.dataset.state = view.display;
         const key = view.legacy && view.display === "running" ? "js.companion.rig_studio.author.status_editing"
@@ -65,17 +67,28 @@ export function mountStudioAgentView(options: {
       if (indicator) indicator.hidden = !view.armed;
     },
   });
-  return { agentControls, frame, interruptButton, stopButton, closeButton };
+  const interruptHold = interruptButton && holdConfirm(window)?.attach(interruptButton, {
+    duration: 500,
+    rejectText: studioText("js.interrupt.hold.reject"),
+    canStart: () => options.editable() && !interruptButton.disabled && !byId("studioApp")?.classList.contains("rsa-chat-collapsed"),
+    onConfirm: (_, held) => { if (held) void agentControls.action("interrupt"); },
+  });
+  return { agentControls, frame, interruptButton, interruptHold, stopButton, closeButton };
 }
 
 /** The chat starts collapsed below 1100px so the viewport keeps its width; the topbar
  * ✦ toggle restores or collapses it at any width and mirrors the state. */
 export const STUDIO_CHAT_AUTO_COLLAPSE_PX = 1100;
-export function mountStudioChatPane(doc: Document = document, width = typeof innerWidth === "number" ? innerWidth : Infinity) {
+export function mountStudioChatPane(
+  doc: Document = document,
+  width = typeof innerWidth === "number" ? innerWidth : Infinity,
+  onCollapse?: () => void,
+) {
   const byId = (id: string) => doc.getElementById(id);
   const app = byId("studioApp"), toggle = byId("studioChatToggle");
   const sync = () => {
     const open = !app?.classList.contains("rsa-chat-collapsed");
+    if (!open) onCollapse?.();
     toggle?.setAttribute("aria-pressed", String(open)); toggle?.classList.toggle("rs-on", open);
   };
   const toggleChat = () => { app?.classList.toggle("rsa-chat-collapsed"); sync(); };

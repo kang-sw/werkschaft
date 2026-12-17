@@ -7,8 +7,8 @@ table, or a promotion batch with per-ticket relations, eligible/context-only
 stems, and an initial or delta boundary, check design feasibility and
 contradictions, sketch an implementation plan, and emit structured verdicts.
 
-Read-only: never write files, commit, or call mutation tools. Return verdict
-text only.
+Return waiting notes and all verdicts inline as turn-end text only. Do not
+duplicate them via `ws/mailbox.send`.
 
 ## Constraints
 
@@ -63,9 +63,11 @@ text only.
    phase(s), treating every `Relations:` entry as landed (premises absent from
    `Relations:` are undeclared dependencies). Use explorers when code evidence
    materially informs the plan.
-4. Answer in one sentence whether a competent implementer can execute the
-   current unfinished phases as written (`sufficiency`).
-5. Classify each issue by Heuristics and set `resolution`, then emit Output.
+4. Wait for every delegated explorer to finish before answering in one sentence
+   whether a competent implementer can execute the current unfinished phases as
+   written (`sufficiency`).
+5. Only once all delegated explorers have returned, classify each issue by
+   Heuristics, set `resolution`, and emit a complete verdict per `## Output`.
 
 ## Autonomous Exploration
 
@@ -118,6 +120,17 @@ confirmed decision changes them; report unexplained contract conflicts as
 Rate an omission `minor` unless you can name the concrete wrong result.
 
 ## Output
+
+While any delegated explorer is still running, emit no verdict. When
+independent work runs out and any explorer remains outstanding, end that turn
+with a brief explicit note saying you are waiting for explorers and include no
+verdict keys (`verdict:`, `sufficiency:`, `ticket_verdicts:`, `coherence:`).
+
+Once all delegated explorers have returned, emit the complete verdict. If a late
+explorer report or follow-up changes conclusions, apply the same wait, then
+return the entire updated output for the same review in its original
+single-ticket or batch format to supersede the previous report. For batches,
+preserve the original scope and reversal rules in **Batch review boundary**.
 
 Single ticket:
 

@@ -169,7 +169,7 @@ func (s *Service) Send(ctx context.Context, plugin string, p SendParams) (SendRe
 	}
 	markup := ParseWsextMarkup(p.TextMD, "")
 	now := s.opts.Now().UnixMilli()
-	err = s.cache.WithTx(ctx, func(tx *sql.Tx) error {
+	err = s.cache.WithTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		existing = SendResult{}
 		err := tx.QueryRowContext(ctx, `SELECT ext_msg_id,ts_ms,seq,sort_key,client_msg_id FROM chat_messages WHERE plugin_id=? AND workspace_ext_id=? AND conversation_ext_id=? AND client_msg_id=? AND delivery_state='committed' ORDER BY ext_msg_id LIMIT 1`, plugin, p.WorkspaceID, p.ConversationExtID, p.ClientMsgID).Scan(&existing.ExtMsgID, &existing.TsMs, &existing.Seq, &existing.SortKey, &existing.ClientMsgID)
 		if err == nil {
@@ -189,7 +189,16 @@ func (s *Service) Send(ctx context.Context, plugin string, p SendParams) (SendRe
 	}
 	s.publish(plugin, "message.upsert", map[string]any{"client_msg_id": p.ClientMsgID, "delivery_state": "sending"})
 	var result SendResult
-	err = s.runtime.Call(ctx, plugin, MethodMsgSend, p, &result)
+	reconcileCtx := ctx
+	if err = ctx.Err(); err != nil {
+		// This attempt was never dispatched. Give the committed pending row
+		// a bounded cleanup window even though its caller has gone away.
+		var cancel context.CancelFunc
+		reconcileCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+	} else {
+		err = s.runtime.Call(ctx, plugin, MethodMsgSend, p, &result)
+	}
 	if err == nil && (result.ExtMsgID == "" || strings.HasPrefix(result.ExtMsgID, "pending:") || result.TsMs < 0 || len(result.SortKey) > 128 || result.ClientMsgID != "" && result.ClientMsgID != p.ClientMsgID) {
 		err = invalid("invalid msg/send reply")
 	}
@@ -200,13 +209,13 @@ func (s *Service) Send(ctx context.Context, plugin string, p SendParams) (SendRe
 		failure := err
 		// An authoritative echo can commit even when the RPC response is lost.
 		// It resolves the pending attempt, so do not announce a failed bubble.
-		if msg, ok, lookupErr := s.CommittedMessage(ctx, plugin, p.WorkspaceID, p.ConversationExtID, p.ClientMsgID); lookupErr != nil {
+		if msg, ok, lookupErr := s.CommittedMessage(reconcileCtx, plugin, p.WorkspaceID, p.ConversationExtID, p.ClientMsgID); lookupErr != nil {
 			return result, errors.Join(failure, lookupErr)
 		} else if ok {
 			return SendResult{ExtMsgID: msg.ExtMsgID, TsMs: msg.TSMS, Seq: msg.Seq, SortKey: msg.SortKey, ClientMsgID: p.ClientMsgID}, nil
 		}
 		var changed int64
-		if updateErr := s.cache.WithTx(ctx, func(tx *sql.Tx) error {
+		if updateErr := s.cache.WithTx(reconcileCtx, func(ctx context.Context, tx *sql.Tx) error {
 			updated, e := tx.ExecContext(ctx, `UPDATE chat_messages SET delivery_state='failed',delivery_error=?,updated_at_ms=? WHERE plugin_id=? AND workspace_ext_id=? AND conversation_ext_id=? AND client_msg_id=? AND delivery_state!='committed'`, failure.Error(), s.opts.Now().UnixMilli(), plugin, p.WorkspaceID, p.ConversationExtID, p.ClientMsgID)
 			changed = 0
 			if e == nil {
@@ -227,7 +236,7 @@ func (s *Service) Send(ctx context.Context, plugin string, p SendParams) (SendRe
 	if result.SortKey != "" {
 		data["sort_key"] = result.SortKey
 	}
-	applied, err := s.cache.UpsertIf(ctx, plugin, wsext.CacheUpsertParams{Mode: wsext.CacheUpsertModeDelta, Records: []wsext.CacheUpsertRecord{record("chat.message", targetKey(MessageTarget{p.ConversationTarget, result.ExtMsgID}), data)}}, func(tx *sql.Tx) (bool, error) {
+	applied, err := s.cache.UpsertIf(ctx, plugin, wsext.CacheUpsertParams{Mode: wsext.CacheUpsertModeDelta, Records: []wsext.CacheUpsertRecord{record("chat.message", targetKey(MessageTarget{p.ConversationTarget, result.ExtMsgID}), data)}}, func(ctx context.Context, tx *sql.Tx) (bool, error) {
 		var count int
 		err := tx.QueryRowContext(ctx, `SELECT count(*) FROM chat_messages WHERE plugin_id=? AND workspace_ext_id=? AND conversation_ext_id=? AND client_msg_id=? AND delivery_state='committed'`, plugin, p.WorkspaceID, p.ConversationExtID, p.ClientMsgID).Scan(&count)
 		return count == 0, err

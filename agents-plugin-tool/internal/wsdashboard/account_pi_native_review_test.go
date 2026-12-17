@@ -38,8 +38,9 @@ func TestPiNativeHelper2Process(t *testing.T) {
 }
 
 func (f *nativeFixture) useHelper2(scenario string) {
-	f.d.piNative.command = func(string, string) (string, []string, map[string]string) {
-		return os.Args[0], []string{"-test.run=^TestPiNativeHelper2Process$"}, map[string]string{"WS_PI_NATIVE_HELPER2": scenario}
+	f.d.piNative.command = func(cmd *exec.Cmd) {
+		cmd.Args = []string{cmd.Path, "-test.run=^TestPiNativeHelper2Process$"}
+		cmd.Env = append(cmd.Env, "WS_PI_NATIVE_HELPER2="+scenario)
 	}
 }
 
@@ -140,20 +141,19 @@ func TestPiNativeLogoutStartingBlocksPTYAndSlotRemoval(t *testing.T) {
 	f.d.piNative.mu.Unlock()
 }
 
-func TestPiNativeLogoutRefusedWhileRuntimeBusy(t *testing.T) {
-	if testing.Short() {
-		t.Skip("heavy fixture: subprocess or external harness")
+func TestPiNativeLoginUnavailable(t *testing.T) {
+	f := newNativeFixture(t, "apikey", false)
+	for _, action := range []string{"pi/native-login/start", "pi/native-login/logout", "pi/login/start"} {
+		body := map[string]any{"provider": "openai"}
+		if action == "pi/native-login/start" {
+			body["method"] = "oauth"
+		}
+		if code, out := f.do(t, http.MethodPost, action, body); code != http.StatusConflict || out["error"] != "runtime_not_installed" {
+			t.Fatalf("%s with unavailable host = %d %v", action, code, out)
+		}
 	}
-
-	f := newNativeFixture(t, "apikey", true)
-	f.d.piRuntimeState.mu.Lock()
-	f.d.piRuntimeState.installing = true
-	f.d.piRuntimeState.mu.Unlock()
-	if code, out := f.do(t, http.MethodPost, "pi/native-login/logout", map[string]any{"slot_id": "default", "provider": "openai"}); code != http.StatusConflict || out["error"] != "runtime_busy" {
-		t.Fatalf("logout during runtime install = %d %v", code, out)
-	}
-	if f.d.piNative.isRunning() {
-		t.Fatal("refused logout leaked its starting flag")
+	if f.d.piNative.isRunning() || f.d.piLogin.isRunning() || len(f.managedDirs(t)) != 0 {
+		t.Fatal("refused login or logout left an attempt or staging directory")
 	}
 }
 

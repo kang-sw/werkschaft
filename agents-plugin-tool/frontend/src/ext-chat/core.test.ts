@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { ApiError, ChatAPI, blobURL, holdButton } from './api.ts';
+import type { HoldOptions } from '../lib/hold-confirm.ts';
 import type { Conversation, Message, Plugin, Proposal, SendPayload } from './api.ts';
 import { available, drawerAccent, byteCompare, composeTarget, preflight, roomVisible, tabs } from './capabilities.ts';
 import { eventWork, Generation, KeyedList, mergeMessages, ReadCursor } from './state.ts';
@@ -225,12 +226,21 @@ test('mail follows a newly returned server folder on failure and success while m
 });
 
 test('destructive controls invoke the shared hold contract instead of a click confirmation',()=>{
-  let confirmed:(()=>void)|undefined,calls=0;
-  const win=window as Window & {WsHoldConfirm?:{attach(el:HTMLElement,opts:{onConfirm():void}):void}};
-  win.WsHoldConfirm={attach(_el,opts){confirmed=opts.onConfirm;}};
-  const b=holdButton('delete',()=>calls++) as unknown as Node;
-  b.onclick?.();assert.equal(calls,0);confirmed!();assert.equal(calls,1);
-  delete win.WsHoldConfirm;
+  type Options=HoldOptions & {onConfirm():void};
+  let attached!:Options,calls=0;
+  const win=window as Window & {WsHoldConfirm?:{attach(el:HTMLElement,opts:Options):void}};
+  win.WsHoldConfirm={attach(_el,opts){attached=opts;}};
+  try {
+    const b=holdButton('delete',()=>calls++) as unknown as Node;
+    assert.equal(attached.duration,undefined);
+    assert.equal(attached.rejectText,undefined);
+    b.onclick?.();assert.equal(calls,0);attached.onConfirm();assert.equal(calls,1);
+    const duration=()=>500,rejectText=()=> 'localized warning';
+    holdButton('interrupt',()=>calls++,{duration,rejectText});
+    assert.equal(attached.duration,duration);
+    assert.equal(attached.rejectText,rejectText);
+    attached.onConfirm();assert.equal(calls,2);
+  } finally { delete win.WsHoldConfirm; }
   assert.equal(holdButton('delete',()=>calls++).disabled,true);
 });
 
@@ -258,7 +268,7 @@ test('drawer accents use the daemon palette and reject arbitrary CSS or prototyp
   for(const value of ['#ff0000','red;display:none','constructor','toString',''])assert.equal(drawerAccent(value),'var(--wb-primary)');
 });
 
-test('approval removes the current keyed row after a save event replaces the clicked row',{timeout:5000},async()=>{
+test('approval removes the current keyed row after a save event replaces the clicked row',async()=>{
   let entered!:()=>void,release!:()=>void,removed!:()=>void;
   const started=new Promise<void>(resolve=>{entered=resolve;}),gate=new Promise<void>(resolve=>{release=resolve;}),gone=new Promise<void>(resolve=>{removed=resolve;});
   const api={call:async(path:string)=>{if(path.endsWith('/approve')){entered();await gate;}return {};}} as ChatAPI;

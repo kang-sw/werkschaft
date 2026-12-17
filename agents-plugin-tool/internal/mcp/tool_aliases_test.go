@@ -35,6 +35,8 @@ func canonicalToolNames() []string {
 // otherwise), and maps each back to its canonical name; a canonical name
 // passes the reverse map unchanged.
 func TestToolAliasTableRoundTrip(t *testing.T) {
+	t.Parallel()
+
 	names := canonicalToolNames()
 	table, err := buildToolAliasTable(wsagent.ToolNameSchemeSanitize, names)
 	if err != nil {
@@ -64,6 +66,8 @@ func TestToolAliasTableRoundTrip(t *testing.T) {
 // TestToolAliasTableIdentity: the empty scheme builds no table, and a nil
 // table leaves every name as it is.
 func TestToolAliasTableIdentity(t *testing.T) {
+	t.Parallel()
+
 	table, err := buildToolAliasTable("", canonicalToolNames())
 	if err != nil || table != nil {
 		t.Fatalf("identity scheme: table %v, err %v", table, err)
@@ -77,6 +81,8 @@ func TestToolAliasTableIdentity(t *testing.T) {
 // alias that is another tool's canonical name, and an unknown scheme are
 // refused when the table is built.
 func TestToolAliasTableRefusesCollisions(t *testing.T) {
+	t.Parallel()
+
 	for name, names := range map[string][]string{
 		"shared alias":          {"a.b", "a_b"},
 		"shared alias reversed": {"a_b", "a.b"},
@@ -128,12 +134,42 @@ func (b boundCallers) CallerBackend(conversation, capability string) string {
 	return b.backends["token:"+capability]
 }
 
+func (b boundCallers) IsRouterExplore(id string) bool {
+	return b.Runner != nil && b.Runner.IsRouterExplore(id)
+}
+
 func descriptorRegistrations() map[string]wsagent.BackendRegistration {
 	return map[string]wsagent.BackendRegistration{
 		wsagent.BackendClaude: {LeadProfile: wsagent.LeadProfileClaude, ManualHarness: "claude"},
 		wsagent.BackendPi:     {LeadProfile: wsagent.LeadProfilePi},
 		wsagent.BackendAgy: {LeadProfile: wsagent.LeadProfileAgy, PermissionModes: wsagent.AgyPermissionModes,
 			ToolNameScheme: wsagent.ToolNameSchemeSanitize, CallFallback: true, DirectTools: []string{"todo.list", "workflow_manual"}, ToolsAlwaysLoad: true, ManualHarness: wsagent.BackendAgy, PlaybookCommands: true},
+	}
+}
+
+func TestRouterExploreNilRunnerGuard(t *testing.T) {
+	t.Parallel()
+
+	var nilRunner *wsagent.Runner
+	if nilRunner.IsRouterExplore("any") {
+		t.Fatal("nil Runner reported a router explore conversation")
+	}
+	if _, ok := nilRunner.RouterExploreRoot("any", "key"); ok {
+		t.Fatal("nil Runner reported a router explore root")
+	}
+	if nilRunner.RouterExploreActive("any", "key") || nilRunner.RouterTranscriptOwns("any", "key", "lead") {
+		t.Fatal("nil Runner reported a router explore binding")
+	}
+	if (boundCallers{}).IsRouterExplore("any") {
+		t.Fatal("nil-embedded boundCallers reported a router explore conversation")
+	}
+	s := NewServerWithOptions(ServerOptions{
+		Root: t.TempDir(), Version: "test", Env: os.Environ(), Harness: wsagent.BackendClaude,
+		Conversation: "conv-nil-runner", CallerBinding: boundCallers{},
+	})
+	t.Cleanup(s.Close)
+	if s.routerExplore || s.isRouterExplore(s.conversation) {
+		t.Fatal("server with a nil-embedded boundCallers marked its conversation as router explore")
 	}
 }
 
@@ -179,7 +215,6 @@ func TestHostedDirectToolDiscovery(t *testing.T) {
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("%s: got %v, want %v", backend, got, want)
 		}
-		s.Close()
 	}
 }
 
@@ -187,7 +222,6 @@ func TestHostedDirectToolDiscoveryCutoverExec(t *testing.T) {
 	regs := descriptorRegistrations()
 	s, _ := hostedBackendConnection(t, wsagent.BackendAgy, regs)
 	ordinaryToolInventory(t, s)
-	defer s.Close()
 	hosted := &execjob.Hosted{}
 	s.execCutover = wsagent.BackendAgy
 	s.exec = func() *execjob.Hosted { return hosted }
@@ -234,7 +268,6 @@ func TestHostedDirectToolDiscoveryCutoverExec(t *testing.T) {
 		roRegs[wsagent.BackendAgy] = agyReg
 
 		roServer, _ := hostedBackendConnection(t, wsagent.BackendAgy, roRegs)
-		defer roServer.Close()
 		roServer.execCutover = wsagent.BackendAgy
 		roServer.exec = func() *execjob.Hosted { return hosted }
 
@@ -459,6 +492,8 @@ func TestAgyWorkerConnectionSeesAliases(t *testing.T) {
 // to the Pi bridge's spelling, the empty scheme is the identity, and an
 // unknown scheme is not silently identity.
 func TestRegistrationToolNameSchemes(t *testing.T) {
+	t.Parallel()
+
 	if name, ok := wsagent.ApplyToolNameScheme(wsagent.ToolNameSchemeSanitize, "tickets.sage_stamp"); !ok || name != "tickets_sage_stamp" {
 		t.Fatalf("sanitize: %q %v", name, ok)
 	}
@@ -601,7 +636,6 @@ func TestHostedAgyRealDirectToolsListCompact(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, _ := hostedBackendConnection(t, wsagent.BackendAgy, wsagent.BuiltinBackendRegistrations())
-			defer s.Close()
 			s.agentBackendSource = s.agents.(AgentBackendRegistry)
 			s.agents = &compactSchemaRunner{
 				AgentHost: s.agents,

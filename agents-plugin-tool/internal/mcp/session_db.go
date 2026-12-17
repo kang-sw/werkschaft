@@ -82,7 +82,8 @@ CREATE TABLE sessions (
     whiteboard BLOB,
     sublead BLOB,
     playbook BLOB,
-    board_explorer BLOB
+    board_explorer BLOB,
+    board_sidecar BLOB
 );
 CREATE INDEX sessions_reply ON sessions(reply_id, key);
 CREATE INDEX sessions_parent ON sessions(parent, key);

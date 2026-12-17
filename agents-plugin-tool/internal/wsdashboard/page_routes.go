@@ -69,14 +69,17 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 	if replyID, sub, _ := strings.Cut(rest, "/"); sub == "message" || sub == "cancel" || sub == "steer" || sub == "steer-all" || sub == "interrupt" {
 		d.handleInboxWrite(w, r, replyID, sub)
 		return
+	} else if sub == "router" {
+		d.handleRouter(w, r, replyID)
+		return
 	} else if sub == "usage" {
 		d.handleSessionUsage(w, r, replyID)
 		return
 	} else if sub == "board/audit" {
 		d.handleBoardAudit(w, r, replyID)
 		return
-	} else if sub == "board/mermaid-error" {
-		d.handleMermaidError(w, r, replyID)
+	} else if sub == "board/mermaid-error" || sub == "board/render-error" {
+		d.handleBoardFeedback(w, r, replyID, sub == "board/mermaid-error")
 		return
 	} else if sub == "composer-exec" || strings.HasPrefix(sub, "composer-exec/") {
 		d.handleComposerExec(w, r, replyID, strings.TrimPrefix(sub, "composer-exec"))
@@ -179,6 +182,8 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 	// endpoint's method contract even when the handler is not reached.
 	if _, sub, _ := strings.Cut(rest, "/"); sub == "board/overview-agents" && r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
+	} else if sub == "board/search" && r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
 	}
 	if !readMethod(w, r) {
 		return
@@ -320,6 +325,18 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if strings.HasPrefix(rest, "rail-session-migrate-") {
+		if name, data := railSessionMigrateAsset(); name != "" && name == rest {
+			serveCompanionModule(w, data)
+			return
+		}
+	}
+	if strings.HasPrefix(rest, "rail-history-") {
+		if name, data := railHistoryAsset(); name != "" && name == rest {
+			serveCompanionModule(w, data)
+			return
+		}
+	}
 	if strings.HasPrefix(rest, "claude-import-picker-") {
 		if name, data := claudeImportPickerAsset(); name != "" && name == rest {
 			serveCompanionModule(w, data)
@@ -432,6 +449,8 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 		d.handleBoardRef(w, r, replyID)
 	case sub == "board/overview-agents":
 		d.handleOverviewAgents(w, r, replyID)
+	case sub == "board/search":
+		d.handleBoardSearch(w, r, replyID)
 	case sub == "board/topics":
 		d.handleBoardTopics(w, r, replyID)
 	case sub == "board.zip":
@@ -579,13 +598,17 @@ func (d *Daemon) serveShellStatus(w http.ResponseWriter, r *http.Request, view *
 		page.Title += " - Werkschaft (alpha)"
 	}
 	a, err := loadDashboardAssetsFor(snap)
-	var rail renderedRegion
+	var rail, rhseq renderedRegion
 	if err == nil {
 		page.resolvedAssets = a
-		rail, err = renderRailRegionWithAssets(a, d.railView(d.pagesIn(lang)), lang)
+		railView := d.railView(d.pagesIn(lang))
+		rail, err = renderRailRegionWithAssets(a, railView, lang)
+		if err == nil {
+			rhseq, err = renderRailSeqRegionWithAssets(a, railView, lang)
+		}
 	}
 	if err == nil {
-		page.regions = regionSet{regionRail: rail}
+		page.regions = regionSet{regionRail: rail, railHistorySeqRegion: rhseq}
 		var html string
 		if html, err = renderShellPageFor(snap, page, view, requestScriptOrigin(r)); err == nil {
 			w.Header().Set("Content-Security-Policy", sessionPageCSP(false))

@@ -91,7 +91,7 @@ export function createStudioAgentControls(deps: StudioAgentDeps) {
     state = next; revision++;
     if (studioAgentGone(next)) {
       cancelArm?.(); cancelArm = undefined; armed = false; settle();
-    } else if (busy === "interrupt" && !next.running) settle();
+    } else if (cancelRequest && !next.running) settle();
     render();
   }
   function markClosed() {

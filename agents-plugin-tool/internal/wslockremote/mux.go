@@ -312,6 +312,7 @@ type Channel struct {
 	maxCredit, maxAllowance int
 	eof, writeClosed        bool
 	reset                   error
+	progress                atomic.Pointer[syncGuard]
 }
 
 // For each direction, sender credit + bytes in flight + receiver buffered
@@ -439,6 +440,7 @@ func (ch *Channel) Read(p []byte) (int, error) {
 	}
 	ch.allowance += n
 	ch.mu.Unlock()
+	ch.progress.Load().progress()
 	var b [4]byte
 	binary.BigEndian.PutUint32(b[:], uint32(n))
 	err := ch.conn.send(frame{kind: FrameCredit, channel: ch.id, payload: b[:]})
@@ -474,6 +476,7 @@ func (ch *Channel) Write(p []byte) (int, error) {
 		if err := ch.conn.send(frame{kind: FrameData, channel: ch.id, payload: p[:n]}); err != nil {
 			return written, err
 		}
+		ch.progress.Load().progress()
 		written += n
 		p = p[n:]
 	}

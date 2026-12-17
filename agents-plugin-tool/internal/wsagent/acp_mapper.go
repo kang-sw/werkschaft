@@ -753,8 +753,9 @@ func (m *acpMapper) response(msg acpMessage, replies lineReplies, now int64, seq
 				OutputRate: &wslive.OutputRate{OutputTps: rateCopy, At: now},
 			}}
 		}
+		td, split, hasUsage := acpPromptTokenUsage(msg.Result, m.model, time.UnixMilli(now))
 		if len(m.outstanding) > 0 || recoveredSteer || (!ours && !reattached && !m.inTurn) {
-			if td, ok := acpPromptTokenUsage(msg.Result, m.model, time.UnixMilli(now)); ok {
+			if hasUsage {
 				if rateEv != nil {
 					rateEv.TokenUsages = []TokenUsageDelta{td}
 					return append(steerEvents, *rateEv)
@@ -774,6 +775,11 @@ func (m *acpMapper) response(msg acpMessage, replies lineReplies, now int64, seq
 			m.reattachedPromptAfter = nil
 		}
 		out := m.endTurn(msg, now)
+		if m.ephemeral {
+			// endTurn always ends with TurnEnd, including on cancellation.
+			// An explicit 0/0 split survives even when no delta is billable.
+			out[len(out)-1].acpOutput = split
+		}
 		if rateEv != nil {
 			// Emit KindStatus before TurnEnd so the runner updates telemetry
 			// while the turn is active. Mark this exact pair so file-only
@@ -786,7 +792,7 @@ func (m *acpMapper) response(msg acpMessage, replies lineReplies, now int64, seq
 				out = append(out, *rateEv)
 			}
 		}
-		if td, ok := acpPromptTokenUsage(msg.Result, m.model, time.UnixMilli(now)); ok {
+		if hasUsage {
 			if rateEv != nil {
 				for i := len(out) - 1; i >= 0; i-- {
 					if out[i].Live != nil && out[i].Live.Kind == wslive.KindStatus {
@@ -837,27 +843,42 @@ func (m *acpMapper) reportModel() []Event {
 	return []Event{{ReportedModel: model}}
 }
 
-func acpPromptTokenUsage(result json.RawMessage, model string, at time.Time) (TokenUsageDelta, bool) {
+type acpOutputBreakdown struct {
+	thought, visible int64
+}
+
+func acpPromptTokenUsage(result json.RawMessage, model string, at time.Time) (TokenUsageDelta, *acpOutputBreakdown, bool) {
 	if len(result) == 0 {
-		return TokenUsageDelta{}, false
+		return TokenUsageDelta{}, nil, false
 	}
 	var r struct {
 		Usage *struct {
-			InputTokens       int64 `json:"inputTokens"`
-			OutputTokens      int64 `json:"outputTokens"`
-			CachedReadTokens  int64 `json:"cachedReadTokens"`
-			CachedWriteTokens int64 `json:"cachedWriteTokens"`
+			InputTokens       int64           `json:"inputTokens"`
+			OutputTokens      *int64          `json:"outputTokens"`
+			ThoughtTokens     json.RawMessage `json:"thoughtTokens"`
+			CachedReadTokens  int64           `json:"cachedReadTokens"`
+			CachedWriteTokens int64           `json:"cachedWriteTokens"`
 		} `json:"usage"`
 	}
 	if json.Unmarshal(result, &r) != nil || r.Usage == nil {
-		return TokenUsageDelta{}, false
+		return TokenUsageDelta{}, nil, false
 	}
-	return normalizeTokenUsageDelta(TokenUsageDelta{
+	var output int64
+	var split *acpOutputBreakdown
+	if r.Usage.OutputTokens != nil {
+		output = *r.Usage.OutputTokens
+		// A malformed optional count must not discard valid aggregate usage.
+		if thought, ok := parseNonNegJSONInt(r.Usage.ThoughtTokens); ok && thought >= 0 && thought <= output {
+			split = &acpOutputBreakdown{thought: thought, visible: output - thought}
+		}
+	}
+	delta, ok := normalizeTokenUsageDelta(TokenUsageDelta{
 		At:         at,
 		Model:      model,
 		Input:      r.Usage.InputTokens,
-		Output:     r.Usage.OutputTokens,
+		Output:     output,
 		CacheRead:  r.Usage.CachedReadTokens,
 		CacheWrite: r.Usage.CachedWriteTokens,
 	})
+	return delta, split, ok
 }

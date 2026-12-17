@@ -18,11 +18,12 @@ import (
 // tools. Handler dispatch and suite orchestration are prose contracts; the
 // shared clean snapshot inspected by both is proved here without fake sleeps.
 func TestWatermarkSweepFlow(t *testing.T) {
+	t.Parallel()
+
 	for _, mode := range []string{"serial", "parallel", "blocked snapshot"} {
 		t.Run(mode, func(t *testing.T) {
-			useLeadProfile(t)
-			t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-			t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+			t.Parallel()
+
 			root, branch, frontier := watermarkFixture(t, "develop")
 			mustWrite(t, root, "ai-docs/_review.local.md", "## Checkpoint Nudge\nmerges: 2\nlines: 5000\n")
 			runGit(t, root, "add", "ai-docs/_review.local.md")
@@ -49,7 +50,7 @@ func TestWatermarkSweepFlow(t *testing.T) {
 				return r
 			}
 			crossing := land(branch, frontier).Commit
-			s := NewServer(root, "test")
+			s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: sweepServerEnv(t)})
 			t.Cleanup(s.Close)
 			key, err := s.sessions.mint(canonicalRootForTest(t, root), roleLead, "")
 			if err != nil {
@@ -164,6 +165,8 @@ func TestWatermarkSweepFlow(t *testing.T) {
 }
 
 func TestWatermarkSweepLeaseHeadMismatch(t *testing.T) {
+	t.Parallel()
+
 	s, root, base, key := worktreeListServer(t)
 	runGit(t, root, "branch", "review/existing", base)
 	runGit(t, root, "commit", "--allow-empty", "-m", "new base")
@@ -181,17 +184,18 @@ func TestWatermarkSweepLeaseHeadMismatch(t *testing.T) {
 // The lead owns scheduling; these cases exercise its returned stamps through
 // the real dispatcher against a frontier advanced by another completed sweep.
 func TestWatermarkSweepFlowStampSafety(t *testing.T) {
+	t.Parallel()
+
 	for _, shape := range []string{"late second sweep", "resumed gap", "exact duplicate"} {
 		t.Run(shape, func(t *testing.T) {
-			useLeadProfile(t)
-			t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-			t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+			t.Parallel()
+
 			root, branch, frontier := watermarkFixture(t, "develop")
 			landed, err := watermarkMerge(t, root, branch, implMergeAcknowledgement{}, nil)
 			if err != nil || landed.Status != "merged" {
 				t.Fatalf("landing: %+v err=%v", landed, err)
 			}
-			s := NewServer(root, "test")
+			s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: sweepServerEnv(t)})
 			t.Cleanup(s.Close)
 			key, err := s.sessions.mint(canonicalRootForTest(t, root), roleLead, "")
 			if err != nil {
@@ -242,6 +246,16 @@ func TestWatermarkSweepFlowStampSafety(t *testing.T) {
 	}
 }
 
+// sweepServerEnv isolates a sweep test server's cache/config roots through its
+// connection environment (session keys, wsstate layout, config and the
+// git.merge path resolve through Server.getenv) instead of t.Setenv, so these
+// tests may run under t.Parallel(). TestMain already scrubs inherited WS_*
+// (the old useLeadProfile).
+func sweepServerEnv(t *testing.T) []string {
+	t.Helper()
+	return parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+}
+
 // sweepChildServer serves root with a resident host holding one running
 // direct-child review-handler of the minted lead. The host traps any
 // storage-capable child enumeration or record lookup: the merge path must not
@@ -251,7 +265,7 @@ func sweepChildServer(t *testing.T, root string) (*Server, string) {
 	host := &sweepResidentHost{fakePiAgents: newFakePiAgents(), forbidLegacy: true}
 	host.records["review-child"] = wsagent.Record{ReplyID: "review-child", Playbook: "review-handler"}
 	records := newTestRecordReader(wsagent.Record{ReplyID: "review-child", Playbook: "review-handler"})
-	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Agents: host, RecordReader: records})
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Agents: host, RecordReader: records, Env: sweepServerEnv(t)})
 	t.Cleanup(s.Close)
 	key, err := s.sessions.mint(canonicalRootForTest(t, root), roleLead, "")
 	if err != nil {
@@ -281,9 +295,8 @@ func sweepDispatchMerge(t *testing.T, s *Server, key, branch string) implMergeRe
 // merge that crosses it hands off exactly one disjoint slice from the claimed
 // head, even while the earlier sweep's review-handler is still running.
 func TestWatermarkSweepClaimedCursor(t *testing.T) {
-	useLeadProfile(t)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	t.Parallel()
+
 	root, branch, frontier := watermarkFixture(t, "develop")
 	mustWrite(t, root, "ai-docs/_review.local.md", "## Checkpoint Nudge\nmerges: 2\nlines: 5000\n")
 	runGit(t, root, "add", "ai-docs")
@@ -355,14 +368,15 @@ func TestWatermarkSweepClaimedCursor(t *testing.T) {
 // Require mode still gates on the frontier, and a frontier off the landed
 // history still reports diverged, with a running review-handler child either way.
 func TestWatermarkSweepRequireAndDiverged(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct{ name, mode, want string }{
 		{name: "require", mode: "require", want: "review_watermark"},
 		{name: "diverged", want: "review_watermark_diverged"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			useLeadProfile(t)
-			t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-			t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+			t.Parallel()
+
 			root, branch, frontier := watermarkFixture(t, "develop")
 			if tc.name == "diverged" {
 				// A claim-free ledger's last clearing line is still the frontier.

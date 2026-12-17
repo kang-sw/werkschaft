@@ -119,7 +119,7 @@ func (s *Store) AuthorizedConversations(ctx context.Context, q AuthorizedConvers
 		args = append(args, q.Kind)
 	}
 	query := `SELECT r.*,p.agent_read_opt_in,p.allow_approval_mode,p.local_last_read_ext_msg_id,p.local_last_read_ts_ms,p.pinned_local FROM chat_conversations r` + authorizedPrefsJoin + ` WHERE ` + where + ` ORDER BY p.pinned_local DESC,r.is_pinned DESC,r.last_activity_ts_ms DESC,r.plugin_id,r.workspace_ext_id,r.conversation_ext_id`
-	err := s.cache.WithReadTx(ctx, func(tx *sql.Tx) error {
+	err := s.cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		var err error
 		result, err = readRows[Conversation](ctx, tx, query, args...)
 		return err
@@ -136,7 +136,7 @@ func (s *Store) AuthorizedConversationAllowed(ctx context.Context, allowedPlugin
 		return false, nil
 	}
 	var allowed bool
-	err := s.cache.WithReadTx(ctx, func(tx *sql.Tx) error {
+	err := s.cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		var err error
 		allowed, err = authorizedConversationAllowedTx(ctx, tx, plugins, pluginID, workspaceID, convID)
 		return err
@@ -163,7 +163,7 @@ func (s *Store) AuthorizedConversationSet(ctx context.Context, allowedPlugins []
 	}
 	where, args := authorizedScopeWhere(plugins, workspaceID, convID)
 	where += ` AND r.agent_read_opt_in=1 AND ` + authorizedConversationVisible
-	err := s.cache.WithReadTx(ctx, func(tx *sql.Tx) error {
+	err := s.cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		result = map[AuthorizedConversationKey]bool{}
 		rows, err := tx.QueryContext(ctx, `SELECT r.plugin_id,r.workspace_ext_id,r.conversation_ext_id FROM chat_conversation_host_prefs r WHERE `+where, args...)
 		if err != nil {
@@ -210,7 +210,7 @@ func (s *Store) AuthorizedMessages(ctx context.Context, q AuthorizedMessageQuery
 		return page, nil
 	}
 	limit := queryLimit(q.Limit)
-	err := s.cache.WithReadTx(ctx, func(tx *sql.Tx) error {
+	err := s.cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		page = AuthorizedMessagePage{Messages: []AuthorizedMessage{}}
 		var err error
 		page.Allowed, err = authorizedConversationAllowedTx(ctx, tx, plugins, q.PluginID, q.WorkspaceID, q.ConversationExtID)
@@ -284,7 +284,7 @@ func (s *Store) AuthorizedSearch(ctx context.Context, q AuthorizedSearchQuery) (
 	limit := queryLimit(q.Limit)
 	args = append(args, limit+1)
 	query := `SELECT r.*,COALESCE(u.display_name,'') AS sender_display_name FROM chat_messages r JOIN chat_messages_fts ON chat_messages_fts.rowid=r.rowid` + authorizedMessageJoins + ` WHERE ` + where + ` ORDER BY r.sort_key DESC,r.ext_msg_id DESC,r.plugin_id DESC,r.workspace_ext_id DESC,r.conversation_ext_id DESC LIMIT ?`
-	err := s.cache.WithReadTx(ctx, func(tx *sql.Tx) error {
+	err := s.cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		page = AuthorizedSearchPage{Hits: []AuthorizedSearchHit{}}
 		messages, err := readRows[AuthorizedMessage](ctx, tx, query, args...)
 		if err != nil {
@@ -321,7 +321,7 @@ func (s *Store) UserDisplayNames(ctx context.Context, pluginID, workspaceID stri
 	for _, id := range ids {
 		args = append(args, id)
 	}
-	err := s.cache.WithReadTx(ctx, func(tx *sql.Tx) error {
+	err := s.cache.WithReadTx(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		result = map[string]string{}
 		users, err := readRows[User](ctx, tx, `SELECT r.ext_user_id,r.display_name FROM chat_users r WHERE r.plugin_id=? AND r.workspace_ext_id=? AND r.tombstone=0 AND `+workspaceVisible+` AND r.ext_user_id IN (`+placeholders(len(ids))+`)`, args...)
 		if err != nil {

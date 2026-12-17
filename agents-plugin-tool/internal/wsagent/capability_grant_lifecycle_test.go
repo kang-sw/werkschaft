@@ -94,7 +94,13 @@ func TestCapabilityGrantIdleApplyAndWorkingHolds(t *testing.T) {
 				case "background":
 					c.setStatus(func() { c.bgTasks = 1 })
 				case "held":
-					c.setStatus(func() { c.holding = true })
+					// Model a compaction awaiting its resume boundary. The
+					// loop must derive the hold even when grant mail signals it.
+					c.compacting, c.compactResume = true, true
+					c.refreshHolding()
+					if !c.holding || c.holdingShell {
+						t.Error("pending compaction did not derive a non-shell hold")
+					}
 				}
 			})
 			if hold == "exec" {
@@ -124,7 +130,16 @@ func TestCapabilityGrantIdleApplyAndWorkingHolds(t *testing.T) {
 				jobs.set(id, 0)
 				h.runner.ExecJobsChanged()
 			case "held":
-				c.do(func() { c.setStatus(func() { c.holding = false }) })
+				c.do(func() {
+					if !c.holding || c.holdingShell || result.Grant.Applied || h.runner.childLevel(id, c.dir) != PermissionReadOnly || p.isClosed() {
+						t.Error("pending compaction lost its hold or applied grant prematurely")
+					}
+					c.compacting, c.compactResume = false, false
+					c.refreshHolding()
+					if c.holding || c.holdingShell {
+						t.Error("completed compaction retained derived hold")
+					}
+				})
 			}
 			g := waitCapabilityLevel(t, h, id, PermissionWorkdirWrite)
 			if !g.Active[0].Applied {

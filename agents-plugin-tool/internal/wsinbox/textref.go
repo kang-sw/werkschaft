@@ -58,38 +58,26 @@ func TextRefBlock(num int, body string) (string, error) {
 	return fmt.Sprintf(`<textref id="#%d" bytes="%d">%s</textref>`, num, len(body), body), nil
 }
 
+// parseAttachmentHeader reads the common id and byte count, leaving pos
+// on the closing quote of the byte count for the tag-specific suffix.
+func parseAttachmentHeader(text, prefix string) (num, size, pos int, ok bool) {
+	if !strings.HasPrefix(text, prefix) {
+		return 0, 0, 0, false
+	}
+	num, pos, ok = parseNonNegDigits(text, len(prefix))
+	if !ok || num < 1 || num > maxImageNum || !strings.HasPrefix(text[pos:], textRefMid) {
+		return 0, 0, 0, false
+	}
+	size, pos, ok = parseNonNegDigits(text, pos+len(textRefMid))
+	return num, size, pos, ok
+}
+
 // parseTextRefAt parses a complete length-framed <textref> starting at text[0].
 // It returns the parsed ref, the total byte length consumed, and true only when
 // the header, exact N-byte body, and immediate </textref> closing tag all match.
 func parseTextRefAt(text string) (TextRef, int, bool) {
-	if !strings.HasPrefix(text, textRefOpenPrefix) {
-		return TextRef{}, 0, false
-	}
-	pos := len(textRefOpenPrefix)
-	numStart := pos
-	for pos < len(text) && pos-numStart < 6 && text[pos] >= '0' && text[pos] <= '9' {
-		pos++
-	}
-	if pos == numStart || text[numStart] == '0' {
-		return TextRef{}, 0, false
-	}
-	num, err := strconv.Atoi(text[numStart:pos])
-	if err != nil || num < 1 || num > maxImageNum {
-		return TextRef{}, 0, false
-	}
-	if !strings.HasPrefix(text[pos:], textRefMid) {
-		return TextRef{}, 0, false
-	}
-	pos += len(textRefMid)
-	byteStart := pos
-	for pos < len(text) && text[pos] >= '0' && text[pos] <= '9' {
-		pos++
-	}
-	if pos == byteStart || (pos-byteStart > 1 && text[byteStart] == '0') {
-		return TextRef{}, 0, false
-	}
-	nBytes, err := strconv.Atoi(text[byteStart:pos])
-	if err != nil || nBytes < 0 {
+	num, nBytes, pos, ok := parseAttachmentHeader(text, textRefOpenPrefix)
+	if !ok {
 		return TextRef{}, 0, false
 	}
 	if !strings.HasPrefix(text[pos:], textRefOpenEnd) {
@@ -118,24 +106,20 @@ func ParseTextRefs(text string) []TextRefPart {
 	if !strings.Contains(text, textRefOpenPrefix) {
 		return []TextRefPart{{Text: text}}
 	}
-	blocks := ParseTextBlocks(text)
 	var parts []TextRefPart
-	appendPlain := func(s string) {
-		if s == "" {
-			return
-		}
-		if len(parts) > 0 && parts[len(parts)-1].TextRef == nil {
-			parts[len(parts)-1].Text += s
-			return
-		}
-		parts = append(parts, TextRefPart{Text: s})
-	}
-	for _, b := range blocks {
+	plainStart, pos := 0, 0
+	for _, b := range ParseTextBlocks(text) {
 		if b.TextRef != nil {
+			if pos > plainStart {
+				parts = append(parts, TextRefPart{Text: text[plainStart:pos]})
+			}
 			parts = append(parts, TextRefPart{Text: b.Text, TextRef: b.TextRef})
-		} else {
-			appendPlain(b.Text)
+			plainStart = pos + len(b.Text)
 		}
+		pos += len(b.Text)
+	}
+	if plainStart < len(text) {
+		parts = append(parts, TextRefPart{Text: text[plainStart:]})
 	}
 	return parts
 }

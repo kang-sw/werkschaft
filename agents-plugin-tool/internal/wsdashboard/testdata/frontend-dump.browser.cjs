@@ -212,7 +212,7 @@ function validate(files, label) {
 
     // Use the actual sandbox document script inside an indexed conversation body.
     // The host resolves the source iframe and docKey through its production relay.
-    const docScript = ['chg.js', 'doc-frame.js'].map(name => fs.readFileSync(path.join(__dirname, '../../wswhiteboard/assets', name), 'utf8')).join('\n');
+    const docScript = ['layout-phase.js', 'chg.js', 'doc-frame.js'].map(name => fs.readFileSync(path.join(__dirname, '../../wswhiteboard/assets', name), 'utf8')).join('\n');
     await sessionFrame.evaluate((script) => {
       const iframe = document.createElement('iframe');
       iframe.className = 'doc-frame';

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -36,12 +37,13 @@ func pageFuncs(lang string, icons map[string]bool) template.FuncMap {
 		"settingsgear": func(scope, target, worktree string) settingsGear {
 			return settingsGear{scope, target, worktree}
 		},
-		"replyBodyHash": func(s template.HTML) string { return newRegion(string(s)).Hash },
-		"region":        renderRegionElement,
-		"clock":         clockText,
-		"spanText":      spanText,
-		"toolName":      toolName,
-		"shortID":       shortID,
+		"replyBodyHash":    func(s template.HTML) string { return newRegion(string(s)).Hash },
+		"region":           renderRegionElement,
+		"clock":            clockText,
+		"spanText":         spanText,
+		"toolName":         toolName,
+		"toolSummaryTitle": toolSummaryTitle,
+		"shortID":          shortID,
 		"hudJSON": func(v HUDView) (template.JS, error) {
 			var strip func([]HUDNode) []HUDNode
 			strip = func(in []HUDNode) []HUDNode {
@@ -215,16 +217,67 @@ func clockText(ms int64) string {
 	return time.UnixMilli(ms).UTC().Format("15:04:05Z")
 }
 
-// toolName is a tool's display name: an MCP tool, mcp__<server>__<tool>, shows
-// as <tool> (the server name may itself hold single underscores). The full
-// name stays in a title attribute where the page shows it.
+// agyLowerHex8 reports whether s is exactly eight lowercase hex characters.
+func agyLowerHex8(s string) bool {
+	if len(s) != 8 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// agyMCPToolSuffix strips agy's single-underscore ws MCP server prefix and
+// optional session alias from name. The alias is validated on the original
+// spelling before any case folding, and malformed segments stay in the suffix.
+func agyMCPToolSuffix(name string) (string, bool) {
+	rest, ok := strings.CutPrefix(name, "mcp_")
+	if !ok {
+		return "", false
+	}
+	switch {
+	case strings.HasPrefix(rest, "wsflow_"):
+		rest = rest[len("wsflow_"):]
+	case strings.HasPrefix(rest, "ws_"):
+		rest = rest[len("ws_"):]
+	default:
+		return "", false
+	}
+	if len(rest) >= 9 && rest[8] == '_' && agyLowerHex8(rest[:8]) {
+		rest = rest[9:]
+	}
+	if rest == "" {
+		return "", false
+	}
+	return rest, true
+}
+
+// toolName is a tool's display name: an MCP tool, mcp__<server>__<tool> or
+// agy's mcp_<server>[_<8hex>]_<tool>, shows as <tool> (the server name may
+// itself hold single underscores). Detailed audit rows keep the raw title.
 func toolName(name string) string {
 	if rest, ok := strings.CutPrefix(name, "mcp__"); ok {
 		if _, tool, found := strings.Cut(rest, "__"); found && tool != "" {
 			return tool
 		}
 	}
+	if suffix, ok := agyMCPToolSuffix(name); ok {
+		return suffix
+	}
 	return name
+}
+
+// toolSummaryTitle preserves AGY server aliases in approval and batch
+// tooltips while keeping the abbreviated titles used by legacy adapters.
+func toolSummaryTitle(name string) string {
+	if _, ok := agyMCPToolSuffix(name); ok {
+		return name
+	}
+	return toolName(name)
 }
 
 // shortID is the leading part of an agent or reply id, enough to tell rows
@@ -491,6 +544,31 @@ func makeAuditToolsCtx(entry string, at int64, atRFC string, tools *wslive.ToolS
 	return auditToolsCtx{Entry: entry, AtUTC: formatAtRFC(at, atRFC), Tools: tools, DoAnchors: a}
 }
 
+// auditBatchNames prefers exact tallies over the adapter's name list.
+// Derive both strings from the original names, even for mixed batches.
+func auditBatchNames(lang string, b wslive.ToolBatch) (title, label string) {
+	var names []string
+	if len(b.Tools) > 0 {
+		names = make([]string, len(b.Tools))
+		for i, t := range b.Tools {
+			names[i] = t.Name
+		}
+	} else {
+		names = slices.Clone(b.Names)
+	}
+	count := wsi18n.Plural(lang, "batch.calls", b.Calls)
+	titles := make([]string, len(names))
+	for i, name := range names {
+		titles[i] = toolSummaryTitle(name)
+		names[i] = toolName(name)
+	}
+	title = strings.Join(titles, ", ")
+	if title == "" {
+		return count, count
+	}
+	return title + " · " + count, strings.Join(names, ", ") + " · " + count
+}
+
 // buildAuditCallRows constructs flat audit rows and ws/do membership in one
 // traversal. Final emission follows collected index links so later outer rows
 // can own their earlier children without rescanning the summary.
@@ -579,27 +657,9 @@ func buildAuditRows(lang string, s *wslive.ToolSummary, anchors map[string]strin
 			continue
 		}
 		if b.Calls > 0 {
-			names := b.Names
-			if len(b.Tools) > 0 {
-				names = make([]string, len(b.Tools))
-				for i, t := range b.Tools {
-					names[i] = toolName(t.Name)
-				}
-			} else {
-				cp := make([]string, len(b.Names))
-				for i, n := range b.Names {
-					cp[i] = toolName(n)
-				}
-				names = cp
-			}
-			short := strings.Join(names, ", ")
-			if short == "" {
-				short = wsi18n.Plural(lang, "batch.calls", b.Calls)
-			} else {
-				short = short + " · " + wsi18n.Plural(lang, "batch.calls", b.Calls)
-			}
+			title, short := auditBatchNames(lang, b)
 			row := auditCallRow{
-				Name:      short,
+				Name:      title,
 				ShortName: short,
 				Category:  turnBatchCategory(b),
 				Failed:    b.Failed > 0,

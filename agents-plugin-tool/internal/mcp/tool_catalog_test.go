@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -51,10 +52,14 @@ func assertCompactSchema(t *testing.T, tool map[string]any, label string) {
 }
 
 func TestCompactZeroArgSchemaParity(t *testing.T) {
+	t.Parallel()
+
 	assertCompactSchema(t, compactTool(), "compactTool")
 }
 
 func TestGeneratedToolsMutationIsolation(t *testing.T) {
+	t.Parallel()
+
 	baseline, err := json.Marshal(tools())
 	if err != nil {
 		t.Fatal(err)
@@ -138,6 +143,8 @@ func TestGeneratedToolsMutationIsolation(t *testing.T) {
 }
 
 func TestToolsGeneratedFreshness(t *testing.T) {
+	t.Parallel()
+
 	generated, err := toolgen.GenerateDir("toolsot")
 	if err != nil {
 		t.Fatal(err)
@@ -151,12 +158,117 @@ func TestToolsGeneratedFreshness(t *testing.T) {
 	}
 }
 
-const coreCatalogNames = "git.status git.diff git.log git.commit git.merge git.merge_plan git.merge_base git.resolve_impl_branch git.followups worktree.acquire worktree.release worktree.list worktree.remove tickets.query tickets.move tickets.close tickets.create_empty tickets.template tickets.verify tickets.sage_gate tickets.sage_stamp agent.spawn agent.spawn_playbook agent.interrupt agent.list playbook.read playbook.render mailbox.send mailbox.recv mailbox.history mailbox.read mailbox.recipients whiteboard.query whiteboard.read_referenced agenda.set agenda.list agenda.clear todo.list todo.check todo.add note.query note.write workflow_manual workflow_state config.resolve_agent compact review.marker review.stamp"
+const coreCatalogNames = "git.status git.diff git.log git.commit git.merge git.merge_plan git.merge_base git.resolve_impl_branch git.followups worktree.acquire worktree.release worktree.list worktree.remove tickets.query tickets.move tickets.close tickets.create_empty tickets.template tickets.verify tickets.sage_gate tickets.sage_stamp agent.spawn agent.spawn_playbook agent.interrupt agent.list playbook.read playbook.render mailbox.send mailbox.recv mailbox.history mailbox.read mailbox.recipients whiteboard.execute whiteboard.query whiteboard.read_referenced agenda.set agenda.list agenda.clear todo.list todo.check todo.add note.query note.write workflow_manual workflow_state config.resolve_agent compact review.marker review.stamp"
+
+// The two lead variants share one ceiling. Allow roughly 2-3% growth over
+// the measured catalogs with all 30 generic core returns projected.
+const tierOneLeadByteCap = 13800
+
+func TestToolCatalogCoreReturnCoverage(t *testing.T) {
+	t.Parallel()
+
+	// Discovery never exposes every core tool at once (e.g. query vs execute).
+	core, projected := 0, 0
+	for _, tool := range tools() {
+		name := tool["name"].(string)
+		entry, ok := ToolCatalogMetadata(name)
+		if !ok {
+			t.Fatalf("missing metadata for %s", name)
+		}
+		if entry.Tier != ToolTierCore {
+			continue
+		}
+		core++
+		if _, required := returnShapeCoveragePolicy(entry); !required {
+			continue
+		}
+		projected++
+		rendered := RenderBriefCatalog([]map[string]any{tool}, BriefCatalogOptions{Tiers: []ToolTier{ToolTierCore}})
+		_, sig, found := strings.Cut(rendered, "function ")
+		sig, _, _ = strings.Cut(sig, "\n")
+		_, ret, hasReturn := strings.Cut(sig, "): ")
+		if !found || !hasReturn || entry.CatalogReturn == "" || ret != entry.CatalogReturn+";" {
+			t.Errorf("%s missing projected signature: %s", name, rendered)
+			continue
+		}
+		shape, err := parseReturnShape(ret)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		// Only require keys on the outer object of each alternative. Nested
+		// records and unknown arrays are intentional in a shallow projection.
+		branches := shape.root.branches
+		if shape.root.kind != "union" {
+			branches = []*returnShapeNode{shape.root}
+		}
+		for _, branch := range branches {
+			if branch.kind == "array" {
+				branch = branch.elem
+			}
+			if branch.kind != "object" || len(branch.fields) == 0 {
+				t.Errorf("%s opaque top-level return in %s", name, ret)
+			}
+		}
+	}
+	if core != 49 || projected != 30 {
+		t.Fatalf("core=%d generic=%d, want 49/30", core, projected)
+	}
+
+	// Generation resolves auto to TypeScript, so verify the binding split at source.
+	files, err := filepath.Glob("toolsot/*.d.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	auto, explicit := 0, 0
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, block := range strings.Split(string(data), "/**") {
+			doc, _, _ := strings.Cut(block, "*/")
+			if !strings.Contains(doc, "@tier 1") || !strings.Contains(doc, "@catalogReturn ") {
+				continue
+			}
+			switch {
+			case strings.Contains(doc, "@catalogReturn auto") && strings.Contains(doc, "@returnsGo "):
+				auto++
+			case strings.Contains(doc, "@returnShape "):
+				explicit++
+			default:
+				t.Errorf("unexpected catalog return binding in %s: %s", file, doc)
+			}
+		}
+	}
+	if auto != 24 || explicit != 6 {
+		t.Fatalf("catalog bindings auto=%d explicit=%d, want 24/6", auto, explicit)
+	}
+}
+
+func TestExtChatConversationKindParity(t *testing.T) {
+	t.Parallel()
+	props := catalogSchemaMap(toolInputSchema(extChatListTool)["properties"])
+	kind := catalogSchemaMap(props["kind"])
+	values := strings.Fields("channel_public channel_private dm mpim mail_folder feed")
+	if got := schemaStringList(kind["enum"]); !slices.Equal(got, values) {
+		t.Fatalf("kind enum=%q, want %q", got, values)
+	}
+	for _, value := range append(values, "", " dm", "DM", "unknown") {
+		want := slices.Contains(values, value)
+		args := map[string]any{"kind": value}
+		handler := validateExtChatArguments(extChatListTool, args)
+		preflight := strictDoArguments(extChatListTool, args, true)
+		if (handler == nil) != want || (preflight == "") != want {
+			t.Errorf("kind %q: handler=%v preflight=%q want accepted=%v", value, handler, preflight, want)
+		}
+	}
+}
 
 func TestToolCatalogTiersAndBudget(t *testing.T) {
 	defs := tools()
 	entries := AllToolCatalogMetadata()
-	if len(defs) != 175 || len(entries) != len(defs) {
+	if len(defs) != 176 || len(entries) != len(defs) {
 		t.Fatalf("coverage tools=%d metadata=%d", len(defs), len(entries))
 	}
 	core := strings.Fields(coreCatalogNames)
@@ -182,7 +294,7 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 		}
 	}
 	slices.Sort(gotCore)
-	if len(core) != 48 || !slices.Equal(gotCore, core) {
+	if len(core) != 49 || !slices.Equal(gotCore, core) {
 		t.Fatalf("core whitelist:\ngot %v\nwant %v", gotCore, core)
 	}
 	wantDirect := append(slices.Clone(cutoverExecTools), "doc", "do", "fs.edit", "fs.write", "whiteboard.update", "web.research")
@@ -212,7 +324,7 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 				t.Fatalf("unexpected parameter %s:\n%s", hidden, rendered)
 			}
 		}
-		if !strings.Contains(rendered, "function compact(args?: { hint?: string }): Record<string, unknown>;") {
+		if !strings.Contains(rendered, "function compact(args?: { hint?: string }): { status: string; reason: string; warnings?: string[] };") {
 			t.Fatalf("expected optional-args compact signature in catalog:\n%s", rendered)
 		}
 		detail, ok := ToolCatalogDetailForTool(compact, BriefCatalogOptions{})
@@ -251,6 +363,11 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 			t.Fatal("tier filtering", got)
 		}
 		detail, _ = ToolCatalogDetailForTool(agentWorkerTool(generatedToolDefsByNames("agent.spawn")[0]), BriefCatalogOptions{})
+		if !slices.ContainsFunc(detail.Parameters, func(p ToolCatalogParameterDetail) bool {
+			return p.Name == "authority" && strings.Contains(p.Description, "Lead or forwarding worker")
+		}) {
+			t.Fatal("worker adaptation hid the agent.spawn access requirement")
+		}
 		for _, param := range detail.Parameters {
 			if param.Name == "cwd" && !strings.Contains(param.Description, "your own working directory") {
 				t.Fatal("static wording leaked", param)
@@ -285,16 +402,14 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 			tiers   []ToolTier
 			max     int
 		}{
-			{"standard lead", lead, nil, 28000},
-			// On-demand grant tools and the command-card listing add full-catalog signatures;
-			// core catalog budgets stay unchanged.
-			{"full lead", fullLead, nil, 30000},
-			{"Tier 1 lead", lead, []ToolTier{ToolTierCore}, 12000},
-			{"worker Tier 1", worker, []ToolTier{ToolTierCore}, 7000},
+			{"standard lead", lead, nil, 24000},
+			{"full lead", fullLead, nil, 32000},
+			{"Tier 1 lead", lead, []ToolTier{ToolTierCore}, tierOneLeadByteCap},
+			{"worker Tier 1", worker, []ToolTier{ToolTierCore}, 8100},
 		} {
 			catalog := f.server.renderBriefCatalogForTools(tc.visible, tc.tiers...)
 			count := strings.Count(catalog, "function ")
-			t.Logf("%s: %d bytes, %d tools", tc.name, len(catalog), count)
+			t.Logf("%s: %d bytes, %d tools, %d bytes spare", tc.name, len(catalog), count, tc.max-len(catalog))
 			if count == 0 || len(catalog) > tc.max {
 				t.Errorf("%s catalog %d bytes exceeds %d", tc.name, len(catalog), tc.max)
 			}
@@ -306,9 +421,32 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 			}
 		}
 	})
+	t.Run("opted-in hosted Tier 1 lead", func(t *testing.T) {
+		f := newExecuteFixture(t)
+		enableCatalogMode(t, f.server, f.key)
+		entry, found := f.server.lookupSession(f.key)
+		visible := f.server.codeModeDiscoveryTools(f.key, entry, found)
+		names := discoveryToolNames(visible)
+		if !found || !names[whiteboardExecuteTool] || names["whiteboard.query"] {
+			t.Fatalf("unexpected hosted discovery: %v", sortedCatalogNames(names))
+		}
+		catalog := f.server.renderBriefCatalogForTools(visible, ToolTierCore)
+		_, board, ok := strings.Cut(catalog, "namespace whiteboard {")
+		board, _, _ = strings.Cut(board, "\n  }")
+		const signature = "function execute(args: { intents: Record<string, unknown>; async?: boolean }): { status: string; request_id: string; agent_id?: string; results?: Record<string, unknown>; error?: string };"
+		if !ok || !strings.Contains(board, signature) || strings.Contains(board, "function query(") {
+			t.Fatalf("unexpected opted-in whiteboard signatures: %s", board)
+		}
+		t.Logf("opted-in Tier 1 lead: %d bytes, %d bytes spare", len(catalog), tierOneLeadByteCap-len(catalog))
+		if len(catalog) > tierOneLeadByteCap {
+			t.Errorf("opted-in Tier 1 lead catalog %d bytes exceeds %d", len(catalog), tierOneLeadByteCap)
+		}
+	})
 }
 
 func TestToolCatalogVisibleDetailsAreLossless(t *testing.T) {
+	t.Parallel()
+
 	for _, tool := range tools() {
 		detail, ok := ToolCatalogDetailForTool(tool, BriefCatalogOptions{})
 		if !ok {
@@ -453,6 +591,8 @@ func TestToolCatalogVisibleDetailsAreLossless(t *testing.T) {
 }
 
 func TestRenderBriefCatalogCatalogReturn(t *testing.T) {
+	t.Parallel()
+
 	entries := map[string]ToolCatalogEntry{
 		"fixture.tagged": {
 			Name:          "fixture.tagged",
@@ -543,6 +683,8 @@ func TestRenderBriefCatalogCatalogReturn(t *testing.T) {
 }
 
 func TestToolCatalogCatalogReturnTypeScriptSyntax(t *testing.T) {
+	t.Parallel()
+
 	tsc, err := exec.LookPath("tsc")
 	if err != nil {
 		t.Skip("local tsc is unavailable")
@@ -620,6 +762,8 @@ void picked;
 }
 
 func TestToolCatalogJSONReturnContracts(t *testing.T) {
+	t.Parallel()
+
 	structured := strings.Fields("compact git.status git.diff git.log git.commit git.merge git.merge_plan git.merge_base git.resolve_impl_branch git.followups worktree.acquire worktree.release worktree.remove worktree.list tickets.query tickets.verify agent.spawn agent.spawn_playbook agent.interrupt agent.list agent.tiers agent.spawn_batch agent.collection_release mailbox.send mailbox.recv mailbox.history mailbox.read mailbox.recipients mailbox.lookup_peers mailbox.workspace_peers note.query note.write config.resolve_agent config.get config.list config.tune review.marker todo.read tickets.acquire tickets.release rationale.query api.list runtime.read session.children session.request_hire session.roster session.list_user_commands session.register_user_command session.unregister_user_command tracker.query wiki.query wiki.update cron studio.std_list studio.unpack studio.materialize studio.inspect studio.preview studio.capture daemon.curl daemon.tabs daemon.dom daemon.ui daemon.screenshot daemon.request_permission daemon.highlight daemon.monitor conv.sessions conv.search conv.history conv.read conv.reveal conv.board conv.workspace ext.chat.propose_message ext.chat.propose_reaction")
 	for _, name := range structured {
 		entry, ok := ToolCatalogMetadata(name)
@@ -638,6 +782,8 @@ func TestToolCatalogJSONReturnContracts(t *testing.T) {
 // An optional local compiler validates both the authoring vocabulary and the
 // actual injected declarations, including keyword properties such as memo.delete.
 func TestToolCatalogTypeScriptSyntax(t *testing.T) {
+	t.Parallel()
+
 	tsc, err := exec.LookPath("tsc")
 	if err != nil {
 		t.Skip("local tsc is unavailable")
@@ -663,6 +809,8 @@ func TestToolCatalogTypeScriptSyntax(t *testing.T) {
 }
 
 func TestToolCatalogPreservesRootAdditionalProperties(t *testing.T) {
+	t.Parallel()
+
 	routeTool, ok := generatedToolDefByName("route.resolve_implement")
 	if !ok {
 		t.Fatal("missing route.resolve_implement")
@@ -708,6 +856,8 @@ func TestToolCatalogPreservesRootAdditionalProperties(t *testing.T) {
 }
 
 func TestStudioCaptureStaysOutOfRuntimeInventory(t *testing.T) {
+	t.Parallel()
+
 	data, err := os.ReadFile("../../../agents-plugin-wsflow/runtime.json")
 	if err != nil {
 		t.Fatal(err)
@@ -718,6 +868,8 @@ func TestStudioCaptureStaysOutOfRuntimeInventory(t *testing.T) {
 }
 
 func TestTicketsQueryCatalogSignature(t *testing.T) {
+	t.Parallel()
+
 	meta, ok := ToolCatalogMetadata("tickets.query")
 	if !ok || meta.ReturnType != "Record<string, unknown>[] | Record<string, unknown>" {
 		t.Fatalf("ticket discovery/point signature: %+v", meta)
@@ -729,12 +881,20 @@ func TestTicketsQueryCatalogSignature(t *testing.T) {
 		}
 	}
 	rendered := RenderBriefCatalog(queryTools, BriefCatalogOptions{Tiers: []ToolTier{ToolTierCore}, Aliases: map[string]string{"tickets.query": "tickets_query"}})
-	if !strings.Contains(rendered, "function tickets_query(") || !strings.Contains(rendered, "): Record<string, unknown>[] | Record<string, unknown>;") {
+	// fields can omit even the identity keys on either result branch.
+	const row = "{ stem?: string; path?: string; status?: string; title?: string }"
+	if !strings.Contains(rendered, "function tickets_query(") || !strings.Contains(rendered, "): "+row+"[] | "+row+";") {
 		t.Fatal(rendered)
+	}
+	detail, ok := ToolCatalogDetailForTool(queryTools[0], BriefCatalogOptions{})
+	if !ok || !strings.Contains(formatDocDetail(detail), strings.Join(ticketQueryAllowedFields, ", ")) {
+		t.Fatal("tickets.query detail must list all selectable fields")
 	}
 }
 
 func TestCompactDescriptorHasNoAgendaPreSave(t *testing.T) {
+	t.Parallel()
+
 	tool := compactTool()
 	desc, _ := tool["description"].(string)
 	meta, ok := ToolCatalogMetadata("compact")
@@ -753,6 +913,151 @@ func TestCompactDescriptorHasNoAgendaPreSave(t *testing.T) {
 		}
 		if strings.Contains(field.text, "agenda.set") || strings.Contains(field.text, "agenda.clear") || strings.Contains(field.text, "agenda") {
 			t.Fatalf("compact %s unexpectedly mentions agenda pre-save: %q", field.label, field.text)
+		}
+	}
+}
+
+func TestWhiteboardExecutorCatalog(t *testing.T) {
+	t.Parallel()
+
+	defs := generatedToolDefsByNames(whiteboardExecuteTool, whiteboardExploreTool)
+	if len(defs) != 2 {
+		t.Fatalf("executor catalog tools = %d, want 2", len(defs))
+	}
+	for _, tool := range defs {
+		detail, ok := ToolCatalogDetailForTool(tool, BriefCatalogOptions{Namespace: "wsflow"})
+		if !ok {
+			t.Fatal(tool["name"])
+		}
+		doc := formatDocDetail(detail)
+		if strings.Contains(detail.Brief+doc, "whiteboard.query") {
+			t.Errorf("%s directs opted-in leads to a hidden tool", detail.Name)
+		}
+		if detail.Name != whiteboardExecuteTool {
+			continue
+		}
+		wire, surface, err := maxToolSchemaDefinitionSize(tool)
+		if err != nil || wire > toolSchemaByteCap || detail.Tier != ToolTierCore || len(detail.Brief) > 80 {
+			t.Errorf("execute tier %d, brief %d B, wire %d B (%s), %v", detail.Tier, len(detail.Brief), wire, surface, err)
+		}
+		t.Logf("execute brief %d B, largest wire %d B (%s)", len(detail.Brief), wire, surface)
+		assertReturnShapeValue(t, detail.Name, boardExecuteResult{Status: "in_flight", RequestID: "req"})
+		assertReturnShapeValue(t, detail.Name, populatedReturnShapeValue(boardExecuteResult{}))
+		for _, field := range []string{"[A-Za-z0-9_-]{1,48}", "24 KiB", "60 seconds", "in_flight", "partial", "request_id: string", "ids?: number[]", "panels?: string[]", "entries?: string[]"} {
+			if !strings.Contains(doc, field) {
+				t.Errorf("execute doc missing %q", field)
+			}
+		}
+	}
+}
+
+// Exercise real dispatch twice. Each transport gets its own repository so a
+// previous stamp or staged ticket cannot turn a successful write into a no-op.
+func TestTicketReviewAgentSchemaParity(t *testing.T) {
+	for _, transport := range []string{"direct", "do"} {
+		t.Run(transport, func(t *testing.T) {
+			f := agentLeadFixture(t, wsManifests(), newFakePiAgents())
+			mustWrite(t, f.root, "AGENTS.md", "# AGENTS.md\n\n## Workflow\n\n### Review Policy\nreview-track: develop\n")
+			runGit(t, f.root, "add", "AGENTS.md")
+			runGit(t, f.root, "commit", "-m", "seed")
+			runGit(t, f.root, "branch", "-M", "develop")
+			head := strings.TrimSpace(string(runGitOutput(t, f.root, "rev-parse", "HEAD")))
+			call := func(name string, args map[string]any, wantErr string) string {
+				t.Helper()
+				var resp response
+				if transport == "do" {
+					resp = runDo(t, f.server, f.key, "return ws."+name+"("+catalogLiteral(args)+");")
+					if wantErr != "" {
+						wantErr = "expected enum"
+					}
+				} else {
+					if toolDeclaresSessionKey(name) {
+						args["session_key"] = f.key
+					}
+					resp = f.server.callTool(context.Background(), doRequest(json.RawMessage("1"), name, args, nil))
+				}
+				out := doResponseText(resp)
+				if responseIsError(resp) != (wantErr != "") || !strings.Contains(out, wantErr) || out == "" {
+					t.Fatalf("%s: want error %q, got %q", name, wantErr, out)
+				}
+				return out
+			}
+
+			for _, name := range []string{"tickets.template", "tickets.checklist"} {
+				for _, kind := range []string{"feat", "bug", "refactor", "chore", "research", "epic", " feat "} {
+					args := map[string]any{"type": kind}
+					if name == "tickets.checklist" {
+						args["phase"] = "intent"
+					}
+					wantErr := ""
+					if kind == " feat " {
+						wantErr = "unknown ticket type"
+					}
+					call(name, args, wantErr)
+				}
+			}
+			for _, verdict := range []string{"pass", " pass "} {
+				wantErr := ""
+				if verdict != "pass" {
+					wantErr = "unknown verdict"
+				}
+				call("review.stamp", map[string]any{"base": head, "head": head, "verdict": verdict}, wantErr)
+			}
+
+			call("tickets.create_empty", map[string]any{"stem": "feat-contract", "initial_state": " idea "}, "")
+			rows := call("tickets.query", map[string]any{"format": " Json ", "fields": []string{"stem"}, "statuses": []string{"idea", "wip", ".done", ".dropped"}}, "")
+			var tickets []struct{ Stem string }
+			if err := json.Unmarshal([]byte(rows), &tickets); err != nil || len(tickets) != 1 || !strings.HasSuffix(tickets[0].Stem, "-feat-contract") {
+				t.Fatalf("projected tickets: %s (%v)", rows, err)
+			}
+			stem := tickets[0].Stem
+			call("tickets.move", map[string]any{"stem": stem, "to": " todo "}, "")
+			call("tickets.close", map[string]any{"stem": stem, "status": " dropped "}, "")
+
+			if transport == "do" {
+				summary := call("agent.list", map[string]any{"format": " "}, "")
+				if !strings.Contains(summary, `"active"`) {
+					t.Fatalf("blank format must inject compact JSON: %s", summary)
+				}
+			}
+			array := call("agent.list", map[string]any{"format": " Json "}, "")
+			if !strings.HasPrefix(strings.TrimSpace(array), "[") {
+				t.Fatalf("explicit JSON must return the full array: %s", array)
+			}
+			grant := call("agent.grant", map[string]any{
+				"address": "id:kid", "authority": "", "format": " JSON ",
+				"extra_paths": []any{map[string]any{"path": f.root, "access": "read"}},
+			}, "")
+			if !json.Valid([]byte(grant)) || !strings.Contains(grant, "id:kid") {
+				t.Fatalf("grant: %s", grant)
+			}
+		})
+	}
+}
+
+// ws/doc overview searches tool prose, not parameter names or descriptions.
+func TestTicketReviewPathDocSearch(t *testing.T) {
+	f := agentLeadFixture(t, wsManifests(), newFakePiAgents())
+	for _, tc := range []struct{ namespace, query, tools string }{
+		{"tickets", "ownership index", "close move acquire release index_init"},
+		{"tickets", "dangerously_override_lease_status", "close move acquire"},
+		{"tickets", "set_assignee", "create_empty"},
+		{"tickets", "guardrails", "verify"},
+		{"tickets", "sage-review", "create_empty move sage_gate sage_stamp verify"},
+		{"review", "review-watermark", "marker stamp"},
+		{"review", "debt-reset", "stamp"},
+		{"path", "review", "generate"},
+		{"path", "report", "generate"},
+		{"path", "prompt", "generate"},
+		{"path", "ai-docs/.plans/", "generate"},
+		{"path", "SharedDir/docs", "generate"},
+	} {
+		list := docList(t, f.server, f.key, map[string]any{"namespace": tc.namespace, "query": tc.query})
+		for _, tool := range strings.Fields(tc.tools) {
+			name := tc.namespace + "." + tool
+			if !slices.ContainsFunc(list.Tools, func(e docEntry) bool { return e.CanonicalName == name }) {
+				t.Errorf("doc query %q no longer finds %s", tc.query, name)
+			}
 		}
 	}
 }

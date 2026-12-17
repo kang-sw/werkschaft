@@ -21,7 +21,6 @@ func newSummaryTestServer(t *testing.T) (*Server, string) {
 
 func TestPrecheckHarvestsAndStripsHiddenSummaries(t *testing.T) {
 	s, key := newSummaryTestServer(t)
-	defer s.Close()
 	for _, name := range wslive.ToolSummaryKeys {
 		args := map[string]any{"format": "json", "session_key": key, name: "  Read runtime metadata  "}
 		if refusal, ok := s.precheckToolArguments("runtime.read", args); !ok {
@@ -56,6 +55,8 @@ func TestPrecheckHarvestsAndStripsHiddenSummaries(t *testing.T) {
 }
 
 func TestHarvestLeavesDeclaredSummaryArgumentsAlone(t *testing.T) {
+	t.Parallel()
+
 	for _, name := range wslive.ToolSummaryKeys {
 		// A hypothetical tool genuinely owns this property: the hidden
 		// convention must not consume it or relax its handler's validation.
@@ -77,7 +78,6 @@ func TestHarvestLeavesDeclaredSummaryArgumentsAlone(t *testing.T) {
 
 func TestSummaryMetadataIsOptionalAndDoesNotLog(t *testing.T) {
 	s, _ := newSummaryTestServer(t)
-	defer s.Close()
 	logPath := filepath.Join(t.TempDir(), "debug.log")
 	s.debug.logPath = func() string { return logPath }
 	for _, args := range []map[string]any{

@@ -22,29 +22,49 @@ var BoardExplorerWSTools = []string{"whiteboard.query", "whiteboard.read_referen
 // for no wait); exactly one transition out of waiting ever happens.
 const (
 	ownedWaiting int32 = iota
-	// ownedInline: the settle handed the turn to the waiter (Done); no
-	// turn report reaches the parent.
+	// ownedInline: turn completion handed the result to the waiter (Done);
+	// no child mail reaches the parent.
 	ownedInline
-	// ownedAsync: the waiter detached first; the settled turn reports to
-	// the parent through Options.Report like any child's.
+	// ownedAsync: the waiter detached first; the completed turn mails the
+	// parent through Options.ChildMail like any child's.
 	ownedAsync
-	// ownedCancelled: the waiter gave up (request cancelled, daemon
-	// drain); the child is stopped and closed and reports nothing.
+	// ownedCancelled: the waiter gave up. Suppress the turn's report.
 	ownedCancelled
 )
 
-// OwnedTurn is the single turn of a child spawned for an inline-or-async
-// answer (AgentPlaybookSpawnRequest.Owned, whiteboard.explore). Whichever side
-// wins the race between the turn's settle and the waiter's Detach or Cancel
-// owns the report, so exactly one of Done and the parent's turn report ever
-// carries it. The runner closes the child after every path: after the
-// inline hand-off, after the async report is delivered, and on Cancel.
+// OwnedTurn routes one child result to Done or the parent's mailbox.
+// NewOwnedTurn closes the child after delivery or cancellation.
+// NewPersistentTurn leaves the conversation available for another call.
 type OwnedTurn struct {
-	state atomic.Int32
-	done  chan TurnResult
-	// cancel stops and closes the child; the runner sets it when it binds
-	// the turn to the spawned conversation, before the turn can settle.
-	cancel atomic.Pointer[func()]
+	state      atomic.Int32
+	done       chan TurnResult
+	cancel     atomic.Pointer[func()]
+	persistent *persistentTurn
+}
+
+// persistentTurn belongs to the conversation loop. Keep the prepared result
+// and delivery progress across checkpoint retries without touching Record.
+type persistentTurn struct {
+	bound        atomic.Bool
+	request      string
+	warning      *BoardSidecarWarning
+	asJSON       bool
+	interruption func() string
+	resolve      func(func(string) (string, error)) error
+	recoverKey   func(Record) error
+	validate     func(string) error
+	exhausted    *Record
+	// prompt is the literal owned dispatch kept in memory until delivery or
+	// withdrawal. The inbox holds only an inert notice, so raw intent bodies
+	// never enter composer parsing or survive for replay.
+	prompt        string
+	inputName     string
+	inputMark     uint64
+	prepare       func(TurnResult) TurnResult
+	settled       func()
+	result        *TurnResult
+	admitted      bool
+	checkpointKey string
 }
 
 // NewOwnedTurn returns a waiting turn, or one already detached when async.
@@ -56,23 +76,66 @@ func NewOwnedTurn(async bool) *OwnedTurn {
 	return t
 }
 
-// Done yields the settled turn once the settle claimed it inline.
+// NewPersistentTurn owns one call on a reusable child. prepare may replace
+// the report text. The runner owns identity, status, error and send coverage.
+// Both callbacks run on the child loop and must not wait on that loop.
+func NewPersistentTurn(async bool, prepare func(TurnResult) TurnResult, settled func()) *OwnedTurn {
+	t := NewOwnedTurn(async)
+	t.persistent = &persistentTurn{prepare: prepare, settled: settled}
+	return t
+}
+
+// ConfigureBoardSidecar attaches the daemon's route and binding checks before
+// admission. interruption supplies the keyed failure report for a restart
+// before the first update, once the dispatcher knows the child address.
+func (t *OwnedTurn) ConfigureBoardSidecar(request string, asJSON bool, interruption func() string, warning *BoardSidecarWarning, resolve func(func(string) (string, error)) error, recoverKey func(Record) error, validate func(string) error) {
+	p := t.persistent
+	p.request, p.asJSON, p.warning = request, asJSON, warning
+	p.interruption = interruption
+	p.resolve, p.recoverKey, p.validate = resolve, recoverKey, validate
+}
+
+func (t *OwnedTurn) isPersistent() bool { return t != nil && t.persistent != nil }
+
+func (p *persistentTurn) report(res TurnResult) TurnResult {
+	if p.result == nil {
+		if p.prepare != nil {
+			res.Message = p.prepare(res).Message
+		}
+		p.result = &res
+	}
+	return *p.result
+}
+
+func (t *OwnedTurn) release() {
+	t.cancel.Store(nil)
+	t.persistent.prompt = ""
+	if f := t.persistent.settled; f != nil {
+		t.persistent.settled = nil
+		f()
+	}
+}
+
+// Done yields the completed turn once completion claimed it inline.
 func (t *OwnedTurn) Done() <-chan TurnResult { return t.done }
 
-// Detach converts a waiting turn to async. It returns false when the settle
+// Detach converts a waiting turn to async. It returns false when completion
 // already claimed the turn inline; Done then yields it at once.
 func (t *OwnedTurn) Detach() bool {
 	return t.state.CompareAndSwap(ownedWaiting, ownedAsync) || t.state.Load() == ownedAsync
 }
 
-// Cancel suppresses the turn's report and stops and closes the child. A turn
-// the settle already claimed inline is closed all the same; its result is
-// dropped.
+// Cancel suppresses pending mail. A persistent owner interrupts only its
+// own call. An ephemeral owner also closes its child.
 func (t *OwnedTurn) Cancel() {
 	// A detached turn can still be cancelled before settlement. An inline
 	// result stays in done; the cancelled caller drops it.
 	t.state.Swap(ownedCancelled)
-	if f := t.cancel.Load(); f != nil {
+	t.runCancel()
+}
+
+func (t *OwnedTurn) runCancel() {
+	if f := t.cancel.Swap(nil); f != nil {
 		(*f)()
 	}
 }
@@ -81,12 +144,12 @@ func (t *OwnedTurn) Cancel() {
 func (t *OwnedTurn) bind(cancel func()) {
 	t.cancel.Store(&cancel)
 	if t.state.Load() == ownedCancelled {
-		cancel()
+		t.runCancel()
 	}
 }
 
-// claim is the settle side of the race: it reports ownedInline after handing
-// res to Done, or the state that keeps the report (ownedAsync: deliver it,
+// claim is the completion side of the race: it returns ownedInline after handing
+// res to Done, or the state that owns the result (ownedAsync: post child mail,
 // ownedCancelled: drop it).
 func (t *OwnedTurn) claim(res TurnResult) int32 {
 	if t.state.CompareAndSwap(ownedWaiting, ownedInline) {
@@ -97,7 +160,7 @@ func (t *OwnedTurn) claim(res TurnResult) int32 {
 }
 
 // closeAfterReportLater must never wait for CloseConversation on the child's
-// loop (including Options.Report). The runner tracks this work through shutdown.
+// loop (including Options.ChildMail). The runner tracks this work through shutdown.
 func (c *conv) closeAfterReportLater() {
 	c.ephemeralClose.Do(func() {
 		c.r.grantWorkLater(func() {
@@ -106,4 +169,33 @@ func (c *conv) closeAfterReportLater() {
 			}
 		})
 	})
+}
+
+// finishPersistentOwner releases an outstanding call if the loop exits
+// without a terminal checkpoint. A live close interrupts the waiter. A
+// daemon detach leaves async recovery to the ordinary child journal.
+func (c *conv) finishPersistentOwner() {
+	t := c.owned
+	if !t.isPersistent() {
+		return
+	}
+	c.owned = nil
+	p := t.persistent
+	if p.admitted || t.state.Load() == ownedCancelled {
+		t.release()
+		return
+	}
+	stopped := TurnResult{ID: c.id, Status: TurnInterrupted, Error: "whiteboard executor stopped", Message: c.reply}
+	if p.checkpointKey == "" && p.result != nil && p.result.Status == TurnDone {
+		// An uncheckpointed success was never delivered. Its prepared
+		// message can itself say "completed", so prepare the interruption
+		// as well as changing the runner's status.
+		p.result = nil
+		stopped.Error = "whiteboard executor stopped before checkpoint"
+	}
+	res := p.report(stopped)
+	t.release()
+	if t.claim(res) == ownedAsync && c.closed && c.rec.Parent != nil {
+		_ = c.r.postChildMail(c.record(), *c.rec.Parent, childMailBody(res))
+	}
 }

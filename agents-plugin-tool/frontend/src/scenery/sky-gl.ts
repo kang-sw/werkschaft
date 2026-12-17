@@ -7,24 +7,33 @@ import {NOISE_SIZE, FULLSCREEN_VERTEX, NOISE_FRAGMENT, } from './sky-shaders.ts'
 export const makeProgram = compileProgram;
 
 export function makeTarget(gl: WebGL2RenderingContext, w: number, h: number, wrapS: number, wrapT: number, halfFloat = false) {
-  const tex = gl.createTexture()!;
-  gl.bindTexture(gl.TEXTURE_2D, tex);
-  if (halfFloat) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
-  else gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrapS);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrapT);
-  gl.bindTexture(gl.TEXTURE_2D, null);
-  const fbo = gl.createFramebuffer()!;
-  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
-  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE && (halfFloat || !gl.isContextLost())) {
-    gl.deleteFramebuffer(fbo);
-    gl.deleteTexture(tex);
-    throw new Error('sky-base: render target incomplete');
+  const tex = gl.createTexture();
+  if (!tex) throw new Error('sky-base: target texture allocation failed');
+  let fbo: WebGLFramebuffer | null = null;
+  try {
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    if (halfFloat) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+    else gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrapS);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrapT);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    fbo = gl.createFramebuffer();
+    if (!fbo) throw new Error('sky-base: framebuffer allocation failed');
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+      throw new Error('sky-base: render target incomplete');
+    }
+    return { tex, fbo, w, h, halfFloat };
+  } catch (error) {
+    if (!gl.isContextLost()) {
+      if (fbo) gl.deleteFramebuffer(fbo);
+      gl.deleteTexture(tex);
+    }
+    throw error;
   }
-  return { tex, fbo, w, h, halfFloat };
 }
 
 export function makeSolid(gl: WebGL2RenderingContext, rgba: number[], wrapT: number) {
@@ -39,55 +48,105 @@ export function makeSolid(gl: WebGL2RenderingContext, rgba: number[], wrapT: num
   return tex;
 }
 
+// These uploads never switch texture units. Save just the binding on the
+// current unit, which can be different each time the host resumes us.
+export function withInitTexture<T>(gl: WebGL2RenderingContext, staged: boolean, target: number, upload: () => T): T {
+  if (!staged) return upload();
+  const texture = gl.getParameter(target === gl.TEXTURE_3D ? gl.TEXTURE_BINDING_3D : gl.TEXTURE_BINDING_2D);
+  try {
+    return upload();
+  } finally {
+    if (!gl.isContextLost()) gl.bindTexture(target, texture);
+  }
+}
+
+export function withInitTargets<T>(gl: WebGL2RenderingContext, staged: boolean, allocate: () => T): T {
+  if (!staged) return allocate();
+  const draw = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING);
+  const read = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+  try {
+    return withInitTexture(gl, staged, gl.TEXTURE_2D, allocate);
+  } finally {
+    if (!gl.isContextLost()) {
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, draw);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, read);
+    }
+  }
+}
+
 export function buildNoise(gl: WebGL2RenderingContext, vao: WebGLVertexArrayObject | null, noiseSize = NOISE_SIZE) {
   return runInitSync(buildNoiseSteps(gl, vao, undefined, noiseSize));
 }
 
-export function* buildNoiseSteps(gl: WebGL2RenderingContext, vao: WebGLVertexArrayObject | null, parallel?: ParallelCompile | null, noiseSize = NOISE_SIZE): Generator<string, WebGLTexture, void> {
+export function* buildNoiseSteps(gl: WebGL2RenderingContext, vao: WebGLVertexArrayObject | null, parallel?: ParallelCompile | null, noiseSize = NOISE_SIZE, staged = false): Generator<string, WebGLTexture, void> {
   const gen = yield* compileProgramSteps(gl, FULLSCREEN_VERTEX, NOISE_FRAGMENT, 'sky noise', parallel);
   const tex = gl.createTexture()!;
   const fbo = gl.createFramebuffer()!;
   let complete = false;
   try {
-    const levels = Math.floor(Math.log2(noiseSize)) + 1;
-    gl.bindTexture(gl.TEXTURE_3D, tex);
-    gl.texStorage3D(gl.TEXTURE_3D, levels, gl.RGBA8, noiseSize, noiseSize, noiseSize);
-    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    for (const axis of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) {
-      gl.texParameteri(gl.TEXTURE_3D, axis, gl.REPEAT);
-    }
-    gl.bindTexture(gl.TEXTURE_3D, null);
+    withInitTexture(gl, staged, gl.TEXTURE_3D, () => {
+      const levels = Math.floor(Math.log2(noiseSize)) + 1;
+      gl.bindTexture(gl.TEXTURE_3D, tex);
+      gl.texStorage3D(gl.TEXTURE_3D, levels, gl.RGBA8, noiseSize, noiseSize, noiseSize);
+      gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      for (const axis of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) {
+        gl.texParameteri(gl.TEXTURE_3D, axis, gl.REPEAT);
+      }
+      gl.bindTexture(gl.TEXTURE_3D, null);
+    });
     yield 'sky noise storage';
     for (let first = 0; first < noiseSize; first += 8) {
-      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-      gl.useProgram(gen.program);
-      gl.bindVertexArray(vao);
-      gl.viewport(0, 0, noiseSize, noiseSize);
-      gl.uniform1f(gen.u.uSize!, noiseSize);
-      for (let z = first; z < Math.min(first + 8, noiseSize); z++) {
-        gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, tex, 0, z);
-        if (z === 0 && gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE && !gl.isContextLost()) {
-          throw new Error('sky-base: 3D noise layer not renderable');
+      // Use only the draw binding so a separate read framebuffer stays intact.
+      const target = staged ? gl.DRAW_FRAMEBUFFER : gl.FRAMEBUFFER;
+      const saved = staged ? {
+        draw: gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING),
+        program: gl.getParameter(gl.CURRENT_PROGRAM),
+        vao: gl.getParameter(gl.VERTEX_ARRAY_BINDING),
+        viewport: gl.getParameter(gl.VIEWPORT),
+      } : null;
+      try {
+        gl.bindFramebuffer(target, fbo);
+        gl.useProgram(gen.program);
+        gl.bindVertexArray(vao);
+        gl.viewport(0, 0, noiseSize, noiseSize);
+        gl.uniform1f(gen.u.uSize!, noiseSize);
+        for (let z = first; z < Math.min(first + 8, noiseSize); z++) {
+          gl.framebufferTextureLayer(target, gl.COLOR_ATTACHMENT0, tex, 0, z);
+          if (z === 0 && gl.checkFramebufferStatus(target) !== gl.FRAMEBUFFER_COMPLETE && !gl.isContextLost()) {
+            throw new Error('sky-base: 3D noise layer not renderable');
+          }
+          gl.uniform1f(gen.u.uSlice!, (z + 0.5) / noiseSize);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
         }
-        gl.uniform1f(gen.u.uSlice!, (z + 0.5) / noiseSize);
-        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      } finally {
+        if (!gl.isContextLost()) {
+          gl.bindFramebuffer(target, saved ? saved.draw : null);
+          gl.bindVertexArray(saved ? saved.vao : null);
+          if (saved) {
+            gl.useProgram(saved.program);
+            const v = saved.viewport;
+            gl.viewport(v[0], v[1], v[2], v[3]);
+          }
+        }
       }
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      gl.bindVertexArray(null);
       yield 'sky noise slices';
     }
-    gl.bindTexture(gl.TEXTURE_3D, tex);
-    gl.generateMipmap(gl.TEXTURE_3D);
-    gl.bindTexture(gl.TEXTURE_3D, null);
+    withInitTexture(gl, staged, gl.TEXTURE_3D, () => {
+      gl.bindTexture(gl.TEXTURE_3D, tex);
+      gl.generateMipmap(gl.TEXTURE_3D);
+      gl.bindTexture(gl.TEXTURE_3D, null);
+    });
     yield 'sky noise mipmap';
     complete = true;
     return tex;
   } finally {
-    if (!complete) gl.deleteTexture(tex);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.deleteFramebuffer(fbo);
-    gl.deleteProgram(gen.program);
+    if (!gl.isContextLost()) {
+      if (!complete) gl.deleteTexture(tex);
+      if (!staged) gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.deleteFramebuffer(fbo);
+      gl.deleteProgram(gen.program);
+    }
   }
 }
 

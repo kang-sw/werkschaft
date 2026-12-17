@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"fmt"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -11,12 +12,22 @@ import (
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
+// settlementAttempt belongs to one child checkpoint, including its mail
+// admission. The loop installs and clears it under mu. Closing done publishes
+// err to waiters even if a retry has already started for the same mark.
+type settlementAttempt struct {
+	mark uint64
+	done chan struct{}
+	err  error
+}
+
 // conv is one open conversation. Its loop goroutine owns the process and
 // every conversation write but Send's inbox write; the runner heartbeat
 // sweep may refresh only this conversation's registration heartbeat. Other
 // goroutines read through state(), act through do(), and tell the loop of an
 // inbox change through signalInbox().
 type conv struct {
+	silent *silentReport // immutable binding, nil for ordinary conversations
 	// Process-local credential state, published with proc under mu.
 	startCredGen      uint64
 	authRefreshQueued bool
@@ -49,16 +60,26 @@ type conv struct {
 	reqs              chan func()
 	// inboxC (one slot) tells the loop the inbox changed (signalInbox).
 	inboxC chan struct{}
-	done   chan struct{}
-	// owned is bound on the loop before the initial spawn send.
-	owned          *OwnedTurn
-	ephemeralClose sync.Once
+	// worktreeCloseC holds a missed deletion request until the loop resumes.
+	worktreeCloseC chan string
+	done           chan struct{}
+	// owned is bound on the loop before the corresponding send.
+	owned *OwnedTurn
+	// Set only when loading an unfinished dispatch without its live owner.
+	recoveringBoardSidecar bool
+	ephemeralClose         sync.Once
 
-	// closedOrParked and awakeMirror mirror lock-guarded lifecycle/awake state
+	// These atomics mirror lock-guarded lifecycle and awake state
 	// (updated via syncStateLocked under mu) so lock-free readers (OwnsLive,
 	// awakeChildrenLocked) never acquire c.mu.
-	closedOrParked atomic.Bool
-	awakeMirror    atomic.Bool
+	// deletionReleased is permanent for this incarnation after checkout removal.
+	// Rollback paths read it without acquiring conversation or runner locks.
+	deletionReleased atomic.Bool
+	// deletionCloseConsumed is loop-owned, including exhausted persistence batches.
+	deletionCloseConsumed bool
+	closedMirror          atomic.Bool // a parked loop ended without closing the binding
+	closedOrParked        atomic.Bool
+	awakeMirror           atomic.Bool
 
 	// mu guards what state() reads: rec and the status fields below. Send
 	// holds it across its closed check and inbox write; close sets closed
@@ -68,6 +89,9 @@ type conv struct {
 	// Accepted selection while a Brain choice switch stages a provisional rec.
 	// Guarded by mu; internal launch/admission continues to use rec.
 	pendingCompanionChoice *companionChoiceReadback
+	// State retains the committed choice while a replacement lead renders
+	// its manual and discovers tools from the staged record. Guarded by mu.
+	previousBoardMode *bool
 	// Process-local unsent inbox identity and drain transitions, guarded by mu.
 	queuedInboxIDs map[string]bool
 	drainingInbox  int
@@ -81,9 +105,15 @@ type conv struct {
 	turn      bool
 	lastErr   string
 	closed    bool
-	held      int // inbox messages, maintained at inbox changes/drains under mu
-	heldExec  int // exec completion notices in c.inbox, maintained alongside held under mu
-	hidden    bool
+	// abnormalCloseNotified prevents duplicate abnormal-exit close notices;
+	// guarded by mu and set only in prepareAbnormalExit's send closure.
+	abnormalCloseNotified bool
+	// cancelledNoticeMark is the highest voided watermark notified under mu.
+	// A cancellation does not consume the independent close notification.
+	cancelledNoticeMark uint64
+	held                int // inbox messages, maintained at inbox changes/drains under mu
+	heldExec            int // exec completion notices in c.inbox, maintained alongside held under mu
+	hidden              bool
 	// syncSlotOnStart tells loop() to run reconcileAdoptedAccountSlot before
 	// entering its select loop (before any kick, inbox, or mail is admitted),
 	// closing the unpark pre-publication broadcast window. Loop-owned after
@@ -96,6 +126,8 @@ type conv struct {
 	// parkedOut is set under mu when the conversation left memory for the
 	// runner's parked set (runner_park.go); its loop ends right after.
 	parkedOut     bool
+	parkedGen     uint64 // under mu, the exact parked generation this loop handed off
+	noPark        int    // under mu, pins this incarnation across worktree deletion retries
 	contextTokens *float64
 	// contextWindow and contextCompaction are the context scale of the
 	// latest status that knew its window, kept while a later one does not
@@ -153,7 +185,7 @@ type conv struct {
 	cutoverNudge string
 	// cutoverInstructing reports that a turn's instruction prompt is on
 	// its way to the inbox, or in it and not yet taken by a turn: a
-	// worker's done report waits for the turn it starts (holdsReport);
+	// worker's done auto-mail is suppressed while holding (refreshHolding);
 	// loop-owned.
 	cutoverInstructing bool
 	// cutoverQueued: the instruction was admitted to the inbox while
@@ -189,15 +221,10 @@ type conv struct {
 	failure   *wslive.Notice
 	mcpBroken []string
 	// usageLimitSettled: the last turn to settle had a usage-limit alert
-	// (turnSettled), for publish's exhaustion check (quota_hop.go);
-	// exhausted holds that report's notice by pending report id, and
-	// exhaustReport/exhaustNotice by Record.ReportID, until delivered;
+	// (turnSettled), for completeTurn's exhaustion check (quota_hop.go);
 	// parkedReports counts the Record.Reports a hosted lead keeps for its
 	// scheduled continuation (reportsParked). All loop-owned and in-memory.
 	usageLimitSettled bool
-	exhausted         map[string]wslive.Notice
-	exhaustReport     string
-	exhaustNotice     wslive.Notice
 	parkedReports     int
 	// caps is the catalog profile resolved for the process's harness
 	// version and demoted by its init shape (harnessReported); nil for a
@@ -220,6 +247,14 @@ type conv struct {
 	compactNoteStatic                                string
 	pendingCompactionBytes, deliveredCompactionBytes int64
 	pendingNoteDelivered                             func() // loop-owned acknowledgement of the latest render
+	// Lead processes can sleep or reload without retiring this open conversation.
+	router routerRoster
+	// The loop grants an idle board reservation without waiting behind a
+	// request that might itself need PageInput's write lock.
+	boardAdmission chan func()
+	boardRoute     atomic.Pointer[boardRoute]
+	routerRecovery bool        // startup only, before the first ordinary kick
+	routerRetry    atomic.Bool // retry failed publication only after settlement
 	// passive is the pending hand-off of dashboard-run exec results
 	// (passive_input.go); passiveTook is what the send being built took,
 	// set by turnInput in the loop and acknowledged when that send succeeds.
@@ -232,6 +267,10 @@ type conv struct {
 	// when wbRevOK (whiteboard_only.go). Loop-owned.
 	wbRev   uint64
 	wbRevOK bool
+	// The loop publishes delivered IDs and their warning together under mu.
+	wbHolderMatched bool // attached holder descriptor matches this recovering lead
+	wbInputs        []*BoardSidecarDelivery
+	wbWarning       *BoardSidecarWarning
 
 	// compactOrigin is the origin (wslive.CompactOriginAuto or Manual) of the
 	// compaction ws itself requested, from its dispatch until its end or
@@ -253,12 +292,14 @@ type conv struct {
 	// cmpActive, cmpCount and cmpLast mirror the compaction state State shows
 	// (Compacting, Compactions, CompactOrigin) under mu, as the loop-owned
 	// fields above are not readable there.
-	cmpActive bool
-	cmpCount  int
-	cmpWarn   int
-	cmpLast   string
+	cmpActive     bool
+	cmpWillResume bool   // under mu for parent scans, including requests queued mid-turn
+	cmpGeneration uint64 // advances even when a queued compaction fails before completion
+	cmpCount      int
+	cmpWarn       int
+	cmpLast       string
 
-	// A nudge and any requested post-compaction continuation have no parent result.
+	// A nudge has no parent result. Its continuation opens a normal task.
 	compactNudge                               compactionNudge
 	compactInternalTurn, compactResumeInternal bool
 
@@ -311,7 +352,10 @@ type conv struct {
 	compactPostRotationNoShrink                int
 	compactNativeFallbackPercent               int
 	compactContinueAtIdle, compactIdleInternal bool
-	replayCompactEnded, replayCompactFailed    bool
+	// Replay can identify the command by a start beyond its dispatch
+	// frontier or by a confirming command response after the task cut.
+	replayOpenedCompaction                  bool
+	replayCompactEnded, replayCompactFailed bool
 
 	// compactFailHold latches a compaction attempt that failed or aborted
 	// (native /compact CommandError, CompactFailed, or an abort before start):
@@ -380,26 +424,24 @@ type conv struct {
 	agyLog            *agyStallLog
 	agyLogNoted       bool
 	agyFrameTrace     string
+	// shardEnabled caches the opt-in ACP multiplexer setting read at process
+	// start in loadModelWait.
+	shardEnabled bool
 	// modelWaitBackoffFence is the only model-wait field shared with Send:
 	// pending -> cancelled lets a successful inbox write win before it
 	// returns; pending -> firing commits the automatic continue instead.
 	modelWaitBackoffFence atomic.Uint32
 
-	// Hosted-lead quota continuation scheduler state (quota_continuation.go)
-	// and automatic 429 slot failover state (account_slot_failover.go).
-	quotaC                  <-chan time.Time
-	quotaStop               func()
-	quotaUsageLimitAlerted  bool
-	quotaUsageLimitHandled  bool
-	quotaInjecting          bool
-	quotaPendingFire        bool
-	quotaCancelFence        atomic.Uint32
-	quotaInputGen           atomic.Uint64
-	quotaArmedInputGen      uint64
-	slotExhaustedUntil      map[string]int64
-	quotaFailoverSlot       string
-	quotaFailoverNotice     *wslive.Notice
-	quotaFailoverManualOnly bool
+	// Hosted-lead quota continuation scheduler state (quota_continuation.go).
+	quotaC                 <-chan time.Time
+	quotaStop              func()
+	quotaUsageLimitAlerted bool
+	quotaUsageLimitHandled bool
+	quotaInjecting         bool
+	quotaPendingFire       bool
+	quotaCancelFence       atomic.Uint32
+	quotaInputGen          atomic.Uint64
+	quotaArmedInputGen     uint64
 	// Test-only hooks for quotaContinuationTimedOut race windows (nil in production).
 	onQuotaAfterFence func()
 	onQuotaBeforeSend func()
@@ -436,6 +478,16 @@ type conv struct {
 	mailC       chan struct{}
 	stopMail    func()
 	mailStopped bool
+	// A signal stays visible to resident parents across the loop's receive.
+	// signalMail can run under r.mu. Only the generation is lock-free. Under
+	// mu, mailChecked covers signals proven empty or drained, mailDraining
+	// covers a concurrent claim, and mailClaimed covers known mail through
+	// steering or publication in the record.
+	mailSignal   atomic.Uint64
+	mailChecked  uint64
+	mailDraining bool
+	mailClaimed  bool
+	mailObserved bool // under mu, parent counted mail before the loop published it
 	// mailDebounce holds child-only mail back (runner_mail_debounce.go).
 	mailDebounce mailDebounceState
 	// spawnC coalesces daemon-owned descendant changes for this writer.
@@ -455,6 +507,10 @@ type conv struct {
 	// owner already holds its flock, without touching the lock file.
 	foreignRow atomic.Bool
 	rowHeld    atomic.Int32
+	// migrationHold defers mail draining and turn kicks on a newly created
+	// migration destination until ExecuteSessionMigration finishes copying
+	// stores (agenda, board, attachments) and committing Move retirement.
+	migrationHold atomic.Bool
 	// rowReads counts lockRowRead passes (the registration lock and file
 	// read); ownerProof is the hosted row identity the last one proved
 	// (lockSummaryWriter), which a RAM-only publish relies on
@@ -473,9 +529,13 @@ type conv struct {
 	eventSeq uint64
 	// rejoinErr is a worker rejoin's start failure: checkReattach ends that
 	// recovery after the scan instead of waiting on a replay with no process.
-	rejoinErr       string
-	replayAsked     bool
-	replayTurnError string
+	rejoinErr        string
+	replayAsked      bool
+	replayTurnError  string
+	replayTurnReason string
+	// The preceding task may have been cut to run a separate compaction
+	// turn. Keep its reply until the next boundary identifies that turn.
+	replayAbort *replayedAbort
 	// replayGap is set when records left the holder's ring during the
 	// replay, and replayBoundary when the replay showed a turn begin or
 	// end after the last such loss. wrapHold is set from a rejoin that lost
@@ -512,21 +572,32 @@ type conv struct {
 	compactCut        compactTurnCut
 	compactCutResume  bool
 	compactCutRetried bool
+	// Do not retire a holder until its cut checkpoint has reached disk.
+	unansweredSavePending bool
 	// The process's MCP recovery (runner_recovery.go). mcpSeen are the
 	// servers it reported connected; mcpBroken (above) are those that broke
 	// and did not come back in-stream, and a restart is due at the next
 	// idle point (mcpRestartDue). mcpRestarted outlives the process: the
 	// servers an automatic
 	// restart was for that have not connected since. mcpChecking runs
-	// while a check is off the loop, and mcpAgain asks for one more after
-	// it, for mcpAgainNames.
+	// while a check is off the loop. mcpAgain remembers an untargeted
+	// check even if live successes clear all queued server names.
 	mcpSeen               map[string]bool
 	mcpReconnectAttempted map[string]bool
 	// Tool-table failure bounds survive transport reconnects and process replacement.
 	mcpToolBroken    map[string]bool
 	mcpToolRestarted map[string]bool
-	mcpAgainRefresh  []string
-	mcpRestarted     map[string]bool
+	// mcpInitToolsMissing are servers this process's live init reported
+	// connected without their tools; a connected status cannot clear them.
+	mcpInitToolsMissing map[string]bool
+	// mcpLiveOK tracks successful calls observed by the loop since the
+	// current check started. They supersede that check's failures only.
+	mcpLiveOK map[string]bool
+	// rejoinMCPCheck asks replayDone for one forced ws tool-table check: the
+	// rejoined process missed its MCP startup wait before restoration.
+	rejoinMCPCheck  bool
+	mcpAgainRefresh []string
+	mcpRestarted    map[string]bool
 	// mcpStale is a rejoined process whose ws-mcp route (Record.MCPURL)
 	// this daemon does not serve; it restarts at the first idle point.
 	mcpStale bool
@@ -567,6 +638,10 @@ type conv struct {
 	durableRetried      string
 	inboxClaimsAcked    bool
 	checkedOrphanClaims bool
+	// The loop retries these moves only after the associated record flush.
+	pendingSteerClaims []string
+	recheckSteerClaims bool
+	pendingSteerLive   []wslive.Event
 	// steerLive holds deferred ring events for confirmed steers (keyed by
 	// steeredReport.Seq) until the harness confirms acceptance, avoiding
 	// premature or duplicate chat bubbles when a steer is rejected and requeued.
@@ -644,15 +719,14 @@ type conv struct {
 	// prompt's send is in flight.
 	awakeMember  bool
 	awakeSending bool
-	// loopBusy mirrors loop-owned safe-stop blockers (replaying, bgGraceTimer,
-	// compacting, compactCommand) for lock-free reads off the loop.
+	// loopBusy mirrors loop-owned safe-stop blockers for lock-free reads off the loop.
 	loopBusy atomic.Bool
 
 	// Turn settles (spawn.go). sends counts Runner.Send's messages and
-	// settled is the last settled turn, settleC closed and replaced at each
-	// settle and at close; voided is the sends no turn will take, since
-	// the page cancelled them before a drain (voidCancelled); all four
-	// under mu. drained is the sends the last drain covered, turnMark the
+	// settled retains the covering answer and counts every publication.
+	// settleC is closed and replaced at each settle and at close. voided
+	// covers cancelled sends and interim checkpoints. All four are under
+	// mu. drained is the sends the last drain covered, turnMark the
 	// sends the running turn's messages covered, and reply its last reply
 	// text; all three loop-owned. quitting is set at the daemon's
 	// shutdown, whose cut-off turn the next daemon reports instead.
@@ -671,29 +745,34 @@ type conv struct {
 	quitting     bool
 	kickDeferred atomic.Bool
 
-	// wmu orders the record writes of update, which other conversations'
-	// goroutines also make (children.go takes a delivered report).
+	// steerDrainMark bounds candidate worker send coverage for this turn.
+	// Only a successful plain write or a matching receipt proves consumption.
+	// Loop-owned. Pending retries keep their own captured boundary.
+	steerDrainMark uint64
+
+	settling *settlementAttempt // under mu, nil between attempts
+
+	pendingSettlement *settlementRetry // loop-owned, never persisted
+
+	// wmu orders the record writes of update.
 	wmu sync.Mutex
 	// recordDirty is guarded by wmu. Only Send's coverage/activity stamp waits;
 	// consumed input and replay-dedupe mutations still persist immediately.
 	recordDirty bool
 
-	// The spawn tree (children.go). settledReport is the pending report id
-	// of the last settled turn, and parentWaits counts the conversation
-	// parent's waits by target, and holding mirrors heldRes != nil; all
-	// three under mu. Loop-owned: heldRes is a
-	// done turn held for its children's reports; steered are the
-	// reports and user messages steered into the running turn and not yet taken
-	// by it, steerSeq the steer commands the process was written and
+	// Derived pending-work flags (refreshHolding) and mid-turn steered messages
+	// (children.go). holding and holdingShell are under mu and refreshed by the
+	// loop. steered are the steers written to the running turn and not yet
+	// taken by it, steerSeq the steer commands the process was written and
 	// steerAnswers how many it answered.
-	settledReport string
-	parentWaits   map[uint64]int
-	holding       bool
-	holdingShell  bool // protected by mu, refreshed by the loop
-	heldRes       *TurnResult
-	steered       []steeredReport
-	steerSeq      int
-	steerAnswers  int
+	holding      bool
+	holdingShell bool // protected by mu, refreshed by the loop
+	// The loop publishes pending work hidden by a running internal turn and
+	// bridges a harness start until TurnOpen is published. Under mu.
+	pendingDuringTurn bool
+	steered           []steeredReport
+	steerSeq          int
+	steerAnswers      int
 
 	// Summary route/state caches and an in-flight rotation are loop-owned.
 	summaryCache       compactionSummaryCache
@@ -707,12 +786,18 @@ type conv struct {
 	sup supervisorState
 }
 
-// do runs fn in the loop and waits for it; false when the loop has ended. The
+// do runs fn in the loop and waits for it. A private router child refuses
+// ordinary requests just like a conversation whose loop has ended.
+func (c *conv) do(fn func()) bool {
+	return c.silent == nil && c.doLoop(fn)
+}
+
+// doLoop submits an admitted request. The
 // wrapper closes ran in a defer, so a fn that exits its goroutine (a test's
 // t.Fatal runs runtime.Goexit) still releases the caller instead of leaving it
 // parked until the package timeout; the loop goroutine itself is then gone.
 // Tests copy values out inside fn and assert on their own goroutine.
-func (c *conv) do(fn func()) bool {
+func (c *conv) doLoop(fn func()) bool {
 	ran := make(chan struct{})
 	select {
 	case c.reqs <- func() { defer close(ran); defer c.syncLoopBusy(); fn() }:
@@ -724,14 +809,14 @@ func (c *conv) do(fn func()) bool {
 }
 
 func (c *conv) syncLoopBusy() {
-	c.loopBusy.Store(c.replaying || c.bgGraceTimer != nil || c.compacting || c.compactCommand)
+	c.loopBusy.Store(c.pendingSettlement != nil || c.replaying || c.bgGraceTimer != nil || c.compacting || c.compactCommand)
 }
 
 // safeStopSelfLocked reports whether this conversation's own process is safe to
 // stop manually right now. Daemon children and hosted exec jobs survive sleep.
 // Caller holds c.mu.
 func (c *conv) safeStopSelfLocked() bool {
-	if c.closed || c.proc == nil || !isHolderBacked(c.proc) {
+	if c.boardRoute.Load() != nil || c.closed || c.proc == nil || !isHolderBacked(c.proc) {
 		return false
 	}
 	if len(c.approvals) != 0 || c.turn || c.holding || c.bgTasks > 0 || c.cmpActive {
@@ -755,19 +840,41 @@ func (c *conv) signalInbox() {
 // signalMail tells the loop the session's mailbox may hold mail, without
 // waiting.
 func (c *conv) signalMail() {
+	c.mailSignal.Add(1) // Even a coalesced send invalidates an earlier empty peek.
 	select {
 	case c.mailC <- struct{}{}:
 	default:
 	}
 }
 
+// releaseMigrationHold clears the destination hold installed while
+// ExecuteSessionMigration copies stores and commits Move retirement, then
+// wakes mail and inbox delivery for any waiting work.
+func (c *conv) releaseMigrationHold() {
+	if c == nil {
+		return
+	}
+	if c.migrationHold.Swap(false) {
+		c.signalMail()
+		c.signalInbox()
+	}
+}
+
 func (c *conv) loop() {
 	defer c.r.wg.Done()
 	defer close(c.done)
+	if c.silent != nil {
+		defer os.RemoveAll(c.silent.dir)
+	}
+	defer c.finishPersistentOwner()
 	defer c.live.closeSlot()
 	// Whatever way the loop ends (close, hand-off, shutdown), this
 	// instance's membership goes with it.
 	defer c.publishAwake(false)
+	if c.silent != nil {
+		c.routerLoop()
+		return
+	}
 	defer func() {
 		c.cancelSummaryRotation()
 		c.stopCompactWatchdog()
@@ -796,19 +903,28 @@ func (c *conv) loop() {
 	defer beat.Stop()
 	// Settle the predecessor before inbox signals (including nested reports)
 	// can start a genuinely new turn.
+	c.recoverBoardSidecar()
 	if c.r.durableProcess(c.rec.Backend) {
 		if c.rec.DurableTurn == nil && c.requeueSteered() {
 			c.signalInbox()
 		}
 	} else if c.rec.HolderID == "" {
 		if c.rec.Parent != nil {
-			c.interrupted()
+			if c.canResumeRetiredPiCut() || c.canRecoverFrozenCut() {
+				// The summarizer retired the holder intentionally. Its
+				// replacement takes over the original open task.
+				c.compactCutResume = true
+			} else {
+				c.interrupted()
+			}
 		}
 		if c.requeueSteered() {
 			c.signalInbox()
 		}
 	}
-	c.reportLast()
+	if c.rec.CloseAfterReport && !c.rec.TurnOpen && c.rec.LastTurn != nil && (!c.r.durableProcess(c.rec.Backend) || c.rec.DurableTurn == nil) {
+		c.closeAfterReportLater()
+	}
 	if c.settle() {
 		return
 	}
@@ -820,7 +936,7 @@ func (c *conv) loop() {
 	// trusted holder: publish that before the replay settles it.
 	c.publishAwake(c.wantAwake())
 	c.restoreQuotaContinuation()
-	if c.refreshShellHold() {
+	if c.refreshHolding() {
 		c.watched()
 	}
 	for {
@@ -829,6 +945,7 @@ func (c *conv) loop() {
 		}
 		c.syncLoopBusy()
 		c.syncModelWaitFallback()
+		policyWake, policyTimer := c.piPolicySignals()
 		var idleC, actionC, leverC, compactC, modelWaitC, modelWaitDrainC, modelWaitCancelC, modelWaitBackoffC, quotaC, spawnC, bgGraceC, streamC <-chan time.Time
 		idleNudgeC := c.idleNudge.timerC
 		mailDebounceC := c.mailDebounce.timerC
@@ -854,25 +971,49 @@ func (c *conv) loop() {
 		if c.live != nil {
 			streamC = c.live.streamTimerC()
 		}
+		// Keep successor input queued, including harness-initiated turns.
+		// Requests, cancellation, mail and the retry heartbeat stay live.
+		inboxC, mailC, events := c.inboxC, c.mailC, c.events
+		var boardDone <-chan struct{}
+		if route := c.boardRoute.Load(); route != nil {
+			// Preserve coalesced wakes and harness-initiated turns until
+			// T2. Control requests and shutdown must remain responsive.
+			boardDone = route.done
+			inboxC, mailC, events = nil, nil, nil
+			idleC, idleNudgeC = nil, nil
+		}
+		if c.pendingSettlement != nil {
+			inboxC, events = nil, nil
+		}
 		select {
+		case <-policyWake:
+			// Recheck the generation before the next select.
+		case <-policyTimer:
+			c.piPolicyTimedOut()
+		case admit := <-c.boardAdmission:
+			admit()
+		case <-boardDone:
+			// Select again with queued signals enabled.
 		case fn := <-c.reqs:
 			// An inbox change signaled before the request is handled
 			// first, so a request sees what a send that returned before
 			// it was made did, as when sends ran in the loop.
 			select {
-			case <-c.inboxC:
+			case <-inboxC:
 				c.inboxChanged()
 			default:
 			}
 			fn()
-		case <-c.inboxC:
+		case target := <-c.worktreeCloseC:
+			c.closeDeletedWorktree(target)
+		case <-inboxC:
 			c.inboxChanged()
-		case <-c.mailC:
+		case <-mailC:
 			c.mailChanged()
 		case <-mailDebounceC:
 			c.mailDebounceFired()
 		case <-c.spawnC:
-			if c.refreshShellHold() {
+			if c.refreshHolding() {
 				c.watched()
 			}
 			if c.compactResume && c.r.durableProcess(c.rec.Backend) {
@@ -897,7 +1038,7 @@ func (c *conv) loop() {
 			if c.live.currentSlot() == nil {
 				c.changed(false)
 			}
-		case ev, ok := <-c.events:
+		case ev, ok := <-events:
 			if !ok {
 				c.processExited()
 			} else {
@@ -919,7 +1060,9 @@ func (c *conv) loop() {
 			c.kick()
 		case <-bgGraceC:
 			c.bgGraceTimer = nil
-			c.releaseHeld()
+			if c.refreshHolding() {
+				c.watched()
+			}
 			if !c.turn {
 				c.armIdle()
 				c.restartIfDue()
@@ -960,12 +1103,40 @@ func (c *conv) loop() {
 // registration.json: that file is written only when its content changes.
 func (c *conv) heartbeat() {
 	c.live.heartbeatSnapshot()
+	if c.routerRetry.Load() && c.boardRoute.Load() == nil && c.recoverBoardForwards() {
+		c.signalInbox()
+	}
+	if pending := c.pendingSettlement; pending != nil {
+		wasOpen := c.rec.TurnOpen
+		if !c.trySettlement(*pending) || (c.rec.CloseAfterReport && c.rec.LastTurn != nil) {
+			return
+		}
+		// Process loss can leave queued work without another kick. A
+		// failed launch or send, however, waits for a fresh input signal.
+		if wasOpen && c.hasPendingKick() {
+			c.signalInbox()
+		}
+		if c.proc != nil && !c.turn && !c.restartIfDue() {
+			c.armIdle()
+		}
+	}
 	c.persistSeq()
+	if c.unansweredSavePending || len(c.pendingSteerClaims) != 0 || len(c.pendingSteerLive) != 0 {
+		c.flushRecord()
+		c.retrySteerClaims()
+		if c.unansweredSavePending && c.unansweredSaved() {
+			c.unansweredSavePending = false
+			c.signalInbox()
+		}
+	}
 	if c.replaying {
 		// A holder that attached late (a rescan) is found here.
 		c.checkReattach()
 	}
 	c.checkRow()
+	if c.pendingSettlement != nil {
+		return // checkReattach can itself have failed to settle a lost turn
+	}
 	c.expireIfDue()
 	c.maybePark()
 }

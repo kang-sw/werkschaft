@@ -120,7 +120,7 @@ func TestCompactHintRetiredRestartEmitsHint(t *testing.T) {
 	}
 
 	next := NewRunner(opts)
-	pool2 := newControlledSummaryPool()
+	pool2 := newRestartSummaryPool()
 	installPooledSummary(t, next, pool2)
 	release2 := releaseSummaryOnce(pool2)
 	t.Cleanup(release2)
@@ -366,7 +366,7 @@ func TestCompactTokenRouteOversizeBodyRefusedWhole(t *testing.T) {
 	if len(raw) <= requestBodyLimit {
 		t.Fatalf("fixture body %d is not over the limit", len(raw))
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, RoutePrefix+"/by-token/compact", bytes.NewReader(raw))
 	if err != nil {
@@ -391,7 +391,7 @@ func TestCompactTokenRouteOversizeBodyRefusedWhole(t *testing.T) {
 	}
 }
 
-// D5 (2869): the Werk/durable cut writer holdDurable records the pending
+// D5 (2869): the Werk/durable cut writer commitDurableTurn records the pending
 // request's hint, and a daemon restart restores it from that queued record,
 // so the restarted durable compaction still emits <hint> in its summarizer
 // prompt and checkpoint.
@@ -411,19 +411,21 @@ func TestCompactHintDurableHeldRecordRestartEmitsHint(t *testing.T) {
 	fleet.start(h)
 	installWerkSummary(t, h.runner, pool)
 	id := spawnWerk(t, h, "read-only")
-	if result, err := h.runner.Wait(context.Background(), id, werkCompactionWait); err != nil || result.Status != TurnDone {
+	waitCtx, waitCancel := wstestutil.WaitContext(t)
+	defer waitCancel()
+	if result, err := h.runner.Wait(waitCtx, id, time.Until(wstestutil.WaitDeadline(t))); err != nil || result.Status != TurnDone {
 		t.Fatalf("first turn=%+v %v", result, err)
 	}
 	c := h.runner.conv(id)
 	key := werkRecord(t, h, id).WSKey
 	hint := hintFixture(key)
-	// A compaction cut holds the turn's result with its queued handoff; keep
+	// A compaction cut commits the turn settlement with its queued handoff; keep
 	// the live loop idle so only the restart runs the compaction.
 	c.doT(t, func(failf func(string, ...any)) {
 		c.compactPending = &compactRequest{resume: true, triggerPath: "manual", hint: hint}
 		c.compactCutResume = true
-		if err := c.holdDurable(TurnResult{Status: TurnDone, Message: "held cut report"}); err != nil {
-			failf("holdDurable: %v", err)
+		if err := c.commitDurableTurn(TurnResult{Status: TurnDone, Message: "cut turn output"}, nil); err != nil {
+			failf("commitDurableTurn: %v", err)
 		}
 		if pc := c.rec.PendingCompaction; pc == nil || pc.Stage != compactStageQueued || !pc.Resume || pc.Hint != hint {
 			failf("durable cut record lost the hint: %+v", pc)
@@ -434,9 +436,11 @@ func TestCompactHintDurableHeldRecordRestartEmitsHint(t *testing.T) {
 	fleet.start(h)
 	installWerkSummary(t, h.runner, pool)
 	var req EphemeralRequest
+	timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
+	defer timer.Stop()
 	select {
 	case req = <-requests:
-	case <-time.After(werkCompactionWait):
+	case <-timer.C:
 		t.Fatalf("restart did not run the held compaction: %s", h.log.String())
 	}
 	assertHintSection(t, "restarted durable prompt", req.Prompt, hint, key)

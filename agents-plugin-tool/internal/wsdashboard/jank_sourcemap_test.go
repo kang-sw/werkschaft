@@ -3,6 +3,7 @@ package wsdashboard
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"reflect"
 	"sort"
 	"strconv"
@@ -177,7 +178,7 @@ func TestFrameScriptSourceMapSubFiles(t *testing.T) {
 
 	expected := []string{
 		"confirm.js", "answers.js", "form.js", "code.js", "pill.js", "wb/rail.js",
-		"stream.js", "stream-view.js", "panel-diff.js", "card-find.js",
+		"stream.js", "stream-lazy.js", "stream-view.js", "panel-diff.js", "card-find.js",
 		"mermaid-init.js", "svg-view.js", "viewer.js", "toast.js", "hold-confirm.js",
 		"tracker.js", "tracker-mount.js", "mention.js", "ws-input.js",
 		"rail.js", "memo.js", "usage.js", "usage-charts.js", "usage-werk.js", "usage-popover-slots.js", "usage-token-matrix.js", "usage-token-view-a.js", "usage-token-view-c.js", "usage-token-view-d.js", "usage-popover.js", "shell.js", "gallery.js",
@@ -194,6 +195,42 @@ func TestFrameScriptSourceMapSubFiles(t *testing.T) {
 		if r.EndLine > len(lines) {
 			t.Fatalf("%s EndLine=%d exceeds total lines=%d", name, r.EndLine, len(lines))
 		}
+	}
+
+	// The split fragments remain adjacent in both the file list and the frame.
+	streamRange := byName["stream.js"]
+	lazyRange := byName["stream-lazy.js"]
+	for i, r := range sm.FrameFiles {
+		if r.File == "stream.js" && (i+1 >= len(sm.FrameFiles) || sm.FrameFiles[i+1].File != "stream-lazy.js") {
+			t.Fatal("stream-lazy.js must immediately follow stream.js")
+		}
+	}
+	units := utf16.Encode([]rune(frameBody))
+	if lazyRange.StartChar != streamRange.EndChar || lazyRange.EndChar > len(units) {
+		t.Fatalf("noncontiguous or out-of-frame stream ranges: %+v, %+v", streamRange, lazyRange)
+	}
+	raw, err := os.ReadFile("../wswhiteboard/assets/stream-lazy.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := string(raw)
+	if strings.Contains(source, "\r") || !strings.HasSuffix(source, "\n") {
+		t.Fatal("stream-lazy.js must retain LF line endings and its trailing LF")
+	}
+	mapped := string(utf16.Decode(units[lazyRange.StartChar:lazyRange.EndChar]))
+	if mapped != source || lazyRange.EndChar-lazyRange.StartChar != len(utf16.Encode([]rune(source))) {
+		t.Fatal("stream-lazy.js UTF16 range differs from raw source")
+	}
+	if strings.Count(frameBody, source) != 1 {
+		t.Fatal("stream-lazy.js raw source must occur exactly once in the frame")
+	}
+	prefix := string(utf16.Decode(units[:lazyRange.StartChar]))
+	wantStartLine := 1 + strings.Count(prefix, "\n")
+	wantEndLine := wantStartLine + strings.Count(source, "\n") - 1
+	if !strings.HasSuffix(prefix, "\n") || lazyRange.StartLine != streamRange.EndLine+1 ||
+		lazyRange.StartLine != wantStartLine || lazyRange.EndLine != wantEndLine {
+		t.Fatalf("stream-lazy.js line range = %d..%d, want %d..%d adjacent to stream.js ending at %d",
+			lazyRange.StartLine, lazyRange.EndLine, wantStartLine, wantEndLine, streamRange.EndLine)
 	}
 
 	// Verify specific sub-file lines map directly to their source lines inside FrameScriptFile.

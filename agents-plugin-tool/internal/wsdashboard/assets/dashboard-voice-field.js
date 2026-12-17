@@ -187,7 +187,7 @@
       cap.className = "cvox-cap";
       cap.setAttribute("data-floating", "1");
       cap.hidden = true;
-      (doc.body || doc.documentElement).appendChild(cap);
+      (opts.capsuleParent || doc.body || doc.documentElement).appendChild(cap);
       field.cap = cap;
       field.span = hub.win.WsVoicePTT.createSpanController({
         document: doc, ctext: el, capsule: cap, floating: true,

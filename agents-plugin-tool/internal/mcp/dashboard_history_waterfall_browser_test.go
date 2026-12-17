@@ -18,12 +18,14 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 func init() {
-	// WS_PLAYWRIGHT_MODULE names a browser driver, not session state.
-	inheritedWSEnvExemptions = append(inheritedWSEnvExemptions, "WS_PLAYWRIGHT_MODULE")
+	// WS_PLAYWRIGHT_MODULE and WS_ALLOW_PLAYWRIGHT_SKIP control browser test
+	// execution rather than session state.
+	inheritedWSEnvExemptions = append(inheritedWSEnvExemptions, "WS_PLAYWRIGHT_MODULE", "WS_ALLOW_PLAYWRIGHT_SKIP")
 }
 
 // waterfallCounts keeps the source's topic-history stages apart from the
@@ -141,9 +143,7 @@ func TestDashboardHistoryWaterfallBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Fatal(err)

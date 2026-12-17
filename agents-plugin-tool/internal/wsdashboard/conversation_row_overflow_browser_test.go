@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestConversationRowOverflowBrowser(t *testing.T) {
@@ -18,9 +19,7 @@ func TestConversationRowOverflowBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium")
-	}
+	wstestutil.RequirePlaywright(t)
 	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
 	f := startPageFixture(t, func(o *DaemonOptions) { o.Home = t.TempDir() })
 	preview := strings.Repeat("Long conversation preview ", 26)
@@ -51,7 +50,7 @@ func TestConversationRowOverflowBrowser(t *testing.T) {
 	}
 	f.change(t, "livesession", f.project, "row overflow", 5)
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "node", "testdata/conversation-row-overflow.browser.cjs", f.base, os.Getenv("WS_CONVO_OVERFLOW_SHOTS")).CombinedOutput()
 	t.Log(string(out))

@@ -25,9 +25,22 @@
     if (running) jobTimer = setTimeout(jobTick, 1000);
   }
   function jobPlace(slot) {
-    var r = slot.button.getBoundingClientRect();
-    slot.pop.style.top = Math.max(0, r.bottom + 6) + 'px';
-    slot.pop.style.right = Math.max(8, window.innerWidth - r.right) + 'px';
+    var id = slot.job.job_id, options = { owner: 'tracker', key: 'job-place:' + id };
+    var request = slot.placement = {};
+    function current() {
+      return !document.hidden && slot.placement === request && jobSlots.get(id) === slot &&
+        slot.button.isConnected && slot.pop.matches(':popover-open');
+    }
+    window.wsReadPhase(function () {
+      if (!current()) return;
+      var r = slot.button.getBoundingClientRect();
+      var top = Math.max(0, r.bottom + 6), right = Math.max(8, window.innerWidth - r.right);
+      window.wsWritePhase(function () {
+        if (!current()) return;
+        slot.pop.style.top = top + 'px';
+        slot.pop.style.right = right + 'px';
+      }, options);
+    }, options);
   }
   function jobOpen(slot) {
     if (!slot.pop.matches(':popover-open')) slot.pop.showPopover();
@@ -111,7 +124,7 @@
     slot.pop.addEventListener('toggle', function (e) {
       var open = e.newState === 'open';
       slot.button.setAttribute('aria-expanded', String(open));
-      if (!open) slot.pinned = false;
+      if (!open) { slot.pinned = false; slot.placement = null; }
       jobTick();
     });
     return slot;
@@ -141,8 +154,11 @@
     });
     if (!jobListening) {
       jobListening = true;
-      document.addEventListener('visibilitychange', jobTick);
-      window.addEventListener('resize', function () { jobSlots.forEach(function (s) { if (s.pop.matches(':popover-open')) jobPlace(s); }); });
+      function placeOpenJobs() {
+        if (!document.hidden) jobSlots.forEach(function (s) { if (s.pop.matches(':popover-open')) jobPlace(s); });
+      }
+      document.addEventListener('visibilitychange', function () { jobTick(); placeOpenJobs(); });
+      window.addEventListener('resize', placeOpenJobs);
     }
     jobTick();
   }

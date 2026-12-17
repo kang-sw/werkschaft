@@ -36,9 +36,7 @@ func TestOnboardingWizardBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run the onboarding wizard in cached Chromium")
-	}
+	wstestutil.RequirePlaywright(t)
 	shots := os.Getenv("WS_ONBOARDING_SHOTS")
 	if shots != "" && !filepath.IsAbs(shots) {
 		t.Fatal("WS_ONBOARDING_SHOTS must be absolute")
@@ -117,9 +115,7 @@ func TestOnboardingProjectDegradationBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run onboarding degradation in cached Chromium")
-	}
+	wstestutil.RequirePlaywright(t)
 	cache, config := t.TempDir(), t.TempDir()
 	t.Setenv("WS_CACHE_HOME", cache)
 	t.Setenv("WS_CONFIG_HOME", config)
@@ -170,9 +166,7 @@ func TestOnboardingSettingsCompactionBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run the compaction settings browser test in cached Chromium")
-	}
+	wstestutil.RequirePlaywright(t)
 	cache, config := t.TempDir(), t.TempDir()
 	t.Setenv("WS_CACHE_HOME", cache)
 	t.Setenv("WS_CONFIG_HOME", config)

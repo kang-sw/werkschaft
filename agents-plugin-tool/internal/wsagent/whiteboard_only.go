@@ -10,12 +10,15 @@ package wsagent
 import (
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 )
 
 // Plain-text output past either bound is no longer a brief acknowledgement.
@@ -27,6 +30,15 @@ const (
 // whiteboardOnlyAdvisory is staged, once, after a whiteboard-only turn that
 // answered in plain text without touching the board.
 const whiteboardOnlyAdvisory = "Your previous turn answered in plain text, but the user reads your output through the whiteboard only, and the board did not change. Put status milestones in wb:log, brief direct answers (~1 paragraph) in wb:reply, and longer explanations in wb:panel; keep plain-text output to a one-line acknowledgement."
+
+const sidecarOnlyAdvisory = "Your previous reply left the board unchanged. Verify whiteboard.execute is available and send the missing update there. Keep chat to a one-line acknowledgement."
+
+func boardAdvisory(sidecar bool) string {
+	if sidecar {
+		return sidecarOnlyAdvisory
+	}
+	return whiteboardOnlyAdvisory
+}
 
 // userOriginEntry reports whether e is a message the user typed into the
 // composer. The inbox also carries what the runner and daemon write for
@@ -174,9 +186,153 @@ func (c *conv) setWhiteboardOnlyOp(next bool) (int64, error) {
 }
 
 // noteSteerWhiteboard persists the sticky state the steered records leave,
-// before their directive is composed (steerWithDirective).
+// before their directive is composed. The current interaction still owns
+// its IDs and warning until the backend takes the steer.
 func (c *conv) noteSteerWhiteboard(recs []wsinbox.Record) {
 	c.setWhiteboardOnly(whiteboardOnlyAfterRecs(c.rec.WhiteboardOnly, recs))
+}
+
+func (c *conv) boardSteerIDs(recs []wsinbox.Record) []string {
+	if !c.rec.Lead || !c.rec.BoardSidecarEnabled {
+		return nil
+	}
+	var ids []string
+	for _, rec := range recs {
+		if rec.Entry.WhiteboardFirst || userOriginEntry(rec.Entry) {
+			ids = append(ids, rec.ID())
+		}
+	}
+	return ids
+}
+
+func (c *conv) acceptBoardSteer(ids []string) {
+	if len(ids) == 0 || !c.rec.BoardSidecarEnabled || !c.rec.topLevelInteractiveLead() {
+		return
+	}
+	if c.rec.HolderID == "" {
+		c.mu.Lock()
+		c.setBoardDeliveriesLocked(c.boardSteerTail(ids))
+		c.mu.Unlock()
+		return
+	}
+	c.update(func(rec *Record) {
+		c.setBoardDeliveriesLocked(c.stageBoardSteer(rec, ids))
+	})
+}
+
+// A non-user receipt can advance TurnMark without changing the interaction.
+// Only a user receipt returns a new tail for publication under the same lock.
+func (c *conv) stageBoardSteer(rec *Record, ids []string) []string {
+	if !rec.BoardSidecarEnabled || !rec.topLevelInteractiveLead() {
+		return nil
+	}
+	if len(ids) == 0 {
+		if active := rec.BoardSidecarActive; active != nil {
+			rec.checkpointBoardInputs(active.IDs)
+		}
+		return nil
+	}
+	delivered := c.boardSteerTail(ids)
+	rec.checkpointBoardInputs(delivered)
+	return delivered
+}
+
+// Build a private tail so a failed durable receipt cannot change live IDs.
+// Holder replay can deliver a receipt before the attached turn is published.
+func (c *conv) boardSteerTail(ids []string) []string {
+	previous := boardDeliveryIDs(c.wbInputs)
+	if c.replaying && c.rec.BoardSidecarActive != nil {
+		previous = c.rec.BoardSidecarActive.IDs
+	}
+	ids = ids[max(0, len(ids)-wsinbox.DrainedCap):]
+	keep := wsinbox.DrainedCap - len(ids)
+	return slices.Concat(previous[max(0, len(previous)-keep):], ids)
+}
+
+// BoardSidecarWarning belongs to one lead interaction, including after the
+// lead turn ends. A detached request retains just this cell, never the lead.
+// The board registry serializes requests. Finish cannot undo a real write.
+type BoardSidecarWarning struct {
+	state atomic.Uint32
+}
+
+const (
+	boardUnwritten uint32 = iota
+	boardPending
+	boardWritten
+)
+
+func (w *BoardSidecarWarning) Admit() {
+	if w != nil {
+		w.state.CompareAndSwap(boardUnwritten, boardPending)
+	}
+}
+
+func (w *BoardSidecarWarning) Commit() {
+	if w != nil {
+		w.state.Store(boardWritten)
+	}
+}
+
+func (w *BoardSidecarWarning) Finish() {
+	if w != nil {
+		w.state.CompareAndSwap(boardPending, boardUnwritten)
+	}
+}
+
+// BoardSidecarInputs snapshots only IDs delivered to this interaction. A
+// resident lead with no known IDs must never fall back to inbox history.
+func (r *Runner) BoardSidecarInputs(boardKey string) ([]string, *BoardSidecarWarning, bool) {
+	inputs, warning, resident := r.BoardSidecarDeliveries(boardKey)
+	return boardDeliveryIDs(inputs), warning, resident
+}
+
+// BoardSidecarDeliveries binds dispatch to the current IDs and warning.
+// Resolve stamps after releasing the conversation lock.
+func (r *Runner) BoardSidecarDeliveries(boardKey string) ([]*BoardSidecarDelivery, *BoardSidecarWarning, bool) {
+	c := r.resident(wsmailbox.ReplyID(boardKey))
+	if c == nil {
+		return nil, nil, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.rec.WSKey != boardKey || !c.rec.BoardSidecarEnabled {
+		return nil, nil, true
+	}
+	return slices.Clone(c.wbInputs), c.wbWarning, true
+}
+
+func boardUserInputs(inputs []QueuedInput) (ids []string, user bool) {
+	for _, in := range inputs {
+		if in.WhiteboardFirst || in.User {
+			user = true
+			ids = append(ids, in.boardInputIDs()...)
+		}
+	}
+	return ids, user
+}
+
+// Publish before the backend can call execute. nextTurn may leave other
+// drained records queued behind a slash command. Only take this send's IDs.
+func (c *conv) noteBoardSidecarInputs(inputs []QueuedInput) {
+	ids, user := boardUserInputs(inputs)
+	if !user {
+		// A passive wake can continue the same outstanding interaction.
+		if c.wbWarning != nil && c.wbWarning.state.Load() == boardPending {
+			return
+		}
+		c.mu.Lock()
+		c.wbWarning = new(BoardSidecarWarning)
+		c.mu.Unlock()
+		return
+	}
+	c.publishBoardSidecarInputs(ids)
+}
+
+func (c *conv) publishBoardSidecarInputs(ids []string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.setBoardDeliveriesLocked(ids)
 }
 
 // boardRevision reads the lead's board revision through the daemon's in-memory
@@ -199,6 +355,9 @@ func (c *conv) snapshotBoardRevision() {
 	c.wbRev, c.wbRevOK = 0, false
 	if c.rec.Lead && c.rec.WhiteboardOnly {
 		c.wbRev, c.wbRevOK = c.boardRevision()
+		if c.rec.BoardSidecarEnabled && c.wbWarning == nil {
+			c.publishBoardSidecarInputs(nil)
+		}
 	}
 }
 
@@ -232,6 +391,16 @@ func (c *conv) stageWhiteboardNudge(turnErr, reply string) {
 	if !ok {
 		return
 	}
+	// Only a committed apply for this interaction counts. An older
+	// detached request can advance the board at any point, even while idle.
+	if c.rec.BoardSidecarEnabled && c.wbWarning != nil {
+		if c.wbWarning.state.Load() == boardWritten {
+			c.passive.clearAdvisory()
+		} else if !briefAck(reply) {
+			c.passive.putBoardAdvisory(c.openGen(), sidecarOnlyAdvisory, rev, ok, c.wbWarning)
+		}
+		return
+	}
 	if rev != snapshot {
 		c.passive.clearAdvisory()
 		return
@@ -239,5 +408,5 @@ func (c *conv) stageWhiteboardNudge(turnErr, reply string) {
 	if briefAck(reply) {
 		return
 	}
-	c.passive.putAdvisory(c.openGen(), whiteboardOnlyAdvisory, rev, ok)
+	c.passive.putAdvisory(c.openGen(), boardAdvisory(c.rec.BoardSidecarEnabled), rev, ok)
 }

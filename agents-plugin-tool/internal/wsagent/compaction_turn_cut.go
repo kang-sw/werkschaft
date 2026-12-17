@@ -77,6 +77,9 @@ func (p *werkLoop) afterToolBatch(ctx context.Context) bool {
 type compactTurnCut struct {
 	attempted bool
 	issued    *compactRequest
+	// A rejoined queued request may still be awaiting the old daemon's
+	// cut acknowledgement. It does not confer interrupt authority.
+	recovered *compactRequest
 }
 
 func (c *conv) allowsCompactCut() bool {
@@ -151,21 +154,43 @@ func (c *conv) cutAtToolBoundary(ev Event) bool {
 		return true
 	}
 	c.compactCut.issued = req
+	c.recordLeadCut(req)
 	fmt.Fprintf(c.r.opts.Log, "agent %s: compaction turn cut issued at completed tool batch\n", c.rec.ReplyID)
 	return true
 }
 
 func (c *conv) consumeCompactCut(turnErr string, quiet bool) bool {
 	req := c.compactCut.issued
+	issued := req != nil
+	if !issued {
+		req = c.compactCut.recovered
+	}
 	if c.compactCut.attempted || c.compactPending != nil && c.compactPending.selfQueued {
 		c.armCompactBoundary(false)
 	}
 	c.compactCut = compactTurnCut{}
-	cut := !quiet && req != nil && req == c.compactPending && c.summaryReason == wslive.TurnAborted && compactCutCancellation(turnErr)
-	if cut {
-		c.compactCutResume, c.compactCutRetried = req.resume, false
+	if quiet || req == nil || req != c.compactPending || c.summaryReason != wslive.TurnAborted {
+		return false
 	}
-	return cut
+	if a := c.compactCutAttributor(); a != nil {
+		if c.interruptAsked || turnErr != "" && !a.ownsCompactAbort(turnErr, issued, !issued) {
+			return false
+		}
+	} else if !compactCutCancellation(turnErr) || !issued && turnErr != "" {
+		return false
+	}
+	c.compactCutResume, c.compactCutRetried = req.resume, false
+	return true
+}
+
+// Only a validated retired handoff can bridge a holderless daemon restart.
+// The restored request owns a rotation, never another boundary interrupt.
+func (c *conv) canResumeRetiredPiCut() bool {
+	pc, req := c.rec.PendingCompaction, c.compactPending
+	return c.compactCutAttributor() != nil && !c.rec.Lead && c.rec.TurnOpen && c.rec.TurnStartedAt != 0 &&
+		pc != nil && pc.Stage == compactStageRetired && pc.Resume && !pc.ResumeInternal &&
+		req != nil && req.triggerPath == retiredSummaryTriggerPath && req.resume &&
+		!c.closed && !c.hidden && c.released() == "" && c.r.admitWorkerRecord(c.record()) == nil
 }
 
 // The durable record carries an existing queued/completed handoff from the
@@ -177,21 +202,28 @@ func (c *conv) recordDurableCutCheckpoint() {
 	}
 	pc := pendingCompactionFromState(c.compactNote, true, false, c.compactOrigin)
 	pc.Stage = compactStageCompleted
-	if err := c.update(func(rec *Record) { rec.PendingCompaction = pc }); err != nil {
+	if err := c.update(func(rec *Record) {
+		rec.PendingCompaction = pc
+		rec.rebindUnanswered()
+	}); err != nil {
 		c.durableTurnError("save compacted context handoff", err)
 	}
 }
 
-func (c *conv) retryDurableCutContinuation() bool {
-	if !c.compactCutResume {
+func (c *conv) retryCutContinuation() bool {
+	if !c.compactCutResume && !c.frozenCut() {
 		return false
 	}
 	c.compactResume = true
+	c.retryCut()
+	return true
+}
+
+func (c *conv) retryCut() {
 	if !c.compactCutRetried && !c.closed && !c.quitting {
 		c.compactCutRetried = true
 		c.signalInbox()
 	}
-	return true
 }
 
 // leverHoldCap bounds how long queued input waits, after a turn that
@@ -209,11 +241,6 @@ func (c *conv) holdForLever(arm bool) {
 	if arm {
 		c.leverC, c.leverStop = c.r.opts.Timer(leverHoldCap)
 	}
-}
-
-func (c *conv) compactHoldsReport() bool {
-	return c.summaryPending != nil || (c.compacting && c.heldRes != nil) || (c.compactPending != nil && c.compactPending.resume) ||
-		((c.compacting || c.compactCommand || c.compactNote != "") && c.compactResume)
 }
 
 // Only known cancellation diagnostics may acknowledge an owned interrupt.

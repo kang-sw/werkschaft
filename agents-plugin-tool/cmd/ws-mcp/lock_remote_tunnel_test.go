@@ -23,7 +23,7 @@ import (
 
 func tunnelTestContext(t *testing.T) context.Context {
 	t.Helper()
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 20*time.Second))
+	ctx, cancel := wstestutil.WaitContext(t)
 	t.Cleanup(cancel)
 	return ctx
 }
@@ -54,7 +54,7 @@ func tunnelTestDial(t *testing.T, ann tunnelAnnouncement, hello string) net.Conn
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	_ = conn.SetDeadline(wstestutil.Deadline(t, 10*time.Second))
+	_ = conn.SetDeadline(wstestutil.WaitDeadline(t))
 	if _, err = io.WriteString(conn, hello); err != nil {
 		t.Fatal(err)
 	}

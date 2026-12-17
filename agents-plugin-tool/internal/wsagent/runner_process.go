@@ -70,7 +70,16 @@ func (c *conv) sendStandalonePrompt(reportable bool, send func() error) error {
 	if err != nil || !heldAgy {
 		return err
 	}
-	c.update(func(rec *Record) { c.setPromptBoundary(rec, startedAt, reportable) })
+	// A recovered cut already has an open parent task. Its command
+	// must preserve that boundary, and accepting the continuation moves
+	// just the sequence when compactIdle consumes the handoff.
+	if c.compactCutResume && c.rec.TurnOpen || reportable && c.frozenCut() {
+		return nil
+	}
+	c.update(func(rec *Record) {
+		c.setPromptBoundary(rec, startedAt, reportable)
+		rec.checkpointUnanswered()
+	})
 	return nil
 }
 
@@ -78,7 +87,11 @@ func (c *conv) sendStandalonePrompt(reportable bool, send func() error) error {
 // conversation opened) and starts the backend process, resuming the
 // recorded backend session.
 func (c *conv) startProcess() error {
-	err := c.startProcessOnce()
+	return c.startProcessWithRecovery(nil)
+}
+
+func (c *conv) startProcessWithRecovery(start *pendingRestartAdmission) error {
+	err := c.startProcessAttempt(start)
 	if err == nil {
 		return nil
 	}
@@ -89,16 +102,33 @@ func (c *conv) startProcess() error {
 	if recoveryErr != nil {
 		return recoveryErr
 	}
-	return c.startProcessOnce()
+	return c.startProcessAttempt(start)
 }
 
 func (c *conv) startProcessOnce() error {
-	c.rearmGrantLaunch()
-	if err := c.applyGrantLaunch(); err != nil {
-		return err
+	return c.startProcessAttempt(nil)
+}
+
+func (c *conv) startProcessAttempt(start *pendingRestartAdmission) error {
+	// A non-durable start after BeginShutdown would only be cancelled: the
+	// input it serves resumes on the next daemon. Durable admission stays
+	// with admitDurableTransition below.
+	if c.r.stopping.Load() && !c.r.durableProcess(c.rec.Backend) {
+		return errRunnerStopping
+	}
+	if c.silent == nil {
+		c.rearmGrantLaunch()
+		if err := c.applyGrantLaunch(); err != nil {
+			return err
+		}
 	}
 	if c.hidden {
 		return conflict("the session is archived; unhide it before starting")
+	}
+	if start == nil && c.rec.SessionID != "" && c.r.strictSlotAdmission(c.rec.Backend) {
+		if pending := c.pendingAccountSlot(); pending != "" {
+			return c.beginPendingRestart(c.record(), pending)
+		}
 	}
 	// A new process may hold a context that never saw the Brain's last live
 	// context: its next turn carries the full snapshot.
@@ -159,6 +189,9 @@ func (c *conv) startProcessOnce() error {
 		rec.SessionID = session
 		rec.NativeDiscardedAt = ""
 	}
+	if start != nil {
+		return c.startPendingRestart(rec, rp, start)
+	}
 	if !c.r.durableProcess(rec.Backend) {
 		if handled, err := c.applyPendingAccountSlotOnStart(rec, rp); handled || err != nil {
 			return err
@@ -170,7 +203,42 @@ func (c *conv) startProcessOnce() error {
 	return c.startWorker(rec, rp.Definition, false)
 }
 
+func (c *conv) startOnSlot(rec Record, def Profile, admitted slotAdmission) error {
+	if rec.Lead {
+		return c.startLeadOnSlot(rec, def, false, admitted)
+	}
+	return c.startWorkerOnSlot(rec, def, false, admitted)
+}
+
+// rollbackHolderStart revokes the saved credentials of a failed fresh start.
+// If Close could not confirm the stop, keep the early binding so retireHolder
+// must end that child before the session can start again.
+func (c *conv) rollbackHolderStart(h *holderChild) {
+	pending := h.stopError() != nil
+	c.update(func(rec *Record) {
+		rec.Capability = ""
+		rec.forgetMCP()
+		if pending {
+			return
+		}
+		rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0
+		if !rec.Lead {
+			rec.HandedOffAt = ""
+			rec.ExecCutoverHolder = ""
+			rec.NativeReadsRemovedHolder = ""
+		}
+	})
+}
+
 func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
+	return c.startWorkerOnSlot(rec, def, attach, slotAdmission{})
+}
+
+func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted slotAdmission) error {
+	slotDir, err := c.r.launchSlotConfigDir(rec, attach, admitted)
+	if err != nil {
+		return err
+	}
 	c.setStatus(func() { c.launchedNativeAuto, c.reattachedNativeAuto = false, false })
 	installed := false
 	defer func() {
@@ -218,7 +286,15 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		c.loadModelWait()
 	}
 	level, source := PermissionLevel(""), ""
-	if rec.WebResearchOnly {
+	if c.silent != nil {
+		if attach || !c.r.routerExploreOwns(c.id, rec.WSKey, c.silent.leadID) {
+			return errClosed
+		}
+		level, source = PermissionReadOnly, "router"
+		if err := c.r.admitWorkerLevel(rec.Parent, level, false); err != nil {
+			return err
+		}
+	} else if rec.WebResearchOnly {
 		level, source = PermissionReadOnly, "web-research"
 		if !attach {
 			if err := c.r.admitWorkerLevel(rec.Parent, level, true); err != nil {
@@ -265,16 +341,24 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		hash := readInstalledCatalogHash(c.dir)
 		c.setStatus(func() { c.installedCatalogHash = hash })
 	}
-	if !attach {
+	if !attach && c.silent == nil {
 		if err := c.r.ensureWorkerKey(rec); err != nil {
 			return fmt.Errorf("ws session key: %w", err)
 		}
 	}
 	def = playbookProfile(def, c.systemPrompt)
+	if c.silent != nil {
+		// Replace every inherited tool, plugin, server and instruction.
+		tools := routerExploreTools
+		if c.silent.board != nil {
+			tools = BoardSidecarWSTools
+		}
+		def = Profile{Backend: rec.Backend, WSTools: slices.Clone(tools)}
+	}
 	c.workerAllowedTools = append([]string(nil), def.WSTools...)
 	c.workerForwards = mayHoldToken(rec, def)
 	strategy := ApprovalStrategyManual
-	if !attach {
+	if !attach && c.silent == nil {
 		strategy = c.r.derivedChildApprovalStrategy(rec, def, level)
 	}
 	var injectedBytes int
@@ -292,7 +376,7 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		Provider:         rec.Provider,
 		Effort:           rec.Effort,
 		AccountSlotID:    c.r.resolveAccountSlotID(rec.Backend, rec.AccountSlotID),
-		AccountConfigDir: c.r.resolveAccountSlotConfigDir(rec.Backend, rec.AccountSlotID),
+		AccountConfigDir: slotDir,
 		SessionID:        rec.SessionID,
 		SessionFile:      rec.SessionFile,
 		Cwd:              rec.Cwd,
@@ -308,6 +392,11 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		// An agent.spawn child delegates through agent.spawn only.
 		RemoveSubagents: RemovesSubagents(rec),
 	}
+	if c.silent != nil {
+		spec.silentReport = true
+		spec.RemoveSubagents = true
+		spec.CapabilityGrants = nil
+	}
 	if rec.WebResearchOnly {
 		spec.Root, spec.Cwd = rec.Cwd, rec.Cwd
 	}
@@ -322,9 +411,15 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 	if attach {
 		// Harness-initiated wakeups also set TurnOpen. Only a runner send
 		// saves the start time alongside it.
-		if rec.TurnStartedAt != 0 && (rec.TurnOpen || c.r.internalPrompt(rec)) {
+		if rec.TurnStartedAt != 0 && (rec.TurnOpen || c.r.internalPrompt(rec)) && (!c.frozenCut() || c.compactCommand) {
 			startSeq := rec.TurnStartSeq
+			// The task stays open across a recovered cut, but ACP awaits
+			// the command. Its prompt starts after the task's cancellation.
+			if pc := rec.PendingCompaction; rec.TurnOpen && pc != nil && pc.Stage == compactStageRunning {
+				startSeq = max(startSeq, pc.AfterSeq)
+			}
 			spec.reattachedPromptAfter = &startSeq
+			spec.reattachedPiCut = c.queuedPiCut()
 		}
 		for _, steer := range rec.Steered {
 			spec.RecoveredSteers = append(spec.RecoveredSteers, steer.Text)
@@ -369,18 +464,29 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 				rec.Capability = token
 			}
 		}
-		cmd.Env = env
+		if c.silent != nil {
+			// Only the daemon's HTTP hello carries the private key. Keep the
+			// backend's MCP descriptor free of credentials and stdio fallback.
+			cmd = MCPCommand{Env: map[string]string{
+				EnvAllowedTools: env[EnvAllowedTools], EnvPermissionLevel: string(level), EnvNoDashboard: "1",
+			}}
+		} else {
+			cmd.Env = env
+		}
 		spec.WSMCP = &cmd
-		if durable || c.r.opts.Backends[rec.Backend].WorkerHTTPMCP {
+		if durable || c.silent != nil || c.r.opts.Backends[rec.Backend].WorkerHTTPMCP {
 			// Only an external process persists the HTTP tuple with its holder.
 			spec.MCPSession = c.r.attachMCP(rec.ReplyID, "", env, rec.workDir(), 0, rec.Backend)
 		}
+	}
+	if c.silent != nil && spec.MCPSession == nil {
+		return errors.New("routing requires an authenticated MCP session")
 	}
 	if durable && !spec.WebResearchOnly && spec.MCPSession == nil {
 		c.r.revokeToken(rec.ReplyID)
 		return errors.New("a durable process requires an authenticated MCP session")
 	}
-	if !durable && c.r.opts.Holders != nil {
+	if !durable && c.r.opts.Holders != nil && c.silent == nil {
 		session := holderSession{Kind: holderKindAgentWorker, Backend: rec.Backend, ReplyID: rec.ReplyID, Cwd: rec.workDir(), Label: rec.Label, Capability: capabilityHash(rec.Capability)}
 		if rec.Parent != nil {
 			session.ParentReplyID = rec.Parent.ReplyID
@@ -396,11 +502,11 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		// do not register a bearer before checkReattach validates ownership.
 		spec.MCPSession = &MCPSession{Started: func(env []string, _ int) { c.workerMCPEnv = env }}
 	}
-	if !attach && spec.MCPSession != nil {
+	if !attach && spec.MCPSession != nil && c.silent == nil {
 		// Backends may publish Started during Start, before returning a process.
 		c.bindMCPFileWrites(spec.MCPSession, rec, level)
 	}
-	if boardExplorerPrompt(c.systemPrompt) && c.r.removesNativeToolsAtLaunch(rec.Backend) {
+	if c.silent != nil || boardExplorerPrompt(c.systemPrompt) && c.r.removesNativeToolsAtLaunch(rec.Backend) {
 		// Explorer isolation is per child and survives every fresh start/rejoin.
 		// Its narrowed ws allowlist grants no replacement shell or file tools.
 		spec.ExecCutover, spec.FSCutover = true, true
@@ -421,10 +527,12 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		c.decideExecCutover(rec, def, &spec, mcpEnv)
 		c.decideFSCutover(rec, def, &spec, level)
 	}
-	c.decideScratchWrites(rec, def, &spec, level)
+	if c.silent == nil {
+		c.decideScratchWrites(rec, def, &spec, level)
+	}
 	oldHarnessRecord := rec
 	var harnessParts HarnessInstructionParts
-	harnessSetup := !attach && c.r.opts.HarnessInstructions != nil && harnessInstructionsEligible(rec)
+	harnessSetup := c.silent == nil && !attach && c.r.opts.HarnessInstructions != nil && harnessInstructionsEligible(rec)
 	if harnessSetup {
 		harnessParts = c.r.resolveHarnessInstructions(rec)
 	}
@@ -444,7 +552,7 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		c.mu.Lock()
 		c.installedCatalogHash = wscompact.ExtractToolCatalogHash(catalog)
 		c.mu.Unlock()
-		if rec.WebResearchOnly {
+		if rec.WebResearchOnly || c.silent != nil {
 			instructions, instrBytes, err = composeInstructionsWithBytes(c.dir, rec, def, level, c.systemPrompt, "", "", "", "")
 		} else {
 			instructions, instrBytes, err = composeInstructionsWithBytes(c.dir, rec, def, level, c.systemPrompt, c.workerNotes(rec), c.r.subagentSteer(rec), c.r.scratchGuidance(rec, level, spec.ScratchWrites), harnessParts.Text(), catalog)
@@ -456,7 +564,11 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		spec.Instructions, spec.instructionsBytes = instructions, instrBytes
 	}
 	nativeReadsRemoved := c.nativeReadsRemovedForStart(spec)
-	if !attach && spec.WSMCP != nil && c.r.opts.WorkerDirectTools != nil {
+	if c.silent != nil {
+		// The ordinary renderer requires a persistent key. The router's
+		// fixed tool profile is already direct.
+		spec.workerDirectTools = slices.Clone(def.WSTools)
+	} else if !attach && spec.WSMCP != nil && c.r.opts.WorkerDirectTools != nil {
 		var err error
 		exposure := WorkerToolExposure{Conversation: rec.ReplyID, NativeReadsRemoved: nativeReadsRemoved}
 		c.r.mu.Lock()
@@ -526,20 +638,17 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 	var startCredGen uint64
 	if !attach {
 		startCredGen = c.r.slotCredGen(rec.Backend, spec.AccountSlotID)
+		if spec.Holder != nil {
+			spec.Holder.shardEnabled = c.shardEnabled
+			spec.Holder.credGen = startCredGen
+		}
 	}
 	proc, err := c.startBackend(spec)
 	if err != nil {
 		c.clearWorkerRejoin()
 		c.r.revokeToken(rec.ReplyID)
 		if recorded {
-			// The process the record named early is gone: the backend closed
-			// it (ending its holder) when its start failed.
-			c.update(func(rec *Record) {
-				rec.HolderID, rec.HostPID, rec.HolderSeq, rec.HandedOffAt = "", 0, 0, ""
-				rec.ExecCutoverHolder = ""
-				rec.NativeReadsRemovedHolder = ""
-				rec.forgetMCP()
-			})
+			c.rollbackHolderStart(spec.Holder)
 		}
 		return err
 	}
@@ -559,7 +668,9 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 	}
 	c.events = proc.Events()
 	if durable && spec.MCPSession != nil {
-		c.bindDurableMCP(spec.MCPSession, rec, proc, level)
+		if c.silent == nil {
+			c.bindDurableMCP(spec.MCPSession, rec, proc, level)
+		}
 		// The daemon hosts the loop, so the daemon's own environment is the
 		// session's (PATH, HOME, ...). A nil env would give mcpHello only the
 		// WS_* entries, and the caller-env resolver refuses to fall back to

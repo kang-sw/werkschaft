@@ -39,7 +39,7 @@ func TestStudioClipWarningsResponses(t *testing.T) {
 		"steps[0]: unknown opcode \"future_move\"; step ignored",
 		"steps[1]: unknown option \"future_option\" for bone; ignored",
 	}}
-	s := hostedStudioServer(root, key, wsagent.BackendCodex, host)
+	s := hostedStudioServer(t, root, key, wsagent.BackendCodex, host)
 	for _, tool := range []string{"studio.unpack", "studio.inspect"} {
 		for _, format := range []string{"", "json"} {
 			t.Run(tool+"/"+format, func(t *testing.T) {

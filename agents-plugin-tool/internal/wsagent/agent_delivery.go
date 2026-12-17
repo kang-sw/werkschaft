@@ -19,20 +19,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
-func reportSummary(res TurnResult) string {
-	line, _, _ := strings.Cut(strings.TrimSpace(res.Message), "\n")
-	if runes := []rune(line); len(runes) > labelRunes {
-		line = string(runes[:labelRunes-1]) + "…"
-	}
-	if line == "" && res.Error != "" {
-		line = strings.Join(strings.Fields(res.Error), " ")
-	}
-	if line == "" {
-		return res.Status
-	}
-	return res.Status + ": " + line
-}
-
 // Delivery is one message for the delivery seam: its text and the sender's
 // reply-id, told when the wake it asks is refused ("" tells no one).
 // SystemNotice marks a daemon notice (a capability grant change): it is
@@ -55,45 +41,14 @@ type pendingDelivery struct {
 // is refused now, the message still queues, it stays asleep, and the
 // sender gets one notice (Options.WakeRefused).
 func (r *Runner) Deliver(id string, d Delivery) (State, error) {
+	if d.From != "" && r.IsRouterExplore(d.From) {
+		return State{}, errClosed
+	}
 	target, err := r.open(id)
 	if err != nil {
 		return State{}, err
 	}
-	var refusal error
-	var dead *admissionRefusal
-	checkout := ""
-	if c := target; c != nil {
-		c.mu.Lock()
-		asleep := c.proc == nil && !c.turn
-		rec := c.rec
-		// A running process is checked from memory: its checkouts were
-		// settled when it was loaded, and a release's notice updates them.
-		// A sleeping one is about to start, a cold path, so its markers are
-		// read: a release whose notice never reached this daemon still
-		// refuses the wake and tells the sender.
-		if asleep {
-			checkout = c.releasedOnDiskLocked()
-		} else {
-			checkout = c.releasedLocked()
-		}
-		c.mu.Unlock()
-		dead = r.deadBindingRefusal(rec, checkout)
-		switch {
-		case checkout != "":
-			// Its checkout was released after it was bound: no launch, wake
-			// or resume there, live process or not.
-			refusal = checkoutReleasedRefusal(checkout)
-		case asleep:
-			// Ahead of the profile: its edits never mask a cross-harness refusal.
-			if refusal = r.admitWorkerRecord(rec); refusal == nil {
-				if rp, resolveErr := r.resolve(rec.Profile, rec.Root); resolveErr != nil {
-					refusal = resolveErr
-				} else {
-					_, _, refusal = r.childAdmission(rec, rp.Definition)
-				}
-			}
-		}
-	}
+	checkout, dead, refusal := r.deliveryAdmission(target)
 	sender := d.From
 	if refusal != nil {
 		// The notice below owns this send, even if close wins immediately
@@ -114,6 +69,45 @@ func (r *Runner) Deliver(id string, d Delivery) (State, error) {
 	return st, nil
 }
 
+// deliveryAdmission checks a wake before enqueue. Ordinary mail queues on
+// refusal. An owned follow-up must instead fail without leaving input behind.
+func (r *Runner) deliveryAdmission(c *conv) (string, *admissionRefusal, error) {
+	var refusal error
+	var dead *admissionRefusal
+	checkout := ""
+	c.mu.Lock()
+	asleep := c.proc == nil && !c.turn
+	rec := c.rec
+	// A running process is checked from memory: its checkouts were
+	// settled when it was loaded, and a release's notice updates them.
+	// A sleeping one is about to start, a cold path, so its markers are
+	// read: a release whose notice never reached this daemon still
+	// refuses the wake and tells the sender.
+	if asleep {
+		checkout = c.releasedOnDiskLocked()
+	} else {
+		checkout = c.releasedLocked()
+	}
+	c.mu.Unlock()
+	dead = r.deadBindingRefusal(rec, checkout)
+	switch {
+	case checkout != "":
+		// Its checkout was released after it was bound: no launch, wake
+		// or resume there, live process or not.
+		refusal = checkoutReleasedRefusal(checkout)
+	case asleep:
+		// Ahead of the profile: its edits never mask a cross-harness refusal.
+		if refusal = r.admitWorkerRecord(rec); refusal == nil {
+			if rp, resolveErr := r.resolve(rec.Profile, rec.Root); resolveErr != nil {
+				refusal = resolveErr
+			} else {
+				_, _, refusal = r.childAdmission(rec, rp.Definition)
+			}
+		}
+	}
+	return checkout, dead, refusal
+}
+
 // mailRelation is how sender, a reply-id, relates to rec through the
 // Runner spawn lineage (Record.Parent): "parent" for rec's parent, "child"
 // for a conversation rec spawned, else "peer"; "" for no sender (system
@@ -126,6 +120,12 @@ func (r *Runner) mailRelation(rec Record, sender string) string {
 		return ""
 	case rec.Parent != nil && rec.Parent.ReplyID == sender:
 		return "parent"
+	}
+	r.mu.Lock()
+	child := r.childrenIndex[safeStopParent(rec.ReplyID, rec.Lead)][sender]
+	r.mu.Unlock()
+	if child {
+		return "child"
 	}
 	if s, ok := r.memoryRecordOf(sender); ok && s.Parent != nil && s.Parent.ReplyID == rec.ReplyID {
 		return "child"
@@ -205,23 +205,38 @@ func (c *conv) expireIfDue() {
 	c.mu.Lock()
 	c.expiring = true
 	c.mu.Unlock()
-	c.r.expireLater(rec.ReplyID)
+	c.r.expireLaterFrom(c, rec.ReplyID)
 }
 
 // expireLater deletes waiting child id and its descendants, deepest first,
 // off the caller's goroutine, unless a descendant is awake or id woke
 // meanwhile.
 func (r *Runner) expireLater(id string) {
+	r.expireLaterFrom(nil, id)
+}
+
+// expireLaterFrom is expireLater for a conv's own heartbeat (expireIfDue):
+// owner is the conv that set its expiring flag and runs this on its own
+// loop. An early abort clears owner.expiring so a later heartbeat can retry;
+// nil owner (the parked sweep) clears nothing.
+func (r *Runner) expireLaterFrom(owner *conv, id string) {
 	r.mu.Lock()
 	if r.closing {
 		r.mu.Unlock()
+		if owner != nil {
+			// Already on owner's loop: owner.do would block forever on the
+			// unbuffered reqs channel, so clear the flag directly.
+			owner.mu.Lock()
+			owner.expiring = false
+			owner.mu.Unlock()
+		}
 		return
 	}
 	r.wg.Add(1)
 	r.mu.Unlock()
 	go func() {
 		defer r.wg.Done()
-		r.expireChecked(id, true)
+		r.expireCheckedFrom(owner, id, true)
 	}()
 }
 
@@ -231,8 +246,22 @@ func (r *Runner) expire(id string) bool {
 }
 
 func (r *Runner) expireChecked(id string, checkAge bool) bool {
+	return r.expireCheckedFrom(nil, id, checkAge)
+}
+
+// expireCheckedFrom runs off owner's loop (expireLaterFrom's goroutine); a
+// non-nil owner whose id is no longer known gets its expiring flag cleared
+// through owner.do, a no-op once owner's loop has ended.
+func (r *Runner) expireCheckedFrom(owner *conv, id string, checkAge bool) bool {
 	c := r.convKnown(id) // rehydrates a parked child: its own loop closes it
 	if c == nil {
+		if owner != nil {
+			owner.do(func() {
+				owner.mu.Lock()
+				owner.expiring = false
+				owner.mu.Unlock()
+			})
+		}
 		return false
 	}
 	c.mu.Lock()
@@ -271,19 +300,27 @@ func (r *Runner) expireChecked(id string, checkAge bool) bool {
 var errExpiryAborted = errors.New("expiry aborted: conversation active")
 
 type expiryIncarnation struct {
-	conv       *conv
-	parked     bool
-	gen        uint64
-	sends      uint64
-	pageInputs uint64
-	lastTurnID string
+	conv         *conv
+	parked       bool
+	gen          uint64
+	sends        uint64
+	pageInputs   uint64
+	settledN     uint64
+	lastTurnMark uint64
 }
 
-func lastTurnID(rec Record) string {
+func lastTurnMark(rec Record) uint64 {
 	if rec.LastTurn == nil {
-		return ""
+		return 0
 	}
-	return rec.LastTurn.ID
+	return rec.LastTurn.Mark
+}
+
+func parkedSettledN(rec Record) uint64 {
+	if rec.LastTurn != nil {
+		return 1
+	}
+	return 0
 }
 
 // hasFreshDiskHeldLocked checks c.inbox on disk for any readable non-interrupt
@@ -325,7 +362,7 @@ func (c *conv) expiryPermittedLocked(isRoot bool, snap expiryIncarnation, checkA
 	if !c.wakeRefused && (c.held > 0 || c.hasFreshDiskHeldLocked()) {
 		return false
 	}
-	if c.sends != snap.sends || c.pageInputs != snap.pageInputs || lastTurnID(c.rec) != snap.lastTurnID {
+	if c.sends != snap.sends || c.pageInputs != snap.pageInputs || c.settled.n != snap.settledN || lastTurnMark(c.rec) != snap.lastTurnMark {
 		return false
 	}
 	if isRoot {
@@ -414,7 +451,8 @@ func (r *Runner) planExpiry(id string, checkAge bool) (expiryPlan, bool) {
 	at := lastActive(rootConv.rec)
 	rootSends := rootConv.sends
 	rootPageInputs := rootConv.pageInputs
-	rootLastTurn := lastTurnID(rootConv.rec)
+	rootSettledN := rootConv.settled.n
+	rootLastTurnMark := lastTurnMark(rootConv.rec)
 	waiting := rootConv.childWaitingLocked() &&
 		(rootConv.wakeRefused || rootConv.held == 0) &&
 		len(rootConv.inboxC) == 0 && !rootConv.mailWaitingLocked() &&
@@ -424,9 +462,10 @@ func (r *Runner) planExpiry(id string, checkAge bool) (expiryPlan, bool) {
 		return expiryPlan{}, false
 	}
 	type liveMark struct {
-		sends      uint64
-		pageInputs uint64
-		lastTurnID string
+		sends        uint64
+		pageInputs   uint64
+		settledN     uint64
+		lastTurnMark uint64
 	}
 	liveMarks := map[string]liveMark{}
 	descendants, ok := expiryDescendants(root, func(parent ParentRef) iter.Seq[string] {
@@ -439,7 +478,12 @@ func (r *Runner) planExpiry(id string, checkAge bool) (expiryPlan, bool) {
 		if node.conv != nil {
 			node.conv.mu.Lock()
 			defer node.conv.mu.Unlock()
-			liveMarks[cid] = liveMark{sends: node.conv.sends, pageInputs: node.conv.pageInputs, lastTurnID: lastTurnID(node.conv.rec)}
+			liveMarks[cid] = liveMark{
+				sends:        node.conv.sends,
+				pageInputs:   node.conv.pageInputs,
+				settledN:     node.conv.settled.n,
+				lastTurnMark: lastTurnMark(node.conv.rec),
+			}
 			quiet := !node.conv.parkedOut && !node.conv.awakeLocked() &&
 				(node.conv.wakeRefused || node.conv.held == 0) &&
 				len(node.conv.inboxC) == 0 && !node.conv.mailWaitingLocked()
@@ -463,14 +507,34 @@ func (r *Runner) planExpiry(id string, checkAge bool) (expiryPlan, bool) {
 	}
 	order := append(descendants, id)
 	inc := make(map[string]expiryIncarnation, len(order))
-	inc[id] = expiryIncarnation{conv: rootConv, gen: rootGen, sends: rootSends, pageInputs: rootPageInputs, lastTurnID: rootLastTurn}
+	inc[id] = expiryIncarnation{
+		conv:         rootConv,
+		gen:          rootGen,
+		sends:        rootSends,
+		pageInputs:   rootPageInputs,
+		settledN:     rootSettledN,
+		lastTurnMark: rootLastTurnMark,
+	}
 	for _, cid := range descendants {
 		n := nodes[cid]
 		if n.conv != nil {
 			m := liveMarks[cid]
-			inc[cid] = expiryIncarnation{conv: n.conv, gen: n.gen, sends: m.sends, pageInputs: m.pageInputs, lastTurnID: m.lastTurnID}
+			inc[cid] = expiryIncarnation{
+				conv:         n.conv,
+				gen:          n.gen,
+				sends:        m.sends,
+				pageInputs:   m.pageInputs,
+				settledN:     m.settledN,
+				lastTurnMark: m.lastTurnMark,
+			}
 		} else {
-			inc[cid] = expiryIncarnation{parked: n.parked, gen: n.gen, sends: n.closed.Sends, lastTurnID: lastTurnID(n.closed)}
+			inc[cid] = expiryIncarnation{
+				parked:       n.parked,
+				gen:          n.gen,
+				sends:        n.closed.Sends,
+				settledN:     parkedSettledN(n.closed),
+				lastTurnMark: lastTurnMark(n.closed),
+			}
 		}
 	}
 	return expiryPlan{
@@ -582,7 +646,7 @@ func (r *Runner) admitsExpiryTreeOnce(plan expiryPlan, remaining []string, insta
 		if !c.wakeRefused && c.held > 0 {
 			return nil, nil, false, false, false
 		}
-		if c.sends != snap.sends || c.pageInputs != snap.pageInputs || lastTurnID(c.rec) != snap.lastTurnID {
+		if c.sends != snap.sends || c.pageInputs != snap.pageInputs || c.settled.n != snap.settledN || lastTurnMark(c.rec) != snap.lastTurnMark {
 			return nil, nil, false, false, false
 		}
 		if nid == plan.root {
@@ -813,84 +877,146 @@ func (r *Runner) deleteSessionRecord(rec Record) bool {
 }
 
 // expiredAtStart picks the open spawned children a daemon start retires
-// instead of serving, deepest first: each quiet (no turn open or held, no
-// input) past its expiry whose descendants are all quiet, with those
-// descendants. An open descendant beyond a closed bridge blocks the cascade
-// and is evaluated separately against its own expiry. A child whose input
-// waits on a refused wake is not quiet here; its loop's heartbeat retires it
-// once its start is refused again.
+// instead of serving, deepest first: each quiet (no turn open, no pending
+// input, mail, or steer) past its expiry whose descendants are all quiet,
+// with those descendants. An open descendant beyond a closed bridge blocks
+// the cascade and is evaluated separately against its own expiry. A child
+// whose input waits on a refused wake is not quiet here; its loop's
+// heartbeat retires it once its start is refused again.
 func (r *Runner) expiredAtStart(open []Record, dead map[string]*admissionRefusal) []string {
-	now := r.opts.Now()
-	expiry := r.childWaitingExpiry()
-	byID := map[string]Record{}
-	kids := map[ParentRef][]string{}
-	var closed []Record
-	closedIDs := map[string]bool{}
-	add := func(rec Record) {
-		byID[rec.ReplyID] = rec
-		if rec.Parent != nil {
-			kids[*rec.Parent] = append(kids[*rec.Parent], rec.ReplyID)
+	return r.expiredAtStartProtected(open, dead, nil)
+}
+
+// The first len(open) nodes index open directly. Append only closed bridges
+// reached from an open record, so unrelated history costs no startup work.
+type startupExpiryNode struct {
+	parent       int
+	children     []int
+	blocked, due bool
+	expiryRoot   int // nearest independently expired ancestor, including self
+}
+
+func (r *Runner) startupExpiryTree(open []Record) ([]startupExpiryNode, map[ParentRef]int) {
+	nodes := make([]startupExpiryNode, len(open))
+	byRef := make(map[ParentRef]int, len(open))
+	for i := range open {
+		nodes[i].parent = -1
+		byRef[safeStopParent(open[i].ReplyID, open[i].Lead)] = i
+	}
+
+	r.mu.Lock()
+	for i := range open {
+		child := i
+		for ref := open[i].Parent; ref != nil; {
+			if parent, ok := byRef[*ref]; ok {
+				nodes[child].parent = parent
+				break
+			}
+			summary, ok := r.closedIndex[ref.ReplyID]
+			if !ok || *ref != safeStopParent(ref.ReplyID, summary.state.Lead) {
+				break
+			}
+			// Index before following the next link, including on cycles.
+			parent := len(nodes)
+			byRef[*ref] = parent
+			nodes[child].parent = parent
+			nodes = append(nodes, startupExpiryNode{parent: -1})
+			child, ref = parent, summary.state.Parent
 		}
 	}
-	for _, rec := range open {
-		add(rec)
-	}
-	r.mu.Lock()
-	for id, summary := range r.closedIndex {
-		rec := summary.record()
-		closedIDs[id] = true
-		closed = append(closed, rec)
-		add(rec)
-	}
 	r.mu.Unlock()
-	children := func(parent ParentRef) iter.Seq[string] { return slices.Values(kids[parent]) }
-	quiet := func(rec Record) bool {
+
+	for i := range nodes {
+		if parent := nodes[i].parent; parent >= 0 {
+			nodes[parent].children = append(nodes[parent].children, i)
+		}
+	}
+	return nodes, byRef
+}
+
+func (r *Runner) expiredAtStartProtected(open []Record, dead map[string]*admissionRefusal, protected map[string]bool) []string {
+	now := r.opts.Now()
+	expiry := r.childWaitingExpiry()
+	nodes, byRef := r.startupExpiryTree(open)
+	quiet := func(rec *Record) bool {
 		mark := rec.Voided
 		if rec.LastTurn != nil {
 			mark = max(mark, rec.LastTurn.Mark)
 		}
-		return dead[rec.ReplyID] == nil && !rec.Lead && rec.Parent != nil && rec.HolderID == "" && !rec.TurnOpen && rec.HeldTurn == nil &&
-			rec.Sends <= mark && len(rec.Queued)+len(rec.Mail)+len(rec.Reports)+len(rec.Steered)+len(rec.PendingReports) == 0
+		return !protected[rec.ReplyID] && rec.BoardSidecarRequest == "" &&
+			(rec.PendingCompaction == nil || !rec.PendingCompaction.Resume) &&
+			rec.DurableTurn == nil && len(rec.DurableSteers)+len(rec.DurableInboxClaims) == 0 &&
+			!hasLegacyChildMailKeys(rec.unknown) && dead[rec.ReplyID] == nil && !rec.Lead && rec.Parent != nil && rec.HolderID == "" && !rec.TurnOpen &&
+			rec.Sends <= mark && len(rec.Queued)+len(rec.Mail)+len(rec.Reports)+len(rec.Steered) == 0
 	}
-	lookup := func(id string) expiryNode {
-		rec := byID[id]
-		return expiryNode{parent: safeStopParent(id, rec.Lead), closed: closedIDs[id], quiet: quiet(rec)}
-	}
-	seen := map[string]bool{}
-	var out []string
-	var visit func(id string)
-	visit = func(id string) {
-		seen[id] = true
-		rec := byID[id]
-		parent := safeStopParent(id, rec.Lead)
-		if at := lastActive(rec); !closedIDs[id] && quiet(rec) && !at.IsZero() && now.Sub(at) >= expiry {
-			if desc, ok := expiryDescendants(parent, children, lookup); ok {
-				out = append(out, desc...)
-				out = append(out, id)
-				return
-			}
-		}
-		for k := range children(parent) {
-			if !seen[k] {
-				visit(k)
-			}
+	// Each link propagates protection at most once. Every closed node in
+	// this tree has an open descendant, so it always breaks a cascade.
+	protect := func(i int) {
+		for i >= 0 && !nodes[i].blocked {
+			nodes[i].blocked = true
+			i = nodes[i].parent
 		}
 	}
-	visitRoot := func(rec Record) {
-		if rec.Parent != nil {
-			if parent, ok := byID[rec.Parent.ReplyID]; ok && *rec.Parent == safeStopParent(parent.ReplyID, parent.Lead) {
-				return
-			}
+	for i := range nodes {
+		if i >= len(open) || !quiet(&open[i]) {
+			protect(i)
+		} else if at := lastActive(open[i]); !at.IsZero() && now.Sub(at) >= expiry {
+			nodes[i].due = true
 		}
-		visit(rec.ReplyID)
 	}
-	for _, rec := range open {
-		visitRoot(rec)
+
+	// Only rooted components are safe to expire. Remember which expiry
+	// lets each young child retire, even under another expired ancestor.
+	var candidates []string
+	var visit func(int, int)
+	visit = func(i, root int) {
+		n := &nodes[i]
+		if n.blocked {
+			root = -1
+		} else if n.due {
+			root = i
+		}
+		n.expiryRoot = root
+		for _, child := range n.children {
+			visit(child, root)
+		}
+		if root >= 0 {
+			candidates = append(candidates, open[i].ReplyID)
+		}
 	}
-	for _, rec := range closed {
-		visitRoot(rec)
+	for i := range nodes {
+		if nodes[i].parent < 0 {
+			visit(i, -1)
+		}
 	}
-	return out
+
+	peeker, ok := r.opts.Mail.(MailPeeker)
+	if !ok || len(candidates) == 0 {
+		return candidates
+	}
+	// Peek only the proposed retirements, outside the runner lock.
+	changed := false
+	for _, id := range candidates {
+		i := byRef[safeStopParent(id, false)]
+		rec := &open[i]
+		senders, err := peeker.PeekMailSenders(rec.Root, rec.WSKey)
+		if err != nil || len(senders) > 0 {
+			if protected != nil {
+				protected[id] = true
+			}
+			protect(i)
+			changed = true
+		}
+	}
+	if !changed {
+		return candidates
+	}
+	// When mail blocks an ancestor, young siblings lose its cascade.
+	// Independently expired branches still qualify with their young.
+	return slices.DeleteFunc(candidates, func(id string) bool {
+		i := byRef[safeStopParent(id, false)]
+		return nodes[nodes[i].expiryRoot].blocked
+	})
 }
 
 // agentTokenRequest is the token route's body for the agent.* ops.

@@ -18,6 +18,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 const captureLegacyMain = "dashboard-d1b5d06d15df02796eafd68b.js"
@@ -34,9 +35,10 @@ func TestCaptureRecoveryLegacyCancelExpiry(t *testing.T) {
 	if bundle == "" {
 		t.Skip("opt in with WS_CAMERA_LEGACY_BUNDLE containing the pinned 3de23e63b4 scripts")
 	}
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Fatal("explicit legacy acceptance requires browser mode and WS_PLAYWRIGHT_MODULE")
+	if testing.Short() {
+		t.Fatal("explicit legacy acceptance requires browser mode")
 	}
+	wstestutil.RequirePlaywright(t)
 	for name, hash := range map[string]string{captureLegacyMain: captureLegacyMainSHA, captureLegacyFrame: captureLegacyFrameSHA} {
 		body, err := os.ReadFile(filepath.Join(bundle, name))
 		if err != nil {

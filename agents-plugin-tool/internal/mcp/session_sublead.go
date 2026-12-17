@@ -89,6 +89,8 @@ func (s *sessionStore) readPlaybookColumnMarker(column, key string) (string, boo
 
 // subleadBoard is a marked sub-lead admitted to its top-level lead's board.
 type subleadBoard struct {
+	// sidecar selects request-bound executor access, distinct from status.
+	sidecar bool
 	// explorer selects non-touching reads and never grants sub-lead writes.
 	explorer bool
 	// callerKey retains source-read authority when dispatch targets the owner's board.

@@ -43,6 +43,12 @@ type railHover struct {
 	Children, Execs                 int
 	OwnExecJobs, DescendantExecJobs int
 	OwnUserExecJobs                 int
+	// OwnCronJobs, OwnCronRecurring, and OwnCronOnce count this session's
+	// active scheduled prompts (total, recurring crons, unsettled one-shots)
+	// from RAM, independent of adapter staleness.
+	OwnCronJobs      int
+	OwnCronRecurring int
+	OwnCronOnce      int
 	// OpenAsks is the board's held-excluded open policy/check count.
 	OpenAsks int
 	// UserMsg and AgentMsg are the last user message and the last agent

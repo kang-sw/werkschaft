@@ -266,13 +266,22 @@ func TestRestoredMailTitleParity(t *testing.T) {
 			t.Fatal("malformed note skipped")
 		}
 	}
+}
+
+func TestRestoredMailPairingRelations(t *testing.T) {
+	const body = "[relation: child]\nbody\n"
 	for _, relation := range []string{"parent", "child", "peer", "remote", "remote-owner", "remote-room"} {
-		items := restorePair("body\n")
-		items[1].Text = restoreEnvelope("id:peer", "[relation: "+relation+"]\nbody\n", restoreMailAt.Add(time.Nanosecond))
+		items := restorePair(body)
+		items[1].Text = restoreEnvelope("id:peer", "[relation: "+relation+"]\n"+body, restoreMailAt.Add(time.Nanosecond))
 		pairMailWakes(items)
-		if items[1].pairedMailID == "" {
-			t.Fatalf("relation %s not paired", relation)
+		if items[1].pairedMailID != "full-history-id" {
+			t.Fatalf("relation %s did not preserve the quoted header", relation)
 		}
+	}
+	items := restorePair("[relation: future]\nbody")
+	pairMailWakes(items)
+	if items[1].pairedMailID != "full-history-id" {
+		t.Fatal("unknown relation was not retained as body text")
 	}
 }
 

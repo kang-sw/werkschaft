@@ -19,6 +19,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsexec"
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
 )
@@ -157,8 +158,11 @@ type WorkerToolExposure struct {
 }
 
 type Options struct {
-	// SessionAddressContext reads current repository, branch and label from RAM.
-	// It must not call back into the runner or perform filesystem work.
+	// SessionAddressContext reads current repository, branch and label. It runs
+	// on every turn admission and steer, so it must not call back into the
+	// runner or spawn subprocesses, and any filesystem lookup must stay strictly
+	// bounded: at most a direct <admin>/HEAD read through a cached admin path,
+	// never full git metadata walks or fingerprinting.
 	SessionAddressContext func(replyID, root, label string) (repo, branch, liveLabel string)
 	// SquadContext reads the current worktree projection from RAM.
 	SquadContext func(replyID string) (wsdashboard.SquadView, bool)
@@ -341,19 +345,25 @@ type Options struct {
 	// answers at length in plain text earns a one-shot advisory. It must not
 	// perform I/O or open a board, and may be called from any conversation loop.
 	WhiteboardRevision func(root, key string) uint64
+	// ReserveWhiteboardSidecarChange excludes whiteboard.execute for one
+	// lead until release. The reservation must not hold a store lock.
+	ReserveWhiteboardSidecarChange func(key string) (release func(), err error)
+	// BoardRouter optionally shares the executor reservation with the page router.
+	BoardRouter BoardRouter
 	// QuotaContinuationJitter, when not nil, returns the jitter duration added
 	// past ResetsAt + buffer when scheduling a quota continuation (clamped to
 	// [0, max]). Nil uses bounded random jitter.
 	QuotaContinuationJitter func(max time.Duration) time.Duration
-	// Report, when not nil, receives each settled turn of a conversation
-	// with a parent (Runner.Spawn): a turn's end, a failed start, a process
-	// lost mid-turn, and, when the next daemon loads the record, a turn
-	// this daemon's exit cut off. Closing the conversation reports nothing.
-	// It runs on the conversation's loop and must not block on the runner.
-	Report func(TurnReport)
+	// ChildMail enqueues runtime mail at a parent's reply ID, attaching
+	// hold in the same transaction. A nil hold means ordinary delivery.
+	// The runner wakes the mailbox and flushes the parent after enqueue.
+	ChildMail func(recipient string, env wsmailbox.Envelope, hold *CollectionMailHold) error
+	// ChildMailStore supplies the production store for idempotent child mail.
+	// Nil falls back to ChildMail for injectable posters.
+	ChildMailStore func() wsmailbox.Store
 	// SupervisorAlert, when not nil, delivers the worker supervisor's alert
 	// about a spawned worker to its external lead parent (ParentLead): a
-	// daemon notice, not a turn report, so it never goes through Report. Nil
+	// daemon notice independent of turn completion. Nil
 	// drops such alerts to the log. A hosted conversation parent takes its
 	// alert through its own loop instead (supervisor.go).
 	SupervisorAlert func(parent ParentRef, text string)
@@ -364,6 +374,10 @@ type Options struct {
 	// from memory when the child holds no tracked lease: it runs on every
 	// reported turn.
 	WorktreeNudge func(wsKey, replyID string) string
+	// SessionMigration, when not nil, supplies the out-of-runner stores a
+	// session Clone/Move inspects and copies (session_migration.go). Nil
+	// disables migration.
+	SessionMigration SessionMigrationStores
 	// OnCompanionTurnEnd, when not nil, is called when a companion-role
 	// conversation's turn settles (normal turn end, start failure, or
 	// process-loss turn failure). Must not block on the runner.
@@ -411,6 +425,9 @@ type Options struct {
 	beforeExpiryCascade func(id string)
 	// beforeExpiryNodeClose pauses expiry right before closing node id (tests).
 	beforeExpiryNodeClose func(id string)
+	// parkRace runs outside conversation and runner locks at lookup and
+	// admission boundaries where a test can drive a parking transition.
+	parkRace func(point string, c *conv)
 	// beforeWorktreeIdleClose pauses after quiet validation, before atomic close (tests).
 	beforeWorktreeIdleClose func(id string)
 	// beforeOwnerCloseCascade pauses CloseConversation after mini teardown (tests).
@@ -463,9 +480,9 @@ type Options struct {
 	// AccountSlots is the daemon's in-memory per-harness account slot registry
 	// (D11). Nil uses the implicit default slot for every conversation.
 	AccountSlots *wscred.AccountSlotRegistry
-	// PiRuntime is the shared managed Pi standalone runtime manager bound to
-	// backends implementing piRuntimeBinder. Nil lets each backend construct a
-	// manager on demand.
+	// PiRuntime shares bundled SDK and host readiness across backends that
+	// implement piRuntimeBinder. The daemon supplies a system resolver.
+	// An unbound backend skips host discovery during availability checks.
 	PiRuntime *wspiruntime.Manager
 	// ExplicitHome mirrors DaemonOptions.Home for the D10 home resolver so an
 	// explicit home suppresses inherited CODEX_HOME / CLAUDE_CONFIG_DIR env.
@@ -483,22 +500,28 @@ type Options struct {
 	// startup c.do no-op returns and before Mail.Watch/unpark return (tests).
 	afterUnparkStartupReconcile func(id string)
 	removeRetiredPiArchive      func(string) error // archive removal fault in tests
-	// suppressReportDelivery simulates loss after settlement commits in tests.
-	suppressReportDelivery func(Record) bool
 }
 
 // Runner hosts the agent conversations of one dashboard daemon.
 type Runner struct {
+	userRouter atomic.Pointer[userRouter]
+
 	// Separate from mu so state readers can sample a slot under conv.mu.
 	// Never acquire a conversation lock while holding credMu.
 	credMu  sync.RWMutex
 	credGen map[[2]string]uint64 // harness, normalized slot ID
+
+	shardVersions shardVersionCache
+	shardProfiles shardProfiles
 
 	archiveHooksMu  sync.RWMutex
 	archivePromoter func(context.Context, string) (bool, error)
 	archiveLocator  func(string) []string
 	archiveAdoptMu  sync.Mutex
 	parkedWatchMu   sync.Mutex // serializes watch registration with synchronous archive detach
+
+	childMailScope string // immutable prefix derived from the runner directory
+	childMailRetry childMailCleanup
 
 	instance         string            // random per-runner launch identity, never a version
 	scratchRoots     map[string]string // immutable reply-id lineage; under mu
@@ -524,21 +547,29 @@ type Runner struct {
 	// until all conversations have drained.
 	// meta and metaSnap bind the shared daemon SQLite metadata store when
 	// cutover is active (SetMeta); the daemon owns closing meta.
-	meta               *wsmeta.Store
-	metaSnap           *wsmeta.Snapshot
-	recordBaseMu       sync.Mutex
-	recordBase         map[string][]byte // reply-id -> last persisted JSON in SQLite
-	perms              sync.Map          // reply-id -> *permissionSelection (when meta != nil)
-	hiredByReqMu       sync.Mutex
-	hiredByReq         map[string]string // request-id -> reply-id (when meta != nil)
-	durableRecords     *wsmeta.Store
-	durableRecordsErr  error
-	durableProjections sync.Map   // reply-id -> last published projection digest
-	deadClosureMu      sync.Mutex // serializes persistence of holder-backed dead closures
-	piPurgeMu          sync.Mutex
-	piPurgeStore       *wsmeta.Store
-	piPurges           map[string]string // reply ID -> worktree, loaded lazily under piPurgeMu
-	piPurgeLoadErr     error
+	meta         *wsmeta.Store
+	metaSnap     *wsmeta.Snapshot
+	recordBaseMu sync.Mutex
+	recordBase   map[string][]byte // reply-id -> last persisted JSON in SQLite
+	perms        sync.Map          // reply-id -> *permissionSelection (when meta != nil)
+	hiredByReqMu sync.Mutex
+	hiredByReq   map[string]string // request-id -> reply-id (when meta != nil)
+	// sessionRedirectCache is the bounded LRU of Move redirect answers for ids
+	// with no resident record and for retirements not yet on a record
+	// (lookupSessionRedirect). Writers (record/forget) serialize under
+	// sessionRedirectMu, never nested with mu or c.mu; the cache's own mutex
+	// is a leaf. sessionRedirectColdReads counts cold wsmeta lookups.
+	sessionRedirectMu        sync.Mutex
+	sessionRedirectCache     sessionRedirectCache
+	sessionRedirectColdReads atomic.Int64
+	durableRecords           *wsmeta.Store
+	durableRecordsErr        error
+	durableProjections       sync.Map   // reply-id -> last published projection digest
+	deadClosureMu            sync.Mutex // serializes persistence of holder-backed dead closures
+	piPurgeMu                sync.Mutex
+	piPurgeStore             *wsmeta.Store
+	piPurges                 map[string]string // reply ID -> worktree, loaded lazily under piPurgeMu
+	piPurgeLoadErr           error
 	// Full Quit refuses durable starts and input before draining transitions
 	// that already hold admission.
 	durableStopping    atomic.Bool
@@ -560,24 +591,26 @@ type Runner struct {
 	convs                map[string]*conv
 	closed               map[string]Record
 	grantStartupRecords  map[string]Record // mu; canonical roots for pre-publication grant validation
-	nativeDiscardStartup []Record          // mu; protects not-yet-loaded startup references
+	worktreeDiscardOnce  sync.Once
+	worktreeDiscardSlots chan struct{} // immutable after Once; deletion walks only
+	nativeDiscardStartup []Record      // mu; protects not-yet-loaded startup references
 	closedIndex          map[string]closedSummary
 	closedRev            uint64
 	childGCRev           uint64 // mu; liveness and spawn reservations complement edge-only descendantRev
 	closedCold           list.List
 	closedLRU            map[string]*list.Element
 	closedBasePrune      map[string]bool
-	childrenIndex        map[ParentRef]map[string]bool // mu; parent identity is immutable
-	childrenIndexed      bool                          // mu; lazy index initialized for direct-constructed runners
-	execPresentation     execPresentationState         // mu; independent of edge-only descendantRev
-	descendantRev        atomic.Uint64                 // bumped only under mu on childrenIndex edge add/remove
-	descendantCache      map[string][]string           // mu; cached DescendantIDs slices keyed by rootID, cleared on edge change
-	pendingSpawns        map[ParentRef]int             // mu; in-flight width-checked spawns until registered
+	residentChildren     map[ParentRef]map[string]*conv // mu; only children currently in convs
+	childrenIndex        map[ParentRef]map[string]bool  // mu; parent identity is immutable
+	childrenIndexed      bool                           // mu; lazy index initialized for direct-constructed runners
+	execPresentation     execPresentationState          // mu; independent of edge-only descendantRev
+	descendantRev        atomic.Uint64                  // bumped only under mu on childrenIndex edge add/remove
+	descendantCache      map[string][]string            // mu; cached DescendantIDs slices keyed by rootID, cleared on edge change
+	pendingSpawns        map[ParentRef]int              // mu; in-flight width-checked spawns until registered
 
 	collectionMu      sync.Mutex
 	collections       map[string]*spawnCollection
 	collectionMembers map[string]*collectionMember
-	collectionReports map[collectionReport]*spawnCollection
 	// liveOwners mirrors resident *conv entries and parked records
 	// (parkedOwnerSentinel) for lock-free OwnsLive lookups without r.mu or c.mu.
 	liveOwners sync.Map
@@ -585,7 +618,8 @@ type Runner struct {
 	// knows of, keyed by releaseKey: fed by worktree.release's notice and by
 	// every marker a cold check reads. It holds only releases found, never
 	// their absence, and only ever moves later (worktree_release.go). Under
-	// relMu, never held with mu.
+	// relMu, a leaf lock that may be taken under r.mu or c.mu and never
+	// takes either lock or performs file I/O.
 	relMu    sync.Mutex
 	releases map[string]time.Time
 	// expiry is childWaitingExpiry's value, read once (expiryOnce).
@@ -599,6 +633,13 @@ type Runner struct {
 	quit          chan struct{}
 	wg            sync.WaitGroup
 	once          sync.Once
+	// stopping is set by BeginShutdown and never cleared; it is stored before
+	// cancelStart runs, so a start the cancellation failed always observes it.
+	// startCtx bounds non-durable backend start handshakes only (startBackend);
+	// both are nil on literal-built test runners.
+	stopping    atomic.Bool
+	startCtx    context.Context
+	cancelStart context.CancelFunc
 	// summaryMu only guards the two maps below, briefly; it is never held
 	// across another lock or I/O (summaryLock, setSummaryOwner,
 	// summaryOwner). summaryLocks holds one mutex per reply-id, created
@@ -623,10 +664,17 @@ type Runner struct {
 	// channel per node while an expiry cascade is closing its tree, fencing
 	// concurrent spawns against publishing live children under an expiring
 	// ancestor. All under mu.
-	parked    map[string]bool
-	parkStop  map[string]func()
-	unparking map[string]chan struct{}
-	expiring  map[string]chan struct{}
+	// parkedMailFlush retains a transient debounce bypass under mu until resident
+	// registration consumes it or dropParkedLocked discards the parked incarnation.
+	// It is never persisted and survives an in-flight unpark.
+	parkedMailFlush map[string]bool
+	parked          map[string]bool
+	parkStop        map[string]func()
+	unparking       map[string]chan struct{}
+	expiring        map[string]chan struct{}
+	// migrating tracks source reply-ids with an active Clone/Move execution in
+	// flight (beginSessionMigration / endSessionMigration). Guarded by mu.
+	migrating map[string]struct{}
 	// slotEpoch/harnessSlotCursor/harnessSlotTarget record the latest
 	// QueueHarnessAccountSlot broadcast per harness combining durable registry
 	// revisions with a runner-wide monotonic in-memory epoch so parked children

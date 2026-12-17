@@ -218,6 +218,8 @@ func TestNativeFirstLeavesPlaybookRenderUnchanged(t *testing.T) {
 // PreferNativeSubagent; TestHarnessWordingGolden pins the Claude, Codex, and
 // Pi hosted leads' outputs byte-identical to the base.
 func TestNativeFirstOtherHarnessesUnchanged(t *testing.T) {
+	t.Parallel()
+
 	for backend, reg := range wsagent.BuiltinBackendRegistrations() {
 		if reg.PreferNativeSubagent != (backend == wsagent.BackendAgy) {
 			t.Errorf("%s PreferNativeSubagent = %v", backend, reg.PreferNativeSubagent)

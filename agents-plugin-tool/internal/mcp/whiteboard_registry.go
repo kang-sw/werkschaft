@@ -23,12 +23,16 @@ type WhiteboardStores struct {
 	dashboardDir   string
 	mu             sync.Mutex
 	slots          map[string]*whiteboardSlot
+	executions     map[string]*boardExecution // keyed by owner session, under mu
+	routerWorkers  map[string]*boardExecution // private keys, only while bound and unsealed
+	modeChanges    map[string]bool            // reservations only, never pending applies
 	agentRelations map[string]map[string]bool
 	agentBoards    map[string]map[string]whiteboardAgentDestination
 	closed         bool
 	once           sync.Once
 	err            error
 
+	search        boardSearchCache
 	idle          time.Duration
 	options       wswhiteboard.BoardDBOptions
 	changed       func(root, key string)
@@ -378,6 +382,7 @@ func (s *WhiteboardStores) Close() error {
 	s.once.Do(func() {
 		s.mu.Lock()
 		s.closed = true
+		s.search.close()
 		slots := s.slots
 		s.slots = nil
 		for _, slot := range slots {

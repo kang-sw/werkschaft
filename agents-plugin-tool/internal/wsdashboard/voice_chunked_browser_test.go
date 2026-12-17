@@ -11,6 +11,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestVoiceChunkedBrowser drives the real session page in Chromium: the
@@ -20,9 +21,10 @@ import (
 // Settings → Voice runs in TestVoiceSettingsBrowser, which needs the real
 // config backend.
 func TestVoiceChunkedBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium voice acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	if _, err := generatedAsset(voiceChunkerModule); err != nil {
 		if os.Getenv("WS_REQUIRE_FRONTEND_BUILD") == "1" {
 			t.Fatalf("%s missing: %v", voiceChunkerModule, err)

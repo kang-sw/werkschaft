@@ -13,9 +13,102 @@ function world() {
   vm.createContext(c);
   const source = fs.readFileSync(path.join(__dirname, '../assets/dashboard-stream.js'), 'utf8');
   vm.runInContext(source.slice(source.indexOf('  var pendingRegions ='), source.indexOf('  var lastBootId =')), c);
+  c.tlCount = c.tlShown = () => {};
+  const swap = fs.readFileSync(path.join(__dirname, '../assets/dashboard-session-swap.js'), 'utf8');
+  vm.runInContext(swap.slice(swap.indexOf('  function showRegions('), swap.indexOf('  // holdsDraft')), c);
   return { c, frames, applied, hashes, reset: () => resets.forEach(f => f()),
     task: () => frames.shift()?.(), queue: (name, hash) => c.queueRegionApply({ name, hash, html: hash }) };
 }
+for (const order of [['board', 'entries'], ['entries', 'board']]) {
+  test(`reveal ${order.join('/')} yields across frame turns despite repeated visibility delivery`, () => {
+    const w = world();
+    order.forEach(name => { w.c.hiddenRegions[name] = { hash: 'held', html: name }; });
+    w.c.showRegions();
+    // Visibility, companion relay and shown handlers can repeat in this same turn.
+    w.c.showRegions(); w.c.showRegions(); w.c.showRegions();
+    assert.deepEqual(w.applied, []);
+    assert.equal(w.frames.length, 1);
+    w.task();
+    assert.deepEqual(w.applied, [order[0] + ':held']);
+    assert.equal(w.frames.length, 1);
+    w.queue(order[1], 'live');
+    w.c.showRegions();
+    assert.deepEqual(w.applied, [order[0] + ':held']);
+    w.task();
+    assert.deepEqual(w.applied, [order[0] + ':held', order[1] + ':live']);
+    assert.equal(w.frames.length, 0);
+  });
+  test(`reveal ${order.join('/')} rehide and reset invalidate old frame callbacks`, () => {
+    const w = world();
+    order.forEach(name => { w.c.hiddenRegions[name] = { hash: 'old', html: name }; });
+    w.c.showRegions(); w.task();
+    w.c.hidden = true; w.c.pendingVisibility();
+    w.task();
+    assert.deepEqual(w.applied, [order[0] + ':old']);
+    assert.equal(w.c.hiddenRegions[order[1]].hash, 'old');
+    w.c.hidden = false; w.c.showRegions();
+    assert.deepEqual(w.applied, [order[0] + ':old', order[1] + ':old']);
+    w.queue('board', 'stale'); w.queue('entries', 'stale');
+    w.reset(); w.queue('board', 'new');
+    w.task();
+    assert.equal(w.applied.length, 2);
+    w.task();
+    assert.deepEqual(w.applied.slice(2), ['board:new']);
+  });
+}
+test('single reveal and explicit consumer barriers install synchronously without duplicate frames', () => {
+  const w = world();
+  w.c.hiddenRegions.board = { hash: 'one', html: 'one' };
+  w.c.showRegions();
+  assert.deepEqual(w.applied, ['board:one']);
+  assert.equal(w.frames.length, 0);
+  const source = fs.readFileSync(path.join(__dirname, '../assets/dashboard-stream.js'), 'utf8');
+  const at = source.indexOf('    function onRegion(ev)');
+  vm.runInContext(source.slice(at, source.indexOf('\n    }\n', at) + 6), w.c);
+  const connectAt = source.indexOf('  function connect(withoutBoard)');
+  vm.runInContext(source.slice(connectAt, source.indexOf('\n  }\n', connectAt) + 4), w.c);
+  Object.assign(w.c, { current: () => true, assetsSkewed: false, worktree: '', mode: 'live',
+    modeChanged: () => assert.equal(w.applied.at(-1), 'entries:mode'), syncBadge() {}, window: {} });
+  for (const barrier of ['mode', 'reconnect', 'DOM']) {
+    w.queue('board', barrier); w.queue('entries', barrier);
+    if (barrier === 'mode') w.c.onRegion({ name: 'mode', html: 'history', hash: 'mode' });
+    else if (barrier === 'reconnect') w.c.connect();
+    else w.c.flushRegionApplies();
+    assert.deepEqual(w.applied.slice(-2), ['board:' + barrier, 'entries:' + barrier]);
+    const count = w.applied.length;
+    while (w.frames.length) w.task();
+    assert.equal(w.applied.length, count);
+  }
+});
+test('skipped equal-hash and lazy applies release only their own title previews', () => {
+  const w = world(), counts = [];
+  Object.assign(w.c, {
+    TL_REGIONS: { board: 1, tree: 1, convlive: 1 },
+    tlHeld: { board: { count: 2 }, tree: { count: 3 }, convlive: { count: 5 } },
+    boardReturnTimer: 0, boardPending: {}, boardReturnApply() {},
+    streamInputResolve: (name, hash, html) => html, keyedInputDropNodes() {},
+    region: () => ({ getAttribute: () => 'same' }),
+    treeLazyDrop: () => true,
+    tlCount: () => counts.push(Object.values(w.c.tlHeld).reduce((sum, p) => sum + p.count, 0))
+  });
+  const source = fs.readFileSync(path.join(__dirname, '../assets/dashboard-board.js'), 'utf8');
+  const extract = name => {
+    const at = source.indexOf('  function ' + name + '(');
+    assert.ok(at >= 0);
+    return source.slice(at, source.indexOf('\n  }\n', at) + 4);
+  };
+  vm.runInContext(extract('prepareSwap') + '\n' + extract('applyRegions'), w.c);
+  w.queue('board', 'same'); w.queue('tree', 'lazy'); w.queue('convlive', 'same');
+  w.task();
+  assert.deepEqual(Object.keys(w.c.tlHeld), ['tree', 'convlive']);
+  assert.deepEqual(counts, [8]);
+  w.task();
+  assert.deepEqual(Object.keys(w.c.tlHeld), ['convlive']);
+  assert.deepEqual(counts, [8, 5]);
+  w.task();
+  assert.deepEqual(Object.keys(w.c.tlHeld), []);
+  assert.deepEqual(counts, [8, 5, 0]);
+});
 test('burst applies regions in arrival order, one per task, preserving pending hashes', () => {
   const w = world(); w.queue('entries', 'e1'); w.queue('tree', 't1'); w.queue('panels', 'p1');
   assert.deepEqual(w.applied, []); w.task(); assert.deepEqual(w.applied, ['entries:e1']);

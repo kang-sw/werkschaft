@@ -138,7 +138,8 @@ func TestDashboardBoardHoldFingerprintNoNudgeAndMemoInvalidation(t *testing.T) {
 }
 
 func TestDashboardBoardHoldsQueryVisibility(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	f.update(t, `<wb:topic name="alpha"><wb:log>log</wb:log><wb:panel recap="panel">payload</wb:panel><wb:add class="policy"><wb:title>Choose</wb:title><wb:option>a</wb:option></wb:add><wb:add class="check"><wb:title>Check</wb:title></wb:add></wb:topic>`)
 	var nudges atomic.Int32
 	f.s.sessions.boards.SetChanged(func(_, _ string) { nudges.Add(1) })

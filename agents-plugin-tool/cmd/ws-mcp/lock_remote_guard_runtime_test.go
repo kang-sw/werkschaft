@@ -24,12 +24,13 @@ import (
 
 func directGuardWorker(t *testing.T, guard remoteGuardDeps) *remoteWorkerProcess {
 	t.Helper()
+	setLockTestHomes(t)
 	a, b := net.Pipe()
 	nonce, err := wslockremote.NewNonce()
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, time.Minute))
+	ctx, cancel := wstestutil.WaitContext(t)
 	client := wslockremote.NewConn(a, a, nonce, wslockremote.ConnOptions{})
 	if err := client.Start(ctx); err != nil {
 		t.Fatal(err)
@@ -52,8 +53,8 @@ func directGuardWorker(t *testing.T, guard remoteGuardDeps) *remoteWorkerProcess
 		if code != 0 {
 			p.err = fmt.Errorf("worker exit %d: %s", code, &diagnostic)
 		}
-		close(p.done)
 		_ = b.Close()
+		close(p.done)
 	}()
 	t.Cleanup(func() { cancel(); _ = client.Close(); wstestutil.WaitSignal(t, "guard worker joined", p.done) })
 	p.control(t, wslockremote.ControlHello)
@@ -125,6 +126,7 @@ func TestRemoteGuardOverrideBypassesPreflight(t *testing.T) {
 }
 
 func TestRemoteGuardRunInFlightFencesImmediately(t *testing.T) {
+	setupSentinelHomeEndpoint(t)
 	clock := newControllerTimerClock(time.Unix(1000, 0))
 	var active atomic.Bool
 	lister := guardListerFunc(func() ([]string, error) {
@@ -199,7 +201,7 @@ func TestRemoteGuardOutcomeOutranksCancellation(t *testing.T) {
 	triggered <- "app.exe"
 	notified := false
 	opts := lockControllerOptions{Domain: "cbda489f-53f0-4c99-9948-e8058f5f1509", Lane: "lane", LockRoot: root, ProfileFile: filepath.Join(root, "missing"), Executable: self, Env: os.Environ(), Payload: []string{self, "remote-fixture", "hold", "0"}, Stdout: io.Discard, Stderr: &diagnostic}
-	code := runLockControllerCore(ctx, opts, nil, lockControllerHooks{
+	code := runLockControllerCore(ctx, isolatedLockOptions(t, opts), nil, lockControllerHooks{
 		StartGuard: func(context.Context, wslock.Domain) (<-chan string, func()) { return triggered, cancel },
 		OnGuardTerminated: func(proc string) {
 			if proc != "app.exe" {

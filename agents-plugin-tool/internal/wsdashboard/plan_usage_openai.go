@@ -27,6 +27,8 @@ type openAIUsageStore interface {
 // werkUsageView carries the additive Werk OpenAI usage projection on
 // /rail/usage (attached to unified "codex_openai" and separate "werk_openai").
 type werkUsageView struct {
+	// Only the server uses the client ID to associate token ledger rows.
+	clientID          string
 	Unified           bool                `json:"unified,omitempty"`
 	Mode              string              `json:"mode,omitempty"`
 	FallbackReason    string              `json:"fallbackReason,omitempty"`
@@ -84,23 +86,18 @@ func matchesCodexAndWerkOpenAI(codexLogin bool, codexMatchToken string, werkID w
 // accounts run strictly one wham/usage probe via Codex). Respects
 // background_consent, missing claim, plan pause, and 10m debounce.
 func (s *planUsageStore) refreshWerkOpenAI() {
+	s.refreshWerkOpenAIFor(s.projectedDetection())
+}
+
+func (s *planUsageStore) refreshWerkOpenAIFor(m usageDetectMemo) {
 	store := s.openAIStore()
 	if store == nil {
 		return
 	}
-	s.mu.Lock()
-	detectionPending := s.detectionRefreshPending
-	s.mu.Unlock()
-	if detectionPending {
-		// Forced refresh detection owns the next matching decision. The
-		// generation worker reruns this method after publishing its memo.
-		return
-	}
-	_, codexLogin, codexMatch := s.detectWithCodexMatch()
 	id := store.ActiveOpenAIUsageIdentity()
 
 	s.mu.Lock()
-	if s.closed {
+	if s.closed || s.detectionRefreshPending || m.generation != s.detectGeneration {
 		s.mu.Unlock()
 		return
 	}
@@ -114,7 +111,7 @@ func (s *planUsageStore) refreshWerkOpenAI() {
 		s.werkOpenAIClientID = id.ClientID
 	}
 	// Unified Codex/OpenAI cards reuse the single Codex wham/usage probe (1812).
-	if matchesCodexAndWerkOpenAI(codexLogin, codexMatch, id) {
+	if matchesCodexAndWerkOpenAI(m.codex, m.codexMatchToken, id) {
 		s.mu.Unlock()
 		return
 	}
@@ -168,7 +165,7 @@ func (s *planUsageStore) refreshWerkOpenAI() {
 // Retained name check: display label for the unified /rail/usage card
 // (TestPlanUsageCodexOpenAIExactWorkspaceMatchUnifiesAndDeduplicatesProbe).
 func (s *planUsageStore) unifiedCodexOpenAIEntryLocked(now int64, id wscred.OpenAIUsageIdentity) planUsageEntry {
-	x := currentUsage(s.gpt, now)
+	x := s.currentCodexUsageLocked(now)
 	x.Harness = codexOpenAIUnifiedHarness
 	x.Label = "Codex / OpenAI"
 	x.AccountLabel = id.MaskedLabel
@@ -181,6 +178,7 @@ func (s *planUsageStore) unifiedCodexOpenAIEntryLocked(now int64, id wscred.Open
 		mode = "remote"
 	}
 	x.Werk = &werkUsageView{
+		clientID:          id.ClientID,
 		Unified:           true,
 		Mode:              mode,
 		PlanPaused:        id.PlanPaused,
@@ -200,6 +198,7 @@ func (s *planUsageStore) werkOpenAIEntryLocked(now int64, id wscred.OpenAIUsageI
 	}
 	models, totalIn, totalOut, totalCost, latestModelAt := s.werkModelRowsLocked(string(wscred.ProviderOpenAI), true, id.ClientID, true)
 	view := &werkUsageView{
+		clientID:          id.ClientID,
 		Mode:              "local",
 		PlanPaused:        id.PlanPaused,
 		TokenFirst:        true,

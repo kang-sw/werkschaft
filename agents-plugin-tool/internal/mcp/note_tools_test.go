@@ -1199,6 +1199,8 @@ func TestNoteWriteJSONModeOmitsOversizeChallenge(t *testing.T) {
 // always-injected, so an irreducible sub-300-byte pointer passes the
 // threshold naturally instead of needing a keep-the-full-text escape hatch.
 func TestNoteOversizeChallengeForIsLayerBranchedAndDropsLargeTextKeepCarveOut(t *testing.T) {
+	t.Parallel()
+
 	const carveOutPhrase = "volatile AND homeless AND must-always-stay-in-context"
 
 	cases := []struct {
@@ -1398,6 +1400,8 @@ func TestNoteWriteAndQueryExposeToWorkers(t *testing.T) {
 }
 
 func TestNoteWriteSchemaDocumentsExposeToWorkers(t *testing.T) {
+	t.Parallel()
+
 	for _, tool := range noteTools() {
 		if tool["name"] != "note.write" {
 			continue
@@ -1416,4 +1420,40 @@ func TestNoteWriteSchemaDocumentsExposeToWorkers(t *testing.T) {
 		return
 	}
 	t.Fatal("note.write tool not found in noteTools()")
+}
+
+func TestNoteQueryEmptyJSONArray(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		layer any
+	}{
+		{name: "omitted"},
+		{name: "array", layer: []any{"clone", "repo"}},
+		{name: "single_array", layer: []any{"worktree"}},
+		{name: "single_string", layer: "worktree"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setupNoteTestEnv(t)
+			s, key := doTestServer(t)
+			args := map[string]any{"glob": "no.match", "format": "json"}
+			if tc.layer != nil {
+				args["layer"] = tc.layer
+			}
+			got := callToolWithKey(t, s, 2, key, "note.query", args)
+			if strings.TrimSpace(got) != "[]" {
+				t.Fatalf("empty note.query JSON = %q, want []", got)
+			}
+
+			// Exercise default JSON injection and decoding through ws/do too.
+			delete(args, "format")
+			encoded, err := json.Marshal(args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			code := "const res = ws.note.query(" + string(encoded) + "); return Array.isArray(res) && res.length === 0;"
+			if got := doValue(t, runDo(t, s, key, code)); got != true {
+				t.Fatalf("empty note.query JS array check = %#v, want true", got)
+			}
+		})
+	}
 }

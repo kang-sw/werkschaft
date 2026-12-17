@@ -192,6 +192,8 @@ func TestConfigListAgentProfileKnob(t *testing.T) {
 // TestAgentConfigNamespaceReserved: an adapter manifest may not declare keys
 // under agent., which the built-in agent.profile.<name> family owns.
 func TestAgentConfigNamespaceReserved(t *testing.T) {
+	t.Parallel()
+
 	declared := loadDeclaredConfig(writeManifest(t, "agent.json", `{"schema_version":1,"namespace":"agent.","keys":[{"key":"agent.limit","type":"integer","default":1,"description":"d"}]}`))
 	if len(declared.rejected) != 1 || !strings.Contains(declared.rejected[0], "reserved") {
 		t.Fatalf("agent. manifest rejected = %v, want one reserved-namespace rejection", declared.rejected)

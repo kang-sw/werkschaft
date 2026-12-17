@@ -29,7 +29,14 @@ func composeInstructions(dir string, rec Record, p Profile, level PermissionLeve
 }
 
 func composeInstructionsWithBytes(dir string, rec Record, p Profile, level PermissionLevel, system, workerNotes, steer, scratch, harnessInstructions string, toolCatalog ...string) (string, int, error) {
-	if rec.WebResearchOnly || webResearchPrompt(system) {
+	if rec.silent != nil {
+		// The private explorer has no mailbox, scratch space or delegation.
+		system = "Use only the available read-only tools. Omit session_key on ws calls. Return your answer directly."
+		if rec.silent.board != nil {
+			system = "Execute only this whiteboard request. Use only the supplied tools. Omit session_key on ws calls. Return your answer directly."
+		}
+	}
+	if rec.silent != nil || rec.WebResearchOnly || webResearchPrompt(system) {
 		path := filepath.Join(dir, "instructions.md")
 		data := []byte(strings.TrimSpace(system) + "\n")
 		if err := writeFileAtomic(path, data, 0o600); err != nil {
@@ -61,8 +68,9 @@ func composeInstructionsWithBytes(dir string, rec Record, p Profile, level Permi
 	}
 	if len(p.WSTools) > 0 {
 		key := fmt.Sprintf("Your ws session key is `%s`. Pass it as the `session_key` argument of every ws tool call; you are already authenticated, so do not mint, log in, or escalate credentials. This key is bound to worktree `%s`; if work moves to another worktree, use a key minted for that destination (from a direct spawn there or a legitimate acquisition that returns one), because this key is never rebound.", rec.WSKey, rec.Root)
-		if rec.Parent != nil && slices.Contains(p.WSTools, "mailbox.send") {
-			key += fmt.Sprintf(" Your direct parent's mailbox address is `id:%s`. Unless your playbook defines its own final-output contract, send your structured `done`, `blocked`, or `ask-user` report to your parent with `mailbox.send` first, then end your turn with a one-line final output that starts with that status and a short gist; your final output also reaches your parent automatically, so do not repeat the report there. Use `mailbox.send` for mid-turn updates or non-final questions while continuing work.", rec.Parent.ReplyID)
+		canSend := slices.Contains(p.WSTools, "mailbox.send")
+		if rec.Parent != nil && canSend {
+			key += fmt.Sprintf(" Your direct parent's mailbox address is `id:%s`. Unless your playbook defines its own final-output contract, send your structured `done`, `blocked`, or `ask-user` report to your parent with `mailbox.send` first, then end your turn with a one-line final output that starts with that status and a short gist; your final output also reaches your parent automatically, so do not repeat the report there. Use `mailbox.send` for mid-turn updates or non-final questions while continuing work.", rec.Parent.ReplyID) + " " + hostedMailboxCodeModeHint
 		}
 		canSpawnPlaybook := slices.Contains(p.WSTools, AgentSpawnPlaybookTool)
 		canRawSpawn := level != PermissionReadOnly && slices.Contains(p.WSTools, "agent.spawn")
@@ -76,8 +84,10 @@ func composeInstructionsWithBytes(dir string, rec Record, p Profile, level Permi
 				steer = strings.TrimSpace(strings.ReplaceAll(steer, hostedRawSpawnSteer, ""))
 			}
 		}
-		if !slices.Contains(p.WSTools, "mailbox.send") {
+		if !canSend {
 			steer = strings.TrimSpace(strings.ReplaceAll(steer, hostedMailboxSteer, ""))
+		} else if rec.Parent != nil {
+			steer = strings.TrimSpace(strings.ReplaceAll(steer, " "+hostedMailboxCodeModeHint, ""))
 		}
 		if steer != "" {
 			key += " " + steer
@@ -166,16 +176,16 @@ func composeLeadInstructionsWithBytes(dir string, rec Record, manual, steer stri
 		text = intro + text
 		if rec.CompanionRole != companionRoleWork {
 			text += "\n\nPlace <ws:split/> on its own line in a reply to render separate chat bubbles when covering distinct topics or separating a status summary from a follow-up question; omit it for single-topic replies and never place it inside code blocks."
-			if rec.WhiteboardOnly && rec.CompanionRole == "" {
+			if !rec.BoardSidecarEnabled && rec.WhiteboardOnly && rec.CompanionRole == "" {
 				convention, err := wsdoc.ReadConvention("ws-view")
 				if err != nil {
 					return "", 0, fmt.Errorf("read ws-view convention: %w", err)
 				}
 				text += "\n\n" + strings.TrimSpace(convention)
-			} else if !rec.WhiteboardOnly {
+			} else if !rec.BoardSidecarEnabled && !rec.WhiteboardOnly {
 				text += "\n" + `In hosted chat replies, <ws:view> renders directly for structured explanations; start <ws:view> at column 0, outside code fences.
 Inside <wb:panel>, wrap the view in <wb:raw>...</wb:raw>, with <ws:view> on its own line.
-Use <v:article>, <v:beat num="01" title="...">, <v:lead>, <v:compare>, <v:deep>, and <v:mermaid> for diagrams; Markdown is enabled inside <v:article>.
+Use <v:article>, <v:beat num="01" title="...">, <v:lead>, <v:compare>, <v:deep>, <v:mermaid> for diagrams, and <v:chart title? height?="auto|360">{Vega-Lite JSON}</v:chart> (inline data.values only) for charts; Markdown is enabled inside <v:article>.
 Read ws/convention.read(name: "ws-view") only for advanced tags or state expressions.`
 			}
 		}

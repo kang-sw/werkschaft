@@ -68,6 +68,9 @@ var wsLayoutInstance = (function (win) {
   function queue(list, fn, job, slot) {
     slot = slot || (list === reads ? "read" : "write");
     if (typeof fn !== "function") return { queued: false, cancel: function () {} };
+    // Only primary write jobs opt into the scroll-only prefix; trailing and
+    // post-write work keep plain FIFO order.
+    var scrollOnly = !!(list === writes && job && job.scrollOnly === true);
     var state, previous, owner = job ? job.owner : fn.lpOwner;
     if (job) {
       var keys = owners.get(owner);
@@ -78,20 +81,37 @@ var wsLayoutInstance = (function (win) {
       if (gen < state.gen) return { queued: false, cancel: function () {} };
       state.gen = gen;
       previous = state[slot];
-      // Late-stage requeues cannot revive a job in the batch being drained.
+      // Late-stage requeues cannot revive a job in the batch being drained;
+      // a different-intent replacement of a draining write is deferred too.
       if (previous && previous.active && list.indexOf(previous) < 0 &&
-          ((slot === "post" && (phase === "post-write-read" || trailingStage)) ||
-           (slot === "write" && (phase === "post-write-read" || trailingStage)))) {
+          (((slot === "post" || slot === "write") && (phase === "post-write-read" || trailingStage)) ||
+           (list === writes && scrollOnly !== !!previous.scrollOnly))) {
         retire(previous); previous = null;
         // retire may have released the now-idle entry; this queue reuses it.
         if (keys.get(job.key) !== state) keys.set(job.key, state);
         if (owners.get(owner) !== keys) owners.set(owner, keys);
       }
     }
-    var step = previous && previous.active ? previous : { owner: owner, active: true };
+    var previousActive = !!(previous && previous.active);
+    var previousScrollOnly = !!(previous && previous.scrollOnly);
+    var step = previousActive ? previous : { owner: owner, active: true };
     var token = {};
     step.fn = fn; step.job = job; step.token = token; step.state = state; step.gen = state ? state.gen : undefined;
-    if (!(previous && previous.active)) list.push(step);
+    if (scrollOnly) step.scrollOnly = true;
+    else if (step.scrollOnly) delete step.scrollOnly;
+    var intentChanged = previousActive && scrollOnly !== previousScrollOnly;
+    if (!previousActive || intentChanged) {
+      if (intentChanged) {
+        var from = list.indexOf(step);
+        if (from >= 0) list.splice(from, 1);
+      }
+      // New and moved jobs join the tail of their destination FIFO group.
+      if (scrollOnly) {
+        var at = 0;
+        while (at < list.length && list[at].scrollOnly) at++;
+        list.splice(at, 0, step);
+      } else list.push(step);
+    }
     pending.add(step);
     if (state) state[slot] = step;
     schedule();
@@ -213,6 +233,12 @@ var wsLayoutInstance = (function (win) {
       var keyCount = 0;
       owners.forEach(function (keys) { keyCount += keys.size; });
       return { owners: owners.size, keys: keyCount };
+    },
+    // Read-only diagnostic for settle predicates: live queued steps per phase
+    // slot, the scheduled frame, holds and an in-progress flush.
+    pending: function () {
+      var live = function (list) { var n = 0; for (var i = 0; i < list.length; i++) if (list[i].active) n++; return n; };
+      return { reads: live(reads), writes: live(writes), postReads: live(postReads), trailingWrites: live(trailingWrites), frame: !!frame, holds: holds, flushing: flushing };
     },
     phase: function () { return phase; },
     flush: flush,

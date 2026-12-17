@@ -1,8 +1,8 @@
 package wsagent
 
 import (
-	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -13,7 +13,9 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type compactionRootKeys struct {
@@ -42,8 +44,8 @@ func TestCompactionUsesTheKeysConfigRoot(t *testing.T) {
 func TestCompactionIsNotIdleTimeoutEligible(t *testing.T) {
 	t.Parallel()
 	r := NewRunner(Options{Backends: map[string]BackendRegistration{BackendClaude: {NativeCompaction: fixtureCompaction()}}})
-	c := &conv{r: r, rec: Record{Backend: BackendClaude}, idleAfter: time.Hour}
-	c.idle = time.NewTimer(time.Hour)
+	c := &conv{r: r, rec: Record{Backend: BackendClaude}, proc: &fakeProc{}, idleAfter: time.Hour}
+	c.armIdle()
 	c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart})
 	if c.idle != nil || c.idleNow() {
 		t.Fatal("native compaction retained its prior idle timeout")
@@ -421,7 +423,7 @@ func TestCompactionRestoreBundleLeadAndChildFreshExactlyOnce(t *testing.T) {
 			t.Fatalf("child restore calls = %+v", calls)
 		}
 		h.holders.out(holder, `{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"manual"}}`)
-		time.Sleep(30 * time.Millisecond)
+		h.sync(child.ID, holder)
 		if calls := probe.snapshot(); len(calls) != 1 {
 			t.Fatalf("duplicate child compact end rendered again: %+v", calls)
 		}
@@ -731,11 +733,13 @@ func TestCompactionLateAdvisoryPrecedesMailboxWake(t *testing.T) {
 	h.holders.out(holder, turnLines("sess-1", "u1", "first")...)
 	h.idle(id)
 	c := h.runner.conv(id)
+	var got []string
 	c.do(func() {
 		h.mail.deliver(c.rec.WSKey, "mail that was already waiting")
 		c.handle(compactionUsage(72000))
+		// Snapshot issuance before queued genuine mail can steer the advisory.
+		got = h.userInputs(holder)
 	})
-	got := h.userInputs(holder)
 	if len(got) != 2 || !strings.HasPrefix(got[1], "Context usage is 72000 tokens") || strings.Contains(got[1], "mail that was already waiting") {
 		t.Fatalf("advisory turn = %q", got)
 	}
@@ -884,20 +888,31 @@ func TestCompactionWorkerAdvisoryIsInternal(t *testing.T) {
 	child, holder := spawnRecoveryWorker(t, h)
 	c := h.runner.conv(child.ID)
 	h.holders.out(holder, recoveryWorkerReply("settled work")...)
-	eventually(t, "original report settled", func() bool { return len(got.list()) == 1 })
+	wstestutil.Wait(t, "original child mail delivered", func() (bool, string) {
+		mails := got.list()
+		return len(mails) == 1, fmt.Sprintf("mails=%d", len(mails))
+	})
+	if m := got.list()[0]; m.recipient != leadParent.ReplyID || m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+child.ID || m.env.Content != "settled work" {
+		t.Fatalf("unexpected initial child mail: %+v", m)
+	}
 	c.do(func() { c.handle(compactionUsage(72000)) })
-	eventually(t, "late idle usage triggers advisory", func() bool { return len(h.userInputs(holder)) == 2 })
+	wstestutil.Wait(t, "late idle usage triggers advisory", func() (bool, string) {
+		n := len(h.userInputs(holder))
+		return n == 2, fmt.Sprintf("userInputs=%d", n)
+	})
 	c.doT(t, func(failf func(string, ...any)) {
-		if !c.turn || c.rec.TurnOpen || c.rec.LastTurn == nil || c.rec.LastTurn.Result.Message != "settled work" {
-			failf("internal turn disturbed the settled result: open=%v result=%+v", c.rec.TurnOpen, c.rec.LastTurn)
+		if !c.turn || !c.compactInternalTurn || c.rec.TurnOpen || c.rec.LastTurn == nil || c.rec.LastTurn.Result.Status != TurnDone || c.settled.Message != "settled work" {
+			failf("internal turn disturbed the settled result: internal=%v open=%v last=%+v settled=%+v", c.compactInternalTurn, c.rec.TurnOpen, c.rec.LastTurn, c.settled)
 			return
 		}
 	})
 	h.holders.out(holder, recoveryWorkerReply("advisory reply")...)
 	h.idle(child.ID)
-	res, err := h.runner.Wait(context.Background(), child.ID, time.Second)
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	res, err := h.runner.Wait(ctx, child.ID, time.Until(wstestutil.WaitDeadline(t)))
 	if err != nil || res.Status != TurnDone || res.Message != "settled work" || len(got.list()) != 1 {
-		t.Fatalf("internal turn changed result or parent reports: result=%+v err=%v reports=%+v", res, err, got.list())
+		t.Fatalf("internal turn changed result or parent mail: result=%+v err=%v mails=%+v", res, err, got.list())
 	}
 
 	c.do(func() { c.handle(compactionUsage(75000)) })
@@ -905,14 +920,28 @@ func TestCompactionWorkerAdvisoryIsInternal(t *testing.T) {
 		t.Fatal(out)
 	}
 	h.holders.out(holder, recoveryWorkerReply("compaction requested")...)
-	eventually(t, "native compaction from reminder", func() bool { return countCompactInputs(h.userInputs(holder)) == 1 })
+	wstestutil.Wait(t, "native compaction from reminder", func() (bool, string) {
+		n := countCompactInputs(h.userInputs(holder))
+		return n == 1, fmt.Sprintf("compactInputs=%d", n)
+	})
 	compactBoundary(h, child.ID, holder)
-	eventually(t, "post-compaction continuation", func() bool { return len(h.userInputs(holder)) == 5 })
+	wstestutil.Wait(t, "post-compaction continuation", func() (bool, string) {
+		n := len(h.userInputs(holder))
+		return n == 5, fmt.Sprintf("userInputs=%d", n)
+	})
+	// True post-compaction continuation opens a normal reportable turn.
 	h.holders.out(holder, recoveryWorkerReply("continuation handled")...)
+	wstestutil.Wait(t, "continuation child mail delivered", func() (bool, string) {
+		mails := got.list()
+		return len(mails) == 2, fmt.Sprintf("mails=%d", len(mails))
+	})
 	h.idle(child.ID)
-	res, err = h.runner.Wait(context.Background(), child.ID, time.Second)
-	if err != nil || res.Message != "settled work" || len(got.list()) != 1 {
-		t.Fatalf("compaction continuation changed result or parent reports: result=%+v err=%v reports=%+v", res, err, got.list())
+	res, err = h.runner.Wait(ctx, child.ID, time.Until(wstestutil.WaitDeadline(t)))
+	if err != nil || res.Status != TurnDone || res.Message != "continuation handled" {
+		t.Fatalf("continuation Wait = %+v, err=%v", res, err)
+	}
+	if m := got.list()[1]; m.recipient != leadParent.ReplyID || m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+child.ID || m.env.Content != "continuation handled" {
+		t.Fatalf("unexpected continuation child mail: %+v", m)
 	}
 }
 
@@ -936,7 +965,13 @@ func TestCompactionSteerCapableWorkerTurnEndAdvisory(t *testing.T) {
 			child, holder := spawnRecoveryWorker(t, h)
 			c := h.runner.conv(child.ID)
 			h.holders.out(holder, recoveryWorkerReply("settled work")...)
-			eventually(t, "original report settled", func() bool { return len(got.list()) == 1 })
+			wstestutil.Wait(t, "original child mail delivered", func() (bool, string) {
+				mails := got.list()
+				return len(mails) == 1, fmt.Sprintf("mails=%d", len(mails))
+			})
+			if m := got.list()[0]; m.recipient != leadParent.ReplyID || m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+child.ID || m.env.Content != "settled work" {
+				t.Fatalf("unexpected initial child mail: %+v", m)
+			}
 			c.doT(t, func(failf func(string, ...any)) {
 				if !c.allowsCompactionSteer() {
 					failf("fixture worker must be steer-capable")
@@ -954,20 +989,25 @@ func TestCompactionSteerCapableWorkerTurnEndAdvisory(t *testing.T) {
 				}
 				return
 			}
-			eventually(t, "idle advisory turn", func() bool { return len(h.userInputs(holder)) == 2 })
+			wstestutil.Wait(t, "idle advisory turn", func() (bool, string) {
+				n := len(h.userInputs(holder))
+				return n == 2, fmt.Sprintf("userInputs=%d", n)
+			})
 			if turn := h.userInputs(holder)[1]; !strings.Contains(turn, "advisory point") || !strings.Contains(turn, "ws/compact") {
 				t.Fatalf("advisory turn = %q", turn)
 			}
 			c.doT(t, func(failf func(string, ...any)) {
-				if !c.turn || !c.compactInternalTurn || c.rec.TurnOpen || c.rec.LastTurn == nil || c.rec.LastTurn.Result.Message != "settled work" {
-					failf("advisory turn not internal or disturbed the settled result: internal=%v open=%v result=%+v", c.compactInternalTurn, c.rec.TurnOpen, c.rec.LastTurn)
+				if !c.turn || !c.compactInternalTurn || c.rec.TurnOpen || c.rec.LastTurn == nil || c.rec.LastTurn.Result.Status != TurnDone || c.settled.Message != "settled work" {
+					failf("advisory turn not internal or disturbed the settled result: internal=%v open=%v last=%+v settled=%+v", c.compactInternalTurn, c.rec.TurnOpen, c.rec.LastTurn, c.settled)
 				}
 			})
 			h.holders.out(holder, recoveryWorkerReply("advisory reply")...)
 			h.idle(child.ID)
-			res, err := h.runner.Wait(context.Background(), child.ID, time.Second)
+			ctx, cancel := wstestutil.WaitContext(t)
+			defer cancel()
+			res, err := h.runner.Wait(ctx, child.ID, time.Until(wstestutil.WaitDeadline(t)))
 			if err != nil || res.Status != TurnDone || res.Message != "settled work" || len(got.list()) != 1 {
-				t.Fatalf("internal advisory changed result or parent reports: result=%+v err=%v reports=%+v", res, err, got.list())
+				t.Fatalf("internal advisory changed result or parent mail: result=%+v err=%v mails=%+v", res, err, got.list())
 			}
 		})
 	}
@@ -977,59 +1017,107 @@ func TestCompactionWorkerAdvisoryPreservesHeldResult(t *testing.T) {
 	t.Parallel()
 	h, got := agentHarness(t, func(o *Options) {
 		reg := o.Backends[BackendClaude]
+		reg.Catalog = ClaudeCatalog()
+		reg.Catalog.Entries = append([]CapabilityEntry{{Role: RoleWorker, Item: ItemSteer, Grade: GradeUnsupported}}, reg.Catalog.Entries...)
 		reg.NativeCompaction = &CompactionProtocol{WorkerCommand: true, Lifecycle: true}
 		reg.Lifecycle.NoWorkerCompactionSteer = true
 		o.Backends[BackendClaude] = reg
 	})
 	parent, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent work", Tier: "large", Authority: "workdir-write"})
 	worker, proc := h.agentRunning(h.holderOf(parent), AgentSpawnRequest{Prompt: "worker task", Tier: "medium", Authority: "workdir-write"})
+	// Resolve the test-specific unsupported steering capability so
+	// CloseConversation's abnormal-exit system notice queues rather than promoting the advisory turn.
+	proc.events <- Event{Harness: &HarnessReport{}}
+	wstestutil.Wait(t, "worker capabilities resolved", func() (bool, string) {
+		st := h.state(worker)
+		return st.Capabilities != nil, fmt.Sprintf("caps=%v", st.Capabilities)
+	})
 	child, _ := h.agentRunning(h.holderOf(worker), AgentSpawnRequest{Prompt: "child task", Tier: "small", Authority: "workdir-write"})
 	c := h.runner.conv(worker)
 	c.do(func() { c.handle(compactionUsage(72000)) })
+	consumedMark := c.record().TurnMark
 	proc.reply("original worker result")
 	if turn := proc.nextSent(t); !strings.HasPrefix(turn, "Context usage is 72000 tokens") {
 		t.Fatalf("worker advisory turn = %q", turn)
 	}
+	// Turn 1 settled locally without a terminal stamp; while the internal advisory turn is
+	// running, derived Holding is false (it holds only when idle) and parent mail stays suppressed.
+	if rec := h.record(worker); rec.TurnOpen || rec.LastTurn != nil || consumedMark == 0 || rec.Voided != consumedMark {
+		t.Fatalf("Turn 1 durable status = %+v", rec)
+	}
+	c.doT(t, func(failf func(string, ...any)) {
+		if !c.turn || !c.compactInternalTurn || c.rec.TurnOpen {
+			failf("expected internal advisory turn running: turn=%v internal=%v open=%v", c.turn, c.compactInternalTurn, c.rec.TurnOpen)
+		}
+	})
+	if st := h.state(worker); st.Status != StatusRunning || st.Holding || len(got.forRecipient(parent)) != 0 {
+		t.Fatalf("expected internal running with holding=false and no parent mail while child open: status=%q holding=%v mails=%+v", st.Status, st.Holding, got.forRecipient(parent))
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, worker, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "original worker result" || res.Error != "" || res.n != 1 {
+		t.Fatalf("Turn 1 Wait = %+v, %v", res, err)
+	}
 
-	// Closing the child releases the hold without generating a report turn.
-	// A parent's wait must still see a running turn until the advisory ends.
+	// Completing the advisory while child remains open makes the worker idle with Holding=true
+	// and still suppresses parent mail.
+	proc.reply("internal advisory reply")
+	wstestutil.Wait(t, "worker idle and holding while child open", func() (bool, string) {
+		st := h.state(worker)
+		return st.Status == StatusIdle && st.Holding, fmt.Sprintf("status=%q holding=%v", st.Status, st.Holding)
+	})
+	if len(got.forRecipient(parent)) != 0 {
+		t.Fatalf("advisory reply leaked to parent while child open: %+v", got.forRecipient(parent))
+	}
+	if res, err := h.runner.Wait(ctx, worker, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "original worker result" || res.Error != "" || res.n != 1 {
+		t.Fatalf("advisory altered settled Wait: %+v, %v", res, err)
+	}
+
+	// A follow-up advisory reminder clears Holding while running; closing child queues an
+	// abnormal-exit notice while the advisory remains internal.
+	c.do(func() { c.handle(compactionUsage(75000)) })
+	if turn := proc.nextSent(t); !strings.HasPrefix(turn, "Context usage is 75000 tokens") {
+		t.Fatalf("worker advisory reminder turn = %q", turn)
+	}
+	if st := h.state(worker); st.Status != StatusRunning || st.Holding {
+		t.Fatalf("expected reminder advisory running with holding=false: status=%q holding=%v", st.Status, st.Holding)
+	}
 	if _, err := h.runner.CloseConversation(child); err != nil {
 		t.Fatal(err)
 	}
-	if rec := h.record(worker); rec.HeldTurn == nil || rec.HeldTurn.Message != "original worker result" || rec.TurnOpen || rec.LastTurn != nil {
-		t.Fatalf("advisory changed the held worker result: held=%+v open=%v last=%+v", rec.HeldTurn, rec.TurnOpen, rec.LastTurn)
-	}
-	if res, err := h.runner.wait(context.Background(), worker, 0, true); err != nil || res.Status != TurnRunning || res.Message != "" {
-		t.Fatalf("parent wait during the advisory = %+v, %v", res, err)
+	wstestutil.Wait(t, "close notice queued on worker", func() (bool, string) {
+		rec := h.record(worker)
+		return len(rec.Mail) == 1, fmt.Sprintf("mail=%q", rec.Mail)
+	})
+	c.doT(t, func(failf func(string, ...any)) {
+		if !c.turn || !c.compactInternalTurn || c.rec.TurnOpen {
+			failf("advisory turn disturbed by queued notice: turn=%v internal=%v open=%v", c.turn, c.compactInternalTurn, c.rec.TurnOpen)
+		}
+	})
+	if len(got.forRecipient(parent)) != 0 {
+		t.Fatalf("unexpected parent mail during advisory: %+v", got.forRecipient(parent))
 	}
 
-	type waitResult struct {
-		turn TurnResult
-		err  error
+	// Advisory completion must neither alter Turn 1's settled Wait result nor send parent mail;
+	// the queued close notice then opens Turn 2.
+	proc.reply("internal advisory reminder reply")
+	nextTurn := proc.nextSent(t)
+	if !strings.Contains(nextTurn, "exited before normal settlement") {
+		t.Fatalf("Turn 2 prompt = %q, want abnormal-exit notice", nextTurn)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	waited := make(chan waitResult, 1)
-	go func() {
-		turn, err := h.runner.wait(ctx, worker, 5*time.Second, true)
-		waited <- waitResult{turn, err}
-	}()
-	eventually(t, "parent wait registered", func() bool {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		return c.parentWaits[c.sends] == 1
+	if res, err := h.runner.Wait(ctx, worker, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "original worker result" {
+		t.Fatalf("internal advisory altered settled Wait: %+v, %v", res, err)
+	}
+	if len(got.forRecipient(parent)) != 0 {
+		t.Fatalf("advisory reply leaked to parent: %+v", got.forRecipient(parent))
+	}
+	proc.reply("after close notice")
+	wstestutil.Wait(t, "Turn 2 parent mail delivered", func() (bool, string) {
+		mails := got.forRecipient(parent)
+		return len(mails) == 1, fmt.Sprintf("mails=%d", len(mails))
 	})
-	proc.reply("internal advisory reply")
-	wait := <-waited
-	if wait.err != nil || wait.turn.ID != worker || wait.turn.Status != TurnDone || wait.turn.Message != "original worker result" || wait.turn.Error != "" || wait.turn.n != 1 {
-		t.Fatalf("parent wait after the advisory = %+v, %v", wait.turn, wait.err)
-	}
-	c.do(func() {})
-	if rec := h.record(worker); rec.HeldTurn != nil || rec.TurnOpen || rec.LastTurn == nil || len(rec.PendingReports) != 0 {
-		t.Fatalf("worker state after the parent wait: held=%+v open=%v last=%+v pending=%+v", rec.HeldTurn, rec.TurnOpen, rec.LastTurn, rec.PendingReports)
-	}
-	if reports := got.list(); len(reports) != 1 || reports[0].Result != wait.turn {
-		t.Fatalf("worker published a different or duplicate result: %+v", reports)
+	if m := got.forRecipient(parent)[0]; m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+worker || m.env.Content != "after close notice" {
+		t.Fatalf("unexpected Turn 2 parent mail: %+v", m)
 	}
 }
 
@@ -1046,27 +1134,48 @@ func TestCompactionWorkerSelfResumeDefersParentSettle(t *testing.T) {
 	}
 	holder := h.holder(child.ID)
 	h.holders.out(holder, stateLine(HarnessRunning))
-	eventually(t, "worker running", func() bool { return h.state(child.ID).Status == StatusRunning })
+	wstestutil.Wait(t, "worker running", func() (bool, string) {
+		st := h.state(child.ID)
+		return st.Status == StatusRunning, "status=" + st.Status
+	})
 	key := h.record(child.ID).WSKey
 	if res := h.runner.Compact(key, "", nil); res.Status != "queued" {
 		t.Fatal(res)
 	}
-	// Initial turn finishes: parent must NOT receive TurnDone yet; the compact command runs first.
+	// Initial turn finishes: parent must NOT receive child mail yet while holding for compact resume.
 	h.holders.out(holder, recoveryWorkerReply("pre-compact")...)
-	eventually(t, "worker compact queued after turn", func() bool { return countCompactInputs(h.userInputs(holder)) == 1 })
-	if reps := got.list(); len(reps) != 0 {
-		t.Fatalf("parent settled before compaction resumed: %+v", reps)
+	wstestutil.Wait(t, "worker compact queued after turn", func() (bool, string) {
+		n := countCompactInputs(h.userInputs(holder))
+		return n == 1, fmt.Sprintf("compactInputs=%d", n)
+	})
+	if reps := got.list(); len(reps) != 0 || !h.state(child.ID).Holding {
+		t.Fatalf("expected holding=true and no parent mail before resume: holding=%v mails=%+v", h.state(child.ID).Holding, reps)
 	}
 	compactBoundary(h, child.ID, holder)
-	eventually(t, "resumed continue turn sent", func() bool { return len(h.userInputs(holder)) == 3 })
+	wstestutil.Wait(t, "resumed continue turn sent", func() (bool, string) {
+		n := len(h.userInputs(holder))
+		return n == 3, fmt.Sprintf("userInputs=%d", n)
+	})
 	if reps := got.list(); len(reps) != 0 {
-		t.Fatalf("parent settled before resumed turn ended: %+v", reps)
+		t.Fatalf("parent received mail before resumed turn ended: %+v", reps)
 	}
 	h.holders.out(holder, recoveryWorkerReply("resumed final")...)
-	eventually(t, "parent receives one report after resumed turn", func() bool { return len(got.list()) == 1 })
+	wstestutil.Wait(t, "parent receives one child mail after resumed turn", func() (bool, string) {
+		mails := got.list()
+		return len(mails) == 1, fmt.Sprintf("mails=%d", len(mails))
+	})
 	reps := got.list()
-	if len(reps) != 1 || reps[0].Result.Status != TurnDone || reps[0].Result.Message != "resumed final" {
-		t.Fatalf("unexpected parent reports: %+v", reps)
+	if len(reps) != 1 || reps[0].recipient != lead.ID || reps[0].env.From != "" || reps[0].env.ReplyTo != wsmailbox.ReplyIDPrefix+child.ID || reps[0].env.Content != "resumed final" {
+		t.Fatalf("unexpected parent child mail: %+v", reps)
+	}
+	h.quiesce(child.ID)
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, child.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "resumed final" {
+		t.Fatalf("resumed Wait = %+v, err=%v", res, err)
+	}
+	if rec := h.record(child.ID); rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone || h.state(child.ID).Holding {
+		t.Fatalf("unexpected worker state after resumed turn: rec=%+v holding=%v", rec, h.state(child.ID).Holding)
 	}
 }
 
@@ -1140,16 +1249,22 @@ func TestCompactionStopProcessWithLiveProcessReleasesHeldReport(t *testing.T) {
 	}
 	holder := h.holder(child.ID)
 	h.holders.out(holder, stateLine(HarnessRunning))
-	eventually(t, "worker running", func() bool { return h.state(child.ID).Status == StatusRunning })
+	wstestutil.Wait(t, "worker running", func() (bool, string) {
+		st := h.state(child.ID)
+		return st.Status == StatusRunning, "status=" + st.Status
+	})
 	if res := h.runner.Compact(h.record(child.ID).WSKey, "", nil); res.Status != "queued" {
 		t.Fatal(res)
 	}
 	h.holders.out(holder, recoveryWorkerReply("pre-compact")...)
-	eventually(t, "worker compact dispatched", func() bool { return countCompactInputs(h.userInputs(holder)) == 1 })
-	if reps := got.list(); len(reps) != 0 {
-		t.Fatalf("parent settled before stopProcess: %+v", reps)
+	wstestutil.Wait(t, "worker compact dispatched", func() (bool, string) {
+		n := countCompactInputs(h.userInputs(holder))
+		return n == 1, fmt.Sprintf("compactInputs=%d", n)
+	})
+	if reps := got.list(); len(reps) != 0 || !h.state(child.ID).Holding {
+		t.Fatalf("expected holding=true and no parent mail before stopProcess: holding=%v mails=%+v", h.state(child.ID).Holding, reps)
 	}
-	// Stop the live worker process while turn-1 report is held for compaction resume.
+	// Stopping the live process clears derived holding without synthesizing fallback child mail.
 	c := h.runner.conv(child.ID)
 	c.doT(t, func(failf func(string, ...any)) {
 		if c.proc == nil {
@@ -1158,10 +1273,19 @@ func TestCompactionStopProcessWithLiveProcessReleasesHeldReport(t *testing.T) {
 		}
 		c.stopProcess("test_stop")
 	})
-	eventually(t, "parent receives held turn-1 report after stopProcess", func() bool { return len(got.list()) == 1 })
-	reps := got.list()
-	if len(reps) != 1 || reps[0].Result.Status != TurnDone || reps[0].Result.Message != "pre-compact" {
-		t.Fatalf("unexpected parent reports after stopProcess: %+v", reps)
+	c.do(func() {})
+	if reps := got.list(); len(reps) != 0 {
+		t.Fatalf("unexpected fallback parent mail after stopProcess: %+v", reps)
+	}
+	rec := h.record(child.ID)
+	requireInterimCheckpoint(t, rec)
+	if holding := h.state(child.ID).Holding; rec.PendingCompaction != nil || holding {
+		t.Fatalf("worker after stopProcess: pendingCompaction=%v holding=%v", rec.PendingCompaction != nil, holding)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, child.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "pre-compact" {
+		t.Fatalf("Turn 1 Wait after stopProcess = %+v, err=%v", res, err)
 	}
 }
 
@@ -1178,29 +1302,46 @@ func TestCompactionBeginTurnPreservesHeldReportOnCompactFailure(t *testing.T) {
 	}
 	holder := h.holder(child.ID)
 	h.holders.out(holder, stateLine(HarnessRunning))
-	eventually(t, "worker running", func() bool { return h.state(child.ID).Status == StatusRunning })
+	wstestutil.Wait(t, "worker running", func() (bool, string) {
+		st := h.state(child.ID)
+		return st.Status == StatusRunning, "status=" + st.Status
+	})
 	if res := h.runner.Compact(h.record(child.ID).WSKey, "", nil); res.Status != "queued" {
 		t.Fatal(res)
 	}
+	consumedMark := h.record(child.ID).TurnMark
 	h.holders.out(holder, recoveryWorkerReply("turn-1-work")...)
-	eventually(t, "worker compact dispatched", func() bool { return countCompactInputs(h.userInputs(holder)) == 1 })
-	// Compaction emits TurnStart while compactCommand is true: held turn-1 report must survive.
+	wstestutil.Wait(t, "worker compact dispatched", func() (bool, string) {
+		n := countCompactInputs(h.userInputs(holder))
+		return n == 1, fmt.Sprintf("compactInputs=%d", n)
+	})
+	// Compaction emits TurnStart while compactCommand is true: Turn 1's local settlement survives without a terminal stamp.
 	h.holders.out(holder, stateLine(HarnessRunning))
 	c := h.runner.conv(child.ID)
-	eventually(t, "compaction TurnStart observed with held report preserved", func() bool {
-		ok := false
-		c.do(func() { ok = c.turn && c.compactCommand && c.heldRes != nil })
-		return ok
+	wstestutil.Wait(t, "compaction TurnStart observed with Turn 1 settled", func() (bool, string) {
+		var ok bool
+		c.do(func() {
+			ok = c.turn && c.compactCommand && !c.rec.TurnOpen && c.rec.LastTurn == nil && consumedMark > 0 && c.rec.Voided == consumedMark && c.settled.Status == TurnDone && c.settled.Message == "turn-1-work"
+		})
+		return ok, "waiting for compaction TurnStart"
 	})
-	if h.record(child.ID).HeldTurn == nil {
-		t.Fatal("beginTurn cleared rec.HeldTurn during compaction command")
-	}
-	// Compaction turn ends without CompactEnd (failure): parent must receive the held turn-1 report.
+	// Compaction turn ends without CompactEnd (failure): holding clears without synthesizing fallback mail.
 	h.holders.out(holder, resultLine(), stateLine(HarnessIdle))
-	eventually(t, "parent receives held turn-1 report after failed compaction", func() bool { return len(got.list()) == 1 })
-	reps := got.list()
-	if len(reps) != 1 || reps[0].Result.Status != TurnDone || reps[0].Result.Message != "turn-1-work" {
-		t.Fatalf("unexpected parent reports after failed compaction: %+v", reps)
+	wstestutil.Wait(t, "failed compaction cleared holding and pending compaction", func() (bool, string) {
+		rec := h.record(child.ID)
+		st := h.state(child.ID)
+		return !st.Holding && rec.PendingCompaction == nil && st.Status == StatusIdle, fmt.Sprintf("holding=%v pending=%+v status=%s", st.Holding, rec.PendingCompaction, st.Status)
+	})
+	if reps := got.list(); len(reps) != 0 {
+		t.Fatalf("unexpected fallback parent mail after failed compaction: %+v", reps)
+	}
+	if rec := h.record(child.ID); rec.LastTurn != nil || rec.TurnOpen || rec.Voided != consumedMark {
+		t.Fatalf("unexpected worker record after failed compaction: %+v", rec)
+	}
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	if res, err := h.runner.Wait(ctx, child.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "turn-1-work" {
+		t.Fatalf("Turn 1 Wait after failed compaction = %+v, err=%v", res, err)
 	}
 }
 
@@ -1740,19 +1881,36 @@ func TestCompactionWorkerAutoHardReportsBeforeCompactionAndArmsRestore(t *testin
 		}
 		holder := h.holder(child.ID)
 		h.holders.out(holder, stateLine(HarnessRunning))
-		eventually(t, "worker running", func() bool { return h.state(child.ID).Status == StatusRunning })
+		wstestutil.Wait(t, "worker running", func() (bool, string) {
+			st := h.state(child.ID)
+			return st.Status == StatusRunning, "status=" + st.Status
+		})
 
 		c := h.runner.conv(child.ID)
 		c.do(func() { c.handle(compactionUsage(90_000)) })
 		h.holders.out(holder, recoveryWorkerReply("pre-compaction final report")...)
 
-		// Pre-compaction report must publish before any continue turn, and native
+		// Pre-compaction child mail must publish before any continue turn, and native
 		// /compact must run with resume=false (no bogus "Continue" prompt).
-		eventually(t, "parent receives pre-compaction report immediately", func() bool { return len(got.list()) == 1 })
-		if rep := got.list()[0]; rep.Result.Status != TurnDone || rep.Result.Message != "pre-compaction final report" {
-			t.Fatalf("unexpected parent report: %+v", rep)
+		wstestutil.Wait(t, "parent receives pre-compaction child mail immediately", func() (bool, string) {
+			mails := got.forRecipient(lead.ID)
+			return len(mails) == 1, fmt.Sprintf("mails=%d", len(mails))
+		})
+		if rep := got.forRecipient(lead.ID)[0]; rep.recipient != lead.ID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+child.ID || rep.env.Content != "pre-compaction final report" {
+			t.Fatalf("unexpected parent child mail: %+v", rep)
 		}
-		eventually(t, "worker native /compact dispatched", func() bool { return countCompactInputs(h.userInputs(holder)) == 1 })
+		ctx, cancel := wstestutil.WaitContext(t)
+		defer cancel()
+		if res, err := h.runner.Wait(ctx, child.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "pre-compaction final report" {
+			t.Fatalf("pre-compaction Wait = %+v, err=%v", res, err)
+		}
+		if rec := h.record(child.ID); rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnDone {
+			t.Fatalf("pre-compaction durable status = %+v", rec.LastTurn)
+		}
+		wstestutil.Wait(t, "worker native /compact dispatched", func() (bool, string) {
+			n := countCompactInputs(h.userInputs(holder))
+			return n == 1, fmt.Sprintf("compactInputs=%d", n)
+		})
 		compactBoundary(h, child.ID, holder)
 		inputs := h.userInputs(holder)
 		for _, in := range inputs {
@@ -1763,22 +1921,25 @@ func TestCompactionWorkerAutoHardReportsBeforeCompactionAndArmsRestore(t *testin
 		if len(inputs) != 3 || !strings.Contains(inputs[1], "Hard compaction threshold reached") || inputs[2] != "/compact" {
 			t.Fatalf("worker auto-hard inputs = %q, want [prompt, hard steer, /compact]", inputs)
 		}
-		eventually(t, "finished worker sleeps after auto-hard compaction", func() bool {
-			return h.record(child.ID).HolderID == ""
+		wstestutil.Wait(t, "finished worker sleeps after auto-hard compaction", func() (bool, string) {
+			rec := h.record(child.ID)
+			return rec.HolderID == "", "holder=" + rec.HolderID
 		})
-		if len(got.list()) != 1 {
-			t.Fatalf("unexpected extra parent reports: %+v", got.list())
+		c.do(func() {})
+		if len(got.forRecipient(lead.ID)) != 1 || len(got.list()) != 1 {
+			t.Fatalf("unexpected extra parent child mails: %+v", got.list())
 		}
 
-		// A subsequent wake delivers <ws-restore> via RestoreBundle without repeating the old report.
+		// A subsequent wake delivers <ws-restore> via RestoreBundle without repeating the old mail.
 		h.send(child.ID, "follow-up check")
-		eventually(t, "woken worker receives second holder", func() bool {
+		wstestutil.Wait(t, "woken worker receives second holder", func() (bool, string) {
 			rec := h.record(child.ID)
-			return rec.HolderID != "" && rec.HolderID != holder
+			return rec.HolderID != "" && rec.HolderID != holder, "holder=" + rec.HolderID
 		})
 		nextHolder := h.holder(child.ID)
-		eventually(t, "woken worker receives compaction restore + follow-up", func() bool {
-			return len(h.userInputs(nextHolder)) == 1
+		wstestutil.Wait(t, "woken worker receives compaction restore + follow-up", func() (bool, string) {
+			n := len(h.userInputs(nextHolder))
+			return n == 1, fmt.Sprintf("userInputs=%d", n)
 		})
 		woken := h.userInputs(nextHolder)[0]
 		if !strings.Contains(woken, "restore[worker-fresh]") || !strings.Contains(woken, "cause=compaction") || !strings.Contains(woken, "follow-up check") {
@@ -1806,7 +1967,10 @@ func TestCompactionWorkerAutoHardReportsBeforeCompactionAndArmsRestore(t *testin
 		}
 		holder := h.holder(worker.ID)
 		h.holders.out(holder, stateLine(HarnessRunning))
-		eventually(t, "worker running", func() bool { return h.state(worker.ID).Status == StatusRunning })
+		wstestutil.Wait(t, "worker running", func() (bool, string) {
+			st := h.state(worker.ID)
+			return st.Status == StatusRunning, "status=" + st.Status
+		})
 
 		grandchild, err := h.runner.Spawn(SpawnSpec{
 			Profile:            AgentWorkerProfile(BackendClaude),
@@ -1823,17 +1987,20 @@ func TestCompactionWorkerAutoHardReportsBeforeCompactionAndArmsRestore(t *testin
 		c := h.runner.conv(worker.ID)
 		c.do(func() { c.handle(compactionUsage(90_000)) })
 		h.holders.out(holder, recoveryWorkerReply("held worker result")...)
-		eventually(t, "worker compact dispatched while grandchild open", func() bool { return countCompactInputs(h.userInputs(holder)) == 1 })
+		wstestutil.Wait(t, "worker compact dispatched while grandchild open", func() (bool, string) {
+			n := countCompactInputs(h.userInputs(holder))
+			return n == 1, fmt.Sprintf("compactInputs=%d", n)
+		})
 		h.holders.out(holder,
 			`{"type":"system","subtype":"status","status":"compacting"}`,
 			`{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"manual"}}`,
 			resultLine(),
 			stateLine(HarnessIdle),
 		)
-		eventually(t, "worker compaction settles while holding report", func() bool {
-			settled := false
+		wstestutil.Wait(t, "worker compaction settles while holding child mail", func() (bool, string) {
+			var settled bool
 			c.do(func() { settled = !c.turn && !c.compacting && !c.compactCommand && c.cmpCount == 1 })
-			return settled
+			return settled, "waiting for compaction settle"
 		})
 		inputs := h.userInputs(holder)
 		for _, in := range inputs {
@@ -1844,19 +2011,37 @@ func TestCompactionWorkerAutoHardReportsBeforeCompactionAndArmsRestore(t *testin
 		if len(inputs) != 3 || !strings.Contains(inputs[1], "Hard compaction threshold reached") || inputs[2] != "/compact" {
 			t.Fatalf("auto-hard inputs while grandchild open = %q, want [prompt, hard steer, /compact]", inputs)
 		}
-		if rec := h.record(worker.ID); rec.HeldTurn == nil || rec.HeldTurn.Message != "held worker result" {
-			t.Fatalf("auto-hard compaction dropped held worker result: %+v", rec.HeldTurn)
+		if rec := h.record(worker.ID); rec.TurnOpen || rec.LastTurn != nil || !h.state(worker.ID).Holding {
+			t.Fatalf("auto-hard compaction disturbed settled durable state or holding: rec=%+v holding=%v", rec, h.state(worker.ID).Holding)
 		}
-		if len(got.list()) != 0 {
-			t.Fatalf("parent settled before grandchild closed: %+v", got.list())
+		if len(got.forRecipient(lead.ID)) != 0 || len(got.list()) != 0 {
+			t.Fatalf("parent received mail before grandchild closed: %+v", got.list())
 		}
 
+		// Closing grandchild sends an abnormal-exit system notice to worker, waking Turn 2 with compaction restore.
 		if _, err := h.runner.CloseConversation(grandchild.ID); err != nil {
 			t.Fatal(err)
 		}
-		eventually(t, "parent receives preserved held worker result", func() bool { return len(got.list()) == 1 })
-		if rep := got.list()[0]; rep.Result.Message != "held worker result" {
-			t.Fatalf("unexpected report after grandchild closed: %+v", rep)
+		wstestutil.Wait(t, "abnormal-exit notice wakes worker with compaction restore", func() (bool, string) {
+			n := len(h.userInputs(holder))
+			return n == 4, fmt.Sprintf("userInputs=%d", n)
+		})
+		if woken := h.userInputs(holder)[3]; !strings.Contains(woken, "exited before normal settlement") || !strings.Contains(woken, `<ws-restore cause="compaction">`) {
+			t.Fatalf("Turn 2 input missing close notice or compaction restore: %q", woken)
+		}
+		h.holders.out(holder, recoveryWorkerReply("after grandchild closed")...)
+		wstestutil.Wait(t, "lead receives Turn 2 child mail", func() (bool, string) {
+			mails := got.forRecipient(lead.ID)
+			return len(mails) == 1, fmt.Sprintf("leadMails=%d", len(mails))
+		})
+		if rep := got.forRecipient(lead.ID)[0]; rep.recipient != lead.ID || rep.env.From != "" || rep.env.ReplyTo != wsmailbox.ReplyIDPrefix+worker.ID || rep.env.Content != "after grandchild closed" {
+			t.Fatalf("unexpected lead mail after grandchild closed: %+v", rep)
+		}
+		h.quiesce(worker.ID)
+		ctx, cancel := wstestutil.WaitContext(t)
+		defer cancel()
+		if res, err := h.runner.Wait(ctx, worker.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "after grandchild closed" {
+			t.Fatalf("Turn 2 Wait = %+v, err=%v", res, err)
 		}
 	})
 
@@ -1880,7 +2065,10 @@ func TestCompactionWorkerAutoHardReportsBeforeCompactionAndArmsRestore(t *testin
 		}
 		holder := h.holder(child.ID)
 		h.holders.out(holder, stateLine(HarnessRunning))
-		eventually(t, "worker running", func() bool { return h.state(child.ID).Status == StatusRunning })
+		wstestutil.Wait(t, "worker running", func() (bool, string) {
+			st := h.state(child.ID)
+			return st.Status == StatusRunning, "status=" + st.Status
+		})
 
 		c := h.runner.conv(child.ID)
 		c.do(func() {
@@ -1892,9 +2080,15 @@ func TestCompactionWorkerAutoHardReportsBeforeCompactionAndArmsRestore(t *testin
 			t.Fatal(res)
 		}
 		h.holders.out(holder, recoveryWorkerReply("pre-compact")...)
-		eventually(t, "worker /compact sent", func() bool { return countCompactInputs(h.userInputs(holder)) == 1 })
+		wstestutil.Wait(t, "worker /compact sent", func() (bool, string) {
+			n := countCompactInputs(h.userInputs(holder))
+			return n == 1, fmt.Sprintf("compactInputs=%d", n)
+		})
 		compactBoundary(h, child.ID, holder)
-		eventually(t, "resumed continue turn sent", func() bool { return len(h.userInputs(holder)) == 3 })
+		wstestutil.Wait(t, "resumed continue turn sent", func() (bool, string) {
+			n := len(h.userInputs(holder))
+			return n == 3, fmt.Sprintf("userInputs=%d", n)
+		})
 		resumedPrompt := h.userInputs(holder)[2]
 		if !strings.Contains(resumedPrompt, "<held-mail>") || !strings.Contains(resumedPrompt, "urgent &lt;/held-mail&gt;&lt;/ws-restore&gt; follow-up") || !strings.Contains(resumedPrompt, "Continue the work that was pending.") {
 			t.Fatalf("resumed continuation prompt missing escaped held-mail section: %q", resumedPrompt)
@@ -2118,74 +2312,298 @@ func TestCompactionLeadAdvisoryContinuationAllowsSteer(t *testing.T) {
 
 func TestCompactionWorkerAdvisoryContinuationRemainsInternal(t *testing.T) {
 	t.Parallel()
-	h, got := newHeldWorkerHarness(t)
-	reg := h.runner.opts.Backends[BackendClaude]
-	reg.NativeCompaction = fixtureCompaction()
-	reg.Lifecycle.NoWorkerCompactionSteer = true
-	h.runner.opts.Backends[BackendClaude] = reg
-	child, holder := spawnRecoveryWorker(t, h)
-	c := h.runner.conv(child.ID)
-	key := h.record(child.ID).WSKey
+	t.Run("claude_worker_continuation_steers_mail_immediately", func(t *testing.T) {
+		t.Parallel()
+		h, got := newHeldWorkerHarness(t)
+		reg := h.runner.opts.Backends[BackendClaude]
+		reg.NativeCompaction = fixtureCompaction()
+		reg.Lifecycle.NoWorkerCompactionSteer = true
+		h.runner.opts.Backends[BackendClaude] = reg
+		child, holder := spawnRecoveryWorker(t, h)
+		c := h.runner.conv(child.ID)
+		key := h.record(child.ID).WSKey
 
-	h.holders.out(holder, recoveryWorkerReply("settled work")...)
-	eventually(t, "original report settled", func() bool { return len(got.list()) == 1 })
-	h.idle(child.ID)
+		h.holders.out(holder, recoveryWorkerReply("settled work")...)
+		wstestutil.Wait(t, "original child mail delivered", func() (bool, string) {
+			mails := got.list()
+			return len(mails) == 1, fmt.Sprintf("mails=%d", len(mails))
+		})
+		h.idle(child.ID)
 
-	c.do(func() { c.handle(compactionUsage(72000)) })
-	eventually(t, "worker advisory prompt", func() bool { return len(h.userInputs(holder)) == 2 })
-	c.doT(t, func(failf func(string, ...any)) {
-		if !c.turn || !c.compactInternalTurn {
-			failf("worker advisory not internal: turn=%v compactInternalTurn=%v", c.turn, c.compactInternalTurn)
+		c.do(func() { c.handle(compactionUsage(72000)) })
+		wstestutil.Wait(t, "worker advisory prompt", func() (bool, string) {
+			n := len(h.userInputs(holder))
+			return n == 2, fmt.Sprintf("userInputs=%d", n)
+		})
+		c.doT(t, func(failf func(string, ...any)) {
+			if !c.turn || !c.compactInternalTurn {
+				failf("worker advisory not internal: turn=%v compactInternalTurn=%v", c.turn, c.compactInternalTurn)
+			}
+		})
+
+		if out := h.runner.Compact(key, "", nil); out.Status != "queued" {
+			t.Fatal(out)
+		}
+		h.holders.out(holder, recoveryWorkerReply("compaction requested")...)
+		wstestutil.Wait(t, "native compaction from advisory", func() (bool, string) {
+			n := countCompactInputs(h.userInputs(holder))
+			return n == 1, fmt.Sprintf("compactInputs=%d", n)
+		})
+		compactBoundary(h, child.ID, holder)
+		wstestutil.Wait(t, "worker post-compaction continuation", func() (bool, string) {
+			n := len(h.userInputs(holder))
+			return n == 4, fmt.Sprintf("userInputs=%d", n)
+		})
+
+		c.doT(t, func(failf func(string, ...any)) {
+			if !c.turn {
+				failf("worker continuation turn not running")
+				return
+			}
+			if c.compactInternalTurn {
+				failf("worker continuation turn must open a reportable turn (compactInternalTurn=false)")
+				return
+			}
+			if !c.steersMail() {
+				failf("claude worker stdin must accept mail during continuation")
+				return
+			}
+			if !c.rec.TurnOpen || c.rec.LastTurn == nil || c.rec.LastTurn.Result.Status != TurnDone {
+				failf("worker continuation turn state: open=%v last=%+v", c.rec.TurnOpen, c.rec.LastTurn)
+			}
+		})
+
+		// Mail joins the reportable continuation without opening another turn.
+		const followUpMail = "From lead@worker: during worker continuation"
+		h.mail.deliver(key, followUpMail)
+		h.mailSettled(child.ID)
+		wstestutil.Wait(t, "continuation mail steered immediately", func() (bool, string) {
+			inputs := h.userInputs(holder)
+			return len(inputs) == 5 && inputs[4] == followUpMail, fmt.Sprintf("inputs=%q", inputs)
+		})
+		if h.state(child.ID).Holding {
+			t.Fatal("running continuation held after immediate mail")
+		}
+
+		h.holders.out(holder, recoveryWorkerReply("continuation handled")...)
+		wstestutil.Wait(t, "post-continuation mail child mail delivered", func() (bool, string) {
+			mails := got.list()
+			return len(mails) == 2, fmt.Sprintf("mails=%d", len(mails))
+		})
+		if m := got.list()[1]; m.recipient != leadParent.ReplyID || m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+child.ID || m.env.Content != "continuation handled" {
+			t.Fatalf("unexpected post-continuation child mail: %+v", m)
+		}
+		h.idle(child.ID)
+		h.quiesce(child.ID)
+		if len(h.userInputs(holder)) != 5 || len(got.list()) != 2 {
+			t.Fatal("continuation created an extra turn or completion")
+		}
+		if st := h.state(child.ID); st.Holding {
+			t.Fatalf("expected holding=false after continuation: %+v", st)
+		}
+		ctx, cancel := wstestutil.WaitContext(t)
+		defer cancel()
+		if res, err := h.runner.Wait(ctx, child.ID, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "continuation handled" {
+			t.Fatalf("post-continuation Wait = %+v, err=%v", res, err)
 		}
 	})
 
-	if out := h.runner.Compact(key, "", nil); out.Status != "queued" {
-		t.Fatal(out)
-	}
-	h.holders.out(holder, recoveryWorkerReply("compaction requested")...)
-	eventually(t, "native compaction from advisory", func() bool { return countCompactInputs(h.userInputs(holder)) == 1 })
-	compactBoundary(h, child.ID, holder)
-	eventually(t, "worker post-compaction continuation", func() bool { return len(h.userInputs(holder)) == 4 })
+	t.Run("steer_capable_continuation_steers_immediately", func(t *testing.T) {
+		t.Parallel()
+		h, got := agentHarness(t, func(o *Options) {
+			reg := o.Backends[BackendClaude]
+			reg.NativeCompaction = fixtureCompaction()
+			reg.Lifecycle.NoWorkerCompactionSteer = true
+			o.Backends[BackendClaude] = reg
+		})
+		worker, proc := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "medium", Authority: "workdir-write"})
+		c := h.runner.conv(worker)
+		key := h.record(worker).WSKey
 
-	c.doT(t, func(failf func(string, ...any)) {
-		if !c.turn {
-			failf("worker continuation turn not running")
-			return
+		proc.reply("settled work")
+		wstestutil.Wait(t, "initial child mail delivered", func() (bool, string) {
+			mails := got.list()
+			return len(mails) == 1, fmt.Sprintf("mails=%d", len(mails))
+		})
+
+		c.do(func() { c.handle(compactionUsage(72000)) })
+		if turn := proc.nextSent(t); !strings.HasPrefix(turn, "Context usage is 72000 tokens") {
+			t.Fatalf("worker advisory turn = %q", turn)
 		}
-		if !c.compactInternalTurn {
-			failf("worker continuation turn lost compactInternalTurn=true")
-			return
+		if out := h.runner.Compact(key, "", nil); out.Status != "queued" {
+			t.Fatal(out)
 		}
-		if c.steersMail() {
-			failf("worker internal continuation turn must refuse steersMail()")
-			return
+		proc.reply("compaction requested")
+		if cmd := proc.nextSent(t); cmd != "/compact" {
+			t.Fatalf("expected /compact command, got %q", cmd)
 		}
-		if c.rec.TurnOpen || c.rec.LastTurn == nil || c.rec.LastTurn.Result.Message != "settled work" {
-			failf("worker continuation disturbed settled parent result: open=%v last=%+v", c.rec.TurnOpen, c.rec.LastTurn)
+		proc.events <- Event{Live: &wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart}}
+		proc.events <- Event{Live: &wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactEnd}}
+		proc.events <- Event{TurnEnd: true}
+		cont := proc.nextSent(t)
+		if !strings.Contains(cont, "Continue the work that was pending.") {
+			t.Fatalf("expected continuation prompt, got %q", cont)
+		}
+		c.doT(t, func(failf func(string, ...any)) {
+			if !c.turn || c.compactInternalTurn || !c.rec.TurnOpen || !c.steersMail() {
+				failf("continuation not steerable reportable turn: turn=%v internal=%v open=%v steers=%v", c.turn, c.compactInternalTurn, c.rec.TurnOpen, c.steersMail())
+			}
+		})
+
+		const followUpMail = "steer immediately during continuation"
+		h.config.Mail.(*heldFakeMail).deliverFrom(key, leadParent.ReplyID, followUpMail)
+		var steered []string
+		wstestutil.Wait(t, "continuation steers mail immediately", func() (bool, string) {
+			steered, _ = proc.steered()
+			return len(steered) == 1, fmt.Sprintf("steered=%d", len(steered))
+		})
+		if !strings.Contains(steered[0], followUpMail) {
+			t.Fatalf("steered continuation mail = %q, want %q", steered[0], followUpMail)
+		}
+		proc.events <- Event{SteerAnswer: &SteerAnswer{Text: steered[0]}}
+		proc.events <- Event{UserTaken: steered[0]}
+		wstestutil.Wait(t, "steered mail acknowledged", func() (bool, string) {
+			var pending int
+			c.do(func() { pending = len(c.steered) })
+			return pending == 0, fmt.Sprintf("steered=%d", pending)
+		})
+		proc.reply("continuation handled")
+		wstestutil.Wait(t, "continuation child mail delivered", func() (bool, string) {
+			mails := got.list()
+			return len(mails) == 2, fmt.Sprintf("mails=%d", len(mails))
+		})
+		h.settledLoop(worker)
+		ctx, cancel := wstestutil.WaitContext(t)
+		defer cancel()
+		if res, err := h.runner.Wait(ctx, worker, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "continuation handled" {
+			t.Fatalf("continuation Wait = %+v, err=%v", res, err)
+		}
+		if m := got.list()[1]; m.recipient != leadParent.ReplyID || m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+worker || m.env.Content != "continuation handled" {
+			t.Fatalf("unexpected continuation child mail: %+v", m)
 		}
 	})
 
-	// Deliver mail during the worker's internal continuation turn: it must wait
-	// until the continuation ends rather than steering mid-turn.
-	const followUpMail = "From lead@worker: queued during worker continuation"
-	h.mail.deliver(key, followUpMail)
-	h.mailSettled(child.ID)
-	h.quiesce(child.ID)
-	if inputs := h.userInputs(holder); len(inputs) != 4 {
-		t.Fatalf("mail steered into worker internal continuation: %q", inputs)
-	}
-	if len(got.list()) != 1 {
-		t.Fatalf("unexpected parent report during worker continuation: %+v", got.list())
-	}
+	t.Run("advisory_promotes_on_genuine_steer", func(t *testing.T) {
+		t.Parallel()
+		h, got := agentHarness(t, func(o *Options) {
+			reg := o.Backends[BackendClaude]
+			reg.NativeCompaction = fixtureCompaction()
+			reg.Lifecycle.NoWorkerCompactionSteer = true
+			o.Backends[BackendClaude] = reg
+		})
+		worker, proc := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "medium", Authority: "workdir-write"})
+		c := h.runner.conv(worker)
+		key := h.record(worker).WSKey
 
-	h.holders.out(holder, recoveryWorkerReply("continuation handled")...)
-	eventually(t, "queued mail starts after worker continuation", func() bool { return len(h.userInputs(holder)) == 5 })
-	if len(got.list()) != 1 || got.list()[0].Result.Message != "settled work" {
-		t.Fatalf("worker continuation altered parent reports: %+v", got.list())
+		proc.reply("settled work")
+		wstestutil.Wait(t, "initial child mail delivered", func() (bool, string) {
+			mails := got.list()
+			return len(mails) == 1, fmt.Sprintf("mails=%d", len(mails))
+		})
+
+		c.do(func() { c.handle(compactionUsage(72000)) })
+		if turn := proc.nextSent(t); !strings.HasPrefix(turn, "Context usage is 72000 tokens") {
+			t.Fatalf("worker advisory turn = %q", turn)
+		}
+		c.doT(t, func(failf func(string, ...any)) {
+			if !c.turn || !c.compactInternalTurn || c.rec.TurnOpen {
+				failf("expected internal advisory turn: turn=%v internal=%v open=%v", c.turn, c.compactInternalTurn, c.rec.TurnOpen)
+			}
+		})
+
+		const steerMail = "genuine steer promotes advisory"
+		h.config.Mail.(*heldFakeMail).deliverFrom(key, leadParent.ReplyID, steerMail)
+		var steered []string
+		wstestutil.Wait(t, "genuine mail steered into advisory turn", func() (bool, string) {
+			steered, _ = proc.steered()
+			return len(steered) == 1, fmt.Sprintf("steered=%d", len(steered))
+		})
+		c.doT(t, func(failf func(string, ...any)) {
+			if c.compactInternalTurn || !c.rec.TurnOpen {
+				failf("genuine steer did not promote advisory turn: internal=%v open=%v", c.compactInternalTurn, c.rec.TurnOpen)
+			}
+		})
+		proc.events <- Event{SteerAnswer: &SteerAnswer{Text: steered[0]}}
+		proc.events <- Event{UserTaken: steered[0]}
+		wstestutil.Wait(t, "promoted steer acknowledged", func() (bool, string) {
+			var pending int
+			c.do(func() { pending = len(c.steered) })
+			return pending == 0, fmt.Sprintf("steered=%d", pending)
+		})
+		proc.reply("promoted reply")
+		wstestutil.Wait(t, "promoted child mail delivered", func() (bool, string) {
+			mails := got.list()
+			return len(mails) == 2, fmt.Sprintf("mails=%d", len(mails))
+		})
+		h.settledLoop(worker)
+		ctx, cancel := wstestutil.WaitContext(t)
+		defer cancel()
+		if res, err := h.runner.Wait(ctx, worker, time.Until(wstestutil.WaitDeadline(t))); err != nil || res.Status != TurnDone || res.Message != "promoted reply" {
+			t.Fatalf("promoted Wait = %+v, err=%v", res, err)
+		}
+		if m := got.list()[1]; m.recipient != leadParent.ReplyID || m.env.From != "" || m.env.ReplyTo != wsmailbox.ReplyIDPrefix+worker || m.env.Content != "promoted reply" {
+			t.Fatalf("unexpected promoted child mail: %+v", m)
+		}
+	})
+}
+
+type compactContinuationFailureProc struct{ Process }
+
+func (p compactContinuationFailureProc) Send(string) error {
+	return errors.New("continuation transport failed")
+}
+
+func TestCompactionWorkerCutResumeFailure(t *testing.T) {
+	t.Parallel()
+	for _, path := range []string{"send", "timeout"} {
+		t.Run(path, func(t *testing.T) {
+			h, got := newHeldWorkerHarness(t)
+			reg := h.runner.opts.Backends[BackendClaude]
+			reg.NativeCompaction = fixtureCompaction()
+			h.runner.opts.Backends[BackendClaude] = reg
+			lead := h.lead(BackendClaude, LeadOptions{})
+			child, err := h.runner.Spawn(SpawnSpec{Profile: AgentWorkerProfile(BackendClaude), PermissionLevel: PermissionWorkdirWrite, delegatedAuthority: true, Root: h.root, Prompt: "work", Parent: &ParentRef{Kind: ParentLead, ReplyID: lead.ID}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			holder := h.holder(child.ID)
+			h.holders.out(holder, stateLine(HarnessRunning))
+			wstestutil.Wait(t, "worker running", func() (bool, string) { st := h.state(child.ID); return st.Status == StatusRunning, st.Status })
+			if res := h.runner.Compact(h.record(child.ID).WSKey, "", nil); res.Status != "queued" {
+				t.Fatal(res)
+			}
+			h.holders.out(holder, recoveryWorkerReply("interim")...)
+			wstestutil.Wait(t, "compaction started", func() (bool, string) { n := countCompactInputs(h.userInputs(holder)); return n == 1, fmt.Sprint(n) })
+			if len(got.list()) != 0 {
+				t.Fatal("interim result escaped")
+			}
+			c := h.runner.conv(child.ID)
+			c.doT(t, func(failf func(string, ...any)) {
+				// Model the owned cut after its interim done was suppressed.
+				c.compactCutResume = true
+				if path == "timeout" {
+					c.compactTimedOut()
+				} else {
+					c.stopCompactWatchdog()
+					c.compacting, c.compactCommand = false, false
+					c.compactResume = true
+					c.compactNote = "saved work"
+					c.proc = compactContinuationFailureProc{c.proc}
+					c.compactIdle()
+				}
+				if c.compactCutResume {
+					failf("stale cut resume")
+				}
+			})
+			wstestutil.Wait(t, "terminal failure", func() (bool, string) {
+				rec := h.record(child.ID)
+				return rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnFailed, fmt.Sprintf("%+v", rec.LastTurn)
+			})
+			// A loop barrier after a duplicate timeout proves there is no second settlement.
+			c.doT(t, func(failf func(string, ...any)) { c.compactTimedOut() })
+			if mails := got.list(); len(mails) != 1 || mails[0].recipient != lead.ID {
+				t.Fatalf("terminal mails=%+v", mails)
+			}
+		})
 	}
-	if gotInput := h.userInputs(holder)[4]; gotInput != followUpMail {
-		t.Fatalf("post-continuation mail turn = %q, want %q", gotInput, followUpMail)
-	}
-	h.holders.out(holder, recoveryWorkerReply("mail handled")...)
-	h.idle(child.ID)
 }

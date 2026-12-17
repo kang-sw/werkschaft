@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsrsrc"
 )
 
 // Knob-on workflow text for workflow.whiteboard_enabled. It is applied
@@ -23,6 +24,8 @@ const (
 		"  `{{ns}}/whiteboard.update` adds it, and the store keeps the counter across\n" +
 		"  compaction. When a ticket queue you have read has a last-ID line above the\n" +
 		"  store's highest ID, send it as `<wb:floor id=\"...\"/>`."
+
+	lineTicketQueueExecute = "- Verify `{{ns}}/whiteboard.execute` and ask it to reconcile the queue with the board, retaining ticket IDs and Last ID. Record settled answers in both places and omit the chat queue."
 
 	lineTicketQueueBoard = "- Whiteboard mode: query queue IDs via `{{ns}}/whiteboard.query`, following `next: offset` until no `next:` remains; in one `{{ns}}/whiteboard.update`, `wb:add` missing open items with ticket IDs and `wb:floor` at last-ID.\n" +
 		"  Mirror settled answers via `wb:answer` and ticket; omit standalone chat ODQ response block."
@@ -57,12 +60,70 @@ func replaceOrAppend(body, old, replacement string) string {
 	return strings.TrimRight(body, "\n") + "\n\n" + replacement
 }
 
+// A hosted caller can pass a descendant key. Its own prompt remains
+// restricted. Launch renderers have no connection key and use the lead key.
+func (s *Server) sidecarLeadPrompt(key string) bool {
+	if hosted := s.hostedSessionKey(); hosted != "" {
+		key = hosted
+	}
+	return s.boardSidecarEnabled(strings.TrimSpace(key))
+}
+
+func (s *Server) executeGuide(root fs.FS) (string, error) {
+	guide, err := wsrsrc.LoadPartFS(root, workflowManualPlaybookName, "whiteboard-execute")
+	if err != nil {
+		return "", fmt.Errorf("read whiteboard execute guide: %w", err)
+	}
+	return substitutePlaybookVars(guide, nil, map[string]string{"McpNamespace": s.runtimeNamespace()})
+}
+
+// Apply the same changes to the embedded Ticket section and its wrapper
+// before computing installed-section hashes. Work on shipped templates only.
+func executeLeadTemplate(name, body string) string {
+	switch name {
+	case workflowManualPlaybookName:
+		body = strings.Replace(body, lineDiscussionNoCounter, "- Use the board's returned discussion IDs. Include any higher ticket `Last ID:` when delegating.", 1)
+		body = strings.Replace(body, "For structured explanations, comparisons, diagnoses, and diagrams, use `<ws:view>` by default (see `# Interactive views`; if absent, read `{{.McpNamespace}}/convention.read(name: \"ws-view\")`); keep short confirmations plain.", "Keep short confirmations plain.", 1)
+		body = strings.Replace(body, "`{{.McpNamespace}}/whiteboard.update`", "`{{.McpNamespace}}/whiteboard.execute`", 1)
+		fallthrough
+	case "lead-ticket":
+		body = strings.Replace(body, " (post a `wb:add` ask when using the whiteboard)", " via `{{.McpNamespace}}/whiteboard.execute`", 1)
+	case "lead-mockup":
+		body = strings.NewReplacer(
+			"`wb:panel src`", "`{{.McpNamespace}}/whiteboard.execute`",
+			"`<wb:panel name=\"...\" recap=\"...\" src=\"ai-docs/assets/mockups/YYMMDD/<topic>/index.html\"/>`", "`{{.McpNamespace}}/whiteboard.execute` with the panel name, recap and `ai-docs/assets/mockups/YYMMDD/<topic>/index.html` path",
+			"`wb:add` item", "board item",
+			"re-post\n     `<wb:panel src=\"...\"/>` after every edit (`wb:change` is refused on mockup\n     panels).", "ask the executor to remount the entry from its path after every edit.",
+		).Replace(body)
+	case "lead-coauthor-paged-document":
+		body = strings.NewReplacer(
+			"via `wb:add`", "via `{{.McpNamespace}}/whiteboard.execute`",
+			"`wb:panel src` routes", "mockup panel routes",
+		).Replace(body)
+	}
+	return body
+}
+
+// The tracker still needs the shared XML rules, without board examples
+// or a second citation lesson.
+func trackerCommandSyntax(section string) string {
+	return strings.NewReplacer(
+		"(for example `wb:`)", "(for example `tk:`)",
+		" (for example a `<ws:wref/>` citation)", "",
+		"return failures in `<wb:failed>`", "return failures",
+	).Replace(section)
+}
+
 // applyKnobVariants applies the knob-on variants of the command-language
 // tools for one playbook. The workflow manual gets the shared command syntax
 // section once (commandSyntaxEnabled), then the whiteboard section, then the
 // tracker section; another playbook gets its whiteboard variants. Off knobs
 // return body unchanged.
 func applyKnobVariants(s *Server, rsrcRoot fs.FS, name, body string, whiteboardOn, trackerOn bool, key string, opts wsconfig.Options) (string, error) {
+	sidecar := name == workflowManualPlaybookName && s.sidecarLeadPrompt(key)
+	if sidecar {
+		whiteboardOn = false
+	}
 	preferDiagram := false
 	logEmoji := false
 	if name == whiteboardPlaybookName || (name == workflowManualPlaybookName && whiteboardOn) {
@@ -94,6 +155,9 @@ func applyKnobVariants(s *Server, rsrcRoot fs.FS, name, body string, whiteboardO
 		section, err := commandSyntaxManualSection(rsrcRoot)
 		if err != nil {
 			return "", err
+		}
+		if sidecar {
+			section = trackerCommandSyntax(section)
 		}
 		body = strings.TrimRight(body, "\n") + "\n\n" + section
 	}

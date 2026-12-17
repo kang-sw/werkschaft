@@ -35,7 +35,7 @@ func (h *computerUseTestHost) RunComputerUse(_ context.Context, _ string, _ []st
 
 func computerUseTestServer(t *testing.T, listed bool) (*Server, string, *computerUseTestHost, *testRecordReader) {
 	t.Helper()
-	s, key := doTestServer(t)
+	s, key := newParallelDoTestServer(t)
 	host := &computerUseTestHost{result: wscomputeruse.Result{Text: "done\n[exit 0]"}}
 	reader := newTestRecordReader(wsagent.Record{ReplyID: "lead-computer", Lead: true, Backend: wsagent.BackendClaude, ComputerUseAccess: listed})
 	s.computerUse, s.computerUseListed = host, listed
@@ -44,6 +44,7 @@ func computerUseTestServer(t *testing.T, listed bool) (*Server, string, *compute
 }
 
 func TestComputerUseDiscoveryLiveGateDirectAndDo(t *testing.T) {
+	t.Parallel()
 	for _, snapshot := range []bool{false, true} {
 		t.Run(map[bool]string{false: "start-off", true: "start-on"}[snapshot], func(t *testing.T) {
 			s, key, host, reader := computerUseTestServer(t, snapshot)
@@ -84,6 +85,7 @@ func TestComputerUseDiscoveryLiveGateDirectAndDo(t *testing.T) {
 }
 
 func TestComputerUseRefusesChildrenUnboundAndReadOnly(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		rec     wsagent.Record
@@ -127,6 +129,7 @@ func TestComputerUseRefusesChildrenUnboundAndReadOnly(t *testing.T) {
 }
 
 func TestComputerUsePartialErrorAndImages(t *testing.T) {
+	t.Parallel()
 	s, _, host, _ := computerUseTestServer(t, true)
 	host.result = wscomputeruse.Result{Text: "ok qinfo\nerr E_CANCELED\n[exit 1]", Images: []wscomputeruse.Image{{MIME: "image/png", Data: []byte("png")}}}
 	host.err = errors.New("cancelled: Computer Use access was turned off")
@@ -138,6 +141,7 @@ func TestComputerUsePartialErrorAndImages(t *testing.T) {
 }
 
 func TestComputerUseTrustedSnapshotAndCatalog(t *testing.T) {
+	t.Parallel()
 	var hello wsdashboard.ProxyHello
 	if err := json.Unmarshal([]byte(`{"computer_use_access":true}`), &hello); err != nil {
 		t.Fatal(err)

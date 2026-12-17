@@ -12,7 +12,8 @@ import (
 )
 
 func TestWhiteboardReadJSONMemoPreservesFingerprintBytes(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	f.update(t, "<wb:topic name=\"A\"><wb:log>retained history</wb:log></wb:topic>")
 	read := func(mode boardReadMode) *byte {
 		t.Helper()
@@ -53,7 +54,8 @@ func TestWhiteboardReadJSONMemoPreservesFingerprintBytes(t *testing.T) {
 }
 
 func TestWhiteboardRegistryReadRetainsRelationIndex(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	host := newFakePiAgents()
 	f.s.agents = host
 	host.states["child"] = wsagent.State{ID: "child", Parent: &wsagent.ParentRef{Kind: wsagent.ParentLead, ReplyID: f.replyID()}}
@@ -91,7 +93,8 @@ func TestWhiteboardRegistryReadRetainsRelationIndex(t *testing.T) {
 }
 
 func TestWhiteboardRegistryBlockedReadDoesNotBlockOtherBoards(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	f.update(t, "<wb:topic name=\"A\"><wb:log>retained</wb:log></wb:topic>")
 	stores := f.s.sessions.boards
 	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})

@@ -84,6 +84,8 @@ func assertProvisioningReserved(t *testing.T, path string) {
 }
 
 func TestWorktreeProvisioningRejectsUnavailableBranchBeforeMutation(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name, where string
 		target      bool
@@ -142,6 +144,8 @@ func TestWorktreeProvisioningRejectsUnavailableBranchBeforeMutation(t *testing.T
 }
 
 func TestWorktreeProvisioningBaseWithoutTargetRequiresLocalBranch(t *testing.T) {
+	t.Parallel()
+
 	for _, kind := range []string{"oid", "tag", "remote", "missing", "local"} {
 		t.Run(kind, func(t *testing.T) {
 			root := profileWorktreeFixture(t)
@@ -175,6 +179,8 @@ func TestWorktreeProvisioningBaseWithoutTargetRequiresLocalBranch(t *testing.T) 
 }
 
 func TestWorktreeProvisioningStaleBranchUsesEncodedMergeRoot(t *testing.T) {
+	t.Parallel()
+
 	for _, reuse := range []bool{false, true} {
 		t.Run(fmt.Sprintf("reused_%v", reuse), func(t *testing.T) {
 			root := profileWorktreeFixture(t)
@@ -220,6 +226,8 @@ func TestWorktreeProvisioningStaleBranchUsesEncodedMergeRoot(t *testing.T) {
 }
 
 func TestWorktreeProvisioningReusedBranchStartsAtRequestedBase(t *testing.T) {
+	t.Parallel()
+
 	root := profileWorktreeFixture(t)
 	pool := acquireTempDir(t)
 	profile := builtinProfile(t, worktreeProfileFull)
@@ -454,6 +462,8 @@ func TestWorktreeProvisioningFreshTransientFlockAndReservationOrder(t *testing.T
 }
 
 func TestWorktreeProvisioningStateAndLockTokenIsolation(t *testing.T) {
+	t.Parallel()
+
 	admin := t.TempDir()
 	for _, contents := range []string{"user maintenance\n", "", worktreeProvisionLockPrefix + "other\n"} {
 		if err := os.WriteFile(filepath.Join(admin, "locked"), []byte(contents), 0o600); err != nil {
@@ -556,6 +566,8 @@ func TestWorktreeProvisioningPhaseBContextExplicitFinishIsNotTimeout(t *testing.
 }
 
 func TestWorktreeProvisioningWindowsPathComparisons(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		name, goos, parent, child string
 		equal, under              bool

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsgit"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // useTrashBin installs a fresh process trash bin for one test and, at
@@ -322,6 +323,8 @@ func TestRemoveWorktreeRefusesLockedWorktree(t *testing.T) {
 // older than the grace period in both trash directories, skips younger ones
 // (a remove's rollback window), and repeats at most once per interval.
 func TestPoolTrashSweep(t *testing.T) {
+	t.Parallel()
+
 	root := profileWorktreeFixture(t)
 	runner := wsgit.ExecRunner{}
 	pool := resolvePoolRoot("", root)
@@ -354,14 +357,14 @@ func TestPoolTrashSweep(t *testing.T) {
 		b.maybeSweep(runner, root, "")
 		close(returned)
 	}()
-	select {
-	case <-returned:
-	case <-time.After(30 * time.Second):
+	release := sync.OnceFunc(func() {
 		close(gate)
-		t.Fatal("maybeSweep blocked its caller on the deletion")
-	}
-	close(gate)
-	b.wait()
+		<-returned
+		b.wait()
+	})
+	defer release()
+	wstestutil.WaitSignal(t, "maybeSweep returns while deletion is blocked", returned)
+	release()
 	for _, gone := range []string{old, oldAdmin} {
 		if _, err := os.Stat(gone); !os.IsNotExist(err) {
 			t.Fatalf("sweep kept the old entry %s: %v", gone, err)
@@ -388,6 +391,8 @@ func TestPoolTrashSweep(t *testing.T) {
 }
 
 func TestTrashEntryTime(t *testing.T) {
+	t.Parallel()
+
 	at := time.Date(2026, 11, 26, 4, 5, 6, 0, time.UTC)
 	name, err := newTrashName("a.b-c", at)
 	if err != nil {

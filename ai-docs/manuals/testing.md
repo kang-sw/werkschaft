@@ -87,6 +87,11 @@ imports and non-stdlib internal dependencies).
 - **`WaitSignal(t, condition, signal)`:** receives one `struct{}` signal (or
   channel closure) directly under the global budget with `30s` breadcrumbs.
   Starts no goroutines and makes no negative assertion about later work.
+- **`WaitSignalOr(t, condition, signal, result)`** uses `WaitContext` for the
+  global budget and `30s` breadcrumbs. It returns `(v, true)` for an early
+  typed result (`<-chan T`). Receiving a signal or observing signal closure
+  returns `(zero, false)` and leaves the result for the caller. Receiving a
+  closed result channel without a value fails the test.
 - **`WaitContext(t)`:** returns `(context.Context, context.CancelFunc)` bounded
   by the global budget. Unlike `Wait`/`WaitSignal`, it starts **one joined
   breadcrumb goroutine** that logs every `30s` until the budget ends or the
@@ -302,25 +307,45 @@ CI):
 
 ## Commands and lanes
 
-Run from `agents-plugin-tool/`. The review-sweep full suite runs these five
-commands in order:
+Run from `agents-plugin-tool/`. The review-sweep full suite runs these commands
+in order (five logical steps, with step 5 split into three gap-free `lite`
+shards):
 
 ```bash
 node frontend/build.mjs --install
 npm run --prefix frontend verify
 python3 scripts/generate-package-assets.py && python3 scripts/generate-package-assets.py --check
 env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT CI_TEST_SHARD_PREPARED_ASSETS=1 bash scripts/ci-test-shard.sh verify
-env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT CI_TEST_SHARD_PREPARED_ASSETS=1 WS_SHARD_DEADLINE_SEC=2400 bash scripts/ci-test-shard.sh lite all
+env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT CI_TEST_SHARD_PREPARED_ASSETS=1 WS_ALLOW_PLAYWRIGHT_SKIP=1 WS_SHARD_DEADLINE_SEC=2400 bash scripts/ci-test-shard.sh lite wsdashboard+ws-mcp+wsagent+rest
+env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT CI_TEST_SHARD_PREPARED_ASSETS=1 WS_ALLOW_PLAYWRIGHT_SKIP=1 WS_SHARD_DEADLINE_SEC=2400 bash scripts/ci-test-shard.sh lite mcp 0 2
+env -u WS_MCP_NAMESPACE -u WS_RSRC_DEV_CHECKOUT CI_TEST_SHARD_PREPARED_ASSETS=1 WS_ALLOW_PLAYWRIGHT_SKIP=1 WS_SHARD_DEADLINE_SEC=2400 bash scripts/ci-test-shard.sh lite mcp 1 2
 ```
 
 Step 3 generates and checks the package assets once. `CI_TEST_SHARD_PREPARED_ASSETS=1`
-then tells both shard runs to only confirm the assets exist instead of
-regenerating them. Without it, each shard run repeats the generation and check. Run
-the shard commands without that variable when you invoke them on their own.
+then tells the `verify` and `lite` shard runs to only confirm the assets exist
+instead of regenerating them. Without it, each shard run repeats the generation
+and check. Run the shard commands without that variable when you invoke them on
+their own.
 
 Unset `WS_RSRC_DEV_CHECKOUT` prevents live dev-daemon override leakage into
-golden/playbook tests; `WS_SHARD_DEADLINE_SEC=2400` gives aggregate `lite all`
-enough budget beyond the 840s single-CI-shard default.
+golden/playbook tests; `WS_SHARD_DEADLINE_SEC=2400` gives each shard run room
+beyond the 840s single-CI-shard default. The `lite` shards also pass
+`WS_ALLOW_PLAYWRIGHT_SKIP=1` so local Node-only review-sweep runs skip
+unavailable Playwright when `CI` is unset (`ci-test-shard.sh` defaults it
+only when `CI` is non-empty and not `"0"` or case-insensitive `"false"`).
+Step 5 splits `lite all` into three local shards to limit cross-package
+contention and give faster feedback. `lite mcp 0 2` and `lite mcp 1 2` split
+the `internal/mcp` tests in two, and `lite wsdashboard+ws-mcp+wsagent+rest`
+covers all other default packages. The batched runner applies `-timeout 8m`
+per batch within each local shard's `2400s` budget. `verify_shards` checks
+package coverage and the CI test partitions (`mcp` in 6 shards, `wsdashboard`
+in 3 and 6, `ws-mcp` in 2, and `wsagent` in 4). It does not directly check
+the local two-way `mcp` split.
+Each shard may run in its own `ws/exec.locked` call per
+`policy.exec-locked-discipline`. GitHub Actions CI
+(`.github/workflows/ws-mcp-ci.yml`) still runs `lite all` until a future
+shard-contract task changes both `scripts/ci-test-shard.sh` and
+`internal/wsrsrc/ci_contract_test.go` in lockstep.
 
 The build, frontend verification, asset generation, and both shard lanes provide
 module-wide review evidence; heavy/long `-race` suites, timing lanes, and
@@ -373,12 +398,135 @@ correctness evidence; they do not reproduce loaded Windows or Ubuntu CI.
   `22m`; an explicit zero Go timeout falls back to `360 + 60 = 420s`).
   `internal/wsrsrc/ci_contract_test.go` locks `shard_budget=840` and `-timeout 8m`
   in `TestCIWaitBudgetTimeoutAlignment`.
+- **Whole-package and single-batch shard `-timeout` (`agents-plugin-tool/scripts/ci-test-shard.sh`):**
+  `run_packages()` and the single-batch `run_pkg_shard()` call share
+  `pkg_go_timeout()` for their Go `-timeout` flag. When
+  `WS_SHARD_DEADLINE_SEC` is unset or empty, it defaults to `20m`. When
+  `WS_SHARD_DEADLINE_SEC` is set, it uses the remaining `shard_deadline` time
+  minus `60s`, clamped to at least `60s` (Go treats `-timeout <= 0` as no
+  timeout). In `.github/workflows/ws-mcp-ci.yml`, the matrix `Run tests` step
+  sets `WS_SHARD_DEADLINE_SEC=840` and `GOTRACEBACK=all` to give Go time to
+  print goroutine stacks. Stack capture is best effort. Compilation and package
+  scheduling after the calculation can consume the margin, and the `60s` floor
+  can exceed the time left. In either case, `supervise` enforces the absolute
+  shard deadline. The `Upload shard logs` step runs with
+  `if: always()` and uploads `ci-shard-logs/*.log`, retaining `packages.log`,
+  `shard.log`, and batch logs.
+  `TestCITestShardSelection/deadline_override_timeout` in
+  `internal/wsrsrc/ci_contract_test.go` verifies both the override and the
+  `60s` clamp.
 - **Lite race step (`.github/workflows/ws-mcp-ci.yml`):** `"Race-check
   in-memory routing and serialization"` uses `go test -short -race -count=1
   -timeout 7m` (owner decision `(3910)=b`). Because the `lite` job has
   `timeout-minutes: 25`, raising the step to `8m` would push the worst case
   (setup `~0.4m` + `ci-test-shard.sh lite all` `<=14m` + python `~0.5m` + race
-  compile `~2.2m` + `8m`) to `~25.2m`, whereas `-timeout 7m` fits at `~24.2m`.
+  compile `~2.2m` + `8m`) to `~25.2m`. The retry-runner fixtures add about
+  `1m` on Linux, so no worst-case fit is claimed for `-timeout 7m`; keep the
+  `7m` step cap and the `25`-minute job cap.
+
+### CI automatic test retries
+
+Owner directive 2026-12-16: a failing test is retried automatically, and a test
+that passes on any attempt counts as passed. Retries are a CI/runner layer
+(compatibility tier `T0`); they change no shipped binary. They do not excuse a
+flaky test: keep applying the wait and escape rules above to every new or
+modified test, and never add `TestTestwaitRatchet` baseline rows to absorb one.
+
+- **Count and disable switch:** `WS_TEST_MAX_RETRIES` is the number of retries
+  after the initial run, so the default `5` allows up to 6 attempts. Retrying
+  stops at the first pass. `0` disables retries (use it for local flake
+  debugging, where a retry would hide the intermittent failure). Any other
+  non-integer value is a configuration error: `ci-test-shard.sh` and
+  `ci_retry.py` exit `2`. Every Go retry keeps `-race`, build tags, working
+  directory and `-count=1`; never use `-count=5`, which requires all runs to
+  pass. The local review-sweep commands under Commands and lanes inherit the
+  default of `5`.
+- **Go shards (`ci-test-shard.sh` with `scripts/ci_go_retry.py`):** retries are
+  selective and top-level. The runner records the failed or unfinished top-level
+  tests of each failing package, then reruns only those tests, in whole-package
+  mode with `go test -json -count=1 -run '^Name$'` and in batched mode with the
+  already compiled test binary (`-test.run`, converted with
+  `go tool test2json -t -p <pkg>` so the binary's exit status is preserved).
+  The original shard selection is unchanged. A test recovers only on an explicit
+  `PASS` event for that test with a passing package result; `SKIP` and
+  `[no tests to run]` never recover it. Subtest results do not count.
+  Never retried, the shard stays red:
+  - compilation or build failures (`[build failed]`, `build-fail`) and any
+    `DATA RACE` report, in the original run or in a retry;
+  - a failing package with no identifiable failed or unfinished top-level test
+    (for example `TestMain` failing after every test passed), even when another
+    package recovers;
+  - an interrupted selection whose coverage cannot be proven. Selected tests
+    that never started (for example after an early panic) count as unfinished
+    and must also run and pass. Indexed shards use their exact selection regex;
+    other selections use a `go test -list` or `-test.list` inventory, and an
+    unparsable pattern or empty inventory keeps the failure.
+  Probe and non-test invocations (`-list`, `-bench`, `-fuzz`, `-c`, `-n`, `-h`,
+  `-help`, `-args`, `-exec`) are not retried.
+- **Other CI test steps (`scripts/ci_retry.py run <label> -- <command>`):** the
+  wrapper reruns the whole command and passes on the first green attempt. It
+  covers the prep `npm verify` and Python steps, the lite Python tests and
+  targeted `-race` run, the Desktop `npm test`, Python and `cargo test` steps,
+  the pages `node --test` step, the Tauri `npm test` and Electron smoke steps,
+  and the native Windows smoke steps in the release and canary workflows. A Go
+  command must carry `-json`. After a failed Go attempt, the wrapper retries
+  only while every failure is attributed to a test, never after a build failure
+  or `DATA RACE`, and it accepts a green exit only once every earlier failed or
+  unfinished top-level test has an explicit `PASS`. `ci-test-shard.sh` itself
+  must not receive `WS_TEST_RETRY_ACTIVE=1` when invoked directly; `ci_retry.py`
+  and `ci_go_retry.py` set it in the children they start, so a retried command
+  never retries again inside itself and attempts do not multiply. Do not add
+  retries inside Go-wrapped Node suites.
+- **Deadlines:** retries share one absolute cutoff and never extend a budget.
+  Each job runs `ci_retry.py deadline --job-minutes <N>` (its `timeout-minutes`)
+  and exports `WS_TEST_RETRY_DEADLINE`, a Unix-seconds epoch, as the earliest
+  of: the originating run's `run_started_at` plus 30 minutes, the optional
+  `retry_deadline` input, and the job start plus `N` minutes. The job-start
+  clamp is per job; the value passed on to dependent jobs and reusable
+  workflows (the `retry_deadline` output) omits it. Inputs named `retry_deadline`
+  exist on `ws-mcp-ci.yml` (`workflow_dispatch` and `workflow_call`),
+  `ws-canary.yml` (`workflow_dispatch`) and `werkschaft-tauri-build.yml`
+  (`workflow_call`); `ws-canary.yml` passes its value to CI and Tauri and
+  `ws-mcp-release.yml` passes its own to Tauri. Without an input, as for pull
+  request and tag triggers, the cutoff derives from the originating run start
+  (a reusable workflow reads its caller's run). A supplied value can only
+  shorten the window. The Go shard additionally stays within its own
+  `WS_SHARD_DEADLINE_SEC` (`840` in the CI matrix, `2400` in the review sweep)
+  and batch watchdog; the earliest bound wins, so a shorter job, step or shard
+  bound always beats the remaining retry count. The 40-minute Desktop and
+  50-minute Tauri jobs keep their outer timeouts but retry only inside the same
+  30-minute run window. The first attempt is not cut short by the retry
+  cutoff. An attempt still running at expiry is killed with its process tree
+  (exit `124`) and the step fails. Once the deadline has passed, no further
+  attempt starts. Without `WS_TEST_RETRY_DEADLINE` (a local run), `ci_retry.py`
+  allows 30 minutes from its start and the shard uses only its own shard
+  deadline. Releases carry the cycle deadline from targeted preflight through
+  manual dispatch (see `ai-docs/ship/ws.md` § Pre-Final-Gate CI).
+- **Flake summaries and logs:** a recovered flake stays visible although the
+  run turns green, and every retry log is uploaded even on success (the upload
+  steps use `if: always()`). Each attempt writes its own file, so the original
+  failing output survives a recovery.
+  - Console and summary lines: `[ci-test-shard] retry <pkg> <Test> attempt=<n>/<max>`,
+    `[ci-test-shard] recovered flake <pkg> <Test> attempts=<n> elapsed=<s>`
+    (`attempts` counts the initial run) or `exhausted <pkg> <Test>`, and
+    `[ci-retry] <label>: PASS|recovered flake; attempts=<n>; elapsed=<s>` or
+    `FAILED (exit=<code>)`.
+  - Shard files live in `WS_SHARD_LOG_DIR` (`$RUNNER_TEMP/ci-shard-logs` in CI;
+    set it to keep a local copy): the existing `packages.log`, `shard.log` and
+    batch logs, plus `*-retry-*.log` per-test attempt logs, `*.events.log`
+    event streams and `retry-summary.log`. The `ci-shard-logs-<os>-<shard>`
+    artifact uploads `ci-shard-logs/*.log`.
+  - Wrapper files live in `$RUNNER_TEMP/ci-retry-logs/` (the system temp
+    directory when `RUNNER_TEMP` is unset): `<label>-<id>-attempt-<n>.log`
+    and, on success, `<label>-<id>-summary.log`. They upload as
+    `ws-mcp-ci-prep`, `ws-mcp-ci-test-<os>-<shard>`, `ws-mcp-ci-lite`,
+    `ws-mcp-ci-desktop-<os>`, `ws-mcp-ci-long-ubuntu`,
+    `ws-mcp-ci-long-windows` and the matching artifacts of the other
+    workflows.
+- **Runner fixtures:** `scripts/test_ci_test_shard.py` and
+  `scripts/test_ci_retry.py` run in the lite job through `ci_retry.py`, and
+  `internal/wsrsrc/ci_contract_test.go` locks the workflow wiring. Change the
+  scripts, workflows, fixtures and this section together.
 
 ### Heavy `-race` runs and macOS TSan flakes
 
@@ -390,15 +538,19 @@ correctness evidence; they do not reproduce loaded Windows or Ubuntu CI.
   use it as a global default or replace the timing lane's `-timeout 15m`), and
   keep heavy packages split across separate `ws/exec.locked` invocations rather
   than chaining them.
-- **macOS Go 1.26.2 TSan pre-exec fork flakes (`exit status 66` / `SIGSEGV`):**
+- **macOS Go 1.26.2 TSan pre-exec fork flakes (`exit status 66` / `SIGSEGV` / pre-exec hang):**
   Under heavy concurrent `-race` load on macOS (observed on macOS 26.6.2 /
   Go 1.26.2, 2026-12-14), forked `*.test` children before `exec` (for tests
   spawning `git` subprocesses) can intermittently crash with ThreadSanitizer
   exit code `66` or `SIGSEGV` (crash reports in
-  `~/Library/Logs/DiagnosticReports/*.test-*.ips`). When encountering exit-66
-  or pre-exec `SIGSEGV` under parallel `-race` load, rerun the affected test
-  in isolation (`-race -count=2` and/or without `-race`) to confirm whether it
-  is environmental TSan load contention rather than a code regression.
+  `~/Library/Logs/DiagnosticReports/*.test-*.ips`), or wedge before `exec`
+  instead of crashing: the test binary hangs with one goroutine in
+  `syscall.forkExec` (`readlen` on the child pipe) and sibling tests stuck in
+  `exec.(*Cmd).awaitGoroutines`. Classify both the crash and pre-exec hang the
+  same way (environmental TSan load contention that predates the change, not
+  a code regression): rerun the affected test in isolation (`-race -count=2`
+  and/or without `-race`) or rerun the suite with `-parallel 8` to confirm,
+  and never hide the flake by gating or skipping tests.
 
 ### Host-neutral `exec.lock_profiles`
 
@@ -492,18 +644,98 @@ remains an accepted limitation.
 ## Browser tests
 
 The opt-in `browser` build tag gates Playwright `*_browser_test.go` and
-Node-client tests in `internal/wsdashboard`. Default
-`go test ./internal/wsdashboard` spawns no Node or Chromium. From the module
-root, use `go test -tags browser ./internal/wsdashboard -run '^TestAuditRowsClient$'`
-to target a specific browser test, or add `heavy,browser` when a targeted test
-also requires `heavy`. Existing prerequisite skip guards, including an unset
-`WS_PLAYWRIGHT_MODULE`, are unchanged.
+Node-client tests in `internal/wsdashboard`, `internal/wswhiteboard`,
+`internal/mcp`, and `cmd/ws-mcp`. Default `go test` excludes `browser`-tagged
+files, so it runs none of those Playwright or Node-client cases. From the
+`agents-plugin-tool/` module root, target a Playwright-backed test with
+`go test -tags browser ./internal/wsdashboard -run '^TestTicketMapGraphBrowser$'`,
+or add `heavy,browser` when a test also requires `heavy`. If a fixture
+isolates `HOME`, keep the existing `PLAYWRIGHT_BROWSERS_PATH` setting. If it
+is unset, export the absolute path of your installed browser cache before
+running the command.
 
-New Node-spawning tests must require `browser`.
-`TestBrowserTagGuard` in `internal/wsdashboard/browser_tag_guard_test.go`
-enforces this for default-buildable files. CI and review-sweep shard lanes
-include `browser` tests in both full and lite selectors (`scripts/ci-test-shard.sh`)
-to preserve module-wide coverage.
+`wstestutil.RequirePlaywright(t)` (`internal/wstestutil/playwright.go`) resolves
+Playwright from `WS_PLAYWRIGHT_MODULE` first and otherwise scans
+`filepath.SplitList(os.Getenv("NODE_PATH"))` for `<dir>/playwright` containing
+`package.json` or `index.js`. `wstestutil.RequirePlaywrightEnv(t, envNames...)`
+checks custom overrides such as `CODE_BLOCK_PLAYWRIGHT_MODULE` or
+`WS_VIEWED_PERF_PLAYWRIGHT` in order before `WS_PLAYWRIGHT_MODULE` and
+`NODE_PATH`. On resolution, both helpers call `t.Setenv` to export
+`WS_PLAYWRIGHT_MODULE` (and `envNames[0]` when provided) only when empty,
+leaving existing overrides such as `testdata/localhost-cookie.cjs` untouched.
+Child scripts and callers should pass absolute override paths because nonempty
+relative values are preserved verbatim in the environment.
+
+An explicitly set but missing or invalid path always fails via `t.Fatalf`
+regardless of `WS_ALLOW_PLAYWRIGHT_SKIP`. Likewise, once Playwright resolves,
+a module load error or required Chromium launch error fails the test even
+when `WS_ALLOW_PLAYWRIGHT_SKIP=1` is set. When neither an
+explicit variable nor `NODE_PATH` resolves Playwright, the helpers fail via
+`t.Fatalf` unless `WS_ALLOW_PLAYWRIGHT_SKIP=1` is set to call `t.Skip`.
+`.github/workflows/ws-mcp-ci.yml` (`test`, `lite`, `long-ubuntu`,
+`long-windows`) sets `WS_ALLOW_PLAYWRIGHT_SKIP` to `"1"`, and
+`scripts/ci-test-shard.sh` exports
+`WS_ALLOW_PLAYWRIGHT_SKIP="${WS_ALLOW_PLAYWRIGHT_SKIP:-1}"` only when `CI` is
+truthy (non-empty and not `"0"` or case-insensitive `"false"`), keeping local
+non-CI runs fail-loud by default. For mixed Node suites like
+`TestUserCommandClientSuites`, `wstestutil.LookupPlaywright(t)` shares the
+same lookup, `t.Setenv` export, and invalid-path failure, returning `("", false)`
+when unresolved so pure-Node VM cases still run.
+
+Never call `RequirePlaywright`, `RequirePlaywrightEnv`, or `LookupPlaywright`
+under `t.Parallel()` because their `t.Setenv` calls panic. Keep
+`testing.Short()` and opt-in acceptance gates (`WS_CAMERA_LEGACY_BUNDLE`,
+`WS_VRM0_SAMPLE`/`WS_VRM1_SAMPLE`, `WS_HIRE_CAPTURE_SHOTS`,
+`WS_SHADER_VISUAL_DIR`) ahead of `RequirePlaywright(t)`. Resolve
+`RequirePlaywright(t)` and `PLAYWRIGHT_BROWSERS_PATH` before overwriting `HOME`
+with `t.TempDir()` or starting cookie-wrapping fixtures
+(`registerLocalhostTestDaemon`). In `internal/wswhiteboard`,
+`WS_VIEWED_PERF_CHROMIUM` is optional. Leaving it unset lets
+`viewed-performance.cjs` and `history-width.cjs` launch Playwright's bundled
+Chromium, whereas setting a non-absolute or missing path fails via `t.Fatalf`
+regardless of `WS_ALLOW_PLAYWRIGHT_SKIP`.
+
+New Node-spawning tests must require `browser` (`TestBrowserTagGuard` in
+`internal/wsdashboard/browser_tag_guard_test.go`).
+`TestPlaywrightResolutionGuard` (`internal/wstestutil/playwright_guard_test.go`)
+rejects any Go function body or closure in `*_test.go` (exempting
+`internal/wstestutil/`, `browser_tag_guard_test.go`, and
+`localhost_cookie_helper_test.go`) that both reads `os.Getenv` on
+`WS_PLAYWRIGHT_MODULE`, `CODE_BLOCK_PLAYWRIGHT_MODULE`, or
+`WS_VIEWED_PERF_PLAYWRIGHT` and calls `Skip`, `Skipf`, or `SkipNow` on any
+receiver. JS-level `skip` gates on `process.env.WS_PLAYWRIGHT_MODULE` remain
+outside this Go AST guard's reach. CI and review-sweep shard lanes include
+`browser` tests in both full and lite selectors (`scripts/ci-test-shard.sh`) to
+preserve module-wide coverage.
+
+### Composite accumulation budget gate
+
+`TestCompositeAccumulationBudgetBrowser` is the composite long-lived frontend
+budget gate. Its contract and recalibration rules are in
+[frontend-authoring.md](frontend-authoring.md) section 7; its frozen ceilings
+live in `internal/wsdashboard/testdata/composite-budget.json`. Run it only when
+a ticket verifies that budget. Use `ws/exec.locked` with `exclusive: true`.
+If `ws/config.get(key: "exec.lock_profiles")` names a calibration host, pass
+that profile. Otherwise omit `profile`. Never pass a hardcoded machine name.
+
+```sh
+WS_REQUIRE_BROWSER_GATE=1 WS_PLAYWRIGHT_MODULE=<playwright module dir> \
+  go test -tags browser -count=1 -timeout 25m -run '^TestCompositeAccumulationBudgetBrowser$' ./internal/wsdashboard
+```
+
+Pass `-timeout 25m`: a full run outlasts Go's 10-minute default, and the
+test clamps its browser subprocess to the test deadline so a partial report
+still prints. The `wsdashboard` `TestMain` scrubs `WS_*` variables that are
+not on its allowlist (`fixture_env_test.go`). A new gate control variable
+must be added to that allowlist; otherwise the gate silently ignores it.
+
+`WS_REQUIRE_BROWSER_GATE=1` turns the usual prerequisite skips (no
+`WS_PLAYWRIGHT_MODULE`, no `node`, `-short`) into failures, so a designated
+gate run cannot silently pass. It is an opt-in, single-test run and is not a
+licence for unfiltered browser sweeps. CI has no `WS_PLAYWRIGHT_MODULE` and
+skips it. The layout-duration ceilings are absolute: the report prints the
+current host next to the recorded `calibration.host`, so compare the two
+before treating a duration overrun as a regression.
 
 ### Routine per-ticket frontend verification (fast-verification first)
 
@@ -524,7 +756,7 @@ verification (~2–5 min):
 - **No routine unfiltered browser sweeps:** Do NOT run unfiltered
   `go test -tags browser ./internal/wsdashboard` or `./internal/wswhiteboard`
   sweeps per ticket (45–60 min runtime, pre-existing environment-broken baseline
-  tests, heavy `w5090` contention).
+  tests, heavy shared exec-pool contention).
 - **Targeted `-tags browser -run <specific>` is opt-in only:** Run targeted
   browser tests only when a ticket explicitly verifies a quantitative
   runtime/protocol/budget contract or reproduces a specific browser bug. Never
@@ -538,12 +770,25 @@ verification (~2–5 min):
 
 ## JS/TS and Playwright test timeouts
 
-New JS/TS/Playwright tests (under `frontend/`, `internal/wsdashboard/assets/`,
-`internal/wswhiteboard/assets/`, or `*_browser_test.go`) follow the same
-unified-timeout mandate: do not hardcode `<=15s` `setDefaultTimeout`, fixed
-`page.waitForTimeout` sleeps (except under the shared-constant
-`// testwait:allow-negative <reason>` settle/quiescence exception), or
-`node:test` `{ timeout: 5000 }`-style per-test literals. Use condition-based
-waits and inherited harness defaults; see
-[frontend-authoring.md](frontend-authoring.md) for the full rule, compliant
-form, and settle/quiescence exception.
+JS/TS/Playwright tests use the zero-dependency shared helpers in
+`internal/wstestutil/js/testwait.{cjs,mjs,d.mts}` (`waitBudgetMs`,
+`suiteBudgetMs`, `waitMode`, `applyDefaultTimeouts`, `shortTimeoutMs`,
+`waitUntil`), which propagate `WS_TEST_WAIT_TIMEOUT` (Go duration such as
+`2m`/`90s`/`500ms` or positive integer ms) and match Go's `CI` truthiness
+(`60_000` ms local / `180_000` ms CI; `240_000` / `480_000` ms for
+`suiteBudgetMs`).
+
+The automated AST guard `TestJSTestwaitRatchet` (`internal/frontendcontract`,
+wired into default Go CI and `frontend`'s `npm run verify`) rejects numeric
+timeout literals, local numeric constants, and `CI ? A : B` ternaries across
+Playwright (`setDefaultTimeout`, `setDefaultNavigationTimeout`, action/locator/expect
+`{ timeout }`), `node:test` (`test`/`describe`/`it` `{ timeout }`), and
+child-process (`spawnSync`/`execFileSync`/`execSync`/`execFile`/`exec`
+`{ timeout }`), as well as `page.waitForTimeout(...)` and non-zero
+`setTimeout(..., >0)` (`0`-delay yields, `vm` CPU-loop `{ timeout }`, and
+fake-clock `setTimeout` methods are exempt). Only omitted/inherited defaults,
+sanctioned helpers, `// testwait:allow-negative <reason>` (with a shared named
+constant, never a numeric literal), and `// testwait:allow <reason>` (for
+real-timer-mechanism fixtures) are permitted. See
+[frontend-authoring.md](frontend-authoring.md) for the full helper API and scan
+surface details.

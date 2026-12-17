@@ -27,7 +27,8 @@
   // over ordinary transactions, and input cancels it immediately.
   function viewKit(win) {
     var doc = win.document, observers = {}, reports = new WeakMap(), sessions = new Map(), owners = new Map();
-    var watchNodes = new Set(), watchFrame = false;
+    var watchNodes = new Set(), pendingOwners = new WeakSet(), watchFrame = false;
+    var watchOwner = {}, watchBatch = 0;
     var IO = win.IntersectionObserver, bands = !!(IO && IO.prototype && "scrollMargin" in IO.prototype);
     function observer(margin) {
       if (observers[margin]) return observers[margin];
@@ -37,6 +38,9 @@
           var list = o.subs.get(e.target);
           if (!list) return;
           var r = { node: e.target, ratio: e.intersectionRatio, visible: e.intersectionRatio > 0, rect: e.boundingClientRect };
+          // A skipped descendant has no box until its subtree renders. Retry
+          // discovery once on intersection, sharing the initial watch batch.
+          if ((r.visible || e.isIntersecting) && pendingOwners.has(e.target)) watch(e.target);
           var s = reports.get(e.target) || { by: {} };
           s.by[margin] = r;
           s.last = r;
@@ -46,7 +50,7 @@
             var was = sub.ratio;
             sub.ratio = r.ratio;
             if (sub.onChange) sub.onChange(r);
-            if (sub.onOut && was > 0 && r.ratio === 0) sub.onOut(r);
+            if (!sub.gone && sub.onOut && was > 0 && r.ratio === 0) sub.onOut(r);
           });
         });
       }, bands ? { root: null, rootMargin: margin, scrollMargin: margin, threshold: [0] } : { root: null, rootMargin: margin, threshold: [0] });
@@ -62,33 +66,57 @@
       var o = observers[sub.margin], list = o && o.subs.get(sub.node);
       if (!list) return;
       list.splice(list.indexOf(sub), 1);
-      if (!list.length) { o.subs.delete(sub.node); o.io.unobserve(sub.node); }
+      if (!list.length) {
+        o.subs.delete(sub.node); o.io.unobserve(sub.node);
+        // The first ownership read may be parked while frames are paused.
+        if (pendingOwners.has(sub.node) && !Object.keys(observers).some(function (m) {
+          return observers[m].subs.has(sub.node);
+        })) {
+          watchNodes.delete(sub.node);
+          pendingOwners.delete(sub.node);
+        }
+      }
     }
-    function watch(node, opt) {
-      opt = opt || {};
-      var sub = { node: node, margin: opt.margin || "0px", onChange: opt.onChange, onOut: opt.onOut, ratio: undefined, gone: false };
-      var handle = { node: node, unwatch: function () { drop(sub); } };
-      sub.handle = handle;
-      if (!node || !win.IntersectionObserver) { sub.gone = true; return handle; }
+    function watch(node) {
       watchNodes.add(node);
       if (!watchFrame) {
         watchFrame = true;
-        // The session page's read phase, where there is one (wsReadPhase).
+        // A second read round can queue another batch before the first
+        // write runs. Cancel both together when the board is reused.
+        var job = { owner: watchOwner, key: 'watch-' + (++watchBatch) };
         win.wsReadPhase(function () {
+          if (job.owner !== watchOwner) return;
           watchFrame = false;
           var scrollers = new Set(), snap = snapshot();
-          watchNodes.forEach(function (n) { if (n.isConnected !== false && snap.rendered(n)) scrollers.add(snap.scroller(n)); });
+          watchNodes.forEach(function (n) {
+            if (n.isConnected === false) return;
+            // Passive discovery must not force layout inside auto-skipped streams.
+            if (!checkRendered(n, { visibilityProperty: true, contentVisibilityAuto: true })) return;
+            pendingOwners.delete(n);
+            scrollers.add(snap.scroller(n));
+          });
           watchNodes.clear();
-          var initial = [];
+          if (!scrollers.size) return;
+          var initial = [], root = docScroller();
           scrollers.forEach(function (s) { initial.push({ node: s, top: s.scrollTop }); });
           // owner disables native anchoring. Do not dirty layout between this
           // snapshot and the session's later geometry readers, or between
           // owners: all their initial scroll positions were read above.
           win.wsWritePhase(function () {
-            initial.forEach(function (s) { if (s.node.isConnected !== false) owner(s.node, s.top); });
-          });
-        });
+            if (job.owner !== watchOwner) return;
+            initial.forEach(function (s) { if (s.node.isConnected !== false) owner(s.node, s.top, s.node === root); });
+          }, job);
+        }, job);
       }
+    }
+    function subscribe(node, opt) {
+      opt = opt || {};
+      var sub = { node: node, margin: opt.margin || "0px", onChange: opt.onChange, onOut: opt.onOut, ratio: undefined, gone: false };
+      var handle = { node: node, unwatch: function () { drop(sub); } };
+      sub.handle = handle;
+      if (!node || !win.IntersectionObserver) { sub.gone = true; return handle; }
+      pendingOwners.add(node);
+      watch(node);
       var o = observer(sub.margin), list = o.subs.get(node);
       // A node already observed reports only on a change: observing it
       // again gives the new subscription its first report.
@@ -106,6 +134,24 @@
       owners.forEach(function (o, scroller) {
         if (!scroller.isConnected) o.off();
       });
+    }
+    function dispose() {
+      win.wsLayoutScheduler.cancelOwner(watchOwner);
+      watchOwner = {};
+      watchFrame = false;
+      watchNodes.clear();
+      pendingOwners = new WeakSet();
+      Object.keys(observers).forEach(function (m) {
+        observers[m].subs.forEach(function (list) { list.slice().forEach(drop); });
+      });
+      observers = {};
+      reports = new WeakMap();
+      // Retire jumps silently. Ending one as user input could navigate the
+      // incoming session. Only the local owner may release its anchor style.
+      sessions.forEach(function (s) { if (s.retire) s.retire(); });
+      owners.forEach(function (o, scroller) { o.off(!!boardOwner(scroller)); });
+      sessions.clear();
+      invalidate();
     }
     function seen(node, margin) {
       var s = reports.get(node);
@@ -235,7 +281,8 @@
     // A geometry read inside closed details can itself force a display-lock
     // update and full-document layout. Reject hidden ancestry BEFORE any rect,
     // client box or scroller inspection; the details' own summary still shows.
-    function rendered(node) {
+    function rendered(node) { return checkRendered(node, { visibilityProperty: true }); }
+    function checkRendered(node, options) {
       if (!node || node.isConnected === false) return false;
       var overview = inOverviewMode();
       for (var p = node, branch = node; p; branch = p, p = p.parentElement) {
@@ -252,7 +299,7 @@
           if (branch !== summary) return false;
         }
       }
-      if (node.checkVisibility) return node.checkVisibility({ visibilityProperty: true });
+      if (node.checkVisibility) return node.checkVisibility(options);
       // Older engines lack checkVisibility. Style reads do not open a hidden
       // details subtree's forced geometry scope (already rejected above).
       for (var p = node; p; p = p.parentElement) {
@@ -311,7 +358,7 @@
       var b = win.WsBoardScroll;
       return b && b.owns(scroller) ? b : null;
     }
-    function owner(scroller, initialTop) {
+    function owner(scroller, initialTop, initialMain) {
       var b = boardOwner(scroller);
       if (b) {
         var previous = owners.get(scroller);
@@ -320,7 +367,7 @@
       }
       var o = owners.get(scroller);
       if (o) return o;
-      var main = scroller === docScroller(), target = main ? win : scroller;
+      var main = initialMain === undefined ? scroller === docScroller() : initialMain, target = main ? win : scroller;
       o = { state: 'idle', until: 0, wrote: typeof initialTop === 'number' ? initialTop : scroller.scrollTop, transaction: null };
       owners.set(scroller, o);
       scroller.wbViewOwner = o;
@@ -329,6 +376,7 @@
       anchorStyle.overflowAnchor = 'none';
       function clock() { return win.performance ? win.performance.now() : Date.now(); }
       function intent() {
+        if (o.dead) return;
         o.state = 'user-scrolling'; o.until = clock() + 200;
         if (o.transaction) o.transaction.cancel();
         if (o.pin) o.pin.end();
@@ -342,6 +390,7 @@
       }
       win.addEventListener('keydown', keyIntent, true);
       function scrolled() {
+        if (o.dead) return;
         var s = sessions.get(scroller);
         if (s && s.follow) return; // Native initial smooth navigation is not input.
         var now = clock();
@@ -392,9 +441,21 @@
     // owner so they are not taken for user input. The board's center anchor
     // already holds every change to its own scroller, so a pin there is inert.
     var pins = new Set(), PIN_MS = 1500;
+    // settleWrite reads where a scroll by delta lands (clamped to the
+    // scroller's range) and returns the write that puts it there, recording
+    // it as the owner's own write without reading geometry back.
+    function settleWrite(o, scroller, delta) {
+      var from = scroller.scrollTop, to = from;
+      if (Math.abs(delta) >= 0.5) to = Math.max(0, Math.min(from + delta, Math.max(from, scroller.scrollHeight - scroller.clientHeight)));
+      return function () {
+        if (o.dead) return;
+        if (to !== from) scroller.scrollTop = to;
+        o.wrote = to;
+      };
+    }
     function pin(ref) {
       var scroller = scrollerOf(ref);
-      if (boardOwner(scroller)) return { done: true, apply: function () {}, end: function () {} };
+      if (boardOwner(scroller)) return { done: true, apply: function () {}, measure: function () { return null; }, end: function () {} };
       var o = owner(scroller), top = layoutTop(ref, scroller) - scrollerTop(scroller);
       if (o.pin) o.pin.end();
       var p = { done: false, ro: null, cap: 0 };
@@ -404,6 +465,14 @@
         var delta = layoutTop(ref, scroller) - scrollerTop(scroller) - top;
         if (Math.abs(delta) >= 0.5) scroller.scrollTop += delta;
         o.wrote = scroller.scrollTop;
+      };
+      // measure() is apply() split for a layout scheduler: it only reads, in
+      // a read phase, and returns the scroll write for a later write phase
+      // (null when the window is over or nothing is owed).
+      p.measure = function () {
+        if (p.done) return null;
+        if (!ref.isConnected) { p.end(); return null; }
+        return settleWrite(o, scroller, layoutTop(ref, scroller) - scrollerTop(scroller) - top);
       };
       p.end = function () {
         if (p.done) return;
@@ -429,7 +498,7 @@
     function keep(node, opt) {
       opt = opt || {};
       var scroller = opt.scroller || scrollerOf(node), o = owner(scroller), s = sessions.get(scroller);
-      var inspect = { scroller: scroller, visible: function (n) { return exposed(n, scroller); }, viewport: function () { return viewport(scroller); }, apply: function () {}, end: function () {} };
+      var inspect = { scroller: scroller, visible: function (n) { return exposed(n, scroller); }, viewport: function () { return viewport(scroller); }, apply: function () {}, measure: function () { return null; }, end: function () {} };
       // The board's keep is one center-anchor batch: apply() or end() closes it.
       if (boardOwner(scroller)) return boardOwner(scroller).keep(node, opt, inspect);
       if (opt.capture === false) return inspect;
@@ -460,27 +529,29 @@
         var offset = ref && (typeof opt.offset === 'number' ? opt.offset : layoutTop(ref, scroller) - scrollerTop(scroller));
         t = o.transaction = { depth: 0, done: false };
         t.cancel = function () { t.done = true; o.transaction = null; sessions.delete(scroller); };
-        t.apply = function () {
-          if (t.done || --t.depth > 0) return;
+        // measure() closes the transaction reading only and returns its
+        // scroll write; apply() runs both at once.
+        t.apply = function () { var write = t.measure(); if (write) write(); };
+        t.measure = function () {
+          if (t.done || --t.depth > 0) return null;
           t.cancel();
-          if (!o.ready() || !ref) return;
+          if (!o.ready() || !ref) return null;
           if (!ref.isConnected) {
             ref = id ? doc.getElementById(id) : null;
             if (!ref && key) ref = Array.from(doc.querySelectorAll('.doc-frame[data-doc-key]')).find(function (n) {
               var p = n.closest('.topic'); return n.getAttribute('data-doc-key') === key && p && p.getAttribute('data-topic') === name;
             });
           }
-          if (!ref || !ref.isConnected || scrollerOf(ref) !== scroller || (name && (!ref.closest('.topic') || ref.closest('.topic').getAttribute('data-topic') !== name))) return;
-          var delta = layoutTop(ref, scroller) - scrollerTop(scroller) - offset;
-          if (Math.abs(delta) >= 0.5) scroller.scrollTop += delta;
-          o.wrote = scroller.scrollTop;
-          if (opt.onEnd) opt.onEnd('settled');
+          if (!ref || !ref.isConnected || scrollerOf(ref) !== scroller || (name && (!ref.closest('.topic') || ref.closest('.topic').getAttribute('data-topic') !== name))) return null;
+          var write = settleWrite(o, scroller, layoutTop(ref, scroller) - scrollerTop(scroller) - offset);
+          return function () { write(); if (!o.dead && opt.onEnd) opt.onEnd('settled'); };
         };
         sessions.set(scroller, { handle: inspect });
       }
       t.depth++;
       var used = false;
       inspect.apply = function () { if (!used) { used = true; t.apply(); } };
+      inspect.measure = function () { if (used) return null; used = true; return t.measure(); };
       inspect.end = function () { if (!used) { used = true; if (!t.done && --t.depth === 0) t.cancel(); } };
       return inspect;
     }
@@ -624,6 +695,7 @@
           }
         }
         function frame(t) {
+          if (s.done) return;
           raf = 0;
           align();
           if (s.done) return;
@@ -652,7 +724,9 @@
         raf = win.requestAnimationFrame(frame);
       };
       // A swap settling on another anchor must not end explicit navigation.
-      s.handle = { scroller: scroller, apply: apply, end: function () { if (!s.follow) end("ended"); } };
+      // A following navigation re-aligns from its own observer and frames,
+      // so a scheduler settle owes it no write.
+      s.handle = { scroller: scroller, apply: apply, measure: function () { return null; }, end: function () { if (!s.follow) end("ended"); } };
       if (win.ResizeObserver) {
         s.ro = new win.ResizeObserver(function () { if (!s.done) apply(); });
         (main ? [doc.body] : Array.prototype.slice.call(scroller.children)).forEach(function (el) { if (el) s.ro.observe(el); });
@@ -724,5 +798,5 @@
       }
       return { scroller: scroller, visible: visible, rendered: cachedRendered };
     }
-    return { invalidate: invalidate, watch: watch, unwatch: unwatch, sweep: sweep, seen: seen, keep: keep, pin: pin, pinning: pinning, idle: idle, place: place, keeping: keeping, jump: jump, bands: bands, snapshot: snapshot, rendered: rendered, own: own, owner: owner };
+    return { invalidate: invalidate, watch: subscribe, unwatch: unwatch, sweep: sweep, dispose: dispose, seen: seen, keep: keep, pin: pin, pinning: pinning, idle: idle, place: place, keeping: keeping, jump: jump, bands: bands, snapshot: snapshot, rendered: rendered, own: own, owner: owner };
   }

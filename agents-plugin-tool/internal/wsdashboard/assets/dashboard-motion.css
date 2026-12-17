@@ -13,19 +13,26 @@
 .ws-ring-head { stroke-dasharray: 10 70; stroke-width: 2; stroke-linecap: butt; background: conic-gradient(from 45deg, var(--ws-ring-c, var(--hb-ring)) 0 45deg, transparent 45deg); animation: ws-ring-chase var(--T8) steps(8, end) infinite; animation-delay: var(--ws-phase, 0ms); }
 .ws-ring-permission-mask { display: none; }
 .ws-ring-permission { background: conic-gradient(from 45deg, var(--ws-ring-c, var(--hb-ring)) 0 90deg, transparent 90deg); }
-.hud-node[data-state="permission"] .ws-ring-permission-mask, [data-st="stopping"] .xring .ws-ring-permission-mask { display: block; }
-.hud-node[data-state="permission"] .ws-ring-permission, [data-st="stopping"] .xring .ws-ring-permission { will-change: transform; animation: ws-ring-chase var(--T8) steps(8, end) infinite; }
-.hud-node[data-state="permission"] .ws-ring-trk, [data-st="stopping"] .xring .ws-ring-trk { opacity: 0; }
+[data-st="stopping"] .xring .ws-ring-permission-mask { display: block; }
+[data-st="stopping"] .xring .ws-ring-permission { will-change: transform; animation: ws-ring-chase var(--T8) steps(8, end) infinite; }
+[data-st="stopping"] .xring .ws-ring-trk { opacity: 0; }
+
+@keyframes ws-perm-blink {
+  0%   { opacity: 1; }
+  50%  { opacity: 0.18; }
+  100% { opacity: 1; }
+}
+.hud-node[data-state="permission"] .hud-ring { animation: ws-perm-blink 1.0s steps(1, end) infinite; }
 .hud-ring, .hbr, .xring { contain: layout paint; }
 .hb .hbr { position: absolute; inset: -2px; border-radius: 6.5px; z-index: 2; pointer-events: none; --ws-ring-c: var(--hb-ring); }
 .hb.sm .hbr { border-radius: 5.5px; }
-:root[data-animation-paused] :is(.ws-ring-head, .ws-ring-tail, .ws-ring-permission, .rail .hb.perm, .hud-node[data-state="permission"] .ws-ring-trk, .xnode[data-st="stopping"] .xring, .spin, [class~="ws-spin-blocks"] > i, .pulse, .caret, .ibadge.busy .istop, .rail .drkwork, .dskel i, .tk .tk-qspin, .tk [class~="tk-job-spin"]) { animation-play-state: paused !important; }
+:root[data-animation-paused] :is(.ws-ring-head, .ws-ring-tail, .ws-ring-permission, .hud-node[data-state="permission"] .hud-ring, .xnode[data-st="stopping"] .xring, .spin, [class~="ws-spin-blocks"] > i, .pulse, .caret, .ibadge.busy .istop, .rail .drkwork, .tk .tk-qspin, .tk [class~="tk-job-spin"]) { animation-play-state: paused !important; }
 .rpop-motion-paused, .rpop-motion-paused *, .rpop-motion-paused::before, .rpop-motion-paused::after,
 .rpop-motion-paused *::before, .rpop-motion-paused *::after { animation-play-state: paused !important; }
-html.rpop-open:root[data-shell][data-home-rail] :is(.ws-ring-head, .ws-ring-tail, .ws-ring-permission, .rail .hb.perm, .hud-node[data-state="permission"] .ws-ring-trk, .xnode[data-st="stopping"] .xring, .spin, [class~="ws-spin-blocks"] > i, .pulse, .caret, .ibadge.busy .istop, .rail .drkwork, .dskel i, .tk .tk-qspin, .tk [class~="tk-job-spin"]),
-html.rpop-open :is(.ws-ring-head, .ws-ring-tail, .ws-ring-permission, .rail .hb.perm, .hud-node[data-state="permission"] .ws-ring-trk, .xnode[data-st="stopping"] .xring, .spin, [class~="ws-spin-blocks"] > i, .pulse, .caret, .ibadge.busy .istop, .rail .drkwork, .dskel i, .tk .tk-qspin, .tk [class~="tk-job-spin"]) { animation-play-state: paused !important; }
+html.rpop-open:root[data-shell][data-home-rail] :is(.ws-ring-head, .ws-ring-tail, .ws-ring-permission, .hud-node[data-state="permission"] .hud-ring, .xnode[data-st="stopping"] .xring, .spin, [class~="ws-spin-blocks"] > i, .pulse, .caret, .ibadge.busy .istop, .rail .drkwork, .tk .tk-qspin, .tk [class~="tk-job-spin"]),
+html.rpop-open :is(.ws-ring-head, .ws-ring-tail, .ws-ring-permission, .hud-node[data-state="permission"] .hud-ring, .xnode[data-st="stopping"] .xring, .spin, [class~="ws-spin-blocks"] > i, .pulse, .caret, .ibadge.busy .istop, .rail .drkwork, .tk .tk-qspin, .tk [class~="tk-job-spin"]) { animation-play-state: paused !important; }
 @media (prefers-reduced-motion: reduce) {
-  .ws-ring-head, .ws-ring-tail, .ws-ring-permission, .rail .hb.perm, .hud-node[data-state="permission"] .ws-ring-trk, .xnode[data-st="stopping"] .xring { animation-play-state: paused !important; }
+  .ws-ring-head, .ws-ring-tail, .ws-ring-permission, .xnode[data-st="stopping"] .xring { animation-play-state: paused !important; }
 }
 
 .spin { background: currentColor; -webkit-mask: var(--ws-spin-ring-mask) center / contain no-repeat; mask: var(--ws-spin-ring-mask) center / contain no-repeat; border: 0; border-radius: 0; animation: ws-step-rot var(--T6) steps(6, end) infinite; }
@@ -41,22 +48,22 @@ html.rpop-open :is(.ws-ring-head, .ws-ring-tail, .ws-ring-permission, .rail .hb.
 
 html.rpop-open .rhc-dot,
 html.rpop-open .rhc-live i,
-html.rpop-open .tr-card .skel i,
+html.rpop-open .tr-card .skel i::after,
 html.rpop-open .tr-card .pulse,
 html.rpop-open .cvox[data-state="recording"]::after,
 html.rpop-open .cvox[data-state="transcribing"]::after,
 html.rpop-open [data-voice-span="listening"]::after,
 html.rpop-open [data-voice-span="refining"]::after,
+html.rpop-open:root[data-shell][data-home-rail] .rail .hb.perm::after,
 html.rpop-open .rail .hb.perm::after,
 html.rpop-open .cvox-cap[data-state="recording"] .cvox-dot,
 html.rpop-open .cvox-cap[data-state="transcribing"] .cvox-dot,
 html.rpop-open .caret,
 html.rpop-open .pulse,
-html.rpop-open .rail .hb.perm,
 html.rpop-open .wp-act-btn:disabled .wp-ic,
 html.rpop-open :is(#bgal, #conv-right-group) .gal-dot.sys[data-sys="workpanel"].wait::after,
 html.rpop-open .ibadge.busy .istop,
-html.rpop-open .hud-node[data-state="permission"] .ws-ring-trk,
+html.rpop-open .hud-node[data-state="permission"] .hud-ring,
 html.rpop-open .tt-cmp .d-now::before,
 html.rpop-open .tk .tk-qspin,
 html.rpop-open .tk [class~="tk-job-spin"],
@@ -71,18 +78,18 @@ html.rpop-open .spin,
 html.rpop-open .board-audit[data-state="running"] .li,
 html.rpop-open .gp-page .gact.busy .i,
 html.rpop-open .gp-mode[data-mode="scanning"] .gp-mode-dot,
-html.rpop-open .gp-scan[data-scan="busy"] .gp-scan-prog,
+html.rpop-open .gp-scan[data-scan="busy"] .gp-scan-prog::after,
 html.rpop-open .gp-scan[data-scan="busy"] .gp-scan-ic .i,
 html.rpop-open .gp-page .wtsize.gp-wt-scan,
 html.rpop-open .ep-ibtn.ep-spin .i,
 html.rpop-open .ws-cm-status-dot[data-state="buzz"],
 html.rpop-open .ws-cm-status-dot[data-state="approval"],
-html.rpop-open .acc-pi-prog-bar.is-indeterminate,
+html.rpop-open .acc-pi-prog-bar.is-indeterminate::after,
 html.rpop-open .tr-card.dragging .dz-ok,
 html.rpop-open .tr-card .rubber-path,
 html.rpop-open .d-ov-status-dot[data-spinning="true"]::after,
 html.rpop-open .gwin .ia.busy .i,
-html.rpop-open .dskel i,
+html.rpop-open .dskel i::after,
 html.rpop-open [data-st="stopping"] .xring,
 html.rpop-open .xp-dot[data-st="running"],
 html.rpop-open .xbtn .xspinr,
@@ -97,5 +104,6 @@ html.rpop-open .wsv-mmd-svg .wsv-edge-active { animation-play-state: paused !imp
 html.rpop-open .ws-ring-permission { animation-play-state: paused !important; }
 
 @media (prefers-reduced-motion: reduce) {
-  .hud-node[data-state="permission"] .ws-ring-permission, [data-st="stopping"] .xring .ws-ring-permission { animation-play-state: paused !important; }
+  .hud-node[data-state="permission"] .hud-ring { animation: none !important; opacity: 1; }
+  [data-st="stopping"] .xring .ws-ring-permission { animation-play-state: paused !important; }
 }

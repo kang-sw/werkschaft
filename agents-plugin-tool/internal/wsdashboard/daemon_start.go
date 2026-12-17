@@ -46,7 +46,13 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 	if wait <= 0 {
 		wait = DefaultLockWait
 	}
+	reportProgress := func(stage string) {
+		if opts.OnStartupProgress != nil {
+			opts.OnStartupProgress(stage)
+		}
+	}
 	lock := flock.New(filepath.Join(opts.Dir, lockFileName))
+	reportProgress("lock")
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	locked, err := lock.TryLockContext(ctx, lockRetryDelay)
 	cancel()
@@ -109,6 +115,7 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 
 	// Open the single daemon-owned SQLite metadata store under dashboard.lock
 	// (2122) and run the one-time legacy cutover (2125, 2135, 2136).
+	reportProgress("metadata")
 	metaPhase := wsstate.BeginStartupPhase()
 	openedMeta, err := wsmeta.Open(opts.Dir, wsmeta.Options{})
 	metaPhase.Log(logw, "dashboard", "wsmeta.Open")
@@ -156,6 +163,7 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 		metaSnap = snap
 	}
 
+	reportProgress("subsystems")
 	listener, err := listen(bindHostFor(opts), portCandidates(opts.Dir, opts.Port))
 	if err != nil {
 		return nil, err
@@ -246,6 +254,7 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 		stats:                      stats,
 		refreshInterval:            opts.refreshInterval,
 		keepAlive:                  opts.keepAlive,
+		noArchiveWorker:            opts.noArchiveWorker,
 		entries:                    newEntryCache(),
 		entryFiles:                 newEntryFiles(),
 		snapshots:                  &SnapshotCache{},
@@ -270,6 +279,7 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 		boardAuditBackend:          opts.BoardAudit,
 		ephemeralCalls:             opts.EphemeralCalls,
 		claudeImport:               opts.ClaudeImport,
+		sessionMigration:           opts.SessionMigration,
 		accountChangedHook:         opts.AccountChanged,
 		hireNow:                    opts.hireNow,
 		auth:                       localhostAuth{now: opts.authNow},
@@ -543,6 +553,7 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 	}
 	// The runner takes its change hook before the first request can reach
 	// it.
+	reportProgress("agents")
 	d.startAgents(accepting)
 	if opts.OnAgentsReady != nil {
 		opts.OnAgentsReady(d)
@@ -586,6 +597,7 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 		return nil, fmt.Errorf("write minor floor: %w", err)
 	}
 	d.registerConfigNotify()
+	reportProgress("server")
 	endpointPhase := wsstate.BeginStartupPhase()
 	endpointErr := writeEndpoint(opts.Dir, d.endpoint)
 	endpointPhase.Log(logw, "dashboard", "writeEndpoint")
@@ -634,6 +646,10 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 			d.gcDone = make(chan struct{})
 		}
 	}
+	// The rationale cache warm-up's join channel and cancel likewise exist
+	// before Serve; it only waits (initial refresh, then the post-boot delay)
+	// before any git, so it never delays startup or InitialRefreshDone.
+	d.startRationaleWarm(opts)
 	// All recovery consumers have copied their state before publication.
 	if d.index != nil {
 		d.index.HydrateFromSnapshot(d.metaSnap)

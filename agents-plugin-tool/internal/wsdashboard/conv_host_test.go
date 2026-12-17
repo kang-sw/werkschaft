@@ -3,15 +3,18 @@ package wsdashboard
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type fakeConvSessionSource struct{}
@@ -21,6 +24,7 @@ func (fakeConvSessionSource) ReadSession(reg Registration) (SessionData, bool, e
 }
 
 type fakeConvAgentHost struct {
+	mu       sync.Mutex
 	records  map[string]AgentRecordSnapshot
 	revived  []string
 	onRevive func(id string) error
@@ -35,25 +39,83 @@ func (f *fakeConvAgentHost) InboxChanged(string)        {}
 func (f *fakeConvAgentHost) Close()                     {}
 
 func (f *fakeConvAgentHost) AgentRecord(id string) (AgentRecordSnapshot, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	rec, ok := f.records[id]
 	return rec, ok
 }
 
 func (f *fakeConvAgentHost) ConvHistoryAccess(id string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	rec, ok := f.records[id]
 	return ok && rec.Lead && rec.ConvHistoryAccess
 }
 
 func (f *fakeConvAgentHost) ReviveLead(id string) error {
+	f.mu.Lock()
 	f.revived = append(f.revived, id)
-	if f.onRevive != nil {
-		return f.onRevive(id)
+	onRevive := f.onRevive
+	f.mu.Unlock()
+	if onRevive != nil {
+		return onRevive(id)
 	}
+	f.mu.Lock()
 	if rec, ok := f.records[id]; ok {
 		rec.ClosedAt = ""
 		f.records[id] = rec
 	}
+	f.mu.Unlock()
 	return nil
+}
+
+func (f *fakeConvAgentHost) ArchiveFacts(ids []string) map[string]ArchiveRuntimeFacts {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make(map[string]ArchiveRuntimeFacts, len(ids))
+	for _, id := range ids {
+		rec, ok := f.records[id]
+		if !ok {
+			continue
+		}
+		fact := ArchiveRuntimeFacts{
+			Known:   true,
+			Lead:    rec.Lead,
+			Closed:  rec.ClosedAt != "",
+			Retired: rec.ClosedAt != "",
+		}
+		if rec.ClosedAt != "" {
+			if t, err := time.Parse(time.RFC3339, rec.ClosedAt); err == nil {
+				fact.EndedAt = t
+			}
+		}
+		if rec.Parent != nil {
+			fact.Parent = rec.Parent.ReplyID
+		}
+		out[id] = fact
+	}
+	return out
+}
+
+func (f *fakeConvAgentHost) ArchiveDetach(string) error { return nil }
+func (f *fakeConvAgentHost) AdoptArchived(string) error { return nil }
+
+func (f *fakeConvAgentHost) CanForgetClosed(id string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	rec, ok := f.records[id]
+	return !ok || rec.ClosedAt != ""
+}
+
+func (f *fakeConvAgentHost) ForgetClosed(id string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	rec, ok := f.records[id]
+	if ok && rec.ClosedAt == "" {
+		return false
+	}
+	delete(f.records, id)
+	return true
 }
 
 func writeTestReg(t *testing.T, dir string, reg Registration) {
@@ -160,19 +222,21 @@ func TestDaemonConvHostIncrementalBackfillRevealAndPrune(t *testing.T) {
 		records: map[string]AgentRecordSnapshot{
 			archivedID: {ReplyID: archivedID, Root: wsA, Backend: "claude", Lead: true},
 			closedID:   {ReplyID: closedID, Root: wsB, Backend: "codex", Lead: true, ClosedAt: time.Now().Add(-24 * time.Hour).UTC().Format(time.RFC3339)},
+			expiredID:  {ReplyID: expiredID, Root: wsA, Backend: "claude", Lead: true, ClosedAt: time.Now().Add(-RegistryRetention - 24*time.Hour).UTC().Format(time.RFC3339)},
 			liveID:     {ReplyID: liveID, Root: wsA, Backend: "agy", Lead: true, ConvHistoryAccess: true},
 			childID:    {ReplyID: childID, Root: wsA, Backend: "claude", Lead: false, Parent: &AgentRecordParent{ReplyID: liveID}},
 		},
 	}
 
 	d, err := StartDaemon(DaemonOptions{
-		Dir:      dir,
-		Home:     t.TempDir(),
-		Port:     0,
-		Version:  "test",
-		Sessions: fakeConvSessionSource{},
-		Agents:   agentHost,
-		LockWait: 200 * time.Millisecond,
+		Dir:            dir,
+		Home:           t.TempDir(),
+		Port:           0,
+		Version:        "test",
+		Sessions:       fakeConvSessionSource{},
+		Agents:         agentHost,
+		ArchiveRuntime: agentHost,
+		LockWait:       200 * time.Millisecond,
 	})
 	if err != nil {
 		t.Fatalf("StartDaemon: %v", err)
@@ -192,9 +256,11 @@ func TestDaemonConvHostIncrementalBackfillRevealAndPrune(t *testing.T) {
 		if err := WriteRegistration(dir, reg.Registration); err != nil {
 			return err
 		}
+		agentHost.mu.Lock()
 		rec := agentHost.records[id]
 		rec.ClosedAt = ""
 		agentHost.records[id] = rec
+		agentHost.mu.Unlock()
 		return nil
 	}
 
@@ -394,7 +460,7 @@ func TestDaemonConvHostIncrementalBackfillRevealAndPrune(t *testing.T) {
 		t.Fatalf("ConvRevealSession live revive = %+v (err=%v)", liveRev, err)
 	}
 
-	// 7. Retention prune via PruneRegistrationsFor + handleMetaPrune deletes expiredID's FTS rows!
+	// 7. Retention expiry nudged via handleMetaPrune deletes expiredID's FTS rows!
 	prePrune, err := d.ConvSearch(ctx, ConvSearchRequest{CallerWorkspace: wsA, Query: "ancient pruned needle"})
 	if err != nil || len(prePrune.Hits) != 1 {
 		t.Fatalf("pre-prune search for expired session = %+v (err=%v)", prePrune, err)
@@ -407,14 +473,20 @@ func TestDaemonConvHostIncrementalBackfillRevealAndPrune(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("meta prune status = %d body=%s", rec.Code, rec.Body.String())
 	}
+	wstestutil.Wait(t, "expiry pass deletes expiredID conv index", func() (bool, string) {
+		postPrune, err := d.ConvSearch(ctx, ConvSearchRequest{CallerWorkspace: wsA, Query: "ancient pruned needle"})
+		if err != nil {
+			return false, fmt.Sprintf("ConvSearch err=%v", err)
+		}
+		if len(postPrune.Hits) != 0 {
+			return false, fmt.Sprintf("remaining hits=%d", len(postPrune.Hits))
+		}
+		return true, ""
+	})
 	if d.index != nil {
 		d.index.Settle()
 	}
-	postPrune, err := d.ConvSearch(ctx, ConvSearchRequest{CallerWorkspace: wsA, Query: "ancient pruned needle"})
-	if err != nil || len(postPrune.Hits) != 0 {
-		t.Fatalf("post-prune FTS rows leaked: %+v (err=%v)", postPrune, err)
-	}
-	// Revealing a pruned session returns a clear not-found error.
+	// Revealing an expired session returns a clear not-found error.
 	if _, err := d.ConvRevealSession(ctx, ConvRevealRequest{SessionID: expiredID, Revive: true}); err == nil || !strings.Contains(err.Error(), "not found") {
 		t.Fatalf("reveal pruned session = %v, want not found", err)
 	}

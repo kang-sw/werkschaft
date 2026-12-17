@@ -1,7 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  createBoardIndexCache,
   normalizeBoardRows,
   queryHelpPrefix,
   queryCommandsPrefix,
@@ -14,7 +13,6 @@ import {
   createMiniChatClient,
   buildQuickMatchCandidates,
   type BoardIndexRow,
-  type BoardPaletteBridge,
   type FetchLike,
 } from "./command-modal-adapters.ts";
 
@@ -50,44 +48,6 @@ function jsonResponse(body: unknown, status = 200): Response {
     headers: { "Content-Type": "application/json" },
   });
 }
-
-test("createBoardIndexCache hydrates once per open per lead/epoch and indexes panels", async () => {
-  let hydrateCalls = 0;
-  let epoch = "v1";
-  let rows: BoardIndexRow[] = [
-    { group: 1, kind: "board-topic", topic: "arch", title: "Architecture" },
-  ];
-
-  const bridge: BoardPaletteBridge = {
-    rows: () => rows,
-    epoch: () => epoch,
-    pick: () => {},
-    hydrate: async (onUpdate) => {
-      hydrateCalls++;
-      rows = [
-        ...rows,
-        { group: 5, kind: "board-entry", topic: "arch", entry: "e7657", panel: "p1", entryKind: "panel", title: "Design Panel" },
-        { group: 3, kind: "board-item", topic: "arch", id: "2541", title: "Pick command prefix" },
-      ];
-      onUpdate(rows);
-    },
-  };
-
-  const cache = createBoardIndexCache();
-  const first = await cache.ensureHydrated("lead-1", bridge);
-  assert.equal(hydrateCalls, 1);
-  assert(first.some((r) => r.kind === "board-panel" && r.panel === "p1"), "panel entry promoted to board-panel");
-
-  // Interactive keystrokes reuse cached index with 0 additional hydrations.
-  const second = await cache.ensureHydrated("lead-1", bridge);
-  assert.equal(hydrateCalls, 1);
-  assert.equal(second.length, first.length);
-
-  // Epoch bump triggers re-hydration on next open.
-  epoch = "v2";
-  await cache.ensureHydrated("lead-1", bridge);
-  assert.equal(hydrateCalls, 2);
-});
 
 test("prefix adapters ?, >, @, and : match authoritative domains", () => {
   const tr = (k: string) => k;

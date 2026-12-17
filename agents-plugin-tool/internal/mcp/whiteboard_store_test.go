@@ -284,9 +284,10 @@ func TestWhiteboardLegacyConversionThroughReadersAndRestart(t *testing.T) {
 }
 
 func TestWhiteboardLegacyEmptyBoardConvertsOnce(t *testing.T) {
+	t.Parallel()
 	for _, layout := range []string{"inline", "split"} {
 		t.Run(layout, func(t *testing.T) {
-			f := newWhiteboardFixture(t)
+			f := newParallelWhiteboardFixture(t)
 			path, before := installLegacyWhiteboardForTest(t, f, layout, "{ \"counter\": 0, \"seq\": 2 }\n")
 			for i := 0; i < 2; i++ {
 				rec, err := f.s.sessions.readWhiteboard(f.key)
@@ -302,7 +303,8 @@ func TestWhiteboardLegacyEmptyBoardConvertsOnce(t *testing.T) {
 }
 
 func TestWhiteboardNewerSchemaRefusesReadersAndWriters(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	legacyPath, original := installLegacyWhiteboardForTest(t, f, "split", legacyWhiteboardJSON)
 	if err := os.MkdirAll(f.pageDir(), 0o700); err != nil {
 		t.Fatal(err)
@@ -435,7 +437,8 @@ func TestWhiteboardDBChangeInvalidatesDashboardWithoutSeqChange(t *testing.T) {
 }
 
 func TestWhiteboardGenericMutationKeepsEntryLocatorsAfterRestart(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	at := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
 	apply := func(commands string) {
 		t.Helper()

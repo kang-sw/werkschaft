@@ -8,7 +8,7 @@ import (
 
 // A board explorer is the read-only leaf child whiteboard.explore spawns
 // from the whiteboard-explore playbook. Its session row carries a marker
-// naming the spawning top-level lead's key in sessions.db's board_explorer
+// naming the board-owning top-level lead's key in sessions.db's board_explorer
 // column (legacy split files carry it in board-explorer.json and are imported
 // on demand by ensureKey), written by the explore handler's playbook Bind
 // right after the child key is minted and before the key is handed out. The
@@ -30,7 +30,7 @@ const (
 
 // boardExplorerMarker is the board_explorer marker's JSON payload shape.
 type boardExplorerMarker struct {
-	// BoardKey is the spawning top-level lead's ws session key.
+	// BoardKey is the board-owning top-level lead's ws session key.
 	BoardKey string `json:"board_key"`
 }
 
@@ -90,11 +90,18 @@ func (s *Server) boardExplorerFor(key string, entry sessionEntry) (*subleadBoard
 		return nil, false
 	}
 	boardKey, ok := s.sessions.boardExplorerBoardKey(key)
-	if !ok || boardKey != entry.parent {
+	if !ok {
 		return nil, false
 	}
-	parent, live, _ := s.sessions.inspect(boardKey)
-	if !live || !parent.isTopLevelLead() {
+	parent, live, _ := s.sessions.inspect(entry.parent)
+	if !live {
+		return nil, false
+	}
+	if boardKey == entry.parent {
+		if !parent.isTopLevelLead() {
+			return nil, false
+		}
+	} else if sidecar, ok := s.boardSidecarFor(entry.parent, parent); !ok || sidecar.boardKey != boardKey {
 		return nil, false
 	}
 	return &subleadBoard{callerKey: key, boardKey: boardKey, explorer: true}, true
@@ -106,7 +113,8 @@ func (s *sessionStore) peekWhiteboard(key string) (sessionRecord, error) {
 	if err != nil {
 		return sessionRecord{}, err
 	}
-	return s.loadRecordWithBoard(d, key, partKey|partWhiteboard, nil, func(rec *sessionRecord, key string, raw io.Writer, legacy legacyBoardReader) error {
+	rec, _, err := loadRecordWithBoard(d, key, partKey|partWhiteboard, nil, s.readOnlyReader(d), func(rec *sessionRecord, key string, raw io.Writer, legacy legacyBoardReader) error {
 		return s.readWhiteboardMode(rec, key, raw, legacy, false, boardReadFull)
 	})
+	return rec, err
 }

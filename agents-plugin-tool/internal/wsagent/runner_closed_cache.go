@@ -28,7 +28,6 @@ type closedSummary struct {
 	privacySessionID                      string
 	nativeDiscardedAt                     string
 	rootLeadHarness                       string
-	lastReport                            string
 	awaitingReport, settledInterruptError bool
 	state                                 State
 	wsKey, companionRole, holderID        string
@@ -37,8 +36,10 @@ type closedSummary struct {
 	lastActiveAt                          string
 	retiredAt                             time.Time
 	queuedCount                           int
-	hasPendingReports, deadBinding        bool
+	deadBinding                           bool
 	hostPID                               int
+	retiredNonRecoverable                 bool
+	redirectTo                            string
 	commands                              []wslive.SlashCommand
 	commandsLoaded                        bool
 	hydrated                              bool
@@ -49,15 +50,16 @@ func (s closedSummary) record() Record {
 	st := s.state
 	return Record{ReplyID: st.ID, Profile: st.Profile, Backend: st.Backend, Root: st.Root,
 		Cwd: st.Cwd, Parent: st.Parent, Lead: st.Lead, CreatedAt: st.CreatedAt,
-		ClosedAt: st.ClosedAt, NativeDiscardedAt: s.nativeDiscardedAt, HandedOffAt: st.HandedOffAt, Label: st.Label, Tier: st.Tier, TierBundle: st.TierBundle,
+		ClosedAt: st.ClosedAt, NativeDiscardedAt: s.nativeDiscardedAt, HandedOffAt: st.HandedOffAt, Label: st.Label, Tier: st.Tier, TierBundle: st.TierBundle, TierBundleTier: st.TierBundleTier,
 		Model: st.Model, Provider: st.Provider, Effort: st.Effort, WSKey: s.wsKey,
 		CompanionRole: s.companionRole, MiniOwnerReplyID: s.miniOwnerReplyID, HolderID: s.holderID, HostPID: s.hostPID,
-		OpenGen: s.openGen, LastActiveAt: s.lastActiveAt, WhiteboardOnly: st.WhiteboardOnly,
+		OpenGen: s.openGen, LastActiveAt: s.lastActiveAt, WhiteboardOnly: st.WhiteboardOnly, BoardSidecarEnabled: st.WhiteboardSidecar,
 		ComputerUseAccess: st.ComputerUseAccess, ConvHistoryAccess: st.ConvHistoryAccess, ExtChatAccess: slices.Clone(st.ExtChatAccess),
 		DashboardControlAccess: st.DashboardControlAccess, PluginIsolation: st.PluginIsolation,
 		PluginWarning: st.PluginWarning, PermissionMode: st.PermissionMode, ActiveMs: st.ActiveMs,
 		InjectedPromptBytes: st.InjectedPromptBytes,
-		AccountSlotID:       st.AccountSlotID, PendingAccountSlotID: st.PendingAccountSlotID, RootLeadHarness: s.rootLeadHarness}
+		AccountSlotID:       st.AccountSlotID, PendingAccountSlotID: st.PendingAccountSlotID, RootLeadHarness: s.rootLeadHarness,
+		RetiredNonRecoverable: s.retiredNonRecoverable, RedirectTo: s.redirectTo}
 }
 
 func (r *Runner) closedRecordLocked(id string) (Record, bool) {
@@ -124,15 +126,14 @@ func (r *Runner) indexClosedLocked(rec Record, st State) {
 	}
 	s := closedSummary{archiveFacts: recordArchiveFacts(rec), worktreeCreatedNano: rec.CreatedUnixNano, worktreeRoot: prev.worktreeRoot, worktreeCwd: prev.worktreeCwd, privacySessionID: rec.SessionID, nativeDiscardedAt: rec.NativeDiscardedAt, state: cloneClosedState(st), wsKey: rec.WSKey, companionRole: rec.CompanionRole, miniOwnerReplyID: rec.MiniOwnerReplyID,
 		holderID: rec.HolderID, openGen: rec.OpenGen, lastActiveAt: rec.LastActiveAt, retiredAt: at,
-		queuedCount: len(rec.Queued), hasPendingReports: len(rec.PendingReports) != 0,
+		queuedCount: len(rec.Queued),
 		deadBinding: rec.DeadBindingClosure != nil && rec.HolderID != "", hostPID: rec.HostPID,
+		retiredNonRecoverable: rec.RetiredNonRecoverable, redirectTo: rec.RedirectTo,
 		commands: prev.commands, commandsLoaded: prev.commandsLoaded, hydrated: prev.hydrated, rev: rev}
 	s.rootLeadHarness = rec.RootLeadHarness
-	s.awaitingReport = rec.TurnOpen || len(rec.PendingReports) > 0
+	s.awaitingReport = st.Status != StatusClosed && st.Status != StatusHandedOff && rec.TurnOpen
 	if last := rec.LastTurn; last != nil {
-		s.lastReport = reportSummary(last.Result)
-		s.awaitingReport = s.awaitingReport || rec.ReportID != "" && rec.ReportID != rec.LastReportedTurn
-		s.settledInterruptError = last.Result.Status == TurnInterrupted && last.Result.Error == st.Error
+		s.settledInterruptError = last.Result.Status == TurnInterrupted && st.Error != ""
 	}
 	r.closedIndex[rec.ReplyID] = s
 	// Bump childGCRev on every closed-index write (covering open->closed/parked
@@ -433,8 +434,8 @@ func (r *Runner) loadClosedRecordWithRev(id string) (Record, uint64, bool) {
 }
 
 func clearTransientQueues(rec *Record) {
-	rec.Mail, rec.Queued, rec.Reports, rec.Steered, rec.PendingReports = nil, nil, nil, nil, nil
-	rec.QuotaContinuation, rec.PendingCompaction = nil, nil
+	rec.Mail, rec.Queued, rec.Reports, rec.Steered = nil, nil, nil, nil
+	rec.QuotaContinuation, rec.PendingCompaction, rec.UnansweredInputs = nil, nil, nil
 }
 
 func (r *Runner) retireExpiredAtStart(rec Record) bool {

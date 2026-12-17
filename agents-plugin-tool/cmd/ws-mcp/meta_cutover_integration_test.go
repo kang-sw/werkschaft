@@ -93,11 +93,11 @@ func startCutoverDaemon(t *testing.T, bin string, env []string, dir, wantVersion
 			}
 			done := make(chan error, 1)
 			go func() { done <- d.cmd.Wait() }()
-			timer := time.NewTimer(time.Until(wstestutil.WaitDeadline(t)))
-			defer timer.Stop()
+			waitCtx, stopWait := wstestutil.WaitContext(t)
+			defer stopWait()
 			select {
 			case <-done:
-			case <-timer.C:
+			case <-waitCtx.Done():
 				_ = d.cmd.Process.Kill()
 				<-done
 			}
@@ -521,10 +521,10 @@ func triggerOldPrune(t *testing.T, oldBin string, env []string, repo, leadKey st
 	}
 }
 
-func waitHeldTurnDone(t *testing.T, ep wsdashboard.Endpoint, cookie *http.Cookie, dir, replyID string, deadline time.Duration) wsagent.State {
+func waitHeldTurnDone(t *testing.T, ep wsdashboard.Endpoint, cookie *http.Cookie, dir, replyID string) wsagent.State {
 	t.Helper()
 	ringDir := filepath.Join(wsdashboard.SessionDir(dir, replyID), "ring")
-	return waitAgentState(t, ep, cookie, replyID, deadline, func(s wsagent.State) bool {
+	return waitAgentState(t, ep, cookie, replyID, func(s wsagent.State) bool {
 		if !s.Process || s.Status != wsagent.StatusIdle {
 			return false
 		}
@@ -544,9 +544,9 @@ func waitHeldTurnDone(t *testing.T, ep wsdashboard.Endpoint, cookie *http.Cookie
 	})
 }
 
-func waitAgentState(t *testing.T, ep wsdashboard.Endpoint, cookie *http.Cookie, replyID string, _ time.Duration, pred func(wsagent.State) bool) wsagent.State {
+func waitAgentState(t *testing.T, ep wsdashboard.Endpoint, cookie *http.Cookie, replyID string, pred func(wsagent.State) bool) wsagent.State {
 	t.Helper()
-	var matched wsagent.State
+	var got wsagent.State
 	wstestutil.Wait(t, "agent "+replyID+" state", func() (bool, string) {
 		st, body := daemonJSON(t, ep, cookie, http.MethodGet, "/agents/"+replyID, nil)
 		if st != http.StatusOK {
@@ -554,15 +554,15 @@ func waitAgentState(t *testing.T, ep wsdashboard.Endpoint, cookie *http.Cookie, 
 		}
 		var cur wsagent.State
 		if err := json.Unmarshal(body, &cur); err != nil {
-			return false, fmt.Sprintf("status=%d decode=%v body=%s", st, err, body)
+			return false, fmt.Sprintf("unparsed body=%s: %v", body, err)
 		}
 		if !pred(cur) {
-			return false, fmt.Sprintf("status=%d parsed=%+v", st, cur)
+			return false, fmt.Sprintf("parsed=%+v", cur)
 		}
-		matched = cur
+		got = cur
 		return true, ""
 	})
-	return matched
+	return got
 }
 
 func writeConfigJSON(t *testing.T, env []string, doc map[string]any) {
@@ -728,7 +728,7 @@ func TestMetaCutoverInterruptedWithPinnedOldDaemonIntervening(t *testing.T) {
 		// 3. Retry cutover by starting the NEW daemon.
 		newD := startCutoverDaemon(t, newBin, env, dir, postCutoverVersion)
 		newCookie := daemonCookie(t, newD.ep)
-		got := waitAgentState(t, newD.ep, newCookie, leadID, 5*time.Second, func(s wsagent.State) bool {
+		got := waitAgentState(t, newD.ep, newCookie, leadID, func(s wsagent.State) bool {
 			return s.PermissionLevel == wsagent.PermissionReadOnly
 		})
 		if got.PermissionSource != "explicit" {
@@ -1025,17 +1025,14 @@ func relocateRegisteredStoreDir(t *testing.T, env []string, storeID, destDir str
 	}
 }
 
-func waitForFileContains(t *testing.T, path, substr string, _ time.Duration) {
+func waitForFileContains(t *testing.T, path, substr string) {
 	t.Helper()
-	wstestutil.Wait(t, fmt.Sprintf("%s to contain %q", path, substr), func() (bool, string) {
+	wstestutil.Wait(t, fmt.Sprintf("%s contains %q", path, substr), func() (bool, string) {
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			return false, err.Error()
 		}
-		if strings.Contains(string(raw), substr) {
-			return true, ""
-		}
-		return false, fmt.Sprintf("current content:\n%s", raw)
+		return strings.Contains(string(raw), substr), "current content:\n" + string(raw)
 	})
 }
 
@@ -1127,9 +1124,14 @@ func TestMetaCutoverDirectCallsStdioBarrierAndRecovery(t *testing.T) {
 	}
 	succCmd := exec.Command(newBin, "dashboard", "--port", "0", "--lock-wait", "10s")
 	succCmd.Env = env
-	var succOut bytes.Buffer
-	succCmd.Stdout = &succOut
-	succCmd.Stderr = &succOut
+	succOut := &lockedBuffer{}
+	succCmd.Stdout = succOut
+	succCmd.Stderr = succOut
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("prestarted successor output:\n%s", succOut.String())
+		}
+	})
 	if err := succCmd.Start(); err != nil {
 		t.Fatalf("start prestarted successor: %v", err)
 	}
@@ -1139,10 +1141,11 @@ func TestMetaCutoverDirectCallsStdioBarrierAndRecovery(t *testing.T) {
 			_, _ = succCmd.Process.Wait()
 		}
 	})
-	// Give successor time to block on dashboard.lock, then update Support once more
-	// right before shutting down predecessor so successor MUST observe the final write!
-	// testwait:allow-negative external successor process emits no signal before flock blocks on dashboard.lock
-	time.Sleep(150 * time.Millisecond)
+	// Update Support once more right before shutting down the predecessor, which
+	// still holds dashboard.lock: whether the successor is already blocked on the
+	// lock or has not reached it yet, it cannot open metadata.sqlite before the
+	// predecessor's unlock, so it MUST observe this final write. The daemon
+	// exposes no pre-lock signal, so the former settle sleep was best-effort only.
 	if code, body := daemonJSON(t, d1.ep, cookie1, http.MethodPost, "/support/stores/me/select", map[string]any{
 		"harness": wsagent.BackendClaude, "model": "opus", "effort": "high",
 	}); code != http.StatusOK {
@@ -1151,16 +1154,16 @@ func TestMetaCutoverDirectCallsStdioBarrierAndRecovery(t *testing.T) {
 	d1.stop(t)
 	// Successor must now acquire the lock cleanly without SQLITE_BUSY and see model="opus"!
 	var succEP wsdashboard.Endpoint
-	wstestutil.Wait(t, "prestarted successor endpoint", func() (bool, string) {
+	wstestutil.Wait(t, "prestarted successor takes over after lock release", func() (bool, string) {
 		ep, err := wsdashboard.ReadEndpoint(dir)
 		if err != nil {
-			return false, err.Error()
+			return false, "endpoint: " + err.Error()
 		}
 		if ep.PID != succCmd.Process.Pid {
-			return false, fmt.Sprintf("endpoint pid=%d want %d", ep.PID, succCmd.Process.Pid)
+			return false, fmt.Sprintf("endpoint pid=%d, successor pid=%d", ep.PID, succCmd.Process.Pid)
 		}
 		if _, err := wsdashboard.Health(context.Background(), dashboardTestClient, ep); err != nil {
-			return false, err.Error()
+			return false, "health: " + err.Error()
 		}
 		succEP = ep
 		return true, ""
@@ -1273,7 +1276,7 @@ func TestMetaCutoverMixedVersionPruneReproduction(t *testing.T) {
 	if code, body := daemonJSON(t, d.ep, cookie, http.MethodPost, "/agents/"+revivedID+"/reopen", map[string]any{}); code != http.StatusOK {
 		t.Fatalf("reopen in SQLite failed: %d %s", code, body)
 	}
-	waitAgentState(t, d.ep, cookie, revivedID, 5*time.Second, func(s wsagent.State) bool {
+	waitAgentState(t, d.ep, cookie, revivedID, func(s wsagent.State) bool {
 		return s.Status != wsagent.StatusClosed && s.ClosedAt == ""
 	})
 	d.stop(t)
@@ -1347,7 +1350,7 @@ func TestMetaCutoverHardKillRejoinHeldLeadAndWorker(t *testing.T) {
 	if code, resp := daemonJSON(t, d1.ep, cookie1, http.MethodPost, "/agents/"+leadID+"/send", map[string]any{"text": "lead turn 1"}); code != http.StatusOK {
 		t.Fatalf("lead send 1: %d %s", code, resp)
 	}
-	waitHeldTurnDone(t, d1.ep, cookie1, dir, leadID, 15*time.Second)
+	waitHeldTurnDone(t, d1.ep, cookie1, dir, leadID)
 
 	// 2. Create a held worker and start a gated mid-turn plus a queued follow-up input.
 	gateFile := filepath.Join(t.TempDir(), "worker-release-gate")
@@ -1367,7 +1370,7 @@ func TestMetaCutoverHardKillRejoinHeldLeadAndWorker(t *testing.T) {
 	if code, resp := daemonJSON(t, d1.ep, cookie1, http.MethodPost, "/agents/"+workerID+"/send", map[string]any{"text": "WAIT_UNTIL_FILE:" + gateFile}); code != http.StatusOK {
 		t.Fatalf("worker send 1: %d %s", code, resp)
 	}
-	waitAgentState(t, d1.ep, cookie1, workerID, 15*time.Second, func(s wsagent.State) bool {
+	waitAgentState(t, d1.ep, cookie1, workerID, func(s wsagent.State) bool {
 		return s.Process && s.Status == wsagent.StatusRunning
 	})
 	// Queue a second input while the first turn is still running.
@@ -1394,24 +1397,24 @@ func TestMetaCutoverHardKillRejoinHeldLeadAndWorker(t *testing.T) {
 	// still never write legacy agent.json.
 	d2 := startCutoverDaemon(t, newBin, env, dir, postCutoverVersion, "--port", daemonPort)
 	cookie2 := daemonCookie(t, d2.ep)
-	waitAgentState(t, d2.ep, cookie2, leadID, 15*time.Second, func(s wsagent.State) bool {
+	waitAgentState(t, d2.ep, cookie2, leadID, func(s wsagent.State) bool {
 		return s.Process
 	})
-	waitAgentState(t, d2.ep, cookie2, workerID, 15*time.Second, func(s wsagent.State) bool {
+	waitAgentState(t, d2.ep, cookie2, workerID, func(s wsagent.State) bool {
 		return s.Process && s.Status == wsagent.StatusRunning
 	})
 	// Release the worker's turn gate; both turn 1 and queued follow-up must complete!
 	if err := os.WriteFile(gateFile, []byte("go\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	waitAgentState(t, d2.ep, cookie2, workerID, 15*time.Second, func(s wsagent.State) bool {
+	waitAgentState(t, d2.ep, cookie2, workerID, func(s wsagent.State) bool {
 		return s.Process && s.Status == wsagent.StatusIdle && s.Held == 0
 	})
 	// Send another turn to the rejoined lead to confirm interactive continuity.
 	if code, resp := daemonJSON(t, d2.ep, cookie2, http.MethodPost, "/agents/"+leadID+"/send", map[string]any{"text": "lead turn 2 after kill"}); code != http.StatusOK {
 		t.Fatalf("lead send 2 after hard kill: %d %s", code, resp)
 	}
-	waitHeldTurnDone(t, d2.ep, cookie2, dir, leadID, 15*time.Second)
+	waitHeldTurnDone(t, d2.ep, cookie2, dir, leadID)
 
 	// Graceful stop of d2 -> verify SQLite recorded holder cursor progress and
 	// zero legacy agent.json files were written.

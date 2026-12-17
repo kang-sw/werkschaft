@@ -30,26 +30,29 @@ Apply each gate below that falls within your assigned partition (when no partiti
   When tracing broad repo-wide callers, aliases, readers, or a deleted invariant's blast radius and current discovery advertises the tool, delegate bounded fact-finding with `{{.McpNamespace}}/agent.spawn_playbook(playbook: "explore:small", session_key: <your key>, authority: "read-only", prompt: <scoped question with symbol and paths>)` so your context stays on the diff (never delegate review judgment or dismissal to `explore`; read the relevant code directly before concluding; on a capability miss, inspect directly).
 <!-- ws:hosted-only:end -->
   For broad lookups without delegation (or when spawning is unavailable or denied), prefer `{{.McpNamespace}}/git.search` when listed, otherwise a narrowed `{{.McpNamespace}}/fs.grep` with `{{.McpNamespace}}/fs.read`; never call `ws.exec.shell` inside `{{.McpNamespace}}/do` during read-only reviews.
-- **Gate 1 — contract and shape-change sweep:** when the diff changes a symbol's signature, type (value ↔ function), lifecycle, or export, verify every repo-wide caller, alias, and non-call property or field read (truthiness and existence checks included). An unchecked reader is a missed regression.
-- **Gate 2 — deleted-invariant accounting:** for every removed guard, check, or fallback, name the replacement that preserves its invariant, or confirm the retirement is intentional and regresses nothing. An unaccounted deletion is a finding.
-- **Gate 3 — non-vacuous verification:** for stateful or interactive behavior changes, confirm the tests drive real chained transitions and assert non-empty observations; a test that passes on an empty array or a no-op does not cover the change.
+- **Gate 1 — contract and shape-change sweep:** [Correctness; Performance when the change alters lifecycle or export] when the diff changes a symbol's signature, type (value ↔ function), lifecycle, or export, verify every repo-wide caller, alias, and non-call property or field read (truthiness and existence checks included). An unchecked reader is a missed regression.
+- **Gate 2 — deleted-invariant accounting:** [Correctness] for every removed guard, check, or fallback, name the replacement that preserves its invariant, or confirm the retirement is intentional and regresses nothing. An unaccounted deletion is a finding.
+- **Gate 3 — non-vacuous verification:** [Test; Correctness when the unverified behavior is a stateful transition] for stateful or interactive behavior changes, confirm the tests drive real chained transitions and assert non-empty observations; a test that passes on an empty array or a no-op does not cover the change.
 
 ### Severity
 
 | Level | Meaning | Merge gate |
 |-------|---------|------------|
 | Critical | Material harm such as demonstrated data loss, a compatibility break, or a security breach | Must fix |
-| Important | A concrete contract failure or regression risk requiring resolution | Must resolve or reject with evidence before clean status |
+| Important | A concrete contract failure or regression risk requiring resolution, measured against the stated spec or the surrounding codebase's demonstrated resilience bar | Must resolve or reject with evidence before clean status |
 | Minor | Style, naming, small improvements | Optional |
 
 Each blocking finding names the affected contract, a concrete trigger and consequence, and the candidate change that introduces or worsens it. Report baseline-only defects as follow-ups.
+
+Calibrate Important against the stated spec or the surrounding codebase's actual resilience bar, and state the assumed scale and preconditions. Cap at Minor, unless it guards a Critical security or data-loss invariant: stacked multi-precondition synthetic scenarios far beyond surrounding code, unmeasured theoretical scale bounds, and test-only coverage gaps with no observed runtime defect.
 
 ### Re-review Scope
 
 Read the prior findings artifact before inspecting the diff:
 
-- **Repair-branch re-review** (supplied range is a repair branch `<repair-base>..<fix-head>`): review only that repair range without pulling unrelated review-track commits. Verify every prior finding is resolved and check the repair diff for regressions, including effects on callers and persisted data.
-- **Descendant delta re-review** (same branch/PR continuing past a prior reviewed SHA): apply delta-only inspection from the prior reviewed SHA to the candidate head **only when the candidate head descends from the prior reviewed SHA** (e.g., `git merge-base --is-ancestor <prior-reviewed-sha> <candidate-head>`); otherwise review the full supplied range. Check closure of the prior findings and regressions introduced by the repair, including effects on callers and persisted data.
+- **Repair-branch re-review** (supplied range is a repair branch `<repair-base>..<fix-head>`): review only that repair range without pulling unrelated review-track commits. Verify prior assigned items per Round 2+ lock below and check the repair diff for regressions (including callers and persisted data).
+- **Descendant delta re-review** (same branch/PR continuing past a prior reviewed SHA): inspect only the delta from the prior reviewed SHA to the candidate head **only when the candidate head descends from it** (`git merge-base --is-ancestor <prior-reviewed-sha> <candidate-head>`); otherwise review the full supplied range. Verify prior assigned items and repair regressions (including callers and persisted data).
+- **Round 2+ lock:** from the second review onward, restrict full retries to closure of prior assigned items (including checking declined items against their `file:line` evidence rather than re-opening verified declines), lead-accepted deferrals supplied solely via `Accepted dispositions` (preserving acceptance authority), and Critical or in-envelope regressions introduced by the repair diff. Do not open fresh out-of-envelope or theoretical Important findings on pre-existing code; list them under `Omitted:` instead.
 
 ## Output
 

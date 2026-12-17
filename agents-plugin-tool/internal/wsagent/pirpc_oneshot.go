@@ -1,6 +1,8 @@
 package wsagent
 
 import (
+	"context"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -61,16 +63,24 @@ func pirpcOneShotArgs(model, effort string) []string {
 // through Runner.RunOneShot) then overrides that home with the active slot's in
 // bindOneShotEnv; the package-level RunOneShot has no slot and keeps the host's.
 func pirpcOneShotEnv(env []string) []string {
-	out := pirpcEnv(StartSpec{Env: env})
-	for _, kv := range out {
-		if val, ok := strings.CutPrefix(kv, pirpcOneShotEnvHome+"="); ok && strings.TrimSpace(val) != "" {
-			return out
-		}
+	return pirpcEnv(StartSpec{Env: env})
+}
+
+func (b PiRPCBackend) oneShotCommand(ctx context.Context, args, env []string) (*exec.Cmd, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	if home := normalizePiRPCHomeKey(""); home != "" {
-		out = append(out, pirpcOneShotEnvHome+"="+home)
+	home, err := pirpcAbsoluteHome(pirpcHomeFromEnv(env))
+	if err != nil {
+		return nil, err
 	}
-	return out
+	st, err := b.resolveRuntime()
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, st.BinaryPath, append(pirpcHostArgs(st, "--print"), args...)...)
+	cmd.Env = st.Env(harnessEnv(env, nil, nil, map[string]string{pirpcOneShotEnvHome: home}))
+	return cmd, nil
 }
 
 var _ oneShotEnvBinder = PiRPCBackend{}

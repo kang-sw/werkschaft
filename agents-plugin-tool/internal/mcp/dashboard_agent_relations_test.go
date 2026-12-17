@@ -35,6 +35,8 @@ func (h *badgeAgentHost) Lineage(id string) (wsagent.State, error) {
 }
 
 func TestDashboardAgentBadgeProjection(t *testing.T) {
+	t.Parallel()
+
 	host := &badgeAgentHost{records: map[string]wsagent.Record{"child": {Label: "worker", Model: "record-model", Tier: "large"}}}
 	if st, err := host.Lineage("child"); err != nil || st.Status != wsagent.StatusClosed || st.ClosedAt != "" {
 		t.Fatal("test host must match the runner's identity-only Lineage contract")

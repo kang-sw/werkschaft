@@ -50,7 +50,7 @@ func TestHarnessBadgeCanonicalTable(t *testing.T) {
 	css := mustAsset(t, "dashboard.css")
 	contains(t, "canonical table", css,
 		`.hb::before { content: "??"; }`,
-		`.hb[data-h="claude"] { background: #d97757; color: #fff; }`,
+		`.hb[data-h="claude"] { --hb-fill: #d97757; --hb-ink: #fff; }`,
 		`.hb[data-h="claude"]::before { content: "Cl"; }`,
 		`.hb[data-h="pi-rpc"]::before { content: "Pi"; }`,
 		`.hb[data-h="pi"]::before { content: "π"; }`,

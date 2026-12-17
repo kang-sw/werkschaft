@@ -37,12 +37,18 @@ type SessionArchiveReady interface {
 	WaitArchiveReady(context.Context) error
 }
 
+// SessionArchiveExpirer optionally purges durable runner state for a
+// retention-expired session whose RAM ownership was already detached.
+type SessionArchiveExpirer interface {
+	ExpireArchived(string) error
+}
+
 type ArchiveRuntimeFacts struct {
 	Known, Resident, Parked, Closed, Retired             bool
 	Lead                                                 bool
 	Parent, CompanionRole, MiniOwnerReplyID, MiniReplyID string
 	LastActiveAt, CreatedAt, EndedAt                     time.Time
-	UnreadMail, PendingReports, ExecLive                 int
+	UnreadMail, ExecLive                                 int
 	CronHeld, CronScheduled, TurnOpen, Busy              bool
 	CronUnverified                                       bool // RAM has no authoritative inbox proof; ArchiveDetach must verify.
 }
@@ -67,10 +73,27 @@ type archiveMember struct {
 	DirStamp   wsstate.DirStamp // optional classification directory identity
 }
 
+type registrationFallbackKey struct {
+	dir, id string
+}
+
+// A catalog miss is reusable until invalidation. Only a stable sessions
+// stamp proves the hot directory is still absent across external writes.
+type registrationFallbackEntry struct {
+	location wsmeta.ArchiveLocation
+	rowJSON  []byte // immutable, retained only for archived and conflicting rows
+	negative wsstate.DirStamp
+}
+
 // Lock order is archive.mu, then sorted index lanes. Runner callbacks must
 // enter without runner locks. Hold mu for one group or promotion only, never
 // across an eviction pass; interactive promotion waits at most one group.
 type sessionArchive struct {
+	// The fallback cache owns this token under its leaf mutex. Its entries
+	// must never retain the entire daemon or survive an archive replacement.
+	registrationIdentity     *byte
+	registrationCatalogReads atomic.Int64
+
 	dir                                       string
 	meta                                      *wsmeta.Store
 	idx                                       *Index
@@ -124,6 +147,28 @@ type sessionArchive struct {
 	evictIdle atomic.Bool
 	// Cost counters for (3792)=a contracts and measurements.
 	factsCollected, catalogWrites, dueWrites, candidateRows atomic.Int64
+	// Gradual retention expiry worker state and bounded-cost instrumentation.
+	expiryWake      chan struct{}
+	expiryReady     chan struct{}
+	expiryReadyOnce sync.Once
+	expiryAfter     func(time.Duration) <-chan time.Time
+	expiryRemove    func(string) error // test seam for os.RemoveAll on trash dir
+	expiryPassDone  func(deleted int, err error)
+	expiryPassing   atomic.Bool
+	expiryCursor    *wsmeta.ExpiryCursor // RAM keyset cursor; touched only by single-flight expiryPass
+	expiryMu        sync.Mutex
+	expiryLastPass  time.Time
+	// Bounded-cost counters for expiry pass tests.
+	expiryCandidatesRead, expiryFactsCollected, expiryDirsTouched, expiryDeleted atomic.Int64
+	// RAM hot-row expiry basis cache for rail countdown parity (O(1) render lookup).
+	hotExpiryMu sync.RWMutex
+	hotExpiry   map[string]int64
+	// In-memory archive high-water sequence and migration classification flag for
+	// /rail/history and #r-rhseq without per-request DB metadata lookups.
+	seqHigh         atomic.Int64
+	seqInit         atomic.Bool
+	classified      atomic.Bool
+	coldReaderCalls atomic.Int64
 }
 
 func ArchivedSessionDir(dir, bucket, id string) string {
@@ -133,7 +178,7 @@ func newSessionArchive(d *Daemon) *sessionArchive {
 	if d == nil || d.meta == nil {
 		return nil
 	}
-	a := &sessionArchive{dir: d.dir, meta: d.meta, idx: d.index, layout: d.layout, daemon: d, rt: d.archiveRuntime, now: time.Now, rename: os.Rename, wake: make(chan struct{}, 1), cache: make(map[string]wsmeta.CatalogRow)}
+	a := &sessionArchive{dir: d.dir, meta: d.meta, idx: d.index, layout: d.layout, daemon: d, rt: d.archiveRuntime, now: time.Now, rename: os.Rename, wake: make(chan struct{}, 1), expiryWake: make(chan struct{}, 1), expiryReady: make(chan struct{}), cache: make(map[string]wsmeta.CatalogRow)}
 	if d.index != nil {
 		d.index.archive = a
 	}
@@ -141,6 +186,77 @@ func newSessionArchive(d *Daemon) *sessionArchive {
 	return a
 }
 func (a *sessionArchive) Enabled() bool { return a != nil && a.meta != nil }
+
+func (a *sessionArchive) initArchiveState(ctx context.Context) {
+	if a == nil || a.meta == nil {
+		return
+	}
+	if maxSeq, err := a.meta.MaxArchiveSeq(ctx); err == nil {
+		a.raiseSeqHighSilent(maxSeq)
+		a.seqInit.Store(true)
+	}
+	if m, err := a.meta.ArchiveMigrationState(ctx); err == nil && (m.Classified || m.Complete) {
+		a.classified.Store(true)
+	}
+}
+
+func (a *sessionArchive) raiseSeqHighSilent(seq int64) bool {
+	if a == nil || seq <= 0 {
+		return false
+	}
+	for {
+		cur := a.seqHigh.Load()
+		if seq <= cur {
+			return false
+		}
+		if a.seqHigh.CompareAndSwap(cur, seq) {
+			return true
+		}
+	}
+}
+
+func (a *sessionArchive) raiseSeqHigh(seq int64) {
+	if a.raiseSeqHighSilent(seq) {
+		a.wakeRail()
+	}
+}
+
+func (a *sessionArchive) wakeRail() {
+	if a != nil && a.daemon != nil && a.daemon.broker != nil {
+		a.daemon.broker.wake(railListRepoKey)
+	}
+}
+
+func (a *sessionArchive) seqHighValue() int64 {
+	if a == nil {
+		return 0
+	}
+	if !a.seqInit.Load() && a.meta != nil {
+		if maxSeq, err := a.meta.MaxArchiveSeq(context.Background()); err == nil {
+			a.raiseSeqHighSilent(maxSeq)
+			a.seqInit.Store(true)
+		}
+	}
+	return a.seqHigh.Load()
+}
+
+func (a *sessionArchive) isClassified(ctx context.Context) (bool, error) {
+	if a == nil || a.meta == nil {
+		return false, nil
+	}
+	if a.classified.Load() {
+		return true, nil
+	}
+	m, err := a.meta.ArchiveMigrationState(ctx)
+	if err != nil {
+		return false, err
+	}
+	if m.Classified || m.Complete {
+		a.classified.Store(true)
+		return true, nil
+	}
+	return false, nil
+}
 func (a *sessionArchive) evicting(id string) bool {
 	if a == nil {
 		return false
@@ -148,7 +264,7 @@ func (a *sessionArchive) evicting(id string) bool {
 	_, ok := a.evictions.Load(id)
 	return ok
 }
-func (a *sessionArchive) invalidate(id string) {
+func (a *sessionArchive) evictLocation(id string) {
 	if a == nil {
 		return
 	}
@@ -160,9 +276,16 @@ func (a *sessionArchive) invalidate(id string) {
 		}
 	}
 }
+func (a *sessionArchive) invalidate(id string) {
+	if a == nil {
+		return
+	}
+	a.evictLocation(id)
+	registrationFallbacks.invalidate(a.dir, id)
+}
 func (a *sessionArchive) row(ctx context.Context, id string) (wsmeta.CatalogRow, error) {
 	if r, ok := a.cache[id]; ok {
-		a.invalidate(id)
+		a.evictLocation(id)
 		a.remember(r)
 		return r, nil
 	}
@@ -173,9 +296,9 @@ func (a *sessionArchive) remember(r wsmeta.CatalogRow) {
 	if r.Location != wsmeta.ArchiveArchived && r.Location != wsmeta.ArchiveConflict {
 		return
 	}
-	a.invalidate(r.ReplyID)
+	a.evictLocation(r.ReplyID)
 	if len(a.order) >= 256 {
-		a.invalidate(a.order[0])
+		a.evictLocation(a.order[0])
 	}
 	a.cache[r.ReplyID] = r
 	a.order = append(a.order, r.ReplyID)
@@ -213,6 +336,9 @@ func (a *sessionArchive) Resolve(id string) (string, wsmeta.ArchiveLocation, boo
 	defer release()
 	ctx := context.Background()
 	if err := a.recoverID(ctx, id); err != nil {
+		return "", "", false
+	}
+	if marked, err := a.meta.ExpiryMarked(ctx, []string{id}); err != nil || len(marked) > 0 {
 		return "", "", false
 	}
 	hot := SessionDir(a.dir, id)
@@ -260,6 +386,9 @@ func (a *sessionArchive) ResolveCopy(id string) (string, bool) {
 	if a.recoverID(context.Background(), id) != nil {
 		return "", false
 	}
+	if marked, err := a.meta.ExpiryMarked(context.Background(), []string{id}); err != nil || len(marked) > 0 {
+		return "", false
+	}
 	r, err := a.row(context.Background(), id)
 	if err != nil || r.Location != wsmeta.ArchiveConflict || !validArchiveBucket(r.BucketDate) {
 		return "", false
@@ -274,9 +403,18 @@ func (a *sessionArchive) put(ctx context.Context, r wsmeta.CatalogRow) error {
 	if r.Location == wsmeta.ArchiveConflict && a.daemon != nil && a.daemon.log != nil {
 		fmt.Fprintf(a.daemon.log, "dashboard: session archive conflict %s; keeping both copies\n", r.ReplyID)
 	}
-	if err := a.meta.CatalogPutBatch(ctx, []wsmeta.CatalogRow{r}, nil); err != nil {
-		return err
+	if r.Location == wsmeta.ArchiveHot || r.Location == wsmeta.ArchiveConflict || r.Location == wsmeta.ArchiveArchived {
+		seq, err := a.meta.CatalogPutBatchSeq(ctx, []wsmeta.CatalogRow{r}, nil)
+		if err != nil {
+			return err
+		}
+		a.raiseSeqHigh(seq)
+	} else {
+		if err := a.meta.CatalogPutBatch(ctx, []wsmeta.CatalogRow{r}, nil); err != nil {
+			return err
+		}
 	}
+	a.invalidate(r.ReplyID)
 	if r.Location == wsmeta.ArchiveMissing {
 		if err := a.meta.RequestArchiveRepair(ctx); err != nil {
 			return err
@@ -418,6 +556,11 @@ func (a *sessionArchive) archiveGroup(ctx context.Context, g archiveGroup) error
 	if err := a.meta.ArchiveBegin(ctx, intents, a.layout.shadowRowsFor(ids)); err != nil {
 		return err
 	}
+	defer func() {
+		for _, id := range ids {
+			a.invalidate(id)
+		}
+	}()
 	var detached []string
 	var moved []wsmeta.ArchiveIntent
 	rollback := func(cause error) error {
@@ -497,11 +640,14 @@ func (a *sessionArchive) archiveGroup(ctx context.Context, g archiveGroup) error
 		}
 		moved = append(moved, in)
 	}
-	if _, err := a.meta.ArchiveCommit(ctx, g.ID, rows); err != nil {
+	seq, err := a.meta.ArchiveCommit(ctx, g.ID, rows)
+	if err != nil {
 		return rollback(err)
 	}
+	a.raiseSeqHigh(seq)
 	for _, r := range rows {
 		a.invalidate(r.ReplyID)
+		a.dropHotExpiry(r.ReplyID)
 		if a.idx != nil {
 			a.idx.evictArchived(r.ReplyID)
 		}

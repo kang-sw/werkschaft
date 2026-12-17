@@ -10,15 +10,20 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // The model transport is controlled, but lifecycle, persistence, board history,
 // search routes, transcript streaming and browser components are production code.
 func TestCommandModalBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE and PLAYWRIGHT_BROWSERS_PATH for Chromium acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
-	f := newCommandModalFixture(t)
+	wstestutil.RequirePlaywright(t)
+	// Freeze only auth revalidation; retain the ordinary login and cookie guard.
+	f := newCommandModalFixture(t, wsdashboard.FreezeCommandModalSecretClock)
 	seedCommandModalSearch(t, f)
 	repo, err := filepath.Abs("../../..")
 	if err != nil {

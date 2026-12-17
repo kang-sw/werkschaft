@@ -323,6 +323,7 @@
   desktopUpdate();
   jankMenuMount();
   frontendDumpMenuMount();
+  traceMenuMount();
   // Read-only stream state for the Frontend dump; mutates nothing and holds no reference.
   window.WsStreamState = function () {
     return { live: sseOn, connected: !!mainStream, paused: !!mainPaused, epoch: mainEpoch, retryPending: !!mainRetry, probePending: !!mainProbe, pageHidden: pageHidden() };
@@ -347,4 +348,5 @@
   window.wsDashboardBooting = false;
   swapStep("initialLayoutFlush", function () { wsLayoutFlush(true); });
   connect();
+  window.WsFrontendLog?.bootComplete?.();
 })();

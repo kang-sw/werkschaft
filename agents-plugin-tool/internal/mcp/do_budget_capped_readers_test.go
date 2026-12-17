@@ -26,8 +26,8 @@ import (
 // calls keep their caps.
 
 func TestDoWhiteboardQueryLosslessAndFailsClosed(t *testing.T) {
-	f := newWhiteboardFixture(t)
-	defer f.s.Close()
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	why := strings.Repeat("w", 7500)
 	for batch := 0; batch < 4; batch++ {
 		var cmd strings.Builder
@@ -81,7 +81,6 @@ return {len: r.length, items: r.split("w".repeat(7500)).length - 1, cut: r.inclu
 
 func TestDoWhiteboardReadReferencedLosslessAndFailsClosed(t *testing.T) {
 	f := newWhiteboardFixture(t)
-	defer f.s.Close()
 	key := mintBoardExplorer(t, f)
 	// 150 KB in 3000 lines: past both the 64 KiB and 2000-line direct caps.
 	text := strings.Repeat(strings.Repeat("r", 49)+"\n", 3000)
@@ -136,6 +135,8 @@ return {len: o.content.length, lines: o.lines_returned, cut: !!o.truncated};`)).
 // index would, and the handler forwards the ceiling (the index-side clamp is
 // covered by wsconvidx and wsdashboard tests).
 func TestDoConvReadCeilingAndFailsClosed(t *testing.T) {
+	t.Parallel()
+
 	entryText := strings.Repeat("c", 60<<10)
 	var entries []wsconvidx.EntryRecord
 	for _, id := range []string{"1000-a", "1001-b", "1002-c"} {
@@ -235,6 +236,9 @@ func TestDoExecLaunchLargeStdoutKeepsPreview(t *testing.T) {
 }
 
 func TestDoExecLockedLargeStdoutKeepsPreview(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping ws-mcp binary build in -short mode")
+	}
 	binary := filepath.Join(t.TempDir(), "ws-mcp")
 	if runtime.GOOS == "windows" {
 		binary += ".exe"

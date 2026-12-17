@@ -7,6 +7,32 @@ import (
 	"testing"
 )
 
+func assertChildMailboxGuidance(t *testing.T, text string, enabled bool) {
+	t.Helper()
+	wantCount := 0
+	if enabled {
+		wantCount = 1
+	}
+	if got := strings.Count(text, wantMailboxCodeModeHint); got != wantCount {
+		t.Errorf("child mailbox Code Mode hint count = %d, want %d:\n%s", got, wantCount, text)
+	}
+	if enabled {
+		if !strings.Contains(text, "while continuing work. "+wantMailboxCodeModeHint) {
+			t.Errorf("child missing Code Mode hint adjacent to parent report:\n%s", text)
+		}
+		return
+	}
+	for _, absent := range []string{
+		"Your direct parent's mailbox address",
+		"Unless your playbook defines its own final-output contract",
+		"Continue a hosted child",
+	} {
+		if strings.Contains(text, absent) {
+			t.Errorf("disabled mailbox unexpectedly contains %q:\n%s", absent, text)
+		}
+	}
+}
+
 func TestPlaybookMailboxProfileAndInstructions(t *testing.T) {
 	t.Parallel()
 	for _, backend := range []string{BackendClaude, BackendCodex, BackendAgy, BackendWerk} {
@@ -45,6 +71,7 @@ func TestPlaybookMailboxProfileAndInstructions(t *testing.T) {
 						t.Errorf("instructions hint %q: disabled=%v, body=%s", hint, disabled, body)
 					}
 				}
+				assertChildMailboxGuidance(t, body, !disabled)
 				if !strings.Contains(body, "Your ws session key is `child`") || !strings.Contains(body, "Never use native subagents.") {
 					t.Fatalf("unrelated instructions lost: %s", body)
 				}
@@ -105,6 +132,7 @@ func TestPlaybookNoDelegatesProfileAndPrompt(t *testing.T) {
 			if strings.Contains(text, "Use ws") || strings.Contains(text, "Continue a hosted child") || !strings.Contains(text, "Never use the native tool.") {
 				t.Fatal(text)
 			}
+			assertChildMailboxGuidance(t, text, true)
 			for _, want := range []string{"Unless your playbook defines its own final-output contract", "with `mailbox.send` first", "one-line final output that starts with that status", hostedAsyncWaitGuidance} {
 				if !strings.Contains(text, want) {
 					t.Errorf("missing %q: %s", want, text)
@@ -148,7 +176,7 @@ func TestComposeInstructionsSpawnSteerByPermissionLevel(t *testing.T) {
 			tools: AgentWSTools,
 			level: PermissionReadOnly,
 			wantAll: []string{
-				"Never use the native `Agent` tool. " + wantHostedReadOnlySpawnSteer,
+				"Never use the native `Agent` tool. " + wantChildReadOnlySpawnSteer,
 			},
 			wantNoAny: []string{
 				"Use ws `agent.spawn`",
@@ -165,7 +193,6 @@ func TestComposeInstructionsSpawnSteerByPermissionLevel(t *testing.T) {
 			wantNoAny: []string{
 				"Use ws `agent.spawn`",
 				"explicit render path",
-				"Continue a hosted child",
 			},
 		},
 		{
@@ -186,7 +213,7 @@ func TestComposeInstructionsSpawnSteerByPermissionLevel(t *testing.T) {
 			tools: AgentWSTools,
 			level: PermissionWorkdirWrite,
 			wantAll: []string{
-				"Never use the native `Agent` tool. " + wantHostedSpawnSteer,
+				"Never use the native `Agent` tool. " + wantChildSpawnSteer,
 			},
 		},
 		{
@@ -194,7 +221,7 @@ func TestComposeInstructionsSpawnSteerByPermissionLevel(t *testing.T) {
 			tools: AgentWSTools,
 			level: PermissionFull,
 			wantAll: []string{
-				"Never use the native `Agent` tool. " + wantHostedSpawnSteer,
+				"Never use the native `Agent` tool. " + wantChildSpawnSteer,
 			},
 		},
 		{
@@ -221,6 +248,7 @@ func TestComposeInstructionsSpawnSteerByPermissionLevel(t *testing.T) {
 				t.Fatal(err)
 			}
 			text := string(raw)
+			assertChildMailboxGuidance(t, text, slices.Contains(tc.tools, "mailbox.send"))
 			for _, want := range tc.wantAll {
 				if !strings.Contains(text, want) {
 					t.Errorf("missing %q in:\n%s", want, text)

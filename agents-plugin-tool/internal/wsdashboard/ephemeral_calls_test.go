@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -411,4 +412,67 @@ func (r *syncFlushRecorder) snapshot() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.buf.String()
+}
+
+func TestEphemeralCallsFoldJSON(t *testing.T) {
+	src := newFakeEphemeralCallSource()
+	thought, visible := int64(7), int64(0)
+	src.add(EphemeralCallDetail{EphemeralCallSummary: EphemeralCallSummary{
+		ID: "ep_fold", Status: "failed", Flags: EphemeralCallFlags{Rejected: true},
+		Usage: &EphemeralCallUsage{Output: 7, ThoughtTokens: &thought, VisibleOutputTokens: &visible},
+		Fold: &EphemeralFoldDiagnostics{
+			ObservedWindow: 1048576, EffectiveWindow: 500000, Source: "overflow", FixedBytes: 42,
+			DeltaBytes: 100, DeltaBudget: 120, Pass: 2, Attempt: 1, Validation: "rejected",
+		},
+	}})
+	src.add(EphemeralCallDetail{EphemeralCallSummary: EphemeralCallSummary{
+		ID: "ep_plain", Status: "succeeded", Usage: &EphemeralCallUsage{Output: 7},
+	}})
+	d := authFixture(t)
+	d.ephemeralCalls = src
+	getJSON := func(path string, dst any) {
+		t.Helper()
+		req := authRequest(http.MethodGet, ephemeralCallsRoute+path, "")
+		req.AddCookie(authCookie(t, d))
+		w := authServe(d, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d %s", path, w.Code, w.Body.String())
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), dst); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var list struct {
+		Calls []map[string]any `json:"calls"`
+	}
+	getJSON("", &list)
+	if len(list.Calls) != 2 {
+		t.Fatalf("calls = %d", len(list.Calls))
+	}
+	wantFold := map[string]any{
+		"observed_window": 1048576.0, "effective_window": 500000.0, "source": "overflow",
+		"fixed_bytes": 42.0, "delta_bytes": 100.0, "delta_budget": 120.0,
+		"pass": 2.0, "attempt": 1.0, "validation": "rejected",
+	}
+	for _, row := range list.Calls {
+		id, _ := row["id"].(string)
+		var detail map[string]any
+		getJSON("/"+id, &detail)
+		for _, fields := range []map[string]any{row, detail} {
+			fold, present := fields["fold"]
+			usage := map[string]any{"output": 7.0}
+			if id == "ep_fold" {
+				usage["thought_tokens"] = 7.0
+				usage["visible_output_tokens"] = 0.0
+				if !reflect.DeepEqual(fold, wantFold) {
+					t.Fatalf("fold = %v, want %v", fold, wantFold)
+				}
+			} else if present {
+				t.Fatalf("unexpected fold for plain call: %v", fold)
+			}
+			if !reflect.DeepEqual(fields["usage"], usage) {
+				t.Fatalf("usage for %s = %v, want %v", id, fields["usage"], usage)
+			}
+		}
+	}
 }

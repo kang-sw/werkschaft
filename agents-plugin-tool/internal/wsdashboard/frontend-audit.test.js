@@ -916,3 +916,95 @@ test('JSON syntax is escaped, typed and absent from raw, search and bounded fall
     assert.equal(fallback.plainText, body);
   }
 });
+
+test('audit display preserves independent .au-att badge and call inspector links through real hydration helper', async () => {
+  const urls = [];
+  const attachedForC1 = ['ev-sig-think', 'ev-silent-hook', 'ev-info-hook'];
+  const attachedForC3 = ['ev-hook-started', 'ev-hook-quiet'];
+  const h = loadAuditControllerHarness(async (url) => {
+    urls.push(url);
+    const u = new URL('http://localhost' + url);
+    if (u.searchParams.get('call') === 'c1') {
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            call: { id: 'e1', seq: 1, kind: 'tool_call', call_id: 'c1', attached: attachedForC1 },
+            events: [
+              { id: 'ev-sig-think', seq: 2, kind: 'thinking', parent_id: 'c1', signature_only: true, thinking_empty: true },
+              { id: 'ev-silent-hook', seq: 3, kind: 'hook', parent_id: 'c1', hook: { phase: 'completed', status: 'completed', silent_success: true } },
+              { id: 'ev-info-hook', seq: 4, kind: 'hook', parent_id: 'c1', hook: { phase: 'completed', status: 'failed', exit_code: 2, message: 'failed check' } }
+            ]
+          };
+        }
+      };
+    }
+    if (u.searchParams.get('after') === 'e3') {
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            events: [
+              { id: 'e4', seq: 5, kind: 'tool_call', call_id: 'c3', duration_ms: 30, attached: attachedForC3 }
+            ],
+            before: 'e4',
+            after: 'e4',
+            end: false
+          };
+        }
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          events: [
+            { id: 'e1', seq: 1, kind: 'tool_call', call_id: 'c1', in_bytes: 400, duration_ms: 50, attached: attachedForC1 },
+            { id: 'e2', seq: 2, kind: 'tool_result', call_id: 'c1', out_bytes: 800 },
+            { id: 'e3', seq: 3, kind: 'tool_call', call_id: 'c2', in_bytes: 200, duration_ms: 20, attached: [] }
+          ],
+          before: 'e1',
+          after: 'e3',
+          end: true
+        };
+      }
+    };
+  });
+
+  const r1 = makeCallRow(h.makeEl, 'c1');
+  r1.querySelector('.au-att').hidden = true;
+  const r2 = makeCallRow(h.makeEl, 'c2');
+  r2.querySelector('.au-att').hidden = false;
+  h.convo.appendChild(r1);
+  h.convo.appendChild(r2);
+
+  await h.ctx.WsAudit.hydrate();
+  assert.equal(r1.getAttribute('data-au-hydrated'), '1');
+  assert.equal(r1.querySelector('.au-att').hidden, false);
+  assert.equal(r1.querySelector('.au-att').textContent, '+3');
+  assert.equal(r1.querySelector('.au-tok').textContent, '+300');
+  assert.equal(r2.getAttribute('data-au-hydrated'), '1');
+  assert.equal(r2.querySelector('.au-att').hidden, true);
+  assert.equal(r2.querySelector('.au-att').textContent, '');
+
+  // Live row whose attached events are all suppressed in conversation stream still keeps its .au-att badge.
+  const r3 = makeCallRow(h.makeEl, 'c3');
+  r3.querySelector('.au-att').hidden = true;
+  h.convo.appendChild(r3);
+  h.ctx.WsAudit.scheduleHydration();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.ok(urls.some((u) => u.includes('&after=e3')), 'scheduleHydration walked forward for live row');
+  assert.equal(r3.getAttribute('data-au-hydrated'), '1');
+  assert.equal(r3.querySelector('.au-att').hidden, false);
+  assert.equal(r3.querySelector('.au-att').textContent, '+2');
+
+  // Call inspector retains all attached events even when some are suppressed from inline stream.
+  h.ctx.WsAudit.openCall('c1', r1);
+  await new Promise((r) => setTimeout(r, 0));
+  const win = h.ctx.WsAudit.windows()[0];
+  assert.deepEqual(Array.from(win.callSummary.attached), attachedForC1);
+  assert.deepEqual(Array.from(win.linkedEvents.map((e) => e.id)), attachedForC1);
+});

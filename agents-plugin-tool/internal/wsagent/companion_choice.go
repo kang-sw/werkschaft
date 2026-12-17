@@ -209,7 +209,7 @@ func (c *conv) prepareCompanionSettings(model, effort *string, save func(string,
 		if err := c.checkModelSetting(model); err != nil {
 			return nil, err
 		}
-		return func() error { c.setSettings(model, effort); return nil }, nil
+		return func() error { return c.setSettings(model, effort) }, nil
 	}
 	rec := c.record()
 	choice := wsconfig.CompanionModelChoice{Harness: rec.Backend, Provider: rec.Provider, Model: rec.Model, Effort: rec.Effort}
@@ -280,7 +280,7 @@ func (c *conv) prepareCompanionChoiceTarget(ctx context.Context, preset string, 
 		rec := c.record()
 		target := rec
 		target.Model, target.Effort, target.Provider = choice.Model, choice.Effort, choice.Provider
-		target.Tier, target.TierBundle = "", ""
+		target.Tier, target.TierBundle, target.TierBundleTier = "", "", ""
 		err := c.writeRecord(target)
 		wrote := err == nil
 		if err == nil {
@@ -299,7 +299,7 @@ func (c *conv) prepareCompanionChoiceTarget(ctx context.Context, preset string, 
 		// to show the previous accepted selection while save is blocked.
 		c.mu.Lock()
 		c.rec.Model, c.rec.Effort, c.rec.Provider = target.Model, target.Effort, target.Provider
-		c.rec.Tier, c.rec.TierBundle = target.Tier, target.TierBundle
+		c.rec.Tier, c.rec.TierBundle, c.rec.TierBundleTier = target.Tier, target.TierBundle, target.TierBundleTier
 		c.syncStateLocked()
 		c.mu.Unlock()
 		c.recordDirty = false

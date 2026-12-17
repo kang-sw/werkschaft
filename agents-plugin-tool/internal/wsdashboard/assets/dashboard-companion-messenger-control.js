@@ -166,7 +166,8 @@
     function syncAppearance() {
       const fonts = global.WsAppearanceFonts;
       const fontMessenger = fonts ? fonts.sanitize(fonts.read().messenger) : "";
-      postToBrainFrame({ wsShell: "appearance", fontMessenger, cmTheme: currentMessengerTheme() });
+      const badgeStyle = global.WsBadgeStyle.get();
+      postToBrainFrame({ wsShell: "appearance", fontMessenger, cmTheme: currentMessengerTheme(), badgeStyle });
     }
 
     function syncMessengerTheme(theme) {
@@ -287,6 +288,7 @@
     }
 
     function clearBrainControls() {
+      S.brainInterruptHold?.cancel();
       clearCloseArm();
       finishBrainAction();
       S.brainActionError = "";
@@ -322,7 +324,7 @@
       }
       [
         // Like the composer's interrupt badge, Interrupt stays hidden while
-        // compacting so a click never cuts the compaction short.
+        // compacting so a hold never cuts the compaction short.
         [S.brainInterruptBtn, st?.running && !st?.compacting],
         [S.brainStopBtn, st?.canControl],
         [S.brainCloseBtn, st?.canControl]
@@ -330,6 +332,7 @@
         if (!btn) return;
         btn.hidden = !visible || gone || !allowed;
         btn.disabled = !!S.brainActionBusy || (btn === S.brainStopBtn && (!st?.process || !!st?.compacting));
+        if (btn === S.brainInterruptBtn && (btn.hidden || btn.disabled)) S.brainInterruptHold?.cancel();
         if (btn === S.brainStopBtn) {
           btn.title = st?.process ? t("js.companion.messenger.stop_process", "Stop process") : t("js.companion.messenger.process_stopped_asleep", "Process stopped (asleep)");
           btn.setAttribute("aria-label", btn.title);
@@ -360,7 +363,7 @@
       // A relay proves the frame's scripts listen; a picker asked for before
       // then waits for it.
       if (relay) S.brainRelayRid = rid;
-      if (S.brainActionBusy === "interrupt" && !S.brainAgentState.running) finishBrainAction();
+      if (S.brainInterruptTimer !== null && !S.brainAgentState.running) finishBrainAction();
       syncBrainControls();
       deliverPicker();
     }
@@ -432,7 +435,7 @@
     async function runBrainAction(kind) {
       const st = S.brainAgentState, rid = S.mountedBrainRid;
       if (!isBrainActive() || !st || S.brainActionBusy || st.status === "closed" || st.status === "handed_off") return;
-      if (kind === "interrupt" ? !st.running : !st.canControl || (kind === "stop" && !st.process)) return;
+      if (kind === "interrupt" ? !st.running || st.compacting : !st.canControl || (kind === "stop" && !st.process)) return;
       clearCloseArm();
       S.brainActionError = "";
       S.brainActionBusy = kind;
@@ -722,6 +725,7 @@
     }
 
     function close(options) {
+      S.brainInterruptHold?.cancel();
       clearCloseArm();
       if (!S.mounted || !S.popup || !S.openState) return false;
       if (settingsSession && isSettingsDocked() && !options?.settings) {
@@ -755,7 +759,13 @@
       const sig = { signal: S.cancel.signal };
       buildDom(doc);
       applyMessengerTheme();
-      S.brainInterruptBtn.addEventListener("click", () => runBrainAction("interrupt"), sig);
+      S.brainInterruptHold = global.WsHoldConfirm?.attach?.(S.brainInterruptBtn, {
+        duration: 500,
+        rejectText: t("js.interrupt.hold.reject", "Hold 0.5s to interrupt"),
+        canStart: btn => S.openState && !btn.hidden && !btn.disabled && !S.brainActionBusy &&
+          isBrainActive() && S.brainInfo.replyId === S.mountedBrainRid && S.brainAgentState?.rid === S.mountedBrainRid,
+        onConfirm: (btn, held) => { if (held) runBrainAction("interrupt"); }
+      });
       S.brainStopBtn.addEventListener("click", () => runBrainAction("stop"), sig);
       S.brainCloseBtn.addEventListener("click", confirmBrainClose, sig);
       S.brainCloseBtn.addEventListener("blur", clearCloseArm, sig);

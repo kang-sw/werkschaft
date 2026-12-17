@@ -62,8 +62,24 @@ func evidenceRows(t *testing.T, text string) []map[string]any {
 	return rows
 }
 
+func singleFoldPrompt(t *testing.T, in summaryFoldInput) string {
+	t.Helper()
+	const tokens = 200_000
+	w, ok := in.next(0, 0, tokens, 0, wscompact.FoldBudget(tokens, 0))
+	if !ok || !w.Final {
+		t.Fatal("expected one final fold window")
+	}
+	return w.Prompt
+}
+
 func splitSummaryPrompt(t *testing.T, prompt string) (snapshot, stream, tail string) {
 	t.Helper()
+	prompt = strings.TrimSuffix(prompt, summaryRepairSuffix)
+	open, body, ok := strings.Cut(prompt, "\n")
+	if !ok || !strings.HasPrefix(open, "<fold-window ") || !strings.HasSuffix(body, "</fold-window>") {
+		t.Fatal("missing fold window framing")
+	}
+	prompt = strings.TrimSuffix(body, "</fold-window>")
 	_, rest, ok := strings.Cut(prompt, "\n")
 	if !ok {
 		t.Fatal("missing summary preamble")
@@ -250,14 +266,27 @@ func rotationCaptureFixture(prior *wsaudit.Envelope, events ...wsaudit.Envelope)
 	}
 }
 
+func assertRotationAuditLimits(t *testing.T, got wsauditstore.WindowReadLimits) {
+	t.Helper()
+	want := wsauditstore.WindowReadLimits{
+		Kinds: []wsaudit.Kind{
+			wsaudit.KindUser, wsaudit.KindAssistantText, wsaudit.KindSystemReminder,
+			wsaudit.KindToolCall, wsaudit.KindToolResult, wsaudit.KindCompaction, wsaudit.KindSystem,
+		},
+		MaxBytes: 64 << 20,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("rotation audit limits = %+v, want %+v", got, want)
+	}
+}
+
 func TestCompactionEvidenceRotationAuditReadsWholeWindow(t *testing.T) {
 	t.Parallel()
 	reader := &evidenceWindowFixture{window: wsauditstore.CompactionWindow{Available: true}}
 	r := &Runner{opts: Options{AuditWindow: reader}}
 	got := r.compactionRotationAudit(context.Background(), "s1")
-	// All kinds, no record cap; only the 64 MiB audit scan ceiling bounds the read.
-	if !got.ok || got.tools.Status != wscompact.EvidenceAvailable || compactionAuditReadBudget != 64<<20 ||
-		reader.limits.MaxBytes != compactionAuditReadBudget || reader.limits.MaxRecords != 0 || reader.limits.Kinds != nil {
+	assertRotationAuditLimits(t, reader.limits)
+	if !got.ok || got.tools.Status != wscompact.EvidenceAvailable {
 		t.Fatal(got, reader.limits)
 	}
 	reader.window.Truncated = true
@@ -284,6 +313,10 @@ func TestCompactionEvidenceFlattenedPassPrompt(t *testing.T) {
 		wsaudit.Envelope{ID: "a-res", Seq: 4, At: at.Add(4 * time.Second), Kind: wsaudit.KindToolResult, Subkind: "exec", CallID: "c1", Out: bigTool + secret},
 		wsaudit.Envelope{ID: "a-hook", Seq: 5, At: at.Add(5 * time.Second), Kind: wsaudit.KindHook, Out: "hook body"},
 		wsaudit.Envelope{ID: "a-asst", Seq: 6, At: at.Add(6 * time.Second), Kind: wsaudit.KindAssistantText, Out: "assistant body"},
+		wsaudit.Envelope{ID: "a-wire", Seq: 7, At: at.Add(7 * time.Second), Kind: wsaudit.KindSystem, Subkind: "request:session/request", Raw: "wire body"},
+		wsaudit.Envelope{ID: "a-inner", Seq: 8, At: at.Add(8 * time.Second), Kind: wsaudit.KindToolCall, In: "inner args", Meta: map[string]any{"parent_tool": "do"}},
+		wsaudit.Envelope{ID: "do/result", Seq: 9, At: at.Add(9 * time.Second), Kind: wsaudit.KindToolResult, Out: "inner preview"},
+		wsaudit.Envelope{ID: "a-summary", Seq: 10, At: at.Add(10 * time.Second), Kind: wsaudit.KindSystem, Subkind: "compact_summary", Out: "summary body"},
 	)
 	ring := []wslive.RingRecord{
 		{Name: "r-pre.json", At: at.Add(-time.Second), RingEntry: wslive.RingEntry{Kind: wslive.RingMail, Text: "pre-cut mail"}},
@@ -301,43 +334,33 @@ func TestCompactionEvidenceFlattenedPassPrompt(t *testing.T) {
 	c.r.SetCompactionSummary(CompactionSummaryWiring{State: func(string) string { calls++; return "snapshot-state" }})
 	c.captureSummaryState(&in)
 	before := wsstate.FileIOCounters()
-	var fixed string
-	for _, share := range []int{1, 2, 4} {
-		prompt, omitted := c.summaryPrompt(in, share)
-		raw, stream := summaryPromptParts(t, prompt)
-		if fixed == "" {
-			fixed = raw
-		} else if raw != fixed {
-			t.Fatal("task/state/held-mail payload changed across passes")
+	input := externalFoldInput(in)
+	prompt := singleFoldPrompt(t, input)
+	raw, stream := summaryPromptParts(t, prompt)
+	if strings.Contains(prompt, secret) || strings.Contains(prompt, "pre-cut mail") || !strings.Contains(raw, "snapshot-state") || !strings.Contains(raw, "fixed task") {
+		t.Fatalf("prompt fields: %s", raw)
+	}
+	if !strings.HasPrefix(stream, `<prior-compaction-output id="cut-prev">`+"\nprior compaction output text\n") || strings.Contains(stream, "<omitted-range>") {
+		t.Fatal("incorrect prior output or omission notice")
+	}
+	for _, hidden := range []string{"thinking body", "hook body", "wire body", "inner args", "inner preview"} {
+		if strings.Contains(prompt, hidden) {
+			t.Errorf("unexpected audit content in fold prompt: %q", hidden)
 		}
-		if strings.Contains(prompt, secret) || strings.Contains(prompt, "pre-cut mail") || !strings.Contains(raw, "snapshot-state") || !strings.Contains(raw, "fixed task") {
-			t.Fatalf("share=%d prompt fields: %s", share, raw)
+	}
+	for _, want := range []string{bigTool, bigDialog, `"call_id":"c1"`, `"args":"build"`, "assistant body", "summary body", "ring-only mail body", "ring-only wake body"} {
+		if !strings.Contains(stream, want) {
+			t.Fatalf("missing whole event %.40q", want)
 		}
-		if !strings.Contains(stream, `<prior-compaction-output id="cut-prev">`) || !strings.Contains(stream, "prior compaction output text") {
-			t.Fatalf("share=%d lost prior compaction output", share)
-		}
-		for _, want := range []string{"assistant body", "hook body", "ring-only mail body", "ring-only wake body"} {
-			if !strings.Contains(stream, want) {
-				t.Fatalf("share=%d missing %q", share, want)
-			}
-		}
-		if share == 1 {
-			// Pass 1 carries every post-cut event whole: no dialog or tool-body clip.
-			for _, want := range []string{bigTool, bigDialog, "thinking body", `"call_id":"c1"`} {
-				if !strings.Contains(stream, want) {
-					t.Fatalf("pass 1 missing whole event %.40q", want)
-				}
-			}
-			if omitted != nil || strings.Contains(stream, "<omitted-range>") {
-				t.Fatal("untrimmed pass announced an omitted range")
-			}
-			continue
-		}
-		// Halving by byte mass drops the oldest, heaviest events first.
-		if omitted == nil || omitted.FirstID != "a-user" || omitted.LastID != "a-res" || omitted.Count != 4 || strings.Contains(stream, "TOOL-END") ||
-			!strings.Contains(stream, "<omitted-range>\n"+wscompact.OmittedNotice(omitted)+"\n</omitted-range>") {
-			t.Fatalf("share=%d omitted=%+v", share, omitted)
-		}
+	}
+	// Replan with a smaller delta budget without changing the captured span.
+	w, ok := input.next(0, 0, 200_000, 0, 60<<10)
+	if !ok {
+		t.Fatal("cannot replan delta")
+	}
+	retry, reduced := summaryPromptParts(t, w.Prompt)
+	if raw != retry || !strings.Contains(reduced, "TOOL-END") || !strings.Contains(reduced, "omitted_bytes") || strings.Contains(reduced, secret) || strings.Contains(reduced, "<omitted-range>") || singleFoldPrompt(t, input) != prompt {
+		t.Fatal("replan changed the snapshot or lost evidence")
 	}
 	if calls != 1 || !reflect.DeepEqual(before, wsstate.FileIOCounters()) {
 		t.Fatal("formatting reread state or touched files")

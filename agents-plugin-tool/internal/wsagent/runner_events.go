@@ -46,12 +46,21 @@ func (c *conv) handle(ev Event) {
 		c.confirmNativeSession()
 	}
 	quiet := ev.Replay
+	// A continuation can be accepted while the command's last holder
+	// line is still open. On rejoin that line is buffered as live output.
+	// Keep its other effects, but it cannot start, answer or end this task.
+	beforeTask := c.rec.Parent != nil && (quiet || c.replaying && ev.Seq != 0) && ev.Seq <= c.rec.TurnStartSeq
 	if !quiet && ev.compactCommandDone && c.summaryPending == nil {
 		c.compactCommand = false
 		c.stopCompactWatchdog()
 		// A lifecycle end may precede this acknowledgement. Retry only after
 		// applying this event, so combined end/ack events cannot start early.
-		defer func() { c.kick(); c.releaseHeld() }()
+		defer func() {
+			c.kick()
+			if c.refreshHolding() {
+				c.watched()
+			}
+		}()
 	}
 	c.eventSeq = ev.Seq
 	if ev.Seq > 0 && !ev.Replay {
@@ -76,7 +85,32 @@ func (c *conv) handle(ev Event) {
 	case ev.LineEnd:
 		c.lineEnd(ev.Seq)
 	case ev.ReplayDone:
+		// Wait for ownership validation and holder replay before asking
+		// for the current model. A wrapped ring may have lost get_state.
+		if pi, ok := c.proc.(*pirpcProcess); ok {
+			pi.probeCompactionPolicy("reattachState")
+		}
 		c.replayDone(ev.ReplayLost)
+	case ev.piPolicyReply != nil:
+		if !quiet {
+			c.handlePiPolicyReply(ev.piPolicyReply)
+		}
+	case ev.piSelectionChanged:
+		if pi, ok := c.proc.(*pirpcProcess); ok {
+			var window int64
+			if selected := pi.m.selection.Load(); selected != nil {
+				window = selected.window
+			}
+			c.setStatus(func() {
+				if c.contextWindow != window {
+					c.contextWindow, c.contextCompaction = window, nil
+				}
+			})
+		}
+		c.changed(quiet)
+		if !quiet {
+			c.watched()
+		}
 	case ev.acpReplay != nil:
 		if c.replaying {
 			c.modelWaitPending = ev.acpReplay.pendingTools
@@ -117,7 +151,11 @@ func (c *conv) handle(ev Event) {
 			// until it ends.
 			c.holdForLever(false)
 		}
-		if ev.Live.Kind == wslive.KindReply && ev.Live.Final && !(quiet && c.rec.Parent != nil && ev.Seq <= c.rec.TurnStartSeq) {
+		if ev.Live.Kind == wslive.KindReply && ev.Live.Final && !c.openCutCommand() &&
+			!beforeTask {
+			if !quiet && !c.replaying && len(ev.answeredSteers) != 0 {
+				c.answerDurableSteers(ev.TurnID, ev.answeredSteers)
+			}
 			c.accumulateFinalReply(ev.Live.Text)
 		}
 		if quiet && c.replaying && ev.Live.Kind == wslive.KindCompact {
@@ -152,7 +190,9 @@ func (c *conv) handle(ev Event) {
 			}
 			c.finishAlarmCompactionBoundary()
 			c.kick()
-			c.releaseHeld()
+			if c.refreshHolding() {
+				c.watched()
+			}
 			if !c.turn && !c.compacting && !c.compactCommand {
 				c.armIdle()
 				c.notifyLeadIdle(c.leadTurnSnapshot(false, true, ""))
@@ -202,17 +242,20 @@ func (c *conv) handle(ev Event) {
 		c.notifyProcessCrash()
 	case ev.TurnStart:
 		c.summaryStart(ev)
-		if quiet && c.rec.Parent != nil && ev.Seq <= c.rec.TurnStartSeq {
+		if beforeTask {
 			return
 		}
 		c.replayBoundary = c.replayBoundary || c.replaying
-		c.wrapTurnSeen = c.wrapTurnSeen || (c.wrapHold && !quiet)
+		if c.wrapHold && !quiet {
+			c.wrapTurnSeen = true
+			c.clearReplayTurn()
+		}
 		c.beginTurn(quiet)
 	case ev.TurnEnd:
 		if !c.replaying {
 			c.cancelFoldedTurn()
 		}
-		if quiet && c.rec.Parent != nil && ev.Seq <= c.rec.TurnStartSeq {
+		if beforeTask {
 			return
 		}
 		c.replayBoundary = c.replayBoundary || c.replaying
@@ -226,7 +269,11 @@ func (c *conv) handle(ev Event) {
 			c.disarmModelWait()
 			// Every turn end lifts an earlier hold; a lever turn arms anew.
 			c.holdForLever(ev.CompactRequested && !c.interruptAsked && c.compactPending == nil)
-			c.interruptAsked = false
+			// A wrapped worker may settle from saved messages. Keep explicit
+			// cancellation evidence until the idle probe consumes it.
+			if !c.wrapHold || c.compactCutAttributor() == nil || c.rec.Parent == nil {
+				c.interruptAsked = false
+			}
 		}
 		if ev.ModelFailure != "" {
 			ev.TurnError = agyTerminalFailureError(ev.ModelFailure, ev.TurnError)
@@ -369,10 +416,16 @@ func (c *conv) handle(ev Event) {
 	case ev.durableSteerID != "":
 		c.acceptDurableSteer(ev.durableSteerID)
 	case ev.UserTaken != "":
-		c.steerTaken(ev.UserTaken, quiet)
+		c.steerTakenIdentity(ev.UserTaken, ev.userTakenID, quiet)
 	case ev.CommandError != "":
+		if quiet {
+			if c.settleQuietReplayedCompaction(false) {
+				c.publishCompaction(false)
+			}
+			break
+		}
 		settledCompact := false
-		if !quiet && c.compactCommand && c.summaryPending == nil {
+		if c.compactCommand && c.summaryPending == nil {
 			c.compactCommand = false
 			c.stopCompactWatchdog()
 			settledCompact = true
@@ -380,25 +433,25 @@ func (c *conv) handle(ev Event) {
 		if settledCompact {
 			c.publishCompaction(false)
 		}
-		if !quiet && c.compacting {
+		if c.compacting {
 			c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
 			c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: ev.CommandError})
 			c.stopCompactWatchdog()
 			settledCompact = true
 		}
 		// Replay rebuilds lifecycle state, not transient command diagnostics.
-		if !quiet {
-			c.setStatus(func() { c.lastErr = ev.CommandError })
-			c.changed(false)
-			if settledCompact {
-				// stageHardCompaction reissues nothing before the next
-				// TurnStart or genuine input (no CommandError retry loop).
-				c.holdFailedCompaction()
-				c.kick()
-				c.releaseHeld()
-				if !c.turn && !c.compacting && !c.compactCommand {
-					c.armIdle()
-				}
+		c.setStatus(func() { c.lastErr = ev.CommandError })
+		c.changed(false)
+		if settledCompact {
+			// stageHardCompaction reissues nothing before the next
+			// TurnStart or genuine input (no CommandError retry loop).
+			c.holdFailedCompaction()
+			c.kick()
+			if c.refreshHolding() {
+				c.watched()
+			}
+			if !c.turn && !c.compacting && !c.compactCommand {
+				c.armIdle()
 			}
 		}
 	case ev.Notice != "":
@@ -423,7 +476,7 @@ func (c *conv) handle(ev Event) {
 					c.stopIdleCompactionNudgeTimer()
 					c.stopBgGrace()
 				} else if n == 0 && !c.turn {
-					if prev > 0 && c.heldRes != nil {
+					if prev > 0 && !c.turn && !c.rec.Lead {
 						c.armBgGrace()
 					}
 					if c.bgGraceTimer == nil {
@@ -433,7 +486,7 @@ func (c *conv) handle(ev Event) {
 						c.maybeArmIdleCompactionNudge()
 					}
 				}
-				c.refreshShellHold()
+				c.refreshHolding()
 				c.watched()
 			}
 		}
@@ -449,12 +502,35 @@ func (c *conv) handle(ev Event) {
 		if quiet {
 			break
 		}
-		delete(c.mcpToolBroken, ev.MCPToolsAvailable)
-		delete(c.mcpToolRestarted, ev.MCPToolsAvailable)
-		c.mcpConnected(ev.MCPToolsAvailable)
+		name := ev.MCPToolsAvailable
+		delete(c.mcpToolBroken, name)
+		delete(c.mcpToolRestarted, name)
+		delete(c.mcpInitToolsMissing, name)
+		if c.mcpChecking {
+			if c.mcpLiveOK == nil {
+				c.mcpLiveOK = map[string]bool{}
+			}
+			c.mcpLiveOK[name] = true
+			c.mcpAgainRefresh = slices.DeleteFunc(c.mcpAgainRefresh, func(s string) bool { return s == name })
+			c.mcpAgainNames = slices.DeleteFunc(c.mcpAgainNames, func(s string) bool { return s == name })
+		}
+		c.mcpConnected(name)
 		c.syncHost(quiet)
+	case ev.MCPInitToolsPresent != "":
+		// A listed tool table is not a working one: only a successful call
+		// (MCPToolsAvailable) releases the tool-broken and restart bounds.
+		if quiet {
+			break
+		}
+		delete(c.mcpInitToolsMissing, ev.MCPInitToolsPresent)
 	case ev.MCPCheck:
 		if !quiet {
+			if ev.MCPToolsMissing != "" {
+				if c.mcpInitToolsMissing == nil {
+					c.mcpInitToolsMissing = map[string]bool{}
+				}
+				c.mcpInitToolsMissing[ev.MCPToolsMissing] = true
+			}
 			c.checkMCP(nil, ev.MCPRefresh)
 		}
 	}
@@ -545,9 +621,9 @@ func (c *conv) changed(quiet bool) {
 	}
 }
 
-// bgResumeGrace is how long a worker holds its completed-turn report after its
-// last background task finishes, waiting for the harness's self-resumed wakeup
-// turn before settling and reporting the earlier turn.
+// bgResumeGrace is how long an idle non-lead worker preserves derived holding
+// after its last background task finishes, waiting for the harness's
+// self-resumed wakeup turn before arming idle stop and restart checks.
 var bgResumeGrace = 6 * time.Second
 
 func (c *conv) armBgGrace() {
@@ -565,7 +641,7 @@ func (c *conv) stopBgGrace() {
 // beginTurn projects a harness-initiated turn or a standalone prompt after
 // its send succeeds. Ordinary input turns publish their start in kickInput.
 func (c *conv) beginTurn(quiet bool) {
-	if c.turn {
+	if c.turn || c.pendingSettlement != nil {
 		return
 	}
 	c.prepareTurnGen()
@@ -573,14 +649,32 @@ func (c *conv) beginTurn(quiet bool) {
 	c.onIdleCompactionTurnBegin()
 	c.stopIdle()
 	c.stopBgGrace()
+	// A harness start is visible before apply and the task checkpoint.
+	// Bridge that interval only for a turn that will open a parent result.
+	opensTask := !quiet && !c.compactCommand && !c.compactInternalTurn &&
+		c.rec.Parent != nil && (!c.rec.TurnOpen || c.rec.TurnStartedAt == 0)
 	c.setStatus(func() {
 		c.turn = true
+		c.pendingDuringTurn = opensTask || c.holding
+		c.holding, c.holdingShell = false, false
 		if !quiet {
 			c.lastErr = ""
 		}
 	})
+	if !opensTask {
+		c.refreshHolding()
+	}
 	c.apply(wslive.Event{Kind: wslive.KindTurnStart}, quiet)
-	c.reply, c.replayTurnError = "", ""
+	c.replayAbort = nil
+	if c.replaying && c.replayTurnReason == wslive.TurnAborted {
+		c.replayAbort = &replayedAbort{reply: c.reply, err: c.replayTurnError}
+	}
+	// A native command turn borrows the open task's lifetime. Its
+	// cancellation still owes the parent the pre-cut reply.
+	if !c.openCutCommand() {
+		c.reply = ""
+	}
+	c.replayTurnError, c.replayTurnReason = "", ""
 	if !quiet && !c.replaying && !c.wrapHold {
 		c.snapshotBoardRevision()
 	} else {
@@ -590,17 +684,14 @@ func (c *conv) beginTurn(quiet bool) {
 		c.turnDaemonInternal = c.turnDaemonInternal || c.compactInternalTurn || c.compactCommand || c.compacting
 		c.notifyLeadBusy()
 		// There is no newly drained input, so the turn keeps the last mark.
-		if !c.compactCommand && !c.compactInternalTurn {
-			c.discardCollectionTurn()
-			c.hold(nil)
-			if c.rec.Parent != nil && (!c.rec.TurnOpen || c.rec.HeldTurn != nil || c.rec.TurnStartedAt == 0) {
-				c.update(func(rec *Record) {
-					if !rec.TurnOpen || rec.TurnStartedAt == 0 {
-						rec.TurnStartSeq = c.seq
-					}
-					rec.TurnOpen, rec.HeldTurn = true, nil
-				})
-			}
+		if opensTask {
+			c.update(func(rec *Record) {
+				if !rec.TurnOpen || rec.TurnStartedAt == 0 {
+					rec.TurnStartSeq = c.seq
+				}
+				rec.TurnOpen = true
+				c.pendingDuringTurn = false
+			})
 		}
 		c.started()
 	}
@@ -616,23 +707,36 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 	// A milestone deferred behind an MCP call belongs to this turn only.
 	c.compactMilestoneDeferred = false
 	compactCommand, wasCompacting := c.compactCommand, c.compacting
-	if !quiet && c.summaryPending == nil {
-		c.compactCommand = false
-		c.stopCompactWatchdog()
-	}
-	if !quiet && c.compacting {
-		p := c.r.opts.Backends[c.rec.Backend].CompactionProtocol()
-		if turnErr == "" && c.summaryReason != wslive.TurnAborted && p.CommandEndConfirms && (compactCommand || c.turn) {
-			origin := c.compactOrigin
-			if origin == "" {
-				origin = wslive.CompactOriginNative
+	if quiet {
+		// A command-response backend can confirm /compact without a
+		// CompactStart. The preceding cut and dispatch frontier distinguish
+		// that response from the task's own TurnEnd.
+		if pc := c.rec.PendingCompaction; (c.replayAbort != nil || c.frozenCut()) && compactCommand && pc != nil &&
+			pc.Stage == compactStageRunning && c.eventSeq > pc.AfterSeq &&
+			c.r.opts.Backends[c.rec.Backend].CompactionProtocol().CommandEndConfirms {
+			c.replayOpenedCompaction = true
+		}
+		if c.replayOpenedCompaction {
+			c.settleQuietReplayedCompaction(c.compactCommandConfirmed(turnErr, compactCommand))
+		}
+	} else {
+		if c.summaryPending == nil {
+			c.compactCommand = false
+			c.stopCompactWatchdog()
+		}
+		if c.compacting {
+			if c.compactCommandConfirmed(turnErr, compactCommand) {
+				origin := c.compactOrigin
+				if origin == "" {
+					origin = wslive.CompactOriginNative
+				}
+				c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactEnd})
+				c.recordInferredCompaction(origin, "command_end", 0, 0)
+				c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactEnd, Trigger: origin})
+			} else {
+				c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
+				c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: turnErr})
 			}
-			c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactEnd})
-			c.recordInferredCompaction(origin, "command_end", 0, 0)
-			c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactEnd, Trigger: origin})
-		} else {
-			c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
-			c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: turnErr})
 		}
 	}
 	if !quiet {
@@ -647,6 +751,10 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 	if c.wrapHold && !c.rec.Lead && c.rec.Parent != nil && !quiet {
 		// A gap while streaming is reconciled at agent_settled, not left
 		// dependent on acknowledgements that may have left the ring.
+		// Either this probe or the original replay probe may return first.
+		if c.compactCutAttributor() != nil {
+			c.replayTurnError = turnErr
+		}
 		c.probeWorkerRecovery()
 		return
 	}
@@ -658,6 +766,19 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 		c.setStatus(func() { c.turn = false })
 		c.apply(wslive.Event{Kind: wslive.KindTurnEnd, Reason: c.summaryReason}, quiet)
 	}
+	if c.replaying && c.rec.BoardSidecarActive != nil && (c.eventSeq == 0 || c.eventSeq > c.rec.TurnStartSeq) {
+		// A replayed lead end skips normal settlement. Ignore historical
+		// ends before the prompt that owns the checkpoint.
+		c.update(func(rec *Record) { rec.BoardSidecarActive = nil })
+	}
+	reason := c.summaryReason
+	recovered := c.compactCut.recovered != nil && c.compactCut.recovered == c.compactPending
+	attributedWorker := c.compactCutAttributor() != nil && c.rec.Parent != nil
+	attributedSelfCut := attributedWorker && c.compactPending != nil && c.compactPending.selfQueued
+	if recovered && attributedWorker && c.restoredCompactCut() != c.compactPending {
+		// A later agent_start invalidates even a native aborted flag.
+		c.compactCut.recovered = nil
+	}
 	cut := c.consumeCompactCut(turnErr, quiet)
 	if cut {
 		// Cancellation diagnostics acknowledge our own cut, not a failed task.
@@ -667,7 +788,12 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 	c.turnSettled(turnErr, quiet, compactCommand)
 	internalPrompt := c.clearAgyInternalPrompt()
 	if c.replaying && c.rec.Parent != nil {
-		c.replayTurnError = turnErr
+		c.recordReplayTurn(turnErr, reason, ran)
+	} else if c.replaying && c.rec.Lead && c.rec.UnansweredInputs != nil {
+		// A replayed historical end cannot acknowledge a later interrupt.
+		if pc := c.rec.PendingCompaction; pc != nil && c.eventSeq > max(c.rec.TurnStartSeq, pc.AfterSeq) {
+			c.replayTurnError, c.replayTurnReason = turnErr, reason
+		}
 	}
 	if quiet {
 		if internalPrompt {
@@ -696,6 +822,11 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 			c.compactHardForce = hardInt
 			c.stageHardCompaction(c.compactContinueAtIdle, c.compactIdleInternal)
 			c.compactHardForce = false
+			// The native abort acknowledges the cut. Only an unrelated
+			// child abort should interrupt the parent task.
+			if cut || hardInt && c.compactContinueAtIdle {
+				reason = ""
+			}
 			if !c.rec.Lead && c.compactHardHandled && c.compactionBudgetError() != "" {
 				turnErr = c.compactionBudgetError()
 				c.compactInternalTurn = false
@@ -703,81 +834,89 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 			}
 		}
 
-	}
-	// For a worker with a staged 429 slot failover, attempt failover before
-	// settling TurnFailed so a successful continuation on a healthy alternate
-	// slot avoids sending a premature exhaustion report to the parent.
-	if !c.rec.Lead && !c.replaying && c.quotaFailoverSlot != "" && !c.turn {
-		c.unsteer(false)
-		wasTurnOpen := c.rec.TurnOpen
-		if c.executeQuotaSlotFailover(false) {
-			if pending := c.summaryPending; pending != nil {
-				afterRotation(pending, func(err error) error {
-					if err != nil || !c.turn {
-						if wasTurnOpen && !c.rec.TurnOpen {
-							c.update(func(rec *Record) { rec.TurnOpen = true })
-						}
-						c.finishEndedTurn(turnErr, ran, compactCommand, wasCompacting)
-					} else {
-						c.wrapHold = false
-						c.flushRecord()
-					}
-					return err
-				})
-				return
-			}
-			if c.turn {
-				c.wrapHold = false
-				c.flushRecord()
-				return
-			}
+		resumeCut := turnErr == "" && c.compactPending != nil && c.compactPending.resume &&
+			(cut || hardInt && !hardAbort && c.compactContinueAtIdle)
+		if resumeCut && hardInt && c.rec.DurableTurn != nil {
+			c.compactCutResume = true
 		}
-		// Path 2b rotateExternalSession calls sendStandalonePrompt(false, ...)
-		// which clears TurnOpen for held internal workers; if continuation send
-		// then failed, restore TurnOpen so settleTurn still reports TurnFailed
-		// to the parent instead of silently swallowing the interrupted work.
-		if wasTurnOpen && !c.rec.TurnOpen {
-			c.update(func(rec *Record) { rec.TurnOpen = true })
+		// A reportable child's ordinary checkpoint clears the journal
+		// together with its result, including on a settlement retry.
+		if resumeCut || c.rec.Parent == nil || !c.rec.TurnOpen || c.compactInternalTurn {
+			c.settleNativeUnanswered(resumeCut)
 		}
 	}
-	c.finishEndedTurn(turnErr, ran, compactCommand, wasCompacting)
+	// Even an interim checkpoint closes TurnOpen. Keep the original task
+	// through an attributed self-queued cut, just as for a replayed acknowledgement.
+	keepOpen := cut && c.compactCutResume && turnErr == "" && (recovered || attributedSelfCut)
+	// A provider failure need not carry an abort flag. Drop this task's
+	// continuation while leaving independent account-slot rotations alone.
+	failedCut := turnErr != "" && (recovered || attributedSelfCut || attributedWorker && c.hasQueuedTaskResume())
+	if !c.replaying && c.rec.Parent != nil && c.rec.TurnOpen && !compactCommand &&
+		(reason == wslive.TurnAborted || failedCut) &&
+		c.compactPending != nil && c.compactPending.resume && !c.r.durableProcess(c.rec.Backend) {
+		c.dropTaskContinuation()
+	}
+	c.finishEndedTurn(turnErr, reason, ran, compactCommand, wasCompacting, keepOpen)
 }
 
-func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompacting bool) {
-	wasInternal := c.compactInternalTurn
+func classifyTurnEnd(turnErr, reason string) (string, string) {
+	if turnErr != "" {
+		return TurnFailed, turnErr
+	}
+	if reason == wslive.TurnAborted {
+		return TurnInterrupted, "turn aborted"
+	}
+	return TurnDone, ""
+}
+
+func (c *conv) finishEndedTurn(turnErr, reason string, ran, compactCommand, wasCompacting, keepOpen bool) {
+	wasCompactInternal := c.compactInternalTurn
 	wasAlarmCheckOnly := c.turnAlarmCheckOnly
-	wasDaemonInternal := !wasAlarmCheckOnly && (c.compactInternalTurn || compactCommand || wasCompacting || c.turnDaemonInternal)
+	wasDaemonInternal := !wasAlarmCheckOnly && (wasCompactInternal || compactCommand || wasCompacting || c.turnDaemonInternal)
 	c.turnAlarmCheckOnly, c.turnDaemonInternal = false, false
 	// Late usage samples belong to the completed alarm check too. Keep its
 	// advisory suppression until another real turn is admitted.
 	c.alarmNudgeSuppressed = wasAlarmCheckOnly
 	c.resumeFallbackRetried = false
 	c.resumeInputs = nil
+	reportable := ran && !keepOpen && !c.replaying && !compactCommand && !wasCompactInternal && (c.rec.Parent == nil || c.rec.TurnOpen)
+	if !reportable || c.rec.Parent == nil {
+		reason = ""
+	}
+	// An executor's usage-limit alert can end with a clean abort. Classify
+	// the quota failure before generating a generic abort diagnostic.
+	if reportable && c.owned.isPersistent() && c.usageLimitSettled && turnErr == "" {
+		turnErr = "whiteboard executor usage limit reached"
+	}
+	status, turnErr := classifyTurnEnd(turnErr, reason)
 	// Observers must see the terminal diagnostic in the same emission as
 	// the settled lifecycle, including mapped Pi agent_settled failures.
 	if turnErr != "" {
 		c.setStatus(func() { c.lastErr = turnErr })
 	}
-	// settleTurn clears the reply; the whiteboard nudge judges it afterwards.
+	// completeTurn clears the reply; the whiteboard nudge judges it afterwards.
 	turnReply := c.reply
-	if c.compactInternalTurn {
+	if wasCompactInternal {
 		c.compactInternalTurn = false
 		c.reply = ""
 		c.watched()
-	} else if ran && !c.replaying && !compactCommand && (c.rec.Parent == nil || c.rec.TurnOpen) {
-		// A replayed internal turn can be running without a reportable
-		// child turn open in the record.
-		status := TurnDone
-		if turnErr != "" {
-			status = TurnFailed
+	} else if reportable {
+		// A clean abort has a diagnostic for observers, but the executor
+		// formats its own interruption report from the status alone.
+		if status == TurnInterrupted && c.owned.isPersistent() {
+			turnErr = ""
 		}
-		if err := c.settleTurn(status, turnErr, c.turnMark); err != nil {
-			c.setStatus(func() { c.lastErr = "save turn settlement: " + err.Error() })
-			c.live.writeSnapshot()
-			c.r.notify(c.rec.ReplyID, c.rec.Root)
-			c.retryDurableTurn()
-			return
+		if !c.settleOrRetry(status, turnErr, c.turnMark) && c.pendingSettlement == nil {
+			// The durable loop replays this same admitted turn's end after
+			// a failed checkpoint. Keep its original cut acknowledgement
+			// eligible for consumeCompactCut until that transaction commits.
+			if status == TurnDone && c.compactCutResume && c.rec.DurableTurn != nil {
+				c.compactCut.issued = c.compactPending
+			}
+			return // durable journal recovery owns the next step
 		}
+		// A non-durable failure still needs the turn's cleanup below.
+		// Its kick stays queued behind the outstanding checkpoint.
 		if !wasCompacting && !wasAlarmCheckOnly {
 			c.stageWhiteboardNudge(turnErr, turnReply)
 		}
@@ -798,8 +937,7 @@ func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompactin
 		c.setStatus(func() { c.rec.LastActiveAt = c.r.opts.Now().UTC().Format(time.RFC3339) })
 	}
 	c.wrapHold = false
-	// A child's report steered into the turn that the turn did not take
-	// goes as the next one (children.go).
+	// Steers written to the turn that the turn did not take go as the next one.
 	c.unsteer(false)
 	if err := c.applyGrantLaunch(); err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: %v\n", c.rec.ReplyID, err)
@@ -807,10 +945,7 @@ func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompactin
 	hadProc := c.proc != nil
 	c.applySettings()
 	settingsStopped := hadProc && c.proc == nil
-	c.onIdleCompactionTurnEnd(ran, wasInternal, compactCommand, wasCompacting)
-	if c.quotaFailoverSlot != "" && !c.turn {
-		c.executeQuotaSlotFailover(true)
-	}
+	c.onIdleCompactionTurnEnd(ran, wasCompactInternal, compactCommand, wasCompacting)
 	compactionFirst := c.compactPending != nil || c.compactResume
 	c.restartIfDue()
 	c.authRefreshAfterSettingsStop(settingsStopped)
@@ -818,7 +953,10 @@ func (c *conv) finishEndedTurn(turnErr string, ran, compactCommand, wasCompactin
 	if compactionFirst {
 		c.restartIfDue()
 	}
-	c.releaseHeld()
+	// A newly admitted turn already cleared holding in beginTurn.
+	if !c.turn && c.refreshHolding() {
+		c.watched()
+	}
 	c.flushRecord()
 	if !c.turn && !c.compacting && !c.compactCommand {
 		c.armIdle()
@@ -860,22 +998,51 @@ func (c *conv) setDashboardControlAccess(enabled bool) error {
 	return nil
 }
 
-func (c *conv) setSettings(model, effort *string) {
+type piPreviousSettings struct {
+	model, effort, bundle, tier string
+}
+
+func (c *conv) setSettings(model, effort *string) error {
+	pi, isPi := c.proc.(*pirpcProcess)
+	retry := isPi && model != nil && pi.needsModelRefresh()
+	// An idle rejection can be returned synchronously without publishing
+	// or persisting any part of the requested model/effort pair.
+	selected, restart := false, false
+	if isPi && model != nil && !c.turn && !c.replaying && !c.dirtyPermission {
+		rec := c.record()
+		if *model != rec.Model || retry {
+			err := pi.SetModel(piModelTarget(rec.Provider, *model))
+			if errors.Is(err, errPiModelRejected) {
+				return err
+			}
+			selected, restart = err == nil, err != nil
+		}
+	}
 	c.update(func(rec *Record) {
+		if isPi && !selected && !restart && model != nil && (*model != rec.Model || retry) && pi.beforeSwitch == nil {
+			pi.beforeSwitch = &piPreviousSettings{rec.Model, rec.Effort, rec.TierBundle, rec.TierBundleTier}
+			c.dirtyModel = true
+		}
 		if model != nil && *model != rec.Model {
 			rec.TierBundle = ""
+			rec.TierBundleTier = ""
 			rec.Model = *model
-			c.dirtyModel = true
+			c.dirtyModel = !selected
 		}
 		if effort != nil && *effort != rec.Effort {
 			rec.TierBundle = ""
+			rec.TierBundleTier = ""
 			rec.Effort = *effort
 			c.dirtyEffort = true
 		}
 	})
+	if restart {
+		c.stopProcess("")
+	}
 	if !c.turn {
 		c.applySettings()
 	}
+	return nil
 }
 
 // setConvHistoryAccess persists the lead's conv_history_access flag without
@@ -920,8 +1087,29 @@ func (c *conv) applySettings() {
 		c.launchedNativeAuto != (c.r.configuredLeadApprovalStrategy(rec, c.dir) == ApprovalStrategyNativeAuto)) {
 		restart = true
 	}
-	if model && !restart && controls.SetModel(rec.Model) != nil {
-		restart = true
+	if model && !restart {
+		target := rec.Model
+		pi, isPi := c.proc.(*pirpcProcess)
+		if isPi {
+			target = piModelTarget(rec.Provider, target)
+		}
+		err := controls.SetModel(target)
+		if isPi && pi.beforeSwitch != nil && errors.Is(err, errPiModelRejected) {
+			// An explicit refusal leaves the host on its previous selection.
+			// Undo the queued settings as a unit, including a paired effort.
+			prev := pi.beforeSwitch
+			c.update(func(r *Record) {
+				r.Model, r.Effort = prev.model, prev.effort
+				r.TierBundle, r.TierBundleTier = prev.bundle, prev.tier
+			})
+			effort = false
+			c.changed(false)
+		} else if err != nil {
+			restart = true
+		}
+		if isPi {
+			pi.beforeSwitch = nil
+		}
 	}
 	if effort && !restart && controls.SetEffort(rec.Effort) != nil {
 		restart = true
@@ -1029,6 +1217,7 @@ func (c *conv) closeIf(done func() bool) bool {
 	c.rec.OpenGen++
 	c.rec.QuotaContinuation = nil
 	c.rec.PendingCompaction = nil
+	c.rec.UnansweredInputs = nil
 	c.closed = true
 	c.syncStateLocked()
 	rec := c.rec

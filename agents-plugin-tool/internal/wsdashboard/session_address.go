@@ -1,9 +1,15 @@
 package wsdashboard
 
-import "path/filepath"
+import (
+	"path/filepath"
+)
 
-// SessionAddressContext reads only already-loaded identity evidence. The runner
-// supplies fallback values before its registration has reached the index.
+// SessionAddressContext reads already-loaded identity evidence and resolves the
+// worktree's live HEAD from disk when available. The runner supplies fallback
+// values before its registration has reached the index. It runs on every
+// hosted turn admission and steer, so the HEAD lookup goes through a bounded
+// worktree -> <admin>/HEAD cache: warm calls cost one ReadFile, cold calls at
+// most three file operations, and never a git process or metadata walk.
 func (d *Daemon) SessionAddressContext(id, root, label string) (string, string, string) {
 	if d == nil {
 		return "", "", label
@@ -32,8 +38,32 @@ func (d *Daemon) SessionAddressContext(id, root, label string) (string, string, 
 	if !branchKnown && !reg.Detached {
 		branch = reg.Branch
 	}
+	worktree := reg.Project
+	if worktree == "" {
+		worktree = root
+	}
+	if liveBranch, ok := d.liveWorktreeBranch(worktree); ok {
+		branch = liveBranch
+	}
 	if repo != "" {
 		repo = filepath.Clean(repo)
 	}
 	return repo, branch, label
+}
+
+// liveWorktreeBranch reports the worktree's live branch. A readable detached or
+// non-branch HEAD reports ("", true) so it overrides a stale rail branch; only
+// unknown HEAD evidence (missing, unreadable, empty, or the reftable
+// refs/heads/.invalid placeholder) reports false for the rail/registry
+// fallback.
+func (d *Daemon) liveWorktreeBranch(worktree string) (string, bool) {
+	branch, kind := d.worktreeHeads.lookup(worktree)
+	switch kind {
+	case worktreeHeadBranch:
+		return branch, true
+	case worktreeHeadNonBranch:
+		return "", true
+	default:
+		return "", false
+	}
 }

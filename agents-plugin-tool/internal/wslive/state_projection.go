@@ -20,7 +20,7 @@ func (st *State) applyAgent(ev Event, at int64) error {
 		batches = st.normalizeBatches(ev.Batches)
 	}
 	if ev.AgentID == "" {
-		if ev.Status != "" || ev.ParentID != "" || ev.Label != "" || ev.SessionKey != "" || ev.AgentKind != "" || ev.Harness != "" || ev.TierBundle != "" || ev.ActiveMs != 0 || ev.TurnStartedAt != 0 || ev.BackgroundTasks != 0 || ev.Holding || ev.HoldingShell || ev.Alive || ev.Compacting || ev.Compactions != 0 || ev.CompactionWarnings != 0 || ev.CompactOrigin != "" || hasTelemetry(ev) || ev.Observed != nil || ev.OutputRate != nil {
+		if ev.Status != "" || ev.ParentID != "" || ev.Label != "" || ev.SessionKey != "" || ev.AgentKind != "" || ev.Harness != "" || ev.TierBundle != "" || ev.TierBundleTier != "" || ev.ActiveMs != 0 || ev.TurnStartedAt != 0 || ev.BackgroundTasks != 0 || ev.Holding || ev.HoldingShell || ev.Alive || ev.Compacting || ev.Compactions != 0 || ev.CompactionWarnings != 0 || ev.CompactOrigin != "" || hasTelemetry(ev) || ev.Observed != nil || ev.OutputRate != nil {
 			return fmt.Errorf("the lead takes only batches and caption; set agentId for a subagent")
 		}
 		st.setActivity(&st.lead, ev, batches)
@@ -45,6 +45,11 @@ func (st *State) applyAgent(ev Event, at int64) error {
 	}
 	if ev.AgentKind == AgentKindPi || ev.TierBundle != "" {
 		a.tierBundle = cleanLine(ev.TierBundle, 128)
+		if a.tierBundle != "" {
+			a.tierBundleTier = cleanLine(ev.TierBundleTier, 128)
+		} else {
+			a.tierBundleTier = ""
+		}
 	}
 	if ev.ParentID != "" && ev.ParentID != ev.AgentID && agentIDPattern.MatchString(ev.ParentID) {
 		a.parentID = ev.ParentID
@@ -494,19 +499,25 @@ func (st *State) SeedFinished(prev Snapshot) {
 		if _, ok := st.agents[p.ID]; ok || !agentIDPattern.MatchString(p.ID) {
 			continue
 		}
+		tierBundle := cleanLine(p.TierBundle, 128)
+		var tierBundleTier string
+		if tierBundle != "" {
+			tierBundleTier = cleanLine(p.TierBundleTier, 128)
+		}
 		a := &agentState{
-			id:         p.ID,
-			label:      cleanLine(st.scrub.scrub(p.Label), LabelRunes),
-			replyID:    p.ReplyID,
-			kind:       knownAgentKind(p.AgentKind),
-			harness:    cleanLine(p.Harness, 32),
-			tierBundle: cleanLine(p.TierBundle, 128),
-			status:     p.Status,
-			startedAt:  p.StartedAt,
-			endedAt:    p.EndedAt,
-			endUnknown: p.EndUnknown || AgyObservationEnded(p.ID, p.Status),
-			activeMs:   p.ActiveMs,
-			touched:    p.EndedAt,
+			id:             p.ID,
+			label:          cleanLine(st.scrub.scrub(p.Label), LabelRunes),
+			replyID:        p.ReplyID,
+			kind:           knownAgentKind(p.AgentKind),
+			harness:        cleanLine(p.Harness, 32),
+			tierBundle:     tierBundle,
+			tierBundleTier: tierBundleTier,
+			status:         p.Status,
+			startedAt:      p.StartedAt,
+			endedAt:        p.EndedAt,
+			endUnknown:     p.EndUnknown || AgyObservationEnded(p.ID, p.Status),
+			activeMs:       p.ActiveMs,
+			touched:        p.EndedAt,
 			// The runner republishes Holding, HoldingShell, Alive, and
 			// Compacting from RAM after it restores the conversation.
 			model:              cleanLine(st.scrub.scrub(p.Model), ModelRunes),
@@ -574,21 +585,26 @@ func (st *State) Snapshot(now int64) Snapshot {
 	snap.Host = st.host.clone()
 	snap.Commands = append([]SlashCommand(nil), st.commands...)
 	for _, a := range st.agents {
+		var tierBundleTier string
+		if a.tierBundle != "" {
+			tierBundleTier = a.tierBundleTier
+		}
 		snap.Agents = append(snap.Agents, Agent{
-			Activity:      a.view(),
-			ID:            a.id,
-			ParentID:      a.parentID,
-			Label:         a.label,
-			ReplyID:       a.replyID,
-			Status:        a.status,
-			StartedAt:     a.startedAt,
-			EndedAt:       a.endedAt,
-			EndUnknown:    a.endUnknown,
-			ActiveMs:      a.activeMs,
-			TurnStartedAt: a.turnStartedAt,
-			AgentKind:     a.kind,
-			Harness:       a.harness,
-			TierBundle:    a.tierBundle,
+			Activity:       a.view(),
+			ID:             a.id,
+			ParentID:       a.parentID,
+			Label:          a.label,
+			ReplyID:        a.replyID,
+			Status:         a.status,
+			StartedAt:      a.startedAt,
+			EndedAt:        a.endedAt,
+			EndUnknown:     a.endUnknown,
+			ActiveMs:       a.activeMs,
+			TurnStartedAt:  a.turnStartedAt,
+			AgentKind:      a.kind,
+			Harness:        a.harness,
+			TierBundle:     a.tierBundle,
+			TierBundleTier: tierBundleTier,
 
 			Observed:           st.observed[a.id],
 			Model:              a.model,

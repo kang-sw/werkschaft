@@ -23,27 +23,34 @@ type LockService interface {
 
 // SetLockService binds the existing hosted link without transferring ownership.
 func (d *Daemon) SetLockService(svc LockService) {
+	d.lockIdentityMu.Lock()
+	defer d.lockIdentityMu.Unlock()
 	d.lockServiceMu.Lock()
+	d.bindLockIdentity(svc)
 	if svc == nil {
 		d.lockService.Store(nil)
 	} else {
 		d.lockService.Store(&svc)
-		if p := svc.LockProjection(); p != nil {
-			if names := d.lockProfiles.Load(); names != nil {
-				p.SetConfiguredProfiles(*names)
-			}
-		}
 	}
+	d.lockIdentityEpoch.Add(1)
+	d.lockIdentityMemos = nil
 	d.wakeLockServiceLocked()
 	d.lockServiceMu.Unlock()
+	d.reconcileLockMetrics(true, nil)
 }
 
 // LockServiceChanged wakes streams waiting on lock service or projection
 // readiness when an installed service publishes its projector.
 func (d *Daemon) LockServiceChanged() {
+	d.lockIdentityMu.Lock()
+	defer d.lockIdentityMu.Unlock()
 	d.lockServiceMu.Lock()
+	d.bindLockIdentity(d.LockService())
+	d.lockIdentityMemos = nil
+	d.lockIdentityEpoch.Add(1)
 	d.wakeLockServiceLocked()
 	d.lockServiceMu.Unlock()
+	d.reconcileLockMetrics(true, nil)
 }
 
 func (d *Daemon) wakeLockServiceLocked() {
@@ -114,6 +121,10 @@ func (d *Daemon) handleLockWake(w http.ResponseWriter, r *http.Request) {
 	before := p.Revision()
 	// Attribution is sampled before Wake: a release can remove the projection.
 	if wslockview.TerminalWake(body.Event) {
+		unacquiredCancellation := body.Event == "canceled" && body.StartedAt <= 0 && body.Slot <= 0 && len(body.Slots) == 0
+		if unacquiredCancellation && body.Outcome == "" {
+			body.Outcome = wslock.OutcomeCancelled
+		}
 		var slotIdx *int
 		if len(body.Slots) > 0 {
 			idx := body.Slot
@@ -121,7 +132,9 @@ func (d *Daemon) handleLockWake(w http.ResponseWriter, r *http.Request) {
 				idx = body.Slots[0]
 			}
 			slotIdx = &idx
-		} else if body.Slot > 0 || body.Capacity > 1 {
+		} else if body.Slot > 0 || !unacquiredCancellation && (body.Capacity > 1 || body.EnqueuedAt > 0 && body.StartedAt <= 0) {
+			// A partial release retains slot zero even at capacity one; unlike a
+			// queued cancellation, it must remain distinguishable after reopen.
 			idx := body.Slot
 			slotIdx = &idx
 		}
@@ -148,15 +161,16 @@ func (d *Daemon) handleLockWake(w http.ResponseWriter, r *http.Request) {
 	}
 
 	err = p.Wake(wslockview.WakeMeta{
-		Details:  wslockview.Details{RequestedLane: body.RequestedLane, LaneFallback: body.LaneFallback, Command: body.Command, Cwd: body.Cwd, EnqueuedAt: body.EnqueuedAt, StartedAt: body.StartedAt, TimeoutSec: body.TimeoutSec, SyncDirs: body.SyncDirs, FetchPaths: body.FetchPaths, JobBreakaway: body.JobBreakaway},
-		Domain:   body.Domain,
-		Lane:     body.Lane,
-		Event:    body.Event,
-		PID:      body.PID,
-		ETA:      body.ETA,
-		Profile:  body.Profile,
-		Notice:   body.Notice,
-		Capacity: body.Capacity, Tier: body.Tier, BaseCapacity: body.BaseCapacity,
+		Details:            wslockview.Details{RequestedLane: body.RequestedLane, LaneFallback: body.LaneFallback, Command: body.Command, Cwd: body.Cwd, EnqueuedAt: body.EnqueuedAt, StartedAt: body.StartedAt, TimeoutSec: body.TimeoutSec, SyncDirs: body.SyncDirs, FetchPaths: body.FetchPaths, JobBreakaway: body.JobBreakaway},
+		Domain:             body.Domain,
+		Lane:               body.Lane,
+		Event:              body.Event,
+		PID:                body.PID,
+		ETA:                body.ETA,
+		Profile:            body.Profile,
+		ProfileFingerprint: body.ProfileFingerprint,
+		Notice:             body.Notice,
+		Capacity:           body.Capacity, Tier: body.Tier, BaseCapacity: body.BaseCapacity,
 		Slot:      body.Slot,
 		Slots:     body.Slots,
 		Exclusive: body.Exclusive,

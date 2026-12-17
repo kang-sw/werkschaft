@@ -6,9 +6,9 @@ import (
 	"strings"
 )
 
-// Standalone bounded exhaustive BFS model checker for the Wave 2a Phase 1
+// Standalone bounded exhaustive BFS model checker for the owner-aware
 // multi-slot folder-queue lock protocol (N-slots, --exclusive, user ticket-band
-// priority, Wave 1 legacy held/waiting T0 interoperability, stale-ENOENT
+// priority, DRR, elastic guards, Wave 1 interoperability, stale-ENOENT
 // metadata gate blocking, capacity-shrink slot draining, and G1-G4 recovery).
 //
 // It intentionally depends only on the Go standard library (zero production
@@ -40,19 +40,26 @@ import (
 //         slot index bit.
 //       - CAPACITY_EXCEEDED:   total active critical slots (including any
 //         out-of-range shrunk-capacity slot s >= cap) must be <= capacity.
+//       - GUARD_COOLDOWN: two critical guard claims cannot both be fresh.
 //
 //  2. Ticket-band partitioning (T0 filename compatibility):
-//     user priority allocates in [1 .. smcNormalBase-1] (maxUser + 1);
-//     normal priority allocates in [smcNormalBase ..] (max(maxAll, base-1) + 1);
-//     legacy Wave 1 allocates maxAll + 1 (entering the low band if no normal
+//     user priority allocates in [1 .. smcNormalBase-1] (maxUser + 1),
+//     falling back to maxAll + 1 on exhaustion.
+//     Normal priority allocates in [smcNormalBase ..] (max(maxAll, base-1) + 1).
+//     Legacy Wave 1 allocates maxAll + 1 (entering the low band if no normal
 //     ticket exists yet, or the normal band once any normal ticket exists).
 //     Canonicalization applies an exact order-preserving band compression so
-//     recurring-normal starvation checks stay strictly finite.
+//     recurring-normal starvation checks stay strictly finite. The finite
+//     exhaustion scenario retains literal ticket numbers instead.
 //
 //  3. Publish -> Gate conflict/rollback & stale-ENOENT refresh race:
 //     Every admission splits WaitScan -> GatePublish (G1: publish gen+1 held
 //     before unlinking gen waiting) -> GateUnlinkOld -> GateScan -> Commit or
 //     Withdraw (WithdrawPublish -> WithdrawUnlinkOld -> Wait).
+//     Elastic scenarios assume stable headroom and atomic individual scans.
+//     A successful guard evaluation fixes the candidate while the record
+//     remains waiting. Held publication starts cooldown. Time can expire
+//     the oldest fresh record between any two steps, including gate scans.
 //     When a peer's observed held generation file is mid-rename/unlinked
 //     (not in mustSee during a non-atomic GateScan, or in a transient G1/G2
 //     unlink state during an atomic scan), loadPeer may observe ENOENT and
@@ -79,10 +86,15 @@ import (
 //       every actor continuously enabled across all of C fires inside C.
 //       Zero weakly-fair non-terminal SCCs proves every finite contender
 //       eventually enters critical and finishes under weak fairness.
+//     - With stabilizeGuards, unbounded delays before tentative guard
+//       validation may occur in any finite prefix. All such states remain
+//       in both safety and liveness checks. In the stable suffix a guard
+//       commits or withdraws within cooldown. Admitted expiry stays fair.
 //     - Dedicated recurring-normal tests allow normal contenders to re-acquire
-//       until a target exclusive or legacy contender enters critical, proving
-//       zero weakly-fair starvation cycles (and negative controls prove the
-//       SCC checker catches leapfrog starvation if aheadDemand += cap is omitted).
+//       until a target enters critical. User exclusives and legacy barriers
+//       must drain. A capable normal exclusive can yield indefinitely while
+//       every recurring normal enters repeatedly. Once arrivals stop, the
+//       same reachable states must all drain under the stable guard assumption.
 
 const (
 	smcMaxContenders     = 4
@@ -138,12 +150,15 @@ func (r smcRole) String() string {
 const (
 	smcPCInit uint8 = iota
 	smcPCWait
+	smcPCGuardEvaluated
 	smcPCGatePublish
 	smcPCGateUnlinkOld
 	smcPCGateScanBegin
+	smcPCExtraGate
 	smcPCGateScanning // Used only when cfg.nonAtomicGateScan == true.
 	smcPCWithdrawPublish
 	smcPCWithdrawUnlinkOld
+	smcPCRetry
 	smcPCNoGatePublishHeld // Used only when cfg.omitHeldGate == true (Negative 1).
 	smcPCNoGateUnlinkOld   // Used only when cfg.omitHeldGate == true (Negative 1).
 	smcPCInCritical
@@ -160,6 +175,7 @@ const (
 	smcFlagSupAlive      uint8 = 1 << 1
 	smcFlagPayloadActive uint8 = 1 << 2
 	smcFlagEverCritical  uint8 = 1 << 3 // Set only when cfg.trackEverCritical == true.
+	smcFlagGuard         uint8 = 1 << 4 // Guard provenance survives even for a free base-index slot.
 )
 
 const (
@@ -265,6 +281,7 @@ type smcState struct {
 	dir        uint64
 	contenders [smcMaxContenders]smcContender
 	fencers    [smcMaxFencers]uint8
+	fresh      [smcMaxContenders]uint8 // publication order, 1 oldest, 0 aged or absent
 }
 
 type smcActionKind uint8
@@ -272,6 +289,10 @@ type smcActionKind uint8
 const (
 	smcActInit smcActionKind = iota
 	smcActPublishWaiting
+	smcActGuardEvaluated
+	smcActExtraGate
+	smcActRetry
+	smcActExpire
 	smcActWaitToGate
 	smcActWaitBypassGate
 	smcActNoGatePublishHeld
@@ -317,6 +338,14 @@ func (a smcAction) String() string {
 		return "INIT"
 	case smcActPublishWaiting:
 		return fmt.Sprintf("P%d:PublishWaiting(t=%d,g=0)", a.actor, a.arg1)
+	case smcActGuardEvaluated:
+		return fmt.Sprintf("P%d:GuardEvaluated(mask=0x%x)", a.actor, a.arg1)
+	case smcActExtraGate:
+		return fmt.Sprintf("P%d:PrimaryPassed->ExtraGate", a.actor)
+	case smcActRetry:
+		return fmt.Sprintf("P%d:Retry->Wait", a.actor)
+	case smcActExpire:
+		return fmt.Sprintf("Clock:Expire(P%d)", a.actor)
 	case smcActWaitToGate:
 		return fmt.Sprintf("P%d:Wait->Gate(mask=0x%x)", a.actor, a.arg1)
 	case smcActWaitBypassGate:
@@ -386,6 +415,7 @@ type smcInitialContender struct {
 	mode     uint8 // 0: pcInit (default), 1: pcWait with fixed ticket, 2: pcInCritical (already held)
 	ticket   uint8
 	slotMask uint8
+	fresh    bool // initial holders default to zero/aged timestamps
 }
 
 const (
@@ -394,28 +424,49 @@ const (
 	smcInitCritical uint8 = 2
 )
 
-type smcConfig struct {
-	name          string
-	capacity      int
-	numContenders int
-	roles         [smcMaxContenders]smcRole
-	initial       [smcMaxContenders]smcInitialContender
-	numFencers    int
+// A FIFO controller and a DRR controller with no owner both publish
+// anonymous records, but only the latter runs the new admission algorithm.
+type smcScheduler struct {
+	owner        byte // zero means a private per-record bucket
+	drr          bool
+	yieldCapable bool // independent of DRR, which predates yield support
+}
 
-	includeForeignBoot bool
-	allowG4DoneUnlink  bool
-	nonAtomicGateScan  bool
-	allowStaleENOENT   bool
-	allowCrashes       bool
-	maxCrashes         int // 0 means unbounded crashes up to numContenders
-	arrivalSymmetry    bool
-	reacquireNormal    bool // Allow roleNormal contenders to re-enter pcInit until starvationTarget reaches critical.
-	trackEverCritical  bool
-	checkLiveness      bool // Verify 100% reverse-reachability to clean terminal states + 0 fair non-terminal SCCs.
-	checkTargetStarve  bool // Verify 0 weakly-fair SCCs where starvationTarget never enters critical.
-	starvationTarget   int
+type smcConfig struct {
+	name            string
+	capacity        int
+	numContenders   int
+	roles           [smcMaxContenders]smcRole
+	initial         [smcMaxContenders]smcInitialContender
+	schedulers      [smcMaxContenders]smcScheduler
+	baseSlots       int // zero selects static capacity
+	extraGate       bool
+	stabilizeGuards bool                                // eventually tentative guard claims finish gating within cooldown
+	literalTickets  bool                                // finite fixtures only, preserve band exhaustion
+	observe         func(smcState, smcAction, smcState) // coverage on every BFS edge
+	numFencers      int
+
+	includeForeignBoot   bool
+	allowG4DoneUnlink    bool
+	nonAtomicGateScan    bool
+	allowStaleENOENT     bool
+	allowCrashes         bool
+	maxCrashes           int // 0 means unbounded crashes up to numContenders
+	arrivalSymmetry      bool
+	reacquireNormal      bool // Allow roleNormal contenders to re-enter pcInit until starvationTarget reaches critical.
+	stopArrivals         bool // Treat future arrivals as prefix-only for suffix liveness.
+	checkRecurringNormal bool // Check every normal enters infinitely often on any infinite run.
+	trackEverCritical    bool
+	checkLiveness        bool // Verify 100% reverse-reachability to clean terminal states + 0 fair non-terminal SCCs.
+	checkTargetStarve    bool // Verify 0 weakly-fair SCCs where starvationTarget never enters critical.
+	starvationTarget     int
 
 	// Negative-control fault injections (each must remain false in positive runs):
+	restoreNormalDrain         bool
+	yieldToTrapped             bool
+	priorityFromRole           bool
+	ignoreOwnerlessBoundary    bool
+	smallerOnlyCooldown        bool
 	omitHeldGate               bool
 	omitGateSlotOverlapCheck   bool
 	omitLegacyWaiterDemand     bool
@@ -469,6 +520,7 @@ type smcStats struct {
 	fairBadSCCs               int
 	genCapHits                int
 	stateCapHit               bool
+	violationState            smcState
 	violationKind             string
 	violationDetail           string
 	witness                   []string
@@ -493,6 +545,7 @@ func smcInitialState(cfg smcConfig) smcState {
 		st.dir |= uint64(1) << smcForeignBit
 	}
 	fullMask := smcFullCapMask(cfg.capacity)
+	var freshCount uint8
 	for i := 0; i < cfg.numContenders; i++ {
 		initSpec := cfg.initial[i]
 		switch initSpec.mode {
@@ -524,6 +577,10 @@ func smcInitialState(cfg smcConfig) smcState {
 				curGen:     1,
 				flags:      flags,
 				activeMask: active,
+			}
+			if initSpec.fresh && cfg.baseSlots > 0 && !cfg.roles[i].isLegacy() {
+				freshCount++
+				st.fresh[i] = freshCount
 			}
 			st.contenders[i].heldMask[0] = mask
 			st.dir |= smcFileBit(i, 1)
@@ -559,7 +616,7 @@ func smcUnlinkBit(st *smcState, n int, b uint64) {
 //  1. Resets fencers whose target has no remaining files in dir, and sorts
 //     identical fencers canonically.
 //  2. Clears scan masks when not in smcPCGateScanning, pending when not in
-//     smcPCGatePublish, and activeMask when payload is no longer active.
+//     a pre-publication claim state, and activeMask when payload is no longer active.
 //  3. Drops redundant unlinked lower-gen bits from maySee when g+2 is already
 //     in maySee (and for held generations, has identical heldMask).
 //  4. Shifts generations {2->0, 3->1, 4->2, 5->3, 6->4} down by 2 whenever
@@ -587,8 +644,11 @@ func smcCanonicalize(st *smcState, cfg smcConfig) {
 			c.mustSee = 0
 			c.maySee = 0
 		}
-		if c.pc != smcPCGatePublish && c.pc != smcPCNoGatePublishHeld {
+		if c.pc != smcPCGuardEvaluated && c.pc != smcPCGatePublish && c.pc != smcPCNoGatePublishHeld {
 			c.pending = 0
+		}
+		if c.pc == smcPCDone {
+			c.flags &^= smcFlagGuard
 		}
 		if !c.criticalDomainNonEmpty() {
 			c.activeMask = 0
@@ -683,6 +743,9 @@ func smcCanonicalize(st *smcState, cfg smcConfig) {
 		}
 	}
 
+	if cfg.literalTickets {
+		return
+	}
 	// Step 6: Order-preserving ticket compression within each band.
 	// Preserves all <, ==, > comparisons and band membership (< smcNormalBase vs >= smcNormalBase).
 	var lowVals [smcMaxContenders]uint8
@@ -781,13 +844,23 @@ func smcCheckStateInvariants(st smcState, cfg smcConfig) (kind, detail string) {
 	hasLegacy := false
 	hasExclusive := false
 	overlapDetected := false
+	freshGuards := 0
 
 	for i := 0; i < cfg.numContenders; i++ {
 		c := st.contenders[i]
+		if cfg.roles[i].isExclusive() {
+			g, phase := smcObservedGen(st.dir, i)
+			if c.flags&smcFlagGuard != 0 || phase == smcPhaseHeld && c.heldMask[smcHeldSlotIdx(g)] != smcFullCapMask(cfg.capacity) {
+				return "EXCLUSIVE_CLAIM", fmt.Sprintf("invalid exclusive claim (%s)", smcFormatState(st, cfg))
+			}
+		}
 		if !c.criticalDomainNonEmpty() {
 			continue
 		}
 		critCount++
+		if st.fresh[i] != 0 && c.flags&smcFlagGuard != 0 {
+			freshGuards++
+		}
 		r := cfg.roles[i]
 		if r.isLegacy() {
 			hasLegacy = true
@@ -818,6 +891,10 @@ func smcCheckStateInvariants(st smcState, cfg smcConfig) (kind, detail string) {
 	}
 	if totalCritSlots > cfg.capacity {
 		return "CAPACITY_EXCEEDED", fmt.Sprintf("active critical slots %d exceeds capacity %d (%s)", totalCritSlots, cfg.capacity, smcFormatState(st, cfg))
+	}
+
+	if freshGuards > 1 {
+		return "GUARD_COOLDOWN", fmt.Sprintf("concurrent fresh guard admissions (%s)", smcFormatState(st, cfg))
 	}
 
 	// For negative controls targeting G2/G3 violations, let BFS continue past
@@ -889,6 +966,10 @@ func smcFormatState(st smcState, cfg smcConfig) string {
 		fmt.Fprintf(&sb, "P%d(%s)[pc=%s t=%d g=%d ctrl=%v sup=%v pay=%v act=0x%x]",
 			i, cfg.roles[i].String(), smcPCName(c.pc), c.ticket, c.curGen,
 			c.ctrlAlive(), c.supAlive(), c.payloadActive(), c.activeMask)
+		if cfg.schedulers[i].drr || cfg.baseSlots > 0 {
+			fmt.Fprintf(&sb, "{owner=%q drr=%v guard=%v fresh=%d pending=0x%x}", cfg.schedulers[i].owner,
+				cfg.schedulers[i].drr, c.flags&smcFlagGuard != 0, st.fresh[i], c.pending)
+		}
 	}
 	sb.WriteString(" dir={")
 	first := true
@@ -940,6 +1021,12 @@ func smcPCName(pc uint8) string {
 		return "Init"
 	case smcPCWait:
 		return "Wait"
+	case smcPCGuardEvaluated:
+		return "GuardEvaluated"
+	case smcPCExtraGate:
+		return "ExtraGate"
+	case smcPCRetry:
+		return "Retry"
 	case smcPCGatePublish:
 		return "GatePub"
 	case smcPCGateUnlinkOld:

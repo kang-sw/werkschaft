@@ -140,6 +140,11 @@ type CacheStore struct {
 // OpenCache opens or creates dir/ext-cache.sqlite with a single held EXCLUSIVE
 // WAL connection and refuses databases with a newer meta.schema_version.
 func OpenCache(dir string, opts CacheOptions) (*CacheStore, error) {
+	return openCache(dir, opts, nil)
+}
+
+// beforeLoadCursors lets tests expire either startup budget on a single open.
+func openCache(dir string, opts CacheOptions, beforeLoadCursors func(context.Context, time.Time) (context.Context, time.Time)) (*CacheStore, error) {
 	if strings.TrimSpace(dir) == "" {
 		return nil, errors.New("wsext cache: empty state directory")
 	}
@@ -170,16 +175,16 @@ func OpenCache(dir string, opts CacheOptions) (*CacheStore, error) {
 	db.SetConnMaxIdleTime(0)
 
 	s := &CacheStore{
-		dir:     absDir,
-		path:    path,
-		db:      db,
-		opts:    opts,
-		types:   map[string]*compiledRecordType{},
-		cursors: map[cursorKey]string{},
+		dir:   absDir,
+		path:  path,
+		db:    db,
+		opts:  opts,
+		types: map[string]*compiledRecordType{},
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), CacheOpenRetryBound)
+	ctx, cancel := context.WithTimeout(context.Background(), wssqlite.OpenInitializationBound)
 	defer cancel()
+	retry := wssqlite.RetryPolicy{BusyUntil: time.Now().Add(CacheOpenRetryBound), IsBusy: isSQLiteBusy}
 
 	for _, stmt := range []string{
 		`PRAGMA locking_mode=EXCLUSIVE`,
@@ -189,16 +194,22 @@ func OpenCache(dir string, opts CacheOptions) (*CacheStore, error) {
 		`PRAGMA busy_timeout=100`,
 		`PRAGMA foreign_keys=ON`,
 	} {
-		if err := cacheRetry(ctx, func() error { _, err := db.ExecContext(ctx, stmt); return err }); err != nil {
+		if err := retry.Do(ctx, func(ctx context.Context) error {
+			_, err := db.ExecContext(ctx, stmt)
+			return err
+		}); err != nil {
 			_ = db.Close()
 			return nil, fmt.Errorf("wsext cache %s: %s: %w", path, stmt, err)
 		}
 	}
-	if err := s.migrate(ctx); err != nil {
+	if err := retry.Do(ctx, s.migrate); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("wsext cache %s: migrate: %w", path, err)
 	}
-	if err := s.loadCursorsIntoMemory(ctx); err != nil {
+	if beforeLoadCursors != nil {
+		ctx, retry.BusyUntil = beforeLoadCursors(ctx, retry.BusyUntil)
+	}
+	if err := retry.Do(ctx, s.loadCursorsIntoMemory); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("wsext cache %s: load cursors: %w", path, err)
 	}
@@ -264,39 +275,37 @@ var cacheSchema = []string{
 }
 
 func (s *CacheStore) migrate(ctx context.Context) error {
-	return cacheRetry(ctx, func() error {
-		tx, err := s.db.BeginTx(ctx, nil)
-		if err != nil {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`); err != nil {
+		return err
+	}
+	var raw string
+	switch err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&raw); {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return err
+	default:
+		var version int
+		if _, err := fmt.Sscan(raw, &version); err != nil {
+			return fmt.Errorf("invalid schema_version %q", raw)
+		}
+		if version > CacheSchemaVersion {
+			return fmt.Errorf("%w (%d, this binary reads %d)", ErrCacheNewerSchema, version, CacheSchemaVersion)
+		}
+	}
+	for _, stmt := range cacheSchema {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
 			return err
 		}
-		defer tx.Rollback()
-		if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`); err != nil {
-			return err
-		}
-		var raw string
-		switch err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&raw); {
-		case errors.Is(err, sql.ErrNoRows):
-		case err != nil:
-			return err
-		default:
-			var version int
-			if _, err := fmt.Sscan(raw, &version); err != nil {
-				return fmt.Errorf("invalid schema_version %q", raw)
-			}
-			if version > CacheSchemaVersion {
-				return fmt.Errorf("%w (%d, this binary reads %d)", ErrCacheNewerSchema, version, CacheSchemaVersion)
-			}
-		}
-		for _, stmt := range cacheSchema {
-			if _, err := tx.ExecContext(ctx, stmt); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, fmt.Sprint(CacheSchemaVersion)); err != nil {
-			return err
-		}
-		return tx.Commit()
-	})
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, fmt.Sprint(CacheSchemaVersion)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *CacheStore) loadCursorsIntoMemory(ctx context.Context) error {
@@ -305,14 +314,19 @@ func (s *CacheStore) loadCursorsIntoMemory(ctx context.Context) error {
 		return err
 	}
 	defer rows.Close()
+	cursors := make(map[cursorKey]string)
 	for rows.Next() {
 		var pid, scope, cursor string
 		if err := rows.Scan(&pid, &scope, &cursor); err != nil {
 			return err
 		}
-		s.cursors[cursorKey{pluginID: pid, scope: scope}] = cursor
+		cursors[cursorKey{pluginID: pid, scope: scope}] = cursor
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	s.cursors = cursors
+	return nil
 }
 
 // Close stops the idle checkpoint timer, folds the WAL, and releases the DB handle.
@@ -348,7 +362,11 @@ func (s *CacheStore) Checkpoint(ctx context.Context) error {
 }
 
 func (s *CacheStore) checkpointLocked(ctx context.Context) error {
-	_, err := s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	driverCtx, err := wssqlite.DriverContext(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(driverCtx, `PRAGMA wal_checkpoint(TRUNCATE)`)
 	if err == nil {
 		s.firstDirtyAt = time.Time{}
 	}
@@ -487,10 +505,11 @@ func (s *CacheStore) Upsert(ctx context.Context, pluginID string, params CacheUp
 }
 
 // UpsertIf applies an envelope only when predicate is true in the same locked
-// transaction. The predicate must not call back into CacheStore and may be
-// replayed on SQLITE_BUSY. This supports an RPC reply that must yield to a
-// concurrently committed adapter echo without splitting the check and write.
-func (s *CacheStore) UpsertIf(ctx context.Context, pluginID string, params CacheUpsertParams, predicate func(*sql.Tx) (bool, error)) (CacheUpsertResult, error) {
+// transaction. Use the supplied shielded context for predicate SQL. The
+// predicate must not reenter CacheStore and may be replayed on SQLITE_BUSY.
+// This lets an RPC reply yield to a concurrently committed adapter echo
+// without splitting the check and write.
+func (s *CacheStore) UpsertIf(ctx context.Context, pluginID string, params CacheUpsertParams, predicate func(context.Context, *sql.Tx) (bool, error)) (CacheUpsertResult, error) {
 	if err := ValidatePluginID(pluginID); err != nil {
 		return CacheUpsertResult{}, &RPCError{Code: JSONRPCInvalidParams, Message: err.Error()}
 	}
@@ -537,7 +556,7 @@ func (s *CacheStore) UpsertIf(ctx context.Context, pluginID string, params Cache
 	nowMs := s.opts.Now().UTC().UnixMilli()
 	res := CacheUpsertResult{Rejected: []CacheUpsertRejection{}}
 
-	err := cacheRetry(ctx, func() error {
+	err := cacheRetry(ctx, func(ctx context.Context) error {
 		tx, err := s.db.BeginTx(ctx, nil)
 		if err != nil {
 			return err
@@ -548,7 +567,7 @@ func (s *CacheStore) UpsertIf(ctx context.Context, pluginID string, params Cache
 		res.Rejected = res.Rejected[:0]
 		events = make([][]ProjectionEvent, len(s.projectors))
 		if predicate != nil {
-			apply, err := predicate(tx)
+			apply, err := predicate(ctx, tx)
 			if err != nil {
 				return err
 			}
@@ -737,12 +756,16 @@ func (s *CacheStore) UpsertIf(ctx context.Context, pluginID string, params Cache
 			}
 		}
 
-		return tx.Commit()
+		err = tx.Commit()
+		committed = err == nil
+		return err
 	})
 	if err != nil {
 		return CacheUpsertResult{}, err
 	}
-	committed = true
+	if !committed {
+		return res, nil
+	}
 	if res.Applied > 0 || scopeSpec != nil {
 		s.scheduleCheckpointLocked()
 	}
@@ -894,7 +917,11 @@ func (s *CacheStore) Search(ctx context.Context, req SearchRequest) (SearchRespo
 	sb.WriteString(` ORDER BY r.rowid DESC LIMIT ?`)
 	args = append(args, limit+1)
 
-	rows, err := s.db.QueryContext(ctx, sb.String(), args...)
+	driverCtx, err := wssqlite.DriverContext(ctx)
+	if err != nil {
+		return SearchResponse{}, err
+	}
+	rows, err := s.db.QueryContext(driverCtx, sb.String(), args...)
 	if err != nil {
 		return SearchResponse{}, err
 	}
@@ -937,7 +964,11 @@ func (s *CacheStore) GetRecord(ctx context.Context, pluginID, recordType string,
 	if err != nil {
 		return CachedRecord{}, false, err
 	}
-	row := s.db.QueryRowContext(ctx, `
+	driverCtx, err := wssqlite.DriverContext(ctx)
+	if err != nil {
+		return CachedRecord{}, false, err
+	}
+	row := s.db.QueryRowContext(driverCtx, `
 		SELECT rowid, plugin_id, record_type, key_json, data_json, tombstone, updated_at
 		FROM ext_records
 		WHERE plugin_id = ? AND record_type = ? AND record_key = ?
@@ -980,7 +1011,7 @@ func (s *CacheStore) SaveCursor(ctx context.Context, pluginID string, params Syn
 		return nil
 	}
 	nowMs := s.opts.Now().UTC().UnixMilli()
-	if err := cacheRetry(ctx, func() error {
+	if err := cacheRetry(ctx, func(ctx context.Context) error {
 		_, err := s.db.ExecContext(ctx, `
 			INSERT INTO sync_cursors(plugin_id, scope, cursor, updated_at)
 			VALUES(?, ?, ?, ?)
@@ -1028,7 +1059,7 @@ func (s *CacheStore) RecordBlobMeta(ctx context.Context, meta BlobMeta) error {
 	if s.closed {
 		return ErrCacheClosed
 	}
-	if err := cacheRetry(ctx, func() error {
+	if err := cacheRetry(ctx, func(ctx context.Context) error {
 		_, err := s.db.ExecContext(ctx, `
 			INSERT INTO ext_blobs(blob_id, plugin_id, ext_ref, mime, filename, purpose, sha256, size_bytes, created_at)
 			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -1055,8 +1086,12 @@ func (s *CacheStore) GetBlobMeta(ctx context.Context, pluginID, blobID string) (
 	if s.closed {
 		return BlobMeta{}, false, ErrCacheClosed
 	}
+	driverCtx, err := wssqlite.DriverContext(ctx)
+	if err != nil {
+		return BlobMeta{}, false, err
+	}
 	var m BlobMeta
-	err := s.db.QueryRowContext(ctx, `
+	err = s.db.QueryRowContext(driverCtx, `
 		SELECT blob_id, plugin_id, ext_ref, mime, filename, purpose, sha256, size_bytes, created_at
 		FROM ext_blobs
 		WHERE plugin_id = ? AND blob_id = ?
@@ -1077,7 +1112,7 @@ func (s *CacheStore) DeleteBlobMeta(ctx context.Context, pluginID, blobID string
 	if s.closed {
 		return ErrCacheClosed
 	}
-	if err := cacheRetry(ctx, func() error {
+	if err := cacheRetry(ctx, func(ctx context.Context) error {
 		_, err := s.db.ExecContext(ctx, `DELETE FROM ext_blobs WHERE plugin_id = ? AND blob_id = ?`, pluginID, blobID)
 		return err
 	}); err != nil {
@@ -1098,12 +1133,7 @@ func (s *CacheStore) DeletePluginData(ctx context.Context, pluginID string) erro
 	if s.closed {
 		return ErrCacheClosed
 	}
-	err := cacheRetry(ctx, func() error {
-		tx, err := s.db.BeginTx(ctx, nil)
-		if err != nil {
-			return err
-		}
-		defer tx.Rollback()
+	err := s.withTxLocked(ctx, false, func(ctx context.Context, tx *sql.Tx) error {
 		for _, stmt := range []string{
 			`DELETE FROM ext_records WHERE plugin_id = ?`,
 			`DELETE FROM sync_cursors WHERE plugin_id = ?`,
@@ -1118,7 +1148,7 @@ func (s *CacheStore) DeletePluginData(ctx context.Context, pluginID string) erro
 				return err
 			}
 		}
-		return tx.Commit()
+		return nil
 	})
 	if err != nil {
 		return err
@@ -1352,32 +1382,14 @@ func scanCachedRecord(rows *sql.Rows) (CachedRecord, error) {
 	return rec, nil
 }
 
-const (
-	cacheRetryAttempts  = 8
-	cacheRetryBaseDelay = 10 * time.Millisecond
-	cacheRetryMaxDelay  = 250 * time.Millisecond
-)
+const cacheRetryAttempts = 8
 
-func cacheRetry(ctx context.Context, fn func() error) error {
-	delay := cacheRetryBaseDelay
-	var err error
-	for attempt := 0; attempt < cacheRetryAttempts; attempt++ {
-		if err = fn(); !isSQLiteBusy(err) {
-			return err
-		}
-		if attempt == cacheRetryAttempts-1 {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("%w (last: %v)", ctx.Err(), err)
-		case <-time.After(delay):
-		}
-		if delay *= 2; delay > cacheRetryMaxDelay {
-			delay = cacheRetryMaxDelay
-		}
-	}
-	return err
+func cacheRetry(ctx context.Context, fn func(context.Context) error) error {
+	return wssqlite.RetryPolicy{
+		BusyUntil:   time.Now().Add(CacheOpenRetryBound),
+		IsBusy:      isSQLiteBusy,
+		MaxAttempts: cacheRetryAttempts,
+	}.Do(ctx, fn)
 }
 
 func isSQLiteBusy(err error) bool {

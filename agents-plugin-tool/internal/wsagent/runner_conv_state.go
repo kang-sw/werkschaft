@@ -5,6 +5,7 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -13,8 +14,9 @@ import (
 )
 
 type heldKind struct {
-	message bool
-	exec    bool
+	message      bool
+	exec         bool
+	genuineSteer bool
 }
 
 // refreshHeld reads only this conversation's inbox, never a global listing.
@@ -42,8 +44,15 @@ func (c *conv) refreshHeld() {
 			if err != nil {
 				continue
 			}
+			// A crash may have published a forward before signaling the
+			// processless Lead. Reuse the initial held read, preserving
+			// lazy startup for unrelated user messages.
+			if len(entry.Parts) > 0 && c.rec.topLevelInteractiveLead() && !c.r.startupReady() &&
+				strings.HasPrefix(entry.Parts[len(entry.Parts)-1], "[sidecar-pre "+(wsinbox.Record{Name: name}).ID()+" ") {
+				c.routerRecovery = true
+			}
 			_, exec := entry.ExecNotice()
-			kind = heldKind{message: !entry.Interrupt, exec: exec}
+			kind = heldKind{message: !entry.Interrupt, exec: exec, genuineSteer: entry.Steer && entry.Command == nil && entry.EventID == "" && entry.Cron == nil && !entry.SystemNotice}
 		}
 		kinds[name] = kind
 		if kind.message {
@@ -69,6 +78,13 @@ func countExecNotices(recs []wsinbox.Record) int {
 func (c *conv) syncHeldSnapshotLocked(recs []wsinbox.Record) {
 	c.held = len(recs)
 	c.heldExec = countExecNotices(recs)
+	// Authoritative reads also discard classifications of consumed names.
+	c.heldKinds = make(map[string]heldKind, len(recs))
+	for _, rec := range recs {
+		entry := rec.Entry
+		_, exec := entry.ExecNotice()
+		c.heldKinds[rec.Name] = heldKind{message: !entry.Interrupt, exec: exec, genuineSteer: entry.Steer && entry.Command == nil && entry.EventID == "" && entry.Cron == nil && !entry.SystemNotice}
+	}
 }
 
 func (c *conv) consumeHeldRecordsLocked(recs []wsinbox.Record) {
@@ -84,7 +100,7 @@ func (c *conv) consumeHeldRecordsLocked(recs []wsinbox.Record) {
 // companionChoiceReadback holds only immutable selection values, never pointers
 // into the provisional record or its process state.
 type companionChoiceReadback struct {
-	profile, backend, model, provider, effort, tier, tierBundle string
+	profile, backend, model, provider, effort, tier, tierBundle, tierBundleTier string
 }
 
 func (c *conv) state() State { return c.stateWithKeyCheck(true) }
@@ -94,6 +110,9 @@ func (c *conv) memoryState() State { return c.stateWithKeyCheck(false) }
 func (c *conv) stateWithKeyCheck(checkKey bool) State {
 	c.mu.Lock()
 	st := closedState(c.rec)
+	if c.previousBoardMode != nil {
+		st.WhiteboardSidecar = *c.previousBoardMode
+	}
 	st.Status, st.ClosedAt = StatusIdle, ""
 	if c.turn {
 		st.Status = StatusRunning
@@ -163,6 +182,17 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 	}
 	st.ContextTokens = c.contextTokens
 	st.ContextWindow, st.ContextCompaction = c.contextWindow, cloneUsageCompaction(c.contextCompaction)
+	if pi, ok := c.proc.(*pirpcProcess); ok && !c.closed {
+		if selected := pi.m.selection.Load(); selected != nil {
+			if selected.window != st.ContextWindow {
+				st.ContextWindow, st.ContextCompaction = selected.window, nil
+			}
+			if selected.warning.Source != "" {
+				warning := selected.warning
+				st.ModelMetadataWarning = &warning
+			}
+		}
+	}
 	st.Compacting, st.Compactions, st.CompactOrigin = c.cmpActive && !c.closed, c.cmpCount, c.cmpLast
 	st.CompactionWarnings = c.cmpWarn
 	if c.observed != nil {
@@ -197,7 +227,9 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 		st.Capabilities = &caps
 	}
 	if !c.rec.Lead {
-		st.CapabilityGrants = c.r.grantViews(c.rec, c.dir)
+		if c.silent == nil {
+			st.CapabilityGrants = c.r.grantViews(c.rec, c.dir)
+		}
 		st.PermissionLevel = c.workerPermissionLevel
 		st.PermissionSource = c.workerPermissionSource
 		if st.PermissionLevel != "" {
@@ -211,7 +243,7 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 	if accepted := c.pendingCompanionChoice; accepted != nil {
 		st.Profile, st.Backend = accepted.profile, accepted.backend
 		st.Model, st.Provider, st.Effort = accepted.model, accepted.provider, accepted.effort
-		st.Tier, st.TierBundle = accepted.tier, accepted.tierBundle
+		st.Tier, st.TierBundle, st.TierBundleTier = accepted.tier, accepted.tierBundle, accepted.tierBundleTier
 	}
 	c.mu.Unlock()
 	if c.r.escalations != nil && st.Parent == nil && st.Lead {
@@ -252,6 +284,20 @@ func (c *conv) update(fn func(rec *Record)) error {
 // writeRecord persists rec via the test hook (when set) and runner store.
 // Caller holds wmu.
 func (c *conv) writeRecord(rec Record) error {
+	if rec.cloneStaged || c.silent != nil {
+		return nil
+	}
+	if pc := rec.PendingCompaction; pc != nil && pc.RotatedAfterSends != nil && rec.Sends > *pc.RotatedAfterSends &&
+		(rec.Lead && pc.Stage == compactStageQueued && c.r != nil && !c.r.durableProcess(rec.Backend) ||
+			rec.UnansweredInputs != nil && pc.Resume) {
+		// Held sends increment rec.Sends without starting a new turn, so flushing
+		// this private copy refreshes RotatedAfterSends to rec.Sends without mutating
+		// shared PendingCompaction pointers; boot only drops stale older-daemon turns.
+		sends := rec.Sends
+		cp := clonePendingCompaction(rec.PendingCompaction)
+		cp.RotatedAfterSends = &sends
+		rec.PendingCompaction = cp
+	}
 	if c.onPersistRecord != nil {
 		if err := c.onPersistRecord(rec); err != nil {
 			if c.r != nil && c.r.opts.Log != nil {
@@ -304,6 +350,9 @@ func (c *conv) setStatus(fn func()) {
 // is.
 func (c *conv) writeRegistration() bool {
 	rec := c.record()
+	if rec.cloneStaged || c.silent != nil {
+		return false
+	}
 	var previousRow *wsdashboard.Registration
 	if rec.Lead {
 		unlock, previous, ok := c.lockRowRead()
@@ -367,6 +416,10 @@ func (c *conv) lastRow() (wsdashboard.Registration, bool) {
 }
 
 func (c *conv) setLastRow(reg wsdashboard.Registration) {
+	// A child can stop or be replaced without the shard PID changing.
+	if proof := c.ownerProof.Load(); proof != nil && !proof.matches(reg) {
+		c.ownerProof.CompareAndSwap(proof, nil)
+	}
 	c.regMu.Lock()
 	c.lastWritten, c.haveWritten = reg, true
 	c.regMu.Unlock()
@@ -518,7 +571,7 @@ func (c *conv) release() {
 		rec.HandedOffAt = c.r.opts.Now().UTC().Format(time.RFC3339)
 		rec.Mail = mail
 		rec.QuotaContinuation = nil
-		rec.PendingCompaction = nil
+		rec.PendingCompaction, rec.UnansweredInputs = nil, nil
 		c.closed = true
 	})
 	c.syncHost(false)
@@ -527,8 +580,7 @@ func (c *conv) release() {
 	rec := c.record()
 	st := c.memoryState()
 	c.r.mu.Lock()
-	if c.r.convs[rec.ReplyID] == c {
-		delete(c.r.convs, rec.ReplyID)
+	if c.r.removeResidentLocked(c, rec) {
 		if c.r.escalations != nil {
 			c.r.escalations.forgetRoot(rec.ReplyID)
 		}
@@ -586,7 +638,12 @@ func (c *conv) applyCoalesced(ev wslive.Event, quiet bool) {
 	c.applyMode(ev, quiet, true, false)
 }
 
+const compactFailedFallbackText = "compaction failed without a reported reason"
+
 func (c *conv) applyMode(ev wslive.Event, quiet, coalesceTurnEnd, ramOnly bool) {
+	if ev.Kind == wslive.KindCompact && ev.Phase == wslive.CompactFailed && strings.TrimSpace(ev.Text) == "" {
+		ev.Text = compactFailedFallbackText
+	}
 	if ev.Kind == wslive.KindCommands {
 		c.setStatus(func() { c.offeredCommands = slices.Clone(ev.Commands) })
 	}

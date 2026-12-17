@@ -117,7 +117,7 @@ func hostedLoginRefusal(key, why string) error {
 //     terminal, would still read as a session nothing runs, and the daemon
 //     would take it over beside this harness.
 //   - this server is the hosted session's own (its hosted key, or its
-//     harness is the process the row names): accepted, and nothing changes.
+//     harness is the dedicated process the row names): accepted unchanged.
 //   - the row's harness process may run (Registration.HostMayRun): refused.
 //     The daemon cannot stop a terminal harness that resumed the same
 //     conversation, so the login is refused and the adapter stays keyless.
@@ -181,13 +181,19 @@ func (s *Server) hostedLoginGuard(key, root string) error {
 		}
 		return nil
 	}
-	if harness > 0 && harness == row.HostPID {
+	// Only a terminal can take a stopped lead. A different authenticated
+	// conversation cannot adopt it, even on the same harness process.
+	if s.conversation != "" && s.conversation != replyID {
+		return hostedLoginRefusal(key, "this connection belongs to another conversation")
+	}
+	if row.SharedHolderID == "" && harness > 0 && harness == row.HostPID {
 		return nil
 	}
 	if row.HostMayRun(hostedProcessAlive) {
 		return hostedLoginRefusal(key, "its process is running or starting there")
 	}
 	row.Hosted, row.HostPID, row.HostStopped = false, 0, false
+	row.SharedHolderID = ""
 	if err := held(); err != nil {
 		return hostedLoginRefusal(key, "its registration could not be rewritten for this terminal ("+err.Error()+")")
 	}

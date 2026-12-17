@@ -31,7 +31,6 @@ func TestCallIndexMatchesConnectionDiscovery(t *testing.T) {
 	s, f := hostedBackendConnection(t, wsagent.BackendAgy, descriptorRegistrations())
 	ordinaryToolInventory(t, s)
 	s.version = "dev"
-	defer s.Close()
 	bindUserCommandsLead(s)
 	reg := descriptorRegistrations()[wsagent.BackendAgy]
 	render := HostedRender{Harness: reg.ManualHarness, PlaybookCommands: reg.PlaybookCommands, ToolNameScheme: reg.ToolNameScheme, CallFallback: reg.CallFallback, DirectTools: reg.DirectTools}
@@ -61,6 +60,23 @@ func TestCallIndexMatchesConnectionDiscovery(t *testing.T) {
 			name = strings.TrimSuffix(name, " [direct]")
 			if direct != (name == "doc" || name == "call" || name == "todo_list" || name == "workflow_manual") {
 				t.Fatalf("%s: wrong direct marker on %s", source, name)
+			}
+			// Fallback callers see only the first sentence.
+			switch name {
+			case "todo_check":
+				for _, status := range []string{"pending", "wip", "done", "defer"} {
+					if !strings.Contains(description, status) {
+						t.Fatalf("%s: todo_check missing %s in %q", source, status, description)
+					}
+				}
+			case "route_resolve_implement":
+				if !strings.Contains(description, "Only the ticket-worker playbook") || !strings.Contains(description, "replace the todo checklist") {
+					t.Fatalf("%s: routing restriction or side effect missing in %q", source, description)
+				}
+			case "config_list":
+				if !strings.Contains(description, "tuning-knob catalog") {
+					t.Fatalf("%s: config catalog missing in %q", source, description)
+				}
 			}
 			indexed = append(indexed, name)
 		}
@@ -114,7 +130,6 @@ func TestCallIndexMarksCutoverExecToolsDirect(t *testing.T) {
 	s, f := hostedBackendConnection(t, wsagent.BackendAgy, descriptorRegistrations())
 	ordinaryToolInventory(t, s)
 	s.version = "dev"
-	defer s.Close()
 	bindUserCommandsLead(s)
 	hosted := &execjob.Hosted{}
 	s.execCutover = wsagent.BackendAgy
@@ -218,7 +233,6 @@ func TestCallIndexMarksCompactDirectOnAgyLead(t *testing.T) {
 			s, f := hostedBackendConnection(t, wsagent.BackendAgy, regs)
 			ordinaryToolInventory(t, s)
 			s.version = "dev"
-			defer s.Close()
 			s.agentBackendSource = s.agents.(AgentBackendRegistry)
 			s.agents = &compactSchemaRunner{
 				AgentHost: s.agents,

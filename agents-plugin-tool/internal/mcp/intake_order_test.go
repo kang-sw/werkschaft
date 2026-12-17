@@ -22,6 +22,8 @@ func orderRequest(kind string, v1 bool) request {
 }
 
 func TestSummaryIngressTracksAbandonedLegacyAndActualDeferredWrite(t *testing.T) {
+	t.Parallel()
+
 	o := &intakeOrder{}
 	s := &Server{}
 	writeDone := make(chan struct{})
@@ -31,32 +33,41 @@ func TestSummaryIngressTracksAbandonedLegacyAndActualDeferredWrite(t *testing.T)
 	s.live.publishSessionsLocked()
 	legacy := o.ingress(orderRequest("reset", false))
 	first := o.ingress(orderRequest("agent", true))
-	result := make(chan error, 1)
-	go func() { result <- first.await(s) }()
-	// A local timeout/abandon is not completion of the remote operation.
+	ready := make(chan struct{})
+	var result error
+	go func() {
+		result = first.await(s)
+		close(ready)
+	}()
+	defer func() {
+		legacy.finish()
+		close(writeDone)
+		<-ready
+	}()
+	// Local abandonment leaves the legacy operation in the admission chain.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	<-ctx.Done()
-	select {
-	case err := <-result:
-		t.Fatalf("abandon bypassed legacy handler: %v", err)
-	default:
-	}
-	legacy.finish()
-	select {
-	case err := <-result:
-		t.Fatalf("handler response bypassed deferred write: %v", err)
-	default:
-	}
-	// Only this represents the write callback actually returning.
-	close(writeDone)
-	select {
-	case err := <-result:
-		if err != nil {
-			t.Fatal(err)
+
+	// Admission is the sole receiver. Hand off each completion on its
+	// unbuffered channel to prove the receiver reached both barriers.
+	wait, stop := wstestutil.WaitContext(t)
+	defer stop()
+	complete := func(name string, done chan struct{}) {
+		t.Helper()
+		select {
+		case done <- struct{}{}:
+		case <-ready:
+			t.Fatalf("admission bypassed %s: %v", name, result)
+		case <-wait.Done():
+			t.Fatalf("admission never waited for %s: %v", name, wait.Err())
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("actual quiescence did not admit v1")
+	}
+	complete("abandoned legacy handler", legacy.done)
+	complete("deferred write", writeDone)
+	wstestutil.WaitSignal(t, "actual quiescence admits v1", ready)
+	if result != nil {
+		t.Fatal(result)
 	}
 	first.finish()
 }
@@ -83,6 +94,8 @@ func TestSummaryIngressFailsClosedWithinAdmissionBudget(t *testing.T) {
 }
 
 func TestSummaryIngressFIFOAndUnrelatedToolsRemainIndependent(t *testing.T) {
+	t.Parallel()
+
 	o := &intakeOrder{}
 	s := &Server{}
 	first := o.ingress(orderRequest("agent", true))

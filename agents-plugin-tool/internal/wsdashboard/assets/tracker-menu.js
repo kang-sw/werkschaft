@@ -45,10 +45,55 @@
     }
     openMenu({ kind: 'item', item: id, step: opts.step || 'main', op: opts.op || null, who: opts.who || null, req: opts.req || null, statusOnly: !!opts.statusOnly, from: null, q: '' }, anchor, pt);
   }
+  // Suspension is not a user close. Keep one menu draft on the owning
+  // store, with no detached opener, live drag or pending close action.
+  function suspendMenu() {
+    var m = MN, menu = $('tkmenu'), note = $('tkmnote'), field = document.activeElement;
+    MN = null;
+    if (m.rg && m.rg.drag) {
+      var drag = m.rg.drag;
+      clearInterval(drag.tm);
+      m.rg.drag = null;
+      if (menu.hasPointerCapture(drag.id)) menu.releasePointerCapture(drag.id);
+    }
+    if (m.backEl && m.backEl.hasAttribute('aria-haspopup')) m.backEl.setAttribute('aria-expanded', 'false');
+    if (m.backEl && m.backEl.id) m.back = '#' + CSS.escape(m.backEl.id);
+    m.backEl = null;
+    if (note || m.rg || m.step === 'labels' || m.q || m.as) {
+      var focus = field && field.id && menu.contains(field) && field.matches('input') ?
+        [field.id, field.selectionStart, field.selectionEnd, field.selectionDirection] : null;
+      storeView(ui.store).menu = { state: m, thread: ui.win ? ui.item : null, note: note && note.value, focus: focus };
+    }
+    menu.hidden = $('tkcap').hidden = true;
+    menu.innerHTML = '';
+    document.body.classList.remove('tk-menuon');
+    trackerActivity();
+  }
+  function resumeMenu(view) {
+    var saved = view.menu, m = saved.state;
+    if (saved.thread !== (ui.win ? ui.item : null) || trackerModalOpen() || ui.navigation) return;
+    if (m.kind === 'item' && (!VS.items[m.item] || (VS.items[m.item].hidden && !showHidden(ui.store)))) return;
+    if (m.kind === 'new' && !(m.ed ? ui.ned : ui.nrow[ui.store])) return;
+    view.menu = null;
+    MN = m;
+    m.backEl = m.back && document.querySelector(m.back);
+    if (m.backEl && m.backEl.hasAttribute('aria-haspopup')) m.backEl.setAttribute('aria-expanded', 'true');
+    m.reanchor = true;
+    document.body.classList.add('tk-menuon');
+    trackerActivity();
+    drawMenu();
+    var note = $('tkmnote'), field = saved.focus && $(saved.focus[0]);
+    if (note) note.value = saved.note || '';
+    if (field) {
+      field.focus({ preventScroll: true });
+      if (saved.focus[1] != null) field.setSelectionRange(saved.focus[1], saved.focus[2], saved.focus[3]);
+    }
+  }
   // Whether the item menu's opener left the place the menu was put at: gone, or moved. A render's
   // scroll restore fires a scroll with the redrawn opener where it was, which keeps the menu (the
   // labels step, open across toggles, redraws its list row under it).
   function openerMoved() {
+    if (MN.reanchor) return false;
     var el = MN.backEl, r = el && el.isConnected ? el.getBoundingClientRect() : null;
     return !r || !MN.rect || Math.abs(r.top - MN.rect.top) > 1 || Math.abs(r.left - MN.rect.left) > 1;
   }
@@ -87,8 +132,21 @@
     if (MN.step === 'due' && MN.rg) {
       var p = rangePending(MN);
       if (p && p.bad) { rangeRefused(); return; }
-      if (p && p.ev) { var m = MN; m.rsent = true; commit(p.ev, null, null, function () { m.rsent = false; }); return; }
+      if (p && p.ev) {
+        var m = MN, r = m.rg, sent = m.rsent = { s: r.s, d: r.d };
+        function release() { if (m.rsent === sent) m.rsent = false; }
+        commit(p.ev, null, function (results) {
+          if (m.rsent !== sent || m.rg !== r) return false;
+          if (results.some(function (result) { return result.status !== 'applied'; })) { release(); return false; }
+          // A restored or edited picker can outlive this write. Closing it
+          // owes only changes made after the submitted pick.
+          r.s0 = sent.s; r.d0 = sent.d;
+          if (r.s !== sent.s || r.d !== sent.d || r.drag) { release(); return false; }
+        }, release);
+        return;
+      }
     }
+    MN.rsent = false;
     MN.step = MN.from; MN.from = null; MN.op = null; MN.who = null; MN.req = null; MN.q = ''; MN.as = null; MN.mv = null; MN.rg = null;
     drawMenu();
   }
@@ -106,16 +164,30 @@
   // At the pointer for a right-click, else under the opener (above it when below does not fit),
   // kept inside the window.
   function placeMenu() {
-    var m = $('tkmenu'), w = m.offsetWidth, h = m.offsetHeight, W = window.innerWidth, Hh = window.innerHeight, x, y;
-    if (MN.pt) { x = MN.pt.x; y = MN.pt.y; if (y + h > Hh - 6) y = Math.max(6, MN.pt.y - h); }
-    else if (MN.rect) {
-      var r = MN.rect;
-      x = r.left; y = r.bottom + 4;
-      if (y + h > Hh - 6) y = r.top - h - 4 >= 6 ? r.top - h - 4 : Math.max(6, Hh - h - 6);
-    } else { x = (W - w) / 2; y = (Hh - h) / 2; }
-    x = Math.max(6, Math.min(x, W - w - 6));
-    m.style.left = Math.round(x) + 'px'; m.style.top = Math.round(Math.max(6, y)) + 'px';
-    placeCap();
+    var menu = MN, cap = $('tkcap');
+    cap.hidden = !capOn();
+    window.wsReadPhase(function () {
+      if (!menu || menu !== MN || document.hidden) return;
+      var m = $('tkmenu'), w = m.offsetWidth, h = m.offsetHeight, W = window.innerWidth, Hh = window.innerHeight, x, y;
+      if (menu.reanchor) {
+        menu.reanchor = false;
+        menu.rect = menu.backEl && menu.backEl.getBoundingClientRect();
+      }
+      if (MN.pt) { x = MN.pt.x; y = MN.pt.y; if (y + h > Hh - 6) y = Math.max(6, MN.pt.y - h); }
+      else if (MN.rect) {
+        var r = MN.rect;
+        x = r.left; y = r.bottom + 4;
+        if (y + h > Hh - 6) y = r.top - h - 4 >= 6 ? r.top - h - 4 : Math.max(6, Hh - h - 6);
+      } else { x = (W - w) / 2; y = (Hh - h) / 2; }
+      x = Math.max(6, Math.min(x, W - w - 6));
+      x = Math.round(x); y = Math.round(Math.max(6, y));
+      var pos = !cap.hidden && placeCap(x, y, w, h);
+      window.wsWritePhase(function () {
+        if (menu !== MN || document.hidden) return;
+        m.style.left = x + 'px'; m.style.top = y + 'px';
+        if (pos) { cap.style.left = pos.left; cap.style.top = pos.top; }
+      }, { owner: 'tracker', key: 'menu' });
+    }, { owner: 'tracker', key: 'menu' });
   }
   function mi(act, label, data, o) {
     o = o || {};
@@ -822,8 +894,7 @@
   // moved; null for nothing owed, or when the item or the viewer's edit right is gone.
   function rangePending(m) {
     var r = m && m.step === 'due' && m.rg;
-    // a back-row write in flight (rsent) already carries this pick: its own close must not resend it
-    if (!r || m.rsent) return null;
+    if (!r) return null;
     if (m.kind === 'new') {
       var n = nd();
       if (!n) return null;
@@ -833,9 +904,11 @@
     var it = m.kind === 'item' && VS && VS.items[m.item];
     if (!it || !canEdit(it)) return null;
     if (rangeBad(r)) return { bad: true };
-    var ep = { item: it.id };
-    if (r.s !== r.s0 && (r.s || null) !== (it.start || null)) ep.start = r.s || null;
-    if (r.d !== r.d0 && (r.d || null) !== (it.due || null)) ep.due = r.d || null;
+    // While Back is in flight, compare against its pick so a second
+    // close neither resends it nor drops a newer edit to either end.
+    var ep = { item: it.id }, sent = m.rsent;
+    if (sent ? r.s !== sent.s : r.s !== r.s0 && (r.s || null) !== (it.start || null)) ep.start = r.s || null;
+    if (sent ? r.d !== sent.d : r.d !== r.d0 && (r.d || null) !== (it.due || null)) ep.due = r.d || null;
     return Object.keys(ep).length > 1 ? { ev: [['item.edit', ep]] } : null;
   }
   // An inverted pick refuses a close that can stay open: the error shows and focus goes to the
@@ -872,14 +945,10 @@
   function capOn() { return !!MN && (MN.kind === 'item' || MN.kind === 'new') && (MN.step === 'due' || MN.step === 'labels'); }
   // The capsule floats just below the menu, above it when below has no room, else over the menu's
   // bottom edge, kept inside the window.
-  function placeCap() {
-    var c = $('tkcap');
-    c.hidden = !capOn();
-    if (c.hidden) return;
-    var mr = $('tkmenu').getBoundingClientRect(), cw = c.offsetWidth, ch = c.offsetHeight, W = window.innerWidth, Hh = window.innerHeight, y = mr.bottom + 6;
-    if (y + ch > Hh - 6) y = mr.top - ch - 6 >= 6 ? mr.top - ch - 6 : Math.max(6, Math.min(Hh - ch - 6, mr.bottom - ch / 2));
-    c.style.left = Math.round(Math.max(6, Math.min(mr.left + (mr.width - cw) / 2, W - cw - 6))) + 'px';
-    c.style.top = Math.round(y) + 'px';
+  function placeCap(left, top, width, height) {
+    var c = $('tkcap'), cw = c.offsetWidth, ch = c.offsetHeight, W = window.innerWidth, Hh = window.innerHeight, y = top + height + 6;
+    if (y + ch > Hh - 6) y = top - ch - 6 >= 6 ? top - ch - 6 : Math.max(6, Math.min(Hh - ch - 6, top + height - ch / 2));
+    return { left: Math.round(Math.max(6, Math.min(left + (width - cw) / 2, W - cw - 6))) + 'px', top: Math.round(y) + 'px' };
   }
   // A click outside the menu and its capsule closes the menu, applying its pick; a click on its
   // opener or the item window's backdrop is spent on that. A refused close keeps the menu and

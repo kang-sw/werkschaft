@@ -733,6 +733,8 @@ func TestLiveAdmissionMailRingDoesNotLockHub(t *testing.T) {
 }
 
 func TestLiveAdmissionHubSessionDoesNotLockReducer(t *testing.T) {
+	t.Parallel()
+
 	h := &liveHub{}
 	dir := t.TempDir()
 	ls, _ := h.session("key", dir, dir, nil, nil, nil)

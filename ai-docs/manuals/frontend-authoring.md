@@ -59,8 +59,9 @@ Run from `agents-plugin-tool/frontend/`:
 | --- | --- |
 | `npm ci` | Install the pinned toolchain (esbuild, typescript, @types/node). |
 | `npm run typecheck` | Typecheck browser modules and tests with their separate tsconfigs. |
-| `npm test` | Run `node --test "src/**/*.test.ts"`. |
-| `npm run verify` | `tsc` on `tsconfig.json` (browser modules, no Node types) and `tsconfig.test.json` (tests, Node types), the unit tests, and the Go static source contract (`internal/frontendcontract`). CI and release run it. |
+| `npm test` | Run `node --test "src/**/*.test.ts" "../internal/wstestutil/js/testwait.test.cjs" "../internal/wstestutil/js/testwait.test.mjs"`. |
+| `npm run test:node` | Run Go-wrapped standalone `internal/{wsdashboard,wswhiteboard}/testdata/*.test.cjs` suites listed in `test-node-suites.mjs` (`-- --list` prints the sorted selection without executing). |
+| `npm run verify` | Run `typecheck`, `test`, `test:node`, and `contract` (`internal/frontendcontract`) in order. CI and release run it. |
 | `node build.mjs [--install]` | Build once; `--install` runs `npm ci` first unless a content stamp (package files, OS, CPU) matches. |
 | `node build.mjs --watch` | Rebuild on save; with dev assets on, the next request serves it. |
 | `node build.mjs --check` | Compile in memory, write nothing, never installs. |
@@ -207,17 +208,36 @@ cheap and live dogfooding supplies traces for visual/UX anomalies), prioritize
 the fast quantitative gates (~2–5 min):
 
 1. Frontend build (`node frontend/build.mjs --install`) and TypeScript + unit
-   suite (`npm run --prefix frontend verify`).
+   + Node-suite + contract gate (`npm run --prefix frontend verify`, which runs
+   `typecheck`, `npm test` including
+   `internal/wstestutil/js/testwait.test.{cjs,mjs}`, `npm run test:node` via
+   `frontend/test-node-suites.mjs`, and `npm run contract` executing both
+   `TestFrontendSourceContract*` and `TestJSTestwaitRatchet` in that order).
 2. Generated package asset parity (`python3 scripts/generate-package-assets.py`).
 3. Static source contract gate. Step 1's `npm run --prefix frontend verify`
-   already runs every `TestFrontendSourceContract*` test, so do not rerun the
-   whole package; when the change touches post-write reads or source parsing,
-   run only the remaining tests
+   already runs `TestFrontendSourceContract*` and `TestJSTestwaitRatchet`, so do
+   not rerun the whole package; when the change touches post-write reads or
+   source parsing, run only the remaining tests
    (`go test -count=1 -run 'TestPostWriteRead|TestParse' ./internal/frontendcontract`).
 4. Fast untagged Go tests (`go test` without `-tags browser`) and/or targeted
    fast unit/VM tests for the changed module.
 5. Live-source visual peek/look gate ([live-ui-workflow.md](live-ui-workflow.md))
    for visual or interactive changes.
+
+**Go-wrapped Node `testdata` suites (`npm run test:node`)**
+`frontend/test-node-suites.mjs` maintains the explicit sorted manifest of
+Go-wrapped standalone `internal/{wsdashboard,wswhiteboard}/testdata/*.test.cjs`
+suites (including `ticketmap-*` glob expansion). When adding, renaming, or
+removing a Go-wrapped standalone `*.test.cjs` suite, update
+`test-node-suites.mjs` in the same change and audit the selection with
+`npm run test:node -- --list`. For execution-mode exceptions,
+`test-node-suites.mjs` strips `WS_PLAYWRIGHT_MODULE` (case-insensitively) from
+the child environment so mixed suites (`composer-usercmd-compact.test.cjs`) run
+their pure Node/VM cases without launching Chromium. Browser-only suites
+(`composer-bang.test.cjs`, `dogfood-browser.test.cjs`) and fixture-only files
+(`files-workspace-picker.test.cjs`) are excluded.
+`wswhiteboard/testdata/status-badges.test.cjs` runs filtered by
+`--test-name-pattern="topic status"`.
 
 **Static source contract:** A fail-closed Go test (`go test ./internal/frontendcontract/...`)
 scans all three frontend trees in Section 1 without Node or Playwright. Reject
@@ -227,47 +247,159 @@ file-wide exemptions; entries name their symbol, reason, and removal condition.
 Unclassifiable changed code fails closed. The gate lives in
 `internal/frontendcontract` and runs from `npm run verify`.
 
-**Mandatory JS/TS/Playwright wait and timeout rule (owner directive 2026-12-14, `(3961)` / `(3963)`):**
-Every NEW JS/TS/Playwright test (including `frontend/src/**/*.test.ts`
-`node:test` suites, `.js` `vm` tests, and `*_browser_test.go` Playwright specs)
-MUST obey the following ahead of the automated guard in
-`261214-feat-js-ts-playwright-unified-test-timeout-and-guard`:
+**Shared JS/TS/Playwright wait helper & `TestJSTestwaitRatchet`:**
+Every JS/TS/Playwright test uses the zero-dependency helper in
+`internal/wstestutil/js/` (`testwait.cjs` CommonJS canonical implementation,
+`testwait.mjs` ESM wrapper, `testwait.d.mts` strict TypeScript declarations;
+unit tests `testwait.test.cjs` and `testwait.test.mjs` wired into
+`frontend/package.json` `test` and `verify`):
 
-- **Forbidden:** hardcoded `<=15s` `setDefaultTimeout(...)`, fixed
-  `page.waitForTimeout(...)` sleeps (outside the settle/quiescence exception
-  below), and `node:test` per-test timeout literals such as `{ timeout: 5000 }`.
-- **Compliant form (`(3961)`):** use condition-based waits (`expect.poll(...)`,
-  `waitFor*` on a target state or selector) and inherit the harness/config
-  default timeout. Write **no new literal per-test timeout values of any size**
-  until the child ticket's unified helper lands. If a long scenario genuinely
-  exceeds the inherited default (for example, a multi-cycle composite
-  accumulation traversal), set its timeout from a **shared named harness
-  constant** (never a per-test literal) so the child guard can sweep it
-  mechanically.
-- **Settle / quiescence exception (`(3963)`):** mirroring Go's class-2
-  negative/quiescence escape hatch, a fixed wait (such as
-  `page.waitForTimeout(...)`) is allowed **only** when its duration is a
-  **shared named settle/measurement constant** (never a per-test literal) and
-  the call carries an inline `// testwait:allow-negative <reason>` comment with
-  a non-empty reason. The child guard recognizes and mechanically sweeps these
-  markers.
+- `waitBudgetMs(env?)`: `60_000` local / `180_000` CI / `WS_TEST_WAIT_TIMEOUT`
+  override (supports Go durations such as `2m`, `90s`, `500ms` or positive
+  integer ms; invalid or `<= 0` throws immediately). Matches Go `CI` truthiness
+  (`CI` unset, `""`, `"0"`, or `"false"` case-insensitively -> local; any other
+  non-empty -> CI).
+- `suiteBudgetMs(env?)`: `240_000` (`4m`) local / `480_000` (`8m`) CI,
+  overridden directly by `WS_TEST_WAIT_TIMEOUT` (for multi-minute
+  whole-process acceptance or multi-cycle scenarios).
+- `waitMode(env?)`: `'local' | 'ci' | 'override'`.
+- `applyDefaultTimeouts(target, env?)`: sets `setDefaultTimeout` and
+  `setDefaultNavigationTimeout` when present to `waitBudgetMs(env)`.
+- `shortTimeoutMs(ms)`: requires `0 < ms <= 2000`, throwing otherwise (mirrors
+  Go `ShortTimeout*` for intentional timeout-error tests).
+- `waitUntil(condition, predicate, opts?)`: async causal poller using
+  `waitBudgetMs()` with `30s` stall-progress diagnostic logs (`condition` string
+  label; `predicate` returns boolean or `{ ok: boolean; detail?: string }`,
+  sync or `Promise`).
+
+**Automated static guard (`TestJSTestwaitRatchet`):** Lives in
+`internal/frontendcontract` (pure-Go `goja` + `esbuild` AST parser), runs in
+default Go CI and in `frontend`'s `npm run contract` / `npm run verify`:
+
+- **Scan surface:** `frontend/src/**/*.test.ts`, `internal/**/*.test.{js,mjs,cjs}`,
+  `internal/**/*.browser.cjs`, `internal/**/testdata/*.cjs`,
+  `desktop/test/**/*.{cjs,js,mjs}`, `desktop/scripts/*.test.{js,cjs}` +
+  `test-*.cjs` + `smoke-*.cjs` + `runtime-manifest-e2e.cjs`, `scripts/test-*.mjs`,
+  and inline Playwright JS across all `internal/` and `cmd/` `*_browser_test.go`
+  plus `internal/wswhiteboard/wref_appearance_test.go`.
+- **Guarded timeout APIs & compliant forms:** `setDefaultTimeout`,
+  `setDefaultNavigationTimeout`, Playwright action/locator/expect `{ timeout }`,
+  `node:test` (`test`/`describe`/`it`) `{ timeout }`, and child-process
+  `spawnSync`/`execFileSync`/`execSync`/`execFile`/`exec` `{ timeout }`. Allow
+  **only** omitted/inherited defaults (omit per-test `{ timeout }` on in-memory
+  `node:test` unit tests; pass `waitBudgetMs()` or `suiteBudgetMs()` on
+  multi-process/OS integration tests) or sanctioned helpers (`waitBudgetMs`,
+  `suiteBudgetMs`, `shortTimeoutMs`). Numeric literals of any size, local
+  numeric constants (`const T = 5000`), and `CI ? A : B` ternaries are rejected.
+- **Guarded fixed waits & exemptions:** Rejects `page.waitForTimeout(...)` and
+  non-zero `setTimeout(..., >0)`. Exempts `vm.runInNewContext` / `vm.Script`
+  CPU-loop safety `{ timeout }`, literal `0`-delay yields (`setTimeout(fn, 0)`),
+  and object/class method declarations named `setTimeout` (fake clocks).
+- **Escape hatches (matched against pre-esbuild raw source; empty reasons and
+  unused markers fail the scan):**
+  - `// testwait:allow-negative <reason>` with a shared named constant (never a
+    numeric literal) for irreducible negative/quiescence waits on both
+    `page.waitForTimeout(...)` and Node `setTimeout(..., >0)`.
+  - `// testwait:allow <reason>` for real-timer-mechanism fixture tests (for
+    example, `desktop/test/runtime-harness.test.cjs`).
+- **Frozen legacy baseline:** `internal/frontendcontract/testdata/jstestwait-baseline.tsv`
+  (zero stale-row tolerance; never add baseline rows for new code).
 
 **Composite long-lived accumulation browser budget & targeted `-tags browser` policy:**
 When exercising heavy history traversal, bidirectional scrolling, companion
 opted-in and opted-out, scenery, a docked panel, and an A -> B -> A switch
 together, gate connected DOM plateau, detached body DOM = 0 after settle,
-pure-scroll forced layouts = 0 across same-origin documents, a layout duration
+pure-scroll forced layouts = 0 on `#bcol` and every non-ratcheted document
+(preserving the separate `#convo` ratchet below), a layout duration
 cap, and idle quiescence; require 0 cosmetic callbacks when hidden/opted-out and
 a bounded visible opted-in budget, recording fixture sizes, settle interval,
 numeric caps, and observed values so repeated traversal cannot conceal
-accumulation behind a short trace. Under `(3807)=a`, running targeted
+accumulation behind a short trace.
+
+The gate is `TestCompositeAccumulationBudgetBrowser`
+(`internal/wsdashboard/composite_budget_browser_test.go`, driver
+`testdata/composite-budget.browser.cjs`). Its frozen ceilings, fixture sizes,
+settle interval, and calibration observations live in
+`testdata/composite-budget.json`; they are never derived per run. Run it from
+the module root through `ws/exec.locked` with `exclusive: true` (duration
+ceilings must not be measured under shared-pool noise). If
+`ws/config.get(key: "exec.lock_profiles")` lists a calibration host, pass
+that profile. Otherwise omit `profile` and run locally:
+
+```sh
+WS_REQUIRE_BROWSER_GATE=1 WS_PLAYWRIGHT_MODULE=<playwright module dir> \
+  go test -tags browser -count=1 -timeout 25m -run '^TestCompositeAccumulationBudgetBrowser$' ./internal/wsdashboard
+```
+
+A full run outlasts Go's 10-minute default test timeout, so always pass
+`-timeout 25m` (see [testing.md](testing.md)).
+
+`WS_REQUIRE_BROWSER_GATE=1` makes a missing Playwright module, missing
+`node`, or `-short` a failure instead of a skip. On failure, the gate prints the
+full observed report. The report carries the deployed identity: checkout
+`HEAD`, dirty state, live source, and a sha256 for every served script and
+stylesheet, so each trace location resolves to exact source.
+`WS_COMPOSITE_CALIBRATE=1` prints the report without enforcing it, for
+recalibration only, and the gate refuses it under
+`WS_REQUIRE_BROWSER_GATE=1`. To recalibrate, fix every offender first, then
+raise a ceiling only with its observed value and the reason recorded in
+`calibration`. `WS_COMPOSITE_INJECT=forced-layout`, `dom-leak`, or
+`detached-leak` injects a deliberate offender and must fail the gate.
+
+The gate measures under these rules:
+
+- **Settle:** a document is settled when, in every frame, flushing the frame
+  scheduler leaves `wsLayoutScheduler.pending()` empty (no queued steps, no
+  scheduled frame, no holds, no flush in progress), the residency ledger holds
+  0 transition nodes, the cosmetic activity-lease owners hold no rAF or timer
+  (the companion stage owners are exempt only while opted in and visible), and
+  the mutation counter stays unchanged across `settleStablePolls` polls taken
+  `settlePollMs` apart. The wait uses the testwait budget; the one negative
+  window is `quiescenceWindowMs`.
+- **Pure-scroll forced layouts:** each script-forced layout is attributed by
+  its top stack frame. Served bundles are verbatim concatenations of source
+  fragments, so the frame's line resolves to exactly one asset file or is
+  unattributable. Non-ambient scheduler read-pass flushes may run at most
+  `schedulerReadPassFlush` (`1`) time per trace on `#convo` and at most
+  `bcolSchedulerFlush` (`<= 1`) on `#bcol`. Following the board/rail scheduler
+  migration, the `#bcol` ceilings are frozen at `boardRailForced=0`
+  (`dashboard-board-gesture.js` including nested `flush`/`frame`,
+  `dashboard-board-scroll.js`, and `wswhiteboard/assets/rail.js`),
+  `bcolNonDeferredForced=0` (`wswhiteboard/assets/stream-navigation.js` history
+  height, `wswhiteboard/assets/stream.js` `readyHeight`, and `about:srcdoc`
+  card init), and `ambientRefitFlush=0` (flushes made solely of shell
+  `wsdashboard/assets/rail.js` `botOver` refits; mixed flushes count toward the
+  surface flush limit). Only the named `#convo` `dashboard-convo-scroll.js`
+  sites retain a separate decrease-only ratchet (`convoScrollForced`, `<= 14`).
+  Every other forced layout, including unattributable ones, is a hard `0`.
+- **DOM counters:** site isolation stays at the browser default and frame
+  sandboxing is never weakened. After a full GC, the gate reads
+  `Memory.getDOMCounters` from every renderer target (the page plus each
+  out-of-process frame). It counts identical per-process tuples once.
+- **Layout duration:** `maxLayoutMs` and `scrollLayoutMs` are one absolute
+  ceiling on every host that runs the designated command.
+  `calibration.host` records the calibration host (OS, CPU model, logical
+  cores, Chromium version), and the report prints the current host next to
+  it.
+- **Data caches:** the report lists the droppable board topic cache and
+  conversation-entry cache separately, with bytes, entries, peaks, and entry
+  drops. The ledger evicts only under its cache-byte pressure, so a fixture
+  below it records 0 drops. The non-droppable whiteboard row cache must stay
+  bounded and flat across cycles; it is not required to evict.
+- **A -> B -> A:** saved draft text comes back losslessly and the composer
+  selection is restored. Live IME composition and live selection are checked
+  only within one session (eviction-driven scrolling, hide/reveal).
+
+The settled-transition 0 and the hard forced-layout 0 are never relaxed.
+
+Under `(3807)=a`, running targeted
 `go test -tags browser -run <specific>` checks (including this composite budget
 or a specific browser bug repro) is **opt-in ONLY** when a ticket explicitly
 verifies a quantitative runtime/protocol/budget contract or reproduces a
 specific browser bug. Do **not** run unfiltered per-ticket
 `go test -tags browser ./internal/wsdashboard` or `./internal/wswhiteboard`
 sweeps (45–60 min runtime, pre-existing env-broken baseline tests, heavy
-`w5090` contention), never spend retry loops babysitting unrelated flaky
+shared exec-pool contention), never spend retry loops babysitting unrelated flaky
 browser tests, and do not modify `scripts/ci-test-shard.sh` or
 `ci_contract_test.go` shard contracts for routine frontend tickets.
 

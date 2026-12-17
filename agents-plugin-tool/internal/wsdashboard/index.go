@@ -252,6 +252,10 @@ type Index struct {
 
 	mu       sync.Mutex
 	sessions map[string]*indexEntry
+	// Fragment-only demand, guarded by mu. Capacity waiters share one wake
+	// and retain no per-ID state until a producer slot is available.
+	fragmentDemands  map[string]*fragmentDemand
+	fragmentCapacity chan struct{}
 	// sortedRows retains immutable order, independent of published row values.
 	sortedRows                         []*indexRow
 	orderBuilds                        uint64          // guarded by mu; counts order reconstruction
@@ -286,6 +290,9 @@ type Index struct {
 
 	// sweepProbe memoizes project-root existence while a Refresh sweep runs.
 	sweepProbe atomic.Pointer[projectProbe]
+
+	// sessionsCalls counts calls to Sessions() for bounded-cost assertions.
+	sessionsCalls atomic.Int64
 
 	// readSem caps concurrent disk reads across lanes, so a bulk sweep cannot
 	// park hundreds of OS threads inside a scanner-blocked file syscall. It is
@@ -893,9 +900,13 @@ func (x *Index) readLaneLocked(replyID string, full bool, stores LiveStores, swe
 }
 
 func (x *Index) readLaneListedLocked(replyID string, full bool, stores LiveStores, sweep *RefreshSweep, listed *Registration) {
+	x.readLaneForLocked(replyID, full, stores, sweep, listed, nil)
+}
+
+func (x *Index) readLaneForLocked(replyID string, full bool, stores LiveStores, sweep *RefreshSweep, listed *Registration, target *fragmentRow) {
 	seq := x.registrationSequence(replyID)
 	pending := x.hydrationPending(replyID)
-	changed := x.readAndApplyLaneLocked(replyID, full, stores, sweep, listed)
+	changed := x.readAndApplyLaneLocked(replyID, full, stores, sweep, listed, target)
 	if changed && x.opts.OnChange != nil {
 		x.opts.OnChange(replyID)
 	} else if !changed && pending && !x.hydrationPending(replyID) && x.opts.OnHydrated != nil {
@@ -904,12 +915,21 @@ func (x *Index) readLaneListedLocked(replyID string, full bool, stores LiveStore
 	x.reclaimRegistration(replyID, seq)
 }
 
-func (x *Index) readAndApplyLaneLocked(replyID string, full bool, stores LiveStores, sweep *RefreshSweep, listed *Registration) bool {
+func (x *Index) readAndApplyLaneLocked(replyID string, full bool, stores LiveStores, sweep *RefreshSweep, listed *Registration, target *fragmentRow) bool {
 	if x.readSem != nil {
 		x.readSem <- struct{}{}
 		defer func() { <-x.readSem }()
 	}
-	seq := x.registrationSequence(replyID)
+	// A listener can change the target while demand waits for readSem.
+	// Sample the apply fence with the identity check so a replacement
+	// cannot be read (or fail) on behalf of an earlier generation.
+	x.mu.Lock()
+	seq := x.registrationSequenceLocked(replyID)
+	replaced := target != nil && *target != x.fragmentRowLocked(replyID)
+	x.mu.Unlock()
+	if replaced {
+		return false
+	}
 	var reg Registration
 	var err error
 	var stamp wsstate.DirStamp
@@ -946,7 +966,7 @@ func (x *Index) readAndApplyLaneLocked(replyID string, full bool, stores LiveSto
 	case errors.Is(err, os.ErrNotExist) || errors.Is(err, errRegistrationMismatch):
 		return x.applyReadStamped(replyID, nil, full, stores, sweep, stamp, seq)
 	default:
-		x.retryRegistration(replyID, seq)
+		x.retryLaneRead(replyID, seq)
 		fmt.Fprintf(x.opts.Log, "dashboard: read registration %s: %v\n", replyID, err)
 		return false
 	}
@@ -1002,7 +1022,7 @@ func (x *Index) applyReadMemory(replyID string, reg *Registration, full bool, st
 			data, keep, err = x.opts.Source.ReadSession(*reg)
 		}
 		if err != nil {
-			x.retryRegistration(replyID, seq)
+			x.retryLaneRead(replyID, seq)
 			fmt.Fprintf(x.opts.Log, "dashboard: read session %s: %v\n", replyID, err)
 			return false, false
 		}
@@ -1137,6 +1157,7 @@ func (x *Index) readError(replyID string) error {
 // Sessions returns every indexed session ordered by project, then reply-id,
 // with Live evaluated now.
 func (x *Index) Sessions() []Session {
+	x.sessionsCalls.Add(1)
 	rows := x.orderedRows()
 	out := make([]Session, 0, len(rows))
 	x.projectRows(rows, x.opts.Now(), func(s Session) bool {

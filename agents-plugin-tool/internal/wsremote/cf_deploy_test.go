@@ -209,7 +209,7 @@ func cfTestFinished(t *testing.T, runner *CFDeployRunner) CFDeployStatus {
 	wstestutil.Wait(t, "deploy job joined", func() (bool, string) {
 		runner.mu.Lock()
 		defer runner.mu.Unlock()
-		return runner.done == nil, fmt.Sprint(runner.status)
+		return runner.done == nil, fmt.Sprintf("state=%s step=%s", runner.status.State, runner.status.Step)
 	})
 	return runner.Status()
 }
@@ -1091,5 +1091,37 @@ func TestCFStagedWorkerStatusIsCached(t *testing.T) {
 			t.Fatal("status reread staged directory")
 		}
 		_ = r.Status()
+	}
+}
+
+func TestRemoteNilError(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"deploy nil", (*DeployStepError)(nil), "<nil>"},
+		{"api nil", (*APIError)(nil), "<nil>"},
+		{"contract nil", (*Error)(nil), "<nil>"},
+		{"deploy zero", &DeployStepError{}, ": "},
+		{"api zero", &APIError{}, ": "},
+		{"contract zero", &Error{}, "wsremote: : "},
+		{"deploy populated", &DeployStepError{Code: "failed", Message: "deploy failed"}, "failed: deploy failed"},
+		{"api populated", &APIError{Code: "unauthorized", Message: "access denied"}, "unauthorized: access denied"},
+		{"contract populated", &Error{Code: InvalidRequest, Detail: "missing input"}, "wsremote: invalid_request: missing input"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Call directly: fmt recovers nil-receiver panics and hides the fault.
+			if got := tc.err.Error(); got != tc.want {
+				t.Fatalf("Error() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+	for _, parent := range []any{CFDeployStatus{}, TransportHealth{}} {
+		for _, got := range []string{fmt.Sprint(parent), fmt.Sprintf("%+v", parent)} {
+			if !strings.Contains(got, "<nil>") || strings.Contains(got, "PANIC") {
+				t.Fatalf("zero-value parent formatting = %q", got)
+			}
+		}
 	}
 }

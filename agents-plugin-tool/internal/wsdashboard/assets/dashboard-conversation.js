@@ -222,11 +222,16 @@
     if (sumi === "wb" || sumi === "send" || sumi === "recv") return sumi;
     var tn = row.querySelector ? row.querySelector(".au-tool") : null;
     var raw = tn ? String((tn.getAttribute && tn.getAttribute("title")) || tn.textContent || "") : "";
-    var norm = raw.trim().toLowerCase()
-      .replace(/^mcp__[^_]+__/, "")
-      .replace(/^mcp_ws(?:flow)?_/, "")
-      .replace(/^ws(?:flow)?[./]/, "")
-      .replace(/[./]/g, "_");
+    // Validate the hashed alias on the original spelling before case folding.
+    var original = raw.trim();
+    var unaliased = original.replace(/^mcp_ws(?:flow)?(?:_[0-9a-f]{8})?_/, "");
+    var norm = unaliased.toLowerCase();
+    if (unaliased === original) {
+      norm = norm.replace(/^mcp__[^_]+__/, "")
+        .replace(/^mcp_ws(?:flow)?_/, "")
+        .replace(/^ws(?:flow)?[./]/, "");
+    }
+    norm = norm.replace(/[./]/g, "_");
     if (norm === "whiteboard_update" || norm.indexOf("wb:") === 0) return "wb";
     if (norm === "mailbox_send" || norm === "mail_send") return "send";
     if (norm === "mailbox_recv" || norm === "mailbox_receive" || norm === "mailbox_read" ||
@@ -883,6 +888,10 @@
       convoResidencyRows = rows = next; convoSpacers = spacers;
     }
     var sel = convoSelected(box), check = new Map(dirty);
+    // The write pass re-checks rows through the Selection API only while a
+    // selection is open: after each eviction or restore write, isCollapsed
+    // forces a layout. With none open, the read pass's empty set is exact.
+    var liveSel = window.getSelection && window.getSelection(), writeSel = liveSel && !liveSel.isCollapsed ? null : sel;
     sel.forEach(function (row) { check.set(row, row); });
     convoLeased.forEach(function (k) { var e = rows.get(k); if (e) check.set(e.node, e.node); });
     check.forEach(function (row) {
@@ -943,7 +952,7 @@
       }
       evict.forEach(function (item) {
         var row = item.node;
-        if (!convoEntryHTML || row.parentNode !== box || convoEntryProtection(row).length) return;
+        if (!convoEntryHTML || row.parentNode !== box || convoEntryProtection(row, writeSel).length) return;
         var html = row.outerHTML;
         convoEntryHTML.set(item.k, html, { bytes: html.length * 2 });
         convoEvictInto(box, row, item.item, gap);
@@ -963,7 +972,7 @@
         rows.set(k, { node: row, count: ledger ? ledger.countDomNodes(row) : 0, sig: "" });
         if (ledger) {
           ledger.setSurfaceItemNodes("conversation", k, rows.get(k).count);
-          var reasons = convoEntryProtection(row);
+          var reasons = convoEntryProtection(row, writeSel);
           if (reasons.length) lease(k, reasons, reasons.join(","));
         }
         if (typeof convoFrameScan === "function") convoFrameScan(row);

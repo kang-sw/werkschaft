@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -53,12 +52,12 @@ func runLockAdmittedAttempt(t *testing.T, payload []string, out, errOut *lockAdm
 	root := t.TempDir()
 	diagnostic := newControllerCapture()
 	hooks.Diagnostic = diagnostic
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, time.Minute))
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
-	code := runLockControllerCore(ctx, lockControllerOptions{
+	code := runLockControllerCore(ctx, isolatedLockOptions(t, lockControllerOptions{
 		Domain: uuid.NewString(), Lane: "default", LockRoot: root, ProfileFile: filepath.Join(root, "absent"),
 		Env: os.Environ(), Cwd: root, Payload: payload, Stdout: out.w, Stderr: errOut.w,
-	}, nil, hooks)
+	}), nil, hooks)
 	return code, diagnostic
 }
 

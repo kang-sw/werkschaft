@@ -105,6 +105,8 @@ func TestExecLockedRemoteArguments(t *testing.T) {
 }
 
 func TestExecLockedHoldMode(t *testing.T) {
+	t.Parallel()
+
 	for _, mode := range []any{"bad", 3, nil} {
 		if _, err := lockedLaunchSpec(map[string]any{"exe": "echo", "mode": mode}); err == nil {
 			t.Fatalf("accepted %v", mode)
@@ -165,15 +167,17 @@ func TestExecLockedHoldNestingOverlay(t *testing.T) {
 }
 
 func TestExecLockedHoldFormat(t *testing.T) {
+	t.Parallel()
+
 	var b strings.Builder
 	v := execjob.HostedView{HostedJobRow: execjob.HostedJobRow{LockDomain: "domain", LockMode: "hold", LockLane: "build"}}
-	formatHostedLock(&b, v)
+	formatHostedLock(&b, v, false)
 	if !strings.Contains(b.String(), "mode: hold") || strings.Contains(b.String(), "lane:") {
 		t.Fatal(b.String())
 	}
 	b.Reset()
 	v.LockMode = "run"
-	formatHostedLock(&b, v)
+	formatHostedLock(&b, v, false)
 	if strings.Contains(b.String(), "mode:") {
 		t.Fatal(b.String())
 	}
@@ -201,6 +205,8 @@ func TestExecLockedHoldLocalShell(t *testing.T) {
 }
 
 func TestExecLockedFetchDestStatus(t *testing.T) {
+	t.Parallel()
+
 	for _, dest := range []string{"", "copies"} {
 		raw, err := json.Marshal(wslock.FetchStatus{Dest: dest})
 		if err != nil {
@@ -276,6 +282,110 @@ func TestExecLockedSyncModeRequiresSyncDirs(t *testing.T) {
 			_, err := lockedLaunchSpec(tc.args)
 			if err == nil || !strings.Contains(err.Error(), tc.want) || errors.Is(err, wslockremote.ErrExplicitSyncModeWithoutDirs) {
 				t.Fatalf("err=%v want=%q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestExecLockedRemotePIDOutputSplit(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode, lockState, outcome, jobState string
+		endedAt                                  int64
+		holder, payload                          int
+		wantPIDs, wantMeta                       string
+	}{
+		{
+			name:      "remote_run_no_local_admission",
+			mode:      wslockremote.ModeRun,
+			lockState: "running",
+			jobState:  execjob.HostedRunning,
+			holder:    111,
+			wantPIDs:  "holder_pid: 111\n",
+			wantMeta:  "lock_state: running\nprofile: builder\nlock_notice: notice\n",
+		},
+		{
+			name:      "remote_hold_no_local_admission",
+			mode:      wslockremote.ModeHold,
+			lockState: "queued",
+			jobState:  execjob.HostedRunning,
+			holder:    111,
+			wantPIDs:  "holder_pid: 111\n",
+			wantMeta:  "lock_state: queued\nqueue_position: 0\nmode: hold\nprofile: builder\nlock_notice: notice\n",
+		},
+		{
+			name:      "remote_hold_admitted",
+			mode:      wslockremote.ModeHold,
+			lockState: "running",
+			jobState:  execjob.HostedRunning,
+			holder:    111,
+			payload:   222,
+			wantPIDs:  "holder_pid: 111\npayload_pid: 222\n",
+			wantMeta:  "lock_state: running\nmode: hold\nprofile: builder\nlock_notice: notice\n",
+		},
+		{
+			name:      "remote_hold_exited",
+			mode:      wslockremote.ModeHold,
+			lockState: "released",
+			outcome:   "pass",
+			jobState:  execjob.HostedExited,
+			endedAt:   1000,
+			holder:    111,
+			payload:   222,
+			wantPIDs:  "holder_pid: 111\npayload_pid: 222\n",
+			wantMeta:  "lock_state: released\nmode: hold\nprofile: builder\nlock_outcome: pass\nlock_notice: notice\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := execjob.HostedView{
+				HostedJobRow: execjob.HostedJobRow{
+					ID:          "exec_remote",
+					State:       tc.jobState,
+					Argv:        []string{"echo", "ok"},
+					Cwd:         "/work",
+					PID:         tc.holder,
+					PayloadPID:  tc.payload,
+					EndedAt:     tc.endedAt,
+					LockDomain:  "domain",
+					LockMode:    tc.mode,
+					LockProfile: "builder",
+					LockOutcome: tc.outcome,
+					LockNotice:  "notice",
+				},
+				LockState: tc.lockState,
+			}
+			for _, reason := range []string{"", "remote build"} {
+				v.CallReason = reason
+				for label, out := range map[string]string{
+					"launch": formatHostedLaunchView(v, execjob.Slice{Below: true}, ""),
+					"tail":   formatHostedView(v, execjob.Slice{Below: true}, ""),
+					"list":   formatHostedList([]execjob.HostedView{v}, 0),
+				} {
+					var pids strings.Builder
+					for _, line := range strings.Split(out, "\n") {
+						if strings.HasPrefix(line, "pid:") || strings.HasPrefix(line, "holder_pid:") || strings.HasPrefix(line, "payload_pid:") {
+							pids.WriteString(line + "\n")
+						}
+					}
+					if pids.String() != tc.wantPIDs {
+						t.Fatalf("%s PID lines = %q, want %q\n%s", label, pids.String(), tc.wantPIDs, out)
+					}
+					if !strings.Contains(out, tc.wantMeta) {
+						t.Fatalf("%s missing metadata %q:\n%s", label, tc.wantMeta, out)
+					}
+					if tc.mode == wslockremote.ModeRun && strings.Contains(out, "mode:") {
+						t.Fatalf("%s unexpected mode line for run:\n%s", label, out)
+					}
+					wantReason := label == "launch" && reason == ""
+					if strings.Contains(out, lockedEmptyReasonHint) != wantReason {
+						t.Fatalf("%s reason hint:\n%s", label, out)
+					}
+					if wantReason && !strings.Contains(out, "lock_notice: notice\n"+lockedEmptyReasonHint) {
+						t.Fatalf("%s reason hint ordering:\n%s", label, out)
+					}
+					if (label == "launch" || label == "tail") && !strings.Contains(out, "Read retained output (head: exec.tail {exec_id: \"exec_remote\", from_byte: 0, bytes: 65536}).\n") {
+						t.Fatalf("%s retained output hint:\n%s", label, out)
+					}
+				}
 			}
 		})
 	}

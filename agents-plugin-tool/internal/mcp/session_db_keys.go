@@ -24,6 +24,12 @@ INSERT OR IGNORE INTO sessions (
 // checking unimported legacy disk paths for collisions while migration is
 // incomplete. Returns (false, nil) when the key is already taken.
 func (db *sessionDB) claimKey(key string, payload []byte, policyParent string, now time.Time) (bool, error) {
+	return db.claimSession(key, payload, policyParent, "", now)
+}
+
+// The marker and key share a transaction so a concurrent children walk
+// cannot observe an executor between key publication and classification.
+func (db *sessionDB) claimSession(key string, payload []byte, policyParent, sidecarOwner string, now time.Time) (bool, error) {
 	if db == nil || db.db == nil {
 		return false, errSessionDBClosed
 	}
@@ -79,6 +85,18 @@ func (db *sessionDB) claimKey(key string, payload []byte, policyParent string, n
 	}
 	if rows == 0 {
 		return false, nil
+	}
+	if sidecarOwner != "" {
+		if sidecarOwner != policyParent || rec.Parent != sidecarOwner || rec.Scope != string(roleLead) || rec.CompanionRole != "" || sidecarOwner == key || !sessionKeyFilenamePattern.MatchString(sidecarOwner) {
+			return false, errSessionNotFound
+		}
+		marker, err := json.Marshal(boardSidecarMarker{ChildKey: key, BoardKey: sidecarOwner})
+		if err != nil {
+			return false, err
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE sessions SET board_sidecar = ? WHERE key = ?", marker, key); err != nil {
+			return false, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		db.invalidateLocked(key)

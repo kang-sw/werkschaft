@@ -23,7 +23,7 @@ type idleReleaseReader struct {
 	calls int
 }
 
-func (f *idleReleaseReader) CloseIdleWorktreeChildren(target, key string) error {
+func (f *idleReleaseReader) CloseIdleWorktreeChildren(ctx context.Context, target, key string) error {
 	f.calls++
 	children := f.ActiveChildrenInWorktree(target)
 	for _, c := range children {
@@ -39,6 +39,8 @@ func (f *idleReleaseReader) CloseIdleWorktreeChildren(target, key string) error 
 }
 
 func TestWorktreeReleaseSubleadIdleCapability(t *testing.T) {
+	t.Parallel()
+
 	for _, mode := range []string{"idle", "waiting", "running", "foreign_idle", "foreign_waiting", "force", "close_failure", "active_exec"} {
 		t.Run(mode, func(t *testing.T) {
 			s, base, root, _ := releaseGuardServer(t)
@@ -104,6 +106,8 @@ func TestWorktreeReleaseSubleadIdleCapability(t *testing.T) {
 }
 
 func TestWorktreeReleaseOldDaemonIgnoresIdleClose(t *testing.T) {
+	t.Parallel()
+
 	for _, ack := range []string{"omitted", "false"} {
 		t.Run(ack, func(t *testing.T) {
 			target := t.TempDir()
@@ -142,6 +146,8 @@ func TestWorktreeReleaseOldDaemonIgnoresIdleClose(t *testing.T) {
 }
 
 func TestWorktreeReleaseExecFenceBeforeIdleClose(t *testing.T) {
+	t.Parallel()
+
 	for _, mode := range []string{"busy", "cleanup"} {
 		t.Run(mode, func(t *testing.T) {
 			s, base, key, _ := releaseGuardServer(t)
@@ -163,7 +169,7 @@ func TestWorktreeReleaseExecFenceBeforeIdleClose(t *testing.T) {
 					if !fenced {
 						t.Error("close preceded exec fence")
 					}
-					return f.CloseIdleWorktreeChildren(target, key)
+					return f.CloseIdleWorktreeChildren(ctx, target, key)
 				},
 			}
 			_, _, unlock, err := reserveWorktreeRelease(context.Background(), s.gitRunner(), acq.Path, acq.Pool, caller)

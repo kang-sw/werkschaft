@@ -12,6 +12,20 @@ import (
 	"github.com/kang-sw/devenv/internal/wsreview"
 )
 
+// reviewNudgeServer builds the review-watermark test server with per-test
+// cache/config roots in its connection environment (session keys, wsstate
+// layout and config resolve through Server.getenv), so these tests may run
+// under t.Parallel(). TestMain already scrubs inherited WS_* (the old
+// useLeadProfile); WS_RSRC_ROOT is not read here (resources come from the
+// package identity).
+func reviewNudgeServer(t *testing.T, root string) *Server {
+	t.Helper()
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(s.Close)
+	return s
+}
+
 // reviewNudgeTestRepo inits a repo on an explicit "main" branch (avoiding any
 // dependency on the test runner's init.defaultBranch git config, since
 // wsreview.ResolveTrack's pre-④ fallback needs a resolvable local main or
@@ -63,7 +77,7 @@ func reviewNudgeSeedStaleMarker(t *testing.T, root string, aheadCommits int) {
 		t.Fatalf("seed review ledger: %v", err)
 	}
 	var b strings.Builder
-	lines := 5000
+	lines := wsreview.DefaultLinesThreshold
 	if aheadCommits > 0 && aheadCommits > lines {
 		lines = aheadCommits
 	}
@@ -101,10 +115,10 @@ func reviewNudgeRestamp(t *testing.T, root string) {
 // is stale past the ledger marker by more than the size threshold, and must
 // stay silent right after the ledger is restamped to the current tip.
 func TestServeStdioTicketsCloseReviewWatermarkNudgeSurfacesAndQuiets(t *testing.T) {
-	useLeadProfile(t)
+	t.Parallel()
+
 	root := t.TempDir()
 	reviewNudgeTestRepo(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 
 	reviewNudgeSeedStaleMarker(t, root, wsreview.SizeThresholdCommits+2)
 
@@ -113,7 +127,7 @@ func TestServeStdioTicketsCloseReviewWatermarkNudgeSurfacesAndQuiets(t *testing.
 	stemFresh := "260101-feat-review-watermark-close-nudge-fresh"
 	mustWrite(t, root, filepath.Join("ai-docs", "tickets", "todo", stemFresh+".md"), "---\ntitle: Fresh\n---\n\nBody.\n")
 
-	server := NewServer(root, "test")
+	server := reviewNudgeServer(t, root)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 
 	staleResp := callToolWithKey(t, server, 2, key, "tickets.close", map[string]any{"stem": stemStale, "status": "done"})
@@ -133,13 +147,13 @@ func TestServeStdioTicketsCloseReviewWatermarkNudgeSurfacesAndQuiets(t *testing.
 // top-level lead, so a worker key (lead-scoped with a parent) gets no nudge
 // from tickets.close or route.resolve_implement while the lead still does.
 func TestServeStdioReviewWatermarkNudgeSkipsWorkerKeys(t *testing.T) {
-	useLeadProfile(t)
+	t.Parallel()
+
 	root := t.TempDir()
 	reviewNudgeTestRepo(t, root)
 	reviewNudgeSeedStaleMarker(t, root, wsreview.SizeThresholdCommits+2)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 
-	server := NewServer(root, "test")
+	server := reviewNudgeServer(t, root)
 	leadKey, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 	workerKey, err := server.sessions.mint(root, roleLead, leadKey)
 	if err != nil {
@@ -173,16 +187,14 @@ func TestServeStdioReviewWatermarkNudgeSkipsWorkerKeys(t *testing.T) {
 // branches of workflow_manual must carry the nudge on a stale range and go
 // quiet once restamped.
 func TestServeStdioWorkflowManualReviewWatermarkNudgeSurfacesAndQuiets(t *testing.T) {
-	useLeadProfile(t)
+	t.Parallel()
+
 	root := t.TempDir()
 	reviewNudgeTestRepo(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
-	t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"))
 
 	reviewNudgeSeedStaleMarker(t, root, wsreview.SizeThresholdCommits+2)
 
-	s := NewServer(root, "test")
+	s := reviewNudgeServer(t, root)
 
 	// workflow_manual injects the raw CheckpointNudge text directly (no
 	// "review-watermark:" label prefix, unlike the other two call sites),
@@ -220,14 +232,14 @@ func TestServeStdioWorkflowManualReviewWatermarkNudgeSurfacesAndQuiets(t *testin
 // working branch is cut from its tip, mirroring
 // TestEnterImplementNewSchemaReturnsVerdictAndStoresAgenda's branch setup.
 func TestServeStdioEnterImplementReviewWatermarkNudgeSurfacesAndQuiets(t *testing.T) {
-	useLeadProfile(t)
+	t.Parallel()
+
 	root := t.TempDir()
 	reviewNudgeTestRepo(t, root)
 	reviewNudgeSeedStaleMarker(t, root, wsreview.SizeThresholdCommits+2)
 	runGit(t, root, "switch", "-c", "feature/base")
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 
-	server := NewServer(root, "test")
+	server := reviewNudgeServer(t, root)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 
 	staleText := callToolWithKey(t, server, 2, key, "route.resolve_implement", implementReadyArgs("text"))
@@ -251,7 +263,8 @@ func TestServeStdioEnterImplementReviewWatermarkNudgeSurfacesAndQuiets(t *testin
 // never error or block the underlying tool call — it silently omits the
 // nudge line.
 func TestServeStdioWorkflowManualReviewWatermarkNudgeFailsOpenOnUnresolvableTrack(t *testing.T) {
-	useLeadProfile(t)
+	t.Parallel()
+
 	root := t.TempDir()
 	initGit(t, root)
 	runGit(t, root, "checkout", "-b", "topic")
@@ -260,11 +273,8 @@ func TestServeStdioWorkflowManualReviewWatermarkNudgeFailsOpenOnUnresolvableTrac
 	runGit(t, root, "commit", "-m", "root commit")
 	head := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "HEAD")))
 	runGit(t, root, "checkout", "--detach", head)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
-	t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"))
 
-	s := NewServer(root, "test")
+	s := reviewNudgeServer(t, root)
 	freshResp := callToolWithKey(t, s, 1, freshBootstrapKey, "workflow_manual", map[string]any{"root": root})
 	if strings.Contains(freshResp, "review watermark is") {
 		t.Fatalf("workflow_manual should stay silent when the review track is unresolvable: %s", freshResp)
@@ -279,18 +289,18 @@ func TestServeStdioWorkflowManualReviewWatermarkNudgeFailsOpenOnUnresolvableTrac
 // ai-docs/_review.local.md staleness value must never error the call —
 // StalenessKnob falls back to its default, and the nudge still renders.
 func TestServeStdioTicketsCloseReviewWatermarkNudgeToleratesMalformedLocalConfig(t *testing.T) {
-	useLeadProfile(t)
+	t.Parallel()
+
 	root := t.TempDir()
 	reviewNudgeTestRepo(t, root)
 	mustWrite(t, root, filepath.Join("ai-docs", "_review.local.md"), "## Checkpoint Nudge\nstaleness: not-a-number commits\n")
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 
 	reviewNudgeSeedStaleMarker(t, root, wsreview.SizeThresholdCommits+2)
 
 	stem := "260101-feat-review-watermark-close-nudge-malformed-config"
 	mustWrite(t, root, filepath.Join("ai-docs", "tickets", "todo", stem+".md"), "---\ntitle: Malformed config\n---\n\nBody.\n")
 
-	server := NewServer(root, "test")
+	server := reviewNudgeServer(t, root)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 
 	resp := callToolWithKey(t, server, 2, key, "tickets.close", map[string]any{"stem": stem, "status": "done"})
@@ -302,12 +312,12 @@ func TestServeStdioTicketsCloseReviewWatermarkNudgeToleratesMalformedLocalConfig
 // TestServeStdioReviewMarkerReadsAbsentAndPresentEntry covers the new
 // review.marker tool's plain (non-bootstrap) read path.
 func TestServeStdioReviewMarkerReadsAbsentAndPresentEntry(t *testing.T) {
-	useLeadProfile(t)
+	t.Parallel()
+
 	root := t.TempDir()
 	reviewNudgeTestRepo(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 
-	server := NewServer(root, "test")
+	server := reviewNudgeServer(t, root)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 
 	absent := callToolWithKey(t, server, 2, key, "review.marker", nil)
@@ -329,12 +339,12 @@ func TestServeStdioReviewMarkerReadsAbsentAndPresentEntry(t *testing.T) {
 // covers review.marker(bootstrap: true): the sole caller-opted-in bootstrap
 // trigger, which must be a no-op on a second call.
 func TestServeStdioReviewMarkerBootstrapCreatesExactlyOneEntryAndIsIdempotent(t *testing.T) {
-	useLeadProfile(t)
+	t.Parallel()
+
 	root := t.TempDir()
 	reviewNudgeTestRepo(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 
-	server := NewServer(root, "test")
+	server := reviewNudgeServer(t, root)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 
 	first := callToolWithKey(t, server, 2, key, "review.marker", map[string]any{"bootstrap": true})
@@ -370,14 +380,14 @@ func TestServeStdioReviewMarkerBootstrapCreatesExactlyOneEntryAndIsIdempotent(t 
 // TestServeStdioReviewStampRoundTripsThroughMarker covers review.stamp
 // appending an entry that review.marker then reads back.
 func TestServeStdioReviewStampRoundTripsThroughMarker(t *testing.T) {
-	useLeadProfile(t)
+	t.Parallel()
+
 	root := t.TempDir()
 	reviewNudgeTestRepo(t, root)
 	base := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "HEAD")))
 	head := reviewNudgeTestCommit(t, root, "extra")
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 
-	server := NewServer(root, "test")
+	server := reviewNudgeServer(t, root)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 
 	for _, name := range []string{"review.marker", "review.stamp"} {
@@ -413,12 +423,12 @@ func TestServeStdioReviewStampRoundTripsThroughMarker(t *testing.T) {
 // review.marker (bare read) must still report the pass entry — the
 // frontier — not the trailing block entry.
 func TestServeStdioReviewMarkerReportsFrontierNotRawTailAfterBlock(t *testing.T) {
-	useLeadProfile(t)
+	t.Parallel()
+
 	root := t.TempDir()
 	reviewNudgeTestRepo(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 
-	server := NewServer(root, "test")
+	server := reviewNudgeServer(t, root)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 
 	passBase := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "HEAD")))
@@ -445,12 +455,12 @@ func TestServeStdioReviewMarkerReportsFrontierNotRawTailAfterBlock(t *testing.T)
 // the frontier so a caller (the lead-ship gate) can consume the head without
 // string-scraping.
 func TestServeStdioReviewMarkerFormatJSONReturnsStructuredFrontier(t *testing.T) {
-	useLeadProfile(t)
+	t.Parallel()
+
 	root := t.TempDir()
 	reviewNudgeTestRepo(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 
-	server := NewServer(root, "test")
+	server := reviewNudgeServer(t, root)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 
 	base := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "HEAD")))
@@ -484,17 +494,17 @@ func TestServeStdioReviewMarkerFormatJSONReturnsStructuredFrontier(t *testing.T)
 // fall through to the plain-text "no entry yet" message — pinning the same
 // wantsJSON-before-!found ordering the bare-read branch already had.
 func TestServeStdioReviewMarkerBootstrapFormatJSONReturnsJSONOnAllBlockNoFloor(t *testing.T) {
-	useLeadProfile(t)
+	t.Parallel()
+
 	root := t.TempDir()
 	reviewNudgeTestRepo(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 
 	head := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "HEAD")))
 	if err := wsreview.Append(root, wsreview.Entry{Base: head, Head: head, Verdict: wsreview.VerdictBlock, Ref: "260901-bug-example"}); err != nil {
 		t.Fatalf("seed all-block ledger: %v", err)
 	}
 
-	server := NewServer(root, "test")
+	server := reviewNudgeServer(t, root)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 
 	resp := callToolWithKey(t, server, 2, key, "review.marker", map[string]any{"bootstrap": true, "format": "json"})
@@ -514,12 +524,12 @@ func TestServeStdioReviewMarkerBootstrapFormatJSONReturnsJSONOnAllBlockNoFloor(t
 // at the MCP tool boundary: review.stamp must surface Append's own validation
 // error as the tool error, not swallow it.
 func TestServeStdioReviewStampRejectsBlockVerdictWithoutRef(t *testing.T) {
-	useLeadProfile(t)
+	t.Parallel()
+
 	root := t.TempDir()
 	reviewNudgeTestRepo(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 
-	server := NewServer(root, "test")
+	server := reviewNudgeServer(t, root)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 
 	head := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "HEAD")))
@@ -541,18 +551,19 @@ func TestServeStdioReviewStampRejectsBlockVerdictWithoutRef(t *testing.T) {
 // the new metric + exclusion contract and go quiet together when thresholds are
 // not met.
 func TestReviewWatermarkAdvisoryParityAcrossActiveEmitters(t *testing.T) {
+	t.Parallel()
+
 	for _, mode := range []string{"nudge", "require"} {
-		t.Run(mode, func(t *testing.T) { testReviewWatermarkAdvisoryParity(t, mode) })
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			testReviewWatermarkAdvisoryParity(t, mode)
+		})
 	}
 }
 
 func testReviewWatermarkAdvisoryParity(t *testing.T, mode string) {
-	useLeadProfile(t)
 	root := t.TempDir()
 	reviewNudgeTestRepo(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
-	t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc"))
 
 	frontierHead := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "HEAD")))
 	if err := wsreview.Append(root, wsreview.Entry{Base: frontierHead, Head: frontierHead, Verdict: wsreview.VerdictPass}); err != nil {
@@ -582,7 +593,7 @@ func testReviewWatermarkAdvisoryParity(t *testing.T, mode string) {
 	stemQuiet := "260101-feat-review-watermark-parity-quiet"
 	mustWrite(t, root, filepath.Join("ai-docs", "tickets", "todo", stemQuiet+".md"), "---\ntitle: Parity Quiet\n---\n\nBody.\n")
 
-	server := NewServer(root, "test")
+	server := reviewNudgeServer(t, root)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
 	if mode == "require" {
 		resolver := server.sessionResolver(key, builtinConfigDefaults())
@@ -593,7 +604,7 @@ func testReviewWatermarkAdvisoryParity(t *testing.T, mode string) {
 
 	freshResp := callToolWithKey(t, server, 2, freshBootstrapKey, "workflow_manual", map[string]any{"root": root})
 	continueResp := callToolWithKey(t, server, 3, key, "workflow_manual", nil)
-	hostedResp, err := RenderHostedLeadStartState(os.Environ(), root, HostedRender{Harness: "codex"}, key)
+	hostedResp, err := RenderHostedLeadStartState(server.environ(), root, HostedRender{Harness: "codex"}, key)
 	if err != nil {
 		t.Fatalf("RenderLeadManual: %v", err)
 	}
@@ -621,7 +632,7 @@ func testReviewWatermarkAdvisoryParity(t *testing.T, mode string) {
 
 	freshQuiet := callToolWithKey(t, server, 6, freshBootstrapKey, "workflow_manual", map[string]any{"root": root})
 	continueQuiet := callToolWithKey(t, server, 7, key, "workflow_manual", nil)
-	hostedQuiet, err := RenderHostedLeadStartState(os.Environ(), root, HostedRender{Harness: "codex"}, key)
+	hostedQuiet, err := RenderHostedLeadStartState(server.environ(), root, HostedRender{Harness: "codex"}, key)
 	if err != nil {
 		t.Fatalf("RenderLeadManual quiet: %v", err)
 	}
@@ -642,17 +653,17 @@ func testReviewWatermarkAdvisoryParity(t *testing.T, mode string) {
 }
 
 func TestReviewWatermarkNudgeEffectiveModes(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	reviewNudgeTestRepo(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
 	head := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "HEAD")))
 	if err := wsreview.Append(root, wsreview.Entry{Base: head, Head: head, Verdict: wsreview.VerdictPass}); err != nil {
 		t.Fatal(err)
 	}
 	reviewNudgeMergeCommit(t, root, "main", "feature", "pkg/test.txt", "text\n")
 	mustWrite(t, root, "ai-docs/_review.local.md", "## Checkpoint Nudge\nmerges: 99\n")
-	s := NewServer(root, "test")
+	s := reviewNudgeServer(t, root)
 	key, _ := parseLoginResponse(t, callLogin(t, s, 1, root, nil))
 	resolver := s.sessionResolver(key, builtinConfigDefaults())
 	if err := resolver.Set(wsconfig.ItemReviewWatermarkMerges, "1", wsconfig.SetOptions{SessionKey: key, ExplicitScope: wsconfig.ScopeProject}); err != nil {

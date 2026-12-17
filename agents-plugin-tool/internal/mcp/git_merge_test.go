@@ -452,12 +452,12 @@ func TestImplMergeRequiresExactLocalRefsDespiteTagShadows(t *testing.T) {
 }
 
 func TestImplMergeReleaseMCPRoundTrip(t *testing.T) {
+	t.Parallel()
 	for _, noAgent := range []string{"0", "1"} {
 		t.Run(noAgent, func(t *testing.T) {
-			t.Setenv("WS_MCP_NO_AGENT", noAgent)
 			root, branch := mergeFixture(t, "main")
-			t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-			s := NewServer(root, "test")
+			env := parallelTestEnv(t, "WS_MCP_NO_AGENT="+noAgent, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+			s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 			t.Cleanup(s.Close)
 			ordinaryToolInventory(t, s)
 			props := toolPropertiesByName(t, callToolsList(t, s), "git.merge")
@@ -1053,9 +1053,10 @@ func TestImplMergeRejectsCheckoutShorthand(t *testing.T) {
 }
 
 func TestImplMergeMCPAuthorityAndSchema(t *testing.T) {
+	t.Parallel()
 	root, branch := mergeFixture(t, "develop")
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	s := NewServer(root, "test")
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	t.Cleanup(s.Close)
 	ordinaryToolInventory(t, s)
 	props := toolPropertiesByName(t, callToolsList(t, s), "git.merge")
@@ -1085,9 +1086,11 @@ func TestImplMergeMCPAuthorityAndSchema(t *testing.T) {
 // ai_context" message stringList's silent nil-coercion would otherwise
 // produce (indistinguishable from an omitted field).
 func TestGitMergeRejectsNonArrayAIContext(t *testing.T) {
+	t.Parallel()
 	root, branch := mergeFixture(t, "develop")
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	s := NewServer(root, "test")
+	env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+	t.Cleanup(s.Close)
 	key, err := s.sessions.mint(canonicalRootForTest(t, root), roleLead, "")
 	if err != nil {
 		t.Fatal(err)
@@ -1200,14 +1203,14 @@ func TestGenericMergeRefusals(t *testing.T) {
 }
 
 func TestGenericMergeReleaseMCP(t *testing.T) {
+	t.Parallel()
 	for _, noAgent := range []string{"0", "1"} {
 		for _, branch := range []string{"goal/main/topic", "epic/topic", "develop"} {
 			t.Run(noAgent+"/"+branch, func(t *testing.T) {
-				t.Setenv("WS_MCP_NO_AGENT", noAgent)
 				root, old := mergeFixture(t, "main")
 				runGit(t, root, "branch", "-m", old, branch)
-				t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-				s := NewServer(root, "test")
+				env := parallelTestEnv(t, "WS_MCP_NO_AGENT="+noAgent, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+				s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 				t.Cleanup(s.Close)
 				key, err := s.sessions.mint(canonicalRootForTest(t, root), roleLead, "")
 				if err != nil {
@@ -1404,11 +1407,13 @@ func TestImplMergeRefusesTargetHeldElsewhere(t *testing.T) {
 // response. See mkHeld's canonicalization comment above for why the pool
 // path is derived through canonicalRootForTest.
 func TestImplMergeDispatchClassifiesHeldTargetByPool(t *testing.T) {
+	t.Parallel()
 	t.Run("pool-holder", func(t *testing.T) {
 		root, branch := mergeFixture(t, "develop")
 		root = canonicalRootForTest(t, root)
-		t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-		s := NewServer(root, "test")
+		env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+		s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+		t.Cleanup(s.Close)
 		key, err := s.sessions.mint(root, roleLead, "")
 		if err != nil {
 			t.Fatal(err)
@@ -1458,8 +1463,9 @@ func TestImplMergeDispatchClassifiesHeldTargetByPool(t *testing.T) {
 	t.Run("legacy-pool-holder", func(t *testing.T) {
 		root, branch := mergeFixture(t, "develop")
 		root = canonicalRootForTest(t, root)
-		t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-		s := NewServer(root, "test")
+		env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+		s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+		t.Cleanup(s.Close)
 		key, err := s.sessions.mint(root, roleLead, "")
 		if err != nil {
 			t.Fatal(err)
@@ -1487,8 +1493,9 @@ func TestImplMergeDispatchClassifiesHeldTargetByPool(t *testing.T) {
 	t.Run("plain-holder", func(t *testing.T) {
 		root, branch := mergeFixture(t, "develop")
 		root = canonicalRootForTest(t, root)
-		t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-		s := NewServer(root, "test")
+		env := parallelTestEnv(t, "WS_CACHE_HOME="+filepath.Join(t.TempDir(), "cache"), "WS_CONFIG_HOME="+filepath.Join(t.TempDir(), "config"))
+		s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
+		t.Cleanup(s.Close)
 		key, err := s.sessions.mint(root, roleLead, "")
 		if err != nil {
 			t.Fatal(err)
@@ -1551,5 +1558,112 @@ func TestListWorktreesPrunable(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("removed worktree record not marked prunable: %+v", entries)
+	}
+}
+
+// A zero server has no Git/session infrastructure; invalid receipts must be
+// rejected before root resolution or transaction acquisition.
+func TestGitMergePreReviewInvalidBeforeGit(t *testing.T) {
+	root, _ := linearDocsFixture(t)
+	f := newCommitProvenanceFixture(t, root)
+	for _, tc := range []struct {
+		name  string
+		value any
+	}{
+		{"null", nil}, {"bool", true}, {"number", float64(1)},
+		{"array", []any{"full"}}, {"object", map[string]any{"value": "full"}},
+		{"blank", ""}, {"whitespace", " \t\n"}, {"padded", " full "},
+		{"case", "Full"}, {"uppercase", "LITE"}, {"unknown", "none"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			resp := new(Server).handleGitMerge(ctx, json.RawMessage("1"), map[string]any{"pre_review": tc.value}, nil)
+			raw, err := json.Marshal(resp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !toolIsError(t, string(raw)) || !strings.Contains(toolText(t, string(raw)), "pre_review") {
+				t.Fatalf("expected pre_review rejection before infrastructure access: %s", raw)
+			}
+			dispatched := callToolOnce(t, f.s, 1, "git.merge", map[string]any{
+				"session_key": f.key, "title": "test: invalid receipt",
+				"ai_context": []string{"Reject before Git."}, "pre_review": tc.value,
+			})
+			if !toolIsError(t, dispatched) || !strings.Contains(toolText(t, dispatched), "pre_review") {
+				t.Fatalf("dispatch accepted invalid receipt: %s", dispatched)
+			}
+			if _, err := os.Stat(filepath.Join(root, ".git", "ws-repo-git-tx.lock")); !os.IsNotExist(err) {
+				t.Fatalf("invalid receipt reached transaction lock: %v", err)
+			}
+		})
+	}
+}
+
+func TestGitMergePreReviewTrailers(t *testing.T) {
+	for _, strategy := range []string{"", "linear_docs"} {
+		for _, mode := range []string{"all", "off"} {
+			for _, receipt := range []string{"", "full", "lite", "skip"} {
+				t.Run(fmt.Sprintf("strategy=%s/mode=%s/receipt=%s", strategy, mode, receipt), func(t *testing.T) {
+					root, branch := linearDocsFixture(t)
+					docsCommit(t, root, "ai-docs/receipt.md", "receipt coverage\n")
+					target := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "develop")))
+					source := strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", branch)))
+					f := newCommitProvenanceFixture(t, root)
+					f.setMode(t, mode)
+					args := map[string]any{"session_key": f.key, "branch": branch, "target": "develop", "title": "test: review receipt", "description": "Receipt details", "ai_context": []string{"Preserve merge context."}, "updated_tickets": []string{"test-ticket"}, "format": "json"}
+					if strategy != "" {
+						args["strategy"] = strategy
+					}
+					if receipt != "" {
+						args["pre_review"] = receipt
+					}
+					raw := callToolOnce(t, f.s, 1, "git.merge", args)
+					if toolIsError(t, raw) {
+						t.Fatalf("merge failed: %s", raw)
+					}
+					var result implMergeResult
+					if err := json.Unmarshal([]byte(toolText(t, raw)), &result); err != nil {
+						t.Fatal(err)
+					}
+					if result.Status != "merged" || result.Commit == "" {
+						t.Fatalf("merge result: %+v", result)
+					}
+					parents := strings.Fields(string(runGitOutput(t, root, "rev-list", "--parents", "-n", "1", result.Commit)))
+					wantParents := 3
+					if strategy == "linear_docs" {
+						wantParents = 2
+					}
+					if len(parents) != wantParents || parents[1] != target || (strategy == "" && parents[2] != source) {
+						t.Fatalf("unexpected landing ancestry: %v", parents)
+					}
+					message := string(runGitOutput(t, root, "show", "-s", "--format=%B", result.Commit))
+					for _, part := range []string{"test: review receipt", "Receipt details", "## AI Context", "Preserve merge context.", "## Ticket Updates", "test-ticket"} {
+						if !strings.Contains(message, part) {
+							t.Fatalf("missing %q in %s", part, message)
+						}
+					}
+					trailers := string(runGitOutput(t, root, "show", "-s", "--format=%(trailers:only,unfold)", result.Commit))
+					if receipt == "" {
+						if strings.Contains(message, "Pre-Review:") {
+							t.Fatalf("omitted receipt emitted: %s", message)
+						}
+					} else if strings.Count(message, "Pre-Review:") != 1 || !strings.HasSuffix(strings.TrimSpace(trailers), "Pre-Review: "+receipt) {
+						t.Fatalf("receipt is not the final Git trailer: %s", message)
+					}
+					provenance := f.want.Trailer()
+					if mode == "all" {
+						if strings.Count(message, provenance) != 1 || !strings.Contains(trailers, provenance) {
+							t.Fatalf("provenance lost or changed: %s", message)
+						}
+						if receipt != "" && !strings.Contains(message, provenance+"\nPre-Review: "+receipt) {
+							t.Fatalf("receipt must follow intact provenance: %s", message)
+						}
+					} else if strings.Contains(message, "WS-Agent:") {
+						t.Fatalf("provenance off emitted trailer: %s", message)
+					}
+				})
+			}
+		}
 	}
 }

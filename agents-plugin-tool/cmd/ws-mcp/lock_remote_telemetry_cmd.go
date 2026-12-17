@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"os/signal"
 	"runtime"
 	"time"
@@ -23,11 +24,12 @@ func lockRemoteTelemetryMain(argv []string, stdin io.Reader, stdout, stderr io.W
 func lockRemoteTelemetryWithClock(argv []string, stdin io.Reader, stdout, stderr io.Writer, clock wslockremote.Clock) int {
 	fs := flag.NewFlagSet("lock-remote-telemetry", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	var nonceText, root string
+	var nonceText, root, profileFile string
 	var interval time.Duration
 	fs.StringVar(&nonceText, "nonce", "", "session nonce")
 	fs.DurationVar(&interval, "interval", remoteTelemetryInterval, "sampling interval (1s to 10s)")
 	fs.StringVar(&root, "lock-root", "", "")
+	fs.StringVar(&profileFile, "profile-file", "", "")
 	if err := fs.Parse(argv); err != nil {
 		return 2
 	}
@@ -45,17 +47,37 @@ func lockRemoteTelemetryWithClock(argv []string, stdin io.Reader, stdout, stderr
 		return 1
 	}
 	defer c.Close()
-	if err = c.SendControl(wslockremote.Control{Type: wslockremote.ControlHello,
-		Version: wslockremote.ProtocolVersion, Release: version, OS: runtime.GOOS, Arch: runtime.GOARCH,
-		Features: []string{wslockremote.FeatureTelemetry}}); err != nil {
-		return 0 // A disconnected viewer is a normal shutdown.
-	}
 	if root == "" {
 		root, err = wslock.Root()
+	}
+	// Resolve evidence once per connection, using the same root and validated
+	// declarations as jobs. Creating the root establishes its canonical identity
+	// even before the first job; this acquires no admission lease.
+	queueID := ""
+	if root != "" && os.MkdirAll(root, 0700) == nil {
+		queueID = wslock.QueueID(root)
+	}
+	var profile wslock.Profile
+	var notice string
+	if profileFile == "" {
+		profileFile, err = wslock.ProfilePath()
 		if err != nil {
-			remoteError(c, "lock", err)
-			return 1
+			notice = err.Error()
 		}
+	}
+	if notice == "" {
+		profile, notice = wslock.LoadProfile(profileFile)
+	}
+	declared := profile.ValidatedDeclaredLanes(notice)
+	if queueID == "" {
+		// Identity is optional: unavailable evidence never disables sampling.
+		declared = nil
+	}
+	if err = c.SendControl(wslockremote.Control{Type: wslockremote.ControlHello,
+		Version: wslockremote.ProtocolVersion, Release: version, OS: runtime.GOOS, Arch: runtime.GOARCH,
+		QueueID: queueID, DeclaredLanes: declared, CapacityKnown: wslock.DeclaredCapacityKnown(declared),
+		Features: []string{wslockremote.FeatureTelemetry}}); err != nil {
+		return 0 // A disconnected viewer is a normal shutdown.
 	}
 	collector := newRemoteTelemetryCollector(root)
 	defer collector.Close()
@@ -78,6 +100,7 @@ func lockRemoteTelemetryWithClock(argv []string, stdin io.Reader, stdout, stderr
 			}
 		case now := <-ticker.C():
 			frame := collector.Frame(ctx, now, true)
+			frame.QueueID, frame.DeclaredLanes = queueID, declared
 			if err := c.SendControl(wslockremote.Control{Type: wslockremote.ControlTelemetry, Telemetry: &frame}); err != nil {
 				return 0
 			}

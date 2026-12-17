@@ -4,7 +4,9 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
 
 const [base, mockupPath] = process.argv.slice(2);
 const shotDir = process.env.WS_MOTION_SHOT_DIR || '';
@@ -17,18 +19,54 @@ async function waitSessionFrame(page) {
   return frame;
 }
 
-async function countNonTransparentPixels(frame) {
-  return frame.evaluate(() => {
+async function waitForWorkerPaint(frame, theme) {
+  const paint = await frame.waitForFunction(theme => {
+    if ((document.documentElement.dataset.theme || 'dark') !== theme) return false;
+    const state = window.WsConvMotion?.getInstance()?.getState();
+    if (!state?.rafActive || state.canvasHidden) return false;
+    if (state.engine !== 'worker') throw new Error('Expected motion worker, got ' + state.engine);
     const c = document.querySelector('.d-conv-motion-canvas');
-    if (!c || c.hidden || c.width === 0 || c.height === 0) return 0;
-    const ctx = c.getContext('2d');
+    if (!c?.clientWidth || !c.clientHeight || !c.width || !c.height) return false;
+    // The source is transferred. Read only the bitmap presented to Chromium.
+    const scratch = document.createElement('canvas');
+    scratch.width = c.width;
+    scratch.height = c.height;
+    const ctx = scratch.getContext('2d');
+    ctx.drawImage(c, 0, 0);
     const data = ctx.getImageData(0, 0, c.width, c.height).data;
     let n = 0;
     for (let i = 3; i < data.length; i += 4) {
       if (data[i] > 12) n++;
     }
-    return n;
-  });
+    return n > 40 && n;
+  }, theme);
+  console.log(theme, 'worker paint pixels', await paint.jsonValue());
+}
+
+async function checkPulse(frame, mode, page, shot) {
+  async function waitForImpact(active) {
+    const observed = await frame.waitForFunction(active => {
+      const state = window.WsConvMotion.getInstance().getState();
+      if (state.engine !== 'worker' || !state.rafActive || state.canvasHidden) {
+        throw new Error('Lost live worker during pulse: ' + JSON.stringify(state));
+      }
+      return (active ? state.impacts > 0 : state.impacts === 0) && state;
+    }, active);
+    return (await observed.jsonValue()).impacts;
+  }
+
+  const before = await waitForImpact(false);
+  const accepted = await frame.evaluate(mode => {
+    const eng = window.WsConvMotion.getInstance();
+    const sent = eng.pulseAnchor(mode);
+    eng.relayout();
+    return sent;
+  }, mode);
+  assert.ok(accepted, 'live anchor must accept ' + mode + ' pulse');
+  const peak = await waitForImpact(true);
+  if (shotDir) await page.screenshot({ path: path.join(shotDir, shot) });
+  const retired = await waitForImpact(false);
+  console.log(shot, 'worker impacts', before, peak, retired);
 }
 
 (async () => {
@@ -38,7 +76,7 @@ async function countNonTransparentPixels(frame) {
     // 1. Dark mode (default) — full live motion, in-place anchor pulse, hover-revealed
     // hold-to-mute pill, shell<->frame Settings sync
     const darkCtx = await browser.newContext({ viewport: { width: 1700, height: 900 }, colorScheme: 'dark', reducedMotion: 'no-preference' });
-    darkCtx.setDefaultTimeout(10000);
+    applyDefaultTimeouts(darkCtx);
     const page = await darkCtx.newPage();
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
@@ -63,48 +101,28 @@ async function countNonTransparentPixels(frame) {
     assert.equal(await page.locator('#gmenu [data-extra-motion="off"]').getAttribute('aria-pressed'), 'false');
     assert.equal(await frame.locator('#grid').getAttribute('data-layout'), 'auto');
 
-    // Wait animation ticks so live tool sway paints onto the swap-stable canvas
-    await page.waitForTimeout(280);
-    const activePixels = await countNonTransparentPixels(frame);
-    assert.ok(activePixels > 40, `expected visible canvas paint during live tool sway, got ${activePixels} pixels`);
+    await page.locator('#gmenu [data-theme-set="dark"][aria-pressed="true"]').waitFor();
+    await waitForWorkerPaint(frame, 'dark');
     if (shotDir) {
       await page.screenshot({ path: path.join(shotDir, 'dark-settings-and-sway.png') });
     }
     await closeSettings();
 
-    // Trigger OK anchor pulse and hover .activity to reveal inline mute button
-    await frame.evaluate(() => {
-      const eng = window.WsConvMotion && window.WsConvMotion.getInstance();
-      if (!eng) throw new Error('WsConvMotion instance missing');
-      eng.pulseAnchor('ok');
-      eng.relayout();
-    });
+    // Reveal the mute button before starting each short-lived ring.
+    const muteSel = '#r-convlive .clive .activity [data-motion-mute]';
     await frame.hover('#r-convlive .clive .activity');
-    await page.waitForTimeout(320);
-    const muteOpacity = await frame.locator('#r-convlive .clive .activity [data-motion-mute]').evaluate(el => parseFloat(getComputedStyle(el).opacity));
-    assert.ok(muteOpacity > 0.85, `hovering .activity must reveal mute button, opacity=${muteOpacity}`);
-    if (shotDir) {
-      await page.screenshot({ path: path.join(shotDir, 'dark-ok-pulse-and-hover-mute.png') });
-    }
-
-    // Trigger FAIL anchor pulse
-    await frame.evaluate(() => {
-      const eng = window.WsConvMotion.getInstance();
-      eng.pulseAnchor('fail');
-      eng.relayout();
-    });
-    await page.waitForTimeout(140);
-    if (shotDir) {
-      await page.screenshot({ path: path.join(shotDir, 'dark-fail-pulse.png') });
-    }
-    await page.waitForTimeout(520);
-    assert.equal(await frame.evaluate(() => window.WsConvMotion.getInstance().getState().impacts), 0, 'anchor ring retires within its short lifetime');
+    await frame.waitForFunction(selector => {
+      const el = document.querySelector(selector);
+      return el && parseFloat(getComputedStyle(el).opacity) > 0.85;
+    }, muteSel);
+    await checkPulse(frame, 'ok', page, 'dark-ok-pulse-and-hover-mute.png');
+    await checkPulse(frame, 'fail', page, 'dark-fail-pulse.png');
 
     // Single short click on the inline pill must NOT mute (1s hold-gated)
     await frame.hover('#r-convlive .clive .activity');
-    const muteSel = '#r-convlive .clive .activity [data-motion-mute]';
     await frame.click(muteSel);
-    await page.waitForTimeout(150);
+    // The delegated pointer release clears the hold state synchronously.
+    await frame.locator(muteSel + ':not([data-hold-state])').waitFor();
     const afterClick = await frame.evaluate(() => ({
       st: window.WsConvMotion.getInstance().getState(),
       ls: localStorage.getItem('ws.dashboard.extraMotion')
@@ -117,7 +135,7 @@ async function countNonTransparentPixels(frame) {
     // hides canvas, syncs shell Settings + localStorage
     await frame.hover(muteSel);
     await page.mouse.down();
-    await page.waitForTimeout(400);
+    await frame.locator(muteSel + '[data-hold-state="holding"]').waitFor();
     const midHold = await frame.evaluate(() => {
       const el = document.querySelector('#r-convlive .clive .activity [data-motion-mute]');
       const before = getComputedStyle(el, '::before');
@@ -132,14 +150,10 @@ async function countNonTransparentPixels(frame) {
     assert.ok(midHold.opacity > 0.85, `pill must stay visible mid-hold, opacity=${midHold.opacity}`);
     assert.equal(midHold.anim, 'd-hold-bar', 'hold bar keyframes must run on ::before');
     assert.equal(midHold.dur, '1s', 'hold bar duration must match the 1000ms hold');
-    await page.waitForTimeout(750);
-    const armed = await frame.evaluate(() => {
-      const el = document.querySelector('#r-convlive .clive .activity [data-motion-mute]');
-      return el.getAttribute('data-hold-state');
-    });
-    assert.equal(armed, 'ready', '1s hold arms ready state before release');
+    await frame.locator(muteSel + '[data-hold-state="ready"]').waitFor();
     await page.mouse.up();
-    await page.waitForTimeout(120);
+    await frame.waitForFunction(() => !window.WsConvMotion.getInstance().getState().rafActive);
+    await page.locator('#gmenu [data-extra-motion="off"][aria-pressed="true"]').waitFor({ state: 'attached' });
     const afterMuteFrame = await frame.evaluate(() => ({
       st: window.WsConvMotion.getInstance().getState(),
       ls: localStorage.getItem('ws.dashboard.extraMotion'),
@@ -161,38 +175,30 @@ async function countNonTransparentPixels(frame) {
     // Re-enable from shell Settings popover -> resumes frame motion
     await openSettings();
     await page.click('#gmenu [data-extra-motion="on"]');
-    await page.waitForTimeout(200);
+    await waitForWorkerPaint(frame, 'dark');
     const afterReenable = await frame.evaluate(() => window.WsConvMotion.getInstance().getState());
     assert.equal(afterReenable.rafActive, true, 're-enabling via shell Settings resumes rAF');
     assert.equal(afterReenable.canvasHidden, false, 're-enabling via shell Settings unhides canvas');
 
     // 2. Light mode visual check
     await page.click('#gmenu [data-theme-set="light"]');
-    await page.waitForTimeout(160);
-    await frame.evaluate(() => {
-      const eng = window.WsConvMotion.getInstance();
-      eng.pulseAnchor('ok');
-      eng.relayout();
-    });
-    assert.ok(await frame.evaluate(() => window.WsConvMotion.getInstance().getState().impacts) >= 1, 'pulseAnchor emits a ring on the light theme');
-    await page.waitForTimeout(120);
-    const lightPixels = await countNonTransparentPixels(frame);
-    assert.ok(lightPixels > 40, `expected visible canvas paint on light theme, got ${lightPixels} pixels`);
-    if (shotDir) {
-      await page.screenshot({ path: path.join(shotDir, 'light-settings-and-motion.png') });
-    }
+    await page.locator('html[data-theme="light"]').waitFor();
+    await frame.locator('html[data-theme="light"]').waitFor();
+    await checkPulse(frame, 'ok', page, 'light-settings-and-motion.png');
+    // Wait through a full worker pulse after the theme change before sampling sway.
+    await waitForWorkerPaint(frame, 'light');
     assert.deepEqual(errors, [], `unexpected page errors in dark/light run: ${errors.join('; ')}`);
     await darkCtx.close();
 
     // 3. prefers-reduced-motion: reduce — strict 0 rAF + static semantic dot fallback
     const redCtx = await browser.newContext({ viewport: { width: 1320, height: 860 }, colorScheme: 'dark', reducedMotion: 'reduce' });
-    redCtx.setDefaultTimeout(10000);
+    applyDefaultTimeouts(redCtx);
     const rpage = await redCtx.newPage();
     const rErrors = [];
     rpage.on('pageerror', e => rErrors.push(e.message));
     await rpage.goto(base + '/s/livesession', { waitUntil: 'domcontentloaded' });
     const rframe = await waitSessionFrame(rpage);
-    await rpage.waitForTimeout(150);
+    await rframe.locator('#r-convlive .clive .activity[data-motion-fallback="1"]').waitFor();
     const redState = await rframe.evaluate(() => ({
       st: window.WsConvMotion.getInstance().getState(),
       fallback: document.querySelector('#r-convlive .clive .activity').getAttribute('data-motion-fallback')
@@ -208,11 +214,45 @@ async function countNonTransparentPixels(frame) {
     await redCtx.close();
 
     // 4. Optional mockup.html reference screenshot for visual diffing
-    if (shotDir && mockupPath && fs.existsSync(mockupPath)) {
+    if (shotDir) {
+      assert.ok(mockupPath && fs.existsSync(mockupPath), `mockup reference file missing: ${mockupPath}`);
       const mCtx = await browser.newContext({ viewport: { width: 1320, height: 860 }, colorScheme: 'dark', reducedMotion: 'no-preference' });
+      applyDefaultTimeouts(mCtx);
       const mPage = await mCtx.newPage();
-      await mPage.goto('file://' + mockupPath, { waitUntil: 'domcontentloaded' });
-      await mPage.waitForTimeout(450);
+      const mErrors = [];
+      mPage.on('pageerror', e => mErrors.push(e.message));
+      await mPage.goto(pathToFileURL(mockupPath).href, { waitUntil: 'domcontentloaded' });
+      assert.deepEqual(mErrors, [], `unexpected page errors on mockup load: ${mErrors.join('; ')}`);
+      await mPage.locator('#wbv10-root .wbv10-settings-card').waitFor();
+      const refPaint = await mPage.waitForFunction(async () => {
+        await document.fonts.ready;
+        const settings = document.querySelector('#wbv10-root .wbv10-settings-card');
+        const motionOn = document.querySelector('#wbv10-motion-on');
+        const rafText = document.querySelector('#wbv10-raf-text');
+        const stageTag = document.querySelector('#wbv10-stage-tag');
+        if (!settings || !motionOn?.classList.contains('is-active') || motionOn.getAttribute('aria-checked') !== 'true' || !rafText?.textContent?.trim() || !stageTag?.textContent?.trim()) {
+          return false;
+        }
+        const sRect = settings.getBoundingClientRect();
+        if (sRect.width <= 0 || sRect.height <= 0) return false;
+        const c = document.querySelector('#wbv10-canvas');
+        if (!c || !c.clientWidth || !c.clientHeight || !c.width || !c.height) return false;
+        // Read presented pixels via a separate scratch canvas to avoid touching target canvas context state.
+        const scratch = document.createElement('canvas');
+        scratch.width = c.width;
+        scratch.height = c.height;
+        const ctx = scratch.getContext('2d');
+        if (!ctx) return false;
+        ctx.drawImage(c, 0, 0);
+        const data = ctx.getImageData(0, 0, scratch.width, scratch.height).data;
+        let n = 0;
+        for (let i = 3; i < data.length; i += 4) {
+          if (data[i] > 12) n++;
+        }
+        return n > 40 && n;
+      });
+      console.log('mockup reference paint pixels', await refPaint.jsonValue());
+      assert.deepEqual(mErrors, [], `unexpected page errors in mockup reference run: ${mErrors.join('; ')}`);
       await mPage.screenshot({ path: path.join(shotDir, 'mockup-reference.png') });
       await mCtx.close();
     }

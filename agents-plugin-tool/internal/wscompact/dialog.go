@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/kang-sw/devenv/internal/wsmailbox"
 )
 
 const (
@@ -47,7 +49,7 @@ var (
 	// elements (case-insensitively) so untrusted conversation, summary, or file
 	// payloads cannot terminate an enclosing framing block. Domain tags such as
 	// <wb:*> or <skill> are intentionally excluded.
-	framingCloseTagRE = regexp.MustCompile(`(?i)</\s*(tool-catalog|ws-restore|session-state|work-target|direct-children|recent-mail|held-mail|compaction-checkpoint|prior-compaction-output|omitted-range|hint|session|task|lead-summary|worker-summary|children|exec-jobs|rereads|file|failed-tools|failed-tool|transcript|dialog|message|tool-calls|tool-call|tool-fold|mail|wake|command)\s*>`)
+	framingCloseTagRE = regexp.MustCompile(`(?i)</\s*(tool-catalog|ws-restore|session-state|work-target|direct-children|recent-mail|held-mail|compaction-checkpoint|prior-compaction-output|omitted-range|fold-window|hint|session|task|lead-summary|worker-summary|children|exec-jobs|rereads|file|failed-tools|failed-tool|transcript|dialog|message|tool-calls|tool-call|tool-fold|mail|wake|command)\s*>`)
 )
 
 // EscapeXMLAttr escapes text for safe inclusion inside a double-quoted XML
@@ -613,7 +615,7 @@ func pairMailWakes(items []DialogItem) {
 		if peer == "" {
 			continue
 		}
-		body = trimMailRelation(body)
+		body = wsmailbox.TrimRelationLine(body)
 		headerBytes := len(wake.Text) - len(body)
 		bodyBytes := 0
 		if wake.Truncated {
@@ -622,7 +624,7 @@ func pairMailWakes(items []DialogItem) {
 			}
 			bodyBytes = wake.bodyBytes - headerBytes
 		} else {
-			body = stripMailAmbient(body)
+			body = wsmailbox.StripMailAmbient(body)
 			bodyBytes = len(body)
 		}
 		match, count := -1, 0
@@ -656,15 +658,6 @@ func pairMailWakes(items []DialogItem) {
 			items[j].pairedReceipt = items[j].Text == ""
 		}
 	}
-}
-
-func trimMailRelation(body string) string {
-	for _, relation := range []string{"parent", "child", "peer", "remote", "remote-owner", "remote-room"} {
-		if rest, ok := strings.CutPrefix(body, "[relation: "+relation+"]\n"); ok {
-			return rest
-		}
-	}
-	return body
 }
 
 // mailBodyTitle mirrors mailboxHistoryTitle and its sender-note rules without

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -149,6 +151,128 @@ func assertResearchCleaned(t *testing.T, starts ...researchTestStart) {
 				t.Fatalf("research directory retained: %s: %v", dir, err)
 			}
 		}
+	}
+}
+
+// An admission failure can finish the job before a process ever starts.
+func runClaudeResearchSlot(t *testing.T, f *researchTestFixture, req WebResearchRequest, slot, dir string, wantErr error) {
+	t.Helper()
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	result := startResearchTestCall(f, ctx, nil, req)
+	var reply researchTestReply
+	select {
+	case start := <-f.backend.starts:
+		if wantErr != nil {
+			t.Fatal("research launched despite failed preflight")
+		}
+		if start.spec.AccountSlotID != slot || start.spec.AccountConfigDir != dir {
+			t.Fatalf("research launched on %q in %q, want %q in %q", start.spec.AccountSlotID, start.spec.AccountConfigDir, slot, dir)
+		}
+		if slot == wscred.DefaultAccountSlotID && envValue(start.spec.Env, "CLAUDE_CODE_OAUTH_TOKEN") != "environment-only" {
+			t.Fatal("default research launch lost environment authentication")
+		}
+		start.proc.reply(researchAnswer)
+		reply = receiveResearch(t, "research result", result)
+	case reply = <-result:
+		if wantErr == nil {
+			t.Fatalf("research ended without starting Claude: %+v", reply)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if !errors.Is(reply.err, wantErr) || reply.result.Harness != BackendClaude {
+		t.Fatalf("research harness=%q error=%v, want Claude with %v", reply.result.Harness, reply.err, wantErr)
+	}
+}
+
+func TestWebResearchClaudeOwnerSlot(t *testing.T) {
+	t.Cleanup(wscred.SetClaudeKeychainForTest(nil))
+	reg, named := compactionSlotRegistry(t, BackendClaude)
+	f := newResearchTestFixture(t, func(o *Options) {
+		useStrictClaudeBackend(o)
+		o.AccountSlots, o.SlotAuthPreflight = reg, nil
+		o.environ = func() []string { return []string{"CLAUDE_CODE_OAUTH_TOKEN=environment-only"} }
+	})
+	if err := reg.SetActive(BackendClaude, "slot-next"); err != nil {
+		t.Fatal(err)
+	}
+	other, _ := f.h.agentRunning(f.h.leadCaller(), AgentSpawnRequest{Prompt: "named", Tier: "claude.small", Authority: "read-only"})
+	if f.h.record(other).AccountSlotID != "slot-next" || f.h.record(f.owner).AccountSlotID != "" {
+		t.Fatal("expected distinct named and default owners")
+	}
+	// Internal jobs belong to req.Owner even when the caller and the active
+	// slot both point to another account with unusable credentials.
+	writeExpiredClaudeAuth(t, named)
+	req := f.req
+	req.Caller = f.h.holderOf(other)
+	runClaudeResearchSlot(t, f, req, wscred.DefaultAccountSlotID, "", nil)
+	setTierRouting(t, f.h.config.Config, `{"nodes":{"playbook-web-research":{"small":"claude.small"}}}`)
+	runClaudeResearchSlot(t, f, req, wscred.DefaultAccountSlotID, "", nil)
+
+	writeTestClaudeAuth(t, named, "restored")
+	if err := reg.SetActive(BackendClaude, wscred.DefaultAccountSlotID); err != nil {
+		t.Fatal(err)
+	}
+	req = f.req
+	req.Owner = other
+	runClaudeResearchSlot(t, f, req, "slot-next", named, nil)
+}
+
+func TestWebResearchClaudeActiveSlotAtLaunch(t *testing.T) {
+	for _, scenario := range []string{"pinned default", "pinned named", "launch denied"} {
+		t.Run(scenario, func(t *testing.T) {
+			reg, named := compactionSlotRegistry(t, BackendClaude)
+			slot, dir, next := "slot-next", named, wscred.DefaultAccountSlotID
+			if scenario == "pinned default" {
+				slot, dir, next = wscred.DefaultAccountSlotID, "", "slot-next"
+			}
+			var checks atomic.Int32
+			f := newResearchTestFixture(t, func(o *Options) {
+				useStrictClaudeBackend(o)
+				o.AccountSlots = reg
+				o.environ = func() []string { return []string{"CLAUDE_CODE_OAUTH_TOKEN=environment-only"} }
+				wantHome := dir
+				if slot == wscred.DefaultAccountSlotID {
+					wantHome = filepath.Join(o.ExplicitHome, ".claude")
+				}
+				o.SlotAuthPreflight = func(harness, home string) error {
+					if harness != BackendClaude || home != wantHome {
+						return errors.New("checked the wrong research account")
+					}
+					switch checks.Add(1) {
+					case 1:
+						// Change the active account between readiness and launch.
+						return reg.SetActive(BackendClaude, next)
+					case 2:
+						if scenario == "launch denied" {
+							return os.ErrPermission
+						}
+						if scenario == "pinned named" {
+							// A lookup after admission would lose the directory.
+							return reg.RemoveSlot(BackendClaude, slot)
+						}
+					}
+					return nil
+				}
+			})
+			// A Werk owner has no Claude slot to inherit.
+			owner, _ := f.h.agentRunning(f.h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "werk.small", Authority: "read-only"})
+			if err := reg.SetActive(BackendClaude, slot); err != nil {
+				t.Fatal(err)
+			}
+			setTierRouting(t, f.h.config.Config, `{"nodes":{"playbook-web-research":{"small":"claude.small"}}}`)
+			req := f.req
+			req.Owner = owner
+			var wantErr error
+			if scenario == "launch denied" {
+				wantErr = os.ErrPermission
+			}
+			runClaudeResearchSlot(t, f, req, slot, dir, wantErr)
+			if n := checks.Load(); n != 2 {
+				t.Fatalf("preflight calls = %d, want readiness and launch", n)
+			}
+		})
 	}
 }
 

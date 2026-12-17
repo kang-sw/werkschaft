@@ -264,6 +264,21 @@ class SeedPackageTest(unittest.TestCase):
         self.assertTrue((Path(env["WS_RSRC_ROOT"]).parent / "bin" / "ws-mcp-launcher.py").is_file())
         self.assertTrue(Path(env["WS_SKILLS_ROOT"]).is_dir())
 
+    def test_daemon_start_suppresses_standalone_splash_without_leaking_env(self):
+        marker = "WS_MCP_DAEMON_NO_SPLASH"
+        with mock.patch.dict(dev.os.environ, {}, clear=False):
+            dev.os.environ.pop(marker, None)
+            with mock.patch.object(dev.subprocess, "run", return_value=mock.Mock(returncode=0, stdout='{"outcome":"started"}', stderr="")) as run:
+                dev.run_daemon_start(self.launcher, self.built, 123)
+            self.assertNotIn(marker, dev.os.environ)
+        self.assertEqual(run.call_args.kwargs["env"][marker], "1")
+
+        with mock.patch.dict(dev.os.environ, {marker: "0"}, clear=False):
+            with mock.patch.object(dev.subprocess, "run", return_value=mock.Mock(returncode=0, stdout='{"outcome":"started"}', stderr="")) as run:
+                dev.run_daemon_start(self.launcher, self.built, 123)
+            self.assertEqual(dev.os.environ[marker], "0")
+        self.assertEqual(run.call_args.kwargs["env"][marker], "1")
+
     def test_no_marker_untouched(self):
         result = dev.seed_package(self.launcher, self.plugin, self.built)
         self.assertEqual(result, "not local-devenv")
@@ -1442,6 +1457,32 @@ class PerfTest(unittest.TestCase):
         self.assertEqual(self.now, 40)
         self.assertEqual(dev.perf_history()[-1]['duration_s'], 20)
         self.assertTrue(dev.perf_history()[-1]['partial'])
+
+    def test_watch_daemon_prints_progress_before_sleeping(self):
+        expected = {'pid': 1}
+        self.launcher.daemon_health.return_value = expected
+        events = []
+
+        def fake_print(*args, **kwargs):
+            events.append(('print', ' '.join(str(a) for a in args), kwargs.get('flush', False)))
+
+        def fake_sleep(seconds):
+            events.append(('sleep', seconds))
+            self.now += seconds
+
+        with mock.patch('builtins.print', side_effect=fake_print), mock.patch.object(dev.time, 'sleep', side_effect=fake_sleep):
+            self.assertEqual(dev.watch_daemon(self.launcher, 123, expected, 10), expected)
+        self.assertGreaterEqual(len(events), 2)
+        self.assertEqual(events[0][0], 'print')
+        self.assertIn('watching daemon health for 10s', events[0][1])
+        self.assertIn('--health-window 0', events[0][1])
+        self.assertTrue(events[0][2])
+        self.assertEqual(events[1][0], 'sleep')
+
+        events.clear()
+        with mock.patch('builtins.print', side_effect=fake_print), mock.patch.object(dev.time, 'sleep', side_effect=fake_sleep):
+            self.assertEqual(dev.watch_daemon(self.launcher, 123, expected, 0), expected)
+        self.assertFalse(any(kind == 'print' for kind, *_ in events))
 
     def test_http_transport_and_errors(self):
         conn = mock.Mock()

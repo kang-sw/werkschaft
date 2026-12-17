@@ -16,7 +16,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wsclaudeimport"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
-	"github.com/kang-sw/devenv/internal/wspiruntime"
 )
 
 const (
@@ -192,15 +191,7 @@ func TestImportHandoffDeliveryAgy(t *testing.T) {
 
 func TestImportHandoffDeliveryPiRPC(t *testing.T) {
 	t.Parallel()
-	sharedMgr := wspiruntime.NewManager(wspiruntime.Options{CacheRoot: t.TempDir()})
-	h := newLeadHarness(t)
-	h.opts.PiRuntime = sharedMgr
-	piReg := BuiltinBackendRegistrations()[BackendPiRPC]
-	piReg.Backend = PiRPCBackend{Runtime: sharedMgr, Command: fakeHarness("pi")}
-	h.opts.Backends[BackendPiRPC] = piReg
-	h.opts.WSMCP = func(root string) (MCPCommand, error) {
-		return MCPCommand{Command: "ws-mcp", Env: map[string]string{"WS_MCP_PROJECT_ROOT": root}}, nil
-	}
+	h, _ := newPiRPCFixture(t, nil)
 	h.holders.onInput = func(id string, data []byte, _ bool) {
 		for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
 			if line == "" {
@@ -217,7 +208,7 @@ func TestImportHandoffDeliveryPiRPC(t *testing.T) {
 			case "get_state":
 				h.holders.out(id, jsonLine(map[string]any{
 					"id": req.ID, "type": "response", "command": "get_state", "success": true,
-					"data": map[string]any{"sessionId": "pi-import-1", "isStreaming": false, "isCompacting": false},
+					"data": map[string]any{"sessionId": "pi-import-1", "isStreaming": false, "isCompacting": false, "wsManagedCompaction": true, "autoCompactionEnabled": false},
 				}))
 			case "get_available_models":
 				h.holders.out(id, jsonLine(map[string]any{
@@ -241,7 +232,7 @@ func TestImportHandoffDeliveryPiRPC(t *testing.T) {
 			}
 		}
 	}
-	h.startAt("http://127.0.0.1:1")
+	h.start()
 
 	st := h.lead(BackendPiRPC, LeadOptions{})
 	sessionDir := wsdashboard.SessionDir(h.dir, st.ID)

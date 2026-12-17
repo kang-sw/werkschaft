@@ -14,9 +14,10 @@ import (
 )
 
 func TestDoInnerAuditParentMatchesOuterProviderIdentity(t *testing.T) {
+	t.Parallel()
 	for _, correlated := range []bool{false, true} {
 		t.Run(map[bool]string{false: "unavailable", true: "provider-id"}[correlated], func(t *testing.T) {
-			s, key := doTestServer(t)
+			s, key := newParallelDoTestServer(t)
 			var events []wsaudit.Envelope
 			s.auditSink = wsaudit.SinkFunc(func(_ context.Context, ev wsaudit.Envelope) error { events = append(events, ev); return nil })
 			// Werk sends this provider call id through CallCorrelated and emits the
@@ -78,6 +79,7 @@ func TestDoInnerAuditParentMatchesOuterProviderIdentity(t *testing.T) {
 }
 
 func TestDoParentIDImmediateRing(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		raw  string
@@ -91,7 +93,7 @@ func TestDoParentIDImmediateRing(t *testing.T) {
 	for _, tc := range cases {
 		raw := tc.raw
 		t.Run(tc.name, func(t *testing.T) {
-			s, key := doTestServer(t)
+			s, key := newParallelDoTestServer(t)
 			// Disable background snapshot effects in this ring identity fixture.
 			ls := &liveSession{dir: t.TempDir(), state: wslive.NewState(key), slot: &fakeHostedSlot{}, quiescing: true}
 			ls.admitted, ls.admittedAt = true, time.Now()

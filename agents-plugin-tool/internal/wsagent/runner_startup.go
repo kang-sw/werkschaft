@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsaudit"
@@ -101,6 +102,8 @@ func NewRunner(opts Options) *Runner {
 		panic(fmt.Sprintf("runner instance nonce: %v", err))
 	}
 	r := &Runner{instance: hex.EncodeToString(nonce[:]), opts: opts, versions: loadHarnessVersions(opts.Dir, opts.Log), convs: map[string]*conv{}, closed: map[string]Record{}, quit: make(chan struct{}), scanned: make(chan struct{}), rejoined: make(chan struct{}), startupLoaded: make(chan struct{}), notify: func(string, string) {}}
+	r.childMailScope = childAdmissionScope(opts.Dir)
+	r.startCtx, r.cancelStart = context.WithCancel(context.Background())
 	r.escalations = NewRootEscalationBroker(opts.EscalationClock, DefaultRootEscalationTimeout, r.escalationsChanged, r.escalationNotice)
 	r.awake = newKeepAwake(opts)
 	if opts.Holders != nil {
@@ -125,8 +128,8 @@ func (r *Runner) Start(notify func(replyID, project string)) {
 	r.startWithServing(notify, nil)
 }
 
-// StartForPublication waits for held-session recovery before the daemon
-// publishes its endpoint. Deferred processless kicks run once it accepts requests.
+// StartForPublication waits for non-shard recovery before publication.
+// Shard recovery can continue while the daemon accepts requests.
 func (r *Runner) StartForPublication(notify func(replyID, project string), serving <-chan struct{}) {
 	r.startWithServing(notify, serving)
 	rejoinPhase := wsstate.BeginStartupPhase()
@@ -165,7 +168,7 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 	if notify != nil {
 		r.notify = notify
 	}
-	private := r.openDurableAgentRecords()
+	private, recordsComplete := r.openDurableAgentRecords()
 	recordsPhase := wsstate.BeginStartupPhase()
 	var all, open []Record
 	if r.meta != nil {
@@ -190,23 +193,28 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 				ar := r.metaSnap.Records[id]
 				rec, err := decodeRecord("sqlite agent record", id, ar.JSON)
 				if err != nil {
+					recordsComplete = false
 					fmt.Fprintf(r.opts.Log, "agent: skip %s: %v\n", id, err)
 					continue
 				}
 				if r.durableProcess(rec.Backend) {
+					recordsComplete = false // missing authoritative private row
 					rec = durableHistoryProjection(rec)
 				}
 				all = append(all, rec)
 			}
 		}
 	} else {
-		entries, _ := wsstate.ReadDir(filepath.Join(r.opts.Dir, "sessions"))
+		entries, err := wsstate.ReadDir(filepath.Join(r.opts.Dir, "sessions"))
+		recordsComplete = recordsComplete && err == nil
+		loadedPrivate := 0
 		for _, e := range entries {
 			if !e.IsDir() || !wsdashboard.ValidReplyID(e.Name()) {
 				continue
 			}
 			dir := wsdashboard.SessionDir(r.opts.Dir, e.Name())
 			if rec, ok := private[e.Name()]; ok {
+				loadedPrivate++
 				r.restoreDurableProjection(dir, rec)
 				all = append(all, rec)
 				continue
@@ -214,18 +222,29 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 			rec, err := readRecord(dir)
 			if err != nil {
 				if !errors.Is(err, os.ErrNotExist) {
+					recordsComplete = false
 					fmt.Fprintf(r.opts.Log, "agent: skip %s: %v\n", e.Name(), err)
 				}
 				continue
 			}
 			// The history projection is never an input to the durable scheduler.
 			if r.durableProcess(rec.Backend) {
+				recordsComplete = false // missing authoritative private row
 				rec = durableHistoryProjection(rec)
 			}
 			all = append(all, rec)
 		}
+		recordsComplete = recordsComplete && loadedPrivate == len(private)
 	}
 	recordsPhase.Count("decoded", int64(len(all)))
+	// Only the persisted, pre-replay inventory can prove a witness orphaned.
+	// Neither legacy drain nor a worker may admit mail during this comparison.
+	if recordsComplete {
+		r.reconcileChildAdmissions(all, private != nil)
+	}
+	// Fold wsmeta Move tombstones onto the decoded records and settle any
+	// Move a crash interrupted, before any record is loaded or started.
+	all = r.reconcileSessionMigrationsAtStart(all)
 	// Startup record decoding has consumed all metadata from
 	// metaSnap; release it so the full snapshot can be collected.
 	r.metaSnap = nil
@@ -272,7 +291,15 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 			}
 		}
 	}
-	open = r.expireBeforeServing(open, dead)
+	var drainedParents []string
+	open, drainedParents = r.drainLegacyChildMail(all, open, dead)
+	protected := make(map[string]bool, len(drainedParents))
+	for _, id := range drainedParents {
+		protected[id] = true
+	}
+	// Keep dead children in the expiry tree until it has protected their
+	// ancestors. Their exit notices need an open parent after registration.
+	open = r.expireBeforeServingProtected(open, dead, protected)
 	orphans := r.orphansAtStart(open)
 	startup := make([]*conv, 0, len(open))
 	type startupTarget struct {
@@ -280,7 +307,16 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 		binding resolvedAgentBinding
 	}
 	toStart := make([]startupTarget, 0, len(open))
+	var deadNotices []func()
+	heldNotices := make(map[string]func())
 	cold := r.coldParkable(open, dead, orphans)
+	// Publish immutable lineage before loadParked can unpark an early record
+	// or any toStart loop can classify mail from a later startup child.
+	r.mu.Lock()
+	for _, rec := range open {
+		r.indexChildLocked(rec)
+	}
+	r.mu.Unlock()
 	for _, rec := range open {
 		binding := bindings[rec.ReplyID]
 		refusal := dead[rec.ReplyID]
@@ -294,7 +330,13 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 		// A cross-harness worker must finish the existing rejoin and
 		// retirement path, including settlement of a cut-off turn.
 		if refusal != nil && r.admitWorkerRecord(rec) == nil {
-			r.closeDeadAtStart(rec, refusal, binding)
+			if send := r.closeDeadAtStart(rec, refusal, binding); send != nil && dead[rec.Parent.ReplyID] == nil {
+				if rec.HolderID == "" {
+					deadNotices = append(deadNotices, send)
+				} else {
+					heldNotices[rec.ReplyID] = send
+				}
+			}
 			continue
 		}
 		if refusal == nil && orphans[rec.ReplyID] && r.closeAtStart(rec) {
@@ -318,6 +360,11 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 		recordsPhase.Count("resident", 1)
 	}
 	recordsPhase.Log(r.opts.Log, "agents", "startWithServing_records")
+	// Parent loops and their mailbox watches now exist, regardless of record
+	// order. Queue mail before the heartbeat may expire a waiting parent.
+	for _, send := range deadNotices {
+		send()
+	}
 	close(startupLoaded)
 	for _, c := range startup {
 		c.do(func() {
@@ -327,7 +374,6 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 			}
 			if r.durableProcess(c.rec.Backend) {
 				c.kick()
-				c.releaseHeld()
 				return
 			}
 			// Re-run only startup work whose earlier signal may have been
@@ -337,7 +383,7 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 			c.mu.Lock()
 			heldExec := c.heldExec
 			c.mu.Unlock()
-			if c.proc != nil || len(c.rec.Queued) > 0 || len(c.rec.Mail) > 0 || len(c.rec.Reports) > 0 || heldExec > 0 {
+			if c.routerRecovery || c.proc != nil || len(c.rec.Queued) > 0 || len(c.rec.Mail) > 0 || len(c.rec.Reports) > 0 || heldExec > 0 {
 				c.kick()
 			}
 		})
@@ -346,17 +392,14 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 	// All records are loaded now, including children sorted after their lead.
 	for _, c := range startup {
 		c.do(func() {
-			// Release a persisted HeldTurn whose background work ended
-			// with the previous daemon (open children still hold it).
-			if c.rec.Parent != nil && c.rec.HolderID == "" && !r.durableProcess(c.rec.Backend) {
-				c.releaseHeld()
+			if c.refreshHolding() {
+				c.watched()
 			}
 			c.spawnDirty = true
 			c.live.writeSnapshot()
 		})
 	}
-	// A child loaded before its parent found no parent to report to.
-	r.deliverPending()
+	r.flushDrainedLegacyParents(drainedParents)
 	r.startParkSweeper()
 	r.startSupervisor()
 	if r.opts.Holders == nil {
@@ -369,12 +412,99 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 	go func() {
 		defer r.wg.Done()
 		scanPhase := wsstate.BeginStartupPhase()
-		r.opts.Holders.Scan()
+		host, split := r.opts.Holders.(startupHolderHost)
+		var shardsDone <-chan struct{}
+		if split {
+			shardsDone = host.ScanForRunnerStartup()
+		} else {
+			r.opts.Holders.Scan()
+		}
 		scanPhase.Log(r.opts.Log, "agents", "Holders.Scan")
 		r.markScanned()
-		stillRecovering := r.holdersScanned(retiredPiHolders)
+		var stillRecovering map[string]bool
+		if shardsDone == nil {
+			stillRecovering = r.holdersScanned(retiredPiHolders)
+		} else {
+			stillRecovering = r.reconcileHolders(retiredPiHolders, host.ListForStartup(false), nonShardStartup)
+		}
+		r.sendHeldNotices(heldNotices)
 		r.finishMCPRejoinWithActive(stillRecovering)
+
+		// Stay in the joined startup goroutine. A partial pass can restore
+		// attached workers, but cannot settle absent children. Retry only
+		// shard discovery, with backoff for inaccessible generations.
+		for delay := time.Second; shardsDone != nil; delay = min(delay*2, 30*time.Second) {
+			select {
+			case <-r.quit:
+				return
+			case <-shardsDone:
+			}
+			inventory := host.ListForStartup(true)
+			r.reconcileHolders(retiredPiHolders, inventory, shardStartup)
+			r.sendHeldNotices(heldNotices)
+			if !inventory.Incomplete {
+				return
+			}
+			retry, stop := r.opts.Timer(delay)
+			select {
+			case <-r.quit:
+				stop()
+				return
+			case <-retry:
+				stop()
+			}
+			shardsDone = host.ScanShardsForStartup()
+		}
 	}()
+}
+
+// The Hub can partition startup by holder namespace. Keep the single
+// Scan/List contract for legacy managers without independent discovery.
+type startupHolderHost interface {
+	ScanForRunnerStartup() <-chan struct{}
+	ScanShardsForStartup() <-chan struct{}
+	ListForStartup(shards bool) wsholder.Listing
+}
+
+type startupScope uint8
+
+const (
+	allStartup startupScope = iota
+	nonShardStartup
+	shardStartup
+)
+
+func (scope startupScope) covers(id string) bool {
+	return scope == allStartup || (scope == shardStartup) == strings.HasPrefix(id, "gs-")
+}
+
+// Keep exit retries and absence checks in the holder's own namespace.
+// In particular, a Core retirement must not wait on a shard acknowledgement.
+func holderInventory(host HolderHost, id string) wsholder.Listing {
+	if split, ok := host.(startupHolderHost); ok {
+		return split.ListForStartup(shardStartup.covers(id))
+	}
+	return host.List()
+}
+
+// Publication only waits for the non-shard scan. A shard can still be
+// missing from the index during its first pass and subsequent retries.
+func (r *Runner) holderScanDone(id string) bool {
+	return r.scanDone() && (!shardStartup.covers(id) || !holderInventory(r.opts.Holders, id).Incomplete)
+}
+
+// Failed stops and writes leave the binding pending. Each completed
+// namespace can release its notices once, independently of the other.
+func (r *Runner) sendHeldNotices(notices map[string]func()) {
+	for id, send := range notices {
+		r.mu.Lock()
+		binding, pending := r.deadBindings[id]
+		r.mu.Unlock()
+		if !pending || binding.closurePersisted {
+			delete(notices, id)
+			send()
+		}
+	}
 }
 
 func (r *Runner) startupReady() bool {
@@ -459,7 +589,11 @@ func (r *Runner) kickAfterServing() {
 // expireBeforeServing applies the purge guard before any open record starts
 // a loop. A descendant that could not be retired still protects its ancestors.
 func (r *Runner) expireBeforeServing(open []Record, dead map[string]*admissionRefusal) []Record {
-	expired := r.expiredAtStart(open, dead)
+	return r.expireBeforeServingProtected(open, dead, nil)
+}
+
+func (r *Runner) expireBeforeServingProtected(open []Record, dead map[string]*admissionRefusal, protected map[string]bool) []Record {
+	expired := r.expiredAtStartProtected(open, dead, protected)
 	if len(expired) == 0 {
 		return open
 	}
@@ -515,24 +649,34 @@ func (r *Runner) loadClosed(rec Record) {
 // closeAtStart closes open record rec at Start, with no loop started, and
 // reports whether it did.
 func (r *Runner) closeAtStart(rec Record) bool {
+	if !r.persistClosedAtStart(&rec) {
+		return false
+	}
+	r.loadClosed(rec)
+	return true
+}
+
+// persistClosedAtStart stamps open record rec closed and writes its record
+// and registration, with no loop started and without listing it (loadClosed).
+// It reports whether the record write succeeded; rec is stamped either way.
+func (r *Runner) persistClosedAtStart(rec *Record) bool {
 	now := r.opts.Now()
 	// An orphan's cut-off turn ends here, as close ends a running one.
-	stampClosed(&rec, now)
+	stampClosed(rec, now)
 	if !rec.Lead && (rec.HolderID == "" || r.opts.Holders == nil) {
 		if r.opts.Holders == nil {
 			rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0
 		}
-		r.discardChildNativeSession(&rec, now)
+		r.discardChildNativeSession(rec, now)
 	}
-	if err := r.persistAgentRecord(wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID), rec); err != nil {
+	if err := r.persistAgentRecord(wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID), *rec); err != nil {
 		fmt.Fprintf(r.opts.Log, "agent %s: record write: %v\n", rec.ReplyID, err)
 		return false
 	}
-	if err := wsdashboard.WriteRegistration(r.opts.Dir, registration(rec, now)); err != nil {
+	if err := wsdashboard.WriteRegistration(r.opts.Dir, registration(*rec, now)); err != nil {
 		fmt.Fprintf(r.opts.Log, "agent %s: registration write: %v\n", rec.ReplyID, err)
 	}
 	r.notify(rec.ReplyID, rec.Root)
-	r.loadClosed(rec)
 	return true
 }
 
@@ -541,12 +685,29 @@ func (r *Runner) closeAtStart(rec Record) bool {
 // closed or gone, so no report of it reaches one, or that descends from
 // one. A finished child is not closed: it sleeps (agent_tools.go).
 func (r *Runner) orphansAtStart(open []Record) map[string]bool {
-	isOpen := map[string]bool{}
-	for _, rec := range open {
-		isOpen[rec.ReplyID] = true
+	byID := make(map[string]*Record, len(open))
+	for i := range open {
+		byID[open[i].ReplyID] = &open[i]
 	}
 	done := map[string]bool{}
-	stays := func(id string) bool { return isOpen[id] && !done[id] }
+	// Unlike ordinary ParentLead workers, a private executor can lose
+	// authority while both conversations still exist (a crash just after
+	// the binding CAS). Never rejoin that predecessor. An external lead
+	// has no runner row and is authenticated by the host on dispatch.
+	for _, rec := range open {
+		if !rec.isBoardSidecar() {
+			continue
+		}
+		id := rec.Parent.ReplyID
+		if lead := byID[id]; lead != nil {
+			if !lead.topLevelInteractiveLead() || !rec.BoardSidecarFor(lead.WSKey, lead.BoardSidecarKey) {
+				done[rec.ReplyID] = true
+			}
+		} else if _, known := r.memoryRecordOf(id); known {
+			done[rec.ReplyID] = true
+		}
+	}
+	stays := func(id string) bool { return byID[id] != nil && !done[id] }
 	for changed := true; changed; {
 		changed = false
 		for _, rec := range open {
@@ -578,12 +739,15 @@ func (r *Runner) markScanned() {
 // record.
 // Retained name check: retained holder descriptors (TestRetiredPiRealHolderSurvivesStartup).
 func (r *Runner) holdersScanned(retiredPiHolders map[string]bool) map[string]bool {
+	return r.reconcileHolders(retiredPiHolders, r.opts.Holders.List(), allStartup)
+}
+
+func (r *Runner) reconcileHolders(retiredPiHolders map[string]bool, inventory wsholder.Listing, scope startupScope) map[string]bool {
 	// Listed before the conversations are taken and asked: a conversation
 	// opened after the listing launched no holder in it, and a holder a
 	// start launched meanwhile is in its record by the time the
 	// conversation's loop answers.
-	deadHolders := r.deadHolderRecords()
-	inventory := r.opts.Holders.List()
+	deadHolders := slices.DeleteFunc(r.deadHolderRecords(), func(rec Record) bool { return !scope.covers(rec.HolderID) })
 	listed := inventory.Holders
 	r.mu.Lock()
 	convs := make([]*conv, 0, len(r.convs))
@@ -594,8 +758,25 @@ func (r *Runner) holdersScanned(retiredPiHolders map[string]bool) map[string]boo
 	owned := map[string]bool{}
 	stillRecovering := map[string]bool{}
 	for _, c := range convs {
+		if scope != allStartup {
+			rec := c.record()
+			if !scope.covers(rec.HolderID) {
+				if scope == nonShardStartup {
+					// Keep pending MCP recovery until the shard's own
+					// ownership check, even across endpoint publication.
+					stillRecovering[rec.ReplyID] = true
+				}
+				continue
+			}
+		}
 		c.do(func() {
 			c.checkReattach()
+			if scope == shardStartup && inventory.Incomplete {
+				if id := c.rec.HolderID; id != "" {
+					owned[id] = true
+				}
+				return
+			}
 			if c.hidden {
 				c.requestStop("")
 				if err := c.retireHolder(); err != nil {
@@ -653,12 +834,43 @@ func (r *Runner) holdersScanned(retiredPiHolders map[string]bool) map[string]boo
 		if (meta.Kind != holderKindLead && meta.Kind != holderKindAgentWorker) || owned[info.ID] || r.holders.isRejected(info.ID) {
 			continue
 		}
+		if scope == shardStartup {
+			// Publication can admit a new shard while discovery runs. Its
+			// reservation is visible before Spawn records the holder ID.
+			// Ask that conversation on its loop, after the launch settles.
+			r.mu.Lock()
+			owner := r.convs[meta.ReplyID]
+			r.mu.Unlock()
+			if owner != nil {
+				var claimed bool
+				owner.do(func() { claimed = owner.rec.HolderID == info.ID })
+				if claimed {
+					continue
+				}
+			}
+		}
+		// An unresolved Move withheld this record from admission. It
+		// still owns its holder until a healthy startup can reconcile it.
+		if r.migrationRecoveryPending(meta.ReplyID) {
+			continue
+		}
 		fmt.Fprintf(r.opts.Log, "agent: ending conversation holder %s of %s: no open conversation runs under it\n", info.ID, meta.ReplyID)
 		if err := r.opts.Holders.Stop(info.ID); err != nil && (!errors.Is(err, wsholder.ErrUnknownHolder) || errors.Is(err, wsholder.ErrUnknownHolderIncomplete)) {
 			fmt.Fprintf(r.opts.Log, "agent: stop holder %s: %v\n", info.ID, err)
 		} else if meta.Kind == holderKindAgentWorker {
 			stopped[info.ID] = true
 		}
+	}
+	// The native-session finalizer considers every closed child. Absence
+	// in this pass proves nothing about holders in the other namespace.
+	if scope != allStartup && !inventory.Incomplete {
+		r.mu.Lock()
+		for _, summary := range r.closedIndex {
+			if !scope.covers(summary.holderID) {
+				present[summary.holderID] = true
+			}
+		}
+		r.mu.Unlock()
 	}
 	r.finalizeOrphanChildHolders(stopped, present, deadHolders, !inventory.Incomplete)
 	return stillRecovering
@@ -669,10 +881,9 @@ func (meta holderSession) retiredPi() bool {
 	return meta.Kind == holderKindPiWorker || meta.Backend == BackendPi
 }
 
-// scanDone reports whether the holder manager's first scan of this daemon
-// returned. Before it the manager lists only the holders attached so far,
-// so a holder a record names that is missing from the listing may still
-// run: nothing may take it for gone, or start a second process beside it.
+// scanDone reports completion of the initial non-shard scan. Shard
+// absence additionally requires a complete shard listing. Until then,
+// a missing holder may still run and must not be replaced.
 func (r *Runner) scanDone() bool {
 	select {
 	case <-r.scanned:

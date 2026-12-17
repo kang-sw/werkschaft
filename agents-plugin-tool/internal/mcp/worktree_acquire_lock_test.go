@@ -71,6 +71,8 @@ func TestWorktreeInspectSkipsStatusBeforeEligibility(t *testing.T) {
 }
 
 func TestWorktreeAcquireScanReleasesRepoTransactionAndSerializesClaims(t *testing.T) {
+	t.Parallel()
+
 	root := profileWorktreeFixture(t)
 	pool := acquireTempDir(t)
 	candidate := filepath.Join(pool, "candidate")
@@ -109,7 +111,7 @@ func TestWorktreeAcquireScanReleasesRepoTransactionAndSerializesClaims(t *testin
 	defer joinFirst()
 	defer release()
 	wstestutil.WaitSignal(t, "candidate status scanning entered", entered)
-	lockCtx, lockCancel := context.WithDeadline(ctx, wstestutil.Deadline(t, 5*time.Second))
+	lockCtx, lockCancel := context.WithDeadline(ctx, wstestutil.WaitDeadline(t))
 	unlock, err := wsgit.LockGitTransactionWithMeta(lockCtx, wsgit.ExecRunner{}, root, wsgit.LockHolderMeta{Operation: "scan competitor"})
 	lockCancel()
 	if err != nil {
@@ -141,6 +143,8 @@ func TestWorktreeAcquireScanReleasesRepoTransactionAndSerializesClaims(t *testin
 }
 
 func TestWorktreeAcquireRechecksCandidateUnderTransaction(t *testing.T) {
+	t.Parallel()
+
 	root := profileWorktreeFixture(t)
 	pool := acquireTempDir(t)
 	candidate := filepath.Join(pool, "candidate")
@@ -163,6 +167,8 @@ func TestWorktreeAcquireRechecksCandidateUnderTransaction(t *testing.T) {
 }
 
 func TestWorktreeAcquireFreshRegistrationExcludesOrphanRemoval(t *testing.T) {
+	t.Parallel()
+
 	root := profileWorktreeFixture(t)
 	pool := acquireTempDir(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -247,6 +253,8 @@ func TestWorktreeAcquireFreshRegistrationExcludesOrphanRemoval(t *testing.T) {
 }
 
 func TestWorktreeAcquireCandidateLossExhaustionAllocatesFresh(t *testing.T) {
+	t.Parallel()
+
 	root := profileWorktreeFixture(t)
 	pool := acquireTempDir(t)
 	var candidates []string
@@ -304,6 +312,8 @@ func TestWorktreeAcquireCandidateLossExhaustionAllocatesFresh(t *testing.T) {
 }
 
 func TestWorktreeAcquirePublishedLeaseDiagnostic(t *testing.T) {
+	t.Parallel()
+
 	root := profileWorktreeFixture(t)
 	pool := acquireTempDir(t)
 	profile := builtinProfile(t, worktreeProfileFull)

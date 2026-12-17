@@ -3,27 +3,38 @@ package mcp
 import (
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/execjob"
+	"github.com/kang-sw/devenv/internal/pythonresolve"
 	"github.com/kang-sw/devenv/internal/wsagent"
-	"github.com/kang-sw/devenv/internal/wsext"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wsholdertest"
 	"github.com/kang-sw/devenv/internal/wslock"
 	"github.com/kang-sw/devenv/internal/wslockview"
+	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestExecLockedSchemaLiteralParameters(t *testing.T) {
+	t.Parallel()
+
 	var tool map[string]any
 	for _, candidate := range tools() {
 		if candidate["name"] == "exec.locked" {
@@ -40,7 +51,7 @@ func TestExecLockedSchemaLiteralParameters(t *testing.T) {
 			t.Fatalf("%s must be integer", field)
 		}
 	}
-	want := []string{"sync_mode", "mode", "session_key", "cmd", "exe", "args", "cwd", "env", "stdin", "stdin_open", "async", "max_bytes", "profile", "eta", "sync_dirs", "sync_excludes", "fetch_paths", "fetch_dest", "timeout_sec", "exclusive", "priority", "job_breakaway"}
+	want := []string{"sync_mode", "mode", "session_key", "cmd", "exe", "args", "cwd", "env", "stdin", "stdin_open", "async", "max_bytes", "profile", "eta", "reason", "sync_dirs", "sync_excludes", "fetch_paths", "fetch_dest", "timeout_sec", "exclusive", "priority", "job_breakaway"}
 	var got []string
 	for name := range props {
 		got = append(got, name)
@@ -49,6 +60,10 @@ func TestExecLockedSchemaLiteralParameters(t *testing.T) {
 	slices.Sort(got)
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("parameters=%v want=%v", got, want)
+	}
+	reasonProp, ok := props["reason"].(map[string]string)
+	if !ok || reasonProp["type"] != "string" || reasonProp["description"] != "Why this lock is needed; always pass." {
+		t.Fatalf("reason schema=%#v", props["reason"])
 	}
 	if required := schemaStringList(schema["required"]); !reflect.DeepEqual(required, []string{"session_key"}) {
 		t.Fatal(required)
@@ -63,6 +78,8 @@ func TestExecLockedSchemaLiteralParameters(t *testing.T) {
 }
 
 func TestExecLockedValidation(t *testing.T) {
+	t.Parallel()
+
 	cases := []struct {
 		name string
 		args map[string]any
@@ -90,6 +107,9 @@ func TestExecLockedValidation(t *testing.T) {
 		{"priority upper", map[string]any{"exe": "echo", "priority": "USER"}, "invalid priority"},
 		{"breakaway non-bool", map[string]any{"exe": "echo", "job_breakaway": "true"}, "job_breakaway must be a boolean"},
 		{"breakaway null", map[string]any{"exe": "echo", "job_breakaway": nil}, "job_breakaway must be a boolean"},
+		{"reason non-string", map[string]any{"exe": "echo", "reason": 42}, "reason must be a string"},
+		{"reason bool", map[string]any{"exe": "echo", "reason": true}, "reason must be a string"},
+		{"reason null", map[string]any{"exe": "echo", "reason": nil}, "reason must be a string"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -119,7 +139,7 @@ func newLockedMCPFixture(t *testing.T, binary string) *hostedExecFixture {
 	if testing.Short() {
 		t.Skip("real controller and holder")
 	}
-	python, _, err := wsext.ResolvePython(runtime.GOOS, os.Getenv, nil)
+	python, _, err := pythonresolve.ResolveWithDeadline(runtime.GOOS, os.Getenv, nil, wstestutil.WaitDeadline(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,6 +149,7 @@ func newLockedMCPFixture(t *testing.T, binary string) *hostedExecFixture {
 	root := t.TempDir()
 	mustWrite(t, root, "README.md", "locked fixture\n")
 	initGit(t, root)
+	isolateFSProviderEnv(t)
 	state := t.TempDir()
 	manager := wsholdertest.New(wsholder.Options{Dir: filepath.Join(state, "holders"), Python: python})
 	store, err := execjob.OpenHostedStore(filepath.Join(state, "jobs.db"))
@@ -204,9 +225,50 @@ func TestExecLockedReadOnlyPayloadPolicy(t *testing.T) {
 		t.Skip("real controller and holder")
 	}
 	binary := sharedExecLockedTestBin(t)
+	// Build before overriding HOME so the shared Go caches remain available.
+	sentinelHome := t.TempDir()
+	for _, key := range []string{"HOME", "USERPROFILE", "XDG_CACHE_HOME", "LOCALAPPDATA"} {
+		t.Setenv(key, sentinelHome)
+	}
+	t.Setenv("WS_CACHE_HOME", "")
+	sentinelDir, err := wsdashboard.Dir("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDir := filepath.Join(sentinelHome, ".cache", wsstate.DefaultCacheDirName, "dashboard")
+	if sentinelDir != wantDir {
+		t.Fatalf("sentinel discovery = %q, want %q", sentinelDir, wantDir)
+	}
+	var wakes atomic.Int64
+	sentinel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			wakes.Add(1)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(sentinel.Close)
+	ep := wsdashboard.Endpoint{Port: sentinel.Listener.Addr().(*net.TCPAddr).Port, Token: "sentinel"}
+	raw, err := json.Marshal(ep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(sentinelDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sentinelDir, "endpoint.json"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := wsdashboard.ReadEndpoint(sentinelDir); err != nil || got != ep {
+		t.Fatalf("sentinel endpoint = %+v, %v", got, err)
+	}
 	for _, harness := range []string{"codex", "claude"} {
 		t.Run(harness, func(t *testing.T) {
 			fx := newLockedMCPFixture(t, binary)
+			for _, name := range []string{"HOME", "USERPROFILE", "XDG_CACHE_HOME", "LOCALAPPDATA", "WS_CACHE_HOME"} {
+				if value := os.Getenv(name); value == "" || value == sentinelHome {
+					t.Fatalf("fixture did not isolate %s: %q", name, value)
+				}
+			}
 			env := execjob.OverlayEnv(os.Environ(), map[string]string{wsagent.EnvPermissionLevel: string(wsagent.PermissionReadOnly), "WS_LOCK_HOLD_CONTEXT": "broken"})
 			worker := NewServerWithOptions(ServerOptions{Root: fx.root, Version: "test", Env: env, Harness: harness, Conversation: "worker", ExecCutover: harness, Exec: func() *execjob.Hosted { return fx.hosted }})
 			key, _ := parseLoginResponse(t, callLogin(t, worker, 900011, fx.root, nil))
@@ -257,9 +319,17 @@ func TestExecLockedReadOnlyPayloadPolicy(t *testing.T) {
 			}
 		})
 	}
+	// Both synchronous allowed payloads returned exited: the controller has
+	// joined its wake sender before exit. Close joins any HTTP handlers too.
+	sentinel.Close()
+	if got := wakes.Load(); got != 0 {
+		t.Fatalf("isolated read-only payloads sent %d wakes to sentinel HOME daemon", got)
+	}
 }
 
 func TestExecLockedFormattingPreservesUnlockedBytes(t *testing.T) {
+	t.Parallel()
+
 	v := execjob.HostedView{HostedJobRow: execjob.HostedJobRow{ID: "exec_one-two-three", State: execjob.HostedRunning, Argv: []string{"echo", "payload"}, Cwd: "/work"}}
 	want := "exec_id: exec_one-two-three\nstatus: running\ncommand: echo payload\ncwd: /work\noutput_bytes: 0 (stdout 0, stderr 0)\nno output yet.\n"
 	if got := formatHostedView(v, execjob.Slice{}, ""); got != want {
@@ -295,6 +365,8 @@ func TestExecLockedTimeoutValidationBeforeCreation(t *testing.T) {
 }
 
 func TestExecLockedTimeoutSpec(t *testing.T) {
+	t.Parallel()
+
 	for _, value := range []any{-1, 604801, 1.5, "1", nil, true} {
 		if _, err := lockedLaunchSpec(map[string]any{"exe": "echo", "timeout_sec": value}); err == nil {
 			t.Fatalf("accepted invalid timeout %v", value)
@@ -313,6 +385,8 @@ func TestExecLockedTimeoutSpec(t *testing.T) {
 }
 
 func TestExecLockedEndedOutcomeFormatting(t *testing.T) {
+	t.Parallel()
+
 	v := execjob.HostedView{HostedJobRow: execjob.HostedJobRow{ID: "exec_test", State: execjob.HostedExited, EndedAt: 1}, LockState: "done",
 		FetchStatus: &wslock.FetchStatus{State: wslock.FetchPartial, Fetched: []string{"out/log"}, Missing: []string{"out/bin"}}}
 	v.LockDomain, v.LockLane, v.LockTimeoutSec, v.LockOutcome = "domain", "build", 7, wslock.OutcomeTimeout
@@ -388,6 +462,9 @@ func TestWave2aExecLockedValidationAndFormatting(t *testing.T) {
 }
 
 func TestExecLockedLegacyLaneTolerance(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping ws-mcp binary build in -short mode")
+	}
 	binary := sharedExecLockedTestBin(t)
 	fx := newLockedMCPFixture(t, binary)
 	for _, lane := range []any{"parallel", "lite", "../lane", nil, 17} {
@@ -413,6 +490,8 @@ func TestExecLockedLegacyLaneTolerance(t *testing.T) {
 }
 
 func TestExecLockedFetchErrorFormatting(t *testing.T) {
+	t.Parallel()
+
 	v := execjob.HostedView{HostedJobRow: execjob.HostedJobRow{EndedAt: 1, LockDomain: "domain", LockNotice: "stored notice", LockOutcome: wslock.OutcomeFail}, FetchStatus: &wslock.FetchStatus{State: wslock.FetchFailed, Error: "transport broke"}}
 	for _, failure := range []string{"transport broke", ""} {
 		v.FetchStatus.Error = failure
@@ -423,6 +502,392 @@ func TestExecLockedFetchErrorFormatting(t *testing.T) {
 			if failure != "" && !strings.Contains(out, "fetch_error: transport broke\nlock_notice: stored notice\n") {
 				t.Fatalf("line order: %s", out)
 			}
+		}
+	}
+}
+
+func TestExecLockedNormalizeReason(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"whitespace collapse", "  run\tunit\n\r tests  ", "run unit tests"},
+		{"control chars", "build\x00\x07\x1fapp", "build app"},
+		{"unicode Cf", "\ufeffzero\u200bwidth\u2060join", "zero width join"},
+		{"blank and Cf only", " \t\n\u200b\ufeff\x00 ", ""},
+		{"invalid utf8", "bad\xff\xfeutf8", "badutf8"},
+		{"512 byte multibyte boundary", strings.Repeat("a", 510) + "한글", strings.Repeat("a", 510)},
+		{"512 byte trailing space after rune trim", strings.Repeat("a", 509) + " 한", strings.Repeat("a", 509)},
+		{"all multibyte truncation", strings.Repeat("한", 200), strings.Repeat("한", 170)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := normalizeLockedReason(tc.in)
+			if got != tc.want {
+				t.Fatalf("normalizeLockedReason(%q) = %q (len %d), want %q (len %d)", tc.in, got, len(got), tc.want, len(tc.want))
+			}
+			if len(got) > 512 || !utf8.ValidString(got) {
+				t.Fatalf("invalid normalized result: len=%d valid=%v", len(got), utf8.ValidString(got))
+			}
+		})
+	}
+}
+
+func TestExecLockedReasonPrecheckAndFormatting(t *testing.T) {
+	s := &Server{}
+	for _, tc := range []struct {
+		name    string
+		args    map[string]any
+		wantErr bool
+	}{
+		{"with reason", map[string]any{"session_key": "owner", "cmd": "echo ok", "reason": "Run race suite"}, false},
+		{"without reason", map[string]any{"session_key": "owner", "cmd": "echo ok"}, false},
+		{"non-string reason", map[string]any{"session_key": "owner", "cmd": "echo ok", "reason": 123}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if !tc.wantErr {
+				if refusal, ok := s.precheckToolArguments("exec.locked", map[string]any{
+					"session_key": tc.args["session_key"],
+					"cmd":         tc.args["cmd"],
+				}); !ok {
+					t.Fatalf("precheck rejected base args: %s", refusal)
+				}
+				directArgs := map[string]any{}
+				for k, v := range tc.args {
+					directArgs[k] = v
+				}
+				if refusal, ok := s.precheckToolArguments("exec.locked", directArgs); !ok {
+					t.Fatalf("precheckToolArguments rejected valid args: %s", refusal)
+				}
+				if refusal := strictDoArguments("exec.locked", tc.args, true); refusal != "" {
+					t.Fatalf("strictDoArguments rejected valid args: %s", refusal)
+				}
+				return
+			}
+			if refusal := strictDoArguments("exec.locked", tc.args, true); !strings.Contains(refusal, "reason") {
+				t.Fatalf("strictDoArguments accepted invalid reason: %q", refusal)
+			}
+		})
+	}
+
+	// Launch-only empty-reason hint preserves lock_outcome/lock_notice and never
+	// leaks into non-launch views (exec.tail, exec.stop, exec.list) or unlocked jobs.
+	lockedEmpty := execjob.HostedView{
+		HostedJobRow: execjob.HostedJobRow{
+			ID: "exec_locked_empty", State: execjob.HostedExited, EndedAt: 1,
+			Argv: []string{"echo", "ok"}, Cwd: "/work",
+			LockDomain: "domain", LockLane: "default", LockOutcome: wslock.OutcomePass, LockNotice: "profile notice",
+		},
+		LockState: "done",
+	}
+	launchOut := formatHostedLaunchView(lockedEmpty, execjob.Slice{}, "")
+	wantOrder := "lock_outcome: pass\nlock_notice: profile notice\n" + lockedEmptyReasonHint
+	if !strings.Contains(launchOut, wantOrder) {
+		t.Fatalf("launch reply missing hint after lock metadata:\n%s", launchOut)
+	}
+	for label, nonLaunch := range map[string]string{
+		"formatHostedView":           formatHostedView(lockedEmpty, execjob.Slice{}, ""),
+		"formatHostedViewWithStatus": formatHostedViewWithStatus(lockedEmpty, execjob.Slice{}, stopPendingHeader, "stopping"),
+		"formatHostedSearch":         formatHostedSearch(lockedEmpty, execjob.SearchResult{}, "ok", 0),
+		"formatHostedList":           formatHostedList([]execjob.HostedView{lockedEmpty}, 0),
+	} {
+		if strings.Contains(nonLaunch, "hint: pass reason") {
+			t.Fatalf("%s leaked empty-reason hint:\n%s", label, nonLaunch)
+		}
+	}
+
+	lockedWithReason := lockedEmpty
+	lockedWithReason.CallReason = "Run unit tests"
+	if got := formatHostedLaunchView(lockedWithReason, execjob.Slice{}, ""); strings.Contains(got, "hint: pass reason") {
+		t.Fatalf("populated reason emitted hint:\n%s", got)
+	}
+
+	unlockedEmpty := execjob.HostedView{
+		HostedJobRow: execjob.HostedJobRow{ID: "exec_unlocked", State: execjob.HostedExited, EndedAt: 1, Argv: []string{"echo", "ok"}, Cwd: "/work"},
+	}
+	if got := formatHostedLaunchView(unlockedEmpty, execjob.Slice{}, ""); strings.Contains(got, "hint: pass reason") {
+		t.Fatalf("unlocked launch emitted hint:\n%s", got)
+	}
+}
+
+func TestExecLockedReasonEndToEndPrecedenceAndLaunchOnlyHint(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real controller and holder")
+	}
+	binary := sharedExecLockedTestBin(t)
+	fx := newLockedMCPFixture(t, binary)
+
+	findJob := func(execID string) execjob.HostedView {
+		t.Helper()
+		views, _ := fx.hosted.List("lead")
+		for _, v := range views {
+			if v.ID == execID {
+				return v
+			}
+		}
+		t.Fatalf("job %s not found in hosted list", execID)
+		return execjob.HostedView{}
+	}
+
+	// 1. Empty reason + empty toolSummary: hint on launch only, never on tail/stop/list.
+	out, bad := fx.call("exec.locked", map[string]any{"cmd": "echo empty-reason"})
+	if bad || !strings.Contains(out, "lock_outcome: pass\n") || !strings.Contains(out, lockedEmptyReasonHint) {
+		t.Fatalf("empty-reason launch = %v\n%s", bad, out)
+	}
+	emptyID := lineValue(t, execIDLine, out)
+	if got := findJob(emptyID).CallReason; got != "" {
+		t.Fatalf("empty-reason job CallReason = %q, want empty", got)
+	}
+	for name, args := range map[string]map[string]any{
+		"exec.tail":        {"exec_id": emptyID},
+		"exec.tail search": {"exec_id": emptyID, "pattern": "empty-reason"},
+		"exec.stop":        {"exec_id": emptyID},
+		"exec.list":        {},
+	} {
+		toolName := name
+		if toolName == "exec.tail search" {
+			toolName = "exec.tail"
+		}
+		reply, isErr := fx.call(toolName, args)
+		if isErr {
+			t.Fatalf("%s failed: %s", name, reply)
+		}
+		if strings.Contains(reply, "hint: pass reason") {
+			t.Fatalf("%s leaked empty-reason hint:\n%s", name, reply)
+		}
+	}
+
+	// Verify exec.stop on an active empty-reason locked job also omits the hint.
+	asyncOut, asyncBad := fx.call("exec.locked", map[string]any{"cmd": "read _", "async": true, "stdin_open": true})
+	if asyncBad || !strings.Contains(asyncOut, lockedEmptyReasonHint) {
+		t.Fatalf("async empty-reason launch = %v\n%s", asyncBad, asyncOut)
+	}
+	asyncID := lineValue(t, execIDLine, asyncOut)
+	stopOut, stopBad := fx.call("exec.stop", map[string]any{"exec_id": asyncID})
+	if stopBad || strings.Contains(stopOut, "hint: pass reason") {
+		t.Fatalf("exec.stop on running empty-reason job = %v\n%s", stopBad, stopOut)
+	}
+
+	// 2. Explicit reason beats toolSummary and suppresses the hint.
+	out, bad = fx.call("exec.locked", map[string]any{
+		"cmd":         "echo explicit",
+		"reason":      "  explicit\treason\u200bwin  ",
+		"toolSummary": "fallback summary",
+	})
+	if bad || strings.Contains(out, "hint: pass reason") {
+		t.Fatalf("explicit reason launch = %v\n%s", bad, out)
+	}
+	if got := findJob(lineValue(t, execIDLine, out)).CallReason; got != "explicit reason win" {
+		t.Fatalf("explicit reason CallReason = %q, want %q", got, "explicit reason win")
+	}
+
+	// 3. Blank/control-only reason falls back to normalized toolSummary.
+	out, bad = fx.call("exec.locked", map[string]any{
+		"cmd":         "echo blank-fallback",
+		"reason":      " \t\n\u200b ",
+		"toolSummary": "  summary\x00fallback\u200btext  ",
+	})
+	if bad || strings.Contains(out, "hint: pass reason") {
+		t.Fatalf("blank-reason fallback launch = %v\n%s", bad, out)
+	}
+	if got := findJob(lineValue(t, execIDLine, out)).CallReason; got != "summary fallback text" {
+		t.Fatalf("blank-reason fallback CallReason = %q, want %q", got, "summary fallback text")
+	}
+
+	// 4. Omitted reason falls back to normalized toolSummary.
+	out, bad = fx.call("exec.locked", map[string]any{
+		"cmd":         "echo omitted-fallback",
+		"toolSummary": "  omitted\tfallback  ",
+	})
+	if bad || strings.Contains(out, "hint: pass reason") {
+		t.Fatalf("omitted-reason fallback launch = %v\n%s", bad, out)
+	}
+	if got := findJob(lineValue(t, execIDLine, out)).CallReason; got != "omitted fallback" {
+		t.Fatalf("omitted-reason fallback CallReason = %q, want %q", got, "omitted fallback")
+	}
+
+	// 5. ws/do accepts explicit reason and omits hint; omitting reason still succeeds with hint.
+	doWithReason := runDo(t, fx.s, fx.key, `return ws.exec.locked({cmd: "echo via-do", reason: "Run via ws/do"});`)
+	var doText string
+	if err := json.Unmarshal([]byte(doResponseText(doWithReason)), &doText); err != nil {
+		t.Fatalf("decode ws/do with reason output: %v (%s)", err, doResponseText(doWithReason))
+	}
+	if responseIsError(doWithReason) || strings.Contains(doText, "hint: pass reason") || !strings.Contains(doText, "status: exited 0") {
+		t.Fatalf("ws/do with reason = %s", doText)
+	}
+	if got := findJob(lineValue(t, execIDLine, doText)).CallReason; got != "Run via ws/do" {
+		t.Fatalf("ws/do CallReason = %q, want %q", got, "Run via ws/do")
+	}
+
+	doNoReason := runDo(t, fx.s, fx.key, `return ws.exec.locked({cmd: "echo via-do-empty"});`)
+	var doEmptyText string
+	if err := json.Unmarshal([]byte(doResponseText(doNoReason)), &doEmptyText); err != nil {
+		t.Fatalf("decode ws/do without reason output: %v (%s)", err, doResponseText(doNoReason))
+	}
+	if responseIsError(doNoReason) || !strings.Contains(doEmptyText, lockedEmptyReasonHint) || !strings.Contains(doEmptyText, "status: exited 0") {
+		t.Fatalf("ws/do without reason = %s", doEmptyText)
+	}
+
+	// 6. Unlocked exec.shell with empty summary never emits the locked hint.
+	shellOut, shellBad := fx.call("exec.shell", map[string]any{"cmd": "echo unlocked"})
+	if shellBad || strings.Contains(shellOut, "hint: pass reason") {
+		t.Fatalf("unlocked exec.shell = %v\n%s", shellBad, shellOut)
+	}
+}
+
+func TestExecLockedPIDOutputSplitAndHints(t *testing.T) {
+	for _, tc := range []struct {
+		name, domain, state string
+		holder, payload     int
+		want                string
+	}{
+		{"admitted", "domain", "running", 111, 222, "holder_pid: 111\npayload_pid: 222\n"},
+		{"queued", "domain", "queued", 111, 0, "holder_pid: 111\n"},
+		{"both_zero", "domain", "queued", 0, 0, ""},
+		{"holder_zero", "domain", "running", 0, 222, "payload_pid: 222\n"},
+		{"shell", "", "", 333, 444, "pid: 333\n"},
+		{"run", "", "", 333, 0, "pid: 333\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := execjob.HostedView{HostedJobRow: execjob.HostedJobRow{
+				ID: "exec_pid", State: execjob.HostedRunning, Argv: []string{"echo", "ok"},
+				Cwd: "/work", PID: tc.holder, PayloadPID: tc.payload, LockDomain: tc.domain, LockNotice: "notice",
+			}, LockState: tc.state}
+			for _, reason := range []string{"", "test lock"} {
+				v.CallReason = reason
+				for label, out := range map[string]string{
+					"launch": formatHostedLaunchView(v, execjob.Slice{Below: true}, ""),
+					"tail":   formatHostedView(v, execjob.Slice{Below: true}, ""),
+					"search": formatHostedSearch(v, execjob.SearchResult{}, "ok", 0),
+					"stop":   formatHostedViewWithStatus(v, execjob.Slice{Below: true}, stopPendingHeader, "stopping"),
+					"list":   formatHostedList([]execjob.HostedView{v}, 0),
+				} {
+					want := tc.want
+					if label == "list" && tc.domain == "" {
+						want = ""
+					}
+					var pids strings.Builder
+					for _, line := range strings.Split(out, "\n") {
+						if strings.HasPrefix(line, "pid:") || strings.HasPrefix(line, "holder_pid:") || strings.HasPrefix(line, "payload_pid:") {
+							pids.WriteString(line + "\n")
+						}
+					}
+					if pids.String() != want {
+						t.Fatalf("%s PID lines = %q, want %q\n%s", label, pids.String(), want, out)
+					}
+					lockMeta := "lock_state: " + tc.state + "\n"
+					if tc.state == "queued" {
+						lockMeta += "queue_position: 0\n"
+					}
+					if tc.domain != "" && !strings.Contains(out, lockMeta+"lock_notice: notice\n") {
+						t.Fatalf("%s lock metadata:\n%s", label, out)
+					}
+					wantReason := label == "launch" && tc.domain != "" && reason == ""
+					if strings.Contains(out, lockedEmptyReasonHint) != wantReason {
+						t.Fatalf("%s reason hint:\n%s", label, out)
+					}
+					if wantReason && !strings.Contains(out, "lock_notice: notice\n"+lockedEmptyReasonHint) {
+						t.Fatalf("launch hint ordering:\n%s", out)
+					}
+					if label == "launch" || label == "tail" || label == "stop" {
+						if !strings.Contains(out, "Read retained output (head: exec.tail {exec_id: \"exec_pid\", from_byte: 0, bytes: 65536}).\n") {
+							t.Fatalf("%s retained output hint:\n%s", label, out)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestExecLockedPayloadPIDLocalLifecycle(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real controller and holder")
+	}
+	fx := newLockedMCPFixture(t, sharedExecLockedTestBin(t))
+	launch, bad := fx.call("exec.locked", map[string]any{"cmd": "echo payload-split-ready; read _", "async": true, "stdin_open": true})
+	if bad {
+		t.Fatal(launch)
+	}
+	id := lineValue(t, execIDLine, launch)
+	t.Cleanup(func() { fx.call("exec.stop", map[string]any{"exec_id": id}) })
+	plainPID := regexp.MustCompile("(?m)^pid:")
+	if strings.Contains(launch, "payload_pid:") || plainPID.MatchString(launch) {
+		t.Fatalf("native launch PID fields:\n%s", launch)
+	}
+	var live execjob.HostedView
+	wstestutil.Wait(t, "locked payload output proves admission", func() (bool, string) {
+		out, bad := fx.call("exec.tail", map[string]any{"exec_id": id})
+		if bad || !strings.Contains(out, "\npayload-split-ready\n") {
+			return false, out
+		}
+		views, _ := fx.hosted.List("lead")
+		for _, v := range views {
+			if v.ID == id {
+				live = v
+				return !v.Terminal() && v.PID > 0 && v.HolderID != "", out
+			}
+		}
+		return false, out
+	})
+	// The native fixture lacks PayloadPIDNotifier; inject only while its read is live.
+	fx.hosted.HolderEvent(live.HolderID, wsholder.Event{Event: "payload_pid", PayloadPID: 42424})
+	for _, tool := range []string{"exec.tail", "exec.list", "exec.stop"} {
+		args := map[string]any{}
+		if tool != "exec.list" {
+			args["exec_id"] = id
+		}
+		out, bad := fx.call(tool, args)
+		if bad || !strings.Contains(out, fmt.Sprintf("holder_pid: %d\npayload_pid: 42424\n", live.PID)) || plainPID.MatchString(out) {
+			t.Fatalf("%s PID fields (error=%v):\n%s", tool, bad, out)
+		}
+	}
+}
+
+func TestExclusiveWaitLaunchFormatting(t *testing.T) {
+	t.Parallel()
+	v := execjob.HostedView{
+		HostedJobRow: execjob.HostedJobRow{ID: "exec_wait", State: execjob.HostedRunning, LockDomain: "domain", LockExclusive: true, LockPriority: wslock.PriorityNormal},
+		Outcome:      execjob.OutcomeAsync, LockState: "queued",
+	}
+	out := formatHostedLaunchView(v, execjob.Slice{}, launchHeader(v))
+	if !strings.Contains(out, "exclusive_wait: non-exclusive active=unknown, non-exclusive queued=unknown, exclusive ahead=unknown.") || !strings.Contains(out, lockedEmptyReasonHint) {
+		t.Fatalf("early launch without observations or reason:\n%s", out)
+	}
+	active, queued := 0, 3
+	v.LockQueue = execjob.LockQueueCounts{NonExclusiveActive: &active, NonExclusiveQueued: &queued}
+	v.CallReason = "test workload"
+	out = formatHostedLaunchView(v, execjob.Slice{}, launchHeader(v))
+	if !strings.Contains(out, "exclusive_wait: non-exclusive active=0, non-exclusive queued=3, exclusive ahead=unknown.") || strings.Contains(out, lockedEmptyReasonHint) {
+		t.Fatalf("missing relative order:\n%s", out)
+	}
+	for label, text := range map[string]string{
+		"list":   formatHostedList([]execjob.HostedView{v}, 0),
+		"tail":   formatHostedView(v, execjob.Slice{}, ""),
+		"search": formatHostedSearch(v, execjob.SearchResult{}, "ok", 0),
+		"stop":   formatHostedViewWithStatus(v, execjob.Slice{}, stopPendingHeader, "stopping"),
+	} {
+		if !strings.Contains(text, "lock_state: queued") || strings.Contains(text, "exclusive_wait:") || strings.Contains(text, "ws/exec.stop") {
+			t.Errorf("%s reply:\n%s", label, text)
+		}
+	}
+	for name, change := range map[string]func(*execjob.HostedView){
+		"ordinary":                  func(v *execjob.HostedView) { v.LockExclusive = false },
+		"user":                      func(v *execjob.HostedView) { v.LockPriority = wslock.PriorityUser },
+		"unlocked":                  func(v *execjob.HostedView) { v.LockDomain = "" },
+		"payload":                   func(v *execjob.HostedView) { v.PayloadPID = 42 },
+		"syncing":                   func(v *execjob.HostedView) { v.LockState = "syncing" },
+		"running":                   func(v *execjob.HostedView) { v.LockState = "running" },
+		"fetching":                  func(v *execjob.HostedView) { v.LockState = "fetching" },
+		"done":                      func(v *execjob.HostedView) { v.LockState = "done" },
+		"stopped":                   func(v *execjob.HostedView) { v.LockState = "stopped" },
+		"terminal with stale queue": func(v *execjob.HostedView) { v.State = execjob.HostedExited; v.EndedAt = 1 },
+	} {
+		other := v
+		change(&other)
+		if text := formatHostedLaunchView(other, execjob.Slice{}, launchHeader(other)); strings.Contains(text, "exclusive_wait:") || strings.Contains(text, "ws/exec.stop") {
+			t.Errorf("%s received wait advice:\n%s", name, text)
 		}
 	}
 }

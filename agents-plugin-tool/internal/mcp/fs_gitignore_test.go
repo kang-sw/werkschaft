@@ -11,6 +11,8 @@ import (
 )
 
 func TestFSIgnorePatterns(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	for _, tc := range []struct {
 		rules, path string
@@ -52,6 +54,8 @@ func TestFSIgnorePatterns(t *testing.T) {
 }
 
 func TestFSPathGlobPatterns(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		pattern, path string
 		want          bool
@@ -75,6 +79,8 @@ func TestFSPathGlobPatterns(t *testing.T) {
 }
 
 func TestFSIgnoreRepoAndNestedScopes(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	mustWrite(t, root, ".git/info/exclude", "excluded.txt\n")
 	mustWrite(t, root, ".gitignore", "*.tmp\nblocked/\n!blocked/keep.txt\n/root-only.txt\n")
@@ -124,6 +130,8 @@ func TestFSIgnoreRepoAndNestedScopes(t *testing.T) {
 }
 
 func TestFSIgnoreWorktreeCommonExclude(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	common := t.TempDir()
 	mustWrite(t, common, "info/exclude", "secret.txt")
@@ -170,6 +178,8 @@ func TestFSIgnoreBoundedReads(t *testing.T) {
 }
 
 func TestFSPathPatternMaxDepth(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		pattern string
 		want    int

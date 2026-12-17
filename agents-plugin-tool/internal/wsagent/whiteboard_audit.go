@@ -57,7 +57,7 @@ func (r *Runner) DeliverWhiteboardAudit(replyID, text string) error {
 	if c := r.convKnown(replyID); c != nil {
 		delivered := false
 		c.do(func() {
-			if !c.closed {
+			if !c.closed && r.migrationAdmissionError(replyID) == nil {
 				c.takeSteer(text, 0)
 				delivered = true
 			}

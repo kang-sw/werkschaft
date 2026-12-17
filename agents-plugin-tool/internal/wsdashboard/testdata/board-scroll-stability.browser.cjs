@@ -66,6 +66,9 @@ function bootstrap() {
     var histories = function () { return q('.wb-history'); }, gaps = function () { return []; };
     var syncGapAttrs = function () {}, panelState = null, initialOps = null;
     var resume = function () {}, bandBoard = function () {};
+    // History residency is outside this board ownership fixture.
+    function trackRolling() {} function rollingSweep() {}
+    function queueRolling() {} function releasePending() {}
     var topicVisible = function () { return true; }, fillLater = function () {};
     var fill = function () {}, progressBatch = function () {}, arm = function () {};
     ${shipped(WSW, 'stream-navigation.js', 'init')}
@@ -104,6 +107,7 @@ function bootstrap() {
     ${shipped(WSD, 'cards-drag.js', 'autoScroll')}
     window.__board = {
       settle: function () { anchorSettle(null); },
+      historyBinding: function () { return { keeps: keeps, measureLive: history._wbMeasureLive }; },
       warm: function () {
         cleanups.splice(0).forEach(function (f) { f(); });
         resets.forEach(function (f) { f(); });
@@ -287,21 +291,28 @@ for (const viewport of [{width:390,height:844}, {width:1440,height:900}]) {
 test('mobile hidden cold boot reveals a measured owner before the first real wheel and warm swap',async()=>{
   const {browser,page}=await open(14,{width:390,height:844},true);
   try {
+    const binding=()=>page.evaluate(()=>window.__board.historyBinding());
+    const readyOwner=()=>page.evaluate(()=>window.WsBoardScroll.owns(document.getElementById('bcol'))&&window.WsBoardScroll.ready());
     assert.equal(await page.evaluate(()=>window.WsBoardScroll.state()),'IDLE');
+    // A hidden history defers its measurement to the rolling read. This
+    // ownership fixture leaves that read pending until the visible rebind.
+    assert.deepEqual(await binding(),{keeps:0,measureLive:true},'hidden boot defers history geometry');
     await page.evaluate(()=>{
       document.getElementById('grid').setAttribute('data-tab','board');
       document.getElementById('bcol').style.display='';
       window.WsBoardAnchor.reveal();
     });
     await frames(page,8);
-    assert.equal(await page.evaluate(()=>window.WsBoardScroll.ready()),true);
+    assert.equal(await readyOwner(),true,'revealed board owns the column before input');
     const box=await page.locator('#bcol').boundingBox();
     await page.mouse.move(box.x+box.width/2,box.y+box.height/2); await page.mouse.wheel(0,120);
     await page.waitForFunction(()=>window.WsBoardScroll.active());
     await page.waitForFunction(()=>window.WsBoardScroll.ready());
-    assert.equal(await page.evaluate(()=>window.WsBoardScroll.ready()),true);
-    assert.ok(await page.evaluate(()=>window.__board.warm())>=2);
+    assert.equal(await readyOwner(),true,'board retains ownership after the wheel');
+    assert.equal((await binding()).keeps,0,'no keep before the visible rebind');
+    assert.equal(await page.evaluate(()=>window.__board.warm()),1,'visible warm swap takes one keep');
     await page.waitForFunction(()=>window.WsBoardScroll.ready());
-    assert.equal(await page.evaluate(()=>window.WsBoardScroll.ready()),true);
+    assert.equal(await readyOwner(),true,'warm board owns the column');
+    assert.deepEqual(await binding(),{keeps:1,measureLive:false},'warm binding measured once');
   } finally {await browser.close();}
 });

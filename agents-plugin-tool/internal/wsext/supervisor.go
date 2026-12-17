@@ -584,6 +584,11 @@ func (s *Supervisor) BlobFetch(ctx context.Context, pluginID, extRef, purpose st
 	s.blobFetchMu.Lock()
 	flight, existing := s.blobFetches[key]
 	if !existing {
+		// A shared fetch outlives its waiters. Require a live first caller.
+		if err := ctx.Err(); err != nil {
+			s.blobFetchMu.Unlock()
+			return BlobFetchResult{}, err
+		}
 		flight = &blobFetchFlight{done: make(chan struct{})}
 		s.blobFetches[key] = flight
 		go func() {
@@ -1014,6 +1019,10 @@ func (r *pluginRunner) ensureRunningAtEpoch(ctx context.Context, expectedEpoch *
 			case <-ctx.Done():
 				return ctx.Err()
 			}
+		}
+		if err := ctx.Err(); err != nil {
+			r.mu.Unlock()
+			return err
 		}
 		r.cancelBackoffLocked()
 		r.starting = true

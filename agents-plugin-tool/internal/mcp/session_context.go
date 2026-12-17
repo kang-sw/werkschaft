@@ -7,8 +7,8 @@ import (
 )
 
 // sessionContext is an in-process projection, not a new stored or wire shape.
-// Authority and lineage come only from the key store. Display nesting and a
-// conversation's ParentRef never participate in selection.
+// Stored identities come only from the key store. A silent worker has only
+// its connection-local identity and never participates in adoption.
 type sessionContext struct {
 	key           string
 	scope         toolRole
@@ -153,6 +153,12 @@ func contextForEntry(key string, entry sessionEntry, found bool) sessionContext 
 // lookupSession adapts existing identity-only consumers to the shared resolver
 // without widening their reads or changing their refusal and error ordering.
 func (s *Server) lookupSession(key string) (sessionEntry, bool) {
+	if s.routerExplore {
+		if key != s.connectionSessionKey() {
+			return sessionEntry{}, false
+		}
+		return s.routerExploreSession()
+	}
 	resolved, _ := s.resolveSession(sessionAccess{mode: sessionAccessIdentity, key: key})
 	return resolved.entry(), resolved.found
 }

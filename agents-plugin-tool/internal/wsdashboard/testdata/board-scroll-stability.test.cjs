@@ -8,6 +8,7 @@ const vm = require('node:vm');
 const { readAssetSource } = require('./asset-source.cjs');
 
 const anchorSrc = [
+  'wb/layout-phase.js',
   'dashboard-board-virtual.js',
   'dashboard-board-gesture.js',
   'dashboard-board-free-canvas.js',
@@ -137,7 +138,8 @@ function world(count, viewH = 800) {
     setTimeout(fn, ms) { const id = nextTimer++; timers.set(id, { fn, ms }); return id; },
     clearTimeout(id) { timers.delete(id); },
     queueMicrotask(fn) { microtasks.push(fn); },
-    requestAnimationFrame(fn) { rafs.push(fn); return rafs.length; }, cancelAnimationFrame() {},
+    requestAnimationFrame(fn) { rafs.push(fn); return fn; },
+    cancelAnimationFrame(fn) { const i = rafs.indexOf(fn); if (i >= 0) rafs.splice(i, 1); },
     getComputedStyle: n => ({ overflowY: n.overflowY || 'visible', paddingTop: '0px' }),
     unmountFrames() {}, mountFrames() {}, mountFramesPaced() {}, readAnswers: () => ({}), writeAnswers() {}, frameHeights: () => ({}),
     setFrameHeights() {}, restoreOpen() {}, watchBoard() {}, bandBoard() {}, fmtTimes() {}, sweepOutImgs() {}, indexFrames() {},

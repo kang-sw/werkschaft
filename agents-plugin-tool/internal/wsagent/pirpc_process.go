@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -16,50 +17,109 @@ import (
 	"github.com/kang-sw/devenv/internal/wsharnessenv"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wspiruntime"
 )
 
 // pirpcRequestTimeout bounds Pi RPC control responses.
 var pirpcRequestTimeout = 30 * time.Second
 
-// pirpcEnv scrubs parent harness identities, disables telemetry and version
-// checks, binds PI_CODING_AGENT_DIR to the active account slot when supplied,
-// and injects the daemon's HTTP MCP URL and bearer token strictly via env
-// (never argv or disk). PI_OFFLINE is intentionally never set.
+// Drop inherited session identities case-insensitively on every platform.
+// A dedicated lead's explicit overrides are distinct from inherited values.
+// RuntimeStatus.Env applies the selected host's loader policy last.
 func pirpcEnv(spec StartSpec) []string {
-	set := map[string]string{
-		"PI_SKIP_VERSION_CHECK": "1",
-		"PI_TELEMETRY":          "0",
-	}
+	env := wsharnessenv.DropDurableForOS("windows", spec.Env)
 	if spec.Lead != nil {
 		for name, value := range spec.Lead.Env {
-			set[name] = value
+			key := strings.ToUpper(name)
+			switch key {
+			case "", "PI_CODING_AGENT_DIR", "PI_SKIP_VERSION_CHECK", "PI_TELEMETRY", "PI_OFFLINE",
+				"PI_PROVIDER", "PI_MODEL", "PI_REASONING_LEVEL":
+				continue
+			}
+			if strings.Contains(name, "=") || strings.HasPrefix(key, "PI_SESSION_") || strings.HasPrefix(key, "WS_PI_LOGIN") {
+				continue
+			}
+			env = append(env, name+"="+value)
 		}
+		env = wsharnessenv.DropForOS("windows", env)
 	}
-	keep := map[string]bool{}
-	if dir := strings.TrimSpace(spec.AccountConfigDir); dir != "" {
-		set["PI_CODING_AGENT_DIR"] = filepath.Clean(dir)
-	} else {
-		keep["PI_CODING_AGENT_DIR"] = true
+	home := spec.AccountConfigDir
+	if home == "" {
+		home = pirpcHomeFromEnv(spec.Env)
 	}
-	if spec.MCPSession != nil {
-		if spec.MCPSession.URL != "" {
-			set[EnvMCPSessionURL] = spec.MCPSession.URL
+	env = append(env, "PI_CODING_AGENT_DIR="+home, "PI_SKIP_VERSION_CHECK=1", "PI_TELEMETRY=0")
+	// Collapse duplicates before the holder converts env to an unordered map.
+	// Otherwise different effective overrides could hash to the same profile.
+	seen := make(map[string]bool, len(env))
+	out := make([]string, 0, len(env))
+	for i := len(env) - 1; i >= 0; i-- {
+		key, _, ok := strings.Cut(env[i], "=")
+		if runtime.GOOS == "windows" {
+			key = strings.ToUpper(key)
 		}
-		if spec.MCPSession.Token != "" {
-			set[EnvMCPSessionToken] = spec.MCPSession.Token
+		if !ok || key == "" || seen[key] {
+			continue
 		}
+		seen[key] = true
+		out = append(out, env[i])
 	}
-	drop := []string{"CLAUDE", "CODEX_", "PI_", "ORCA_", "WS_PI_"}
-	return harnessEnv(wsharnessenv.Drop(spec.Env), drop, keep, set)
+	return out
 }
 
 func pirpcHomeFromEnv(env []string) string {
-	for _, kv := range env {
-		if val, ok := strings.CutPrefix(kv, "PI_CODING_AGENT_DIR="); ok && strings.TrimSpace(val) != "" {
-			return filepath.Clean(strings.TrimSpace(val))
+	for i := len(env) - 1; i >= 0; i-- {
+		name, val, _ := strings.Cut(env[i], "=")
+		if name == pirpcOneShotEnvHome || runtime.GOOS == "windows" && strings.EqualFold(name, pirpcOneShotEnvHome) {
+			if home := strings.TrimSpace(val); home != "" {
+				return home
+			}
+			break
 		}
 	}
 	return normalizePiRPCHomeKey("")
+}
+
+func pirpcAbsoluteHome(home string) (string, error) {
+	if home == "" {
+		return "", errors.New("pi-rpc backend: cannot resolve the Pi account directory")
+	}
+	return filepath.Abs(home)
+}
+
+const pirpcMaxLine = 16 << 20
+
+var errPiRPCOpenWrite = errors.New("pi-rpc backend: could not send private session setup")
+
+func pirpcOpenLine(spec StartSpec, cwd string) ([]byte, error) {
+	return pirpcOpenLineWithMetadata(spec, cwd, nil)
+}
+
+// This line is delivered once on stdin, outside launch metadata, replay,
+// audit and request tracking. Inventory probes need no selected model.
+func pirpcOpenLineWithMetadata(spec StartSpec, cwd string, metadata *piModelMetadata) ([]byte, error) {
+	frame := map[string]any{
+		"type": "open", "cwd": cwd, "agentDir": spec.AccountConfigDir,
+		"args":                pirpcArgs(spec, "builtin:ws-bridge"),
+		"wsManagedCompaction": spec.wsManagedCompaction,
+	}
+	if metadata != nil {
+		if !validPiModelMetadata(metadata) || metadata.ID != openRouterModelID(spec.Provider, spec.Model) {
+			return nil, errors.New("pi-rpc backend: invalid launch model metadata")
+		}
+		frame["modelMetadata"] = metadata
+	}
+	if !spec.Ephemeral {
+		session := spec.MCPSession
+		if session == nil || session.URL == "" || session.Token == "" {
+			return nil, errors.New("pi-rpc backend: the daemon's authenticated HTTP MCP route is required")
+		}
+		frame["mcp"] = map[string]string{"url": session.URL, "token": session.Token}
+	}
+	raw, err := json.Marshal(frame)
+	if err != nil || len(raw) > pirpcMaxLine {
+		return nil, errors.New("pi-rpc backend: invalid or oversized session setup")
+	}
+	return append(raw, '\n'), nil
 }
 
 // pirpcNativeFSTools include the optional search tools, which --exclude-tools
@@ -86,7 +146,7 @@ func pirpcArgs(spec StartSpec, bridgePath string) []string {
 			args = append(args, "--exclude-tools", strings.Join(removed, ","))
 		}
 	}
-	if model := strings.TrimSpace(spec.Model); model != "" {
+	if model := piModelTarget(spec.Provider, spec.Model); model != "" {
 		args = append(args, "--model", model)
 	}
 	if effort := strings.TrimSpace(spec.Effort); effort != "" {
@@ -98,7 +158,7 @@ func pirpcArgs(spec StartSpec, bridgePath string) []string {
 	if sp := strings.TrimSpace(spec.SystemPrompt); sp != "" {
 		args = append(args, "--append-system-prompt", sp)
 	}
-	if spec.Ephemeral {
+	if spec.Ephemeral || spec.silentReport {
 		args = append(args, "--no-session")
 	} else {
 		if spec.Dir != "" {
@@ -128,9 +188,7 @@ func (b PiRPCBackend) resolvedAccountConfigDir(spec StartSpec) string {
 	return ""
 }
 
-// Start launches a managed Pi RPC process or reattaches to an existing holder.
-// When b.Command is unset and the managed runtime is missing, Start fails
-// closed without triggering any automatic download.
+// Start opens a bundled SDK session or reattaches to its existing pipe.
 func (b PiRPCBackend) Start(ctx context.Context, spec StartSpec) (Process, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -149,55 +207,52 @@ func (b PiRPCBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 		return nil, errors.New("pi-rpc backend: a hosted lead requires a session holder")
 	}
 	attach := spec.Holder != nil && spec.Holder.id != ""
-	if !attach && !spec.Ephemeral && spec.MCPSession == nil {
-		return nil, errors.New("pi-rpc backend: the daemon's HTTP MCP route is required; no session was started without ws tools")
+	if !spec.Ephemeral && !spec.silentReport && spec.DaemonVersion != "" && spec.Holder == nil {
+		return nil, errors.New("pi-rpc backend: a hosted worker requires a session holder")
 	}
 
-	// Validate only cold resumes; an existing holder already owns its session.
-	if !attach && !spec.Ephemeral && spec.SessionFile != "" {
-		if err := checkPiResumeFile(spec.SessionFile); err != nil {
+	// An existing holder owns its runtime, session file and authenticated
+	// connection. Rebuild only the filtered hello environment for recovery.
+	var metadata *piModelMetadata
+	var open []byte
+	var cmd *exec.Cmd
+	if attach {
+		cmd = &exec.Cmd{Path: BackendPiRPC, Env: (wspiruntime.RuntimeStatus{}).Env(pirpcEnv(spec))}
+	} else {
+		if !spec.Ephemeral && spec.SessionFile != "" {
+			if err := checkPiResumeFile(spec.SessionFile); err != nil {
+				return nil, err
+			}
+		}
+		cwd, err := filepath.Abs(spec.workDir())
+		if err != nil {
 			return nil, err
 		}
-	}
-	mgr := b.runtimeManager()
-	var (
-		command string
-		pre     []string
-		err     error
-	)
-	if b.Command != "" {
-		command, pre, err = harnessCommandFor(b.Command, "pi", spec.lookPath, spec.binaryResolver)
+		home := b.resolvedAccountConfigDir(spec)
+		if home == "" {
+			home = pirpcHomeFromEnv(spec.Env)
+		}
+		spec.AccountConfigDir, err = pirpcAbsoluteHome(home)
+		if err != nil {
+			return nil, err
+		}
+		metadata = b.modelMetadata(ctx, spec.AccountConfigDir, spec.Provider, spec.Model)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		open, err = pirpcOpenLineWithMetadata(spec, cwd, metadata)
+		if err != nil {
+			return nil, err
+		}
+		cmd, err = b.launchCommand(ctx, spec, cwd)
 		if err != nil {
 			return nil, fmt.Errorf("pi-rpc backend: %w", err)
 		}
-	} else {
-		st := mgr.Status()
-		if !st.Installed || st.BinaryPath == "" {
-			return nil, errors.New("pi-rpc backend: managed Pi runtime is not installed")
-		}
-		if _, statErr := os.Stat(st.BinaryPath); statErr != nil {
-			return nil, fmt.Errorf("pi-rpc backend: managed Pi runtime is not installed: %w", statErr)
-		}
-		command = st.BinaryPath
 	}
-
-	var bridgePath string
-	if !spec.Ephemeral {
-		bridgePath, err = mgr.BridgePath()
-		if err != nil {
-			return nil, fmt.Errorf("pi-rpc backend: extract bridge extension: %w", err)
-		}
-	}
-
-	spec.AccountConfigDir = b.resolvedAccountConfigDir(spec)
-	env := pirpcEnv(spec)
-	piHome := pirpcHomeFromEnv(env)
-	args := append(pre, pirpcArgs(spec, bridgePath)...)
-	cmd := exec.Command(command, args...)
-	cmd.Dir = spec.workDir()
-	cmd.Env = env
-
+	piHome := pirpcHomeFromEnv(cmd.Env)
 	mapper := newPiRPCMapper(spec.SessionID, piHome, spec.Lead == nil)
+	mapper.reattachedCut = spec.reattachedPiCut
+	mapper.startSelection(spec, metadata, attach)
 	if spec.MCPSession != nil {
 		mapper.sessionToken = spec.MCPSession.Token
 	}
@@ -222,6 +277,7 @@ func (b PiRPCBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 	p := &pirpcProcess{
 		streamProcess: stream,
 		m:             mapper,
+		backend:       b,
 		epoch:         newMCPToken(),
 		worker:        spec.Lead == nil,
 		piHome:        piHome,
@@ -240,6 +296,15 @@ func (b PiRPCBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 	}
 	if spec.Lead != nil && spec.Lead.Spawned != nil {
 		spec.Lead.Spawned(holder, pid)
+	}
+	// The host serializes get_state behind open and sends no open reply.
+	// Never surface a transport error that could quote the private line.
+	p.writeMu.Lock()
+	err = p.child.write(open)
+	p.writeMu.Unlock()
+	if err != nil {
+		_ = p.Close()
+		return nil, errPiRPCOpenWrite
 	}
 	if err := p.open(ctx, spec); err != nil {
 		_ = p.Close()
@@ -281,12 +346,16 @@ func (pirpcProtocol) requestLine(id string, request map[string]any) any {
 
 type pirpcProcess struct {
 	*streamProcess
-	m           *pirpcMapper
-	epoch       string
-	seq         atomic.Uint64
-	worker      bool
-	piHome      string
-	promptBytes int
+	m       *pirpcMapper
+	backend PiRPCBackend
+	policy  piCompactionPolicy
+	// The runner loop owns the settings to restore on an explicit rejection.
+	beforeSwitch *piPreviousSettings
+	epoch        string
+	seq          atomic.Uint64
+	worker       bool
+	piHome       string
+	promptBytes  int
 }
 
 func (p *pirpcProcess) injectedPromptBytes() int { return p.promptBytes }
@@ -298,11 +367,12 @@ var (
 
 func (p *pirpcProcess) processControls() processControls {
 	controls := processControls{
-		Process:  p,
-		steer:    p,
-		commands: p,
-		turns:    p,
-		reset:    p,
+		Process:      p,
+		steer:        p,
+		queuedSteers: p,
+		commands:     p,
+		turns:        p,
+		reset:        p,
 		// mode is intentionally nil: lead permission switches restart the
 		// process via LifecyclePolicy.RestartLeadOnPermissionChange.
 	}
@@ -331,11 +401,15 @@ func (p *pirpcProcess) callContext(ctx context.Context, kind string, req map[str
 }
 
 func (p *pirpcProcess) open(ctx context.Context, spec StartSpec) error {
-	if _, err := p.callContext(ctx, "getState", map[string]any{"type": "get_state"}); err != nil {
+	raw, err := p.callContext(ctx, "getState", map[string]any{"type": "get_state"})
+	if err != nil {
 		if (spec.SessionID != "" || spec.SessionFile != "") && (missingNativeSessionMessage(err.Error()) || missingNativeSessionMessage(p.stderr.String())) {
 			err = &missingNativeSessionError{cause: fmt.Errorf("%w: %s", err, strings.TrimSpace(p.stderr.String()))}
 		}
 		return fmt.Errorf("get_state: %w", err)
+	}
+	if err := p.policy.open(raw, spec.wsManagedCompaction); err != nil {
+		return err
 	}
 	if !spec.Ephemeral {
 		// Best-effort warm of model and thinking-level choices for this slot.
@@ -395,7 +469,21 @@ func (p *pirpcProcess) ClearSteered() error {
 }
 
 func (p *pirpcProcess) Interrupt() error {
-	_, err := p.call("abort", map[string]any{"type": "abort"})
+	// Pi may settle the turn before it answers abort. Register before writing,
+	// and roll back only this dispatch if the RPC fails across a turn change.
+	id := p.nextKindID("abort")
+	p.m.mu.Lock()
+	if p.m.abortIDs == nil {
+		p.m.abortIDs = make(map[string]struct{})
+	}
+	p.m.abortIDs[id] = struct{}{}
+	p.m.mu.Unlock()
+	_, err := p.requestBodyID(id, "abort", map[string]any{"type": "abort"}, pirpcRequestTimeout)
+	if err != nil {
+		p.m.mu.Lock()
+		delete(p.m.abortIDs, id)
+		p.m.mu.Unlock()
+	}
 	return err
 }
 
@@ -407,11 +495,31 @@ func (p *pirpcProcess) SetModel(model string) error {
 	if !ok {
 		return ErrUnsupported
 	}
-	_, err := p.call("setModel", map[string]any{
-		"type":     "set_model",
-		"provider": provider,
-		"modelId":  modelID,
-	})
+	if provider == "openrouter" && !validOpenRouterID(modelID) {
+		return errPiModelRejected
+	}
+	metadata := p.backend.modelMetadata(context.Background(), p.piHome, provider, modelID)
+	req := map[string]any{"type": "set_model", "provider": provider, "modelId": modelID}
+	if metadata != nil {
+		if !validPiModelMetadata(metadata) || metadata.ID != modelID {
+			return errors.New("pi-rpc backend: invalid selection metadata")
+		}
+		req["modelMetadata"] = metadata
+	}
+	// The reader must commit the acknowledged selection before the next
+	// message can be mapped. Never hold its lock during discovery or I/O.
+	id := p.nextKindID("setModel")
+	p.m.mu.Lock()
+	if p.m.pendingModel != nil {
+		p.m.mu.Unlock()
+		return errors.New("pi-rpc backend: model selection in progress")
+	}
+	p.m.pendingModel = &piModelRequest{id, provider, modelID, metadata}
+	p.m.mu.Unlock()
+	_, err := p.requestBodyID(id, "set_model", req, pirpcRequestTimeout)
+	p.m.mu.Lock()
+	p.m.pendingModel = nil
+	p.m.mu.Unlock()
 	return err
 }
 
@@ -465,43 +573,76 @@ func (p *pirpcProcess) TurnRunning() (bool, error) {
 // recoveryReply reads Pi's saved RPC messages only after get_state says idle.
 // The final message must be an assistant result, not an unfinished tool call.
 func (p *pirpcProcess) recoveryReply(startedAt int64) (string, string, []string, error) {
+	message, end, taken, err := p.recoveryTurn(startedAt)
+	return message, end.TurnError, taken, err
+}
+
+// Keep a native, diagnostic-free abort distinct from a successful reply.
+// Only the runner can validate a restored cut after the RPC returns.
+func (p *pirpcProcess) recoveryTurn(startedAt int64) (string, Event, []string, error) {
 	body, err := p.call("getMessages", map[string]any{"type": "get_messages"})
 	if err != nil {
-		return "", "", nil, err
+		return "", Event{}, nil, err
 	}
 	var data struct {
 		Messages []pirpcMessage `json:"messages"`
 	}
 	if err := json.Unmarshal(body, &data); err != nil {
-		return "", "", nil, err
+		return "", Event{}, nil, err
 	}
 	if len(data.Messages) == 0 {
-		return "", "", nil, fmt.Errorf("no saved final assistant message after a replay gap")
+		return "", Event{}, nil, fmt.Errorf("no saved final assistant message after a replay gap")
 	}
 	last := data.Messages[len(data.Messages)-1]
 	if startedAt == 0 || last.Timestamp < startedAt || last.Role != "assistant" ||
 		(last.StopReason != "stop" && last.StopReason != "error" && last.StopReason != "aborted") {
-		return "", "", nil, fmt.Errorf("saved messages do not identify a final assistant result after a replay gap")
+		return "", Event{}, nil, fmt.Errorf("saved messages do not identify a final assistant result after a replay gap")
 	}
 	var taken []string
+	var failure string
+	var supersededAt int64
 	for _, message := range data.Messages {
-		if message.Role == "user" && message.Timestamp >= startedAt {
+		if message.Timestamp < startedAt {
+			continue
+		}
+		switch message.Role {
+		case "user":
 			if text := extractPiRPCContentText(message.Content); text != "" {
 				taken = append(taken, text)
 			}
+			failure, supersededAt = "", message.Timestamp
+		case "assistant":
+			if message.successfulStep() {
+				failure, supersededAt = "", message.Timestamp
+				continue
+			}
+			diagnostic := strings.TrimSpace(message.ErrorMessage)
+			if failure == "" && diagnostic != "" && piAbortAttribution(diagnostic, false, true) == "" {
+				failure = diagnostic
+			}
 		}
 	}
-	turnErr := ""
-	switch last.StopReason {
-	case "error":
-		turnErr = strings.TrimSpace(last.ErrorMessage)
-		if turnErr == "" {
-			turnErr = "turn failed"
+	end := Event{TurnError: strings.TrimSpace(last.ErrorMessage)}
+	if end.TurnError == "" {
+		switch last.StopReason {
+		case "error":
+			end.TurnError = "turn failed"
+		case "aborted":
+			end.TurnReason = wslive.TurnAborted
 		}
-	case "aborted":
-		turnErr = strings.TrimSpace(last.ErrorMessage)
 	}
-	return extractPiRPCContentText(last.Content), turnErr, taken, nil
+	// An abort may be the last saved message even when the provider
+	// already failed. The ring may also end before agent_settled can
+	// transfer the mapper's pending diagnostic to the runner.
+	if end.TurnReason == wslive.TurnAborted || piAbortAttribution(end.TurnError, false, true) != "" {
+		if failure == "" {
+			failure = p.m.pendingCutFailure(startedAt, supersededAt)
+		}
+		if failure != "" {
+			end.TurnError, end.TurnReason = failure, ""
+		}
+	}
+	return extractPiRPCContentText(last.Content), end, taken, nil
 }
 
 // SessionStats queries Pi's `get_session_stats` RPC directly.

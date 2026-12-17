@@ -40,7 +40,7 @@ async function parseFrame(frame: unknown): Promise<{ events: AdapterEvent[]; clo
   adapter.connect();
   sockets[0]!.open();
   sockets[0]!.deliver(frame);
-  await new Promise<void>((resolve) => setTimeout(resolve, 10));
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
   const closed = sockets[0]!.closed;
   adapter.disconnect();
   return { events, closed };

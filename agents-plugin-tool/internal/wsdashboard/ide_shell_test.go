@@ -115,7 +115,7 @@ func TestIdeShellPhase2AssetsAndUnframedFallback(t *testing.T) {
 		`id="slot-bot-center"`,
 		`id="slot-bot-right"`,
 		`{{define "rfoot"}}`,
-		`{{region . "rail"}}{{template "rfoot"}}</aside>`,
+		`{{region . "rail"}}{{region . "rhseq"}}{{template "railhistory"}}{{template "rfoot"}}</aside>`,
 	} {
 		if !strings.Contains(tmpl, want) {
 			t.Errorf("dashboard.tmpl lacks Phase 2 markup %q", want)

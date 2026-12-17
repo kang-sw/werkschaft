@@ -62,8 +62,8 @@ func (s *Server) envelopeLegendSenders(envelopes []wsmailbox.Envelope, root stri
 // label field. The stored envelopes are not changed, and a senderless one
 // keeps its stored label as its handle.
 func (s *Server) labelEnvelopes(envelopes []wsmailbox.Envelope, root string) []wsmailbox.Envelope {
-	if envelopes == nil {
-		return nil
+	if len(envelopes) == 0 {
+		return []wsmailbox.Envelope{}
 	}
 	out := slices.Clone(envelopes)
 	for i, m := range out {

@@ -32,6 +32,26 @@
     return hb;
   }
 
+  const ICONS = {
+    grip: "M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01",
+    copy: "M6 6h7v7H6zM3.5 10V3.5H10",
+    paste: "M5.5 3.5h-2v10h9v-10h-2M6 2.5h4V5H6zM8 7.5v4M6 9.5l2 2 2-2",
+    remove: "M4.5 4.5l7 7M11.5 4.5l-7 7"
+  };
+  function iconBtn(cls, icon, title, handler) {
+    const node = btn(cls, "", handler, title), svg = G.svgEl("svg"), path = G.svgEl("path");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    svg.setAttribute("class", "bm-ico bm-ico-" + icon);
+    svg.setAttribute("aria-hidden", "true");
+    path.setAttribute("d", ICONS[icon]);
+    svg.append(path);
+    node.append(svg);
+    return node;
+  }
+
+  // buildSlotControls edits `slot` in place and reports each change through
+  // opts.onChange({ needsRebuild, slot, commit }). commit is false only while
+  // the user is still typing a model; a pick or a finished edit reports true.
   function buildSlotControls(slot, opts) {
     opts = opts || {};
     const cb = window.WsSettingsCombobox;
@@ -97,13 +117,14 @@
       }
     }) : null;
 
+    let unsubscribeChoices = null;
     if (cb && !readOnly) {
       cb.loadChoices().then(function () {
         if (harnessSel.isConnected) syncChoices(providerSel.value, effortSel.value);
       });
       if (typeof cb.subscribe === "function") {
         let seenConnected = false;
-        cb.subscribe(function () {
+        unsubscribeChoices = cb.subscribe(function () {
           if (harnessSel.isConnected) syncChoices(providerSel.value, effortSel.value);
         }, function () {
           if (harnessSel.isConnected) seenConnected = true;
@@ -112,13 +133,22 @@
       }
     }
 
-    function emitChange(needsRebuild) {
+    // dispose drops both global registrations (the choices subscription and the
+    // model combobox's refresh hook); the owner calls it when it replaces or
+    // closes these controls. Idempotent.
+    function dispose() {
+      if (typeof unsubscribeChoices === "function") unsubscribeChoices();
+      unsubscribeChoices = null;
+      if (modelCtl && typeof modelCtl.dispose === "function") modelCtl.dispose();
+    }
+
+    function emitChange(needsRebuild, commit) {
       if (typeof opts.onChange === "function") {
-        opts.onChange({ needsRebuild: Boolean(needsRebuild), slot: slot });
+        opts.onChange({ needsRebuild: Boolean(needsRebuild), slot: slot, commit: commit !== false });
       }
     }
 
-    function syncFromModelInput() {
+    function syncFromModelInput(commit) {
       const typed = modelInput.value.trim();
       if (harnessSel.value === "werk" && cb) {
         const picked = cb.modelSelection(typed, providerSel.value);
@@ -131,11 +161,11 @@
         syncChoices("", effortSel.value);
       }
       slot.effort = effortSel.value;
-      emitChange(false);
+      emitChange(false, commit);
     }
 
-    modelInput.addEventListener("input", syncFromModelInput);
-    modelInput.addEventListener("change", syncFromModelInput);
+    modelInput.addEventListener("input", function () { syncFromModelInput(false); });
+    modelInput.addEventListener("change", function () { syncFromModelInput(true); });
 
     effortSel.addEventListener("change", function () {
       slot.effort = effortSel.value;
@@ -185,11 +215,6 @@
     const rowErr = el("div", "bm-row-err");
     rowErr.hidden = true;
     modelWrap.append(modelCtl ? modelCtl.node : modelInput, rowErr);
-    if (size) {
-      const statusLine = el("div", "bm-row-status-inline");
-      statusLine.append(el("span", "ok-dot", tr("js.settings.tier_routing.modal.row_ready")));
-      modelWrap.append(statusLine);
-    }
 
     return {
       harnessSel: harnessSel,
@@ -198,16 +223,30 @@
       modelInput: modelInput,
       modelCtl: modelCtl,
       modelWrap: modelWrap,
-      effortSel: effortSel
+      effortSel: effortSel,
+      dispose: dispose
     };
   }
 
   function create(host) {
     let dialog = null;
-    let titleWrap = null, modeSeg = null, closeBtn = null, confirmBanner = null, bodyEl = null, footEl = null;
+    let titleWrap = null, modeSeg = null, closeBtn = null, confirmBanner = null, bodyEl = null, footEl = null, liveEl = null;
     let state = null;
-    let activeCopyPop = null;
     let holdCtrl = null;
+    // Row clipboard { slot, badge }: lives while the dialog is open.
+    let clip = null;
+    // Active row drag, and whether its trailing click on the backdrop is ignored.
+    let drag = null, swallowClick = false;
+    const dragOwner = {};
+    // dispose callbacks of the row controls on screen; run whenever the rows are
+    // rebuilt and when the modal closes, so no global hook outlives its row.
+    let rowDisposers = [];
+
+    function disposeRows() {
+      const list = rowDisposers;
+      rowDisposers = [];
+      list.forEach(function (fn) { fn(); });
+    }
 
     function seedHarness() {
       const view = host.S.view;
@@ -259,6 +298,10 @@
       if (code === "empty") return tr("js.settings.tier_routing.modal.name_required");
       if (code === "slug") return tr("js.settings.tier_routing.name.hint");
       if (code === "reserved") return tr("js.settings.tier_routing.name_reserved", nm);
+      if (code === "reserved_prefix") {
+        return G.text("js.settings.tier_routing.modal.name_reserved_prefix", "Names starting with {0} are reserved. Pick another name.",
+          (window.WsTierPins && window.WsTierPins.PIN_PREFIX) || "ws-pin-");
+      }
       if (code === "taken_node" || code === "taken_bundle") return tr("js.settings.tier_routing.name_taken", nm);
       if (code === "pending_rename_from_taken") return tr("js.settings.tier_routing.modal.pending_rename_from_taken", nm);
       if (code === "pending_rename_conflict") return tr("js.settings.tier_routing.modal.pending_rename_conflict");
@@ -290,116 +333,215 @@
       }
     }
 
-    function closeCopyMenu() {
-      if (!activeCopyPop) return;
-      const pop = activeCopyPop;
-      activeCopyPop = null;
-      if (pop.cleanup) pop.cleanup();
-      if (pop.el && pop.el.parentNode) pop.el.parentNode.removeChild(pop.el);
+    function closeBadgePopover(restoreFocus) {
+      return Boolean(TB && TB.closePopover && TB.closePopover(state, restoreFocus));
     }
 
-    function openCopyMenu(anchorBtn, sourceSize, onAction) {
-      if (activeCopyPop && activeCopyPop.anchor === anchorBtn) {
-        closeCopyMenu();
+    // ---- tier row operations: slot and badge always travel together
+    function announce(message) {
+      if (liveEl) liveEl.textContent = message;
+    }
+
+    function redrawRows(flash, focusSize, focusSelector) {
+      state.flashSizes = {};
+      flash.forEach(function (size) { state.flashSizes[size] = true; });
+      renderBody();
+      updateLiveFeedback();
+      const target = bodyEl.querySelector('[data-editor-row="' + focusSize + '"] ' + focusSelector);
+      if (target) target.focus();
+    }
+
+    function copyRow(size) {
+      const badge = state.tierBadges && state.tierBadges[size];
+      clip = { slot: Ops.cleanSlot(state.slots[size]), badge: badge ? Object.assign({}, badge) : null };
+      bodyEl.querySelectorAll(".bm-row-paste").forEach(function (node) { node.disabled = false; });
+      announce(G.text("js.settings.tier_routing.modal.row_copied", "Copied {0}.", M.sh(size)));
+    }
+
+    function pasteRow(size) {
+      if (!clip) return;
+      state.slots[size] = Ops.cleanSlot(clip.slot);
+      if (TB && TB.clearTierSlot) TB.clearTierSlot(state, size);
+      if (clip.badge && state.tierBadges) state.tierBadges[size] = Object.assign({}, clip.badge);
+      redrawRows([size], size, ".bm-row-paste");
+      announce(G.text("js.settings.tier_routing.modal.row_pasted", "Pasted into {0}.", M.sh(size)));
+    }
+
+    function removeRow(size) {
+      state.slots = Ops.clear(state.slots, size);
+      if (TB && TB.clearTierSlot) TB.clearTierSlot(state, size);
+      redrawRows([], size, ".bm-assign-btn");
+    }
+
+    function moveRow(from, to) {
+      const a = M.SIZES.indexOf(from), b = M.SIZES.indexOf(to);
+      if (a < 0 || b < 0 || a === b) return;
+      state.slots = Ops.insert(state.slots, from, to);
+      if (state.tierBadges) state.tierBadges = Ops.permute(state.tierBadges, from, to);
+      redrawRows(M.SIZES.slice(Math.min(a, b), Math.max(a, b) + 1), to, ".bm-drag-handle");
+      announce(G.text("js.settings.tier_routing.modal.row_moved", "Moved {0} to {1}.", M.sh(from), M.sh(to)));
+    }
+
+    // ---- row drag: the pointer picks a gap between rows, never a row to swap
+    // with. Row positions are read once per drag (the body cannot scroll while
+    // dragging), so a move only compares numbers and places the marker.
+    function measureDrag() {
+      if (!drag) return;
+      const gridTop = drag.grid.getBoundingClientRect().top;
+      drag.rows = drag.els.map(function (node) {
+        const r = node.getBoundingClientRect();
+        return { from: r.top - gridTop, to: r.bottom - gridTop };
+      });
+      drag.gridTop = gridTop;
+    }
+
+    function dragGap() {
+      const y = drag.y - drag.gridTop;
+      return drag.rows.filter(function (r) { return y > (r.from + r.to) / 2; }).length;
+    }
+
+    function paintMarker() {
+      if (!drag || !drag.on || !drag.rows) return;
+      const gap = dragGap(), last = drag.rows.length;
+      if (gap === drag.gap) return;
+      drag.gap = gap;
+      drag.marker.hidden = gap === drag.index || gap === drag.index + 1;
+      drag.marker.style.top = Math.round(gap < last ? drag.rows[gap].from - 4 : drag.rows[last - 1].to + 1) + "px";
+    }
+
+    function onDragMove(e) {
+      if (!drag || e.pointerId !== drag.pointerId) return;
+      drag.y = e.clientY;
+      if (!drag.on && Math.abs(drag.y - drag.startY) < 4) return;
+      const phased = typeof window.wsReadPhase === "function" && typeof window.wsWritePhase === "function";
+      if (!drag.rows) {
+        if (phased) window.wsReadPhase(measureDrag, { owner: dragOwner, key: "rows" });
+        else measureDrag();
+      }
+      if (!drag.on) {
+        drag.on = true;
+        drag.marker = el("div", "bm-drop-marker");
+        drag.marker.hidden = true;
+        drag.grid.append(drag.marker);
+        drag.els[drag.index].classList.add("is-dragging");
+        dialog.classList.add("is-row-dragging");
+      }
+      if (phased) window.wsWritePhase(paintMarker, { owner: dragOwner, key: "marker" });
+      else paintMarker();
+    }
+
+    // The release only records where the pointer ended, and the drop is finished
+    // in the write phase. When a quick flick ended before the first measure ran,
+    // the read queues that write itself: a flush that runs out of read budget
+    // still runs its queued writes, so a write queued here could come first. A
+    // modal close or an Escape in between ends the drag, so neither does anything.
+    function finishDrop(d) {
+      if (drag !== d) return;
+      const gap = dragGap(), index = d.index;
+      endDrag();
+      moveRow(M.SIZES[index], M.SIZES[gap > index ? gap - 1 : gap]);
+    }
+
+    function onDragUp(e) {
+      if (!drag || e.pointerId !== drag.pointerId) return;
+      if (!drag.on) {
+        endDrag();
         return;
       }
-      closeCopyMenu();
-      const cb = window.WsSettingsCombobox;
-      if (cb && cb.closeActive) cb.closeActive();
-
-      const idx = M.SIZES.indexOf(sourceSize);
-      const prevSize = idx > 0 ? M.SIZES[idx - 1] : null;
-      const nextSize = idx < M.SIZES.length - 1 ? M.SIZES[idx + 1] : null;
-
-      const pop = el("div", "bm-copy-pop");
-      pop.setAttribute("role", "menu");
-      pop.setAttribute("aria-label", tr("js.settings.tier_routing.modal.copy_menu", M.sh(sourceSize)));
-
-      if (nextSize) {
-        const downItem = btn("bm-copy-item", tr("js.settings.tier_routing.modal.copy_below"), function () {
-          closeCopyMenu();
-          onAction("copy-one", nextSize, true);
-        });
-        downItem.append(el("span", "bm-copy-sub", M.sh(sourceSize) + " → " + M.sh(nextSize)));
-        pop.append(downItem);
+      const d = drag;
+      d.y = e.clientY;
+      // The click that follows this release must not close the dialog.
+      swallowClick = true;
+      window.removeEventListener("pointermove", onDragMove);
+      window.removeEventListener("pointerup", onDragUp);
+      window.removeEventListener("pointercancel", onDragCancel);
+      if (typeof window.wsReadPhase === "function" && typeof window.wsWritePhase === "function") {
+        const drop = function () { window.wsWritePhase(function () { finishDrop(d); }, { owner: dragOwner, key: "drop" }); };
+        if (d.rows) drop();
+        else window.wsReadPhase(function () {
+          if (drag !== d) return;
+          measureDrag();
+          drop();
+        }, { owner: dragOwner, key: "rows" });
+      } else {
+        if (!d.rows) measureDrag();
+        finishDrop(d);
       }
-      if (prevSize) {
-        const upItem = btn("bm-copy-item", tr("js.settings.tier_routing.modal.copy_above"), function () {
-          closeCopyMenu();
-          onAction("copy-one", prevSize, true);
-        });
-        upItem.append(el("span", "bm-copy-sub", M.sh(sourceSize) + " → " + M.sh(prevSize)));
-        pop.append(upItem);
-      }
-
-      pop.append(el("div", "bm-copy-div"));
-      pop.append(el("div", "bm-copy-sect-lbl", tr("js.settings.tier_routing.modal.fill_all_section")));
-
-      const fillModelsOnly = btn("bm-copy-item", tr("js.settings.tier_routing.modal.fill_models_only"), function () {
-        closeCopyMenu();
-        onAction("fill-all", null, false);
-      });
-      fillModelsOnly.append(el("span", "bm-copy-sub", tr("js.settings.tier_routing.modal.keep_effort")));
-      pop.append(fillModelsOnly);
-
-      const fillWithEffort = btn("bm-copy-item", tr("js.settings.tier_routing.modal.fill_with_effort"), function () {
-        closeCopyMenu();
-        onAction("fill-all", null, true);
-      });
-      pop.append(fillWithEffort);
-
-      pop.append(el("div", "bm-copy-div"));
-      pop.append(el("div", "bm-copy-sect-lbl", tr("js.settings.tier_routing.modal.copy_to_tier")));
-      const targets = el("div", "bm-copy-targets");
-      M.SIZES.forEach(function (targetSize) {
-        const tBtn = btn("bm-copy-tier-btn", M.sh(targetSize), function () {
-          closeCopyMenu();
-          onAction("copy-one", targetSize, true);
-        });
-        tBtn.disabled = targetSize === sourceSize;
-        targets.append(tBtn);
-      });
-      pop.append(targets);
-
-      // Mount inside the open <dialog> so the popover stays in the top layer.
-      dialog.appendChild(pop);
-
-      const rect = anchorBtn.getBoundingClientRect ? anchorBtn.getBoundingClientRect() : { right: 0, bottom: 0, top: 0 };
-      const popRect = pop.getBoundingClientRect ? pop.getBoundingClientRect() : { width: 256, height: 200 };
-      const vw = window.innerWidth || 1024;
-      const vh = window.innerHeight || 768;
-      const pw = popRect.width || 256;
-      const ph = popRect.height || 200;
-      const left = Math.max(12, Math.min(rect.right - pw, vw - pw - 12));
-      const top = rect.bottom + 6 + ph <= vh - 12
-        ? rect.bottom + 6
-        : Math.max(12, rect.top - ph - 6);
-      pop.style.left = Math.round(left) + "px";
-      pop.style.top = Math.round(top) + "px";
-
-      function onOutside(e) {
-        if (!pop.contains(e.target) && !anchorBtn.contains(e.target)) closeCopyMenu();
-      }
-      dialog.addEventListener("pointerdown", onOutside, true);
-
-      activeCopyPop = {
-        el: pop,
-        anchor: anchorBtn,
-        cleanup: function () {
-          dialog.removeEventListener("pointerdown", onOutside, true);
-        }
-      };
     }
 
+    function onDragCancel(e) {
+      if (drag && e.pointerId === drag.pointerId) cancelDrag();
+    }
+
+    function endDrag() {
+      const d = drag;
+      if (!d) return;
+      drag = null;
+      window.removeEventListener("pointermove", onDragMove);
+      window.removeEventListener("pointerup", onDragUp);
+      window.removeEventListener("pointercancel", onDragCancel);
+      if (!d.on) return;
+      swallowClick = true;
+      d.marker.remove();
+      d.els[d.index].classList.remove("is-dragging");
+      dialog.classList.remove("is-row-dragging");
+    }
+
+    function cancelDrag() {
+      if (!drag) return false;
+      const moved = drag.on;
+      endDrag();
+      if (moved) announce(G.text("js.settings.tier_routing.modal.move_cancelled", "Move cancelled."));
+      return true;
+    }
+
+    function dragHandle(size) {
+      const index = M.SIZES.indexOf(size);
+      const handle = iconBtn("bm-drag-handle", "grip",
+        G.text("js.settings.tier_routing.modal.move_handle", "Move {0}: drag, or press the arrow keys", M.sh(size)));
+      handle.setAttribute("aria-keyshortcuts", "ArrowUp ArrowDown Home End");
+      handle.addEventListener("pointerdown", function (e) {
+        if (e.button !== 0 || drag) return;
+        drag = {
+          pointerId: e.pointerId, index: index, startY: e.clientY, y: e.clientY, on: false, gap: -1,
+          grid: bodyEl.querySelector(".bm-grid"), els: Array.from(bodyEl.querySelectorAll(".bm-grid-row")),
+          rows: null, gridTop: 0, marker: null
+        };
+        window.addEventListener("pointermove", onDragMove);
+        window.addEventListener("pointerup", onDragUp);
+        window.addEventListener("pointercancel", onDragCancel);
+        if (typeof handle.setPointerCapture === "function") {
+          try { handle.setPointerCapture(e.pointerId); } catch (_) { /* window listeners still follow the pointer */ }
+        }
+      });
+      handle.addEventListener("keydown", function (e) {
+        if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+        const last = M.SIZES.length - 1;
+        const to = { ArrowUp: Math.max(0, index - 1), ArrowDown: Math.min(last, index + 1), Home: 0, End: last }[e.key];
+        if (to === undefined) return;
+        e.preventDefault();
+        if (!drag) moveRow(size, M.SIZES[to]);
+      });
+      return handle;
+    }
+
+    function rowActions(size, configured) {
+      const acts = el("div", "bm-row-actions"), sh = M.sh(size);
+      if (state.readOnly) return acts;
+      const copy = iconBtn("bm-ibtn bm-row-copy", "copy", G.text("js.settings.tier_routing.modal.copy_row", "Copy the {0} row", sh), function () { copyRow(size); });
+      const paste = iconBtn("bm-ibtn bm-row-paste", "paste", G.text("js.settings.tier_routing.modal.paste_row", "Paste into {0}", sh), function () { pasteRow(size); });
+      const remove = iconBtn("bm-ibtn bm-row-remove danger-ico", "remove", tr("js.settings.tier_routing.matrix.reset", sh), function () { removeRow(size); });
+      copy.disabled = remove.disabled = !configured;
+      paste.disabled = !clip;
+      acts.append(copy, paste, remove);
+      return acts;
+    }
+
+    // Escape closes one layer at a time, innermost first.
     function handleEscapeStep(e) {
       const cb = window.WsSettingsCombobox;
-      if (cb && cb.closeActive && cb.closeActive()) {
+      if (cancelDrag() || (cb && cb.closeActive && cb.closeActive()) || closeBadgePopover(true)) {
         if (e) { e.preventDefault(); e.stopPropagation(); }
-        return;
-      }
-      if (activeCopyPop) {
-        if (e) { e.preventDefault(); e.stopPropagation(); }
-        closeCopyMenu();
         return;
       }
       if (state && !state.isNew && state.renamingInline) {
@@ -433,8 +575,12 @@
       confirmBanner.hidden = true;
       bodyEl = el("div", "bm-modal-body");
       footEl = el("footer", "bm-modal-foot");
+      // Outside bodyEl, so an announcement survives the row redraw it reports.
+      liveEl = el("div", "bm-live");
+      liveEl.setAttribute("role", "status");
+      liveEl.setAttribute("aria-live", "polite");
 
-      dialog.append(hd, confirmBanner, bodyEl, footEl);
+      dialog.append(hd, confirmBanner, bodyEl, footEl, liveEl);
 
       dialog.addEventListener("keydown", function (e) {
         if (!state || e.key !== "Escape" || e.isComposing) return;
@@ -444,8 +590,10 @@
         e.preventDefault();
         handleEscapeStep(null);
       });
+      // A row dropped over the backdrop ends in a click on the dialog itself.
+      dialog.addEventListener("pointerdown", function () { swallowClick = false; }, true);
       dialog.addEventListener("click", function (e) {
-        if (e.target === dialog) close();
+        if (e.target === dialog && !swallowClick) close();
       });
 
       host.root.append(dialog);
@@ -488,7 +636,8 @@
       if (applyBtn) {
         applyBtn.disabled = !v.ok;
         const firstSlotErr = Object.keys(v.slotErrors).length ? slotErrorMessage(v.slotErrors[Object.keys(v.slotErrors)[0]]) : "";
-        applyBtn.title = v.ok ? "" : (nameErr || generalErr || firstSlotErr);
+        const badgeErr = TB && TB.firstError ? TB.firstError(state) : "";
+        applyBtn.title = v.ok ? "" : (nameErr || generalErr || firstSlotErr || badgeErr);
       }
 
       const nameErrEl = titleWrap && titleWrap.querySelector(".bm-name-err");
@@ -509,7 +658,6 @@
         M.SIZES.forEach(function (size) {
           const row = bodyEl && bodyEl.querySelector('[data-editor-row="' + size + '"]');
           if (!row) return;
-          const slot = state.slots[size];
           const msg = slotErrorMessage(v.slotErrors[size]);
           row.classList.toggle("is-invalid-row", Boolean(msg));
           const inp = row.querySelector(".tr-bundle-model");
@@ -519,8 +667,6 @@
             errNode.textContent = msg;
             errNode.hidden = !msg;
           }
-          const okNode = row.querySelector(".bm-row-status-inline");
-          if (okNode) okNode.hidden = Boolean(msg) || !slot;
         });
       } else {
         const singleRow = bodyEl && bodyEl.querySelector('[data-editor-row="*"]');
@@ -679,7 +825,7 @@
     }
 
     function handleModeSwitch(toMulti) {
-      closeCopyMenu();
+      closeBadgePopover(false);
       const cb = window.WsSettingsCombobox;
       if (cb && cb.closeActive) cb.closeActive();
 
@@ -700,6 +846,7 @@
         state.single = next.single;
         state.slots = next.slots;
         state.pendingModeSwitch = null;
+        if (TB && TB.clearAllTierSlots) TB.clearAllTierSlots(state);
         renderModal();
         return;
       }
@@ -754,6 +901,7 @@
           state.single = next.single;
           state.slots = next.slots;
           state.pendingModeSwitch = null;
+          if (TB && TB.clearAllTierSlots) TB.clearAllTierSlots(state);
           renderModal();
         })
       );
@@ -762,9 +910,11 @@
     }
 
     function renderBody() {
-      closeCopyMenu();
+      endDrag();
+      closeBadgePopover(false);
       const cb = window.WsSettingsCombobox;
       if (cb && cb.closeActive) cb.closeActive();
+      disposeRows();
       bodyEl.replaceChildren();
 
       const isMulti = state.mode === "multi";
@@ -804,49 +954,34 @@
             updateLiveFeedback();
           }
         });
+        rowDisposers.push(ctrls.dispose);
         singleRow.append(ctrls.harnessSel);
         if (hasWerk) singleRow.append(ctrls.providerWrap);
         singleRow.append(ctrls.modelWrap, ctrls.effortSel);
         grid.append(singleRow);
       } else {
-        M.SIZES.forEach(function (size, idx) {
+        M.SIZES.forEach(function (size) {
           const slot = state.slots[size];
           const row = el("div", "bm-grid-row" + (slot ? "" : " is-unset") + (state.flashSizes[size] ? " row-flash" : ""));
           row.dataset.editorRow = size;
-          row.append(el("span", "bm-tier-badge", M.sh(size)));
+          const lead = el("div", "bm-row-lead");
+          if (!readOnly) lead.append(dragHandle(size));
+          lead.append(el("span", "bm-tier-badge", M.sh(size)));
+          row.append(lead);
 
           if (!slot) {
             const unsetSpan = el("div", "bm-unset-span");
-            unsetSpan.append(
-              el("span", "tag caller-pill", "→ caller." + M.sh(size)),
-              el("span", "bm-unset-hint", tr("js.settings.tier_routing.modal.unset_hint", M.sh(size)))
-            );
-            row.append(unsetSpan);
-
-            const unsetActs = el("div", "bm-unset-actions");
+            const hint = el("span", "bm-unset-hint", tr("js.settings.tier_routing.modal.unset_hint", M.sh(size)));
+            hint.title = hint.textContent;
+            unsetSpan.append(el("span", "tag caller-pill", "→ caller." + M.sh(size)), hint);
             if (!readOnly) {
-              const nearest = Ops.nearestConfigured(state.slots, size);
-              if (nearest) {
-                unsetActs.append(btn("btn sm ghost", tr("js.settings.tier_routing.modal.copy_from", M.sh(nearest)), function () {
-                  state.slots = Ops.copyTo(state.slots, nearest, size);
-                  state.flashSizes = {};
-                  state.flashSizes[size] = true;
-                  renderBody();
-                  updateLiveFeedback();
-                }));
-              }
-              unsetActs.append(btn("btn sm", tr("js.settings.tier_routing.matrix.assign"), function () {
-                const h = nearest && state.slots[nearest] ? state.slots[nearest].harness : seedHarness();
-                state.slots[size] = { harness: h, provider: "", model: "", effort: "" };
-                state.flashSizes = {};
-                state.flashSizes[size] = true;
-                renderBody();
-                updateLiveFeedback();
-                const targetInput = bodyEl.querySelector('[data-editor-row="' + size + '"] .tr-bundle-model');
-                if (targetInput) targetInput.focus();
+              unsetSpan.append(btn("btn sm bm-assign-btn", tr("js.settings.tier_routing.matrix.assign"), function () {
+                const nearest = Ops.nearestConfigured(state.slots, size);
+                state.slots[size] = { harness: nearest ? state.slots[nearest].harness : seedHarness(), provider: "", model: "", effort: "" };
+                redrawRows([size], size, ".tr-bundle-model");
               }));
             }
-            row.append(unsetActs);
+            row.append(unsetSpan);
           } else {
             const ctrls = buildSlotControls(slot, {
               size: size,
@@ -857,74 +992,14 @@
                 updateLiveFeedback();
               }
             });
+            rowDisposers.push(ctrls.dispose);
             row.append(ctrls.harnessSel);
             if (hasWerk) row.append(ctrls.providerWrap);
             row.append(ctrls.modelWrap, ctrls.effortSel);
-
-            const rowActs = el("div", "bm-row-actions");
-            if (!readOnly) {
-              const upBtn = btn("bm-ibtn", "↑", function () {
-                const prev = M.SIZES[idx - 1];
-                state.slots = Ops.swap(state.slots, size, prev);
-                state.flashSizes = {};
-                state.flashSizes[size] = true;
-                state.flashSizes[prev] = true;
-                renderBody();
-                updateLiveFeedback();
-              }, tr("js.settings.tier_routing.modal.move_up", M.sh(size)));
-              upBtn.disabled = idx === 0;
-
-              const downBtn = btn("bm-ibtn", "↓", function () {
-                const next = M.SIZES[idx + 1];
-                state.slots = Ops.swap(state.slots, size, next);
-                state.flashSizes = {};
-                state.flashSizes[size] = true;
-                state.flashSizes[next] = true;
-                renderBody();
-                updateLiveFeedback();
-              }, tr("js.settings.tier_routing.modal.move_down", M.sh(size)));
-              downBtn.disabled = idx === M.SIZES.length - 1;
-
-              const copyBtn = btn("bm-copy-btn", tr("js.settings.tier_routing.modal.copy_btn") + " ▾", null, tr("js.settings.tier_routing.modal.copy_menu", M.sh(size)));
-              copyBtn.addEventListener("click", function (e) {
-                e.stopPropagation();
-                openCopyMenu(copyBtn, size, function (action, targetSize, includeEffort) {
-                  const src = state.slots[size];
-                  if (!src) return;
-                  if (action === "copy-one" && targetSize) {
-                    state.slots = Ops.copyTo(state.slots, size, targetSize);
-                    state.flashSizes = {};
-                    state.flashSizes[targetSize] = true;
-                  } else if (action === "fill-all") {
-                    const supportedEfforts = !includeEffort && cb
-                      ? cb.effortOptions(src.harness, src.model, src.provider).map(function (o) { return o.id; }).filter(Boolean)
-                      : [];
-                    state.slots = Ops.fillAll(state.slots, size, {
-                      withEffort: Boolean(includeEffort),
-                      supportedEfforts: supportedEfforts
-                    });
-                    state.flashSizes = {};
-                    M.SIZES.forEach(function (ts) {
-                      if (ts !== size) state.flashSizes[ts] = true;
-                    });
-                  }
-                  renderBody();
-                  updateLiveFeedback();
-                });
-              });
-
-              const clearBtn = btn("bm-ibtn danger-ico", "×", function () {
-                state.slots = Ops.clear(state.slots, size);
-                state.flashSizes = {};
-                renderBody();
-                updateLiveFeedback();
-              }, tr("js.settings.tier_routing.matrix.reset", M.sh(size)));
-
-              rowActs.append(upBtn, downBtn, copyBtn, clearBtn);
-            }
-            row.append(rowActs);
+            if (TB && TB.mountSlot) TB.mountSlot(lead, host, state, size, updateLiveFeedback);
           }
 
+          row.append(rowActions(size, Boolean(slot)));
           grid.append(row);
         });
         state.flashSizes = {};
@@ -1045,12 +1120,13 @@
           const finalName = state.draftName.trim();
           const persisted = Ops.toPersisted(state);
           const badge = TB ? TB.take(state) : undefined;
+          const tiers = TB && TB.takeTiers ? TB.takeTiers(state) : undefined;
           if (state.isNew) {
             close();
             host.edit(tr("js.settings.tier_routing.edit.add_bundle", finalName), function (r, s) {
               r.bundles = r.bundles || {};
               r.bundles[finalName] = persisted;
-              if (TB) TB.stage(s, "", finalName, badge);
+              if (TB) TB.stage(s, "", finalName, badge, tiers);
             });
             return;
           }
@@ -1072,7 +1148,7 @@
             } else {
               r.bundles[finalName] = persisted;
             }
-            if (TB) TB.stage(s, orig, finalName, badge);
+            if (TB) TB.stage(s, orig, finalName, badge, tiers);
           });
         });
         acts.append(applyBtn);
@@ -1185,7 +1261,11 @@
     function close() {
       const cb = window.WsSettingsCombobox;
       if (cb && cb.closeActive) cb.closeActive();
-      closeCopyMenu();
+      endDrag();
+      closeBadgePopover(false);
+      disposeRows();
+      clip = null;
+      announce("");
       destroyHold();
       const wasOpen = Boolean(state);
       state = null;

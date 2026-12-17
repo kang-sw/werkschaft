@@ -173,13 +173,17 @@ func (s *sessionStore) claimKey(d sessionDirs, key string, payload []byte) (bool
 }
 
 func (s *sessionStore) claimKeyWithPolicyParent(d sessionDirs, key string, payload []byte, policyParent string) (bool, error) {
+	return s.claimSession(d, key, payload, policyParent, "")
+}
+
+func (s *sessionStore) claimSession(d sessionDirs, key string, payload []byte, policyParent, sidecarOwner string) (bool, error) {
 	unlock := s.lockSessionKey(d, key)
 	defer unlock()
 
 	var claimed bool
 	if err := s.withSessionDB(d, func(db *sessionDB) error {
 		var cerr error
-		claimed, cerr = db.claimKey(key, payload, policyParent, s.clock())
+		claimed, cerr = db.claimSession(key, payload, policyParent, sidecarOwner, s.clock())
 		return cerr
 	}); err != nil {
 		return false, err

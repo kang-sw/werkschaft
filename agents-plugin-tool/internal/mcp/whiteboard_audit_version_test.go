@@ -17,7 +17,8 @@ import (
 )
 
 func TestWhiteboardAuditVersion(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	boards := f.s.sessions.boards
 	for _, args := range [][2]string{{f.root, "unheld"}, {"", f.replyID()}, {f.root, ""}} {
 		if got := boards.AuditVersion(args[0], args[1]); got != "" {

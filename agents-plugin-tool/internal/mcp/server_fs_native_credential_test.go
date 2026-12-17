@@ -185,7 +185,6 @@ func TestFSNativeDirectoryHardlinks(t *testing.T) {
 
 func TestFSNativeDirectoryHardlinkReferencedTool(t *testing.T) {
 	f := newWhiteboardFixture(t)
-	defer f.s.Close()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)

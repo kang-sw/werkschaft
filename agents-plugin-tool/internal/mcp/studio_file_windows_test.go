@@ -8,6 +8,8 @@ import (
 )
 
 func TestStudioFilePinnedParentSwapWindows(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	parent := filepath.Join(root, "parent")
 	if err := os.Mkdir(parent, 0700); err != nil {
@@ -43,6 +45,8 @@ func TestStudioFilePinnedParentSwapWindows(t *testing.T) {
 }
 
 func TestStudioFileRenameSourceSwapWindows(t *testing.T) {
+	t.Parallel()
+
 	for _, kind := range []string{"directory", "symlink"} {
 		t.Run(kind, func(t *testing.T) {
 			root := t.TempDir()

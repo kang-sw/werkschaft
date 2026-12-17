@@ -32,7 +32,7 @@ test("tone aliases, defaults and every sanitizer allowlist retain their membersh
   assert.deepEqual([...f.DANGEROUS_TAGS], "script iframe object embed style link form base meta template foreignobject".split(" "));
   assert.deepEqual([...f.SAFE_TAGS], "a abbr b blockquote br button caption code col colgroup dd del details div dl dt em figcaption figure h1 h2 h3 h4 h5 h6 hr i img kbd li mark ol p pre s samp small span strong sub summary sup table tbody td th thead time tr u ul var".split(" "));
   assert.deepEqual([...f.SVG_SAFE_TAGS], "svg g path circle ellipse rect line polyline polygon text tspan defs marker".split(" "));
-  assert.deepEqual([...f.EMBED_BLOCK_TAGS], "v:deep v:mermaid v:compare v:split v:grid v:figure v:callout v:card v:tabs v:steps v:stack v:row v:drawer v:when v:metric".split(" "));
+  assert.deepEqual([...f.EMBED_BLOCK_TAGS], "v:deep v:mermaid v:chart v:compare v:split v:grid v:figure v:callout v:card v:tabs v:steps v:stack v:row v:drawer v:when v:metric".split(" "));
   for (const attr of "viewbox width height d cx cy r rx ry x y x1 x2 y1 y2 dx dy points fill fill-opacity stroke stroke-width stroke-dasharray stroke-linecap stroke-linejoin stroke-opacity opacity font-size font-family font-weight text-anchor transform aria-hidden role".split(" ")) assert.equal(f.SVG_SAFE_ATTRS.test(attr), true, attr);
 });
 

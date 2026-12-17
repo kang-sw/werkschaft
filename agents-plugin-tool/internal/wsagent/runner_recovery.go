@@ -113,8 +113,8 @@ func (c *conv) turnSettled(turnErr string, quiet, compactCommand bool) {
 }
 
 // mcpReported takes the MCP server list the harness reported with a turn:
-// a connected server is seen (and no longer broken), and a failed one is
-// reconnected.
+// a connected server is seen unless its init reported missing tools; failed
+// servers and connected servers with missing tools remain due for recovery.
 func (c *conv) mcpReported(servers []MCPServer, quiet bool) {
 	var failed []string
 	for _, s := range servers {
@@ -139,10 +139,17 @@ func (c *conv) clearProcessMCP() {
 	c.setStatus(func() { c.mcpBroken = nil })
 	c.mcpSeen, c.mcpChecking, c.mcpAgain, c.mcpAgainNames = nil, false, false, nil
 	c.mcpReconnectAttempted, c.mcpAgainRefresh = nil, nil
+	c.mcpInitToolsMissing, c.rejoinMCPCheck = nil, false
+	c.mcpLiveOK = nil
 }
 
-// mcpConnected marks server connected in this process.
+// mcpConnected marks a server healthy unless its init tool table is still missing.
 func (c *conv) mcpConnected(server string) {
+	// Transport alone cannot restore an init-evicted tool table or cancel
+	// its deferred restart. Presence and live successes clear this first.
+	if c.mcpInitToolsMissing[server] {
+		return
+	}
 	if c.mcpSeen == nil {
 		c.mcpSeen = map[string]bool{}
 	}
@@ -171,7 +178,9 @@ func (c *conv) checkMCP(failed []string, refresh ...string) {
 		c.mcpToolBroken[name] = true
 	}
 	if c.mcpChecking {
-		c.mcpAgain = true
+		if len(failed) == 0 && len(refresh) == 0 {
+			c.mcpAgain = true
+		}
 		for _, name := range refresh {
 			if !slices.Contains(c.mcpAgainRefresh, name) {
 				c.mcpAgainRefresh = append(c.mcpAgainRefresh, name)
@@ -185,6 +194,7 @@ func (c *conv) checkMCP(failed []string, refresh ...string) {
 		return
 	}
 	c.mcpChecking = true
+	c.mcpLiveOK = nil
 	proc := c.proc
 	// Snapshot loop-owned state before the asynchronous status request.
 	var seen []string
@@ -271,10 +281,20 @@ func (c *conv) mcpChecked(proc Process, status []MCPServer, recovered map[string
 		}
 	}
 	for name, ok := range recovered {
-		if ok {
+		switch {
+		case c.mcpLiveOK[name]:
 			continue
+		case ok && c.mcpInitToolsMissing[name]:
+			fmt.Fprintf(c.r.opts.Log, "agent %s: mcp server %s reconnected without its tools\n", c.rec.ReplyID, name)
+			if c.mcpToolBroken == nil {
+				c.mcpToolBroken = map[string]bool{}
+			}
+			c.mcpToolBroken[name] = true
+		case ok:
+			continue
+		default:
+			fmt.Fprintf(c.r.opts.Log, "agent %s: mcp server %s did not reconnect\n", c.rec.ReplyID, name)
 		}
-		fmt.Fprintf(c.r.opts.Log, "agent %s: mcp server %s did not reconnect\n", c.rec.ReplyID, name)
 		if !slices.Contains(c.mcpBroken, name) {
 			c.setStatus(func() {
 				c.mcpBroken = append(slices.Clone(c.mcpBroken), name)
@@ -284,7 +304,8 @@ func (c *conv) mcpChecked(proc Process, status []MCPServer, recovered map[string
 	}
 	c.syncHost(false)
 	c.changed(false)
-	if c.mcpAgain {
+	c.mcpLiveOK = nil
+	if c.mcpAgain || len(c.mcpAgainNames) != 0 || len(c.mcpAgainRefresh) != 0 {
 		names, refresh := c.mcpAgainNames, c.mcpAgainRefresh
 		c.mcpAgain, c.mcpAgainNames, c.mcpAgainRefresh = false, nil, nil
 		c.checkMCP(names, refresh...)
@@ -363,6 +384,9 @@ func (c *conv) restartIfDue() bool {
 			c.mcpToolRestarted[name] = true
 		}
 	}
+	if authDue {
+		c.drainShardsForAuthRefresh()
+	}
 	if err := c.restartProcess(); err != nil {
 		if rotationPending(err) != nil {
 			return true
@@ -377,8 +401,15 @@ func (c *conv) restartIfDue() bool {
 // same backend session: it takes what is held as its first turn, or waits
 // for input like after a turn.
 func (c *conv) restartProcess() error {
-	if c.r.durableProcess(c.rec.Backend) && c.r.durableStopping.Load() {
+	durable := c.r.durableProcess(c.rec.Backend)
+	if durable && c.r.durableStopping.Load() {
 		return errDurableStopping
+	}
+	// Before the stop too: once the daemon is shutting down, a live process
+	// is kept for its holder to outlive the daemon (letGo), and no
+	// replacement could start.
+	if !durable && c.r.stopping.Load() {
+		return errRunnerStopping
 	}
 	// Before the stop: a refused start after it would leave no process to
 	// retry from (restartIfDue needs one).

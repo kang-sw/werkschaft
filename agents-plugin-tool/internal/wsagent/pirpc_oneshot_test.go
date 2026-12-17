@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wstestutil"
@@ -22,16 +21,16 @@ const (
 	pirpcOneShotModeEnv    = "WSAGENT_PIRPC_ONESHOT_MODE"
 )
 
-// pirpcOneShotStandin is the test binary acting as `pi -p`: it records how it
+// pirpcOneShotStandin is the test binary acting as the SDK print host: it records how it
 // was launched, reads the prompt from stdin, and answers on stdout (mode "":
 // echo the prompt; "fail": a stderr message and exit 1; "hang": never
 // answers).
 func pirpcOneShotStandin(out string) {
 	cwd, _ := os.Getwd()
 	for name, body := range map[string]string{
-		"args": strings.Join(os.Args[1:], "\x00"),
+		"args": strings.Join(piFixtureArgs("--print"), "\x00"),
 		"cwd":  cwd,
-		"env":  strings.Join(os.Environ(), "\n"),
+		"env":  strings.Join(piFixtureEnv(), "\n"),
 	} {
 		if err := os.WriteFile(filepath.Join(out, name), []byte(body), 0o644); err != nil {
 			os.Exit(2)
@@ -39,7 +38,7 @@ func pirpcOneShotStandin(out string) {
 	}
 	switch os.Getenv(pirpcOneShotModeEnv) {
 	case "hang":
-		time.Sleep(time.Minute)
+		piFixtureHang()
 	case "fail":
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		_, _ = os.Stderr.WriteString("pi: no model configured\n")
@@ -60,6 +59,9 @@ func pirpcOneShotRegistration(t *testing.T, mode string) (BackendRegistration, s
 
 	out := t.TempDir()
 	t.Setenv(pirpcOneShotStandinEnv, out)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir())
+	t.Setenv("PI_CODING_AGENT_DIR", "")
 	t.Setenv(pirpcOneShotModeEnv, mode)
 	reg := builtinRegistration(BackendPiRPC)
 	reg.Backend = PiRPCBackend{Command: os.Args[0]}
@@ -147,6 +149,9 @@ func TestOneShotPiRPCRoundTripThroughMockExecutable(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("PI_CODING_AGENT_DIR", home)
 	t.Setenv("PI_SECRET_FLAG", "leaks")
+	t.Setenv("PI_OFFLINE", "1")
+	t.Setenv("NODE_OPTIONS", "must-not-leak")
+	t.Setenv("WS_HOSTED_SESSION", "must-not-leak")
 	t.Setenv("WS_MCP_SESSION_TOKEN", "wsmcp-token-must-not-leak")
 	t.Setenv("WS_MCP_HARNESS", "must-be-dropped")
 	t.Setenv("WS_MCP_PI_TOKEN", "pi-token-must-not-leak")
@@ -161,7 +166,7 @@ func TestOneShotPiRPCRoundTripThroughMockExecutable(t *testing.T) {
 	}
 
 	args := strings.Split(readPiRPCOneShotRecord(t, out, "args"), "\x00")
-	if want := pirpcOneShotArgs("openrouter/anthropic/claude-3.7-sonnet", "high"); !slices.Equal(args, want) {
+	if want := append([]string{"--print"}, pirpcOneShotArgs("openrouter/anthropic/claude-3.7-sonnet", "high")...); !slices.Equal(args, want) {
 		t.Errorf("argv = %q, want %q", args, want)
 	}
 	if cwd := readPiRPCOneShotRecord(t, out, "cwd"); wstestutil.CanonicalPath(cwd) != wstestutil.CanonicalPath(os.TempDir()) {
@@ -384,16 +389,22 @@ func TestOneShotPiRPCContextEndKillsTheProcess(t *testing.T) {
 		t.Skip("heavy fixture: subprocess or external harness")
 	}
 
-	reg, _ := pirpcOneShotRegistration(t, "hang")
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	reg, out := pirpcOneShotRegistration(t, "hang")
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
-	start := time.Now()
-	_, err := runOneShot(ctx, reg, BackendPiRPC, "", "", "hi")
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("err = %v, want the deadline", err)
-	}
-	if took := time.Since(start); took > 10*time.Second {
-		t.Fatalf("the hung process held the call for %v", took)
+	result := make(chan error, 1)
+	go func() {
+		_, err := runOneShot(ctx, reg, BackendPiRPC, "", "", "hi")
+		result <- err
+	}()
+	wstestutil.Wait(t, "print host started", func() (bool, string) {
+		_, err := os.Stat(filepath.Join(out, "args"))
+		return err == nil, "waiting for print arguments"
+	})
+	cancel()
+	err, _ := wstestutil.WaitSignalOr(t, "cancelled print host exit", nil, result)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled print: %v", err)
 	}
 }
 

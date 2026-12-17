@@ -85,6 +85,8 @@ func (h observedFoldHost) OpenHostedSlot(string) (wsdashboard.HostedSlot, bool) 
 func (s *observedFoldSlot) FoldsObserved() { s.folds++ }
 
 func TestHostedObservedSeedRequiresCompleteSegments(t *testing.T) {
+	t.Parallel()
+
 	for _, broken := range []string{"", wslive.ObservedLogName, wslive.ObservedLogPreviousName} {
 		t.Run("unreadable_"+broken, func(t *testing.T) {
 			dir := t.TempDir()

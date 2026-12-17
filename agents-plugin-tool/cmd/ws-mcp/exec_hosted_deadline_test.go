@@ -37,7 +37,7 @@ func TestHostedExecTimeoutReloadRealHolder(t *testing.T) {
 	first.close() // Detach without stopping the holder.
 	second := openHostedExecDaemon(t, state, 100*time.Millisecond)
 	t.Cleanup(func() { second.stopAll(); second.close() })
-	wstestutil.WaitFor(t, 15*time.Second, "reopened deadline expiry", func() (bool, string) {
+	wstestutil.Wait(t, "reopened deadline expiry", func() (bool, string) {
 		got, e := second.hosted.Get("lead", v.ID)
 		return e == nil && got.State == execjob.HostedTimedOut && got.Notice == execjob.NoticeDelivered, got.State
 	})

@@ -13,8 +13,9 @@ import (
 
 // SyncPlan contains controller-local inputs and negotiated remote facts. The
 // worker supplies RemoteWorkdir when known; drivers never infer it using the
-// controller's filesystem rules. Deadline bounds the job and StallTimeout
-// bounds an individual transfer. Profile.SSHArgs is the SSH argv source.
+// controller's filesystem rules. Deadline is an optional driver deadline,
+// independent of the payload. StallTimeout bounds an individual transfer.
+// Profile.SSHArgs is the SSH argv source.
 type SyncPlan struct {
 	LocalRoot, RemoteWorkdir           string
 	Dirs, Excludes                     []string
@@ -173,6 +174,9 @@ func SelectSyncDriverWithCompression(profileDriver string, hello Control, localR
 // Explicit driver selection never falls back.
 func PushSyncDrivers(ctx context.Context, drivers []SyncDriver, p SyncPlan) error {
 	for i, d := range drivers {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		err := d.Push(ctx, p)
 		if err == nil {
 			return nil

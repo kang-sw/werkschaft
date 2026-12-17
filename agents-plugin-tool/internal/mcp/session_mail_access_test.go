@@ -47,7 +47,7 @@ func TestSessionAccessMailKeepsOneClaimOwnerAcrossEntryModes(t *testing.T) {
 				if err != nil || len(texts) != 2 || !strings.HasSuffix(texts[0], "\nfirst") || !strings.HasSuffix(texts[1], "\nsecond") {
 					t.Fatalf("hosted claim = %q, %v", texts, err)
 				}
-				if got := strings.TrimSpace(cliRecv()); got != "null" && got != "[]" {
+				if got := strings.TrimSpace(cliRecv()); got != "[]" {
 					t.Fatalf("CLI duplicated hosted claim: %s", got)
 				}
 			} else {

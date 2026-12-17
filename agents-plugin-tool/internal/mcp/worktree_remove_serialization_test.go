@@ -110,6 +110,8 @@ func TestWorktreeRemoveRetirementRejectsProvisioning(t *testing.T) {
 }
 
 func TestWorktreeRemoveRecoversStaleProvisioning(t *testing.T) {
+	t.Parallel()
+
 	root := profileWorktreeFixture(t)
 	profile := customProfile(t, "stale-remove", "{}")
 	res, err := provisionWorktree(context.Background(), wsgit.ExecRunner{}, nil, root, "develop", "impl/test/stale-remove", profile, "")

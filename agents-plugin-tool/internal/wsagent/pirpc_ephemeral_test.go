@@ -5,9 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -22,11 +22,12 @@ import (
 // pirpcLogRecord is one stand-in log line: a boot (argv, env, cwd) or an
 // inbound request (its JSON type).
 type pirpcLogRecord struct {
-	Kind string          `json:"kind"`
-	Argv []string        `json:"argv"`
-	Env  []string        `json:"env"`
-	Cwd  string          `json:"cwd"`
-	Raw  json.RawMessage `json:"raw"`
+	Kind  string          `json:"kind"`
+	Argv  []string        `json:"argv"`
+	Flags []string        `json:"flags"`
+	Env   []string        `json:"env"`
+	Cwd   string          `json:"cwd"`
+	Raw   json.RawMessage `json:"raw"`
 }
 
 func (r pirpcLogRecord) reqType() string {
@@ -53,9 +54,12 @@ func readPirpcLog(t *testing.T, path string) []pirpcLogRecord {
 	for sc.Scan() {
 		var rec pirpcLogRecord
 		if err := json.Unmarshal(sc.Bytes(), &rec); err != nil {
-			t.Fatalf("stand-in log line %q: %v", sc.Text(), err)
+			t.Fatalf("invalid stand-in log record: %v", err)
 		}
 		out = append(out, rec)
+	}
+	if err := sc.Err(); err != nil {
+		t.Fatal(err)
 	}
 	return out
 }
@@ -86,6 +90,7 @@ func newPiRPCEphemeralPool(t *testing.T, newSession string) (pool *EphemeralPool
 	logPath = filepath.Join(t.TempDir(), "standin.jsonl")
 	t.Setenv(pirpcStandinLogEnv, logPath)
 	t.Setenv(pirpcStandinNewSessionEnv, newSession)
+	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
 	mgr := wspiruntime.NewManager(wspiruntime.Options{CacheRoot: t.TempDir()})
 	scratch = t.TempDir()
 	pool = NewEphemeralPool(EphemeralPoolOptions{
@@ -97,11 +102,11 @@ func newPiRPCEphemeralPool(t *testing.T, newSession string) (pool *EphemeralPool
 	return pool, logPath, scratch
 }
 
-func piRPCPoolRequest(prompt string) EphemeralRequest {
+func piRPCPoolRequest(t *testing.T, prompt string) EphemeralRequest {
 	return EphemeralRequest{
 		Acquire: AcquireSpec{Harness: BackendPiRPC, Model: "openrouter/anthropic/claude-3.7-sonnet", Mode: PureOneShot},
 		Prompt:  prompt,
-		Timeout: 20 * time.Second,
+		Timeout: time.Until(wstestutil.WaitDeadline(t)),
 	}
 }
 
@@ -127,7 +132,7 @@ func TestPiRPCEphemeralResetKeepsOneProcessAndNoScratch(t *testing.T) {
 
 	pool, logPath, scratch := newPiRPCEphemeralPool(t, "")
 	for i, prompt := range []string{"one", "two", "three"} {
-		reply, err := pool.Execute(context.Background(), piRPCPoolRequest(prompt))
+		reply, err := pool.Execute(context.Background(), piRPCPoolRequest(t, prompt))
 		if err != nil {
 			t.Fatalf("call %d: %v", i, err)
 		}
@@ -155,13 +160,16 @@ func TestPiRPCEphemeralResetKeepsOneProcessAndNoScratch(t *testing.T) {
 			boot = rec
 		}
 	}
+	if !slices.Equal(boot.Argv, []string{"--stdio"}) {
+		t.Fatal("ephemeral process did not launch in isolated stdio mode")
+	}
 	for _, want := range []string{"--no-session", "-nbt", "-ne"} {
-		if !slices.Contains(boot.Argv, want) {
-			t.Errorf("ephemeral argv lacks %s: %v", want, boot.Argv)
+		if !slices.Contains(boot.Flags, want) {
+			t.Errorf("ephemeral private launch lacks %s", want)
 		}
 	}
-	if slices.Contains(boot.Argv, "--session-dir") || slices.Contains(boot.Argv, "--session") {
-		t.Errorf("ephemeral argv names a session path: %v", boot.Argv)
+	if slices.Contains(boot.Flags, "--session-dir") || slices.Contains(boot.Flags, "--session") {
+		t.Error("ephemeral private launch names a session path")
 	}
 	// EphemeralNoScratchCwd: the neutral os.TempDir, never a pool scratch dir.
 	if got, want := wstestutil.CanonicalPath(boot.Cwd), wstestutil.CanonicalPath(os.TempDir()); got != want {
@@ -218,7 +226,7 @@ func TestPiRPCEphemeralBindsActiveSlotHomeAndInvalidateRebinds(t *testing.T) {
 
 	run := func(prompt string) {
 		t.Helper()
-		if _, err := pool.Execute(context.Background(), piRPCPoolRequest(prompt)); err != nil {
+		if _, err := pool.Execute(context.Background(), piRPCPoolRequest(t, prompt)); err != nil {
 			t.Fatalf("%s: %v", prompt, err)
 		}
 	}
@@ -277,7 +285,7 @@ func TestPiRPCEphemeralResetFailureFallsBackToColdRestart(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			pool, logPath, _ := newPiRPCEphemeralPool(t, mode)
 			for i, prompt := range []string{"one", "two"} {
-				reply, err := pool.Execute(context.Background(), piRPCPoolRequest(prompt))
+				reply, err := pool.Execute(context.Background(), piRPCPoolRequest(t, prompt))
 				if err != nil {
 					t.Fatalf("call %d: %v", i, err)
 				}
@@ -308,6 +316,7 @@ func startPiRPCEphemeralProcess(t *testing.T, newSession string) *pirpcProcess {
 	}
 	t.Setenv(pirpcStandinLogEnv, filepath.Join(t.TempDir(), "standin.jsonl"))
 	t.Setenv(pirpcStandinNewSessionEnv, newSession)
+	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
 	b := PiRPCBackend{Runtime: wspiruntime.NewManager(wspiruntime.Options{CacheRoot: t.TempDir()}), Command: exe}
 	proc, err := b.Start(context.Background(), StartSpec{
 		Ephemeral: true,
@@ -360,7 +369,7 @@ func TestPiRPCProcessResetOutcomes(t *testing.T) {
 	})
 	t.Run("context timeout", func(t *testing.T) {
 		p := startPiRPCEphemeralProcess(t, "hang")
-		tctx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+		tctx, cancel := wstestutil.ShortTimeoutContext(t, 200*time.Millisecond)
 		defer cancel()
 		if err := p.Reset(tctx); !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("Reset = %v, want deadline exceeded", err)
@@ -463,8 +472,7 @@ func TestEphemeralPoolInvalidateHarnessEvictsIdle(t *testing.T) {
 // test can release a held call knowing the next one is already waiting.
 func waitForGateWaiters(t *testing.T, pool *EphemeralPool, n int) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
+	wstestutil.Wait(t, "queued slot callers", func() (bool, string) {
 		pool.mu.Lock()
 		got := 0
 		for _, slot := range pool.slots {
@@ -473,18 +481,15 @@ func waitForGateWaiters(t *testing.T, pool *EphemeralPool, n int) {
 			slot.gate.mu.Unlock()
 		}
 		pool.mu.Unlock()
-		if got >= n {
-			return
-		}
-		runtime.Gosched()
-	}
-	t.Fatalf("no slot gate reached %d queued callers", n)
+		return got >= n, fmt.Sprintf("queued=%d want=%d", got, n)
+	})
 }
 
 func TestEphemeralPoolInvalidateHarnessBusySlotNeverReused(t *testing.T) {
 	t.Parallel()
 	entered := make(chan struct{})
 	release := make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
 	fake := &fakeEphemeralBackend{
 		newProc: func(_ StartSpec, idx int) *fakeEphemeralProcess {
 			p := newFakeEphemeralProcess(idx, true)
@@ -505,15 +510,18 @@ func TestEphemeralPoolInvalidateHarnessBusySlotNeverReused(t *testing.T) {
 		SweepInterval: -1,
 	})
 	defer pool.Close()
+	budget := time.Until(wstestutil.WaitDeadline(t))
 	req := func(prompt string) EphemeralRequest {
 		return EphemeralRequest{
 			Acquire: AcquireSpec{Harness: BackendClaude, Model: "m", Mode: BoundedRotation},
 			Prompt:  prompt,
-			Timeout: 5 * time.Second,
+			Timeout: budget,
 		}
 	}
 
 	var wg sync.WaitGroup
+	defer wg.Wait()
+	defer unblock()
 	replies := make([]string, 2)
 	errs := make([]error, 2)
 	wg.Add(1)
@@ -521,7 +529,7 @@ func TestEphemeralPoolInvalidateHarnessBusySlotNeverReused(t *testing.T) {
 		defer wg.Done()
 		replies[0], errs[0] = pool.Execute(context.Background(), req("first"))
 	}()
-	<-entered
+	wstestutil.WaitSignal(t, "first pool request entered", entered)
 
 	if got := pool.InvalidateHarness(BackendClaude); got != 0 {
 		t.Fatalf("evicted %d busy slots, want 0", got)
@@ -535,7 +543,7 @@ func TestEphemeralPoolInvalidateHarnessBusySlotNeverReused(t *testing.T) {
 		replies[1], errs[1] = pool.Execute(context.Background(), req("second"))
 	}()
 	waitForGateWaiters(t, pool, 1) // "second" is queued on the slot gate
-	close(release)
+	unblock()
 	wg.Wait()
 
 	for i, err := range errs {

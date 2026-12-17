@@ -16,6 +16,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsconfigservice"
 	"github.com/kang-sw/devenv/internal/wsdevassets"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // The companion's gear, quick menu, Dashboard Settings /settings?section=companion
@@ -53,9 +54,7 @@ func TestCompanionSettingsVrmAndThemeBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
-	}
+	wstestutil.RequirePlaywright(t)
 	qaShots := os.Getenv("WS_COMPANION_QA_SHOTS")
 	if qaShots != "" && !filepath.IsAbs(qaShots) {
 		t.Fatal("WS_COMPANION_QA_SHOTS must be absolute")
@@ -113,9 +112,7 @@ func TestCompanionEmptyStateBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
-	}
+	wstestutil.RequirePlaywright(t)
 	qaShots := os.Getenv("WS_COMPANION_EMPTY_QA_SHOTS")
 	if qaShots != "" && !filepath.IsAbs(qaShots) {
 		t.Fatal("WS_COMPANION_EMPTY_QA_SHOTS must be absolute")
@@ -278,6 +275,7 @@ func companionSettingsBackend(t *testing.T, initial CompanionConfig) *ConfigBack
 		"dashboard.companion_level":                  initial.EffectiveLevel(),
 		"dashboard.companion_enabled":                strconv.FormatBool(initial.EffectiveLevel() != CompanionLevelOff),
 		"dashboard.companion_director":               initial.Director,
+		"dashboard.companion_body_tier":              "ws-pin-saved",
 		"dashboard.companion_pack":                   initial.Pack,
 		"dashboard.companion_preset":                 initial.Preset,
 		"dashboard.companion_agent_cooldown_seconds": strconv.Itoa(initial.AgentCooldownSeconds),
@@ -392,9 +390,7 @@ func runCompanionBrowser(t *testing.T, script, sources string) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
-	}
+	wstestutil.RequirePlaywright(t)
 	shots := os.Getenv("WS_COMPANION_SHOTS")
 	if shots != "" && !filepath.IsAbs(shots) {
 		t.Fatal("WS_COMPANION_SHOTS must be absolute")

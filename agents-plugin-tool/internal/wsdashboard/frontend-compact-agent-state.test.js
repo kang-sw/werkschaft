@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { heldFilesSource } = require("./testdata/composer-files-harness.cjs");
 
 const asset = name => fs.readFileSync(path.join(__dirname, "assets", name), "utf8");
 function functionSource(file, name) {
@@ -35,6 +36,7 @@ function compactHarness({ compact = true, parent = true } = {}) {
     },
     fetch(url, init) { return new Promise(resolve => requests.push({ url, init, answer(ok, data) { resolve({ ok, text: async () => typeof data === "string" ? data : JSON.stringify(data) }); } })); },
     // Real restoreHeld runs against an empty board and a plain-text composer.
+    inlineRows: () => [], returnedWindowCaptureSlots: () => [],
     imgs: [], imgSeq: 0, bmentions: [], bselections: [], chips: {}, chipOrder: [], cmdSel: null,
     closeRequests: [], wpicks: [], wconsoles: [], composerVoiceInput: false, voiceInputDismissed: false, voiceInput: false,
     MARKER: "\\[image:(\\d+)\\]", marker: n => "[image:" + n + "]", markerNums: text => Object.fromEntries([...text.matchAll(/\[image:(\d+)\]/g)].map(m => [m[1], true])),
@@ -48,6 +50,7 @@ function compactHarness({ compact = true, parent = true } = {}) {
   });
   vm.runInContext(asset("dashboard-composer-status.js") + "\n" + asset("dashboard-harness-popover.js") + "\n" + asset("dashboard-leads.js"), c);
   vm.runInContext(functionSource("dashboard-composer-input.js", "post"), c);
+  vm.runInContext(heldFilesSource(win), c);
   for (const name of ["validMentions", "restoreHeld", "restoreHeldNow"]) vm.runInContext(functionSource("dashboard-composer-restore.js", name), c);
   Object.assign(c, { composerSync() {}, harnessPopoverDraw() {}, handedDraw() {}, harnessDraw() {}, quotaDraw() {} });
   const send = (extra = {}) => messages.forEach(fn => fn({ origin: "http://localhost:1234", source: win.parent, data: { wsCompanionCompact: "interrupt" }, ...extra }));

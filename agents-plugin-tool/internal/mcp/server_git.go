@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsdoc"
@@ -41,6 +42,8 @@ func implTicketNudge(implTicket *implTicketStatus) string {
 		return implTicketMissingNudge
 	case "ambiguous":
 		return implTicketAmbiguousNudge
+	case "closing":
+		return ""
 	default:
 		return ""
 	}
@@ -101,6 +104,8 @@ func formatGitStatusWithImplTicket(result wsgit.StatusResult, implTicket *implTi
 	switch implTicket.State {
 	case "active":
 		return text + fmt.Sprintf("active ticket: %s (%s)\n", implTicket.Stem, implTicket.Status)
+	case "closing":
+		return text + fmt.Sprintf("closing ticket: %s (%s)\n", implTicket.Stem, implTicket.Status)
 	default:
 		if nudge := implTicketNudge(implTicket); nudge != "" {
 			return text + "nudge: " + nudge + "\n"
@@ -109,10 +114,14 @@ func formatGitStatusWithImplTicket(result wsgit.StatusResult, implTicket *implTi
 	}
 }
 
-// activeImplTicket finds an active ticket only for a name-rooted implementation
-// branch. Resolve mode includes active tickets hidden by a sparse checkout; an
-// unreadable inventory is unsafe to label missing and therefore returns error.
-func activeImplTicket(root, branch string, env []string) (*implTicketStatus, error) {
+// activeImplTicket resolves ticket ownership for a name-rooted implementation
+// branch: first an active ticket (idea/todo/ready) using resolve mode so
+// sparse-checkout hidden tickets are included (an unreadable inventory fails
+// closed with an error); when zero active tickets match, a staged
+// tickets.close move (state "closing") from changed; and when that also finds
+// zero matches, committed closed tickets under .done/.dropped (resolved by
+// filename/dir listing and sparse-checkout index paths without reading bodies).
+func activeImplTicket(root, branch string, env []string, changed []wsgit.FileStatus) (*implTicketStatus, error) {
 	_, suffix, ok := parseImplBranchRoot(branch)
 	if !ok {
 		return nil, nil
@@ -136,13 +145,251 @@ func activeImplTicket(root, branch string, env []string) (*implTicketStatus, err
 	matches := matchImplTicketStems(suffix, stems)
 	switch len(matches) {
 	case 0:
-		return &implTicketStatus{State: "missing"}, nil
+		if staged := stagedCloseImplTicket(suffix, changed); staged.State != "missing" {
+			return staged, nil
+		}
+		return closedImplTicket(root, suffix, env, changed)
 	case 1:
 		match := byStem[matches[0]]
 		return &implTicketStatus{State: "active", Stem: match.Stem, Path: match.Path, Status: match.Status}, nil
 	default:
 		return &implTicketStatus{State: "ambiguous"}, nil
 	}
+}
+
+type closeTarget struct {
+	status string
+	path   string
+}
+
+func stagedCloseImplTicket(suffix string, changed []wsgit.FileStatus) *implTicketStatus {
+	if len(changed) == 0 {
+		return &implTicketStatus{State: "missing"}
+	}
+	activeDeleted := make(map[string]bool)
+	closeAdded := make(map[string][]closeTarget)
+	renamedClose := make(map[string][]closeTarget)
+	candidateSet := make(map[string]bool)
+
+	for _, entry := range changed {
+		switch entry.IndexStatus {
+		case "R":
+			oldDir, oldStem, _, ok := parseTicketStatusPath(entry.OldPath)
+			if !ok || !isActiveTicketDir(oldDir) {
+				continue
+			}
+			newDir, newStem, newPath, ok := parseTicketStatusPath(entry.Path)
+			if !ok || !isCloseTicketDir(newDir) || newStem != oldStem {
+				continue
+			}
+			renamedClose[newStem] = append(renamedClose[newStem], closeTarget{status: newDir, path: newPath})
+			candidateSet[newStem] = true
+		case "D":
+			dir, stem, _, ok := parseTicketStatusPath(entry.Path)
+			if !ok || !isActiveTicketDir(dir) {
+				continue
+			}
+			activeDeleted[stem] = true
+			if len(closeAdded[stem]) > 0 {
+				candidateSet[stem] = true
+			}
+		case "A":
+			dir, stem, path, ok := parseTicketStatusPath(entry.Path)
+			if !ok || !isCloseTicketDir(dir) {
+				continue
+			}
+			closeAdded[stem] = append(closeAdded[stem], closeTarget{status: dir, path: path})
+			if activeDeleted[stem] {
+				candidateSet[stem] = true
+			}
+		}
+	}
+
+	if len(candidateSet) == 0 {
+		return &implTicketStatus{State: "missing"}
+	}
+	stems := make([]string, 0, len(candidateSet))
+	for stem := range candidateSet {
+		stems = append(stems, stem)
+	}
+	sort.Strings(stems)
+
+	matches := matchImplTicketStems(suffix, stems)
+	switch len(matches) {
+	case 0:
+		return &implTicketStatus{State: "missing"}
+	case 1:
+		stem := matches[0]
+		target, ok := uniqueCloseTarget(renamedClose[stem], activeDeleted[stem], closeAdded[stem])
+		if !ok {
+			return &implTicketStatus{State: "ambiguous"}
+		}
+		return &implTicketStatus{State: "closing", Stem: stem, Path: target.path, Status: target.status}
+	default:
+		return &implTicketStatus{State: "ambiguous"}
+	}
+}
+
+func uniqueCloseTarget(renamed []closeTarget, hasDelete bool, added []closeTarget) (closeTarget, bool) {
+	var chosen closeTarget
+	for _, t := range renamed {
+		if chosen.status == "" {
+			chosen = t
+		} else if chosen.status != t.status {
+			return closeTarget{}, false
+		}
+	}
+	if hasDelete {
+		for _, t := range added {
+			if chosen.status == "" {
+				chosen = t
+			} else if chosen.status != t.status {
+				return closeTarget{}, false
+			}
+		}
+	}
+	if chosen.status == "" {
+		return closeTarget{}, false
+	}
+	return chosen, true
+}
+
+// closedImplTicket resolves committed closed tickets under .done/ and
+// .dropped/ matching suffix using directory filenames (plus sparse-checkout
+// index paths via wsdoc.TicketScopeEnv) without opening or reading ticket
+// markdown bodies.
+func closedImplTicket(root, suffix string, env []string, changed []wsgit.FileStatus) (*implTicketStatus, error) {
+	board := filepath.Join(root, "ai-docs", "tickets")
+	uncommitted := uncommittedClosePaths(changed)
+	targetsByStem := make(map[string][]closeTarget)
+	candidateSet := make(map[string]bool)
+
+	for _, dir := range []string{".done", ".dropped"} {
+		entries, err := os.ReadDir(filepath.Join(board, dir))
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return nil, fmt.Errorf("git.status: inspect closed ticket inventory: %w", err)
+		}
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
+			}
+			name := entry.Name()
+			if !strings.HasSuffix(name, ".md") {
+				continue
+			}
+			stem := strings.TrimSuffix(name, ".md")
+			if stem == "" {
+				continue
+			}
+			relPath := "ai-docs/tickets/" + dir + "/" + name
+			if uncommitted[relPath] {
+				continue
+			}
+			targetsByStem[stem] = append(targetsByStem[stem], closeTarget{status: dir, path: relPath})
+			candidateSet[stem] = true
+		}
+	}
+
+	scopeInfo, err := wsdoc.TicketScopeEnv(root, []string{".done", ".dropped"}, env)
+	if err != nil {
+		return nil, fmt.Errorf("git.status: inspect closed ticket inventory: %w", err)
+	}
+	hiddenCounts := make(map[string]int)
+	if scopeInfo.Active {
+		for _, stem := range scopeInfo.HiddenStems {
+			hiddenCounts[stem]++
+			candidateSet[stem] = true
+		}
+	}
+
+	if len(candidateSet) == 0 {
+		return &implTicketStatus{State: "missing"}, nil
+	}
+	stems := make([]string, 0, len(candidateSet))
+	for stem := range candidateSet {
+		stems = append(stems, stem)
+	}
+	sort.Strings(stems)
+
+	matches := matchImplTicketStems(suffix, stems)
+	switch len(matches) {
+	case 0:
+		return &implTicketStatus{State: "missing"}, nil
+	case 1:
+		stem := matches[0]
+		onDisk := targetsByStem[stem]
+		hiddenCount := hiddenCounts[stem]
+		if len(onDisk)+hiddenCount != 1 {
+			return &implTicketStatus{State: "ambiguous"}, nil
+		}
+		if len(onDisk) == 1 {
+			target := onDisk[0]
+			return &implTicketStatus{State: "closing", Stem: stem, Path: target.path, Status: target.status}, nil
+		}
+		path, status, _, err := wsdoc.FindTicketPathEnv(root, stem, env)
+		if err != nil {
+			return nil, fmt.Errorf("git.status: resolve closed ticket %s: %w", stem, err)
+		}
+		if !isCloseTicketDir(status) || uncommitted[path] {
+			return &implTicketStatus{State: "missing"}, nil
+		}
+		return &implTicketStatus{State: "closing", Stem: stem, Path: path, Status: status}, nil
+	default:
+		return &implTicketStatus{State: "ambiguous"}, nil
+	}
+}
+
+// uncommittedClosePaths indexes .done/.dropped paths in changed that are
+// uncommitted additions, renames, or untracked files so closedImplTicket does
+// not treat an unstaged/uncommitted file on disk as a committed close.
+func uncommittedClosePaths(changed []wsgit.FileStatus) map[string]bool {
+	if len(changed) == 0 {
+		return nil
+	}
+	var uncommitted map[string]bool
+	for _, entry := range changed {
+		if entry.IndexStatus != "A" && entry.IndexStatus != "R" && entry.WorktreeStatus != "?" && entry.Status != "?" && entry.Status != "??" {
+			continue
+		}
+		dir, _, normalized, ok := parseTicketStatusPath(entry.Path)
+		if !ok || !isCloseTicketDir(dir) {
+			continue
+		}
+		if uncommitted == nil {
+			uncommitted = make(map[string]bool)
+		}
+		uncommitted[normalized] = true
+	}
+	return uncommitted
+}
+
+func parseTicketStatusPath(p string) (dir, stem, normalized string, ok bool) {
+	normalized = filepath.ToSlash(filepath.Clean(p))
+	const prefix = "ai-docs/tickets/"
+	if !strings.HasPrefix(normalized, prefix) || !strings.HasSuffix(normalized, ".md") {
+		return "", "", "", false
+	}
+	rest := strings.TrimPrefix(normalized, prefix)
+	parts := strings.Split(rest, "/")
+	if len(parts) != 2 {
+		return "", "", "", false
+	}
+	stem = strings.TrimSuffix(parts[1], ".md")
+	if stem == "" {
+		return "", "", "", false
+	}
+	return parts[0], stem, normalized, true
+}
+
+func isActiveTicketDir(dir string) bool {
+	return dir == "idea" || dir == "todo" || dir == "ready"
+}
+
+func isCloseTicketDir(dir string) bool {
+	return dir == ".done" || dir == ".dropped"
 }
 
 // verifyActiveTicketInventory closes the gap in wsdoc's discovery-oriented

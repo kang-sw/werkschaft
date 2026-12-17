@@ -4,9 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/kang-sw/devenv/internal/wscred"
 	"os"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/wscred"
 )
 
 func (p *EphemeralPool) startSlot(ctx context.Context, slot *ephemeralSlot, backend Backend) error {
@@ -45,11 +46,14 @@ func (p *EphemeralPool) startSlot(ctx context.Context, slot *ephemeralSlot, back
 		spec.Cwd = cwd
 	}
 	if lifecycle.EphemeralIsolatedStateDir {
-		stateDir, err := os.MkdirTemp(p.scratchRoot, "ws-ephemeral-state-*")
+		ns, err := p.ensureScratchNamespace()
 		if err != nil {
 			return fmt.Errorf("ephemeral pool: create isolated state dir: %w", err)
 		}
-		slot.stateDir = stateDir
+		stateDir, err := os.MkdirTemp(ns, "ws-ephemeral-state-*")
+		if err != nil {
+			return fmt.Errorf("ephemeral pool: create isolated state dir: %w", err)
+		}
 		spec.ephemeralStateDir = stateDir
 	}
 	// Start the long-lived process with the pool's lifetime context (p.ctx), not
@@ -57,13 +61,15 @@ func (p *EphemeralPool) startSlot(ctx context.Context, slot *ephemeralSlot, back
 	// lifetime to the context passed to Start. Still honor call ctx
 	// cancellation/timeout while Start is in progress.
 	type startResult struct {
-		proc Process
-		err  error
+		proc       Process
+		childExits []<-chan struct{}
+		err        error
 	}
+	key := slot.key
 	started := make(chan startResult, 1)
 	go func() {
-		if slot.key.accountSlotID != "" {
-			if !wscred.SupportedSlotHarness(slot.key.harness) {
+		if key.accountSlotID != "" {
+			if !wscred.SupportedSlotHarness(key.harness) {
 				started <- startResult{err: errors.New("ephemeral pool: account_slot_unsupported")}
 				return
 			}
@@ -71,66 +77,65 @@ func (p *EphemeralPool) startSlot(ctx context.Context, slot *ephemeralSlot, back
 				started <- startResult{err: errors.New("ephemeral pool: account slot resolver is unavailable")}
 				return
 			}
-			configDir, err := p.resolveAccountSlot(slot.key.harness, slot.key.accountSlotID)
+			requested := key.accountSlotID
+			if key.implicitDefault {
+				requested = ""
+			}
+			configDir, err := p.resolveAccountSlot(key.harness, requested)
 			if err != nil {
 				started <- startResult{err: err}
 				return
 			}
-			if slot.key.accountSlotID != wscred.DefaultAccountSlotID && strings.TrimSpace(configDir) == "" {
+			if key.accountSlotID != wscred.DefaultAccountSlotID && strings.TrimSpace(configDir) == "" {
 				started <- startResult{err: errors.New("ephemeral pool: account slot config directory is empty")}
 				return
 			}
-			spec.AccountSlotID = slot.key.accountSlotID
+			spec.AccountSlotID = key.accountSlotID
 			spec.AccountConfigDir = configDir
 		}
 		if err := ctx.Err(); err != nil {
 			started <- startResult{err: err}
 			return
 		}
+		var exits []<-chan struct{}
+		spec.ephemeralChildStarted = func(exited <-chan struct{}) {
+			exits = append(exits, exited)
+		}
 		proc, err := backend.Start(p.ctx, spec)
-		started <- startResult{proc: proc, err: err}
+		started <- startResult{proc: proc, childExits: exits, err: err}
 	}()
 	select {
 	case res := <-started:
+		slot.proc = res.proc
+		slot.childExits = res.childExits
+		slot.stateDir = spec.ephemeralStateDir
 		if res.err != nil {
-			if slot.stateDir != "" {
-				_ = os.RemoveAll(slot.stateDir)
-				slot.stateDir = ""
-			}
+			// A handshake failure may return no Process while a launched
+			// child still has the state directory open.
+			p.retire(slot)
 			return res.err
 		}
-		if ctx.Err() != nil {
-			_ = res.proc.Close()
-			if slot.stateDir != "" {
-				_ = os.RemoveAll(slot.stateDir)
-				slot.stateDir = ""
-			}
-			return ctx.Err()
+		if err := ctx.Err(); err != nil {
+			p.retire(slot)
+			return err
 		}
-		slot.proc = res.proc
 		slot.epoch = epoch
 		slot.controls = controlsFor(res.proc)
-		slot.turns = 0
-		slot.tokens = 0
-		slot.resets = 0
 		return nil
 	case <-ctx.Done():
-		stateDir := slot.stateDir
-		slot.stateDir = ""
+		// The next gate owner may start immediately. The late result owns
+		// its state and exit barriers independently of the slot.
 		p.wg.Add(1)
 		go func() {
 			defer p.wg.Done()
 			res := <-started
-			if res.proc != nil {
-				_ = res.proc.Close()
-			}
-			if stateDir != "" {
-				_ = os.RemoveAll(stateDir)
-			}
+			gen := ephemeralGeneration{proc: res.proc, childExits: res.childExits, stateDir: spec.ephemeralStateDir}
+			gen.cleanup()
 		}()
 		return ctx.Err()
 	}
 }
+
 func (p *EphemeralPool) backendFor(harness string) (Backend, error) {
 	if b, ok := p.backends[harness]; ok && b != nil {
 		return b, nil
@@ -156,8 +161,23 @@ func (p *EphemeralPool) SupportsHarness(harness string) bool {
 }
 
 func (p *EphemeralPool) resolveSlotKey(spec AcquireSpec) ephemeralSlotKey {
-	if strings.TrimSpace(spec.AccountSlotID) == "" && p.activeAccountSlotID != nil && wscred.SupportedSlotHarness(strings.TrimSpace(spec.Harness)) {
-		spec.AccountSlotID = p.activeAccountSlotID(strings.TrimSpace(spec.Harness))
+	harness := strings.TrimSpace(spec.Harness)
+	omitted := strings.TrimSpace(spec.AccountSlotID) == ""
+	if !wscred.SupportedSlotHarness(harness) {
+		return slotKeyFor(spec)
+	}
+	if omitted && p.activeAccountSlotID != nil {
+		spec.AccountSlotID = p.activeAccountSlotID(harness)
+	}
+	// Only strict defaults need separate warm processes. Named slots always
+	// require the same admission, regardless of how they were selected.
+	if (omitted || spec.implicitDefault) && wscred.NormalizeAccountSlotID(spec.AccountSlotID) == wscred.DefaultAccountSlotID {
+		backend, _ := p.backendFor(harness)
+		a, ok := backend.(strictSlotAdmitter)
+		spec.implicitDefault = ok && a.strictSlotAdmission()
+		if spec.implicitDefault && p.resolveAccountSlot != nil {
+			spec.AccountSlotID = wscred.DefaultAccountSlotID
+		}
 	}
 	return slotKeyFor(spec)
 }

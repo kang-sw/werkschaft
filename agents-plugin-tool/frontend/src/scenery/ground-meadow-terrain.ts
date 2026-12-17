@@ -1,4 +1,4 @@
-import { runInitSync } from './init-tasks.ts';
+import { runInitSync, withInitGeometry } from './init-tasks.ts';
 import { DEG, TAU, clamp, lerp, smoothstep, smax, mulberry32, createNoise2D, fbm2D, ridged2D } from './math-utils.ts';
 import type { SkyCameraState, Vec3 } from './types.ts';
 export const MEADOW_EYE_HEIGHT = 2.18;
@@ -226,7 +226,7 @@ export function createAlpineHeightfield() {
 export function buildTerrainMesh(gl: WebGL2RenderingContext, hf: AlpineHeightfield) {
   return runInitSync(buildTerrainMeshSteps(gl, hf));
 }
-export function* buildTerrainMeshSteps(gl: WebGL2RenderingContext, hf: AlpineHeightfield) {
+export function* buildTerrainMeshSteps(gl: WebGL2RenderingContext, hf: AlpineHeightfield, staged = false) {
   // The host pans ±3 degrees around -Z. Cover even an ultrawide frustum
   // with a margin and concentrate the old rear hemisphere on the ridgeline.
   const NA = 448;
@@ -313,43 +313,45 @@ export function* buildTerrainMeshSteps(gl: WebGL2RenderingContext, hf: AlpineHei
   }
 
   yield 'meadow terrain indices';
-  const vao = gl.createVertexArray();
-  gl.bindVertexArray(vao);
-  const vboPos = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, vboPos);
-  gl.bufferData(gl.ARRAY_BUFFER, pos, gl.STATIC_DRAW);
-  gl.enableVertexAttribArray(0);
-  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+  return withInitGeometry(gl, staged, () => {
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    const vboPos = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, vboPos);
+    gl.bufferData(gl.ARRAY_BUFFER, pos, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
 
-  const vboNor = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, vboNor);
-  gl.bufferData(gl.ARRAY_BUFFER, nor, gl.STATIC_DRAW);
-  gl.enableVertexAttribArray(1);
-  gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
+    const vboNor = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, vboNor);
+    gl.bufferData(gl.ARRAY_BUFFER, nor, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
 
-  const vboAO = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, vboAO);
-  gl.bufferData(gl.ARRAY_BUFFER, ao, gl.STATIC_DRAW);
-  gl.enableVertexAttribArray(2);
-  gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 0, 0);
+    const vboAO = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, vboAO);
+    gl.bufferData(gl.ARRAY_BUFFER, ao, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 0, 0);
 
-  const ibo = gl.createBuffer();
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
-  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
-  gl.bindVertexArray(null);
+    const ibo = gl.createBuffer();
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.STATIC_DRAW);
+    gl.bindVertexArray(null);
 
-  return {
-    vao, count: idx.length, buffers: [vboPos, vboNor, vboAO, ibo],
-    skyline: { ridge, sn, cs },
-    visibleRange(camera: SkyCameraState) {
-      const { pitch, yaw } = camera;
-      const half = Math.atan2(camera.tanHalfX, Math.cos(pitch) - Math.abs(Math.sin(pitch)) * camera.tanHalfY);
-      const first = clamp(Math.floor((yaw - half + extent) * NA / (2 * extent)) - 1, 0, NA);
-      const last = clamp(Math.ceil((yaw + half + extent) * NA / (2 * extent)) + 1, first, NA);
-      const stride = (NR - 1) * 6;
-      return { count: (last - first) * stride, offset: first * stride * Uint32Array.BYTES_PER_ELEMENT };
-    },
-  };
+    return {
+      vao, count: idx.length, buffers: [vboPos, vboNor, vboAO, ibo],
+      skyline: { ridge, sn, cs },
+      visibleRange(camera: SkyCameraState) {
+        const { pitch, yaw } = camera;
+        const half = Math.atan2(camera.tanHalfX, Math.cos(pitch) - Math.abs(Math.sin(pitch)) * camera.tanHalfY);
+        const first = clamp(Math.floor((yaw - half + extent) * NA / (2 * extent)) - 1, 0, NA);
+        const last = clamp(Math.ceil((yaw + half + extent) * NA / (2 * extent)) + 1, first, NA);
+        const stride = (NR - 1) * 6;
+        return { count: (last - first) * stride, offset: first * stride * Uint32Array.BYTES_PER_ELEMENT };
+      },
+    };
+  });
 }
 
 // Keep both bends on the lead blade and seedheads. A single bend on each

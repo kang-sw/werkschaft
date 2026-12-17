@@ -11,11 +11,13 @@ import (
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdevassets"
 	"github.com/kang-sw/devenv/internal/wsext"
+	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wslockhistory"
 	"github.com/kang-sw/devenv/internal/wsmeeting"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wspiruntime"
 	"github.com/kang-sw/devenv/internal/wsprovenance"
+	"github.com/kang-sw/devenv/internal/wsrationalecache"
 	"github.com/kang-sw/devenv/internal/wsremote"
 	"github.com/kang-sw/devenv/internal/wsweather"
 	"io"
@@ -135,6 +137,17 @@ type DaemonOptions struct {
 	// runs the daemon without one (no polling, and /nudge answers 404).
 	Sessions SessionSource
 	Config   *ConfigBackend
+	// RationaleCache is the rationale.query commit cache shared with hosted
+	// servers. Once StartDaemon succeeds the daemon owns it: it warms each
+	// indexed clone once after a post-boot delay (rationale_warm.go), enables
+	// lazy backfill only after that pass, and closes it in Close. On a start
+	// error the caller still owns it. nil runs no warm-up.
+	RationaleCache *wsrationalecache.Manager
+	// rationaleWarmer, rationaleRunner, and rationaleWarmAfter replace the
+	// warm-up's cache, git runner, and delay timer (tests).
+	rationaleWarmer    rationaleWarmer
+	rationaleRunner    wsgit.StdinStreamRunner
+	rationaleWarmAfter func(time.Duration) <-chan time.Time
 	// WeatherOptions injects weather providers and clocks; nil uses production defaults.
 	WeatherOptions *wsweather.ServiceOptions
 	// PollInterval is the polling backstop period; zero means
@@ -209,6 +222,8 @@ type DaemonOptions struct {
 	// hides the surface and returns 404 on its routes.
 	EphemeralCalls EphemeralCallLogSource
 	ClaudeImport   ClaudeImportBridge
+	// SessionMigration enables local session clone and move routes when set.
+	SessionMigration SessionMigrationBridge
 	// AccountChanged invalidates processes bound to account credentials.
 	AccountChanged func()
 	// CardBound reports whether replyID is bound to a subordinate whiteboard
@@ -257,11 +272,11 @@ type DaemonOptions struct {
 	// SlotAuthPreflight optionally validates a newly logged-in harness slot
 	// directory before registering it (D14). Nil falls back to wscred.SlotAuthReady.
 	SlotAuthPreflight func(harness, configDir string) error
-	// PiRuntime is the shared managed Pi runtime manager. Nil leaves managed
-	// Pi runtime and PTY login routes unavailable.
+	// PiRuntime resolves the bundled SDK and its host. Nil leaves the
+	// runtime and login routes unavailable.
 	PiRuntime *wspiruntime.Manager
-	// OnPiRuntimeChanged runs after managed Pi runtime install/uninstall or
-	// Pi account slot mutations so cached model choices invalidate immediately.
+	// OnPiRuntimeChanged runs after Pi account slot mutations
+	// so cached model choices invalidate immediately.
 	OnPiRuntimeChanged func()
 	// AgentRecordValidator validates legacy agent.json captures during the
 	// one-time SQLite metadata cutover (wsmeta.StoreAgentRecord). Production
@@ -278,6 +293,10 @@ type DaemonOptions struct {
 	// returns wsmeta.ErrCutoverUnsupported, so deferred legacy stores load
 	// from legacy JSON files instead.
 	OnLegacyFallback func()
+	// OnStartupProgress is an optional non-blocking callback invoked as
+	// StartDaemon advances through pre-HTTP startup stages ("lock",
+	// "metadata", "subsystems", "agents", "server"). Nil disables reporting.
+	OnStartupProgress func(stage string)
 	// ScreenshotPlaywrightModule optionally configures a runtime Playwright
 	// module path for ws/daemon.screenshot Tier B headless route rendering
 	// (distinct from test-only WS_PLAYWRIGHT_MODULE; empty falls back to
@@ -304,6 +323,9 @@ type DaemonOptions struct {
 	// handle, for the tests that pin which regions a stream sends.
 	gitRead    func(root string) GitBadge
 	noGitBadge bool
+	// noArchiveWorker disables the background archive worker and expiry loop,
+	// leaving startup reconciliation and manual archive operations intact.
+	noArchiveWorker bool
 	// auditRead replaces the audit store for the audit query, set before the
 	// daemon serves so a test's reader needs no later, unsynchronized write.
 	auditRead auditViewer
@@ -343,7 +365,7 @@ type DaemonOptions struct {
 	piLoginIdleTimeout time.Duration
 	// piLoginDisconnectGrace overrides the WebSocket disconnect grace period in tests.
 	piLoginDisconnectGrace time.Duration
-	// piLoginCommand replaces the managed Pi binary/args for PTY login in tests.
+	// piLoginCommand replaces the SDK host and arguments for PTY login in tests.
 	piLoginCommand func(provider string) (string, []string, error)
 	// CacheGC overrides the cache GC bounds; nil reads the WS_CACHE_GC*
 	// environment once at start (CacheGCConfigFromEnv).
@@ -382,6 +404,7 @@ type NudgeBody struct {
 type Daemon struct {
 	archive          *sessionArchive
 	archiveRuntime   SessionArchiveRuntime
+	noArchiveWorker  bool
 	runtimeFetchOnce sync.Once
 	runtimeFetchGate chan struct{}
 
@@ -469,7 +492,8 @@ type Daemon struct {
 	boardExportNow      func() time.Time
 	boardExportMaxBytes int64
 	// frontendDump holds the latest browser-built diagnostics zip in memory.
-	frontendDump frontendDumpSlot
+	frontendDump   frontendDumpSlot
+	frontendErrors frontendErrorLog
 	// companionCommands broadcasts agent-director commands to rail streams.
 	companionCommands companionCommandHub
 	// companionEpochOnce mints companionEpochID once per daemon process so open
@@ -604,8 +628,6 @@ type Daemon struct {
 	harnessAuthTimeout        time.Duration
 	piRuntime                 *wspiruntime.Manager
 	onPiRuntimeChanged        func()
-	piRuntimeState            piRuntimeController
-	piRuntimeInstall          func(context.Context, wspiruntime.ProgressFunc) error
 	piLogin                   piLoginController
 	piNative                  piNativeController
 	piLoginTimeout            time.Duration
@@ -658,23 +680,28 @@ type Daemon struct {
 	// execHUD is the job HUD's service (SetExecJobs); execRev the revision of
 	// the hosted exec job set the streams send as the opaque execjobs event
 	// (ExecJobsChanged bumps it).
-	execHUD              atomic.Pointer[ExecJobsService]
-	execRev              atomic.Int64
-	lockService          atomic.Pointer[LockService]
-	lockServiceMu        sync.Mutex
-	lockServiceCh        chan struct{}
-	lockHistory          atomic.Pointer[wslockhistory.Store]
-	lockHistoryOpenMu    sync.Mutex
-	lockHistoryOpen      func() (*wslockhistory.Store, error)
-	lockHistoryAttempted bool
-	lockHistoryClosed    bool
-	lockHistoryMu        sync.Mutex
-	lockProfiles         atomic.Pointer[[]string]
-	lockTransferTune     lockTransferTuneState
-	localLockLanes       localLockLaneCache
-	lockHistoryLanes     lockHistoryLaneCache
-	trackerData          atomic.Int64
-	trackerAnswers       trackerAnswers
+	execHUD                 atomic.Pointer[ExecJobsService]
+	execRev                 atomic.Int64
+	lockService             atomic.Pointer[LockService]
+	lockServiceMu           sync.Mutex
+	lockServiceCh           chan struct{}
+	lockHistory             atomic.Pointer[wslockhistory.Store]
+	lockHistoryOpenMu       sync.Mutex
+	lockHistoryOpen         func() (*wslockhistory.Store, error)
+	lockHistoryAttempted    bool
+	lockHistoryClosed       bool
+	lockHistoryMu           sync.Mutex
+	lockProfiles            atomic.Pointer[[]string]
+	lockProfileLoadMu       sync.Mutex
+	lockIdentityMu          sync.Mutex
+	lockProfileFingerprints atomic.Pointer[map[string]string]
+	lockIdentityEpoch       atomic.Uint64
+	lockIdentityMemos       map[string]*lockIdentityMemo
+	lockTransferTune        lockTransferTuneState
+	localLockLanes          localLockLaneCache
+	lockHistoryLanes        lockHistoryLaneCache
+	trackerData             atomic.Int64
+	trackerAnswers          trackerAnswers
 	// entries caches rendered conversation entries per session.
 	entries *entryCache
 	// entryFiles caches the parsed drained entries per session (ring entries
@@ -720,6 +747,10 @@ type Daemon struct {
 	labels   map[string]string
 	hiringMu sync.RWMutex
 	hiring   map[string]HiringMetadata
+	// worktreeHeads is SessionAddressContext's bounded worktree ->
+	// <admin>/HEAD cache (worktree_head.go); it owns its leaf mutex and its
+	// zero value is ready.
+	worktreeHeads worktreeHeadCache
 	// latencyLog is the daemon-global slow dashboard HTTP request ring
 	// (latency_log.go); its zero value is ready, so it needs no setup.
 	latencyLog serverLatencyRing
@@ -756,6 +787,11 @@ type Daemon struct {
 		probe  func(string) func() bool // tests can hold the inbox inspection before lane acquisition
 		remove func(string) error       // tests can pause detached cleanup outside archive locks
 	}
+	// rationaleCache is the owned rationale cache (nil without one); the
+	// warm-up's cancel and done channel exist before Serve, like gcDone.
+	rationaleCache      rationaleWarmer
+	rationaleWarmCancel context.CancelFunc
+	rationaleWarmDone   chan struct{}
 	// openSystem opens a system-open route's target (systemOpen).
 	openSystem func(target string) error
 	// hostFiles is the host the file browser's host route acts on
@@ -828,6 +864,7 @@ type Daemon struct {
 	ephemeralCalls     EphemeralCallLogSource
 	claudeImport       ClaudeImportBridge
 	claudeImports      *claudeImportJobs
+	sessionMigration   SessionMigrationBridge
 	fullStopMu         sync.Mutex
 	fullStopAccepted   bool
 	// holderTrace is GET /holders/metrics's in-memory sample ring

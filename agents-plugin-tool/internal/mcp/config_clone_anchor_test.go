@@ -133,7 +133,8 @@ func TestConfigProjectTuneNeedsSessionAnchor(t *testing.T) {
 
 // FRESH has no session record yet, so its explicit root must anchor all reads.
 func TestConfigProjectFreshManualAnchor(t *testing.T) {
-	f := newWhiteboardFixture(t)
+	t.Parallel()
+	f := newParallelWhiteboardFixture(t)
 	for key, value := range map[string]string{
 		wsconfig.ItemWorkflowLang:                       "Korean",
 		wsconfig.ItemWorkflowWhiteboardEnabled + ".all": "on",

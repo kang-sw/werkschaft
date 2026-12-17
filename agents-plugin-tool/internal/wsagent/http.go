@@ -29,10 +29,11 @@ import (
 // and, for a hosted lead session:
 //
 //	POST /agents/leads            {root, harness, model?, effort?,
-//	                              permission_mode?} spawns one
+//	                              permission_mode?, whiteboard_sidecar?} spawns one
 //	POST /agents/<id>/settings    also takes permission_mode
+//	POST /agents/<id>/settings    {whiteboard_sidecar: bool} alone, while idle
 //	POST /agents/leads/permission {root, harness, permission_level,
-//	                              permission_full_ack?, model?, effort?}
+//	                              permission_full_ack?, model?, effort?, whiteboard_sidecar?}
 //	POST /agents/<id>/settings/permission
 //	                              {permission_level, permission_full_ack?,
 //	                              model?, effort?} (leads only)
@@ -93,7 +94,22 @@ const (
 // requestBodyLimit bounds a route's request body.
 const requestBodyLimit = 256 << 10
 
+// Distinguish an omitted opt-in from a malformed or null setting on
+// legacy routes, which otherwise accept unknown fields.
+type whiteboardSidecarRequest struct {
+	WhiteboardSidecar json.RawMessage `json:"whiteboard_sidecar,omitempty"`
+}
+
+func (p whiteboardSidecarRequest) sidecarEnabled() (bool, error) {
+	var enabled bool
+	if len(p.WhiteboardSidecar) != 0 && (string(p.WhiteboardSidecar) == "null" || json.Unmarshal(p.WhiteboardSidecar, &enabled) != nil) {
+		return false, badRequest("whiteboard_sidecar must be a boolean")
+	}
+	return enabled, nil
+}
+
 type createRequest struct {
+	whiteboardSidecarRequest
 	permissionRequest
 	Profile string `json:"profile"`
 	Root    string `json:"root"`
@@ -141,6 +157,7 @@ func (p permissionRequest) selection() (PermissionLevel, bool, error) {
 }
 
 type settingsRequest struct {
+	whiteboardSidecarRequest
 	permissionRequest
 	Model  *string `json:"model"`
 	Effort *string `json:"effort"`
@@ -159,8 +176,10 @@ type dashboardControlRequest struct {
 }
 
 type leadRequest struct {
-	Label      string `json:"label,omitempty"`
-	TierBundle string `json:"tier_bundle,omitempty"`
+	whiteboardSidecarRequest
+	Label          string `json:"label,omitempty"`
+	TierBundle     string `json:"tier_bundle,omitempty"`
+	TierBundleTier string `json:"tier_bundle_tier,omitempty"`
 	permissionRequest
 	Root                   string   `json:"root"`
 	Harness                string   `json:"harness"`
@@ -269,10 +288,16 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		var body leadRequest
-		if !decodePermissionRequest(w, req, &body, action == "permission", "root", "harness", "provider", "model", "effort", "label", "plugin_isolation", "conv_history_access", "computer_use_access", "ext_chat_access", "dashboard_control_access", "whiteboard_first", "tier_bundle") {
+		if !decodePermissionRequest(w, req, &body, action == "permission", "root", "harness", "provider", "model", "effort", "label", "plugin_isolation", "conv_history_access", "computer_use_access", "ext_chat_access", "dashboard_control_access", "whiteboard_first", "whiteboard_sidecar", "tier_bundle", "tier_bundle_tier") {
 			return
 		}
-		opts := LeadOptions{TierBundle: r.validLeadTierBundle(body), Label: body.Label, Model: body.Model, Provider: body.Provider, Effort: body.Effort, PermissionMode: body.PermissionMode, PluginIsolation: body.PluginIsolation, ComputerUseAccess: body.ComputerUseAccess, ConvHistoryAccess: body.ConvHistoryAccess, ExtChatAccess: slices.Clone(body.ExtChatAccess), DashboardControlAccess: body.DashboardControlAccess, WhiteboardFirst: body.WhiteboardFirst}
+		sidecar, err := body.sidecarEnabled()
+		if err != nil {
+			writeAnswer(w, 0, nil, err)
+			return
+		}
+		tierBundle, tierBundleTier := r.validLeadTierSlot(body)
+		opts := LeadOptions{TierBundle: tierBundle, TierBundleTier: tierBundleTier, Label: body.Label, Model: body.Model, Provider: body.Provider, Effort: body.Effort, PermissionMode: body.PermissionMode, PluginIsolation: body.PluginIsolation, ComputerUseAccess: body.ComputerUseAccess, ConvHistoryAccess: body.ConvHistoryAccess, ExtChatAccess: slices.Clone(body.ExtChatAccess), DashboardControlAccess: body.DashboardControlAccess, WhiteboardFirst: body.WhiteboardFirst, WhiteboardSidecar: sidecar}
 		if action == "permission" {
 			level, ack, err := body.selection()
 			if err != nil {
@@ -294,6 +319,10 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 	case id == "" && req.Method == http.MethodPost:
 		var body createRequest
 		if !decode(w, req, &body) {
+			return
+		}
+		if body.WhiteboardSidecar != nil {
+			writeAnswer(w, 0, nil, badRequest("whiteboard_sidecar requires a top-level lead"))
 			return
 		}
 		if body.present() {
@@ -467,6 +496,23 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 		}
 		if body.present() {
 			writeAnswer(w, 0, nil, badRequest("permission selection requires settings/permission"))
+			return
+		}
+		if body.WhiteboardSidecar != nil {
+			// Rotation owns a single settings transaction. Never commit
+			// unrelated changes before finding that the session is busy.
+			if body.Model != nil || body.Effort != nil || body.PermissionMode != nil || body.ExtChatAccess != nil ||
+				body.ComputerUseAccess != nil || body.ConvHistoryAccess != nil || body.DashboardControlAccess != nil {
+				writeAnswer(w, 0, nil, badRequest("change whiteboard_sidecar separately"))
+				return
+			}
+			enabled, err := body.sidecarEnabled()
+			if err != nil {
+				writeAnswer(w, 0, nil, err)
+				return
+			}
+			st, err := r.SetWhiteboardSidecar(id, enabled)
+			writeAnswer(w, http.StatusOK, view(st), err)
 			return
 		}
 		var err error

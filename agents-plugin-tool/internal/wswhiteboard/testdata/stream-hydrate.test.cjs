@@ -1,8 +1,8 @@
-const {test, assert, createHarness, defaultStreamBundle, topicHtml, makeRowsRange} =
+const {test, assert, createHarness, defaultStreamBundle, topicHtml, makeRowsRange, rowHtml} =
   require('../../wsdashboard/frontend-loaf-phase2-harness.cjs');
 function world() {
   return createHarness(defaultStreamBundle().replace('window.wbHistory = {',
-    'window.phase4 = {progress:progressBatch, apply:rangeApply, identity:rangeIdentity, load:load, enqueue:enqueueHydrate, schedule:scheduleSlice, flush:flushPausedSlices}; window.wbHistory = {'));
+    'window.phase4 = {progress:progressBatch, fill:fillBatch, apply:rangeApply, identity:rangeIdentity, load:load, enqueue:enqueueHydrate, schedule:scheduleSlice, flush:flushPausedSlices}; window.wbHistory = {'));
 }
 function loaded(h) {
   const board = h.mount(topicHtml('large', {gapRows:makeRowsRange(1,200,1),gapCount:200,anchor:201}));
@@ -183,6 +183,9 @@ test('matching hydration discards its staged payload when a range page narrows t
   h.window.historyKit.keep=function(){const k=keep.apply(this,arguments);k.visible=()=>false;return k;};
   h.window.phase4.apply(host,gap,true,'large',h.window.phase4.identity(gap),
     {topic:'large',rows_html:makeRowsRange(151,200,1),first_seq:151,last_seq:200,remaining:150},false);
+  // A range answer lands through the layout session's read/write phases; run
+  // them as the next frame would, before the hydration's next idle slice.
+  h.window.wsLayoutScheduler.flush();
   assert.equal(gap.getAttribute('data-count'),'150');
   while(await h.stepOneIdleSlice()){}
   assert.equal(await p,0);
@@ -221,4 +224,179 @@ for(const mode of ['owner fallback','automatic cleanup']) test('exhausted gap he
     assert.equal(host._wbHistoryFilling,false);assert.equal(host._wbFillPending,false);
     assert.equal(host.querySelector('[data-wb-history-placeholder]'),null);
   }
+});
+
+// Drive the production admission functions against one shared frame clock.
+for (const [name, rowCost, firstReads] of [['count', 0, 64], ['time', 2, 2], ['overshoot', 7, 1]]) {
+  test('progress and fill share the automatic '+name+' limit and resume without reordering', async () => {
+    const h=world(); let now=0;
+    h.window.performance.now=()=>now;
+    const board=h.mount('<div>'+topicHtml('pending',{gapRows:makeRowsRange(1,200,1),anchor:201})+
+      topicHtml('plain',{noGap:true}).replace(rowHtml(100),makeRowsRange(301,400,20))+'</div>');
+    const hosts=board.querySelectorAll('.wb-history'), a=hosts[0], b=hosts[1];
+    const gap=a.querySelector('.history-gap'), held=gap.querySelector('template').content;
+    const original=Array.from(held.children);
+    const op={gap,direction:'up',height:0,row:null,loaded:true};
+    a._wbHistoryPending=[op]; a._wbHistoryFilling=false;
+    b._wbHistoryPending=[]; b._wbHistoryFilling=true;
+    let reads=0;
+    for(const row of [...original,...b.querySelectorAll('.timeline-row')]) {
+      const rect=row.getBoundingClientRect;
+      row.getBoundingClientRect=function(){reads++;now+=rowCost;return rect.call(this);};
+    }
+    h.window.phase4.progress([{h:a,op}]);
+    assert.equal(reads,firstReads,'stop before starting another row');
+    const remaining=Array.from(held.children);
+    assert.deepEqual(remaining,original.slice(0,200-firstReads),'unused speculative rows return in order');
+    h.window.phase4.fill([b]);
+    assert.equal(reads,firstReads,'fill cannot spend a second budget in the same frame');
+    assert.equal(b._wbHistoryFilling,true);
+    assert.ok(h.stat.keepApplies>0,'yield applies the reading anchor');
+    let frames=0;
+    while(h.rafQueue.size || h.idleQueue.size) {
+      reads=0;
+      h.stepFrame();
+      while(await h.stepOneIdleSlice(false)) {}
+      assert.ok(reads <= firstReads,'each frame stops at the first exhausted limit');
+      assert.ok(++frames<500,'automatic work eventually converges');
+    }
+    assert.equal(op.done,true);
+    assert.deepEqual(Array.from(a.querySelector('.history-live').children,n=>n.getAttribute('data-row')),
+      Array.from({length:201},(_,i)=>'e'+(i+1)));
+    assert.equal(b._wbHistoryFilling,false);
+  });
+}
+test('loaded membership never permits automatic measurements while hidden', () => {
+  const h=world(),w=loaded(h);
+  const op={gap:w.gap,direction:'up',height:0,row:null,loaded:true};
+  w.host._wbHistoryPending=[op];
+  h.document.hidden=true;
+  h.resetCounters();
+  h.window.phase4.progress([{h:w.host,op}]);
+  h.window.phase4.fill([w.host]);
+  assert.equal(h.stat.reads,0);
+  assert.equal(w.count(),1);
+  assert.equal(w.host._wbHistoryPending[0],op);
+});
+
+for(const [cost,limit] of [[0,64],[2,2],[7,1]]) test('fill probes leave no second budget for a loaded pending row: '+cost, async()=>{
+  const h=world();let now=0,reads=0;
+  h.window.performance.now=()=>now;
+  const rows=makeRowsRange(1,100,20);
+  const board=h.mount('<div>'+topicHtml('plain',{noGap:true}).replace(rowHtml(100),rows)+
+    topicHtml('pending',{gapRows:makeRowsRange(201,300,1),anchor:301})+'</div>');
+  const [a,b]=board.querySelectorAll('.wb-history');
+  a._wbHistoryPending=[];a._wbHistoryFilling=true;
+  const gap=b.querySelector('.history-gap'),row=b.querySelector('.history-live').children.at(-1);
+  const op={gap,direction:'up',height:0,row,loaded:true};
+  b._wbHistoryPending=[op];b._wbHistoryFilling=false;
+  for(const r of [...a.querySelectorAll('.timeline-row'),row,...gap.querySelector('template').content.children]){
+    const rect=r.getBoundingClientRect;
+    r.getBoundingClientRect=function(){reads++;now+=cost;return rect.call(this);};
+  }
+  h.window.phase4.fill([a]);
+  // Plain lower bounds stop at 1000px even when the count cap has room.
+  const consumed=reads;
+  assert.equal(consumed,cost ? limit : 50);
+  if(!cost) {
+    // Spend the remaining count allowance with the pending production path.
+    h.window.phase4.progress([{h:b,op}]);
+    assert.equal(reads,64);
+  }else{
+    h.window.phase4.progress([{h:b,op}]);
+    assert.equal(reads,consumed,'pending row is charged before geometry');
+    assert.equal(op.row,row,'unmeasured pending row stays live');
+  }
+  let frames=0;
+  while(h.rafQueue.size || h.idleQueue.size){
+    reads=0;h.stepFrame();
+    while(await h.stepOneIdleSlice(false)){}
+    assert.ok(reads<=limit);
+    assert.ok(++frames<500);
+  }
+  assert.equal(op.done,true);
+  assert.equal(a._wbHistoryFilling,false);
+});
+
+test('cached lazy history fills once on reveal and only a matching admitted page suppresses a refill', async () => {
+  const h = createHarness(), history = h.window.wbHistory, queries = [];
+  h.window.wbHistoryRange = query => {
+    queries.push(query);
+    return {topic:'cached', rows_html:rowHtml(2, 400), first_seq:2, last_seq:2, remaining:1};
+  };
+  const prior = h.mount(topicHtml('cached', {noGap:true, anchor:3, anchorH:420}));
+  history.init(prior);
+  h.stepFrame();
+  const initial = history.capture(prior);
+
+  function segment(revision, before, binding) {
+    const html = topicHtml('cached', {th:revision, lazy:true, gapCount:before-1, anchor:3})
+      .replace(rowHtml(3), makeRowsRange(before, 3));
+    const topic = h.mount(html).querySelector('.topic'), host = topic.querySelector('.wb-history');
+    const gap = host.querySelector('.history-gap');
+    gap.setAttribute('data-after', '0');
+    gap.setAttribute('data-before', String(before));
+    host._wbCachedHeightPending = true;
+    host._wbRangeSettled = binding;
+    return {topic, host, gap, live:host.querySelector('.history-live')};
+  }
+  const first = segment('v1', 3);
+  h.seenMap.set(first.topic, {visible:false});
+  history.restore(first.topic, initial);
+  h.stepFrame();
+  assert.equal(first.host._wbHistoryFilling, true);
+  assert.equal(first.host._wbCachedHeightPending, true);
+  assert.equal(h.rafQueue.size, 0);
+  assert.deepEqual(queries, []);
+  const watch = h.watches.find(w => !w.unwatched && w.node === first.topic && w.opt.margin === '800px');
+  assert.ok(watch);
+  h.resetCounters();
+  h.seenMap.set(first.topic, {visible:true});
+  watch.opt.onChange({visible:true});
+  assert.equal(h.stat.reads, 0);
+  h.stepFrame();
+  assert.deepEqual(queries, ['name=cached&before=3&limit=50']);
+  assert.equal(first.live.style.minHeight, '420px', 'the short lazy shell cannot replace the prior reservation');
+  assert.ok(first.host.querySelector('[data-wb-history-placeholder]'));
+  await h.drainMicrotasks();
+  assert.equal(first.live.querySelectorAll('.timeline-row').length, 1, 'no insertion in the fetch task');
+  let frames = 0;
+  while (h.rafQueue.size) {
+    assert.ok(++frames < 10, 'page settlement and placeholder removal converge');
+    h.stepFrame();
+    await h.drainMicrotasks();
+  }
+  assert.equal(h.stat.readTasks.promise || 0, 0);
+  assert.equal(first.host._wbHistoryFilling, false);
+  assert.equal(first.live.style.minHeight, '');
+  assert.equal(first.live.hasAttribute('data-wb-reserved-h'), false);
+  assert.equal(first.host.querySelector('[data-wb-history-placeholder]'), null);
+  assert.equal(first.gap.getAttribute('data-before'), '2');
+  assert.deepEqual(h.stat.scrollJumps, [], 'page keeps the reserved height through settlement');
+  const saved = history.capture(first.topic), binding = first.host._wbRangeSettled;
+  assert.ok(binding);
+  assert.deepEqual(Array.from(saved[0].rows), ['e2', 'e3']);
+
+  const restored = segment('v1', 2, binding);
+  restored.live._rectHeight = 78;
+  h.resetCounters();
+  history.restore(restored.topic, saved);
+  assert.equal(h.stat.reads, 0);
+  assert.equal(restored.host._wbHistoryFilling, false, 'admitted page keeps the manual gap');
+  h.stepFrame();
+  assert.equal(restored.host._wbHistoryHeight, 78);
+  assert.equal(restored.gap.hasAttribute('data-lazy'), true);
+  assert.equal(h.rafQueue.size, 0);
+  assert.deepEqual(queries, ['name=cached&before=3&limit=50']);
+
+  const changed = segment('v2', 2, binding);
+  history.restore(changed.topic, saved);
+  assert.equal(changed.host._wbHistoryFilling, true);
+  h.stepFrame();
+  assert.deepEqual(queries, ['name=cached&before=3&limit=50', 'name=cached&before=2&limit=50']);
+  assert.equal(h.requests.length, 0, 'bounded restores never hydrate the whole topic');
+  history.reset();
+  await h.drainMicrotasks();
+  assert.equal(h.rafQueue.size, 0);
+  assert.equal(changed.host.hasAttribute('data-loading'), false);
 });

@@ -484,6 +484,13 @@
     dcRemoteRefTargets.clear();
   }
 
+  // Camera review blocks outer-shell modal opens: the host guards settings on
+  // wsCameraKey and the command modal guards search on its open capture layer.
+  function dcCameraReviewOpen() {
+    return !!(window.wsCameraKey ||
+      (typeof doc.querySelector === "function" && doc.querySelector("dialog[data-wcam-layer][open]")));
+  }
+
   function dcCallFrame(entry, op, params) {
     return new Promise(function (resolve) {
       if (!entry || !entry.el || !entry.el.contentWindow) {
@@ -699,8 +706,13 @@
         await postDaemonBridgeReply(req, null, "invalid_request");
         return;
       }
+      var openSettings = navPath.indexOf("/settings") === 0 && typeof shOpenSettings === "function";
+      if (openSettings && dcCameraReviewOpen()) {
+        await postDaemonBridgeReply(req, null, "denied");
+        return;
+      }
       dcInvalidateShellRefs();
-      if (navPath.indexOf("/settings") === 0 && typeof shOpenSettings === "function") {
+      if (openSettings) {
         shOpenSettings(new URL(navPath, location.origin));
       } else {
         if (typeof shCloseSettings === "function" && shSettingsEntry) shCloseSettings();
@@ -744,7 +756,7 @@
     }
 
     if (op === "ui.open_settings") {
-      if (typeof shOpenSettings !== "function") {
+      if (typeof shOpenSettings !== "function" || dcCameraReviewOpen()) {
         await postDaemonBridgeReply(req, null, "denied");
         return;
       }
@@ -772,6 +784,10 @@
         return;
       }
       if (panel === "search") {
+        if (dcCameraReviewOpen()) {
+          await postDaemonBridgeReply(req, null, "denied");
+          return;
+        }
         if (typeof shSearch === "function") shSearch();
         await postDaemonBridgeReply(req, { ok: true, action: "select_panel", panel: "search", route: String(location.pathname || "/"), reply_id: String(rid || "") }, null);
         return;

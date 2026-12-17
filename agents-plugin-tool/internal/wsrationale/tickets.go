@@ -1,10 +1,12 @@
 package wsrationale
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 // ticketStatusDirs enumerates every status directory a recorded decision may
@@ -47,6 +49,12 @@ var backtickTokenRE = regexp.MustCompile("`([^`]+)`")
 // extRE matches a path that ends in a file extension.
 var extRE = regexp.MustCompile(`\.[A-Za-z0-9]+$`)
 
+// numericExtRE matches a numeric-only trailing extension such as `track/0.56`.
+var numericExtRE = regexp.MustCompile(`\.[0-9]+$`)
+
+// An embedded @ alone is common in filenames such as icon@2x.png.
+var packageVersionRE = regexp.MustCompile(`[^/]@[~^v]?\d+(\.\d+)*(-[0-9A-Za-z.-]+)?(/|$)`)
+
 type rawTicket struct {
 	stem   string
 	status string
@@ -55,12 +63,18 @@ type rawTicket struct {
 	paths  []string
 }
 
+const ticketScanCtxStride = 64
+
 // scanTickets walks every status directory under ai-docs/tickets and returns
 // one rawTicket per file. A missing board directory yields no tickets rather
 // than an error: a repository may simply have no tickets.
-func scanTickets(root string) ([]rawTicket, error) {
+func scanTickets(ctx context.Context, root string) ([]rawTicket, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	base := filepath.Join(root, "ai-docs", "tickets")
 	var tickets []rawTicket
+	scanned := 0
 	for _, sd := range ticketStatusDirs {
 		dir := filepath.Join(base, sd.dir)
 		entries, err := os.ReadDir(dir)
@@ -71,6 +85,12 @@ func scanTickets(root string) ([]rawTicket, error) {
 			if entry.IsDir() || filepath.Ext(entry.Name()) != ".md" {
 				continue
 			}
+			if scanned%ticketScanCtxStride == 0 {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+			}
+			scanned++
 			raw, err := os.ReadFile(filepath.Join(dir, entry.Name()))
 			if err != nil {
 				return nil, err
@@ -136,15 +156,38 @@ func ticketBodyPaths(body string) []string {
 		if idx := strings.Index(p, "#L"); idx >= 0 {
 			p = p[:idx]
 		}
-		if !strings.Contains(p, "/") {
-			continue
-		}
-		if !extRE.MatchString(p) {
+		if !validTicketBodyPath(p) {
 			continue
 		}
 		add(p)
 	}
 	return out
+}
+
+// validTicketBodyPath rejects unambiguous non-path tokens (shell commands,
+// flags, URLs, placeholders, glob/shell metacharacters, npm @version suffixes,
+// and numeric-only version extensions) while keeping repo-relative paths and
+// framework route segments like app/[id]/page.tsx or app/@modal/page.tsx.
+func validTicketBodyPath(p string) bool {
+	if !strings.Contains(p, "/") {
+		return false
+	}
+	if !extRE.MatchString(p) || numericExtRE.MatchString(p) {
+		return false
+	}
+	if strings.HasPrefix(p, "-") || strings.HasPrefix(p, "~") {
+		return false
+	}
+	if strings.Contains(p, "://") {
+		return false
+	}
+	if strings.IndexFunc(p, unicode.IsSpace) >= 0 {
+		return false
+	}
+	if strings.ContainsAny(p, "<>=;|&'\"*?{}") {
+		return false
+	}
+	return !packageVersionRE.MatchString(p)
 }
 
 // stemDate converts a stem's leading YYMMDD to 20YY-MM-DD.
@@ -153,12 +196,7 @@ func stemDate(stem string) string {
 		return ""
 	}
 	d := stem[:6]
-	for i := 0; i < 6; i++ {
-		if d[i] < '0' || d[i] > '9' {
-			return ""
-		}
-	}
-	return "20" + d[0:2] + "-" + d[2:4] + "-" + d[4:6]
+	return sourceDate("20" + d[0:2] + "-" + d[2:4] + "-" + d[4:6])
 }
 
 // ticketRecords turns one ticket into its rationale records, one per bullet or
@@ -172,7 +210,7 @@ func ticketRecords(t rawTicket) []Record {
 			sectionText := strings.TrimSpace(strings.TrimLeft(sec.heading, "#"))
 			date := fallbackDate
 			if d := dateInTextRE.FindString(sec.heading); d != "" {
-				date = d
+				date = sourceDate(d)
 			}
 			for _, text := range splitRecords(sec.lines) {
 				records = append(records, Record{

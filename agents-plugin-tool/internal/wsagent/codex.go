@@ -22,7 +22,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
-// CodexBackend drives one sustained `codex app-server` process over stdio.
+// CodexBackend drives a dedicated or shared `codex app-server` over stdio.
 // Hosted leads and workers run under a holder, which owns their pipes
 // across daemon replacement, as for agy and Claude.
 type CodexBackend struct {
@@ -113,8 +113,8 @@ func (b CodexBackend) Choices(ctx context.Context) ([]ModelChoice, []string, err
 
 // codexEnv removes parent-session identities, but keeps the harness-owned
 // CODEX_HOME and authentication. When spec.AccountConfigDir is set, it binds
-// CODEX_HOME to that isolated slot directory. The HTTP MCP bearer exists only
-// in the child's environment, never in argv, the thread config, or its transcript.
+// CODEX_HOME to that isolated slot directory. Dedicated launches carry the HTTP MCP
+// bearer here. Shared launches remove it and authenticate each thread instead.
 func codexEnv(spec StartSpec) []string {
 	set := map[string]string{}
 	if spec.Lead != nil {
@@ -187,8 +187,15 @@ func (b CodexBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 	cmd := exec.Command(command, args...)
 	cmd.Dir = spec.workDir()
 	cmd.Env = harnessBinaryEnvironmentFor(env, resolvedBinary, spec.binaryResolver)
+	release, err := prepareCodexShard(ctx, spec, cmd, resolvedBinary.Path)
+	if err != nil {
+		return nil, fmt.Errorf("codex backend: %w", err)
+	}
+	if release != nil {
+		defer release()
+	}
 	mapper := newCodexMapper(spec.SessionID)
-	mapper.codexHome = codexHomeFromEnv(env)
+	mapper.codexHome = codexHomeFromEnv(cmd.Env)
 	mapper.readOnlyWorker = spec.Lead == nil && policy == "never"
 	mapper.worker = spec.Lead == nil
 	mapper.rigStudio = spec.Lead != nil && spec.Lead.RigStudio
@@ -300,7 +307,7 @@ func (p *codexProcess) threadParams(spec StartSpec) (map[string]any, error) {
 		"cwd":    spec.workDir(),
 		"config": codexThreadConfigWithDisabledMCP(spec, p.ephemeralDisableMCP),
 	}
-	if spec.Ephemeral {
+	if spec.Ephemeral || spec.silentReport {
 		params["ephemeral"] = true
 	}
 	var devInstructions string
@@ -451,8 +458,11 @@ func codexThreadConfigWithDisabledMCP(spec StartSpec, disableMCP []string) map[s
 			"mcp_servers": mcpServers,
 		}
 	}
-	server := map[string]any{
-		"url": spec.MCPSession.URL, "bearer_token_env_var": EnvMCPSessionToken, "required": true,
+	server := map[string]any{"url": spec.MCPSession.URL, "required": true}
+	if spec.Holder != nil && spec.Holder.shardKey != nil {
+		server["http_headers"] = map[string]string{"Authorization": "Bearer " + spec.MCPSession.Token}
+	} else {
+		server["bearer_token_env_var"] = EnvMCPSessionToken
 	}
 	tools := map[string]any{}
 	if spec.Lead == nil {

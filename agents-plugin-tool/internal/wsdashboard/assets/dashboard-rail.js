@@ -205,6 +205,7 @@
     WsRail.marks(r, railSets, rid);
     if (typeof applyRailRemoteMarks === "function") applyRailRemoteMarks();
     railAttention.mark(q(".rs", r), rid, wsT("js.rail.attention"));
+    window.WsLabelFolders?.project(r, rid);
     WsRail.wtRollup(r);
     var selectedPath = location.pathname.indexOf("/w/") === 0 ? decodeURIComponent(location.pathname.slice(3)) : "";
     q(".wthd", r).forEach(function (hd) {
@@ -288,6 +289,7 @@
       changed = true;
     }
     if (changed && WsRail) WsRail.marks(r, railSets, rid);
+    window.WsLabelFolders?.reveal(row);
   }
   function railRevealApply(r, shouldScroll) {
     if (!railRevealState || !r || !WsRail) return;
@@ -351,6 +353,9 @@
     // Carry focus through consecutive swaps that land before the read phase.
     if (railRefocusPending && (!doc.activeElement || doc.activeElement === doc.body)) return railRefocusPending.focus;
     var a = doc.activeElement, row = a && railEl && WsRail && railEl.contains(a) && a.closest ? a.closest(".rs") : null;
+    if (!row && a && railEl && railEl.contains(a) && a.matches(".rlabel-folder")) {
+      return { path: a.dataset.folderPath, group: WsRail.groupKey(a) };
+    }
     if (!row) return null;
     for (var i = 0; i < RAIL_FOCUS.length; i++) if (a.matches(RAIL_FOCUS[i])) return { rid: row.getAttribute("data-rid") || "", sel: RAIL_FOCUS[i] };
     return null;
@@ -363,7 +368,10 @@
     railRefocusClear();
     var a = doc.activeElement, r = region("rail");
     if (!f || !r || (a && a !== doc.body)) return;
-    var row = WsRail.refind(r, { cls: "rs", attr: "data-rid", val: f.rid }), n = row && row.querySelector(f.sel);
+    var row = f.rid && WsRail.refind(r, { cls: "rs", attr: "data-rid", val: f.rid });
+    var n = f.path ? q(".rlabel-folder", r).find(function (button) {
+      return button.dataset.folderPath === f.path && WsRail.groupKey(button) === f.group;
+    }) : row && row.querySelector(f.sel);
     if (!n) return;
     var rfocus = n.closest && n.closest(".d-rhover") ? row : null;
     if (rfocus) rfocus.classList.add("d-rfocus");
@@ -390,9 +398,9 @@
   // the rail region): what a keyboard or menu move did.
   var rliveEl = null;
   function railSay(text) { if (rliveEl) rliveEl.textContent = text; }
-  // railName is a session row's name as shown: its label, else its
-  // reply-id.
   function railName(row) {
+    var api = row?.ownerDocument?.defaultView?.WsRail || (typeof WsRail !== "undefined" && WsRail);
+    if (api?.fullName) return api.fullName(row);
     var nm = row && row.querySelector(".rid");
     return nm ? nm.textContent : "";
   }
@@ -679,6 +687,64 @@
     var list = $("rlist"), body = list && WsRail.legacyImport(railStore, list.hasAttribute("data-layout-empty"));
     if (body) layoutPost(body, function (status, v) { WsRail.legacyDone(railStore, v); });
   }
+  function rdLabelError(label) {
+    return label.includes('"') ? wsT("js.session.label.no_double_quotes") : wsT("js.label.fail", Array.from(label).length + " > 64");
+  }
+  function railLabelDrop(item, request) {
+    if (railSaving || railEditing()) return;
+    railSaving++;
+    window.WsLabelFolders.commitLabelDrop(request, {
+      timeout: LAYOUT_WAIT, post: railPost, layout: layoutPost,
+      message: wsT, refusal: WsRail.layoutRefusal, toast: toast,
+      generation: function (gen) { railMinGen = Math.max(railMinGen, gen); },
+      retain: railGate.retain,
+      apply: function (label, op) {
+        if (op) {
+          var ref = WsRail.refind(railEl, { cls: "rs", attr: "data-rid", val: op.after || op.before });
+          if (ref) {
+            WsRail.moveRow(item, ref, op.after ? "after" : "before");
+            item.removeAttribute("data-g");
+          }
+        }
+        railSetLabel(item, label);
+      },
+      reconcile: function (html) {
+        railGate.forget();
+        railRendered = null;
+        swap("rail", "reconcile:" + Date.now(), html);
+      }
+    }).catch(function () {
+      railGate.forget();
+      toast(wsT("js.rail.layout.invalid"));
+    }).finally(function () { railSaving--; railRelease(); });
+  }
+  // Both editors and folder drops land the server's label before projection.
+  function railSetLabel(row, label) {
+    var id = row.getAttribute("data-rid"), pen = row.querySelector(".drren");
+    var nm = row.querySelector(".rid"), cp = row.querySelector(".drcopy");
+    if (!id || !pen || !nm) return;
+    pen.setAttribute("data-label", label);
+    nm.textContent = label || id;
+    nm.classList.toggle("lbl", !!label);
+    if (label) nm.setAttribute("title", label + " · " + id); else nm.removeAttribute("title");
+    if (cp) labelCopy(cp, label);
+    WsRail.restoreSources?.(row, "shp-source");
+    var title = row.querySelector("template.shp-source")?.content?.querySelector(".rhc-title");
+    if (title) title.textContent = label || id;
+    // The shell mirrors the frame's header, but activeLead reads the frame.
+    if (id === rid) {
+      var sn = region("head")?.querySelector(".sname");
+      if (sn && sn.getAttribute("data-label") !== label) labelShow(sn, label);
+      var frame = typeof shOn !== "undefined" && shOn?.el?.contentDocument;
+      if (frame && frame.documentElement.getAttribute("data-rid") === id) {
+        var inner = frame.querySelector("#r-head .sname");
+        if (inner && inner.getAttribute("data-label") !== label) labelShow(inner, label);
+      }
+    }
+    railMarks();
+  }
+  if (shell && WsRail) WsRail.setLabel = railSetLabel;
+
   // railRename runs the head's rename (labelStart) on a rail row: the name,
   // its hosted mark and branch tag give way to the input before the row's
   // tail, which posts to that session's label route; a save shows the label
@@ -687,72 +753,16 @@
   function railRename(row) {
     if (!row || railEditing()) return;
     var id = row.getAttribute("data-rid") || "", s1 = row.querySelector(".s1"), nm = row.querySelector(".rid");
-    var pen = row.querySelector(".drren"), cp = row.querySelector(".drcopy"), list = $("rlist");
+    var pen = row.querySelector(".drren"), list = $("rlist");
     var at = row.querySelector(".drtail");
     if (!id || !s1 || !nm || !pen || !at) return;
     labelStart({
-      box: s1, at: at, cls: "drinp", hide: [nm, row.querySelector(".sbn"), row.querySelector(".ebn"), row.querySelector(".ubn"), row.querySelector(".rbt"), row.querySelector(".ract")], route: "/s/" + encodeURIComponent(id) + "/label",
+      box: s1, at: at, cls: "drinp", hide: [nm, row.querySelector(".sbn"), row.querySelector(".ebn"), row.querySelector(".ubn"), row.querySelector(".cbn"), row.querySelector(".rbt"), row.querySelector(".ract")], route: "/s/" + encodeURIComponent(id) + "/label",
       label: pen.getAttribute("data-label") || "", max: +(list && list.getAttribute("data-max")) || 64,
       ph: id, aria: pen.getAttribute("aria-label") || "",
-      saved: function (label) {
-        pen.setAttribute("data-label", label);
-        nm.textContent = label || id;
-        nm.classList.toggle("lbl", !!label);
-        if (label) nm.setAttribute("title", id); else nm.removeAttribute("title");
-        if (cp) labelCopy(cp, label);
-        var h = region("head"), sn = id === rid && h ? h.querySelector(".sname") : null;
-        if (sn) labelShow(sn, label);
-      },
+      child: function () { return row.closest(".rkids"); },
+      saved: function (label) { railSetLabel(row, label); },
       ended: railRelease
-    });
-  }
-  function railParallelToggle(btn) {
-    if (!btn || !window.fetch || btn.disabled) return;
-    var wtPath = btn.getAttribute("data-path") || "";
-    if (!wtPath) return;
-    var was = btn.getAttribute("aria-pressed") === "true";
-    var next = !was;
-    function apply(on) {
-      btn.classList.toggle("on", on);
-      btn.setAttribute("aria-pressed", on ? "true" : "false");
-      var label = btn.getAttribute(on ? "data-title-on" : "data-title-off") || "";
-      if (label) {
-        btn.title = label;
-        btn.setAttribute("aria-label", label);
-      }
-    }
-    apply(next);
-    btn.disabled = true;
-    railSaving++;
-    fetch("/api/worktree/parallel-mode", {
-      method: "POST",
-      credentials: "same-origin",
-      cache: "no-store",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path: wtPath, enabled: next })
-    }).then(function (r) {
-      return r.text().then(function (s) {
-        var v = {};
-        try { v = s ? JSON.parse(s) : {}; } catch (_) { v = {}; }
-        return { ok: r.ok && v.ok === true, enabled: !!v.enabled, status: r.status };
-      });
-    }).then(function (res) {
-      btn.disabled = false;
-      railSaving--;
-      if (res.ok) {
-        apply(res.enabled);
-        railSay(wsT(res.enabled ? "js.rail.wt.parallel.enabled" : "js.rail.wt.parallel.disabled"));
-      } else {
-        apply(was);
-        toast(res.status ? wsT("js.rail.wt.parallel.failed") : wsT("js.post.unreachable"));
-      }
-      railRelease();
-    }).catch(function () {
-      btn.disabled = false;
-      railSaving--;
-      apply(was);
-      toast(wsT("js.post.unreachable"));
-      railRelease();
     });
   }
   // railMove shows the session row's move z (WsRail.keyMove's, or the row

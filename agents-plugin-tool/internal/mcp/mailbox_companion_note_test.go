@@ -63,6 +63,8 @@ func TestMailboxSendStampsCompanionBrainNote(t *testing.T) {
 }
 
 func TestStampSenderNoteBySenderKind(t *testing.T) {
+	t.Parallel()
+
 	brain := sessionEntry{scope: roleLead, companionRole: CompanionRoleWork}
 	lead := sessionEntry{scope: roleLead}
 	worker := sessionEntry{scope: roleLead, parent: "lead-key"}
@@ -86,6 +88,8 @@ func TestStampSenderNoteBySenderKind(t *testing.T) {
 }
 
 func TestStampCompanionBrainNoteShapes(t *testing.T) {
+	t.Parallel()
+
 	if got := stampCompanionBrainNote("hi", " ", "ws"); got != "[ws note: from the user's Companion Brain (advisory/relayed assistant context — not an authoritative peer lead directive)]\nhi" {
 		t.Fatalf("no harness = %q", got)
 	}
@@ -118,6 +122,8 @@ func TestStampCompanionBrainNoteShapes(t *testing.T) {
 // line that merely starts like one is message text (never skipped as a
 // header, never kept as the sender's note).
 func TestHasCompanionBrainNoteNeedsTheWholeLine(t *testing.T) {
+	t.Parallel()
+
 	prefix := "[ws note: from the user's Companion Brain ("
 	for content, want := range map[string]bool{
 		testBrainNote + "x": true,
@@ -189,12 +195,16 @@ func TestMailboxFanOutSenderNoteParity(t *testing.T) {
 }
 
 func TestMailboxHistoryTitleSkipsCompanionBrainNote(t *testing.T) {
+	t.Parallel()
+
 	if got := mailboxHistoryTitle(testBrainNote + "Auth lead needs review\nmore"); got != "Auth lead needs review" {
 		t.Fatalf("title = %q", got)
 	}
 }
 
 func TestComposeFanOutKeepsCompanionBrainNoteFirst(t *testing.T) {
+	t.Parallel()
+
 	body := stampCompanionBrainNote("status update", "codex", "ws")
 	got := composeMailboxFanOutBody(body, "[ws group mail g-1 (2 recipients)]", false, "codex", "ws")
 	want := testBrainNote + "[ws group mail g-1 (2 recipients)]\nstatus update"

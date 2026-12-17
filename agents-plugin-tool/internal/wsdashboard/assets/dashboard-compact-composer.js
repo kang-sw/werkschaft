@@ -245,6 +245,14 @@
     sub.append(mk(doc, "span", "spin"), icon(doc, "agents"), mk(doc, "span", "slabel"));
     inst.subLabel = sub.lastChild;
     sbw.append(sub);
+    var stopHold = null, stopTarget, pendingStops = new Set();
+    function syncStopBusy() {
+      var busy = pendingStops.has(stopTarget);
+      if (stop.disabled !== busy) {
+        stop.disabled = busy;
+        stop.classList.toggle("busy", busy);
+      }
+    }
     if (tb.stop) badges.append(stop);
     badges.append(sbw);
 
@@ -349,13 +357,20 @@
       if (bar.hidden === any) bar.hidden = !any;
     }
     bar.hidden = true;
-    inst.setRunning = function (running) {
+    inst.setRunning = function (running, target) {
       var changed = st.running !== !!running;
       st.running = !!running;
       if (changed && win.parent !== win && win.location && /(?:^|[?&])studio=1(?:&|$)/.test(win.location.search)) {
         win.parent.postMessage({ wsCompanionCompact: "studio-state", busy: st.running }, win.location.origin);
       }
-      if (tb.stop) stop.hidden = !st.running;
+      if (tb.stop) {
+        // An omitted target is the single-session default. Null suspends
+        // only Stop, preserving the running state through modal close/reset.
+        stop.hidden = !st.running || target === null;
+        if (stopHold && (stop.hidden || target !== stopTarget)) stopHold.cancel();
+        stopTarget = target;
+        syncStopBusy();
+      }
       var label = typeof o.onSteer === "function" && isBusy() && o.sendWhileRunning !== false ? tr("js.composer.send.busy", "Follow-up · hold 0.75s to Steer") : sendLabel;
       send.title = label; send.setAttribute("aria-label", label);
       if (el.dataset.running !== String(st.running)) el.dataset.running = String(st.running);
@@ -380,10 +395,10 @@
     };
     inst.setSelection = function (sel) {
       sel = sel || {};
-      // Optional tier_bundle + badge ({text,color}) show a custom bundle badge;
-      // a selection without them (a manual override) shows the default one.
-      var bundle = String(sel.tier_bundle || ""), bdg = bundle && sel.badge ? sel.badge : null;
-      var key = [sel.harness || "", sel.model || "", sel.effort || "", bundle, bdg ? bdg.text + bdg.color : ""].join("\u0001");
+      // A bundle badge can override the glyph, the background, or both.
+      // A manual selection returns to the native harness badge.
+      var bundle = String(sel.tier_bundle || ""), tier = bundle ? String(sel.tier_bundle_tier || "") : "", bdg = bundle && sel.badge ? sel.badge : null;
+      var key = [sel.harness || "", sel.model || "", sel.effort || "", bundle, tier, bdg ? (bdg.text || "") + "\u0002" + (bdg.color || "") : ""].join("\u0001");
       if (key === st.lastKey) return;
       st.lastKey = key;
       st.harness = sel.harness || ""; st.model = sel.model || ""; st.effort = sel.effort || "";
@@ -393,7 +408,7 @@
         var hl = tr("js.cc.harness", "Harness: {0}", st.harness);
         hb.title = hl; hb.setAttribute("aria-label", hl);
       }
-      if (global.WsBundleBadge) global.WsBundleBadge.sync(emb, bundle, bdg, bdg ? tr("js.hb.bundle.title", "{0} bundle · runs on {1}", bundle, st.harness) : "");
+      if (global.WsBundleBadge) global.WsBundleBadge.sync(emb, bundle, bdg, bdg ? tr("js.hb.bundle.title", "{0} bundle · runs on {1}", bundle, st.harness) : "", tier);
       mb.hidden = !(st.model || st.effort);
       effEl.hidden = !st.effort || !tb.effort;
       sep.hidden = effEl.hidden || !st.model;
@@ -453,12 +468,22 @@
       });
       inst.agPop.replaceChildren.apply(inst.agPop, nodes);
     };
-    // grow sizes a plain textarea (30..88px); a WsInput editor is sized by CSS.
+    // A restored draft must not pin subsequent typing to a pixel height.
+    // Without native field sizing, mirror the raw field in the same grid
+    // cell so wrapping and shrinking need no synchronous layout reads.
+    var sizeMirror;
     inst.grow = function () {
-      if (ta.classList && ta.classList.contains("wsc-backing")) return;
-      ta.style.height = "auto";
-      var nat = ta.scrollHeight || 30;
-      ta.style.height = Math.min(88, Math.max(30, nat)) + "px";
+      if (disposed || ta.classList.contains("wsc-backing")) return;
+      if (ta.style.height) ta.style.height = "";
+      if (win.CSS && win.CSS.supports("field-sizing", "content")) return;
+      if (!sizeMirror) {
+        sizeMirror = mk(doc, "span", "cc-size-mirror");
+        sizeMirror.setAttribute("aria-hidden", "true");
+        well.append(sizeMirror);
+        on(ta, "input", inst.grow);
+      }
+      // Keep a final empty line after a trailing newline.
+      sizeMirror.textContent = ta.value + " ";
     };
 
     // --- refit: tier, effort word, suffix-ellipsis model -------------------
@@ -510,7 +535,25 @@
       onSteer: typeof o.onSteer === "function" ? function () { o.onSteer(inst); } : null
     }));
     on(send, "click", followUp);
-    on(stop, "click", function () { if (o.onStop) o.onStop(inst); });
+    if (tb.stop && o.onStop && win.WsHoldConfirm?.attach) {
+      stopHold = win.WsHoldConfirm.attach(stop, {
+        duration: 500,
+        rejectText: tr("js.interrupt.hold.reject", "Hold 0.5s to interrupt"),
+        canStart: function () { return !disposed && st.running && !stop.hidden && !stop.disabled; },
+        onConfirm: async function (el, held) {
+          var target = stopTarget;
+          if (!held || pendingStops.has(target)) return;
+          pendingStops.add(target);
+          syncStopBusy();
+          try { await o.onStop(inst); }
+          finally {
+            pendingStops.delete(target);
+            if (!disposed) syncStopBusy();
+          }
+        }
+      });
+      off.push(function () { stopHold.destroy(); });
+    }
     on(mic, "click", function () { if (o.onMic) o.onMic(inst); });
     function pick(kind) {
       return function () {

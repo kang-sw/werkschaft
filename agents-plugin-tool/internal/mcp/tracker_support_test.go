@@ -35,7 +35,19 @@ type trackerSupportFixture struct {
 
 func newTrackerSupportFixture(t *testing.T) *trackerSupportFixture {
 	t.Helper()
-	f := &trackerSupportFixture{whiteboardFixture: newTrackerLeadFixture(t), records: newTestRecordReader()}
+	return trackerSupportFixtureOn(t, newTrackerLeadFixture(t))
+}
+
+// newParallelTrackerSupportFixture is newTrackerSupportFixture for a test
+// under t.Parallel().
+func newParallelTrackerSupportFixture(t *testing.T) *trackerSupportFixture {
+	t.Helper()
+	return trackerSupportFixtureOn(t, newParallelTrackerLeadFixture(t))
+}
+
+func trackerSupportFixtureOn(t *testing.T, lead *whiteboardFixture) *trackerSupportFixture {
+	t.Helper()
+	f := &trackerSupportFixture{whiteboardFixture: lead, records: newTestRecordReader()}
 	f.s.recordReader = f.records
 	f.trackerUpdate(t, trackerPersonal)
 	f.trackerUpdate(t, `<tk:register store="other" member="ada" given="Ada"/>`)
@@ -51,7 +63,7 @@ func newTrackerSupportFixture(t *testing.T) *trackerSupportFixture {
 		t.Fatal(err)
 	}
 	f.meDir = e.Dir
-	if f.dashDir, err = wsdashboard.Dir(""); err != nil {
+	if f.dashDir, err = wsdashboard.Dir(f.cacheHome); err != nil {
 		t.Fatal(err)
 	}
 	f.support, f.recorded = f.conversation(t, f.meDir, wsagent.SupportProfileClaude)
@@ -62,7 +74,11 @@ func newTrackerSupportFixture(t *testing.T) *trackerSupportFixture {
 // and records a conversation of profile in the daemon's in-memory reader.
 func (f *trackerSupportFixture) conversation(t *testing.T, root, profile string) (string, wsagent.Record) {
 	t.Helper()
-	key, err := NewAgentKeyStore().Mint(root)
+	// The key store resolves its directory from the fixture's cache home,
+	// the one the Server reads, not from the process environment.
+	ks := NewAgentKeyStore()
+	ks.store.cacheHome = f.cacheHome
+	key, err := ks.Mint(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +96,8 @@ func (f *trackerSupportFixture) as(key string, args map[string]any) map[string]a
 // conversation of store "me" reads every store, writes to "me", and is
 // refused a write to another store and every store command.
 func TestTrackerSupportConversationPassesGateWithPinnedWrites(t *testing.T) {
-	f := newTrackerSupportFixture(t)
+	t.Parallel()
+	f := newParallelTrackerSupportFixture(t)
 	if out := toolText(t, f.call(t, "tracker.query", f.as(f.support, map[string]any{}))); !strings.Contains(out, "me") || !strings.Contains(out, "other") {
 		t.Fatalf("the support key should read the store list: %s", out)
 	}
@@ -133,7 +150,8 @@ func TestTrackerSupportConversationPassesGateWithPinnedWrites(t *testing.T) {
 // the tool, passes; a ferrule-style parentless delegate key, a worker key,
 // and every near miss stay refused.
 func TestTrackerSupportGateRefusesEveryOtherSpawnedKey(t *testing.T) {
-	f := newTrackerSupportFixture(t)
+	t.Parallel()
+	f := newParallelTrackerSupportFixture(t)
 	const spawned = "not available to a spawned session"
 	refused := func(name, key string) {
 		t.Helper()
@@ -185,7 +203,7 @@ func TestTrackerSupportGateRefusesEveryOtherSpawnedKey(t *testing.T) {
 
 	// A conversation whose profile names no tracker tool, and one whose
 	// profile names only the read.
-	writeGlobalProfiles(t, map[string]string{
+	writeGlobalProfilesIn(t, f.configHome, map[string]string{
 		"chat":   `{"backend":"claude","ws_tools":["playbook.read"]}`,
 		"reader": `{"backend":"claude","ws_tools":["tracker.query"]}`,
 	})
@@ -214,9 +232,16 @@ func TestTrackerSupportGateRefusesEveryOtherSpawnedKey(t *testing.T) {
 	}
 }
 
-// writeGlobalProfiles writes agent profiles into the fixture's global
-// config file.
+// writeGlobalProfiles writes agent profiles into the process
+// environment's global config file.
 func writeGlobalProfiles(t *testing.T, profiles map[string]string) {
+	t.Helper()
+	writeGlobalProfilesIn(t, os.Getenv("WS_CONFIG_HOME"), profiles)
+}
+
+// writeGlobalProfilesIn writes agent profiles into the global config file
+// under configHome, the fixture's own config home for a parallel test.
+func writeGlobalProfilesIn(t *testing.T, dir string, profiles map[string]string) {
 	t.Helper()
 	var b strings.Builder
 	b.WriteString(`{"schema_version":1,"structured_overrides":{`)
@@ -229,7 +254,6 @@ func writeGlobalProfiles(t *testing.T, profiles map[string]string) {
 		b.WriteString(`"` + wsagent.ProfilePrefix + name + `":` + raw)
 	}
 	b.WriteString("}}")
-	dir := os.Getenv("WS_CONFIG_HOME")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}

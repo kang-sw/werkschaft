@@ -262,24 +262,39 @@ func (s *denySet) readViewerDir(r *http.Request, full string) ([]os.DirEntry, er
 	if !localViewer(r) {
 		return os.ReadDir(full)
 	}
-	f, err := os.Open(full)
+	f, err := s.openViewerDir(full, true)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || !info.IsDir() || s.opened(info) {
-		return nil, os.ErrPermission
-	}
-	_, real, ok := s.localPath(full, ".")
-	if !ok {
-		return nil, os.ErrPermission
-	}
-	checked, err := os.Stat(real)
-	if err != nil || !os.SameFile(info, checked) {
-		return nil, os.ErrPermission
-	}
 	return f.ReadDir(-1)
+}
+
+// openViewerDir separates admission from enumeration. Callers must close
+// the checked handle even when another reader supplies the directory data.
+func (s *denySet) openViewerDir(full string, local bool) (*os.File, error) {
+	f, err := os.Open(full)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err != nil || !info.IsDir() || (local && s.opened(info)) {
+		f.Close()
+		return nil, os.ErrPermission
+	}
+	if local {
+		_, real, ok := s.localPath(full, ".")
+		if !ok {
+			f.Close()
+			return nil, os.ErrPermission
+		}
+		checked, err := os.Stat(real)
+		if err != nil || !os.SameFile(info, checked) {
+			f.Close()
+			return nil, os.ErrPermission
+		}
+	}
+	return f, nil
 }
 
 // viewerCandidates are the name-search candidates a local viewer may see.

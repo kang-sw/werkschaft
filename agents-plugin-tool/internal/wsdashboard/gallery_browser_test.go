@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wslockview"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -161,9 +163,7 @@ func TestGalleryBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Fatal(err)
@@ -186,6 +186,23 @@ func TestGalleryBrowser(t *testing.T) {
 	}
 }
 
+// The built shell reads alert history and the lock projection on first wake.
+func bindGalleryShellServices(t *testing.T, d *Daemon) {
+	t.Helper()
+	bindTestAlertHistory(t, d)
+	projection, err := wslockview.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		d.SetLockService(nil)
+		if err := projection.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	d.SetLockService(wakeLockService{projection})
+}
+
 // TestGalleryLaunchBrowser drives the + page's quick-launch cards
 // (gallery-launch.browser.cjs) on the same fixture, in both themes: render
 // and gating, the terminal, files and web flows that pin their card, the
@@ -195,14 +212,13 @@ func TestGalleryLaunchBrowser(t *testing.T) {
 		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
 	}
 
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Fatal(err)
 	}
 	f, _ := startGalleryFixture(t)
+	bindGalleryShellServices(t, f.d)
 	// Both launchers exercise real WebGL setup and rendering; software Chromium
 	// also runs the Center dark/light/reduced/unavailable matrix in this suite.
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
@@ -217,9 +233,10 @@ func TestGalleryLaunchBrowser(t *testing.T) {
 // The inline explorer contract has its own browser script so it can run without
 // the gallery's wheel/touch timing scenarios, using the same disposable daemon.
 func TestGalleryInlinePreviewBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium inline preview acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Fatal(err)
@@ -241,15 +258,16 @@ func TestGalleryInlinePreviewBrowser(t *testing.T) {
 // .gal-plus launcher/preset extensions, and < 1100px narrow transitions.
 // Set WS_GALLERY_GLOBAL_CAPTURES=<dir> to also capture wide/narrow screenshots.
 func TestGalleryGlobalPanelsBrowser(t *testing.T) {
-	if testing.Short() || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium global panels acceptance")
+	if testing.Short() {
+		t.Skip("Chromium fixture")
 	}
+	wstestutil.RequirePlaywright(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Fatal(err)
 	}
 	f, _ := startGalleryFixture(t, lanMode)
-	bindTestAlertHistory(t, f.d) // The built shell bell reads its store on first SSE wake.
+	bindGalleryShellServices(t, f.d)
 	addLivePeer(t, f)
 
 	// Add an offline history session (!live, !worktree -> data-mode="history").

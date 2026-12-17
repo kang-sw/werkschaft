@@ -15,7 +15,24 @@ import (
 
 var isolatedTestHome string
 
-func TestMain(m *testing.M) { os.Exit(runIsolatedTests(m)) }
+func TestMain(m *testing.M) {
+	if code, ok := handleShardFixtureService(os.Args); ok {
+		os.Exit(code)
+	}
+	// The children use only stdio and loopback. Their stripped environment
+	// cannot support the suite's Go cache lookup or temporary HOME setup.
+	if len(os.Args) > 1 {
+		switch os.Args[len(os.Args)-1] {
+		case shardFixturePipeArg:
+			TestShardPipeChild(nil)
+			os.Exit(0)
+		case shardFixtureACPArg:
+			TestShardFakeACPChild(nil)
+			os.Exit(0)
+		}
+	}
+	os.Exit(runIsolatedTests(m))
+}
 
 func runIsolatedTests(m *testing.M) int {
 	// Preserve build caches for integration fixtures that compile a holder binary.
@@ -74,7 +91,8 @@ func runIsolatedTests(m *testing.M) int {
 
 func testControlEnv(key string) bool {
 	switch key {
-
+	case "WS_TEST_WAIT_TIMEOUT":
+		return true
 	}
 	return false
 }
@@ -92,4 +110,13 @@ func TestDefaultCacheIsolation(t *testing.T) {
 		t.Fatalf("default cache root = %q, %v", root, err)
 	}
 
+}
+
+func TestControlEnvPreservesTestWaitTimeout(t *testing.T) {
+	if !testControlEnv("WS_TEST_WAIT_TIMEOUT") {
+		t.Fatal(`testControlEnv("WS_TEST_WAIT_TIMEOUT") = false, want true`)
+	}
+	if testControlEnv("WS_UNRELATED_SCRUB_CHECK") {
+		t.Fatal(`testControlEnv("WS_UNRELATED_SCRUB_CHECK") = true, want false`)
+	}
 }

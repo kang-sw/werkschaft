@@ -22,9 +22,10 @@ import (
 	"github.com/kang-sw/devenv/internal/wslockhistory"
 	"github.com/kang-sw/devenv/internal/wslockview"
 	"github.com/kang-sw/devenv/internal/wssqlite"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-// TestLocksTimelineDOMMeasureBrowser is an opt-in real browser measurement for
+// TestLocksTimelineDOMMeasureBrowser is a real browser measurement for
 // Phase 1's 10,000-entry, 7-day history follow-up. It deliberately has no
 // threshold assertion: the result is evidence for the ticket, not a gate.
 func TestLocksTimelineDOMMeasureBrowser(t *testing.T) {
@@ -34,9 +35,7 @@ func TestLocksTimelineDOMMeasureBrowser(t *testing.T) {
 	if testing.Short() {
 		t.Skip("browser measurement")
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
-	}
+	wstestutil.RequirePlaywright(t)
 	if os.Getenv("PLAYWRIGHT_BROWSERS_PATH") == "" {
 		if home, err := os.UserHomeDir(); err == nil {
 			for _, candidate := range []string{

@@ -74,19 +74,23 @@ func TestWerkLiveLocal(t *testing.T) {
 	open := f.open(nil)
 	gate.proxyPort = fmt.Sprint(open.daemon.Endpoint().Port)
 	id := f.spawn(open, fmt.Sprintf("Call fs_read exactly once with path %q and your session_key. Then reply with only the exact file contents. Do not call other tools.", werkLivePath), "read-only")
-	select {
-	case report := <-f.reports:
-		if report.Result.ID != id || report.Result.Status != wsagent.TurnDone || !strings.Contains(report.Result.Message, secret) {
-			t.Fatalf("worker report failed validation (status %s, requests %d, HTTP %d, tool calls %d)", report.Result.Status, gate.requests.Load(), gate.status.Load(), gate.steps.Load())
-		}
-	case <-time.After(3 * time.Minute):
-		t.Fatalf("worker report timed out (requests %d, HTTP %d, tool calls %d)", gate.requests.Load(), gate.status.Load(), gate.steps.Load())
+	mail := awaitWerkFixture(t, f.mails, "worker mail")
+	if mail.recipient != "boundworkertestparent" || mail.hold != nil || mail.env.From != "" || mail.env.ReplyTo != "id:"+id || !strings.Contains(mail.env.Content, secret) {
+		t.Fatal("worker mail failed validation")
+	}
+	rec, err := f.readRecord(&open, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := readWerkLastTurn(t, rec)
+	if last == nil || last.Result.Status != wsagent.TurnDone || rec.Provider != "local/fixture" {
+		t.Fatal("worker did not complete on the selected provider")
 	}
 	open.daemon.Close()
-	if gate.steps.Load() != 1 || len(f.reports) != 0 {
-		t.Fatal("expected one real tool call and one completed report")
+	if gate.steps.Load() != 1 || len(f.mails) != 0 {
+		t.Fatal("expected one real tool call and one completed mail")
 	}
-	t.Logf("model %s: %d real Responses requests, HTTP %d, one successful file read, one completed report containing the file nonce; optional auth=%t", model, gate.requests.Load(), gate.status.Load(), key != "")
+	t.Logf("model %s: %d real Responses requests, HTTP %d, one successful file read, one completed mail containing the file nonce; optional auth=%t", model, gate.requests.Load(), gate.status.Load(), key != "")
 }
 
 // Admit only the configured provider and the isolated daemon's read operation.

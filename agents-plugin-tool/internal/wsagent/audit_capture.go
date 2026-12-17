@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsaudit"
+	"github.com/kang-sw/devenv/internal/wsauditstore"
 	"github.com/kang-sw/devenv/internal/wsholder"
 )
 
@@ -52,6 +53,12 @@ type auditAdapter interface {
 	// flush ends every open assembly and returns the events built so far,
 	// marked incomplete.
 	flush(at time.Time) []auditEvent
+}
+
+// piAbortEvidenceAudit is optionally implemented by an adapter that needs
+// the per-line abort evidence snapshot taken before the line was queued.
+type piAbortEvidenceAudit interface {
+	mapLineWithEvidence(line []byte, at time.Time, evidence piAbortEvidence) (recognized bool, carried, evs []auditEvent)
 }
 
 type auditCompactionRecovery interface {
@@ -112,14 +119,36 @@ const (
 	// (its Conn would be unknown), so they are never refused for the lines
 	// filling the queue. Past it they coalesce (auditCapture.over).
 	auditControlItems = 64
-	// auditSinkTimeout bounds one sink call's context; the Sink contract
-	// already requires a prompt return.
+	// auditSinkTimeout bounds one routine sink call's context; the Sink
+	// contract already requires a prompt return.
 	auditSinkTimeout = time.Second
+	// auditCheckpointTimeout bounds the overall budget across all retry
+	// attempts and backoffs for committing one compaction checkpoint.
+	auditCheckpointTimeout = 15 * time.Second
 )
 
 // auditFenceWait bounds how long a kept line waits for the fence that
 // releases it; a test shortens it.
 var auditFenceWait = 2 * time.Second
+
+// auditCheckpointBackoff waits d between checkpoint commit retries unless ctx
+// ends first; a test replaces it to record backoffs without sleeping.
+var auditCheckpointBackoff = func(ctx context.Context, d time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if d <= 0 {
+		return nil
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
 
 // auditPendingBytes bounds the tee lines held for intervals no fence closed
 // yet. Without a kept line nothing waits on them, so no timer runs; one
@@ -152,6 +181,7 @@ type auditItem struct {
 	at         time.Time
 	seq        uint64
 	replay     bool
+	evidence   piAbortEvidence
 	ev         wsholder.Event
 	checkpoint *auditCheckpoint
 	synthetic  *auditSynthetic
@@ -284,7 +314,14 @@ func newAuditCapture(tap *auditTap, harness, source string, adapter auditAdapter
 // (0 for a process without a holder), replay set for a line an earlier
 // daemon applied. It never blocks.
 func (c *auditCapture) line(data []byte, seq uint64, replay bool) {
-	c.enqueue(auditItem{kind: auditItemLine, data: bytes.Clone(data), seq: seq, replay: replay, at: time.Now()})
+	c.lineWithEvidence(data, seq, replay, piAbortEvidence{})
+}
+
+// lineWithEvidence hands one output line to capture with the turn-scoped
+// abort evidence snapshotted before mapper processing, so the capture
+// goroutine never reads mutable mapper state.
+func (c *auditCapture) lineWithEvidence(data []byte, seq uint64, replay bool, evidence piAbortEvidence) {
+	c.enqueue(auditItem{kind: auditItemLine, data: bytes.Clone(data), seq: seq, replay: replay, evidence: evidence, at: time.Now()})
 }
 
 // synthetic hands a daemon-inferred audit event to capture (for example an
@@ -328,26 +365,49 @@ func (c *auditCapture) commitCheckpoint(ctx context.Context, id wsaudit.SourceID
 	}
 }
 
+// writeCheckpoint commits one compaction checkpoint within a single
+// auditCheckpointTimeout budget, making up to 3 attempts on transient errors
+// with 250 ms and 500 ms backoffs. Non-retryable errors (context.Canceled,
+// context.DeadlineExceeded, wsauditstore.ErrClosed) abort immediately,
+// wsaudit.ErrDuplicateSource counts as success without advancing nextSeq, and
+// a context expiration during backoff aborts without further attempts and
+// returns the wait context error.
 func (c *auditCapture) writeCheckpoint(cut *auditCheckpoint) error {
 	ev := cut.ev
 	ev.ID, ev.Seq = cut.id.String(), c.nextSeq
-	ctx, cancel := context.WithTimeout(context.Background(), auditSinkTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), auditCheckpointTimeout)
 	defer cancel()
-	var err error
-	if sink, ok := c.sink.(wsaudit.CheckpointSink); ok {
-		err = sink.AppendCheckpoint(ctx, cut.id, ev)
-	} else if c.sourced != nil {
-		err = c.sourced.AppendSourced(ctx, cut.id, cut.id, ev)
-	} else {
-		err = c.sink.Append(ctx, ev)
+
+	backoffs := [...]time.Duration{250 * time.Millisecond, 500 * time.Millisecond}
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			if waitErr := auditCheckpointBackoff(ctx, backoffs[attempt-1]); waitErr != nil {
+				return waitErr
+			}
+		}
+		var err error
+		if sink, ok := c.sink.(wsaudit.CheckpointSink); ok {
+			err = sink.AppendCheckpoint(ctx, cut.id, ev)
+		} else if c.sourced != nil {
+			err = c.sourced.AppendSourced(ctx, cut.id, cut.id, ev)
+		} else {
+			err = c.sink.Append(ctx, ev)
+		}
+		if errors.Is(err, wsaudit.ErrDuplicateSource) {
+			return nil
+		}
+		if err == nil {
+			c.nextSeq++
+			return nil
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, wsauditstore.ErrClosed) {
+			return err
+		}
+		if attempt == len(backoffs) {
+			return err
+		}
 	}
-	if errors.Is(err, wsaudit.ErrDuplicateSource) {
-		return nil
-	}
-	if err == nil {
-		c.nextSeq++
-	}
-	return err
+	return nil
 }
 
 // holderEvent hands one audit channel event to capture. It never blocks.
@@ -838,7 +898,7 @@ func (c *auditCapture) mapKept(it auditItem) {
 		c.adapter.(compactionBaselineResetter).resetCompactionBaseline()
 		c.compactionResetAfter = nil
 	}
-	recognized, carried, evs := c.adapter.mapLine(it.data, it.at)
+	recognized, carried, evs := c.mapAdapterLine(it.data, it.at, it.evidence)
 	rec := wsaudit.SourceID{Source: c.source, Seq: it.seq}
 	if it.replay && len(evs) > 0 {
 		kept := evs[:0]
@@ -895,9 +955,16 @@ func (c *auditCapture) writeSynthetic(s *auditSynthetic) {
 	c.append(id, id, filtered[0])
 }
 
+func (c *auditCapture) mapAdapterLine(data []byte, at time.Time, evidence piAbortEvidence) (bool, []auditEvent, []auditEvent) {
+	if a, ok := c.adapter.(piAbortEvidenceAudit); ok {
+		return a.mapLineWithEvidence(data, at, evidence)
+	}
+	return c.adapter.mapLine(data, at)
+}
+
 func (c *auditCapture) mapTee(t wsholder.Event) {
 	at := time.Unix(0, t.At)
-	recognized, carried, evs := c.adapter.mapLine(bytes.TrimRight(t.Data, "\r\n"), at)
+	recognized, carried, evs := c.mapAdapterLine(bytes.TrimRight(t.Data, "\r\n"), at, piAbortEvidence{})
 	rec := wsaudit.SourceID{Source: c.source, Tee: true, Anchor: t.Anchor, Index: t.Index}
 	c.emitCarried(carried, at, rec, fmt.Sprintf("asm.t%d.%d", t.Anchor, t.Index))
 	c.emit(evs, recognized, t.Data, at, rec, "")

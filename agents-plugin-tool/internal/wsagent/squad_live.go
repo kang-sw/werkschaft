@@ -106,7 +106,7 @@ func (c *conv) steerSquadLive() {
 		return
 	}
 	if c.rec.WhiteboardOnly {
-		text += "\n" + whiteboardFirstDirective
+		text += "\n" + c.boardDirective()
 	}
 	if err := ctl.steer.Steer(ambientBlock(text)); err != nil {
 		c.compactionAmbientSettled(false)

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsi18n"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // openAsksState is one topic whose history folds around an answered policy
@@ -49,7 +50,7 @@ func openAsksState(t *testing.T) *State {
 // Open asks in Chromium: the cards stack after the history in creation
 // order with no check chip in the head; a card's jump and an item reference
 // each materialize only the region around a folded target, ring it, and
-// bring it into view. Needs WS_PLAYWRIGHT_MODULE. WS_OPEN_ASKS_PAGE=<path>
+// bring it into view. Requires Playwright. WS_OPEN_ASKS_PAGE=<path>
 // keeps the rendered page; WS_OPEN_ASKS_SHOTS=<dir> saves dark captures at
 // 806 and 420 px.
 func TestOpenAsksStackAtTheCardBottomBrowser(t *testing.T) {
@@ -74,9 +75,7 @@ func TestOpenAsksStackAtTheCardBottomBrowser(t *testing.T) {
 	if err := os.WriteFile(path, []byte(page), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
-	}
+	wstestutil.RequirePlaywright(t)
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")

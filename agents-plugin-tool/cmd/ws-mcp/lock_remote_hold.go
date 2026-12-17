@@ -106,8 +106,9 @@ func runRemoteHold(ctx context.Context, cancel context.CancelFunc, c *wslockremo
 	code := runLockControllerCore(ctx, lockControllerOptions{
 		DisableLaneFallback: !wslockremote.HasFeature(start.Features, wslockremote.FeatureLaneFallback),
 		Workspace:           remoteWorkspaceIdentity(start),
-		Lane:                start.Lane, Domain: start.Domain, ETA: start.ETA, Priority: start.Priority, Exclusive: start.Exclusive,
+		Lane:                start.Lane, Domain: start.Domain, ETA: start.ETA, Priority: start.Priority, Owner: start.Owner, Exclusive: start.Exclusive,
 		LockRoot: root, ProfileFile: profile, Stdout: io.Discard, Stderr: diagnostic,
+		clock: clock,
 	}, nil, hooks)
 	if failed || r.hasProtocolFailure() {
 		return 1
@@ -120,23 +121,35 @@ func runRemoteHold(ctx context.Context, cancel context.CancelFunc, c *wslockremo
 }
 
 type localHoldProcess struct {
-	identity wslock.Identity
-	cancel   context.CancelFunc
-	done     chan struct{}
-	code     int
-	err      error
+	cancel context.CancelFunc
+	done   chan struct{}
+	code   int
+	err    error
 }
 
-// startLocalHold uses the same gated supervisor and OS containment as local
+// The controller must be able to withdraw admission as soon as the worker
+// reports lease expiry. done joins startup, PID publication and local cleanup.
+func startLocalHold(parent context.Context, opts lockControllerOptions, profile wslockremote.Profile, held wslockremote.Control, deps lockRemoteControllerDeps) *localHoldProcess {
+	ctx, cancel := context.WithCancel(parent)
+	p := &localHoldProcess{cancel: cancel, done: make(chan struct{})}
+	go func() {
+		defer close(p.done)
+		defer cancel()
+		p.code, p.err = runLocalHold(ctx, opts, profile, held, deps)
+	}()
+	return p
+}
+
+// runLocalHold uses the same gated supervisor and OS containment as local
 // lock run, without creating or opening any local lock directory or profile.
-func startLocalHold(parent context.Context, opts lockControllerOptions, profile wslockremote.Profile, held wslockremote.Control) (*localHoldProcess, error) {
+func runLocalHold(ctx context.Context, opts lockControllerOptions, profile wslockremote.Profile, held wslockremote.Control, deps lockRemoteControllerDeps) (int, error) {
 	env := opts.Env
 	if env == nil {
 		env = opts.lockRuntime().Env
 	}
 	overlay, err := parseLockRemoteEnv(opts.Remote.EnvJSON, opts.Remote.Env)
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	raw := ""
 	for _, v := range env {
@@ -149,7 +162,7 @@ func startLocalHold(parent context.Context, opts lockControllerOptions, profile 
 		Profile: opts.Remote.Profile, Host: profile.Host, RemoteRoot: profile.RemoteRoot, Lane: opts.Lane, EffectiveLane: held.Lane, LeaseID: held.HoldLeaseID,
 	})
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
 	// Overlay cannot replace the inherited sentinel or remote-assigned metadata.
 	if overlay == nil {
@@ -165,79 +178,85 @@ func startLocalHold(parent context.Context, opts lockControllerOptions, profile 
 	if opts.Remote.Shell {
 		payload, err = execjob.ShellArgv(payload[0], env)
 		if err != nil {
-			return nil, err
+			return 0, err
 		}
 	}
 	dir := opts.Remote.Worktree
 	if opts.Cwd != "" {
 		dir = filepath.Join(dir, filepath.FromSlash(opts.Cwd))
 	}
+	if ctx.Err() != nil {
+		return 0, nil
+	}
 	streams := &lockAnchorIO{}
+	defer streams.close()
 	spec, err := streams.spec(payload, dir, env, opts.Stdin, opts.Stdout, opts.Stderr)
 	if err != nil {
-		streams.close()
-		return nil, err
+		return 0, err
 	}
 	// The local domain has its own identity; it is never published as a lock.
 	d, _, err := wslock.StartAnchor(uuid.NewString(), spec, wslock.StartDomainOptions{})
 	if err != nil {
-		streams.close()
-		return nil, err
+		return 0, err
 	}
-	unregister := func() {}
+	defer d.Close()
 	if force := opts.lockRuntime().Force; force != nil {
-		unregister = force.register(func() {
+		defer force.register(func() {
 			bounded, done := context.WithCancel(context.Background())
 			done()
 			_ = d.Fence(bounded)
-		})
+		})()
 	}
-	ctx, cancel := context.WithCancel(parent)
-	p := &localHoldProcess{identity: d.Identity(), cancel: cancel, done: make(chan struct{})}
 	waited := make(chan error, 1)
 	go func() { waited <- d.Wait() }()
-	err = d.Admit(wslock.StartGatePayload{})
-	if lockAnchorPayloadError(err) {
-		err = nil // Admit already diagnosed the payload's exit 127 or 126.
+	if deps.LocalStarted != nil {
+		deps.LocalStarted(d.Identity())
 	}
-	go func(startErr error) {
-		defer close(p.done)
-		defer cancel()
-		defer streams.close()
-		defer d.Close()
-		defer unregister()
-		defer d.Abort()
-		var payloadErr error
-		joined := false
-		if startErr == nil {
-			select {
-			case payloadErr = <-waited:
-				joined = true
-			case <-ctx.Done():
-			}
+	startErr := opts.admit(ctx, d, wslock.StartGatePayload{})
+	if startErr == nil && deps.OnPayloadPID != nil {
+		// A committed handoff still owns its PID if stop won the controller select.
+		if pid := d.PayloadPID(); pid > 0 {
+			deps.OnPayloadPID(pid)
 		}
-		bounded, done := context.WithTimeout(context.Background(), lockDrainTimeout)
-		fenceErr := d.Fence(bounded)
+	}
+	if lockAnchorPayloadError(startErr) {
+		startErr = nil // Admit already diagnosed the payload's exit 127 or 126.
+	}
+	var payloadErr error
+	joined := false
+	if startErr == nil {
+		select {
+		case payloadErr = <-waited:
+			joined = true
+		case <-ctx.Done():
+		}
+	} else if ctx.Err() != nil && (startErr == ctx.Err() || lockCanceledCleanly(startErr)) {
+		// Only clean withdrawal belongs to the controller's stop or lease
+		// timeout. Independent admission expiry and cleanup failures survive.
+		startErr = nil
+	}
+	abortErr := d.Abort()
+	bounded, done := context.WithTimeout(context.Background(), lockDrainTimeout)
+	fenceErr := d.Fence(bounded)
+	done()
+	if fenceErr != nil {
+		// Failed containment must not let surviving writers wedge cleanup.
+		streams.interruptOutputs()
+	}
+	if !joined {
+		bounded, done = context.WithTimeout(context.Background(), lockDrainTimeout)
+		select {
+		case payloadErr = <-waited:
+		case <-bounded.Done():
+			payloadErr = fmt.Errorf("local hold supervisor wait: %w", bounded.Err())
+		}
 		done()
-		if fenceErr == nil {
-			streams.close()
-		} else {
-			// Failed containment must not let surviving writers wedge cleanup.
-			streams.interruptOutputs()
-		}
-		if !joined {
-			bounded, done = context.WithTimeout(context.Background(), lockDrainTimeout)
-			select {
-			case payloadErr = <-waited:
-			case <-bounded.Done():
-				p.err = fmt.Errorf("local hold supervisor wait: %w", bounded.Err())
-			}
-			done()
-		}
-		p.code = lockPayloadCode(payloadErr)
-		p.err = errors.Join(p.err, startErr, fenceErr)
-	}(err)
-	return p, nil
+	}
+	code, exited := wslock.AnchorExitCode(payloadErr)
+	if exited {
+		payloadErr = nil
+	}
+	return code, errors.Join(startErr, abortErr, fenceErr, payloadErr)
 }
 
 func remoteEnvOverlay(env []string, overlay map[string]string) []string {

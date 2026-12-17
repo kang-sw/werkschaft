@@ -12,10 +12,12 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func historySample(at int64, percent float64) planUsageSample {
@@ -221,16 +223,18 @@ func TestPlanUsageHistoryClaudeAcceptanceAndCacheRereads(t *testing.T) {
 
 func TestPlanUsageHistoryGPTAcquisitionAndOptionalAPI(t *testing.T) {
 	s := usageTestStore(t)
-	now := time.Now().UnixMilli()
+	defer s.close(context.Background())
 	setCodexUsageAuth(t, s, fixtureCodexLogin)
-	calls, percent, fail := 0, 40, false
+	var calls, percent atomic.Int32
+	var fail atomic.Bool
+	percent.Store(40)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls++
-		if fail {
+		calls.Add(1)
+		if fail.Load() {
 			http.Error(w, "fake-private-error", 500)
 			return
 		}
-		fmt.Fprintf(w, `{"rate_limit":{"primary_window":{"used_percent":%d,"limit_window_seconds":604800,"reset_at":2100000000}}}`, percent)
+		fmt.Fprintf(w, `{"rate_limit":{"primary_window":{"used_percent":%d,"limit_window_seconds":604800,"reset_at":2100000000}}}`, percent.Load())
 	}))
 	defer server.Close()
 	s.usageURL = server.URL
@@ -239,17 +243,24 @@ func TestPlanUsageHistoryGPTAcquisitionAndOptionalAPI(t *testing.T) {
 		t.Helper()
 		w := httptest.NewRecorder()
 		d.handlePlanUsage(w, httptest.NewRequest("GET", url, nil))
+		waitUsageProbes(t, s)
 		if w.Code != 200 {
 			t.Fatal(w.Code)
 		}
 		return w.Body.Bytes()
 	}
+	// The first response may still be pending. Compare both API forms
+	// against the same completed observation.
+	cold := get("/rail/usage")
+	if calls.Load() != 1 || bytes.Contains(cold, []byte(`"history"`)) {
+		t.Fatalf("cold usage: %s calls=%d", cold, calls.Load())
+	}
 	base := get("/rail/usage")
-	if bytes.Contains(base, []byte(`"history"`)) || calls != 1 {
-		t.Fatalf("default API changed: %s calls=%d", base, calls)
+	if bytes.Contains(base, []byte(`"history"`)) || calls.Load() != 1 {
+		t.Fatalf("default API changed: %s calls=%d", base, calls.Load())
 	}
 	with := get("/rail/usage?history=1&refresh=1")
-	if calls != 1 || !bytes.Contains(with, []byte(`"schema_version":1`)) {
+	if calls.Load() != 1 || !bytes.Contains(with, []byte(`"schema_version":1`)) {
 		t.Fatal("history added a probe or absent projection")
 	}
 	var ordinary, optional map[string]json.RawMessage
@@ -259,27 +270,34 @@ func TestPlanUsageHistoryGPTAcquisitionAndOptionalAPI(t *testing.T) {
 	if !reflect.DeepEqual(ordinary, optional) {
 		t.Fatal("optional API altered existing members")
 	}
-	first := s.history(now).Samples[0]
-	// Wait only for a distinct real response timestamp, not the polling interval.
-	for time.Now().UnixMilli() <= first.AsOf {
-		runtime.Gosched()
+	samples := s.history(time.Now().UnixMilli()).Samples
+	if len(samples) != 1 || samples[0].Percent != 40 {
+		t.Fatalf("first acquisition: %+v", samples)
 	}
+	// History upserts equal millisecond timestamps. Wait for a distinct
+	// observation before each acquisition without waiting out the cadence.
+	nextObservation := func(after int64) {
+		t.Helper()
+		wstestutil.Wait(t, "new usage observation timestamp", func() (bool, string) {
+			now := time.Now().UnixMilli()
+			return now > after, fmt.Sprintf("now=%d previous=%d", now, after)
+		})
+	}
+	nextObservation(samples[0].AsOf)
 	s.lastQuery = time.Time{}
 	s.query(context.Background(), false)
 	if len(s.history(time.Now().UnixMilli()).Samples) != 2 {
 		t.Fatal("fresh unchanged successful GPT response lost")
 	}
-	for time.Now().UnixMilli() <= s.gpt.AsOf {
-		runtime.Gosched()
-	}
-	percent = 12
+	nextObservation(s.gpt.AsOf)
+	percent.Store(12)
 	s.lastQuery = time.Time{}
 	s.query(context.Background(), false)
 	p := s.history(time.Now().UnixMilli())
 	if len(p.Samples) != 3 || p.Samples[2].Percent != 12 || s.gpt.Windows[0].Percent != 12 {
 		t.Fatal("real GPT decrease clamped or discarded")
 	}
-	fail = true
+	fail.Store(true)
 	s.lastQuery = time.Time{}
 	s.query(context.Background(), false)
 	if len(s.history(time.Now().UnixMilli()).Samples) != 3 || s.gpt.Status != "usage unavailable" {
@@ -423,6 +441,7 @@ func TestPlanUsageHistoryViewKeepsDrawableSamples(t *testing.T) {
 	d := &Daemon{planUsage: s}
 	w := httptest.NewRecorder()
 	d.handlePlanUsage(w, httptest.NewRequest("GET", "/rail/usage?history=1", nil))
+	waitUsageProbes(t, s)
 	var body struct {
 		History planUsageHistoryProjection `json:"history"`
 	}

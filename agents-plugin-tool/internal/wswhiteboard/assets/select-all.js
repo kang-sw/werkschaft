@@ -12,7 +12,15 @@
 
   function element(node) { return node && (node.nodeType === 1 ? node : node.parentElement); }
   function visible(el) {
-    return el && el.isConnected && el.getClientRects().length && getComputedStyle(el).visibility !== "hidden";
+    if (!el || !el.isConnected) return false;
+    var style = getComputedStyle(el);
+    if (style.visibility === "hidden" || style.visibility === "collapse") return false;
+    if (el.getClientRects().length) return true;
+    if (style.display !== "contents") return false;
+    for (var child = el.firstElementChild; child; child = child.nextElementSibling) {
+      if (visible(child)) return true;
+    }
+    return false;
   }
   function block(node) {
     var el = element(node);
@@ -45,7 +53,12 @@
   doc.addEventListener("keydown", function (e) {
     if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.isComposing || e.key.toLowerCase() !== "a") return;
     var target = element(e.target);
-    if (target && (target.closest("input, textarea") || target.isContentEditable || target.closest(terminals))) return;
+    var input = target && target.closest("input, textarea");
+    // A native label click focuses its checkbox after recording the text block.
+    var ownBox = input && input.type === "checkbox" && clicked && clicked.matches(".atext") &&
+      clicked.closest("label.ack, label.ck") === input.closest("label.ack, label.ck") &&
+      input.closest("label.ack, label.ck");
+    if (target && ((input && !ownBox) || target.isContentEditable || target.closest(terminals))) return;
 
     var within = boundary(), sel = window.getSelection(), scope = null;
     if (sel && sel.rangeCount) {
