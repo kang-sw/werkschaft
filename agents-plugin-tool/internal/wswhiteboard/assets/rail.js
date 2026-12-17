@@ -1,4 +1,14 @@
-;(function () {
+// The board binding can outlive a rail. Keep it outside the session closure.
+;(function (bindBoard) {
+  if (!bindBoard || bindBoard.wbRailBound || !document.getElementById("bcol")) return;
+  window.wbBindBoard = function (node) {
+    bindBoard(node);
+    if (window.wbRail && window.wbRail.refresh) window.wbRail.refresh();
+  };
+  window.wbBindBoard.wbRailBound = true;
+})(window.wbBindBoard);
+
+;(function (inactive) {
   // Topic rail. The topic being read keeps its head (.tophead: its title bar,
   // note, and summary line) stuck at the top of the board's scroll area
   // (position: sticky, under .wb-rail). A host can rail other board nodes
@@ -16,14 +26,6 @@
   if (!box) {
     if (st.host && st.host.isConnected === false && st.off) st.off();
     return;
-  }
-  if (window.wbBindBoard && !window.wbBindBoard.wbRailBound) {
-    var bindBoard = window.wbBindBoard;
-    window.wbBindBoard = function (node) {
-      bindBoard(node);
-      if (window.wbRail && window.wbRail.refresh) window.wbRail.refresh();
-    };
-    window.wbBindBoard.wbRailBound = true;
   }
   if (st.host && (st.host !== host || st.sessionID !== sessionID)) {
     if (st.off) st.off();
@@ -364,6 +366,7 @@
     if (!stopped) window.wsReadPhase(run, job);
   }
   function reflow(event) {
+    if (stopped) return;
     // Cloning an open details can dispatch a toggle after insertion.
     if (event && event.target && event.target.closest && event.target.closest('[data-wb-rail-probe]')) return;
     revision++;
@@ -389,6 +392,7 @@
   }
   var boardWidth = -1;
   function onResize(entries) {
+    if (stopped) return;
     if (entries && entries.length && host.hasAttribute && host.hasAttribute("data-board-free")) {
       var onlyBoardHeight = true;
       for (var ei = 0; ei < entries.length; ei++) {
@@ -450,13 +454,19 @@
       scroller.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", reflow);
     }
+    // Keep off callable without rooting this installation through window.
+    st.off = inactive;
     st.refresh = null;
     st.host = null;
     st.sessionID = null;
     clearPanel(panelStuck);
     if (stuck) stuck.classList.remove("wb-stuck");
-    stuck = null;
+    stuck = panelStuck = null;
+    panelRows.length = 0;
+    // A free-canvas rail borrows its topic list from the board.
+    topics = found = null;
+    ro = mo = root = scroller = host = box = null;
   }
   st.off = off;
   kick();
-})();
+})(function () {});

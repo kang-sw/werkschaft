@@ -28,6 +28,7 @@
   function viewKit(win) {
     var doc = win.document, observers = {}, reports = new WeakMap(), sessions = new Map(), owners = new Map();
     var watchNodes = new Set(), pendingOwners = new WeakSet(), watchFrame = false;
+    var watchOwner = {}, watchBatch = 0;
     var IO = win.IntersectionObserver, bands = !!(IO && IO.prototype && "scrollMargin" in IO.prototype);
     function observer(margin) {
       if (observers[margin]) return observers[margin];
@@ -49,7 +50,7 @@
             var was = sub.ratio;
             sub.ratio = r.ratio;
             if (sub.onChange) sub.onChange(r);
-            if (sub.onOut && was > 0 && r.ratio === 0) sub.onOut(r);
+            if (!sub.gone && sub.onOut && was > 0 && r.ratio === 0) sub.onOut(r);
           });
         });
       }, bands ? { root: null, rootMargin: margin, scrollMargin: margin, threshold: [0] } : { root: null, rootMargin: margin, threshold: [0] });
@@ -80,8 +81,11 @@
       watchNodes.add(node);
       if (!watchFrame) {
         watchFrame = true;
-        // The session page's read phase, where there is one (wsReadPhase).
+        // A second read round can queue another batch before the first
+        // write runs. Cancel both together when the board is reused.
+        var job = { owner: watchOwner, key: 'watch-' + (++watchBatch) };
         win.wsReadPhase(function () {
+          if (job.owner !== watchOwner) return;
           watchFrame = false;
           var scrollers = new Set(), snap = snapshot();
           watchNodes.forEach(function (n) {
@@ -99,9 +103,10 @@
           // snapshot and the session's later geometry readers, or between
           // owners: all their initial scroll positions were read above.
           win.wsWritePhase(function () {
+            if (job.owner !== watchOwner) return;
             initial.forEach(function (s) { if (s.node.isConnected !== false) owner(s.node, s.top, s.node === root); });
-          });
-        });
+          }, job);
+        }, job);
       }
     }
     function subscribe(node, opt) {
@@ -129,6 +134,24 @@
       owners.forEach(function (o, scroller) {
         if (!scroller.isConnected) o.off();
       });
+    }
+    function dispose() {
+      win.wsLayoutScheduler.cancelOwner(watchOwner);
+      watchOwner = {};
+      watchFrame = false;
+      watchNodes.clear();
+      pendingOwners = new WeakSet();
+      Object.keys(observers).forEach(function (m) {
+        observers[m].subs.forEach(function (list) { list.slice().forEach(drop); });
+      });
+      observers = {};
+      reports = new WeakMap();
+      // Retire jumps silently. Ending one as user input could navigate the
+      // incoming session. Only the local owner may release its anchor style.
+      sessions.forEach(function (s) { if (s.retire) s.retire(); });
+      owners.forEach(function (o, scroller) { o.off(!!boardOwner(scroller)); });
+      sessions.clear();
+      invalidate();
     }
     function seen(node, margin) {
       var s = reports.get(node);
@@ -353,6 +376,7 @@
       anchorStyle.overflowAnchor = 'none';
       function clock() { return win.performance ? win.performance.now() : Date.now(); }
       function intent() {
+        if (o.dead) return;
         o.state = 'user-scrolling'; o.until = clock() + 200;
         if (o.transaction) o.transaction.cancel();
         if (o.pin) o.pin.end();
@@ -366,6 +390,7 @@
       }
       win.addEventListener('keydown', keyIntent, true);
       function scrolled() {
+        if (o.dead) return;
         var s = sessions.get(scroller);
         if (s && s.follow) return; // Native initial smooth navigation is not input.
         var now = clock();
@@ -422,7 +447,11 @@
     function settleWrite(o, scroller, delta) {
       var from = scroller.scrollTop, to = from;
       if (Math.abs(delta) >= 0.5) to = Math.max(0, Math.min(from + delta, Math.max(from, scroller.scrollHeight - scroller.clientHeight)));
-      return function () { if (to !== from) scroller.scrollTop = to; o.wrote = to; };
+      return function () {
+        if (o.dead) return;
+        if (to !== from) scroller.scrollTop = to;
+        o.wrote = to;
+      };
     }
     function pin(ref) {
       var scroller = scrollerOf(ref);
@@ -515,7 +544,7 @@
           }
           if (!ref || !ref.isConnected || scrollerOf(ref) !== scroller || (name && (!ref.closest('.topic') || ref.closest('.topic').getAttribute('data-topic') !== name))) return null;
           var write = settleWrite(o, scroller, layoutTop(ref, scroller) - scrollerTop(scroller) - offset);
-          return function () { write(); if (opt.onEnd) opt.onEnd('settled'); };
+          return function () { write(); if (!o.dead && opt.onEnd) opt.onEnd('settled'); };
         };
         sessions.set(scroller, { handle: inspect });
       }
@@ -666,6 +695,7 @@
           }
         }
         function frame(t) {
+          if (s.done) return;
           raf = 0;
           align();
           if (s.done) return;
@@ -768,5 +798,5 @@
       }
       return { scroller: scroller, visible: visible, rendered: cachedRendered };
     }
-    return { invalidate: invalidate, watch: subscribe, unwatch: unwatch, sweep: sweep, seen: seen, keep: keep, pin: pin, pinning: pinning, idle: idle, place: place, keeping: keeping, jump: jump, bands: bands, snapshot: snapshot, rendered: rendered, own: own, owner: owner };
+    return { invalidate: invalidate, watch: subscribe, unwatch: unwatch, sweep: sweep, dispose: dispose, seen: seen, keep: keep, pin: pin, pinning: pinning, idle: idle, place: place, keeping: keeping, jump: jump, bands: bands, snapshot: snapshot, rendered: rendered, own: own, owner: owner };
   }

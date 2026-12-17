@@ -905,8 +905,17 @@
     hydrateScheduled = '';
     var pendingHydrates = hydrateQueue.splice(0);
     pendingHydrates.forEach(function (job) { if (job.onDone) job.onDone(0, true); });
-    Array.from(activeWatches).forEach(dropWatch);
+    Array.from(activeWatches).forEach(function (handle) {
+      // A deferred template can use the persistent board as its watch host.
+      var host = handle.node;
+      if (host && host._wbDeferredWatch === handle) {
+        host._wbDeferredWatch = null;
+        host._wbDeferredTpls.clear();
+      }
+      dropWatch(handle);
+    });
     activeWatches.clear();
+    if (kit.dispose) kit.dispose();
     if (resumeRafId && typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(resumeRafId);
     resumeRafId = 0;
     resumeHistories.clear();
