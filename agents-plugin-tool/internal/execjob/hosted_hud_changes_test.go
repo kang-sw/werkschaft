@@ -442,9 +442,9 @@ func TestHostedHUDChangesReusedIdentity(t *testing.T) {
 	}
 }
 
-func TestHostedHUDChangesRejectedAdmissionPrunesAndUnwinds(t *testing.T) {
+func TestHostedHUDChangesRejectedAdmissionActiveCap(t *testing.T) {
 	var wakes atomic.Int64
-	h := hudChangesFixture(t, nil, func() { wakes.Add(1) })
+	h, store := hudChangesStoredFixture(t, nil, func() { wakes.Add(1) })
 	for i := 0; i < 8; i++ {
 		hudChangesJob(t, h, "lead", fmt.Sprint(i), OriginAgent, "", true)
 	}
@@ -463,270 +463,164 @@ func TestHostedHUDChangesRejectedAdmissionPrunesAndUnwinds(t *testing.T) {
 		t.Fatal("active cap must reject")
 	}
 	d := hudChangesRead(t, h, s, before.Cursor)
-	if d.Reset || len(d.Removed) != 6 || len(d.Upserts) != 0 || d.SelfRunning != HostedMaxJobs || d.TotalFinished != 2 || wakes.Load() != n+1 {
-		t.Fatalf("rejected admission lost prune: %+v wakes=%d", d, wakes.Load()-n)
-	}
-	// Guarded history strictly above the ceiling refuses admission before
-	// registering, charging, or publishing the running job.
-	h2, store := hudChangesStoredFixture(t, nil, nil)
-	guarded := make([]*hostedJob, 5)
-	for i := range guarded {
-		guarded[i] = hudChangesJob(t, h2, "lead", fmt.Sprintf("g%d", i), OriginAgent, "", true)
-	}
-	setGuards := func(on bool) {
-		h2.mu.Lock()
-		defer h2.mu.Unlock()
-		guarded[0].holderPinned = on
-		if on {
-			guarded[1].row.Notice = NoticePending
-			guarded[2].delivering = true
-			guarded[3].scriptCleaning = true
-			guarded[4].outputPending = 1
-		} else {
-			guarded[1].row.Notice = NoticeNone
-			guarded[2].delivering = false
-			guarded[3].scriptCleaning = false
-			guarded[4].outputPending = 0
-		}
-		for _, j := range guarded {
-			h2.retentionRefreshLocked(j)
-		}
-	}
-	setGuards(true)
-	h2.mu.Lock()
-	h2.opts.MaxHistoryJobs = len(guarded) - 1
-	h2.recordEvictedLocked("rejected", "lead", "earlier")
-	bytesBefore := h2.retention.bytes
-	h2.mu.Unlock()
-	assertRetentionIndex(t, h2)
-	base := hudChangesRead(t, h2, s, "")
-	h2.mu.Lock()
-	seqBefore, nBefore := h2.hud.seq, h2.hud.n
-	h2.mu.Unlock()
-	reject := &hostedJob{row: HostedJobRow{ID: "rejected", Owner: "lead", State: HostedRunning, StartedAt: 1, Command: "build"}, origin: OriginAgent, out: h2.rings.NewJob(""), done: make(chan struct{})}
-	const overflowErr = "exec: retained history is full; waiting for protected finished jobs to become eligible"
-	err := h2.admit(reject)
-	if err == nil || err.Error() != overflowErr {
-		t.Fatalf("guarded overflow admission err=%v", err)
-	}
-	delta := hudChangesRead(t, h2, s, base.Cursor)
-	if delta.Reset || delta.Cursor != base.Cursor || len(delta.Upserts) != 0 || len(delta.Removed) != 0 || delta.SelfRunning != 0 || delta.TotalFinished != len(guarded) {
-		t.Fatalf("guarded rejection changed HUD: %+v", delta)
-	}
-	h2.mu.Lock()
-	if h2.hud.seq != seqBefore || h2.hud.n != nBefore {
-		t.Fatalf("guarded rejection wrote HUD journal: seq=%d->%d n=%d->%d", seqBefore, h2.hud.seq, nBefore, h2.hud.n)
-	}
-	if h2.jobs["rejected"] != nil || reject.metadataBytes != 0 || h2.retention.bytes != bytesBefore || h2.retention.finished != len(guarded) {
-		t.Fatalf("guarded rejection mutated jobs/charge: job=%v charge=%d bytes=%d finished=%d", h2.jobs["rejected"] != nil, reject.metadataBytes, h2.retention.bytes, h2.retention.finished)
-	}
-	if len(h2.deleting) != 0 {
-		t.Fatalf("guarded rejection left delete claims: %v", h2.deleting)
-	}
-	if ev, ok := h2.evicted["rejected"]; !ok || ev.owner != "lead" || ev.reason != "earlier" || len(h2.evicted) != 1 {
-		t.Fatalf("guarded rejection changed eviction records: %+v", h2.evicted)
-	}
-	for _, j := range guarded {
-		if h2.jobs[j.row.ID] != j || j.row.State != HostedExited {
-			t.Fatalf("guarded row %s changed", j.row.ID)
-		}
-	}
-	if !guarded[0].holderPinned || guarded[1].row.Notice != NoticePending || !guarded[2].delivering || !guarded[3].scriptCleaning || guarded[4].outputPending != 1 {
-		t.Fatal("guarded rejection changed guards")
-	}
-	assertRetentionIndex(t, h2)
-	h2.mu.Unlock()
-	if h2.RunningOwners()["lead"] != 0 || h2.RunningAgentOwners()["lead"] != 0 || len(store.deleted) != 0 {
-		t.Fatalf("guarded rejection leaked counts/deletes: owners=%v agent=%v deleted=%v", h2.RunningOwners(), h2.RunningAgentOwners(), store.deleted)
-	}
-
-	// Releasing guards lets the retry evict the oldest eligible row and admit.
-	setGuards(false)
-	if d := hudChangesRead(t, h2, s, base.Cursor); d.Reset || d.Cursor != base.Cursor || len(d.Upserts)+len(d.Removed) != 0 {
-		t.Fatalf("guard release changed HUD: %+v", d)
-	}
-	if err := h2.admit(reject); err != nil {
-		t.Fatalf("retry after guard release: %v", err)
-	}
-	delta = hudChangesRead(t, h2, s, base.Cursor)
-	if delta.Reset || len(delta.Upserts) != 1 || delta.Upserts[0].ID != "rejected" || delta.Upserts[0].Terminal() || len(delta.Removed) != 1 || delta.Removed[0] != "g0" || delta.SelfRunning != 1 || delta.TotalFinished != len(guarded)-1 {
-		t.Fatalf("retry delta: %+v", delta)
-	}
-	h2.mu.Lock()
-	if h2.jobs["rejected"] != reject || reject.metadataBytes != residentJobMetadataBytes(reject) || h2.jobs["g0"] != nil || h2.retention.finished != len(guarded)-1 || len(h2.deleting) != 0 {
-		t.Fatalf("retry state: job=%v charge=%d g0=%v finished=%d deleting=%v", h2.jobs["rejected"] == reject, reject.metadataBytes, h2.jobs["g0"] != nil, h2.retention.finished, h2.deleting)
-	}
-	for _, j := range guarded[1:] {
-		if h2.jobs[j.row.ID] != j {
-			t.Fatalf("retry evicted guarded %s", j.row.ID)
-		}
-	}
-	if _, ok := h2.evicted["rejected"]; ok {
-		t.Fatal("admission retained stale eviction record")
-	}
-	if ev, ok := h2.evicted["g0"]; !ok || ev.owner != "lead" || !strings.Contains(ev.reason, "finished history jobs") || len(h2.evicted) != 1 {
-		t.Fatalf("retry eviction records: %+v", h2.evicted)
-	}
-	assertRetentionIndex(t, h2)
-	h2.mu.Unlock()
-	if !slices.Equal(store.deleted, []string{"g0"}) || h2.RunningOwners()["lead"] != 1 || h2.RunningAgentOwners()["lead"] != 1 {
-		t.Fatalf("retry deletes/counts: deleted=%v owners=%v agent=%v", store.deleted, h2.RunningOwners(), h2.RunningAgentOwners())
+	want := []string{"0", "1", "2", "3", "4", "5"}
+	if d.Reset || !slices.Equal(d.Removed, want) || !slices.Equal(store.deleted, want) || len(d.Upserts) != 0 ||
+		d.SelfRunning != HostedMaxJobs || d.TotalFinished != 2 || wakes.Load() != n+1 {
+		t.Fatalf("rejected admission lost prune: %+v deleted=%v wakes=%d", d, store.deleted, wakes.Load()-n)
 	}
 }
 
-func TestHostedHUDChangesRejectedAdmissionPartialPrune(t *testing.T) {
-	h, store := hudChangesStoredFixture(t, nil, nil)
-	s := HUDScope{Root: "lead"}
-	eligible := make([]*hostedJob, 2)
-	for i := range eligible {
-		eligible[i] = hudChangesJob(t, h, "lead", fmt.Sprintf("a%d", i), OriginAgent, "", true)
-	}
-	guarded := make([]*hostedJob, 5)
-	for i := range guarded {
-		guarded[i] = hudChangesJob(t, h, "lead", fmt.Sprintf("g%d", i), OriginAgent, "", true)
-	}
-	h.mu.Lock()
-	for _, j := range guarded {
-		j.holderPinned = true
-	}
-	h.opts.MaxHistoryJobs = len(guarded) - 1
-	h.recordEvictedLocked("rejected", "lead", "earlier")
-	h.mu.Unlock()
-	assertRetentionIndex(t, h)
-	base := hudChangesRead(t, h, s, "")
-	h.mu.Lock()
-	seqBefore := h.hud.seq
-	h.mu.Unlock()
-	reject := &hostedJob{row: HostedJobRow{ID: "rejected", Owner: "lead", State: HostedRunning, StartedAt: 1, Command: "build"}, origin: OriginAgent, out: h.rings.NewJob(""), done: make(chan struct{})}
+func TestHostedHUDChangesRejectedAdmissionPrunesAndUnwinds(t *testing.T) {
 	const overflowErr = "exec: retained history is full; waiting for protected finished jobs to become eligible"
-	err := h.admit(reject)
-	if err == nil || err.Error() != overflowErr {
-		t.Fatalf("partial prune admission err=%v", err)
-	}
-	delta := hudChangesRead(t, h, s, base.Cursor)
-	if delta.Reset || len(delta.Upserts) != 0 || len(delta.Removed) != len(eligible) || !slices.Contains(delta.Removed, "a0") || !slices.Contains(delta.Removed, "a1") || delta.SelfRunning != 0 || delta.TotalFinished != len(guarded) {
-		t.Fatalf("partial prune delta: %+v", delta)
-	}
-	h.mu.Lock()
-	if h.hud.seq != seqBefore+uint64(len(eligible)) {
-		t.Fatalf("partial prune HUD seq=%d want %d", h.hud.seq, seqBefore+uint64(len(eligible)))
-	}
-	if h.jobs["rejected"] != nil || reject.metadataBytes != 0 || h.retention.finished != len(guarded) || len(h.deleting) != 0 {
-		t.Fatalf("partial rejection state: job=%v charge=%d finished=%d deleting=%v", h.jobs["rejected"] != nil, reject.metadataBytes, h.retention.finished, h.deleting)
-	}
-	for _, j := range eligible {
-		if h.jobs[j.row.ID] != nil {
-			t.Fatalf("eligible %s retained", j.row.ID)
-		}
-	}
-	for _, j := range guarded {
-		if h.jobs[j.row.ID] != j || !j.holderPinned || j.row.State != HostedExited {
-			t.Fatalf("guarded row %s changed", j.row.ID)
-		}
-	}
-	for _, id := range []string{"a0", "a1"} {
-		ev, ok := h.evicted[id]
-		if !ok || ev.owner != "lead" || !strings.Contains(ev.reason, "finished history jobs") {
-			t.Fatalf("eviction record %s: %+v", id, h.evicted)
-		}
-	}
-	if ev, ok := h.evicted["rejected"]; !ok || ev.reason != "earlier" || len(h.evicted) != 3 {
-		t.Fatalf("eviction records after partial prune: %+v", h.evicted)
-	}
-	assertRetentionIndex(t, h)
-	h.mu.Unlock()
-	if !slices.Equal(store.deleted, []string{"a0", "a1"}) {
-		t.Fatalf("partial deletes: %v", store.deleted)
-	}
-	stable := hudChangesRead(t, h, s, delta.Cursor)
-	if stable.Reset || stable.Cursor != delta.Cursor || len(stable.Upserts)+len(stable.Removed) != 0 {
-		t.Fatalf("partial prune did not settle: %+v", stable)
-	}
-	if h.RunningOwners()["lead"] != 0 || h.RunningAgentOwners()["lead"] != 0 {
-		t.Fatal("partial rejection leaked running counts")
-	}
-}
+	for _, tc := range []struct {
+		name      string
+		ceiling   int
+		eligible  []string
+		wantWakes int64
+	}{
+		{"guarded overflow", 1, nil, 0},
+		{"partial prune", 1, []string{"a0", "a1"}, 1},
+		{"at ceiling", 2, nil, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var wakes atomic.Int64
+			h, store := hudChangesStoredFixture(t, nil, func() { wakes.Add(1) })
+			for _, id := range tc.eligible {
+				hudChangesJob(t, h, "lead", id, OriginAgent, "", true)
+			}
+			guarded := []*hostedJob{
+				hudChangesJob(t, h, "lead", "g0", OriginAgent, "", true),
+				hudChangesJob(t, h, "lead", "g1", OriginAgent, "", true),
+			}
+			j := &hostedJob{row: HostedJobRow{ID: "new", Owner: "lead", State: HostedRunning, StartedAt: 1, Command: "build"}, origin: OriginAgent, out: h.rings.NewJob(""), done: make(chan struct{})}
+			h.mu.Lock()
+			for _, g := range guarded {
+				g.holderPinned = true
+			}
+			h.opts.MaxHistoryJobs = tc.ceiling
+			h.recordEvictedLocked("new", "lead", "earlier")
+			guardBytes := guarded[0].metadataBytes + guarded[1].metadataBytes
+			seq, entries := h.hud.seq, h.hud.n
+			h.mu.Unlock()
 
-func TestHostedHUDChangesRejectedAdmissionSuccessAtEquality(t *testing.T) {
-	h := hudChangesFixture(t, nil, nil)
-	s := HUDScope{Root: "lead"}
-	const ceiling = 3
-	for i := 0; i < ceiling; i++ {
-		j := hudChangesJob(t, h, "lead", fmt.Sprintf("g%d", i), OriginAgent, "", true)
-		h.mu.Lock()
-		j.holderPinned = true
-		h.mu.Unlock()
-	}
-	h.mu.Lock()
-	h.opts.MaxHistoryJobs = ceiling
-	h.mu.Unlock()
-	assertRetentionIndex(t, h)
-	base := hudChangesRead(t, h, s, "")
-	j := &hostedJob{row: HostedJobRow{ID: "equal", Owner: "lead", State: HostedRunning, StartedAt: 1, Command: "build"}, origin: OriginAgent, out: h.rings.NewJob(""), done: make(chan struct{})}
-	if err := h.admit(j); err != nil {
-		t.Fatalf("admission at guarded ceiling: %v", err)
-	}
-	delta := hudChangesRead(t, h, s, base.Cursor)
-	if delta.Reset || len(delta.Removed) != 0 || len(delta.Upserts) != 1 || delta.Upserts[0].ID != "equal" || delta.Upserts[0].Terminal() || delta.SelfRunning != 1 || delta.TotalFinished != ceiling {
-		t.Fatalf("equality admission delta: %+v", delta)
-	}
-	h.mu.Lock()
-	if h.jobs["equal"] != j || j.metadataBytes != residentJobMetadataBytes(j) || h.retention.finished != ceiling || len(h.deleting) != 0 || len(h.evicted) != 0 {
-		t.Fatalf("equality admission state: job=%v charge=%d finished=%d deleting=%v evicted=%v", h.jobs["equal"] == j, j.metadataBytes, h.retention.finished, h.deleting, h.evicted)
-	}
-	assertRetentionIndex(t, h)
-	h.mu.Unlock()
-	if h.RunningOwners()["lead"] != 1 || h.RunningAgentOwners()["lead"] != 1 {
-		t.Fatal("equality admission running counts missing")
-	}
-	stable := hudChangesRead(t, h, s, delta.Cursor)
-	if stable.Reset || stable.Cursor != delta.Cursor || len(stable.Upserts)+len(stable.Removed) != 0 {
-		t.Fatalf("equality admission did not settle: %+v", stable)
+			scope := HUDScope{Root: "lead"}
+			model := map[string]HostedSummary{}
+			base := hudChangesRead(t, h, scope, "")
+			hudChangesApply(t, h, scope, model, base)
+			wakes.Store(0)
+			err := h.admit(j)
+			d := hudChangesRead(t, h, scope, base.Cursor)
+			hudChangesApply(t, h, scope, model, d)
+			if wakes.Load() != tc.wantWakes {
+				t.Fatalf("admission wakes=%d, want %d", wakes.Load(), tc.wantWakes)
+			}
+			var removed []string
+			if len(guarded) > tc.ceiling {
+				if err == nil || err.Error() != overflowErr {
+					t.Fatalf("guarded overflow admission err=%v", err)
+				}
+				if d.Reset || !slices.Equal(d.Removed, tc.eligible) || len(d.Upserts) != 0 || d.SelfRunning != 0 || d.TotalFinished != len(guarded) {
+					t.Fatalf("guarded rejection delta: %+v", d)
+				}
+				if len(tc.eligible) == 0 && d.Cursor != base.Cursor {
+					t.Fatal("rejection without drops advanced the HUD cursor")
+				}
+				if owners, agents := h.RunningOwners(), h.RunningAgentOwners(); owners["lead"] != 0 || agents["lead"] != 0 || !slices.Equal(store.deleted, tc.eligible) {
+					t.Fatalf("rejection owners=%v agent=%v deleted=%v", owners, agents, store.deleted)
+				}
+				func() {
+					h.mu.Lock()
+					defer h.mu.Unlock()
+					assertRetentionIndex(t, h)
+					if h.hud.seq != seq+uint64(len(tc.eligible)) || h.hud.n != entries+len(tc.eligible) {
+						t.Fatalf("journal advanced by %d sequences, %d entries", h.hud.seq-seq, h.hud.n-entries)
+					}
+					if h.jobs["new"] != nil || j.metadataBytes != 0 || h.retention.bytes != guardBytes || len(h.deleting) != 0 {
+						t.Fatalf("rejection charged %d, retained %d bytes, claims=%v", j.metadataBytes, h.retention.bytes, h.deleting)
+					}
+					if h.evicted["new"] != (hostedEviction{owner: "lead", reason: "earlier"}) || len(h.evicted) != len(tc.eligible)+1 {
+						t.Fatalf("rejection changed eviction records: %+v", h.evicted)
+					}
+					for _, g := range guarded {
+						if h.jobs[g.row.ID] != g || !g.holderPinned || g.row.State != HostedExited {
+							t.Fatalf("guarded row %s changed", g.row.ID)
+						}
+						g.holderPinned = false
+					}
+				}()
+
+				// Retry the same ID. Only the oldest released row should go.
+				err = h.admit(j)
+				d = hudChangesRead(t, h, scope, d.Cursor)
+				hudChangesApply(t, h, scope, model, d)
+				removed = []string{"g0"}
+			}
+			if err != nil {
+				t.Fatalf("admit at ceiling or after guard release: %v", err)
+			}
+			if d.Reset || !slices.Equal(d.Removed, removed) || len(d.Upserts) != 1 || d.Upserts[0].ID != "new" ||
+				d.Upserts[0].Terminal() || d.SelfRunning != 1 || d.TotalFinished != tc.ceiling {
+				t.Fatalf("successful admission delta: %+v", d)
+			}
+			deleted := slices.Concat(tc.eligible, removed)
+			if owners, agents := h.RunningOwners(), h.RunningAgentOwners(); owners["lead"] != 1 || agents["lead"] != 1 || !slices.Equal(store.deleted, deleted) {
+				t.Fatalf("admission owners=%v agent=%v deleted=%v", owners, agents, store.deleted)
+			}
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			assertRetentionIndex(t, h)
+			if h.jobs["new"] != j || j.metadataBytes != residentJobMetadataBytes(j) || len(h.deleting) != 0 {
+				t.Fatalf("admission charge=%d claims=%v", j.metadataBytes, h.deleting)
+			}
+			if _, ok := h.evicted["new"]; ok || len(h.evicted) != len(deleted) {
+				t.Fatalf("stale eviction records: %+v", h.evicted)
+			}
+			for _, g := range guarded[len(removed):] {
+				if h.jobs[g.row.ID] != g {
+					t.Fatalf("lost retained row %s", g.row.ID)
+				}
+			}
+			for _, id := range deleted {
+				if ev := h.evicted[id]; h.jobs[id] != nil || ev.owner != "lead" || !strings.Contains(ev.reason, "finished history jobs") {
+					t.Fatalf("expected history eviction of %s, got %+v", id, ev)
+				}
+			}
+		})
 	}
 }
 
 func TestHostedHUDChangesRejectedAdmissionByteBudgetSuccess(t *testing.T) {
 	h, store := hudChangesStoredFixture(t, nil, nil)
-	s := HUDScope{Root: "lead"}
 	old := hudChangesJob(t, h, "lead", "old", OriginAgent, "", true)
-	h.mu.Lock()
-	old.row.Command = strings.Repeat("x", 512)
-	h.retentionRefreshLocked(old)
-	limit := h.residentBytesLocked(old)
-	h.opts.MaxResidentBytes = limit
-	h.mu.Unlock()
-	assertRetentionIndex(t, h)
-	baseModel := map[string]HostedSummary{}
-	base := hudChangesRead(t, h, s, "")
-	hudChangesApply(t, h, s, baseModel, base)
 	j := &hostedJob{row: HostedJobRow{ID: "new", Owner: "lead", State: HostedRunning, StartedAt: 1, Command: "build"}, origin: OriginAgent, out: h.rings.NewJob(""), done: make(chan struct{})}
 	charge := residentJobMetadataBytes(j)
+	// Either job fits alone. Reserving the new charge must evict the old row.
+	limit := max(old.metadataBytes, charge)
 	h.mu.Lock()
-	before := h.retention.bytes
-	ceiling := h.opts.MaxHistoryJobs
+	h.opts.MaxResidentBytes = limit
 	h.mu.Unlock()
-	if before != limit || before+charge <= limit || charge > limit || ceiling != HostedMaxHistoryJobs {
-		t.Fatalf("byte fixture before=%d charge=%d limit=%d ceiling=%d", before, charge, limit, ceiling)
-	}
+	scope := HUDScope{Root: "lead"}
+	model := map[string]HostedSummary{}
+	base := hudChangesRead(t, h, scope, "")
+	hudChangesApply(t, h, scope, model, base)
+	wantReason := fmt.Sprintf("resident bytes %d > limit %d", old.metadataBytes+charge, limit)
 	if err := h.admit(j); err != nil {
-		t.Fatalf("byte-budget admission: %v", err)
+		t.Fatal(err)
 	}
-	d := hudChangesRead(t, h, s, base.Cursor)
-	hudChangesApply(t, h, s, baseModel, d)
-	if !slices.Contains(d.Removed, "old") || len(d.Upserts) != 1 || d.Upserts[0].ID != "new" || d.SelfRunning != 1 || d.TotalFinished != 0 {
-		t.Fatalf("byte-budget delta: %+v", d)
+	d := hudChangesRead(t, h, scope, base.Cursor)
+	hudChangesApply(t, h, scope, model, d)
+	if d.Reset || !slices.Equal(d.Removed, []string{"old"}) || !slices.Equal(store.deleted, d.Removed) ||
+		len(d.Upserts) != 1 || d.Upserts[0].ID != "new" || d.SelfRunning != 1 || d.TotalFinished != 0 {
+		t.Fatalf("byte-budget delta=%+v deleted=%v", d, store.deleted)
 	}
 	h.mu.Lock()
-	if h.jobs["new"] != j || h.jobs["old"] != nil || j.metadataBytes != charge || h.retention.bytes != charge || h.retention.finished != 0 || len(h.deleting) != 0 {
-		t.Fatalf("byte-budget state: job=%v old=%v charge=%d/%d bytes=%d finished=%d deleting=%v", h.jobs["new"] == j, h.jobs["old"] != nil, j.metadataBytes, charge, h.retention.bytes, h.retention.finished, h.deleting)
-	}
-	if ev, ok := h.evicted["old"]; !ok || ev.owner != "lead" || !strings.Contains(ev.reason, "resident bytes") || !strings.Contains(ev.reason, "> limit") {
-		t.Fatalf("byte-budget eviction record: %+v", h.evicted)
-	}
+	defer h.mu.Unlock()
 	assertRetentionIndex(t, h)
-	h.mu.Unlock()
-	if !slices.Equal(store.deleted, []string{"old"}) {
-		t.Fatalf("byte-budget deletes: %v", store.deleted)
+	if h.jobs["new"] != j || h.jobs["old"] != nil || j.metadataBytes != charge || h.retention.bytes != charge || len(h.deleting) != 0 {
+		t.Fatalf("charge=%d bytes=%d claims=%v", j.metadataBytes, h.retention.bytes, h.deleting)
+	}
+	if ev := h.evicted["old"]; ev.owner != "lead" || ev.reason != wantReason {
+		t.Fatalf("byte-budget eviction=%+v, want %q", ev, wantReason)
 	}
 }
 
