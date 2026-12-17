@@ -85,8 +85,8 @@ func (a *Lease) elasticGuard(w *elasticWindow, acquiredAt int64) bool {
 
 // Per (4403)=a, safety holds for arbitrary gate delays; weak-fair progress
 // assumes an eventually stable suffix where each tentative guard completes
-// gate validation within its positive cooldown. Production imposes no gate
-// deadline: repeated expiry can allow contenders to alternate withdrawals.
+// gate validation within its positive cooldown. The independent gate timeout
+// fails the attempt if validation stalls, even when the cooldown is longer.
 func (a *Lease) cooldownConflict(o laneOccupancy) bool {
 	return a.guardPath && a.elastic != nil &&
 		withinCooldown(a.lock.options.Clock(), o.maxAcquiredAt, a.elastic.Cooldown)
