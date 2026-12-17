@@ -153,6 +153,9 @@ func (p *EphemeralPool) runTurn(ctx context.Context, slot *ephemeralSlot, req Ep
 					}
 				}
 			}
+			if ev.degeneration != nil {
+				return "", usagePtr(), modelUsage, false, errors.New(degenerationAbortedError)
+			}
 			if ev.Live != nil {
 				if status := ev.Live.Context; status != nil && status.Window > 0 {
 					// An OpenRouter observation must belong to this acquisition,
