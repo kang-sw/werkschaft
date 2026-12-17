@@ -601,9 +601,14 @@ func (d *Daemon) runCacheGC(cfg CacheGCConfig) {
 	if d.onCacheGC != nil {
 		d.onCacheGC(ctx)
 	}
-	if !registeredUncertain && !stopped() {
-		if err := d.runSessionGC(ctx, now, registered); err != nil && d.log != nil {
-			fmt.Fprintf(d.log, "dashboard: session gc: %v\n", err)
+	if d.onSessionGC != nil && !stopped() {
+		// Session GC consumes the full registry census and its uncertainty;
+		// load it once here when the clean scratch path skipped it.
+		loadRegistered()
+		if !registeredUncertain {
+			if err := d.runSessionGC(ctx, now, registered); err != nil && d.log != nil {
+				fmt.Fprintf(d.log, "dashboard: session gc: %v\n", err)
+			}
 		}
 	}
 }

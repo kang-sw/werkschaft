@@ -1816,7 +1816,10 @@ func (a *sessionArchive) childMarkGroup(ctx context.Context, id string, row wsme
 		return nil, "", false, false
 	}
 	if len(rows) != len(group) {
-		if !childSeed && len(group) == 1 && group[0] == id && len(rows) == 0 {
+		if len(group) == 1 && group[0] == id && len(rows) == 0 {
+			// A sole member with no catalog row has no group or expiry claim;
+			// standalone key GC keeps its bounded session_gc checks, while any
+			// pending mark still requires the child proof in callers.
 			return group, "", false, true
 		}
 		return nil, "", false, false
@@ -1930,6 +1933,12 @@ func (a *sessionArchive) childKVGroupBlocked(ctx context.Context, id string, row
 	if !isChild || len(group) == 0 {
 		return false
 	}
+	if leadID == "" {
+		// A standalone child has no closed lead group to coordinate; its key
+		// GC eligibility stays with the bounded session_gc checks, and pending
+		// marks are enforced separately by childKVGroupMarkedAllowed.
+		return false
+	}
 	rows, err := a.meta.CatalogGet(ctx, group)
 	if err != nil || len(rows) != len(group) {
 		return true
@@ -1945,9 +1954,6 @@ func (a *sessionArchive) childKVGroupBlocked(ctx context.Context, id string, row
 	}
 	if quarantined {
 		return !a.childGroupQuarantineReady(ctx, group, leadID, rows, now, retention)
-	}
-	if leadID == "" {
-		return false
 	}
 	p, err := a.proveChildGroup(ctx, group, leadID, now, retention, false)
 	return err != nil || p == nil
