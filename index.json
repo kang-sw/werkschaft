@@ -419,19 +419,6 @@
     "261215-perf-composer-synchostmention-dom-traversal": {
       "registered_at": "2026-12-15T11:43:12Z"
     },
-    "261215-refactor-board-rail-scroll-scheduler-migration": {
-      "registered_at": "2026-12-14T21:53:20Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-16T23:52:54Z",
-        "impl": {
-          "branch": "impl/develop/chute-hug-unit"
-        }
-      }
-    },
     "261215-refactor-forbid-verbatim-prose-pin-tests-and-retire-locks": {
       "registered_at": "2026-12-15T13:15:42Z"
     },
@@ -515,7 +502,14 @@
       "registered_at": "2026-12-17T01:13:23Z"
     },
     "261217-bug-execjob-retention-fallback-global-oldest-and-endseq": {
-      "registered_at": "2026-12-17T00:16:45Z"
+      "registered_at": "2026-12-17T00:16:45Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-17T04:19:46Z"
+      }
     },
     "261217-bug-locks-idle-telemetry-status-and-hello-identity": {
       "registered_at": "2026-12-17T00:55:32Z"
