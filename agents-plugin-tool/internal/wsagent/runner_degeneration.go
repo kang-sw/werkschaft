@@ -64,6 +64,7 @@ func (s piMapperSeed) apply(m *pirpcMapper) {
 }
 
 type convDegeneration struct {
+	backend                           string
 	gen                               uint64
 	phase                             degenerationPhase
 	trip                              *degenerationTrip
@@ -152,7 +153,7 @@ func (c *conv) handleDegenerationTrip(trip *degenerationTrip) {
 	}
 	d := c.degeneration
 	if d == nil {
-		d = &convDegeneration{resultC: make(chan degenerationResult, 8)}
+		d = &convDegeneration{backend: c.rec.Backend, resultC: make(chan degenerationResult, 8)}
 		c.degeneration = d
 	} else if d.aborting() {
 		return
@@ -272,12 +273,12 @@ func (c *conv) startDegenerationL2(d *convDegeneration) {
 			c.settleDegeneration(d)
 			return
 		}
-		slot := key.Slot
+		harness, slot := key.Harness, key.Slot
 		c.degenerationAsync(d, degenerationResultL2, func() error {
 			err := stopper.StopShardSession(id)
 			if errors.Is(err, wsholder.ErrShardCloseExpired) {
 				if sh, ok := host.(wsholder.ShardHost); ok {
-					sh.DrainShards(BackendPiRPC, slot, 0)
+					sh.DrainShards(harness, slot, 0)
 				}
 			}
 			return err
@@ -380,7 +381,7 @@ func (c *conv) maybeCompleteDegeneration() {
 }
 
 func (c *conv) degenerationRetryAllowed(d *convDegeneration) bool {
-	if c.rec.Backend != BackendPiRPC || c.closed || c.hidden || c.quitting || c.replaying ||
+	if c.rec.Backend != d.backend || c.closed || c.hidden || c.quitting || c.replaying ||
 		c.r.stopping.Load() || c.isForeign() || c.migrationHold.Load() || d.cancelled || c.interruptAsked ||
 		!c.turn || c.pendingSettlement != nil || c.boardRoute.Load() != nil || c.released() != "" ||
 		c.degenerationFenced || d.toolLatched || c.degenerationToolLatchedNow() {
