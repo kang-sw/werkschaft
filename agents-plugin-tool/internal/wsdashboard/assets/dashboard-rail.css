@@ -366,20 +366,24 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 .rail .when { font-size: 11px; color: var(--wb-muted-fg); font-variant-numeric: tabular-nums; white-space: nowrap; flex: none; }
 .rail .s2 { display: block; margin-top: 1px; font-size: 12px; color: var(--wb-muted-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .rail .s2 .who { font-weight: 700; margin-right: 4px; }
-/* status: the harness badge (.hb, dashboard.css) stays still while the lead
-   works and the spinner ring (.hbr) turns around it; it wobbles and hops while
-   it waits on an approval (a static ring stays) and wears a static ring when
-   it has failed. The wrap (.hiw) fits the badge. */
+/* The badge stays still. Running sweeps, approval blinks and failures stay outlined. */
 .rail .hb { cursor: default; }
 /* a stopped (sleeping) session, one with no harness process: the title muted
    and the harness badge dimmed, and no second line */
 .rail .rs.stopped .rid { color: var(--wb-muted-fg); }
 .rail .rs.stopped .hb { opacity: .55; }
 .rail .rs.stopped .s2 { display: none; }
-.rail .hb.perm { outline: none; position: relative;  }
-
-.rail .hb.perm::after {  content: ""; position: absolute; inset: -3px; color: var(--ring-perm); background: conic-gradient(currentColor 0 90deg, color-mix(in srgb, currentColor 22%, transparent) 90deg); mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.4px)); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.4px)); border: 0; border-radius: 50%; animation: ws-ring-chase var(--T8, 1s) steps(8, end) infinite;  --ws-chase-rotation: 360deg; }
-@media (prefers-reduced-motion: reduce) { .rail .hb.perm::after { animation-play-state: paused !important; --ws-chase-rotation: 360deg; } }
+.rail .hb.perm { outline: none; position: relative; --perm-outset: 2.5px; }
+.rail .hb.sm.perm { --hb-r: 3.5px; }
+.rail .hb.perm::after {
+  content: ""; position: absolute; pointer-events: none; z-index: 3;
+  inset: calc(-1 * var(--perm-outset)); border-radius: calc(var(--hb-r, 4.5px) + var(--perm-outset));
+  border: 1.75px solid var(--ring-perm);
+  animation: ws-perm-blink 1.0s steps(1, end) infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rail .hb.perm::after { animation: none !important; opacity: 1; }
+}
 .rail .hb.err { outline: 2px solid var(--wb-fail); }
 .rail .hiw { position: relative; flex: none; display: inline-flex; align-items: center; }
 .rail .rs { --rs-ground: var(--wb-card); }
@@ -401,7 +405,9 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
   background: var(--ring-perm);
   opacity: .16;
 }
-.rail .rs.attn .hb::after {
+/* Leave the blinking perimeter outside the steady unread outline. */
+.rail .rs.attn .hb.perm { outline: 2px solid var(--ring-perm); --perm-outset: 5px; }
+.rail .rs.attn .hb:not(.perm)::after {
   content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
   box-shadow: 0 0 0 2px var(--ring-perm);
   opacity: 1;

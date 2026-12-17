@@ -6,7 +6,7 @@ import (
 )
 
 // TestRailHarnessIcon pins the shared harness badge: one .hb definition keyed
-// by data-h, an eight-step working SVG ring (.hbr), chasing permission ring, and failure ring.
+// by data-h, an eight-step working SVG ring (.hbr), blinking permission ring, and failure ring.
 func TestRailHarnessIcon(t *testing.T) {
 	css := mustAsset(t, "dashboard.css")
 	for _, want := range []string{
@@ -55,14 +55,13 @@ func TestRailHarnessIcon(t *testing.T) {
 		}
 	}
 	if !strings.Contains(permission, "outline: none;") || !strings.Contains(permission, "position: relative;") {
-		t.Error("the permission badge must anchor its chasing ring without an outline")
+		t.Error("the permission badge must anchor its blinking ring without an outline")
 	}
 	for _, want := range []string{
-		`content: "";`, "position: absolute;", "inset: -3px;",
-		"color: var(--ring-perm);", "background: conic-gradient(",
-		"mask: radial-gradient(", "border-radius: 50%;",
-		"animation: ws-ring-chase var(--T8, 1s) steps(8, end) infinite;",
-		"--ws-chase-rotation: 360deg;",
+		`content: "";`, "position: absolute;", "pointer-events: none;",
+		"border: 1.75px solid var(--ring-perm);",
+		"border-radius: calc(var(--hb-r, 4.5px) + var(--perm-outset));",
+		"animation: ws-perm-blink 1.0s steps(1, end) infinite;",
 	} {
 		if !strings.Contains(ring, want) {
 			t.Errorf("permission ring lacks %q", want)
