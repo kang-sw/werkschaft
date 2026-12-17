@@ -595,6 +595,9 @@ var schema = []string{
 		updated_at INTEGER NOT NULL DEFAULT 0,
 		PRIMARY KEY(fingerprint, bucket_start)
 	)`,
+	// Cross-key retention prune ranges over bucket_start without a fingerprint
+	// prefix. T0 additive index: schema-1 binaries ignore and preserve it.
+	`CREATE INDEX IF NOT EXISTS openrouter_key_balance_buckets_bucket_start ON openrouter_key_balance_buckets(bucket_start)`,
 
 	// Type 2 per-lead mini selection and identity. T0: older schema-1 writers
 	// never touch this table, including when they update support_state.

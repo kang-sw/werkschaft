@@ -518,8 +518,11 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
   checkUsage(identityOAuth, catalog, 100, undefined);
   const identityStats = await host.rpc(managed, "get_session_stats");
   const rawIdentity = fs.readFileSync(identityStats.sessionFile, "utf8");
-  for (const field of ["wsUsageID", "wsObservedAt", "wsOpenRouterFingerprint", key, rotatedKey, oauthToken]) {
-    assert.ok(!rawIdentity.includes(field), "raw session storage retained " + field);
+  for (const [label, field] of [
+    ["wsUsageID", "wsUsageID"], ["wsObservedAt", "wsObservedAt"], ["wsOpenRouterFingerprint", "wsOpenRouterFingerprint"],
+    ["initial api key", key], ["rotated api key", rotatedKey], ["oauth token", oauthToken],
+  ]) {
+    assert.ok(!rawIdentity.includes(field), "raw session storage retained " + label);
   }
   await host.close(managed);
   await host.stop();

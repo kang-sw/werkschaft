@@ -820,6 +820,9 @@ type openRouterCostAgg struct {
 // openRouterCostsLocked projects key-scoped lifetime and optional detailed
 // cost views from RAM only. The result is keyed by canonical credential
 // fingerprint with "" holding unattributed/legacy rows; balances are excluded.
+// Retained name check: old persisted Werk ledger rows and legacy Werk usage
+// overlap are subtracted per key before projection
+// (TestOpenRouterCostsRotationSourcesLegacyOverlapAndZero).
 // Callers must hold s.mu.
 func (s *planUsageStore) openRouterCostsLocked(nowMs int64, includeHistory bool) map[string]openRouterUnattributed {
 	out := map[string]openRouterUnattributed{}

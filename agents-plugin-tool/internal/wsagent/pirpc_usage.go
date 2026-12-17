@@ -63,19 +63,14 @@ func (u *pirpcUsage) tokenDelta(provider, model, eventKind, eventID, fingerprint
 }
 
 // piOpenRouterFingerprint accepts only a canonical lowercase SHA-256 hex
-// fingerprint. Absent, whitespace-padded, uppercase, or malformed values are
-// unattributed and return empty.
+// fingerprint through wsmeta's persisted-identity validator. Absent,
+// whitespace-padded, uppercase, or malformed values are unattributed and
+// return empty.
 func piOpenRouterFingerprint(value string) string {
-	if len(value) != 64 {
-		return ""
+	if wsmeta.ValidOpenRouterFingerprint(value) {
+		return value
 	}
-	for i := 0; i < len(value); i++ {
-		c := value[i]
-		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
-			return ""
-		}
-	}
-	return value
+	return ""
 }
 
 // piUsageIdentity resolves the provider/model written onto a usage delta.

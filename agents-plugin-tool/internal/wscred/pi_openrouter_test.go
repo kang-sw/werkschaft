@@ -102,7 +102,7 @@ func TestReadPiOpenRouterFingerprintCases(t *testing.T) {
 	})
 
 	t.Run("malformed", func(t *testing.T) {
-		for _, body := range []string{
+		for i, body := range []string{
 			"{not json " + fixtureKey,
 			`null`,
 			`[]`,
@@ -114,7 +114,7 @@ func TestReadPiOpenRouterFingerprintCases(t *testing.T) {
 			writePiAuthFile(t, dir, body)
 			got, err := ReadPiOpenRouterFingerprint(dir)
 			if err == nil || got != "" {
-				t.Fatalf("malformed body %q: got %q, %v; want error", body, got, err)
+				t.Fatalf("malformed body case %d: got %q, %v; want error", i, got, err)
 			}
 			if strings.Contains(err.Error(), fixtureKey) {
 				t.Fatalf("malformed error leaks key: %v", err)
