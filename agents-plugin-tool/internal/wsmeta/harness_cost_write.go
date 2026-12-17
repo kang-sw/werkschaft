@@ -122,6 +122,11 @@ func sanitizeHarnessCostEvents(events []HarnessCostEvent, dailyCutoff int64) []H
 		e.Provider = strings.TrimSpace(e.Provider)
 		e.ProjectRoot = strings.TrimSpace(e.ProjectRoot)
 		e.EventKind = strings.TrimSpace(e.EventKind)
+		if e.Provider != ProviderOpenRouter {
+			e.OpenRouterFingerprint = ""
+		} else {
+			e.OpenRouterFingerprint = normalizeOpenRouterFingerprint(e.OpenRouterFingerprint)
+		}
 		e.Cost = normalizeReportedCost(e.Cost)
 		if e.EventID == "" || strings.HasPrefix(e.EventID, HarnessCostCarryPrefix) || e.TsMs <= 0 || e.Harness == "" || e.Model == "" {
 			continue
@@ -263,8 +268,27 @@ func applyHarnessCostEvents(
 			return nil, nil, nil, nil, false, e
 		}
 		defer dailyStmt.Close()
+		var kindStmt *sql.Stmt
+		for _, ev := range acceptedEvents {
+			if ev.OpenRouterFingerprint == "" {
+				continue
+			}
+			kindStmt, e = tx.PrepareContext(driverCtx(ctx), `INSERT INTO harness_cost_event_kinds(encoded_kind, event_kind, fingerprint) VALUES (?, ?, ?) ON CONFLICT(encoded_kind) DO NOTHING`)
+			if e != nil {
+				return nil, nil, nil, nil, false, e
+			}
+			defer kindStmt.Close()
+			break
+		}
 
 		for _, ev := range acceptedEvents {
+			if ev.OpenRouterFingerprint != "" {
+				encodedKind := openRouterEnrichedEventKind(ev.EventKind, ev.OpenRouterFingerprint)
+				if _, e := kindStmt.ExecContext(driverCtx(ctx), encodedKind, ev.EventKind, ev.OpenRouterFingerprint); e != nil {
+					return nil, nil, nil, nil, false, e
+				}
+				ev.EventKind = encodedKind
+			}
 			provenance := harnessCostProvenance(ev.Cost)
 			if detailCutoff > 0 && ev.TsMs < detailCutoff {
 				carryID := harnessCostCarryEventID(ev, provenance)
