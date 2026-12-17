@@ -2,6 +2,7 @@
 // OffscreenCanvas worker both drive it through a SceneryRenderSurface; it never
 // reaches for document, window or layout APIs itself.
 import { supportsHiResTier, selectInitialTier, evaluateTierCandidate, TIER_HOLD_MS } from './sky-tier.ts';
+import type { SkyTier } from './sky-profile.ts';
 import { InitCancelled, runInitAsync } from './init-tasks.ts';
 import type { InitTasks, ParallelCompile } from './init-tasks.ts';
 import { GALLERY_DISPLAY } from './gallery-atmosphere.ts';
@@ -14,7 +15,7 @@ import type { EvaluatedRuntimeBlend } from './runtime-blend.ts';
 import { resolveArchetype } from './sky-presets.ts';
 import { createSceneryPackHost } from './pack-host.ts';
 import type { ShaderPackSource } from '../shader-pack/contract-types.ts';
-import type { GroundFrameInput, SceneryHostHandle, SceneryHostStats, WeatherStatePayload, SceneryPresentation, SceneryInitStats } from './types.ts';
+import type { GroundFrameInput, SceneryHostHandle, SceneryHostStats, WeatherStatePayload, SceneryPresentation, SceneryInitStage, SceneryInitStats } from './types.ts';
 
 /** Context attributes every scenery canvas (DOM or offscreen) requests. */
 export const SCENERY_GL_FLAGS: Readonly<WebGLContextAttributes> = Object.freeze({
@@ -108,6 +109,8 @@ export interface SceneryRendererHandle extends SceneryHostHandle {
 }
 
 export type ScenerySceneState = EvaluatedRuntimeBlend;
+type Sky = ReturnType<typeof createSkyBase>;
+type Ground = ReturnType<GroundRegistry['create']>;
 
 /** Weather/time state the renderer draws for a clock, override and user seed. */
 export function sceneryState(now: Date, elapsed: number, override: WeatherStatePayload | null, userSeed?: number): ScenerySceneState {
@@ -130,6 +133,7 @@ export function nextReseedSeed(state: ScenerySceneState): number {
 
 export function mountSceneryRenderer(surface: SceneryRenderSurface, options: SceneryRendererOptions): SceneryRendererHandle {
   const canvas = surface.canvas, external = surface.external;
+  const staged = !!surface.stageSky && !!options.asyncInit;
   let presentationSet = false, restorePending = false;
   let presentation: SceneryPresentation = { visible: false, width: 0, height: 0 };
   const now = options.now ?? (() => new Date());
@@ -157,46 +161,90 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
   const activity = () => { lastActivityMs = clock; idle = false; precipOnly = false; lastSlot = -1; drewLastTick = false; wake(); };
   let active = true, disposed = false, lost = false, ready = false, initEpoch = 0, pending: number | null = null, looping = false;
   let override = options.weather == null ? null : { ...options.weather }, userSeed = options.initialUserSeed;
-  let weatherDirty = true, appliedSeed: number | undefined;
+  let weatherDirty = true, weatherVersion = 0, appliedSeed: number | undefined;
   let frames = 0, elapsed = 0, previous: number | null = null, visibleBefore = false;
   let rawW = external ? 0 : surface.initialSize?.width ?? 0, rawH = external ? 0 : surface.initialSize?.height ?? 0;
   let width = Math.max(1, rawW), height = Math.max(1, rawH);
   let hiResSupported = false, initialTierResolved = false;
-  let tierTimer: number | null = null, pendingTier: 1 | 2 | null = null;
+  let tierTimer: number | null = null, pendingTier: SkyTier | null = null;
+  let transition: AbortController | undefined;
+  let failedTier: SkyTier | undefined;
+  let cancelInit: (() => void) | undefined;
   function clearTierTimer() {
     if (tierTimer !== null) cancelTimer(tierTimer);
     tierTimer = null; pendingTier = null;
   }
-  function initialTier() {
-    initialTierResolved = rawW > 0 && rawH > 0;
-    return selectInitialTier(rawW, rawH, surface.devicePixelRatio(), hiResSupported);
+  function cancelTier() {
+    clearTierTimer();
+    if (!transition) return;
+    transition.abort();
+    transition = undefined;
+    flushInitWaiters();
   }
-  function scheduleTierCheck() {
-    if (!sky || !ready || disposed || lost || rawW <= 0 || rawH <= 0) { clearTierTimer(); return; }
+  function validSize(dpr: number) {
+    return rawW > 0 && rawH > 0 && dpr > 0 && Number.isFinite(rawW * rawH * dpr * dpr);
+  }
+  function initialTier(dpr = surface.devicePixelRatio()) {
+    initialTierResolved = staged ? validSize(dpr) : rawW > 0 && rawH > 0;
+    return staged && !initialTierResolved ? 1 : selectInitialTier(rawW, rawH, dpr, hiResSupported);
+  }
+  function candidateTier(current: SkyTier, dpr = surface.devicePixelRatio()) {
+    if (staged && !validSize(dpr)) return current;
+    return evaluateTierCandidate(current, rawW, rawH, dpr, hiResSupported);
+  }
+  async function stageTier(target: Sky, tier: SkyTier) {
+    const epoch = initEpoch, controller = new AbortController();
+    transition = controller;
+    const cancelled = () => controller.signal.aborted || epoch !== initEpoch || !ready || sky !== target ||
+      !gl || gl.isContextLost() || (initAllowed() && candidateTier(target.getProfile().tier) !== tier);
+    try {
+      await runInitAsync(previewSteps(target, tier), taskHooks(cancelled, controller.signal));
+    } catch (error) {
+      // Retain the drawable bank. A failed allocation must not be retried by
+      // every render while the requested tier stays above/below the threshold.
+      if (!cancelled() && !(error instanceof InitCancelled)) failedTier = tier;
+      return;
+    } finally {
+      if (transition === controller) transition = undefined;
+    }
+    if (!cancelled()) wake(true);
+  }
+  function scheduleTierCheck(runnable = !staged || visible()) {
+    if (!sky || !ready || disposed || lost) { clearTierTimer(); return; }
+    // A suspended build sleeps on the same event-driven gate as cold init.
+    // Holds have no runnable work to retain and restart on the next reveal.
+    if (!runnable) { clearTierTimer(); return; }
+    const dpr = surface.devicePixelRatio();
+    if (staged ? !validSize(dpr) : rawW <= 0 || rawH <= 0) { cancelTier(); return; }
     const current = sky.getProfile().tier;
     if (!initialTierResolved) {
-      const tier = initialTier();
-      if (tier !== current) sky.setTier(tier);
+      const tier = initialTier(dpr);
+      if (tier !== current) {
+        if (staged) void stageTier(sky, tier);
+        else sky.setTier(tier);
+      }
       return;
     }
-    const candidate = evaluateTierCandidate(current, rawW, rawH, surface.devicePixelRatio(), hiResSupported);
-    if (candidate === current) { clearTierTimer(); return; }
-    if (pendingTier === candidate) return;
+    const candidate = candidateTier(current, dpr);
+    if (candidate === current) { cancelTier(); failedTier = undefined; return; }
+    if (transition || failedTier === candidate || pendingTier === candidate) return;
     clearTierTimer(); pendingTier = candidate;
-    tierTimer = setTimer(() => {
+    const timer = setTimer(() => {
+      if (tierTimer !== timer) return;
       clearTierTimer();
-      if (disposed || lost || !sky || !ready) return;
+      if (disposed || lost || !sky || !ready || (staged && !visible())) return;
       const tier = sky.getProfile().tier;
-      if (rawW > 0 && rawH > 0 && candidate !== tier &&
-          evaluateTierCandidate(tier, rawW, rawH, surface.devicePixelRatio(), hiResSupported) === candidate) {
+      if (rawW > 0 && rawH > 0 && candidate !== tier && candidateTier(tier) === candidate) {
+        if (staged) { void stageTier(sky, candidate); return; }
         sky.setTier(candidate);
         if (visible()) wake(true);
       }
     }, TIER_HOLD_MS);
+    tierTimer = timer;
   }
   let gl = surface.gl;
-  let sky: ReturnType<typeof createSkyBase> | undefined;
-  let ground: ReturnType<GroundRegistry['create']> | undefined;
+  let sky: Sky | undefined;
+  let ground: Ground | undefined;
   let packDirty = false;
   const packs = createSceneryPackHost(() => {
     packDirty = true;
@@ -223,7 +271,7 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
     if (external) return !presentationSet || presentation.visible && !presentation.paused && (presentation.width ?? 0) > 0 && (presentation.height ?? 0) > 0;
     return surface.domAllowed?.() ?? true;
   }
-  function visible() { return ready && initAllowed() && (!external || presentationSet); }
+  function visible() { return ready && initAllowed() && (!external || presentationSet) && (!staged || !gl!.isContextLost()); }
   const initWaiters: { cancelled: () => boolean; resolve: () => void }[] = [];
   function flushInitWaiters() {
     const allowed = initAllowed();
@@ -235,6 +283,47 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
     }
   }
   function state() { return sceneryState(now(), elapsed, override, userSeed); }
+  function taskHooks(cancelled: () => boolean, signal?: AbortSignal): InitTasks {
+    return {
+      signal, yieldTask: options.yieldTask, cancelled,
+      waitUntilResumed() {
+        return initAllowed() ? null : new Promise<void>(resolve => initWaiters.push({ cancelled, resolve }));
+      },
+    };
+  }
+  function updateWeather(target: Sky, s: ScenerySceneState) {
+    // Replacing overrides resets cloud bakes and lightning. Keep continuous
+    // clock/calendar blending separate from changes that invalidate a preview.
+    if (weatherDirty || appliedSeed !== s.seed) {
+      target.applyWeatherState({ ...s.weatherState, seed: s.seed, archetype: s.archetype });
+      weatherDirty = false; appliedSeed = s.seed; weatherVersion++;
+    }
+    target.setRuntimeBlend(s);
+  }
+  function* previewSteps(target: Sky, tier?: SkyTier) {
+    let steps: Generator<string, void, void> | undefined;
+    let version = -1;
+    try {
+      for (;;) {
+        // Check even the final advance, which publishes the bank. Live frames
+        // can consume weatherDirty between slices, and midnight changes the
+        // default seed without a weather event.
+        const s = state();
+        // A pause at the end of ground construction can resume with the
+        // original complete preview still valid.
+        if (!steps && tier === undefined && !weatherDirty && appliedSeed === s.seed) return;
+        updateWeather(target, s);
+        if (!steps || version !== weatherVersion) {
+          steps?.return();
+          steps = tier === undefined ? target.previewSteps() : target.tierSteps(tier);
+          version = weatherVersion;
+        }
+        const step = steps.next();
+        if (step.done) return;
+        yield step.value;
+      }
+    } finally { steps?.return(); }
+  }
   function attributes(s = state()) { surface.setAttributes(sceneryAttributes(s)); }
   function getStats(): SceneryHostStats {
     const s = state();
@@ -250,8 +339,16 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
   function getInitStats(): SceneryInitStats {
     return { ...stats, ready, contextLost: lost, stages: stats.stages.map(stage => ({ ...stage })) };
   }
+  function abortWork() {
+    initEpoch++;
+    cancelTier();
+    cancelInit?.();
+    cancelInit = undefined;
+    flushInitWaiters();
+  }
   function clearResources() {
     clearTierTimer();
+    failedTier = undefined;
     ground?.dispose(); ground = undefined; sky?.dispose(); sky = undefined;
   }
   function fail(reason: string) {
@@ -260,17 +357,15 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
   }
   function initialize(restoring = false) {
     if (!gl || disposed) return;
-    hiResSupported = supportsHiResTier(gl);
+    if (!staged) hiResSupported = supportsHiResTier(gl);
     initialTierResolved = false;
     const context = gl, epoch = ++initEpoch, startedAt = performance.now();
     const current = stats = emptyStats();
     ready = false; weatherDirty = true; visibleBefore = false; stop();
-    const cancelled = () => disposed || lost || epoch !== initEpoch;
+    const controller = staged ? new AbortController() : undefined;
+    const cancelled = () => disposed || lost || epoch !== initEpoch || (staged && context.isContextLost());
     const tasks: InitTasks = {
-      yieldTask: options.yieldTask, cancelled,
-      waitUntilResumed() {
-        return initAllowed() ? null : new Promise<void>(resolve => initWaiters.push({ cancelled, resolve }));
-      },
+      ...taskHooks(cancelled, controller?.signal),
       onStage(stage) {
         if (cancelled()) return;
         current.stages.push(stage); current.taskCount++;
@@ -279,19 +374,23 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
         options.onInitStage?.(stage.name, stage.ms);
       },
     };
-    function finish(nextSky: ReturnType<typeof createSkyBase>, nextGround: ReturnType<GroundRegistry['create']>) {
-      if (cancelled()) { nextGround.dispose(); nextSky.dispose(); return; }
+    function finish(nextSky: Sky, nextGround: Ground, preview?: ScenerySceneState) {
+      if (cancelled()) {
+        if (!staged) { nextGround.dispose(); nextSky.dispose(); }
+        return;
+      }
+      cancelInit = undefined;
       sky = nextSky; sky.setReducedMotion(reduced); ground = nextGround;
       // Foliage density is independent of the backing scale and sky atlas.
       ground.setQuality('balanced');
-      const s = state();
-      sky.applyWeatherState({ ...s.weatherState, seed: s.seed, archetype: s.archetype });
-      sky.setRuntimeBlend(s); appliedSeed = s.seed; weatherDirty = false;
+      const s = preview ?? state();
+      updateWeather(sky, s);
       ready = true; current.ready = true; current.totalInitMs = performance.now() - startedAt;
       packs.ensure(context, sky);
       scheduleTierCheck();
       attributes(s);
       if (restoring) options.onContextRestored?.(getInitStats());
+      if (staged && cancelled()) return;
       options.onReady?.(getInitStats());
       wake();
     }
@@ -304,31 +403,71 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
     if (options.asyncInit) {
       // The first stage also yields: mount returns before any shader or mesh work.
       void (async () => {
-        let nextSky: ReturnType<typeof createSkyBase> | undefined;
-        let nextGround: ReturnType<GroundRegistry['create']> | undefined;
+        let nextSky: Sky | undefined;
+        let nextGround: Ground | undefined;
+        if (controller) cancelInit = () => {
+          controller.abort();
+          nextGround?.dispose(); nextSky?.dispose();
+        };
         try {
           await runInitAsync((function* () {
+            if (staged) {
+              hiResSupported = supportsHiResTier(context);
+              yield 'sky tier capabilities';
+            }
             tasks.parallelCompile = context.getExtension('KHR_parallel_shader_compile') as ParallelCompile | null;
             current.parallelCompile = !!tasks.parallelCompile;
             yield 'parallel shader compile';
           })(), tasks);
-          nextSky = await createSkyBaseAsync(context, skyOptions(), tasks);
           if (cancelled()) throw new InitCancelled();
+          // runInitAsync reports completion before returning the built object.
+          // Take ownership before exposing that callback to disposal or loss.
+          let finalized: SceneryInitStage | undefined;
+          const factoryTasks: InitTasks = staged ? {
+            ...tasks,
+            onStage(stage) {
+              if (stage.name === 'initialization finalize') finalized = stage;
+              else tasks.onStage?.(stage);
+            },
+          } : tasks;
+          function acquired() {
+            if (finalized) tasks.onStage?.(finalized);
+            finalized = undefined;
+            if (cancelled()) throw new InitCancelled();
+          }
+          nextSky = await createSkyBaseAsync(context, skyOptions(), factoryTasks);
+          acquired();
           // Submit the offscreen preview before building terrain so Metal can
           // specialize the volume pipelines while the CPU generates the mesh.
-          // finish() reapplies the latest weather if input changed during init.
-          const initial = state();
-          nextSky.applyWeatherState({...initial.weatherState, seed: initial.seed, archetype: initial.archetype});
-          nextSky.setRuntimeBlend(initial);
-          const previewStart = performance.now();
-          nextSky.stepBake(0, 0);
-          tasks.onStage?.({name: 'sky preview', ms: performance.now() - previewStart});
-          nextGround = registry.createAsync ? await registry.createAsync(groundId, context, tasks) :
-            await runInitAsync((function* () { return registry.create(groundId, context); })(), tasks);
-          if (cancelled()) throw new InitCancelled();
-          finish(nextSky, nextGround);
+          if (staged) {
+            await runInitAsync(previewSteps(nextSky), tasks);
+            if (cancelled()) throw new InitCancelled();
+          } else {
+            const initial = state();
+            nextSky.applyWeatherState({...initial.weatherState, seed: initial.seed, archetype: initial.archetype});
+            nextSky.setRuntimeBlend(initial);
+            const previewStart = performance.now();
+            nextSky.stepBake(0, 0);
+            tasks.onStage?.({name: 'sky preview', ms: performance.now() - previewStart});
+          }
+          nextGround = registry.createAsync ? await registry.createAsync(groundId, context, factoryTasks) :
+            await runInitAsync((function* () { return registry.create(groundId, context); })(), factoryTasks);
+          acquired();
+          // Ground construction and even the last stage callback can pause
+          // publication or invalidate the preview. Keep both objects private.
+          if (!staged) { finish(nextSky, nextGround); return; }
+          for (;;) {
+            if (cancelled()) throw new InitCancelled();
+            const latest = state();
+            if (initAllowed() && !weatherDirty && appliedSeed === latest.seed) {
+              finish(nextSky, nextGround, latest);
+              return;
+            }
+            await runInitAsync(previewSteps(nextSky), tasks);
+          }
         } catch (error) {
-          nextGround?.dispose(); nextSky?.dispose();
+          if (controller?.signal.aborted) return;
+          if (!staged) { nextGround?.dispose(); nextSky?.dispose(); }
           if (cancelled() || error instanceof InitCancelled) return;
           current.totalInitMs = performance.now() - startedAt;
           fail('webgl2-init-failed');
@@ -350,7 +489,7 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
   function render(dt: number) {
     if (!gl || !sky || !ground) return;
     packDirty = false;
-    scheduleTierCheck();
+    scheduleTierCheck(true);
     const profile = sky.getProfile();
     // Spend the existing pixel budget on native detail, including narrow docks.
     // Preserve external pack budgets and the low-capability fallback.
@@ -363,13 +502,7 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
     if (canvas.height !== h) canvas.height = h;
     elapsed += dt;
     const s = state();
-    // Replacing overrides resets cloud bakes and lightning; do it only when
-    // an input changes, while clock/calendar blending continues every frame.
-    if (weatherDirty || appliedSeed !== s.seed) {
-      sky.applyWeatherState({ ...s.weatherState, seed: s.seed, archetype: s.archetype });
-      weatherDirty = false; appliedSeed = s.seed;
-    }
-    sky.setRuntimeBlend(s);
+    updateWeather(sky, s);
     sky.stepBake(dt, elapsed);
     if (dragging()) center();
     if (yaw !== targetYaw) yaw = dampAngle(yaw, targetYaw, dt);
@@ -426,6 +559,7 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
     flushInitWaiters();
     if (restorePending && initAllowed()) { restorePending = false; initialize(true); return; }
     const v = visible();
+    if (staged) scheduleTierCheck(v);
     if (!v) stop();
     else if (reduced) {
       if (!visibleBefore || force || frames === 0) render(0);
@@ -450,7 +584,7 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
       presentationSet = true; presentation = { ...presentation, ...value };
       if (value.width !== undefined) { rawW = value.width; width = Math.max(1, rawW); }
       if (value.height !== undefined) { rawH = value.height; height = Math.max(1, rawH); }
-      scheduleTierCheck();
+      if (!staged) scheduleTierCheck();
       if (dragging()) center();
       if (resized || themed) { lastActivityMs = clock; idle = false; precipOnly = false; lastSlot = -1; drewLastTick = false; }
       wake(resized || themed);
@@ -472,7 +606,8 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
     setSize(nextWidth, nextHeight) {
       if (nextWidth !== undefined) { rawW = nextWidth; width = Math.max(1, rawW); }
       if (nextHeight !== undefined) { rawH = nextHeight; height = Math.max(1, rawH); }
-      scheduleTierCheck(); activity(); wake(true);
+      if (!staged) scheduleTierCheck();
+      activity(); wake(true);
     },
     activity,
     wake,
@@ -481,7 +616,7 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
     elapsedSeconds: () => elapsed,
     isLooping: () => looping,
     dispose() {
-      if (disposed) return; disposed = true; ready = false; initEpoch++; stop(); flushInitWaiters();
+      if (disposed) return; disposed = true; ready = false; abortWork(); stop();
       for (const fn of cleanup) fn(); cleanup.length = 0;
       packs.dispose(); clearResources();
       if (gl && !lost && !gl.isContextLost()) gl.getExtension('WEBGL_lose_context')?.loseContext();
@@ -492,11 +627,17 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
   if (!gl) { fail('webgl2-unavailable'); return handle; }
   function listen(name: string, fn: (event: Event) => void) { canvas.addEventListener(name, fn); cleanup.push(() => canvas.removeEventListener(name, fn)); }
   listen('webglcontextlost', e => {
-    clearTierTimer(); e.preventDefault(); lost = true; ready = false; initEpoch++; visibleBefore = false; restorePending = false; stop(); flushInitWaiters();
-    packs.onContextLost(); ground?.onContextLost?.(); options.onContextLost?.();
+    e.preventDefault(); lost = true; ready = false; visibleBefore = false; restorePending = false;
+    abortWork(); stop();
+    packs.onContextLost(); ground?.onContextLost?.();
+    // Release synthetic losses while their handles are still valid. Never
+    // dispose objects from the previous context after restoration.
+    if (staged) clearResources();
+    options.onContextLost?.();
   });
   listen('webglcontextrestored', () => {
     if (disposed) return;
+    if (staged) abortWork();
     clearResources(); lost = false;
     if (!options.asyncInit && !initAllowed()) restorePending = true;
     else initialize(true);
