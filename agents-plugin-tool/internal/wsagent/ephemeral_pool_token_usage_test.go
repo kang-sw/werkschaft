@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -141,6 +143,94 @@ func TestEphemeralPoolTokenUsageTerminalOutcomes(t *testing.T) {
 				t.Fatalf("audit = %+v, want %s with usage %+v", calls, tc.status, total)
 			}
 		})
+	}
+}
+
+func TestEphemeralPoolTokenUsagePiRPCHookSanitizesAndDeliversExactlyOnce(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(1700000000, 0)
+	observed := time.UnixMilli(1700000000123)
+	total := 0.00001126
+	costInput := 0.0001776
+	costOutput := 0.000009
+	costRead := 0.00003072
+	costWrite := 0.0
+	providerTrue := true
+	providerFalse := false
+	zero := 0.0
+	events := []Event{
+		{TokenUsages: []TokenUsageDelta{
+			{
+				Provider: "", EventKind: piUsageEventMessage, Harness: "foreign", AccountKey: "foreign-account",
+				ProjectRoot: "/foreign/project", ReplyID: "foreign-reply", RootReplyID: "foreign-root",
+				AgentID: "foreign-agent", ParentID: "foreign-parent", EventID: "sha256:message",
+				At: observed, Model: "", Input: 296, Output: 3, CacheRead: 256, CacheWrite: 0,
+				Cost: wsmeta.ReportedCost{Total: &total, Input: &costInput, Output: &costOutput, CacheRead: &costRead, CacheWrite: &costWrite, TotalFromProvider: &providerTrue},
+			},
+			{
+				Provider: "openrouter", EventKind: piUsageEventCompaction, Harness: "foreign", AccountKey: "foreign-account",
+				ProjectRoot: "/foreign/project2", ReplyID: "foreign-reply2", RootReplyID: "foreign-root2",
+				AgentID: "foreign-agent2", ParentID: "foreign-parent2", EventID: "sha256:compaction",
+				Model: "custom/compaction-model", Input: 0, Output: 0, CacheRead: 0, CacheWrite: 0,
+				Cost: wsmeta.ReportedCost{Total: &zero, TotalFromProvider: &providerFalse},
+			},
+		}},
+		{Live: &wslive.Event{Kind: wslive.KindReply, Text: "done", Final: true}, TurnEnd: true},
+	}
+	dir := t.TempDir()
+	var mu sync.Mutex
+	var got []TokenUsageDelta
+	pool := NewEphemeralPool(EphemeralPoolOptions{
+		Backends:    map[string]Backend{BackendPiRPC: tokenUsageBackend(events...)},
+		ScratchRoot: dir, SweepInterval: -1,
+		Now:                func() time.Time { return now },
+		ResolveAccountSlot: func(string, string) (string, error) { return dir, nil },
+		OnTokenUsage: func(d TokenUsageDelta) {
+			mu.Lock()
+			got = append(got, d)
+			mu.Unlock()
+		},
+	})
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	reply, err := pool.Execute(ctx, EphemeralRequest{
+		Acquire:     AcquireSpec{Harness: BackendPiRPC, AccountSlotID: "client-a", Model: " slot-model ", Provider: " openrouter "},
+		Prompt:      "question",
+		Attribution: EphemeralAttribution{Session: "caller"},
+	})
+	if err != nil || reply != "done" {
+		t.Fatalf("Execute = (%q, %v), want done", reply, err)
+	}
+	if closeErr := pool.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 2 {
+		t.Fatalf("callbacks = %+v, want exactly 2 (message + compaction, no aggregate)", got)
+	}
+	firstCost := wsmeta.ReportedCost{Total: &total, Input: &costInput, Output: &costOutput, CacheRead: &costRead, CacheWrite: &costWrite, TotalFromProvider: &providerTrue}
+	wantFirst := TokenUsageDelta{
+		Provider: "openrouter", EventKind: piUsageEventMessage, Cost: firstCost,
+		At: observed, Harness: BackendPiRPC, AccountKey: "client-a", Model: "slot-model",
+		Input: 296, Output: 3, CacheRead: 256, CacheWrite: 0, EventID: "sha256:message",
+	}
+	if !reflect.DeepEqual(got[0], wantFirst) {
+		t.Fatalf("first callback = %+v, want %+v", got[0], wantFirst)
+	}
+	secondCost := wsmeta.ReportedCost{Total: &zero, TotalFromProvider: &providerFalse}
+	wantSecond := TokenUsageDelta{
+		Provider: "openrouter", EventKind: piUsageEventCompaction, Cost: secondCost,
+		At: now, Harness: BackendPiRPC, AccountKey: "client-a", Model: "custom/compaction-model",
+		EventID: "sha256:compaction",
+	}
+	if !reflect.DeepEqual(got[1], wantSecond) {
+		t.Fatalf("second callback = %+v, want %+v", got[1], wantSecond)
+	}
+	calls := pool.CallLog().List("caller").Calls
+	wantUsage := EphemeralCallUsage{Input: 296, Output: 3, CacheRead: 256}
+	if len(calls) != 1 || calls[0].Status != EphemeralStatusSucceeded || calls[0].Usage == nil || *calls[0].Usage != wantUsage {
+		t.Fatalf("audit calls = %+v, want one succeeded call with usage %+v", calls, wantUsage)
 	}
 }
 

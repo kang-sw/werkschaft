@@ -165,14 +165,23 @@ func TestTokenUsagePiRPCAndWerkAndRunnerHook(t *testing.T) {
 	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
 		piDeltas = append(piDeltas, collectTokenUsages(pm.mapLine([]byte(line), nopReplies{}))...)
 	}
-	if len(piDeltas) != 2 {
-		t.Fatalf("pirpc fixture emitted %d deltas, want 2 (line 6 + line 21): %+v", len(piDeltas), piDeltas)
+	if len(piDeltas) != 3 {
+		t.Fatalf("pirpc fixture emitted %d deltas, want 3 (line 6 + explicit zero line 12 + line 21): %+v", len(piDeltas), piDeltas)
 	}
 	if piDeltas[0].Model != "gpt-6.1-sol" || piDeltas[0].Input != 1039 || piDeltas[0].Output != 27 {
 		t.Fatalf("pirpc first delta mismatch: %+v", piDeltas[0])
 	}
-	if piDeltas[1].Model != "gpt-6.1-sol" || piDeltas[1].Input != 1102 || piDeltas[1].Output != 5 {
-		t.Fatalf("pirpc second delta mismatch: %+v", piDeltas[1])
+	if piDeltas[1].Model != "gpt-6.1-sol" || piDeltas[1].Input != 0 || piDeltas[1].Output != 0 || piDeltas[1].CacheRead != 0 || piDeltas[1].CacheWrite != 0 ||
+		piDeltas[1].Cost.Total == nil || *piDeltas[1].Cost.Total != 0 {
+		t.Fatalf("pirpc explicit-zero delta mismatch: %+v", piDeltas[1])
+	}
+	if piDeltas[2].Model != "gpt-6.1-sol" || piDeltas[2].Input != 1102 || piDeltas[2].Output != 5 {
+		t.Fatalf("pirpc third delta mismatch: %+v", piDeltas[2])
+	}
+	for i, d := range piDeltas {
+		if d.EventID != "" {
+			t.Fatalf("unstamped pirpc fixture delta %d minted event id = %q", i, d.EventID)
+		}
 	}
 
 	wm := newWerkMapper("sess")
@@ -230,8 +239,12 @@ func assertTokenUsageIdentity(t *testing.T, deltas []TokenUsageDelta) {
 		t.Fatalf("emitted %d of %d deltas", len(got), len(deltas))
 	}
 	for i, d := range got {
-		if d.ReplyID != "child" || d.AgentID != "child" || d.ParentID != "root" || d.RootReplyID != "root" || d.EventID != fmt.Sprintf("child:holder:7:%d", i) {
-			t.Fatalf("identity: %+v", d)
+		wantEventID := deltas[i].EventID
+		if wantEventID == "" {
+			wantEventID = fmt.Sprintf("child:holder:7:%d", i)
+		}
+		if d.ReplyID != "child" || d.AgentID != "child" || d.ParentID != "root" || d.RootReplyID != "root" || d.EventID != wantEventID {
+			t.Fatalf("identity: got %+v, want event id %q", d, wantEventID)
 		}
 	}
 }
