@@ -545,6 +545,9 @@
     "261217-bug-wslock-pre-admission-timeout-and-bounded-admit": {
       "registered_at": "2026-12-17T00:18:23Z"
     },
+    "261217-feat-pi-direct-tier-alias-and-ui-label-polish": {
+      "registered_at": "2026-12-17T01:44:18Z"
+    },
     "261217-feat-pi-sdk-openrouter-usage-and-account-integration": {
       "registered_at": "2026-12-17T00:40:29Z"
     },
