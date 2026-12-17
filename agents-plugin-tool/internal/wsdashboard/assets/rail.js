@@ -1418,6 +1418,51 @@
     cl.remove("tmeas");
     return level;
   }
+  // Each shell window owns one binding per strip. Watch only the direct
+  // hosts for replacement. A frame-side session swap leaves both intact.
+  var barOwners = new WeakMap();
+  function barOwner(win, selector, watch) {
+    var owners = barOwners.get(win);
+    if (!owners) { owners = new Map(); barOwners.set(win, owners); }
+    if (owners.has(selector)) return owners.get(selector);
+    var owner = { node: null, stop: null }, suspended = false;
+    function release() {
+      if (owner.stop) owner.stop();
+      owner.node = owner.stop = null;
+    }
+    function sync() {
+      if (suspended || (owner.node && owner.node.isConnected)) return;
+      release();
+      var node = win.document.querySelector(selector);
+      if (node) watch(node, win);
+      else if (hosts) {
+        hosts.disconnect();
+        hosts.observe(win.document.body, { childList: true });
+        var wrap = win.document.querySelector(".dwrap");
+        if (wrap) hosts.observe(wrap, { childList: true });
+      }
+    }
+    var hosts = win.MutationObserver && new win.MutationObserver(sync);
+    owner.bind = function (node, stop) {
+      release();
+      owner.node = node;
+      owner.stop = stop;
+      if (hosts) {
+        hosts.disconnect();
+        hosts.observe(win.document.body, { childList: true });
+        if (node.parentNode && node.parentNode !== win.document.body) hosts.observe(node.parentNode, { childList: true });
+      }
+    };
+    win.addEventListener("pagehide", function () {
+      suspended = true;
+      if (hosts) hosts.disconnect();
+      release();
+    });
+    win.addEventListener("pageshow", function () { suspended = false; sync(); });
+    owners.set(selector, owner);
+    return owner;
+  }
+
   // topWatch keeps topFit current: on a resize of the strip (the window,
   // the drawer's and tracker's room it pads clear of) and on a change of its
   // items (a head swap, a usage redraw, a rename). Its own class changes
@@ -1427,21 +1472,44 @@
   function topWatch(top, win) {
     win = win || window;
     if (!top) return;
-    var fit = function () { topFit(top, win); };
-    var frame = 0;
+    var owner = barOwner(win, ".dwrap > .top", topWatch);
+    var frame = 0, ro, changes, slot, left;
+    owner.bind(top, function () {
+      if (frame) win.cancelAnimationFrame(frame);
+      if (ro) ro.disconnect();
+      if (changes) changes.disconnect();
+      // A pending fonts.ready continuation can outlive this binding.
+      top = slot = left = null;
+    });
+    var fit = function () { if (top) topFit(top, win); };
     var deferFit = function () {
+      if (!top) return;
       if (typeof win.requestAnimationFrame !== "function") { fit(); return; }
       if (frame) return;
       frame = win.requestAnimationFrame(function () { frame = 0; fit(); });
     };
     var inSlot = function (rec) { var n = rec.target; n = n && n.nodeType !== 1 ? n.parentNode : n; return !!(n && n.closest && n.closest(".qsslot")); };
-    if (win.ResizeObserver) {
-      var ro = new win.ResizeObserver(deferFit), slot = top.querySelector(".qsslot"), left = top.querySelector(".top-left");
+    function observeParts() {
+      var nextSlot = top.querySelector(".qsslot"), nextLeft = top.querySelector(".top-left");
+      if (slot === nextSlot && left === nextLeft) return;
+      slot = nextSlot; left = nextLeft;
+      ro.disconnect();
       ro.observe(top);
       if (left) ro.observe(left);
       if (slot) ro.observe(slot); // its search handle is a strip item
     }
-    if (win.MutationObserver) new win.MutationObserver(function (recs) { if (!recs.every(inSlot)) fit(); }).observe(top, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["hidden"] });
+    if (win.ResizeObserver) {
+      ro = new win.ResizeObserver(deferFit);
+      observeParts();
+    }
+    if (win.MutationObserver) {
+      changes = new win.MutationObserver(function (recs) {
+        if (!top || recs.every(inSlot)) return;
+        if (ro && recs.some(function (rec) { return rec.type === "childList"; })) observeParts();
+        fit();
+      });
+      changes.observe(top, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["hidden"] });
+    }
     if (win.document.fonts && win.document.fonts.ready) win.document.fonts.ready.then(fit);
     fit();
   }
@@ -1479,6 +1547,7 @@
   function botWatch(bar, win) {
     win = win || window;
     if (!bar) return;
+    var owner = barOwner(win, "#shell-bottom", botWatch);
     var right = bar.querySelector("#slot-bot-right, .bot-right");
     if (!right || bar.querySelector(".bot-usage-room")) return;
     if (!win.ResizeObserver) { botFit(bar, win); return; }
@@ -1487,8 +1556,9 @@
     room.className = "bot-usage-room";
     bar.appendChild(room);
     var sched = win.wsLayoutScheduler, job = { owner: bar, key: "fit" };
-    var widths = new Map(), button, pending;
+    var widths = new Map(), button, pending, stopped = false;
     function phasedFit(entries) {
+      if (stopped) return;
       entries.forEach(function (entry) {
         var box = entry.borderBoxSize[0];
         if (box.inlineSize || box.blockSize) widths.set(entry.target, box.inlineSize);
@@ -1511,6 +1581,7 @@
       pending = null;
       if (bar.classList.contains("bu") === compact) return;
       function apply() {
+        if (stopped) return;
         pending = null;
         bar.classList.toggle("bu", compact);
       }
@@ -1522,21 +1593,35 @@
     // drawFooter replaces the button's children. Only rebind on structural
     // changes to the two flex rows, never on nested lock/count text edits.
     function bind() {
+      if (stopped) return;
       if (pending) pending.cancel();
       pending = null;
       widths.clear();
       ro.disconnect();
+      changes.disconnect();
+      changes.observe(bar, { childList: true });
+      right = bar.querySelector("#slot-bot-right, .bot-right");
+      button = null;
+      if (!right) return;
       observe(room);
       button = right.querySelector(".usage-toggle");
       Array.prototype.forEach.call(right.children, function (el) { if (el !== button) observe(el); });
       if (button) Array.prototype.forEach.call(button.children, function (el) {
         if (!el.classList.contains("usage-mini")) observe(el);
       });
-      changes.disconnect();
       changes.observe(right, { childList: true });
       if (button) changes.observe(button, { childList: true });
     }
     var changes = new win.MutationObserver(bind);
+    owner.bind(bar, function () {
+      stopped = true;
+      if (pending) pending.cancel();
+      pending = null;
+      widths.clear();
+      ro.disconnect();
+      changes.disconnect();
+      room.remove();
+    });
     bind();
   }
   window.WsRail = {

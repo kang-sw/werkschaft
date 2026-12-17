@@ -23,7 +23,7 @@ test('mockup documents suspend outside viewport, on collapse and on page hide, t
       MutationObserver: function(cb) { mutation = cb; this.observe = () => {}; },
     },
     q: selector => nodes.filter(n => (n.className || '').includes('mockup-frame') ? selector.includes('mockup-frame') : selector.includes('[data-mockup-src]') && n.hasAttribute && n.hasAttribute('data-mockup-src')),
-    frameNear: () => true,
+    frameNear: () => true, frameCapVisible() {},
     unmountFrame: f => removed.push(f),
     mountFrame: f => mounted.push(f),
   };
@@ -170,6 +170,7 @@ test('held mockup replacement survives visibility and IO suspension before real 
   const listeners = {};
   const context = {
     root: parent, shHidden: false, frameNear: () => true,
+    boardLandingRetire() {}, frameCapUnmount() {}, frameCapVisible() {},
     doc: {
       hidden: false, activeElement: null,
       addEventListener: (name, callback) => { listeners[name] = callback; },
@@ -238,6 +239,8 @@ test('suspension destroys author runtime and remount preserves source, sandbox a
   frame.setAttribute('style', 'height:400px');
   const ctx = {
     requestAnimationFrame: fn => fn(),
+    boardLandingRetire() {}, frameCapUnmount() {}, frameCapVisible() {},
+    frameCapCanMount: () => true, frameCapMount() {},
     root: {},
     window: {
       IntersectionObserver: function(cb) { callback = cb; this.observe = f => observed.add(f); this.unobserve = f => observed.delete(f); },

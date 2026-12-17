@@ -142,9 +142,13 @@
     // that stays NEAR. An initial offscreen callback cannot remount it.
     if (frameCapIO && !isMockupFrame(p)) frameCapIO.observe(p);
   }
+  // The button and its explicit load belong to the outgoing placeholder,
+  // even when a layout write is still waiting behind the swap's frame hold.
+  function frameCapWrite(fn) {
+    wsWritePhase(fn, { owner: frameCap, key: fn });
+  }
   function frameCapReleasePaused(p) {
-    if (!p) return;
-    frameCapPaused.delete(p);
+    if (!p || !frameCapPaused.delete(p)) return;
     function apply() {
       if (frameCapPaused.has(p)) return;
       if (p.removeAttribute) p.removeAttribute("data-wb-residency-paused");
@@ -155,8 +159,7 @@
         else if (btn.remove) btn.remove();
       }
     }
-    if (typeof wsWritePhase === "function") wsWritePhase(apply);
-    else setTimeout(apply, 0);
+    frameCapWrite(apply);
   }
   function frameCapPause(p) {
     if (!p || !p.isConnected) return;
@@ -173,15 +176,14 @@
         if (btn.addEventListener) {
           btn.addEventListener("click", function () {
             function load() { if (typeof mountFrame === "function") mountFrame(p, { manual: true }); }
-            if (typeof wsWritePhase === "function") wsWritePhase(load); else setTimeout(load, 0);
+            frameCapWrite(load);
           });
         }
         p.wbCapPauseBtn = btn;
         p.appendChild(btn);
       }
     }
-    if (typeof wsWritePhase === "function") wsWritePhase(apply);
-    else setTimeout(apply, 0);
+    frameCapWrite(apply);
   }
   function frameCapCanMount(p, opts) {
     if (opts && opts.manual) {
@@ -311,7 +313,8 @@
   onSessionBoot(function () {
     q("iframe.doc-frame").forEach(frameCapMount);
     if (window.MutationObserver && !frameCapChanges) {
-      frameCapChanges = new MutationObserver(function (records) {
+      var changes = frameCapChanges = new MutationObserver(function (records) {
+        if (frameCapChanges !== changes) return;
         var reclaim = false;
         records.forEach(function (r) {
           if (r.type === "childList") {
@@ -325,27 +328,32 @@
         attributeFilter: ["data-docked", "data-active", "data-overview-live", "data-max", "data-has-panel-max", "hidden", "open", "aria-pressed"] });
     }
   });
+  // Ledger reset releases leases before the cap's reset hook runs. Drop
+  // paused candidates first so that release cannot restart outgoing mounts.
+  function frameCapPrepareReset() {
+    frameCapPaused.clear();
+    boardLandingGuard = null;
+  }
+  doc.addEventListener("ws-session-reset", frameCapPrepareReset);
   function frameCapReset() {
+    frameCapPrepareReset();
+    if (frameCapChanges) { frameCapChanges.disconnect(); frameCapChanges = null; }
+    if (frameCapIO) { frameCapIO.disconnect(); frameCapIO.takeRecords(); }
+    if (window.wsLayoutScheduler) window.wsLayoutScheduler.cancelOwner(frameCap);
     if (frameCapTask) {
       if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(frameCapTask);
       frameCapTask = 0;
     }
     var ledger = frameLedger();
     frameCap.forEach(function (_, f) {
-      if (frameCapIO) frameCapIO.unobserve(f);
       if (ledger) {
         ledger.setFrameMounted(frameCapKey(f), false);
         ledger.disposeOwner(frameCapOwner(f));
       }
     });
     frameCap.clear();
-    frameCapParked.forEach(function (p) {
-      p.wbCapBlocked = false;
-      if (frameCapIO) frameCapIO.unobserve(p);
-    });
+    frameCapParked.forEach(function (p) { p.wbCapBlocked = false; });
     frameCapParked.clear();
-    frameCapPaused.forEach(function (_, p) { frameCapReleasePaused(p); });
-    frameCapPaused.clear();
   }
   if (typeof onSessionReset === "function") onSessionReset(frameCapReset);
   ["focusin", "focusout", "selectionchange", "pointerup", "keyup", "toggle"].forEach(function (name) {
