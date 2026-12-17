@@ -318,7 +318,7 @@ done
 		if err != nil || reply != "authenticated" {
 			t.Fatalf("named call = (%q, %v)", reply, err)
 		}
-		states, err := filepath.Glob(filepath.Join(scratch, "ws-ephemeral-state-*"))
+		states, err := filepath.Glob(filepath.Join(scratch, ephemeralNamespacePrefix+"*", "ws-ephemeral-state-*"))
 		if err != nil || len(states) != 1 {
 			t.Fatalf("state dirs = %v, err %v", states, err)
 		}
@@ -356,7 +356,7 @@ func TestEphemeralPoolAgyNamedSlotAuthFailureCleanup(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "read named account token") {
 		t.Fatalf("error = %v", err)
 	}
-	states, err := filepath.Glob(filepath.Join(scratch, "ws-ephemeral-state-*"))
+	states, err := filepath.Glob(filepath.Join(scratch, ephemeralNamespacePrefix+"*", "ws-ephemeral-state-*"))
 	if err != nil || len(states) != 0 {
 		t.Fatalf("failed start left state dirs = %v, err %v", states, err)
 	}
