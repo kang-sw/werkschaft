@@ -7,10 +7,8 @@ var WsSettingsCombobox = (function () {
   var choicesGeneration = 0;
   var seq = 0;
   var activeClose = null;
-  var waiters = [];
-  // refreshHooks re-render the pickers that are open (or waiting to open) when a
-  // retried choices answer lands; each is {gone, refresh}, and one whose picker
-  // left the page is dropped.
+  // Initial loads, pending retries and explicit reloads all notify the same
+  // subscribers. Disposal removes a control even during an in-flight load.
   var refreshHooks = [];
   var MAX_PENDING_RETRIES = 20;
   var pendingRetries = 0;
@@ -62,10 +60,7 @@ var WsSettingsCombobox = (function () {
             choicesPromise = null;
             // Fetched here, not left for the next interaction: an open picker
             // shows the list as soon as it arrives.
-            loadChoices().then(function () {
-              if (generation !== choicesGeneration) return;
-              notifyRefreshHooks();
-            });
+            loadChoices();
           }, PENDING_RETRY_MS);
         } else if (!json.pickers_pending) {
           pendingRetries = 0;
@@ -79,8 +74,7 @@ var WsSettingsCombobox = (function () {
       })
       .then(function (resolved) {
         if (generation !== choicesGeneration) return;
-        var list = waiters.splice(0, waiters.length);
-        list.forEach(function (fn) { try { fn(resolved); } catch (_) {} });
+        notifyRefreshHooks();
         return resolved;
       });
     return choicesPromise;
@@ -112,11 +106,7 @@ var WsSettingsCombobox = (function () {
     invalidateChoices();
     pruneRefreshHooks();
     if (!refreshHooks.length) return Promise.resolve(null);
-    var generation = choicesGeneration;
-    return loadChoices().then(function (resolved) {
-      if (generation === choicesGeneration) notifyRefreshHooks();
-      return resolved;
-    });
+    return loadChoices();
   }
 
   // Shared manual "Reload Models" flow: one in-flight request and one state
@@ -160,12 +150,11 @@ var WsSettingsCombobox = (function () {
   function onModelReload(fn, gone) {
     if (typeof fn !== "function" || typeof gone !== "function") return;
     modelReload.listeners = modelReload.listeners.filter(function (l) { return !l.gone(); });
-    modelReload.listeners.push({ fn: fn, gone: gone });
-  }
-
-  function onChoicesLoaded(fn) {
-    if (choicesData) return;
-    if (waiters.indexOf(fn) < 0) waiters.push(fn);
+    var listener = { fn: fn, gone: gone };
+    modelReload.listeners.push(listener);
+    return function () {
+      modelReload.listeners = modelReload.listeners.filter(function (l) { return l !== listener; });
+    };
   }
 
   function harnessEntry(name) {
@@ -202,12 +191,29 @@ var WsSettingsCombobox = (function () {
     return match ? { model: match[2], provider: match[1] } : { model: key, provider: provider || "" };
   }
 
-  function modelOptions(harnessName) {
+  function modelChoices(harnessName, provider) {
     var h = harnessEntry(harnessName);
     if (!h || !Array.isArray(h.models)) return [];
-    return h.models
-      .filter(function (m) { return m && m.id; })
-      .map(function (m) { return { id: modelKey(String(m.id), m.provider || (harnessName === "werk" ? "openrouter" : "")), thinking: m.thinking === true }; });
+    var werk = h.harness === "werk";
+    var choices = [];
+    h.models.forEach(function (m) {
+      if (!m || !m.id) return;
+      var endpoint = m.provider || (werk ? "openrouter" : "");
+      if (werk && provider && endpoint !== provider) return;
+      var id = String(m.id);
+      choices.push({
+        harness: h.harness, provider: endpoint, id: id, label: m.display_name,
+        value: modelKey(id, endpoint), thinking: m.thinking,
+        available: m.available ?? h.available, isDefault: m.is_default
+      });
+    });
+    return choices;
+  }
+
+  function modelOptions(harnessName) {
+    return modelChoices(harnessName).map(function (choice) {
+      return { id: choice.value, thinking: choice.thinking === true };
+    });
   }
 
   function providerOptions(harnessName) {
@@ -266,22 +272,44 @@ var WsSettingsCombobox = (function () {
       .map(function (item) { return item.opt; });
   }
 
+  // Settings' capturing Escape handlers close the innermost layer before
+  // keydown reaches the trigger. Only the open picker owns a catalog hook.
+  function attachModel(input, wrap, btn, opts, translate) {
+    var unsubscribe;
+    var picker = window.WsModelPicker.attach(input, {
+      anchor: wrap, toggle: btn, tr: translate, minWidth: opts.popupMinWidth,
+      label: input.getAttribute("aria-label") || opts.label || translate("js.settings.tier.model"),
+      choices: function () {
+        return modelChoices(opts.modelHarness(), opts.modelProvider && opts.modelProvider());
+      },
+      onOpen: function () {
+        if (activeClose) activeClose();
+        activeClose = picker.close;
+        unsubscribe = subscribe(picker.refresh, function () { return !wrap.isConnected; });
+        loadChoices();
+      },
+      onClose: function () {
+        if (activeClose === picker.close) activeClose = null;
+        unsubscribe();
+      },
+      onPick: function () {
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    });
+    return { node: wrap, input: input, button: btn, open: picker.open, close: picker.close,
+      refresh: picker.refresh, dispose: picker.dispose };
+  }
+
   function attach(input, opts) {
     opts = opts || {};
     var doc = input.ownerDocument || document;
     var win = doc.defaultView || (typeof window !== "undefined" ? window : null);
     var translate = opts.tr || tr;
-    var listId = "ws-scb-list-" + (++seq);
     var wrap = doc.createElement("div");
     wrap.className = "scb";
     if (input.parentNode) input.parentNode.insertBefore(wrap, input);
     input.classList.add("scb-inp");
-    input.setAttribute("role", "combobox");
-    input.setAttribute("aria-autocomplete", "list");
-    input.setAttribute("aria-expanded", "false");
-    input.setAttribute("aria-controls", listId);
-    input.autocomplete = "off";
-    input.spellcheck = false;
 
     var btn = doc.createElement("button");
     btn.type = "button";
@@ -290,8 +318,6 @@ var WsSettingsCombobox = (function () {
     btn.disabled = !!(input.disabled || input.readOnly);
     btn.setAttribute("aria-label", translate("js.settings.combo.toggle"));
     btn.title = translate("js.settings.combo.toggle");
-    btn.setAttribute("aria-expanded", "false");
-    btn.setAttribute("aria-controls", listId);
     var chev = doc.createElement("span");
     chev.className = "scb-chev";
     chev.setAttribute("aria-hidden", "true");
@@ -300,6 +326,17 @@ var WsSettingsCombobox = (function () {
     wrap.appendChild(input);
     wrap.appendChild(btn);
 
+    if (opts.modelHarness) return attachModel(input, wrap, btn, opts, translate);
+
+    var listId = "ws-scb-list-" + (++seq);
+    input.setAttribute("role", "combobox");
+    input.setAttribute("aria-autocomplete", "list");
+    input.setAttribute("aria-expanded", "false");
+    input.setAttribute("aria-controls", listId);
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    btn.setAttribute("aria-expanded", "false");
+    btn.setAttribute("aria-controls", listId);
     var popup = doc.createElement("ul");
     popup.id = listId;
     popup.className = "scb-pop";
@@ -480,12 +517,7 @@ var WsSettingsCombobox = (function () {
         idSpan.className = "scb-opt-id";
         idSpan.textContent = opt.id;
         li.appendChild(idSpan);
-        if (opt.thinking) {
-          var tTag = doc.createElement("span");
-          tTag.className = "scb-opt-tag";
-          tTag.textContent = translate("js.settings.combo.thinking");
-          li.appendChild(tTag);
-        } else if (opt.tag) {
+        if (opt.tag) {
           var mTag = doc.createElement("span");
           mTag.className = "scb-opt-tag muted";
           mTag.textContent = opt.tag;
@@ -540,7 +572,6 @@ var WsSettingsCombobox = (function () {
       if (isDisabled()) return;
       showAll = !!unfiltered;
       activeIndex = -1;
-      onChoicesLoaded(onChoicesArrived);
       loadChoices();
       renderList();
     }
@@ -692,7 +723,6 @@ var WsSettingsCombobox = (function () {
     filterOptions: filterOptions,
     _resetForTest: function () {
       invalidateChoices();
-      waiters = [];
       refreshHooks = [];
       modelReload = { state: "", pending: null, listeners: [] };
       if (activeClose) activeClose();

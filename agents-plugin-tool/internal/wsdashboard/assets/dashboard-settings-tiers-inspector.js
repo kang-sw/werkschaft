@@ -583,12 +583,13 @@
       if (!box) return;
       // Transfer opens beside a live draft and refreshes it without replacing
       // unfinished inputs. Its triggers and modal must not dismiss the inspector.
-      if (e.target.closest && e.target.closest(".scb-pop, [data-tier-transfer], [data-settings-transfer], dialog.settings-transfer, dialog.bm-dialog")) return;
+      if (window.WsModelPicker.owns(box, e.target)) return;
+      if (e.target.closest && e.target.closest("[data-tier-transfer], [data-settings-transfer], dialog.settings-transfer, dialog.bm-dialog")) return;
       const target = anchor();
       if (!box.contains(e.target) && !(target && target.contains(e.target))) host.select(null);
     }
     function scroll(e) {
-      if (box && box.contains(e.target)) return;
+      if (box && (box.contains(e.target) || window.WsModelPicker.owns(box, e.target))) return;
       position();
     }
     // keep notes what the user was on before the panel is rebuilt, so restore can
