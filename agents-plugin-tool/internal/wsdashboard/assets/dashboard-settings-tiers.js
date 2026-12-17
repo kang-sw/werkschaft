@@ -158,16 +158,44 @@
       s.label = "";
       refresh();
     }
-    // reset stages dropping the scope's whole value: a project then inherits
-    // the global graph, the global scope the packaged defaults. Save commits.
+    // reset stages restoring the packaged routes. A project drops its whole
+    // override to inherit global routing; Global clears nodes, bare entries and
+    // unsaved pins while keeping custom bundles (and saved pins) with badges.
+    // Save commits.
+    function ownKey(map, key) {
+      return Boolean(map && typeof map === "object" && Object.prototype.hasOwnProperty.call(map, key));
+    }
+    function globalResetEligible(s) {
+      const cur = s && s.cur;
+      if (!cur) return false;
+      if (Object.keys(cur.nodes || {}).length || Object.keys(cur.bare || {}).length) return true;
+      const pins = window.WsTierPins;
+      if (!pins || typeof pins.isPin !== "function") return false;
+      const bundles = cur.bundles || {}, saved = s.saved && s.saved.bundles;
+      return Object.keys(bundles).some(function (name) {
+        return pins.isPin(name, bundles[name]) && !ownKey(saved, name);
+      });
+    }
+    function resetEligible(s) {
+      return S.scope === "project" ? M.norm(s && s.cur) !== null : globalResetEligible(s);
+    }
     function resetScope() {
       const s = sc();
-      if (S.saving || (M.norm(s.cur) === null && !s.pendingRename)) return;
+      if (S.saving || !resetEligible(s)) return;
       clearInspectorState();
       pushUndo(s);
-      s.cur = null;
-      s.pendingRename = null;
-      if (TB && S.scope === "global") TB.reconcile(s);
+      if (S.scope === "project") {
+        s.cur = null;
+        s.pendingRename = null;
+      } else {
+        const bundles = s.cur && s.cur.bundles && typeof s.cur.bundles === "object" ? M.clone(s.cur.bundles) : {};
+        if (window.WsTierPins && typeof window.WsTierPins.pruneDraftPins === "function") {
+          window.WsTierPins.pruneDraftPins({ bundles: bundles }, s.saved);
+        }
+        s.cur = Object.keys(bundles).length ? { bundles: bundles } : null;
+        s.pendingRename = s.pendingRename && ownKey(bundles, s.pendingRename.to) ? s.pendingRename : null;
+        if (TB) TB.reconcile(s);
+      }
       s.label = tr("js.settings.tier_routing.edit.reset_scope");
       S.selected = null;
       refresh();
@@ -603,7 +631,7 @@
       }
       acts.append(reloadModelsButton);
       if (editable) {
-        const project = S.scope === "project", has = M.norm(sc().cur) !== null;
+        const project = S.scope === "project", has = resetEligible(sc());
         const reset = btn("btn ghost reset-scope", tr(project ? "js.settings.tier_routing.reset_project" : "js.settings.tier_routing.reset_all"), resetScope);
         reset.disabled = !has;
         reset.title = has ? tr(project ? "js.settings.tier_routing.reset_project.hint" : "js.settings.tier_routing.reset_all.hint") : tr(project ? "js.settings.tier_routing.reset_project.none" : "js.settings.tier_routing.reset_all.none");

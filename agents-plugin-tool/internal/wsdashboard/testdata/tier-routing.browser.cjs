@@ -621,6 +621,61 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await checkFloatingInspectors({ page, frame, card, panel, slot, settle, openEditor, openSettings, theme, shot });
     await checkPointerModes({ page, frame, card, panel, origin, view, save, setScope, openEditor, openSettings, openExceptions, pickTier, theme, shot });
 
+    // 7b. Global reset restores packaged routes while keeping custom bundles:
+    // preview, undo, save via set, and persistence after a full reload; project
+    // inheritance stays untouched.
+    await setScope('global');
+    const beforeReset = plain((await view('global')).stored);
+    assert.ok(beforeReset.nodes && Object.keys(beforeReset.nodes).length, 'seed has route overrides');
+    const globalReset = card.locator('[data-tier-reset=global]');
+    assert.equal(await globalReset.isDisabled(), false);
+    assert.match(await globalReset.getAttribute('title'), /custom bundles/i);
+    const previewReset = page.waitForResponse(r => new URL(r.url()).pathname === '/api/config/tier-routing/preview' && r.request().method() === 'POST');
+    await globalReset.click();
+    assert.equal((await previewReset).status(), 200);
+    await dirtyOn().waitFor();
+    assert.equal(await badge(), null);
+    await card.locator('.tr-undo').click();
+    await settle(250);
+    assert.equal(await dirtyOn().count(), 0, 'undo restores the saved routes');
+    assert.deepEqual(plain((await view('global')).stored), beforeReset, 'undo wrote nothing');
+    await globalReset.click();
+    await dirtyOn().waitFor();
+    const setReset = page.waitForResponse(r => /\/api\/config\/set$/.test(new URL(r.url()).pathname));
+    const rereadReset = page.waitForResponse(r => new URL(r.url()).pathname === '/api/config/tier-routing' && r.request().method() === 'GET');
+    await card.locator('.dock .tr-save').click();
+    const resetResponse = await setReset;
+    assert.equal(resetResponse.status(), 200, await resetResponse.text());
+    await rereadReset;
+    await settle(300);
+    const afterReset = plain((await view('global')).stored);
+    assert.deepEqual(Object.keys(afterReset), ['bundles'], 'routes cleared, bundles kept');
+    assert.deepEqual(afterReset.bundles, beforeReset.bundles, 'custom bundles retained exactly');
+    assert.equal(await card.locator('[data-tier-reset=global]').isDisabled(), true, 'retained bundles alone disable reset');
+    assert.match(await card.locator('[data-tier-reset=global]').getAttribute('title'), /already use the packaged defaults/i);
+    await page.reload();
+    await openSettings();
+    const reloadedReset = plain((await view('global')).stored);
+    assert.deepEqual(reloadedReset, afterReset, 'retained bundles persist after reload');
+    assert.equal(await matrix.locator('[data-bundle="cost-saver"]').count(), 1, 'custom bundle remains in the matrix');
+    await setScope('project');
+    assert.equal(await badge(), null, 'project still inherits global routing');
+    assert.equal(await card.locator('[data-tier-reset=project]').isDisabled(), true, 'nothing to reset while inheriting');
+    const projectAfterReset = await view('project');
+    assert.equal(projectAfterReset.inherits, true);
+    assert.equal(projectAfterReset.stored, undefined, 'global reset creates no project override');
+    await setScope('global');
+    // Restore the pre-reset graph so the remaining cases keep their seed routes.
+    const restoreReset = await page.request.post(origin + '/api/config/set', {
+      headers: { Origin: origin },
+      data: { scope: 'global', key: 'agent.tier_routing', selectors: {}, revision: (await view('global')).revision, value: beforeReset }
+    });
+    assert.equal(restoreReset.status(), 200, await restoreReset.text());
+    await page.reload();
+    await openSettings();
+    assert.deepEqual(plain((await view('global')).stored), beforeReset, 'seed routes restored for later cases');
+    console.log('reset: global clears routes, keeps custom bundles, previews, undoes, saves via set, persists after reload; project still inherits');
+
     // 8. Dark theme: both scopes render without console errors.
     await theme('dark');
     await settle(300);
