@@ -59,12 +59,12 @@ func reportedCostPresent(c wsmeta.ReportedCost) bool {
 		c.CacheWrite != nil || c.TotalFromProvider != nil
 }
 
-func newAnonymousCostEventID(at int64) string {
+func newAnonymousCostEventID(at int64) (string, bool) {
 	var buf [16]byte
 	if _, err := rand.Read(buf[:]); err == nil {
-		return fmt.Sprintf("anon:%d:%s", at, hex.EncodeToString(buf[:]))
+		return fmt.Sprintf("anon:%d:%s", at, hex.EncodeToString(buf[:])), true
 	}
-	return fmt.Sprintf("anon:%d:%d", at, sessionUsageSequence.Add(1))
+	return "", false
 }
 
 func (s *planUsageStore) buildPiCostEvent(d HarnessTokenUsageDelta, at int64) (wsmeta.HarnessCostEvent, bool) {
@@ -94,10 +94,16 @@ func (s *planUsageStore) buildPiCostEvent(d HarnessTokenUsageDelta, at int64) (w
 	}
 	eventID := strings.TrimSpace(d.EventID)
 	if eventID == "" {
-		if reply != "" {
-			eventID = fmt.Sprintf("%s:d:%d:%d", reply, at, sessionUsageSequence.Add(1))
-		} else {
-			eventID = newAnonymousCostEventID(at)
+		// A missing ID cannot safely identify a replayable Pi event. Keep the
+		// legacy anonymous, token-only compatibility path non-replayable, but
+		// fail closed for session-bound or event-kind-tagged observations.
+		if reply != "" || root != "" || agent != "" || strings.TrimSpace(d.ParentID) != "" || strings.TrimSpace(d.EventKind) != "" {
+			return wsmeta.HarnessCostEvent{}, false
+		}
+		var ok bool
+		eventID, ok = newAnonymousCostEventID(at)
+		if !ok {
+			return wsmeta.HarnessCostEvent{}, false
 		}
 	}
 	// wsmeta rejects carry-prefixed cost events; fail before projecting them.
