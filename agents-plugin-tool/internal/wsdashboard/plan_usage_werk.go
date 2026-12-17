@@ -129,6 +129,7 @@ func (s *planUsageStore) loadWerkUsageFromMetaLocked(snap *wsmeta.Snapshot) {
 			s.openRouterBuckets[k] = v
 		}
 	}
+	s.loadOpenRouterKeyedBalancesLocked(snap)
 }
 
 func sanitizeWerkUsageDelta(d WerkUsageDelta) (wsmeta.WerkModelUsage, bool) {

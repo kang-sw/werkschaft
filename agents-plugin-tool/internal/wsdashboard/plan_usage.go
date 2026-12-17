@@ -198,6 +198,9 @@ type planUsageStore struct {
 	openRouterUsage       map[openRouterUsageKey]wsmeta.HarnessTokenUsageBucket
 	openRouterPrevCredits float64
 	openRouterHasPrevCred bool
+	// Key-scoped OpenRouter probe cache, balances, and bounded Pi credential
+	// discovery. Guarded by mu. Nil until the keyed store path is used.
+	openRouterKeyed *openRouterKeyedState
 	// Werk OpenAI SIWC conservative wham/usage probe cache and 10m debounce.
 	// Guarded by mu.
 	werkOpenAIClientID  string
@@ -573,8 +576,20 @@ func (s *planUsageStore) beginClose() {
 	s.closed = true
 	s.stopWerkFlushLocked()
 	s.stopTokenFlushLocked()
+	var listenerCancel func()
+	if k := s.openRouterKeyed; k != nil {
+		if k.workerStop != nil {
+			close(k.workerStop)
+			k.workerStop = nil
+		}
+		listenerCancel = k.listenerCancel
+		k.listenerCancel = nil
+	}
 	cancel := s.lifetimeCancel
 	s.mu.Unlock()
+	if listenerCancel != nil {
+		listenerCancel()
+	}
 	if cancel != nil {
 		cancel()
 	}
@@ -586,9 +601,18 @@ func (s *planUsageStore) waitClose(ctx context.Context) {
 	if s == nil {
 		return
 	}
+	s.mu.Lock()
+	var workerDone <-chan struct{}
+	if s.openRouterKeyed != nil {
+		workerDone = s.openRouterKeyed.workerDone
+	}
+	s.mu.Unlock()
 	done := make(chan struct{})
 	go func() {
 		s.probes.Wait()
+		if workerDone != nil {
+			<-workerDone
+		}
 		if s.pricingDone != nil {
 			<-s.pricingDone
 		}
@@ -1149,12 +1173,13 @@ func (d *Daemon) pushClaudeFromSession(session Session, now time.Time) {
 // Retained name check: codex_reset_credits is the existing response member read by the usage page.
 func (d *Daemon) buildPlanUsagePayload(includeHistory bool) map[string]any {
 	if d.planUsage == nil {
-		body := map[string]any{"entries": []planUsageEntry{}, "warnPercent": bandWarnPercent, "critPercent": bandCritPercent}
+		body := map[string]any{"entries": []planUsageEntry{}, "warnPercent": bandWarnPercent, "critPercent": bandCritPercent, "openRouterSlots": []openRouterKeySlot{}}
 		if includeHistory {
 			body["history"] = d.planUsage.history(time.Now().UnixMilli())
 		}
 		return body
 	}
+	d.refreshPiOpenRouter()
 	if d.index != nil {
 		now := d.snapshotClock()
 		sessions := d.index.Sessions()
@@ -1195,6 +1220,18 @@ func (d *Daemon) buildPlanUsagePayload(includeHistory bool) map[string]any {
 		if tm := d.planUsage.tokenMatrixView(&snapshot, now); tm != nil {
 			body["tokenMatrix"] = tm
 		}
+	}
+	nowMs := d.planUsage.nowTime().UnixMilli()
+	if includeHistory && snapshot.now > 0 {
+		nowMs = snapshot.now
+	}
+	slots, unattributed := d.planUsage.openRouterRailProjection(nowMs, includeHistory)
+	if slots == nil {
+		slots = []openRouterKeySlot{}
+	}
+	body["openRouterSlots"] = slots
+	if unattributed != nil {
+		body["openRouterUnattributed"] = *unattributed
 	}
 	return body
 }

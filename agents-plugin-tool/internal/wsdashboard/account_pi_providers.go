@@ -75,9 +75,12 @@ func (p *piProviderInfo) supports(method string) bool {
 // Edits made outside the dashboard therefore show up at the next of those
 // events, not on every poll. It holds no secret material.
 type piSlotProvidersCache struct {
-	mu    sync.Mutex
-	m     map[string][]wscred.PiSlotProvider
-	reads int // cold disk reads, for tests
+	mu        sync.Mutex
+	m         map[string]wscred.PiSlotSnapshot
+	reads     int    // cold disk reads, for tests
+	epoch     uint64 // increments on every invalidation
+	listeners map[uint64]func()
+	nextID    uint64
 }
 
 var piSlotProviders piSlotProvidersCache
@@ -86,35 +89,123 @@ const piSlotProvidersCacheMax = 128
 
 func (c *piSlotProvidersCache) key(dir string) string { return filepath.Clean(dir) }
 
-// get returns a copy of the slot's stored providers (with catalog display names).
-func (c *piSlotProvidersCache) get(dir string) []wscred.PiSlotProvider {
+func piSlotSnapshotWithNames(snap wscred.PiSlotSnapshot) wscred.PiSlotSnapshot {
+	out := snap
+	out.Providers = append([]wscred.PiSlotProvider(nil), snap.Providers...)
+	for i := range out.Providers {
+		if info := piCatalogByID[out.Providers[i].ID]; info != nil {
+			out.Providers[i].Name = info.Name
+		}
+	}
+	return out
+}
+
+// snapshot loads one slot's provider list and literal OpenRouter fingerprint
+// once per cache generation. Unreadable files are not cached.
+func (c *piSlotProvidersCache) snapshot(dir string) (wscred.PiSlotSnapshot, bool) {
 	if dir == "" {
-		return nil
+		return wscred.PiSlotSnapshot{}, false
 	}
 	k := c.key(dir)
 	c.mu.Lock()
-	list, ok := c.m[k]
+	snap, ok := c.m[k]
 	c.mu.Unlock()
+	if ok {
+		return snap, true
+	}
+	raw, err := wscred.ReadPiSlotSnapshot(dir)
+	if err != nil {
+		return wscred.PiSlotSnapshot{}, false
+	}
+	snap = piSlotSnapshotWithNames(raw)
+	c.mu.Lock()
+	c.reads++
+	if c.m == nil || len(c.m) >= piSlotProvidersCacheMax {
+		c.m = map[string]wscred.PiSlotSnapshot{}
+	}
+	c.m[k] = snap
+	c.mu.Unlock()
+	return snap, true
+}
+
+// peek returns a cached snapshot without touching disk.
+func (c *piSlotProvidersCache) peek(dir string) (wscred.PiSlotSnapshot, bool) {
+	snap, ok, _ := c.peekWithEpoch(dir)
+	return snap, ok
+}
+
+// peekWithEpoch returns a cached snapshot together with the cache generation it
+// was read under, so callers can reject probe state that predates an invalidation.
+func (c *piSlotProvidersCache) peekWithEpoch(dir string) (wscred.PiSlotSnapshot, bool, uint64) {
+	if dir == "" {
+		return wscred.PiSlotSnapshot{}, false, 0
+	}
+	c.mu.Lock()
+	snap, ok := c.m[c.key(dir)]
+	epoch := c.epoch
+	c.mu.Unlock()
+	return snap, ok, epoch
+}
+
+// prime stores an already-read fresh snapshot without a disk read.
+func (c *piSlotProvidersCache) prime(dir string, snap wscred.PiSlotSnapshot) {
+	if dir == "" {
+		return
+	}
+	snap = piSlotSnapshotWithNames(snap)
+	c.mu.Lock()
+	if c.m == nil || len(c.m) >= piSlotProvidersCacheMax {
+		c.m = map[string]wscred.PiSlotSnapshot{}
+	}
+	c.m[c.key(dir)] = snap
+	c.mu.Unlock()
+}
+
+// get returns a copy of the slot's stored providers (with catalog display names).
+func (c *piSlotProvidersCache) get(dir string) []wscred.PiSlotProvider {
+	snap, ok := c.snapshot(dir)
 	if !ok {
-		var err error
-		list, err = wscred.ReadPiSlotProviders(dir)
-		if err != nil {
-			return nil // unreadable: not cached, retried on the next call
-		}
-		for i := range list {
-			if info := piCatalogByID[list[i].ID]; info != nil {
-				list[i].Name = info.Name
-			}
-		}
+		return nil
+	}
+	return append([]wscred.PiSlotProvider(nil), snap.Providers...)
+}
+
+func (c *piSlotProvidersCache) currentEpoch() uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.epoch
+}
+
+// addListener registers a non-blocking invalidation notification callback and
+// returns an unregister function.
+func (c *piSlotProvidersCache) addListener(fn func()) func() {
+	if fn == nil {
+		return func() {}
+	}
+	c.mu.Lock()
+	if c.listeners == nil {
+		c.listeners = map[uint64]func(){}
+	}
+	c.nextID++
+	id := c.nextID
+	c.listeners[id] = fn
+	c.mu.Unlock()
+	return func() {
 		c.mu.Lock()
-		c.reads++
-		if c.m == nil || len(c.m) >= piSlotProvidersCacheMax {
-			c.m = map[string][]wscred.PiSlotProvider{}
-		}
-		c.m[k] = list
+		delete(c.listeners, id)
 		c.mu.Unlock()
 	}
-	return append([]wscred.PiSlotProvider(nil), list...)
+}
+
+func (c *piSlotProvidersCache) notifyLocked() []func() {
+	if len(c.listeners) == 0 {
+		return nil
+	}
+	out := make([]func(), 0, len(c.listeners))
+	for _, fn := range c.listeners {
+		out = append(out, fn)
+	}
+	return out
 }
 
 // invalidate forgets one slot's list so the next get re-reads auth.json.
@@ -124,14 +215,24 @@ func (c *piSlotProvidersCache) invalidate(dir string) {
 	}
 	c.mu.Lock()
 	delete(c.m, c.key(dir))
+	c.epoch++
+	listeners := c.notifyLocked()
 	c.mu.Unlock()
+	for _, fn := range listeners {
+		fn()
+	}
 }
 
 // invalidateAll forgets every slot (slot add/remove, runtime changes).
 func (c *piSlotProvidersCache) invalidateAll() {
 	c.mu.Lock()
 	c.m = nil
+	c.epoch++
+	listeners := c.notifyLocked()
 	c.mu.Unlock()
+	for _, fn := range listeners {
+		fn()
+	}
 }
 
 func (c *piSlotProvidersCache) readCount() int {
@@ -171,9 +272,27 @@ func (d *Daemon) piSlotsWithProviders() []wscred.AccountSlotView {
 	}
 	views := d.accountSlots.Slots(piRPCHarnessName)
 	for i := range views {
-		if dir, ok := d.piSlotDir(views[i].ID); ok {
-			views[i].PiProviders = piSlotProviders.get(dir)
+		dir, ok := d.piSlotDir(views[i].ID)
+		if !ok {
+			continue
 		}
+		snap, ok := piSlotProviders.snapshot(dir)
+		if !ok {
+			views[i].PiProviders = nil
+			continue
+		}
+		list := append([]wscred.PiSlotProvider(nil), snap.Providers...)
+		apiKey := piSnapshotHasOpenRouterAPIKey(snap)
+		var summary *wscred.PiOpenRouterSummary
+		if apiKey {
+			summary = d.piOpenRouterSummaryForFingerprint(snap.Fingerprint, true)
+		}
+		for j := range list {
+			if list[j].ID == string(wscred.ProviderOpenRouter) && list[j].Type == "api_key" {
+				list[j].OpenRouter = clonePiOpenRouterSummary(summary)
+			}
+		}
+		views[i].PiProviders = list
 	}
 	return views
 }
