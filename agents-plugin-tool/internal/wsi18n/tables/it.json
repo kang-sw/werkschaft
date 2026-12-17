@@ -4473,6 +4473,8 @@
   "js.settings.inherited_session": "Ereditato da una sessione padre",
   "js.settings.key.agent.child_waiting_days.description": "Giorni prima di rimuovere gli agenti figli in attesa e i loro discendenti.",
   "js.settings.key.agent.child_waiting_days.label": "Conservazione degli agenti figli in attesa",
+  "js.settings.key.agent.disabled_harnesses.description": "Harness disabilitati su questa macchina. Gli harness disabilitati sono nascosti dai selettori e dal routing dei livelli e non possono avviare nuovi turni, spawn o sessioni finché non vengono riabilitati.",
+  "js.settings.key.agent.disabled_harnesses.label": "Harness disabilitati",
   "js.settings.key.agent.git_search_roots.description": "Directory assolute leggibili dagli agenti ospitati tramite la ricerca Git.",
   "js.settings.key.agent.git_search_roots.label": "Percorsi aggiuntivi di ricerca Git",
   "js.settings.key.agent.keep_awake_during_turns.description": "Impedisce la sospensione per inattività mentre è in corso un turno di agente (macOS e Windows). Lo spegnimento dello schermo e la chiusura del coperchio restano validi.",

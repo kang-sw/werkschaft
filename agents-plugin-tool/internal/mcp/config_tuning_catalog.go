@@ -361,6 +361,20 @@ func buildTuningCatalogForLead(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sess
 		Current:     currentWorkflowPreference(resolver, sessionKey, childWaitingEntry.Key),
 	})
 
+	disabledHarnessesEntry := registryEntryByKey(wsconfig.ItemAgentDisabledHarnesses)
+	appendKnob(disabledHarnessesEntry, tuningKnob{
+		ID:          disabledHarnessesEntry.Key,
+		Kind:        "workflow_preference",
+		Description: "Canonical comma-separated builtin harness names disabled on this machine, for example \"claude,codex\". Disabled harnesses are hidden from pickers and tier routing and cannot start new turns, spawns, or sessions until re-enabled. Empty or reset enables every harness; at least one lead-capable harness must remain enabled. Global-only.",
+		Writer:      tuningWriter{Tool: disabledHarnessesEntry.WriterTool, FixedArguments: map[string]string{"key": disabledHarnessesEntry.Key}},
+		Reset: &tuningWriter{
+			Tool:           disabledHarnessesEntry.ResetTool,
+			FixedArguments: map[string]string{"key": disabledHarnessesEntry.Key, "reset": "true"},
+		},
+		ValueFields: disabledHarnessesEntry.ValueFields,
+		Current:     currentWorkflowPreference(resolver, sessionKey, disabledHarnessesEntry.Key),
+	})
+
 	keepAwakeEntry := registryEntryByKey(wsconfig.ItemAgentKeepAwakeDuringTurns)
 	appendKnob(keepAwakeEntry, tuningKnob{
 		ID:          keepAwakeEntry.Key,

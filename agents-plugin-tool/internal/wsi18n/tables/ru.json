@@ -4473,6 +4473,8 @@
   "js.settings.inherited_session": "Унаследовано от родительского сеанса",
   "js.settings.key.agent.child_waiting_days.description": "Число дней до очистки ожидающих дочерних агентов и их потомков.",
   "js.settings.key.agent.child_waiting_days.label": "Хранение ожидающих дочерних агентов",
+  "js.settings.key.agent.disabled_harnesses.description": "Харнессы, отключённые на этом компьютере. Отключённые харнессы скрыты из списков выбора и маршрутизации уровней и не могут запускать новые ходы, порождения или сессии до повторного включения.",
+  "js.settings.key.agent.disabled_harnesses.label": "Отключённые харнессы",
   "js.settings.key.agent.git_search_roots.description": "Абсолютные каталоги, которые размещённые агенты могут читать через поиск Git.",
   "js.settings.key.agent.git_search_roots.label": "Дополнительные пути поиска Git",
   "js.settings.key.agent.keep_awake_during_turns.description": "Запрещает переход в сон при простое, пока идёт ход агента (macOS и Windows). Отключение экрана и закрытие крышки работают как обычно.",

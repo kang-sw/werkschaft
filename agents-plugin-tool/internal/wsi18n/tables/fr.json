@@ -4473,6 +4473,8 @@
   "js.settings.inherited_session": "Hérité d’une session parente",
   "js.settings.key.agent.child_waiting_days.description": "Jours avant le nettoyage des agents enfants en attente et de leurs descendants.",
   "js.settings.key.agent.child_waiting_days.label": "Conservation des agents enfants en attente",
+  "js.settings.key.agent.disabled_harnesses.description": "Harnesses désactivés sur cette machine. Les harnesses désactivés sont masqués des sélecteurs et du routage de niveaux, et ne peuvent pas démarrer de nouveaux tours, spawns ou sessions avant d'être réactivés.",
+  "js.settings.key.agent.disabled_harnesses.label": "Harnesses désactivés",
   "js.settings.key.agent.git_search_roots.description": "Répertoires absolus accessibles aux agents hébergés via la recherche Git.",
   "js.settings.key.agent.git_search_roots.label": "Chemins supplémentaires de recherche Git",
   "js.settings.key.agent.keep_awake_during_turns.description": "Empêche la mise en veille pour inactivité tant qu'un tour d'agent s'exécute (macOS et Windows). La veille de l'écran et la fermeture du capot s'appliquent toujours.",

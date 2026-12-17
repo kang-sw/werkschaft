@@ -4473,6 +4473,8 @@
   "js.settings.inherited_session": "Herdado de uma sessão superior",
   "js.settings.key.agent.child_waiting_days.description": "Dias até o daemon limpar os agentes filhos em espera e seus descendentes.",
   "js.settings.key.agent.child_waiting_days.label": "Retenção de agentes filhos em espera",
+  "js.settings.key.agent.disabled_harnesses.description": "Harnesses desativados nesta máquina. Harnesses desativados ficam ocultos nos seletores e no roteamento de níveis e não podem iniciar novos turnos, spawns ou sessões até serem reativados.",
+  "js.settings.key.agent.disabled_harnesses.label": "Harnesses desativados",
   "js.settings.key.agent.git_search_roots.description": "Diretórios absolutos que os agentes hospedados podem ler por meio da busca Git.",
   "js.settings.key.agent.git_search_roots.label": "Caminhos extras de busca Git",
   "js.settings.key.agent.keep_awake_during_turns.description": "Impede a suspensão por inatividade enquanto um turno de agente é executado (macOS e Windows). Desligar a tela e fechar a tampa continuam valendo.",

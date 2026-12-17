@@ -4473,6 +4473,8 @@
   "js.settings.inherited_session": "Inherited from a parent session",
   "js.settings.key.agent.child_waiting_days.description": "Days before the daemon cleans up waiting child agents and their descendants.",
   "js.settings.key.agent.child_waiting_days.label": "Waiting child retention",
+  "js.settings.key.agent.disabled_harnesses.description": "Harnesses disabled on this machine. Disabled harnesses are hidden from pickers and tier routing, and cannot start new turns, spawns, or sessions until re-enabled.",
+  "js.settings.key.agent.disabled_harnesses.label": "Disabled harnesses",
   "js.settings.key.agent.git_search_roots.description": "Absolute directories that hosted agents may read through Git search.",
   "js.settings.key.agent.git_search_roots.label": "Additional Git search roots",
   "js.settings.key.agent.keep_awake_during_turns.description": "Prevent idle system sleep while any agent turn runs (macOS and Windows). Display sleep and closing the lid still apply.",
