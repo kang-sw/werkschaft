@@ -2474,7 +2474,7 @@
   "js.lk.tele.breakaway.tip": "Il processo si è separato dal JobObject; impossibile raccogliere le metriche per slot.",
   "js.lk.tele.procs": "{0}p",
   "js.lk.tele.slot.tip": "CPU · Memoria · IO disco: CPU {0} · RAM {1} GiB · {2} · Processi: {3}",
-  "js.lk.tele.jobs.only": "Raccolta solo durante i processi",
+  "js.lk.tele.jobs.only": "Raccolta mentre visualizzi i Lock di esecuzione (inattivo o attivo)",
   "js.lk.tele.hover": "CPU {0}% · MEM {1}% · Disco {2}",
   "js.lk.tele.disconnected": "Disconnesso (nessun processo)",
   "js.lk.tele.connected_idle": "Connesso (nessun processo)",

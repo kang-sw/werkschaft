@@ -2474,7 +2474,7 @@
   "js.lk.tele.breakaway.tip": "The job broke away from its JobObject, so per-slot metrics cannot be collected.",
   "js.lk.tele.procs": "{0}p",
   "js.lk.tele.slot.tip": "CPU · Memory · Disk IO: CPU {0} · RAM {1} GiB · {2} · Processes: {3}",
-  "js.lk.tele.jobs.only": "Collected during jobs only",
+  "js.lk.tele.jobs.only": "Collected while viewing Locks, idle or active",
   "js.lk.tele.hover": "CPU {0}% · MEM {1}% · Disk {2}",
   "js.lk.tele.disconnected": "Disconnected (no job)",
   "js.lk.tele.connected_idle": "Connected (no jobs)",

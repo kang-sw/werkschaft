@@ -2474,7 +2474,7 @@
   "js.lk.tele.breakaway.tip": "ジョブが JobObject から分離されたため、スロット単位のメトリクスを収集できません。",
   "js.lk.tele.procs": "{0}件",
   "js.lk.tele.slot.tip": "CPU · メモリ · ディスク IO: CPU {0} · RAM {1} GiB · {2} · プロセス数: {3}",
-  "js.lk.tele.jobs.only": "ジョブ実行中のみ収集",
+  "js.lk.tele.jobs.only": "実行ロック表示中に収集 (アイドル時・ジョブ実行時)",
   "js.lk.tele.hover": "CPU {0}% · メモリ {1}% · ディスク {2}",
   "js.lk.tele.disconnected": "未接続 (ジョブなし)",
   "js.lk.tele.connected_idle": "接続済み (ジョブなし)",

@@ -2474,7 +2474,7 @@
   "js.lk.tele.breakaway.tip": "La tâche est détachée de son JobObject ; les métriques par emplacement ne peuvent pas être collectées.",
   "js.lk.tele.procs": "{0}p",
   "js.lk.tele.slot.tip": "CPU · Mémoire · IO disque : CPU {0} · RAM {1} GiB · {2} · Processus : {3}",
-  "js.lk.tele.jobs.only": "Collecté uniquement pendant les tâches",
+  "js.lk.tele.jobs.only": "Collecté en affichant les Verrous d’exécution (inactif ou actif)",
   "js.lk.tele.hover": "CPU {0}% · MÉM {1}% · Disque {2}",
   "js.lk.tele.disconnected": "Déconnecté (aucune tâche)",
   "js.lk.tele.connected_idle": "Connecté (aucune tâche)",

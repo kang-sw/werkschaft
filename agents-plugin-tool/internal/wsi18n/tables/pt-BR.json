@@ -2474,7 +2474,7 @@
   "js.lk.tele.breakaway.tip": "O trabalho se desvinculou do JobObject; não é possível coletar métricas por slot.",
   "js.lk.tele.procs": "{0}p",
   "js.lk.tele.slot.tip": "CPU · Memória · IO de disco: CPU {0} · RAM {1} GiB · {2} · Processos: {3}",
-  "js.lk.tele.jobs.only": "Coletado apenas durante trabalhos",
+  "js.lk.tele.jobs.only": "Coletado ao ver Locks de execução (ocioso ou ativo)",
   "js.lk.tele.hover": "CPU {0}% · MEM {1}% · Disco {2}",
   "js.lk.tele.disconnected": "Desconectado (sem trabalho)",
   "js.lk.tele.connected_idle": "Conectado (sem trabalhos)",

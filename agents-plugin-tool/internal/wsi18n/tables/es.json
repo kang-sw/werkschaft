@@ -2474,7 +2474,7 @@
   "js.lk.tele.breakaway.tip": "El trabajo se separó de su JobObject; no se pueden recopilar métricas por ranura.",
   "js.lk.tele.procs": "{0}p",
   "js.lk.tele.slot.tip": "CPU · Memoria · IO de disco: CPU {0} · RAM {1} GiB · {2} · Procesos: {3}",
-  "js.lk.tele.jobs.only": "Solo se recopila durante trabajos",
+  "js.lk.tele.jobs.only": "Se recopila al ver Bloqueos de ejecución (inactivo o activo)",
   "js.lk.tele.hover": "CPU {0}% · MEM {1}% · Disco {2}",
   "js.lk.tele.disconnected": "Desconectado (sin trabajo)",
   "js.lk.tele.connected_idle": "Conectado (sin trabajos)",
