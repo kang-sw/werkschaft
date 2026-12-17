@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
+import type { logger } from "vega";
 import {
   CHART_COMPACT_HEIGHT, CHART_DEFAULT_HEIGHT, buildVegaThemeConfig, createChartController, createChartView,
   prepareChartSpec, rejectingLoader, validateAndSanitizeChartSpec
@@ -361,6 +362,7 @@ class FakeView {
   runtime: unknown; opts: Record<string, unknown>; tooltipHandler: unknown = null;
   finalized = 0; widths: number[] = []; runs = 0;
   constructor(runtime: unknown, opts: Record<string, unknown>) { this.runtime = runtime; this.opts = opts; }
+  get logger() { return this.opts.logger as ReturnType<typeof logger>; }
   tooltip(h: unknown) { this.tooltipHandler = h; return this; }
   width(w: number) { this.widths.push(w); return this; }
   runAsync() { this.runs++; return Promise.resolve(this); }
@@ -589,6 +591,69 @@ test("compile and run failures turn into an error card and stop observing", asyn
   await Promise.resolve();
   assert.equal(g.shell.querySelector(".wsv-chart-err-reason")!.textContent, "render failed: boom");
   assert.deepEqual(g.errors, ["render failed: boom"]);
+});
+
+test("Vega logger errors produce one fallback even with duplicate logs and a late run rejection", async t => {
+  const f = controllerFixture(t, JSON.stringify(BAR));
+  t.after(() => f.chart.destroy());
+  f.ro!.fire(600);
+  const view = f.log.views[0]!;
+  let rejectRun!: (error: Error) => void;
+  view.runAsync = () => new Promise<never>((_, reject) => { rejectRun = reject; });
+  f.ro!.fire(620);
+  view.logger.error(new Error("invalid format\nstack detail"));
+  view.logger.error(new Error("secondary error"));
+  assert.equal(view.finalized, 0, "logging does not tear down Vega mid-run");
+  await Promise.resolve();
+  assert.deepEqual(f.errors, ["render failed: invalid format"]);
+
+  rejectRun(new Error("late rejection"));
+  await Promise.resolve();
+  assert.deepEqual(f.errors, ["render failed: invalid format"]);
+  assert.equal(f.shell.querySelectorAll(".wsv-chart-err").length, 1);
+  assert.equal(f.shell.querySelector(".wsv-chart-err-reason")!.textContent, f.errors[0]);
+  assert.equal(view.finalized, 1);
+  assert.equal(f.ro!.disconnected, true);
+});
+
+test("Vega warnings stay nonfatal and an in-place resize preserves a queued logger error", async t => {
+  const warn = t.mock.method(console, "warn", () => {});
+  const f = controllerFixture(t, JSON.stringify(BAR));
+  t.after(() => f.chart.destroy());
+  f.ro!.fire(600);
+  const view = f.log.views[0]!;
+  view.logger.warn("ordinary warning");
+  await Promise.resolve();
+  assert.equal(warn.mock.callCount(), 1);
+  assert.deepEqual(f.errors, []);
+  assert.equal(f.shell.querySelector(".wsv-chart-err"), null);
+
+  view.logger.error(new Error("dataflow failed"));
+  f.ro!.fire(620);
+  assert.equal(view.runs, 2, "resize runs the same view again");
+  await Promise.resolve();
+  assert.deepEqual(f.errors, ["render failed: dataflow failed"]);
+  assert.equal(view.finalized, 1);
+});
+
+test("queued Vega logger errors are ignored after view replacement or disposal", async t => {
+  const f = controllerFixture(t, JSON.stringify(BAR));
+  f.ro!.fire(600);
+  const first = f.log.views[0]!;
+  first.logger.error(new Error("obsolete"));
+  f.chart.refreshTheme();
+  await Promise.resolve();
+  const current = f.log.views[1]!;
+  assert.equal(first.finalized, 1);
+  assert.equal(current.finalized, 0);
+  assert.deepEqual(f.errors, []);
+
+  current.logger.error(new Error("detached"));
+  f.chart.destroy();
+  await Promise.resolve();
+  assert.equal(current.finalized, 1);
+  assert.deepEqual(f.errors, []);
+  assert.equal(f.shell.querySelector(".wsv-chart-err"), null);
 });
 
 test("late render failures after resize or teardown stay silent", async t => {

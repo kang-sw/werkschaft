@@ -207,6 +207,26 @@ const renderBarrier = f => f.evaluate(() => new Promise(r => requestAnimationFra
     assert.deepEqual(bad.log.errors, [], 'bad spec console errors');
     await bad.page.close();
 
+    // Vega can log an invalid axis format while fulfilling runAsync.
+    const axis = await open('axis');
+    const shells = axis.frame.locator('.wsv-chart-shell');
+    const bars = shells.nth(0).locator('.wsv-chart-stage svg .role-mark path');
+    const fallback = shells.nth(1).locator('.wsv-chart-err-reason');
+    await bars.nth(1).waitFor();
+    await fallback.waitFor();
+    await renderBarrier(axis.frame);
+    const axisKey = await axis.frame.locator('meta[name="wb-doc-key"]').evaluate(meta => meta.content);
+    assert.match(axisKey, /^entry:e[1-9][0-9]*$/);
+    const reason = 'render failed: invalid format: #,##0.00';
+    assert.deepEqual(await renderReports(axis.page, axis.frame), [
+      { wbDoc: 'render-error', docKey: axisKey, kind: 'chart', view: 1, chart: 2, error: reason }
+    ], 'only the failed chart reports a single bounded diagnostic');
+    assert.equal(await fallback.textContent(), reason);
+    assert.equal(await shells.nth(1).locator('.wsv-chart-stage svg').count(), 0);
+    assert.equal(await bars.count(), 2, 'valid .2f sibling draws both bars');
+    assert.equal(await shells.nth(0).locator('.wsv-chart-err').count(), 0);
+    await axis.page.close();
+
     // Currency in the article must not consume markup through the chart's "$schema" key.
     const currency = await open('currency', { csp: true });
     const article = currency.frame.locator('article.wsv-art-root');

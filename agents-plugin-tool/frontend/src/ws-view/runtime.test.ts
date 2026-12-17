@@ -268,7 +268,12 @@ function fixture(t: TestContext) {
     views.push(view);
     return { target, view, root: view.el as unknown as FixtureNode };
   }
-  return { doc, global, frames, timers, observations, mount };
+  function bootstrap() {
+    const mounted = bootstrapClassicViews(global, doc.doc);
+    views.push(...mounted);
+    return mounted;
+  }
+  return { doc, global, frames, timers, observations, mount, bootstrap };
 }
 
 function requireNode(parent: FixtureNode, selector: string): FixtureNode {
@@ -712,7 +717,9 @@ test("classic bootstrap isolates failed views and preserves source numbers throu
       if (target === late.nextSibling?.dom && ++layouts === 2) throw new Error("ready failed\rstack detail");
     }
   };
-  bootstrapClassicViews(f.global, f.doc.doc);
+  const mounted = f.bootstrap();
+  assert.equal(mounted.length, 3, "teardown includes the view whose ready promise rejects");
+  await assert.rejects(mounted[0]!.ready, /ready failed/);
   assert.equal(requireNode(good.nextSibling!, "p").textContent, "still mounted");
   assert.equal(f.global.WsView!.mount, createView);
   await waitUntil("classic mount and ready errors reported", () => reports.length >= 4);
@@ -751,7 +758,7 @@ test("classic bootstrap exposes exactly four keys, shares Mermaid queue and cons
   const ignored = f.doc.body.appendChild(f.doc.createElement("script"));
   ignored.setAttribute("type", "text/ws-view");
   ignored.textContent = raw;
-  bootstrapClassicViews(f.global, f.doc.doc);
+  assert.equal(f.bootstrap().length, scripts.length);
   assert.deepEqual(Object.keys(f.global.WsView!).sort(), ["evalExpr", "focusDiagram", "mount", "refreshTheme"]);
   assert.equal(f.global.WsView!.mount, createView);
   assert.equal(f.global.WsView!.focusDiagram, focusDiagram);
