@@ -1469,47 +1469,72 @@
     }
     return 0;
   }
-  // botWatch refits through the layout scheduler (wb/layout-phase.js) where
-  // the page has one: an expanded bar is measured in the read pass, and a
-  // compact one drops .bu in the write pass and is measured after it, so a
-  // bar mutation (often during a scroll) never forces a layout of its own.
+  // The auto right track shrinks with the compact pill. Observe its full
+  // allowance in the grid independently of .bu, and keep the real label
+  // parts measurable in both states. Font loads and counter changes then
+  // arrive as sizes, without a synchronous layout read or a trial expansion.
   function botWatch(bar, win) {
     win = win || window;
     if (!bar) return;
-    var fit = function () { botFit(bar, win); };
-    var sched = win.wsLayoutScheduler, job = { owner: {}, key: "fit" };
-    var phasedFit = function () {
-      sched.readPhase(function () {
-        var cl = bar.classList;
-        if (!cl) return;
-        if (!cl.contains("bu")) {
-          if (botOver(bar)) sched.writePhase(function () { cl.add("bu"); }, job);
-          return;
+    var right = bar.querySelector("#slot-bot-right, .bot-right");
+    if (!right || bar.querySelector(".bot-usage-room")) return;
+    if (!win.ResizeObserver) { botFit(bar, win); return; }
+
+    var room = bar.ownerDocument.createElement("span");
+    room.className = "bot-usage-room";
+    bar.appendChild(room);
+    var sched = win.wsLayoutScheduler, job = { owner: bar, key: "fit" };
+    var widths = new Map(), button, pending;
+    function phasedFit(entries) {
+      entries.forEach(function (entry) {
+        var box = entry.borderBoxSize[0];
+        if (box.inlineSize || box.blockSize) widths.set(entry.target, box.inlineSize);
+        else widths.delete(entry.target);
+      });
+      // usage.css gives the full pill 7px padding per side. Both rows
+      // use a 6px gap, including between the pill and its neighbours.
+      var full = 14, labels = 0;
+      widths.forEach(function (width, el) {
+        if (el === room) return;
+        if (el.parentNode === button) {
+          full += width + (labels++ ? 6 : 0);
+        } else {
+          full += width + 6;
         }
-        sched.writePhase(function () { cl.remove("bu"); }, job);
-        sched.postWriteRead(function () {
-          if (botOver(bar)) sched.writePhase(function () { cl.add("bu"); }, job);
-        }, job);
-      }, job);
-    };
-    // Every page that calls botWatch loads the scheduler (dashboard bundle);
-    // a bare host refits at once.
-    var deferFit = function () {
-      if (sched && typeof sched.readPhase === "function") phasedFit(); else fit();
-    };
-    if (win.ResizeObserver) {
-      var ro = new win.ResizeObserver(deferFit);
-      ro.observe(bar);
-      var right = bar.querySelector("#slot-bot-right, .bot-right");
-      if (right) ro.observe(right);
-      var center = bar.querySelector("#slot-bot-center, .bot-center");
-      if (center) ro.observe(center);
+      });
+      var available = widths.get(room) || 0;
+      var compact = available > 0 && full > available + 0.5;
+      if (pending) pending.cancel();
+      pending = null;
+      if (bar.classList.contains("bu") === compact) return;
+      function apply() {
+        pending = null;
+        bar.classList.toggle("bu", compact);
+      }
+      if (sched) pending = sched.writePhase(apply, job);
+      else apply();
     }
-    if (win.MutationObserver) {
-      new win.MutationObserver(deferFit).observe(bar, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["hidden"] });
+    var ro = new win.ResizeObserver(phasedFit);
+    function observe(el) { ro.observe(el, { box: "border-box" }); }
+    // drawFooter replaces the button's children. Only rebind on structural
+    // changes to the two flex rows, never on nested lock/count text edits.
+    function bind() {
+      if (pending) pending.cancel();
+      pending = null;
+      widths.clear();
+      ro.disconnect();
+      observe(room);
+      button = right.querySelector(".usage-toggle");
+      Array.prototype.forEach.call(right.children, function (el) { if (el !== button) observe(el); });
+      if (button) Array.prototype.forEach.call(button.children, function (el) {
+        if (!el.classList.contains("usage-mini")) observe(el);
+      });
+      changes.disconnect();
+      changes.observe(right, { childList: true });
+      if (button) changes.observe(button, { childList: true });
     }
-    if (win.document && win.document.fonts && win.document.fonts.ready) win.document.fonts.ready.then(deferFit);
-    fit();
+    var changes = new win.MutationObserver(bind);
+    bind();
   }
   window.WsRail = {
     homeGroup: homeGroup,
