@@ -2,14 +2,20 @@ package wsagent
 
 import "errors"
 
-// steerPrefixLocked bounds this drain against Send. A promoted entry may
-// overtake an older message. Until the remaining inputs are admitted the
-// only proven prefix is the one the turn already owns.
-func (c *conv) steerPrefixLocked(complete bool) uint64 {
-	if !complete || c.held != 0 || len(c.rec.Queued) != 0 {
-		return c.turnMark
+// steerPrefixLocked counts drained inbox entries across batches in this
+// turn. A steer can overtake an older send, and cancellation can leave an
+// empty inbox. Only offer the full mark for acceptance when every send is
+// accounted for. The caller retains the candidate once it owns the batch.
+func (c *conv) steerPrefixLocked(count int, complete bool) (candidate, covered uint64) {
+	candidate = c.sends
+	if !c.rec.Lead {
+		base := max(c.turnMark, c.drained, c.voided, c.steerDrainMark)
+		candidate = min(c.sends, base+uint64(count))
 	}
-	return c.sends
+	if !complete || c.held != 0 || len(c.rec.Queued) != 0 || candidate < c.sends {
+		return candidate, c.turnMark
+	}
+	return candidate, c.sends
 }
 
 // consumeSteerMark carries an out-of-order receipt on the nearest earlier

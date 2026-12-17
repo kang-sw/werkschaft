@@ -527,7 +527,7 @@ func (c *conv) steerWorker() {
 	} else {
 		c.consumeHeldRecordsLocked(recs)
 	}
-	covered := c.steerPrefixLocked(err == nil)
+	candidate, covered := c.steerPrefixLocked(len(recs), err == nil)
 	c.mu.Unlock()
 	c.inboxMutated(len(recs))
 	c.cutoverInstructionLeft(recs)
@@ -535,7 +535,7 @@ func (c *conv) steerWorker() {
 	if len(parts) == 0 {
 		return
 	}
-	c.steerDrainMark = covered
+	c.steerDrainMark = candidate
 	c.drained = max(c.drained, covered)
 	var workerInstructionParts []string
 	if !c.rec.Lead {
@@ -557,7 +557,7 @@ func (c *conv) steerWorker() {
 	if confirmed {
 		c.update(save)
 	}
-	c.takeSteerLiveWith(partsText(parts), c.steerDrainMark, liveEvents(parts), steeredGenuine(recs))
+	c.takeSteerLiveWith(partsText(parts), covered, liveEvents(parts), steeredGenuine(recs))
 	if !confirmed {
 		c.update(save)
 	}
