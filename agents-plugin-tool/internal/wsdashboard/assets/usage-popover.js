@@ -199,7 +199,11 @@
       var layout = rawLayout === "tabbed" ? "wide" : rawLayout;
       werkLastLayout = layout;
       if (werkFilter !== null && !werkHasHistory(werkFilter)) werkFilter = null;
-      if (layout === "empty" || layout === "single" || layout === "matrix-only") werkPinKey = null;
+      if (layout === "empty" || layout === "single" || layout === "matrix-only") {
+        werkPinKey = null;
+        // Empty and token-only layouts can skip drawGroup2 entirely.
+        clearWerkCard();
+      }
       if (layout === "empty") {
         syncWerkSlimLayout(false, false);
         chartCache = null;
@@ -824,7 +828,7 @@
           closeResetsModal(false);
           clearTokenView();
           if (pinnedBox) { pinnedBox.hidden = true; pinnedBox.textContent = ""; }
-          werkPendingDraw = null;
+          clearWerkCard();
           werkHoverModel = null;
           lastHoverTarget = null;
           chartCache = null;

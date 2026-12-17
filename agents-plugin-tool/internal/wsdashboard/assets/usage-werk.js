@@ -888,104 +888,242 @@
       if (typeof werkPendingDraw === "function") { var fn = werkPendingDraw; werkPendingDraw = null; fn(); }
     }
 
-    function buildWerkTable(root, chartRoot, sc) {
-      var buttons = new Map(), formatUSD = tmCostFormatter();
+    function patchWerkText(node, value) {
+      if (node.textContent !== value) node.textContent = value;
+    }
+
+    // Harnesses and sources each have a fixed order. Prune absent keys first
+    // so adding or losing one never detaches the surviving labels or values.
+    function patchWerkDetails(detail, kind, items) {
+      var cls = kind === "harness" ? "up-w-harnesses" : "up-w-sources";
+      var line = detail.querySelector("." + cls), attr = "data-" + kind;
+      if (!items.length) {
+        if (line) detail.removeChild(line);
+        return;
+      }
+      if (!line) {
+        line = el("div", cls);
+        if (kind === "harness" && detail.children.length) detail.insertBefore(line, detail.children[0]);
+        else detail.appendChild(line);
+      }
+      var keys = new Set(items.map(function (item) { return item.id; }));
+      Array.from(line.children).forEach(function (span) {
+        if (!keys.has(getAttr(span, attr))) line.removeChild(span);
+      });
+      items.forEach(function (item, index) {
+        var span = line.children[index];
+        if (!span || getAttr(span, attr) !== item.id) {
+          var next = span;
+          span = el("span", "", item.l + " ");
+          span.setAttribute(attr, item.id);
+          span.appendChild(el("b"));
+          if (next) line.insertBefore(span, next);
+          else line.appendChild(span);
+        }
+        patchWerkText(span.querySelector("b"), item.v);
+      });
+    }
+
+    function buildWerkTable(chartRoot) {
+      var rows = new Map(), formatUSD = tmCostFormatter(), full, metric;
       var filter = el("div", "up-w-filter"), label = filter.appendChild(el("b"));
       var clear = filter.appendChild(tmButton("up-w-ghost up-w-clear up-w-focus", t("werkClearFilter"), function (ev) {
         if (ev && ev.stopPropagation) ev.stopPropagation();
         choose(null);
       }));
       clear.setAttribute("data-werk-focus", "clear");
-      root.appendChild(filter);
-      root.appendChild(chartRoot);
-      function syncFilter() {
-        filter.hidden = werkFilter === null;
-        label.textContent = werkFilter || "";
-        if (werkFilter !== null) buttons.get(werkFilter).setAttribute("aria-pressed", "true");
-      }
-      function choose(id) {
-        var old = buttons.get(werkFilter);
-        if (old) old.setAttribute("aria-pressed", "false");
-        werkFilter = werkFilter === id ? null : id;
-        werkPinKey = null;
-        syncFilter();
-        drawWerkCharts(chartRoot, sc, false);
-        (buttons.get(werkFilter) || old).focus({ preventScroll: true });
-        place();
-      }
-      var table = root.appendChild(el("table", "up-w-models"));
+      var table = el("table", "up-w-models");
       var caption = table.appendChild(el("caption", "", t("werkModels")));
       caption.appendChild(el("small", "", t("werkHarnessShare")));
       var head = table.appendChild(el("thead")).appendChild(el("tr"));
-      var metric = werkMetric === "cost" ? t("colCost") : t("colTokens");
-      [t("tmColModel"), t("colCost"), t("colTokens"), t("werkRequests"), metric + " · " + tmDTr("share")].forEach(function (name) {
+      [t("tmColModel"), t("colCost"), t("colTokens"), t("werkRequests"), ""].forEach(function (name) {
         head.appendChild(el("th", "", name)).setAttribute("scope", "col");
       });
-      function addRow(sum, total) {
-        var group = table.appendChild(el(total ? "tfoot" : "tbody", total ? "up-w-total" : "up-w-model"));
+      var total = createRow(null);
+
+      function syncFilter() {
+        if (filter.hidden !== (werkFilter === null)) filter.hidden = werkFilter === null;
+        patchWerkText(label, werkFilter || "");
+      }
+      function choose(id) {
+        if (!werkCard || !werkCard.models || werkCard.models.table !== table) return;
+        var old = rows.get(werkFilter);
+        if (id === null && !old) return;
+        if (old) old.button.setAttribute("aria-pressed", "false");
+        werkFilter = werkFilter === id ? null : id;
+        var selected = rows.get(werkFilter);
+        if (selected) selected.button.setAttribute("aria-pressed", "true");
+        werkPinKey = null;
+        syncFilter();
+        drawWerkCharts(chartRoot, full, false);
+        var target = (selected || old).button;
+        if (doc.activeElement !== target) target.focus({ preventScroll: true });
+        place();
+      }
+      function createRow(id) {
+        var group = el(id === null ? "tfoot" : "tbody", id === null ? "up-w-total" : "up-w-model");
         var tr = group.appendChild(el("tr", "up-w-values"));
-        var th = tr.appendChild(el("th"));
+        var th = tr.appendChild(el("th")), button;
         th.setAttribute("scope", "row");
-        if (total) th.textContent = t("werkDonutTotal");
+        if (id === null) th.textContent = t("werkDonutTotal");
         else {
           function select(ev) {
             if (ev && ev.stopPropagation) ev.stopPropagation();
-            choose(sum.id);
+            if (group.parentNode === table) choose(id);
           }
-          var button = th.appendChild(tmButton("up-w-select up-w-focus", sum.id, select));
-          button.setAttribute("data-model", sum.id);
-          button.setAttribute("data-werk-focus", "model:" + sum.id);
-          button.setAttribute("aria-pressed", "false");
-          button.setAttribute("aria-label", t("werkFilterModel", sum.id));
-          buttons.set(sum.id, button);
-          group.setAttribute("data-model", sum.id);
+          button = th.appendChild(tmButton("up-w-select up-w-focus", id, select));
+          button.setAttribute("data-model", id);
+          button.setAttribute("data-werk-focus", "model:" + id);
+          button.setAttribute("aria-label", t("werkFilterModel", id));
+          group.setAttribute("data-model", id);
           group.addEventListener("click", select);
         }
-        tr.appendChild(el("td", "up-w-cost", werkCostText(sum))).title = sum.known ? formatUSD(sum.cost, true) : "—";
-        tr.appendChild(el("td", "up-w-tokens", formatMatrixTokens(sum.tok))).title = tmExactTitle(sum.tok);
-        tr.appendChild(el("td", "up-w-requests", tmExactTitle(sum.requests)));
-        var share = werkMetric === "cost" ? werkShare(sum.known ? sum.cost : null, sc.total.cost) : werkShare(sum.tok, sc.total.tok);
-        tr.appendChild(el("td", "up-w-share", share));
         var detail = group.appendChild(el("tr")).appendChild(el("td", "up-w-detail"));
         detail.setAttribute("colspan", "5");
-        function appendRows(kind, rows) {
-          if (!rows.length) return;
-          var line = detail.appendChild(el("div", kind === "harness" ? "up-w-harnesses" : "up-w-sources"));
-          rows.forEach(function (row) {
-            var span = line.appendChild(el("span", "", row.l + " "));
-            span.setAttribute("data-" + kind, row.id);
-            span.appendChild(el("b", "", row.v));
-          });
-        }
-        appendRows("harness", werkHarnessRows(sum));
-        appendRows("source", werkSourceRows(sum));
+        return { group: group, button: button, detail: detail,
+          cost: tr.appendChild(el("td", "up-w-cost")), tokens: tr.appendChild(el("td", "up-w-tokens")),
+          requests: tr.appendChild(el("td", "up-w-requests")), share: tr.appendChild(el("td", "up-w-share")) };
       }
-      sc.rawList.forEach(function (rec) { addRow(rec, false); });
-      addRow(sc.total, true);
-      syncFilter();
+      function patchRow(row, sum) {
+        var costTitle = sum.known ? formatUSD(sum.cost, true) : "—", tokenTitle = tmExactTitle(sum.tok);
+        if (row.cost.title !== costTitle) row.cost.title = costTitle;
+        if (row.tokens.title !== tokenTitle) row.tokens.title = tokenTitle;
+        patchWerkText(row.cost, werkCostText(sum));
+        patchWerkText(row.tokens, formatMatrixTokens(sum.tok));
+        patchWerkText(row.requests, tmExactTitle(sum.requests));
+        patchWerkText(row.share, werkMetric === "cost" ? werkShare(sum.known ? sum.cost : null, full.total.cost) : werkShare(sum.tok, full.total.tok));
+        patchWerkDetails(row.detail, "harness", werkHarnessRows(sum));
+        patchWerkDetails(row.detail, "source", werkSourceRows(sum));
+      }
+      function patch(sc) {
+        var previous = full, reorder = false;
+        full = sc;
+        patchWerkText(head.children[4], (werkMetric === "cost" ? t("colCost") : t("colTokens")) + " · " + tmDTr("share"));
+        rows.forEach(function (row, id) {
+          if (sc.rawModels.has(id)) return;
+          table.removeChild(row.group);
+          rows.delete(id);
+        });
+        sc.rawList.forEach(function (sum, index) {
+          var row = rows.get(sum.id);
+          if (!row) {
+            row = createRow(sum.id);
+            rows.set(sum.id, row);
+            if (!previous) table.appendChild(row.group);
+          }
+          // Caption and column headings precede the model groups.
+          if (table.children[index + 2] !== row.group) reorder = true;
+          var pressed = String(sum.id === werkFilter);
+          if (getAttr(row.button, "aria-pressed") !== pressed) row.button.setAttribute("aria-pressed", pressed);
+          patchRow(row, sum);
+        });
+        if (!previous) table.appendChild(total.group);
+        else if (reorder) {
+          // Moving a group with insertBefore can collapse a range even when
+          // its text survived the patch. Save the endpoints, not a live Range.
+          var selection = doc.getSelection && doc.getSelection();
+          if (selection && !selection.isCollapsed && table.contains(selection.anchorNode) && table.contains(selection.focusNode)) {
+            var anchor = selection.anchorNode, start = selection.anchorOffset, focus = selection.focusNode, end = selection.focusOffset;
+          }
+          // Unchanged sort keys retain their relative order. Move only the
+          // other groups, working backwards from the permanent footer.
+          var next = total.group;
+          for (var i = sc.rawList.length - 1; i >= 0; i--) {
+            var sum = sc.rawList[i], old = previous.rawModels.get(sum.id), group = rows.get(sum.id).group;
+            var stable = old && (metric === werkMetric ? old.cost === sum.cost && old.tok === sum.tok : old === previous.rawList[i]);
+            if (!stable && group.nextElementSibling !== next) {
+              if (old && table.moveBefore) table.moveBefore(group, next);
+              else table.insertBefore(group, next);
+            }
+            next = group;
+          }
+          if (anchor && (selection.anchorNode !== anchor || selection.focusNode !== focus ||
+              selection.anchorOffset !== start || selection.focusOffset !== end)) {
+            selection.setBaseAndExtent(anchor, start, focus, end);
+          }
+        }
+        metric = werkMetric;
+        patchRow(total, sc.total);
+        syncFilter();
+      }
+      return { table: table, filter: filter, patch: patch };
     }
 
-    function drawGroup2(now, deferCharts) {
-      if (!popover) return;
-      cancelWerkRaf();
+    var werkCard = null;
+    function clearWerkCard() {
       werkPendingDraw = null;
-      var g = popover.querySelector(".up-grp2");
-      if (!g) return;
-      var focused = doc.activeElement;
-      var focusId = getAttr(focused, "data-werk-focus");
-      g.textContent = "";
-
+      if (!werkCard) return;
+      werkCard.group.textContent = "";
+      werkCard = null;
+    }
+    function mountWerkCard(g, available) {
+      if (g.children.length) g.textContent = "";
       var hd = el("div", "up-grp-h");
       hd.appendChild(el("span", "up-grp-n", "\u2461"));
       var gt = el("span", "up-grp-t", t("group2Title"));
-      if (hasGroup2Data()) gt.appendChild(el("small", "", t("group2Hint")));
+      if (available) gt.appendChild(el("small", "", t("group2Hint")));
       hd.appendChild(gt);
       g.appendChild(hd);
-      if (!hasGroup2Data()) { g.appendChild(buildWerkPlaceholder()); return; }
+      if (!available) { g.appendChild(buildWerkPlaceholder()); return; }
 
-      var sc = buildWerkViewModel(now || Date.now()), root = el("div", "up-w-root");
-
-      if (!sc.hasOpenRouter || !sc.rawModels.has(werkFilter)) werkFilter = null;
+      var foot = el("div", "up-w-foot"), kbBtn = el("button", "up-w-ghost up-w-focus", t("werkManageKey"));
+      kbBtn.type = "button"; kbBtn.setAttribute("data-werk-focus", "manage");
+      kbBtn.addEventListener("click", function (ev) { if (ev && ev.stopPropagation) ev.stopPropagation(); openAccountSettings(kbBtn); });
+      foot.appendChild(el("span", "", t("werkFootSummary")));
+      foot.appendChild(el("span", "up-rsp"));
+      foot.appendChild(kbBtn);
+      werkCard = { group: g, lang: locale(), root: g.appendChild(el("div", "up-w-root")),
+        chart: el("div", "up-w-chart"), foot: foot, top: el("div", "up-w-top"), summary: [], models: null };
+    }
+    function buildWerkControls(topCard) {
+      var ctrl = el("div", "up-w-ctrl"), subCtrls = el("div", "up-w-sub-ctrls");
+      var tabs = ctrl.appendChild(buildWerkSeg("up-w-tab-seg", "up-w-tab", t("werkTabLabel"), [["tab1", "werkTabBars"], ["tab2", "werkTabStrata"]], werkTab, "data-wt", function (v) {
+        if (werkTab === v) return; werkTab = v; werkHoverModel = null; drawGroup2(Date.now(), false); place();
+      }));
+      var units = subCtrls.appendChild(buildWerkSeg("up-w-axis-seg", "up-w-as-opt", t("werkUnitLabel"), [["cost", "werkUnitCost"], ["tok", "werkUnitTok"]], werkMetric, "data-wm", function (v) {
+        werkMetricUserSet = true;
+        if (werkMetric === v) return; werkMetric = v; werkHoverModel = null; drawGroup2(Date.now(), false); place();
+      }));
+      ctrl.appendChild(subCtrls);
+      topCard.appendChild(ctrl);
+      var axis = null;
+      function sync(seg, attr, value) {
+        Array.from(seg.children).forEach(function (button) {
+          var active = getAttr(button, attr) === value;
+          if (getAttr(button, "aria-selected") === String(active)) return;
+          button.setAttribute("aria-selected", String(active));
+          toggleCls(button, "is-on", active);
+        });
+      }
+      return function (hasBalance) {
+        sync(tabs, "data-wt", werkTab);
+        sync(units, "data-wm", werkMetric);
+        if (werkTab === "tab1" && hasBalance) {
+          if (!axis) axis = subCtrls.appendChild(buildWerkSeg("up-w-axis-seg", "up-w-as-opt", t("werkAxisLabel"), [["dyn", "werkAxisDyn"], ["zero", "werkAxisZero"]], werkAxis, "data-wa", function (v) {
+            if (werkAxis === v) return; werkAxis = v; drawGroup2(Date.now(), false); place();
+          }));
+          sync(axis, "data-wa", werkAxis);
+        } else if (axis) {
+          subCtrls.removeChild(axis);
+          axis = null;
+        }
+      };
+    }
+    function patchWerkTop(card, sc) {
+      var root = card.root, topCard = card.top;
+      card.oai = sc.oai;
+      var key = JSON.stringify([sc.hasOpenRouter, !!sc.orEntry, sc.keyRejected,
+        sc.keyPending, sc.creditsRestricted, sc.balance, sc.totalCredits, sc.limitRemaining, sc.total.known,
+        !!sc.total.unpriced, sc.weeklyCost, sc.totalTopup7d, sc.oai && sc.oai.paused, sc.oai && sc.oai.tokens]);
+      if (key === card.topKey) return;
+      card.topKey = key;
+      card.summary.forEach(function (node) { node.parentNode.removeChild(node); });
+      card.summary = [];
+      function addSummary(parent, node, before) {
+        if (before && before.parentNode) parent.insertBefore(node, before);
+        else parent.appendChild(node);
+        card.summary.push(node);
+      }
       // Low-balance alert banner (dynamic warn vs fail)
       if (sc.hasLiveBalance && (sc.tone === "warn" || sc.tone === "fail")) {
         var ab = el("div", "up-w-banner " + sc.tone);
@@ -999,11 +1137,11 @@
         var bodyTxt = sc.balance <= 0 ? t("werkLowZero") : t("werkLowBody", werkUsd(sc.balance), werkUsd(sc.avgDaily), werkRunwayText(sc));
         msg.appendChild(doc.createTextNode ? doc.createTextNode(bodyTxt) : el("span", "", bodyTxt));
         ab.appendChild(msg);
-        root.appendChild(ab);
+        addSummary(root, ab, topCard);
       }
 
       // 1. Hero KPI & Controls Card
-      var topCard = el("div", "up-w-top"), kpi = el("div", "up-w-kpi");
+      var kpi = el("div", "up-w-kpi");
       if (sc.hasOpenRouter) {
         var orB = el("span", "up-w-hb", "OR"); orB.setAttribute("data-k", "or"); kpi.appendChild(orB);
         if (sc.hasLiveBalance) kpi.appendChild(el("span", "up-w-bal" + (sc.tone !== "ok" ? " " + sc.tone : ""), werkUsd(sc.balance)));
@@ -1024,32 +1162,17 @@
         kpi.appendChild(el("span", "up-rsp"));
         kpi.appendChild(el("span", "up-pill sm", werkTok(sc.oai.tokens) + " " + t("keyTok")));
       }
-      topCard.appendChild(kpi);
-
-      var ctrl = el("div", "up-w-ctrl"), subCtrls = el("div", "up-w-sub-ctrls");
-      ctrl.appendChild(buildWerkSeg("up-w-tab-seg", "up-w-tab", t("werkTabLabel"), [["tab1", "werkTabBars"], ["tab2", "werkTabStrata"]], werkTab, "data-wt", function (v) {
-        if (werkTab === v) return; werkTab = v; werkHoverModel = null; drawGroup2(Date.now(), false); place();
-      }));
-      subCtrls.appendChild(buildWerkSeg("up-w-axis-seg", "up-w-as-opt", t("werkUnitLabel"), [["cost", "werkUnitCost"], ["tok", "werkUnitTok"]], werkMetric, "data-wm", function (v) {
-        werkMetricUserSet = true;
-        if (werkMetric === v) return; werkMetric = v; werkHoverModel = null; drawGroup2(Date.now(), false); place();
-      }));
-      if (werkTab === "tab1" && sc.hasLiveBalance) {
-        subCtrls.appendChild(buildWerkSeg("up-w-axis-seg", "up-w-as-opt", t("werkAxisLabel"), [["dyn", "werkAxisDyn"], ["zero", "werkAxisZero"]], werkAxis, "data-wa", function (v) {
-          if (werkAxis === v) return; werkAxis = v; drawGroup2(Date.now(), false); place();
-        }));
-      }
-      ctrl.appendChild(subCtrls);
-      topCard.appendChild(ctrl);
+      addSummary(topCard, kpi, topCard.children[0]);
+      if (!card.syncControls) card.syncControls = buildWerkControls(topCard);
 
       // 2. Balance Progress Strip + Werk OpenAI SIWC Badge (folded inside .up-w-top)
       var showBalBar = sc.hasLiveBalance && sc.totalCredits > 0;
       var showOaiStrip = !!(sc.oai && sc.hasOpenRouter);
       var bindOaiTip = function (targetEl) {
-        var oaiTip = el("div", "up-w-tip"); oaiTip.hidden = true; root.appendChild(oaiTip);
+        var oaiTip = el("div", "up-w-tip"); oaiTip.hidden = true; addSummary(root, oaiTip, topCard);
         targetEl.addEventListener("pointerenter", function (ev) {
-          var rows = sc.oai.models.map(function (m) { return { l: m[0], v: werkTok(m[1]) + (m[2] > 0 ? " \u00b7 \u2248" + werkUsd(m[2]) : "") }; });
-          fillWerkTip(oaiTip, t("werkOaiTipTitle"), rows, sc.oai.paused ? t("werkOaiTipPaused") : t("werkOaiTipOk"));
+          var rows = card.oai.models.map(function (m) { return { l: m[0], v: werkTok(m[1]) + (m[2] > 0 ? " \u00b7 \u2248" + werkUsd(m[2]) : "") }; });
+          fillWerkTip(oaiTip, t("werkOaiTipTitle"), rows, card.oai.paused ? t("werkOaiTipPaused") : t("werkOaiTipOk"));
           var rr = root.getBoundingClientRect ? root.getBoundingClientRect() : null;
           var cw = (rr && rr.width) || root.clientWidth || 320, ch = (rr && rr.height) || root.clientHeight || 260;
           positionWerkTip(oaiTip, cw, ch, (ev && rr && rr.width) ? (ev.clientX - rr.left) : cw - 40, (ev && rr && rr.height) ? (ev.clientY - rr.top) : 96);
@@ -1076,29 +1199,57 @@
           bindOaiTip(oNode);
           bstrip.appendChild(oNode);
         }
-        topCard.appendChild(bstrip);
+        addSummary(topCard, bstrip);
       }
-      root.appendChild(topCard);
+      if (!topCard.parentNode) root.appendChild(topCard);
+    }
 
-      var chartRoot = el("div", "up-w-chart");
-      if (sc.hasOpenRouter && sc.rawList.length) buildWerkTable(root, chartRoot, sc);
-      else root.appendChild(chartRoot);
-
-      // 4. Bottom Footer
-      var foot = el("div", "up-w-foot"), kbBtn = el("button", "up-w-ghost up-w-focus", t("werkManageKey"));
-      kbBtn.type = "button"; kbBtn.setAttribute("data-werk-focus", "manage");
-      kbBtn.addEventListener("click", function (ev) { if (ev && ev.stopPropagation) ev.stopPropagation(); openAccountSettings(kbBtn); });
-      foot.appendChild(el("span", "", t("werkFootSummary")));
-      foot.appendChild(el("span", "up-rsp"));
-      foot.appendChild(kbBtn);
-      root.appendChild(foot);
-      g.appendChild(root);
-      drawWerkCharts(chartRoot, sc, deferCharts);
+    function drawGroup2(now, deferCharts) {
+      if (!popover) return;
+      cancelWerkRaf();
+      werkPendingDraw = null;
+      var g = popover.querySelector(".up-grp2");
+      if (!g) return;
+      var focused = doc.activeElement, focusId = getAttr(focused, "data-werk-focus");
+      var available = hasGroup2Data();
+      if (!available || !werkCard || werkCard.group !== g || werkCard.lang !== locale()) {
+        clearWerkCard();
+        if (available || !g.querySelector(".up-ph")) mountWerkCard(g, available);
+        if (!available) return;
+      }
+      var sc = buildWerkViewModel(now || Date.now()), card = werkCard, root = card.root;
+      if (!sc.hasOpenRouter || !sc.rawModels.has(werkFilter)) werkFilter = null;
+      patchWerkTop(card, sc);
+      card.syncControls(sc.hasLiveBalance);
+      if (sc.hasOpenRouter && sc.rawList.length) {
+        if (!card.models) {
+          card.models = buildWerkTable(card.chart);
+          if (card.chart.parentNode) {
+            root.insertBefore(card.models.filter, card.chart);
+            root.insertBefore(card.models.table, card.foot);
+          } else {
+            root.appendChild(card.models.filter);
+            root.appendChild(card.chart);
+            root.appendChild(card.models.table);
+          }
+        }
+        card.models.patch(sc);
+      } else if (card.models) {
+        root.removeChild(card.models.filter);
+        root.removeChild(card.models.table);
+        card.models = null;
+      }
+      if (!card.chart.parentNode) root.appendChild(card.chart);
+      if (!card.foot.parentNode) root.appendChild(card.foot);
+      drawWerkCharts(card.chart, sc, deferCharts);
       if (focusId) {
+        var hiddenClear = focusId === "clear" && werkFilter === null;
+        if (!hiddenClear && doc.activeElement === focused && closestEl(focused, function (node) { return node === root; })) return;
         var target = queryAll(root, "up-w-focus").find(function (button) {
           return getAttr(button, "data-werk-focus") === focusId;
         });
-        (target || root.querySelector(".up-w-tab")).focus({ preventScroll: true });
+        if (!target || hiddenClear) target = root.querySelector(".up-w-tab");
+        if (doc.activeElement !== target) target.focus({ preventScroll: true });
       }
     }
 
