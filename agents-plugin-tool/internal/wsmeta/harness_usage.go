@@ -165,7 +165,7 @@ func (s *Store) FlushHarnessTokenUsage(ctx context.Context, f HarnessTokenUsageF
 	var acceptedIDs []string
 	err := s.write(ctx, relaxed, func(tx *sql.Tx) error {
 		acceptedIDs = nil
-		costAccepted, derivedBuckets, derivedDaily, derivedTurns, err := applyHarnessCostEvents(ctx, tx, cleanCost, detailCutoff, dailyPruneBeforeMs, detailCutoff > 0, f.WerkPruneBeforeMs)
+		costAccepted, derivedBuckets, derivedDaily, derivedTurns, werkAdmitted, err := applyHarnessCostEvents(ctx, tx, cleanCost, detailCutoff, dailyPruneBeforeMs, detailCutoff > 0, f.WerkPruneBeforeMs)
 		if err != nil {
 			return err
 		}
@@ -224,8 +224,10 @@ func (s *Store) FlushHarnessTokenUsage(ctx context.Context, f HarnessTokenUsageF
 			if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM harness_cost_seen WHERE ts_ms < ?`, dailyPruneBeforeMs); err != nil {
 				return err
 			}
-			if err := pruneWerkModelUsageDailyTx(ctx, tx, dailyPruneBeforeMs); err != nil {
-				return err
+			if werkAdmitted {
+				if err := pruneWerkModelUsageDailyTx(ctx, tx, dailyPruneBeforeMs); err != nil {
+					return err
+				}
 			}
 			if err := pruneUsageProjectWorkspaces(ctx, tx); err != nil {
 				return err

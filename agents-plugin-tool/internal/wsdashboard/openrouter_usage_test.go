@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -704,6 +705,253 @@ func TestOpenRouterUsageFlushRetryAndRollbackStayConsistent(t *testing.T) {
 		if row.Tokens != 120 || !openRouterUsageNear(row.CostUSD, 0.4) || row.Requests != 1 ||
 			!usageCostShareEqual(row.CostSources.ProviderActual, usageCostSource{USD: 0.4, Tokens: 120, Events: 1}) {
 			t.Fatalf("reopened externally admitted row = %+v", row)
+		}
+	})
+}
+
+func TestOpenRouterUsageWerkCompatibilityPruneGuards(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 10, 15, 37, 0, 0, time.UTC)
+	nowMs := now.UnixMilli()
+	day := wsmeta.FloorUTCDayStart(nowMs)
+	oldDay := day - 181*wsmeta.UsageDayMs
+	oldRoot := filepath.Clean("/history/werk-old")
+	recentRoot := filepath.Clean("/history/werk-recent")
+	oldBucketStart := wsmeta.FloorWerkBucketStart(nowMs - 20*24*time.Hour.Milliseconds())
+	recentBucketStart := wsmeta.FloorWerkBucketStart(nowMs - 2*time.Hour.Milliseconds())
+	hasWorkspace := func(rows []wsmeta.UsageProjectWorkspace, root string) bool {
+		for _, row := range rows {
+			if row.ProjectRoot == root {
+				return true
+			}
+		}
+		return false
+	}
+	snapshotWorkspaces := func(snap *wsmeta.Snapshot) []wsmeta.UsageProjectWorkspace {
+		out := make([]wsmeta.UsageProjectWorkspace, 0, len(snap.UsageProjectWorkspaces))
+		for _, row := range snap.UsageProjectWorkspaces {
+			out = append(out, row)
+		}
+		return out
+	}
+	hasWerkDailyKey := func(rows []wsmeta.WerkModelUsageDaily, key wsmeta.WerkModelUsageDailyKey) bool {
+		for _, row := range rows {
+			if row.Key() == key {
+				return true
+			}
+		}
+		return false
+	}
+
+	t.Run("pi-only flush preserves werk retention while pruning openrouter detail", func(t *testing.T) {
+		meta := openUsageDailyMeta(t, wsmeta.Options{})
+		oldPiTs := nowMs - 20*24*time.Hour.Milliseconds()
+		oldPiBucket := wsmeta.FloorWerkBucketStart(oldPiTs)
+		if oldPiBucket <= 0 {
+			t.Fatalf("invalid old openrouter bucket %d", oldPiBucket)
+		}
+		oldPi := wsmeta.HarnessCostEvent{
+			SessionTokenUsageTurn: wsmeta.SessionTokenUsageTurn{
+				EventID: "seed-old-pi", TsMs: oldPiTs, Harness: wsmeta.HarnessPiRPC,
+				Model: "openrouter/old-model", InputTokens: 10, OutputTokens: 5, Turns: 1,
+			},
+			Provider: wsmeta.ProviderOpenRouter, EventKind: "message",
+			Cost: wsmeta.ReportedCost{Total: usageCostF(0.1), TotalFromProvider: usageCostB(true)},
+		}
+		if err := meta.FlushHarnessTokenUsage(ctx, wsmeta.HarnessTokenUsageFlush{CostEvents: []wsmeta.HarnessCostEvent{oldPi}}); err != nil {
+			t.Fatal(err)
+		}
+		oldDaily := wsmeta.WerkModelUsageDaily{DayStart: oldDay, Provider: "openrouter", Model: "legacy-old", ProjectRoot: oldRoot, Requests: 1, InputTokens: 5, UpdatedAt: oldDay}
+		recentDaily := wsmeta.WerkModelUsageDaily{DayStart: day, Provider: "openrouter", Model: "legacy-new", ProjectRoot: recentRoot, Requests: 1, InputTokens: 5, UpdatedAt: nowMs}
+		oldBucket := wsmeta.WerkModelUsageBucket{BucketStart: oldBucketStart, Provider: "openrouter", Model: "legacy-old", Requests: 1, InputTokens: 5, UpdatedAt: oldBucketStart}
+		recentBucket := wsmeta.WerkModelUsageBucket{BucketStart: recentBucketStart, Provider: "openrouter", Model: "legacy-new", Requests: 1, InputTokens: 5, UpdatedAt: recentBucketStart}
+		if err := meta.AddWerkModelUsageAndBucketDeltas(ctx, nil,
+			[]wsmeta.WerkModelUsageBucket{oldBucket, recentBucket}, 0,
+			[]wsmeta.WerkModelUsageDaily{oldDaily, recentDaily}, 0,
+			[]wsmeta.UsageProjectWorkspace{
+				{ProjectRoot: oldRoot, Workspace: "/repo/old", UpdatedAt: nowMs},
+				{ProjectRoot: recentRoot, Workspace: "/repo/recent", UpdatedAt: nowMs},
+			}); err != nil {
+			t.Fatal(err)
+		}
+		s := newUsageDailyPlan(t, meta, now, planUsageStoreOptions{})
+		s.mu.Lock()
+		_, oldDetailPresent := s.openRouterUsage[openRouterUsageKey{BucketStart: oldPiBucket, Harness: wsmeta.HarnessPiRPC, Model: "old-model"}]
+		_, oldLifePresent := s.openRouterUsage[openRouterUsageKey{Harness: wsmeta.HarnessPiRPC, Model: "old-model"}]
+		s.mu.Unlock()
+		if !oldDetailPresent || !oldLifePresent {
+			t.Fatalf("seeded openrouter RAM detail/lifetime missing detail=%v life=%v", oldDetailPresent, oldLifePresent)
+		}
+
+		pi := usageCostPiDelta("evt-pi-now", "reply-pi-now", "message", nowMs, 10, 5, 0.2, true)
+		pi.ProjectRoot, pi.Model = "/proj/pi-now", "openrouter/new-model"
+		s.recordTokenUsage(pi)
+		if err := s.flushTokenUsage(ctx); err != nil {
+			t.Fatal(err)
+		}
+		snap := usageDailyMetaSnapshot(t, meta)
+		if !hasWerkDailyKey(s.WerkModelUsageDaily(0), oldDaily.Key()) || !hasWerkDailyKey(s.WerkModelUsageDaily(0), recentDaily.Key()) {
+			t.Fatalf("pi-only flush pruned werk daily RAM: %+v", s.WerkModelUsageDaily(0))
+		}
+		if _, ok := snap.WerkModelUsageDaily[oldDaily.Key()]; !ok {
+			t.Fatalf("pi-only flush pruned werk daily SQLite: %+v", snap.WerkModelUsageDaily)
+		}
+		if _, ok := snap.WerkModelUsageDaily[recentDaily.Key()]; !ok {
+			t.Fatalf("pi-only flush lost recent werk daily SQLite: %+v", snap.WerkModelUsageDaily)
+		}
+		if !hasWorkspace(s.UsageProjectWorkspaces(), oldRoot) || !hasWorkspace(s.UsageProjectWorkspaces(), recentRoot) ||
+			!hasWorkspace(snapshotWorkspaces(snap), oldRoot) {
+			t.Fatalf("pi-only flush pruned werk workspace roots RAM=%+v SQLite=%+v", s.UsageProjectWorkspaces(), snap.UsageProjectWorkspaces)
+		}
+		if _, ok := snap.WerkModelUsageBuckets[oldBucket.Key()]; !ok {
+			t.Fatalf("pi-only flush pruned legacy werk bucket SQLite: %+v", snap.WerkModelUsageBuckets)
+		}
+		if _, ok := snap.WerkModelUsageBuckets[recentBucket.Key()]; !ok {
+			t.Fatalf("pi-only flush lost recent werk bucket SQLite: %+v", snap.WerkModelUsageBuckets)
+		}
+		s.mu.Lock()
+		_, oldBucketRAM := s.werkBuckets[oldBucket.Key()]
+		_, recentBucketRAM := s.werkBuckets[recentBucket.Key()]
+		_, oldDetailAfter := s.openRouterUsage[openRouterUsageKey{BucketStart: oldPiBucket, Harness: wsmeta.HarnessPiRPC, Model: "old-model"}]
+		_, oldLifeAfter := s.openRouterUsage[openRouterUsageKey{Harness: wsmeta.HarnessPiRPC, Model: "old-model"}]
+		_, newDetailAfter := s.openRouterUsage[openRouterUsageKey{BucketStart: wsmeta.FloorWerkBucketStart(nowMs), Harness: wsmeta.HarnessPiRPC, Model: "new-model"}]
+		s.mu.Unlock()
+		if !oldBucketRAM || !recentBucketRAM {
+			t.Fatalf("pi-only flush pruned legacy werk buckets RAM old=%v recent=%v", oldBucketRAM, recentBucketRAM)
+		}
+		if oldDetailAfter || !oldLifeAfter || !newDetailAfter {
+			t.Fatalf("openrouter RAM cutoff detailOld=%v lifeOld=%v detailNew=%v", oldDetailAfter, oldLifeAfter, newDetailAfter)
+		}
+
+		werk := HarnessTokenUsageDelta{
+			Werk:     &wsmeta.WerkUsageDetail{Model: "vendor/werk-model"},
+			Provider: wsmeta.ProviderOpenRouter, EventKind: "werk_message", AtMs: nowMs, Harness: wsmeta.HarnessWerk,
+			Model: "openrouter/vendor/werk-model", Input: 10, Output: 5, Turns: 1,
+			SourceEventTokenUsage: true, EventID: "evt-werk-now",
+			Cost: wsmeta.ReportedCost{Total: usageCostF(0.25), TotalFromProvider: usageCostB(true)},
+		}
+		s.recordTokenUsage(werk)
+		if err := s.flushTokenUsage(ctx); err != nil {
+			t.Fatal(err)
+		}
+		snap = usageDailyMetaSnapshot(t, meta)
+		if hasWerkDailyKey(s.WerkModelUsageDaily(0), oldDaily.Key()) || !hasWerkDailyKey(s.WerkModelUsageDaily(0), recentDaily.Key()) {
+			t.Fatalf("admitted werk flush daily RAM old kept or recent lost: %+v", s.WerkModelUsageDaily(0))
+		}
+		if _, ok := snap.WerkModelUsageDaily[oldDaily.Key()]; ok {
+			t.Fatalf("admitted werk flush kept expired daily SQLite: %+v", snap.WerkModelUsageDaily)
+		}
+		if _, ok := snap.WerkModelUsageBuckets[oldBucket.Key()]; ok {
+			t.Fatalf("admitted werk flush kept expired bucket SQLite: %+v", snap.WerkModelUsageBuckets)
+		}
+		s.mu.Lock()
+		_, oldBucketAfter := s.werkBuckets[oldBucket.Key()]
+		_, recentBucketAfter := s.werkBuckets[recentBucket.Key()]
+		s.mu.Unlock()
+		if oldBucketAfter || !recentBucketAfter {
+			t.Fatalf("admitted werk flush RAM buckets old=%v recent=%v", oldBucketAfter, recentBucketAfter)
+		}
+		if hasWorkspace(s.UsageProjectWorkspaces(), oldRoot) {
+			t.Fatalf("admitted werk flush kept expired workspace root RAM: %+v", s.UsageProjectWorkspaces())
+		}
+		if _, ok := snap.UsageProjectWorkspaces[oldRoot]; ok {
+			t.Fatalf("admitted werk flush kept expired workspace root SQLite: %+v", snap.UsageProjectWorkspaces)
+		}
+	})
+
+	t.Run("duplicate werk replay is a no-op and next admitted werk flush prunes both stores", func(t *testing.T) {
+		meta := openUsageDailyMeta(t, wsmeta.Options{})
+		oldDaily := wsmeta.WerkModelUsageDaily{DayStart: oldDay, Provider: "openrouter", Model: "legacy-old", ProjectRoot: oldRoot, Requests: 1, InputTokens: 5, UpdatedAt: oldDay}
+		if err := meta.AddWerkModelUsageAndBucketDeltas(ctx, nil, nil, 0,
+			[]wsmeta.WerkModelUsageDaily{oldDaily}, 0,
+			[]wsmeta.UsageProjectWorkspace{{ProjectRoot: oldRoot, Workspace: "/repo/old", UpdatedAt: nowMs}}); err != nil {
+			t.Fatal(err)
+		}
+		s := newUsageDailyPlan(t, meta, now, planUsageStoreOptions{})
+		werk := HarnessTokenUsageDelta{
+			Werk:     &wsmeta.WerkUsageDetail{Model: "vendor/dup-model"},
+			Provider: wsmeta.ProviderOpenRouter, EventKind: "werk_message", AtMs: nowMs, Harness: wsmeta.HarnessWerk,
+			Model: "openrouter/vendor/dup-model", ProjectRoot: "/proj/werk-dup", Input: 10, Output: 5, Turns: 1,
+			SourceEventTokenUsage: true, EventID: "evt-werk-dup",
+			Cost: wsmeta.ReportedCost{Total: usageCostF(0.25), TotalFromProvider: usageCostB(true)},
+		}
+		s.recordTokenUsage(werk)
+		s.mu.Lock()
+		pending, ok := s.costPending["evt-werk-dup"]
+		s.mu.Unlock()
+		if !ok {
+			t.Fatal("werk event did not enter pending before duplicate test")
+		}
+		if err := meta.FlushHarnessTokenUsage(ctx, wsmeta.HarnessTokenUsageFlush{CostEvents: []wsmeta.HarnessCostEvent{pending.event}}); err != nil {
+			t.Fatal(err)
+		}
+		oldBucket := wsmeta.WerkModelUsageBucket{BucketStart: oldBucketStart, Provider: "openrouter", Model: "legacy-old", Requests: 1, InputTokens: 5, UpdatedAt: oldBucketStart}
+		if err := meta.AddWerkModelUsageAndBucketDeltas(ctx, nil, []wsmeta.WerkModelUsageBucket{oldBucket}, 0, nil, 0, nil); err != nil {
+			t.Fatal(err)
+		}
+		s.mu.Lock()
+		if s.werkBuckets == nil {
+			s.werkBuckets = map[wsmeta.WerkModelUsageBucketKey]wsmeta.WerkModelUsageBucket{}
+		}
+		s.werkBuckets[oldBucket.Key()] = oldBucket
+		s.mu.Unlock()
+
+		if err := s.flushTokenUsage(ctx); err != nil {
+			t.Fatal(err)
+		}
+		snap := usageDailyMetaSnapshot(t, meta)
+		if !hasWerkDailyKey(s.WerkModelUsageDaily(0), oldDaily.Key()) {
+			t.Fatalf("duplicate werk replay pruned daily RAM: %+v", s.WerkModelUsageDaily(0))
+		}
+		if _, ok := snap.WerkModelUsageDaily[oldDaily.Key()]; !ok {
+			t.Fatalf("duplicate werk replay pruned daily SQLite: %+v", snap.WerkModelUsageDaily)
+		}
+		if _, ok := snap.WerkModelUsageBuckets[oldBucket.Key()]; !ok {
+			t.Fatalf("duplicate werk replay pruned bucket SQLite: %+v", snap.WerkModelUsageBuckets)
+		}
+		s.mu.Lock()
+		_, oldBucketRAM := s.werkBuckets[oldBucket.Key()]
+		werkBucketsRAM := len(s.werkBuckets)
+		s.mu.Unlock()
+		if !oldBucketRAM {
+			t.Fatalf("duplicate werk replay pruned bucket RAM: %d buckets", werkBucketsRAM)
+		}
+		if !hasWorkspace(s.UsageProjectWorkspaces(), oldRoot) || !hasWorkspace(snapshotWorkspaces(snap), oldRoot) {
+			t.Fatalf("duplicate werk replay pruned workspace RAM=%+v SQLite=%+v", s.UsageProjectWorkspaces(), snap.UsageProjectWorkspaces)
+		}
+
+		next := HarnessTokenUsageDelta{
+			Werk:     &wsmeta.WerkUsageDetail{Model: "vendor/next-model"},
+			Provider: wsmeta.ProviderOpenRouter, EventKind: "werk_message", AtMs: nowMs, Harness: wsmeta.HarnessWerk,
+			Model: "openrouter/vendor/next-model", ProjectRoot: recentRoot, Input: 10, Output: 5, Turns: 1,
+			SourceEventTokenUsage: true, EventID: "evt-werk-next",
+			Cost: wsmeta.ReportedCost{Total: usageCostF(0.25), TotalFromProvider: usageCostB(true)},
+		}
+		s.recordTokenUsage(next)
+		if err := s.flushTokenUsage(ctx); err != nil {
+			t.Fatal(err)
+		}
+		snap = usageDailyMetaSnapshot(t, meta)
+		if hasWerkDailyKey(s.WerkModelUsageDaily(0), oldDaily.Key()) {
+			t.Fatalf("admitted werk flush kept expired daily RAM: %+v", s.WerkModelUsageDaily(0))
+		}
+		if _, ok := snap.WerkModelUsageDaily[oldDaily.Key()]; ok {
+			t.Fatalf("admitted werk flush kept expired daily SQLite: %+v", snap.WerkModelUsageDaily)
+		}
+		if _, ok := snap.WerkModelUsageBuckets[oldBucket.Key()]; ok {
+			t.Fatalf("admitted werk flush kept expired bucket SQLite: %+v", snap.WerkModelUsageBuckets)
+		}
+		s.mu.Lock()
+		_, oldBucketAfter := s.werkBuckets[oldBucket.Key()]
+		s.mu.Unlock()
+		if oldBucketAfter {
+			t.Fatalf("admitted werk flush kept expired bucket RAM: %d buckets", len(s.werkBuckets))
+		}
+		if hasWorkspace(s.UsageProjectWorkspaces(), oldRoot) {
+			t.Fatalf("admitted werk flush kept expired workspace RAM: %+v", s.UsageProjectWorkspaces())
+		}
+		if _, ok := snap.UsageProjectWorkspaces[oldRoot]; ok {
+			t.Fatalf("admitted werk flush kept expired workspace SQLite: %+v", snap.UsageProjectWorkspaces)
 		}
 	})
 }

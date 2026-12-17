@@ -493,6 +493,7 @@ func (s *planUsageStore) flushTokenUsage(ctx context.Context) error {
 	}
 	s.mu.Lock()
 	s.applyUsageWorkspacesLocked(workspaces)
+	werkAdmitted := false
 	for _, id := range costIDs {
 		row, ok := s.costInFlight[id]
 		if !ok {
@@ -501,6 +502,9 @@ func (s *planUsageStore) flushTokenUsage(ctx context.Context) error {
 		delete(s.costInFlight, id)
 		ev := row.event
 		if acceptedIDs[id] {
+			if _, ok := ev.WerkUsage(); ok {
+				werkAdmitted = true
+			}
 			if row.deferred && s.sessionUsage.remember(id) {
 				s.applyCostEventLocked(ev, nowMs, pruneBefore, dailyPruneBefore, false)
 			}
@@ -518,9 +522,11 @@ func (s *planUsageStore) flushTokenUsage(ctx context.Context) error {
 			delete(s.harnessDaily, k)
 		}
 	}
-	for k := range s.werkDaily {
-		if k.DayStart < dailyPruneBefore {
-			delete(s.werkDaily, k)
+	if werkAdmitted {
+		for k := range s.werkDaily {
+			if k.DayStart < dailyPruneBefore {
+				delete(s.werkDaily, k)
+			}
 		}
 	}
 	s.pruneUsageWorkspacesLocked()
@@ -529,9 +535,11 @@ func (s *planUsageStore) flushTokenUsage(ctx context.Context) error {
 			delete(s.tokenBuckets, k)
 		}
 	}
-	for k := range s.werkBuckets {
-		if k.BucketStart < werkPruneBefore {
-			delete(s.werkBuckets, k)
+	if werkAdmitted {
+		for k := range s.werkBuckets {
+			if k.BucketStart < werkPruneBefore {
+				delete(s.werkBuckets, k)
+			}
 		}
 	}
 	pruneOpenRouterUsageLocked(s.openRouterUsage, werkPruneBefore)
