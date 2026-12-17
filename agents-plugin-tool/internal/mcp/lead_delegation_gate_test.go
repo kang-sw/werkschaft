@@ -445,7 +445,7 @@ func TestLeadDelegationIneligibleConnections(t *testing.T) {
 }
 
 func TestLeadDelegationIdentitySnapshotAndTransientMiss(t *testing.T) {
-	t.Parallel()
+	// FileIOCounters are process-wide; serialize legacy-site and total assertions.
 	f, _ := newLeadGateFixture(t)
 	caches := bindLeadGateSessions(t, f.s)
 	if err := caches.Close(); err != nil {
