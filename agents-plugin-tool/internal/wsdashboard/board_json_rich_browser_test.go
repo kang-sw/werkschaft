@@ -35,10 +35,52 @@ func TestBoardJSONAnchorBrowser(t *testing.T) {
 	runBoardJSONRichBrowser(t, "board-json-anchor")
 }
 
+func TestBoardJSONViewBrowser(t *testing.T) {
+	runBoardJSONRichBrowser(t, "board-json-view")
+}
+
+// Both views use the same state names so an ordinal restore would leak choices.
+func boardViewReport(op string) string {
+	body := "Report without views."
+	if op != "view-plain" {
+		kind, target := "report", "B"
+		tab := `<v:tab value="b" label="Details"><p>Details selected</p></v:tab>`
+		switch op {
+		case "view-invalid":
+			tab, target = "", "C"
+		case "view-kind":
+			kind = "summary"
+		}
+		metrics := fmt.Sprintf(`<ws:view key="metrics" kind="%s" state="tab=a;open=false">
+<v:tabs state="tab"><v:tab value="a" label="Overview"><p>Overview selected</p></v:tab>%s</v:tabs>
+<v:trigger ws-toggle="open=true">Show metrics</v:trigger>
+<v:when expr="open == true"><p>Metrics expanded</p></v:when>
+<v:mermaid title="Flow" height="300">
+flowchart LR
+A-->%s
+<v:node for="A" title="Alpha"/>
+<v:node for="%s" title="Destination"/>
+</v:mermaid>
+</ws:view>`, kind, tab, target, target)
+		other := `<ws:view key="notes" kind="report" state="open=false">
+<v:trigger ws-set="open=true">Show notes</v:trigger>
+<v:when expr="open == true"><p>Notes expanded</p></v:when>
+</ws:view>`
+		body = other + "\n\n" + metrics
+		if op == "view-start" {
+			body = metrics + "\n\n" + other
+		}
+	}
+	return fmt.Sprintf(`<wb:topic name="alpha"><wb:panel name="report" recap="Report">%s
+
+%s</wb:panel></wb:topic>`, op, body)
+}
+
 func runBoardJSONRichBrowser(t *testing.T, script string) {
 	t.Helper()
 	gapRewrite := script == "board-history-gap-rewrite"
 	anchor := script == "board-json-anchor"
+	viewTest := script == "board-json-view"
 	if testing.Short() {
 		t.Skip("Chromium fixture")
 	}
@@ -75,6 +117,8 @@ func runBoardJSONRichBrowser(t *testing.T, script string) {
 			op = "gap-rewrite"
 		}
 		switch op {
+		case "view-start", "view-reorder", "view-sheet", "view-invalid", "view-kind", "view-plain":
+			apply(boardViewReport(op))
 		case "anchor":
 			st = &wswhiteboard.State{}
 			alphaFirst = false
@@ -232,12 +276,16 @@ func runBoardJSONRichBrowser(t *testing.T, script string) {
 		f.d.index.Nudge("boardsession", f.project)
 		f.d.index.Settle()
 	}
-	if anchor {
-		// Only a live session has a bounded #bcol with a free canvas.
+	if anchor || viewTest {
+		// Use the live canvas for anchor checks and a live-to-live session swap for view disposal.
 		writeSnapshot(t, f.dir, "boardsession", &wslive.Snapshot{
 			SchemaVersion: 1, Adapter: "pi", UpdatedAt: time.Now().UnixMilli(), HeartbeatMs: 3600000,
 		})
+	}
+	if anchor {
 		publish("anchor")
+	} else if viewTest {
+		publish("view-start")
 	} else {
 		publish("reset")
 	}
@@ -259,7 +307,7 @@ func runBoardJSONRichBrowser(t *testing.T, script string) {
 	defer controls.Close()
 	var ctx context.Context
 	var cancel context.CancelFunc
-	if anchor {
+	if anchor || viewTest {
 		ctx, cancel = wstestutil.WaitContext(t)
 	} else {
 		ctx, cancel = context.WithTimeout(context.Background(), 240*time.Second)
