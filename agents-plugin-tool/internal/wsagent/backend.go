@@ -21,6 +21,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsfs"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmeta"
 )
 
 // Backend starts one harness's headless process. A backend owns the
@@ -693,6 +694,9 @@ type Event struct {
 // TokenUsageDelta carries one normalized per-turn or per-message token usage
 // delta from any harness. Input is always raw non-cached input tokens (>= 0).
 type TokenUsageDelta struct {
+	Provider    string
+	EventKind   string
+	Cost        wsmeta.ReportedCost
 	ProjectRoot string
 	At          time.Time
 	Harness     string

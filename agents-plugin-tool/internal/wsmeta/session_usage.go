@@ -12,6 +12,7 @@ const SessionTokenUsageCarryPrefix = "carry:"
 
 // SessionTokenUsageTurn is one append-only per-session ledger row.
 type SessionTokenUsageTurn struct {
+	Attribution      CostAttribution
 	EventID          string
 	TsMs             int64
 	RootReplyID      string
@@ -37,6 +38,8 @@ func (t SessionTokenUsageTurn) IsCarry() bool {
 
 // HarnessTokenUsageFlush is one debounced flush, written in one relaxed-WAL transaction.
 type HarnessTokenUsageFlush struct {
+	// CostEvents generate their own bucket, daily and session writes after admission.
+	CostEvents           []HarnessCostEvent
 	Buckets              []HarnessTokenUsageBucket
 	PruneBeforeMs        int64
 	Daily                []HarnessTokenUsageDaily

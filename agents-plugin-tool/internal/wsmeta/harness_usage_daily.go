@@ -18,6 +18,7 @@ type HarnessTokenUsageDailyKey struct {
 // HarnessTokenUsageDaily holds cumulative daily usage or an additive delta.
 // ProjectRoot is normalized by the caller.
 type HarnessTokenUsageDaily struct {
+	Attribution      CostAttribution
 	DayStart         int64
 	Harness          string
 	AccountKey       string

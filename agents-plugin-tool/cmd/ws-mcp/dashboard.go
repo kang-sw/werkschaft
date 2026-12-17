@@ -208,6 +208,9 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 			atMs = delta.At.UnixMilli()
 		}
 		(*fn)(wsdashboard.HarnessTokenUsageDelta{
+			Provider:    delta.Provider,
+			EventKind:   delta.EventKind,
+			Cost:        delta.Cost,
 			ProjectRoot: delta.ProjectRoot,
 			AtMs:        atMs,
 			Harness:     delta.Harness,

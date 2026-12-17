@@ -4,6 +4,7 @@ import "context"
 
 // SessionTokenUsageRangeRow aggregates retained non-carry usage for one identity.
 type SessionTokenUsageRangeRow struct {
+	Attribution      CostAttribution
 	Harness          string
 	AccountKey       string
 	Model            string

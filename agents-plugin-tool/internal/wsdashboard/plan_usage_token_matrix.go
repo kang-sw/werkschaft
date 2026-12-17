@@ -46,6 +46,9 @@ var tokenMatrixCanonicalHarnesses = []string{
 // delta from a wsagent backend into the dashboard's RAM cache and debounced
 // wsmeta WAL store. Input is raw non-cached input tokens.
 type HarnessTokenUsageDelta struct {
+	Provider    string
+	EventKind   string
+	Cost        wsmeta.ReportedCost
 	ProjectRoot string
 	AtMs        int64
 	Harness     string
@@ -64,28 +67,30 @@ type HarnessTokenUsageDelta struct {
 }
 
 type tokenMatrixTotals struct {
-	PricedUSD          float64 `json:"pricedUSD"`
-	PricedTokens       int64   `json:"pricedTokens"`
-	UnpricedTokens     int64   `json:"unpricedTokens"`
-	UnmatchedModelRows int64   `json:"unmatchedModelRows"`
-	Input              int64   `json:"input"`
-	Output             int64   `json:"output"`
-	CacheRead          int64   `json:"cacheRead"`
-	CacheWrite         int64   `json:"cacheWrite"`
-	Turns              int64   `json:"turns"`
+	CostSources        usageCostSources `json:"costSources"`
+	PricedUSD          float64          `json:"pricedUSD"`
+	PricedTokens       int64            `json:"pricedTokens"`
+	UnpricedTokens     int64            `json:"unpricedTokens"`
+	UnmatchedModelRows int64            `json:"unmatchedModelRows"`
+	Input              int64            `json:"input"`
+	Output             int64            `json:"output"`
+	CacheRead          int64            `json:"cacheRead"`
+	CacheWrite         int64            `json:"cacheWrite"`
+	Turns              int64            `json:"turns"`
 }
 
 type tokenMatrixModelTotals struct {
-	PricedUSD          float64 `json:"pricedUSD"`
-	PricedTokens       int64   `json:"pricedTokens"`
-	UnpricedTokens     int64   `json:"unpricedTokens"`
-	UnmatchedModelRows int64   `json:"unmatchedModelRows"`
-	Model              string  `json:"model"`
-	Input              int64   `json:"input"`
-	Output             int64   `json:"output"`
-	CacheRead          int64   `json:"cacheRead"`
-	CacheWrite         int64   `json:"cacheWrite"`
-	Turns              int64   `json:"turns"`
+	CostSources        usageCostSources `json:"costSources"`
+	PricedUSD          float64          `json:"pricedUSD"`
+	PricedTokens       int64            `json:"pricedTokens"`
+	UnpricedTokens     int64            `json:"unpricedTokens"`
+	UnmatchedModelRows int64            `json:"unmatchedModelRows"`
+	Model              string           `json:"model"`
+	Input              int64            `json:"input"`
+	Output             int64            `json:"output"`
+	CacheRead          int64            `json:"cacheRead"`
+	CacheWrite         int64            `json:"cacheWrite"`
+	Turns              int64            `json:"turns"`
 }
 
 type tokenMatrixWeeklyWindow struct {

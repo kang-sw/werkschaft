@@ -38,6 +38,7 @@ type HarnessTokenUsageKey struct {
 // for one (BucketStart, Harness, AccountKey, Model) 1-hour UTC bucket.
 // InputTokens is always normalized raw non-cached input tokens.
 type HarnessTokenUsageBucket struct {
+	Attribution      CostAttribution
 	BucketStart      int64
 	Harness          string
 	AccountKey       string
