@@ -73,13 +73,6 @@ func (s *Support) clearHarnessReports(backend Backend) {
 		clearCodexSessionChoices(b.resolvedCodexHome())
 	case PiRPCBackend:
 		ClearPiRPCChoices(b.resolvedPiHome())
-		if catalog := b.openRouterCatalog(); catalog != nil {
-			catalog.invalidate()
-		}
-	case WerkBackend:
-		if b.modelsURL == "" && b.httpClient == nil {
-			sharedOpenRouterCatalog.invalidate()
-		}
 	}
 }
 

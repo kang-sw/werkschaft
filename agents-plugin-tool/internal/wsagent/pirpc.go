@@ -290,12 +290,22 @@ func (b PiRPCBackend) resolvedPiHome() string {
 }
 
 func recordPiRPCChoices(home string, models []ModelChoice, efforts []string) {
+	recordPiRPCChoicesContext(nil, home, models, efforts)
+}
+
+// recordPiRPCChoicesContext publishes only while ctx is active under the same
+// lock ClearPiRPCChoices uses, so a cancel+clear cannot be undone by a listing
+// that completes afterward.
+func recordPiRPCChoicesContext(ctx context.Context, home string, models []ModelChoice, efforts []string) {
 	if len(models) == 0 && len(efforts) == 0 {
 		return
 	}
 	key := normalizePiRPCHomeKey(home)
 	pirpcChoices.Lock()
 	defer pirpcChoices.Unlock()
+	if ctx != nil && ctx.Err() != nil {
+		return
+	}
 	if pirpcChoices.byHome == nil {
 		pirpcChoices.byHome = map[string]pirpcChoiceEntry{}
 	}
@@ -407,6 +417,12 @@ func (b PiRPCBackend) Choices(ctx context.Context) ([]ModelChoice, []string, err
 		}()
 	}
 	probe := <-probeCh
+	if probe.err == nil {
+		// Keep only the original bundled inventory trusted by bundledPiRPCModel.
+		// Publish it as soon as the probe succeeds so a slow or timed-out HTTP
+		// fetch neither delays nor loses the bundled partial result.
+		recordPiRPCChoicesContext(ctx, home, probe.models, probe.efforts)
+	}
 	var snap openRouterSnapshot
 	if catalogCh != nil {
 		snap = <-catalogCh
@@ -415,8 +431,6 @@ func (b PiRPCBackend) Choices(ctx context.Context) ([]ModelChoice, []string, err
 	if probe.err != nil {
 		return merged, probe.efforts, probe.err
 	}
-	// Keep only the original bundled inventory trusted by bundledPiRPCModel.
-	recordPiRPCChoices(home, probe.models, probe.efforts)
 	return merged, probe.efforts, nil
 }
 

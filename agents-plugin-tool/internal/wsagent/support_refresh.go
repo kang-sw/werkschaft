@@ -7,9 +7,10 @@ import (
 )
 
 type choiceRefresh struct {
-	done   chan struct{}
-	dirty  bool
-	forced bool
+	done     chan struct{}
+	dirty    bool
+	forced   bool
+	catalogs bool
 }
 
 // RefreshChoices invalidates and warms one harness after an explicit account or
@@ -21,6 +22,16 @@ func (s *Support) RefreshChoices(harness string) {
 }
 
 func (s *Support) refreshChoices(ctx context.Context, harness string, forced bool) error {
+	return s.refreshChoicesInternal(ctx, harness, forced, forced)
+}
+
+// refreshChoicesNested joins a fan-out child refresh without invalidating the
+// shared public catalogs again; the outer operation already did that once.
+func (s *Support) refreshChoicesNested(ctx context.Context, harness string, forced bool) error {
+	return s.refreshChoicesInternal(ctx, harness, forced, false)
+}
+
+func (s *Support) refreshChoicesInternal(ctx context.Context, harness string, forced, invalidateCatalogs bool) error {
 	if s == nil || s.opts.Runner == nil {
 		return nil
 	}
@@ -34,17 +45,22 @@ func (s *Support) refreshChoices(ctx context.Context, harness string, forced boo
 			active.dirty = true
 		}
 		active.forced = active.forced || forced
+		active.catalogs = active.catalogs || invalidateCatalogs
 	} else {
 		if s.refresh == nil {
 			s.refresh = map[string]*choiceRefresh{}
 		}
-		active = &choiceRefresh{done: make(chan struct{}), forced: forced}
+		active = &choiceRefresh{done: make(chan struct{}), forced: forced, catalogs: invalidateCatalogs}
 		s.refresh[harness] = active
 		go func() {
 			for {
 				s.refreshMu.Lock()
 				force := active.forced
+				catalogs := active.catalogs
 				s.refreshMu.Unlock()
+				if force && catalogs {
+					s.invalidateChoiceCatalogs(harness)
+				}
 				if harness == "" {
 					s.refreshAllHarnesses(force)
 				} else {
@@ -72,6 +88,37 @@ func (s *Support) refreshChoices(ctx context.Context, harness string, forced boo
 	}
 }
 
+// invalidateChoiceCatalogs expires each distinct public catalog once for an
+// explicit manual refresh, before any harness fan-out starts. Unforced
+// account-change invalidations leave the public catalog untouched.
+func (s *Support) invalidateChoiceCatalogs(harness string) {
+	seen := map[*openRouterCatalog]bool{}
+	invalidate := func(backend Backend) {
+		var catalog *openRouterCatalog
+		switch b := backend.(type) {
+		case PiRPCBackend:
+			catalog = b.openRouterCatalog()
+		case WerkBackend:
+			if b.modelsURL == "" && b.httpClient == nil {
+				catalog = &sharedOpenRouterCatalog
+			}
+		}
+		if catalog != nil && !seen[catalog] {
+			seen[catalog] = true
+			catalog.invalidate()
+		}
+	}
+	if harness == "" {
+		for _, reg := range s.opts.Runner.opts.Backends {
+			invalidate(reg.Backend)
+		}
+		return
+	}
+	if reg, ok := s.opts.Runner.opts.Backends[harness]; ok {
+		invalidate(reg.Backend)
+	}
+}
+
 // refreshAllHarnesses starts every harness independently and waits for them so
 // one slow probe never delays another harness's refresh progress.
 func (s *Support) refreshAllHarnesses(forced bool) {
@@ -85,7 +132,7 @@ func (s *Support) refreshAllHarnesses(forced bool) {
 		wg.Add(1)
 		go func(name string) {
 			defer wg.Done()
-			_ = s.refreshChoices(context.Background(), name, forced)
+			_ = s.refreshChoicesNested(context.Background(), name, forced)
 		}(name)
 	}
 	wg.Wait()
@@ -117,7 +164,6 @@ func (s *Support) refreshHarnessChoices(harness string, forced bool) {
 	defer cancel()
 	if forced {
 		ctx = withBypassCodexDiskCache(ctx)
-		ctx = withBypassOpenRouterCache(ctx)
 	}
 	s.harnessChoices(ctx, harness, reg.Backend, cl, true)
 }

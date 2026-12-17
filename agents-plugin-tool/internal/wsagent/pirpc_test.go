@@ -34,9 +34,6 @@ const (
 	// pirpcStandinProbeGateEnv blocks get_available_models until the test
 	// acknowledges the entered handshake on this TCP address.
 	pirpcStandinProbeGateEnv = "WSAGENT_PIRPC_PROBE_GATE"
-	// pirpcStandinProbeReturnEnv reports that both probe responses were sent,
-	// then holds the process alive until the probe kills it after reading them.
-	pirpcStandinProbeReturnEnv = "WSAGENT_PIRPC_PROBE_RETURN"
 	// pirpcStandinNewSessionEnv picks how the stand-in answers new_session:
 	// "" succeeds, "fail" answers success:false, "cancel" answers
 	// cancelled:true, "exit" dies, "hang" never answers.
@@ -75,25 +72,6 @@ func pirpcStandin(logPath string) {
 	)
 	holdTurn := os.Getenv(pirpcStandinHoldEnv) == "1"
 	probeGate := strings.TrimSpace(os.Getenv(pirpcStandinProbeGateEnv))
-	probeReturn := strings.TrimSpace(os.Getenv(pirpcStandinProbeReturnEnv))
-	repliedModels, repliedThinking := false, false
-	holdProbeReturn := func() {
-		if probeReturn == "" || !repliedModels || !repliedThinking {
-			return
-		}
-		conn, err := net.Dial("tcp", probeReturn)
-		if err != nil {
-			os.Exit(2)
-		}
-		if _, err := conn.Write([]byte("returned\n")); err != nil {
-			conn.Close()
-			os.Exit(2)
-		}
-		var buf [1]byte
-		_, _ = conn.Read(buf[:])
-		conn.Close()
-		os.Exit(0)
-	}
 
 	replyOK := func(id, cmd string, data any) {
 		_ = outEnc.Encode(map[string]any{
@@ -184,14 +162,10 @@ func pirpcStandin(logPath string) {
 					{"provider": "openai", "id": "gpt-5", "name": "GPT-5", "reasoning": true, "contextWindow": 256000},
 				},
 			})
-			repliedModels = true
-			holdProbeReturn()
 		case "get_available_thinking_levels":
 			replyOK(req.ID, "get_available_thinking_levels", map[string]any{
 				"levels": []string{"off", "low", "medium", "high", "xhigh"},
 			})
-			repliedThinking = true
-			holdProbeReturn()
 		case "get_session_stats":
 			replyOK(req.ID, "get_session_stats", map[string]any{
 				"sessionId": sessionID,

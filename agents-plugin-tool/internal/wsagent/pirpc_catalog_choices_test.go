@@ -462,59 +462,6 @@ func startStandinProbeGate(t *testing.T) *standinProbeGate {
 func (g *standinProbeGate) addr() string { return g.ln.Addr().String() }
 func (g *standinProbeGate) releaseOnce() { g.once.Do(func() { close(g.release) }) }
 
-type standinProbeReturnGate struct {
-	ln       net.Listener
-	returned chan struct{}
-	finished chan struct{}
-	mu       sync.Mutex
-	conn     net.Conn
-	once     sync.Once
-}
-
-func startStandinProbeReturnGate(t *testing.T) *standinProbeReturnGate {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen probe return gate: %v", err)
-	}
-	g := &standinProbeReturnGate{
-		ln:       ln,
-		returned: make(chan struct{}),
-		finished: make(chan struct{}),
-	}
-	go func() {
-		defer close(g.finished)
-		conn, err := ln.Accept()
-		if err != nil {
-			return
-		}
-		g.mu.Lock()
-		g.conn = conn
-		g.mu.Unlock()
-		defer conn.Close()
-		line, err := bufio.NewReader(conn).ReadString('\n')
-		if err != nil || strings.TrimSpace(line) != "returned" {
-			t.Errorf("probe return gate handshake = %q, %v", line, err)
-			return
-		}
-		g.once.Do(func() { close(g.returned) })
-		var buf [1]byte
-		_, _ = conn.Read(buf[:])
-	}()
-	t.Cleanup(func() {
-		_ = ln.Close()
-		g.mu.Lock()
-		if g.conn != nil {
-			_ = g.conn.Close()
-		}
-		g.mu.Unlock()
-		<-g.finished
-	})
-	return g
-}
-
-func (g *standinProbeReturnGate) addr() string { return g.ln.Addr().String() }
-
 // TestPiRPCChoicesCatalogConcurrentUnderSupportDeadline gates both the bundled
 // probe and the OpenRouter request and requires both to enter concurrently
 // under Support's single listing deadline.
@@ -625,16 +572,21 @@ func TestSupportManualRefreshPiCoalescesAndUnrelatedHarnessProgress(t *testing.T
 	if canceled.Code != http.StatusGatewayTimeout {
 		t.Fatalf("canceled coalesced waiter = %d", canceled.Code)
 	}
-	done2 := make(chan *httptest.ResponseRecorder, 1)
-	go func() { done2 <- postSupportChoicesRefresh(s, "") }()
+	// A synchronous canceled all-harness waiter registers on the outer refresh
+	// before release, so completion is not a race with a second request start.
+	canceledAllCtx, cancelAll := context.WithCancel(context.Background())
+	cancelAll()
+	allReq := httptest.NewRequest(http.MethodPost, "/support/choices/refresh", strings.NewReader(`{}`)).WithContext(canceledAllCtx)
+	allReq.Header.Set("Content-Type", "application/json")
+	canceledAll := httptest.NewRecorder()
+	s.ServeHTTP(canceledAll, allReq)
+	if canceledAll.Code != http.StatusGatewayTimeout {
+		t.Fatalf("canceled coalesced all-harness waiter = %d", canceledAll.Code)
+	}
 	releaseOnce.Do(func() { close(release) })
 	w1, ok := wstestutil.WaitSignalOr(t, "first manual refresh", nil, done1)
 	if !ok || w1.Code != http.StatusOK {
 		t.Fatalf("first manual refresh = %+v", w1)
-	}
-	w2, ok := wstestutil.WaitSignalOr(t, "coalesced manual refresh", nil, done2)
-	if !ok || w2.Code != http.StatusOK {
-		t.Fatalf("coalesced manual refresh = %+v", w2)
 	}
 	mu.Lock()
 	gotCalls := calls
@@ -667,102 +619,218 @@ type catalogLoadResult struct {
 	err  error
 }
 
-// TestPiRPCCatalogForcedBypassAndStaleFlightProtection checks forced requests
-// bypass a fresh snapshot and that superseded normal flights cannot overwrite
-// newer catalog state.
-func TestPiRPCCatalogForcedBypassAndStaleFlightProtection(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		supersede func(*openRouterCatalog)
-	}{
-		{"forced", func(c *openRouterCatalog) {
-			snap, err := c.load(withBypassOpenRouterCache(context.Background()))
-			if err != nil || !slices.Equal(choiceIDs(snap.choices), []string{"new/model"}) {
-				t.Errorf("forced load = %v, %v", choiceIDs(snap.choices), err)
-			}
-		}},
-		{"invalidate", func(c *openRouterCatalog) {
-			c.invalidate()
-			snap, err := c.load(context.Background())
-			if err != nil || !slices.Equal(choiceIDs(snap.choices), []string{"new/model"}) {
-				t.Errorf("post-invalidate load = %v, %v", choiceIDs(snap.choices), err)
-			}
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var mu sync.Mutex
-			calls := 0
-			enteredNormal := make(chan struct{})
-			releaseNormal := make(chan struct{})
-			var releaseOnce sync.Once
-			t.Cleanup(func() { releaseOnce.Do(func() { close(releaseNormal) }) })
-			c := &openRouterCatalog{
-				url: "http://catalog.invalid/models",
-				now: func() time.Time { return time.Unix(1000, 0) },
-				client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-					mu.Lock()
-					calls++
-					call := calls
-					mu.Unlock()
-					if call == 1 {
-						close(enteredNormal)
-						<-releaseNormal
-						return catalogHTTPResponse(`{"data":[{"id":"old/model","context_length":1000,"supported_parameters":["tools"]}]}`), nil
-					}
-					return catalogHTTPResponse(`{"data":[{"id":"new/model","context_length":2000,"supported_parameters":["tools"]}]}`), nil
-				})},
-			}
-			normalCh := make(chan catalogLoadResult, 1)
-			go func() {
-				snap, err := c.load(context.Background())
-				normalCh <- catalogLoadResult{snap, err}
-			}()
-			wstestutil.WaitSignal(t, "normal catalog flight entered", enteredNormal)
-			tc.supersede(c)
-			releaseOnce.Do(func() { close(releaseNormal) })
-			stale, ok := wstestutil.WaitSignalOr(t, "superseded normal flight return", nil, normalCh)
-			if !ok || stale.err != nil || !slices.Equal(choiceIDs(stale.snap.choices), []string{"new/model"}) {
-				t.Fatalf("superseded flight = %v, %v", choiceIDs(stale.snap.choices), stale.err)
-			}
+func isolateSharedOpenRouterCatalogForTest(t *testing.T, url string, client *http.Client, now func() time.Time) {
+	t.Helper()
+	sharedOpenRouterCatalog.mu.Lock()
+	savedURL, savedClient, savedNow := sharedOpenRouterCatalog.url, sharedOpenRouterCatalog.client, sharedOpenRouterCatalog.now
+	savedSnapshot, savedRefreshAt, savedErr := sharedOpenRouterCatalog.snapshot, sharedOpenRouterCatalog.refreshAt, sharedOpenRouterCatalog.err
+	savedGeneration, savedPending := sharedOpenRouterCatalog.generation, sharedOpenRouterCatalog.pending
+	sharedOpenRouterCatalog.url = url
+	sharedOpenRouterCatalog.client = client
+	sharedOpenRouterCatalog.now = now
+	sharedOpenRouterCatalog.snapshot = openRouterSnapshot{}
+	sharedOpenRouterCatalog.refreshAt = time.Time{}
+	sharedOpenRouterCatalog.err = nil
+	sharedOpenRouterCatalog.generation = 0
+	sharedOpenRouterCatalog.pending = nil
+	sharedOpenRouterCatalog.mu.Unlock()
+	t.Cleanup(func() {
+		sharedOpenRouterCatalog.mu.Lock()
+		sharedOpenRouterCatalog.url = savedURL
+		sharedOpenRouterCatalog.client = savedClient
+		sharedOpenRouterCatalog.now = savedNow
+		sharedOpenRouterCatalog.snapshot = savedSnapshot
+		sharedOpenRouterCatalog.refreshAt = savedRefreshAt
+		sharedOpenRouterCatalog.err = savedErr
+		sharedOpenRouterCatalog.generation = savedGeneration
+		sharedOpenRouterCatalog.pending = savedPending
+		sharedOpenRouterCatalog.mu.Unlock()
+	})
+}
+
+// TestSupportManualRefreshPiAndWerkShareOneCatalogFetch blocks Pi before its
+// catalog load, lets Werk finish and publish the shared snapshot, then releases
+// Pi. One all-harness manual refresh must fetch the shared catalog only once
+// even though the two harness calls do not overlap.
+func TestSupportManualRefreshPiAndWerkShareOneCatalogFetch(t *testing.T) {
+	b, _, home, _ := newPiStandinCatalogBackend(t)
+	var calls atomic.Int32
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return catalogHTTPResponse(piCatalogJSON), nil
+	})}
+	isolateSharedOpenRouterCatalogForTest(t, "http://catalog.invalid/models", client, time.Now)
+	b.catalog = &sharedOpenRouterCatalog
+	gate := make(chan struct{})
+	entered := make(chan struct{})
+	var enteredOnce, releaseOnce sync.Once
+	var resolveCalls atomic.Int32
+	b.ResolveHome = func() string {
+		// InvalidateChoices and choiceContext resolve the home while holding
+		// choicesMu; block only the later Choices call so Werk can finish first.
+		if resolveCalls.Add(1) <= 2 {
+			return home
+		}
+		enteredOnce.Do(func() { close(entered) })
+		<-gate
+		return home
+	}
+	_, werkReg := WerkBackend{}.registration()
+	now := time.Now()
+	s := newPiCatalogRefreshSupport(t, b, &now, map[string]BackendRegistration{BackendWerk: werkReg})
+	t.Cleanup(func() { releaseOnce.Do(func() { close(gate) }) })
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- postSupportChoicesRefresh(s, "") }()
+	wstestutil.WaitSignal(t, "pi refresh blocked before catalog load", entered)
+	wstestutil.Wait(t, "werk refresh published shared catalog while pi blocked", func() (bool, string) {
+		s.choicesMu.Lock()
+		c, ok := s.cache[BackendWerk]
+		s.choicesMu.Unlock()
+		return ok && c.err == "" && len(c.models) > 0, fmt.Sprintf("werk cached=%v err=%q models=%d calls=%d", ok, c.err, len(c.models), calls.Load())
+	})
+	if calls.Load() != 1 {
+		t.Fatalf("werk catalog calls = %d, want 1", calls.Load())
+	}
+	releaseOnce.Do(func() { close(gate) })
+	w, ok := wstestutil.WaitSignalOr(t, "manual refresh completion", nil, done)
+	if !ok || w.Code != http.StatusOK {
+		t.Fatalf("manual refresh = %+v", w)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("one all-harness refresh fetched shared catalog %d times, want 1", calls.Load())
+	}
+	wstestutil.Wait(t, "refresh idle", func() (bool, string) {
+		s.refreshMu.Lock()
+		defer s.refreshMu.Unlock()
+		return len(s.refresh) == 0, fmt.Sprintf("active refreshes=%d", len(s.refresh))
+	})
+}
+
+// TestSupportRefreshUnforcedKeepsSharedCatalog checks that account-change
+// refreshes and invalidations do not expire the public OpenRouter snapshot.
+func TestSupportRefreshUnforcedKeepsSharedCatalog(t *testing.T) {
+	b, _, home, _ := newPiStandinCatalogBackend(t)
+	var calls atomic.Int32
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return catalogHTTPResponse(piCatalogJSON), nil
+	})}
+	isolateSharedOpenRouterCatalogForTest(t, "http://catalog.invalid/models", client, time.Now)
+	if _, err := sharedOpenRouterCatalog.load(context.Background()); err != nil {
+		t.Fatalf("initial shared catalog load: %v", err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("initial catalog calls = %d, want 1", calls.Load())
+	}
+	b.catalog = &sharedOpenRouterCatalog
+	b.ResolveHome = func() string { return home }
+	_, werkReg := WerkBackend{}.registration()
+	now := time.Now()
+	s := newPiCatalogRefreshSupport(t, b, &now, map[string]BackendRegistration{BackendWerk: werkReg})
+	s.RefreshChoices(BackendWerk)
+	if calls.Load() != 1 {
+		t.Fatalf("unforced werk refresh refetched public catalog: calls=%d", calls.Load())
+	}
+	s.InvalidateChoices(BackendPiRPC)
+	if _, err := sharedOpenRouterCatalog.load(context.Background()); err != nil {
+		t.Fatalf("shared catalog load after unforced pi invalidation: %v", err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("unforced pi invalidation refetched public catalog: calls=%d", calls.Load())
+	}
+}
+
+// TestPiRPCCatalogInvalidateBypassAndStaleFlightProtection checks invalidation
+// bypasses a fresh snapshot and superseded flights cannot overwrite newer state.
+func TestPiRPCCatalogInvalidateBypassAndStaleFlightProtection(t *testing.T) {
+	var mu sync.Mutex
+	calls := 0
+	enteredNormal := make(chan struct{})
+	releaseNormal := make(chan struct{})
+	var releaseOnce sync.Once
+	t.Cleanup(func() { releaseOnce.Do(func() { close(releaseNormal) }) })
+	c := &openRouterCatalog{
+		url: "http://catalog.invalid/models",
+		now: func() time.Time { return time.Unix(1000, 0) },
+		client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			mu.Lock()
-			gotCalls := calls
+			calls++
+			call := calls
 			mu.Unlock()
-			if gotCalls != 2 {
-				t.Fatalf("catalog calls = %d, want 2", gotCalls)
+			if call == 1 {
+				close(enteredNormal)
+				<-releaseNormal
+				return catalogHTTPResponse(`{"data":[{"id":"old/model","context_length":1000,"supported_parameters":["tools"]}]}`), nil
 			}
-			cached, err := c.load(context.Background())
-			if err != nil || !slices.Equal(choiceIDs(cached.choices), []string{"new/model"}) {
-				t.Fatalf("cached snapshot = %v, %v", choiceIDs(cached.choices), err)
-			}
-			mu.Lock()
-			gotCalls = calls
-			mu.Unlock()
-			if gotCalls != 2 {
-				t.Fatalf("fresh cached read fetched again: calls=%d", gotCalls)
-			}
-			// A forced read bypasses the still-fresh snapshot.
-			forced, err := c.load(withBypassOpenRouterCache(context.Background()))
-			if err != nil || !slices.Equal(choiceIDs(forced.choices), []string{"new/model"}) {
-				t.Fatalf("forced fresh read = %v, %v", choiceIDs(forced.choices), err)
-			}
-			mu.Lock()
-			gotCalls = calls
-			mu.Unlock()
-			if gotCalls != 3 {
-				t.Fatalf("forced read did not bypass TTL: calls=%d", gotCalls)
-			}
-		})
+			return catalogHTTPResponse(`{"data":[{"id":"new/model","context_length":2000,"supported_parameters":["tools"]}]}`), nil
+		})},
+	}
+	normalCh := make(chan catalogLoadResult, 1)
+	go func() {
+		snap, err := c.load(context.Background())
+		normalCh <- catalogLoadResult{snap, err}
+	}()
+	wstestutil.WaitSignal(t, "normal catalog flight entered", enteredNormal)
+	c.invalidate()
+	refreshed, err := c.load(context.Background())
+	if err != nil || !slices.Equal(choiceIDs(refreshed.choices), []string{"new/model"}) {
+		t.Fatalf("post-invalidate load = %v, %v", choiceIDs(refreshed.choices), err)
+	}
+	releaseOnce.Do(func() { close(releaseNormal) })
+	stale, ok := wstestutil.WaitSignalOr(t, "superseded normal flight return", nil, normalCh)
+	if !ok || stale.err != nil || !slices.Equal(choiceIDs(stale.snap.choices), []string{"new/model"}) {
+		t.Fatalf("superseded flight = %v, %v", choiceIDs(stale.snap.choices), stale.err)
+	}
+	mu.Lock()
+	gotCalls := calls
+	mu.Unlock()
+	if gotCalls != 2 {
+		t.Fatalf("catalog calls = %d, want 2", gotCalls)
+	}
+	cached, err := c.load(context.Background())
+	if err != nil || !slices.Equal(choiceIDs(cached.choices), []string{"new/model"}) {
+		t.Fatalf("cached snapshot = %v, %v", choiceIDs(cached.choices), err)
+	}
+	mu.Lock()
+	gotCalls = calls
+	mu.Unlock()
+	if gotCalls != 2 {
+		t.Fatalf("fresh cached read fetched again: calls=%d", gotCalls)
+	}
+	c.invalidate()
+	refreshed, err = c.load(context.Background())
+	if err != nil || !slices.Equal(choiceIDs(refreshed.choices), []string{"new/model"}) {
+		t.Fatalf("invalidate fresh read = %v, %v", choiceIDs(refreshed.choices), err)
+	}
+	mu.Lock()
+	gotCalls = calls
+	mu.Unlock()
+	if gotCalls != 3 {
+		t.Fatalf("invalidate did not bypass TTL: calls=%d", gotCalls)
+	}
+}
+
+// TestPiRPCChoicesCanceledRecordDoesNotPublishAfterClear checks cancellation is
+// evaluated under the same lock ClearPiRPCChoices uses.
+func TestPiRPCChoicesCanceledRecordDoesNotPublishAfterClear(t *testing.T) {
+	isolatePiRPCChoicesForTest(t)
+	home := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	ClearPiRPCChoices(home)
+	recordPiRPCChoicesContext(ctx, home, []ModelChoice{{ID: "openrouter/test/model"}}, []string{"low"})
+	if _, _, ok := cachedPiRPCChoices(home); ok {
+		t.Fatal("canceled record published after clear")
 	}
 }
 
 // TestPiRPCChoicesCatalogCanceledColdListingDoesNotRecordAfterInvalidation
-// gates the OpenRouter wait after the bundled probe succeeded, invalidates the
-// cache, then releases the old HTTP wait. A superseded cold listing must not
-// write its stale bundled probe into the shared per-home cache.
+// holds the OpenRouter fetch while the bundled probe succeeds, proves the raw
+// bundled inventory is published before HTTP finishes, then cancels and clears
+// the cache before releasing the old HTTP wait. The superseded listing must not
+// restore stale bundled choices.
 func TestPiRPCChoicesCatalogCanceledColdListingDoesNotRecordAfterInvalidation(t *testing.T) {
 	b, _, home, _ := newPiStandinCatalogBackend(t)
-	returnGate := startStandinProbeReturnGate(t)
-	t.Setenv(pirpcStandinProbeReturnEnv, returnGate.addr())
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	var releaseOnce sync.Once
@@ -786,8 +854,13 @@ func TestPiRPCChoicesCatalogCanceledColdListingDoesNotRecordAfterInvalidation(t 
 		resultCh <- coldResult{models, efforts, err}
 	}()
 	wstestutil.WaitSignal(t, "cold catalog fetch entered", entered)
-	wstestutil.WaitSignal(t, "probe responses returned", returnGate.returned)
-	wstestutil.WaitSignal(t, "probe finished reading responses", returnGate.finished)
+	wstestutil.Wait(t, "raw bundled inventory published while HTTP held", func() (bool, string) {
+		models, efforts, ok := cachedPiRPCChoices(home)
+		wantModels := []string{"openrouter/anthropic/claude-3.7-sonnet", "openai/gpt-5"}
+		wantEfforts := []string{"off", "low", "medium", "high", "xhigh"}
+		return ok && slices.Equal(choiceIDs(models), wantModels) && slices.Equal(efforts, wantEfforts),
+			fmt.Sprintf("cached=%v models=%v efforts=%v", ok, choiceIDs(models), efforts)
+	})
 	cancel()
 	ClearPiRPCChoices(home)
 	b.catalog.invalidate()

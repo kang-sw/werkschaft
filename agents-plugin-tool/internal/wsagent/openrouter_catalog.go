@@ -34,7 +34,6 @@ type openRouterSnapshot struct {
 type openRouterFlight struct {
 	done       chan struct{}
 	generation uint64
-	forced     bool
 }
 
 type openRouterCatalog struct {
@@ -50,21 +49,13 @@ type openRouterCatalog struct {
 	pending    *openRouterFlight
 }
 
-type bypassOpenRouterCacheKey struct{}
-
-func withBypassOpenRouterCache(ctx context.Context) context.Context {
-	return context.WithValue(ctx, bypassOpenRouterCacheKey{}, true)
-}
-
-// invalidate expires the cached snapshot and supersedes a normal in-flight
-// fetch so its late result cannot overwrite newer state. An already forced
-// fetch is a fresh request and stays shared with concurrent refreshes.
+// invalidate expires the cached snapshot and supersedes an in-flight fetch so
+// its late result cannot overwrite newer state. Manual refresh calls it once
+// per distinct catalog before fanning out, so concurrent harness loads share
+// one fresh fetch instead of bypassing each other's published snapshot.
 func (c *openRouterCatalog) invalidate() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.pending != nil && c.pending.forced {
-		return
-	}
 	c.generation++
 	c.pending = nil
 	c.refreshAt = time.Time{}
@@ -78,7 +69,6 @@ func (c *openRouterCatalog) load(ctx context.Context) (openRouterSnapshot, error
 	if now == nil {
 		now = time.Now
 	}
-	force, _ := ctx.Value(bypassOpenRouterCacheKey{}).(bool)
 	for {
 		c.mu.Lock()
 		if ctx.Err() != nil {
@@ -87,27 +77,19 @@ func (c *openRouterCatalog) load(ctx context.Context) (openRouterSnapshot, error
 			return snap, ctx.Err()
 		}
 		if pending := c.pending; pending != nil {
-			if force && !pending.forced {
-				c.generation++
-				c.pending = nil
-				c.refreshAt = time.Time{}
-			} else {
-				if force {
-					force = false
-				}
-				c.mu.Unlock()
-				select {
-				case <-pending.done:
-				case <-ctx.Done():
-				}
-				continue
+			c.mu.Unlock()
+			select {
+			case <-pending.done:
+			case <-ctx.Done():
 			}
-		} else if !force && now().Before(c.refreshAt) {
+			continue
+		}
+		if now().Before(c.refreshAt) {
 			snap, err := c.snapshot, c.err
 			c.mu.Unlock()
 			return snap, err
 		}
-		flight := &openRouterFlight{done: make(chan struct{}), generation: c.generation, forced: force}
+		flight := &openRouterFlight{done: make(chan struct{}), generation: c.generation}
 		c.pending = flight
 		previous := c.snapshot
 		c.mu.Unlock()
