@@ -3,11 +3,13 @@ package wsdashboard
 import (
 	"net"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -201,4 +203,65 @@ func TestDaemonCloseWithoutAgentShutdownHost(t *testing.T) {
 	if agents.closes != 1 {
 		t.Fatalf("agent host Close calls = %d, want 1", agents.closes)
 	}
+}
+
+// shutdownUsageAgents emits a provider-priced late Werk source event from Close.
+type shutdownUsageAgents struct {
+	startOrderAgents
+	d  *Daemon
+	at int64
+
+	emitted   bool
+	openDrain bool
+	deferred  bool
+	lateTimer bool
+}
+
+func (a *shutdownUsageAgents) Close() {
+	s := a.d.planUsage
+	s.mu.Lock()
+	a.openDrain = s.closed && !s.sealed && s.tokenFlushTimer == nil && s.werkFlushTimer == nil
+	s.mu.Unlock()
+	a.d.RecordHarnessTokenUsage(usageCostLateDelta(usageCostLateEventID, a.at))
+	s.mu.Lock()
+	row, pending := s.costPending[usageCostLateEventID]
+	a.deferred = pending && row.deferred
+	a.lateTimer = s.tokenFlushTimer != nil || s.werkFlushTimer != nil
+	s.mu.Unlock()
+	a.emitted = true
+}
+
+// TestDaemonCloseFlushesLateWerkUsageDuringAgentTeardown drains a Close-emitted event once.
+func TestDaemonCloseFlushesLateWerkUsageDuringAgentTeardown(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts a disk-backed dashboard daemon with a real listener")
+	}
+	dir := t.TempDir()
+	agents := &shutdownUsageAgents{startOrderAgents: startOrderAgents{dir: dir}}
+	d, err := startDaemonWithPricing(DaemonOptions{
+		Dir:       dir,
+		Home:      t.TempDir(),
+		Port:      0,
+		Version:   "1.0.0",
+		LockWait:  200 * time.Millisecond,
+		Harnesses: testHarnessTraits(),
+		Agents:    agents,
+	}, func(*planUsageStore) {})
+	usageCostNoErr(t, err, "start daemon")
+	t.Cleanup(d.Close)
+
+	at := time.Now().UnixMilli() - 1000
+	agents.d, agents.at = d, at
+	d.Close()
+	waitDone(t, d)
+	usageCostCheck(t, agents.emitted, "agent host Close did not emit the late Werk event")
+	usageCostCheck(t, agents.openDrain, "agent Close ran outside the open drain")
+	usageCostCheck(t, agents.deferred, "late Werk event was not deferred")
+	usageCostCheck(t, !agents.lateTimer, "late Werk event scheduled a flush timer")
+
+	late := usageCostLateDelta(usageCostLateEventID, at)
+	meta := usageCostReopenMeta(t, dir, wsmeta.Options{})
+	usageCostAssertExactOnce(t, meta, late)
+	usageCostNoErr(t, meta.Close(), "close metadata")
+	usageCostAssertRawCostEvent(t, filepath.Join(dir, wsmeta.DBName), late.EventID, 1)
 }
