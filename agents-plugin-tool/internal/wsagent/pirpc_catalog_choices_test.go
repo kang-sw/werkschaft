@@ -810,6 +810,128 @@ func TestPiRPCCatalogInvalidateBypassAndStaleFlightProtection(t *testing.T) {
 	}
 }
 
+type manualCatalogContext struct {
+	done chan struct{}
+	once sync.Once
+	mu   sync.Mutex
+	err  error
+}
+
+func newManualCatalogContext() *manualCatalogContext {
+	return &manualCatalogContext{done: make(chan struct{})}
+}
+
+func (c *manualCatalogContext) Deadline() (time.Time, bool) { return time.Time{}, false }
+func (c *manualCatalogContext) Done() <-chan struct{}       { return c.done }
+func (c *manualCatalogContext) Value(any) any               { return nil }
+
+func (c *manualCatalogContext) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.err
+}
+
+func (c *manualCatalogContext) cancel(err error) {
+	c.once.Do(func() {
+		c.mu.Lock()
+		c.err = err
+		c.mu.Unlock()
+		close(c.done)
+	})
+}
+
+type catalogErrObservedContext struct {
+	context.Context
+	once     sync.Once
+	observed chan struct{}
+}
+
+func (c *catalogErrObservedContext) Err() error {
+	c.once.Do(func() { close(c.observed) })
+	return c.Context.Err()
+}
+
+// TestPiRPCCatalogCanceledOwnerReleasesPendingForWerkWaiter verifies a
+// Pi-owned fetch canceled by account-change invalidation does not cache a
+// failure TTL that blocks a live Werk caller waiting on the same catalog. The
+// waiter must elect a fresh owner and receive fresh choices without another
+// invalidate.
+func TestPiRPCCatalogCanceledOwnerReleasesPendingForWerkWaiter(t *testing.T) {
+	const oldJSON = `{"data":[{"id":"old/model","context_length":1000,"supported_parameters":["tools"]}]}`
+	const newJSON = `{"data":[{"id":"new/model","context_length":2000,"supported_parameters":["tools"]}]}`
+	for _, tc := range []struct {
+		name  string
+		cause error
+	}{
+		{"canceled", context.Canceled},
+		{"exhausted deadline", context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Unix(1000, 0)
+			var calls atomic.Int32
+			ownerEntered := make(chan struct{})
+			ownerCtx := newManualCatalogContext()
+			t.Cleanup(func() { ownerCtx.cancel(tc.cause) })
+			c := &openRouterCatalog{
+				url: "http://catalog.invalid/models",
+				now: func() time.Time { return now },
+				client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+					switch calls.Add(1) {
+					case 1:
+						return catalogHTTPResponse(oldJSON), nil
+					case 2:
+						close(ownerEntered)
+						<-req.Context().Done()
+						return nil, req.Context().Err()
+					default:
+						return catalogHTTPResponse(newJSON), nil
+					}
+				})},
+			}
+			initial, err := c.load(context.Background())
+			if err != nil || !slices.Equal(choiceIDs(initial.choices), []string{"old/model"}) {
+				t.Fatalf("initial load = %v, %v", choiceIDs(initial.choices), err)
+			}
+			c.invalidate()
+			ownerCh := make(chan catalogLoadResult, 1)
+			go func() {
+				snap, err := c.load(ownerCtx)
+				ownerCh <- catalogLoadResult{snap, err}
+			}()
+			wstestutil.WaitSignal(t, "new-generation owner fetch entered", ownerEntered)
+			waiterCtx := &catalogErrObservedContext{Context: context.Background(), observed: make(chan struct{})}
+			waiterCh := make(chan catalogLoadResult, 1)
+			go func() {
+				snap, err := c.load(waiterCtx)
+				waiterCh <- catalogLoadResult{snap, err}
+			}()
+			wstestutil.WaitSignal(t, "Werk waiter joined pending flight", waiterCtx.observed)
+			ownerCtx.cancel(tc.cause)
+			owner, ok := wstestutil.WaitSignalOr(t, "canceled owner return", nil, ownerCh)
+			if !ok || !errors.Is(owner.err, tc.cause) {
+				t.Fatalf("canceled owner = %v, %v; want cause %v", choiceIDs(owner.snap.choices), owner.err, tc.cause)
+			}
+			if !slices.Equal(choiceIDs(owner.snap.choices), []string{"old/model"}) {
+				t.Fatalf("canceled owner snapshot = %v, want last good", choiceIDs(owner.snap.choices))
+			}
+			waiter, ok := wstestutil.WaitSignalOr(t, "live Werk waiter returns", nil, waiterCh)
+			if !ok || waiter.err != nil || !slices.Equal(choiceIDs(waiter.snap.choices), []string{"new/model"}) {
+				t.Fatalf("live Werk waiter = %v, %v; want fresh choices", choiceIDs(waiter.snap.choices), waiter.err)
+			}
+			if got := calls.Load(); got != 3 {
+				t.Fatalf("catalog calls = %d, want 3", got)
+			}
+			subsequent, err := c.load(context.Background())
+			if err != nil || !slices.Equal(choiceIDs(subsequent.choices), []string{"new/model"}) {
+				t.Fatalf("subsequent load = %v, %v", choiceIDs(subsequent.choices), err)
+			}
+			if got := calls.Load(); got != 3 {
+				t.Fatalf("subsequent load refetched: calls=%d", got)
+			}
+		})
+	}
+}
+
 // TestPiRPCChoicesCanceledRecordDoesNotPublishAfterClear checks cancellation is
 // evaluated under the same lock ClearPiRPCChoices uses.
 func TestPiRPCChoicesCanceledRecordDoesNotPublishAfterClear(t *testing.T) {

@@ -95,6 +95,7 @@ func (c *openRouterCatalog) load(ctx context.Context) (openRouterSnapshot, error
 		c.mu.Unlock()
 
 		next, err := c.fetch(ctx)
+		callerCanceled := err != nil && ctx.Err() != nil
 		if err == nil {
 			// A partial refresh can omit a formerly known ID. Keep its last
 			// trusted limits for typed use only, within the same hard cap.
@@ -111,16 +112,28 @@ func (c *openRouterCatalog) load(ctx context.Context) (openRouterSnapshot, error
 		c.mu.Lock()
 		published := c.generation == flight.generation && c.pending == flight
 		if published {
-			c.err = err
-			if err == nil {
-				c.snapshot = next
-				c.refreshAt = now().Add(choicesTTL)
+			if callerCanceled {
+				// The caller's own cancellation is not an upstream failure.
+				// Release the flight without a failure TTL so live waiters
+				// can elect a fresh owner, and keep the last good snapshot.
+				c.pending = nil
 			} else {
-				c.refreshAt = now().Add(choicesFailTTL)
+				c.err = err
+				if err == nil {
+					c.snapshot = next
+					c.refreshAt = now().Add(choicesTTL)
+				} else {
+					c.refreshAt = now().Add(choicesFailTTL)
+				}
+				c.pending = nil
 			}
-			c.pending = nil
 		}
 		close(flight.done)
+		if callerCanceled {
+			snap := c.snapshot
+			c.mu.Unlock()
+			return snap, err
+		}
 		if published {
 			snap, snapErr := c.snapshot, c.err
 			c.mu.Unlock()
