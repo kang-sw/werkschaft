@@ -4100,22 +4100,15 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     const setup = createSkyBakeSetup(gl, { res: bank, compFor });
     let pixels2 = 0, lastLayer = -1, ms = 0;
     const air = source.makeSnap(0, source.params.quality, 0);
-    const matches2 = (target) => matchesAtmosphere(target, air.sunW[1], ...air.atmosphere);
-    function prepareAtmosphere() {
+    {
       const start = nowMs();
       withSkyBake(gl, bank, () => updateAtmosphere(gl, bank, air, bank !== res && ready));
       ms += nowMs() - start;
     }
-    prepareAtmosphere();
     yield "sky preview atmosphere";
     for (const unit of bank.units) {
       if (!unit) continue;
       checkBank(bank);
-      while (unit.index !== SHADOW_UNIT && !matches2(bank.air.view) && !matches2(bank.air.staged)) {
-        prepareAtmosphere();
-        yield "sky preview atmosphere";
-        checkBank(bank);
-      }
       const start = nowMs();
       pixels2 += withSkyBake(gl, bank, () => {
         setup.bindNoise();
