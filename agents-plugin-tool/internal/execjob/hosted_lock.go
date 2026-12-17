@@ -276,6 +276,13 @@ func (h *Hosted) syncLockJobs() {
 	h.lockTracked = next
 }
 
+// QueuedNormalExclusive reports launch advice eligibility. A queued display
+// default suffices here, while periodic notices require observed waiting.
+func (v HostedView) QueuedNormalExclusive() bool {
+	return v.LockDomain != "" && !v.Terminal() && v.LockState == "queued" && v.PayloadPID == 0 &&
+		v.LockExclusive && v.LockPriority != wslock.PriorityUser
+}
+
 func (h *Hosted) lockView(v HostedView) HostedView {
 	if v.LockDomain == "" {
 		return v
@@ -314,10 +321,21 @@ func (h *Hosted) lockView(v HostedView) HostedView {
 				v.LockState, v.QueuePosition = state, position
 			}
 		}
-		// A restored remote hold can precede its first worker wake. Durable
-		// admission proves it has left the queue, even if projection is absent.
-		if v.LockProfile != "" && v.LockMode == wslockremote.ModeHold && v.PayloadPID > 0 && v.LockState == "queued" {
+		// A restored local payload or remote hold can precede its first wake.
+		// Its durable PID proves admission even if projection is absent.
+		if v.PayloadPID > 0 && (v.LockProfile == "" || v.LockMode == wslockremote.ModeHold) && v.LockState == "queued" {
 			v.LockState, v.QueuePosition = "running", 0
+		}
+		// Only launches need a breakdown. Status already refreshed local
+		// lanes, and a newer wake may have admitted the job since then.
+		if (v.Outcome == OutcomeAsync || v.Outcome == OutcomeConverted) && v.QueuedNormalExclusive() {
+			if source, ok := h.opts.Locks.(LockQueueSource); ok {
+				queue := source.CachedLockQueue(v.LockProfile, v.LockLane, v.LockDomain)
+				if queue.State != "" {
+					v.LockState, v.QueuePosition = queue.State, queue.Position
+				}
+				v.LockQueue = queue.Counts
+			}
 		}
 	case v.State == HostedTimedOut:
 		v.LockState = "timed_out"
