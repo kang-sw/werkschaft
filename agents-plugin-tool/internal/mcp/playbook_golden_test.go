@@ -175,12 +175,24 @@ func assertExploreWorkerContract(t *testing.T, body string) {
 	assertContains(t, "explore worker", body,
 		"You are a read-only exploration worker",
 		"Stop immediately if the task requests a mutation",
-		"Use final output as the sole report",
-		"gaps there, and finish without waiting for a reply.",
+		"Do not edit files, commit, change tickets, mutate boards, or delegate work.",
+		"Sending your report to your direct parent is your only permitted write.",
+		"Complete the task in one turn without waiting for a reply.",
+		"When you have `mailbox.send` and a direct parent mailbox address",
+		"structured report to your parent with `mailbox.send` first.",
+		"end with a one-line final output giving your status and a",
+		"short gist without repeating the report.",
+		"Otherwise, use the full report as",
+		"your final output for automatic forwarding.",
+		"Format the report as concise English Markdown",
 		"checkout-relative `path:line`",
-		"`## Answer` and `## Evidence`", "`## Assumptions / Gaps`", "`## Omitted / Deferred`", "`## Follow-ups` only when you have something",
+		"`## Answer` and `## Evidence`", "`## Assumptions / Gaps`", "`## Omitted / Deferred`", "`## Follow-ups` only when",
 	)
-	assertLacks(t, "explore worker", body, "{{", "Continuity tip", "session_key:")
+	assertLacks(t, "explore worker", body,
+		"{{", "Continuity tip", "session_key:",
+		"Use final output as the sole report",
+		"mailbox writes",
+	)
 }
 
 // ---------------------------------------------------------------------------

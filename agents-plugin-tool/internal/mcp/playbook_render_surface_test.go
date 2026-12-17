@@ -827,7 +827,10 @@ func TestRenderShippedExploreForAgentSpawn(t *testing.T) {
 	}
 	rendered := string(body)
 	content := strings.TrimPrefix(rendered, wsagent.PlaybookMetaMarker("explore", "")+"\n")
-	if !strings.HasPrefix(strings.TrimPrefix(strings.TrimPrefix(content, wsagent.PlaybookNoMailboxMarker+"\n"), wsagent.PlaybookNoDelegatesMarker+"\n"), "# Explore Worker\n\nYou are ") {
+	if strings.Contains(rendered, wsagent.PlaybookNoMailboxMarker) {
+		t.Fatalf("rendered explore carries mailbox opt-out marker:\n%s", rendered)
+	}
+	if !strings.HasPrefix(content, wsagent.PlaybookNoDelegatesMarker+"\n# Explore Worker\n\nYou are ") {
 		t.Fatalf("rendered explore is not addressed to the spawned worker:\n%s", rendered)
 	}
 	assertExploreWorkerContract(t, rendered)
