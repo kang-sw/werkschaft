@@ -335,9 +335,10 @@
       if (!disposed) renderHeader();
     }
     // Stay in sync with the Capability Tier Matrix reload button (shared in-flight state).
+    let unsubscribeReload;
     if (window.WsSettingsCombobox && window.WsSettingsCombobox.onModelReload) {
       if (window.WsSettingsCombobox.modelReloadState() === "loading") S.modelReload = "loading";
-      window.WsSettingsCombobox.onModelReload(function (state) {
+      unsubscribeReload = window.WsSettingsCombobox.onModelReload(function (state) {
         if (disposed || S.modelReload === state) return;
         S.modelReload = state;
         renderHeader();
@@ -864,6 +865,7 @@
     function dispose() {
       if (disposed) return;
       disposed = true;
+      if (unsubscribeReload) unsubscribeReload();
       tip.dispose();
       window.removeEventListener("scroll", hideTip, true);
       window.removeEventListener("resize", hideTip);

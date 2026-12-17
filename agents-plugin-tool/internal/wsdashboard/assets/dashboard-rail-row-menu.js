@@ -378,7 +378,7 @@
     doc.addEventListener("contextmenu", function (e) {
       var t = e.target;
       if (!rp.P || (rp.kind !== "row" && rp.kind !== "repoHeader" && rp.kind !== "wtHeader") || !t || !t.closest) return;
-      if (rp.P.el.contains(t)) { e.preventDefault(); return; }
+      if (rp.P.el.contains(t) || window.WsModelPicker?.owns(rp.P.el, t)) { e.preventDefault(); return; }
       if (rp.kind !== "row") {
         var info = railHeaderInfo(t);
         if (!info || !railEl.contains(info.el) || info.kind !== rp.kind || info.path !== rp.ws) railPopClose(false);

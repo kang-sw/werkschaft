@@ -21,25 +21,6 @@ test('dashboard-harness-switch.js and the hero card contain zero hardcoded harne
   }
 });
 
-test('lmenuFuzzy matches in-order subsequences and lmenuFilter ranks label matches first', () => {
-  const { ctx } = makeEnv({ supChoices: SAMPLE_CHOICES });
-  assert.deepEqual(Array.from(ctx.lmenuFuzzy('claude-opus-4', 'cop').indices), [0, 7, 8]);
-  assert.equal(ctx.lmenuFuzzy('claude-opus-4', 'x'), null);
-  assert.equal(ctx.lmenuFuzzy('abc', 'cba'), null, 'order matters');
-  assert.equal(ctx.lmenuFuzzy('abc', '  ').indices.length, 0, 'blank query matches everything');
-  assert.ok(ctx.lmenuFuzzy('gpt-5', 'g5').score > ctx.lmenuFuzzy('xgxxxx5', 'g5').score, 'word starts score higher');
-  const items = [
-    { id: 'a', label: 'gpt-5-mini' },
-    { id: 'b', label: 'gpt-5' },
-    { id: 'c', label: 'other', sub: 'gpt 5 alias' },
-    { id: 'd', label: 'unrelated' }
-  ];
-  const out = ctx.lmenuFilter(items, 'gpt5');
-  assert.deepEqual(Array.from(out, e => e.item.id), ['b', 'a', 'c'],'shorter label first, sub-only match last, misses dropped');
-  assert.equal(out[2].indices.length, 0, 'sub-only match carries no label highlights');
-  assert.deepEqual(Array.from(ctx.lmenuFilter(items, ''), e => e.item.id),['a', 'b', 'c', 'd'], 'empty query keeps order');
-});
-
 test('hero on the current harness applies model/effort picks at once and offers no CTA', () => {
   const st = { id: 'lead-1', lead: true, can_control: true, backend: 'alpha', model: 'alpha-1', effort: 'low', status: 'idle' };
   const env = makeEnv({ state: st, supChoices: SAMPLE_CHOICES });
@@ -74,24 +55,24 @@ test('hero picker filters fuzzily with highlights and handles Enter, Escape, and
   assert.equal(h.pop.hidden, false);
   assert.equal(h.trig.getAttribute('aria-expanded'), 'true');
   assert.deepEqual(h.list.children.map(li => li.getAttribute('data-model-id')), ['', 'beta-pro', 'beta-fast']);
-  assert.ok(h.list.children[0].querySelector('.lmenu-model-chk'), 'the picked (default) option carries the check');
+  assert.equal(h.list.children[0].getAttribute('aria-selected'), 'true', 'the picked (default) option is selected');
+  assert.ok(h.list.children[0].querySelector('.ws-model-check'), 'the selected option carries the check');
   h.search.value = 'fast';
   h.search.fire('input');
   assert.deepEqual(h.list.children.map(li => li.getAttribute('data-model-id')), ['beta-fast']);
-  const hit = h.list.children[0].find(n => n.tag === 'mark');
-  assert.ok(hit && hit.cls === 'lmenu-hit', 'matched characters are marked');
-  assert.equal(hit.textContent, 'fast');
+  const hit = h.list.children[0].querySelector('mark');
+  assert.ok(hit, 'matched characters are marked');
+  assert.equal(hit.textContent, 'Fast');
   h.search.fire('keydown', { key: 'Enter' });
   assert.equal(h.pop.hidden, true, 'Enter picks and closes');
   assert.equal(env.getFocused(), h.trig, 'focus returns to the trigger');
   assert.equal(h.flow.title, 'alpha → beta · beta-fast');
 
-  h.search.value = 'zzz';
   h.trig.click();
   assert.equal(h.search.value, '', 'reopening clears the query');
   h.search.value = 'zzz';
   h.search.fire('input');
-  assert.ok(h.list.querySelector('.lmenu-model-empty'), 'no-match row');
+  assert.ok(h.list.querySelector('.ws-model-empty'), 'no-match row');
   h.search.fire('keydown', { key: 'Escape' });
   assert.equal(h.pop.hidden, true, 'Escape closes the list');
 
@@ -119,7 +100,8 @@ test('hero CTA row summarizes Cur → Target · model · effort and switches tit
   pickModel(h, 'beta-pro');
   pickEffort(h, 'high');
   assert.equal(h.flow.title, 'alpha → beta · beta-pro · high');
-  assert.equal(h.trig.querySelector('.lmenu-model-name').textContent, 'beta-pro');
+  assert.equal(h.trig.textContent, 'Beta Pro', 'button text is the plain primary label');
+  assert.match(h.trig.title, /beta-pro/, 'title keeps the full model details');
   // Clicking the current pill drops the target and its picks.
   pickTarget(h, 'alpha');
   assert.equal(h.hero.classList.contains('has-target'), false);

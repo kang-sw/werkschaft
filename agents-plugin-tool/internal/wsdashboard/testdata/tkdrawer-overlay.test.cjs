@@ -201,13 +201,18 @@ test('outside-click dismisses #tkdrawer via collapse() while excluding all track
   }
   const collapseCalls = [];
   const menuOutsideCalls = [];
+  nodes['harness-popover'] = makeEl('harness-popover');
+  const option = childOf(makeEl('', ['ws-model-pop']), '', ['ws-model-option']);
   const ctx = vm.createContext({
     console,
     $: id => nodes[id] || makeEl(id),
     document: {
       addEventListener(type, fn, capture) { docListeners.push({ type, fn, capture: !!capture }); }
     },
-    window: { addEventListener() {} },
+    window: {
+      addEventListener() {},
+      WsModelPicker: { owns: (owner, target) => owner === nodes['harness-popover'] && target === option }
+    },
     O: {},
     ui: { open: 's1', store: 's1', page: null, win: false, orged: null },
     qs: { open: false, S: {} },
@@ -259,6 +264,7 @@ test('outside-click dismisses #tkdrawer via collapse() while excluding all track
   const tkwin = makeEl('tkwin', ['tk', 'tk-iwin-back']);
   const excludedTargets = [
     ['#tkdrawer', tkdrawer],
+    ['portaled model option owned by the harness popover', option],
     ['#tkclip child', childOf(tkclip, '', ['irow'])],
     ['#tkhandles', tkhandles],
     ['.tk-handle inside #tkhandles', childOf(tkhandles, 'tkh-s1', ['tk-handle'])],

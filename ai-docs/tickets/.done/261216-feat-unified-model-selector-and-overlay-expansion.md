@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 6527fb2de8076fcc
 sage-review-design-reviewed: 6527fb2de8076fcc
+completed: 2026-12-17
 ---
 
 # Unified Model Selector Component and Right-Expanding Overlay
@@ -108,3 +109,14 @@ Verification boundary:
 
 - Frontend TypeScript build (`node frontend/build.mjs`), `npm run --prefix frontend verify`, `scripts/generate-package-assets.py`, `go test ./internal/frontendcontract` (via the configured build/test profile), and unit tests covering fuzzy matching (ID and display label), custom-ID input preservation, two-line row rendering, and right-expanding overlay placement / viewport clamping.
 - Targeted browser/Playwright verification covering long OpenRouter model IDs, display-name-only search, selected-row checkmark spacing, right-edge viewport shift, nested Escape and outside-click dismissal, and native `<dialog>` top-layer placement (including during dialog entrance animation).
+
+### Result (59ef2d1066) - 2026-12-17
+
+The shared TypeScript picker now serves the composer, tracker, session menu, tier matrix, bundle editor, concrete inspector, New Session, hire, onboarding and command override. Two-line rows show the display label and model identity, search matches both fields, and the overlay grows right from the trigger before shifting or wrapping at the viewport margins. The default minimum is 320 px and the bundle minimum is 380 px. The adapters retain their own catalogs, provider-qualified values, custom IDs, effort and permission controls. The refresh regression uses a mocked Settings POST followed by the composer's generation-guarded loader. The refresh UI remains with the companion ticket.
+
+- `pre_review: full` cleared the implementation range `b5577b7c98fd..59ef2d10663d`. Lead R1 (`a5ee5124-01-findings.md`) covered all 81 files through `dcbc6544a85b`. Lead R2 (`1e27a417-01-findings.md`) covered all 18 repair files with four independent reviewers and confirmed R1-01 resolved. No Critical or Important findings remain.
+- Repair `59ef2d10663de4bbb91381c82b0016f41c99cad9` handles local builds without the generated picker. New Session and Settings retain native text entry, hire and legacy rows, onboarding and command use native selects, and the harness card shows the held model read-only. Escape and outside clicks still dismiss unrelated menus.
+- The lead deferred two Minor fixture cleanups. R1-02 concerns reuse of the asset reader in `testdata/model-picker-fixture.cjs:6–25`. R1-03 concerns the duplicated selector matcher in `new-session-fixture.cjs:11–49`.
+- At the repair commit, the 90-bundle build, package asset parity, frontend contracts, JS and Go wait guards, Windows static guards and targeted dashboard asset checks passed. Frontend verification passed 6,844 tests with six skips. All 221 focused VM tests passed, including both missing-script regressions. There were zero compiler or test warnings and one existing esbuild size notice for `remote-chat.mjs`.
+- Eight Chromium checks passed after repair across the composer, tracker, hire, New Session, permissions, command override, Settings and tier routing. Earlier checks also covered the mounted companion, refreshed model submission, onboarding tier save and reset, and placement during dialog entrance. Light and dark screenshots stayed outside Git.
+- Separate baseline failures remain. Three unrelated label and catalog assertions in `frontend-settings.test.js` also failed on the starting commit. The full onboarding wizard reached Chapter 2 and waited for the whiteboard toggle removed in `7afe30160a`. Its fixture also logged HTTP 503 responses for locks and alerts. The isolated picker chapter passed with those two services stubbed. No live swap or backend race sweep was run.

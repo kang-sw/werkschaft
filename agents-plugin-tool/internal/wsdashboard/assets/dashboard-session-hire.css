@@ -101,6 +101,8 @@
 .d-hire-rows .sprc.off { display: none; }
 .d-hire-rows .sprc > label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--wb-muted-fg); white-space: nowrap; }
 .d-hire-rows .spsm { margin-left: auto; width: 220px; max-width: 65%; box-sizing: border-box; border: 0; border-radius: 7px; padding: 3px 6px; background: var(--wb-muted); color: inherit; font: inherit; font-size: 12px; }
+.d-hire-rows button.spsm, .rpop button.spsm { position: relative; padding-right: 22px; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+button.spsm::after { content: "▾"; position: absolute; right: 7px; color: var(--wb-muted-fg); }
 .d-hire-rows .spsm.mono { font-family: var(--wb-mono); }
 .d-hire-rows .spsm:disabled { opacity: .5; }
 .d-hire-rows .spsm:focus-visible { outline: 1.5px solid var(--wb-primary); }

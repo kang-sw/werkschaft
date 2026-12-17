@@ -2,6 +2,7 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {chromium}=require(process.env.WS_PLAYWRIGHT_MODULE);
 const {applyDefaultTimeouts}=require('../../wstestutil/js/testwait.cjs');
+const {popup,option,openModel,closedModel}=require('./model-picker-browser-helpers.cjs');
 const {assetBundle}=require('./composer-meter-fixture.cjs');
 const {readAssetSource}=require('./asset-source.cjs');
 const B=assetBundle(),A=n=>fs.readFileSync(path.join(__dirname,'../assets',n),'utf8');
@@ -38,6 +39,7 @@ const choices={harnesses:[
     'body{margin:0;background:var(--wb-bg);color:var(--wb-fg)}'+trackerCss+'#tkdrawer{position:fixed;bottom:12px;left:20px;width:320px;height:400px}#tkdrawer .tk-dr-clip{height:400px!important;visibility:visible!important}#tkdrawer .tk-dr-body{height:380px!important;min-height:380px!important;overflow:visible!important}.tk[hidden],dialog.tk:not([open]){display:none!important}.tk .supslot{height:100%}</style><body>'+B.sprite+
     '<header id="head" style="height:50px"><span id="slot"></span></header><main id="main"></main><button id="outside" style="position:fixed;left:12px;bottom:12px">Outside</button></body></html>');
    await page.evaluate(en=>{window.wsT=(k,...a)=>(en[k]||k).replace(/\{(\d+)\}/g,(_,i)=>a[i]);},B.en);
+   await page.addScriptTag({content:B.pickerJs});
    await page.addScriptTag({content:`
 var doc=document,inputMode="enter",seq=0,tkOrder=["store/a"];
 function $(id){return doc.getElementById(id);}
@@ -78,16 +80,25 @@ window.tkApi=WsTracker.mount(window.tkAdapter,{header:document.getElementById('h
    let box=await portal.boundingBox();assert(box.x>=7&&box.x+box.width<=353&&box.y>=7&&box.y+box.height<=633);
    await portal.screenshot({path:path.join(out,'tracker-'+theme+'.png')});
    await model.dispatchEvent('click');assert.equal(await portal.isVisible(),true,'second toolbar button owns the same shared portal');await drawerOpen('clicking the portaled harness popover opener keeps the drawer open');
-   await page.locator('.lmenu-model-trig').click();await drawerOpen('opening the portaled model dropdown keeps the drawer open');await page.locator('[data-model-id="no-think"]').click();await drawerOpen('selecting a portaled model keeps the drawer open');
+   const picker=portal.locator('.lmenu-model-trig');
+   const search=await openModel(page,picker);
+   await search.press('Escape');
+   await closedModel(page,picker);
+   await drawerOpen('nested Escape keeps the Tracker drawer open');
+   await openModel(page,picker);
+   await drawerOpen('opening the portaled model dropdown keeps the drawer open');
+   await popup(page).screenshot({path:path.join(out,'tracker-picker-'+theme+'.png')});
+   await option(page,'no-think').click();
+   await drawerOpen('selecting a portaled model keeps the drawer open');
    await page.waitForFunction(()=>__chat.conv.model==='no-think');
    assert.equal(await page.locator('.lmenu-knob').isVisible(),false);
-   await page.locator('.lmenu-model-trig').click();await page.locator('[data-model-id="one"]').click();await drawerOpen('selecting another portaled model keeps the drawer open');
+   await openModel(page,picker);await option(page,'one').click();await drawerOpen('selecting another portaled model keeps the drawer open');
    await page.waitForFunction(()=>__chat.conv.model==='one');
    await page.locator('[data-effort="low"]').click();await drawerOpen('clicking a portaled effort stop keeps the drawer open');await page.waitForFunction(()=>__chat.conv.effort==='low');
    assert.deepEqual(posts.map(p=>p.body),[{model:'no-think'},{model:'one'},{effort:'low'}]);
    await page.locator('[data-hs-target="beta"]').click();assert.equal(posts.length,3);
    assert.equal(await page.locator('.lmenu-hs-warning').isVisible(),true);
-   await page.locator('.lmenu-model-trig').click();await page.locator('[data-model-id="two"]').click();
+   await openModel(page,picker);await option(page,'two').click();
    await page.locator('[data-effort="high"]').click();await page.locator('[data-hs-submit]').click();
    await page.waitForFunction(()=>__chat.conv.id==='new');
    assert.deepEqual(posts[3],{path:'/support/stores/store%2Fa/select',body:{harness:'beta',model:'two',effort:'high'}});

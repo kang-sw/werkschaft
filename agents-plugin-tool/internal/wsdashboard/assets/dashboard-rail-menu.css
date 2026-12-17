@@ -190,7 +190,7 @@
 .lmenu-setup .lmenu-tooltip { position: fixed; z-index: 6; width: 236px; padding: 8px 10px; border-radius: 10px; background: var(--lm-tip-bg); color: var(--lm-tip-fg); font-size: 11.5px; font-weight: 500; line-height: 1.42; text-transform: none; letter-spacing: 0; white-space: normal; box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); pointer-events: none; }
 
 @media (prefers-reduced-motion: reduce) {
-  .lmenu-pop .rmi, .lmenu-life .spact, .lmenu-setup .lmenu-hs-pill, .lmenu-setup .lmenu-model-trig, .lmenu-setup .lmenu-model-chev,
-  .lmenu-setup .lmenu-model-opt, .lmenu-setup .lmenu-knob, .lmenu-setup .lmenu-kdot, .lmenu-setup .lmenu-kthumb, .lmenu-setup .lmenu-eff-stop,
+  .lmenu-pop .rmi, .lmenu-life .spact, .lmenu-setup .lmenu-hs-pill, .lmenu-setup .lmenu-model-trig,
+  .lmenu-setup .lmenu-knob, .lmenu-setup .lmenu-kdot, .lmenu-setup .lmenu-kthumb, .lmenu-setup .lmenu-eff-stop,
   .lmenu-setup .lmenu-hs-go, .lmenu-setup .lmenu-sel, .lmenu-setup .lmenu-ar, .lmenu-setup .lmenu-sw i, .lmenu-setup .lmenu-sw i::after, .lmenu-setup .lmenu-extchat-item, .lmenu-setup .lmenu-extchat-sw, .lmenu-setup .lmenu-extchat-sw::after, .lmenu-setup .lmenu-q { transition: none; }
 }

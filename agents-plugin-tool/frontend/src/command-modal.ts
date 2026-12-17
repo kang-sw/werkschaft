@@ -79,6 +79,7 @@ import {
   type SessionWindowLike,
   type WsInputInstance,
 } from "./lib/command-modal-host.ts";
+import type { ModelPicker } from "./lib/model-picker-types.ts";
 
 // The daemon half of the current quick, `@` or `:` query. A repeat of the same
 // key starts from the hits already on screen, so an incomplete or failed answer
@@ -116,6 +117,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
 
   let openState = false;
   let pickerOpen = false;
+  let modelPicker: ModelPicker | null = null;
   let digestPreviewOpen = false;
   let digestSending = false;
   let digestError = "";
@@ -302,24 +304,37 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
   function closePicker(): boolean {
     if (!pickerOpen) return false;
     pickerOpen = false;
+    const focused = doc.activeElement?.closest(".cq-hpick")
+      || (modelPicker && els && win.WsModelPicker?.owns(els.pickerHost, doc.activeElement));
+    modelPicker?.dispose();
+    modelPicker = null;
     if (els) els.pickerHost.hidden = true;
+    if (focused && openState) composer?.harnessBtn.focus();
     composer?.setPickerOpen(false);
     return true;
   }
 
-  function openPicker(): void {
+  function backPicker(): boolean {
+    return modelPicker?.close(true) || closePicker();
+  }
+
+  function openPicker(errorText?: string): void {
     if (!els || !miniState || miniState.unsupported) return;
+    const refocus = pickerOpen && doc.activeElement?.closest(".cq-hpick");
     pickerOpen = true;
     els.pickerHost.hidden = false;
     composer?.setPickerOpen(true);
-    renderHarnessPicker(els, {
+    modelPicker?.dispose();
+    modelPicker = renderHarnessPicker(els, {
       state: miniState,
+      errorText,
       tr,
       onSelect: (sel) => void applyHarnessSelection(sel),
       onClose: () => {
         closePicker();
       },
     });
+    if (refocus) composer?.harnessBtn.focus();
   }
 
   function syncComposerFromState(parsed = parseCommandInput(inputValue())): void {
@@ -417,7 +432,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
         miniRid,
         win,
         isActive: () => openState,
-        closePicker: () => closePicker(),
+        closePicker: backPicker,
         ...cbs,
       });
     } else if (miniBridge.getMiniRid() !== miniRid) {
@@ -520,17 +535,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
         return;
       }
       // 503 preserves prior server choice; surface structured error inside picker.
-      if (miniState) {
-        renderHarnessPicker(els, {
-          state: miniState,
-          tr,
-          errorText: res.unavailable?.message || res.error || tr("js.cq.error"),
-          onSelect: (nextSel) => void applyHarnessSelection(nextSel),
-          onClose: () => {
-            closePicker();
-          },
-        });
-      }
+      if (pickerOpen) openPicker(res.unavailable?.message || res.error || tr("js.cq.error"));
     } catch {
       // Ignore transport failures on harness selection; pending state clears below.
     } finally {
@@ -1361,7 +1366,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     const res = getMiniFrameBridge(win)?.handleCommandModalEscape({
       broker: getOverlayBroker(win),
       closePicker: () => {
-        if (closePicker()) return true;
+        if (backPicker()) return true;
         if (digestPreviewOpen) {
           closeDigestPreview();
           return true;
@@ -1544,6 +1549,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
       chatError = "";
       digestDraft = "";
       closePicker();
+      els?.pickerHost.replaceChildren();
       closeDigestPreview();
       clearDigestConfirmed();
       destroyMiniBridge();
@@ -1614,6 +1620,7 @@ export function installCommandModal(win: HostWindow = window as unknown as HostW
     closeDigestPreview();
     queryTracker.cancel();
     clearAsyncTimer();
+    els.pickerHost.replaceChildren();
     // A closed modal retains no result rows.
     resultObserver?.disconnect();
     resultView = null;

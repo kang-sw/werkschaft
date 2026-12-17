@@ -47,6 +47,28 @@ function pillsMarkup({ harness = 'claude', model, effort, isChild, canEdit }) {
     '</span><svg class="i li ' + (isChild ? 'lock' : 'chev') + '"><use href="#l-' + tail + '"/></svg></button>';
 }
 
+// Both isolated composer fixtures use the production catalog generation
+// guards, hero and adapter. Only the surrounding dashboard shell is omitted.
+function composerScripts(prelude) {
+  const asset = name => readAssetSource('wsdashboard', name);
+  const leads = asset('dashboard-leads.js');
+  const start = leads.indexOf('  var composerTrigger');
+  const end = leads.indexOf('  if (typeof onSessionReset', start);
+  if (start < 0 || end < 0) throw new Error('composer adapter missing');
+  return [
+    readAssetSource('wswhiteboard', 'layout-phase.js'),
+    'var mode="live", root=document.documentElement, doc=document, rp={};',
+    asset('dashboard-tracker-support.js'),
+    asset('dashboard-lead-permissions.js'),
+    asset('dashboard-harness-switch.js'),
+    asset('dashboard-lead-hero.js'),
+    asset('dashboard-harness-popover.js'),
+    asset('dashboard-lead-menu.js'),
+    prelude,
+    leads.slice(start, end),
+  ].join('\n');
+}
+
 function assetBundle() {
   const css = [
     readAssetSource('wswhiteboard', 'page.css'),
@@ -55,6 +77,7 @@ function assetBundle() {
   ].join('\n');
   return {
     css,
+    pickerJs: readAssetSource('wsdashboard', 'generated/model-picker-classic.mjs'),
     sprite: lucideSpriteHtml(),
     en: EN_TABLE,
     railJs: readAssetSource('wsdashboard', 'rail.js'),
@@ -63,4 +86,4 @@ function assetBundle() {
   };
 }
 
-module.exports = { assetBundle, meterMarkup, pillsMarkup, EN_TABLE };
+module.exports = { composerScripts, assetBundle, meterMarkup, pillsMarkup, EN_TABLE };

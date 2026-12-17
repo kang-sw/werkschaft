@@ -90,12 +90,33 @@ test('keyboard navigation, repeated context menu and touch use the same popover'
   h.fire(el,'pointerdown',{pointerType:'touch',isPrimary:true,pointerId:1});
   h.timers.pop()(); assert.equal(h.ctx.rmHeld,true); assert.equal(h.ctx.rp.P,p);
 });
+test('without the model picker Escape and outside clicks dismiss a real header menu',()=>{
+  const h=harness(), {ctx}=h, el=h.header('wsbar','/repo');
+  assert.equal(ctx.window.WsModelPicker,undefined);
+  ctx.doc.querySelector=()=>null;
+  ctx.permFullOpen=()=>false;
+  ctx.RAIL_WIDE=null;
+  const close=ctx.railPopClose, calls=[];
+  ctx.railPopClose=restore=>{ if(ctx.rp.P) calls.push(restore); close(); };
+  vm.runInContext(source.slice(source.indexOf('  if ((railEl || framed) && WsRail) {')),ctx);
+  h.fire(el);
+  assert.equal(ctx.window.fire('keydown',{key:'Escape',target:h.buttons()[0]}).defaultPrevented,true);
+  assert.equal(ctx.rp.P,null);
+  for(const event of ['click','contextmenu']) {
+    h.fire(el);
+    ctx.doc.fire(event,{target:h.buttons()[0]});
+    assert.ok(ctx.rp.P);
+    ctx.doc.fire(event,{target:ctx.doc.body});
+    assert.equal(ctx.rp.P,null);
+  }
+  assert.deepEqual(calls,[true,false,false]);
+});
 test('host helper and shared dismissal/placement retain transport and interaction contracts',()=>{
   const assets=path.join(__dirname,'../assets');
   assert.match(fs.readFileSync(path.join(assets,'dashboard.js'),'utf8'),/function browsePost\(route, body, done\) \{ post\("\/s\/host0\/" \+ route, body, done\); \}/);
   const post=fs.readFileSync(path.join(assets,'dashboard-composer-input.js'),'utf8');
   assert.match(post,/credentials: "same-origin"/); assert.match(post,/"Content-Type": "application\/json"/);
-  assert.match(source,/if \(e.key !== "Escape" \|\| !rp.P\) return/);
+  assert.match(source,/if \(e\.key !== "Escape" \|\| !rp\.P \|\| window\.WsModelPicker\?\.owns\(rp\.P\.el, e\.target\)\) return/);
   assert.match(source,/rp.P.el.contains\(t\)/);
   assert.match(source,/header \? b.getBoundingClientRect\(\)/);
   const tables=path.join(__dirname,'../../wsi18n/tables');

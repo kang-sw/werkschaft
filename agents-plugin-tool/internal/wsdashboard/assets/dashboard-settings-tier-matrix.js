@@ -21,6 +21,23 @@
     var button = ctx.button;
     var append = ctx.append;
     var buckets = ctx.buckets;
+    var rowControls = new Map();
+    var unsubscribeReload;
+    var generation = 0;
+
+    function disposeRow(group) {
+      var controls = rowControls.get(group);
+      if (!controls) return;
+      rowControls.delete(group);
+      controls.forEach(function (control) { control.dispose(); });
+    }
+
+    function dispose() {
+      generation++;
+      rowControls.forEach(function (_, group) { disposeRow(group); });
+      if (unsubscribeReload) unsubscribeReload();
+      unsubscribeReload = null;
+    }
 
     function tr() {
       return ctx.tr ? ctx.tr.apply(null, arguments) : window.wsT.apply(window, arguments);
@@ -152,6 +169,9 @@
       var value = (scope === "builtin" ? entry.default : rows.selected(entry) ?? entry.value) || {};
       var combos = {};
       var cb = window.WsSettingsCombobox;
+      function backend() {
+        return inputs[0].value.trim().toLowerCase() || entry.selectors.harness;
+      }
       var inputs = fields.map(function (field) {
         var input = rows.textInput(field === "model" ? cb.modelKey(value.model, value.provider) : value[field], entry.selectors.tier + " · " + tr(tierLabels[field]), !canEdit);
         if (unset) {
@@ -161,20 +181,21 @@
             input.classList.add("is-unset");
           } else if (field === "effort") input.placeholder = "—";
         }
-        var combo = cb.attach(input, {
+        return input;
+      });
+      fields.forEach(function (field, i) {
+        var input = inputs[i];
+        var combo = cb.attach(input, field === "model" ? { modelHarness: backend } : {
           getOptions: function () {
             if (field === "backend") return cb.backendOptions();
-            var backendVal = (inputs[0] ? inputs[0].value : value.backend) || entry.selectors.harness;
-            return field === "model"
-              ? cb.modelOptions(backendVal)
-              : cb.effortOptions(backendVal, inputs[1] ? inputs[1].value.trim() : value.model, value.provider, input.value);
+            return cb.effortOptions(backend(), inputs[1].value.trim(), value.provider, input.value);
           }
         });
         combos[field] = combo;
         row.append(el("td"));
         row.lastChild.append(combo.node);
-        return input;
       });
+      rowControls.set(group, Object.values(combos));
       inputs[0].addEventListener("input", function () {
         combos.model.refresh();
         combos.effort.refresh();
@@ -187,9 +208,8 @@
         modelCell.append(remedy);
         function syncProvider() {
           var focusedTierProvider = getFocusedTierProvider();
-          var backend = inputs[0].value.trim().toLowerCase() || "werk";
           var model = cb.modelSelection(inputs[1].value, value.provider);
-          var provider = backend === "werk" && model.model ? model.provider || "openrouter" : "";
+          var provider = backend() === "werk" && model.model ? model.provider || "openrouter" : "";
           remedy.dataset.accountTierProvider = provider;
           ctx.syncAccountRemedy(remedy);
           var highlighted = !!focusedTierProvider && (provider === focusedTierProvider ||
@@ -205,6 +225,7 @@
       var status = el("span", "hint");
       status.setAttribute("role", "status");
       var submit = rows.makeSubmit(entry, group, status, function (fresh) {
+        disposeRow(group);
         group.replaceWith(tierRow(fresh, spec, onMutated));
         if (onMutated) onMutated();
       });
@@ -234,9 +255,8 @@
       if (canEdit) {
         save = button("save-btn", tr("js.settings.save"), function () {
           var next = Object.fromEntries(fields.map(function (field, i) { return [field, inputs[i].value]; }));
-          var backend = next.backend.trim().toLowerCase() || entry.selectors.harness;
           var selection = cb.modelSelection(next.model, value.provider);
-          if (entry.selectors.harness !== "werk" || backend !== "werk") selection.provider = "";
+          if (entry.selectors.harness !== "werk" || backend() !== "werk") selection.provider = "";
           Object.assign(next, selection);
           submit("set", next).then(syncSecondary, syncSecondary);
         });
@@ -279,12 +299,8 @@
       btn.title = tr("js.settings.tier_routing.reload_models_hint");
       // A fresh render mirrors an in-flight refresh, otherwise starts idle.
       sync(cb.modelReloadState() === "loading" ? "loading" : "");
-      // The page builds this block before inserting it: only gone once it was
-      // attached and later detached (same latch as the combobox hooks).
-      var seen = false;
-      if (cb.onModelReload) cb.onModelReload(sync, function () {
-        if (btn.isConnected) seen = true;
-        return seen && !btn.isConnected;
+      if (cb.onModelReload) unsubscribeReload = cb.onModelReload(sync, function () {
+        return !btn.isConnected;
       });
       return btn;
     }
@@ -294,6 +310,7 @@
       var selection = getSelection();
       var rows = ctx.rows;
       var wrapper = el("div", "tier-section");
+      var rendered = generation;
       var currentEntries = function () { return rows.group(spec.key); };
       var choices = tierHarnessChoices(entries);
       var active = activeTierBucket(entries);
@@ -405,9 +422,14 @@
       }
 
       function syncTable() {
+        // Clearing legacy overrides can finish after the section changed.
+        if (rendered !== generation) return;
         var account = getAccount();
         if (account && active === "werk") account.ensureEndpoints();
-        Array.from(table.querySelectorAll("tbody")).forEach(function (tb) { tb.remove(); });
+        Array.from(table.querySelectorAll("tbody")).forEach(function (tb) {
+          disposeRow(tb);
+          tb.remove();
+        });
         var visible = currentEntries().filter(function (entry) {
           return entry.selectors.harness === active && ctx.matches(entry, spec);
         });
@@ -601,6 +623,7 @@
     return {
       isTierUnconfigured: isTierUnconfigured,
       renderTier: renderTier,
+      dispose: dispose,
       reloadModelsButton: reloadModelsButton,
       tierRoutingRow: tierRoutingRow,
       tierAliasesBanner: tierAliasesBanner

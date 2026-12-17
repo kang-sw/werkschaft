@@ -74,7 +74,7 @@ func TestCompanionConfigNotificationRequiresMachineCredential(t *testing.T) {
 	}
 }
 
-// Home and the shell keep scene/view labels and Step 3 launch bindings only.
+// Home and the shell share model picker labels as well as companion settings.
 func TestCompanionShellDropsSettingsStrings(t *testing.T) {
 	for _, lang := range wsi18n.Languages() {
 		script := string(wsi18n.ScriptExceptKeeping(lang.Code, []string{"js.settings."}, companionShellSettingsKeepPrefixes))
@@ -94,7 +94,7 @@ func TestCompanionShellDropsSettingsStrings(t *testing.T) {
 			if !strings.HasPrefix(id, "js.settings.") {
 				continue
 			}
-			keep := id == "js.settings.title" || strings.HasPrefix(id, "js.settings.key.dashboard.companion_window_mode.") || strings.HasPrefix(id, "js.settings.key.dashboard.companion_stage_scene.") || strings.HasPrefix(id, "js.settings.key.dashboard.companion_stage_scene_view.") || strings.HasPrefix(id, "js.settings.companion.agents.") || id == "js.settings.key.dashboard.companion_work_tier.label" || id == "js.settings.key.dashboard.companion_body_tier.label"
+			keep := id == "js.settings.title" || strings.HasPrefix(id, "js.settings.combo.") || strings.HasPrefix(id, "js.settings.key.dashboard.companion_window_mode.") || strings.HasPrefix(id, "js.settings.key.dashboard.companion_stage_scene.") || strings.HasPrefix(id, "js.settings.key.dashboard.companion_stage_scene_view.") || strings.HasPrefix(id, "js.settings.companion.agents.") || id == "js.settings.key.dashboard.companion_work_tier.label" || id == "js.settings.key.dashboard.companion_body_tier.label"
 			if strings.Contains(script, strconv.Quote(id)) != keep {
 				t.Errorf("%s: settings key %s kept = %v", lang.Code, id, !keep)
 			}

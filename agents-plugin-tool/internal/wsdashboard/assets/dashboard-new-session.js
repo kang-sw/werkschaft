@@ -143,39 +143,47 @@
     var modelTag = modLbl.appendChild(mk("span", "ns-tag", wsT("js.lead.ns.model.custom")));
     modelTag.hidden = true;
     var modelBox = modSec.appendChild(mk("div", "ns-cb"));
-    var modelCombo = nsCombo(modelBox, {
-      ariaLabel: wsT("js.sup.model"),
-      inputAttr: ["data-model-input", "1"],
-      items: function () {
-        var entries = leadModelEntries(P.harness, "", true);
-        var a = entries.map(function (m) {
-          var id = String(m.id), key = leadModelKey(id, m.provider);
-          var disp = m.display_name && m.display_name !== id ? m.display_name : "";
-          var prov = P.harness === "werk" && m.provider ? (m.provider === "openai" ? "OpenAI" : m.provider) : "";
-          return { val: key, label: key, sub: [disp, prov].filter(Boolean).join(" · ") };
-        });
-        if (P.harness !== "werk" && a.length) a.unshift({ val: "", label: wsT("js.sup.default"), manual: true });
-        return a;
+    var modelAnchor = modelBox.appendChild(mk("div", "ns-cb-in"));
+    var modelInput = modelAnchor.appendChild(mk("input"));
+    modelInput.type = "text";
+    modelInput.value = P.model;
+    modelInput.setAttribute("data-model-input", "1");
+    var modelToggle;
+    if (window.WsModelPicker) {
+      modelToggle = modelAnchor.appendChild(rpBtn("ns-cb-tg", "▾"));
+      modelToggle.tabIndex = -1;
+      modelToggle.setAttribute("aria-hidden", "true");
+    } else {
+      modelInput.setAttribute("aria-label", wsT("js.sup.model"));
+    }
+    var modelPicker = window.WsModelPicker?.attach(modelInput, {
+      label: wsT("js.sup.model"), tr: wsT, anchor: modelAnchor, toggle: modelToggle,
+      choices: function () {
+        var items = leadModelChoices(P.harness, "", true);
+        if (P.harness !== "werk" && items.length) items.unshift({ harness: P.harness, id: "", isDefault: true });
+        return items;
       },
-      current: function () { return P.model; },
-      pick: function (it) {
-        if (it.val !== P.model) { P.model = it.val; tierPick.manual(); }
+      onPick: function (value) {
+        if (value !== P.model) { P.model = value; tierPick.manual(); }
         edited();
-      },
-      free: function (text) {
-        var v = String(text || "").trim();
-        if (v !== P.model) { P.model = v; tierPick.manual(); }
-        if (!P.busy) setErr("");
-        drawModelAndEffort();
-        drawCta();
-        tierPick.draw();
-      },
-      onBlur: function () { edited(); }
+      }
+    });
+    modelInput.addEventListener("input", function () {
+      var value = modelInput.value.trim();
+      if (value !== P.model) { P.model = value; tierPick.manual(); }
+      if (!P.busy) setErr("");
+      drawModelAndEffort(true);
+      drawCta();
+      tierPick.draw();
+    });
+    modelInput.addEventListener("blur", function () {
+      modelInput.value = P.model;
+      edited();
     });
     var modelNote = modSec.appendChild(mk("p", "ns-note spdesc"));
     modelNote.id = rpId();
     modelNote.hidden = true;
-    modelCombo.input.setAttribute("aria-describedby", modelNote.id);
+    modelInput.setAttribute("aria-describedby", modelNote.id);
 
     var effSec = el.appendChild(mk("div", "ns-eff"));
     var effLbl = effSec.appendChild(mk("div", "ns-lbl"));
@@ -352,11 +360,15 @@
       var known = leadModels(P.harness, "", true);
       modelTag.hidden = !(P.model && known.indexOf(P.model) < 0);
     }
-    function drawModelAndEffort() {
+    function drawModelAndEffort(typing) {
       var h = supHarness(P.harness), efforts = leadEfforts(P.harness, P.model);
-      modelCombo.input.placeholder = wsT(P.harness === "werk" ? "js.lead.ns.model.required" : "js.lead.ns.model.placeholder");
-      modelCombo.setDisabled(modelOff());
-      modelCombo.sync(false);
+      modelInput.placeholder = wsT(P.harness === "werk" ? "js.lead.ns.model.required" : "js.lead.ns.model.placeholder");
+      var disabled = modelOff(), changed = modelInput.disabled !== disabled;
+      if (changed) modelInput.disabled = disabled;
+      modelAnchor.toggleAttribute("data-off", modelInput.disabled);
+      if (doc.activeElement !== modelInput && modelInput.value !== P.model) modelInput.value = P.model;
+      // The shared input handler already filtered the popup for this keystroke.
+      if (!typing || changed) modelPicker?.refresh();
       drawModelTag();
       var notice = h && h.model_notice || "";
       if (modelNote.textContent !== notice) modelNote.textContent = notice;
@@ -832,8 +844,8 @@
       else if (read && rpLive(P, gen) && P.loading) { P.recheckChoices = true; }
       if (read) leadChoices(arrived, arrived, live);
     };
-    P.back = function () { return tierPick.close() || modelCombo.close(); };
+    P.back = function () { return tierPick.close() || !!modelPicker?.close(true); };
     P.focus = function () { (hbtn[P.harness] && !hbtn[P.harness].disabled ? hbtn[P.harness] : xBtn).focus(); };
-    P.close = function () { tierPick.close(); modelCombo.close(); permFullDrop(); };
+    P.close = function () { tierPick.close(); modelPicker?.close(); permFullDrop(); };
     return P;
   }

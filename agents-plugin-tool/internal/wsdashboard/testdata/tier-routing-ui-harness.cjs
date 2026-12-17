@@ -4,6 +4,14 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { installModelPicker } = require('./model-picker-fixture.cjs');
+
+class FakeNode {
+  static [Symbol.hasInstance](obj) { return !!obj && typeof obj === 'object' && typeof obj.tagName === 'string' && typeof obj.contains === 'function'; }
+}
+class FakeInputElement {
+  static [Symbol.hasInstance](obj) { return FakeNode[Symbol.hasInstance](obj) && obj.tagName === 'INPUT'; }
+}
 
 const assetsDir = path.join(__dirname, '..', 'assets');
 const tablesDir = path.join(__dirname, '..', '..', 'wsi18n', 'tables');
@@ -85,9 +93,14 @@ function eventTarget(target) {
   const captures = {};
   target.addEventListener = function (type, fn, options) {
     const capture = options === true || !!(options && options.capture);
+    const signal = options && typeof options === 'object' ? options.signal : null;
+    if (signal && signal.aborted) return;
     const list = this.listeners[type] ||= [];
     const cap = captures[type] ||= new Set();
-    if (!list.includes(fn)) list.push(fn);
+    if (!list.includes(fn)) {
+      list.push(fn);
+      if (signal) signal.addEventListener('abort', () => this.removeEventListener(type, fn, options), { once: true });
+    }
     if (capture) cap.add(fn);
   };
   target.removeEventListener = function (type, fn, options) {
@@ -135,6 +148,7 @@ function eventTarget(target) {
 
 function makeFakeDoc() {
   let activeElement = null;
+  let doc;
   function makeNode(tag) {
     const setConnected = (node, connected) => {
       if (!node || typeof node !== 'object') return;
@@ -150,7 +164,7 @@ function makeFakeDoc() {
     };
     const add = (child, front = false) => {
       if (!child) return;
-      if (typeof child === 'string') child = {tagName:'#TEXT', textContent:child, children:[], parentNode:el};
+      if (typeof child === 'string') { const text = makeNode('#text'); text._text = child; child = text; }
       else if (child.parentNode) child.parentNode.children = child.parentNode.children.filter(c => c !== child);
       child.parentNode = el;
       setConnected(child, el.isConnected);
@@ -159,6 +173,7 @@ function makeFakeDoc() {
     };
     const el = {
       tagName: tag.toUpperCase(),
+      get ownerDocument() { return doc; },
       _className: '',
       _value: '',
       _text: '',
@@ -176,6 +191,8 @@ function makeFakeDoc() {
       checked: false,
       offsetWidth: 100,
       offsetHeight: 26,
+      clientWidth: 100,
+      clientHeight: 26,
       hidden: false,
       parentNode: null,
       isConnected: true,
@@ -196,8 +213,15 @@ function makeFakeDoc() {
       get options() {
         return el.tagName === 'SELECT' ? el.querySelectorAll('option') : [];
       },
+      get firstChild() { return el.children[0] || null; },
       get lastChild() { return el.children[el.children.length - 1] || null; },
+      get nextSibling() {
+        if (!el.parentNode) return null;
+        const i = el.parentNode.children.indexOf(el);
+        return i >= 0 ? el.parentNode.children[i + 1] || null : null;
+      },
       getBoundingClientRect: () => el._rect || ({ left: 0, right: 100, top: 0, bottom: 26, width: el.tagName === 'ASIDE' ? 360 : 100, height: el.tagName === 'ASIDE' ? 400 : 26 }),
+      getClientRects() { return [el.getBoundingClientRect()]; },
       scrollHeight: tag === 'aside' ? 400 : 26,
       remove() {
         if (el.parentNode) el.parentNode.children = el.parentNode.children.filter(c => c !== el);
@@ -307,7 +331,7 @@ function makeFakeDoc() {
     }
     return el;
   }
-  const doc = {
+  doc = {
     get activeElement() { return activeElement; },
     body: makeNode('body'),
     documentElement: makeNode('html'),
@@ -554,6 +578,8 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
   win.window = win;
   doc.parentNode = win;
   win.document = doc;
+  doc.documentElement.clientWidth = win.innerWidth;
+  doc.documentElement.clientHeight = win.innerHeight;
   // Opt-in: the shared badge module plus stored Global badge maps the fake
   // server keeps in sync (rename moves, value prunes, body.badges/tier_badges replace).
   let storedBadges = badges ? JSON.parse(JSON.stringify(badges)) : null;
@@ -698,6 +724,7 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
   };
   win.WsTierPins = require('../../../frontend/src/tier-pins.ts');
   vm.createContext(sandbox);
+  installModelPicker(sandbox, { classes: { Node: FakeNode, Element: FakeNode, HTMLInputElement: FakeInputElement } });
   for (const name of [
     'dashboard-settings-combobox.js',
     'dashboard-settings-tiers-model.js',

@@ -9,6 +9,7 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [login, shots, mode] = process.argv.slice(2);
 const shot = name => shots ? path.join(shots, name) : undefined;
 
+const openRouterID = 'openrouter/openai/gpt-6.2-' + 'reasoning-extended-'.repeat(12) + 'preview';
 const CHOICES = {
   harnesses: [
     {
@@ -41,7 +42,8 @@ const CHOICES = {
         { id: 'anthropic/claude-sonnet-4-5', thinking: true },
         { id: 'anthropic/claude-opus-4-6', thinking: true },
         { id: 'openai/gpt-5.4', thinking: true },
-        { id: 'google/gemini-2.5-flash', thinking: false }
+        { id: 'google/gemini-2.5-flash', thinking: false },
+        { id: openRouterID, display_name: 'OpenAI: Polaris', thinking: true }
       ],
       efforts: ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
     },
@@ -79,7 +81,14 @@ const CHOICES = {
       await route.fulfill({ json: { ...CHOICES, pickers }, headers: { 'Cache-Control': 'no-store' } });
     });
 
-    // The modal's index backdrop loads tracker stores; this fixture has no tracker backend.
+    // The modal backdrop polls these services even in the Settings-only fixture.
+    await page.route('**/api/alerts/history', route => route.fulfill({ json: {
+      rev: 0, entries: [], total_unread: 0, alarm_unread: 0, armed: []
+    } }));
+    await page.route('**/api/locks?history=0', route => route.fulfill({ json: {
+      rev: 0, can_fence: false, hosts: [], active: [], queued: [], history: [],
+      summary: { active: 0, remote_active: 0, queued: 0, has_suspect: false, has_fencing: false }
+    } }));
     await page.route('**/tracker/stores', route => route.fulfill({json: {rev: 1, stores: []}}));
     await page.goto(login);
     await page.waitForURL(url => url.pathname === '/settings' && !url.searchParams.has('login'));
@@ -229,61 +238,99 @@ const CHOICES = {
     // Clicking chevron shows full unfiltered list even if a model is already filled
     const modelBtn = mediumRow.locator('.scb-btn').nth(1);
     await modelBtn.click();
-    const popup = frame().locator('.scb-pop');
-    await popup.waitFor({ state: 'visible' });
+    const popup = frame().locator('.ws-model-pop[data-ready]');
+    const options = popup.locator('.ws-model-list[role=listbox] .ws-model-option[role=option]');
+    const modelIDs = async () => {
+      await options.first().waitFor();
+      return options.evaluateAll(rows => rows.map(row => row.dataset.modelId));
+    };
+    const assertClosed = async input => {
+      assert.equal(await frame().locator('.ws-model-pop').count(), 0);
+      assert.equal(await input.getAttribute('aria-expanded'), 'false');
+      assert.equal(await input.getAttribute('aria-activedescendant'), null);
+      assert.equal(await input.evaluate(el => document.activeElement === el), true);
+    };
+    await options.first().waitFor();
     assert.equal(choicesRequests, 1, 'fetched /support/choices lazily on first open');
     assert.equal(await modelInp.getAttribute('aria-expanded'), 'true');
     const initialBackend = (await backendInp.inputValue()).trim().toLowerCase();
     const initialHarness = CHOICES.harnesses.find(h => h.harness === initialBackend);
     assert.ok(initialHarness, 'expected initial backend in CHOICES: ' + initialBackend);
-    const optCount = await popup.locator('.scb-opt').count();
-    assert.equal(optCount, initialHarness.models.length);
-
-    // Ensure popup is not clipped by .tier-scroll or .sgroup
-    const clipCheck = await frame().locator('body').evaluate(() => {
-      const pop = document.querySelector('.scb-pop').getBoundingClientRect();
-      const tbl = document.querySelector('.tier-scroll').getBoundingClientRect();
-      return { popTop: pop.top, popBottom: pop.bottom, popWidth: pop.width, tblBottom: tbl.bottom, inBody: document.querySelector('.scb-pop').parentElement === document.body };
-    });
-    assert.equal(clipCheck.inBody, true);
-    assert(clipCheck.popWidth >= 176);
-
+    assert.deepEqual(await modelIDs(), initialHarness.models.map(m => m.id));
+    assert.equal(await modelInp.getAttribute('aria-controls'), await popup.getByRole('listbox').getAttribute('id'));
+    assert.equal(await popup.evaluate(el => el.parentElement === document.body && el.getBoundingClientRect().width >= 320), true);
     await checkNoOverflow();
     if (shots) await page.screenshot({ path: shot('tier-matrix-model-open-dark.png') });
 
     // Switch backend to claude & verify live filtering
     await backendInp.fill('claude');
     await modelInp.fill('son');
-    const filteredIds = await popup.locator('.scb-opt .scb-opt-id').allTextContents();
+    const filteredIds = await modelIDs();
     assert.deepEqual(filteredIds, ['sonnet', 'claude-sonnet-4-6']);
     if (shots) await page.screenshot({ path: shot('tier-matrix-filter-custom-dark.png') });
 
     // Custom unlisted text stays and enables Save
+    await modelInp.evaluate(el => el.addEventListener('change', () => { el.dataset.committed = el.value; }, { once: true }));
     await modelInp.fill('custom-unlisted-model');
-    assert.equal(await popup.count(), 0, 'unmatched custom text hides popup cleanly');
+    await popup.locator('.ws-model-empty[role=status]').waitFor();
+    await modelInp.press('Enter');
+    await assertClosed(modelInp);
+    assert.equal(await modelInp.getAttribute('data-committed'), 'custom-unlisted-model');
+    assert.equal(await modelInp.inputValue(), 'custom-unlisted-model');
     assert.equal(await mediumRow.locator('.save-btn').isDisabled(), false, 'Save button enabled');
 
     // Dynamic backend switch: changing backend to pi immediately updates model & effort choices
     await backendInp.fill('pi');
     await modelBtn.click();
     await popup.waitFor({ state: 'visible' });
-    const piModels = await popup.locator('.scb-opt .scb-opt-id').allTextContents();
-    assert.deepEqual(piModels, CHOICES.harnesses[2].models.map(m => m.id));
-    assert(await popup.locator('.scb-opt-tag').first().textContent() === 'thinking');
+    assert.deepEqual(await modelIDs(), CHOICES.harnesses[2].models.map(m => m.id));
+    assert.equal(await options.first().locator('.ws-model-badge').textContent(), 'thinking');
 
-    // Keyboard ArrowDown + Enter selects raw id only (no 'thinking' tag)
+    // A display-name-only match still exposes and commits the complete ID.
+    await modelInp.fill('polaris');
+    assert.deepEqual(await modelIDs(), [openRouterID]);
+    assert.equal(await options.locator('.ws-model-primary').textContent(), 'OpenAI: Polaris');
+    assert.equal(await options.locator('.ws-model-secondary').textContent(), openRouterID);
+    assert.ok((await options.getAttribute('title')).includes(openRouterID));
     await modelInp.press('ArrowDown');
-    assert.ok(await modelInp.getAttribute('aria-activedescendant'));
+    await modelInp.press('Enter');
+    await assertClosed(modelInp);
+    assert.equal(await modelInp.inputValue(), openRouterID);
+    await modelBtn.click();
+    const selected = popup.locator('[role=option][aria-selected=true]');
+    await selected.locator('.ws-model-check').waitFor();
+    assert.equal(await selected.getAttribute('data-model-id'), openRouterID);
+    const layout = await selected.evaluate(el => {
+      const pop = el.closest('.ws-model-pop').getBoundingClientRect();
+      const heading = el.querySelector('.ws-model-heading').getBoundingClientRect();
+      const check = el.querySelector('.ws-model-check').getBoundingClientRect();
+      const id = el.querySelector('.ws-model-secondary');
+      return {
+        atCap: Math.abs(pop.left - 12) <= 1 && Math.abs(pop.right - document.documentElement.clientWidth + 12) <= 1,
+        wrapped: id.clientHeight > parseFloat(getComputedStyle(id).lineHeight) && id.scrollWidth <= id.clientWidth + 1,
+        separate: heading.right < check.left && check.right <= pop.right
+      };
+    });
+    assert.deepEqual(layout, { atCap: true, wrapped: true, separate: true });
+    await checkNoOverflow();
+    if (shots) await page.screenshot({ path: shot('tier-matrix-long-selected.png') });
+    await modelInp.press('Home');
+    assert.equal(await modelInp.getAttribute('aria-activedescendant'), await options.first().getAttribute('id'));
+    await modelInp.press('End');
+    assert.equal(await modelInp.getAttribute('aria-activedescendant'), await selected.getAttribute('id'));
+    await modelInp.press('ArrowDown');
+    assert.equal(await modelInp.getAttribute('aria-activedescendant'), await options.first().getAttribute('id'));
     await modelInp.press('Enter');
     assert.equal(await modelInp.inputValue(), 'anthropic/claude-sonnet-4-5');
-    assert.equal(await popup.count(), 0);
+    await assertClosed(modelInp);
 
-    // Effort combobox reflects Pi efforts
+    // Effort remains a generic combobox.
+    const effortPopup = frame().locator('.scb-pop');
     await mediumRow.locator('.scb-btn').nth(2).click();
-    await popup.waitFor({ state: 'visible' });
-    assert.deepEqual(await popup.locator('.scb-opt .scb-opt-id').allTextContents(), ['', ...CHOICES.harnesses[2].efforts]);
+    await effortPopup.waitFor();
+    assert.deepEqual(await effortPopup.locator('.scb-opt .scb-opt-id').allTextContents(), ['', ...CHOICES.harnesses[2].efforts]);
     await effortInp.press('Escape');
-    assert.equal(await popup.count(), 0);
+    assert.equal(await effortPopup.count(), 0);
     assert.equal(choicesRequests, 1, 'zero repeated /support/choices requests across interactions');
 
     // The slot rule refuses another harness's backend: save under the bucket's own
@@ -329,7 +376,10 @@ const CHOICES = {
     await endpointRow.getByRole('button', { name: 'Choose local models in Werk tiers' }).click();
     await werkInputs.nth(0).fill('werk');
     await werkRow.locator('.scb-btn').nth(1).click();
-    await popup.getByText('local/desk new-model', { exact: true }).waitFor();
+    const refreshed = popup.locator('[role=option][data-value="local/desk new-model"]');
+    await refreshed.waitFor();
+    assert.equal(await refreshed.locator('.ws-model-primary').textContent(), 'new-model');
+    assert.equal(await refreshed.locator('.ws-model-secondary').textContent(), 'local/desk');
     assert.equal(choicesRequests, 2, 'model picker fetched new choices after endpoint save');
     await werkInputs.nth(1).press('Escape');
     await frame().locator('[data-bucket-key="agents.tier"][data-settings-bucket="' + activeBucket + '"]').click();
@@ -343,17 +393,17 @@ const CHOICES = {
     await assertBundleControls(legacyRow, CHOICES.harnesses[0]);
     const bundleModelInp = legacyRow.locator('.tr-bundle-model');
     await legacyRow.locator('.scb-btn').click();
-    const dlgPopup = frame().locator('.scb-pop');
+    const dlgPopup = modal.locator('.ws-model-pop[data-ready]');
     await dlgPopup.waitFor({ state: 'visible' });
 
     const topLayer = await frame().locator('body').evaluate(() => {
       const dlg = document.querySelector('dialog.bm-dialog[open]');
-      const pop = document.querySelector('.scb-pop');
+      const pop = document.querySelector('.ws-model-pop');
       const dlgRect = dlg.getBoundingClientRect();
       const popRect = pop.getBoundingClientRect();
       const inpRect = dlg.querySelector('.tr-bundle-model').getBoundingClientRect();
       return {
-        mountedInDialog: pop.parentElement === dlg,
+        mountedInDialog: pop.parentElement === dlg && dlg.matches(':modal') && pop.matches(':popover-open'),
         position: getComputedStyle(pop).position,
         alignedWithInput: Math.abs(popRect.left - inpRect.left) <= 2,
         visibleAboveDialogBounds: popRect.width > 0 && popRect.height > 0 && dlgRect.width > 0
@@ -368,11 +418,12 @@ const CHOICES = {
 
     // Escape closes ONLY the popup, keeping the bundle dialog open.
     await bundleModelInp.press('Escape');
-    assert.equal(await dlgPopup.count(), 0);
+    await assertClosed(bundleModelInp);
     assert.equal(await modal.isVisible(), true, 'Escape closed only dropdown, bundle dialog stays open');
     await bundleModelInp.fill('clson46');
-    assert.deepEqual(await dlgPopup.locator('.scb-opt-id').allTextContents(), ['claude-sonnet-4-6']);
-    await dlgPopup.locator('.scb-opt').click();
+    assert.deepEqual(await modelIDs(), ['claude-sonnet-4-6']);
+    await options.click();
+    await assertClosed(bundleModelInp);
     const routingPreview = page.waitForResponse(r => new URL(r.url()).pathname === '/api/config/tier-routing/preview' && r.request().method() === 'POST');
     await modal.locator('.bm-apply-btn').click();
     assert.equal((await routingPreview).status(), 200);
@@ -412,11 +463,12 @@ const CHOICES = {
     await largeEffort.selectOption('xhigh');
     await large.locator('.scb-btn').click();
     await dlgPopup.waitFor({ state: 'visible' });
-    assert.deepEqual(await dlgPopup.locator('.scb-opt .scb-opt-id').allTextContents(), CHOICES.harnesses[1].models.map(m => m.id));
+    assert.deepEqual(await modelIDs(), CHOICES.harnesses[1].models.map(m => m.id));
     const largeModel = large.locator('.tr-bundle-model');
     await largeModel.fill('53cx');
-    assert.deepEqual(await dlgPopup.locator('.scb-opt .scb-opt-id').allTextContents(), ['gpt-5.3-codex']);
-    await dlgPopup.locator('.scb-opt').click();
+    assert.deepEqual(await modelIDs(), ['gpt-5.3-codex']);
+    await options.click();
+    await assertClosed(largeModel);
     assert.equal(await largeModel.inputValue(), 'gpt-5.3-codex');
 
     await modal.locator('.bm-mode-seg button').first().click();
@@ -430,14 +482,14 @@ const CHOICES = {
     await setTheme('light');
     const lightMedium = frame().locator('tbody.tier-entry[data-settings-tier=medium]');
     await lightMedium.locator('.scb-btn').nth(1).click();
-    await frame().locator('.scb-pop').waitFor({ state: 'visible' });
+    await options.first().waitFor();
     await checkNoOverflow();
     if (shots) await page.screenshot({ path: shot('tier-matrix-model-open-light.png') });
     await lightMedium.locator('input.scb-inp').nth(1).press('Escape');
 
     await openBundle();
     await legacyRow.locator('.scb-btn').click();
-    await frame().locator('.scb-pop').waitFor({ state: 'visible' });
+    await options.first().waitFor();
     if (shots) await page.screenshot({ path: shot('bundle-modal-model-open-light.png') });
     await closeBundle();
 
@@ -449,12 +501,13 @@ const CHOICES = {
     assert.equal(await roRow.locator('input.scb-inp').nth(1).isDisabled(), true);
     assert.equal(await roRow.locator('.scb-btn').nth(1).isDisabled(), true);
     await roRow.locator('.scb-btn').nth(1).click({ force: true });
-    assert.equal(await frame().locator('.scb-pop').count(), 0);
+    assert.equal(await frame().locator('.ws-model-pop').count(), 0);
 
     // 4. Ultrawide and responsive .stage max-width cap, centering, and combobox popup alignment
     await context.addCookies([{ name: 'ws_dashboard_theme', value: 'dark', url: base }]);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(base + '/settings');
+    await frame().locator('[data-settings-section=workflow]').click();
     await frame().locator('[data-config-key="workflow.lang"]').waitFor();
     await assertStageGeometry(frame().locator('body'), 1440, 900, 'shell 1440x900 workflow');
     if (shots) await page.screenshot({ path: shot('settings-1440-dark.png') });
@@ -465,6 +518,7 @@ const CHOICES = {
 
     await context.addCookies([{ name: 'ws_dashboard_theme', value: 'light', url: base }]);
     await page.goto(base + '/settings');
+    await frame().locator('[data-settings-section=workflow]').click();
     await frame().locator('[data-config-key="workflow.lang"]').waitFor();
     await assertStageGeometry(frame().locator('body'), 2560, 1080, 'shell 2560x1080 workflow light');
     if (shots) await page.screenshot({ path: shot('settings-2560-general-light.png') });
@@ -516,11 +570,11 @@ const CHOICES = {
     await page.setViewportSize({ width: 2560, height: 1080 });
     const uwMedium = frame().locator('tbody.tier-entry[data-settings-tier=medium]');
     await uwMedium.locator('.scb-btn').nth(1).click();
-    await frame().locator('.scb-pop').waitFor({ state: 'visible' });
+    await options.first().waitFor();
     const uwPopAlign = await frame().locator('body').evaluate(() => {
       const stage = document.querySelector('[data-settings-view]').getBoundingClientRect();
       const inp = document.querySelectorAll('tbody.tier-entry[data-settings-tier=medium] .scb')[1].getBoundingClientRect();
-      const pop = document.querySelector('.scb-pop').getBoundingClientRect();
+      const pop = document.querySelector('.ws-model-pop').getBoundingClientRect();
       return {
         leftDelta: Math.abs(pop.left - inp.left),
         withinViewport: pop.right <= window.innerWidth && pop.left >= 0,
