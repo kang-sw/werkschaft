@@ -636,6 +636,9 @@ type conv struct {
 	durableRetried      string
 	inboxClaimsAcked    bool
 	checkedOrphanClaims bool
+	// The loop retries these moves only after the associated record flush.
+	pendingSteerClaims []string
+	pendingSteerLive   []wslive.Event
 	// steerLive holds deferred ring events for confirmed steers (keyed by
 	// steeredReport.Seq) until the harness confirms acceptance, avoiding
 	// premature or duplicate chat bubbles when a steer is rejected and requeued.

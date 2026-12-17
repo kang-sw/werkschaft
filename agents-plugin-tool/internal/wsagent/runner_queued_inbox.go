@@ -150,6 +150,7 @@ func queuedFromRecords(recs []wsinbox.Record, from uint64, lead, keepClaims bool
 			}
 			queue = append(queue, QueuedInput{
 				Text:            text,
+				Operator:        lead && rec.Entry.Operator,
 				inboxIDs:        []string{rec.ID()},
 				After:           from,
 				Exec:            exec,

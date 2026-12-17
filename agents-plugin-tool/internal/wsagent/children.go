@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsgit"
-	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -509,59 +508,101 @@ func (c *conv) steerWorker() {
 	if c.hasPublishedSteerAfter(0) {
 		return
 	}
-	// Only entries marked Steer (user-promoted steers, daemon system and exec
-	// notices) are drained mid-turn; ordinary sends wait for the turn end.
-	// Serialize the drain and its coverage against Send, as kick does for
-	// prompts.
-	c.mu.Lock()
-	recs, err := wsinbox.DrainSteer(c.inbox)
-	if len(recs) > c.held && c.sends > c.turnMark {
-		// Another writer added entries after the last snapshot. Refresh
-		// only when subtraction cannot account for what the drain took.
-		held, readErr := wsinbox.Held(c.inbox)
-		if readErr == nil {
-			c.syncHeldSnapshotLocked(held)
-		} else {
-			err = readErr
-		}
-	} else {
-		c.consumeHeldRecordsLocked(recs)
-	}
-	candidate, covered := c.steerPrefixLocked(len(recs), err == nil)
-	c.mu.Unlock()
+	recs, candidate, covered := c.claimSteerInputs(nil)
 	c.inboxMutated(len(recs))
 	c.cutoverInstructionLeft(recs)
+	names := steerClaimNames(recs)
 	parts := recordParts(recs)
 	if len(parts) == 0 {
+		c.finishSteerClaims(names, true)
 		return
 	}
+	from := c.drained
 	c.steerDrainMark = candidate
 	c.drained = max(c.drained, covered)
-	var workerInstructionParts []string
-	if !c.rec.Lead {
-		for _, p := range parts {
-			if !p.Exec && !p.SystemNotice {
-				if t := strings.TrimSpace(p.Text); t != "" {
-					workerInstructionParts = append(workerInstructionParts, t)
-				}
-			}
+	var instructions []string
+	for _, p := range parts {
+		if !p.Exec && !p.SystemNotice {
+			instructions = append(instructions, p.Text)
 		}
 	}
-	workerInstruction := strings.Join(workerInstructionParts, "\n\n")
-	// A holder needs its drain before submission. Plain stdin has no
-	// receipt, so checkpoint the successful write with the drain instead.
-	save := func(rec *Record) {
+	text := partsText(parts)
+	genuine := steeredGenuine(recs)
+	s := steeredReport{Text: text, Mark: covered, InboxClaims: names}
+	if confirmed {
+		c.steerSeq++
+		s.Seq = c.steerSeq
+		// Workers publish on submission and recover to Reports. Only
+		// the unanswered journal needs the original queued payload.
+		c.steered = append(c.steered, s)
+	}
+	var batch []unansweredInput
+	if genuine {
+		batch = []unansweredInput{inboxCandidate(newReportID(), s.Seq, queuedFromRecords(recs, from, false, true))}
+	}
+	saveDrain := func(rec *Record) {
 		rec.TurnMark = c.turnMark
 		rec.saveSteerDrain(c.drained, candidate)
-		recordWorkerInstruction(rec, workerInstruction)
+		recordWorkerInstruction(rec, strings.Join(instructions, "\n\n"))
 	}
-	if confirmed {
-		c.update(save)
+	var err error
+	if confirmed || genuine {
+		err = c.update(func(rec *Record) {
+			if confirmed {
+				c.applySteeredRecord(rec)
+				saveDrain(rec)
+			}
+			rec.stageUnanswered(batch)
+		})
 	}
-	c.takeSteerLiveWith(partsText(parts), covered, liveEvents(parts), steeredGenuine(recs))
+	if err == nil {
+		// A checkout release or a changed transport can cross the drain.
+		current, ack := controlsFor(c.proc).steerTransport(false)
+		if current == nil || ack != confirmed {
+			err = fmt.Errorf("steer transport changed during input claim")
+		} else {
+			err = c.submitNativeSteer(current, text)
+		}
+	}
+	if err != nil {
+		if confirmed {
+			c.steered = c.steered[:len(c.steered)-1]
+			c.steerSeq--
+		}
+		c.parkedReports = 0
+		saved := c.update(func(rec *Record) {
+			if confirmed {
+				c.applySteeredRecord(rec)
+			} else {
+				saveDrain(rec)
+			}
+			if genuine {
+				rec.settleUnanswered(len(rec.UnansweredInputs.Entries)-1, 1, 0)
+			}
+			rec.Reports = append(rec.Reports, splitReportTexts(text)...)
+		})
+		c.finishSteerClaims(names, saved == nil)
+		fmt.Fprintf(c.r.opts.Log, "agent %s: steer a message: %v\n", c.rec.ReplyID, err)
+		c.kick()
+		c.changed(false)
+		return
+	}
+	if genuine {
+		c.noteGenuineSteer()
+	}
 	if !confirmed {
-		c.update(save)
+		c.turnMark = max(c.turnMark, covered)
+		err = c.update(func(rec *Record) {
+			saveDrain(rec)
+			if genuine {
+				rec.settleUnanswered(len(rec.UnansweredInputs.Entries)-1, 1, 1)
+			}
+		})
+		c.finishSteerReceipt(names, liveEvents(parts), err == nil, false)
+		return
 	}
+	c.applyLive(liveEvents(parts))
+	c.changed(false)
 }
 
 // takeReport takes a report or notice into the conversation: steered into
@@ -588,7 +629,7 @@ func (c *conv) takeSteerLiveWith(text string, mark uint64, live []wslive.Event, 
 			!c.turnAlarmCheckOnly && (genuine || !c.compactInternalTurn) {
 			queued := false
 			c.admitInput(func() {
-				queued = c.queueDurableSteer(p, durableSteer{Text: text, Mark: mark}, nil, 0, live)
+				queued = c.queueDurableSteer(p, durableSteer{Text: text, Mark: mark}, nil, nil, 0, live)
 			})
 			if queued {
 				if genuine {
@@ -657,6 +698,14 @@ func (c *conv) takeSteerLiveWith(text string, mark uint64, live []wslive.Event, 
 // once every one is answered (unsteer). It runs in the loop.
 func (c *conv) steerAnswered(ans SteerAnswer) {
 	c.steerAnswers++
+	if ans.Refusal == "" && ans.Text == "" && !c.rec.Lead {
+		// FIFO RPC success accepts a worker steer for a possible cut.
+		// Only UserTaken retires the ordinary queue and advances coverage.
+		// handle persists this with the answer cursor in the same event.
+		c.mu.Lock()
+		c.rec.acceptNativeInput(c.steerAnswers)
+		c.mu.Unlock()
+	}
 	if ans.Refusal != "" {
 		idx := -1
 		if ans.Text != "" {
@@ -719,47 +768,40 @@ func (c *conv) steerTakenIdentity(text string, id steerIdentity, quiet bool) {
 			matched = id.matches(s.Text)
 		}
 		if matched {
-			c.submittedRemoteMail(s.Mail)
-			mark := consumeSteerMark(s.Mark, i, func(j int) *uint64 { return &c.steered[j].Mark })
-			c.steered = slices.Delete(c.steered, i, i+1)
-			live := c.steerLive[s.Seq]
-			delete(c.steerLive, s.Seq)
-			var ids []string
-			if c.rec.BoardSidecarEnabled {
-				ids, _ = boardUserInputs(s.Queued)
-			}
-			c.passive.acceptSteer(s.passive)
-			c.recordSteerReceipt(s, mark, ids)
-			if s.AmbientID != "" {
-				c.compactionAmbientSteerAccepted(s.AmbientID)
-			}
-			if len(s.InboxClaims) > 0 {
-				if err := wsinbox.AcknowledgeClaims(c.inbox, s.InboxClaims); err != nil {
-					fmt.Fprintf(c.r.opts.Log, "agent %s: acknowledge steered claims: %v\n", c.rec.ReplyID, err)
-				} else {
-					c.inboxMutated(len(s.InboxClaims))
-				}
-			}
-			// A confirmed lead steer deferred its user/wake bubble until
-			// acceptance; because saveSteered above already removed s from
-			// Record.Steered, publishing here runs once even when acceptance
-			// arrives during replay (quiet == true) without duplicating on a
-			// later replay.
-			if len(live) == 0 {
-				live = c.liveFromSteered(s)
-			}
-			if len(live) > 0 {
-				c.applyLive(live)
-			}
-			if len(live) > 0 || len(s.InboxClaims) > 0 {
-				c.changed(quiet)
-			}
-			// Resume an idle kick or the successor's deferred steer.
-			if !c.replaying && !quiet && c.rec.Parent != nil && (!c.turn && len(c.steered) == 0 || c.turn && s.origin != nil) {
-				c.signalInbox()
-			}
+			c.steerTakenAt(i, quiet)
 			return
 		}
+	}
+}
+
+// steerTakenAt also settles an acknowledged worker RPC at an owned cut.
+// The caller matches Seq before removing the ordinary queue copy, since
+// several distinct accepted steers can carry exactly the same text.
+func (c *conv) steerTakenAt(i int, quiet bool) {
+	s := c.steered[i]
+	c.submittedRemoteMail(s.Mail)
+	mark := consumeSteerMark(s.Mark, i, func(j int) *uint64 { return &c.steered[j].Mark })
+	c.steered = slices.Delete(c.steered, i, i+1)
+	live := c.steerLive[s.Seq]
+	delete(c.steerLive, s.Seq)
+	var ids []string
+	if c.rec.BoardSidecarEnabled {
+		ids, _ = boardUserInputs(s.Queued)
+	}
+	c.passive.acceptSteer(s.passive)
+	saved := c.recordSteerReceipt(s, mark, ids)
+	if s.AmbientID != "" {
+		c.compactionAmbientSteerAccepted(s.AmbientID)
+	}
+	// Recovered leads have no in-memory events. Publish only once
+	// the receipt has removed the matching steer from disk.
+	if len(live) == 0 {
+		live = c.liveFromSteered(s)
+	}
+	c.finishSteerReceipt(s.InboxClaims, live, saved, quiet)
+	// Resume an idle kick or the successor's deferred steer.
+	if !c.replaying && !quiet && c.rec.Parent != nil && (!c.turn && len(c.steered) == 0 || c.turn && s.origin != nil) {
+		c.signalInbox()
 	}
 }
 
@@ -834,7 +876,7 @@ func (c *conv) requeueSteerEntries(entries []steeredReport) {
 	}
 	var queued []QueuedInput
 	var mail []string
-	var reports []string
+	var reports, claims []string
 	for _, s := range entries {
 		switch {
 		case len(s.Queued) > 0:
@@ -848,12 +890,19 @@ func (c *conv) requeueSteerEntries(entries []steeredReport) {
 			}
 		default:
 			reports = append(reports, splitReportTexts(s.requeued())...)
+			claims = append(claims, s.InboxClaims...)
 		}
 	}
 	if len(reports) > 0 {
 		c.parkedReports = 0
 	}
-	c.update(func(rec *Record) {
+	err := c.update(func(rec *Record) {
+		if len(c.steered) == 0 {
+			rec.discardCandidates()
+		} else {
+			// A single refusal leaves the other receipts in flight.
+			rec.settleUnanswered(rec.UnansweredInputs.nativeCandidate(entries[0].Seq), 1, 0)
+		}
 		c.applySteeredRecord(rec)
 		if len(queued) > 0 {
 			rec.Queued = append(rec.Queued, queued...)
@@ -865,6 +914,7 @@ func (c *conv) requeueSteerEntries(entries []steeredReport) {
 			rec.Reports = append(rec.Reports, reports...)
 		}
 	})
+	c.finishSteerClaims(claims, err == nil)
 }
 
 func (c *conv) applySteeredRecord(rec *Record) {
@@ -888,7 +938,7 @@ func (c *conv) applySteeredRecord(rec *Record) {
 }
 
 func (c *conv) committedClaims() []string {
-	var out []string
+	out := slices.Clone(c.pendingSteerClaims)
 	for _, q := range c.rec.Queued {
 		out = append(out, q.InboxClaims...)
 	}
@@ -903,20 +953,9 @@ func (c *conv) needsSteeredRecord() bool {
 }
 
 func (c *conv) saveSteered() {
-	c.saveSteeredWithInputs(nil)
-}
-
-// Retire a confirmed claim and checkpoint its accepted IDs together.
-func (c *conv) saveSteeredWithInputs(ids []string) {
-	if !c.needsSteeredRecord() && len(ids) == 0 {
-		return
+	if c.needsSteeredRecord() {
+		c.update(c.applySteeredRecord)
 	}
-	c.update(func(rec *Record) {
-		c.applySteeredRecord(rec)
-		if delivered := c.stageBoardSteer(rec, ids); len(delivered) > 0 && !c.replaying {
-			c.setBoardDeliveriesLocked(delivered)
-		}
-	})
 }
 
 // descendsFrom reports whether a record with parent p is a descendant edge of
