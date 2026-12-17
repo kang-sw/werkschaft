@@ -26,6 +26,11 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 }
 
 func (c *conv) startLeadOnSlot(rec Record, def Profile, attach bool, admitted slotAdmission) error {
+	if !attach {
+		if err := c.r.checkStoredHarness(rec.Backend); err != nil {
+			return err
+		}
+	}
 	slotDir, err := c.r.launchSlotConfigDir(rec, attach, admitted)
 	if err != nil {
 		return err

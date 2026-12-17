@@ -52,6 +52,9 @@ func (c *conv) setPromptBoundary(rec *Record, startedAt int64, reportable bool) 
 // survives the last release check (admitInput); otherwise nothing runs and
 // the error is an inputReleasedError, which is no send failure.
 func (c *conv) sendStandalonePrompt(reportable bool, send func() error) error {
+	if err := c.r.checkStoredHarness(c.record().Backend); err != nil {
+		return err
+	}
 	// The prompt is a keep-awake member while its send is in flight. A
 	// successful send's caller opens the turn (beginTurn, or compactCommand
 	// for a native compaction) before the loop step ends, so membership
@@ -112,6 +115,9 @@ func (c *conv) startProcessOnce() error {
 func (c *conv) startProcessAttempt(start *pendingRestartAdmission) error {
 	if c.degenerationFenced {
 		return errors.New("degeneration disposal unconfirmed")
+	}
+	if err := c.r.checkStoredHarness(c.rec.Backend); err != nil {
+		return err
 	}
 	// A non-durable start after BeginShutdown would only be cancelled: the
 	// input it serves resumes on the next daemon. Durable admission stays
@@ -207,6 +213,9 @@ func (c *conv) startProcessAttempt(start *pendingRestartAdmission) error {
 }
 
 func (c *conv) startOnSlot(rec Record, def Profile, admitted slotAdmission) error {
+	if err := c.r.checkStoredHarness(rec.Backend); err != nil {
+		return err
+	}
 	if rec.Lead {
 		return c.startLeadOnSlot(rec, def, false, admitted)
 	}
@@ -238,6 +247,11 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 }
 
 func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted slotAdmission) error {
+	if !attach {
+		if err := c.r.checkStoredHarness(rec.Backend); err != nil {
+			return err
+		}
+	}
 	slotDir, err := c.r.launchSlotConfigDir(rec, attach, admitted)
 	if err != nil {
 		return err

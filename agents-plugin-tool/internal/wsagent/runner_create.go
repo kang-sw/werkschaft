@@ -139,6 +139,7 @@ func (r *Runner) CreateLead(backend, root string, opts LeadOptions) (State, erro
 }
 
 func (r *Runner) prepareLeadOptions(backend string, opts LeadOptions) (string, LeadOptions, error) {
+	backend = wsconfig.DirectTierHarness(strings.TrimSpace(backend))
 	label, err := wsdashboard.NewSessionLabel(opts.Label)
 	if err != nil {
 		return "", opts, badRequest("%s", err)
@@ -164,6 +165,9 @@ func (r *Runner) prepareLeadOptions(backend string, opts LeadOptions) (string, L
 	profile := LeadProfileFor(strings.TrimSpace(backend), r.opts.Backends)
 	if profile == "" {
 		return "", opts, categorized(ErrInvalidProfile, badRequest("harness must be one of %s; got %q", strings.Join(r.leadHarnesses(), ", "), backend))
+	}
+	if err := r.checkExplicitHarness(backend); err != nil {
+		return "", opts, err
 	}
 	if opts.Model != "" && !modelPattern.MatchString(opts.Model) {
 		return "", opts, categorized(ErrInvalidProfile, badRequest("model %q must match %s", opts.Model, modelPattern.String()))
@@ -250,6 +254,9 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	defer unlockBound()
 	rp, err := r.resolve(profile, root)
 	if err != nil {
+		return State{}, err
+	}
+	if err := r.checkStoredHarness(rp.Definition.Backend); err != nil {
 		return State{}, err
 	}
 	if rp.Definition.Lead != (lead != nil) {

@@ -104,6 +104,10 @@ func (r *Runner) DeliverCron(id string, mark wsinbox.Cron, prompt string) (accep
 		c.mu.Unlock()
 		return false, nil
 	}
+	if err := r.checkStoredHarness(c.rec.Backend); err != nil {
+		c.mu.Unlock()
+		return false, err
+	}
 	if _, _, err := wsinbox.Send(c.inbox, wsinbox.Entry{Parts: []string{prompt}, Steer: true, Cron: &mark}, r.opts.Now()); err != nil {
 		c.mu.Unlock()
 		return false, err

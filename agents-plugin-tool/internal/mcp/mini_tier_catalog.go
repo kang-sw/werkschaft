@@ -2,17 +2,20 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 	"sync"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsconfig"
 )
 
 type miniTierEntry struct {
-	tier wsagent.MiniResolvedTier
-	why  string
+	tier     wsagent.MiniResolvedTier
+	why      string
+	disabled bool
 }
 
 type miniTierSnapshot struct {
@@ -43,8 +46,16 @@ func (c *MiniTierCatalog) Refresh(key, lead string) {
 		registrations = sources[0]
 	}
 	snapshot := miniTierSnapshot{lead: lead, tiers: map[string]miniTierEntry{}}
+	policy := wsconfig.LoadHarnessPolicy(c.server.sessionConfigOptions(key))
 	var available []string
 	for h := range registrations {
+		entry := miniTierEntry{}
+		if err := policy.Check(wsagent.TierRuntimeHarness(h)); err != nil {
+			entry.disabled = errors.Is(err, wsconfig.ErrDisabledHarness)
+			entry.why = err.Error()
+			snapshot.tiers[h] = entry
+			continue
+		}
 		why := "harness availability is not configured"
 		if c.available != nil {
 			why = c.available(h)
@@ -52,7 +63,7 @@ func (c *MiniTierCatalog) Refresh(key, lead string) {
 		if why == "" {
 			available = append(available, h)
 		}
-		entry := miniTierEntry{why: why}
+		entry.why = why
 		if why == "" {
 			resolved, err := c.server.resolveAgentTier(h+".small", h, key, lead)
 			switch {
@@ -95,6 +106,8 @@ func (c *MiniTierCatalog) Resolve(ctx context.Context, explicit, lead, key strin
 		why = "mini-assistant tier catalog needs refresh for this lead"
 	} else if !found {
 		why = "requested harness is not registered"
+	} else if entry.disabled {
+		return wsagent.MiniResolvedTier{}, &wsagent.MiniUnavailableError{Code: "disabled_harness", Harness: h, Message: why, Cause: fmt.Errorf("%w: harness %q is disabled in Account settings", wsconfig.ErrDisabledHarness, h)}
 	}
 	if why != "" {
 		return wsagent.MiniResolvedTier{}, &wsagent.MiniUnavailableError{Code: "mini_harness_unavailable", Harness: h, Message: why}

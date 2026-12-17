@@ -82,6 +82,9 @@ func (r *Runner) TakeOver(id string) (State, error) {
 	if err := retiredByMoveRegistrationError(row); err != nil {
 		return State{}, err
 	}
+	if err := r.checkStoredHarness(row.Harness); err != nil {
+		return State{}, err
+	}
 	if row.Harness == BackendPi {
 		return State{}, errPiRetired
 	}
@@ -98,6 +101,9 @@ func (r *Runner) TakeOver(id string) (State, error) {
 	backend := ls.Harness
 	if backend == "" {
 		backend = row.Harness
+	}
+	if err := r.checkStoredHarness(backend); err != nil {
+		return State{}, err
 	}
 	if backend == BackendPi {
 		return State{}, errPiRetired
@@ -127,6 +133,9 @@ func (r *Runner) TakeOver(id string) (State, error) {
 	}
 	rp, err := r.resolve(profile, ls.Root)
 	if err != nil {
+		return State{}, err
+	}
+	if err := r.checkStoredHarness(rp.Definition.Backend); err != nil {
 		return State{}, err
 	}
 	// The adopted session binds to its worktree like a created one: hold

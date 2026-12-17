@@ -331,6 +331,10 @@ func (c *conv) startRouterTurn() {
 	if s.prompt == "" || c.turn || c.closed || s.revoked.Load() || c.degenerationTeardownActive() {
 		return
 	}
+	if err := c.r.checkStoredHarness(c.record().Backend); err != nil {
+		c.setStatus(func() { c.lastErr = err.Error() })
+		return
+	}
 	prompt := s.prompt
 	s.prompt = ""
 	c.mu.Lock()

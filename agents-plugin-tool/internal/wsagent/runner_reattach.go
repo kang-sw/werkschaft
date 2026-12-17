@@ -225,6 +225,8 @@ func (c *conv) reattach() {
 // process while no daemon ran. Until one of the two is known the
 // conversation submits nothing (replaying).
 func (c *conv) checkReattach() {
+	// A disabled harness may still be observed and its history retained, but no
+	// new turn is submitted while the holder's replay settles.
 	// Before the first scan an unlisted holder may be one not attached yet;
 	// holdersScanned asks again after it.
 	if c.replaying && c.proc == nil && c.rejoinErr != "" && c.r.holderScanDone(c.rec.HolderID) {
@@ -600,8 +602,11 @@ func (c *conv) replayDone(lost bool) {
 	c.checkAction(false)
 	c.live.writeSnapshot()
 	c.r.notify(c.rec.ReplyID, c.rec.Root)
-	// A message steered during the rejoin goes to the turn that still runs.
-	c.steer()
+	// A message steered during the rejoin goes to the turn that still runs,
+	// unless the harness is disabled: that message remains for a later wake.
+	if c.r.checkStoredHarness(c.record().Backend) == nil {
+		c.steer()
+	}
 	// A spawned child the replay shows finished and idle (one the last
 	// daemon did not put to sleep, as after a crash, or whose turn ended
 	// while no daemon ran) sleeps now, holder and child ended, rather than

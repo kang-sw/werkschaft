@@ -89,6 +89,9 @@ func (r *Runner) deliveryAdmission(c *conv) (string, *admissionRefusal, error) {
 		checkout = c.releasedLocked()
 	}
 	c.mu.Unlock()
+	if err := r.checkStoredHarness(rec.Backend); err != nil {
+		return checkout, dead, err
+	}
 	dead = r.deadBindingRefusal(rec, checkout)
 	switch {
 	case checkout != "":
