@@ -14,6 +14,7 @@ import { gunzipSync } from "node:zlib";
 import { waitUntil } from "../../internal/wstestutil/js/testwait.mjs";
 import resolveCommand from "./resolve-command.cjs";
 import { verifyModels } from "./verify-models.mjs";
+import { verifyDegeneration } from "./verify-degeneration.mjs";
 
 // Run the Windows search algorithm against a case-insensitive file fixture
 // on every build machine. No process state changes or host PATH probes.
@@ -144,6 +145,7 @@ function serveModel(slots, req, res, { context, model }) {
   const body = JSON.stringify(context);
   assert.ok(!body.includes("AMBIENT_CONTEXT"));
   assert.ok(!body.includes(slot.other.tag), "Sibling content in provider request");
+  if (slot.serveDegeneration) return slot.serveDegeneration(req, res, context);
   const last = context.messages.at(-1);
   if (last.role === "toolResult") {
     if (context.messages.some(m => m.role === "user" && m.content[0].text.startsWith("dedicated-"))) {
@@ -941,6 +943,7 @@ async function verify(binary, electron) {
     console.log("PASS WASM loading, opening UI response, malformed provider headers");
     await verifyModels({ dir, slots, listen, start, openLine, secrets });
     await shared();
+    await verifyDegeneration({ slots, start, answer });
     await dedicated();
     await proxies();
     await subprocesses();
