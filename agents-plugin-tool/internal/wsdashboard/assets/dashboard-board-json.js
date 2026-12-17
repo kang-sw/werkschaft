@@ -80,9 +80,12 @@
         var pending = host.querySelector(".doc-frame-next");
         return pending ? [pending] : [];
       },
-      onConflictDismissed: function (_, __, result) {
+      onConflictDismissed: function (topicName, _, result) {
         if (controller !== boardJsonCtrl) return;
         boardJsonCount(result);
+        if (result.inserted && result.inserted.length) {
+          boardJsonBindInserted(anchorNode("t:" + topicName), result.inserted);
+        }
         // Dismissal patches synchronously, before the scheduler can count it.
         if (result.mutations) boardJsonReconcileDirty = true;
         boardJsonRetry();
@@ -184,6 +187,67 @@
     boardJsonInput = input;
     return input;
   }
+  var BOARD_JSON_BIND_SEL = '.card.policy[data-id], .ckrow[data-id], .arow[data-id], .srow[data-id], button.pfmention, button[data-bpc-trigger], .bpc-pill-slot[data-bpc-key], button[data-tbar-ask], label.ack > input, .wb-treply[data-treply-topic], a[href^="#item-"], a[href^="#check-"], a[href^="#p"], pre > code, .wb-history, .entry-panel, .wb-entry, .tdoc, .doc-body:not(.framed), .pdg-chip';
+  function boardJsonHistoryChanged(before, after) {
+    if (!before || !after) return false;
+    var prev = before.entries_order || [], next = after.entries_order || [];
+    if (prev.length !== next.length) return true;
+    for (var i = 0; i < prev.length; i++) if (prev[i] !== next[i]) return true;
+    return false;
+  }
+  function boardJsonItemsChanged(before, after) {
+    if (!before || !after) return !!(before || after);
+    var po = before.items_order || [], no = after.items_order || [];
+    if (po.length !== no.length) return true;
+    var i;
+    for (i = 0; i < po.length; i++) {
+      var id = po[i];
+      if (id !== no[i]) return true;
+      var a = before.items && before.items[id], b = after.items && after.items[id];
+      if (!a || !b || a.node !== b.node || a.class !== b.class || a.status !== b.status || !!a.held !== !!b.held || a.entry !== b.entry) return true;
+    }
+    var ps = before.settled_items || [], ns = after.settled_items || [];
+    if (ps.length !== ns.length) return true;
+    for (i = 0; i < ps.length; i++) {
+      var sa = ps[i], sb = ns[i];
+      if (!sa || !sb || sa.id !== sb.id || sa.node !== sb.node || sa.class !== sb.class || sa.status !== sb.status) return true;
+    }
+    return false;
+  }
+  function boardJsonNeedsBind(el) {
+    if (!el || el.nodeType !== 1) return false;
+    return !!((el.matches && el.matches(BOARD_JSON_BIND_SEL)) || (el.querySelector && el.querySelector(BOARD_JSON_BIND_SEL)));
+  }
+  function boardJsonBindInserted(section, inserted) {
+    if (!inserted || !inserted.length) return;
+    var targets = new Set(), replyBound = false;
+    for (var i = 0; i < inserted.length; i++) {
+      var n = inserted[i];
+      if (!n || n.nodeType !== 1 || !n.isConnected || !boardJsonNeedsBind(n)) continue;
+      if (n.matches && n.matches(".wb-treply[data-treply-topic]")) {
+        if (!replyBound && window.WsTopicReply) {
+          replyBound = true;
+          window.WsTopicReply.bind(n.parentElement || section || doc);
+        }
+        if (!n.querySelector || !n.querySelector(BOARD_JSON_BIND_SEL)) continue;
+        targets.add(n);
+        continue;
+      }
+      var p = n.parentElement;
+      var safeParent = p && p !== section && (!section || section.contains(p)) &&
+        !p.classList.contains("wb-history") && !p.classList.contains("history-live") &&
+        (!p.querySelector || !p.querySelector(".wb-history"));
+      targets.add(safeParent ? p : n);
+    }
+    if (!targets.size) return;
+    var list = Array.from(targets);
+    list.forEach(function (target) {
+      for (var j = 0; j < list.length; j++) {
+        if (list[j] !== target && list[j].contains && list[j].contains(target)) return;
+      }
+      vpBindSec(target);
+    });
+  }
   function boardJsonCount(result) {
     boardJsonStats[result.status === "patched" ? "patched" : result.status === "deferred" ? "deferred" : "fallback"]++;
     boardJsonStats.inserted += result.inserted.length;
@@ -244,7 +308,8 @@
     if (boardJsonSlow) { boardJsonStats.slow++; return null; }
     return function () {
       var previous = boardRendered, latest = boardLatest, unpatched = Object.create(null);
-      var mutations = 0, shellChanged = boardJsonAppliedShell !== input.shellHTML;
+      var mutations = 0, insertedTotal = 0, shellChanged = boardJsonAppliedShell !== input.shellHTML;
+      var anyHistoryChanged = false, anyItemsChanged = false;
       boardOffered = !boardLatest || boardLatest.hash !== hash ? { hash: hash, previous: boardLatest ? boardLatest.html : previous, input: input } : null;
       boardLatest = { hash: hash, html: input };
       boardImmediate = Object.create(null);
@@ -266,7 +331,8 @@
         if (boardJsonFramePending[name]) boardJsonStats.slowReasons.framePending++;
         if (boardJsonAdopt(section)) { boardJsonStats.adopted++; boardSeen["t:" + name] = input.hashes[name]; return; }
         var before = boardJsonCtrl.applied(name), after = boardJsonCtrl.topic(name);
-        var history = window.wbHistory && before && after && before.entries_order.join("\n") !== after.entries_order.join("\n") ? window.wbHistory.capture(section) : null;
+        var historyChanged = boardJsonHistoryChanged(before, after);
+        var history = window.wbHistory && historyChanged ? window.wbHistory.capture(section) : null;
         // The history lifecycle owns loaded pages and system-run boundaries.
         // Preserve its canonical replay when membership crosses either one,
         // unless an editor, popup or note draft owns the topic: a legacy swap
@@ -278,10 +344,19 @@
         var result = boardJsonCtrl.patchTopic(section, name);
         boardJsonCount(result);
         mutations += result.mutations;
-        if (result.mutations) vpBindSec(section);
+        insertedTotal += result.inserted.length;
         if (result.status === "fallback") {
           boardJsonStats.slowReasons[section.querySelector(".wb-history") ? "history" : "projection"]++;
           unpatched[name] = true; fallback = true; return;
+        }
+        var appliedAfter = boardJsonCtrl.applied(name);
+        if (historyChanged) anyHistoryChanged = true;
+        if (boardJsonItemsChanged(before, appliedAfter || after)) anyItemsChanged = true;
+        if (historyChanged && (result.mutations || result.inserted.length)) {
+          vpBindSec(section);
+        } else {
+          if (result.inserted.length) boardJsonBindInserted(section, result.inserted);
+          if (result.mutations && window.wbAgo) window.wbAgo(section);
         }
         boardSeen["t:" + name] = section.getAttribute("data-th");
         if (result.status === "deferred") {
@@ -319,17 +394,27 @@
       }
       boardJsonAppliedShell = input.shellHTML;
       if (el.getAttribute("data-h") !== hash) el.setAttribute("data-h", hash);
+      var framePending = Object.keys(boardJsonFramePending).length > 0;
+      var reconcileDirty = boardJsonReconcileDirty;
       // Keep staging and CSR lifecycle bookkeeping even when canonical bytes
       // produced no DOM changes. Global reconciliation would only dirty style.
-      if (mutations || boardJsonReconcileDirty || shellChanged || Object.keys(boardJsonFramePending).length) {
+      if (insertedTotal || reconcileDirty || shellChanged || framePending) {
         indexFrames();
-        if (window.wbForm) window.wbForm();
+      }
+      if (mutations || reconcileDirty || shellChanged || framePending) {
+        if (window.wbForm && (shellChanged || reconcileDirty || anyItemsChanged)) window.wbForm();
         bindCapsuleNotes(); applySent(true); syncChips();
         if (typeof syncWbUpdateItems === "function") syncWbUpdateItems();
         boardJsonReconcileDirty = false;
       }
       boardJsonFramePending = Object.create(null);
-      boardRecordPending(); boardPendingBadge(); boardHoldIndicators(); boardApplied();
+      boardRecordPending();
+      var pill = window.wbPill, pendingCount = boardPendingNames().length;
+      if (shellChanged || reconcileDirty || anyHistoryChanged || anyItemsChanged || insertedTotal ||
+          pendingCount || !pill || pill.pending !== pendingCount || pill.home !== boardHome || pill.apply !== boardApplyPending) {
+        boardPendingBadge();
+      }
+      boardHoldIndicators(); boardApplied();
     };
   }
   function boardJsonApplied(input) {
