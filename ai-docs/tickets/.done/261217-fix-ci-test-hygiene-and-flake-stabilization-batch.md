@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 934401507f9022ca
 sage-review-completeness-reviewed: 934401507f9022ca
+completed: 2026-12-17
 ---
 
 # CI Go Test Hygiene and Flake Stabilization Batch
@@ -136,6 +137,15 @@ Run after Phase 1. Reuse its wait, cleanup and baseline checks, then verify both
       - Verify: `cd agents-plugin-tool && go test ./cmd/ws-mcp -run '^(TestComposerExecRunsTheLinesAsTheLeadsOwnExecShell|TestComposerExecutableEnvironment)$' -count=20 -race`.
     - **`#12` — `agents-plugin-tool/internal/wscomputeruse/` tests hitting `resolve.go:87-93` 5s default probe timeout.** Tests create `NewManager()` without setting the test-only `probeTimeout` and then reach `Resolve` via `m.Run` (`manager.go:198`), `m.Status` (`manager.go:296`), or direct `Resolve`. The checksum-failure fixture is not a probe-timeout hit: it clears PATH before `m.Status` (`agents-plugin-tool/internal/wscomputeruse/install_test.go#L149-L166`), has no published cached binary, and returns from candidate lookup before probing (`agents-plugin-tool/internal/wscomputeruse/resolve.go#L49-L63`). Probe candidates include `manager_test.go` `m.Run`/`runAsync` tests at lines 16, 61, 79, 112, 129, 165, 197, 233, 323, 341, 364, 451; existing good patterns set `m.probeTimeout = time.Until(wstestutil.Deadline(t, 0))` at `install_test.go:189` and `manager_test.go:261`. Fix: use a shared test helper to set `m.probeTimeout = time.Until(wstestutil.WaitDeadline(t))` before starting work in each manager that reaches the version-probe branch of `Resolve`, including all three managers in `manager_test.go:456,487,512`. Preserve the real subprocess and the independent queue and request deadline assertions. Leave the production 5s default in `resolve.go:87-93` unchanged.
       - Verify: `cd agents-plugin-tool && go test ./internal/wscomputeruse -count=20 -race`.
+
+### Result (1d9ae155a9f6) - 2026-12-17
+
+- Site 10 uses a private controller overlay. The current unique match is `timer = wslockremote.NewTimer(opts.clock, opts.Timeout)` at `cmd/ws-mcp/lock.go:722`. The ordinary holder intercepts matching binaries in process. The overlay has a different hash, so `holder_lock.go:109–114` selects the native fallback. Only the first request carries the loopback gate. The parent verifies the requested one-second timeout, observes entry and starts the successor before release. Gate errors use the normal cancellation, fencing and join path.
+- Four composer windows and the probe-capable test managers now derive budgets from `WaitDeadline`. Independent request and queue deadlines remain intact. Phase 2 changed only tests. T0 holds across both phases. No controller, configuration, API or persistence changes shipped. The default probe still gets five seconds (`internal/wscomputeruse/resolve.go:87–93`).
+- With `GOMAXPROCS=2`, the hosted timeout test, both composer tests and all 29 `wscomputeruse` tests passed `-race -count=20` without short mode. The package run took 667 seconds with a 30-minute suite timeout for the repeated subprocesses. Both ordinary controller timeout tests passed once, as did the daemon replacement, in-process holder gate and native fallback mismatch tests. No skips or warnings.
+- Combined verification passed `GOOS=windows go vet ./...`, both static guards (998 exact legacy exceptions, four deletions and zero additions), formatting and `git diff --check`. Phase 1 race results remain valid because Phase 2 touched only separate test packages. The race checks ran on macOS. Windows verification was static.
+- Two temporary overlays confirmed rejection behavior. Removing the forwarder join failed all 20 attempts at the early-return check. Rejecting the gate release byte produced a stopped outcome, failed the timeout assertion as expected and reported no cleanup survivors.
+- Full review covered `cecac0edb3e0..1d9ae155a9f6` across correctness, fit, tests and performance with no findings. Together the two reviews cover all implementation changes from `0048bc62780b` through `1d9ae155a9f6`.
 
 ## Batch Verification Gates
 
