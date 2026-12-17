@@ -134,8 +134,7 @@
     if (window.wbHistory) window.wbHistory.init(n);
     mountFrames(n);
   }
-  // Only a keyed answer, a panel or a reply bar owns its external note.
-  // Looking up an ancestor topic here would attach its draft to every item.
+  // Bind notes by item, panel or reply key, never by ancestor topic.
   function boardJsonDraft(card) {
     var id = card.getAttribute("data-id"), topic = card.closest("section.topic[data-topic]");
     var name = topic && topic.getAttribute("data-topic"), panel = card.getAttribute("data-panel");
@@ -150,7 +149,8 @@
     var text = editor ? editor.getValue() : saved && saved.text;
     return { key: key, editor: editor, saved: saved, text: text || null,
       stale: !!((saved && saved.topic && saved.topic !== name) ||
-        (editor === popup && target && target.topic && target.topic !== name) ||
+        (editor === popup && target && ((target.topic && target.topic !== name) ||
+          (target.anchorEl && !card.contains(target.anchorEl)))) ||
         (editor && saved && saved.text !== text)) };
   }
   function boardJsonExternalProtection(el) {
@@ -165,6 +165,10 @@
     var controller = boardJsonModule.createBoardJson({
       isProtected: boardJsonExternalProtection,
       draftOwner: {
+        isCurrent: function (card) {
+          return controller === boardJsonCtrl && inBoard(card) && (!card.id || doc.getElementById(card.id) === card);
+        },
+        revision: function (card) { return boardJsonDraft(card)?.saved?.updatedAt; },
         text: function (card) {
           var draft = boardJsonDraft(card);
           return draft && draft.text;
@@ -217,7 +221,7 @@
         if (result.inserted && result.inserted.length) {
           boardJsonBindInserted(anchorNode("t:" + topicName), result.inserted);
         }
-        // Dismissal patches synchronously, before the scheduler can count it.
+        if (!boardJsonActive) return boardScheduleFlushViewed();
         if (result.mutations) boardJsonReconcileDirty = true;
         boardJsonRetry();
       }
@@ -240,9 +244,8 @@
             boardJsonModule = mod;
             boardJsonComposition = mod.createCompositionTracker(doc);
             boardJsonCreate();
-            // A cached older module can initialize but lacks the keyed transition hooks.
             if (typeof mod.boardUpdateFacts !== "function" || typeof mod.panelVersions !== "function" || typeof mod.boardOrderSlots !== "function" ||
-                typeof mod.defaultIsProtected !== "function" || typeof boardJsonCtrl.virtualHeader !== "function") {
+                typeof mod.defaultIsProtected !== "function" || typeof boardJsonCtrl.virtualHeader !== "function" || typeof boardJsonCtrl.resetProjection !== "function") {
               throw new Error("Incompatible board module");
             }
           } catch (_) {
@@ -266,7 +269,7 @@
     boardJsonActive = false; boardJsonInput = null; boardJsonSlow = true; boardJsonRetryPending = false; boardJsonReconcileDirty = false;
     boardJsonDirty.clear(); boardJsonOrderDirty = false;
     boardJsonShellRef = null; boardJsonAppliedShell = ""; boardJsonFramePending = Object.create(null);
-    if (boardJsonModule) boardJsonCreate();
+    if (boardJsonCtrl) boardJsonCtrl.resetProjection();
   }
   function boardJsonReject() {
     boardJsonStats.rejections++;
@@ -529,8 +532,8 @@
       boardLatest = { hash: hash, html: input };
       boardImmediate = Object.create(null);
       boardAdmitUserCloses(input.topics);
-      // Upserts accumulate until a write wins. Replay held keys against that
-      // same input, even when a metadata-only delta was the last arrival.
+      // Replay held keys even on a metadata-only tail.
+      var priorPending = boardPending;
       var changes = input.projections ? new Set(boardJsonDirty) : input.order;
       if (input.projections) Object.keys(boardPending).forEach(function (name) { changes.add(name); });
       boardPending = Object.create(null);
@@ -605,9 +608,7 @@
         }
         else delete boardPending[name];
       });
-      // Commit the canonical captures of successful keyed patches before any
-      // legacy fallback stages the remaining topics. Its previous baseline must
-      // never offer stale bytes for a topic already at this canonical revision.
+      // Commit successful keyed patches before staging the remaining topics.
       boardRendered = input;
       if ((Object.keys(boardPending).length || Object.keys(unpatched).length) && previous) {
         var displayed = Object.create(input), topics = Object.create(null);
@@ -622,6 +623,16 @@
           displayed.projections[name] = boardPending[name] && boardJsonCtrl.applied(name) ||
             previous.projections && previous.projections[name];
         });
+        // A held removal has no slot in input.order. Staging still needs
+        // its prior descriptor and hold reason to retry or release it.
+        Object.keys(unpatched).forEach(function (name) {
+          if (!priorPending[name]) return;
+          boardPending[name] = priorPending[name];
+          if (!input.hashes[name]) {
+            var old = Object.getOwnPropertyDescriptor(previous.topics, name);
+            if (old) Object.defineProperty(topics, name, old);
+          }
+        });
         displayed.topics = topics; boardRendered = displayed;
       }
       if (!fallback && !boardJsonModule.patchBoardShell(el, boardJsonAppliedShell, input.shellHTML, boardJsonHydrate, function (n) { return wsT("wb.closed.showmore", n); })) {
@@ -633,8 +644,7 @@
       if (fallback) {
         boardJsonStats.slow++;
         boardJsonLegacyApply = { token: token, change: change };
-        // The fallback must offer this revision against the prior canonical
-        // input, while boardRendered retains successful keyed patches.
+        // Offer against the prior canonical input.
         boardLatest = latest;
         try { swap("board", hash, input, true); }
         finally { boardJsonLegacyApply = false; }
@@ -696,11 +706,9 @@
     var bar = window.WsTopicReply && window.WsTopicReply.activeBar();
     return !!(bar && bar.contains(target));
   }
-  // Direct calls pass no event. A disconnected note editor can dispatch
-  // completion on the document, with only its topic identifying the owner.
+  // Disconnected editors can signal completion by topic on the document.
   function boardJsonRetry(event) {
-    // boardPending includes read staging, IME/editor deferrals and conflicts.
-    // A queued retry is a scheduling flag, never evidence of remaining work.
+    // A queued retry alone does not imply outstanding work.
     if (!boardJsonActive || !boardJsonInput || boardJsonRetryPending || (!Object.keys(boardPending).length && !boardJsonReconcileDirty) || pageHidden()) return;
     if (event && event.type === "wb:note-change") {
       var detail = event.detail;
@@ -712,4 +720,4 @@
   doc.addEventListener("focusout", boardJsonRetry);
   doc.addEventListener("compositionend", boardJsonRetry);
   doc.addEventListener("wb:note-change", boardJsonRetry);
-  onSessionReset(function () { boardMotionReset(); boardJsonDowngrade(); });
+  onSessionReset(function () { boardMotionReset(); boardJsonDowngrade(); if (boardJsonModule) boardJsonCreate(); });

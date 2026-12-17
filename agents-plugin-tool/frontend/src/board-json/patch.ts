@@ -1,4 +1,3 @@
-import type { BoardDraftOwner } from "../board-json.ts";
 import {
   type NodeKind,
   type NodeProjection,
@@ -19,6 +18,7 @@ import {
   ensureConflictIndicator,
   localDraftText,
   removeConflictIndicator,
+  type ConflictActions,
   type ConflictKind,
   type IsProtectedFn,
   type TranslateFn,
@@ -55,9 +55,7 @@ export interface PatchTopicInternalResult extends PatchResult {
   readonly appliedProjection: TopicProjection | null;
 }
 
-export interface PatchTopicOptions {
-  readonly draftOwner?: BoardDraftOwner;
-  readonly isCurrent?: (card: Element) => boolean;
+export interface PatchTopicOptions extends ConflictActions {
   readonly hydrate?: HydrateFn;
   readonly isProtected: IsProtectedFn;
   readonly wsT: TranslateFn;
@@ -65,7 +63,6 @@ export interface PatchTopicOptions {
   readonly replacePanelFrame?: (old: Element, incoming: Element) => void;
   readonly isPanelProtected?: IsProtectedFn;
   readonly forceKeys?: ReadonlySet<string>;
-  readonly onDismissConflict?: (key: string) => void;
 }
 
 const SHELL_KINDS: ReadonlySet<NodeKind> = new Set([

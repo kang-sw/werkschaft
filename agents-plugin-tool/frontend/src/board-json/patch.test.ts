@@ -12,6 +12,7 @@ import {
   createCompositionTracker,
   defaultIsProtected,
   localDraftText,
+  selectionIn,
 } from "./protect.ts";
 import type { TopicProjection, RenderedFragment } from "./types.ts";
 
@@ -365,7 +366,7 @@ function setActiveElement(doc: TestDocument, active: TestElement | null): void {
   Object.defineProperty(doc, "activeElement", { configurable: true, writable: true, value: active });
 }
 
-function setSelection(doc: TestDocument, selected: TestElement | null, text: string): { collapse(): void; text(): string } {
+function setSelection(doc: TestDocument, selected: TestElement): { collapse(): void } {
   const state = {
     isCollapsed: false,
     rangeCount: 1,
@@ -380,7 +381,6 @@ function setSelection(doc: TestDocument, selected: TestElement | null, text: str
   Object.defineProperty(doc, "defaultView", { configurable: true, value: { getSelection: () => state } });
   return {
     collapse() { state.isCollapsed = true; },
-    text: () => text,
   };
 }
 
@@ -402,7 +402,7 @@ test("selection, focus, IME and external drafts defer only their own items", () 
   // Selection range protects only the card it intersects; collapse releases it.
   const selected = boardFixture(leaves);
   const body = selected.byKey.get("a")!.querySelector(".body")!;
-  const selection = setSelection(selected.doc, body, "v1 body");
+  const selection = setSelection(selected.doc, body);
   const selectedNext = structuredClone(selected.prev);
   selectedNext.th = "0000000000000002";
   for (const key of ["a", "b"]) {
@@ -419,7 +419,8 @@ test("selection, focus, IME and external drafts defer only their own items", () 
   assert.equal(originalA.getAttribute("data-rev"), "v1");
   assert.equal(selected.byKey.get("b")!.getAttribute("data-rev"), "v2", "safe sibling updates immediately");
   assert.equal(selectedRes.conflicts.length, 0, "selection alone is transient and has no conflict action");
-  assert.equal(selection.text(), "v1 body");
+  assert.equal(originalA.querySelector(".body"), body);
+  assert.equal(body.textContent, "v1 body");
   selection.collapse();
   const selectedRetry = patchTopicDOM(selected.section.dom, selectedRes.appliedProjection!, selectedNext, selected.dict, selectedOpts);
   assert.equal(selectedRetry.status, "patched");
@@ -780,6 +781,216 @@ test("unchanged projections perform zero mutations and keep node identity", () =
   assert.equal(f.section.dom.getAttribute("data-th"), f.prev.th);
 });
 
+// Drive real keyed admission and legacy staging. Only the host placement and
+// region/frame queues are synchronous test doubles, drained at causal barriers.
+function retainedDraftFixture() {
+  const f = boardFixture(["1", "2"].map(id => ({
+    key: "item-" + id, id: "item-" + id, html: leafMarkup("item-" + id, "v1"),
+  })));
+  const { doc, section, prev, dict } = f;
+  const card = f.byKey.get("item-1")!, sibling = f.byKey.get("item-2")!;
+  card.setAttribute("data-id", "1");
+  const field = card.querySelector("textarea")!;
+  setDraft(field, "local");
+  const choice = doc.createElement("button");
+  choice.className = "opt";
+  choice.setAttribute("data-opt", "yes");
+  choice.setAttribute("aria-pressed", "true");
+  card.appendChild(choice);
+  const check = doc.createElement("input");
+  Object.assign(check, { type: "checkbox", defaultChecked: false, checked: true });
+  card.appendChild(check);
+  const saved = { key: "item:1", topic: "alpha", text: "note", updatedAt: 1 };
+  const notes = new Map([[saved.key, saved]]);
+  const copied: string[] = [];
+  let write = Promise.resolve();
+  const selection = setSelection(doc, sibling);
+  selection.collapse();
+  Object.assign(doc.doc.defaultView!, {
+    navigator: { clipboard: { writeText(text: string) { copied.push(text); return write; } } },
+  });
+  Object.assign(doc, { getElementById: (id: string) => doc.querySelector(`[id="${id}"]`) });
+  const noop = () => {};
+  const queued: Array<() => void> = [], reset: Array<() => void> = [];
+  const ctx: vm.Context = vm.createContext({
+    doc, framed: false, deferred: null, boardDragHeld: null,
+    onSessionReset: (fn: () => void) => reset.push(fn),
+    wsT: (key: string) => key, pageHidden: () => false, boardBoxes: () => [doc.body],
+    inBoard: (el: TestElement) => doc.body.contains(el), region: () => doc.body,
+    anchorNode: () => doc.body.firstElementChild, anchorVisibleCards: () => [section],
+    q: (sel: string, root: TestElement) => root.querySelectorAll(sel.replace("input:not(:disabled)", "input")),
+    frag(html: string) { const el = doc.createElement("div"); el.innerHTML = html; return el; },
+    WsBoardNotes: { get: notes.get.bind(notes), delete: notes.delete.bind(notes), entries: () => [...notes.values()] },
+    WsBoardSelection: { frameIn: () => false, activeIn: selectionIn },
+    BoardScroll: { beginUpdate: () => ({ gen: 1 }), generation: () => 1, commitUpdate: noop },
+    syncBoardNote: noop, indexFrames: noop, bindCapsuleNotes: noop, applySent: noop, syncChips: noop,
+    requestAnimationFrame: (fn: () => void) => queued.push(fn),
+    queueRegionApply: (ev: { hash: string; html: unknown }) => queued.push(() => ctx.swap("board", ev.hash, ev.html)),
+    swap(_region: string, hash: string, html: unknown) {
+      const apply = ctx.boardJsonPrepare(hash, html);
+      if (apply) return apply();
+      const before = ctx.boardRendered;
+      ctx.boardLatest = { hash, html };
+      const staged = ctx.boardStageInput(html);
+      const [next] = ctx.boardNodes(staged, { "t:alpha": doc.body.firstElementChild });
+      if (next !== doc.body.firstElementChild) {
+        section.dom.remove();
+        section.isConnected = false;
+        if (next) doc.body.appendChild(next);
+      }
+      ctx.boardRecordPending();
+      ctx.boardPendingBadge();
+      ctx.boardJsonApplied(html, before);
+    },
+  });
+  ctx.window = ctx;
+  const asset = (name: string) => readFileSync(new URL("../../../internal/wsdashboard/assets/dashboard-board" + name + ".js", import.meta.url), "utf8");
+  const board = asset("");
+  vm.runInContext(board.slice(board.indexOf("  var boardSeen ="), board.indexOf("  // boardSeed takes")) +
+    board.slice(board.indexOf("  function boardNodes(")) + asset("-staging") + asset("-json"), ctx);
+  ctx.boardJsonModule = boardJson;
+  ctx.boardJsonComposition = createCompositionTracker(doc.doc);
+  ctx.boardJsonCreate();
+  const ctrl = ctx.boardJsonCtrl as boardJson.BoardJsonController;
+  putFragment(dict, "root", '<section class="topic" data-topic="alpha"><wb-children></wb-children></section>');
+  putFragment(dict, "shell", "");
+  function snapshot(rev: string, alpha?: TopicProjection): boardJson.BoardJsonSnapshot {
+    return { rev, topic_order: alpha ? ["alpha"] : [], topics: alpha ? { alpha } : {},
+      content_dict: Object.fromEntries(dict),
+      board_shell: { ref: "shell", mermaid: false, math: false, count_policy: 0, count_acks: 0, lazy_history: true } };
+  }
+  function receive(event: boardJson.BoardJsonSnapshot | boardJson.BoardJsonDelta) {
+    const input = ctx.boardJsonReceive(event, "topics" in event);
+    assert.ok(input);
+    ctx.swap("board", input.rev, input);
+  }
+  ctx.boardSeen["t:alpha"] = prev.th;
+  receive(snapshot("initial", prev));
+  const changed = structuredClone(prev);
+  changed.th = "0000000000000002";
+  changed.nodes["item-1"]!.ref = "changed";
+  putFragment(dict, "changed", leafMarkup("item-1", "v2"));
+  receive({ base_rev: "initial", rev: "changed", topic_upserts: { alpha: changed }, content_dict: Object.fromEntries(dict) });
+  const bar = conflictBars(card)[0]!;
+  assert.ok(bar);
+  function stage(kind: string) {
+    if (kind === "delta") {
+      receive({ base_rev: "changed", rev: "removed", topic_order: [], topic_removes: ["alpha"] });
+    } else if (kind === "snapshot") {
+      receive(snapshot("removed"));
+    } else if (kind === "fallback") {
+      const latest = structuredClone(changed);
+      latest.th = "0000000000000003";
+      latest.nodes["item-1"]!.ref = "latest";
+      putFragment(dict, "latest", leafMarkup("item-1", "v3"));
+      f.host.className = "unexpected";
+      receive(snapshot("replacement", latest));
+      assert.equal(ctx.boardJsonStats.fallback, 1);
+    } else {
+      ctx.boardJsonDowngrade();
+      ctx.swap("board", "legacy", { order: [], topics: {}, hashes: {}, before: [], after: [] });
+    }
+    assert.equal(ctrl.stats().appliedCount, 0);
+    assert.deepEqual(Object.keys(ctrl.retryDeferred()), []);
+    assert.equal(ctx.boardApplyPending(), false, "explicit apply preserves held draft");
+    assert.equal(ctx.boardPending.alpha, "edit");
+    assert.equal(doc.body.firstElementChild, section);
+    assert.equal(conflictBars(card)[0], bar);
+  }
+  function click(action: string) { bar.querySelector(".wb-csr-conflict-" + action)!.emit("click"); }
+  function drain() { for (const fn of queued.splice(0)) fn(); assert.equal(queued.length, 0); }
+  function startCopy() {
+    let resolve!: () => void;
+    write = new Promise<void>(done => { resolve = done; });
+    click("copy");
+    return async () => { resolve(); await write; await Promise.resolve(); };
+  }
+  return { ctx, ctrl, doc, field, card, sibling, saved, notes, copied, section, bar, stage, click, drain, startCopy,
+    reset: () => reset.forEach(fn => fn()), snapshot, changed };
+}
+
+for (const kind of ["delta", "snapshot", "fallback", "downgrade"]) {
+  for (const action of ["copy", "dismiss"]) {
+    test(`retained draft resolves via ${action} after ${kind}`, async () => {
+      const f = retainedDraftFixture();
+      f.stage(kind);
+      if (action === "copy") {
+        const finish = f.startCopy();
+        assert.deepEqual(f.copied, ["yes\nlocal\nok\nnote"]);
+        assert.equal(f.notes.size, 1);
+        assert.equal(f.ctx.boardPending.alpha, "edit");
+        await finish();
+      } else {
+        f.click("dismiss");
+        assert.deepEqual(f.copied, []);
+      }
+      assert.equal(f.notes.size, 0);
+      assert.equal(localDraftText(f.card.dom), null);
+      assert.equal(conflictBars(f.card).length, 0);
+      f.drain();
+      assert.deepEqual(Object.keys(f.ctx.boardPending), []);
+      assert.equal(f.ctx.wbPill.pending, 0);
+      assert.equal(f.section.isConnected, false);
+      const active = f.doc.querySelectorAll('[id="item-1"]');
+      assert.equal(active.length, kind === "fallback" ? 1 : 0);
+      if (kind === "fallback") assert.equal(active[0]!.getAttribute("data-rev"), "v3");
+    });
+  }
+}
+
+test("retained draft release preserves sibling controls, selection and IME until their own release", () => {
+  const f = retainedDraftFixture();
+  f.stage("delta");
+  const other = f.sibling.querySelector("textarea")!;
+  setDraft(other, "keep");
+  const selection = setSelection(f.doc, f.sibling);
+  f.doc.emit("compositionstart", { target: other });
+  f.ctx.virtualComposing = new WeakRef(other);
+  f.click("dismiss");
+  f.drain();
+  assert.equal(f.ctx.boardPending.alpha, "selection");
+  assert.equal(fieldValue(other), "keep");
+  assert.equal(f.doc.body.firstElementChild, f.section);
+  assert.equal(f.ctx.boardJsonComposition.isComposing(f.sibling), true);
+  selection.collapse();
+  assert.equal(f.ctx.boardApplyPending(), false);
+  assert.equal(f.ctx.boardPending.alpha, "edit");
+  setDraft(other, "");
+  assert.equal(f.ctx.boardApplyPending(), false);
+  f.ctx.virtualComposing = null;
+  f.doc.emit("compositionend", { target: other });
+  f.drain();
+  assert.equal(f.ctx.wbPill.pending, 0);
+  assert.equal(f.doc.body.children.length, 0);
+});
+
+test("retained draft rejects changed or stale clipboard owners", async () => {
+  for (const reason of ["text", "revision", "composition", "selection", "detached", "session", "reused", "downgrade"]) {
+    const f = retainedDraftFixture();
+    f.stage("snapshot");
+    const finish = f.startCopy();
+    assert.equal(f.copied.length, 1);
+    if (reason === "text") setDraft(f.field, "new draft");
+    if (reason === "revision") f.saved.updatedAt++;
+    if (reason === "composition") f.doc.emit("compositionstart", { target: f.field });
+    if (reason === "selection") setSelection(f.doc, f.card);
+    if (reason === "detached") f.section.dom.remove();
+    if (reason === "session") f.reset();
+    if (reason === "reused") {
+      assert.ok(f.ctrl.applySnapshot(f.snapshot("new", f.changed)).ok);
+      const replacement = parseRoot(f.doc, f.ctrl.assembleTopic("alpha")!);
+      f.doc.body.insertBefore(replacement, f.section);
+      assert.ok(f.ctrl.adopt(replacement.dom));
+    }
+    if (reason === "downgrade") f.ctx.boardJsonDowngrade();
+    await finish();
+    if (["detached", "session", "reused", "composition", "selection"].includes(reason)) f.click("dismiss");
+    assert.equal(f.notes.size, 1, reason);
+    assert.equal(conflictBars(f.card)[0], f.bar, reason);
+    assert.equal(fieldValue(f.field), reason === "text" ? "new draft" : "local", reason);
+  }
+});
+
 // Use the classic adapter's real receive/prepare/write boundary and counters.
 // The card placement stub records planned slots. Chromium exercises actual moves.
 function transitionFixture() {
@@ -1007,7 +1218,7 @@ test("held panel keeps its alias while the log and virtual header advance, then 
   const { ctx, ctrl, stats, receive, version, header, section, beta, doc, initial, swaps, commits } = transitionFixture();
   assert.equal(ctx.virtualCollapse(beta), true);
   const shell = elementById(section, "p1");
-  const selection = setSelection(doc, shell, "held");
+  const selection = setSelection(doc, shell);
   const next = version(), other = header();
   const { input, write } = receive({ topic_upserts: { alpha: next, beta: other } });
   write();
@@ -1054,7 +1265,7 @@ test("adapter rejects ambiguous panel identity before touching the live article 
 test("a protected virtual head retries against its displayed revision and refuses changed body bytes", () => {
   const { ctx, ctrl, doc, beta, head, header, receive, stats, initial, swaps } = transitionFixture();
   assert.equal(ctx.virtualCollapse(beta), true);
-  const selection = setSelection(doc, head, "header");
+  const selection = setSelection(doc, head);
   const next = header();
   const { input, write } = receive({ topic_upserts: { beta: next } });
   write();

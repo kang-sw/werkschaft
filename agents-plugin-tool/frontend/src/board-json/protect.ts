@@ -81,19 +81,21 @@ export function defaultIsProtected(el: Element, composing?: (within?: Element) =
       active.tagName !== "IFRAME" && el.contains(active)) return true;
   if (composing && composing.length && composing(el)) return true;
 
-  const selection = doc.defaultView?.getSelection?.();
-  if (selection && !selection.isCollapsed) {
-    for (let i = 0; i < selection.rangeCount; i++) {
-      const range = selection.getRangeAt(i);
-      if (!range.collapsed && range.intersectsNode(el)) return true;
-    }
-  }
-
-  if (isDirtyFormControl(el)) return true;
+  if (selectionIn(el) || isDirtyFormControl(el)) return true;
   for (const control of el.querySelectorAll("textarea, input")) {
     if (isDirtyFormControl(control)) return true;
   }
   return el.matches(DRAFT_SELECTOR) || el.querySelector(DRAFT_SELECTOR) !== null;
+}
+
+export function selectionIn(el: Element): boolean {
+  const selection = el.ownerDocument.defaultView?.getSelection?.();
+  if (!selection || selection.isCollapsed) return false;
+  for (let i = 0; i < selection.rangeCount; i++) {
+    const range = selection.getRangeAt(i);
+    if (!range.collapsed && range.intersectsNode(el)) return true;
+  }
+  return false;
 }
 
 const DRAFT_SELECTOR = [
@@ -122,18 +124,39 @@ export function localDraftText(card: Element): string | null {
   return parts.length ? parts.join("\n") : null;
 }
 
+// A retained section can outlive its keyed projection. Clear only the draft
+// fields read by localDraftText, before legacy staging captures live answers.
+export function clearLocalDraft(card: Element): void {
+  card.removeAttribute("data-no");
+  for (const choice of card.querySelectorAll(PRESSED_DRAFT_SELECTOR)) {
+    choice.removeAttribute("data-no");
+    if (choice.hasAttribute("aria-pressed")) choice.setAttribute("aria-pressed", "false");
+  }
+  for (const field of card.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("textarea, input")) {
+    if (!isDirtyFormControl(field)) continue;
+    if (field.type === "checkbox" || field.type === "radio") {
+      const box = field as HTMLInputElement;
+      box.checked = box.defaultChecked;
+    } else {
+      field.value = field.defaultValue;
+    }
+  }
+}
+
 export function conflictTextKey(kind: ConflictKind): string {
   if (kind === "changed") return "js.wb.diff.modified";
   return kind === "settled" ? "wb.csr.conflict_settled" : "wb.csr.conflict_deleted";
 }
 
-interface ConflictActions {
+export interface ConflictActions {
+  readonly generation?: () => number;
   readonly draftOwner?: BoardDraftOwner;
   readonly isCurrent?: (card: Element) => boolean;
-  readonly onDismissConflict?: (key: string) => void;
+  readonly onDismissConflict?: (key: string, card: Element) => void;
 }
 
 interface ConflictState {
+  readonly host: WeakRef<Element>;
   actions: ConflictActions;
   version: number;
   invalidate(): void;
@@ -143,14 +166,15 @@ const indicators = new WeakMap<Element, ConflictState>();
 
 function currentCard(bar: Element, state: ConflictState): Element | null {
   const card = bar.parentElement;
-  if (!card?.isConnected || indicators.get(bar) !== state || state.actions.isCurrent?.(card) === false) return null;
+  if (!card?.isConnected || card !== state.host.deref() || indicators.get(bar) !== state ||
+      state.actions.isCurrent?.(card) === false) return null;
   return card;
 }
 
 function resolveConflict(bar: Element, state: ConflictState, card: Element, expected: string | null): void {
   const { draftOwner, onDismissConflict } = state.actions;
   if (draftOwner && !draftOwner.release(card, expected)) return;
-  onDismissConflict?.(bar.getAttribute(CONFLICT_KEY_ATTR)!);
+  onDismissConflict?.(bar.getAttribute(CONFLICT_KEY_ATTR)!, card);
 }
 
 // A permission prompt may outlive the entire board. Hold only weak references
@@ -159,6 +183,8 @@ async function finishCopy(
   write: Promise<void>,
   notice: WeakRef<Element>,
   version: number,
+  generation: number | undefined,
+  revision: number | undefined,
   local: string | null,
   external: string | null,
   failure: string,
@@ -166,14 +192,15 @@ async function finishCopy(
   const success = await write.then(() => true, () => false);
   const bar = notice.deref();
   const state = bar && indicators.get(bar);
-  if (!bar || !state || state.version !== version) return;
+  if (!bar || !state || state.version !== version || state.actions.generation?.() !== generation) return;
   const card = currentCard(bar, state);
   if (!card) return;
   if (!success) {
     bar.querySelector(".wb-csr-conflict-error")!.textContent = failure;
     return;
   }
-  if (local !== localDraftText(card) || external !== (state.actions.draftOwner?.text(card) ?? null)) return;
+  if (local !== localDraftText(card) || external !== (state.actions.draftOwner?.text(card) ?? null) ||
+      revision !== state.actions.draftOwner?.revision?.(card)) return;
   resolveConflict(bar, state, card, external);
 }
 
@@ -201,8 +228,10 @@ function addActions(bar: Element, state: ConflictState, wsT: TranslateFn): void 
       const failure = wsT("js.xhud.pk.copyfail");
       error.textContent = "";
       try {
+        const generation = state.actions.generation?.();
+        const revision = state.actions.draftOwner?.revision?.(card);
         const write = text && card.ownerDocument.defaultView?.navigator.clipboard?.writeText(text);
-        if (write) void finishCopy(write, new WeakRef(bar), version, local, external, failure);
+        if (write) void finishCopy(write, new WeakRef(bar), version, generation, revision, local, external, failure);
         else error.textContent = failure;
       } catch {
         error.textContent = failure;
@@ -247,7 +276,7 @@ export function ensureConflictIndicator(
   text.textContent = message;
   bar.appendChild(text);
 
-  const state: ConflictState = { actions, version: 0, invalidate() { state.version++; } };
+  const state: ConflictState = { host: new WeakRef(host), actions, version: 0, invalidate() { state.version++; } };
   indicators.set(bar, state);
   for (const event of EDIT_EVENTS) host.addEventListener(event, state.invalidate, true);
   addActions(bar, state, wsT);
