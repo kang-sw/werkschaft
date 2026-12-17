@@ -67,6 +67,106 @@ func TestEstimateOpenRouterOverlayAndDimensionSources(t *testing.T) {
 	}
 }
 
+func TestEstimateOpenRouterVendorAndFamilyBoundaries(t *testing.T) {
+	modelsDev := []byte(`{
+		"openai":{"models":{"gpt-5.4":{"cost":{"input":2.5,"output":15}}}},
+		"acme":{"models":{
+			"claude-sonnet-4-6":{"cost":{"input":0.4,"output":1.5}},
+			"gpt-5.4":{"cost":{"input":0.05,"output":0.06}}
+		}},
+		"reseller":{"models":{"claude-sonnet-4-6":{"cost":{"input":0.01}}}},
+		"openrouter":{"models":{"anthropic/claude-sonnet-4-6":{"cost":{"input":0.9,"output":9}}}}
+	}`)
+	base, err := ParseModelsDev(modelsDev, "2026-12-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	orRaw := []byte(`{"data":[
+		{"id":"acme/claude-sonnet-4-6","pricing":{"prompt":"0.000002"}},
+		{"id":"acme/gpt-5.4","pricing":{"prompt":"0.000003","completion":"0.000006"}},
+		{"id":"openai/custom-family","pricing":{"prompt":"0.000004","completion":"0.000005"}},
+		{"id":"anthropic/claude-sonnet-4-6","pricing":{"prompt":"0.0000008"}}
+	]}`)
+	or, err := ParseOpenRouter(orRaw, "2026-12-01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := base.WithOpenRouter(or)
+	withBuiltin := Builtin().WithOpenRouter(or)
+
+	// Explicit openrouter/ IDs require vendor and slug, so bare family names
+	// never borrow first-party builtin rates.
+	for _, id := range []string{
+		"openrouter/gpt-5.4", "openrouter/claude-sonnet-4-6", "openrouter/gemini-2.5-pro",
+		"openrouter/", "openrouter/anthropic", "openrouter//claude-sonnet-4-6", "openrouter/anthropic/",
+	} {
+		if _, ok := c.Match(id); ok {
+			t.Errorf("openrouter bare family %s matched", id)
+		}
+		if e := c.Estimate(id, Tokens{Input: 1000000, Output: 1000000}); e.Matched || e.PricedTokens != 0 || e.UnpricedTokens != 2000000 {
+			t.Errorf("openrouter bare family %s estimate: %+v", id, e)
+		}
+	}
+	if e := withBuiltin.Estimate("claude-sonnet-4-6", Tokens{Input: 1000000, Output: 1000000, CacheRead: 1000000, CacheWrite: 1000000}); !e.Matched || math.Abs(e.PricedUSD-22.05) > 1e-9 || e.InputSource != SourceBuiltin {
+		t.Fatalf("builtin bare first-party changed: %+v", e)
+	}
+	if e := withBuiltin.Estimate("gpt-5.4", Tokens{Input: 1000000, Output: 1000000, CacheRead: 1000000}); !e.Matched || math.Abs(e.PricedUSD-17.75) > 1e-9 || e.InputSource != SourceBuiltin {
+		t.Fatalf("builtin bare gpt changed: %+v", e)
+	}
+	if e := withBuiltin.Estimate("openai/gpt-5.4", Tokens{Input: 1000000, Output: 1000000, CacheRead: 1000000}); !e.Matched || math.Abs(e.PricedUSD-17.75) > 1e-9 || e.InputSource != SourceBuiltin {
+		t.Fatalf("first-party openai/gpt changed: %+v", e)
+	}
+
+	// Exact vendor collisions use that vendor's scoped rates even when the slug
+	// looks like a first-party family, and still reject absent aliases.
+	if e := c.Estimate("acme/claude-sonnet-4-6", Tokens{Input: 1000000, Output: 1000000}); !e.Matched || math.Abs(e.PricedUSD-3.5) > 1e-9 || e.InputSource != SourceOpenRouter || e.OutputSource != SourceModelsDev {
+		t.Fatalf("acme claude collision: %+v", e)
+	}
+	if e := c.Estimate("acme/gpt-5.4", Tokens{Input: 1000000, Output: 1000000}); !e.Matched || math.Abs(e.PricedUSD-9) > 1e-9 || e.InputSource != SourceOpenRouter || e.OutputSource != SourceOpenRouter {
+		t.Fatalf("acme gpt collision: %+v", e)
+	}
+	if e := c.Estimate("reseller/claude-sonnet-4-6", Tokens{Input: 1000000, Output: 1000000}); !e.Matched || math.Abs(e.PricedUSD-0.01) > 1e-9 || e.InputSource != SourceModelsDev || e.OutputSource != "" || e.UnpricedTokens != 1000000 {
+		t.Fatalf("reseller exact scoped: %+v", e)
+	}
+	for _, id := range []string{
+		"reseller/gpt-5.4", "other/claude-sonnet-4-6", "openai/claude-sonnet-4-6", "anthropic/gpt-5.4",
+		"openrouter/openai/claude-sonnet-4-6", "openrouter/anthropic/gpt-5.4",
+	} {
+		if _, ok := c.Match(id); ok {
+			t.Errorf("fabricated alias %s matched", id)
+		}
+	}
+
+	// Exact scoped catalog entries under a first-party vendor with an unknown
+	// family still match instead of being suppressed by the vendor guard.
+	if e := c.Estimate("openai/custom-family", Tokens{Input: 1000000, Output: 1000000}); !e.Matched || math.Abs(e.PricedUSD-9) > 1e-9 || e.InputSource != SourceOpenRouter || e.OutputSource != SourceOpenRouter {
+		t.Fatalf("unknown first-party family exact: %+v", e)
+	}
+	if e := c.Estimate("openrouter/openai/custom-family", Tokens{Input: 1000000, Output: 1000000}); !e.Matched || math.Abs(e.PricedUSD-9) > 1e-9 || e.InputSource != SourceOpenRouter {
+		t.Fatalf("explicit unknown first-party family exact: %+v", e)
+	}
+	for _, id := range []string{"openai/unknown-family", "google/custom-family", "openrouter/openai/unknown-family"} {
+		if _, ok := c.Match(id); ok {
+			t.Errorf("unknown first-party alias %s matched", id)
+		}
+	}
+
+	// Exact OpenRouter IDs overlay first-party and scoped identities, including
+	// the explicit prefix, without affecting bare first-party lookups.
+	if e := c.Estimate("anthropic/claude-sonnet-4-6", Tokens{Input: 1000000, Output: 1000000}); !e.Matched || math.Abs(e.PricedUSD-9.8) > 1e-9 || e.InputSource != SourceOpenRouter || e.OutputSource != SourceModelsDev {
+		t.Fatalf("exact first-party OR ID: %+v", e)
+	}
+	if e := c.Estimate("openrouter/anthropic/claude-sonnet-4-6", Tokens{Input: 1000000, Output: 1000000}); !e.Matched || math.Abs(e.PricedUSD-9.8) > 1e-9 || e.InputSource != SourceOpenRouter || e.OutputSource != SourceModelsDev {
+		t.Fatalf("explicit exact first-party OR ID: %+v", e)
+	}
+	if e := withBuiltin.Estimate("anthropic/claude-sonnet-4-6", Tokens{Input: 1000000, Output: 1000000}); !e.Matched || math.Abs(e.PricedUSD-15.8) > 1e-9 || e.InputSource != SourceOpenRouter || e.OutputSource != SourceBuiltin {
+		t.Fatalf("first-party OR overlay: %+v", e)
+	}
+	if e := c.Estimate("openrouter/acme/gpt-5.4", Tokens{Input: 1000000, Output: 1000000}); !e.Matched || math.Abs(e.PricedUSD-9) > 1e-9 || e.InputSource != SourceOpenRouter {
+		t.Fatalf("explicit exact OR ID: %+v", e)
+	}
+}
+
 func TestModelsDevRelaxedProvidersAndOpenRouterData(t *testing.T) {
 	raw := []byte(`{
 		"deepseek":{"models":{"deepseek-r1":{"cost":{"input":0.55,"output":2.19}}}},

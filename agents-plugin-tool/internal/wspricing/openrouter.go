@@ -9,8 +9,8 @@ import (
 	"strings"
 )
 
-// OpenRouter's unfiltered public listing is capped at the same model bound as
-// the discovery parser so a hostile payload cannot grow an unbounded snapshot.
+// maxOpenRouterCatalogModels bounds parsed catalog entries so a hostile payload
+// cannot grow an unbounded snapshot; the discovery parser has only a byte cap.
 const maxOpenRouterCatalogModels = 8192
 
 // ParseOpenRouter parses the unfiltered GET /api/v1/models payload. Pricing

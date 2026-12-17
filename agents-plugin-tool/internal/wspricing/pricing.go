@@ -157,7 +157,8 @@ func (c Catalog) lookup(model string) resolvedRates {
 	}
 	baseSource := c.baseSource()
 	if rest, ok := strings.CutPrefix(id, "openrouter/"); ok {
-		if rest == "" {
+		vendor, slug, hasSlash := strings.Cut(rest, "/")
+		if !hasSlash || vendor == "" || slug == "" {
 			return out
 		}
 		c.mergeKey(&out, c.orModels, rest, SourceOpenRouter)
@@ -180,21 +181,10 @@ func (c Catalog) lookup(model string) resolvedRates {
 		c.mergeKey(&out, c.models, normalizeFirstPartyID(id), baseSource)
 		return out
 	}
-	if family := familyProvider(rest); family != "" {
-		if family != provider {
-			return out
-		}
-		c.mergeKey(&out, c.models, normalizeFirstPartyID(rest), baseSource)
-		return out
-	}
-	if isFirstPartyProvider(provider) {
-		return out
-	}
 	// Exact vendor/slug identity without the explicit OpenRouter prefix:
 	// prefer exact OpenRouter rates, then exact provider-scoped models.dev
-	// dimensions (first-party vendor entry, then models.dev's openrouter
-	// provider entry). Reseller entries are keyed under their own provider and
-	// never exposed by a bare slug or another vendor's prefix.
+	// dimensions (the vendor entry, then models.dev's openrouter provider
+	// entry). Family-looking slugs never borrow another vendor's bare rate.
 	c.mergeKey(&out, c.orModels, id, SourceOpenRouter)
 	normalized := normalizeProviderIdentity(id)
 	c.mergeKey(&out, c.models, normalized, baseSource)
@@ -202,6 +192,9 @@ func (c Catalog) lookup(model string) resolvedRates {
 		c.mergeKey(&out, c.models, id, baseSource)
 	}
 	c.mergeKey(&out, c.models, "openrouter/"+id, baseSource)
+	if family := familyProvider(rest); family != "" && family == provider {
+		c.mergeKey(&out, c.models, normalizeFirstPartyID(rest), baseSource)
+	}
 	return out
 }
 
@@ -246,28 +239,18 @@ func EstimateBuiltin(model string, t Tokens) Estimate { return Builtin().Estimat
 // cloned or mutated.
 func (c Catalog) WithOpenRouter(or Catalog) Catalog {
 	out := c
-	layer := or.orModels
-	if layer == nil && or.meta.Source == SourceOpenRouter {
-		layer = or.models
+	if or.orModels != nil {
+		out.orModels = or.orModels
 	}
-	if layer != nil {
-		out.orModels = layer
-	}
-	src := or.meta.OpenRouterSource
-	asOf := or.meta.OpenRouterAsOf
-	url := or.meta.OpenRouterURL
-	if src == "" && or.meta.Source != "" && (or.meta.Source == SourceOpenRouter || or.meta.Source != SourceModelsDev && or.meta.Source != SourceBuiltin) {
-		src, asOf, url = or.meta.Source, or.meta.AsOf, or.meta.URL
-	}
-	if src != "" {
-		out.meta.OpenRouterSource = src
-		out.meta.OpenRouterAsOf = asOf
-		out.meta.OpenRouterURL = url
+	if or.meta.OpenRouterSource != "" {
+		out.meta.OpenRouterSource = or.meta.OpenRouterSource
+		out.meta.OpenRouterAsOf = or.meta.OpenRouterAsOf
+		out.meta.OpenRouterURL = or.meta.OpenRouterURL
 	}
 	if out.meta.Source == "" && len(out.models) == 0 && len(out.orModels) > 0 {
-		out.meta.Source = src
-		out.meta.AsOf = asOf
-		out.meta.URL = url
+		out.meta.Source = out.meta.OpenRouterSource
+		out.meta.AsOf = out.meta.OpenRouterAsOf
+		out.meta.URL = out.meta.OpenRouterURL
 	}
 	return out
 }
