@@ -41,7 +41,7 @@ function matches(input: RailInput, rid: string, label: string, parent: string | 
 export async function commitLabelDrop(request: RailLabelTransferRequest, host: Host): Promise<void> {
   let fresh = "";
   let labelError = "", layoutError = "";
-  const { rid } = request;
+  const rid = request.source.rid;
   const result = await transferRailLabel(request, {
     writeLabel(id, label) {
       return new Promise<RailWriteResult>(resolve => {
@@ -58,9 +58,10 @@ export async function commitLabelDrop(request: RailLabelTransferRequest, host: H
       fresh = "";
       return new Promise<RailWriteResult>(resolve => {
         host.layout(op, (status, value) => {
-          if (value.applied) host.generation(value.gen ?? 0);
+          const applied = value.applied === true;
+          if (applied) host.generation(value.gen ?? 0);
           else layoutError = host.message(status ? host.refusal(value.reason ?? "") : "js.post.unreachable");
-          resolve({ ok: value.applied === true, status, reason: value.reason });
+          resolve({ ok: applied, status, reason: value.reason });
         });
       });
     },
@@ -78,17 +79,26 @@ export async function commitLabelDrop(request: RailLabelTransferRequest, host: H
     },
   });
   const done = result.status === "done";
-  const parent = done ? null : request.parentRid ?? null;
+  const parent = done ? null : request.source.kind === "child" ? request.source.parentRid : null;
   if (fresh && result.snapshot) host.reconcile(fresh);
   else if (result.status === "unknown") host.retain(() => false);
   else if (done || result.rollback === "restored") {
     host.retain(input => matches(input, rid, result.label, parent));
-    if (done) host.apply(result.label, request.placement);
+    if (done) host.apply(result.label, request.op);
   }
-  if (done || result.status === "noop" || result.status === "cancelled") return;
-  const reason = layoutError || host.message("js.label.fail", labelError || host.message("js.rail.layout.retry"));
+  if (result.status === "cancelled") return;
+  if (result.status === "noop") {
+    host.toast(host.message("js.rail.drag.unchanged", result.label || rid));
+    return;
+  }
+  if (done) {
+    host.toast(host.message("js.rail.drag.success", result.label || rid));
+    return;
+  }
+  const detail = labelError || result.reason || host.message("js.rail.layout.retry");
+  const reason = layoutError || host.message("js.label.fail", detail);
   if (result.rollback !== "none" && result.rollback !== "restored") {
-    const detail = labelError || host.message("js.rail.layout.invalid");
-    host.toast(reason + " · " + host.message("js.label.fail", "↶ " + (request.label || rid) + " · " + detail));
+    const rollback = labelError || result.reason || host.message("js.rail.layout.invalid");
+    host.toast(reason + " · " + host.message("js.label.fail", "↶ " + (request.source.label || rid) + " · " + rollback));
   } else host.toast(reason);
 }
