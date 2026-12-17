@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
+const { waitUntil } = require('../../wstestutil/js/testwait.cjs');
 const { buildFullFixture, createEnv, readAssetFile, textFile } = require('./textfiles-harness.cjs');
 
 test('4 KiB split at multibyte UTF-8 boundary and Ctrl+Shift+V raw paste stays inline', () => {
@@ -29,7 +30,7 @@ test('4 KiB split at multibyte UTF-8 boundary and Ctrl+Shift+V raw paste stays i
   assert.equal(f.ctx.textFiles.length, 1);
 });
 
-test('file drop and attach-button pick route image, small text (inline), large text, and refuse >10 MiB, non-UTF-8, and 9th attachment', async () => {
+test('file drop and attach-button pick route image, small text (inline), large text and binary, and refuse >10 MiB and 9th attachment', async () => {
   const f = buildFullFixture();
   const imgFile = f.makeFile('pic.png', 'image/png', new Uint8Array([137, 80, 78, 71]));
   const smallTxtBody = '가'.repeat(1365) + 'a';
@@ -43,7 +44,7 @@ test('file drop and attach-button pick route image, small text (inline), large t
   assert.equal(f.cfile._clicked, 1);
   f.cfile.files = [imgFile, smallTxt, overThresholdTxt, largeTxt];
   f.cfile.dispatchEvent(new f.env.FakeEvent('change', { bubbles: true }));
-  await f.flush();
+  await waitUntil('all picked text files classified', () => f.ctx.textFiles.length === 2);
 
   assert.equal(f.ctx.imgs.length, 1);
   assert.equal(f.ctx.textRefs.length, 1);
@@ -60,32 +61,35 @@ test('file drop and attach-button pick route image, small text (inline), large t
   assert.ok(chip.textContent.includes('server.log'));
   assert.ok(chip.textContent.includes('3 lines'));
 
-  // Non-UTF-8 binary file refused.
+  // Non-UTF-8 occupies a binary slot with its own numbering.
   const badUtf8 = f.makeFile('bin.dat', 'application/octet-stream', new Uint8Array([0xff, 0xfe, 0x80]));
   await f.ctx.addFiles([badUtf8], f.ctext);
-  assert.ok(f.warnings.some(w => w.includes('UTF-8')));
+  assert.equal(f.warnings.length, 0);
+  assert.equal(f.ctx.binFiles.length, 1);
+  assert.equal(f.ctx.binFiles[0].blob, badUtf8);
+  assert.ok(f.ctext.value.includes('[File #1]'));
 
   // >10 MiB refused without reading into state.
   const huge = { name: 'huge.log', type: 'text/plain', size: 10 * 1024 * 1024 + 1 };
   await f.ctx.addFiles([huge], f.ctext);
   assert.ok(f.warnings.some(w => w.includes('10 MiB')));
 
-  // Shared cap of 8: currently 1 image + 2 textFiles = 3; add 5 more large text files -> 8 total.
+  // Shared cap of 8: currently 1 image + 2 text files + 1 binary = 4. Add 4 more large text files -> 8 total.
   const bigChunk = 'a'.repeat(65 * 1024);
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 4; i++) {
     await f.ctx.addFiles([f.makeFile(`f${i}.txt`, 'text/plain', bigChunk)], f.ctext);
   }
-  assert.equal(f.ctx.imgs.length + f.ctx.textFiles.length, 8);
+  assert.equal(f.ctx.sharedAttachmentCount(), 8);
 
   // 9th attachment (both textFile and image) refused with inline warning.
   const beforeWarn = f.warnings.length;
   await f.ctx.addFiles([f.makeFile('ninth.txt', 'text/plain', bigChunk)], f.ctext);
-  assert.equal(f.ctx.imgs.length + f.ctx.textFiles.length, 8);
+  assert.equal(f.ctx.sharedAttachmentCount(), 8);
   assert.ok(f.warnings.length > beforeWarn);
 
   const beforeImgWarn = f.warnings.length;
   f.ctx.addFiles([imgFile], f.ctext);
-  assert.equal(f.ctx.imgs.length + f.ctx.textFiles.length, 8);
+  assert.equal(f.ctx.sharedAttachmentCount(), 8);
   assert.ok(f.warnings.length > beforeImgWarn);
 });
 

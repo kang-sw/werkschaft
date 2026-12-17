@@ -7,7 +7,7 @@ import { statSync } from "node:fs";
 // files-workspace-picker and browser-only composer-bang and dogfood-browser.
 const dashboard = `
   activity-lease agents-island auto-permission-controls auxiliary-deferral
-  badge-navigation bg-exec-times bgal-width board-anchor board-cv-asks
+  badge-navigation bg-exec-times bgal-width binfiles board-anchor board-cv-asks
   board-dial-and-preview board-export-handoff board-exposure board-free-canvas
   board-reading-store board-scalar-residency board-scroll-controller
   board-scroll-ownership board-scroll-stability board-scroll-update-boundary
