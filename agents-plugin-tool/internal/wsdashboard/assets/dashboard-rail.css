@@ -237,15 +237,6 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
    reads as an action, not a refusal */
 .drhint.rmig { background: var(--wb-primary); color: var(--wb-primary-fg); }
 .rail .rws.d-rmig-target, .rail .rwt.d-rmig-target { border-radius: 10px; background: color-mix(in srgb, var(--wb-primary) 12%, transparent); }
-.rpop.d-rconf { gap: 8px; }
-.rpop .d-rconf-note { margin: 0; font-size: 12px; color: var(--wb-muted-fg); overflow-wrap: anywhere; }
-.rpop .d-rconf-risks { margin: 0; padding: 7px 10px 7px 24px; border-radius: 8px; background: color-mix(in srgb, var(--wb-warn) 12%, var(--wb-card)); color: color-mix(in srgb, var(--wb-warn-ink) 80%, var(--wb-fg)); font-size: 12px; display: grid; gap: 3px; }
-.rpop .d-rconf-row { display: flex; justify-content: flex-end; align-items: center; gap: 6px; padding-top: 2px; }
-.rpop .d-rconf-btn { white-space: nowrap; flex: none; font: inherit; font-size: 12px; font-weight: 700; border: 0; border-radius: 999px; padding: 4px 14px; cursor: pointer; background: var(--wb-muted); color: var(--wb-muted-fg); }
-.rpop .d-rconf-btn.go { background: var(--wb-primary); color: var(--wb-primary-fg); }
-.rpop .d-rconf-btn.d-rconf-danger { background: var(--wb-fail); color: var(--wb-card); }
-.rpop .d-rconf-btn:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
-.rpop .d-rconf-btn:disabled { opacity: .45; cursor: default; }
 
 /* Keep the confirmation and report actions reachable while the full cascade
    scrolls. Labels and reply IDs wrap independently, including on narrow screens. */
@@ -368,13 +359,9 @@ dialog.rdeldlg.ws-confirm > .rail-close {
 .rail .drstop.d-stop-unsafe { color: var(--wb-fail); }
 .rail .dracts .d-rarchive-trash:hover, .rail .dracts .d-rarchive-trash:focus-visible,
 .rail .drstop.d-stop-unsafe:hover, .rail .drstop.d-stop-unsafe:focus-visible { color: var(--wb-fail); background: color-mix(in srgb, var(--wb-fail) 14%, transparent); }
-.rail .dracts .d-rarchive-trash::before,
 .rail .drstop.d-stop-unsafe::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: color-mix(in srgb, var(--wb-fail) 34%, transparent); transform: scale(0); transform-origin: center; opacity: 0; pointer-events: none; z-index: 0; }
-.rail .dracts .d-rarchive-trash.d-hold-active::before,
 .rail .drstop.d-stop-unsafe.d-hold-active::before { opacity: 1; animation: d-hold-radial var(--d-hold-dur, 1500ms) linear forwards; }
-.rail .dracts .d-rarchive-trash.d-hold-ready,
 .rail .drstop.d-stop-unsafe.d-hold-ready { color: var(--wb-card); box-shadow: inset 0 0 0 1.5px var(--wb-fail); }
-.rail .dracts .d-rarchive-trash.d-hold-ready::before,
 .rail .drstop.d-stop-unsafe.d-hold-ready::before { background: var(--wb-fail); transform: scale(1); opacity: 1; animation: none; }
 @keyframes d-hold-radial { from { transform: scale(0); } to { transform: scale(1); } }
 /* a row's rename: the input stands where the name was */

@@ -475,7 +475,7 @@
       var t = e.target;
       if (rdrag || rdragged || !rp.P || !t || !t.closest) return;
       if (window.WsHoldConfirm && (window.WsHoldConfirm.isHolding() || window.WsHoldConfirm.wasJustCancelled())) return;
-      if (rp.P.el.contains(t) || window.WsModelPicker?.owns(rp.P.el, t) || t.closest(".radd, .rnew, .rfh, .usage-toggle, .settings-toggle, .ep-trigger, .hd-trigger, .pmdlg, .ci-scrim, #ep-au-win")) return;
+      if (rp.P.el.contains(t) || window.WsModelPicker?.owns(rp.P.el, t) || t.closest(".radd, .rnew, .rfh, .usage-toggle, .settings-toggle, .ep-trigger, .hd-trigger, .pmdlg, .ci-scrim, #ep-au-win, dialog.ws-confirm:has(.rail-close)")) return;
       railPopClose(false);
     }, true);
     // A press inside an iframe never reaches the listener above (the shell's

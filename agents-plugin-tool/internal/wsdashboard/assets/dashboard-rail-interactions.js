@@ -94,12 +94,6 @@
       if (WsRail.botWatch) WsRail.botWatch(botBarEl);
     }
     if (window.WsHoldConfirm) {
-      window.WsHoldConfirm.delegate(railEl, ".d-rarchive-trash", {
-        mode: "radial",
-        canStart: function (el) { return !el.disabled && !closeArchiveBusy && !archBusy && root.hasAttribute("data-sysopen"); },
-        onConfirm: function (el) { railArchiveClose(el); railRelease(); },
-        onCancel: function () { railRelease(); }
-      });
       window.WsHoldConfirm.delegate(railEl, ".drstop", {
         mode: "radial",
         shouldHold: function (el) { return el.getAttribute("data-safe") !== "1"; },
@@ -193,6 +187,12 @@
       var stopBtn = t.closest && t.closest(".drstop");
       if (stopBtn) {
         e.preventDefault();
+        return;
+      }
+      var trash = t.closest && t.closest(".d-rarchive-trash");
+      if (trash) {
+        e.preventDefault();
+        railArchiveClose(trash);
         return;
       }
       var arch = t.closest && t.closest(".drarch");
@@ -529,7 +529,7 @@
     }
     return true;
   }
-  var rdLifeEl = null, rdLifeCls = "", lifeBusy = {};
+  var rdLifeEl = null, rdLifeCls = "", lifeBusy = Object.create(null);
   function rdLifeMark(el, sec, kind) {
     var cls = !el ? "" : (kind === "rfh" ? (sec === "del" ? "d-rdrop-del" : "d-rdrop-arch") : "d-rdrop-list");
     if (rdLifeEl === el && rdLifeCls === cls) return;
@@ -876,14 +876,13 @@
     // The press's click lands first, on the nodes it pressed.
     setTimeout(railRelease, 0);
   }
-  var LIFE_RISKS = { proc: "js.rail.confirm.risk.proc", kids: "js.rail.confirm.risk.kids", bg: "js.rail.confirm.risk.bg" };
   function lifeErr(act, status, text) {
     if (act === "archive") return archErr("hide", status, text);
     if (act === "unarchive") return archErr("unhide", status, text);
     return leadErr(status, text);
   }
   function railExecLife(plan) {
-    if (!plan || !plan.rid || lifeBusy[plan.rid]) return;
+    if (!plan || plan.action === "delete" || !plan.rid || !plan.url || lifeBusy[plan.rid] || leadActions.has(plan.rid)) return;
     lifeBusy[plan.rid] = plan.action;
     var heldSwap = plan.targetSection === "active";
     if (heldSwap) railSaving++;
@@ -895,6 +894,7 @@
         if (heldSwap) railRelease();
         return;
       }
+      if (plan.action === "reopen-active" || plan.action === "reopen-archive") clearRailClosed(plan.rid);
       if (heldSwap) {
         var moveOp = plan.restore && plan.restore.op;
         if (moveOp) {
@@ -906,18 +906,11 @@
     });
   }
   function rdDropLife(item, plan) {
-    if (plan.risks && plan.risks.length) {
-      var del = plan.targetSection === "del";
-      railConfirmOpen({
-        rid: plan.rid,
-        label: railName(item) || plan.rid,
-        targetSection: plan.targetSection,
-        title: wsT(del ? "js.rail.confirm.del.title" : "js.rail.confirm.arch.title"),
-        note: wsT(del ? "js.lead.close.note" : "js.lead.archive.note"),
-        acceptLabel: wsT(del ? "js.lead.close" : "js.lead.archive"),
-        risks: plan.risks.map(function (k) { return LIFE_RISKS[k]; }).filter(Boolean),
-        onConfirm: function () { railExecLife(plan); }
-      }, item.querySelector(".rl") || item);
+    if (plan.action === "delete") {
+      requestRailClose(plan.rid, item.querySelector(".rl") || item, function (id) {
+        var dm = WsRail.rowMeta(railCloseRow(id));
+        return dm && dm.section !== "del" && WsRail.lifecycleEligibility(dm, root.hasAttribute("data-can-control")).eligible;
+      });
       return;
     }
     railExecLife(plan);

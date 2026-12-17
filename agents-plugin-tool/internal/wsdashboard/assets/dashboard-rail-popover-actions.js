@@ -85,7 +85,7 @@
       WsRail.markCurrent(els, rid);
       WsRail.markRevive(els, revBusy);
       els.forEach(function (r) {
-        q(".d-rarchive-trash", r).forEach(function (b) { b.disabled = !!closeArchiveBusy || !!archBusy; });
+        q(".d-rarchive-trash", r).forEach(markArchiveTrash);
         var b = r.querySelector(".drarch");
         if (b) b.classList.toggle("busy", !!archBusy && r.getAttribute("data-rid") === archBusy);
       });
@@ -158,57 +158,6 @@
     P.focus = function () { requestAnimationFrame(function () { if (rp.P === P) qin.focus({ preventScroll: true }); }); };
     return P;
   }
-  var rpConf = null;
-  function rpConfMake() {
-    var P = { spec: null };
-    var el = P.el = rpPop("");
-    el.classList.add("d-rconf");
-    var hd = el.appendChild(mk("div", "sphd"));
-    var title = hd.appendChild(mk("span"));
-    var ctx = hd.appendChild(mk("span", "spctx"));
-    var note = el.appendChild(mk("p", "d-rconf-note"));
-    var risks = el.appendChild(mk("ul", "d-rconf-risks"));
-    var row = el.appendChild(mk("div", "d-rconf-row"));
-    var cancel = row.appendChild(rpBtn("d-rconf-btn", wsT("js.confirm.cancel")));
-    var ok = row.appendChild(rpBtn("d-rconf-btn", ""));
-    cancel.addEventListener("click", function () { railPopClose(true); });
-    ok.addEventListener("click", function () {
-      var sp = P.spec;
-      if (!sp) return;
-      railPopClose(false);
-      sp.onConfirm();
-    });
-    P.open = function (sp) {
-      P.spec = sp;
-      var del = sp.targetSection === "del";
-      el.setAttribute("aria-label", sp.title);
-      title.textContent = sp.title;
-      ctx.textContent = sp.label || sp.rid || "";
-      note.textContent = sp.note || "";
-      note.hidden = !sp.note;
-      risks.textContent = "";
-      (sp.risks || []).forEach(function (k) { risks.appendChild(mk("li", null, wsT(k))); });
-      risks.hidden = !(sp.risks && sp.risks.length);
-      ok.textContent = sp.acceptLabel;
-      ok.className = "d-rconf-btn " + (del ? "d-rconf-danger" : "go");
-      cancel.textContent = wsT("js.confirm.cancel");
-    };
-    P.close = function () { P.spec = null; };
-    P.focus = function () { var del = P.spec && P.spec.targetSection === "del"; requestAnimationFrame(function () { (del ? cancel : ok).focus(); }); };
-    return P;
-  }
-  function railConfirmOpen(spec, anchorEl) {
-    railPopClose(false);
-    var P = rpConf || (rpConf = rpConfMake());
-    if (!P.el.parentNode) doc.body.appendChild(P.el);
-    rp = { P: P, kind: "confirm", ws: spec.rid, btn: anchorEl, placeClean: false };
-    railPopRootState(true);
-    P.open(spec);
-    P.el.hidden = false;
-    railPopPlace();
-    rp.placeClean = true;
-    P.focus();
-  }
   // railPopOpen opens kind's popover ("ws", "wt", "lead": a new session,
   // "sess": the viewed session's menu, or a bottom-bar popover: "settings",
   // "usage", "holders") against the button btn; the open
@@ -261,6 +210,7 @@
     railMarks();
     railPost(route, {}, function (status, v, s) {
       if (status === 200) {
+        clearRailClosed(id);
         saveDraft();
         if (id === rid) { if (shell) shReload(); else window.location.reload(); }
         else go("/s/" + encodeURIComponent(id));
@@ -291,24 +241,32 @@
       railMarks();
     });
   }
-  // Archived rows share the normal close route and its streamed rail update.
   var closeArchiveBusy = "";
-  function railArchiveClose(btn) {
+  function markArchiveTrash(btn) {
+    // The active opener must stay focusable on cancel, including after fill().
+    var active = closeArchiveBusy && btn.closest(".rs").getAttribute("data-rid") === closeArchiveBusy;
+    btn.disabled = !!archBusy || (!!closeArchiveBusy && !active);
+    if (active) btn.setAttribute("aria-disabled", "true");
+    else btn.removeAttribute("aria-disabled");
+  }
+  async function railArchiveClose(btn) {
     var row = btn.closest(".rs"), id = row && row.getAttribute("data-rid");
     if (!id || !row.classList.contains("archived") || btn.disabled || closeArchiveBusy || archBusy || !root.hasAttribute("data-sysopen")) return;
     closeArchiveBusy = id;
-    railMarks();
-    railPost("/agents/" + encodeURIComponent(id) + "/close", {}, function (status, v, s) {
+    try {
+      q(".d-rarchive-trash", railEl).forEach(markArchiveTrash);
+      await requestRailClose(id, btn, function (target) {
+        return root.hasAttribute("data-sysopen") && railCloseRow(target)?.classList.contains("archived");
+      });
+    } finally {
       closeArchiveBusy = "";
-      railMarks();
-      if (status !== 200) toast(leadErr(status, s));
-    });
+      q(".d-rarchive-trash", railEl).forEach(markArchiveTrash);
+    }
   }
-  // Live-row archiving lives in the session menus behind a hold.
   var archBusy = "";
   function railArchive(btn) { // also the archived popup's rows (rpFoldMake)
     var row = btn.closest(".rs"), id = row ? row.getAttribute("data-rid") || "" : "", act = btn.getAttribute("data-act") || "";
-    if (!id || archBusy || closeArchiveBusy || (act !== "hide" && act !== "unhide")) return;
+    if (!id || archBusy || closeArchiveBusy || leadActions.has(id) || (act !== "hide" && act !== "unhide")) return;
     archBusy = id;
     railMarks();
     railPost("/agents/" + encodeURIComponent(id) + "/" + act, {}, function (status, v, s) {

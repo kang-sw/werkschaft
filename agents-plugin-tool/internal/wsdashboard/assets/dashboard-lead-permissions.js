@@ -37,9 +37,13 @@
     return m ? m[1] : name;
   }
   function leadErr(status, text) { return text || (status ? "HTTP " + status : wsT("js.post.unreachable")); }
-  // Shared by the child header, tree, and HUD. Keep a pending/closed set so
-  // repeated clicks cannot send two close requests while a stream catches up.
-  var subagentClosing = Object.create(null), subagentDialog = null;
+  // Keep pending and recently closed IDs across keyed replacements. Bound
+  // suppression in long-lived shells and forget a successful reopen.
+  var subagentClosing = Object.create(null), recentRailClosed = new Set();
+  function clearRailClosed(id) {
+    recentRailClosed.delete(id);
+    if (subagentClosing[id] === "closed") delete subagentClosing[id];
+  }
   function markChildCloseButton(el) {
     var closed = wsT("js.subagent.closed");
     el.disabled = true;
@@ -49,63 +53,100 @@
     if (lbl) lbl.textContent = closed;
     else el.textContent = closed;
   }
-  function subagentCloseSend(replyId, trigger, onDone) {
-    if (trigger) trigger.disabled = true;
-    fetch("/agents/" + encodeURIComponent(replyId) + "/close", {
-      method: "POST", credentials: "same-origin", cache: "no-store",
-      headers: { "Content-Type": "application/json" }, body: "{}"
-    }).then(function (r) {
-      return r.text().then(function (body) {
-        if (r.status !== 200) throw new Error(leadErr(r.status, body.trim()));
-        document.querySelectorAll("[data-reply-id]").forEach(function (el) {
-          if (el.getAttribute("data-reply-id") === replyId) {
-            el.setAttribute("data-subagent-closed", "1");
-            if (el.hasAttribute("data-child-close")) markChildCloseButton(el);
-          }
-        });
-        subagentClosing[replyId] = "closed";
-        document.dispatchEvent(new CustomEvent("ws:subagent-closed", { detail: { replyId: replyId } }));
-      });
-    }).catch(function (err) {
-      delete subagentClosing[replyId];
-      if (trigger && trigger.isConnected) trigger.disabled = false;
-      toast(wsT("js.subagent.close.error", err.message || wsT("js.post.unreachable")));
-    }).then(onDone);
+  function markRailClosed(ids) {
+    var closed = new Set(ids);
+    document.querySelectorAll("[data-reply-id]").forEach(function (el) {
+      if (!closed.has(el.getAttribute("data-reply-id"))) return;
+      el.setAttribute("data-subagent-closed", "1");
+      if (el.hasAttribute("data-child-close")) markChildCloseButton(el);
+    });
+    closed.forEach(function (id) {
+      if (recentRailClosed.size >= 1024) clearRailClosed(recentRailClosed.values().next().value);
+      recentRailClosed.add(id);
+      subagentClosing[id] = "closed";
+      document.dispatchEvent(new CustomEvent("ws:subagent-closed", { detail: { replyId: id } }));
+    });
   }
-  function subagentCloseDirect(replyId, trigger) {
-    if (!root.hasAttribute("data-can-control") || !replyId || subagentClosing[replyId]) return;
-    subagentClosing[replyId] = true;
-    subagentCloseSend(replyId, trigger, function () {});
+  function railCloseRow(id) {
+    var r = region("rail");
+    return r && WsRail.refind(r, { cls: "rs", attr: "data-rid", val: id });
   }
-  function subagentClose(replyId, label, state, trigger) {
-    if (!root.hasAttribute("data-can-control") || !replyId || subagentClosing[replyId]) return;
-    subagentClosing[replyId] = true;
-    function restore() { if (trigger && trigger.isConnected && trigger.focus) trigger.focus(); }
-    function cancel() { delete subagentClosing[replyId]; restore(); }
-    function send() { subagentCloseSend(replyId, trigger, restore); }
-    if (state === "idle" || state === "done" || state === "failed") { send(); return; }
-    if (subagentDialog && subagentDialog.open) { cancel(); return; }
-    var dl = mk("dialog", "rdeldlg"), title = dl.appendChild(mk("h2", "rdhd"));
-    subagentDialog = dl;
-    title.id = rpId();
-    title.textContent = wsT("js.subagent.close.title", label || replyId);
-    dl.setAttribute("aria-labelledby", title.id);
-    var phase = state === "replying" ? "thinking" : state;
-    var phaseKey = { thinking: "js.hud.state.thinking", tool: "js.hud.state.tool", holding: "js.hud.state.holding", permission: "js.hud.state.permission" }[phase] || "js.hud.state.thinking";
-    dl.appendChild(mk("div", "rdpath", wsT("js.subagent.close.state", wsT(phaseKey))));
-    dl.appendChild(mk("p", "", wsT("js.subagent.close.explain")));
-    var row = dl.appendChild(mk("div", "rdrow"));
-    var no = row.appendChild(rpBtn("pbtn", wsT("js.rail.cancel")));
-    var yes = row.appendChild(rpBtn("pbtn danger", wsT("js.subagent.close")));
-    function end(confirmed) {
-      dl.close(); dl.remove(); subagentDialog = null;
-      if (confirmed) send(); else cancel();
+  function railCloseRefind(id, opener) {
+    var key = CSS.escape(id);
+    var named = opener?.id && document.getElementById(opener.id);
+    if (named) return named;
+    if (opener?.matches('[data-ov-action="delete"]')) {
+      var pop = document.querySelector(".d-ov-agent-pop");
+      if (pop?.querySelector('[data-ov-action="open"]')?.getAttribute("href") === "/s/" + encodeURIComponent(id)) {
+        return pop.querySelector('[data-ov-action="delete"]');
+      }
     }
-    no.addEventListener("click", function () { end(false); });
-    yes.addEventListener("click", function () { end(true); });
-    dl.addEventListener("cancel", function (e) { e.preventDefault(); end(false); });
-    dl.addEventListener("click", function (e) { if (e.target === dl) end(false); });
-    document.body.appendChild(dl); dl.showModal(); no.focus();
+    var child = ["[data-child-close]", ".aclose", ".hud-close"].find(function (sel) { return opener?.matches(sel); });
+    if (child) return document.querySelector(child + '[data-reply-id="' + key + '"]') || document.getElementById("sbadge");
+    var trash = opener?.matches(".d-rarchive-trash");
+    var row = trash ? document.querySelector('.rfpop:not([hidden]) .rs[data-rid="' + key + '"]') : railCloseRow(id);
+    if (!row) return trash && rp.kind === "fold" ? railPopBtn() : railBtn;
+    var sel = trash ? ".d-rarchive-trash" : opener?.matches(".rc-rail-more") ? ".rc-rail-more" : ".rl";
+    var button = row.querySelector(sel) || row.querySelector(".rl");
+    if (button?.closest(".d-rhover")) {
+      // The pointer has left the row for the dialog. Reveal its controls
+      // until :focus-within can take over from the temporary focus mark.
+      root.removeAttribute("data-rail-ptr");
+      row.classList.add("d-rfocus");
+      try { button.focus({ preventScroll: true }); }
+      finally { row.classList.remove("d-rfocus"); }
+    }
+    return button;
+  }
+  function refreshRailCloseView() {
+    leadEpoch++;
+    leadFetch();
+    connect();
+  }
+  // The shell owns the rail stream and the active frame owns the session.
+  // Ask each to reconcile its own current state, including on unknown outcome.
+  if (typeof document !== "undefined") document.addEventListener("ws:rail-close-refresh", refreshRailCloseView);
+  function refreshRailClose() {
+    refreshRailCloseView();
+    var other = framed ? shParentDoc() : shell && shOn && shOn.el.contentDocument;
+    if (other && other !== document) other.dispatchEvent(new CustomEvent("ws:rail-close-refresh"));
+  }
+  function railCloseToast(lines, ok) {
+    window.WsToast.show(lines.join("\n"), { kind: ok ? "info" : "warn" });
+  }
+  async function requestRailClose(id, opener, eligible) {
+    if (!id || !root.hasAttribute("data-can-control") || subagentClosing[id] || leadActions.has(id)) return;
+    if (!window.WsRailClose) { railCloseToast([wsT("js.rail.close.unavailable")], false); return; }
+    var current = sessionCurrent();
+    subagentClosing[id] = true;
+    leadActions.add(id);
+    try {
+      await window.WsRailClose.request(id, opener, {
+        guard: function (target) {
+          if (target === id && current() && root.hasAttribute("data-can-control") &&
+              subagentClosing[id] === true && !lifeBusy[id] && archBusy !== id && stopBusy !== id &&
+              (rid !== id || !lead.st || (!leadGone(lead.st) && lead.st.can_control)) &&
+              (!eligible || eligible(id))) return true;
+          railCloseToast([wsT("js.rail.close.unavailable")], false);
+          return false;
+        },
+        markClosed: markRailClosed,
+        refresh: refreshRailClose,
+        refind: function (target) { return railCloseRefind(target, opener); },
+        t: wsT, toast: railCloseToast
+      });
+    } finally {
+      if (subagentClosing[id] === true) delete subagentClosing[id];
+      leadActions.delete(id);
+      if (rid === id && lead.st) composerSync(lead.st);
+      if (rp.P && rp.kind === "sess" && rp.P.rid === id) rp.P.draw();
+      if (rp.P && rp.kind === "row" && rp.ws === id && rp.P.sess) rp.P.sess.fetch();
+    }
+  }
+  // Preserve the overview and HUD callback. Labels and state for confirmation
+  // come from the preview, even when a child looks idle in the current DOM.
+  function subagentClose(replyId, label, state, trigger) {
+    return requestRailClose(replyId, trigger);
   }
   if (typeof document !== "undefined") document.addEventListener("click", function (e) {
     var b = e.target && e.target.closest && e.target.closest("[data-child-close]");
