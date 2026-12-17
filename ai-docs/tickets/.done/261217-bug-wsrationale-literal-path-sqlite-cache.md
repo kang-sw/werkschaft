@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 8bfeaef3492a2b2c
 sage-review-completeness-reviewed: 8bfeaef3492a2b2c
+completed: 2026-12-17
 ---
 
 # Route ws/rationale.query literal-prefix paths scans through SQLite commit cache and fix timeout advice
@@ -77,6 +78,16 @@ Reported pre-draft empirical diagnosis (not re-measured during fact population) 
 - Update and expand unit and parity tests in `agents-plugin-tool/internal/wsrationale/` and `agents-plugin-tool/internal/wsrationalecache/` (including `parity_test.go`) covering cache-hit literal-prefix paths, git parity, fallback when cache is nil or returns `ErrRepoTooLarge`, and timeout error advice across default vs commit-only queries.
 
 - Retire the unconditional `len(pathspecs) == 0` cache eligibility guard and the parity-test assertion locking literal-prefix bypass; retain bounded git fallback and existing nonliteral/pathless behavior. Apply (5528)-(5530) together with the updated guidance and tests.
+
+### Result (955f90ce22) - 2026-12-17
+
+Literal prefixes now reuse complete cached payloads in Git-selected order. The shared Git arguments keep the date cushion, full history, literal paths and scan bound aligned. A missing or duplicate selected OID, missing date or incomplete history window falls back to the bounded payload scan. Timeout advice explains how text ranking and ticket path inheritance affect `since`.
+
+- T0 in both directions. The MCP request reader (`internal/mcp/server_dispatch_git_worktree.go:169-188`), SQLite tables and payload reader (`internal/wsrationalecache/store.go:65-71,655-705`) and writes are unchanged. Both versions reopen the same data. Selection and hydration run per query (`internal/wsrationale/source.go:183-255`).
+- Passed `go vet` and `go test -count=1 -v` for `./internal/wsrationale ./internal/wsrationalecache`, including `TestCachedScanHasNoScanCap`. Targeted `GOMAXPROCS=2 go test -race -count=1` on both package trees passed for literal paths, path/query scans, parity, cancellation and deadline tests. `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`, gofmt and diff checks passed. Zero warnings.
+- A temporary timing overlay measured `agents-plugin-tool` on macOS at `cb4103571c`. Raw Git, cold cache and warm cache returned identical results across 15,899 selected commits. Raw took 6.016 s (1 Git invocation, 2,187 file operations), cold 6.237 s (3, 2,189), warm 3.345 s (3, 2,188). The separate backfill took 5.914 s. Warm had one source hit, rev-parse, rev-list and a 1.235 s OID-only log, with no payload fallback. Raw payload logging took 4.016 s.
+- Narrow `agents-plugin-tool/internal/wsrationale/source.go` at `955f90ce22` returned the same 25 commits in 1.288 s raw, 1.363 s cold and 1.361 s warm (same respective invocation and file counts). Forcing a 25,000-commit window took 1.561 s (3, 2,188) including payload fallback without OID selection. Loading the bounded source adds overhead on narrow and incomplete histories. Counts include wsstate wrappers plus instrumented ticket and shallow reads, excluding Git and SQLite internal syscalls. Single-run macOS observations do not establish Windows performance.
+- Full review of `cb4103571c..955f90ce22` completed with no Critical or Important findings. Fit noted a historical citation in `internal/wsrationalecache/manager.go:5-14`. Decisions (5472) and (5528) supersede the literal-path part of (3931). Windows antivirus and resident-memory measurements were outside this local run.
 
 ## Verification
 
