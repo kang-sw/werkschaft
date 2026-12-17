@@ -93,13 +93,19 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 		}
 		defer tunnelConn.Close()
 		controlInput, controlOutput = tunnelConn, tunnelConn
+	} else {
+		controlInput, controlOutput, err = remoteWorkerStdio(stdin, stdout)
+		if err != nil {
+			fmt.Fprintln(stderr, "remote worker stdio:", err)
+			return 1
+		}
 	}
 	c := wslockremote.NewConn(controlInput, controlOutput, nonce, wslockremote.ConnOptions{Keepalive: budget, Clock: clock})
+	defer c.Close()
 	if err = c.Start(context.Background()); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	defer c.Close()
 	go func() {
 		select {
 		case <-c.Done():
