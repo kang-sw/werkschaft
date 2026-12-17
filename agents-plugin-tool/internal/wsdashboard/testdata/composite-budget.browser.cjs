@@ -11,8 +11,9 @@
 //   - opted-in: VRM companion visible and scenery on; pure-scroll trace, a
 //     visible idle window (animation alive, bounded frame work, no forced
 //     layout), hide/reveal with wake, A -> B -> A.
-// Both profiles finish with a warm A baseline and three more rail-click
-// A -> B -> A returns on the same document and board column.
+// Both profiles finish with a pre-baseline A check, one warmup rail-click
+// B -> A roundtrip to reach the warm A baseline, and three measured
+// rail-click B -> A returns on the same document and board column.
 // Every number is checked against the frozen ceilings of
 // composite-budget.json; nothing is derived per run. A failure prints the full
 // observed report with the deployed identity (checkout HEAD, live source and
@@ -1298,15 +1299,19 @@ async function measureRevisits(tab, frame, cdp, name, drainHistory) {
     await drainHistory(label);
     return identify(label, rid);
   };
-  for (let i = 0; i <= 3; i++) {
-    const label = i ? 'revisit ' + i : 'warm A';
+  // Start from the original A after traversal and the initial switch, keep its
+  // pre-baseline rail exercise and checks, then warm up with one B -> A
+  // roundtrip before recording the warm A baseline and three measured returns.
+  for (let i = -1; i <= 3; i++) {
+    const label = i < 0 ? 'pre-baseline A' : i ? 'revisit ' + i : 'warm A';
     const row = { cycle: i };
-    samples.push(row);
-    if (i) {
-      row.peer = await visit(label + ' B', 'livepeer', i === 1 && INJECT === 'swap-retained-frame');
-      row.identity = await visit(label + ' A', 'livesession');
-    } else {
+    if (i < 0) {
+      report.profiles[name].revisitWarmup = row;
       row.identity = await identify(label, 'livesession', true);
+    } else {
+      samples.push(row);
+      row.peer = await visit(i ? label + ' B' : 'warmup B', 'livepeer', i === 1 && INJECT === 'swap-retained-frame');
+      row.identity = await visit(i ? label + ' A' : label, 'livesession');
     }
     row.rail = await exerciseRail(tab, frame, label);
     const { before, mutation, resize, restored } = row.rail;
@@ -1327,7 +1332,6 @@ async function measureRevisits(tab, frame, cdp, name, drainHistory) {
       rendererTargets: m.rendererTargets, renderers: m.renderers, transitions: m.transitions,
       detachedLedger: m.detachedLedger, unexplained: m.unexplained, leakHeld: m.leakHeld,
     });
-    const first = samples[0];
     check(name, label + ' active A with mounted sandboxed panel',
       active.topics.length && active.board.length && active.conversation.length && active.docked && active.sandboxed &&
       active.hosts.some(([topic, key]) => topic?.startsWith('livesession topic ') && key) &&
@@ -1342,15 +1346,20 @@ async function measureRevisits(tab, frame, cdp, name, drainHistory) {
     check(name, label + ' outgoing bodies and frames disconnected', row.outgoing.stillConnected === 0, row.outgoing.stillConnected, 0);
     check(name, label + ' unexplained nodes', Number.isSafeInteger(m.unexplained) && m.unexplained <= C.unexplainedNodes,
       m.unexplained, C.unexplainedNodes);
+    if (i < 0) continue;
+    const prev = i ? samples[i - 1] : report.profiles[name].revisitWarmup;
+    check(name, label + ' outgoing frame and body coverage',
+      row.outgoing.trackedFrames > prev.outgoing.trackedFrames && row.outgoing.trackedBodies > prev.outgoing.trackedBodies &&
+      row.outgoing.trackedFrames >= i + 1 && row.outgoing.trackedBodies >= i + 1,
+      row.outgoing, 'at least one frame and body per cycle');
     if (!i) continue;
+    const first = samples[0];
     row.growth = row.unexplained - samples[i - 1].unexplained;
     row.ratio = row.nodes / first.nodes;
     const changed = Object.keys(active).filter(k => !isDeepStrictEqual(active[k], first.active[k]));
     if (row.liveFrames !== first.liveFrames) changed.push('liveFrames');
     if (row.docFrames !== first.docFrames) changed.push('docFrames');
     check(name, label + ' same active A residency', !changed.length, changed, []);
-    check(name, label + ' outgoing frame and body coverage', row.outgoing.trackedFrames >= i && row.outgoing.trackedBodies >= i,
-      row.outgoing, 'at least one frame and body per cycle');
     check(name, label + ' Documents', row.documents <= first.documents, row.documents, first.documents);
     check(name, label + ' Frames', row.frames <= first.frames, row.frames, first.frames);
     check(name, label + ' Nodes vs warm A', row.ratio < 2, row.ratio, '<2');
