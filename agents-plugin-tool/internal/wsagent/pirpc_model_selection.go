@@ -217,10 +217,11 @@ func (m *pirpcMapper) matchesUsage(provider, model string) bool {
 }
 
 // messageUsageCost projects one wire usage report onto the live status badge.
-// Provider-actual totals (including an explicit zero) are used alone and never
-// recomputed; a present non-provider total is a Pi estimate. When the active
-// model has trusted rates, unverified live status retains the existing
-// active-rate recalculation and unverified pricing guard.
+// A valid provider-actual total (including an explicit zero) is used alone and
+// wins before the active-rate gate, so provisional/unknown metadata cannot drop
+// it. Without provider provenance, a present total on metadata-less status is
+// a Pi estimate, while metadata without trusted rates retains the existing
+// unverified pricing guard instead of estimating from active rates.
 func (m *pirpcMapper) messageUsageCost(u *pirpcUsage) *wslive.UsageCost {
 	if u == nil {
 		return nil
@@ -231,16 +232,17 @@ func (m *pirpcMapper) messageUsageCost(u *pirpcUsage) *wslive.UsageCost {
 	if totalPresent {
 		total = *u.Cost.Total
 	}
+	validTotal := totalPresent && !math.IsNaN(total) && !math.IsInf(total, 0) && total >= 0
+	if providerActual {
+		if !validTotal {
+			return nil
+		}
+		return &wslive.UsageCost{USD: total}
+	}
 	if m.metadata != nil {
 		c := m.metadata.Cost
 		if c == nil {
 			return nil
-		}
-		if providerActual {
-			if !totalPresent || math.IsNaN(total) || math.IsInf(total, 0) || total < 0 {
-				return nil
-			}
-			return &wslive.UsageCost{USD: total}
 		}
 		estimate := (float64(u.Input)*c.Input + float64(u.Output)*c.Output +
 			float64(u.CacheRead)*c.CacheRead + float64(u.CacheWrite)*c.CacheWrite) / 1e6
@@ -249,10 +251,10 @@ func (m *pirpcMapper) messageUsageCost(u *pirpcUsage) *wslive.UsageCost {
 		}
 		return &wslive.UsageCost{USD: estimate, Estimate: true}
 	}
-	if !totalPresent || math.IsNaN(total) || math.IsInf(total, 0) || total < 0 {
+	if !validTotal {
 		return nil
 	}
-	return &wslive.UsageCost{USD: total, Estimate: !providerActual}
+	return &wslive.UsageCost{USD: total, Estimate: true}
 }
 
 func (m *pirpcMapper) usageCost(input, output, read, write int64, total float64, authoritative bool) *wslive.UsageCost {

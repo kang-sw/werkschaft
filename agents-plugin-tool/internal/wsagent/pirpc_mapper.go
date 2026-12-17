@@ -689,7 +689,7 @@ func (m *pirpcMapper) handleMessageEnd(env pirpcEnvelope, replaying bool, eviden
 		at := m.piUsageAt(wireTime, env.WsObservedAt, replaying)
 		td, hasTD := normalizeTokenUsageDelta(u.tokenDelta(
 			provider, deltaModel, piUsageEventMessage,
-			piUsageStableEventID(provider, msg.ResponseID, env.WsUsageID), at))
+			piUsageStableEventID(piUsageEventMessage, provider, msg.ResponseID, env.WsUsageID), at))
 		total := u.TotalTokens
 		if total == 0 {
 			total = u.Input + u.Output + u.CacheRead + u.CacheWrite
@@ -827,13 +827,22 @@ func (m *pirpcMapper) handleCompactionEnd(ev pirpcEnvelope, replies lineReplies,
 		Text:    text,
 	}}
 	var result struct {
-		Usage *pirpcUsage `json:"usage"`
+		Usage      *pirpcUsage `json:"usage"`
+		Timestamp  int64       `json:"timestamp"`
+		ResponseID string      `json:"responseId"`
+		Provider   string      `json:"provider"`
+		Model      string      `json:"model"`
 	}
 	if len(ev.Result) > 0 && json.Unmarshal(ev.Result, &result) == nil && result.Usage != nil {
-		provider, model := piUsageIdentity(m.provider, m.model, "", "")
-		at := m.piUsageAt(ev.Timestamp, ev.WsObservedAt, replaying)
+		provider, model := piUsageIdentity(m.provider, m.model, result.Provider, result.Model)
+		wireTime := result.Timestamp
+		if wireTime <= 0 {
+			wireTime = ev.Timestamp
+		}
+		at := m.piUsageAt(wireTime, ev.WsObservedAt, replaying)
 		td, ok := normalizeTokenUsageDelta(result.Usage.tokenDelta(
-			provider, model, piUsageEventCompaction, strings.TrimSpace(ev.WsUsageID), at))
+			provider, model, piUsageEventCompaction,
+			piUsageStableEventID(piUsageEventCompaction, provider, result.ResponseID, ev.WsUsageID), at))
 		if ok {
 			out.TokenUsages = []TokenUsageDelta{td}
 		}

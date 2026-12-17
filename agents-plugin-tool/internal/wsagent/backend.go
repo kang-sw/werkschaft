@@ -709,7 +709,13 @@ type TokenUsageDelta struct {
 
 	// Session identity, filled by the runner at live emission (conv.emitTokenUsages);
 	// empty for deltas that never pass through a runner conversation.
-	EventID     string // "<replyID>:<holderID>:<seq>:<index>" for Seq > 0 (replay-stable), else "<replyID>:d:<atMs>:<process-local counter>"
+	// EventID is the replay-stable source identity. Pi hashes its event kind,
+	// provider, and responseId (or SDK wsUsageID), falling back to
+	// "<replyID>:<holderID>:<seq>:<index>" for seq > 0 and staying empty for an
+	// unstamped seq-0 legacy replay. Other harnesses use
+	// "<replyID>:<holderID>:<seq>:<index>" for Seq > 0, else
+	// "<replyID>:d:<atMs>:<process-local counter>".
+	EventID     string
 	ReplyID     string // conversation that consumed the tokens
 	RootReplyID string // top-level ancestor of ReplyID (ReplyID itself when top-level)
 	AgentID     string // agent identity within ReplyID; equals ReplyID for runner conversations

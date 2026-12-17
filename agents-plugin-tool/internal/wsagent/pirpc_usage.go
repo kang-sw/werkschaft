@@ -1,6 +1,9 @@
 package wsagent
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"strings"
 	"time"
 
@@ -10,6 +13,7 @@ import (
 const (
 	piUsageEventMessage    = "message"
 	piUsageEventCompaction = "compaction"
+	piUsageSourcePrefix    = "sha256:"
 )
 
 // pirpcUsage is the cost-bearing usage object Pi emits on assistant
@@ -17,54 +21,22 @@ const (
 // distinction between an absent field and an explicit zero (including the
 // provenance flag).
 type pirpcUsage struct {
-	Input       int64           `json:"input"`
-	Output      int64           `json:"output"`
-	CacheRead   int64           `json:"cacheRead"`
-	CacheWrite  int64           `json:"cacheWrite"`
-	TotalTokens int64           `json:"totalTokens"`
-	Cost        *pirpcUsageCost `json:"cost"`
+	Input       int64                `json:"input"`
+	Output      int64                `json:"output"`
+	CacheRead   int64                `json:"cacheRead"`
+	CacheWrite  int64                `json:"cacheWrite"`
+	TotalTokens int64                `json:"totalTokens"`
+	Cost        *wsmeta.ReportedCost `json:"cost"`
 }
 
-type pirpcUsageCost struct {
-	Total             *float64 `json:"total"`
-	Input             *float64 `json:"input"`
-	Output            *float64 `json:"output"`
-	CacheRead         *float64 `json:"cacheRead"`
-	CacheWrite        *float64 `json:"cacheWrite"`
-	TotalFromProvider *bool    `json:"totalFromProvider"`
-}
-
-func cloneCostFloat(p *float64) *float64 {
-	if p == nil {
-		return nil
-	}
-	v := *p
-	return &v
-}
-
-func cloneCostBool(p *bool) *bool {
-	if p == nil {
-		return nil
-	}
-	v := *p
-	return &v
-}
-
-// reportedCost copies the exact optional wire cost fields. Components are
+// reportedCost returns the exact optional wire cost fields. The parsed cost is
+// immutable, so its pointers are shared rather than deep-cloned. Components are
 // retained for audit/display only and are never summed into Total.
 func (u *pirpcUsage) reportedCost() wsmeta.ReportedCost {
 	if u == nil || u.Cost == nil {
 		return wsmeta.ReportedCost{}
 	}
-	c := u.Cost
-	return wsmeta.ReportedCost{
-		Total:             cloneCostFloat(c.Total),
-		Input:             cloneCostFloat(c.Input),
-		Output:            cloneCostFloat(c.Output),
-		CacheRead:         cloneCostFloat(c.CacheRead),
-		CacheWrite:        cloneCostFloat(c.CacheWrite),
-		TotalFromProvider: cloneCostBool(c.TotalFromProvider),
-	}
+	return *u.Cost
 }
 
 func (u *pirpcUsage) tokenDelta(provider, model, eventKind, eventID string, at time.Time) TokenUsageDelta {
@@ -123,15 +95,29 @@ func piUsageIdentity(activeProvider, activeModel, wireProvider, wireModel string
 	return provider, model
 }
 
-// piUsageStableEventID prefers the provider-qualified stable response id,
-// then the SDK's pre-replay wsUsageID stamp. An empty return lets the runner
-// use its holder sequence fallback (or leave an unstamped seq-0 legacy event
-// unidentified rather than minting a process-local counter).
-func piUsageStableEventID(provider, responseID, wsUsageID string) string {
-	if id := strings.TrimSpace(responseID); id != "" {
-		return strings.TrimSpace(provider) + ":" + id
+// piUsageStableEventID names one Pi usage observation from its event kind, the
+// provider, and the wire response id or SDK pre-replay wsUsageID stamp. The
+// length-framed SHA-256 keeps distinct fields and kinds collision-free, never
+// exposes unbounded or carry-prefixed wire values, and stays bounded. An empty
+// return lets the runner use its holder sequence fallback (or leave an
+// unstamped seq-0 legacy event unidentified rather than minting a process-local
+// counter).
+func piUsageStableEventID(kind, provider, responseID, wsUsageID string) string {
+	id := strings.TrimSpace(responseID)
+	if id == "" {
+		id = strings.TrimSpace(wsUsageID)
 	}
-	return strings.TrimSpace(wsUsageID)
+	if id == "" {
+		return ""
+	}
+	h := sha256.New()
+	var length [8]byte
+	for _, field := range []string{strings.TrimSpace(kind), strings.TrimSpace(provider), id} {
+		binary.BigEndian.PutUint64(length[:], uint64(len(field)))
+		_, _ = h.Write(length[:])
+		_, _ = h.Write([]byte(field))
+	}
+	return piUsageSourcePrefix + hex.EncodeToString(h.Sum(nil))
 }
 
 func (m *pirpcMapper) piUsageAt(timestamp, observedAt int64, replaying bool) time.Time {
@@ -151,9 +137,9 @@ func (m *pirpcMapper) piUsageAt(timestamp, observedAt int64, replaying bool) tim
 	return time.Time{}
 }
 
-// piUsageAuditBody preserves the audit usage fields plus optional cost
-// components and provider provenance. Missing pointers are omitted while an
-// explicit zero is written.
+// piUsageAuditBody preserves the audit usage fields, the legacy cost_usd
+// total, and the provenance flag alongside the nested cost object. Missing
+// pointers are omitted while an explicit zero or false flag is written.
 func piUsageAuditBody(u *pirpcUsage) map[string]any {
 	if u == nil {
 		return nil
@@ -176,19 +162,15 @@ func piUsageAuditBody(u *pirpcUsage) map[string]any {
 		cost["total"] = *c.Total
 	}
 	if c.Input != nil {
-		body["cost_input"] = *c.Input
 		cost["input"] = *c.Input
 	}
 	if c.Output != nil {
-		body["cost_output"] = *c.Output
 		cost["output"] = *c.Output
 	}
 	if c.CacheRead != nil {
-		body["cost_cache_read"] = *c.CacheRead
 		cost["cacheRead"] = *c.CacheRead
 	}
 	if c.CacheWrite != nil {
-		body["cost_cache_write"] = *c.CacheWrite
 		cost["cacheWrite"] = *c.CacheWrite
 	}
 	if c.TotalFromProvider != nil {
