@@ -533,7 +533,14 @@
       "registered_at": "2026-12-17T08:17:33Z"
     },
     "261217-feat-remote-lock-guard-process-wildcards": {
-      "registered_at": "2026-12-17T04:14:13Z"
+      "registered_at": "2026-12-17T04:14:13Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-17T14:10:04Z"
+      }
     },
     "261217-feat-three-process-guards-and-standalone-shard-cleanup": {
       "registered_at": "2026-12-17T02:49:30Z"
