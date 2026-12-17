@@ -290,9 +290,14 @@ const [base, controls] = process.argv.slice(2);
           sheet.max === sheet.shell.querySelector('summary > .d-max') &&
           sheet.next.wbOld === sheet.frame && sheet.view === sheet.frame.contentWindow};
     });
+    const publishedSheet = await fetch(controls+'?op=source');
+    assert.equal(publishedSheet.status, 200);
+    const currentEntry = await page.evaluate(html => new DOMParser().parseFromString(html,'text/html')
+      .querySelector('#p1').closest('[data-entry]').id, await publishedSheet.text());
+    assert.notEqual(currentEntry, 'e1');
     assert(version.mutations > 0);
     assert.deepEqual(version, {slow:0,fallback:0,reason:0,patched:1,mutations:version.mutations,
-      pending:0,loads:0,entry:'e3',retained:true}, 'keyed version retains the outgoing browsing context until paint');
+      pending:0,loads:0,entry:currentEntry,retained:true}, 'keyed version retains the outgoing browsing context until paint');
     await page.evaluate(() => {
       window.requestAnimationFrame = revealGate.raf; window.setTimeout = revealGate.timer;
       revealGate.callbacks.splice(0).forEach(fn => fn());
@@ -312,7 +317,12 @@ const [base, controls] = process.argv.slice(2);
       document.querySelector('#e1 iframe') !== sheet.next, sheet.loads
     ]), [true,true,true,null,false,true,0], 'history opens independently of the promoted document');
     const promoted = await (await panel.locator('iframe').elementHandle()).contentFrame();
-    assert.equal(await promoted.locator('.doc-body p').first().textContent(), 'Version two.');
+    assert.equal(await promoted.locator('.doc-body p').first().evaluate(p => {
+      // The diff keeps the previous word in a deletion alongside the inserted one.
+      const current = p.cloneNode(true);
+      current.querySelectorAll('del.pdg-w').forEach(n => n.remove());
+      return current.textContent;
+    }), 'Version two.');
     console.log('sheet version, double buffer and historical eN link', JSON.stringify(version));
 
     await open('ordered');

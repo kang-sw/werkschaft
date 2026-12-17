@@ -110,7 +110,7 @@ func runBoardJSONRichBrowser(t *testing.T, gapRewrite bool) {
 			st.Seq++
 		case "ordered":
 			st = &wswhiteboard.State{}
-			apply(`<wb:topic name="alpha"><wb:panel name="report" recap="Report">Ordered sheet.</wb:panel></wb:topic>`)
+			apply(`<wb:topic name="alpha"><wb:panel name="report" recap="Report">Ordered sheet.` + "\n\n" + strings.Repeat("Sheet content.\n\n", 15) + "</wb:panel></wb:topic>")
 			apply(`<wb:topic name="beta"><wb:log>Second topic</wb:log></wb:topic>`)
 		case "reverse", "both-headers":
 			st.Seq++
