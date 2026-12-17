@@ -141,21 +141,22 @@
     return snapshot;
   }
 
-  function modelChoicesFor(hChoice, row, draft) {
-    var list = [], seen = {};
-    function push(id, label, thinking) {
-      if (!id || seen[id]) return;
-      seen[id] = true;
-      list.push({ id: id, label: label || id, thinking: thinking });
+  function modelChoicesFor(harnessId, hChoice, row, draft) {
+    var list = [], seen = new Set();
+    function push(id, model) {
+      if (!id || seen.has(id)) return;
+      seen.add(id);
+      list.push({
+        harness: harnessId, id: id, label: model.display_name, provider: model.provider,
+        thinking: model.thinking, available: model.available, isDefault: id === row.def.model || model.is_default
+      });
     }
     arr(hChoice && hChoice.models).forEach(function (m) {
-      if (!m || !m.id) return;
-      var text = m.display_name && m.display_name !== m.id ? m.display_name + " (" + m.id + ")" : m.id;
-      push(String(m.id), text, m.thinking);
+      if (m && m.id) push(String(m.id), m);
     });
-    if (row.def.model) push(row.def.model, row.def.model);
-    if (row.saved.model) push(row.saved.model, row.saved.model);
-    if (draft && draft.model) push(draft.model, draft.model);
+    push(row.def.model, row.def);
+    push(row.saved.model, row.saved);
+    push(draft.model, draft);
     return list;
   }
 
@@ -243,11 +244,9 @@
     function populateSelect(sel, items, curVal, emptyLabel) {
       sel.textContent = "";
       items.forEach(function (item) {
-        var val = typeof item === "string" ? item : item.id;
-        var text = typeof item === "string" ? (item === "" ? emptyLabel : item) : item.label;
-        var opt = el("option", "", text);
-        opt.value = val;
-        if (val === curVal) opt.selected = true;
+        var opt = el("option", "", item === "" ? emptyLabel : item);
+        opt.value = item;
+        if (item === curVal) opt.selected = true;
         sel.appendChild(opt);
       });
       if (!items.length) {
@@ -274,6 +273,7 @@
       ui.stateEl.textContent = label;
       ui.stateEl.setAttribute("data-tone", tone);
       ui.modelSel.disabled = ts.busy || !r.editable;
+      ui.picker.refresh();
       ui.effortSel.disabled = ts.busy || !r.editable || (!draft.model && !ui.effortChoices.length);
       ui.resetBtn.disabled = ts.busy || !r.editable || (!dirty && !r.globalOverride);
     }
@@ -408,11 +408,15 @@
 
       var modelWrap = el("label", "wob-ht-ctrl");
       modelWrap.appendChild(el("span", "wob-ht-lbl", t("js.onboarding.tiers.model")));
-      var modelSel = el("select", "wob-ht-select");
+      var modelSel = button("wob-ht-select");
       modelSel.setAttribute("data-onboarding-tier-model", r.tier);
-      modelSel.setAttribute("aria-label", r.tier + " " + t("js.onboarding.tiers.model"));
-      var models = modelChoicesFor(hChoice, r, draft);
-      populateSelect(modelSel, models, draft.model, "—");
+      modelSel.value = draft.model;
+      var models = modelChoicesFor(st.harnessId, hChoice, r, draft);
+      var picker = window.WsModelPicker.attach(modelSel, {
+        label: r.tier + " " + t("js.onboarding.tiers.model"), tr: t,
+        choices: function () { return models; },
+        onPick: function () { modelSel.dispatchEvent(new Event("change", { bubbles: true })); }
+      });
       modelWrap.appendChild(modelSel);
       row.appendChild(modelWrap);
 
@@ -437,7 +441,7 @@
       acts.appendChild(resetBtn);
       row.appendChild(acts);
 
-      st.rowsUI[r.tier] = { row: row, modelSel: modelSel, effortSel: effortSel, stateEl: stateEl, resetBtn: resetBtn, effortChoices: efforts };
+      st.rowsUI[r.tier] = { row: row, modelSel: modelSel, picker: picker, effortSel: effortSel, stateEl: stateEl, resetBtn: resetBtn, effortChoices: efforts };
       syncRowUI(r);
 
       modelSel.addEventListener("change", function () {
@@ -472,10 +476,15 @@
       if (focusTab && st.tabEls[harnessId]) st.tabEls[harnessId].focus();
     }
 
+    function disposeRows() {
+      Object.keys(st.rowsUI).forEach(function (tier) { st.rowsUI[tier].picker.dispose(); });
+      st.rowsUI = {};
+    }
+
     function render() {
       if (st.disposed) return;
+      disposeRows();
       host.textContent = "";
-      st.rowsUI = {};
       st.tabEls = {};
       var panelId = "wob-ht-panel";
       var activeTabId = "wob-ht-tab-" + st.harnessId;
@@ -565,6 +574,9 @@
       host.appendChild(drawer);
     }
 
+    var offSeen = ctx.onSeen(function (seen) {
+      if (!seen) Object.keys(st.rowsUI).forEach(function (tier) { st.rowsUI[tier].picker.close(); });
+    });
     ts.activeSync = render;
     render();
     return {
@@ -579,6 +591,8 @@
       },
       dispose: function () {
         st.disposed = true;
+        offSeen();
+        disposeRows();
         if (ts.activeSync === render) ts.activeSync = null;
       }
     };

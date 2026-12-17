@@ -451,12 +451,17 @@
   function leadModels(harness, provider, spawn) {
     return leadModelEntries(harness, provider, spawn).map(function (m) { return spawn ? leadModelKey(String(m.id), m.provider) : String(m.id); });
   }
-  function leadModelLabels(harness, provider, spawn) {
-    var labels = Object.create(null);
-    leadModelEntries(harness, provider, spawn).forEach(function (m) {
-      labels[spawn ? leadModelKey(String(m.id), m.provider) : String(m.id)] = (m.display_name || String(m.id)) + (spawn && m.provider && m.provider !== "openrouter" ? " · " + (m.provider === "openai" ? "OpenAI" : m.provider) : "");
+  // Spawn fields encode the endpoint in their value. The session menu
+  // already scopes its catalog to the active provider and submits bare IDs.
+  function leadModelChoices(harness, provider, spawn) {
+    return leadModelEntries(harness, provider, spawn).map(function (m) {
+      var id = String(m.id);
+      return {
+        harness: harness, provider: m.provider || (harness === "werk" ? "openrouter" : undefined),
+        id: id, label: m.display_name, value: spawn ? leadModelKey(id, m.provider) : id,
+        thinking: m.thinking, available: m.available, isDefault: m.is_default
+      };
     });
-    return labels;
   }
   function leadEfforts(harness, model, provider) {
     var h = supHarness(harness);
@@ -470,37 +475,48 @@
   // leadOptions lists "default" and list in sel with cur picked (added when
   // the list lacks it). An unchanged list is left alone, so a redraw never
   // closes an open select.
-  function leadOptions(sel, list, cur, labels) {
+  function leadOptions(sel, list, cur) {
     var all = list.slice();
     if (cur && all.indexOf(cur) < 0) all.push(cur);
-    var sig = JSON.stringify(all.map(function (v) { return [v, labels && labels[v]]; }));
+    var sig = JSON.stringify(all);
     if (sel.wsSig !== sig) {
       sel.wsSig = sig;
       sel.textContent = "";
       sel.appendChild(mk("option", null, wsT("js.sup.default"))).value = "";
-      all.forEach(function (v) { sel.appendChild(mk("option", null, labels && labels[v] || v)).value = v; });
+      all.forEach(function (v) { sel.appendChild(mk("option", null, v)).value = v; });
     }
     if (sel.value !== (cur || "")) sel.value = cur || "";
   }
-  // leadRows builds, under box, the three option rows the spawn popover and
-  // the session menu share (model, permission mode, effort; label left,
-  // control right); changed(select) runs on a pick. With adv (the advanced
-  // disclosure) inline(false) moves the native mode row there; own(mode,
-  // note) shows the mode a permission level decides, the row then fixed,
-  // and free() is the user's own native pick either way. With keep (the
-  // spawn popover) a model or effort the form holds stays a real, enabled
-  // option on an available harness even when the catalog lists none, so
-  // the shown value is the one sent.
+  // Hire and the session menu share a model button and native mode and
+  // effort selects. changed(control) runs on a pick. With adv, inline(false)
+  // moves the mode row into the disclosure. own(mode, note) fixes the mode
+  // while free() remembers the user's own pick. Hire (keep) can submit a
+  // held value even when the catalog lists no models or efforts.
   function leadRows(box, changed, adv, keep) {
     var R = {}, own = "", ownNote = "", free = "", extra = "", inline = true, busyNow = false, cur = { harness: "", active: "", modes: [] };
-    function row(label, cls) {
-      var r = box.appendChild(mk("div", "sprc")), l = r.appendChild(mk("label", null, label)), s = r.appendChild(mk("select", "spsm" + (cls ? " " + cls : "")));
+    function row(label, control) {
+      var r = box.appendChild(mk("div", "sprc")), l = r.appendChild(mk("label", null, label));
+      var s = r.appendChild(control || mk("select", "spsm"));
       s.id = rpId();
       l.htmlFor = s.id;
       s.addEventListener("change", function () { changed(s); });
       return { row: r, sel: s };
     }
-    var m = row(wsT("js.sup.model"), "mono");
+    var choices = [];
+    var m = row(wsT("js.sup.model"), rpBtn("spsm mono"));
+    m.sel.value = "";
+    m.sel.disabled = true;
+    R.picker = window.WsModelPicker.attach(m.sel, {
+      label: wsT("js.sup.model"), tr: wsT,
+      choices: function () { return choices; },
+      onPick: function (value) {
+        if (value !== cur.model) m.sel.dispatchEvent(new Event("change", { bubbles: true }));
+      },
+      onOpen: function (popup) {
+        if (!keep) lmenuLayerSet({ el: popup, anchor: m.sel, close: R.picker.close });
+      },
+      onClose: function (popup) { if (!keep) lmenuLayerDrop(popup); }
+    });
     var modelNote = keep && box.appendChild(mk("p", "spdesc"));
     if (modelNote) {
       modelNote.id = rpId();
@@ -544,10 +560,16 @@
     };
     // set shows harness's choices with v's model, effort, and mode picked.
     R.set = function (harness, v) {
-      var h = supHarness(harness), models = leadModels(harness, v.provider, keep), efforts = leadEfforts(harness, v.model, v.provider), modes = leadModes(harness);
+      var h = supHarness(harness), models = leadModelChoices(harness, v.provider, keep), efforts = leadEfforts(harness, v.model, v.provider), modes = leadModes(harness);
       own = ownNote = extra = "";
       cur.modes = modes;
-      leadOptions(m.sel, models, v.model, leadModelLabels(harness, v.provider, keep));
+      cur.model = v.model || "";
+      if (m.sel.value !== cur.model) m.sel.value = cur.model;
+      choices = [{ harness: harness, id: "", isDefault: true }].concat(models);
+      if (cur.model && !models.some(function (item) { return item.value === cur.model; })) {
+        var held = keep ? leadModelPick(cur.model) : { model: cur.model, provider: v.provider };
+        choices.push({ harness: harness, id: held.model, provider: held.provider, value: cur.model });
+      }
       if (modelNote) {
         var notice = h && h.model_notice || "";
         if (modelNote.textContent !== notice) modelNote.textContent = notice;
@@ -566,11 +588,16 @@
       R.disable = function (busy) {
         var unavailable = !!h && (h.lead === true ? h.available !== true : h.available === false);
         busyNow = !!busy;
-        m.sel.disabled = busy || unavailable || (!models.length && !(keep && v.model));
+        var disabled = busyNow || unavailable || (!models.length && !(keep && cur.model));
+        if (m.sel.disabled !== disabled) {
+          m.sel.disabled = disabled;
+          R.picker.refresh();
+        }
         e.sel.disabled = busy || unavailable || (!efforts.length && !v.effort);
         p.sel.disabled = busy || unavailable || !modes.length || !!own;
       };
       R.disable(false);
+      R.picker.refresh();
       R.notes(harness, v.active);
     };
     // notes writes the lines under the mode and the effort; active is the

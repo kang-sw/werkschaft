@@ -15,6 +15,7 @@ import type {
   MiniHarnessSelection,
   UcmdItem,
 } from "./command-modal-adapters.ts";
+import type { ModelChoice, ModelPicker } from "./model-picker-types.ts";
 
 export type TranslateFn = (key: string, ...args: string[]) => string;
 
@@ -719,7 +720,7 @@ export interface HarnessPickerOptions {
   onClose: () => void;
 }
 
-export function renderHarnessPicker(els: ModalElements, opts: HarnessPickerOptions): void {
+export function renderHarnessPicker(els: ModalElements, opts: HarnessPickerOptions): ModelPicker | null {
   const doc = els.pickerHost.ownerDocument;
   els.pickerHost.replaceChildren();
 
@@ -740,8 +741,13 @@ export function renderHarnessPicker(els: ModalElements, opts: HarnessPickerOptio
   list.append(autoBtn);
 
   const harnesses = opts.state.available_harnesses ?? [];
-  let pickedHarness = currentExplicit || opts.state.resolved?.harness || "";
+  const pickedHarness = currentExplicit || opts.state.resolved?.harness || "";
   const activeOpt = harnesses.find((h) => h.harness === pickedHarness);
+  const explicit = currentExplicit ? opts.state.explicit : undefined;
+  const resolved = opts.state.resolved?.harness === pickedHarness ? opts.state.resolved : undefined;
+  const heldModel = explicit?.model || resolved?.model;
+  const heldEffort = explicit?.effort || resolved?.effort;
+  const provider = explicit?.provider || resolved?.provider;
 
   for (const h of harnesses) {
     const btn = el(doc, "button", "cq-hpick-opt");
@@ -757,7 +763,6 @@ export function renderHarnessPicker(els: ModalElements, opts: HarnessPickerOptio
       btn.append(el(doc, "span", "cq-hpick-sub", h.default_model));
     }
     btn.addEventListener("click", () => {
-      pickedHarness = h.harness;
       opts.onSelect({
         harness: h.harness,
         model: h.default_model ?? "",
@@ -768,35 +773,45 @@ export function renderHarnessPicker(els: ModalElements, opts: HarnessPickerOptio
   }
   wrap.append(list);
 
-  if (activeOpt && ((activeOpt.models && activeOpt.models.length > 0) || (activeOpt.efforts && activeOpt.efforts.length > 0))) {
+  let picker: ModelPicker | null = null;
+  if (pickedHarness && (heldModel || activeOpt?.models?.length || activeOpt?.efforts?.length)) {
     const controls = el(doc, "div", "cq-hpick-fields");
-    let modelSel: HTMLSelectElement | null = null;
+    let modelSel: HTMLButtonElement | null = null;
     let effortSel: HTMLSelectElement | null = null;
 
-    if (activeOpt.models && activeOpt.models.length > 0) {
+    // Mini-chat advertises string IDs only. Preserve the held override even
+    // when the response lists just harness names or drops a model.
+    const ids = new Set(activeOpt?.models);
+    const curModel = heldModel || activeOpt?.default_model || activeOpt?.models?.[0] || "";
+    if (curModel) ids.add(curModel);
+    if (ids.size) {
+      const label = opts.tr("js.cq.harness.model");
       const lbl = el(doc, "label", "cq-hpick-field");
-      lbl.append(el(doc, "span", "cq-hpick-flbl", opts.tr("js.cq.harness.model")));
-      modelSel = doc.createElement("select");
-      modelSel.className = "cq-hpick-sel";
-      const curModel = opts.state.explicit?.model || opts.state.resolved?.model || activeOpt.default_model || "";
-      for (const m of activeOpt.models) {
-        const o = doc.createElement("option");
-        o.value = m;
-        o.textContent = m;
-        o.selected = m === curModel;
-        modelSel.append(o);
-      }
-      lbl.append(modelSel);
+      lbl.append(el(doc, "span", "cq-hpick-flbl", label));
+      const trigger = el(doc, "button", "cq-hpick-sel");
+      trigger.type = "button";
+      trigger.value = curModel;
+      const choices: ModelChoice[] = Array.from(ids, id => ({
+        harness: pickedHarness, id, isDefault: activeOpt?.default_model ? id === activeOpt.default_model : undefined,
+      }));
+      picker = doc.defaultView!.WsModelPicker.attach(trigger, {
+        label, tr: opts.tr, choices: () => choices,
+        onPick: () => trigger.dispatchEvent(new Event("change", { bubbles: true })),
+      });
+      modelSel = trigger;
+      lbl.append(trigger);
       controls.append(lbl);
     }
 
-    if (activeOpt.efforts && activeOpt.efforts.length > 0) {
+    if (activeOpt?.efforts?.length) {
       const lbl = el(doc, "label", "cq-hpick-field");
       lbl.append(el(doc, "span", "cq-hpick-flbl", opts.tr("js.cq.harness.effort")));
       effortSel = doc.createElement("select");
       effortSel.className = "cq-hpick-sel";
-      const curEffort = opts.state.explicit?.effort || opts.state.resolved?.effort || activeOpt.default_effort || "";
-      for (const ef of activeOpt.efforts) {
+      const curEffort = heldEffort || activeOpt.default_effort || "";
+      const efforts = new Set(activeOpt.efforts);
+      if (curEffort) efforts.add(curEffort);
+      for (const ef of efforts) {
         const o = doc.createElement("option");
         o.value = ef;
         o.textContent = ef;
@@ -811,9 +826,10 @@ export function renderHarnessPicker(els: ModalElements, opts: HarnessPickerOptio
     applyBtn.type = "button";
     applyBtn.addEventListener("click", () => {
       opts.onSelect({
-        harness: activeOpt.harness,
+        harness: pickedHarness,
+        provider,
         model: modelSel?.value ?? "",
-        effort: effortSel?.value ?? "",
+        effort: effortSel?.value ?? heldEffort ?? "",
       });
     });
     controls.append(applyBtn);
@@ -827,4 +843,5 @@ export function renderHarnessPicker(els: ModalElements, opts: HarnessPickerOptio
   }
 
   els.pickerHost.append(wrap);
+  return picker;
 }

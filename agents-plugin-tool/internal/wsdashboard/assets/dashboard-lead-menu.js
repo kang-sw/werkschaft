@@ -701,11 +701,13 @@
           railPopPlace();
         }
         if (!can) {
+          rows.picker.close();
           if (hero) hero.reset();
           return;
         }
       }
       if (!st) {
+        rows.picker.close();
         if (hero) hero.reset();
         return;
       }
@@ -871,9 +873,10 @@
     // back closes the open model list, then the level list, then a shown
     // tooltip; false when none is open (Escape then closes the menu).
     P.back = function () {
-      return !!((hero && hero.back()) || pddClose(true) || (typeof lmenuTipHide === "function" && lmenuTipHide()));
+      return !!((hero && hero.back()) || rows.picker.close(true) || pddClose(true) || (typeof lmenuTipHide === "function" && lmenuTipHide()));
     };
     P.close = function () {
+      rows.picker.close();
       if (hireCard) hireCard.close();
       stopHold.cancel();
       archiveHold.cancel();
