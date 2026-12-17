@@ -98,11 +98,13 @@ func (b *WhiteboardStores) routerWorker(child string) *boardExecution {
 // Public workers have an immutable on-disk marker. Transcript access needs
 // fresh evidence, even after discovery populated the session identity cache.
 func (b *WhiteboardStores) BoundBoardSidecar(boardKey, childKey string) bool {
-	if b == nil || b.isClosed() || boardKey == childKey || !sessionKeyFilenamePattern.MatchString(boardKey) {
+	if b == nil || b.isClosed() {
 		return false
 	}
-	owner, marked := newSessionStore().readBoardSidecarMarker(childKey, false)
-	return marked && owner == boardKey
+	store := newSessionStore()
+	store.records = b.sessionRecords()
+	_, result := store.boardSidecarProof(boardKey, childKey)
+	return result == boardSidecarProofValid
 }
 
 func (r *boardRouteExecution) Prompt() string {
@@ -115,6 +117,7 @@ func (r *boardRouteExecution) Prompt() string {
 		return ""
 	}
 	keys := NewAgentKeyStore(r.stores)
+	keys.ShareSessionRecords(r.stores.sessionRecords())
 	root, _ := keys.Root(r.p.boardKey)
 	resolver := wsconfig.NewResolver(wsconfig.Options{RepoRoot: root}, builtinConfigDefaults(), keys, nil)
 	lang, err := resolver.Get(r.p.boardKey, wsconfig.ItemWorkflowLang)

@@ -100,7 +100,6 @@ func (db *sessionDB) claimSession(key string, payload []byte, policyParent, side
 	}
 	if err := tx.Commit(); err != nil {
 		db.invalidateLocked(key)
-		db.invalidateSidecar(key)
 		return false, err
 	}
 	db.invalidateSidecar(key)

@@ -485,20 +485,18 @@ func (db *sessionDB) writeParts(key string, record *sessionRecord, parts recordP
 	}
 	if rows == 0 {
 		db.invalidateLocked(key)
-		db.invalidateSidecar(key)
 		return fmt.Errorf("%w: %s", errSessionNotFound, key)
 	}
 	if err := tx.Commit(); err != nil {
 		db.invalidateLocked(key)
-		db.invalidateSidecar(key)
 		return err
 	}
-	db.invalidateSidecar(key)
-	if write&partKey != 0 {
-		if cacheID {
+	if write&partKey != 0 && !cacheID {
+		db.invalidateLocked(key)
+	} else {
+		db.invalidateSidecar(key)
+		if write&partKey != 0 {
 			db.putIdentityLocked(key, idBytes)
-		} else {
-			db.invalidateLocked(key)
 		}
 	}
 	return nil

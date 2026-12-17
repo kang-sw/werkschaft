@@ -48,47 +48,44 @@ func (s *Server) recoverBoardExecutorKey(board, child string, rec wsagent.Record
 	if err != nil {
 		return errBoardExecutorBinding
 	}
-	// Re-read identity from sessions.db, bypassing every in-memory cache. A
-	// stale cache must never resurrect a pruned credential.
-	entry, found, err := s.sessions.inspectFresh(d, child)
-	if err != nil {
-		return errBoardExecutorBinding
-	}
-	if !found {
-		// No durable credential row (or proven legacy import). Replacement is
-		// allowed only through the unavailable-child path.
+	// Re-read identity, marker and policy parent from sessions.db in one probe,
+	// bypassing every in-memory cache. A stale cache must never resurrect a
+	// pruned credential.
+	proof, result := s.sessions.boardSidecarProofIn(d, board, child)
+	switch result {
+	case boardSidecarProofValid:
+	case boardSidecarProofMissing:
+		// No durable credential row. Replacement is allowed only through the
+		// unavailable-child path; never restore a missing row.
 		return wsagent.ErrBoardSidecarUnavailable
-	}
-	if entry.scope != roleLead || entry.parent != board || entry.companionRole != "" ||
-		(rec.WSKey != "" && entry.root != rec.Root) {
+	default:
 		return errBoardExecutorBinding
 	}
-	owner, marked := s.sessions.readBoardSidecarMarkerFresh(d, child)
-	if !marked || owner != board {
-		return errBoardExecutorBinding
-	}
-	if policy, ok := s.sessions.policyParentOf(d, child); !ok || policy != board {
-		return errBoardExecutorBinding
-	}
-	if !s.validBoardExecutorParent(d, board, child, rec) {
+	if !s.validBoardExecutorLive(board, child, proof, rec) {
 		return errBoardExecutorBinding
 	}
 	return nil
 }
 
-// Read both persisted identities afresh and check the current live binding.
-func (s *Server) validBoardExecutorParent(d sessionDirs, board, child string, rec wsagent.Record) bool {
-	if rec.Parent == nil {
-		return false
-	}
-	if policy, ok := s.sessions.policyParentOf(d, child); !ok || policy != board {
-		return false
-	}
-	parent, found, err := s.sessions.inspectFresh(d, board)
-	if err != nil || !found || parent.scope != roleLead || parent.parent != "" ||
-		parent.companionRole != "" || parent.root != rec.Root {
+// Check the current live binding and ownership after the SQL proof. The runner
+// may report a missing record while the durable SQL credential remains valid;
+// that case must still allow unavailable-child replacement.
+func (s *Server) validBoardExecutorLive(board, child string, proof boardSidecarProof, rec wsagent.Record) bool {
+	if rec.WSKey != "" && proof.root != rec.Root {
 		return false
 	}
 	lead, live := s.boardSidecarLead(board)
-	return live && lead.BoardSidecarKey == child && lead.ReplyID == rec.Parent.ReplyID && lead.Root == rec.Root
+	if !live || lead.BoardSidecarKey != child || lead.Root != proof.root {
+		return false
+	}
+	if rec.WSKey != "" && (rec.Parent == nil || lead.ReplyID != rec.Parent.ReplyID) {
+		return false
+	}
+	return true
+}
+
+// Read both persisted identities afresh and check the current live binding.
+func (s *Server) validBoardExecutorParent(d sessionDirs, board, child string, rec wsagent.Record) bool {
+	proof, result := s.sessions.boardSidecarProofIn(d, board, child)
+	return result == boardSidecarProofValid && s.validBoardExecutorLive(board, child, proof, rec)
 }

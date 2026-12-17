@@ -171,7 +171,6 @@ func (db *sessionDB) gcDelete(ctx context.Context, r sessionGCRow, cutoff int64)
 	}
 	if n != 0 {
 		db.invalidateLocked(r.key)
-		db.invalidateSidecar(r.key)
 	}
 	return n != 0, nil
 }

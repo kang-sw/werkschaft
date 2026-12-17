@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"hash/maphash"
@@ -24,7 +25,8 @@ type boardSidecarMarker struct {
 }
 
 // The immutable type-5 marker lives in sessions.db's board_sidecar column.
-// Serialize issuance on the child alone and never replace an existing
+// Production issuance commits the marker with the key claim; this test-only
+// helper preserves the write-once check and never replaces an existing
 // identity, even on retry.
 func (s *sessionStore) writeBoardSidecarMarker(key, boardKey string) error {
 	if !sessionKeyFilenamePattern.MatchString(key) || !sessionKeyFilenamePattern.MatchString(boardKey) || key == boardKey {
@@ -122,6 +124,113 @@ func (s *sessionStore) readBoardSidecarMarker(key string, useCache bool) (string
 		return s.lookupBoardSidecar(d, key, false)
 	}
 	return s.readBoardSidecarMarkerFresh(d, key)
+}
+
+type boardSidecarProof struct {
+	root string
+}
+
+type boardSidecarProofResult int
+
+const (
+	boardSidecarProofInvalid boardSidecarProofResult = iota
+	boardSidecarProofMissing
+	boardSidecarProofValid
+)
+
+// boardSidecarProof validates fresh SQL evidence for an admitted executor:
+// the previously claimed immutable marker, matching policy parent, and both
+// child and board identities rooted together. Runner records and live binding
+// are checked by callers outside the SQL lock.
+func (s *sessionStore) boardSidecarProof(boardKey, childKey string) (boardSidecarProof, boardSidecarProofResult) {
+	d, err := s.dirs()
+	if err != nil {
+		return boardSidecarProof{}, boardSidecarProofInvalid
+	}
+	return s.boardSidecarProofIn(d, boardKey, childKey)
+}
+
+func (s *sessionStore) boardSidecarProofIn(d sessionDirs, boardKey, childKey string) (boardSidecarProof, boardSidecarProofResult) {
+	if boardKey == "" || childKey == "" || boardKey == childKey ||
+		!sessionKeyFilenamePattern.MatchString(boardKey) || !sessionKeyFilenamePattern.MatchString(childKey) {
+		return boardSidecarProof{}, boardSidecarProofInvalid
+	}
+	var (
+		childIdentity, parentIdentity []byte
+		childPolicy                   string
+		marker                        []byte
+		markerIsNull                  bool
+		childExists, parentExists     bool
+	)
+	err := s.withSessionDB(d, func(db *sessionDB) error {
+		if err := db.ensureKey(childKey); err != nil {
+			return err
+		}
+		if err := db.ensureKey(boardKey); err != nil {
+			return err
+		}
+		db.mu.Lock()
+		defer db.mu.Unlock()
+		rows, err := db.db.QueryContext(context.Background(),
+			`SELECT key, identity, policy_parent, board_sidecar, board_sidecar IS NULL FROM sessions WHERE key IN (?, ?)`,
+			childKey, boardKey)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var key, policy string
+			var identity, raw []byte
+			var isNull bool
+			if err := rows.Scan(&key, &identity, &policy, &raw, &isNull); err != nil {
+				return err
+			}
+			switch key {
+			case childKey:
+				childExists = true
+				childIdentity = append([]byte(nil), identity...)
+				childPolicy = policy
+				markerIsNull = isNull
+				if !isNull {
+					marker = append([]byte(nil), raw...)
+				}
+			case boardKey:
+				parentExists = true
+				parentIdentity = append([]byte(nil), identity...)
+			}
+		}
+		return errors.Join(rows.Err(), rows.Close())
+	})
+	if err != nil {
+		return boardSidecarProof{}, boardSidecarProofInvalid
+	}
+	if !childExists {
+		return boardSidecarProof{}, boardSidecarProofMissing
+	}
+	if !parentExists {
+		return boardSidecarProof{}, boardSidecarProofInvalid
+	}
+	child, err := parseSessionIdentity(childIdentity)
+	if err != nil {
+		return boardSidecarProof{}, boardSidecarProofInvalid
+	}
+	parent, err := parseSessionIdentity(parentIdentity)
+	if err != nil {
+		return boardSidecarProof{}, boardSidecarProofInvalid
+	}
+	if child.Root == "" || child.Root != parent.Root ||
+		child.Scope != string(roleLead) || child.Parent != boardKey || child.CompanionRole != "" ||
+		parent.Scope != string(roleLead) || parent.Parent != "" || parent.CompanionRole != "" {
+		return boardSidecarProof{}, boardSidecarProofInvalid
+	}
+	if strings.TrimSpace(childPolicy) != boardKey {
+		return boardSidecarProof{}, boardSidecarProofInvalid
+	}
+	owner, marked := decodeBoardSidecarMarker(childKey, marker)
+	if markerIsNull || !marked || owner != boardKey {
+		return boardSidecarProof{}, boardSidecarProofInvalid
+	}
+	return boardSidecarProof{root: child.Root}, boardSidecarProofValid
 }
 
 // decodeBoardSidecarMarker returns marked=true for both a valid and a
@@ -285,12 +394,9 @@ func (s *Server) boundBoardSidecar(key string, entry sessionEntry) (*subleadBoar
 	if key == "" || entry.scope != roleLead || entry.parent == "" || entry.companionRole != "" || key == entry.parent {
 		return nil, false
 	}
-	boardKey, marked := s.sessions.boardSidecarBoardKey(key)
-	if !marked || boardKey != entry.parent {
-		return nil, false
-	}
-	parent, live, _ := s.sessions.inspect(boardKey)
-	if !live || !parent.isTopLevelLead() || parent.companionRole != "" {
+	boardKey := entry.parent
+	proof, result := s.sessions.boardSidecarProof(boardKey, key)
+	if result != boardSidecarProofValid || entry.root != proof.root {
 		return nil, false
 	}
 	lead, ok := s.boardSidecarLead(boardKey)
