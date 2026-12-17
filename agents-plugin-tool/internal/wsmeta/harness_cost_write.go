@@ -6,7 +6,6 @@ import (
 	"errors"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 )
 
 const harnessCostEventColumns = `event_id, ts_ms, root_reply_id, reply_id, agent_id, parent_id,
@@ -26,7 +25,6 @@ const harnessCostExpiryDeleteSQL = "DELETE FROM harness_cost_events WHERE " + ha
 
 const harnessCostCarryConflictSQL = `
  ts_ms = MAX(harness_cost_events.ts_ms, excluded.ts_ms),
- root_reply_id = excluded.root_reply_id, agent_id = excluded.agent_id, parent_id = excluded.parent_id,
  input_tokens = harness_cost_events.input_tokens + excluded.input_tokens,
  output_tokens = harness_cost_events.output_tokens + excluded.output_tokens,
  cache_read_tokens = harness_cost_events.cache_read_tokens + excluded.cache_read_tokens,
@@ -65,15 +63,18 @@ const harnessCostCarryUpsertSQL = `INSERT INTO harness_cost_events (` + harnessC
 const harnessCostCarryFoldSQL = `
  INSERT INTO harness_cost_events (` + harnessCostEventColumns + `)
  SELECT ? ||
-        length(reply_id) || ':' || reply_id ||
-        length(harness) || ':' || harness ||
-        length(account_key) || ':' || account_key ||
-        length(provider) || ':' || provider ||
-        length(model) || ':' || model ||
-        length(project_root) || ':' || project_root ||
-        length(event_kind) || ':' || event_kind ||
-        length(provenance) || ':' || provenance,
- MAX(ts_ms), MAX(root_reply_id), reply_id, MAX(agent_id), MAX(parent_id),
+        length(CAST(root_reply_id AS BLOB)) || ':' || root_reply_id ||
+        length(CAST(reply_id AS BLOB)) || ':' || reply_id ||
+        length(CAST(agent_id AS BLOB)) || ':' || agent_id ||
+        length(CAST(parent_id AS BLOB)) || ':' || parent_id ||
+        length(CAST(harness AS BLOB)) || ':' || harness ||
+        length(CAST(account_key AS BLOB)) || ':' || account_key ||
+        length(CAST(provider AS BLOB)) || ':' || provider ||
+        length(CAST(model AS BLOB)) || ':' || model ||
+        length(CAST(project_root AS BLOB)) || ':' || project_root ||
+        length(CAST(event_kind AS BLOB)) || ':' || event_kind ||
+        length(CAST(provenance AS BLOB)) || ':' || provenance,
+ MAX(ts_ms), root_reply_id, reply_id, agent_id, parent_id,
  harness, account_key, provider, model, project_root, event_kind,
  SUM(input_tokens), SUM(output_tokens), SUM(cache_read_tokens), SUM(cache_write_tokens), SUM(turns),
  SUM(cost_total_usd), SUM(cost_input_usd), SUM(cost_output_usd), SUM(cost_cache_read_usd), SUM(cost_cache_write_usd),
@@ -81,7 +82,7 @@ const harnessCostCarryFoldSQL = `
       THEN MIN(total_from_provider) ELSE NULL END,
  provenance, SUM(event_count)
  FROM harness_cost_events WHERE ` + harnessCostExpiryWhere + `
- GROUP BY reply_id, harness, account_key, provider, model, project_root, event_kind, provenance
+ GROUP BY root_reply_id, reply_id, agent_id, parent_id, harness, account_key, provider, model, project_root, event_kind, provenance
  ON CONFLICT(event_id) DO UPDATE SET ` + harnessCostCarryConflictSQL
 
 const harnessCostDailyUpsertSQL = `INSERT INTO harness_cost_daily(
@@ -154,8 +155,8 @@ func sanitizeHarnessCostEvents(events []HarnessCostEvent, dailyCutoff int64) []H
 func harnessCostCarryEventID(e HarnessCostEvent, provenance string) string {
 	var b strings.Builder
 	b.WriteString(HarnessCostCarryPrefix)
-	for _, field := range []string{e.ReplyID, e.Harness, e.AccountKey, e.Provider, e.Model, e.ProjectRoot, e.EventKind, provenance} {
-		b.WriteString(strconv.Itoa(utf8.RuneCountInString(field)))
+	for _, field := range []string{e.RootReplyID, e.ReplyID, e.AgentID, e.ParentID, e.Harness, e.AccountKey, e.Provider, e.Model, e.ProjectRoot, e.EventKind, provenance} {
+		b.WriteString(strconv.Itoa(len(field)))
 		b.WriteByte(':')
 		b.WriteString(field)
 	}

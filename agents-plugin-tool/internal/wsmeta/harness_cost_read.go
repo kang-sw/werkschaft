@@ -77,7 +77,7 @@ var harnessBucketCostSQL = `SELECT ((c.ts_ms / ` + strconv.FormatInt(HarnessUsag
 	strconv.FormatInt(HarnessUsageBucketMs, 10) + `) AS bucket_start,
  c.harness, c.account_key, c.model, ` + harnessCostAttributionSelect + `
  FROM harness_cost_events c
- WHERE c.ts_ms >= ? AND ` + harnessCostAttributionWhere + `
+ WHERE c.ts_ms >= ? AND substr(c.event_id,1,6) <> 'carry:' AND ` + harnessCostAttributionWhere + `
  GROUP BY bucket_start, c.harness, c.account_key, c.model`
 
 const harnessDailyCostSQL = `SELECT c.day_start, c.harness, c.account_key, c.model, c.project_root, ` + harnessCostAttributionSelect + `
@@ -114,7 +114,8 @@ func scanCostAttribution(rows *sql.Rows, keyDests ...any) (CostAttribution, erro
 	dests := make([]any, 0, len(keyDests)+12)
 	dests = append(dests, keyDests...)
 	dests = append(dests, costAttributionDests(&attr)...)
-	return attr, rows.Scan(dests...)
+	err := rows.Scan(dests...)
+	return attr, err
 }
 
 func addCostAttribution[K comparable](m map[K]CostAttribution, key K, add CostAttribution) {
