@@ -68,6 +68,9 @@ var wsLayoutInstance = (function (win) {
   function queue(list, fn, job, slot) {
     slot = slot || (list === reads ? "read" : "write");
     if (typeof fn !== "function") return { queued: false, cancel: function () {} };
+    // Only primary write jobs opt into the scroll-only prefix; trailing and
+    // post-write work keep plain FIFO order.
+    var scrollOnly = !!(list === writes && job && job.scrollOnly === true);
     var state, previous, owner = job ? job.owner : fn.lpOwner;
     if (job) {
       var keys = owners.get(owner);
@@ -86,12 +89,37 @@ var wsLayoutInstance = (function (win) {
         // retire may have released the now-idle entry; this queue reuses it.
         if (keys.get(job.key) !== state) keys.set(job.key, state);
         if (owners.get(owner) !== keys) owners.set(owner, keys);
+      } else if (previous && previous.active && list === writes &&
+                 scrollOnly !== !!previous.scrollOnly && list.indexOf(previous) < 0) {
+        // Intent cannot change position inside the batch being drained; defer.
+        retire(previous); previous = null;
+        if (keys.get(job.key) !== state) keys.set(job.key, state);
+        if (owners.get(owner) !== keys) owners.set(owner, keys);
       }
     }
+    var previousScrollOnly = !!(previous && previous.scrollOnly);
     var step = previous && previous.active ? previous : { owner: owner, active: true };
     var token = {};
     step.fn = fn; step.job = job; step.token = token; step.state = state; step.gen = state ? state.gen : undefined;
-    if (!(previous && previous.active)) list.push(step);
+    if (scrollOnly) step.scrollOnly = true;
+    else if (step.scrollOnly) delete step.scrollOnly;
+    if (!(previous && previous.active)) {
+      if (scrollOnly) {
+        // Scroll-only corrections stay a FIFO prefix before ordinary writes.
+        var at = 0;
+        while (at < list.length && list[at].scrollOnly) at++;
+        list.splice(at, 0, step);
+      } else list.push(step);
+    } else if (scrollOnly !== previousScrollOnly) {
+      // An intent change on a still-queued write moves it to its FIFO group.
+      var from = list.indexOf(step);
+      if (from >= 0) {
+        list.splice(from, 1);
+        var insertAt = 0;
+        while (insertAt < list.length && list[insertAt].scrollOnly) insertAt++;
+        list.splice(insertAt, 0, step);
+      }
+    }
     pending.add(step);
     if (state) state[slot] = step;
     schedule();
