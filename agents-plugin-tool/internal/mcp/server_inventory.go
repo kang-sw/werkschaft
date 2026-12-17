@@ -445,7 +445,7 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 				}
 			}
 			if access.Sidecar {
-				// Only the executor's private wire copy changes. Its four-tool
+				// Only the executor's private wire copy changes. Its restricted
 				// profile includes playbook.read but cannot call doc.
 				switch name {
 				case "whiteboard.update":
@@ -526,6 +526,16 @@ func (s *Server) codeModeDiscoveryTools(key string, entry sessionEntry, found bo
 // call discovery. A successful sub-lead board access also supplies the board
 // rewrite execution needs; discovery never runs a handler or writes a board.
 func (s *Server) sessionToolAccess(name, key string, entry sessionEntry) (*subleadBoard, string) {
+	if s.routerExplore && s.routerBoard != nil {
+		board, ok := s.boardSidecarFor(key, entry)
+		if !ok || !s.routerTool(name) {
+			return nil, "private whiteboard executor unavailable"
+		}
+		if isWhiteboardTool(name) {
+			return board, ""
+		}
+		return nil, ""
+	}
 	if name == whiteboardExecuteTool && !s.boardExecuteAllowed(key, entry) {
 		return nil, "whiteboard.execute requires an opted-in hosted lead"
 	}
@@ -659,7 +669,7 @@ func publicToolDefinition(tool map[string]any, advertisedName, namespace string)
 }
 
 func (s *Server) toolAllowed(name string) bool {
-	if s.routerExplore && !wsagent.IsRouterExploreTool(name) {
+	if s.routerExplore && !s.routerTool(name) {
 		return false
 	}
 	// Only a descriptor opting into fallback exposes the envelope. The

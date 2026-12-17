@@ -75,7 +75,7 @@ func (s *Server) initCodeModeConnection() {
 
 func (s *Server) isCodeModeTier0Tool(canonicalName string) bool {
 	if s.routerExplore {
-		return wsagent.IsRouterExploreTool(canonicalName)
+		return s.routerTool(canonicalName)
 	}
 	if s.isRigStudioConnection() {
 		return rigStudioAllowsTool(canonicalName)

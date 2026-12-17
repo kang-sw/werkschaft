@@ -37,7 +37,46 @@ func isTranscriptTool(name string) bool {
 // conversation) whose daemon answers them. Elsewhere a call by name gets the
 // explicit unsupported refusal.
 func (s *Server) transcriptListed() bool {
-	return s.conversation != "" && s.transcript != nil
+	if s.conversation == "" || s.transcript == nil {
+		return false
+	}
+	if s.routerExplore {
+		return s.routerExploreActive()
+	}
+	if !s.publicExecutorConnection() {
+		return true
+	}
+	id, key := s.transcriptCaller()
+	entry, found := s.lookupSession(key)
+	if !found || !s.boardSidecarCaller(key) {
+		return false
+	}
+	board, live := s.boardSidecarFor(key, entry)
+	host, ok := s.callerBinding.(interface {
+		RouterTranscriptOwns(callerID, callerKey, leadID string) bool
+	})
+	return live && ok && host.RouterTranscriptOwns(id, key, wsmailbox.ReplyID(board.boardKey))
+}
+
+// A missing marker cannot turn the executor into an ordinary worker.
+// A record can only restrict access here. The runner checks the fresh
+// marker, open request and live parent again for each transcript operation.
+func (s *Server) publicExecutorConnection() bool {
+	key := s.connectionSessionKey()
+	if s.routerExplore || s.conversation == "" || s.hostedSessionKey() != "" {
+		return false
+	}
+	// A resident record classifies ordinary workers without probing disk.
+	if reader := s.agentRecordReader(); reader != nil {
+		if rec, ok := reader.RecordByReplyID(s.conversation); ok {
+			return rec.Playbook == whiteboardExecutorPlaybook
+		}
+	}
+	if !s.boardSidecarCaller(key) {
+		return false
+	}
+	_, marked := s.sessions.boardSidecarBoardKey(key)
+	return marked
 }
 
 // transcriptCaller is the verified caller: the hosted conversation the

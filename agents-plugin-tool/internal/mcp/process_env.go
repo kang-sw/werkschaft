@@ -427,7 +427,11 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 			s.recordReader = reader
 		}
 	}
-	s.routerExplore = opts.RouterExplore || s.isRouterExplore(s.conversation)
+	workerKey := s.getenv(wsagent.EnvAgentSessionKey)
+	s.routerExplore = opts.RouterExplore || wsagent.IsRouterExploreKey(workerKey) || s.isRouterExplore(s.conversation)
+	if opts.RouterExplore {
+		s.routerBoard = s.sessions.boards.routerWorker(workerKey)
+	}
 	if s.routerExplore && !opts.RouterExplore {
 		// A launch projection can name the conversation. Keep its restrictions,
 		// but only a token-resolved hello can authenticate the private caller.

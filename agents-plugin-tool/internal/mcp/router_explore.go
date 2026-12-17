@@ -42,9 +42,28 @@ func (s *Server) routerExploreSession() (sessionEntry, bool) {
 	if !ok || !s.routerExplore || key == "" {
 		return sessionEntry{}, false
 	}
+	// A failed owner lookup is never permission to switch profiles. The
+	// marker is pinned at connection setup, and both live lookups must
+	// still refer to that private worker on every use.
+	var owner string
+	if binding, ok := s.callerBinding.(interface {
+		RouterBoardOwner(callerID, callerKey string) (string, bool)
+	}); ok {
+		var bound bool
+		owner, bound = binding.RouterBoardOwner(caller, key)
+		if bound != (s.routerBoard != nil) {
+			return sessionEntry{}, false
+		}
+	}
 	root, live := host.RouterExploreRoot(caller, key)
 	if !live || root == "" {
 		return sessionEntry{}, false
+	}
+	if p := s.routerBoard; p != nil {
+		if owner != p.boardKey || !s.boardSidecarCaller(key) || s.sessions.boards.routerWorker(key) != p {
+			return sessionEntry{}, false
+		}
+		return sessionEntry{root: root, scope: roleLead, parent: owner}, true
 	}
 	return sessionEntry{root: root, scope: roleLeaf}, true
 }
@@ -54,6 +73,18 @@ func (s *Server) routerExploreActive() bool {
 	return ok
 }
 
+// Never delegate exploration from a private request. The persistent
+// executor's nested explorer has its own, broader capabilities.
+func (s *Server) routerTool(name string) bool {
+	if s.routerBoard != nil {
+		if name == "whiteboard.update" && s.routerBoard.route.readOnly {
+			return false
+		}
+		return name != whiteboardExploreTool && isBoardSidecarTool(name)
+	}
+	return wsagent.IsRouterExploreTool(name)
+}
+
 // Run before any envelope, piggyback, or approval hook. The child has no
 // delegated keys, and its own key must never authorize a different caller.
 func (s *Server) routerExploreRefusal(name string, args map[string]any) string {
@@ -61,12 +92,19 @@ func (s *Server) routerExploreRefusal(name string, args map[string]any) string {
 	key, valid := raw.(string)
 	key = strings.TrimSpace(key)
 	if !s.routerExplore {
+		if isTranscriptTool(name) && s.publicExecutorConnection() {
+			if raw != nil && (!valid || key != "" && key != s.connectionSessionKey()) {
+				return transcriptNotOwnedRefusal(name)
+			}
+			args["session_key"] = s.connectionSessionKey()
+		}
 		if wsagent.IsRouterExploreKey(key) || key != "" && s.isRouterExplore(wsmailbox.ReplyID(key)) {
 			return "exploration keys are private to their worker"
 		}
 		return ""
 	}
-	if !wsagent.IsRouterExploreTool(name) || !s.routerExploreActive() ||
+	if !s.routerTool(name) || !s.routerExploreActive() ||
+		s.routerBoard != nil && name == "playbook.read" && args["name"] != whiteboardPlaybookName ||
 		raw != nil && (!valid || key != "" && key != s.connectionSessionKey()) {
 		if isTranscriptTool(name) {
 			return transcriptNotOwnedRefusal(name)

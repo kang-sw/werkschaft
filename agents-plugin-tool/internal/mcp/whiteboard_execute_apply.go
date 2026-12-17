@@ -45,6 +45,16 @@ func (u *boardIntentUpdate) admit(s *Server, board *subleadBoard) error {
 		p.mu.Unlock()
 		return errors.New("whiteboard request no longer active")
 	}
+	if p.route != nil {
+		// The marker and runner pin must still belong to this exact
+		// reservation after waiting on the board slot. No disk fallback.
+		if p.route.readOnly || s.routerBoard != p || !s.routerExploreActive() {
+			p.mu.Unlock()
+			return errors.New("whiteboard request is read-only or no longer active")
+		}
+		u.locked = true
+		return nil
+	}
 	u.locked = true
 	entry, found, _ := s.sessions.inspect(p.childKey)
 	current, valid := s.boardSidecarFor(p.childKey, entry)
@@ -83,7 +93,15 @@ func (u *boardIntentUpdate) finish(out wswhiteboard.Outcome, committed bool, pro
 	}
 	// The board and child record are separate transactions. Preserve the
 	// accepted IDs and project once even if the second write fails.
-	if saveErr := p.checkpoint(p.boardKey, p.childKey, p.id, p.interruptionLocked()); saveErr != nil {
+	var saveErr error
+	if p.route == nil {
+		saveErr = p.checkpoint(p.boardKey, p.childKey, p.id, p.interruptionLocked())
+	} else if save := p.route.checkpoint; save != nil {
+		// The intent UUID stays private. This closure and the report
+		// both refer to the original inbox ID captured at admission.
+		saveErr = save(p.interruptionLocked())
+	}
+	if saveErr != nil {
 		const problem = "executor recovery checkpoint failed"
 		u.item.Error = "board committed but " + problem
 		return errors.Join(err, errors.New(problem))

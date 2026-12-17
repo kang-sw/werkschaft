@@ -199,6 +199,13 @@ func (s *Server) boardExecuteAllowed(key string, entry sessionEntry) bool {
 // Worker calls require a live child as well as a live binding. The
 // creator checks the binding alone before the child record is published.
 func (s *Server) boardSidecarFor(key string, entry sessionEntry) (*subleadBoard, bool) {
+	if s.routerExplore {
+		live, ok := s.routerExploreSession()
+		if !ok || s.routerBoard == nil || entry != live || key != s.connectionSessionKey() {
+			return nil, false
+		}
+		return &subleadBoard{callerKey: key, boardKey: live.parent, sidecar: true}, true
+	}
 	board, ok := s.boundBoardSidecar(key, entry)
 	if !ok {
 		return nil, false
@@ -260,6 +267,11 @@ type boardDiscovery struct {
 func (s *Server) boardDiscoveryFor(key string, entry sessionEntry) boardDiscovery {
 	var access boardDiscovery
 	if key == "" {
+		return access
+	}
+	if s.routerBoard != nil {
+		access.SidecarMarked = true
+		_, access.Sidecar = s.boardSidecarFor(key, entry)
 		return access
 	}
 	access.HideRaw = s.rawBoardHidden(key, entry)
