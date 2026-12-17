@@ -75,8 +75,8 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 	} else if sub == "board/audit" {
 		d.handleBoardAudit(w, r, replyID)
 		return
-	} else if sub == "board/mermaid-error" {
-		d.handleMermaidError(w, r, replyID)
+	} else if sub == "board/mermaid-error" || sub == "board/render-error" {
+		d.handleBoardFeedback(w, r, replyID, sub == "board/mermaid-error")
 		return
 	} else if sub == "composer-exec" || strings.HasPrefix(sub, "composer-exec/") {
 		d.handleComposerExec(w, r, replyID, strings.TrimPrefix(sub, "composer-exec"))
