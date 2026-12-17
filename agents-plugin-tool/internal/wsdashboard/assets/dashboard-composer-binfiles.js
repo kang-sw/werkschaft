@@ -186,7 +186,7 @@
   }
 
   function heldFileParts(res) {
-    var blocks = stripTextBlocks(res.text || "");
+    var blocks = stripTextBlocks(res.text || "", res.fromOutbox ? undefined : rid);
     return { blocks: blocks, files: blocks.files.concat(res.textFiles || []),
       binary: (blocks.bins || []).concat(res.binFiles || []), textNums: {}, binNums: {} };
   }

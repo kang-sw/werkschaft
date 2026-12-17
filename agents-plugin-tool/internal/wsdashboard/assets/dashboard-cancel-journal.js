@@ -275,7 +275,9 @@
       ids.forEach(function (id) { receipts.add(id); });
       draftCancelReceipts = Array.from(receipts);
       // Only interrupt responses carry the daemon ID in the payload.
-      if (batch.some(function (res) { return res.id; })) noteOk(wsT("js.interrupt.restored"));
+      if (batch.some(function (res) { return res.id; })) {
+        noteOk(fit < list.length ? wsT("js.interrupt.partial", fit, list.length) : wsT("js.interrupt.restored"));
+      }
     }
     if (pending) {
       receipts.forEach(function (id) { var entry = pending.get(id); if (entry && entry.saved) pending.delete(id); });

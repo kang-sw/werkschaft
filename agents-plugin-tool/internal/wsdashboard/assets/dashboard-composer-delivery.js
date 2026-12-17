@@ -312,9 +312,8 @@
       if (sleepInline || cmdSel && typeof cmdSel.args !== "string" ||
           /^(?:sleep|insights|alarm|computer-use)$/.test(cmdSel && cmdSel.name) ||
           /^\s*\/(?:sleep|insights|alarm|computer-use)(?:\s|$)/i.test(ctext.value)) {
-        noteWarn(wsT("js.cmd.images")); return;
+        noteWarn(wsT("js.cmd.files")); return;
       }
-      if (bangMode()) { noteWarn(wsT("js.cexec.attachments")); return; }
     }
     if (composerComputerUseIntercept(sleepInline, opts)) return;
     if ((!cmdSel && ctext.value.trim() === "/sleep") ||
@@ -984,10 +983,13 @@
     var previous = imgs.length;
     var restored = restoreHeld(back.map(function (m) {
       m.pics.forEach(function (p) { if (imgs.indexOf(p) < 0) imgs.push(p); });
-      if (!m.tfiles || !m.tfiles.length) return m.back;
+      // Keep provenance on the restore copy only. Even a text-only send
+      // can quote a valid file tag for this session.
+      var files = m.tfiles || [];
       return Object.assign({}, m.back, {
-        textFiles: m.tfiles.filter(function (f) { return !f.binary; }),
-        binFiles: m.tfiles.filter(function (f) { return f.binary; })
+        fromOutbox: true,
+        textFiles: files.filter(function (f) { return !f.binary; }),
+        binFiles: files.filter(function (f) { return f.binary; })
       });
     }));
     if (restored === false) {

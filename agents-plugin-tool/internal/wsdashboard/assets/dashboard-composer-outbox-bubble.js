@@ -114,7 +114,6 @@
       if (f.binary) addBinFile(f);
       else if (!backTextFiles[f.n]) { backTextFiles[f.n] = f; bubbleTextFiles.push(f); }
     });
-    (strippedText.bins || []).forEach(addBinFile);
     var fileMarker = bubbleBinFiles.length && new RegExp("^" + BIN_MARKER);
     function addBinFile(f) {
       if (!backBinFiles[f.n]) { backBinFiles[f.n] = f; bubbleBinFiles.push(f); }

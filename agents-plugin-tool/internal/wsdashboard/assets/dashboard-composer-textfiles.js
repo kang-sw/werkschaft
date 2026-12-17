@@ -42,8 +42,10 @@
     return readBlobBytes(blob).then(bytesToBase64);
   }
   var parseTextBlocks = window.WsTextFile.parseTextBlocks;
-  function stripTextBlocks(text) {
-    return window.WsTextFile.stripTextBlocks(text, undefined, rid);
+  // Only daemon-authored returns supply a session ID. Local outbox text
+  // keeps binary tags literal, including in previews and held bubbles.
+  function stripTextBlocks(text, sessionID) {
+    return window.WsTextFile.stripTextBlocks(text, undefined, sessionID);
   }
   function sharedAttachmentCount() {
     return (typeof imgs !== "undefined" ? imgs.length : 0) + textFiles.length + (typeof binFiles !== "undefined" ? binFiles.length : 0);

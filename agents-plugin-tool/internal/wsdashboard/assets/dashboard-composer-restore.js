@@ -42,7 +42,7 @@
       if (list.some(hasWindowCapture)) draftUnsaved = true;
       // An interrupt has already removed these entries from the daemon.
       // Journal them once. Journal replays pass an explicit memory flag.
-      if (unsavedMemory === undefined && list.length && list.every(function (res) { return res.id; })) {
+      if (unsavedMemory === undefined && list.length && list.every(function (res) { return res.id && !res.fromOutbox; })) {
         queueCancelRestoreList(rid, list.map(function (res) { return { id: res.id, payload: res }; }));
       }
       return false;
@@ -74,7 +74,7 @@
       if (!c || !c.name) return res;
       if (!cmdSel && !cmd) { cmd = c; return {}; }
       astext++;
-      return { text: "/" + c.name + (c.args ? " " + c.args : "") };
+      return { text: "/" + c.name + (c.args ? " " + c.args : ""), fromOutbox: res.fromOutbox };
     });
     var files = planHeldFiles(list);
     if (!files) return false;
