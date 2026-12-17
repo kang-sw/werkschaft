@@ -40,7 +40,7 @@ function makeEnv({ now = Date.UTC(2026, 10, 29, 12, 0), locale = 'en', innerWidt
     getAttribute(key) { return Object.prototype.hasOwnProperty.call(this.attributes, key) ? this.attributes[key] : null; }
     addEventListener(key, fn) { (this.events[key] ||= []).push(fn); }
     emit(key, ev) { (this.events[key] || []).forEach(fn => fn(ev)); }
-    focus() { this.focused = true; }
+    focus() { doc.activeElement = this; this.focused = true; }
     querySelector(selector) {
       const cls = selector.startsWith('.') ? selector.slice(1) : null;
       for (const child of this.children) {
@@ -178,4 +178,64 @@ function richWerkPayload(now, { balance = 38.4, totalCredits = 100, topups = [{ 
   };
 }
 
-module.exports = { makeEnv, flush, nodes, hasClass, richWerkPayload };
+// Seven models, ten requests, $10 and 10K tokens. The two shared slugs
+// straddle the chart's top-four cutoff. Only the table shows every model.
+const deepseek = 'deepseek/deepseek-v4.1-flash-1214';
+function openRouterPayload(now) {
+  const payload = richWerkPayload(now, { extraModels: 0, topups: [], withGroup1: false });
+  const { windowEnd, bucketMs, modelBuckets } = payload.werkHistory;
+  const bucket = ago => windowEnd - ago * bucketMs;
+  const actual = (usd, tokens) => ({ provider_actual: { usd, tokens, events: 1 } });
+  const catalog = (usd, tokens) => ({ pricing_catalog_estimate: { usd, tokens } });
+  const pi = { harness: 'pi', requests: 2, inputTokens: 1500, cachedTokens: 500, outputTokens: 500, tokens: 2000,
+    costUsd: 2.5, costSources: { ...actual(1.5, 1000), pi_estimate: { usd: 1, tokens: 1000, events: 1 } } };
+  const werk = { harness: 'werk', requests: 1, inputTokens: 500, cacheWriteTokens: 200, outputTokens: 300,
+    tokens: 1000, costUsd: 1, costSources: actual(1, 1000) };
+  modelBuckets.push({
+    provider: 'openrouter', bucketStart: bucket(52), model: deepseek, requests: 3, tokens: 3000,
+    inputTokens: 2000, cachedTokens: 500, cacheWriteTokens: 200, outputTokens: 800, costUsd: 3.5,
+    costSources: { ...pi.costSources, provider_actual: { usd: 2.5, tokens: 2000, events: 2 } },
+    harnesses: [pi, werk]
+  });
+  function single(ago, model, harness, tokens, costUsd, costSources, extra = {}) {
+    const usage = { requests: 1, inputTokens: tokens, outputTokens: 0, tokens, costSources, ...extra };
+    // The bucket omits zero costUsd. The harness breakdown always sends it.
+    modelBuckets.push({ provider: 'openrouter', bucketStart: bucket(ago), model, ...usage,
+      ...(costUsd ? { costUsd } : {}), harnesses: [{ harness, costUsd, ...usage }] });
+  }
+  single(44, 'vendor-a/shared', 'pi', 1000, 2.5, actual(2.5, 1000));
+  single(36, 'old/model', 'werk', 1000, 2, {}, { legacyCostUsd: 2, legacyTokens: 1000 });
+  single(28, 'example/catalog', 'pi', 1000, 1, catalog(1, 1000));
+  single(20, 'vendor-b/shared', 'werk', 500, 0.5, actual(0.5, 500));
+  single(12, deepseek, 'werk', 1000, 0.5, catalog(0.5, 1000));
+  single(4, 'example/free', 'werk', 500, 0, actual(0, 500));
+  single(1, 'example/unknown', 'werk', 2000, 0, {}, { unpricedTokens: 2000 });
+  modelBuckets.push({ bucketStart: bucket(1), provider: 'openai', model: 'gpt-5-codex',
+    requests: 7, inputTokens: 240000, outputTokens: 60000, costUsd: 1.9 });
+  return payload;
+}
+
+// Telemetry has its own normalized token dimensions and provider-qualified IDs.
+function openRouterMatrix(now) {
+  const hour = 3600000, endMs = (Math.floor(now / hour) + 1) * hour;
+  const pricing = { source: 'models.dev', asOf: '2026-11-01', url: 'https://models.dev/api.json',
+    openRouterSource: 'openrouter', openRouterAsOf: '2026-12-02', openRouterURL: 'https://openrouter.ai/api/v1/models' };
+  const reported = { provider_actual: { usd: 1.5, tokens: 1000, events: 1 }, pi_estimate: { usd: 1, tokens: 2000, events: 1 } };
+  const catalog = { pricing_catalog_estimate: { usd: 0.5, tokens: 5000 } };
+  const common = { cacheRead: 0, cacheWrite: 0, unpricedTokens: 0, unmatchedModelRows: 0 };
+  const models = [
+    { ...common, model: 'openrouter/' + deepseek, input: 4000, output: 1000, turns: 1,
+      pricedUSD: 0.5, pricedTokens: 5000, inputSource: 'openrouter', outputSource: 'models.dev', costSources: catalog },
+    { ...common, model: 'openrouter/vendor-a/shared', input: 2000, output: 1000, turns: 2,
+      pricedUSD: 2.5, pricedTokens: 3000, inputSource: 'openrouter', costSources: reported },
+    { ...common, model: 'openrouter/example/unknown', input: 2000, output: 0, turns: 1,
+      pricedUSD: 0, pricedTokens: 0, unpricedTokens: 2000, unmatchedModelRows: 1, costSources: {} }
+  ];
+  const totals = { ...common, input: 8000, output: 2000, turns: 4, pricedUSD: 3, pricedTokens: 8000,
+    unpricedTokens: 2000, unmatchedModelRows: 1, costSources: { ...reported, ...catalog } };
+  const rolling = { '7d': { startMs: endMs - 168 * hour, endMs, totals, models } };
+  return { bucketMs: hour, hourlyStart: endMs - 840 * hour, hourlyCount: 840, pricing,
+    harnesses: { 'pi-rpc': { harness: 'pi-rpc', rolling, hourly: [[839, 8000, 2000, 0, 0, 4]] } } };
+}
+
+module.exports = { makeEnv, flush, nodes, hasClass, richWerkPayload, openRouterPayload, openRouterMatrix, deepseek };

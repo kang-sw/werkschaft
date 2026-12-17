@@ -158,14 +158,14 @@ func (s *Store) FlushHarnessTokenUsage(ctx context.Context, f HarnessTokenUsageF
 	// Cost detail follows session turns. The legacy bucket-only writer can
 	// prune hours independently while callers still need per-turn attribution.
 	detailCutoff := f.SessionPruneBeforeMs
-	if len(clean) == 0 && len(cleanDaily) == 0 && len(cleanWorkspaces) == 0 && len(cleanCost) == 0 && pruneBeforeMs <= 0 && dailyPruneBeforeMs <= 0 && len(turns) == 0 && f.SessionPruneBeforeMs <= 0 {
+	if len(clean) == 0 && len(cleanDaily) == 0 && len(cleanWorkspaces) == 0 && len(cleanCost) == 0 && pruneBeforeMs <= 0 && dailyPruneBeforeMs <= 0 && len(turns) == 0 && f.SessionPruneBeforeMs <= 0 && f.WerkPruneBeforeMs <= 0 {
 		settleHarnessCostAcceptedIDs(f.AcceptedCostIDs, nil)
 		return nil
 	}
 	var acceptedIDs []string
 	err := s.write(ctx, relaxed, func(tx *sql.Tx) error {
 		acceptedIDs = nil
-		costAccepted, derivedBuckets, derivedDaily, derivedTurns, err := applyHarnessCostEvents(ctx, tx, cleanCost, detailCutoff, dailyPruneBeforeMs, detailCutoff > 0)
+		costAccepted, derivedBuckets, derivedDaily, derivedTurns, werkAdmitted, err := applyHarnessCostEvents(ctx, tx, cleanCost, detailCutoff, dailyPruneBeforeMs, detailCutoff > 0, f.WerkPruneBeforeMs)
 		if err != nil {
 			return err
 		}
@@ -223,6 +223,11 @@ func (s *Store) FlushHarnessTokenUsage(ctx context.Context, f HarnessTokenUsageF
 			}
 			if _, err := tx.ExecContext(driverCtx(ctx), `DELETE FROM harness_cost_seen WHERE ts_ms < ?`, dailyPruneBeforeMs); err != nil {
 				return err
+			}
+			if werkAdmitted {
+				if err := pruneWerkModelUsageDailyTx(ctx, tx, dailyPruneBeforeMs); err != nil {
+					return err
+				}
 			}
 			if err := pruneUsageProjectWorkspaces(ctx, tx); err != nil {
 				return err

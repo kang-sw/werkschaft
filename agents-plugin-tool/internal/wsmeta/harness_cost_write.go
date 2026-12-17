@@ -202,12 +202,13 @@ func applyHarnessCostEvents(
 	events []HarnessCostEvent,
 	detailCutoff, dailyCutoff int64,
 	pruneDetail bool,
-) (accepted []string, derivedBuckets []HarnessTokenUsageBucket, derivedDaily []HarnessTokenUsageDaily, derivedTurns []SessionTokenUsageTurn, err error) {
+	werkPruneBefore int64,
+) (accepted []string, derivedBuckets []HarnessTokenUsageBucket, derivedDaily []HarnessTokenUsageDaily, derivedTurns []SessionTokenUsageTurn, werkAdmitted bool, err error) {
 	var acceptedEvents []HarnessCostEvent
 	if len(events) > 0 {
 		seenStmt, e := tx.PrepareContext(driverCtx(ctx), `INSERT OR IGNORE INTO harness_cost_seen(event_id, ts_ms) VALUES (?, ?)`)
 		if e != nil {
-			return nil, nil, nil, nil, e
+			return nil, nil, nil, nil, false, e
 		}
 		defer seenStmt.Close()
 		for _, ev := range events {
@@ -216,11 +217,11 @@ func applyHarnessCostEvents(
 			}
 			res, e := seenStmt.ExecContext(driverCtx(ctx), ev.EventID, ev.TsMs)
 			if e != nil {
-				return nil, nil, nil, nil, e
+				return nil, nil, nil, nil, false, e
 			}
 			inserted, e := res.RowsAffected()
 			if e != nil {
-				return nil, nil, nil, nil, e
+				return nil, nil, nil, nil, false, e
 			}
 			if inserted == 0 {
 				continue
@@ -234,7 +235,7 @@ func applyHarnessCostEvents(
 				continue
 			}
 			if !errors.Is(e, sql.ErrNoRows) {
-				return nil, nil, nil, nil, e
+				return nil, nil, nil, nil, false, e
 			}
 			acceptedEvents = append(acceptedEvents, ev)
 			accepted = append(accepted, ev.EventID)
@@ -242,20 +243,24 @@ func applyHarnessCostEvents(
 	}
 
 	var lateSessionTurns []SessionTokenUsageTurn
+	var werkLifetime []WerkModelUsage
+	var werkBuckets []WerkModelUsageBucket
+	var werkDaily []WerkModelUsageDaily
+	var maxWerkTs int64
 	if len(acceptedEvents) > 0 {
 		detailStmt, e := tx.PrepareContext(driverCtx(ctx), `INSERT INTO harness_cost_events (`+harnessCostEventColumns+`) VALUES (`+harnessCostEventPlaceholders+`)`)
 		if e != nil {
-			return nil, nil, nil, nil, e
+			return nil, nil, nil, nil, false, e
 		}
 		defer detailStmt.Close()
 		carryStmt, e := tx.PrepareContext(driverCtx(ctx), harnessCostCarryUpsertSQL)
 		if e != nil {
-			return nil, nil, nil, nil, e
+			return nil, nil, nil, nil, false, e
 		}
 		defer carryStmt.Close()
 		dailyStmt, e := tx.PrepareContext(driverCtx(ctx), harnessCostDailyUpsertSQL)
 		if e != nil {
-			return nil, nil, nil, nil, e
+			return nil, nil, nil, nil, false, e
 		}
 		defer dailyStmt.Close()
 
@@ -265,12 +270,12 @@ func applyHarnessCostEvents(
 				carryID := harnessCostCarryEventID(ev, provenance)
 				args := harnessCostEventArgs(carryID, ev, provenance, 1)
 				if _, e := carryStmt.ExecContext(driverCtx(ctx), args...); e != nil {
-					return nil, nil, nil, nil, e
+					return nil, nil, nil, nil, false, e
 				}
 			} else {
 				args := harnessCostEventArgs(ev.EventID, ev, provenance, 1)
 				if _, e := detailStmt.ExecContext(driverCtx(ctx), args...); e != nil {
-					return nil, nil, nil, nil, e
+					return nil, nil, nil, nil, false, e
 				}
 			}
 
@@ -283,7 +288,7 @@ func applyHarnessCostEvents(
 				dayStart, ev.Harness, ev.AccountKey, ev.Provider, ev.Model, ev.ProjectRoot, provenance,
 				totalUSD, ev.InputTokens, ev.OutputTokens, ev.CacheReadTokens, ev.CacheWriteTokens, 1, ev.TsMs,
 			); e != nil {
-				return nil, nil, nil, nil, e
+				return nil, nil, nil, nil, false, e
 			}
 
 			if bucketStart := FloorHarnessBucketStart(ev.TsMs); bucketStart > 0 &&
@@ -345,13 +350,89 @@ func applyHarnessCostEvents(
 					derivedTurns = append(derivedTurns, turn)
 				}
 			}
+			if usage, ok := ev.WerkUsage(); ok {
+				werkLifetime = append(werkLifetime, usage)
+				if bucketStart := FloorWerkBucketStart(ev.TsMs); bucketStart > 0 {
+					werkBuckets = append(werkBuckets, WerkModelUsageBucket{
+						BucketStart:      bucketStart,
+						Provider:         usage.Provider,
+						AccountKey:       usage.AccountKey,
+						Model:            usage.Model,
+						Requests:         usage.Requests,
+						InputTokens:      usage.InputTokens,
+						OutputTokens:     usage.OutputTokens,
+						CachedTokens:     usage.CachedTokens,
+						CacheWriteTokens: usage.CacheWriteTokens,
+						ReasoningTokens:  usage.ReasoningTokens,
+						CostUSD:          usage.CostUSD,
+						UpdatedAt:        usage.UpdatedAt,
+					})
+				}
+				if dayStart := FloorUTCDayStart(ev.TsMs); dayStart > 0 && (dailyCutoff <= 0 || dayStart >= dailyCutoff) {
+					werkDaily = append(werkDaily, WerkModelUsageDaily{
+						DayStart:         dayStart,
+						Provider:         usage.Provider,
+						AccountKey:       usage.AccountKey,
+						Model:            usage.Model,
+						ProjectRoot:      strings.TrimSpace(ev.ProjectRoot),
+						Requests:         usage.Requests,
+						InputTokens:      usage.InputTokens,
+						OutputTokens:     usage.OutputTokens,
+						CachedTokens:     usage.CachedTokens,
+						CacheWriteTokens: usage.CacheWriteTokens,
+						ReasoningTokens:  usage.ReasoningTokens,
+						CostUSD:          usage.CostUSD,
+						UpdatedAt:        usage.UpdatedAt,
+					})
+				}
+				if ev.TsMs > maxWerkTs {
+					maxWerkTs = ev.TsMs
+				}
+			}
+		}
+	}
+
+	werkCutoff := werkPruneBefore
+	if werkCutoff <= 0 && len(werkLifetime) > 0 {
+		var existingMax int64
+		if e := tx.QueryRowContext(driverCtx(ctx), `SELECT COALESCE(MAX(bucket_start),0) FROM werk_model_usage_buckets`).Scan(&existingMax); e != nil {
+			return nil, nil, nil, nil, false, e
+		}
+		if existingMax > maxWerkTs {
+			maxWerkTs = existingMax
+		}
+	}
+	if werkCutoff <= 0 && maxWerkTs > WerkUsageRetentionMs {
+		werkCutoff = FloorWerkBucketStart(maxWerkTs - WerkUsageRetentionMs)
+	}
+	if werkCutoff > 0 && len(werkBuckets) > 0 {
+		kept := werkBuckets[:0]
+		for _, b := range werkBuckets {
+			if b.BucketStart >= werkCutoff {
+				kept = append(kept, b)
+			}
+		}
+		werkBuckets = kept
+	}
+	if err := upsertWerkModelUsageTx(ctx, tx, werkLifetime); err != nil {
+		return nil, nil, nil, nil, false, err
+	}
+	if err := upsertWerkModelUsageBucketsTx(ctx, tx, werkBuckets); err != nil {
+		return nil, nil, nil, nil, false, err
+	}
+	if err := addWerkModelUsageDaily(ctx, tx, werkDaily); err != nil {
+		return nil, nil, nil, nil, false, err
+	}
+	if len(werkLifetime) > 0 {
+		if err := pruneWerkModelUsageBucketsTx(ctx, tx, werkCutoff); err != nil {
+			return nil, nil, nil, nil, false, err
 		}
 	}
 
 	if len(lateSessionTurns) > 0 {
 		stmt, e := tx.PrepareContext(driverCtx(ctx), harnessCostSessionCarryUpsertSQL)
 		if e != nil {
-			return nil, nil, nil, nil, e
+			return nil, nil, nil, nil, false, e
 		}
 		defer stmt.Close()
 		for _, t := range lateSessionTurns {
@@ -361,7 +442,7 @@ func applyHarnessCostEvents(
 				t.Harness, t.AccountKey, t.Model,
 				t.InputTokens, t.OutputTokens, t.CacheReadTokens, t.CacheWriteTokens, t.Turns,
 			); e != nil {
-				return nil, nil, nil, nil, e
+				return nil, nil, nil, nil, false, e
 			}
 		}
 	}
@@ -371,16 +452,16 @@ func applyHarnessCostEvents(
 		e := tx.QueryRowContext(driverCtx(ctx), harnessCostExpiryProbeSQL, detailCutoff).Scan(&one)
 		if e == nil {
 			if _, e = tx.ExecContext(driverCtx(ctx), harnessCostCarryFoldSQL, HarnessCostCarryPrefix, detailCutoff); e != nil {
-				return nil, nil, nil, nil, e
+				return nil, nil, nil, nil, false, e
 			}
 			if _, e = tx.ExecContext(driverCtx(ctx), harnessCostExpiryDeleteSQL, detailCutoff); e != nil {
-				return nil, nil, nil, nil, e
+				return nil, nil, nil, nil, false, e
 			}
 		} else if !errors.Is(e, sql.ErrNoRows) {
-			return nil, nil, nil, nil, e
+			return nil, nil, nil, nil, false, e
 		}
 	}
-	return accepted, derivedBuckets, derivedDaily, derivedTurns, nil
+	return accepted, derivedBuckets, derivedDaily, derivedTurns, len(werkLifetime) > 0, nil
 }
 
 // HarnessCostSeen reports whether eventID is durably admitted, either through

@@ -23,10 +23,19 @@ type ReportedCost struct {
 	TotalFromProvider *bool    `json:"totalFromProvider,omitempty"`
 }
 
+// WerkUsageDetail carries only the compatibility fields that normalized
+// token usage cannot reconstruct. It travels with the event until admission.
+// Reasoning is already included in output and never adds to coverage.
+type WerkUsageDetail struct {
+	Model           string
+	ReasoningTokens int64
+}
+
 // HarnessCostEvent is the unit of admission for both usage and spend.
 // The embedded turn supplies the original identity, time and token denominator.
 type HarnessCostEvent struct {
 	SessionTokenUsageTurn
+	Werk        *WerkUsageDetail
 	Provider    string
 	ProjectRoot string
 	EventKind   string

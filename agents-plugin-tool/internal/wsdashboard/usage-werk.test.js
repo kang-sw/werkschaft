@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { readAssetSource } = require('./testdata/asset-source.cjs');
-const { makeEnv, flush, nodes, hasClass, richWerkPayload } = require('./testdata/usage-werk-fixture.cjs');
+const { makeEnv, flush, nodes, hasClass, richWerkPayload, openRouterPayload, deepseek } = require('./testdata/usage-werk-fixture.cjs');
 
 const RAIL_SOURCE = fs.readFileSync(path.join(__dirname, 'assets/rail.js'), 'utf8');
 const POP_SOURCE = readAssetSource('wsdashboard', 'dashboard-rail-popovers.js');
@@ -68,6 +68,7 @@ test('unified wide layout normalizes tabbed below 1240px without redraw; single 
   assert.equal(pop2.el.querySelector('.up-bottom-split').getAttribute('data-after-werk'), 'empty');
   const setupCta = pop2.el.querySelector('.up-w-slim').querySelector('.up-w-ghost');
   assert.ok(setupCta);
+  assert.match(pop2.el.querySelector('.up-w-slim-title').textContent, /OpenRouter · Not connected/);
   setupCta.emit('click', { preventDefault() {}, stopPropagation() {} });
   assert.equal(settingsUrl, '/settings?section=account');
 
@@ -196,6 +197,233 @@ test('truthful edge-case degradation: warn/fail banner, creditsRestricted, zero-
   assert.ok(pEmpty.el.querySelector('.up-w-empty'));
   assert.equal(pEmpty.el.querySelector('.up-w-bal'), null);
   pEmpty.close();
+});
+
+async function openRouterCard(t, payload, locale = 'en') {
+  const env = makeEnv({ now: payload.werkHistory.windowEnd - 1, locale });
+  env.set(payload);
+  const mounted = env.window.WsUsage.mount(env.doc, env.top);
+  await flush();
+  const pop = mounted.makePopover(() => {}, () => {});
+  t.after(() => pop.close());
+  pop.open();
+  await flush();
+  return { card: pop.el.querySelector('.up-grp2'), env, pop };
+}
+
+const modelRow = (card, id) => nodes(card, '.up-w-model').find(row => row.getAttribute('data-model') === id);
+const values = row => ['cost', 'tokens', 'requests', 'share'].map(key =>
+  row.querySelector('.up-w-values').querySelector('.up-w-' + key).textContent);
+function details(row, kind) {
+  return Object.fromEntries(nodes(row.querySelector('.up-w-detail'), 'span')
+    .filter(span => span.getAttribute('data-' + kind))
+    .map(span => [span.getAttribute('data-' + kind), span.textContent]));
+}
+
+test('OpenRouter counts every model once across buckets, harnesses and cost sources', async t => {
+  const { card } = await openRouterCard(t, openRouterPayload(Date.UTC(2026, 10, 29, 12)));
+  const title = card.querySelector('.up-grp-t');
+  assert.ok(title.textContent.startsWith('OpenRouter'));
+  assert.match(title.querySelector('small').textContent, /Pi \+ Werk/);
+  assert.equal(card.querySelector('.up-w-estrip').querySelector('.nm').textContent, 'Werk (OpenAI)');
+  assert.equal(card.querySelector('.up-w-delta').textContent, '−$10.00 / 7d · Partial');
+  const table = card.querySelector('.up-w-models');
+  assert.equal(table.tagName, 'table');
+  assert.deepEqual(nodes(table.querySelector('thead'), 'th').map(n => n.textContent),
+    ['Model', 'Cost', 'Tokens', 'Requests', 'Cost · Share']);
+  const rows = nodes(table, 'tbody');
+  assert.equal(rows.length, 7);
+  assert.deepEqual(Object.fromEntries(rows.map(row => [row.getAttribute('data-model'), values(row)])), {
+    [deepseek]: ['$4.00', '4K', '4', '40.0%'],
+    'vendor-a/shared': ['$2.50', '1K', '1', '25.0%'],
+    'old/model': ['$2.00', '1K', '1', '20.0%'],
+    'example/catalog': ['$1.00', '1K', '1', '10.0%'],
+    'vendor-b/shared': ['$0.50', '500', '1', '5.0%'],
+    'example/free': ['$0.00', '500', '1', '0.0%'],
+    'example/unknown': ['—', '2K', '1', '—']
+  });
+  const mixed = modelRow(card, deepseek);
+  assert.deepEqual(details(mixed, 'harness'), {
+    pi: 'Pi $2.50 (62.5%) · 2K tok (50.0%)', werk: 'Werk $1.50 (37.5%) · 2K tok (50.0%)'
+  });
+  assert.deepEqual(details(mixed, 'source'), {
+    provider_actual: 'Provider actual $2.50 · 2K tok', pi_estimate: 'Pi estimate $1.00 · 1K tok',
+    pricing_catalog_estimate: 'Pricing-catalog estimate $0.50 · 1K tok'
+  });
+  const legend = nodes(card, '.up-w-lr');
+  assert.equal(legend.length, 5);
+  assert.equal(legend.at(-1).querySelector('.n').textContent, 'Other');
+  for (const kind of ['harness', 'source']) {
+    for (const line of Object.values(details(mixed, kind))) assert.ok(legend[0].title.includes(line), line);
+  }
+  const footer = table.querySelector('tfoot');
+  assert.ok(hasClass(footer, 'up-w-total'));
+  assert.deepEqual(values(footer), ['$10.00', '10K', '10', '100.0%']);
+  assert.deepEqual(details(footer, 'harness'), {
+    pi: 'Pi $6.00 (60.0%) · 4K tok (40.0%)', werk: 'Werk $4.00 (40.0%) · 6K tok (60.0%)'
+  });
+  assert.deepEqual(details(footer, 'source'), {
+    provider_actual: 'Provider actual $5.50 · 4K tok', pi_estimate: 'Pi estimate $1.00 · 1K tok',
+    pricing_catalog_estimate: 'Pricing-catalog estimate $1.50 · 2K tok',
+    legacy: 'Historical spend (source unknown) $2.00 · 1K tok', unmatched: 'Unmatched 2K tok'
+  });
+});
+
+test('OpenRouter chart filter isolates an Other member and keeps full-window shares, KPI and balance', async t => {
+  const { card, env } = await openRouterCard(t, openRouterPayload(Date.UTC(2026, 10, 29, 12)));
+  const id = 'vendor-b/shared';
+  const click = el => el.emit('click', { stopPropagation() {} });
+  const choose = model => click(modelRow(card, model).querySelector('.up-w-select'));
+  const table = () => card.querySelector('.up-w-models').textContent;
+  const openingBalance = () => {
+    const chart = card.querySelector('.up-w-chart');
+    const hit = chart.querySelector('.up-w-hit');
+    hit.emit('pointerenter', { clientX: 0 });
+    const row = nodes(chart, '.up-w-tp-r').find(el => el.querySelector('.up-w-tp-l').textContent === 'Balance');
+    hit.emit('pointerleave');
+    return row.querySelector('.up-w-tp-v').textContent;
+  };
+  const all = table(), kpi = card.querySelector('.up-w-kpi').textContent;
+  assert.equal(openingBalance(), '$48.40');
+  assert.ok(card.querySelector('.up-w-filter').hidden);
+  click(modelRow(card, id));
+  assert.equal(env.doc.activeElement, modelRow(card, id).querySelector('.up-w-select'));
+  assert.equal(openingBalance(), '$48.40');
+  assert.equal(nodes(card, '.up-w-bar').length, 1);
+  assert.equal(nodes(card, '.up-w-dslice').length, 1);
+  assert.deepEqual(nodes(card, '.up-w-lr').map(n => n.querySelector('.n').textContent), [id]);
+  assert.equal(table(), all);
+  click(nodes(card, '.up-w-tab').find(n => n.getAttribute('data-wt') === 'tab2'));
+  assert.equal(nodes(card, '.up-w-strata-band').length, 1);
+  assert.deepEqual(nodes(card, '.up-w-fchip').map(n => n.querySelector('.v').textContent), ['$0.50']);
+  assert.equal(table(), all);
+  choose('vendor-a/shared');
+  assert.deepEqual(nodes(card, '.up-w-fchip').map(n => n.querySelector('.v').textContent), ['$2.50']);
+  assert.equal(modelRow(card, id).querySelector('.up-w-select').getAttribute('aria-pressed'), 'false');
+  choose('vendor-a/shared');
+  assert.ok(card.querySelector('.up-w-filter').hidden);
+  assert.equal(nodes(card, '.up-w-strata-band').length, 5);
+  choose('example/free');
+  assert.equal(card.querySelector('.up-w-empty').textContent, 'Cost $0.00');
+  choose('example/unknown');
+  assert.equal(card.querySelector('.up-w-empty').textContent, 'Cost —');
+  click(nodes(card, '.up-w-as-opt').find(n => n.getAttribute('data-wm') === 'tok'));
+  assert.equal(card.querySelector('.up-w-fchip').querySelector('.v').textContent, '2K');
+  assert.equal(nodes(card.querySelector('thead'), 'th').at(-1).textContent, 'Tokens · Share');
+  assert.equal(values(modelRow(card, 'example/unknown'))[3], '20.0%');
+  assert.equal(values(modelRow(card, 'example/free'))[3], '5.0%');
+  assert.equal(values(modelRow(card, 'vendor-a/shared'))[3], '10.0%');
+  assert.deepEqual(values(card.querySelector('.up-w-total')), ['$10.00', '10K', '10', '100.0%']);
+  const tokenTable = table();
+  click(card.querySelector('.up-w-clear'));
+  assert.equal(table(), tokenTable);
+  assert.equal(card.querySelector('.up-w-kpi').textContent, kpi);
+  assert.equal(nodes(card, '.up-w-strata-band').length, 5);
+});
+
+test('OpenRouter retains model controls across refresh and filters the latest sorted window', async t => {
+  const now = Date.UTC(2026, 10, 29, 12);
+  const { card, env } = await openRouterCard(t, openRouterPayload(now));
+  const id = 'vendor-b/shared';
+  const table = card.querySelector('.up-w-models');
+  const row = modelRow(card, id), button = row.querySelector('.up-w-select');
+  const clear = card.querySelector('.up-w-clear');
+  const stable = modelRow(card, deepseek), cost = stable.querySelector('.up-w-cost');
+  const source = stable.querySelector('.up-w-sources').querySelector('b');
+  const legend = () => nodes(card, '.up-w-lr').map(el => el.querySelector('.v').textContent);
+  async function refresh(payload) {
+    const svg = card.querySelector('.up-w-svg');
+    env.set(payload);
+    env.doc.events.visibilitychange();
+    await flush();
+    const updated = card.querySelector('.up-w-svg');
+    assert.ok(svg && updated && updated !== svg, 'chart redrawn');
+    assert.equal(card.querySelector('.up-w-models'), table);
+    assert.equal(modelRow(card, id), row);
+    assert.equal(row.querySelector('.up-w-select'), button);
+    assert.equal(env.doc.activeElement, button);
+    assert.equal(modelRow(card, deepseek), stable);
+    assert.equal(stable.querySelector('.up-w-cost'), cost);
+    assert.equal(stable.querySelector('.up-w-sources').querySelector('b'), source);
+  }
+  button.emit('click');
+  await refresh(openRouterPayload(now));
+  assert.deepEqual(legend(), ['$0.50']);
+
+  // Move two buckets to the selected model so it overtakes DeepSeek.
+  const next = openRouterPayload(now);
+  for (const bucket of next.werkHistory.modelBuckets) {
+    if (['vendor-a/shared', 'old/model'].includes(bucket.model)) bucket.model = id;
+    if (bucket.model === 'example/free') bucket.model = 'new/free';
+  }
+  await refresh(next);
+  assert.deepEqual(nodes(table, 'tbody').map(el => el.getAttribute('data-model')),
+    [id, deepseek, 'example/catalog', 'example/unknown', 'new/free']);
+  assert.deepEqual(values(row), ['$5.00', '2.5K', '3', '50.0%']);
+  assert.deepEqual(details(row, 'source'), {
+    provider_actual: 'Provider actual $3.00 · 1.5K tok', legacy: 'Historical spend (source unknown) $2.00 · 1K tok'
+  });
+  assert.equal(button.getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(legend(), ['$5.00']);
+  assert.equal(card.querySelector('.up-w-clear'), clear);
+  clear.emit('click');
+  assert.deepEqual(legend(), ['$5.00', '$4.00', '$1.00', '—', '$0.00']);
+  button.emit('click');
+  assert.deepEqual(legend(), ['$5.00']);
+  assert.deepEqual(values(table.querySelector('tfoot')), ['$10.00', '10K', '10', '100.0%']);
+});
+
+test('OpenRouter falls back to the chart tabs when the focused model disappears and releases the card on close', async t => {
+  const now = Date.UTC(2026, 10, 29, 12);
+  const { card, env, pop } = await openRouterCard(t, openRouterPayload(now));
+  const removed = modelRow(card, deepseek);
+  const button = removed.querySelector('.up-w-select');
+  button.emit('click');
+  assert.equal(env.doc.activeElement, button);
+  const next = openRouterPayload(now);
+  next.werkHistory.modelBuckets = next.werkHistory.modelBuckets.filter(b => b.model !== deepseek);
+  env.set(next);
+  env.doc.events.visibilitychange();
+  await flush();
+  assert.equal(removed.parentNode, null);
+  assert.equal(modelRow(card, deepseek), undefined);
+  assert.equal(env.doc.activeElement, card.querySelector('.up-w-tab'));
+  assert.ok(card.querySelector('.up-w-filter').hidden);
+  assert.equal(nodes(card, '.up-w-lr').length, 5);
+  assert.deepEqual(values(card.querySelector('tfoot')), ['$6.00', '6K', '6', '100.0%']);
+  pop.close();
+  assert.equal(card.children.length, 0);
+});
+
+test('OpenRouter history alone preserves pre-ledger spend without claiming verified coverage', async t => {
+  const payload = richWerkPayload(Date.UTC(2026, 10, 29, 12), { extraModels: 1, topups: [] });
+  payload.entries = [];
+  const { card } = await openRouterCard(t, payload);
+  const total = card.querySelector('.up-w-total');
+  assert.deepEqual(values(total), ['$6.30', '224K', '28', '100.0%']);
+  assert.deepEqual(details(total, 'source'), { legacy: 'Historical spend (source unknown) $6.30 · 224K tok' });
+  assert.deepEqual(details(total, 'harness'), {});
+  assert.equal(card.querySelector('.up-w-bal'), null);
+});
+
+test('OpenRouter table and filter controls use the selected locale in all eleven languages', async t => {
+  for (const file of fs.readdirSync(path.join(__dirname, '../wsi18n/tables'))) {
+    const locale = file.replace('.json', '');
+    const { card, env } = await openRouterCard(t, openRouterPayload(Date.UTC(2026, 10, 29, 12)), locale);
+    const tr = (key, ...args) => env.window.wsT('js.usage.' + key, ...args);
+    const table = card.querySelector('.up-w-models');
+    assert.ok(table.querySelector('caption').textContent.includes(tr('werk_models')), locale);
+    assert.deepEqual(nodes(table.querySelector('thead'), 'th').map(n => n.textContent),
+      [tr('tm_col_model'), tr('col_cost'), tr('col_tokens'), tr('werk_requests'), tr('col_cost') + ' · ' + tr('tm_d_share')], locale);
+    for (const [id, text] of Object.entries(details(table.querySelector('tfoot'), 'source'))) {
+      assert.ok(text.startsWith(tr(id === 'legacy' ? 'werk_legacy' : 'tm_d_' + id)), locale + ' ' + id);
+    }
+    const button = modelRow(card, deepseek).querySelector('.up-w-select');
+    assert.equal(button.getAttribute('aria-label'), tr('werk_filter_model', deepseek), locale);
+    button.emit('click');
+    assert.equal(card.querySelector('.up-w-clear').textContent, tr('werk_clear_filter'), locale);
+    assert.doesNotMatch(card.textContent, /js\.usage\./, locale);
+  }
 });
 
 test('all 11 locales localize Group 2 Tab 1 & Tab 2 without raw js.usage.* keys', async () => {

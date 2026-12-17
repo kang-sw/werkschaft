@@ -694,6 +694,25 @@ test('Bundle A-2 Werk v3 perf: zero hover transitions, .up-w-cpanel containment,
   assert.equal(pop.el.querySelector('.up-w-svg'), svgBefore);
   assert.ok(hasClass(legRow, 'is-pin'));
 
+  // Model filtering redraws the chart only and cancels stale pointer work.
+  const table = pop.el.querySelector('.up-w-models');
+  const kpi = pop.el.querySelector('.up-w-kpi');
+  const button = table.querySelector('.up-w-select');
+  hit1.emit('pointermove', { clientX: 300 });
+  const pending = env.rafs.at(-1);
+  assert.equal(env.rafs.length, 3);
+  assert.equal(pending.cancelled, false);
+  button.emit('click', { stopPropagation() {} });
+  assert.equal(pending.cancelled, true);
+  assert.notEqual(pop.el.querySelector('.up-w-svg'), svgBefore);
+  assert.equal(pop.el.querySelector('.up-w-models'), table);
+  assert.equal(pop.el.querySelector('.up-w-kpi'), kpi);
+  assert.equal(pop.el.querySelector('.up-w-select'), button);
+  assert.equal(button.getAttribute('aria-pressed'), 'true');
+  pop.el.querySelector('.up-w-clear').emit('click', { stopPropagation() {} });
+  assert.equal(button.getAttribute('aria-pressed'), 'false');
+  assert.equal(pop.el.querySelector('.up-w-select'), button);
+
   pop.close();
 });
 

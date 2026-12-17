@@ -6,6 +6,7 @@ const { pathToFileURL } = require('node:url');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
 const { costFixture, assertVisibleCosts, slotIDs, roster, total, quotaFixture, tokenFixture, telemetrySlots, pricedHistory } = require('./usage-token-fixture.cjs');
+const { openRouterPayload, openRouterMatrix, deepseek } = require('./usage-werk-fixture.cjs');
 const { exerciseHeatmap } = require('./usage-heatmap.browser.cjs');
 const { exerciseTelemetry } = require('./usage-telemetry.browser.cjs');
 const [base] = process.argv.slice(2);
@@ -26,6 +27,216 @@ async function assertFitsViewport(pop) {
     return { top: bounds.top, bottom: bounds.bottom, height: window.innerHeight };
   });
   assert.ok(top >= 0 && bottom <= height, 'popover extends beyond viewport: ' + top + '–' + bottom + ' of ' + height);
+}
+
+async function exerciseOpenRouter(ctx, now, out, errors) {
+  const page = await ctx.newPage();
+  page.on('pageerror', error => errors.push(error.message));
+  try {
+    await page.addInitScript(clock => { Date.now = () => clock; }, now);
+    const payload = { ...openRouterPayload(now), tokenMatrix: openRouterMatrix(now) };
+    await page.route('**/rail/usage*', route => route.fulfill({ json: payload }));
+    await page.route('**/tracker/stores', route => route.fulfill({ json: { stores: [] } }));
+    await page.goto(base + '/s/livesession');
+    await page.locator('.usage-toggle').click();
+    const pop = page.locator('.usage-pop');
+    const card = pop.locator('.up-grp2');
+    const chart = card.locator('.up-w-chart');
+    const table = card.locator('table.up-w-models');
+    const filter = card.locator('.up-w-filter');
+    const clear = filter.locator('button.up-w-clear');
+    const row = id => table.locator('tbody.up-w-model[data-model="' + id + '"]');
+    const button = id => row(id).locator('button.up-w-select[data-model="' + id + '"]');
+    const snapshot = () => table.locator('.up-w-values').evaluateAll(rows => rows.map(tr => [
+      tr.parentElement.dataset.model || 'total',
+      ...['cost', 'tokens', 'requests', 'share'].map(key => tr.querySelector('.up-w-' + key).textContent)
+    ]));
+    const kpi = card.locator('.up-w-kpi');
+    const focus = async id => assert.ok(await button(id).evaluate(el => el === document.activeElement), 'focus on ' + id);
+    await chart.locator('.up-w-bar').first().waitFor();
+    assert.equal(await card.locator('.up-w-estrip .nm').innerText(), 'Werk (OpenAI)');
+    assert.equal(await kpi.locator('.up-w-delta').textContent(), '−$10.00 / 7일 · 일부 산정');
+    const fullKPI = await kpi.textContent();
+    const costRows = await snapshot();
+    assert.deepEqual(costRows, [
+      [deepseek, '$4.00', '4K', '4', '40.0%'],
+      ['vendor-a/shared', '$2.50', '1K', '1', '25.0%'],
+      ['old/model', '$2.00', '1K', '1', '20.0%'],
+      ['example/catalog', '$1.00', '1K', '1', '10.0%'],
+      ['vendor-b/shared', '$0.50', '500', '1', '5.0%'],
+      ['example/unknown', '—', '2K', '1', '—'],
+      ['example/free', '$0.00', '500', '1', '0.0%'],
+      ['total', '$10.00', '10K', '10', '100.0%']
+    ]);
+    assert.deepEqual(await table.locator('thead th').allTextContents(), ['모델', '비용', '토큰', '요청', '비용 · 비중']);
+    assert.equal(await button(deepseek).getAttribute('aria-label'), deepseek + ' 기준으로 차트 필터');
+    const mixed = row(deepseek).locator('.up-w-detail');
+    assert.equal(await mixed.locator('[data-harness="pi"]').textContent(), 'Pi $2.50 (62.5%) · 2K 토큰 (50.0%)');
+    assert.equal(await mixed.locator('[data-harness="werk"]').textContent(), 'Werk $1.50 (37.5%) · 2K 토큰 (50.0%)');
+    const sources = table.locator('tfoot.up-w-total .up-w-detail [data-source]');
+    assert.deepEqual(await sources.evaluateAll(els => els.map(el => [el.dataset.source, el.innerText])), [
+      ['provider_actual', '제공자 실비용 $5.50 · 4K 토큰'], ['pi_estimate', 'Pi 추정치 $1.00 · 1K 토큰'],
+      ['pricing_catalog_estimate', '가격표 추정치 $1.50 · 2K 토큰'],
+      ['legacy', '과거 지출 (출처 알 수 없음) $2.00 · 1K 토큰'], ['unmatched', '미산정 2K 토큰']
+    ]);
+    const assertSelection = async (id, expectedRows = costRows) => {
+      const pressed = table.locator('button.up-w-select[aria-pressed="true"]');
+      assert.deepEqual(await pressed.evaluateAll(els => els.map(el => el.dataset.model)), id ? [id] : []);
+      assert.equal(await table.locator('button.up-w-select[aria-pressed="false"]').count(), id ? 6 : 7);
+      assert.equal(await filter.evaluate(el => el.hidden), !id);
+      assert.equal(await clear.isVisible(), !!id);
+      if (id) {
+        assert.equal(await filter.locator('b').textContent(), id);
+        assert.equal(await clear.innerText(), '모든 모델 보기');
+      }
+      assert.deepEqual(await snapshot(), expectedRows);
+      assert.equal(await kpi.textContent(), fullKPI);
+    };
+    await assertSelection(null);
+    assert.equal(await chart.locator('.up-w-lr .n').last().innerText(), '기타');
+    const balanceCurve = () => chart.locator('.up-w-svg path[stroke-linejoin="round"]').evaluateAll(
+      paths => paths.map(path => path.getAttribute('d')));
+    const unfilteredCurve = await balanceCurve();
+    assert.ok(unfilteredCurve.length);
+    if (out) {
+      await card.evaluate(node => node.scrollIntoView({ block: 'start' }));
+      await pop.screenshot({ path: path.join(out, 'actual-openrouter-1000.png') });
+      await table.locator('tfoot').scrollIntoViewIfNeeded();
+      await pop.screenshot({ path: path.join(out, 'actual-openrouter-models-1000.png') });
+    }
+
+    // A click outside the button must also select the row, including an Other member.
+    const other = 'vendor-b/shared';
+    await row(other).locator('.up-w-cost').click();
+    await assertSelection(other);
+    await focus(other);
+    assert.equal(await chart.locator('.up-w-bar').count(), 1);
+    assert.deepEqual(await balanceCurve(), unfilteredCurve);
+    assert.equal(await chart.locator('.up-w-dslice').count(), 1);
+    assert.deepEqual(await chart.locator('.up-w-lr .n').allTextContents(), [other]);
+    await button(other).click();
+    await assertSelection(null);
+    assert.equal(await chart.locator('.up-w-dslice').count(), 5);
+
+    await button(deepseek).focus();
+    await page.keyboard.press('Enter');
+    await assertSelection(deepseek);
+    await focus(deepseek);
+    assert.equal(await chart.locator('.up-w-bar').count(), 2);
+    await card.locator('.up-w-tab[data-wt="tab2"]').click();
+    await assertSelection(deepseek);
+    assert.equal(await chart.locator('.up-w-strata-band').count(), 1);
+    assert.deepEqual(await chart.locator('.up-w-fchip .v').allTextContents(), ['$4.00']);
+    await button(other).press('Space');
+    await assertSelection(other);
+    await focus(other);
+    assert.deepEqual(await chart.locator('.up-w-fchip .v').allTextContents(), ['$0.50']);
+    await clear.click();
+    await assertSelection(null);
+    await focus(other);
+    assert.equal(await chart.locator('.up-w-strata-band').count(), 5);
+
+    await button('example/free').click();
+    assert.equal(await chart.locator('.up-w-empty').innerText(), '비용 $0.00');
+    await button('example/unknown').click();
+    assert.equal(await chart.locator('.up-w-empty').innerText(), '비용 —');
+    await card.locator('[data-wm="tok"]').click();
+    const tokenRows = await snapshot();
+    assert.equal(await table.locator('thead th').last().textContent(), '토큰 · 비중');
+    assert.equal(await row('example/unknown').locator('.up-w-share').textContent(), '20.0%');
+    assert.equal(await row('example/free').locator('.up-w-share').textContent(), '5.0%');
+    assert.deepEqual(tokenRows.at(-1), ['total', '$10.00', '10K', '10', '100.0%']);
+    assert.deepEqual(await chart.locator('.up-w-fchip .v').allTextContents(), ['2K']);
+    // Keep a real backward text selection and keyboard focus on a different
+    // model from the active filter. Fresh locators alone would hide replacements.
+    const retained = await row(other).evaluateHandle(group => ({
+      group, table: group.closest('table'), button: group.querySelector('.up-w-select'),
+      cost: group.querySelector('.up-w-cost').firstChild,
+      source: group.querySelector('[data-source="provider_actual"] b').firstChild
+    }));
+    const selectAmount = async () => {
+      await button(other).focus();
+      await retained.evaluate(({ cost }) => document.getSelection().setBaseAndExtent(cost, 5, cost, 1));
+    };
+    const assertRetained = async () => {
+      const state = await row(other).evaluate((group, saved) => {
+        const selection = document.getSelection();
+        return {
+          table: group.closest('table') === saved.table, row: group === saved.group,
+          button: group.querySelector('.up-w-select') === saved.button,
+          focused: document.activeElement === saved.button,
+          cost: saved.cost.nodeType === Node.TEXT_NODE && group.querySelector('.up-w-cost').firstChild === saved.cost,
+          source: saved.source.nodeType === Node.TEXT_NODE &&
+            group.querySelector('[data-source="provider_actual"] b').firstChild === saved.source,
+          anchor: selection.anchorNode === saved.cost && selection.anchorOffset === 5,
+          focus: selection.focusNode === saved.cost && selection.focusOffset === 1,
+          text: selection.toString()
+        };
+      }, retained);
+      assert.deepEqual(state, { table: true, row: true, button: true, focused: true,
+        cost: true, source: true, anchor: true, focus: true, text: '0.50' });
+    };
+    const refresh = async () => {
+      const oldSVG = await chart.locator('.up-w-svg').elementHandle();
+      const response = page.waitForResponse(r => r.url().endsWith('/rail/usage?history=1'));
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      assert.ok((await response).ok());
+      // The response precedes JSON parsing and the chart redraw.
+      await page.waitForFunction(svg => !svg.isConnected && !!document.querySelector('.up-w-chart .up-w-svg'), oldSVG);
+      await oldSVG.dispose();
+    };
+    await selectAmount();
+    await assertRetained();
+    await refresh();
+    await assertRetained();
+    await assertSelection('example/unknown', tokenRows);
+
+    const wide = await chart.locator('.up-w-svg').evaluate(svg => svg.viewBox.baseVal.width);
+    await page.setViewportSize({ width: 420, height: 800 });
+    await page.waitForFunction(previousWidth => {
+      const svg = document.querySelector('.up-w-chart .up-w-svg');
+      return svg && svg.viewBox.baseVal.width !== previousWidth &&
+        svg.viewBox.baseVal.width === svg.closest('.up-w-cp-body').clientWidth;
+    }, wide);
+    await assertRetained();
+    await assertSelection('example/unknown', tokenRows);
+    await button(deepseek).press('Enter');
+    await assertSelection(deepseek, tokenRows);
+    await assertFitsViewport(pop);
+    await assertNoHorizontalOverflow(page, 'OpenRouter', 404);
+    for (const element of [card, chart, table, filter]) {
+      const [width, scroll] = await element.evaluate(el => [el.clientWidth, el.scrollWidth]);
+      assert.ok(width > 0 && scroll <= width + 1, element + ' overflows ' + width + ' with ' + scroll);
+    }
+    await clear.press('Space');
+    await assertSelection(null, tokenRows);
+    await focus(deepseek);
+
+    // The extra unpriced bucket changes token rank and adds a source, but
+    // the selected cost and the provider-actual value still belong to this row.
+    await selectAmount();
+    await assertRetained();
+    payload.werkHistory.modelBuckets.find(b => b.model === 'example/unknown').model = other;
+    await refresh();
+    assert.equal(await row(other).locator('[data-source="unmatched"]').textContent(), '미산정 2K 토큰');
+    assert.deepEqual((await snapshot())[1], [other, '$0.50', '2.5K', '2', '25.0%']);
+    assert.equal(await row('example/unknown').count(), 0);
+    await assertRetained();
+    await retained.dispose();
+
+    await pop.locator('[data-v="telemetry"]').click();
+    const pinned = pop.locator('.up-pinned');
+    assert.equal(await pinned.locator('.d-price-source').textContent(), 'models.dev · OpenRouter');
+    assert.equal(await pinned.locator('.d-price-value').innerText(), '$3.00 · 일부 산정');
+    assert.deepEqual(await pinned.locator('.d-price-rate').allInnerTexts(), ['10.0%', '20.0%', '50.0%', '20.0%']);
+    const catalog = pop.locator('.up-tv-d-model[data-model="openrouter/' + deepseek + '"]');
+    assert.equal(await catalog.locator('.d-price-coverage').textContent(), '100.0%');
+    const title = await catalog.locator('.d-price-value').getAttribute('title');
+    assert.match(title, /입력 · 가격표: OpenRouter.*openrouter\.ai/);
+    assert.match(title, /출력 · 가격표: models\.dev/);
+  } finally {
+    await page.close();
+  }
 }
 
 async function captureReference(browser, mode, width, out) {
@@ -394,9 +605,10 @@ async function captureReference(browser, mode, width, out) {
     await costs.mouse.move(0, 0);
     await assertVisibleCosts(controls);
     await costs.close();
+    await exerciseOpenRouter(ctx, now, out, errors);
     await exerciseHeatmap(ctx, base, out);
     assert.deepEqual(errors, []);
-    console.log('PASS: five exclusive usage modes, quota lock and Escape, matrix expansion, heatmap hover and pin, telemetry controls, and 1000/720/420px layout');
+    console.log('PASS: OpenRouter model filters and provenance, five exclusive usage modes, quota lock and Escape, matrix expansion, heatmap hover and pin, telemetry controls, and 1000/720/420px layout');
   } finally {
     await browser.close();
   }

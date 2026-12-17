@@ -47,6 +47,15 @@ func (s *usageCostSources) addAttribution(add wsmeta.CostAttribution) {
 	s.PiEstimate.add(usageCostSourceForShare(add.PiEstimate))
 }
 
+func (s *usageCostSources) add(other usageCostSources) {
+	if s == nil {
+		return
+	}
+	s.ProviderActual.add(other.ProviderActual)
+	s.PiEstimate.add(other.PiEstimate)
+	s.PricingCatalogEstimate.add(other.PricingCatalogEstimate)
+}
+
 func (s usageCostSources) any() bool {
 	return s.ProviderActual.present() || s.PiEstimate.present() || s.PricingCatalogEstimate.present()
 }

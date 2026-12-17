@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: e108fa96129bb33a
 sage-review-completeness-reviewed: e108fa96129bb33a
+completed: 2026-12-18
 ---
 
 # Unified OpenRouter Usage Aggregation (Pi + Werk) and Fallback Pricing Catalog
@@ -101,3 +102,22 @@ When OpenRouter models (such as `openrouter/deepseek/deepseek-v4.1-flash-1214`) 
   - Frontend/browser verification covers model-row filter selection, repeat-click/clear reset, keyboard accessibility, unchanged full-table totals/share denominators, and visible provenance/unmatched coverage consistent with #1's (5542). Compare any subsequently approved visual reference side by side with the resulting UI capture.
   - Verify (5550) with legacy rows alongside new explicit-zero, missing-cost and mixed-provenance Werk events: preserve historical spend, never infer verified token coverage from legacy aggregates, and count new spend exactly once across both compatibility and unified projections.
   - Run `go test -race` on affected Go packages plus frontend/UI checks per `ai-docs/manuals/testing.md` and `ai-docs/manuals/frontend-authoring.md`.
+
+### Result (f07abb75b6fb) - 2026-12-18
+
+The first reviewed candidate was `f07abb75b6fb`. The final reviewed implementation is `14c59249a6b7`.
+
+- Pi and Werk now share the admission and replay checks from `261216-feat-pirpc-openrouter-actual-cost-ledger` (landed before implementation). Werk preserves missing and explicit-zero costs, writes compatibility rows atomically and prunes them only on admission. The unified projection subtracts overlapping rows and keeps legacy spend separate from verified coverage.
+- The 24-hour OpenRouter catalog supplements models.dev by exact vendor and model. Actual provider cost takes precedence over Pi estimates. Catalog estimates apply only to remaining token dimensions, with missing rates shown as unpriced. The dashboard exposes those sources and per-harness totals in 11 locales. Filtering charts by model preserves full-window shares.
+- **T0** remains at schema 1. At `61b15e17f950`, `internal/wsmeta/pricing_catalog.go:18–46` reads and writes only `pricing_catalog`. At `14c59249a6b7`, `internal/wsmeta/store.go:43,611–664,746–761` preserves the legacy token tables and adds `openrouter_pricing_catalog`. Separate accessors in `internal/wsmeta/pricing_catalog.go:19–42` keep the two payloads independent. The rollback and reimport fixture in `internal/wsmeta/openrouter_pricing_test.go:44–181` recovered both caches on reopen after a legacy write.
+
+**Verification**
+
+- Full race runs passed during implementation for `wspricing`, `wspricingcache`, `wsmeta`, `wsagent`, `wsdashboard`, `wsi18n` and `cmd/ws-mcp`. After repairs, targeted race runs passed 84 top-level tests (120 including subtests) across pricing, metadata, agent and dashboard packages. Both Go static guards and all 53 locale checks passed.
+- The frontend build, package asset parity, typecheck, frontend source contract, JS wait ratchet and `git diff --check` passed. Frontend verification recorded 6,865 passes and six existing skips. All 53 focused Node checks passed. Offline `TestUsageTokenMatrixBrowser` passed at 1000, 720 and 420 px, including live selection, keyboard focus, filtering and reordered rows. Both OpenRouter captures were inspected. No approved comparison reference was supplied.
+- The repair build emitted one existing size advisory for `remote-chat.mjs` (1.1 MB). No other repair warnings occurred. Earlier agent runs emitted the expected capped audit fixture warnings. All provider tests used offline fixtures.
+
+**Full review**
+
+- Lead R1 covered `61b15e17f950..f07abb75b6fb` (`54086d11-01-findings.md`, fix). Insights now reconciles raw and qualified Werk identities per day, account and project while keeping OpenRouter pricing qualified. The mixed legacy and Pi fixture counts 1,335 tokens once in memory and after SQLite reopen. The model table retains keyed rows and text selection across refresh and resize.
+- Lead R2 covered `f07abb75b6fb..14c59249a6b7` (`3e0817e0-01-findings.md`, **CLEAR**). All four lenses verified closure of `OR-R1-01`, `OR-R1-02` and `OR-R1-M1` through `OR-R1-M5`. Zero new, open or deferred findings. The lead accepted the pre-existing overlay assertion `BASE-89` at `usage-render-perf.test.js:180`, reproduced at base and left unchanged.

@@ -34,6 +34,11 @@ type Snapshot struct {
 	WerkModelUsageDaily      map[WerkModelUsageDailyKey]WerkModelUsageDaily
 	UsageProjectWorkspaces   map[string]UsageProjectWorkspace
 	OpenRouterBalanceBuckets map[int64]OpenRouterBalanceBucket
+	// OpenRouterUsage holds preaggregated admitted ledger subsets for provider
+	// openrouter across pi-rpc and werk, including cost-absent and explicit-zero
+	// events. BucketStart 0 rows are lifetime aggregates (including carry rows);
+	// positive 3-hour buckets are non-carry detail within Werk retention.
+	OpenRouterUsage []HarnessTokenUsageBucket
 	// BootstrapDismissals maps a canonical repo key to the epoch-millisecond
 	// time the owner dismissed the bootstrap prompt for it.
 	BootstrapDismissals map[string]int64
@@ -258,6 +263,9 @@ func loadSnapshot(ctx context.Context, q querier, snap *Snapshot) error {
 		return err
 	}
 	if err := loadUsageDailySnapshot(ctx, q, snap); err != nil {
+		return err
+	}
+	if err := loadOpenRouterUsageSnapshot(ctx, q, snap); err != nil {
 		return err
 	}
 	if err := loadHarnessTokenUsageSnapshot(ctx, q, snap); err != nil {

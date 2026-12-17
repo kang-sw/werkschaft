@@ -233,6 +233,9 @@ func startWerkLoopConfigured(ctx context.Context, spec StartSpec, endpoint werk.
 		onUsage:     onUsage,
 		projectRoot: spec.Root,
 	}
+	p.mapper.usageProvider = providerName
+	p.mapper.usageModel = spec.Model
+	p.mapper.usageEphemeral = spec.Ephemeral
 	if activeAccount != nil {
 		prevWrap := wrapTurn
 		wrapTurn = func(tctx context.Context) context.Context {
@@ -481,16 +484,17 @@ func (p *werkLoop) emit(line werk.Line) {
 	if line.T == werk.LineUsage {
 		acct := p.currentTurnAccount()
 		if line.Compaction {
-			if td, ok := werkLineTokenDelta(line); ok {
-				td.AccountKey = acct
+			if td, ok := p.mapper.lineTokenDelta(line, lineTime(line)); ok {
 				events = append(events, Event{TokenUsages: []TokenUsageDelta{td}})
 			}
-		} else if acct != "" {
-			for i := range events {
-				for j := range events[i].TokenUsages {
-					if events[i].TokenUsages[j].AccountKey == "" {
-						events[i].TokenUsages[j].AccountKey = acct
-					}
+		}
+		for i := range events {
+			for j := range events[i].TokenUsages {
+				if events[i].TokenUsages[j].AccountKey == "" {
+					events[i].TokenUsages[j].AccountKey = acct
+				}
+				if !p.ephemeral && events[i].TokenUsages[j].ProjectRoot == "" {
+					events[i].TokenUsages[j].ProjectRoot = p.projectRoot
 				}
 			}
 		}
