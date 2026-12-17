@@ -2028,15 +2028,14 @@
     "name": "git.followups"
   },
   {
-    "description": "Search rationale and decisions. Use at most one of paths, site or pickaxe. See ws/doc.",
+    "description": "Search rationale and decisions. Narrow paths; use one of paths/site/pickaxe. See ws/doc.",
     "inputSchema": {
       "properties": {
         "before": {
-          "description": "Older than YYYY-MM-DD or a next_before cursor.",
+          "description": "Older than YYYY-MM-DD or a next_before cursor; legacy date|pointer accepted.",
           "type": "string"
         },
         "detail": {
-          "description": "Default compact. Full includes all page records, paths and provenance.",
           "enum": [
             "compact",
             "full"
@@ -2047,7 +2046,6 @@
           "type": "string"
         },
         "format": {
-          "description": "\"json\" for structured output.",
           "type": "string"
         },
         "kinds": {
@@ -2058,12 +2056,14 @@
           "type": "array"
         },
         "limit": {
+          "description": "Distinct threads in page-local contiguous prefix; default 12, max 100; threads may recur.",
           "type": "integer"
         },
         "occurrence": {
           "type": "integer"
         },
         "order": {
+          "description": "Defaults to relevance with query, else time: author date desc, committer sec desc, pointer asc.",
           "enum": [
             "relevance",
             "time"

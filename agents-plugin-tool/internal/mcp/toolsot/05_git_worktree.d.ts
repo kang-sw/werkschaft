@@ -132,8 +132,8 @@ declare namespace ws {
 declare namespace ws {
   namespace rationale {
     /**
-     * Results group quotes by ticket thread. Combine query with at most one of paths, site or pickaxe. Only time order emits next_before for older results. The before filter works in both orders.
-     * @wireDesc Search rationale and decisions. Use at most one of paths, site or pickaxe. See ws/doc.
+     * Results group quotes by ticket thread. limit caps distinct threads in a page-local contiguous record prefix; threads may recur on later pages, and omitted threads are reported separately from byte trims. Time order sorts author date desc, then committer Unix seconds desc, then pointer asc (undated and ticket records use ts=0). order defaults to relevance with query, otherwise time. Combine query with at most one of paths, site or pickaxe; narrow paths first to avoid broad scans. Only time order emits next_before for older results; before works in both orders. The current cursor is <date>|<ts>|<pointer>, while legacy date-only and <date>|<pointer> cursors retain their old boundary; older readers parse the timestamped form as a pointer, so same-day continuation across reader versions is not lossless.
+     * @wireDesc Search rationale and decisions. Narrow paths; use one of paths/site/pickaxe. See ws/doc.
      * @returnsGo wsrationale.jsonResult
      * @tier 2
      * @brief Search commit rationale and ticket decisions by text, paths, site or pickaxe.
@@ -149,15 +149,17 @@ declare namespace ws {
        */
       exclude_stem?: string;
       /**
-       * Older than YYYY-MM-DD or a next_before cursor.
+       * Older than YYYY-MM-DD or a next_before cursor; legacy date|pointer accepted.
        */
       before?: string;
       /**
        * Default compact. Full includes all page records, paths and provenance.
+       * @wireOmit
        */
       detail?: "compact" | "full";
       /**
        * "json" for structured output.
+       * @wireOmit
        */
       format?: string;
       /**
@@ -165,8 +167,7 @@ declare namespace ws {
        */
       kinds?: Array<string>;
       /**
-       * Default 12, max 100.
-       * @wireOmit
+       * Distinct threads in page-local contiguous prefix; default 12, max 100; threads may recur.
        */
       limit?: int;
       /**
@@ -175,8 +176,7 @@ declare namespace ws {
        */
       occurrence?: int;
       /**
-       * Defaults to relevance with query, otherwise time.
-       * @wireOmit
+       * Defaults to relevance with query, else time: author date desc, committer sec desc, pointer asc.
        */
       order?: "relevance" | "time";
       /**
