@@ -5,6 +5,7 @@ related:
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 64b37b24364b3788
+completed: 2026-12-18
 ---
 
 # Preserve Custom Bundles on Global Tier Routing Reset
@@ -117,3 +118,11 @@ Implement custom-bundle-preserving global reset in the Tier Routing settings UI,
    - Check local badge rendering after preview, omission and raw-field retention for synchronized maps, independent dirty map replacements, pruning for removed bundles, and omission on reset. Verify badge-only edits enable Save with Reset disabled.
 2. **Playwright (`tier-routing.browser.cjs`).** Check Global eligibility transitions, preview, undo, save and persisted bundles after reload. Check Project inheritance remains unchanged.
 3. **Build and checks.** Build with `node build.mjs --install` in `agents-plugin-tool/frontend`, run `npm run verify` there and check `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` from the repository root. From `agents-plugin-tool`, run `go test ./internal/wsi18n/... ./internal/wsdashboard/... ./internal/frontendcontract/...` and target `go test -tags browser -run '^TestTierRoutingUIBrowser$' ./internal/wsdashboard` with built assets and Playwright. Verify all 11 translations and both scope labels against a build including the embedded locale tables.
+
+### Result (ead4febb38) - 2026-12-17
+
+- Global reset in dashboard-settings-tiers.js now stages a single undoable reset that clears nodes, bare entries and unsaved concrete pins while retaining current-draft ordinary bundles, saved pins and prefixed multi-slot fallback bundles. Eligibility and reset share WsTierPins.isPin saved-membership checks; retained-only/empty drafts disable Reset with the .none tooltip; surviving bundles save through /api/config/set with inverted pendingRename/bundle_rename, zero survivors through /api/config/reset with no payload maps; badges reconcile locally and synchronized maps stay omitted.
+- All 11 locale tables updated for reset_all, .hint, .none, and edit.reset_scope; reset_project semantics unchanged. Frontend DOM/browser tests expanded for eligibility, null preview/reset omissions, saved/unsaved pins, fallback bundles, staged add/edit/delete/rename, undo/discard, badges and project inheritance.
+- Verification passed: node build.mjs --install && npm run verify (0 warnings); go test ./internal/wsi18n/...; go test ./internal/frontendcontract/...; focused wsdashboard tier-routing/settings suite; TestTierRoutingUIBrowser (76.062s); python3 agents-plugin-tool/scripts/generate-package-assets.py --check; git diff --check. Note: unfiltered full go test ./internal/wsdashboard/... hit the 10m package timeout with unrelated failures outside the changed surface.
+- Lead independent review (pre_review: full): R1 findings 190c1e8c-01-findings.md verdict fix with 1 Important (R1-WAIT, fixed in dd9ec190781f by replacing fixed waits with dirtyOn().waitFor({ state: 'detached' })) and 3 lead-accepted deferred Minors (R1-FALLBACK, R1-TITLE, R1-COPY); R2 targeted re-review cec75760-01-findings.md returned clear (open findings: none) over 21d9c771137e61abd1bf3e480905407b7a1da532..dd9ec190781f536bc8d2868f5fc4b45c9f9a32c3.
+- Commits: ead4febb38603bf4fc86371a825384aebe938413 (implementation + tests + 11 locales), dd9ec190781f536bc8d2868f5fc4b45c9f9a32c3 (R1-WAIT repair).

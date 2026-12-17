@@ -561,6 +561,7 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
   const requestUrls = [];
   const previews = [];
   const saves = [];
+  const savePaths = [];
   const holdHandles = [];
   const scopeRequests = [];
   const leadRequests = [];
@@ -637,6 +638,7 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
       if (url === '/api/config/set' || url === '/api/config/reset') {
         const body = JSON.parse(opts.body);
         saves.push(body);
+        savePaths.push(url);
         let value = url.endsWith('/reset') ? null : body.value;
         if (body.scope === 'global' && body.bundle_rename) {
           const {from, to} = body.bundle_rename;
@@ -766,7 +768,7 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
   doc.body.append(card);
   await new Promise(r => setImmediate(r));
   await new Promise(r => setImmediate(r));
-  return { card, win, doc, state, saves, holdHandles, sessionStorage, localStorage, storageWrites, previews, requests, requestUrls, scopeRequests, leadRequests, choiceRefreshes, ioObservers,
+  return { card, win, doc, state, saves, savePaths, holdHandles, sessionStorage, localStorage, storageWrites, previews, requests, requestUrls, scopeRequests, leadRequests, choiceRefreshes, ioObservers,
     replaceStored: (sc, value) => { if (sc === 'global') storedGlobal = value; else storedProject = value; },
     storedBadges: () => storedBadges,
     storedTierBadges: () => storedTierBadges,
