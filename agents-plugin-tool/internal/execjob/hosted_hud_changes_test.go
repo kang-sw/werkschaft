@@ -334,9 +334,9 @@ func TestHostedHUDChangesReusedIdentity(t *testing.T) {
 					}
 					const id = "exec_aaa"
 					old := hudChangesJob(t, h, tc.oldOwner, id, tc.oldOrigin, "", true)
-					// Equal end/start times use the existing ID tie-break, keeping
-					// exec_zzz and pruning exec_aaa on every lifetime below.
-					hudChangesJob(t, h, tc.oldOwner, "exec_zzz", OriginAgent, "", true)
+					// Pin the companion row so each prune releases the reused ID.
+					// Later lifetimes complete after this row even at a frozen clock.
+					companion := hudChangesJob(t, h, tc.oldOwner, "exec_zzz", OriginAgent, "", true)
 					scopes := []HUDScope{
 						{Root: "lead", OpenGen: 1},
 						{Root: "lead", OpenGen: 1, AgentTree: true, Owners: map[string]bool{"child": true, "peer": false}},
@@ -364,6 +364,7 @@ func TestHostedHUDChangesReusedIdentity(t *testing.T) {
 						}
 					}
 					h.mu.Lock()
+					companion.holderPinned = true
 					h.opts.MaxHistoryJobs = 1
 					h.mu.Unlock()
 					for lifetime := 1; lifetime <= 3; lifetime++ {
