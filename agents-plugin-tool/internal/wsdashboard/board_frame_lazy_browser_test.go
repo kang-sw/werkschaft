@@ -14,6 +14,7 @@ import (
 // it was connected when its sandbox and srcdoc were set, and one connected
 // with no srcdoc commits about:blank at once (blank).
 const frameDOM = boardFrameClientDependencies + `
+var boardLone = Object.create(null); // No closed topics installed by navigation.
 var bad = [];
 function check(what, ok) { if (!ok) bad.push(what); }
 var queue = [], SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox";
