@@ -189,6 +189,9 @@ func TestBeforePaginationWalkTime(t *testing.T) {
 		for _, r := range page {
 			visited[recKey(r)]++
 		}
+		if len(res.Threads) > 2 {
+			t.Fatalf("page has %d threads with limit 2", len(res.Threads))
+		}
 		exceeded = exceeded || len(page) > 2
 		if res.NextBefore == "" {
 			break
@@ -207,7 +210,7 @@ func TestBeforePaginationWalkTime(t *testing.T) {
 		}
 	}
 	if !exceeded {
-		t.Fatal("no page ran past limit to finish a multi-bullet group; fixture lost its coverage")
+		t.Fatal("no two-thread page contained more than two records; fixture lost its coverage")
 	}
 }
 
@@ -265,8 +268,8 @@ func TestBeforeRelevanceFiltersBeforeRanking(t *testing.T) {
 	if res.NextBefore != "" {
 		t.Fatalf("relevance must not emit next_before: %q", res.NextBefore)
 	}
-	if !containsOmit(res.Omitted, "2 records past limit") {
-		t.Fatalf("limit counted filtered records: %v", res.Omitted)
+	if !containsOmit(res.Omitted, "2 threads past limit") {
+		t.Fatalf("limit counted filtered threads: %v", res.Omitted)
 	}
 }
 
@@ -292,14 +295,11 @@ func TestCompactDefaultsAndFullDetail(t *testing.T) {
 	}
 
 	res := testAssemble(records, Options{}, "", "")
-	if got := len(pageRecords(res)); got != defaultLimit {
-		t.Fatalf("implicit limit: %d records", got)
-	}
-	if !containsOmit(res.Omitted, "8 records past limit") || res.NextBefore == "" {
-		t.Fatalf("limit accounting: %v %q", res.Omitted, res.NextBefore)
+	if len(res.Threads) != 1 || totalRecords(res) != len(records) || res.Truncated || len(res.Omitted) != 0 || res.NextBefore != "" {
+		t.Fatalf("one thread should fit the default limit: %+v", res)
 	}
 	text := FormatText(res)
-	if !strings.Contains(text, fmt.Sprintf("thread: %s — 3 records +9 more\n", stem)) {
+	if !strings.Contains(text, fmt.Sprintf("thread: %s — 3 records +17 more\n", stem)) {
 		t.Fatalf("compact header:\n%s", text)
 	}
 	if strings.Contains(text, "provenance:") || strings.Count(text, "\n  2026-") != maxQuotesPerThread {
@@ -308,7 +308,7 @@ func TestCompactDefaultsAndFullDetail(t *testing.T) {
 	if !strings.Contains(text, "— "+strings.Repeat("界", compactQuoteCut)+" [also: 260106-feat-side]\n") {
 		t.Fatalf("200-rune cut / also suffix:\n%s", text)
 	}
-	if !strings.Contains(text, "next_before: "+res.NextBefore+"\n") {
+	if strings.Contains(text, "next_before: ") {
 		t.Fatalf("next_before line:\n%s", text)
 	}
 
@@ -325,7 +325,7 @@ func TestCompactDefaultsAndFullDetail(t *testing.T) {
 		t.Fatalf("compact JSON: %v", err)
 	}
 	th := raw.Threads[0]
-	if th.TotalRecords != defaultLimit || len(th.Records) != maxQuotesPerThread || th.TotalPaths != 2*defaultLimit || len(th.Paths) != maxThreadPaths {
+	if th.TotalRecords != len(records) || len(th.Records) != maxQuotesPerThread || th.TotalPaths != 2*len(records) || len(th.Paths) != maxThreadPaths {
 		t.Fatalf("compact thread counts: %+v", th)
 	}
 	for _, rec := range th.Records {
@@ -347,16 +347,16 @@ func TestCompactDefaultsAndFullDetail(t *testing.T) {
 
 	// Filter-matching paths lead the sample.
 	filtered := testAssemble(records, Options{Paths: []string{"src"}}, "", "")
-	if p := filtered.Threads[0].Paths; len(p) != 2*defaultLimit || !strings.HasPrefix(p[defaultLimit-1], "src/") || !strings.HasPrefix(p[defaultLimit], "docs/") {
+	if p := filtered.Threads[0].Paths; len(p) != 2*len(records) || !strings.HasPrefix(p[len(records)-1], "src/") || !strings.HasPrefix(p[len(records)], "docs/") {
 		t.Fatalf("filter-first thread paths: %v", p)
 	}
 
 	full := testAssemble(records, Options{Detail: DetailFull}, "", "")
-	if got := len(pageRecords(full)); got != defaultLimit {
-		t.Fatalf("full keeps the implicit limit: %d", got)
+	if got := len(pageRecords(full)); got != len(records) {
+		t.Fatalf("full keeps all records in the thread: %d", got)
 	}
 	ftext := FormatText(full)
-	if !strings.Contains(ftext, fmt.Sprintf("— %d records\n", defaultLimit)) || strings.Count(ftext, "provenance:") != defaultLimit || !strings.Contains(ftext, long) {
+	if !strings.Contains(ftext, fmt.Sprintf("— %d records\n", len(records))) || strings.Count(ftext, "provenance:") != len(records) || !strings.Contains(ftext, long) {
 		t.Fatalf("full text:\n%s", ftext)
 	}
 	var fj jsonResult
@@ -364,7 +364,7 @@ func TestCompactDefaultsAndFullDetail(t *testing.T) {
 		t.Fatal(err)
 	}
 	ft := fj.Threads[0]
-	if ft.TotalRecords != 0 || len(ft.Records) != defaultLimit || ft.Records[0].Text != long {
+	if ft.TotalRecords != 0 || len(ft.Records) != len(records) || ft.Records[0].Text != long {
 		t.Fatalf("full thread: total=%d records=%d", ft.TotalRecords, len(ft.Records))
 	}
 	for _, rec := range ft.Records {
@@ -407,7 +407,8 @@ func boundedWalk(t *testing.T, records []Record, opts Options, maxBytes int) int
 		if len(data) > maxBytes || json.Unmarshal([]byte(data), &got) != nil {
 			t.Fatalf("bounded page invalid (%d bytes)", len(data))
 		}
-		if strings.Contains(strings.Join(got.Omitted, ";"), "records omitted by byte budget") {
+		notes := strings.Join(got.Omitted, ";")
+		if strings.Contains(notes, "threads omitted by byte budget") || strings.Contains(notes, "threads partially trimmed by byte budget") {
 			truncatedPages++
 		}
 		retained := page
@@ -481,7 +482,7 @@ func TestCompactByteCeiling(t *testing.T) {
 	records := walkFixture(60, 60, strings.Repeat("x", 120))
 	res := testAssemble(records, Options{Limit: maxLimit}, "", "")
 	text := FormatTextBounded(res, CompactByteCeiling)
-	if len(text) > CompactByteCeiling || !strings.Contains(text, "records omitted by byte budget") || !strings.Contains(text, "\nnext_before: ") {
+	if len(text) > CompactByteCeiling || !strings.Contains(text, "threads omitted by byte budget") || !strings.Contains(text, "\nnext_before: ") {
 		t.Fatalf("compact text bound (%d bytes):\n%s", len(text), text)
 	}
 	assertEndsWithOmitted(t, text)
@@ -524,8 +525,14 @@ func TestOversizedGroupClippedAndSkipped(t *testing.T) {
 		if !got.Truncated || !containsOmit(got.Omitted, noteTextClipped) || got.NextBefore != "2026-06-02|1780358400|"+fixtureHash(0) {
 			t.Fatalf("%s: clipped group summary: %s", tc.detail, data)
 		}
-		if len(got.Threads) != 1 || got.Threads[0].Records[0].Pointer != fixtureHash(0) {
+		if !containsOmit(got.Omitted, "1 threads partially trimmed by byte budget") || strings.Contains(strings.Join(got.Omitted, ";"), "threads omitted") {
+			t.Fatalf("%s: surviving thread counted incorrectly: %v", tc.detail, got.Omitted)
+		}
+		if len(got.Threads) != 1 || len(got.Threads[0].Records) == 0 || got.Threads[0].Records[0].Pointer != fixtureHash(0) {
 			t.Fatalf("%s: first group not emitted: %s", tc.detail, data)
+		}
+		if tc.detail == DetailCompact && (got.Threads[0].TotalRecords != 10 || len(got.Threads[0].Records) != 3) {
+			t.Fatalf("compact totals must cover only the first group: %s", data)
 		}
 		// Compact text caps the group at three 200-rune quotes and may fit
 		// whole; full text cannot.
@@ -631,7 +638,7 @@ func TestRelevanceWholeGroups(t *testing.T) {
 			records := []Record{
 				{Kind: "commit", Hash: "group", Score: 3, Text: "first"},
 				{Kind: "commit", Hash: "group", Score: second, Text: "second"},
-				{Kind: "commit", Hash: "middle", Score: 2, Text: strings.Repeat("x", 1200)},
+				{Kind: "commit", Hash: "middle", Stems: []string{"260101-feat-middle"}, Score: 2, Text: strings.Repeat("x", 1200)},
 			}
 			opts := Options{Order: "relevance", Detail: DetailFull, Limit: 1}
 			page := testAssemble(records, opts, "", "")
