@@ -821,6 +821,12 @@ function transitionFixture() {
   putFragment(dict, "history", host.outerHTML);
   const { ctx, board } = loadVirtualWorld([section, beta]);
   const placements: Node[][] = [], swaps: string[] = [];
+  const commits: number[] = [];
+  const commit = ctx.BoardScroll.commitUpdate;
+  ctx.BoardScroll.commitUpdate = (token: { reason: string; arrivals?: number }) => {
+    if (token.reason === "board") commits.push(token.arrivals ?? 0);
+    commit(token);
+  };
   const noop = () => {};
   Object.assign(ctx, {
     boardLatest: null, boardRendered: null, boardSeen: {}, boardHome: noop, boardApplyPending: noop,
@@ -882,8 +888,54 @@ function transitionFixture() {
     assert.ok(input);
     return { input, delta, write: ctx.boardJsonPrepare(input.rev, input) };
   }
-  return { ctrl, ctx, stats: ctx.boardJsonStats, initial, placements, swaps, receive, version, header, section, beta, head, host, doc };
+  return { ctrl, ctx, stats: ctx.boardJsonStats, initial, placements, swaps, commits, receive, version, header, section, beta, head, host, doc };
 }
+
+test("canonical arrivals omit system folds, historical panels and aliases and count paired replies once", () => {
+  const { initial, version } = transitionFixture();
+  const previous: TopicProjection = initial.projections.alpha;
+  const next = version();
+  next.entries_order.push("fold", "old");
+  next.entries.fold = { node: "fold", kind: "system" };
+  next.entries.old = { node: "old", kind: "panel", historical: true };
+  next.entries.p1!.parent = "e2";
+  next.entries.e4 = { node: "e2", kind: "reply", parent: "e2" };
+  next.pairings = { e4: { reply: "e4", panel: "p1", panel_entry: "e2", anchor: "e4" } };
+  assert.deepEqual(boardJson.boardUpdateFacts(previous, next), { layout: true, arrivals: ["e2", "e3", "e4"] });
+  const standalone = structuredClone(next);
+  standalone.th = "0000000000000003";
+  standalone.entries_order.push("e4");
+  standalone.entries.e4 = { node: "e4", kind: "reply" };
+  assert.deepEqual(boardJson.boardUpdateFacts(previous, standalone).arrivals, ["e2", "e3", "e4"]);
+  assert.deepEqual(boardJson.boardUpdateFacts(next, standalone), { layout: true, arrivals: [] });
+  const rewritten = structuredClone(next);
+  rewritten.th = "0000000000000004";
+  rewritten.nodes.e3!.slots = ["new-body"];
+  assert.deepEqual(boardJson.boardUpdateFacts(next, rewritten), { layout: true, arrivals: [] });
+});
+
+test("adapter retires stale, disposed and duplicate writes without losing dirty arrivals", () => {
+  const { ctx, initial, version, receive, commits, header } = transitionFixture();
+  const alpha = version();
+  const stale = receive({ topic_upserts: { alpha } });
+  const current = receive({ topic_upserts: { beta: header() } });
+  assert.equal(ctx.boardLatest.html.projections.alpha, initial.projections.alpha);
+  assert.equal(current.input.projections.alpha, alpha);
+  assert.deepEqual([...ctx.boardJsonDirty], ["alpha", "beta"]);
+  stale.write();
+  current.write.dispose();
+  current.write();
+  assert.deepEqual(commits, [0, 0]);
+  assert.equal(ctx.BoardScroll.keeping(), null);
+  const retry = ctx.boardJsonPrepare(current.input.rev, current.input);
+  retry();
+  retry();
+  retry.dispose();
+  assert.equal(ctx.boardLatest.html, current.input);
+  assert.equal(ctx.boardJsonDirty.size, 0);
+  assert.deepEqual(commits, [0, 0, 2]);
+  assert.equal(ctx.BoardScroll.keeping(), null);
+});
 
 test("adapter patches a panel version and historical alias without legacy replacement", () => {
   const { section, stats, receive, version, ctrl, swaps } = transitionFixture();
@@ -952,7 +1004,7 @@ test("adapter advances a collapsed header and restores the exact loaded range wi
 });
 
 test("held panel keeps its alias while the log and virtual header advance, then retries once", () => {
-  const { ctx, ctrl, stats, receive, version, header, section, beta, doc, initial, swaps } = transitionFixture();
+  const { ctx, ctrl, stats, receive, version, header, section, beta, doc, initial, swaps, commits } = transitionFixture();
   assert.equal(ctx.virtualCollapse(beta), true);
   const shell = elementById(section, "p1");
   const selection = setSelection(doc, shell, "held");
@@ -967,6 +1019,8 @@ test("held panel keeps its alias while the log and virtual header advance, then 
   assert.equal(ctx.boardRendered.projections.alpha, ctrl.applied("alpha"));
   assert.equal(ctx.boardRendered.projections.alpha.entries.p1.node, "e1");
   assert.equal(input.projections.alpha.entries.p1.node, "e2");
+  assert.equal(ctx.boardLatest.html.projections.alpha, input.projections.alpha);
+  assert.deepEqual(commits, [2]);
   assert.equal(ctx.boardRendered.hashes.alpha, initial.hashes.alpha);
   assert.equal(ctx.boardRendered.hashes.beta, other.th);
   assert.deepEqual([stats.deferred, stats.mutations], [1, 2]);
@@ -978,6 +1032,7 @@ test("held panel keeps its alias while the log and virtual header advance, then 
   assert.equal(elementById(section, "e3"), safe);
   assert.equal(ctrl.applied("alpha"), ctrl.topic("alpha"));
   assert.deepEqual(Object.keys(ctx.boardPending), []);
+  assert.deepEqual(commits, [2], "releasing a held leaf never replays arrivals");
   assert.deepEqual([stats.retries, stats.mutations, stats.slow, stats.fallback, swaps.length], [1, 5, 0, 0, 0]);
 });
 

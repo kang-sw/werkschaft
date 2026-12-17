@@ -17,20 +17,28 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 // Uses the real page, projection, stream, history routes and frame lifecycle.
 func TestBoardJSONRichBrowser(t *testing.T) {
-	runBoardJSONRichBrowser(t, false)
+	runBoardJSONRichBrowser(t, "board-json-rich")
 }
 
 func TestBoardHistoryGapRewriteBrowser(t *testing.T) {
-	runBoardJSONRichBrowser(t, true)
+	runBoardJSONRichBrowser(t, "board-history-gap-rewrite")
 }
 
-func runBoardJSONRichBrowser(t *testing.T, gapRewrite bool) {
+func TestBoardJSONAnchorBrowser(t *testing.T) {
+	runBoardJSONRichBrowser(t, "board-json-anchor")
+}
+
+func runBoardJSONRichBrowser(t *testing.T, script string) {
+	t.Helper()
+	gapRewrite := script == "board-history-gap-rewrite"
+	anchor := script == "board-json-anchor"
 	if testing.Short() {
 		t.Skip("Chromium fixture")
 	}
@@ -47,6 +55,7 @@ func runBoardJSONRichBrowser(t *testing.T, gapRewrite bool) {
 	st := &wswhiteboard.State{}
 	tick := 0
 	history := false
+	alphaFirst := false
 	var boardHTML string
 	apply := func(xml string) {
 		tick++
@@ -66,6 +75,29 @@ func runBoardJSONRichBrowser(t *testing.T, gapRewrite bool) {
 			op = "gap-rewrite"
 		}
 		switch op {
+		case "anchor":
+			st = &wswhiteboard.State{}
+			alphaFirst = false
+			apply("<wb:topic name=\"alpha\"><wb:panel name=\"report\" recap=\"Report\">Reading notes.\n\nSecond paragraph.</wb:panel></wb:topic>")
+			for i := 1; i <= 14; i++ {
+				apply(fmt.Sprintf("<wb:topic name=\"alpha\"><wb:reply>Reading row %02d. %s</wb:reply></wb:topic>", i, strings.Repeat("Review the latest notes before continuing. ", 4)))
+			}
+			apply("<wb:topic name=\"beta\"><wb:log>Other topic.</wb:log></wb:topic>")
+		case "anchor-grow":
+			for i, e := range st.Topics[0].Entries {
+				if strings.HasPrefix(e.Text, "Reading row 01.") {
+					st.Topics[0].Entries[i].Text = "Expanded above. " + strings.Repeat("Additional notes and findings. ", 32)
+				}
+			}
+			st.Seq++
+		case "anchor-reorder":
+			alphaFirst = !alphaFirst
+			st.Seq++
+		case "anchor-mixed":
+			st.Topics[1].Entries[len(st.Topics[1].Entries)-1].Text = "Revised other topic. " + strings.Repeat("More context. ", 34)
+			apply("<wb:topic name=\"alpha\"><wb:reply>Mixed arrival.</wb:reply></wb:topic>")
+		case "anchor-burst":
+			apply("<wb:topic name=\"alpha\"><wb:reply>First arrival.</wb:reply><wb:reply>Second arrival.</wb:reply></wb:topic>")
 		case "selection":
 			// Keep e1 (reply or panel) keyed while changing its body and a
 			// sibling in the same publication. Panel versioning is tested separately.
@@ -154,6 +186,9 @@ func runBoardJSONRichBrowser(t *testing.T, gapRewrite bool) {
 		if op == "metadata" {
 			view.Topics[0].Label = fmt.Sprintf("Metadata %d", st.Seq)
 		}
+		if anchor && len(view.Topics) == 2 && (view.Topics[0].Name == "alpha") != alphaFirst {
+			view.Topics[0], view.Topics[1] = view.Topics[1], view.Topics[0]
+		}
 		if op == "ordered" || op == "reverse" || op == "both-headers" {
 			// Move the framed topic itself through the existing card placement path.
 			first := "alpha"
@@ -197,7 +232,15 @@ func runBoardJSONRichBrowser(t *testing.T, gapRewrite bool) {
 		f.d.index.Nudge("boardsession", f.project)
 		f.d.index.Settle()
 	}
-	publish("reset")
+	if anchor {
+		// Only a live session has a bounded #bcol with a free canvas.
+		writeSnapshot(t, f.dir, "boardsession", &wslive.Snapshot{
+			SchemaVersion: 1, Adapter: "pi", UpdatedAt: time.Now().UnixMilli(), HeartbeatMs: 3600000,
+		})
+		publish("anchor")
+	} else {
+		publish("reset")
+	}
 	controls := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("op") == "source" {
 			mu.Lock()
@@ -214,13 +257,15 @@ func runBoardJSONRichBrowser(t *testing.T, gapRewrite bool) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer controls.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 240*time.Second)
-	defer cancel()
-	script := "testdata/board-json-rich.browser.cjs"
-	if gapRewrite {
-		script = "testdata/board-history-gap-rewrite.browser.cjs"
+	var ctx context.Context
+	var cancel context.CancelFunc
+	if anchor {
+		ctx, cancel = wstestutil.WaitContext(t)
+	} else {
+		ctx, cancel = context.WithTimeout(context.Background(), 240*time.Second)
 	}
-	out, err := exec.CommandContext(ctx, node, script, f.base, controls.URL).CombinedOutput()
+	defer cancel()
+	out, err := exec.CommandContext(ctx, node, "testdata/"+script+".browser.cjs", f.base, controls.URL).CombinedOutput()
 	t.Log(string(out))
 	if err != nil {
 		t.Fatalf("rich board JSON: %v", err)

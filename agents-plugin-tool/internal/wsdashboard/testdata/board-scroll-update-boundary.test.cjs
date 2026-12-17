@@ -37,6 +37,141 @@ function placedTop(w, n) {
   return n && n.parentNode === w.board ? parseFloat(n.style.top) : NaN;
 }
 
+function tailWorld() {
+  const w = reading(8, 6);
+  w.c.matchMedia = () => ({ matches: false });
+  w.native(w.c.BoardScroll.model().maxScroll());
+  w.fire('scrollend');
+  w.drain();
+  assert.equal(w.c.BoardScroll.ready(), true);
+  w.resetStats();
+  return w;
+}
+const glides = w => w.events.filter(e => e[0] === 'scrollTo' && e[2] === 'smooth').map(e => e[1]);
+
+for (const gesture of ['wheel', 'drag']) {
+  for (const stage of ['before capture', 'before patch', 'before scroll write']) {
+    test(gesture + ' ' + stage + ' invalidates tail intent while preserving unread arrivals', () => {
+      const w = tailWorld(), { BoardScroll: b, wbPill: pill } = w.c;
+      const target = w.top - 120;
+      function interrupt() {
+        if (gesture === 'wheel') {
+          w.fire('wheel', { deltaY: -120 });
+          w.native(target);
+        } else {
+          w.fire('pointerdown', { pointerId: 42 });
+          assert.equal(b.drag({ on: true, id: 42, scr: w.bcol }, -120), true);
+        }
+      }
+      if (stage === 'before capture') interrupt();
+      const token = b.beginUpdate('board');
+      assert.equal(token.follow, stage !== 'before capture');
+      if (stage === 'before patch') interrupt();
+      w.nodes.at(-1).h += 112;
+      token.arrivals = 2;
+      if (stage === 'before scroll write') {
+        // The first read plans a tail glide, then the second read delivers
+        // the competing input before the scheduler drains either write.
+        w.c.wsReadPhase(() => b.commitUpdate(token));
+        w.c.wsReadPhase(interrupt);
+      } else b.commitUpdate(token);
+      w.drain();
+      if (gesture === 'drag') w.fire('pointerup', { pointerId: 42 });
+      w.fire('scrollend');
+      w.drain();
+      b.commitUpdate(token);
+      w.nodes.at(-1).h += 68;
+      w.resize(w.nodes.at(-1));
+      w.drain();
+      assert.deepEqual(glides(w), []);
+      assert.equal(w.top, target);
+      assert.equal(pill.unread, 2);
+      assert.equal(b.keeping(), null);
+      assert.equal(b.active(), false);
+      assert.equal(b.destination(), null);
+      assert.equal(w.stats.finalReads, 0);
+    });
+  }
+}
+
+test('a live glide retargets late panel growth and interrupted arrivals stay unread until explicit navigation', () => {
+  const w = tailWorld(), { BoardScroll: b, wbPill: pill } = w.c;
+  const token = b.beginUpdate('board'), last = w.nodes.at(-1), start = w.top;
+  last.h += 125;
+  token.arrivals = 3;
+  b.commitUpdate(token);
+  w.drain();
+  assert.deepEqual(glides(w), [start + 125]);
+  w.native(start + 50);
+  w.drain();
+  last.h += 80;
+  w.resize(last);
+  w.drain();
+  assert.deepEqual(glides(w), [start + 125, start + 205]);
+  w.fire('wheel', { deltaY: -90 });
+  w.native(start - 40);
+  w.fire('scrollend');
+  w.drain();
+  assert.equal(w.top, start - 40);
+  assert.equal(pill.unread, 3);
+  assert.equal(pill.tail(), true);
+  w.drain();
+  assert.equal(w.top, b.model().maxScroll());
+  assert.equal(pill.unread, 0);
+  assert.equal(b.active(), false);
+  b.reset();
+  assert.equal(pill.tail, null);
+  assert.equal(pill.unread, 0);
+});
+
+test('drag after a followed arrival uses the current board extent even after a native pill echo', () => {
+  const w = createWorld(8), b = w.c.BoardScroll;
+  w.select(6);
+  assert.equal(w.c.wbPill.tail(), true);
+  w.drain();
+  const previous = w.top;
+  w.native(previous);
+  w.fire('scrollend');
+  w.drain();
+  const token = b.beginUpdate('board');
+  w.nodes.at(-1).h += 128;
+  token.arrivals = 2;
+  b.commitUpdate(token);
+  w.drain();
+  assert.equal(w.top, previous + 128);
+  assert.equal(w.top, b.model().maxScroll());
+  w.fire('pointerdown', { pointerId: 42 });
+  assert.equal(b.drag({ on: true, id: 42, scr: w.bcol }, -110), true);
+  w.fire('pointerup', { pointerId: 42 });
+  w.drain();
+  assert.equal(w.top, previous + 18, 'drag must not clamp to the earlier native maximum');
+});
+
+test('restoring a cached topic above a reading row composes with an arrival without replay or refetch', () => {
+  const w = centered(reading()), c = w.c, b = c.BoardScroll, above = w.nodes[2];
+  const head = w.el('div', { cls: ['tophead'] });
+  above.insertBefore(head, above.firstChild);
+  // The lightweight DOM has no HTMLTemplateElement. Parse cached segments
+  // with its regular fragment parser when production assigns innerHTML.
+  const create = c.doc.createElement;
+  c.doc.createElement = tag => tag === 'template' ? {
+    set innerHTML(html) { this.content = c.frag(html); },
+  } : create(tag);
+  c.boardStubWant = () => assert.fail('cached restore requested the body');
+  const token = b.beginUpdate('board');
+  assert.equal(c.virtualCollapse(above), true);
+  assert.equal(above.querySelector('#read-t2'), null);
+  assert.equal(c.virtualHydrate(above), true);
+  assert.ok(above.querySelector('#read-t2'));
+  above.querySelector('[data-before]').h += 71;
+  token.arrivals = 1;
+  b.commitUpdate(token);
+  w.drain();
+  stable(w);
+  assert.equal(c.wbPill.unread, 1);
+  assert.equal(b.keeping(), null);
+});
+
 test('nested beginUpdate/commitUpdate handles close synchronously, double commit is inert', () => {
   const w = reading(), b = w.c.BoardScroll;
   const a = b.beginUpdate('outer'), z = b.beginUpdate('history');
