@@ -306,6 +306,27 @@ func TestAuditToolRowKeepsRawAliasedNameInTitle(t *testing.T) {
 	}
 }
 
+func TestAuditMixedDialectBatchTitles(t *testing.T) {
+	const claude = "mcp__ws__tracker_update"
+	const agy = "mcp_ws_e9b3c778_do"
+	const flow = "mcp_wsflow_git_status"
+	for kind, batch := range map[string]wslive.ToolBatch{
+		"names": {Calls: 3, Names: []string{claude, agy, flow}},
+		"tally": {Calls: 3, Tools: []wslive.ToolTally{
+			{Name: claude, Calls: 1}, {Name: agy, Calls: 1}, {Name: flow, Calls: 1},
+		}},
+	} {
+		t.Run(kind, func(t *testing.T) {
+			summary := &wslive.ToolSummary{Calls: batch.Calls, Batches: []wslive.ToolBatch{batch}}
+			html := renderNamed(t, "audittools", makeAuditToolsCtx("e1", 0, "", summary))
+			const want = `<span class="au-tool" title="tracker_update, ` + agy + `, ` + flow + ` · 3 calls">tracker_update, do, git_status · 3 calls</span>`
+			if !strings.Contains(html, want) {
+				t.Errorf("want %s in %s", want, html)
+			}
+		})
+	}
+}
+
 func TestHeldSteerCapabilityProjection(t *testing.T) {
 	for _, allowed := range []bool{false, true} {
 		for _, steered := range []bool{false, true} {

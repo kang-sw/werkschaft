@@ -37,12 +37,13 @@ func pageFuncs(lang string, icons map[string]bool) template.FuncMap {
 		"settingsgear": func(scope, target, worktree string) settingsGear {
 			return settingsGear{scope, target, worktree}
 		},
-		"replyBodyHash": func(s template.HTML) string { return newRegion(string(s)).Hash },
-		"region":        renderRegionElement,
-		"clock":         clockText,
-		"spanText":      spanText,
-		"toolName":      toolName,
-		"shortID":       shortID,
+		"replyBodyHash":    func(s template.HTML) string { return newRegion(string(s)).Hash },
+		"region":           renderRegionElement,
+		"clock":            clockText,
+		"spanText":         spanText,
+		"toolName":         toolName,
+		"toolSummaryTitle": toolSummaryTitle,
+		"shortID":          shortID,
 		"hudJSON": func(v HUDView) (template.JS, error) {
 			var strip func([]HUDNode) []HUDNode
 			strip = func(in []HUDNode) []HUDNode {
@@ -257,8 +258,7 @@ func agyMCPToolSuffix(name string) (string, bool) {
 
 // toolName is a tool's display name: an MCP tool, mcp__<server>__<tool> or
 // agy's mcp_<server>[_<8hex>]_<tool>, shows as <tool> (the server name may
-// itself hold single underscores). The full name stays in a title attribute
-// where the page shows it.
+// itself hold single underscores). Detailed audit rows keep the raw title.
 func toolName(name string) string {
 	if rest, ok := strings.CutPrefix(name, "mcp__"); ok {
 		if _, tool, found := strings.Cut(rest, "__"); found && tool != "" {
@@ -269,6 +269,15 @@ func toolName(name string) string {
 		return suffix
 	}
 	return name
+}
+
+// toolSummaryTitle preserves AGY server aliases in approval and batch
+// tooltips while keeping the abbreviated titles used by legacy adapters.
+func toolSummaryTitle(name string) string {
+	if _, ok := agyMCPToolSuffix(name); ok {
+		return name
+	}
+	return toolName(name)
 }
 
 // shortID is the leading part of an agent or reply id, enough to tell rows
@@ -535,8 +544,8 @@ func makeAuditToolsCtx(entry string, at int64, atRFC string, tools *wslive.ToolS
 	return auditToolsCtx{Entry: entry, AtUTC: formatAtRFC(at, atRFC), Tools: tools, DoAnchors: a}
 }
 
-// auditBatchNames keeps the raw tool names in the tooltip when a batch
-// has no per-call metadata. Prefer exact tallies over the adapter's name list.
+// auditBatchNames prefers exact tallies over the adapter's name list.
+// Derive both strings from the original names, even for mixed batches.
 func auditBatchNames(lang string, b wslive.ToolBatch) (title, label string) {
 	var names []string
 	if len(b.Tools) > 0 {
@@ -548,12 +557,14 @@ func auditBatchNames(lang string, b wslive.ToolBatch) (title, label string) {
 		names = slices.Clone(b.Names)
 	}
 	count := wsi18n.Plural(lang, "batch.calls", b.Calls)
-	title = strings.Join(names, ", ")
+	titles := make([]string, len(names))
+	for i, name := range names {
+		titles[i] = toolSummaryTitle(name)
+		names[i] = toolName(name)
+	}
+	title = strings.Join(titles, ", ")
 	if title == "" {
 		return count, count
-	}
-	for i, name := range names {
-		names[i] = toolName(name)
 	}
 	return title + " · " + count, strings.Join(names, ", ") + " · " + count
 }
