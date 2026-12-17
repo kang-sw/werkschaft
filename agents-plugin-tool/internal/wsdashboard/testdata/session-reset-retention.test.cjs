@@ -136,7 +136,7 @@ function assertDisposed(h, outgoing) {
     assert.equal(h.stopped.filter(n => n === f).length, 1);
     assert.equal(h.unbound.filter(n => n === f).length, 1);
   }
-  for (const key of ['frameCap', 'frameCapParked', 'frameCapPaused', 'frameCapTimers', 'frameSizes', 'cvUnskip']) {
+  for (const key of ['frameCap', 'frameCapParked', 'frameCapPaused', 'frameSizes', 'cvUnskip']) {
     assert.equal(c[key].size, 0, key);
   }
   assert.equal(c.frameNext.pending.size, 0);
@@ -242,15 +242,14 @@ for (const standalone of [false, true]) {
     assert.ok(paused.wbCapPauseBtn && c.frameCapPaused.has(paused));
     paused.wbCapPauseBtn.dispatchEvent({ type: 'click' });
     assert.equal(h.writes.size, 1);
-    // Also leave a paced slice and a fallback button timer awaiting delivery.
-    c.wsWritePhase = undefined;
+    // Leave the next pause button write queued alongside the explicit load.
     c.mountFrame(h.placeholder());
-    assert.equal(c.frameCapTimers.size, 1);
+    assert.equal(h.writes.size, 2);
+    for (const owner of h.writes.values()) assert.equal(owner, c.frameCap);
     let now = 0;
     c.performance.now = () => (now += 10);
     c.mountFramesPaced(col);
     assert.ok(h.timers.has(c.mountTimer));
-    c.wsWritePhase = c.wsLayoutScheduler.writePhase;
     const { scheduled, paced } = h;
     h.created.length = h.trace.length = 0;
     for (let i = 0; i < 2; i++) {

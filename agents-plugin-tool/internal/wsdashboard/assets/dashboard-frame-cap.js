@@ -144,18 +144,11 @@
   }
   // The button and its explicit load belong to the outgoing placeholder,
   // even when a layout write is still waiting behind the swap's frame hold.
-  var frameCapTimers = new Set();
   function frameCapWrite(fn) {
-    if (typeof wsWritePhase === "function") {
-      wsWritePhase(fn, { owner: frameCap, key: fn });
-    } else {
-      var timer = setTimeout(function () { frameCapTimers.delete(timer); fn(); }, 0);
-      frameCapTimers.add(timer);
-    }
+    wsWritePhase(fn, { owner: frameCap, key: fn });
   }
   function frameCapReleasePaused(p) {
-    if (!p) return;
-    frameCapPaused.delete(p);
+    if (!p || !frameCapPaused.delete(p)) return;
     function apply() {
       if (frameCapPaused.has(p)) return;
       if (p.removeAttribute) p.removeAttribute("data-wb-residency-paused");
@@ -347,8 +340,6 @@
     if (frameCapChanges) { frameCapChanges.disconnect(); frameCapChanges = null; }
     if (frameCapIO) { frameCapIO.disconnect(); frameCapIO.takeRecords(); }
     if (window.wsLayoutScheduler) window.wsLayoutScheduler.cancelOwner(frameCap);
-    frameCapTimers.forEach(function (timer) { clearTimeout(timer); });
-    frameCapTimers.clear();
     if (frameCapTask) {
       if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(frameCapTask);
       frameCapTask = 0;

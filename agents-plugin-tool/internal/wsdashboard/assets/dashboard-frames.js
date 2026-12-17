@@ -293,16 +293,19 @@
   // topicResized keeps the view when the topic stands above it. The event
   // does not bubble.
   var cvUnskip = new Set();
+  function cvUnskipTopic(t, queue) {
+    t.wbUnskip = true;
+    queue(function () { queue(function () { t.wbUnskip = false; }); });
+  }
   doc.addEventListener("contentvisibilityautostatechange", function (e) {
     var t = e.skipped ? null : e.target.parentNode;
     if (!t || t.nodeType !== 1 || !t.matches("section.topic[data-topic]")) return;
-    t.wbUnskip = true;
-    var id = requestAnimationFrame(function () {
-      cvUnskip.delete(id);
-      id = requestAnimationFrame(function () { cvUnskip.delete(id); t.wbUnskip = false; });
+    cvUnskipTopic(t, function (paint) {
+      var id = requestAnimationFrame(function () {
+        if (cvUnskip.delete(id)) paint();
+      });
       cvUnskip.add(id);
     });
-    cvUnskip.add(id);
   }, true);
   function bandTopic(t) {
     if (t.wbBand) return;

@@ -215,12 +215,14 @@
   // frameShow reveals pending frame f once it has loaded and drawn: a
   // frame revealed in the frame it loads in can still show blank for a
   // frame, so the reveal waits two frames more.
-  function frameShow(f) {
-    if (f.wbShowing) return;
+  function frameShow(f, secondPaint) {
+    if (f.wbShowing && !secondPaint) return;
     f.wbShowing = true;
     f.wbRevealFrame = requestAnimationFrame(function () {
       if (!f.wbCancelReveal) return;
-      f.wbRevealFrame = requestAnimationFrame(function () { f.wbRevealFrame = 0; frameReveal(f); });
+      f.wbRevealFrame = 0;
+      if (secondPaint) frameReveal(f);
+      else frameShow(f, true);
     });
   }
   // frameReveal shows pending frame f in its old frame's place, at the old
