@@ -422,17 +422,7 @@
       "registered_at": "2026-12-16T12:53:01Z"
     },
     "261216-bug-scenery-main-thread-webgl-init-and-tier-stall": {
-      "registered_at": "2026-12-16T12:28:04Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-17T05:33:50Z",
-        "impl": {
-          "branch": "impl/develop/crane-pecan-ramp"
-        }
-      }
+      "registered_at": "2026-12-16T12:28:04Z"
     },
     "261216-bug-session-switch-fresh-read-hydration-503": {
       "registered_at": "2026-12-16T12:28:11Z",
