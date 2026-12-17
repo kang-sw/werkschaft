@@ -441,7 +441,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-17T23:26:19Z"
+        "touched_at": "2026-12-17T23:26:50Z",
+        "impl": {
+          "branch": "impl/develop/blitz-lens-mumps"
+        }
       }
     },
     "261217-chore-sync-develop-into-track-056": {
