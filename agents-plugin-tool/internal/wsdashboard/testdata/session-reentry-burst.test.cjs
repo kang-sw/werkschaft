@@ -16,6 +16,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const { installDocumentFragments } = require("./document-fragments.cjs");
+const { createSessionHarness } = require("./session-controls-fixture.cjs");
 
 function readAsset(name) {
   return fs.readFileSync(path.join(__dirname, "..", "assets", name), "utf8");
@@ -175,21 +176,23 @@ test("dashboard-audit-rows coalesces reveal bursts into one scheduled reconcile 
 });
 
 // Ticket 261212 retires visual folding; server posture sync remains live.
-test("dashboard-whiteboard-only skips unchanged server revisions on reentry", () => {
-  let writes = 0, stores = 0;
-  const attrs = {"aria-pressed": "false", title: "off"};
-  const button = {getAttribute: k => attrs[k], setAttribute(k,v) { writes++; attrs[k]=v; }, addEventListener() {}};
-  const live = {getAttribute: k => k === "data-wbonly" ? "1" : "2"};
-  const ctx = vm.createContext({rid: "reentry", $: () => button,
-    wsT: key => key, document: new EventTarget(), shHidden: false,
-    root: {toggleAttribute() { writes++; }},
-    region: () => ({querySelector: () => live}),
-    localStorage: {setItem() { stores++; }, removeItem() { stores++; }}});
-  vm.runInContext(readAsset("dashboard-whiteboard-only.js"), ctx);
-  assert.equal(attrs["aria-pressed"], "true", "initial server posture applied");
-  const baseline = [writes, stores];
-  vm.runInContext("wbSyncFromServer(); wbSyncFromServer();", ctx);
-  assert.deepEqual([writes, stores], baseline, "unchanged revision causes no DOM or storage writes");
+test("dashboard-whiteboard-only skips unchanged server revisions on reentry", async () => {
+  const h = createSessionHarness({ serverOn: true, serverRev: 1, stored: "on" });
+  assert.equal(h.wbOnlyOn(), true, "initial server posture applied");
+  assert.equal(h.clive.getAttribute("data-wbonly"), "1");
+  const baseline = [h.dom.storageWrites.length, h.dom.store.size];
+  h.wbSyncFromServer();
+  h.wbSyncFromServer();
+  await h.flush();
+  assert.deepEqual([h.dom.storageWrites.length, h.dom.store.size], baseline, "unchanged revision causes no storage writes");
+  assert.equal(h.wbOnlyOn(), true);
+
+  h.clive.setAttribute("data-wbonly", "0");
+  h.clive.setAttribute("data-wbonly-rev", "2");
+  h.wbSyncFromServer();
+  await h.flush();
+  assert.equal(h.wbOnlyOn(), false, "newer server revision syncs the mode");
+  assert.equal(h.dom.store.has("ws.dashboard.whiteboardFirst.r1"), false);
 });
 
 test("dashboard-companion-relay defers reveal reconcile off visible() and cancels on dispose; hide cancels only geometry", () => {

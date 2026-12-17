@@ -472,6 +472,44 @@ check("whiteboard_first emitted when boolean", [
   { root: "/w/r", harness: "claude", plugin_isolation: "default" },
   { root: "/w/r", harness: "claude", plugin_isolation: "default", whiteboard_first: true }
 ]);
+check("computer use access opt-in emitted only when explicitly true", [
+  R.leadBody("/w/r", { harness: "claude", computerUseAccess: false }),
+  R.leadBody("/w/r", { harness: "claude", computerUseAccess: "yes" }),
+  R.leadBody("/w/r", { harness: "claude", computerUseAccess: true })
+], [
+  { root: "/w/r", harness: "claude", plugin_isolation: "default" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default", computer_use_access: true }
+]);
+check("whiteboard_sidecar only with whiteboard_first true", [
+  R.leadBody("/w/r", { harness: "claude", whiteboardSidecar: true }),
+  R.leadBody("/w/r", { harness: "claude", whiteboardSidecar: true, whiteboardFirst: false }),
+  R.leadBody("/w/r", { harness: "claude", whiteboardSidecar: true, whiteboardFirst: true }),
+  R.leadBody("/w/r", { harness: "claude", whiteboardSidecar: false, whiteboardFirst: true })
+], [
+  { root: "/w/r", harness: "claude", plugin_isolation: "default" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default", whiteboard_first: false },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default", whiteboard_first: true, whiteboard_sidecar: true },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default", whiteboard_first: true }
+]);
+check("ext_chat_access sent only for a non-empty array", [
+  R.leadBody("/w/r", { harness: "claude", extChatAccess: [] }),
+  R.leadBody("/w/r", { harness: "claude", extChatAccess: "plugin" }),
+  R.leadBody("/w/r", { harness: "claude", extChatAccess: ["p1", "p2"] })
+], [
+  { root: "/w/r", harness: "claude", plugin_isolation: "default" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default", ext_chat_access: ["p1", "p2"] }
+]);
+check("conv_history_access emitted when boolean", [
+  R.leadBody("/w/r", { harness: "claude", convHistoryAccess: true }),
+  R.leadBody("/w/r", { harness: "claude", convHistoryAccess: false }),
+  R.leadBody("/w/r", { harness: "claude", convHistoryAccess: "yes" })
+], [
+  { root: "/w/r", harness: "claude", plugin_isolation: "default", conv_history_access: true },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default", conv_history_access: false },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default" }
+]);
 
 // reviveRoute: a known move of a named session, its id escaped.
 check("takeover route", R.reviveRoute("takeover", "a b"), "/agents/a%20b/takeover");

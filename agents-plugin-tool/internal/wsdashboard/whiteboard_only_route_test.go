@@ -162,18 +162,19 @@ func TestWhiteboardOnlyRouteAndSSEPropagation(t *testing.T) {
 			}
 		}
 	}
-	checkFrame := func(pressed, guidance string) {
+	checkFrame := func(wbonly string) {
 		t.Helper()
 		code, frame := get(t, base+"/s/leadwb?frame=1")
-		want := `id="wbonly" aria-pressed="` + pressed + `" title="` + guidance + `" aria-label="` + guidance + `"`
+		want := `id="session-controls-trigger" data-wbonly="` + wbonly + `" aria-expanded="false" aria-haspopup="dialog" title="Session mode" aria-label="Session mode"`
 		if code != http.StatusOK || !strings.Contains(frame, want) {
-			t.Fatalf("frame status %d, want toggle with %s", code, want)
+			t.Fatalf("frame status %d, want trigger with %s", code, want)
+		}
+		if strings.Contains(frame, `id="wbonly"`) {
+			t.Fatalf("frame must not render the retired #wbonly toggle")
 		}
 	}
-	const enable = "Hold 0.5s to turn on Whiteboard only"
-	const disable = "Hold 1.5s to turn off Whiteboard only"
 	waitConvlive(`data-wbonly="0" data-wbonly-rev="100"`)
-	checkFrame("false", enable)
+	checkFrame("0")
 
 	// Toggle ON -> 200 + Cache-Control: no-store + monotonic rev + frame HTML + SSE wake.
 	code, hdr, raw := postJSON(t, route("leadwb"), base, `{"whiteboard_only":true}`)
@@ -185,7 +186,7 @@ func TestWhiteboardOnlyRouteAndSSEPropagation(t *testing.T) {
 		t.Fatalf("Cache-Control = %q, want no-store", got)
 	}
 	waitConvlive(`data-wbonly="1" data-wbonly-rev="101"`)
-	checkFrame("true", disable)
+	checkFrame("1")
 
 	// Toggle OFF -> 200 + monotonic rev + SSE wake + frame HTML.
 	code, _, raw = postJSON(t, route("leadwb"), base, `{"whiteboard_only":false}`)
@@ -194,7 +195,7 @@ func TestWhiteboardOnlyRouteAndSSEPropagation(t *testing.T) {
 		t.Fatalf("toggle OFF = %d %q (decoded=%+v)", code, raw, respOff)
 	}
 	waitConvlive(`data-wbonly="0" data-wbonly-rev="102"`)
-	checkFrame("false", enable)
+	checkFrame("0")
 }
 
 type stubRecordOnlyAgentHost struct {
@@ -265,8 +266,11 @@ func TestWhiteboardCapableExcludesCompanionSessions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(normPage, `id="wbonly"`) || !strings.Contains(string(normRegions[regionConvLive].HTML), `data-wbonly="1"`) {
-			t.Fatalf("%s: normal lead must render #wbonly and data-wbonly=1", label)
+		if !strings.Contains(normPage, `id="session-controls-trigger" data-wbonly="1"`) || !strings.Contains(string(normRegions[regionConvLive].HTML), `data-wbonly="1"`) {
+			t.Fatalf("%s: normal lead must render #session-controls-trigger data-wbonly=1 and data-wbonly=1", label)
+		}
+		if strings.Contains(normPage, `id="wbonly"`) {
+			t.Fatalf("%s: normal lead must not render the retired #wbonly toggle", label)
 		}
 
 		comp, ok := r.session("leadcomp")
@@ -282,8 +286,8 @@ func TestWhiteboardCapableExcludesCompanionSessions(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(compPage, `id="wbonly"`) || strings.Contains(string(compRegions[regionConvLive].HTML), `data-wbonly`) {
-			t.Fatalf("%s: companion lead must not render #wbonly or data-wbonly", label)
+		if strings.Contains(compPage, `id="session-controls-trigger"`) || strings.Contains(string(compRegions[regionConvLive].HTML), `data-wbonly`) {
+			t.Fatalf("%s: companion lead must not render #session-controls-trigger or data-wbonly", label)
 		}
 	}
 

@@ -11,8 +11,8 @@ const logs = (n) => `<div class="wbupdate-log-well"><div class="wbupdate-log" da
 const items = (n) => `<div class="wbupdate-items"><a class="wbupdate-item-id" data-wb-jump="${n}" data-wb-topic="a">(${n})</a></div>`;
 function setup(html) {
   const h = harness({});
-  const toggle = parse('<button aria-pressed="true"></button>')[0];
-  h.sandbox.$ = (id) => id === 'wbonly' ? toggle : null;
+  const toggle = parse('<button id="session-controls-trigger" data-wbonly="1"></button>')[0];
+  h.sandbox.$ = (id) => id === 'session-controls-trigger' ? toggle : null;
   h.sandbox.wsTn = (k, n) => k + ':' + n;
   h.merge(html);
   return { ...h, toggle };
@@ -22,7 +22,7 @@ const keys = h => h.box.children.filter(n => n.hasAttribute('data-entry')).map(n
 
 for (const posture of [true, false]) test(`whiteboard cards remain chronological with posture ${posture}`, () => {
   const h = setup(turn('01') + card('02', 'a', logs(1)) + turn('03') + card('04', 'a', logs(2) + items(1)));
-  h.toggle.setAttribute('aria-pressed', String(posture));
+  h.toggle.setAttribute('data-wbonly', posture ? '1' : '0');
   const originals = h.box.children.slice();
   h.merge(turn('05') + card('06', 'b', logs(3)));
   h.merge(card('00', 'a', logs(0)));

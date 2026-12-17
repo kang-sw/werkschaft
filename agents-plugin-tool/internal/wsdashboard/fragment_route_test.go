@@ -199,9 +199,9 @@ func TestFrameKind(t *testing.T) {
 // title decoded, each slot verbatim with its nested elements, void and
 // script content passed over.
 func TestSplitFramedPage(t *testing.T) {
-	doc := `<!DOCTYPE html><html data-rid="x" data-kind="k"><head><title>A &amp; B</title><script>var s = "<div id=\"wbonly\">";</script></head>` +
+	doc := `<!DOCTYPE html><html data-rid="x" data-kind="k"><head><title>A &amp; B</title><script>var s = "<div id=\"session-controls-trigger\">";</script></head>` +
 		`<body class="dash live" data-split-grid="1"><span class="wp-session-chip" id="wpsession"><b>x</b><br>y</span>` +
-		`<div class="harness-trigger" id="composer-harness"><div><input id="z"></div></div><button id="wbonly" aria-pressed="false">w</button></body></html>`
+		`<div class="harness-trigger" id="composer-harness"><div><input id="z"></div></div><button id="session-controls-trigger" data-wbonly="0">w</button></body></html>`
 	out, err := splitFramedPage(doc)
 	if err != nil {
 		t.Fatal(err)
@@ -212,7 +212,7 @@ func TestSplitFramedPage(t *testing.T) {
 	want := map[string]string{
 		"wpsession":        `<span class="wp-session-chip" id="wpsession"><b>x</b><br>y</span>`,
 		"composer-harness": `<div class="harness-trigger" id="composer-harness"><div><input id="z"></div></div>`,
-		"wbonly":           `<button id="wbonly" aria-pressed="false">w</button>`,
+		"session-controls-trigger": `<button id="session-controls-trigger" data-wbonly="0">w</button>`,
 	}
 	for id, s := range want {
 		if out.Slots[id] != s {

@@ -8,6 +8,7 @@ const { readAssetSource } = require('./asset-source.cjs');
 const dashboardJS = readAssetSource('wsdashboard', 'dashboard.js');
 const dashboardCSS = readAssetSource('wsdashboard', 'dashboard.css');
 const dashboardTmpl = fs.readFileSync(path.resolve(__dirname, '../assets/dashboard.tmpl'), 'utf8');
+const compactComposer = fs.readFileSync(path.resolve(__dirname, '../assets/dashboard-compact-composer.js'), 'utf8');
 const en = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../wsi18n/tables/en.json'), 'utf8'));
 const ko = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../wsi18n/tables/ko.json'), 'utf8'));
 
@@ -53,6 +54,7 @@ function makeElement(id) {
     setAttribute(k, v) { attrs[k] = String(v); },
     getAttribute(k) { return Object.prototype.hasOwnProperty.call(attrs, k) ? attrs[k] : null; },
     addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); },
+    removeEventListener(type, fn) { const list = listeners[type] || []; const i = list.indexOf(fn); if (i >= 0) list.splice(i, 1); },
     dispatch(type, ev) {
       const e = Object.assign({
         type,
@@ -96,6 +98,7 @@ function createHarness({ platform = 'Win32', table = en, initialInputMode = 'ent
 
   const doc = {
     addEventListener() {},
+    removeEventListener() {},
     createElement(tag) {
       const el = makeElement(tag);
       el.tagName = tag.toUpperCase();
@@ -145,6 +148,10 @@ function createHarness({ platform = 'Win32', table = en, initialInputMode = 'ent
     bselections: [],
     bmentions: [],
     imgs: [],
+    binFiles: [],
+    textFiles: [],
+    textRefs: [],
+    allNums: () => ({}),
     mpend: null,
     wpicks: [],
     wconsoles: [],
@@ -154,6 +161,8 @@ function createHarness({ platform = 'Win32', table = en, initialInputMode = 'ent
     cexecSend: () => false,
     outboxInFlight: () => false,
     inlineEditor: () => null,
+    composerWindowSendError: () => '',
+    composerComputerUseIntercept: () => false,
     sendText: () => ctext.value,
     selectionPrefix: () => '',
     chipList: () => [],
@@ -167,6 +176,11 @@ function createHarness({ platform = 'Win32', table = en, initialInputMode = 'ent
     dropChip() {},
     setItem() {},
     closeTopicNotes() {},
+    clearTopicNote() {},
+    topicNoteEntries: () => [],
+    wireTopicNotes: notes => notes,
+    boardItem: () => null,
+    topicKey: el => (el && el.getAttribute && el.getAttribute('data-topic')) || '',
     clearTrash() {},
     renderChips() {},
     renderImgs() {},
@@ -177,6 +191,7 @@ function createHarness({ platform = 'Win32', table = en, initialInputMode = 'ent
   };
 
   vm.createContext(ctx);
+  vm.runInContext(compactComposer, ctx);
   vm.runInContext(
     inputBlock + '\n' +
     bangKeyBlock + '\n' +
@@ -543,7 +558,8 @@ test('template and CSS follow Variant B with footer attachment and sibling send 
   assert.match(dashboardTmpl, /<div class="cfoot">/);
   assert.doesNotMatch(dashboardTmpl, /data-cfoot-empty/);
   assert.match(dashboardTmpl, /<div class="cfoot-actions"><button type="button" class="cattach cattach-foot" id="cattach"/);
-  assert.match(dashboardTmpl, /<\/svg><\/button>\{\{if \.WhiteboardCapable\}\}<button type="button" class="wbonly-btn"/);
+  assert.match(dashboardTmpl, /<\/svg><\/button>\{\{if \.WhiteboardCapable\}\}<button type="button" class="d-sc-trigger" id="session-controls-trigger" data-wbonly="\{\{if \.WhiteboardOnly\}\}1\{\{else\}\}0\{\{end\}\}" aria-expanded="false" aria-haspopup="dialog"/);
+  assert.doesNotMatch(dashboardTmpl, /id="wbonly"/);
   assert.match(dashboardCSS, /\.csend\.is-multiline \{[^}]*width: 48px;[^}]*flex-direction: column;/);
   assert.match(dashboardCSS, /\.csend-revert \{[^}]*position: absolute;/);
 });
