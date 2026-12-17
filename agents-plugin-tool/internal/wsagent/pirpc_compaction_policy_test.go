@@ -243,6 +243,265 @@ func TestPiRPCCompactionPolicyTimeoutReadback(t *testing.T) {
 	}
 }
 
+func (f *piHostedFixture) simulateReattach(t *testing.T) {
+	t.Helper()
+	f.c.doT(t, func(failf func(string, ...any)) {
+		s := &f.proc.policy
+		s.managed.Store(false)
+		s.legacy = false
+		s.checked = false
+		s.gen, s.target = 0, false
+		s.pending, s.probeGen = "", 0
+		s.timer = nil
+	})
+}
+
+func (f *piHostedFixture) gateReattachProbes(t *testing.T) {
+	t.Helper()
+	prev := f.holders.onInput
+	if prev == nil {
+		t.Fatal("hosted fixture has no input handler")
+	}
+	f.holders.onInput = func(holder string, data []byte, eof bool) {
+		var req struct{ ID, Type string }
+		if json.Unmarshal(data, &req) == nil && req.Type == "get_state" && pirpcIDKind(req.ID) == "reattachState" {
+			return
+		}
+		prev(holder, data, eof)
+	}
+}
+
+func (f *piHostedFixture) reattachProbeIDs() []string {
+	var ids []string
+	for _, line := range f.holders.inputs(f.holder, "get_state") {
+		var req struct{ ID string }
+		if json.Unmarshal([]byte(line), &req) == nil && pirpcIDKind(req.ID) == "reattachState" {
+			ids = append(ids, req.ID)
+		}
+	}
+	return ids
+}
+
+func (f *piHostedFixture) probeReattachPolicy(t *testing.T) string {
+	t.Helper()
+	var id string
+	f.c.doT(t, func(failf func(string, ...any)) {
+		f.proc.probeCompactionPolicy("reattachState")
+		id = f.proc.policy.pending
+		if pirpcIDKind(id) != "reattachState" || f.proc.policy.timer == nil {
+			failf("reattach probe not armed: id=%q timer=%v", id, f.proc.policy.timer != nil)
+		}
+	})
+	wstestutil.Wait(t, "reattach policy probe written", func() (bool, string) {
+		for _, got := range f.reattachProbeIDs() {
+			if got == id {
+				return true, "waiting for " + id
+			}
+		}
+		return false, "probe " + id + " not written"
+	})
+	return id
+}
+
+func (f *piHostedFixture) outPolicyReply(t *testing.T, line string) {
+	t.Helper()
+	f.holders.out(f.holder, line)
+	waitHolderSeqApplied(t, f.leadHarness, f.id, f.holder)
+	f.quiesce(f.id)
+}
+
+func modernReattachReply(id string, managed, auto bool) string {
+	return fmt.Sprintf(`{"id":%q,"type":"response","command":"get_state","success":true,"data":{"wsManagedCompaction":%t,"autoCompactionEnabled":%t}}`, id, managed, auto)
+}
+
+func legacyReattachReply(id string, auto bool) string {
+	return fmt.Sprintf(`{"id":%q,"type":"response","command":"get_state","success":true,"data":{"autoCompactionEnabled":%t}}`, id, auto)
+}
+
+func TestPiRPCCompactionPolicyReattachTimeoutLateReply(t *testing.T) {
+	for _, managed := range []bool{true, false} {
+		t.Run(fmt.Sprintf("managed=%v", managed), func(t *testing.T) {
+			f := newPiHostedFixture(t, true, managed, false)
+			f.finishTurn(t)
+			f.simulateReattach(t)
+			f.gateReattachProbes(t)
+			id := f.probeReattachPolicy(t)
+			f.send(f.id, "queued during reattach timeout")
+			if n := len(f.holders.inputs(f.holder, "prompt")); n != 1 {
+				t.Fatalf("pending reattach probe admitted prompt: %d", n)
+			}
+			f.c.doT(t, func(failf func(string, ...any)) {
+				f.c.piPolicyTimedOut()
+				s := &f.proc.policy
+				if s.pending != id || s.timer != nil || s.legacy {
+					failf("reattach timeout dropped correlation or inferred legacy: pending=%q timer=%v legacy=%v", s.pending, s.timer != nil, s.legacy)
+				}
+				if f.c.syncPiCompactionPolicy() {
+					failf("reattach timeout opened admission")
+				}
+			})
+			if n := len(f.holders.inputs(f.holder, "prompt")); n != 1 {
+				t.Fatalf("timed-out reattach probe admitted prompt: %d", n)
+			}
+			f.outPolicyReply(t, modernReattachReply(id, managed, !managed))
+			wstestutil.Wait(t, "held prompt admitted after delayed reattach reply", func() (bool, string) {
+				n := len(f.holders.inputs(f.holder, "prompt"))
+				return n == 2, fmt.Sprintf("prompts=%d want=2", n)
+			})
+			f.c.doT(t, func(failf func(string, ...any)) {
+				s := &f.proc.policy
+				if s.pending != "" || s.timer != nil || s.legacy {
+					failf("late reattach reply did not settle policy: pending=%q timer=%v legacy=%v", s.pending, s.timer != nil, s.legacy)
+				}
+			})
+			f.assertOwner(t, managed)
+		})
+	}
+}
+
+func TestPiRPCCompactionPolicyReattachAmbiguousHolds(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		line func(string) string
+	}{
+		{"failed", func(id string) string {
+			return fmt.Sprintf(`{"id":%q,"type":"response","command":"get_state","success":false,"error":"failed","data":{"autoCompactionEnabled":true}}`, id)
+		}},
+		{"wrong-command", func(id string) string {
+			return fmt.Sprintf(`{"id":%q,"type":"response","command":"other","success":true,"data":{"autoCompactionEnabled":true}}`, id)
+		}},
+		{"malformed-data", func(id string) string {
+			return fmt.Sprintf(`{"id":%q,"type":"response","command":"get_state","success":true,"data":"not-an-object"}`, id)
+		}},
+		{"invalid-both-enabled", func(id string) string {
+			return modernReattachReply(id, true, true)
+		}},
+		{"explicit-null-managed", func(id string) string {
+			return fmt.Sprintf(`{"id":%q,"type":"response","command":"get_state","success":true,"data":{"wsManagedCompaction":null,"autoCompactionEnabled":true}}`, id)
+		}},
+		{"explicit-null-auto", func(id string) string {
+			return fmt.Sprintf(`{"id":%q,"type":"response","command":"get_state","success":true,"data":{"wsManagedCompaction":false,"autoCompactionEnabled":null}}`, id)
+		}},
+		{"explicit-null-legacy-auto", func(id string) string {
+			return fmt.Sprintf(`{"id":%q,"type":"response","command":"get_state","success":true,"data":{"autoCompactionEnabled":null}}`, id)
+		}},
+		{"missing-auto", func(id string) string {
+			return fmt.Sprintf(`{"id":%q,"type":"response","command":"get_state","success":true,"data":{"wsManagedCompaction":false}}`, id)
+		}},
+		{"missing-both", func(id string) string {
+			return fmt.Sprintf(`{"id":%q,"type":"response","command":"get_state","success":true,"data":{}}`, id)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPiHostedFixture(t, true, true, false)
+			f.finishTurn(t)
+			f.simulateReattach(t)
+			f.gateReattachProbes(t)
+			id := f.probeReattachPolicy(t)
+			f.send(f.id, "held during ambiguous reattach reply")
+			f.outPolicyReply(t, tc.line(id))
+			f.c.doT(t, func(failf func(string, ...any)) {
+				s := &f.proc.policy
+				if s.legacy {
+					failf("ambiguous reattach reply inferred legacy")
+				}
+				if s.pending != id || s.timer != nil {
+					failf("ambiguous reattach reply dropped correlation: pending=%q timer=%v", s.pending, s.timer != nil)
+				}
+				if f.c.syncPiCompactionPolicy() {
+					failf("ambiguous reattach reply opened admission")
+				}
+				if ids := f.reattachProbeIDs(); len(ids) != 1 || ids[0] != id {
+					failf("ambiguous reattach reply retried without a config change: %v", ids)
+				}
+			})
+			if n := len(f.holders.inputs(f.holder, "prompt")); n != 1 {
+				t.Fatalf("ambiguous reattach reply admitted prompt: %d", n)
+			}
+			if !strings.Contains(f.state(f.id).Error, "policy") {
+				t.Fatalf("ambiguous reattach failure not surfaced: %q", f.state(f.id).Error)
+			}
+			f.outPolicyReply(t, modernReattachReply(id, true, false))
+			wstestutil.Wait(t, "delayed reattach success admitted held prompt", func() (bool, string) {
+				n := len(f.holders.inputs(f.holder, "prompt"))
+				return n == 2, fmt.Sprintf("prompts=%d want=2", n)
+			})
+			f.assertOwner(t, true)
+		})
+	}
+}
+
+func TestPiRPCCompactionPolicyLegacyReattachConfirmation(t *testing.T) {
+	t.Run("direct", func(t *testing.T) {
+		f := newPiHostedFixture(t, true, false, false)
+		f.finishTurn(t)
+		f.simulateReattach(t)
+		f.gateReattachProbes(t)
+		id := f.probeReattachPolicy(t)
+		f.send(f.id, "queued for legacy reattach")
+		f.outPolicyReply(t, legacyReattachReply(id, true))
+		wstestutil.Wait(t, "legacy reattach admitted held prompt", func() (bool, string) {
+			n := len(f.holders.inputs(f.holder, "prompt"))
+			return n == 2, fmt.Sprintf("prompts=%d want=2", n)
+		})
+		f.c.doT(t, func(failf func(string, ...any)) {
+			s := &f.proc.policy
+			if !s.legacy || s.pending != "" || s.timer != nil || !f.c.syncPiCompactionPolicy() {
+				failf("legacy confirmation did not settle native ownership: legacy=%v pending=%q timer=%v", s.legacy, s.pending, s.timer != nil)
+			}
+		})
+		if n := len(f.holders.inputs(f.holder, "ws_compaction_policy")); n != 0 {
+			t.Fatalf("legacy host received policy mutation: %d", n)
+		}
+		f.assertOwner(t, false)
+	})
+	t.Run("retry-preserves-kind", func(t *testing.T) {
+		f := newPiHostedFixture(t, true, false, false)
+		f.finishTurn(t)
+		f.simulateReattach(t)
+		f.gateReattachProbes(t)
+		id := f.probeReattachPolicy(t)
+		f.send(f.id, "queued across legacy retry")
+		f.c.doT(t, func(failf func(string, ...any)) {
+			f.c.piPolicyTimedOut()
+			s := &f.proc.policy
+			if s.pending != id || s.legacy || f.c.syncPiCompactionPolicy() {
+				failf("reattach timeout did not hold for retry: pending=%q legacy=%v", s.pending, s.legacy)
+			}
+		})
+		NotifyCompactionConfigChanged()
+		var fresh string
+		f.c.doT(t, func(failf func(string, ...any)) {
+			if f.c.syncPiCompactionPolicy() {
+				failf("config-change retry opened admission")
+			}
+			fresh = f.proc.policy.pending
+			if fresh == id || pirpcIDKind(fresh) != "reattachState" || f.proc.policy.timer == nil {
+				failf("config-change retry did not preserve reattach probe kind: id=%q kind=%q", fresh, pirpcIDKind(fresh))
+			}
+		})
+		wstestutil.Wait(t, "legacy retry reattach probe written", func() (bool, string) {
+			ids := f.reattachProbeIDs()
+			return len(ids) == 2 && ids[0] == id && ids[1] == fresh, fmt.Sprintf("probes=%v want %s,%s", ids, id, fresh)
+		})
+		f.outPolicyReply(t, legacyReattachReply(fresh, true))
+		wstestutil.Wait(t, "legacy retry admitted held prompt", func() (bool, string) {
+			n := len(f.holders.inputs(f.holder, "prompt"))
+			return n == 2, fmt.Sprintf("prompts=%d want=2", n)
+		})
+		f.c.doT(t, func(failf func(string, ...any)) {
+			s := &f.proc.policy
+			if !s.legacy || s.pending != "" || s.timer != nil || !f.c.syncPiCompactionPolicy() {
+				failf("legacy retry confirmation did not settle native ownership: legacy=%v pending=%q timer=%v", s.legacy, s.pending, s.timer != nil)
+			}
+		})
+		if n := len(f.holders.inputs(f.holder, "ws_compaction_policy")); n != 0 {
+			t.Fatalf("retried legacy host received policy mutation: %d", n)
+		}
+		f.assertOwner(t, false)
+	})
+}
+
 func TestPiRPCManagedCompactionSingleRotation(t *testing.T) {
 	f := newPiCompactCut(t, "synchronous")
 	if !f.pi.managedCompaction(f.old) || len(f.holders.inputs(f.old, "compact")) != 0 {

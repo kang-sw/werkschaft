@@ -22,6 +22,7 @@ type piCompactionPolicy struct {
 	gen       uint64
 	target    bool
 	pending   string
+	probeGen  uint64
 	timer     <-chan time.Time
 	busyUntil time.Time
 }
@@ -34,6 +35,37 @@ type piPolicyState struct {
 func (s piPolicyState) valid() bool {
 	// An explicit native disk policy may itself disable auto-compaction.
 	return s.Managed != nil && s.Auto != nil && !(*s.Managed && *s.Auto)
+}
+
+// decodePiPolicyState preserves field presence so an explicit null cannot be
+// mistaken for a legacy host that never reported wsManagedCompaction.
+func decodePiPolicyState(raw json.RawMessage) (state piPolicyState, managedPresent, autoPresent, ok bool) {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || fields == nil {
+		return piPolicyState{}, false, false, false
+	}
+	managedRaw, managedPresent := fields["wsManagedCompaction"]
+	autoRaw, autoPresent := fields["autoCompactionEnabled"]
+	if managedPresent {
+		var v *bool
+		if json.Unmarshal(managedRaw, &v) == nil {
+			state.Managed = v
+		}
+	}
+	if autoPresent {
+		var v *bool
+		if json.Unmarshal(autoRaw, &v) == nil {
+			state.Auto = v
+		}
+	}
+	return state, managedPresent, autoPresent, true
+}
+
+func piPolicyProbeKind(id string) string {
+	if pirpcIDKind(id) == "reattachState" {
+		return "reattachState"
+	}
+	return "policyState"
 }
 
 func (s *piCompactionPolicy) open(raw json.RawMessage, managed bool) error {
@@ -107,9 +139,9 @@ func (c *conv) syncPiCompactionPolicy() bool {
 	if s.pending != "" {
 		// An unanswered readback keeps the gate shut. A later config
 		// change can request a fresh observation without another mutation.
-		if s.timer == nil && s.gen != gen {
+		if s.timer == nil && s.probeGen != gen {
 			s.gen = gen
-			p.probeCompactionPolicy("policyState")
+			p.probeCompactionPolicy(piPolicyProbeKind(s.pending))
 		}
 		return false
 	}
@@ -137,6 +169,7 @@ func (c *conv) syncPiCompactionPolicy() bool {
 		return true
 	}
 	s.pending = p.nextKindID("compactionPolicy")
+	s.probeGen = gen
 	// The holder write is bounded. Wait for the response via the event
 	// stream so shutdown, abort and preceding lifecycle events can run.
 	err := p.writeLine(map[string]any{"type": piPolicyCommand, "id": s.pending, "wsManagedCompaction": s.target})
@@ -151,6 +184,7 @@ func (c *conv) syncPiCompactionPolicy() bool {
 
 func (p *pirpcProcess) probeCompactionPolicy(kind string) {
 	p.policy.pending = p.nextKindID(kind)
+	p.policy.probeGen = compactionConfigGen.Load()
 	p.policy.timer = time.After(pirpcRequestTimeout)
 	p.send(map[string]any{"type": "get_state", "id": p.policy.pending})
 }
@@ -163,7 +197,13 @@ func (c *conv) handlePiPolicyReply(ev *pirpcEnvelope) {
 	s := &p.policy
 	s.pending, s.timer = "", nil
 	var state piPolicyState
-	parsed := ev.Success && json.Unmarshal(ev.Data, &state) == nil
+	var managedPresent, autoPresent bool
+	parsed := false
+	if ev.Success {
+		var ok bool
+		state, managedPresent, autoPresent, ok = decodePiPolicyState(ev.Data)
+		parsed = ok
+	}
 	switch pirpcIDKind(ev.ID) {
 	case "compactionPolicy":
 		switch {
@@ -188,15 +228,21 @@ func (c *conv) handlePiPolicyReply(ev *pirpcEnvelope) {
 			return
 		}
 	case "reattachState":
-		// A pre-policy holder cannot be changed in place. Keep the native
-		// owner until the next launch without disrupting the recovered turn.
-		if ev.Command == "get_state" && parsed && state.valid() {
+		switch {
+		case ev.Command == "get_state" && parsed && state.valid():
 			s.managed.Store(*state.Managed)
-		} else {
+		case ev.Command == "get_state" && parsed && !managedPresent && autoPresent && state.Auto != nil:
+			// A pre-policy holder reports only autoCompactionEnabled. It
+			// cannot be changed in place; keep the native owner until the next
+			// launch without disrupting the recovered turn.
 			s.legacy = true
-			if !parsed || ev.Command != "get_state" || state.Managed != nil {
-				c.piPolicyFailure("invalid held session policy, retaining native compaction")
-			}
+		default:
+			// Failed, malformed, explicit-null and ambiguous replies are not
+			// proof of a legacy host. Hold input until a late reply, a
+			// config-change readback or restart, keeping the id correlated.
+			s.pending = ev.ID
+			c.piPolicyFailure("cannot verify the held session policy. Input is held until policy is verified or the session restarts.")
+			return
 		}
 	case "policyState":
 		if ev.Command != "get_state" || !parsed || !state.valid() {
@@ -219,12 +265,8 @@ func (c *conv) piPolicyTimedOut() {
 		// behind it. Keep admission closed until the owner is confirmed.
 		c.piPolicyFailure("control timed out")
 		p.probeCompactionPolicy("policyState")
-	case "policyState":
+	case "policyState", "reattachState":
 		c.piPolicyFailure("policy verification timed out. Input is held until policy is verified or the session restarts.")
-	case "reattachState":
-		s.pending, s.legacy = "", true
-		c.piPolicyFailure("cannot verify the held session policy, retaining native compaction")
-		c.kick()
 	default:
 		s.checked = false
 		c.kick()
