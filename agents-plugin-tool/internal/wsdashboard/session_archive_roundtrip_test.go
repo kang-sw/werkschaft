@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
@@ -24,7 +25,9 @@ var t2Phase = flag.String("t2.phase", "", "seed or verify")
 
 type t2Runtime struct {
 	archiveRuntimeFake
-	gone map[string]bool // detached and not adopted: the runner forgot them
+	gone                    map[string]bool // detached and not adopted: the runner forgot them
+	createdAt, lastActiveAt time.Time
+	endedAt                 time.Time
 }
 
 func (r *t2Runtime) ArchiveFacts(ids []string) map[string]ArchiveRuntimeFacts {
@@ -42,10 +45,20 @@ func (r *t2Runtime) ArchiveFacts(ids []string) map[string]ArchiveRuntimeFacts {
 			facts[id] = ArchiveRuntimeFacts{Known: true, Lead: true}
 		case "opchild":
 			// (3789)=a: a closed subagent of the open, hot "active" lead.
-			facts[id] = ArchiveRuntimeFacts{Known: true, Closed: true, Parent: "active"}
+			facts[id] = ArchiveRuntimeFacts{Known: true, Closed: true, Parent: "active", CreatedAt: r.createdAt, LastActiveAt: r.lastActiveAt, EndedAt: r.endedAt}
 		}
 	}
 	return facts
+}
+
+func (r *t2Runtime) ExpireArchived(id string) error {
+	r.mu.Lock()
+	if r.gone == nil {
+		r.gone = map[string]bool{}
+	}
+	r.gone[id] = true
+	r.mu.Unlock()
+	return nil
 }
 
 func (r *t2Runtime) ArchiveDetach(id string) error {
@@ -314,7 +327,7 @@ func TestArchivePhase2RoundTripWithHistoryAndExpiry(t *testing.T) {
 			layout.setArchivedProvider(catalogArchivedProvider(meta))
 			idx := NewIndex(IndexOptions{Dir: dir, Source: newFakeSource(), Log: io.Discard, SessionIndex: meta})
 			rt := &t2Runtime{}
-			d := &Daemon{dir: dir, meta: meta, index: idx, layout: layout, log: io.Discard, archiveRuntime: rt, registryRetention: RegistryRetention}
+			d := &Daemon{dir: dir, meta: meta, index: idx, layout: layout, log: io.Discard, archiveRuntime: rt, registryRetention: RegistryRetention, harnesses: HarnessTraitSet{"claude": {}, "codex": {}}}
 			a := newSessionArchive(d)
 			d.archive = a
 			a.now = func() time.Time { return seedTime }
@@ -327,12 +340,21 @@ func TestArchivePhase2RoundTripWithHistoryAndExpiry(t *testing.T) {
 
 			cold := []string{"cold", "unstar", "onlycold", "opchild", "oldcli"}
 			hot := []string{"active", "asleep", "stopped", "hidden", "retired", "cli", "child"}
+			ctx := context.Background()
+			oldStr := seedTime.Add(-48 * time.Hour).Format(time.RFC3339)
+			closedStr := seedTime.Add(-time.Hour).Format(time.RFC3339)
+			putRecord := func(id string, rec map[string]any) {
+				t.Helper()
+				raw, err := json.Marshal(rec)
+				shadowOK(t, err)
+				shadowOK(t, meta.PutRecord(ctx, id, dir, raw))
+			}
 			var rows []wsmeta.CatalogRow
 			var g, op archiveGroup
 			g.ID = "roundtrip"
 			op.ID, op.closure, op.parentLink = "opchild", []string{"opchild"}, "active"
 			for _, id := range append(slices.Clone(cold), hot...) {
-				reg := Registration{ReplyID: id, Project: dir, Harness: "claude", RegisteredAt: seedTime.Add(-48 * time.Hour).Format(time.RFC3339)}
+				reg := Registration{ReplyID: id, Project: dir, Harness: "claude", RegisteredAt: oldStr}
 				class := ""
 				switch id {
 				case "cli", "oldcli":
@@ -344,7 +366,8 @@ func TestArchivePhase2RoundTripWithHistoryAndExpiry(t *testing.T) {
 					class = "retired_lead"
 				case "child", "opchild":
 					reg.Hosted, reg.Agent = true, true
-					reg.EndedAt = seedTime.Add(-time.Hour).Format(time.RFC3339)
+					reg.EndedAt = closedStr
+					reg.ParentReplyID = "active"
 					class = "closed_subagent"
 				case "cold":
 					reg.Hosted, reg.Agent, reg.HostStopped = true, true, true
@@ -355,6 +378,15 @@ func TestArchivePhase2RoundTripWithHistoryAndExpiry(t *testing.T) {
 					reg.EndedAt = seedTime.Add(-time.Hour).Format(time.RFC3339)
 				}
 				shadowOK(t, WriteRegistration(dir, reg))
+				switch id {
+				case "active":
+					putRecord(id, map[string]any{"reply_id": id, "lead": true, "backend": "claude", "created_at": oldStr, "last_active_at": oldStr})
+				case "child", "opchild":
+					putRecord(id, map[string]any{
+						"reply_id": id, "backend": "claude", "created_at": oldStr, "last_active_at": oldStr, "closed_at": closedStr,
+						"parent": map[string]any{"kind": "lead", "reply_id": "active"},
+					})
+				}
 				shadowOK(t, os.WriteFile(filepath.Join(SessionDir(dir, id), "bytes"), []byte(id+" retained"), 0o600))
 				raw, _ := json.Marshal(Session{Registration: reg, Hidden: id == "hidden"})
 				row := wsmeta.CatalogRow{
@@ -369,7 +401,6 @@ func TestArchivePhase2RoundTripWithHistoryAndExpiry(t *testing.T) {
 					g.Members = append(g.Members, archiveMember{ID: id, Bucket: row.BucketDate, Row: row, Stamp: reg.LastSeen()})
 				}
 			}
-			ctx := context.Background()
 			shadowOK(t, meta.CatalogPutBatch(ctx, rows, &wsmeta.ArchiveMigration{Phase: "done", Classified: true, Complete: true}))
 			idx.Refresh()
 			idx.Settle()
@@ -429,8 +460,26 @@ func TestArchivePhase2RoundTripWithHistoryAndExpiry(t *testing.T) {
 			newLayout.setArchivedProvider(catalogArchivedProvider(newMeta))
 			newIdx := NewIndex(IndexOptions{Dir: dir, Source: newFakeSource(), Log: io.Discard, SessionIndex: newMeta})
 			t.Cleanup(newIdx.Close)
-			newRT := &t2Runtime{}
-			newD := &Daemon{dir: dir, meta: newMeta, index: newIdx, layout: newLayout, log: io.Discard, archiveRuntime: newRT, registryRetention: RegistryRetention}
+			newRT := &t2Runtime{
+				createdAt:    seedTime.Add(-48 * time.Hour),
+				lastActiveAt: seedTime.Add(-48 * time.Hour),
+				endedAt:      seedTime.Add(-time.Hour),
+			}
+			newD := &Daemon{
+				dir: dir, meta: newMeta, index: newIdx, layout: newLayout, log: io.Discard,
+				archiveRuntime: newRT, support: sessionGCSupport{}, registryRetention: RegistryRetention,
+				harnesses: HarnessTraitSet{"claude": {}, "codex": {}},
+			}
+			newD.childGC.absent = func(_ context.Context, ids []string) map[string]bool {
+				out := make(map[string]bool, len(ids))
+				for _, id := range ids {
+					out[id] = true
+				}
+				return out
+			}
+			newD.childGC.probe = func(id string) func() bool {
+				return wsinbox.ProbeHeldEmpty(wsinbox.Dir(SessionDir(dir, id)))
+			}
 			newA := newSessionArchive(newD)
 			newD.archive = newA
 			newA.now = func() time.Time { return now }

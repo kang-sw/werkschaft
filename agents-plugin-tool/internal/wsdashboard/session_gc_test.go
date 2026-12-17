@@ -26,6 +26,7 @@ func (r sessionGCRuntime) AdoptArchived(string) error                           
 type sessionGCSupport struct{ ids []string }
 
 func (s sessionGCSupport) ServeHTTP(http.ResponseWriter, *http.Request) {}
+func (s sessionGCSupport) ArchiveSupportIDs() []string                  { return append([]string(nil), s.ids...) }
 func (s sessionGCSupport) ArchiveSupportMembership(ids []string) (map[string]bool, bool) {
 	out := make(map[string]bool)
 	for _, id := range ids {
@@ -58,13 +59,15 @@ func newSessionGCFixture(t *testing.T) *sessionGCFixture {
 	now := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
 	old := now.Add(-365 * 24 * time.Hour)
 	rt := sessionGCRuntime{}
-	d := &Daemon{support: sessionGCSupport{}, dir: dir, meta: meta, index: idx, initialRefreshDone: done, harnesses: HarnessTraitSet{"claude": {}, "codex": {}}}
-	d.archive = &sessionArchive{rt: rt, meta: meta, idx: idx, dir: dir}
-	d.archive.reconciled.Store(true)
+	d := &Daemon{support: sessionGCSupport{}, dir: dir, meta: meta, index: idx, initialRefreshDone: done, archiveRuntime: rt, harnesses: HarnessTraitSet{"claude": {}, "codex": {}}}
+	a := newSessionArchive(d)
+	a.now = func() time.Time { return now }
+	d.archive = a
+	a.reconciled.Store(true)
 	shadowOK(t, meta.PutArchiveMigration(context.Background(), wsmeta.ArchiveMigration{Complete: true, Classified: true, Phase: "done"}))
 	return &sessionGCFixture{d: d, now: now, old: old, runtime: rt,
 		candidate: SessionGCCandidate{ReplyID: "gcsession01", Harness: "codex", Missing: true},
-		row:       wsmeta.CatalogRow{ReplyID: "gcsession01", Location: wsmeta.ArchiveHot, ExpiryClass: "ended_cli", ExpiryBasisAt: old.UnixMilli()}}
+		row:       wsmeta.CatalogRow{ReplyID: "gcsession01", Location: wsmeta.ArchiveHot, BucketDate: "20261210", ExpiryClass: "ended_cli", ExpiryBasisAt: old.UnixMilli()}}
 }
 func (f *sessionGCFixture) putRow(t *testing.T) {
 	t.Helper()
