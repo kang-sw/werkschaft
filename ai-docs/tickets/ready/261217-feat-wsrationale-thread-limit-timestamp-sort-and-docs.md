@@ -112,6 +112,14 @@ Verification boundary:
 - Verify ordering and pagination interaction with Phase 1 timestamp/cursor behavior, including interleaved A1/B1/A2 records under both limit and byte cuts.
 - Add projected site/pickaxe cases where touched-ticket resolution changes primary ownership and where one thread spans more than 100 distinct hashes; assert bounded Git batches. Refresh the single-thread scan-cap fixture in `parity_test.go:316-365`, which currently assumes a record limit truncates cached and uncached results.
 
+### Result (b70b059e8b78) - 2026-12-17
+
+The page stops before the first extra canonical thread and the cursor follows the retained record order. Projected scans resolve surviving multi-stem commits before counting. A 151-hash fixture used two lookups (100 and 51) and verified error and cancellation propagation. A single-thread scan now compares all 20,010 cached records with the 20,000-record Git prefix. No cache schema or query changes were needed.
+
+Full omissions are counted separately for the thread limit and byte budget. The formatter uses first and last ranks to identify partial trims, including the different text and JSON fallback cases. Compact output keeps the three-quote cap and 4096-byte ceiling.
+
+`go test -count=1 -race -v ./internal/wsrationale` passed 97 top-level tests. Focused `TestRationaleQuery*`, `TestDoRationale*` and `TestCachedScanHasNoScanCap` passed 17 tests, including interleaved direct and inner pagination, compact framing and full-detail exact-fit and over-budget behavior. Zero skips and zero warnings. `go vet ./internal/wsrationale`, formatting and diff checks passed. Combined review and remaining integration checks follow in Phase 3.
+
 ### Phase 3: Tool schema/doc regeneration, wsflow prompt alignment, and full verification
 
 Implement the `(5698)` choice: update `agents-plugin-tool/internal/mcp/toolsot/05_git_worktree.d.ts` to document thread-aware limit semantics, same-day timestamp sort, and broad-path narrowing guidance; keep `limit`/`order` clear in ws/doc and wire description within the wire-diet budget; regenerate `agents-plugin-tool/internal/mcp/tools_generated.go` via `go generate ./internal/mcp`. Align `agents-plugin-wsflow/rsrc/ticket-fact-populator/ticket-fact-populator.md` and `agents-plugin-wsflow/rsrc/explore/explore.md` following the wsflow mirroring and shipped-surface rules. Per (5703), keep shipped query guidance valid on older record-limit daemons (modest limits, narrow paths, inspect continuation) and preserve `agents-plugin-wsflow/runtime.json` ranges; exact thread-count/timestamp semantics belong in the current daemon schema/docs.
