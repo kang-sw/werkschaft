@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: c7af0612d78f2faa
 sage-review-completeness-reviewed: c7af0612d78f2faa
+completed: 2026-12-17
 ---
 
 # Normalize AGY Hashed-Alias ws MCP Tool Names Across Dashboard Surfaces and Backend Matcher
@@ -89,3 +90,25 @@ Note: `isDoName` (`agents-plugin-tool/internal/wsdashboard/assets/dashboard-audi
 - Template/render regression coverage for an aliased tool row: assert the HTML `title` contains the complete raw `mcp_ws_e9b3c778_do` name while visible tool text uses its normalized `ShortName`.
 - Go unit tests in `internal/wsagent` covering `agyMCPToolNameMatches` and `acp_mapper_turn` tracker-write detection for literal `mcp_ws_tracker_update`, aliased `mcp_ws_e9b3c778_tracker_update`, and negative 7-hex / 9-hex / uppercase-hex / wrong-server inputs.
 - Frontend verification (`node frontend/build.mjs`, `npm run --prefix frontend verify`, `scripts/generate-package-assets.py`, `go test ./internal/frontendcontract ./internal/wsdashboard ./internal/wsagent` in the remote build environment) covering `classifyTool` and `pairedToolKind` with literal, aliased, and negative cases.
+
+### Result (2e186a3f77) - 2026-12-17
+
+Landed all five normalization sites: shared `agyMCPToolSuffix`/`agyLowerHex8` validation in `page_format.go` for `toolName`, `callSumi`, and `toolFamilyCategory`; optional exact 8-lowercase-hex alias handling before case folding in `pairedToolKind` and `classifyTool`; and alias-aware `agyMCPToolNameMatches` preserving sanitized and legacy dotted matching. Raw `Name` remains in persisted rows and HTML `title`; `ShortName` uses `toolName()`. Added Go/JS/TS positive, negative, legacy-dotted, mapper-transition, and template-title coverage. Rebuilt git-ignored frontend generated assets and package assets.
+
+Verification:
+- `node frontend/build.mjs && python3 agents-plugin-tool/scripts/generate-package-assets.py`: pass.
+- `npm run --prefix frontend verify` (typecheck, unit, node suites, `TestFrontendSourceContract`, `TestJSTestwaitRatchet`): pass.
+- `go test -count=1 -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$' ./internal/wstestutil`: pass.
+- `go test -race -count=1 -run 'TestToolNameAndShortID|TestFlatDoRowsAndSumi|TestToolFamilyCategoryAGYAliases|TestAuditToolRowKeepsRawAliasedNameInTitle|TestTreeRowsAreDense' ./internal/wsdashboard`: pass.
+- `go test -race -count=1 -run 'Agy|Dialect|Tracker' ./internal/wsagent`: pass.
+- `go vet ./internal/wsdashboard ./internal/wsagent`: pass.
+- Pre-existing baseline failures observed outside this diff: full-package `go test -race ./internal/wsdashboard/...` timed out in `TestExtChatAPIDrawersAndRuntimeMetadata`, and `TestBoardJSONGoldenParity` reports a stale golden at base HEAD (reproduced on archived clean HEAD).
+
+Decisions:
+- Alias validation happens on the original spelling before case folding; malformed segments survive literal prefix removal and never match aliased behavior.
+- Full review scope completed over `e33dc61e87f2536589c284fdd9b0815fe9c28fcd..2e186a3f77e6289cf88a20238618b65838927baf` (correctness, fit, test, performance partitions): all clean, no findings.
+
+
+## Resolution (2026-12-17)
+
+Normalized AGY hashed ws MCP tool names across all five surfaces; full review clean.
