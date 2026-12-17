@@ -15,6 +15,7 @@ const animSrc = readAssetSource('wsdashboard', 'dashboard-animation.js');
 const hudSrc = readAssetSource('wsdashboard', 'dashboard-hud.js');
 const popSrc = readAssetSource('wsdashboard', 'dashboard-harness-popover.js');
 const leadsSrc = readAssetSource('wsdashboard', 'dashboard-leads.js');
+const compactSrc = readAssetSource('wsdashboard', 'dashboard-compact-composer.js');
 const composerAt = leadsSrc.indexOf('  var composerTrigger');
 const composerSrc = leadsSrc.slice(composerAt, leadsSrc.indexOf('  if (typeof onSessionReset', composerAt));
 assert.ok(composerAt >= 0 && composerSrc.includes('function composerSync('), 'composer slice markers');
@@ -441,8 +442,7 @@ test('leadSwapped head callback updates composer emblem from rendered head carri
   assert.deepEqual(carrier(emblem), plain('claude'));
 });
 
-test('compact composer emblem handles partial (text-only, color-only) transitions and native harness clears', () => {
-  const compactSrc = readAssetSource('wsdashboard', 'dashboard-compact-composer.js');
+function createCompactComposer(withBadge = true) {
   const root = makeEl('html');
   const doc = makeFakeDoc(root);
   const patchEl = el => {
@@ -460,16 +460,20 @@ test('compact composer emblem handles partial (text-only, color-only) transition
     console, Object, Array, Map, Set, Number, String, JSON, Date, Math,
     SVGNS: 'http://www.w3.org/2000/svg',
     wsT,
-    window: { WsBundleBadge, addEventListener() {} },
-    WsBundleBadge,
+    window: withBadge ? { WsBundleBadge, addEventListener() {} } : { addEventListener() {} },
     requestAnimationFrame: fn => { fn(); return 1; },
     cancelAnimationFrame: () => {},
     setTimeout: fn => { fn(); return 1; },
     clearTimeout: () => {},
   };
+  if (withBadge) ctx.WsBundleBadge = WsBundleBadge;
   vm.createContext(ctx);
   vm.runInContext(compactSrc, ctx);
-  const comp = ctx.window.WsCompactComposer.create(doc, {});
+  return ctx.window.WsCompactComposer.create(doc, {});
+}
+
+test('compact composer emblem handles partial (text-only, color-only) transitions and native harness clears', () => {
+  const comp = createCompactComposer(true);
   const emb = comp.emblem;
   assert.ok(emb, 'compact composer emblem exists');
 
@@ -522,38 +526,7 @@ test('compact composer emblem handles partial (text-only, color-only) transition
 });
 
 test('compact composer formats pi-rpc as Pi in title and aria-label while keeping data-h canonical and falling back without WsBundleBadge', () => {
-  const compactSrc = readAssetSource('wsdashboard', 'dashboard-compact-composer.js');
-  function createComposer(withBadge) {
-    const root = makeEl('html');
-    const doc = makeFakeDoc(root);
-    const patchEl = el => {
-      if (el && !el.append) {
-        el.append = function (...args) {
-          args.forEach(a => this.appendChild(typeof a === 'string' ? doc.createTextNode(a) : a));
-        };
-      }
-      return el;
-    };
-    const origCreate = doc.createElement, origCreateNS = doc.createElementNS;
-    doc.createElement = tag => patchEl(origCreate(tag));
-    doc.createElementNS = (ns, tag) => patchEl(origCreateNS(ns, tag));
-    const ctx = {
-      console, Object, Array, Map, Set, Number, String, JSON, Date, Math,
-      SVGNS: 'http://www.w3.org/2000/svg',
-      wsT,
-      window: withBadge ? { WsBundleBadge, addEventListener() {} } : { addEventListener() {} },
-      requestAnimationFrame: fn => { fn(); return 1; },
-      cancelAnimationFrame: () => {},
-      setTimeout: fn => { fn(); return 1; },
-      clearTimeout: () => {},
-    };
-    if (withBadge) ctx.WsBundleBadge = WsBundleBadge;
-    vm.createContext(ctx);
-    vm.runInContext(compactSrc, ctx);
-    return ctx.window.WsCompactComposer.create(doc, {});
-  }
-
-  const withMod = createComposer(true);
+  const withMod = createCompactComposer(true);
   const hb = withMod.emblem.parentNode;
   withMod.setSelection({ harness: 'pi-rpc', model: 'pi-m', effort: 'high' });
   assert.equal(withMod.emblem.dataset.h, 'pi-rpc');
@@ -568,7 +541,7 @@ test('compact composer formats pi-rpc as Pi in title and aria-label while keepin
   assert.equal(hb.title, 'Harness: Pi');
   assert.equal(hb.getAttribute('aria-label'), 'Harness: Pi');
 
-  const noMod = createComposer(false);
+  const noMod = createCompactComposer(false);
   const noModHb = noMod.emblem.parentNode;
   noMod.setSelection({ harness: 'pi-rpc', model: 'pi-m', effort: 'high' });
   assert.equal(noMod.emblem.dataset.h, 'pi-rpc');

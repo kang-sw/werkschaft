@@ -2725,3 +2725,109 @@ test('project bare options and read-only concrete pin inspector display Pi and p
     xlarge: 'pi-rpc.xlarge'
   });
 });
+
+test('project bare targets retain mixed legacy pi.* pointers with localized annotation while offering only active pi-rpc.* choices and saving cleanly', async () => {
+  for (const [loc, table] of [['en', enTable], ['ko', koTable]]) {
+    const keepLabel = table['js.settings.tier_routing.bare.keep'].replace('{0}', 'pi');
+    const retiredPrefix = table['js.settings.tier_routing.retired_pi'];
+    for (const [rowSize, legacyPtr] of [
+      ['small', 'pi.*'],
+      ['small', 'pi.small'],
+      ['medium', 'pi.medium'],
+      ['large', 'pi.large'],
+      ['xlarge', 'pi.xlarge']
+    ]) {
+      const activeRow = rowSize === 'medium' ? 'small' : 'medium';
+      const f = await mountEditor({
+        scope: 'project',
+        table,
+        storedProject: {
+          bare: { [rowSize]: legacyPtr, [activeRow]: 'pi-rpc.large' }
+        }
+      });
+      const sel = f.card.querySelector(`[data-bare="${rowSize}"] .bsel`);
+      assert.equal(sel.value, legacyPtr, `${loc}/${rowSize}: preserves exact legacy value`);
+      const legacyOpt = sel.options.find(o => o.value === legacyPtr);
+      assert.ok(legacyOpt, `${loc}/${rowSize}: visible fallback option exists`);
+      assert.equal(legacyOpt.textContent, `${retiredPrefix} (${legacyPtr})`, `${loc}/${rowSize}: localized retired annotation`);
+
+      const piGroup = sel.querySelectorAll('optgroup').find(g => g.label === 'Pi');
+      assert.ok(piGroup, `${loc}/${rowSize}: Pi optgroup exists`);
+      const keepOpt = sel.options.find(o => o.value === 'pi-rpc.*');
+      assert.equal(keepOpt.textContent, keepLabel);
+      assert.notEqual(keepOpt.textContent, legacyOpt.textContent);
+      for (const s of SIZES) {
+        const activeOpt = sel.options.find(o => o.value === 'pi-rpc.' + s);
+        assert.equal(activeOpt.textContent, 'pi.' + s);
+        assert.notEqual(activeOpt.textContent, legacyOpt.textContent);
+      }
+      assert.deepEqual(
+        sel.options.filter(o => o.value === 'pi.*' || SIZES.some(s => o.value === 'pi.' + s)).map(o => o.value),
+        [legacyPtr],
+        `${loc}/${rowSize}: only the stored legacy value is present`
+      );
+
+      const activeSel = f.card.querySelector(`[data-bare="${activeRow}"] .bsel`);
+      assert.equal(activeSel.value, 'pi-rpc.large');
+      for (const otherSize of SIZES.filter(s => s !== rowSize)) {
+        const otherSel = f.card.querySelector(`[data-bare="${otherSize}"] .bsel`);
+        assert.equal(
+          otherSel.options.some(o => o.value === 'pi.*' || o.value === 'pi' || SIZES.some(s => o.value === 'pi.' + s)),
+          false,
+          `${loc}/${otherSize}: no legacy pi choice exposed`
+        );
+      }
+    }
+  }
+
+  // Mixed legacy + active project bare and route node case: unrelated save keeps legacy pointers intact.
+  const mixedProject = {
+    nodes: { review: { '*': 'pi.small' }, explore: { '*': 'pi-rpc.*' } },
+    bare: { small: 'pi.*', medium: 'pi.medium', large: 'pi-rpc.large' }
+  };
+  const f1 = await mountEditor({
+    scope: 'project',
+    storedGlobal: { nodes: { review: { '*': 'pi.small' } } },
+    storedProject: plain(mixedProject)
+  });
+  assert.equal(f1.card.querySelector('[data-id="h:pi"] [data-tier-retired="pi"]').textContent, enTable['js.settings.tier_routing.retired_pi']);
+  assert.equal(f1.card.querySelector('[data-id="h:pi-rpc"] .tn').textContent, 'Pi');
+  selectNode(f1.card, 'review');
+  const revTarget = control(f1.card, '*:target');
+  assert.equal(revTarget.value, 'harness:pi');
+  assert.equal(control(f1.card, '*:size').value, 'small');
+  assert.equal(revTarget.options.find(o => o.value === 'harness:pi').textContent, 'pi (retired → werk)');
+  selectNode(f1.card, 'explore');
+  const expTarget = control(f1.card, '*:target');
+  assert.equal(expTarget.value, 'harness:pi-rpc');
+  assert.equal(expTarget.options.some(o => o.value === 'harness:pi'), false);
+
+  selectNode(f1.card, 'implement');
+  change(control(f1.card, '*:target'), 'harness:codex');
+  await tick();
+  const req1 = await saveRouting(f1);
+  assert.deepEqual(req1.value.bare, { small: 'pi.*', medium: 'pi.medium', large: 'pi-rpc.large' });
+  assert.equal(req1.value.nodes.review['*'], 'pi.small');
+  assert.equal(req1.value.nodes.explore['*'], 'pi-rpc.*');
+  assert.equal(req1.value.nodes.implement['*'], 'codex.*');
+  assert.equal(f1.card.querySelector('[data-bare="small"] .bsel').value, 'pi.*');
+  assert.equal(f1.card.querySelector('[data-bare="medium"] .bsel').value, 'pi.medium');
+
+  // Fresh active Pi bare selection writes canonical pi-rpc.small without altering existing legacy pointers.
+  const f2 = await mountEditor({
+    scope: 'project',
+    storedProject: plain(mixedProject)
+  });
+  const xlargeSel = f2.card.querySelector('[data-bare="xlarge"] .bsel');
+  assert.equal(xlargeSel.options.find(o => o.value === 'pi-rpc.small').textContent, 'pi.small');
+  change(xlargeSel, 'pi-rpc.small');
+  await tick();
+  const req2 = await saveRouting(f2);
+  assert.deepEqual(req2.value.bare, {
+    small: 'pi.*',
+    medium: 'pi.medium',
+    large: 'pi-rpc.large',
+    xlarge: 'pi-rpc.small'
+  });
+  assert.equal(req2.value.nodes.review['*'], 'pi.small');
+});
