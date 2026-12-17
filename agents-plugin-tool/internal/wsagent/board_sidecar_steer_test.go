@@ -32,7 +32,14 @@ func newBoardSteerLead(t *testing.T, transport string) (*conv, *queuedMailProc) 
 	if transport == "confirmed" {
 		c.proc = &boardConfirmedProc{p}
 	}
-	c.r.opts.WhiteboardRevision = lead.r.opts.WhiteboardRevision
+	registerBoardSteerLead(t, c, lead.r.opts.WhiteboardRevision, false)
+	return c, p
+}
+
+func registerBoardSteerLead(t *testing.T, c *conv, revision func(string, string) uint64, replaying bool) {
+	t.Helper()
+	c.r.opts.WhiteboardRevision = revision
+	c.replaying = replaying
 	c.r.mu.Lock()
 	c.r.convs[c.id] = c
 	c.r.mu.Unlock()
@@ -41,13 +48,13 @@ func newBoardSteerLead(t *testing.T, transport string) (*conv, *queuedMailProc) 
 		delete(c.r.convs, c.id)
 		c.r.mu.Unlock()
 	})
-	return c, p
 }
 
 func queueBoardSteer(t *testing.T, c *conv, text string) string {
 	t.Helper()
 	name, _, err := wsinbox.Send(c.inbox, wsinbox.Entry{
 		Parts: []string{text}, User: true, Steer: true, WhiteboardFirst: true,
+		SentAt: 1700000000000,
 	}, c.r.opts.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -257,11 +264,7 @@ func TestBoardSidecarSteerTaggedReplay(t *testing.T) {
 			tag := codexSteerID(codexshard.PreMaskID(p.attempts[0].Text))
 			saved := queuedMailSnapshot(t, c)
 			fresh, _ := restoreQueuedMailWorker(t, ProcessExternal, saved)
-			fresh.r.opts.WhiteboardRevision = c.r.opts.WhiteboardRevision
-			fresh.r.mu.Lock()
-			fresh.r.convs[fresh.id] = fresh
-			fresh.r.mu.Unlock()
-			fresh.replaying = true
+			registerBoardSteerLead(t, fresh, c.r.opts.WhiteboardRevision, true)
 			var receiptWrites int
 			observeQueuedMailWrites(fresh, func(next Record) error {
 				if len(next.Steered) == 0 {

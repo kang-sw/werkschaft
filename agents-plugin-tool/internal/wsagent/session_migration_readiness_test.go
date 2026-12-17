@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type fakeMailReceipt struct {
@@ -602,13 +603,22 @@ func TestSessionMigrationReadinessEligibilityCodes(t *testing.T) {
 
 	foreignLead := h.lead(BackendClaude, LeadOptions{Label: "Foreign"})
 	fc := h.runner.resident(foreignLead.ID)
-	fc.foreignRow.Store(true)
-	got, err = h.runner.SessionMigrationReadiness(context.Background(), foreignLead.ID)
-	if err != nil {
-		t.Fatalf("foreign readiness err = %v", err)
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	var foreignGot wsdashboard.SessionMigrationReadiness
+	var foreignErr error
+	if !fc.do(func() {
+		fc.foreignRow.Store(true)
+		defer fc.foreignRow.Store(false)
+		foreignGot, foreignErr = h.runner.SessionMigrationReadiness(ctx, foreignLead.ID)
+	}) {
+		t.Fatal("foreign readiness: conversation loop ended before callback ran")
 	}
-	if got.Eligible || got.Ineligible != wsdashboard.MigrationNotHosted {
-		t.Fatalf("foreign readiness = %+v, want ineligible=%s", got, wsdashboard.MigrationNotHosted)
+	if foreignErr != nil {
+		t.Fatalf("foreign readiness err = %v", foreignErr)
+	}
+	if foreignGot.Eligible || foreignGot.Ineligible != wsdashboard.MigrationNotHosted {
+		t.Fatalf("foreign readiness = %+v, want ineligible=%s", foreignGot, wsdashboard.MigrationNotHosted)
 	}
 }
 
