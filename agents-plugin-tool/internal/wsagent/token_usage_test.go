@@ -296,6 +296,62 @@ func TestTokenUsageSessionIdentity(t *testing.T) {
 	}
 }
 
+func TestTokenUsageRegistrationControlsSourceEventPolicy(t *testing.T) {
+	t.Parallel()
+	fixed := time.Date(2026, 12, 17, 0, 0, 0, 0, time.UTC)
+	var got []TokenUsageDelta
+	r := NewRunner(Options{
+		Now: func() time.Time { return fixed },
+		Backends: map[string]BackendRegistration{
+			"source-key":    {Lifecycle: LifecyclePolicy{SourceEventTokenUsage: true}},
+			"aggregate-key": {},
+		},
+		OnTokenUsage: func(d TokenUsageDelta) { got = append(got, d) },
+	})
+	c := &conv{r: r, rec: Record{ReplyID: "child", HolderID: "holder", Backend: "source-key", Model: "model"}}
+	c.emitTokenUsages(12, []TokenUsageDelta{
+		{Harness: "source-key", Model: "m", Input: 1},
+		{Harness: "aggregate-key", Model: "m", Input: 1, SourceEventTokenUsage: true},
+	})
+	c.emitTokenUsages(0, []TokenUsageDelta{
+		{Harness: "source-key", Model: "m", Input: 1},
+		{Harness: "aggregate-key", Model: "m", Input: 1, SourceEventTokenUsage: true},
+		{Harness: "source-key", Model: "m", Input: 1, EventID: "sha256:already", SourceEventTokenUsage: false},
+	})
+	c.emitTokenUsages(0, []TokenUsageDelta{
+		{Model: "m", Input: 1},
+		{Harness: BackendPiRPC, Model: "m", Input: 1},
+		{Harness: "unregistered-key", Model: "m", Input: 1, SourceEventTokenUsage: true},
+	})
+	if len(got) != 8 {
+		t.Fatalf("emitted %d deltas, want 8: %+v", len(got), got)
+	}
+	if !got[0].SourceEventTokenUsage || got[0].EventID != "child:holder:12:0" {
+		t.Fatalf("registered source event seq12 = %+v", got[0])
+	}
+	if got[1].SourceEventTokenUsage || got[1].EventID != "child:holder:12:1" {
+		t.Fatalf("aggregate registration overwritten by mapper bit = %+v", got[1])
+	}
+	if !got[2].SourceEventTokenUsage || got[2].EventID != "" {
+		t.Fatalf("registered source event seq0 = %+v", got[2])
+	}
+	if got[3].SourceEventTokenUsage || !strings.HasPrefix(got[3].EventID, "child:d:") {
+		t.Fatalf("aggregate registration seq0 = %+v", got[3])
+	}
+	if !got[4].SourceEventTokenUsage || got[4].EventID != "sha256:already" {
+		t.Fatalf("registered source event explicit id = %+v", got[4])
+	}
+	if !got[5].SourceEventTokenUsage || got[5].Harness != "source-key" || got[5].EventID != "" {
+		t.Fatalf("backend fallback source event = %+v", got[5])
+	}
+	if !got[6].SourceEventTokenUsage || got[6].EventID != "" {
+		t.Fatalf("builtin source registration = %+v", got[6])
+	}
+	if got[7].SourceEventTokenUsage || !strings.HasPrefix(got[7].EventID, "child:d:") {
+		t.Fatalf("unregistered aggregate delivery = %+v", got[7])
+	}
+}
+
 func TestTokenUsageIdentityNormalization(t *testing.T) {
 	d, ok := normalizeTokenUsageDelta(TokenUsageDelta{Input: 1, EventID: " e ", ReplyID: " r ", RootReplyID: " root ", AgentID: " a ", ParentID: " p "})
 	if !ok || d.EventID != "e" || d.ReplyID != "r" || d.RootReplyID != "root" || d.AgentID != "a" || d.ParentID != "p" {

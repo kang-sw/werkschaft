@@ -111,7 +111,7 @@ func TestPiRPCUsageMessageAndCompactionThroughRunner(t *testing.T) {
 	}
 	rm := msgRan[0]
 	if rm.ReplyID != "child" || rm.AgentID != "child" || rm.ParentID != "root" || rm.RootReplyID != "root" || rm.ProjectRoot != "/session/root" ||
-		rm.Harness != BackendPiRPC || rm.AccountKey != "slot-work" || rm.Model != msg.Model || rm.Provider != msg.Provider ||
+		rm.Harness != BackendPiRPC || !rm.SourceEventTokenUsage || rm.AccountKey != "slot-work" || rm.Model != msg.Model || rm.Provider != msg.Provider ||
 		rm.EventKind != msg.EventKind || rm.EventID != msg.EventID || !rm.At.Equal(msg.At) ||
 		rm.Input != msg.Input || rm.Output != msg.Output || rm.CacheRead != msg.CacheRead || rm.CacheWrite != msg.CacheWrite {
 		t.Fatalf("runner message delta = %+v, want source %+v", rm, msg)
@@ -125,7 +125,7 @@ func TestPiRPCUsageMessageAndCompactionThroughRunner(t *testing.T) {
 	}
 	rc := compRan[0]
 	if rc.ReplyID != "child" || rc.AgentID != "child" || rc.ParentID != "root" || rc.RootReplyID != "root" || rc.ProjectRoot != "/session/root" ||
-		rc.Harness != BackendPiRPC || rc.AccountKey != "slot-work" || rc.Model != comp.Model || rc.Provider != comp.Provider ||
+		rc.Harness != BackendPiRPC || !rc.SourceEventTokenUsage || rc.AccountKey != "slot-work" || rc.Model != comp.Model || rc.Provider != comp.Provider ||
 		rc.EventKind != comp.EventKind || rc.EventID != comp.EventID || !rc.At.Equal(comp.At) ||
 		rc.Input != comp.Input || rc.Output != comp.Output || rc.CacheRead != comp.CacheRead || rc.CacheWrite != comp.CacheWrite {
 		t.Fatalf("runner compaction delta = %+v, want source %+v", rc, comp)
@@ -528,6 +528,9 @@ func TestPiRPCUsageTimestampReplayRetriesAndHolderFallback(t *testing.T) {
 		}
 		if got[2].EventID != "sha256:already" {
 			t.Fatalf("Pi source id replaced by holder fallback: %q", got[2].EventID)
+		}
+		if !got[0].SourceEventTokenUsage || !got[1].SourceEventTokenUsage || !got[2].SourceEventTokenUsage || got[3].SourceEventTokenUsage {
+			t.Fatalf("resolved source-event bits = %v/%v/%v/%v", got[0].SourceEventTokenUsage, got[1].SourceEventTokenUsage, got[2].SourceEventTokenUsage, got[3].SourceEventTokenUsage)
 		}
 		if !strings.HasPrefix(got[3].EventID, "child:d:1234:") {
 			t.Fatalf("generic non-Pi delivery id = %q", got[3].EventID)

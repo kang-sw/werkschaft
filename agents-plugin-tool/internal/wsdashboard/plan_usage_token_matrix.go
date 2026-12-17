@@ -46,24 +46,25 @@ var tokenMatrixCanonicalHarnesses = []string{
 // delta from a wsagent backend into the dashboard's RAM cache and debounced
 // wsmeta WAL store. Input is raw non-cached input tokens.
 type HarnessTokenUsageDelta struct {
-	Provider    string
-	EventKind   string
-	Cost        wsmeta.ReportedCost
-	ProjectRoot string
-	AtMs        int64
-	Harness     string
-	AccountKey  string
-	Model       string
-	Input       int64
-	Output      int64
-	CacheRead   int64
-	CacheWrite  int64
-	Turns       int64
-	EventID     string
-	ReplyID     string
-	RootReplyID string
-	AgentID     string
-	ParentID    string
+	Provider              string
+	EventKind             string
+	Cost                  wsmeta.ReportedCost
+	ProjectRoot           string
+	AtMs                  int64
+	Harness               string
+	AccountKey            string
+	Model                 string
+	Input                 int64
+	Output                int64
+	CacheRead             int64
+	CacheWrite            int64
+	Turns                 int64
+	SourceEventTokenUsage bool
+	EventID               string
+	ReplyID               string
+	RootReplyID           string
+	AgentID               string
+	ParentID              string
 }
 
 type tokenMatrixTotals struct {
@@ -284,7 +285,7 @@ func (s *planUsageStore) recordTokenUsage(d HarnessTokenUsageDelta) {
 		return
 	}
 	d.ProjectRoot = normalizeUsageProjectRoot(d.ProjectRoot)
-	if normalizeTokenMatrixHarness(d.Harness) == tokenMatrixCanonicalHarnesses[columnPi] {
+	if d.SourceEventTokenUsage {
 		s.recordPiTokenUsage(d)
 		return
 	}

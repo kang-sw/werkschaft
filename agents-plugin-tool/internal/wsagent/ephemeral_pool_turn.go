@@ -27,7 +27,7 @@ func (p *EphemeralPool) finishTurn(callID string, slot *ephemeralSlot, modelUsag
 	}
 	// Source-event usage was already delivered at event granularity; never
 	// add a second per-model aggregate for the same call.
-	if BuiltinLifecycle(slot.key.harness).SourceEventTokenUsage {
+	if slot.lifecycle.SourceEventTokenUsage {
 		return
 	}
 	at := p.now()
@@ -45,9 +45,10 @@ func (p *EphemeralPool) finishTurn(callID string, slot *ephemeralSlot, modelUsag
 	}
 }
 
-// emitEphemeralPiTokenUsage delivers one Pi event's usage through the pool's
-// callback. It builds identity only from slot metadata so mapper reply/session
-// and project identity cannot leak out of an isolated ephemeral call.
+// emitEphemeralPiTokenUsage delivers one source event's usage through the
+// pool's callback. It builds identity only from slot metadata so mapper
+// reply/session and project identity cannot leak out of an isolated ephemeral
+// call.
 func (p *EphemeralPool) emitEphemeralPiTokenUsage(slot *ephemeralSlot, d TokenUsageDelta) {
 	if p.onTokenUsage == nil {
 		return
@@ -57,6 +58,7 @@ func (p *EphemeralPool) emitEphemeralPiTokenUsage(slot *ephemeralSlot, d TokenUs
 	d.RootReplyID = ""
 	d.AgentID = ""
 	d.ParentID = ""
+	d.SourceEventTokenUsage = true
 	d.Harness = slot.key.harness
 	d.AccountKey = storedAccountSlotID(slot.key.accountSlotID)
 	if strings.TrimSpace(d.Model) == "" {
@@ -100,8 +102,7 @@ func (p *EphemeralPool) runTurn(ctx context.Context, slot *ephemeralSlot, req Ep
 		}
 	}()
 	proc := slot.proc
-	_, piProcess := proc.(*pirpcProcess)
-	sourceEventUsage := piProcess || BuiltinLifecycle(slot.key.harness).SourceEventTokenUsage
+	sourceEventUsage := slot.lifecycle.SourceEventTokenUsage
 	var events <-chan Event
 	if twoPhase {
 		// Activity may precede the transport's return. Single-phase calls

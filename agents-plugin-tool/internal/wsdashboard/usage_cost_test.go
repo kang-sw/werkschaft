@@ -80,7 +80,7 @@ func TestUsageCostProjectionMixedSourcesPartialCatalogAndJSON(t *testing.T) {
 		return HarnessTokenUsageDelta{
 			Provider: "openrouter", EventKind: "message", ProjectRoot: "/proj/root",
 			AtMs: at, Harness: "pi-rpc", AccountKey: "default", Model: model,
-			Input: in, Output: out, CacheRead: cr, CacheWrite: cw, Turns: 1,
+			Input: in, Output: out, CacheRead: cr, CacheWrite: cw, Turns: 1, SourceEventTokenUsage: true,
 			EventID: event, ReplyID: "root", RootReplyID: "root", AgentID: "root",
 		}
 	}

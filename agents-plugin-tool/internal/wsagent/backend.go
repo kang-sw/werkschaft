@@ -707,6 +707,11 @@ type TokenUsageDelta struct {
 	CacheRead   int64
 	CacheWrite  int64
 
+	// SourceEventTokenUsage is the resolved registration policy for this
+	// delivery. The runner and ephemeral pool overwrite it from registration
+	// before forwarding; a mapper never decides the dashboard admission path.
+	SourceEventTokenUsage bool
+
 	// Session identity, filled by the runner at live emission (conv.emitTokenUsages);
 	// empty for deltas that never pass through a runner conversation.
 	// EventID is the replay-stable source identity. Pi hashes its event kind,

@@ -53,7 +53,7 @@ func usageCostPiDelta(event, reply, kind string, at, in, out int64, usd float64,
 	d := HarnessTokenUsageDelta{
 		Provider: "openrouter", EventKind: kind, ProjectRoot: "/proj/p",
 		AtMs: at, Harness: "pi-rpc", AccountKey: "acct", Model: "openrouter/model",
-		Input: in, Output: out, Turns: 1, EventID: event, ReplyID: reply,
+		Input: in, Output: out, Turns: 1, SourceEventTokenUsage: true, EventID: event, ReplyID: reply,
 		Cost: wsmeta.ReportedCost{Total: usageCostF(usd), TotalFromProvider: usageCostB(provider)},
 	}
 	if reply != "" {
@@ -651,6 +651,151 @@ func TestUsageCostIngestLateExpiredPruningRestartAndReplay(t *testing.T) {
 	s3.recordTokenUsage(recent)
 	s3.recordTokenUsage(late)
 	assertUsageCostTotals(t, "post-prune restart replay", s3.tokenMatrixView(nil, newNow).Harnesses["pi-rpc"].Totals35d, wantFresh)
+}
+
+func TestUsageCostIngestSourceBitNonPiAndAliases(t *testing.T) {
+	s, meta, clock := usageCostStoreFixture(t, wsmeta.Options{})
+	ctx := context.Background()
+	now, at := clock.Load(), clock.Load()-1000
+
+	nonPi := usageCostPiDelta("evt-custom", "custom-reply", "message", at, 100, 20, 0.5, true)
+	nonPi.Harness, nonPi.Model = "custom-source", "custom/model"
+	s.recordTokenUsage(nonPi)
+	s.recordTokenUsage(nonPi)
+	wantNonPi := tokenMatrixTotals{
+		CostSources: usageCostSources{ProviderActual: usageCostSource{USD: 0.5, Tokens: 120, Events: 1}},
+		PricedUSD:   0.5, PricedTokens: 120, Input: 100, Output: 20, Turns: 1,
+	}
+	assertUsageCostTotals(t, "non-pi pending", s.tokenMatrixView(nil, now).Harnesses["custom-source"].Totals35d, wantNonPi)
+
+	aliasPi := usageCostPiDelta("evt-alias-pi", "alias-root", "message", at, 10, 5, 0.25, true)
+	aliasPi.Harness = " pi "
+	aliasPirpc := usageCostPiDelta("evt-alias-pirpc", "alias-root", "compaction", at, 7, 3, 0.10, false)
+	aliasPirpc.Harness = "PIRPC"
+	s.recordTokenUsage(aliasPi)
+	s.recordTokenUsage(aliasPirpc)
+	wantAlias := tokenMatrixTotals{
+		CostSources: usageCostSources{
+			ProviderActual: usageCostSource{USD: 0.25, Tokens: 15, Events: 1},
+			PiEstimate:     usageCostSource{USD: 0.10, Tokens: 10, Events: 1},
+		},
+		PricedUSD: 0.35, PricedTokens: 25, Input: 17, Output: 8, Turns: 2,
+	}
+	view := s.tokenMatrixView(nil, now)
+	assertUsageCostTotals(t, "pi alias normalized", view.Harnesses["pi-rpc"].Totals35d, wantAlias)
+	if _, ok := view.Harnesses["pi"]; ok {
+		t.Fatal("alias harness pi leaked into token matrix")
+	}
+	if _, ok := view.Harnesses["pirpc"]; ok {
+		t.Fatal("alias harness pirpc leaked into token matrix")
+	}
+
+	checkPersisted := func(label string) {
+		t.Helper()
+		daily := mustLoadUsageCostDaily(t, meta, ctx, 0)
+		var customDaily, piDaily []wsmeta.HarnessTokenUsageDaily
+		for _, row := range daily {
+			if row.Harness == "pi" || row.Harness == "pirpc" {
+				t.Fatalf("%s: alias harness persisted in daily row %+v", label, row)
+			}
+			switch row.Harness {
+			case "custom-source":
+				customDaily = append(customDaily, row)
+			case "pi-rpc":
+				piDaily = append(piDaily, row)
+			}
+		}
+		checkDaily := func(label string, rows []wsmeta.HarnessTokenUsageDaily, want tokenMatrixTotals) {
+			t.Helper()
+			got := usageCostDailySum(rows)
+			if got.Input != want.Input || got.Output != want.Output || got.CacheRead != want.CacheRead ||
+				got.CacheWrite != want.CacheWrite || got.Turns != want.Turns ||
+				!usageCostShareEqual(got.CostSources.ProviderActual, want.CostSources.ProviderActual) ||
+				!usageCostShareEqual(got.CostSources.PiEstimate, want.CostSources.PiEstimate) {
+				t.Fatalf("%s: daily = %+v, want tokens/turns/sources %+v", label, got, want)
+			}
+		}
+		checkDaily(label+" custom daily", customDaily, wantNonPi)
+		checkDaily(label+" pi daily", piDaily, wantAlias)
+
+		buckets, err := meta.LoadHarnessTokenUsage(ctx, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var customIn, piIn int64
+		for _, b := range buckets {
+			if b.Harness == "pi" || b.Harness == "pirpc" {
+				t.Fatalf("%s: alias harness persisted in bucket %+v", label, b)
+			}
+			switch b.Harness {
+			case "custom-source":
+				customIn += b.InputTokens
+			case "pi-rpc":
+				piIn += b.InputTokens
+			}
+		}
+		if customIn != 100 || piIn != 17 {
+			t.Fatalf("%s: bucket inputs custom=%d pi=%d", label, customIn, piIn)
+		}
+		turns, err := meta.LoadSessionTokenUsageTurns(ctx, wsmeta.SessionTokenUsageQuery{ReplyIDs: []string{"custom-reply", "alias-root"}})
+		if err != nil || len(turns) != 3 {
+			t.Fatalf("%s: stored turns = %+v, %v", label, turns, err)
+		}
+		for _, turn := range turns {
+			if turn.Harness == "pi" || turn.Harness == "pirpc" {
+				t.Fatalf("%s: alias harness persisted in turn %+v", label, turn)
+			}
+		}
+	}
+	if err := s.flushTokenUsage(ctx); err != nil {
+		t.Fatal(err)
+	}
+	checkPersisted("flushed")
+
+	s.recordTokenUsage(nonPi)
+	s.recordTokenUsage(aliasPi)
+	s.recordTokenUsage(aliasPirpc)
+	view = s.tokenMatrixView(nil, now)
+	assertUsageCostTotals(t, "replayed non-pi", view.Harnesses["custom-source"].Totals35d, wantNonPi)
+	assertUsageCostTotals(t, "replayed pi aliases", view.Harnesses["pi-rpc"].Totals35d, wantAlias)
+	if err := s.flushTokenUsage(ctx); err != nil {
+		t.Fatal(err)
+	}
+	checkPersisted("replayed")
+}
+
+func TestUsageCostIngestSourceBitFalseRoutesAggregate(t *testing.T) {
+	s, meta, clock := usageCostStoreFixture(t, wsmeta.Options{})
+	ctx := context.Background()
+	now, at := clock.Load(), clock.Load()-1000
+	costOnly := usageCostPiDelta("evt-false-cost-only", "reply", "message", at, 0, 0, 5, true)
+	costOnly.Harness, costOnly.SourceEventTokenUsage, costOnly.Turns = "pi-rpc", false, 0
+	s.recordTokenUsage(costOnly)
+	agg := usageCostPiDelta("evt-false-agg", "reply", "message", at, 40, 10, 2, true)
+	agg.Harness, agg.Model, agg.SourceEventTokenUsage = "pi", "unlisted-model-xyz", false
+	s.recordTokenUsage(agg)
+	want := tokenMatrixTotals{
+		UnpricedTokens: 50, UnmatchedModelRows: 1, Input: 40, Output: 10, Turns: 1,
+	}
+	assertUsageCostTotals(t, "false source bit aggregate", s.tokenMatrixView(nil, now).Harnesses["pi-rpc"].Totals35d, want)
+	s.mu.Lock()
+	pending := len(s.costPending)
+	s.mu.Unlock()
+	if pending != 0 {
+		t.Fatalf("false source bit entered cost ledger: %d pending", pending)
+	}
+	if err := s.flushTokenUsage(ctx); err != nil {
+		t.Fatal(err)
+	}
+	daily := mustLoadUsageCostDaily(t, meta, ctx, 0)
+	if got := usageCostDailySum(daily); got.Input != 40 || got.Output != 10 || got.CostSources.hasReported() {
+		t.Fatalf("false source bit daily = %+v", got)
+	}
+	turns, err := meta.LoadSessionTokenUsageTurns(ctx, wsmeta.SessionTokenUsageQuery{ReplyIDs: []string{"reply"}})
+	if err != nil || len(turns) != 1 || turns[0].EventID != "evt-false-agg" || turns[0].Harness != "pi-rpc" ||
+		usageCostAttributionSources(turns[0].Attribution).hasReported() {
+		t.Fatalf("false source bit turns = %+v, %v", turns, err)
+	}
 }
 
 func mustLoadUsageCostDaily(t *testing.T, meta *wsmeta.Store, ctx context.Context, since int64) []wsmeta.HarnessTokenUsageDaily {
