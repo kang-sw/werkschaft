@@ -819,7 +819,53 @@
     if (Math.abs(idx - ci) <= (tight ? Math.max(0, slots) : virtualNearSlots)) return true;
     return !tight && !!anchorSized.bounded && virtualIsItemExempt(virtualDescribeFlags(s));
   }
-  function virtualStashUpdate(live, inc) {
+  // The JSON patcher has proved every non-header branch unchanged. Preserve
+  // serialized history (including expanded ranges) and the live placeholder.
+  function virtualStashHeader(live, inc) {
+    var k = topicKey(live), prior = live.getAttribute("data-th"), revision = inc.getAttribute("data-th");
+    var rec = virtualStore.get(k) || virtualEvictedMeta.get(k), cached = boardBodyCache.get(k);
+    var head = live.querySelector(":scope > .tophead"), incoming = inc.querySelector(":scope > .tophead");
+    if (!head || !incoming || !prior || !revision || k === null || k !== topicKey(inc) ||
+        !live.hasAttribute("data-wb-virtual") ||
+        (rec && (rec.revision !== prior || rec.generation !== virtualGeneration())) ||
+        (cached && (!rec || cached.revision !== prior || cached.generation !== rec.generation))) return false;
+    virtualDrainTransition(k);
+    if (rec) {
+      rec.revision = revision;
+      if (rec.hash === prior) rec.hash = revision;
+      if (rec.oversized === prior) rec.oversized = revision;
+    }
+    if (cached) {
+      var body = Object.assign({}, cached, { revision: revision });
+      // A full-section stash also serves offscreen search. Refresh its
+      // canonical string without parsing or materializing a detached body.
+      if (body.isFullSection) body.html = boardJsonCtrl.assembleTopic(k);
+      // The history epoch, route and incarnation still own admission. Only
+      // advance the exact old topic suffix on ranges in these same segments.
+      if (body.ranges) body.ranges = body.ranges.map(function (pair) {
+        var binding = pair[1];
+        return typeof binding === "string" && binding.endsWith("\n" + prior) ?
+          [pair[0], binding.slice(0, -prior.length) + revision] : pair;
+      });
+      boardBodyCache.set(k, body, { owner: "topic:" + k });
+    }
+    // Carry only server attributes. Height, filter state and rail offsets
+    // belong to the live placeholder and must survive this write.
+    ["style", "hidden", "data-wb-stub", "data-wb-fold-owner"].forEach(function (name) {
+      if (live.hasAttribute(name)) inc.setAttribute(name, live.getAttribute(name));
+    });
+    virtualSyncAttrs(live, inc);
+    if (head.hasAttribute("style")) incoming.setAttribute("style", head.getAttribute("style"));
+    virtualSyncAttrs(head, incoming);
+    head.replaceChildren.apply(head, vpSlice.call(incoming.childNodes));
+    if (window.WsCards) window.WsCards.decorate(live);
+    vpBindSec(head);
+    fmtTimes(head);
+    vpInvVirtual(k);
+    return true;
+  }
+  function virtualStashUpdate(live, inc, headerOnly) {
+    if (headerOnly) return virtualStashHeader(live, inc);
     if (!inc || typeof inc.outerHTML !== "string") return false;
     if (!live || !inc || !live.hasAttribute("data-wb-virtual") || !anchorSized.bounded || virtualIsNearNode(live)) return false;
     var k = topicKey(live); if (k === null) return false;

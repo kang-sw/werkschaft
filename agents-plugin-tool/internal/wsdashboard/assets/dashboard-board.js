@@ -316,7 +316,7 @@
           if (typeof boardDialSync === "function") boardDialSync();
           if (window.WsOverview && window.WsOverview.refresh) window.WsOverview.refresh();
           if (!boardRelease) boardReturnApply();
-          if (typeof boardJsonApplied === "function") boardJsonApplied(boardLatest && boardLatest.html);
+          if (typeof boardJsonApplied === "function") boardJsonApplied(boardLatest && boardLatest.html, boardPrev);
           boardApplied();
         }
         if (kept) kept.h.apply();

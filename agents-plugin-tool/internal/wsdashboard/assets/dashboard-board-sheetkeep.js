@@ -122,6 +122,7 @@
     if (here) old.classList.add("overview-here");
   }
   function boardSheetCancel(f) {
+    if (f.wbCancelReveal) f.wbCancelReveal();
     f.wbNext = false;
     if (f.wbOld) f.wbOld.wbOut = false;
     f.wbOld = null;
@@ -150,10 +151,10 @@
     var f = old.tagName === "IFRAME" ? mountFrame(n) : n;
     if (old.tagName !== "IFRAME" || f.tagName !== "IFRAME") { old.replaceWith(f); return; }
     frameNext(f, old);
-    // Hold the replacement at the final sheet dimensions until it paints.
-    var box = old.getBoundingClientRect();
-    if (panel) f.style.width = box.width + "px";
-    f.style.height = box.height + "px";
+    // Both frames share the sheet's CSS dimensions. Inline dimensions
+    // outside a sheet come from the last admitted frame measurement.
+    f.style.width = old.style.width;
+    f.style.height = old.style.height;
     old.parentNode.insertBefore(f, old.nextSibling);
     if (panel) boardSheetWatch(f, panel);
   }

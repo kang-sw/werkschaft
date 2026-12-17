@@ -5,7 +5,7 @@ import {
   type RenderedFragment,
   type TopicProjection,
 } from "./types.ts";
-import { assembleNode, substituteSlots, validateTh } from "./assemble.ts";
+import { assembleNode, assembleTopic, substituteSlots, validateTh } from "./assemble.ts";
 import {
   appendHTML,
   insertBeforeHTML,
@@ -62,6 +62,8 @@ export interface PatchTopicOptions {
   readonly isProtected: IsProtectedFn;
   readonly wsT: TranslateFn;
   readonly replaceSlot?: ReplaceSlotFn;
+  readonly replacePanelFrame?: (old: Element, incoming: Element) => void;
+  readonly isPanelProtected?: IsProtectedFn;
   readonly forceKeys?: ReadonlySet<string>;
   readonly onDismissConflict?: (key: string) => void;
 }
@@ -275,7 +277,9 @@ function locatePrevTree(
     const claimed = new Set<Element>();
 
     // Server element children inside host (skip static prefix and conflict bars).
-    const allDirectElems = Array.from(host.children);
+    // Docking wraps the body while leaving the head in the section.
+    const body = liveEl === section && host.querySelector(":scope > .gal-pbody");
+    const allDirectElems = Array.from(host.children).flatMap(el => el === body ? Array.from(el.children) : [el]);
     const indexedMatches = indexDirectElements(allDirectElems);
     const serverElems: Element[] = [];
     for (let i = structure.prefixElements; i < allDirectElems.length; i++) {
@@ -304,7 +308,7 @@ function locatePrevTree(
       }
       let matches: Element[];
       try {
-        matches = (indexedMatches(childNode.match) ?? Array.from(host.querySelectorAll(`:scope > ${childNode.match}`))).filter(
+        matches = (indexedMatches(childNode.match) ?? allDirectElems.filter(el => el.matches(childNode.match))).filter(
           (el) => !isClientOnlyElement(el),
         );
       } catch {
@@ -354,7 +358,7 @@ function locatePrevTree(
 
     shells.set(key, {
       element: liveEl,
-      host,
+      host: body || host,
       prefixElements: structure.prefixElements,
       childElements,
     });
@@ -444,6 +448,146 @@ function computeStationaryKeys(
     }
   }
   return stationary;
+}
+
+/** Only a permutation can use connected placement. Preserve all board-owned
+ * non-topic slots, including deferred templates and fetched closed pages.
+ * Cards and toolbar are reintroduced by the card framework's weave pass. */
+export function boardOrderSlots(
+  board: Element,
+  order: readonly string[],
+  docked: readonly Element[],
+  toolbar: Element | null,
+): Node[] | null {
+  if (!board.moveBefore || !board.isConnected) return null;
+  const slots: Node[] = [];
+  const topics = new Map<string, Element>();
+  const positions: number[] = [];
+  const wanted = new Set(order);
+  for (const node of board.childNodes) {
+    if (node === toolbar) continue;
+    if (node.nodeType === 1) {
+      const el = node as Element;
+      if (el.hasAttribute("data-card")) continue;
+      if (el.matches("section.topic[data-topic]")) {
+        const key = el.getAttribute("data-topic")!;
+        if (!wanted.has(key) || topics.has(key)) return null;
+        topics.set(key, el);
+        positions.push(slots.length);
+      }
+    }
+    slots.push(node);
+  }
+  const pins = new Set<string>();
+  for (const el of docked) {
+    const key = el.getAttribute("data-topic");
+    if (key === null || !wanted.has(key) || !el.matches("section.topic")) continue;
+    if (!el.isConnected || topics.has(key) || pins.has(key)) return null;
+    pins.add(key);
+  }
+  if (wanted.size !== order.length || topics.size + pins.size !== order.length) return null;
+  let index = 0;
+  for (const key of order) {
+    const el = topics.get(key);
+    if (el) slots[positions[index++]!] = el;
+  }
+  return slots;
+}
+
+/** Project only the live part of a collapsed section. Every cached body
+ * branch must still be byte-identical, including ordered slot references. */
+export function virtualTopicHeader(
+  section: Element, prev: TopicProjection, next: TopicProjection, dict: FragmentLookup,
+): Element | null {
+  if (prev.th !== section.getAttribute("data-th") || prev.name !== next.name ||
+      prev.root !== next.root || prev.closed !== next.closed) return null;
+  const root = next.nodes[next.root], before = prev.nodes[prev.root];
+  if (!root || !before || root.kind !== "topic" || root.match !== before.match ||
+      JSON.stringify(root.children) !== JSON.stringify(before.children)) return null;
+  const same = unchangedBranches(prev, next);
+  const heads = root.children?.filter(key => next.nodes[key]?.kind === "head") ?? [];
+  if (heads.length !== 1 || prev.nodes[heads[0]!]?.kind !== "head" ||
+      root.children?.some(key => key !== heads[0] && !same.has(key))) return null;
+  const nodes = { ...next.nodes, [next.root]: { ...root, children: heads } };
+  const draft = parseSanitizedHTML(section.ownerDocument, assembleTopic({ ...next, nodes }, dict));
+  const inc = draft.firstElementChild;
+  return inc && !inc.nextElementSibling && inc.matches("section.topic") &&
+    inc.getAttribute("data-topic") === next.name && inc.children.length === 1 &&
+    inc.firstElementChild?.matches(".tophead") ? inc : null;
+}
+
+interface PanelVersion {
+  panel: string;
+  from: string;
+  to: string;
+}
+
+/** Match actual entry nodes to the previous pN alias. A metadata-only
+ * projection never needs a second pass over the previous history. */
+export function panelVersions(prev: TopicProjection, next: TopicProjection): PanelVersion[] {
+  const versions: PanelVersion[] = [];
+  for (const [key, node] of Object.entries(next.nodes)) {
+    if (node.kind !== "entry" || prev.nodes[key]) continue;
+    const entry = next.entries[key];
+    if (!entry?.panel || entry.historical) continue;
+    const panel = entry.panel;
+    const from = prev.entries[panel]?.node ?? prev.entries_order.find(id =>
+      prev.entries[id]?.panel === panel && !prev.entries[id]?.historical);
+    if (from && from !== key) versions.push({ panel, from, to: key });
+  }
+  return versions;
+}
+
+function currentPanel(entry: Element | null, key: string, panel: string): Element | null {
+  if (!entry || entry.id !== key || entry.getAttribute("data-panel") !== panel ||
+      entry.getAttribute("data-entry") !== key) return null;
+  const shells = entry.querySelectorAll(":scope > .entry-panel");
+  return shells.length === 1 && shells[0]!.id === panel ? shells[0]! : null;
+}
+
+// Both versions are connected during prepare, before hydration and retirement.
+// Keep the sheet object, focused controls and mounted browsing contexts while
+// the new article supplies its entry identity, links, recap and document.
+function transferPanel(old: Element, fresh: Element, options: PatchTopicOptions): void {
+  const parent = fresh.parentElement!;
+  const max = old.hasAttribute("data-max");
+  if (max) parent.style.height = old.parentElement!.style.height;
+  const controls = [".d-min", ".d-max", ".ppin", ".sheet-width"];
+  const incoming = fresh.querySelector(":scope > summary, :scope > .entry-panel-tools");
+  const summary = old.querySelector(":scope > summary, :scope > .entry-panel-tools");
+  if (summary && incoming) {
+    for (const selector of controls) {
+      const retained = summary.querySelector(selector);
+      if (!retained) continue;
+      const target = incoming.querySelector(selector);
+      const before = target ?? incoming.querySelector(selector === ".ppin" ? ".d-max" : ".d-min");
+      if (before) {
+        incoming.moveBefore(retained, before);
+        target?.remove();
+      }
+    }
+  }
+  // A paired reply owns its own document, independent of the panel body.
+  const frames = fresh.querySelectorAll(":scope > .entry-body .doc-frame");
+  old.querySelectorAll(":scope > .entry-body .doc-frame:not(.doc-frame-next)").forEach((frame, i) => {
+    const target = frames[i];
+    if (target && options.replacePanelFrame) options.replacePanelFrame(frame, target);
+  });
+  if (old.tagName !== fresh.tagName) {
+    if (max) fresh.setAttribute("data-max", "");
+    return;
+  }
+  const kept = new Set(["open", "data-open", "data-max", "data-has-sheet-width", "style"]);
+  morphAttributes3Way(old, old.cloneNode(false) as Element, fresh, kept);
+  parent.moveBefore(old, fresh);
+  for (const child of Array.from(old.childNodes)) child.remove();
+  for (const child of Array.from(fresh.childNodes)) old.moveBefore(child, null);
+  fresh.remove();
+  if (old.tagName !== "DETAILS") {
+    const open = old.hasAttribute("data-open");
+    old.querySelector(".entry-panel-head")?.setAttribute("aria-expanded", String(open));
+    old.querySelector(".entry-body")?.toggleAttribute("hidden", !open);
+  }
 }
 
 function morphAttributes3Way(
@@ -1022,13 +1166,56 @@ export function patchTopicDOM(
 
   const isForced = (key: string): boolean => Boolean(options.forceKeys?.has(key));
   const protectedKeys = new Set<string>();
+  const retiring = new Set<string>();
+  const transfers = new Map<string, Element>();
   const checkProtected = (key: string, el: Element): boolean =>
-    !isForced(key) && (protectedKeys.has(key) || options.isProtected(el));
+    !isForced(key) && !retiring.has(key) && (protectedKeys.has(key) || options.isProtected(el));
 
   // Group identities can change when their first item disappears. Keep a
   // protected child in its old group and omit it from the new parent until
   // release, otherwise an insertion would duplicate the same live item.
   const heldInsertions = new Set<string>();
+  const heldVersions: PanelVersion[] = [];
+  for (const version of panelVersions(prev, next)) {
+    const { from, to, panel } = version;
+    const live = located.nodes.get(from);
+    const shell = live && currentPanel(live, from, panel);
+    const node = next.nodes[to];
+    const incoming = node && parseSanitizedHTML(doc, dict.get(node.ref)?.html ?? "").firstElementChild;
+    if (!/^e[1-9]\d*$/.test(to) || !next.entries_order.includes(to) ||
+        !live || !shell || !shell.isConnected || !shell.moveBefore || !incoming ||
+        incoming.nextElementSibling || !currentPanel(incoming, to, panel) ||
+        transfers.has(to) || retiring.has(from) || protectedKeys.has(from) ||
+        (next.nodes[from] && !next.entries[from]?.historical)) {
+      return { status: "fallback", deferred: [], conflicts: [], inserted: [], mutations: 0, appliedProjection: null };
+    }
+    if ((options.isPanelProtected ?? options.isProtected)(live) || options.draftOwner?.text(live) != null) {
+      protectedKeys.add(from);
+      heldInsertions.add(to);
+      heldVersions.push(version);
+    } else {
+      retiring.add(from);
+      transfers.set(to, shell);
+    }
+  }
+  if (heldVersions.length) {
+    // Keep the previous eN and pN facts through repeated arrivals. A new row
+    // containing only the held version must not appear as an empty timeline row.
+    const entries = { ...next.entries }, order = next.entries_order.slice();
+    for (const { from, to, panel } of heldVersions) {
+      delete entries[to];
+      entries[from] = prev.entries[from]!;
+      if (prev.entries[panel]) entries[panel] = prev.entries[panel];
+      else delete entries[panel];
+      order.splice(order.indexOf(to), 1);
+      if (!order.includes(from)) order.splice(prev.entries_order.indexOf(from), 0, from);
+    }
+    for (const [key, node] of Object.entries(next.nodes)) {
+      if (node.kind === "row" && !prev.nodes[key] && node.children?.length &&
+          node.children.every(child => heldInsertions.has(child))) heldInsertions.add(key);
+    }
+    next = { ...next, entries, entries_order: order };
+  }
   for (const key of Object.keys(prev.items)) {
     const el = located.nodes.get(key);
     if (!el || isForced(key)) continue;
@@ -1073,11 +1260,26 @@ export function patchTopicDOM(
 
   // Phase 2: Execute minimal in-place mutations.
   const dropped: Element[] = [];
+  // A historical version may carry the exact same slot ref. Its new body
+  // must never take the current sheet's connected document from the pool.
+  for (const key of retiring) located.nodes.delete(key);
   const rich = richInsertion(prev, located.nodes, dict, dropped);
   const ctx: MorphContext = {
     dict,
     insertionDict: rich.dict,
-    prepare: rich.prepare,
+    prepare(roots, replacing) {
+      rich.prepare(roots, replacing);
+      if (!transfers.size) return;
+      for (const root of roots) {
+        for (const [key, old] of transfers) {
+          const entry = root.id === key ? root : root.querySelector(`[data-entry="${key}"]`);
+          const fresh = currentPanel(entry, key, old.id);
+          if (!fresh) continue;
+          transferPanel(old, fresh, options);
+          transfers.delete(key);
+        }
+      }
+    },
     hydrate: options.hydrate,
     isProtected: options.isProtected,
     replaceSlot: options.replaceSlot,
@@ -1085,7 +1287,7 @@ export function patchTopicDOM(
     mutations: 0,
   };
 
-  const deferredSet = new Set<string>();
+  const deferredSet = new Set(heldVersions.map(version => version.from));
   const conflicts: ConflictInfo[] = [];
 
   // Track which nodes stay from prev (so we can construct an exact synthetic
@@ -1164,7 +1366,8 @@ export function patchTopicDOM(
       const forced = located.nodes.get(k);
       return forced && liveEl.contains(forced);
     });
-    if (keptChildren.length === 0 && (forcedBelow || !checkProtected(key, liveEl))) {
+    const transferred = prevChildren.some(child => retiring.has(child));
+    if (keptChildren.length === 0 && (forcedBelow || transferred || !checkProtected(key, liveEl))) {
       dropped.push(liveEl);
       ctx.mutations++;
       return false;
@@ -1310,7 +1513,8 @@ export function patchTopicDOM(
       const childEl = loc.childElements.get(nk)!;
       if (!stationary.has(nk)) {
         if (childEl.nextSibling !== anchor) {
-          loc.host.insertBefore(childEl, anchor);
+          if (loc.host.moveBefore && childEl.isConnected) loc.host.moveBefore(childEl, anchor);
+          else loc.host.insertBefore(childEl, anchor);
           ctx.mutations++;
         }
       }
@@ -1359,6 +1563,17 @@ export function patchTopicDOM(
     if (unchanged.has(key) && !isForced(key)) return;
     if (checkProtected(key, liveEl)) {
       keepLeaf(key, liveEl);
+      return;
+    }
+
+    if (retiring.has(key)) {
+      // Install the historical article now. Keep its outgoing sheet connected
+      // until the new current row has been inserted and prepared.
+      const roots = insertBeforeHTML(liveEl.parentElement!, liveEl, assembleNode(next, ctx.insertionDict, key), ctx.hydrate, ctx.prepare);
+      if (roots[0]) loc.childElements.set(key, roots[0]);
+      ctx.inserted.push(...roots);
+      dropped.push(liveEl);
+      ctx.mutations++;
       return;
     }
 

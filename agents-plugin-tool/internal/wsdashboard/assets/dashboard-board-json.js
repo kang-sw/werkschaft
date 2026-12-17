@@ -2,7 +2,8 @@
   // transport, visibility and coalescing remain with the region scheduler.
   var boardJsonModule = null, boardJsonCtrl = null, boardJsonInput = null;
   var boardJsonActive = false, boardJsonReady = false, boardJsonBoot = null;
-  var boardJsonReconcileDirty = false;
+  var boardJsonReconcileDirty = false, boardJsonOrderDirty = false;
+  var boardJsonDirty = new Set();
   var boardJsonRetryPending = false, boardJsonLegacyApply = false, boardJsonFramePending = Object.create(null);
   var boardJsonSlow = true, boardJsonShell = "", boardJsonShellRef = null, boardJsonAppliedShell = "";
   var boardJsonStats = window.__wsBoardJsonStats = { snapshots: 0, deltas: 0, patched: 0, deferred: 0, fallback: 0, slow: 0, rejections: 0, downgrades: 0, inserted: 0, mutations: 0, retries: 0, adopted: 0, slowReasons: { overview: 0, coalesced: 0, missing: 0, virtual: 0, framePending: 0, shell: 0, order: 0, removed: 0, panelVersion: 0, history: 0, projection: 0 } };
@@ -67,6 +68,13 @@
       },
       wsT: wsT, hydrate: boardJsonHydrate,
       composing: boardJsonComposition.isComposing,
+      replacePanelFrame: function (old, incoming) {
+        var sheet = old.closest(".entry-panel[data-max]"), parent = incoming.parentElement;
+        q(".doc-frame-next", old.parentElement).forEach(function (f) { if (f.wbOld === old) boardSheetCancel(f); });
+        parent.moveBefore(old, incoming);
+        incoming.remove();
+        boardSheetFrame(old, incoming, sheet);
+      },
       replaceSlot: function (host, fragment, previous, replace) {
         if (!(fragment.html || "").includes("doc-frame")) return replace();
         var incoming = doc.createElement("div");
@@ -128,6 +136,7 @@
   function boardJsonDowngrade() {
     if (boardJsonActive) boardJsonStats.downgrades++;
     boardJsonActive = false; boardJsonInput = null; boardJsonSlow = true; boardJsonRetryPending = false; boardJsonReconcileDirty = false;
+    boardJsonDirty.clear(); boardJsonOrderDirty = false;
     boardJsonShellRef = null; boardJsonAppliedShell = ""; boardJsonFramePending = Object.create(null);
     if (boardJsonModule) boardJsonCreate();
   }
@@ -159,14 +168,28 @@
     var shellChanged = sh.ref !== boardJsonShellRef;
     if (shellChanged) { boardJsonShell = boardJsonCtrl.assembleShell(); boardJsonShellRef = sh.ref; }
     var frameChanged = !snapshot && Object.keys(ev.content_dict || {}).some(function (key) { return ev.content_dict[key].kind === "framed_doc"; });
-    if (!snapshot && result.orderChanged) boardJsonStats.slowReasons.order++;
+    // Several deltas can land before a write. Compare the final permutation
+    // against the last displayed input, even if the last delta omitted order.
+    if (snapshot || result.orderChanged) boardJsonOrderDirty = true;
+    if (snapshot) boardJsonDirty.clear();
+    (snapshot ? result.topics : result.changedTopics).forEach(function (name) { boardJsonDirty.add(name); });
     if (!snapshot && result.removedTopics.length) boardJsonStats.slowReasons.removed++;
-    boardJsonSlow = boardJsonSlow || (!snapshot && (result.orderChanged || result.removedTopics.length > 0));
+    boardJsonSlow = boardJsonSlow || (!snapshot && result.removedTopics.length > 0);
+    if (old && !snapshot && !result.orderChanged && !result.changedTopics.length && !shellChanged) {
+      // Revision-only deltas share immutable captures, with no topic walk
+      // and no prototype chain retaining prior transport inputs.
+      var same = Object.defineProperties({}, Object.getOwnPropertyDescriptors(old));
+      same.rev = boardJsonCtrl.rev(); same.initial = false;
+      boardJsonInput = same;
+      return same;
+    }
     var topics = Object.create(null), order = boardJsonCtrl.order().slice(), afterHTML = "";
+    var projections = Object.create(null), hashes = Object.create(null);
     order.forEach(function (name) {
       var t = boardJsonCtrl.topic(name), prev = old && old.topics;
+      projections[name] = t; hashes[name] = t.th;
       var applied = boardJsonCtrl.applied(name);
-      if (frameChanged && applied && Object.keys(t.nodes).some(function (key) {
+      if (frameChanged && applied && applied.th !== t.th && Object.keys(t.nodes).some(function (key) {
         var before = applied.nodes[key], prior = before && before.slots || [];
         return (t.nodes[key].slots || []).some(function (ref) {
           return prior.indexOf(ref) < 0 && ev.content_dict[ref] && ev.content_dict[ref].kind === "framed_doc";
@@ -181,8 +204,7 @@
       }
       afterHTML += t.after;
     });
-    var input = { boardJson: true, topics: topics, order: order, before: [], hashes: Object.create(null), rev: boardJsonCtrl.rev(), shellHTML: boardJsonShell, initial: snapshot && !old };
-    order.forEach(function (name) { input.hashes[name] = boardJsonCtrl.topic(name).th; });
+    var input = { boardJson: true, topics: topics, order: order, before: [], hashes: hashes, projections: projections, rev: boardJsonCtrl.rev(), shellHTML: boardJsonShell, initial: snapshot && !old };
     Object.defineProperty(input, "after", boardJsonLazyAfter(afterHTML + boardJsonShell));
     boardJsonInput = input;
     return input;
@@ -278,61 +300,84 @@
     q("section.topic[data-topic]", region("board")).forEach(boardJsonAdopt);
     if (window.WsCards) window.WsCards.docked().forEach(boardJsonAdopt);
   }
+  function boardJsonSection(name) {
+    var cards = window.WsCards;
+    if (cards && cards.pinnedTopic && cards.pinnedTopic(name)) {
+      return cards.docked().find(function (n) { return topicKey(n) === name; });
+    }
+    // Filtered sections are absent from the visible anchor index.
+    return anchorNode("t:" + name) || (boardJsonInput.projections && virtualFindTopic(name));
+  }
+  function boardJsonReorder(el, order) {
+    var cards = window.WsCards;
+    if (!cards) return false;
+    var slots = boardJsonModule.boardOrderSlots(el, order, cards.docked(), cards.toolbar());
+    if (!slots) return false;
+    var plan = cards.weave(slots, true);
+    cards.settle(el, plan, true);
+    anchorRelayout(false);
+    return true;
+  }
   function boardJsonPrepare(hash, input) {
     if (boardJsonLegacyApply || !boardJsonActive || !input || !input.boardJson) return null;
-    if (input !== boardJsonInput) { boardJsonStats.slowReasons.coalesced++; return null; }
+    if (input !== boardJsonInput) { boardJsonStats.slowReasons.coalesced++; return function () {}; }
     var el = region("board"), fallback = false;
     var overview = window.WsOverview && window.WsOverview.holding();
     // A matching first snapshot adopts SSR without parsing or patching any topic.
-    var allMatch = input.order.every(function (name) {
-      var section = anchorNode("t:" + name);
+    var allMatch = input.initial && input.order.every(function (name) {
+      var section = boardJsonSection(name);
       return section && section.getAttribute("data-th") === input.hashes[name];
     });
     if (input.initial && allMatch) { boardJsonSlow = false; boardJsonAppliedShell = input.shellHTML; boardJsonAdoptAll(); }
     if (overview) { boardJsonStats.slowReasons.overview++; boardJsonStats.slow++; return null; }
-    // A new panel entry changes the sheet's shell key and historical placement.
-    // Reuse the established connected-sheet graft until those keys are shared.
-    var panelVersion = input.order.some(function (name) {
-      var before = boardJsonCtrl.applied(name), after = boardJsonCtrl.topic(name);
-      if (!before || !after || before.th === after.th) return false;
-      return Object.keys(after.entries).some(function (key) {
-        var entry = after.entries[key];
-        return entry.panel && !entry.historical && !before.entries[key] &&
-          Object.keys(before.entries).some(function (old) {
-            var previous = before.entries[old];
-            return previous.panel === entry.panel && !previous.historical;
-          });
-      });
-    });
-    if (panelVersion) { boardJsonStats.slowReasons.panelVersion++; boardJsonStats.slow++; return null; }
     if (boardJsonSlow) { boardJsonStats.slow++; return null; }
     return function () {
+      if (input !== boardJsonInput) { boardJsonStats.slowReasons.coalesced++; return; }
       var previous = boardRendered, latest = boardLatest, unpatched = Object.create(null);
+      var reorder = boardJsonOrderDirty && previous && previous.order &&
+        (previous.order.length !== input.order.length || input.order.some(function (key, i) { return previous.order[i] !== key; }));
       var mutations = 0, insertedTotal = 0, shellChanged = boardJsonAppliedShell !== input.shellHTML;
       var anyHistoryChanged = false, anyItemsChanged = false;
       boardOffered = !boardLatest || boardLatest.hash !== hash ? { hash: hash, previous: boardLatest ? boardLatest.html : previous, input: input } : null;
       boardLatest = { hash: hash, html: input };
       boardImmediate = Object.create(null);
       boardAdmitUserCloses(input.topics);
+      // Upserts accumulate until a write wins. Replay held keys against that
+      // same input, even when a metadata-only delta was the last arrival.
+      var changes = input.projections ? new Set(boardJsonDirty) : input.order;
+      if (input.projections) Object.keys(boardPending).forEach(function (name) { changes.add(name); });
       boardPending = Object.create(null);
       if (boardJsonRetryPending) {
         boardJsonRetryPending = false; boardJsonStats.retries++;
         // patchTopic retries deferred leaves against the latest projection.
       }
-      input.order.forEach(function (name) {
-        var section = anchorNode("t:" + name);
+      changes.forEach(function (name) {
+        var section = boardJsonSection(name);
         if (!section) { boardJsonStats.slowReasons.missing++; unpatched[name] = true; fallback = true; return; }
         if (section.hasAttribute("data-wb-virtual")) {
           // The placeholder still proves its unchanged canonical bytes. Leave
           // its detached history and frame lifecycle with the virtual store.
           if (section.getAttribute("data-th") === input.hashes[name]) { boardSeen["t:" + name] = input.hashes[name]; return; }
+          var prior = previous && previous.projections && previous.projections[name];
+          var inc = prior && boardJsonCtrl.virtualHeader(section, prior);
+          var head = inc && section.querySelector(":scope > .tophead");
+          if (head && (boardJsonExternalProtection(head) || boardJsonModule.defaultIsProtected(head, boardJsonComposition.isComposing))) {
+            boardPending[name] = window.WsBoardSelection && window.WsBoardSelection.activeIn(head) ? "selection" : "edit";
+            boardJsonStats.deferred++; return;
+          }
+          if (head && virtualStashUpdate(section, inc, true)) {
+            boardSeen["t:" + name] = input.hashes[name];
+            boardJsonStats.patched++; boardJsonStats.mutations++;
+            return;
+          }
           boardJsonStats.slowReasons.virtual++; unpatched[name] = true; fallback = true; return;
         }
         if (boardJsonFramePending[name]) boardJsonStats.slowReasons.framePending++;
         if (boardJsonAdopt(section)) { boardJsonStats.adopted++; boardSeen["t:" + name] = input.hashes[name]; return; }
         var before = boardJsonCtrl.applied(name), after = boardJsonCtrl.topic(name);
         var historyChanged = boardJsonHistoryChanged(before, after);
-        var history = window.wbHistory && historyChanged ? window.wbHistory.capture(section) : null;
+        var version = historyChanged && input.projections && boardJsonModule.panelVersions(before, after).length;
+        var history = window.wbHistory && historyChanged && !version ? window.wbHistory.capture(section) : null;
         // The history lifecycle owns loaded pages and system-run boundaries.
         // Preserve its canonical replay when membership crosses either one,
         // unless an editor, popup or note draft owns the topic: a legacy swap
@@ -346,7 +391,7 @@
         mutations += result.mutations;
         insertedTotal += result.inserted.length;
         if (result.status === "fallback") {
-          boardJsonStats.slowReasons[section.querySelector(".wb-history") ? "history" : "projection"]++;
+          boardJsonStats.slowReasons[version ? "panelVersion" : section.querySelector(".wb-history") ? "history" : "projection"]++;
           unpatched[name] = true; fallback = true; return;
         }
         var appliedAfter = boardJsonCtrl.applied(name);
@@ -370,17 +415,24 @@
       boardRendered = input;
       if ((Object.keys(boardPending).length || Object.keys(unpatched).length) && previous) {
         var displayed = Object.create(input), topics = Object.create(null);
-        input.order.forEach(function (name) { Object.defineProperty(topics, name, Object.getOwnPropertyDescriptor(boardPending[name] || unpatched[name] ? previous.topics : input.topics, name)); });
-        // Held topics still show the previous revision: give them its hash, not
-        // the incoming one this object would inherit.
         displayed.hashes = Object.assign(Object.create(null), input.hashes);
+        displayed.projections = Object.assign(Object.create(null), input.projections);
         input.order.forEach(function (name) {
-          if (boardPending[name] || unpatched[name]) displayed.hashes[name] = previous.hashes && previous.hashes[name] || topicSeen(previous.topics[name]);
+          var held = boardPending[name] || unpatched[name];
+          var descriptor = Object.getOwnPropertyDescriptor(held ? previous.topics : input.topics, name);
+          if (descriptor) Object.defineProperty(topics, name, descriptor);
+          if (!held) return;
+          displayed.hashes[name] = descriptor && (previous.hashes && previous.hashes[name] || topicSeen(previous.topics[name]));
+          displayed.projections[name] = boardPending[name] && boardJsonCtrl.applied(name) ||
+            previous.projections && previous.projections[name];
         });
         displayed.topics = topics; boardRendered = displayed;
       }
       if (!fallback && !boardJsonModule.patchBoardShell(el, boardJsonAppliedShell, input.shellHTML, boardJsonHydrate, function (n) { return wsT("wb.closed.showmore", n); })) {
         boardJsonStats.slowReasons.shell++; fallback = true;
+      }
+      if (!fallback && reorder && !boardJsonReorder(el, input.order)) {
+        boardJsonStats.slowReasons.order++; fallback = true;
       }
       if (fallback) {
         boardJsonStats.slow++;
@@ -392,6 +444,7 @@
         finally { boardJsonLegacyApply = false; }
         return;
       }
+      boardJsonDirty.clear(); boardJsonOrderDirty = false;
       boardJsonAppliedShell = input.shellHTML;
       if (el.getAttribute("data-h") !== hash) el.setAttribute("data-h", hash);
       var framePending = Object.keys(boardJsonFramePending).length > 0;
@@ -417,9 +470,21 @@
       boardHoldIndicators(); boardApplied();
     };
   }
-  function boardJsonApplied(input) {
+  function boardJsonApplied(input, previous) {
     if (!boardJsonActive || !input || !input.boardJson) return;
     boardJsonRetryPending = false; boardJsonReconcileDirty = false;
+    // Staging copies only the hashes and lazy markup. Carry the matching
+    // typed facts for collapsed topics without pinning their dictionary refs.
+    if (boardRendered && input.projections) {
+      var held = Object.keys(boardPending);
+      boardRendered.projections = held.length ? Object.assign(Object.create(null), input.projections) : input.projections;
+      held.forEach(function (name) {
+        var prior = previous && previous.projections && previous.projections[name];
+        if (prior && prior.th === boardRendered.hashes[name]) boardRendered.projections[name] = prior;
+        else delete boardRendered.projections[name];
+      });
+    }
+    if (input === boardJsonInput) { boardJsonDirty.clear(); boardJsonOrderDirty = false; }
     boardJsonSlow = false; boardJsonAppliedShell = input.shellHTML; boardJsonFramePending = Object.create(null); boardJsonAdoptAll();
   }
   // Editors that can hold a board topic: anything in the board's boxes (docked

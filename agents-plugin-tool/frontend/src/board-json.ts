@@ -12,6 +12,9 @@ import {
   type HydrateFn,
 } from "./board-json/insert.ts";
 import {
+  boardOrderSlots,
+  panelVersions,
+  virtualTopicHeader,
   patchTopicDOM,
   type ConflictInfo,
   type PatchResult,
@@ -46,6 +49,8 @@ import type {
 } from "./board-json/types.ts";
 
 export {
+  boardOrderSlots,
+  panelVersions,
   patchBoardShell,
   assembleNode,
   validateTh,
@@ -97,6 +102,7 @@ export interface BoardJsonOptions {
   readonly composing?: () => boolean;
   readonly wsT: TranslateFn;
   readonly replaceSlot?: ReplaceSlotFn;
+  readonly replacePanelFrame?: (old: Element, incoming: Element) => void;
   readonly caps?: BoardJsonCaps;
   readonly onConflictDismissed?: (topicName: string, key: string, result: PatchResult) => void;
 }
@@ -113,6 +119,7 @@ export interface BoardJsonController {
   assembleShell(): string;
   captureTopic(name: string): (() => string) | null;
   assembleTopic(name: string): string | null;
+  virtualHeader(section: Element, prev: TopicProjection): Element | null;
   adopt(section: Element): boolean;
   patchTopic(section: Element, name: string): PatchResult;
   forgetApplied(name: string): boolean;
@@ -166,6 +173,20 @@ export function createBoardJson(options: BoardJsonOptions): BoardJsonController 
       isProtected,
       wsT: options.wsT,
       replaceSlot: options.replaceSlot,
+      replacePanelFrame: options.replacePanelFrame,
+      isPanelProtected(entry) {
+        // The focused sheet controls move connected with their panel. Check
+        // every other protection source, including selections and external notes.
+        const doc = entry.ownerDocument, active = doc.activeElement;
+        if (!active || !entry.contains(active) || !active.matches(".d-min, .d-max, .sheet-width")) {
+          return isProtected(entry);
+        }
+        const selection = doc.defaultView?.getSelection();
+        if (selection && !selection.isCollapsed) return true;
+        return !!options.isProtected?.(entry) || Array.from(entry.querySelectorAll(
+          "input, textarea, .bpc-pending-pill, [data-bpc-trigger], [data-opt], [data-v]",
+        )).some(isProtected);
+      },
       forceKeys,
       draftOwner: options.draftOwner,
       ...conflictActions(name, owner),
@@ -257,6 +278,11 @@ export function createBoardJson(options: BoardJsonOptions): BoardJsonController 
       const t = state.topic(name);
       if (!t) return null;
       return assembleTopicHTML(t, state.dict());
+    },
+
+    virtualHeader(section, prev) {
+      const next = state.topic(prev.name);
+      return next ? virtualTopicHeader(section, prev, next, state.dict()) : null;
     },
 
     adopt(section: Element): boolean {
