@@ -1,0 +1,118 @@
+const provider = "openrouter";
+const fields = ["provider", "id", "source", "contextWindow", "maxTokens", "reasoning", "input", "cost"];
+const rates = ["input", "output", "cacheRead", "cacheWrite"];
+const tokens = n => Number.isInteger(n) && n > 0 && n <= 100_000_000;
+const validInput = input => Array.isArray(input) && input[0] === "text" &&
+  (input.length === 1 || (input.length === 2 && input[1] === "image"));
+const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
+const modelId = id => typeof id === "string" && id.isWellFormed() && Buffer.byteLength(id) <= 512 &&
+  /^[^/\s\p{Cc}]+\/[^/\s\p{Cc}]+$/u.test(id);
+
+function validate(metadata, id) {
+  if (!object(metadata) || metadata.provider !== provider || metadata.id !== id || !modelId(id) ||
+      !["catalog", "stale", "provisional"].includes(metadata.source) ||
+      Object.keys(metadata).some(key => !fields.includes(key)) ||
+      !tokens(metadata.contextWindow) || ("maxTokens" in metadata && !tokens(metadata.maxTokens)) ||
+      ("reasoning" in metadata && typeof metadata.reasoning !== "boolean") ||
+      ("input" in metadata && !validInput(metadata.input)) ||
+      ("cost" in metadata && !(object(metadata.cost) && Object.keys(metadata.cost).length === rates.length &&
+        rates.every(key => Number.isFinite(metadata.cost[key]) && metadata.cost[key] >= 0))) ||
+      (metadata.source === "provisional" && (metadata.contextWindow !== 128000 || metadata.maxTokens !== 8192 ||
+        "cost" in metadata || "reasoning" in metadata || metadata.input?.includes("image"))) ||
+      Buffer.byteLength(JSON.stringify(metadata)) > 4096) {
+    throw Error("Invalid model metadata");
+  }
+}
+
+// Pi can fuzzy-match a prefix or interpret a colon suffix as a thinking level.
+// A provider-qualified RPC target is literal, including OpenRouter route suffixes.
+export function openRouterTarget({ provider: name, model }) {
+  if (name) return name === provider ? model : undefined;
+  return model?.startsWith(provider + "/") ? model.slice(provider.length + 1) : undefined;
+}
+
+export class SessionModels {
+  constructor(runtime) {
+    this.runtime = runtime;
+    this.originals = runtime.getAllModels(provider);
+    this.ids = new Set(this.originals.filter(m => (m.type ?? "chat") === "chat").map(m => m.id));
+  }
+
+  // registerProvider replaces the whole inventory. Keep every original operation
+  // (including images/classifiers), plus at most one session-only chat model.
+  register(metadata) {
+    const models = this.originals.slice();
+    if (metadata) {
+      const { id, contextWindow, input, reasoning, maxTokens, cost } = metadata;
+      const settings = this.runtime.config.getProvider(provider);
+      models.push({
+        type: "chat", provider, id, name: id,
+        api: settings?.api ?? "openai-completions", baseUrl: this.runtime.getProvider(provider).baseUrl,
+        compat: settings?.compat, contextWindow, maxTokens: maxTokens ?? Math.min(contextWindow, 8192),
+        input: input ?? ["text"], reasoning: reasoning ?? false,
+        // Pi's accounting requires numeric rates. The RPC projection omits the
+        // placeholder from both model prices and assistant usage.
+        cost: cost ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      });
+    }
+    this.runtime.registerProvider(provider, { models, wsComposed: true });
+    this.injected = metadata;
+  }
+
+  prepare(id, metadata) {
+    if (metadata !== undefined) validate(metadata, id);
+    if (id === undefined || this.ids.has(id)) return;
+    if (!modelId(id)) throw Error("Invalid OpenRouter model");
+    this.register(metadata ?? {
+      provider, id, source: "provisional", contextWindow: 128000, maxTokens: 8192,
+    });
+  }
+
+  project(model) {
+    if (model?.provider !== provider) return model;
+    if (this.ids.has(model.id)) return { ...model, wsBundled: true };
+    if (!this.injected || model.id !== this.injected.id) throw Error("Unregistered OpenRouter model");
+    return { ...model, cost: this.injected.cost, wsMetadata: this.injected };
+  }
+
+  // SDK usage objects are shared with the transcript. Project copies only at
+  // the RPC boundary, retaining unknown provenance across later model changes
+  // without keeping messages alive or interpreting user/tool content.
+  unpriced = new WeakSet();
+
+  get unknownCost() {
+    return this.hasUnpricedUsage || (this.active !== undefined && !this.active.cost);
+  }
+
+  filterUsage(event) {
+    if (!this.unknownCost) return event;
+    const unknown = this.active !== undefined && !this.active.cost;
+    const strip = item => {
+      const usage = item?.usage;
+      if (!usage?.cost) return item;
+      if (unknown && (!item.model || (item.provider === provider && item.model === this.active.id))) {
+        this.unpriced.add(usage.cost);
+        this.hasUnpricedUsage = true;
+      }
+      if (!this.unpriced.has(usage.cost)) return item;
+      return { ...item, usage: { ...usage, cost: undefined } };
+    };
+    const project = item => {
+      const result = { ...strip(item) };
+      if (item.message?.role) result.message = strip(item.message);
+      if (Array.isArray(item.messages)) result.messages = item.messages.map(strip);
+      if (item.error?.role) result.error = strip(item.error);
+      return result;
+    };
+    const result = project(event);
+    if (event.assistantMessageEvent) result.assistantMessageEvent = project(event.assistantMessageEvent);
+    if (event.type === "entry_appended") result.entry = project(event.entry);
+    if (event.type === "compaction_end" && event.result) result.result = strip(event.result);
+    if (event.type === "response" && event.data) result.data = project(event.data);
+    return result;
+  }
+
+  inventory(models) {
+    return models.filter(m => m.provider !== provider || this.ids.has(m.id));
+  }
+}

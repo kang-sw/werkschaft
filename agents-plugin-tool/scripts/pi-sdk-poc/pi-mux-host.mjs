@@ -43,6 +43,7 @@ function output(vchild, stream, fields, done) {
 
 class Child {
   pending = 0;
+  pendingCompactions = 0;
   bytes = 0;
   writing = 0;
   buffered = 0;
@@ -94,6 +95,12 @@ class Child {
     let frame;
     try {
       frame = JSON.parse(line);
+      // A control queued behind manual compaction could silently take effect
+      // after the caller has already timed out. Include queued compactions.
+      if (stream === "stdin" && frame.type === "ws_compaction_policy" && this.pendingCompactions) {
+        this.send({ type: "response", command: frame.type, id: frame.id, success: false, error: "Pi session is busy" });
+        return;
+      }
       // Pi may be waiting for this very response inside bindExtensions,
       // compaction or prompt handling. Never queue it behind that command.
       if (stream === "stdin" && frame.type === "extension_ui_response") {
@@ -105,6 +112,7 @@ class Child {
       return;
     }
     if (++this.pending > 64 || (this.bytes += size) > 2 * frameLimit) return void this.close(1);
+    if (frame.type === "compact") this.pendingCompactions++;
     if (stream === "stdin" && frame.type === "abort" && this.compacting) {
       // Interrupt compact immediately, but join the interrupt before disposal.
       const interrupt = Promise.resolve().then(() => this.session.abort()).catch(() => {
@@ -125,6 +133,7 @@ class Child {
     }).catch(error => {
       this.close(1, error instanceof SessionNotFound ? "Session not found" : "Pi RPC session failed");
     }).finally(() => {
+      if (frame.type === "compact") this.pendingCompactions--;
       this.pending--;
       this.bytes -= size;
     });
