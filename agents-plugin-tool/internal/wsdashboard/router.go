@@ -44,6 +44,13 @@ type PageRoute interface {
 	Start()
 }
 
+// BoardPageRoute optionally takes ownership of board input under the same
+// locks as Admit. Success requires durable forwarding of the original
+// record, including its answer journal, before returning true.
+type BoardPageRoute interface {
+	AdmitBoard(record wsinbox.Record) bool
+}
+
 type PageRouterHost interface {
 	ClassifyPageInput(ctx context.Context, replyID string, entry wsinbox.Entry) PageRoute
 }

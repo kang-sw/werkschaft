@@ -65,10 +65,28 @@ func reserveRecord(entry Entry) (Record, error) {
 }
 
 func writeRecord(dir string, record Record, journal bool) (string, error) {
+	var answer *Record
+	if journal {
+		answer = &record
+	}
+	return storeRecord(dir, record, false, answer)
+}
+
+// Hidden forwards need the same durability as journaled sends even for
+// plain text. The answer copy always uses the original public name and body.
+func storeRecord(dir string, record Record, hidden bool, answer *Record) (string, error) {
+	durable := hidden || answer != nil
 	name := record.Name
 	raw, err := json.Marshal(record.Entry)
 	if err != nil {
 		return "", err
+	}
+	answerRaw := raw
+	if hidden && answer != nil {
+		answerRaw, err = json.Marshal(answer.Entry)
+		if err != nil {
+			return "", err
+		}
 	}
 	tmp, err := wsstate.CreateTemp(dir, ".tmp-*")
 	if err != nil {
@@ -80,7 +98,7 @@ func writeRecord(dir string, record Record, journal bool) (string, error) {
 		remove(tmpPath)
 		return "", fmt.Errorf("write inbox entry: %w", err)
 	}
-	if journal {
+	if durable {
 		if err := tmp.Sync(); err != nil {
 			tmp.Close()
 			remove(tmpPath)
@@ -92,7 +110,7 @@ func writeRecord(dir string, record Record, journal bool) (string, error) {
 		return "", fmt.Errorf("write inbox entry: %w", err)
 	}
 	var pending string
-	if journal {
+	if answer != nil {
 		journalDir := filepath.Join(dir, "answer-pending")
 		if err := os.MkdirAll(journalDir, 0o700); err != nil {
 			remove(tmpPath)
@@ -107,13 +125,13 @@ func writeRecord(dir string, record Record, journal bool) (string, error) {
 		// Retain a copy even if the entry is drained or cancelled. The name
 		// identifies the staging file: its disappearance is the atomic commit
 		// point. A partial journal still has its stage and is discarded on replay.
-		pending = filepath.Join(journalDir, name+"--"+filepath.Base(tmpPath))
+		pending = filepath.Join(journalDir, answer.Name+"--"+filepath.Base(tmpPath))
 		journalFile, err := wsstate.OpenFile(pending, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err != nil {
 			remove(tmpPath)
 			return "", fmt.Errorf("journal inbox answer: %w", err)
 		}
-		_, writeErr := journalFile.Write(raw)
+		_, writeErr := journalFile.Write(answerRaw)
 		if writeErr == nil {
 			writeErr = journalFile.Sync()
 		}
@@ -130,11 +148,13 @@ func writeRecord(dir string, record Record, journal bool) (string, error) {
 		}
 	}
 	commit := rename
-	if journal {
+	if durable {
 		commit = wsstate.AtomicReplaceFile
 	}
 	err = commit(tmpPath, filepath.Join(dir, name))
-	InvalidateNames(dir)
+	if !hidden {
+		InvalidateNames(dir)
+	}
 	if err != nil {
 		// Keep the stage if removing the journal fails: recovery must still
 		// recognize this as an uncommitted send.
@@ -145,14 +165,17 @@ func writeRecord(dir string, record Record, journal bool) (string, error) {
 		}
 		return "", fmt.Errorf("commit inbox entry: %w", err)
 	}
-	if journal {
-		// The write is already visible; a sync error cannot safely be reported
-		// as a failed send without prompting a duplicate submission.
-		if err := syncInboxDir(dir); err != nil {
-			fmt.Fprintf(os.Stderr, "wsinbox: sync published inbox entry: %v\n", err)
-		}
+	if durable {
+		syncCommittedInbox(dir)
 	}
 	return name, nil
+}
+
+// Once the rename commits, reporting failure could prompt duplicate delivery.
+func syncCommittedInbox(dir string) {
+	if err := syncInboxDir(dir); err != nil {
+		fmt.Fprintf(os.Stderr, "wsinbox: sync published inbox entry: %v\n", err)
+	}
 }
 
 func discardUncommitted(pending, stage string) {
@@ -242,15 +265,22 @@ func prepareSend(add Entry, now time.Time) (Record, error) {
 }
 
 func publishSend(dir string, record Record, journal bool) (string, error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", fmt.Errorf("create inbox dir: %w", err)
-	}
-	if journal {
-		if err := syncInboxDir(filepath.Dir(dir)); err != nil {
-			return "", fmt.Errorf("sync inbox parent: %w", err)
-		}
+	if err := prepareInboxDir(dir, journal); err != nil {
+		return "", err
 	}
 	return writeRecord(dir, record, journal)
+}
+
+func prepareInboxDir(dir string, durable bool) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("create inbox dir: %w", err)
+	}
+	if durable {
+		if err := syncInboxDir(filepath.Dir(dir)); err != nil {
+			return fmt.Errorf("sync inbox parent: %w", err)
+		}
+	}
+	return nil
 }
 
 // Steer marks the held entry name at dir for steering: it claims the entry

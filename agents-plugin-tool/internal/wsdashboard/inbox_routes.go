@@ -350,7 +350,10 @@ func (d *Daemon) handleInboxWrite(w http.ResponseWriter, r *http.Request, replyI
 		}
 		if candidate.routed {
 			// Ownership passed under PageInput. Start after all locks, even
-			// if the browser disconnected. No inbox or answer-replay wake.
+			// if the browser disconnected. Replay answers without waking Lead.
+			if candidate.staged.Journaled() {
+				d.scheduleAnswerReplay(s.Registration)
+			}
 			candidate.target.Start()
 			w.Header().Set("Cache-Control", "no-store")
 			writeJSON(w, status, answer)

@@ -54,16 +54,21 @@ type pageMessageRoute struct {
 }
 
 // Called under PageInput, inboxMu and any applicable board incarnation lock.
-// Board input reaches classification with its full structure. Until a target
-// can take over journaled delivery, only plain questions may leave the inbox.
+// Board input requires explicit admission even when it has no answers.
 func (d *Daemon) commitPageMessage(dir, replyID string, req messageRequest, candidate *pageMessageRoute) (int, any) {
 	steer := req.Steer && d.canSteerInbox(replyID)
+	commit := candidate.staged.Commit
 	var admit func(wsinbox.Record) bool
-	if candidate.target != nil && !req.boardLinks() && !req.WhiteboardFirst &&
-		!strings.Contains(strings.ToLower(req.Text), "<wb:") && d.routerSessionOpen(replyID) {
-		admit = candidate.target.Admit
+	if candidate.target != nil && d.routerSessionOpen(replyID) {
+		if candidate.staged.Journaled() || req.boardLinks() || req.WhiteboardFirst || strings.Contains(strings.ToLower(req.Text), "<wb:") {
+			if board, ok := candidate.target.(BoardPageRoute); ok {
+				commit, admit = candidate.staged.CommitBoard, board.AdmitBoard
+			}
+		} else {
+			admit = candidate.target.Admit
+		}
 	}
-	id, routed, err := candidate.staged.Commit(dir, steer, admit)
+	id, routed, err := commit(dir, steer, admit)
 	if err != nil {
 		return d.messageSendError(err)
 	}

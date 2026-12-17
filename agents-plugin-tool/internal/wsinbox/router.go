@@ -15,12 +15,16 @@ type StagedMessage struct {
 	used    atomic.Bool
 }
 
+func stageableMessage(add Entry) bool {
+	return add.User && !add.Interrupt && add.Command == nil && add.Cron == nil && !add.SystemNotice &&
+		add.EventID == "" && add.SteeredFrom == "" && !add.VoiceInput &&
+		len(add.Images)+len(add.ImageNums)+len(add.Picks)+len(add.Consoles) == 0
+}
+
 // StageMessage accepts attachment-free composer input. journal preserves
 // the page's answer policy even for fields dropped during normalization.
 func StageMessage(add Entry, now time.Time, journal bool) (*StagedMessage, error) {
-	if !add.User || add.Interrupt || add.Command != nil || add.Cron != nil || add.SystemNotice ||
-		add.EventID != "" || add.SteeredFrom != "" || add.VoiceInput ||
-		len(add.Images)+len(add.ImageNums)+len(add.Picks)+len(add.Consoles) != 0 {
+	if !stageableMessage(add) {
 		return nil, fmt.Errorf("%w: unsupported staged message", ErrInvalid)
 	}
 	record, err := prepareSend(add, now)
@@ -52,15 +56,31 @@ func (m *StagedMessage) Entry() Entry {
 	return e
 }
 
+// Journaled reports whether this send needs answer replay, including when
+// normalization removed an empty answer from the original request.
+func (m *StagedMessage) Journaled() bool { return m.journal }
+
 // Commit transfers ownership once. A rejected route publishes the same
 // record through Send's commit path. Answers always need journaled delivery.
 func (m *StagedMessage) Commit(dir string, canSteer bool, admit func(Record) bool) (id string, routed bool, err error) {
+	if m.journal {
+		admit = nil
+	}
+	return m.CommitBoard(dir, canSteer, admit)
+}
+
+// CommitBoard also offers structured answers to a target that durably stages
+// the original record and its answer journal before accepting ownership.
+func (m *StagedMessage) CommitBoard(dir string, canSteer bool, admit func(Record) bool) (id string, routed bool, err error) {
 	if m.record.Name == "" || !m.used.CompareAndSwap(false, true) {
 		return "", false, ErrGone
 	}
 	record := m.record
 	record.Entry.Steer = record.Entry.Steer && canSteer
-	if admit != nil && !m.journal {
+	// If normalization dropped every answer, the candidate no longer
+	// carries the evidence for the journal decision. Fall back to Lead
+	// with the original journal policy intact.
+	if admit != nil && (!m.journal || len(record.Entry.Chips)+len(record.Entry.Topics) != 0) {
 		candidate := record
 		candidate.Entry = m.Entry()
 		candidate.Entry.Steer = record.Entry.Steer
