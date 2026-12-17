@@ -435,7 +435,14 @@
       }
     },
     "261216-bug-wsview-katex-dollar-boundary-and-chart-feedback": {
-      "registered_at": "2026-12-16T13:54:43Z"
+      "registered_at": "2026-12-16T13:54:43Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-17T06:44:20Z"
+      }
     },
     "261216-epic-global-panel-drawer-docking": {
       "registered_at": "2026-12-16T05:35:09Z"
