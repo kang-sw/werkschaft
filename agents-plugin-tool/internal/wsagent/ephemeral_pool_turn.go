@@ -70,6 +70,12 @@ func (p *EphemeralPool) emitEphemeralPiTokenUsage(slot *ephemeralSlot, d TokenUs
 	if d.At.IsZero() {
 		d.At = p.now()
 	}
+	// Ephemeral OpenRouter Werk events keep their compatibility detail so
+	// derived legacy rows can subtract overlap on reload; other ephemeral
+	// providers never had legacy rows and stay detail-free.
+	if strings.TrimSpace(d.Provider) != "openrouter" {
+		d.Werk = nil
+	}
 	if norm, ok := normalizeTokenUsageDelta(d); ok {
 		p.onTokenUsage(norm)
 	}

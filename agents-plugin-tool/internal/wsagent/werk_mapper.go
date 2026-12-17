@@ -1,8 +1,13 @@
 package wsagent
 
 import (
+	"crypto/rand"
+	"encoding/hex"
+	"math"
 	"slices"
 	"strconv"
+	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -10,6 +15,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/werk"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmeta"
 )
 
 // werkMapper turns the loop's output lines (werk.Line) into events of the
@@ -44,6 +50,11 @@ type werkMapper struct {
 	taken    []string
 	provider string
 	summary  *wslive.ReasoningSummary
+	// Usage attribution pinned by the loop that owns the session. Direct
+	// mapper fixtures leave these zero and keep the raw line identity.
+	usageProvider  string
+	usageModel     string
+	usageEphemeral bool
 }
 
 func newWerkMapper(session string) *werkMapper {
@@ -117,7 +128,7 @@ func (m *werkMapper) mapEvent(l werk.Line) []Event {
 	case werk.LineCompactFailed:
 		return []Event{{CommandError: "compaction: " + l.Error}}
 	case werk.LineUsage:
-		return m.usage(l)
+		return m.usage(l, now)
 	case werk.LineRetry:
 		return []Event{{Retry: &wslive.Retry{Attempt: l.Attempt, MaxRetries: l.MaxRetries, Error: l.Error, Status: l.Status}}}
 	case werk.LineTurnEnd:
@@ -229,7 +240,7 @@ func (m *werkMapper) group() string { return "t" + strconv.Itoa(m.turn) + "/" + 
 // usage maps a response's figures: the usage line comes after the response's
 // items and before its tool calls, so the response counter moves here and the
 // calls that follow belong to it.
-func (m *werkMapper) usage(l werk.Line) []Event {
+func (m *werkMapper) usage(l werk.Line, now int64) []Event {
 	if l.Compaction {
 		if l.CostUSD != nil {
 			m.cost += *l.CostUSD
@@ -259,13 +270,74 @@ func (m *werkMapper) usage(l werk.Line) []Event {
 		ev.Cost = &wslive.UsageCost{USD: m.cost}
 	}
 	outEv := Event{Live: &ev}
-	if td, ok := werkLineTokenDelta(l); ok {
+	if td, ok := m.lineTokenDelta(l, now); ok {
 		outEv.TokenUsages = []TokenUsageDelta{td}
 	}
 	return []Event{outEv}
 }
 
+const (
+	werkUsageEventMessage    = "werk_message"
+	werkUsageEventCompaction = "werk_compaction"
+)
+
+var (
+	werkUsageFallbackNonce   = newWerkUsageFallbackNonce()
+	werkUsageFallbackCounter atomic.Uint64
+)
+
+func newWerkUsageFallbackNonce() string {
+	var buf [8]byte
+	if _, err := rand.Read(buf[:]); err == nil {
+		return hex.EncodeToString(buf[:])
+	}
+	return strconv.FormatInt(time.Now().UnixNano(), 10)
+}
+
+// werkUsageEventID names one Werk usage line through the shared kind-separated
+// hash helper. A wire response id is replay-stable; a fresh live response
+// without one gets an in-process unique fallback. Replay never mints that
+// fallback, matching the source-event contract that a replayed no-id line must
+// not become a new observation.
+func werkUsageEventID(kind, provider, responseID string, replayed bool) string {
+	if id := strings.TrimSpace(responseID); id != "" {
+		return piUsageStableEventID(kind, provider, id, "")
+	}
+	if replayed {
+		return ""
+	}
+	token := "local:" + werkUsageFallbackNonce + ":" + strconv.FormatUint(werkUsageFallbackCounter.Add(1), 10)
+	return piUsageStableEventID(kind, provider, token, "")
+}
+
+// werkReportedCost turns a provider's scalar werk cost into the optional
+// reported-cost shape. Absent and non-finite/negative amounts carry no cost;
+// an explicit zero stays present and provider-attributed.
+func werkReportedCost(usd *float64) wsmeta.ReportedCost {
+	if usd == nil {
+		return wsmeta.ReportedCost{}
+	}
+	v := *usd
+	if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+		return wsmeta.ReportedCost{}
+	}
+	provider := true
+	return wsmeta.ReportedCost{Total: &v, TotalFromProvider: &provider}
+}
+
+func (m *werkMapper) lineTokenDelta(l werk.Line, atMs int64) (TokenUsageDelta, bool) {
+	provider := m.usageProvider
+	if provider == "" {
+		provider = m.provider
+	}
+	return werkTokenUsageDelta(l, provider, m.usageModel, m.usageEphemeral, atMs)
+}
+
 func werkLineTokenDelta(l werk.Line) (TokenUsageDelta, bool) {
+	return werkTokenUsageDelta(l, "", "", false, lineTime(l))
+}
+
+func werkTokenUsageDelta(l werk.Line, provider, activeModel string, ephemeral bool, atMs int64) (TokenUsageDelta, bool) {
 	var cacheWrite int64
 	if l.CacheWriteTokens != nil {
 		cacheWrite = *l.CacheWriteTokens
@@ -275,15 +347,34 @@ func werkLineTokenDelta(l werk.Line) (TokenUsageDelta, bool) {
 		rawInput = 0
 	}
 	var at time.Time
-	if ms := lineTime(l); ms > 0 {
-		at = time.UnixMilli(ms)
+	if atMs > 0 {
+		at = time.UnixMilli(atMs)
+	}
+	normProvider, model := piUsageIdentity(provider, activeModel, provider, l.Model)
+	rawModel := strings.TrimSpace(l.Model)
+	if rawModel == "" {
+		rawModel = strings.TrimSpace(activeModel)
+	}
+	kind := werkUsageEventMessage
+	if l.Compaction {
+		kind = werkUsageEventCompaction
+	}
+	var detail *wsmeta.WerkUsageDetail
+	if normProvider == "openrouter" || (!ephemeral && rawModel != "") {
+		detail = &wsmeta.WerkUsageDetail{Model: rawModel, ReasoningTokens: l.ReasoningTokens}
 	}
 	return normalizeTokenUsageDelta(TokenUsageDelta{
+		Werk:       detail,
+		Provider:   normProvider,
+		EventKind:  kind,
+		Cost:       werkReportedCost(l.CostUSD),
 		At:         at,
-		Model:      l.Model,
+		Harness:    BackendWerk,
+		Model:      model,
 		Input:      rawInput,
 		Output:     l.OutputTokens,
 		CacheRead:  l.CachedTokens,
 		CacheWrite: cacheWrite,
+		EventID:    werkUsageEventID(kind, normProvider, l.Response, l.Replayed),
 	})
 }
