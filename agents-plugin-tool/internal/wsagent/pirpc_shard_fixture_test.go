@@ -97,10 +97,12 @@ func piTestToolEnv(cwd string) bool {
 }
 
 type piTestSession struct {
-	open      piFixtureOpen
-	id        string
-	turns     int
-	streaming bool
+	open         piFixtureOpen
+	id           string
+	turns        int
+	streaming    bool
+	degeneration *piDegenerationSDK
+	abortMode    string
 }
 
 // The fake checks both OS environments and runs a tool with the virtual
@@ -129,7 +131,14 @@ func piTestOpen(raw string, mux bool) *piTestSession {
 	if err != nil || string(out) != o.Cwd {
 		return nil
 	}
-	return &piTestSession{open: o, id: filepath.Base(filepath.Dir(dir))}
+	s := &piTestSession{open: o, id: filepath.Base(filepath.Dir(dir))}
+	if os.Getenv("WSAGENT_PI_DEGENERATION_FIXTURE") == "true" {
+		s.degeneration = openPiDegenerationSDK(dir, s.id)
+		if s.degeneration == nil {
+			return nil
+		}
+	}
+	return s
 }
 
 func servePiTestHost(mode string) bool {
@@ -190,11 +199,23 @@ func servePiTestHost(mode string) bool {
 				os.Exit(5)
 			}
 		}
-		var req struct{ ID, Type, Session string }
+		var req struct {
+			ID, Type, Session, Message, Mode, DeltaKind string
+			Checkpoint                                  json.RawMessage
+		}
 		if json.Unmarshal([]byte(frame.Line), &req) != nil || req.Type == "open" {
 			return false
 		}
 		data := map[string]any{}
+		if s.degeneration != nil {
+			handled, ok := s.handleDegeneration(req.Type, req.Mode, req.DeltaKind, req.Message, req.Checkpoint, data, emit)
+			if !ok {
+				return false
+			}
+			if handled {
+				continue
+			}
+		}
 		switch req.Type {
 		case "test_fail_resume":
 			failResume = req.Session
@@ -221,6 +242,9 @@ func servePiTestHost(mode string) bool {
 				continue
 			}
 			data["sessionId"], data["isStreaming"] = "sdk-"+s.id, s.streaming
+			if s.degeneration != nil {
+				data["sessionFile"] = s.degeneration.file
+			}
 			data["wsManagedCompaction"], data["autoCompactionEnabled"] = s.open.WSManagedCompaction, !s.open.WSManagedCompaction
 		case "get_available_models":
 			data["models"] = []any{}
@@ -239,10 +263,10 @@ func servePiTestHost(mode string) bool {
 			s.turns++
 			emit(map[string]string{"type": "agent_start"})
 			emit(map[string]string{"type": "turn_start"})
-			if s.turns == 1 {
+			if s.turns == 1 || s.degeneration != nil {
 				continue
 			}
-		case "steer":
+		case "steer", "test_finish":
 			if !s.streaming {
 				return false
 			}
@@ -332,13 +356,16 @@ func (b piTestBackend) Start(ctx context.Context, s StartSpec) (Process, error) 
 
 type piTestHub struct {
 	*holderhub.Hub
-	mu        sync.Mutex
-	keys      []wsholder.ShardKey
-	first     map[string]piTestFirst
-	spawn     map[string]wsholder.SpawnSpec
-	output    map[string]string
-	signIn    func()
-	afterStop func(string, error)
+	mu                          sync.Mutex
+	keys                        []wsholder.ShardKey
+	first                       map[string]piTestFirst
+	spawn                       map[string]wsholder.SpawnSpec
+	output                      map[string]string
+	signIn                      func()
+	afterStop                   func(string, error)
+	rejectDegenerationAdmission bool
+	degenerationStops           []string
+	degenerationDrains          []shardDrainCall
 }
 
 // Observe the first real stop result before the runner rolls back the launch.
@@ -357,6 +384,10 @@ func (h *piTestHub) Stop(id string) error {
 func (h *piTestHub) LaunchShard(s wsholder.LaunchSpec, k wsholder.ShardKey) (string, error) {
 	h.mu.Lock()
 	h.keys = append(h.keys, k)
+	if h.rejectDegenerationAdmission {
+		h.mu.Unlock()
+		return "", errors.New("fixture fresh admission denied")
+	}
 	signIn := h.signIn
 	h.signIn = nil
 	h.mu.Unlock()
@@ -423,7 +454,7 @@ type piTestRig struct {
 	got     *reports
 }
 
-func newPiTestRig(t *testing.T) *piTestRig {
+func newPiTestRig(t *testing.T, degeneration ...bool) *piTestRig {
 	t.Helper()
 	home := wstestutil.CanonicalTempDir(t)
 	h := newLeadHarness(t)
@@ -460,7 +491,8 @@ func newPiTestRig(t *testing.T) *piTestRig {
 	h.opts.environ = func() []string {
 		return []string{"HOME=" + home, "USERPROFILE=" + home, "SYSTEMROOT=" + os.Getenv("SYSTEMROOT"), "TMPDIR=" + home, "TEMP=" + home, "TMP=" + home,
 			"WSAGENT_PI_SHARD_FIXTURE=1", "WS_HOSTED_SESSION=1", "WS_HOSTED_SESSION_KEY=must-not-leak", "wS_Hosted_Session_other=must-not-leak", "Ws_McP_Secret=must-not-leak",
-			"PI_OFFLINE=1", "NODE_OPTIONS=must-not-leak", "ANTHROPIC_API_KEY=kept-for-provider-auth"}
+			"PI_OFFLINE=1", "NODE_OPTIONS=must-not-leak", "ANTHROPIC_API_KEY=kept-for-provider-auth",
+			fmt.Sprintf("WSAGENT_PI_DEGENERATION_FIXTURE=%t", len(degeneration) > 0 && degeneration[0])}
 	}
 	_, reg := PiRPCBackend{Runtime: mgr}.registration()
 	reg.Backend = piTestBackend{reg.Backend.(PiRPCBackend)}
@@ -576,4 +608,17 @@ func (f *piTestRig) begin(role string) Record {
 	})
 	f.quiesce(id)
 	return f.record(id)
+}
+
+func (h *piTestHub) StopShardSession(id string) error {
+	h.mu.Lock()
+	h.degenerationStops = append(h.degenerationStops, id)
+	h.mu.Unlock()
+	return h.Hub.StopShardSession(id)
+}
+func (h *piTestHub) DrainShards(harness, slot string, generation uint64) {
+	h.mu.Lock()
+	h.degenerationDrains = append(h.degenerationDrains, shardDrainCall{harness: harness, slot: slot, credGen: generation})
+	h.mu.Unlock()
+	h.Hub.DrainShards(harness, slot, generation)
 }
