@@ -545,7 +545,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-17T07:11:06Z"
+        "touched_at": "2026-12-17T07:11:46Z",
+        "impl": {
+          "branch": "impl/develop/fit-fruit-gecko"
+        }
       }
     },
     "261217-feat-werkschaft-harness-disable-toggle": {
