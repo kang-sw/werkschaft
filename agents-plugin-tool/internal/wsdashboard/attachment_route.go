@@ -7,16 +7,13 @@ import (
 	"github.com/kang-sw/devenv/internal/wsinbox"
 )
 
-// The attachment route: GET /s/<reply-id>/attachment/<name> serves an image or
-// text file the user attached to a message from the page, from that session's
-// inbox attachments directory. name must match either the image attachment name
-// grammar (wsinbox.ValidAttachmentName) or the text attachment name grammar
-// (wsinbox.ValidTextAttachmentName), so it never names another path, and the
+// GET /s/<reply-id>/attachment/<name> serves an image, text file or binary
+// download. Each type has a strict basename grammar. The session's
 // file must be a regular file there, not a symlink. It has the image route's
 // access rules: the daemon's guard admits a loopback browser, or the LAN
 // token in LAN mode. Every refusal answers 404.
 
-const textAttachmentContentSecurityPolicy = "default-src 'none'; sandbox"
+const fileAttachmentContentSecurityPolicy = "default-src 'none'; sandbox"
 
 // AttachmentSrc is the attachment route URL for the attachment name of the
 // session replyID.
@@ -31,6 +28,7 @@ func (d *Daemon) handleAttachment(w http.ResponseWriter, r *http.Request, replyI
 		return
 	}
 	var ctype, csp string
+	download := false
 	switch {
 	case wsinbox.ValidAttachmentName(name):
 		var ok bool
@@ -42,7 +40,11 @@ func (d *Daemon) handleAttachment(w http.ResponseWriter, r *http.Request, replyI
 		csp = imageContentSecurityPolicy
 	case wsinbox.ValidTextAttachmentName(name):
 		ctype = "text/plain; charset=utf-8"
-		csp = textAttachmentContentSecurityPolicy
+		csp = fileAttachmentContentSecurityPolicy
+	case wsinbox.ValidBinaryAttachmentName(name):
+		ctype = "application/octet-stream"
+		csp = fileAttachmentContentSecurityPolicy
+		download = true
 	default:
 		http.Error(w, "attachment not found", http.StatusNotFound)
 		return
@@ -58,6 +60,9 @@ func (d *Daemon) handleAttachment(w http.ResponseWriter, r *http.Request, replyI
 	}
 	defer f.Close()
 	h := w.Header()
+	if download {
+		h.Set("Content-Disposition", "attachment")
+	}
 	h.Set("Content-Type", ctype)
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Security-Policy", csp)
