@@ -59,6 +59,20 @@ func TestHarnessPopoverBrowser(t *testing.T) {
 	}
 }
 
+func TestModelCatalogRefreshBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("Chromium fixture")
+	}
+	wstestutil.RequirePlaywright(t)
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "node", "testdata/model-catalog-refresh.browser.cjs", os.Getenv("WS_HARNESS_POPOVER_SHOTS")).CombinedOutput()
+	t.Log(string(out))
+	if err != nil {
+		t.Fatalf("composer model catalog refresh: %v", err)
+	}
+}
+
 // TestTrackerHarnessPopoverBrowser covers the actual Tracker toolbar and select adapter.
 func TestTrackerHarnessPopoverBrowser(t *testing.T) {
 	if testing.Short() {

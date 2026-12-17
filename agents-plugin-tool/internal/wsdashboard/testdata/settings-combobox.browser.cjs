@@ -62,7 +62,7 @@ const CHOICES = {
   try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 960 }, locale: 'en-US', reducedMotion: 'reduce' });
     const page = await context.newPage();
-    page.setDefaultTimeout(8000);
+    require('../../wstestutil/js/testwait.cjs').applyDefaultTimeouts(page);
     const errors = [];
     page.on('pageerror', e => { if (!/serviceWorker/.test(e.message)) errors.push('pageerror: ' + (e.stack || e.message)); });
     page.on('console', msg => {
@@ -79,7 +79,14 @@ const CHOICES = {
       await route.fulfill({ json: { ...CHOICES, pickers }, headers: { 'Cache-Control': 'no-store' } });
     });
 
-    // The modal's index backdrop loads tracker stores; this fixture has no tracker backend.
+    // The modal backdrop polls these services even in the Settings-only fixture.
+    await page.route('**/api/alerts/history', route => route.fulfill({ json: {
+      rev: 0, entries: [], total_unread: 0, alarm_unread: 0, armed: []
+    } }));
+    await page.route('**/api/locks?history=0', route => route.fulfill({ json: {
+      rev: 0, can_fence: false, hosts: [], active: [], queued: [], history: [],
+      summary: { active: 0, remote_active: 0, queued: 0, has_suspect: false, has_fencing: false }
+    } }));
     await page.route('**/tracker/stores', route => route.fulfill({json: {rev: 1, stores: []}}));
     await page.goto(login);
     await page.waitForURL(url => url.pathname === '/settings' && !url.searchParams.has('login'));
@@ -455,6 +462,7 @@ const CHOICES = {
     await context.addCookies([{ name: 'ws_dashboard_theme', value: 'dark', url: base }]);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(base + '/settings');
+    await frame().locator('[data-settings-section=workflow]').click();
     await frame().locator('[data-config-key="workflow.lang"]').waitFor();
     await assertStageGeometry(frame().locator('body'), 1440, 900, 'shell 1440x900 workflow');
     if (shots) await page.screenshot({ path: shot('settings-1440-dark.png') });
@@ -465,6 +473,7 @@ const CHOICES = {
 
     await context.addCookies([{ name: 'ws_dashboard_theme', value: 'light', url: base }]);
     await page.goto(base + '/settings');
+    await frame().locator('[data-settings-section=workflow]').click();
     await frame().locator('[data-config-key="workflow.lang"]').waitFor();
     await assertStageGeometry(frame().locator('body'), 2560, 1080, 'shell 2560x1080 workflow light');
     if (shots) await page.screenshot({ path: shot('settings-2560-general-light.png') });
