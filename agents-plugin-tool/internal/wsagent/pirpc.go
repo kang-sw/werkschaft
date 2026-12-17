@@ -41,11 +41,12 @@ func init() {
 }
 
 var (
-	_ registrationBackend = PiRPCBackend{}
-	_ ChoiceLister        = PiRPCBackend{}
-	_ slotHomeBinder      = PiRPCBackend{}
-	_ workerSetup         = PiRPCBackend{}
-	_ piRuntimeBinder     = PiRPCBackend{}
+	_ registrationBackend  = PiRPCBackend{}
+	_ compactCutAttributor = PiRPCBackend{}
+	_ ChoiceLister         = PiRPCBackend{}
+	_ slotHomeBinder       = PiRPCBackend{}
+	_ workerSetup          = PiRPCBackend{}
+	_ piRuntimeBinder      = PiRPCBackend{}
 )
 
 // PiRPCBackend drives one Pi SDK session over a virtual or dedicated pipe.
@@ -59,6 +60,16 @@ type PiRPCBackend struct {
 	// ResolveHome returns the active slot's resolved PI_CODING_AGENT_DIR for
 	// model/thinking-level cache lookups. Nil falls back to the D10 resolver.
 	ResolveHome func() string
+}
+
+func (PiRPCBackend) ownsCompactAbort(diagnostic string, observed, replay bool) bool {
+	return piAbortAttribution(diagnostic, observed, replay) != ""
+}
+
+func (p *pirpcProcess) matchesCompactCut(req *compactRequest, afterSeq uint64) bool {
+	p.m.mu.Lock()
+	defer p.m.mu.Unlock()
+	return p.m.reattachedCut == (piReattachedCut{request: req, afterSeq: afterSeq})
 }
 
 // WithPiRuntime binds a shared managed Pi runtime manager to registered

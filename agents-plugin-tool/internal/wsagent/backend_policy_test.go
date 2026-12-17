@@ -44,15 +44,16 @@ func TestBuiltinBackendPolicyTable(t *testing.T) {
 	t.Parallel()
 	regs := BuiltinBackendRegistrations()
 	for _, tc := range []struct {
-		backend    string
-		lifecycle  LifecyclePolicy
-		terminal   bool
-		strictSlot bool
-		admitter   bool
-		live       bool
-		modes      map[PermissionLevel]string
-		legacy     map[string]PermissionLevel
-		fallback   PermissionLevel
+		backend        string
+		lifecycle      LifecyclePolicy
+		terminal       bool
+		strictSlot     bool
+		attributedCuts bool
+		admitter       bool
+		live           bool
+		modes          map[PermissionLevel]string
+		legacy         map[string]PermissionLevel
+		fallback       PermissionLevel
 	}{
 		{backend: BackendClaude, terminal: true, strictSlot: true,
 			lifecycle: LifecyclePolicy{ComposedLeadInstructions: true, LeadHTTPMCP: true, FileWriteTools: true, LeadStdioFallback: true, RestoreUsage: true, AsyncResumeErrors: true, ResumeReappliesInstructions: true,
@@ -66,7 +67,7 @@ func TestBuiltinBackendPolicyTable(t *testing.T) {
 			legacy:    map[string]PermissionLevel{"read-only": PermissionReadOnly, "workspace-write": PermissionWorkdirWrite, "danger-full-access": PermissionFull}},
 		{backend: BackendAgy, terminal: true, admitter: true,
 			lifecycle: LifecyclePolicy{ComposedLeadInstructions: true, LeadHTTPMCP: true, FileWriteTools: true, TurnActivity: true, InternalTurns: true, WorkerLog: true, SingleHardCompactionSteer: true, EphemeralIsolatedStateDir: true, DefaultSlotUsesKeychain: true}},
-		{backend: BackendPiRPC,
+		{backend: BackendPiRPC, attributedCuts: true,
 			lifecycle: LifecyclePolicy{ComposedLeadInstructions: true, LeadHTTPMCP: true, FileWriteTools: true, ExecReadTools: true, ReadOnlyRemovesNativeReads: true, RestartLeadOnPermissionChange: true, EphemeralNoScratchCwd: true, AsyncResumeErrors: true, ResumeReappliesInstructions: true},
 			fallback:  PermissionWorkdirWrite},
 	} {
@@ -80,6 +81,9 @@ func TestBuiltinBackendPolicyTable(t *testing.T) {
 			}
 			if got := policyRunner(regs).strictSlotAdmission(tc.backend); got != tc.strictSlot {
 				t.Errorf("strictSlotAdmission = %v, want %v", got, tc.strictSlot)
+			}
+			if _, got := reg.Backend.(compactCutAttributor); got != tc.attributedCuts {
+				t.Errorf("compactCutAttributor = %v, want %v", got, tc.attributedCuts)
 			}
 			p := reg.Permission
 			if !reflect.DeepEqual(p.NativeModes, tc.modes) || !reflect.DeepEqual(p.LegacyModes, tc.legacy) || p.LegacyDefault != tc.fallback || p.LiveModeProjection != tc.live {
@@ -105,6 +109,25 @@ func TestClaudeSlotAdmissionFollowsRegisteredBackend(t *testing.T) {
 	}
 	if r.slotAuthChecker(BackendClaude) == nil || r.strictSlotAdmission(BackendClaude) {
 		t.Fatal("Pi RPC checker inherited strict admission from the registration name")
+	}
+}
+
+func TestRegisteredPolicyDrivesCommonCodeCompactCuts(t *testing.T) {
+	t.Parallel()
+	r := policyRunner(map[string]BackendRegistration{
+		"alias":      builtinRegistration(BackendPiRPC),
+		BackendPiRPC: {Backend: &fakeBackend{}},
+	})
+	c := &conv{r: r, rec: Record{Backend: "alias"}}
+	if a := c.compactCutAttributor(); a == nil || !a.ownsCompactAbort("Request aborted", false, true) {
+		t.Fatal("backend alias lost replay attribution")
+	}
+	c.rec.Backend = BackendPiRPC
+	for _, runner := range []*Runner{r, {}, nil} {
+		c.r = runner
+		if c.compactCutAttributor() != nil {
+			t.Fatal("backend name alone enabled cut attribution")
+		}
 	}
 }
 

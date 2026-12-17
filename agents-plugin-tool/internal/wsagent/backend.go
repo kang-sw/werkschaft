@@ -169,6 +169,7 @@ type StartSpec struct {
 	// reattachedPromptAfter is the holder sequence before the worker's
 	// outstanding daemon-sent prompt. Nil means there is no such prompt.
 	reattachedPromptAfter *uint64
+	reattachedPiCut       piReattachedCut
 
 	// audit is the session's audit capture tap (Options.AuditSink); nil
 	// captures nothing.

@@ -1758,6 +1758,12 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 			return fmt.Errorf("start fresh session: %w", err)
 		}
 
+		if c.compactCutAttributor() != nil && c.compactCutResume && c.rec.Parent != nil && c.rec.TurnOpen {
+			// A synchronous rotation can still be handling the old holder's
+			// TurnEnd. Its sequence must not hide the fresh prompt on replay.
+			c.eventSeq, c.lineOpen = 0, 0
+		}
+
 		// Re-stamp at completion: retire/respawn may take arbitrarily long, and
 		// the dashboard pairs this checkpoint with the RingCompact divider that
 		// CompactEnd stamps below.
@@ -2041,8 +2047,8 @@ func (c *conv) stopCompactWatchdog() {
 	c.compactC, c.compactStop = nil, nil
 }
 
-// openCutCommand distinguishes a recovered task awaiting its continuation
-// from an ordinary internal command or an already checkpointed live cut.
+// openCutCommand distinguishes an open task awaiting its continuation
+// from an ordinary internal command or an already checkpointed cut.
 func (c *conv) openCutCommand() bool {
 	return c.compactCutResume && c.compactCommand && c.rec.Parent != nil && c.rec.TurnOpen &&
 		!c.compactResumeInternal && !c.r.durableProcess(c.rec.Backend)

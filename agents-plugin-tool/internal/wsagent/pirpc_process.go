@@ -235,6 +235,7 @@ func (b PiRPCBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 	}
 	piHome := pirpcHomeFromEnv(cmd.Env)
 	mapper := newPiRPCMapper(spec.SessionID, piHome, spec.Lead == nil)
+	mapper.reattachedCut = spec.reattachedPiCut
 	if spec.MCPSession != nil {
 		mapper.sessionToken = spec.MCPSession.Token
 	}
@@ -441,7 +442,21 @@ func (p *pirpcProcess) ClearSteered() error {
 }
 
 func (p *pirpcProcess) Interrupt() error {
-	_, err := p.call("abort", map[string]any{"type": "abort"})
+	// Pi may settle the turn before it answers abort. Register before writing,
+	// and roll back only this dispatch if the RPC fails across a turn change.
+	id := p.nextKindID("abort")
+	p.m.mu.Lock()
+	if p.m.abortIDs == nil {
+		p.m.abortIDs = make(map[string]struct{})
+	}
+	p.m.abortIDs[id] = struct{}{}
+	p.m.mu.Unlock()
+	_, err := p.requestBodyID(id, "abort", map[string]any{"type": "abort"}, pirpcRequestTimeout)
+	if err != nil {
+		p.m.mu.Lock()
+		delete(p.m.abortIDs, id)
+		p.m.mu.Unlock()
+	}
 	return err
 }
 
@@ -511,43 +526,76 @@ func (p *pirpcProcess) TurnRunning() (bool, error) {
 // recoveryReply reads Pi's saved RPC messages only after get_state says idle.
 // The final message must be an assistant result, not an unfinished tool call.
 func (p *pirpcProcess) recoveryReply(startedAt int64) (string, string, []string, error) {
+	message, end, taken, err := p.recoveryTurn(startedAt)
+	return message, end.TurnError, taken, err
+}
+
+// Keep a native, diagnostic-free abort distinct from a successful reply.
+// Only the runner can validate a restored cut after the RPC returns.
+func (p *pirpcProcess) recoveryTurn(startedAt int64) (string, Event, []string, error) {
 	body, err := p.call("getMessages", map[string]any{"type": "get_messages"})
 	if err != nil {
-		return "", "", nil, err
+		return "", Event{}, nil, err
 	}
 	var data struct {
 		Messages []pirpcMessage `json:"messages"`
 	}
 	if err := json.Unmarshal(body, &data); err != nil {
-		return "", "", nil, err
+		return "", Event{}, nil, err
 	}
 	if len(data.Messages) == 0 {
-		return "", "", nil, fmt.Errorf("no saved final assistant message after a replay gap")
+		return "", Event{}, nil, fmt.Errorf("no saved final assistant message after a replay gap")
 	}
 	last := data.Messages[len(data.Messages)-1]
 	if startedAt == 0 || last.Timestamp < startedAt || last.Role != "assistant" ||
 		(last.StopReason != "stop" && last.StopReason != "error" && last.StopReason != "aborted") {
-		return "", "", nil, fmt.Errorf("saved messages do not identify a final assistant result after a replay gap")
+		return "", Event{}, nil, fmt.Errorf("saved messages do not identify a final assistant result after a replay gap")
 	}
 	var taken []string
+	var failure string
+	var supersededAt int64
 	for _, message := range data.Messages {
-		if message.Role == "user" && message.Timestamp >= startedAt {
+		if message.Timestamp < startedAt {
+			continue
+		}
+		switch message.Role {
+		case "user":
 			if text := extractPiRPCContentText(message.Content); text != "" {
 				taken = append(taken, text)
 			}
+			failure, supersededAt = "", message.Timestamp
+		case "assistant":
+			if message.successfulStep() {
+				failure, supersededAt = "", message.Timestamp
+				continue
+			}
+			diagnostic := strings.TrimSpace(message.ErrorMessage)
+			if failure == "" && diagnostic != "" && piAbortAttribution(diagnostic, false, true) == "" {
+				failure = diagnostic
+			}
 		}
 	}
-	turnErr := ""
-	switch last.StopReason {
-	case "error":
-		turnErr = strings.TrimSpace(last.ErrorMessage)
-		if turnErr == "" {
-			turnErr = "turn failed"
+	end := Event{TurnError: strings.TrimSpace(last.ErrorMessage)}
+	if end.TurnError == "" {
+		switch last.StopReason {
+		case "error":
+			end.TurnError = "turn failed"
+		case "aborted":
+			end.TurnReason = wslive.TurnAborted
 		}
-	case "aborted":
-		turnErr = strings.TrimSpace(last.ErrorMessage)
 	}
-	return extractPiRPCContentText(last.Content), turnErr, taken, nil
+	// An abort may be the last saved message even when the provider
+	// already failed. The ring may also end before agent_settled can
+	// transfer the mapper's pending diagnostic to the runner.
+	if end.TurnReason == wslive.TurnAborted || piAbortAttribution(end.TurnError, false, true) != "" {
+		if failure == "" {
+			failure = p.m.pendingCutFailure(startedAt, supersededAt)
+		}
+		if failure != "" {
+			end.TurnError, end.TurnReason = failure, ""
+		}
+	}
+	return extractPiRPCContentText(last.Content), end, taken, nil
 }
 
 // SessionStats queries Pi's `get_session_stats` RPC directly.

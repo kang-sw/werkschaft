@@ -881,7 +881,13 @@ func (c *conv) loop() {
 		}
 	} else if c.rec.HolderID == "" {
 		if c.rec.Parent != nil {
-			c.interrupted()
+			if c.canResumeRetiredPiCut() {
+				// The summarizer retired the holder intentionally. Its
+				// replacement takes over the original open task.
+				c.compactCutResume = true
+			} else {
+				c.interrupted()
+			}
 		}
 		if c.requeueSteered() {
 			c.signalInbox()

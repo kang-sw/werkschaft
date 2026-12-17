@@ -55,6 +55,12 @@ type auditAdapter interface {
 	flush(at time.Time) []auditEvent
 }
 
+// piAbortEvidenceAudit is optionally implemented by an adapter that needs
+// the per-line abort evidence snapshot taken before the line was queued.
+type piAbortEvidenceAudit interface {
+	mapLineWithEvidence(line []byte, at time.Time, evidence piAbortEvidence) (recognized bool, carried, evs []auditEvent)
+}
+
 type auditCompactionRecovery interface {
 	RecoverCompactionBaseline(ctx context.Context, session, source string) (boundary, counter uint64, err error)
 }
@@ -175,6 +181,7 @@ type auditItem struct {
 	at         time.Time
 	seq        uint64
 	replay     bool
+	evidence   piAbortEvidence
 	ev         wsholder.Event
 	checkpoint *auditCheckpoint
 	synthetic  *auditSynthetic
@@ -307,7 +314,14 @@ func newAuditCapture(tap *auditTap, harness, source string, adapter auditAdapter
 // (0 for a process without a holder), replay set for a line an earlier
 // daemon applied. It never blocks.
 func (c *auditCapture) line(data []byte, seq uint64, replay bool) {
-	c.enqueue(auditItem{kind: auditItemLine, data: bytes.Clone(data), seq: seq, replay: replay, at: time.Now()})
+	c.lineWithEvidence(data, seq, replay, piAbortEvidence{})
+}
+
+// lineWithEvidence hands one output line to capture with the turn-scoped
+// abort evidence snapshotted before mapper processing, so the capture
+// goroutine never reads mutable mapper state.
+func (c *auditCapture) lineWithEvidence(data []byte, seq uint64, replay bool, evidence piAbortEvidence) {
+	c.enqueue(auditItem{kind: auditItemLine, data: bytes.Clone(data), seq: seq, replay: replay, evidence: evidence, at: time.Now()})
 }
 
 // synthetic hands a daemon-inferred audit event to capture (for example an
@@ -884,7 +898,7 @@ func (c *auditCapture) mapKept(it auditItem) {
 		c.adapter.(compactionBaselineResetter).resetCompactionBaseline()
 		c.compactionResetAfter = nil
 	}
-	recognized, carried, evs := c.adapter.mapLine(it.data, it.at)
+	recognized, carried, evs := c.mapAdapterLine(it.data, it.at, it.evidence)
 	rec := wsaudit.SourceID{Source: c.source, Seq: it.seq}
 	if it.replay && len(evs) > 0 {
 		kept := evs[:0]
@@ -941,9 +955,16 @@ func (c *auditCapture) writeSynthetic(s *auditSynthetic) {
 	c.append(id, id, filtered[0])
 }
 
+func (c *auditCapture) mapAdapterLine(data []byte, at time.Time, evidence piAbortEvidence) (bool, []auditEvent, []auditEvent) {
+	if a, ok := c.adapter.(piAbortEvidenceAudit); ok {
+		return a.mapLineWithEvidence(data, at, evidence)
+	}
+	return c.adapter.mapLine(data, at)
+}
+
 func (c *auditCapture) mapTee(t wsholder.Event) {
 	at := time.Unix(0, t.At)
-	recognized, carried, evs := c.adapter.mapLine(bytes.TrimRight(t.Data, "\r\n"), at)
+	recognized, carried, evs := c.mapAdapterLine(bytes.TrimRight(t.Data, "\r\n"), at, piAbortEvidence{})
 	rec := wsaudit.SourceID{Source: c.source, Tee: true, Anchor: t.Anchor, Index: t.Index}
 	c.emitCarried(carried, at, rec, fmt.Sprintf("asm.t%d.%d", t.Anchor, t.Index))
 	c.emit(evs, recognized, t.Data, at, rec, "")
