@@ -106,9 +106,12 @@ type conv struct {
 	// abnormalCloseNotified prevents duplicate abnormal-exit close notices;
 	// guarded by mu and set only in prepareAbnormalExit's send closure.
 	abnormalCloseNotified bool
-	held                  int // inbox messages, maintained at inbox changes/drains under mu
-	heldExec              int // exec completion notices in c.inbox, maintained alongside held under mu
-	hidden                bool
+	// cancelledNoticeMark is the highest voided watermark notified under mu.
+	// A cancellation does not consume the independent close notification.
+	cancelledNoticeMark uint64
+	held                int // inbox messages, maintained at inbox changes/drains under mu
+	heldExec            int // exec completion notices in c.inbox, maintained alongside held under mu
+	hidden              bool
 	// syncSlotOnStart tells loop() to run reconcileAdoptedAccountSlot before
 	// entering its select loop (before any kick, inbox, or mail is admitted),
 	// closing the unpark pre-publication broadcast window. Loop-owned after
@@ -693,10 +696,10 @@ type conv struct {
 	loopBusy atomic.Bool
 
 	// Turn settles (spawn.go). sends counts Runner.Send's messages and
-	// settled is the last settled turn, settleC closed and replaced at each
-	// settle and at close; voided is the sends no turn will take, since
-	// the page cancelled them before a drain (voidCancelled); all four
-	// under mu. drained is the sends the last drain covered, turnMark the
+	// settled retains the covering answer and counts every publication.
+	// settleC is closed and replaced at each settle and at close. voided
+	// covers cancelled sends and interim checkpoints. All four are under
+	// mu. drained is the sends the last drain covered, turnMark the
 	// sends the running turn's messages covered, and reply its last reply
 	// text; all three loop-owned. quitting is set at the daemon's
 	// shutdown, whose cut-off turn the next daemon reports instead.
@@ -714,6 +717,11 @@ type conv struct {
 	reply        string
 	quitting     bool
 	kickDeferred atomic.Bool
+
+	// steerDrainMark bounds candidate worker send coverage for this turn.
+	// Only a successful plain write or a matching receipt proves consumption.
+	// Loop-owned. Pending retries keep their own captured boundary.
+	steerDrainMark uint64
 
 	settling *settlementAttempt // under mu, nil between attempts
 

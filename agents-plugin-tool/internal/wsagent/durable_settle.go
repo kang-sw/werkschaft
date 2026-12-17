@@ -50,9 +50,41 @@ func (c *conv) checkpointChildTurn(res TurnResult, interim bool, pendingKey stri
 		return errors.New("child settlement deferred during record transition")
 	}
 	next := c.record()
+	// Retry keeps the original admission key, reply and decision. Only
+	// the checkpoint and Wait may include subsequent receipts.
+	if pending := c.pendingSettlement; pending != nil {
+		res.mark = max(res.mark, pending.taken)
+	}
 	durable := c.r.durableProcess(next.Backend)
 	hadSteers := len(next.DurableSteers) > 0
-	stageTurnSettlement(&next, res, now, interim)
+	// The count belongs only to the open turn. Carry the safe drain
+	// boundary into the next kick, including an ordinary requeue.
+	if next.TurnOpen && next.workerSteerCountAllowed() && next.Drained > c.drained {
+		next.Drained = c.drained
+	}
+	// Keep the answer that covers more sends, including a predecessor
+	// still awaiting its receipt at the same boundary. Reporting and
+	// admission always use this turn's own result.
+	answer, answerInterim := res, interim
+	priorInterim := next.LastTurn == nil && next.Voided > res.mark
+	if !durable && (c.settled.mark > res.mark || priorInterim || c.hasPublishedSteerAfter(res.mark)) {
+		answerInterim = next.LastTurn == nil
+		// Restored interim coverage alone cannot supply a live answer.
+		if c.settled.Status != "" {
+			answer = c.settled
+		}
+	}
+	// A journaled candidate still belongs to this turn if a harness
+	// successor starts. Leave its unconfirmed suffix in SteerMarks alone.
+	if !durable && next.Drained > res.mark {
+		for _, mark := range next.SteerMarks {
+			if mark == next.Drained {
+				next.Drained = min(next.Drained, max(res.mark, c.settled.mark))
+				break
+			}
+		}
+	}
+	stageTurnSettlement(&next, answer, now, answerInterim)
 	c.checkpointBoardSidecar(&next, res, interim, pendingKey)
 	if durable {
 		c.stageDurableSettlement(&next, c.compactCutResume)
@@ -66,6 +98,7 @@ func (c *conv) checkpointChildTurn(res TurnResult, interim bool, pendingKey stri
 		return err
 	}
 	c.mu.Lock()
+	c.rec.Drained = next.Drained
 	c.rec.ActiveMs, c.rec.TurnStartedAt, c.rec.TurnOpen = next.ActiveMs, next.TurnStartedAt, next.TurnOpen
 	if next.isBoardSidecar() {
 		if !interim {
@@ -80,13 +113,14 @@ func (c *conv) checkpointChildTurn(res TurnResult, interim bool, pendingKey stri
 	c.rec.LastTurn, c.rec.Voided, c.rec.LastActiveAt = next.LastTurn, next.Voided, next.LastActiveAt
 	if durable {
 		c.rec.DurableTurn, c.rec.DurableSteers = next.DurableTurn, next.DurableSteers
-		c.rec.Reports, c.rec.PendingCompaction = next.Reports, next.PendingCompaction
+		c.rec.Queued, c.rec.Reports, c.rec.PendingCompaction = next.Queued, next.Reports, next.PendingCompaction
 		if hadSteers {
 			c.parkedReports = 0
 		}
 	}
 	c.recordDirty = false
-	c.publishTurn(res, interim)
+	c.markPublishedSteers(res, interim)
+	c.publishTurn(answer, answerInterim)
 	c.syncStateLocked()
 	c.mu.Unlock()
 	return nil

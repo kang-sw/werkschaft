@@ -303,6 +303,7 @@ const (
 	settlementUndecided settlementDecision = iota
 	settlementTerminal
 	settlementInterim
+	settlementCoverage
 )
 
 // Loop-owned only until the current boundary commits. The sole pending
@@ -310,6 +311,8 @@ const (
 type settlementRetry struct {
 	status, errText string
 	mark            uint64
+	taken           uint64 // additional receipts, never part of the admission key
+	origin          *steerOrigin
 	decision        settlementDecision
 }
 
@@ -326,6 +329,8 @@ func (c *conv) settleOrRetry(status, errText string, mark uint64) bool {
 func (c *conv) trySettlement(s settlementRetry) bool {
 	var err error
 	switch s.decision {
+	case settlementCoverage:
+		err = c.checkpointSteerCoverage(s.taken, s.origin)
 	case settlementTerminal:
 		err = c.retryTurnSettlement(s.status, s.errText, s.mark)
 	case settlementInterim:
@@ -736,6 +741,7 @@ func (c *conv) publishTurn(res TurnResult, interim bool) {
 	}
 	res.n = c.settled.n + 1
 	c.settled = res
+	c.steerDrainMark = 0
 	c.finishSettlementAttemptLocked(nil)
 }
 

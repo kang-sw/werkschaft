@@ -85,9 +85,11 @@ func (c *conv) prepareAbnormalExit(reason string) func() {
 	}
 	cancelled := reason == "cancelled"
 	var eligible bool
+	var cancelledMark uint64
 	if cancelled {
 		// voidCancelled already advanced c.voided = c.sends before calling us.
-		eligible = c.voided > c.settled.mark
+		cancelledMark = c.voided
+		eligible = cancelledMark > c.settled.mark
 	} else {
 		eligible = rec.TurnOpen || c.sends > max(c.settled.mark, c.voided)
 	}
@@ -107,7 +109,13 @@ func (c *conv) prepareAbnormalExit(reason string) func() {
 			c.mu.Unlock()
 			return
 		}
-		if !cancelled {
+		if cancelled {
+			if cancelledMark <= c.cancelledNoticeMark {
+				c.mu.Unlock()
+				return
+			}
+			c.cancelledNoticeMark = cancelledMark
+		} else {
 			c.abnormalCloseNotified = true
 		}
 		c.mu.Unlock()

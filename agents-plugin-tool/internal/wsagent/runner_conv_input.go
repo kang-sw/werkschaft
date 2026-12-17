@@ -206,7 +206,7 @@ func (c *conv) steerMail(m ClaimedMail) bool {
 		c.admitInput(func() {
 			steer := c.directedSteer(text, nil, 0)
 			steer.Mail = m.Text
-			queued = c.queueDurableSteer(p, steer, nil, []wslive.Event{*wakeEvent("mail", "mailbox", "", text).Live})
+			queued = c.queueDurableSteer(p, steer, nil, 0, []wslive.Event{*wakeEvent("mail", "mailbox", "", text).Live})
 		})
 		return queued
 	}
