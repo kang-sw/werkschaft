@@ -52,8 +52,11 @@ func telemetryCommandFixtureMain(argv []string) int {
 			return 0
 		case "empty-queue":
 			hello.DeclaredLanes = map[string]wslockremote.DeclaredLane{"default": {Capacity: 4}}
+		case "legacy":
+			hello.Version = 1
 		case "invalid-hello":
 			hello.Version = wslockremote.ProtocolVersion + 1
+			hello.QueueID = "untrusted-queue"
 		case "spoof":
 			frame.QueueID = "fixture-queue"
 			frame.ProfileFingerprint = "worker-spoof"

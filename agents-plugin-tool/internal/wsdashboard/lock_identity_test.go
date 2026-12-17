@@ -151,7 +151,8 @@ func TestLockIdentityStreamClearRestoreAndDuplicateJobEvidence(t *testing.T) {
 	// Projector replacement invalidates the transport memo even for identical data.
 	replacement := identityProjector(t, t.TempDir())
 	d.SetLockService(wakeLockService{p: replacement})
-	call.callback(frame) // cancelled transport callback must be ignored
+	call.hello(frame.ProfileFingerprint, frame.QueueID, frame.DeclaredLanes)
+	call.callback(frame) // Both callbacks from the cancelled transport must be ignored.
 	identityHost(t, d, replacement, "builder", "", false, 0)
 	sendTelemetry(t, d, LockTelemetryBody{Profile: "builder", Frame: frame})
 	identityHost(t, d, replacement, "builder", "shared", true, 2)
