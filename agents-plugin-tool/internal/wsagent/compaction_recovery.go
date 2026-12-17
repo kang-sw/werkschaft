@@ -14,6 +14,11 @@ func (c *conv) replayCompaction(ev wslive.Event) {
 }
 
 func (c *conv) replayCompactionSeq(ev wslive.Event, seq uint64) {
+	// Only a dispatched command can complete a frozen cut. A holder
+	// may replay compact events even after its checkpoint was saved.
+	if c.frozenCut() && c.rec.PendingCompaction.Stage != compactStageRunning {
+		return
+	}
 	// A previous command's result cannot complete or invalidate a later
 	// request, even when the later one is still queued for dispatch.
 	if pc := c.rec.PendingCompaction; pc != nil && seq > 0 && seq <= pc.AfterSeq &&
@@ -31,11 +36,11 @@ func (c *conv) replayCompactionSeq(ev wslive.Event, seq uint64) {
 	case wslive.CompactEnd:
 		c.compacting = false
 		c.replayOpenedCompaction = false
-		c.replayCompactEnded, c.replayCompactFailed = !c.rec.Lead, false
+		c.replayCompactEnded, c.replayCompactFailed = c.tracksNativeHandoff(), false
 	case wslive.CompactFailed:
 		c.compacting = false
 		c.replayOpenedCompaction = false
-		c.replayCompactFailed, c.replayCompactEnded = !c.rec.Lead, false
+		c.replayCompactFailed, c.replayCompactEnded = c.tracksNativeHandoff(), false
 	}
 }
 
@@ -62,7 +67,7 @@ func (c *conv) settleQuietReplayedCompaction(confirmed bool) bool {
 	if c.compacting {
 		c.compacting = false
 		c.live.clearReplayedCompaction()
-		if !c.rec.Lead {
+		if c.tracksNativeHandoff() {
 			c.replayCompactEnded, c.replayCompactFailed = confirmed, !confirmed
 		}
 		settled = true
@@ -78,7 +83,7 @@ func (c *conv) reconcileCompactionReplay() {
 		return
 	}
 	defer c.publishCompaction(false)
-	if !c.rec.Lead {
+	if c.tracksNativeHandoff() {
 		c.reconcileWorkerCompactionReplay()
 	}
 	if !c.compacting {
@@ -96,11 +101,15 @@ func (c *conv) reconcileCompactionReplay() {
 
 func (c *conv) reconcileWorkerCompactionReplay() {
 	if c.replayCompactFailed {
+		if c.frozenCut() {
+			c.abandonStandaloneCut("replayed compaction failed")
+			c.compactCutResume = false
+		}
 		c.replayCompactFailed, c.replayCompactEnded = false, false
 		c.compacting, c.compactResume, c.compactResumeInternal, c.compactCommand = false, false, false, false
 		c.compactOrigin = ""
 		if c.rec.PendingCompaction != nil {
-			c.update(func(rec *Record) { rec.PendingCompaction = nil })
+			c.update((*Record).cancelPendingCompaction)
 		}
 		return
 	}
@@ -121,7 +130,7 @@ func (c *conv) reconcileWorkerCompactionReplay() {
 		if c.compactResume {
 			c.persistWorkerPendingCompaction(compactStageCompleted, 0)
 		} else {
-			c.update(func(rec *Record) { rec.PendingCompaction = nil })
+			c.update((*Record).cancelPendingCompaction)
 		}
 	}
 }

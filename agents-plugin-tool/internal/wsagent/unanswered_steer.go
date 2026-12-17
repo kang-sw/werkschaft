@@ -69,34 +69,6 @@ func mailCandidates(batch []durableSteer, firstSeq int) []unansweredInput {
 	return entries
 }
 
-// A crash can leave a claim between the receipt commit and the move to
-// drained. Reconcile only names still on disk during the existing orphan
-// check. An accepted entry's provenance is never another input to submit.
-func (c *conv) reconcileSteerClaims(orphan []wsinbox.Record) []wsinbox.Record {
-	j := c.rec.UnansweredInputs
-	if j == nil || len(orphan) == 0 {
-		return orphan
-	}
-	accepted := make(map[string]bool)
-	for _, in := range j.Entries[:j.pendingStart()] {
-		for _, q := range in.Queued {
-			for _, name := range q.InboxClaims {
-				accepted[name] = true
-			}
-		}
-	}
-	var ack []string
-	orphan = slices.DeleteFunc(orphan, func(r wsinbox.Record) bool {
-		if !accepted[r.Name] {
-			return false
-		}
-		ack = append(ack, r.Name)
-		return true
-	})
-	c.finishSteerClaims(ack, true)
-	return orphan
-}
-
 func (c *conv) finishSteerClaims(names []string, saved bool) {
 	c.finishSteerReceipt(names, nil, saved, false)
 }
@@ -117,6 +89,9 @@ func (c *conv) retrySteerClaims() {
 }
 
 func (c *conv) publishSteerReceipt(quiet bool) {
+	if c.recheckSteerClaims && !c.filterSteerClaims() {
+		return
+	}
 	if len(c.pendingSteerClaims) == 0 && len(c.pendingSteerLive) == 0 {
 		return
 	}
@@ -128,6 +103,7 @@ func (c *conv) publishSteerReceipt(quiet bool) {
 	}
 	if n := len(c.pendingSteerClaims); n != 0 {
 		if err := wsinbox.AcknowledgeClaims(c.inbox, c.pendingSteerClaims); err != nil {
+			c.recheckSteerClaims = true
 			fmt.Fprintf(c.r.opts.Log, "agent %s: acknowledge steered claims: %v\n", c.rec.ReplyID, err)
 		} else {
 			c.pendingSteerClaims = nil

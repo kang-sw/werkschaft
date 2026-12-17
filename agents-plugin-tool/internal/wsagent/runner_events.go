@@ -686,7 +686,7 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 		// A command-response backend can confirm /compact without a
 		// CompactStart. The preceding cut and dispatch frontier distinguish
 		// that response from the task's own TurnEnd.
-		if pc := c.rec.PendingCompaction; c.replayAbort != nil && compactCommand && pc != nil &&
+		if pc := c.rec.PendingCompaction; (c.replayAbort != nil || c.frozenCut()) && compactCommand && pc != nil &&
 			pc.Stage == compactStageRunning && c.eventSeq > pc.AfterSeq &&
 			c.r.opts.Backends[c.rec.Backend].CompactionProtocol().CommandEndConfirms {
 			c.replayOpenedCompaction = true

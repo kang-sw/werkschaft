@@ -9,15 +9,16 @@ import (
 // as immutable, including when preparing a durable transaction on a Record copy.
 // A cut freezes the accepted prefix until the matching continuation commits.
 type unansweredJournal struct {
-	TurnID    string            `json:"turn_id"`
-	StartedAt int64             `json:"started_at,omitempty"`
-	StartSeq  uint64            `json:"start_seq,omitempty"`
-	Sends     uint64            `json:"sends,omitempty"`
-	RequestID string            `json:"request_id,omitempty"`
-	Stage     string            `json:"stage,omitempty"`
-	Fence     string            `json:"fence,omitempty"`
-	IssuedFor string            `json:"issued_for,omitempty"`
-	Entries   []unansweredInput `json:"entries"`
+	Progress  *unansweredProgress `json:"progress,omitempty"`
+	TurnID    string              `json:"turn_id"`
+	StartedAt int64               `json:"started_at,omitempty"`
+	StartSeq  uint64              `json:"start_seq,omitempty"`
+	Sends     uint64              `json:"sends,omitempty"`
+	RequestID string              `json:"request_id,omitempty"`
+	Stage     string              `json:"stage,omitempty"`
+	Fence     string              `json:"fence,omitempty"`
+	IssuedFor string              `json:"issued_for,omitempty"`
+	Entries   []unansweredInput   `json:"entries"`
 }
 
 // Accepted is the cross-source acceptance sequence. Zero denotes a candidate
@@ -27,6 +28,7 @@ type unansweredInput struct {
 	ID        string `json:"id"`
 	Seq       int    `json:"seq,omitempty"`
 	Accepted  uint64 `json:"accepted,omitempty"`
+	FreshMail bool   `json:"fresh_mail,omitempty"` // No ordinary queue owns a pre-write claim.
 	Published bool   `json:"published,omitempty"`
 	Sends     uint64 `json:"sends,omitempty"`
 	// BodyKey is set only on the wire. Older nested entries omit it.
@@ -61,6 +63,7 @@ func (rec *Record) stageUnanswered(batch []unansweredInput) {
 		next.StartedAt, next.StartSeq = rec.TurnStartedAt, rec.TurnStartSeq
 	}
 	next.Sends = rec.Sends
+	next.Progress = rec.unansweredProgress()
 	first := len(next.Entries)
 	next.Entries = slices.Concat(next.Entries, batch)
 	for i := range batch {
@@ -105,8 +108,10 @@ func (rec *Record) settleUnanswered(pos, count, accepted int) {
 	}
 	for i := range accepted {
 		entry := &next.Entries[start+i]
+		entry.FreshMail = false
 		entry.Accepted, entry.Published = last+uint64(i)+1, true
 	}
+	next.Progress = rec.unansweredProgress()
 	if next.StartedAt == 0 || next.StartSeq == 0 && next.StartedAt == rec.TurnStartedAt {
 		// A genuine steer can promote an internal turn after staging.
 		next.StartedAt, next.StartSeq = rec.TurnStartedAt, rec.TurnStartSeq

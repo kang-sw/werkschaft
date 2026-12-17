@@ -73,7 +73,7 @@ func (c *conv) steerMailBatch(mail []ClaimedMail, backlog []string) int {
 	batch := make([]unansweredInput, len(mail))
 	for i, m := range mail {
 		text := c.mailLegend([]string{m.Text}, []string{m.Sender})[0]
-		batch[i] = unansweredInput{ID: newReportID(), Text: text, Mail: m.Text}
+		batch[i] = unansweredInput{ID: newReportID(), Text: text, Mail: m.Text, FreshMail: backlog == nil}
 	}
 	if !c.commitMailSteers(backlog, batch, false) {
 		return 0

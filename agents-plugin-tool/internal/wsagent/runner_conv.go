@@ -640,6 +640,7 @@ type conv struct {
 	checkedOrphanClaims bool
 	// The loop retries these moves only after the associated record flush.
 	pendingSteerClaims []string
+	recheckSteerClaims bool
 	pendingSteerLive   []wslive.Event
 	// steerLive holds deferred ring events for confirmed steers (keyed by
 	// steeredReport.Seq) until the harness confirms acceptance, avoiding
@@ -909,7 +910,7 @@ func (c *conv) loop() {
 		}
 	} else if c.rec.HolderID == "" {
 		if c.rec.Parent != nil {
-			if c.canResumeRetiredPiCut() {
+			if c.canResumeRetiredPiCut() || c.canRecoverFrozenCut() {
 				// The summarizer retired the holder intentionally. Its
 				// replacement takes over the original open task.
 				c.compactCutResume = true

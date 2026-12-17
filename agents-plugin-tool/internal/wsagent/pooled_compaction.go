@@ -671,8 +671,8 @@ func (c *conv) failEarlyCompactStart(text string) {
 	c.publishCompaction(false)
 }
 
-// quitKeepsRetiredHandoff reports a daemon quit or shutdown during a retire-first
-// summary: the persisted retired handoff must survive it so
+// A shutdown must preserve a retire-first summary or a frozen cut at
+// any stage, including during native dispatch, so
 // restorePendingCompaction finishes the rotation after restart. BeginShutdown
 // (r.stopping) or quit can reach a summary's completion on the loop before
 // letGo marks the conversation quitting.
@@ -680,7 +680,7 @@ func (c *conv) quitKeepsRetiredHandoff() bool {
 	if c.closed {
 		return false
 	}
-	if pc := c.rec.PendingCompaction; pc == nil || pc.Stage != compactStageRetired {
+	if pc := c.rec.PendingCompaction; pc == nil || pc.Stage != compactStageRetired && !c.frozenCut() {
 		return false
 	}
 	if c.quitting {

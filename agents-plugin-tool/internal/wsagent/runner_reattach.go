@@ -194,7 +194,13 @@ func (c *conv) reattach() {
 				c.setStatus(func() { c.turn = false })
 				c.live.applyQuiet(wslive.Event{Kind: wslive.KindTurnEnd})
 			}
-			c.dropFailedRejoinLeadQueuedCompaction(true)
+			if c.frozenCut() && c.compactCommand && !c.quitKeepsRetiredHandoff() {
+				c.compacting, c.compactCommand, c.compactCutResume = false, false, false
+				c.compactResume, c.compactResumeInternal = false, false
+				c.clearDroppedPendingCompaction()
+			} else if c.dropFailedRejoinLeadQueuedCompaction(true) {
+				c.compactCutResume = false
+			}
 			c.settleNativeUnanswered(false)
 			if c.requeueSteered() && !c.closed && !c.quitting {
 				c.signalInbox()
@@ -499,10 +505,11 @@ func (c *conv) replayDone(lost bool) {
 	// and before a worker's lost-turn probe returns early.
 	c.finishAgyNativeReplay(false)
 	c.queryRecoveryUsage()
+	frozen := c.frozenCut()
 	c.reconcileCompactionReplay()
 	worker := !c.rec.Lead && c.rec.Parent != nil
 	attributed := worker && c.compactCutAttributor() != nil
-	if worker {
+	if worker && !frozen {
 		// A lost replay also needs the restored request before its idle
 		// probe, even when the tail already showed the turn ending.
 		if attributed && (lost || c.turn) && c.hasQueuedTaskResume() && c.hasReplayContinuation() {
@@ -525,7 +532,7 @@ func (c *conv) replayDone(lost bool) {
 	if c.rec.Lead && (!lost || boundary) {
 		c.reconcileLeadUnanswered(boundary)
 	}
-	if worker {
+	if worker && !frozen {
 		if c.rec.TurnOpen && c.turn && c.compactCommand && c.replayAbort != nil {
 			// The command spans replay completion. Restore its failure
 			// owner too, so a watchdog timeout can settle the task.
@@ -661,7 +668,7 @@ func (c *conv) recoveryFailed(reason string) {
 
 func (c *conv) queuedPiCut() piReattachedCut {
 	pc, req := c.rec.PendingCompaction, c.compactPending
-	if c.compactCutAttributor() == nil || !c.rec.TurnOpen || c.rec.TurnStartedAt == 0 || c.interruptAsked ||
+	if c.frozenCut() || c.compactCutAttributor() == nil || !c.rec.TurnOpen || c.rec.TurnStartedAt == 0 || c.interruptAsked ||
 		pc == nil || pc.Stage != compactStageQueued || !pc.Resume || pc.AfterSeq < c.rec.TurnStartSeq ||
 		req == nil || !req.resume || req.selfQueued {
 		return piReattachedCut{}

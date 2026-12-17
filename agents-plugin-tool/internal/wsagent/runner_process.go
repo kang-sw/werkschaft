@@ -76,7 +76,10 @@ func (c *conv) sendStandalonePrompt(reportable bool, send func() error) error {
 	if c.compactCutResume && c.rec.TurnOpen {
 		return nil
 	}
-	c.update(func(rec *Record) { c.setPromptBoundary(rec, startedAt, reportable) })
+	c.update(func(rec *Record) {
+		c.setPromptBoundary(rec, startedAt, reportable)
+		rec.checkpointUnanswered()
+	})
 	return nil
 }
 
@@ -408,7 +411,7 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 	if attach {
 		// Harness-initiated wakeups also set TurnOpen. Only a runner send
 		// saves the start time alongside it.
-		if rec.TurnStartedAt != 0 && (rec.TurnOpen || c.r.internalPrompt(rec)) {
+		if rec.TurnStartedAt != 0 && (rec.TurnOpen || c.r.internalPrompt(rec)) && (!c.frozenCut() || c.compactCommand) {
 			startSeq := rec.TurnStartSeq
 			// The task stays open across a recovered cut, but ACP awaits
 			// the command. Its prompt starts after the task's cancellation.

@@ -36,6 +36,7 @@ func (rec *Record) rebindUnanswered() {
 		return
 	}
 	next := *j
+	next.Progress = rec.unansweredProgress()
 	next.Stage, next.Fence = pc.Stage, j.handoffFence(pc)
 	rec.UnansweredInputs = &next
 }
@@ -64,6 +65,7 @@ func (rec *Record) freezeUnanswered() {
 	next := *j
 	next.Entries = slices.Clone(j.Entries[:n])
 	next.RequestID, next.IssuedFor = newReportID(), ""
+	next.Progress = rec.unansweredProgress()
 	next.Stage, next.Fence = rec.PendingCompaction.Stage, next.handoffFence(rec.PendingCompaction)
 	rec.UnansweredInputs = &next
 }

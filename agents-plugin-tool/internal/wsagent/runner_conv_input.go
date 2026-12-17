@@ -215,7 +215,7 @@ func (c *conv) tellHeldSenders(checkout, reason string) {
 // one and reported, does not grade steer unsupported. The transport
 // selects acknowledged delivery when available, otherwise plain stdin.
 func (c *conv) steersMail() bool {
-	if c.deferRecordPersist || !c.turn || c.proc == nil || c.replaying || c.wrapHold || c.closed || c.hidden || c.compactPending != nil || c.compacting || c.compactCommand || c.turnAlarmCheckOnly {
+	if c.deferRecordPersist || !c.turn || c.proc == nil || c.replaying || c.wrapHold || c.closed || c.hidden || c.compactPending != nil || c.compacting || c.compactCommand || c.frozenCut() || c.turnAlarmCheckOnly {
 		return false
 	}
 	c.mu.Lock()
@@ -480,7 +480,6 @@ func (c *conv) kickInput() {
 		}
 	} else if !c.checkedOrphanClaims {
 		if orphan, claimErr := wsinbox.PendingClaims(c.inbox, c.committedClaims()); claimErr == nil {
-			orphan = c.reconcileSteerClaims(orphan)
 			if len(orphan) == 0 {
 				c.checkedOrphanClaims = true
 			} else {
@@ -937,7 +936,7 @@ func (c *conv) kickInput() {
 			}
 			c.setPromptBoundary(rec, startedAt, true)
 			if ordinary {
-				rec.PendingCompaction = nil
+				rec.PendingCompaction, rec.UnansweredInputs = nil, nil
 			}
 			recordWorkerInstruction(rec, workerInstruction)
 		})
@@ -1050,7 +1049,7 @@ func (c *conv) kickInput() {
 				c.parkedReports = 0
 			}
 			if ordinary {
-				rec.PendingCompaction = nil
+				rec.PendingCompaction, rec.UnansweredInputs = nil, nil
 			}
 			recordWorkerInstruction(rec, workerInstruction)
 			if rec.Parent != nil {
