@@ -1232,7 +1232,6 @@ test('incremental panel insertion binds eagerly even when another topic triggers
   };
   c.anchorNode = key => key === 't:patch' ? sec : null;
   c.boardAdmitUserCloses = () => {};
-  c.boardReadGuards = () => ({});
   c.boardSeen = {};
   c.swap = () => {w.calls.fallback = true;};
   const apply = c.boardJsonPrepare('new', input);

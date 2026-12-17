@@ -8,6 +8,45 @@ function func(name) {
   assert.ok(match, name);
   return match[0];
 }
+function boardSelection(env) {
+  const frames = new Set();
+  function selected(f) {
+    for (const ref of frames) {
+      const current = ref.deref();
+      if (!current || current.isConnected === false) frames.delete(ref);
+      else if (f === current) return ref;
+    }
+    return null;
+  }
+  function frameIn(root) {
+    for (const ref of frames) {
+      const current = ref.deref();
+      if (!current || current.isConnected === false) frames.delete(ref);
+      else if (root.contains(current)) return true;
+    }
+    return false;
+  }
+  return {
+    frameActive(f) { return !!selected(f); },
+    frameIn,
+    activeIn(root) { return frameIn(root); },
+    report(f, text) {
+      const previous = selected(f);
+      if (!!previous === !!text) return;
+      if (previous) frames.delete(previous);
+      else frames.add(new WeakRef(f));
+      if (env) {
+        if (env.WsBoardVirtual) env.WsBoardVirtual.markExemptDirty(f);
+        if (env.frameCapSchedule) env.frameCapSchedule();
+        if (previous && env.boardSelectionReleased) env.boardSelectionReleased(f);
+      }
+    },
+    dispose(f) {
+      const ref = selected(f);
+      if (ref) frames.delete(ref);
+    },
+  };
+}
 function harness(noIO = false, opts = {}) {
   const listeners = {}, boots = [], resets = [], raf = [], observers = [], mutations = [], lifecycle = [];
   class El {
@@ -58,13 +97,15 @@ function harness(noIO = false, opts = {}) {
     trackMockup() {}, wakeFrames() {}, frameNear: () => true, mountFramesPaced: n => n.querySelectorAll('div.doc-frame').forEach(p => c.mountFrame(p)),
   };
   c.window = c;
+  const selection = boardSelection(c);
+  c.WsBoardSelection = selection;
   vm.createContext(c);
   const ledgerSrc = opts.ledger ? read('wb/residency-ledger.js') : '';
   vm.runInContext(ledgerSrc + read('dashboard-frame-cap.js') + read('dashboard-conversation-frames.js') + ['frameShown', 'mountFrame', 'unmountFrame'].map(func).join(''), c);
   function flush() { let left = 100; while (raf.length) { assert.ok(left--, 'no recurring idle frame'); raf.shift()(); } }
   function frame(parent = body, frameOpts) { return c.mountFrame(parent.appendChild(new El('div', { class: 'doc-frame', 'data-srcdoc': '<p>hello</p>', 'data-doc': 'd', 'data-sandbox': '' })), frameOpts); }
   const viewport = observers[0];
-  return { c, El, body, box, frame, flush, viewport, lifecycle, mutations, observers, boots,
+  return { c, El, body, box, frame, flush, viewport, lifecycle, mutations, observers, boots, selection,
     reset: () => resets.slice().forEach(fn => fn()),
     event: name => (listeners[name] || []).forEach(fn => fn()),
     report(f, visible) { viewport.report(f, visible); flush(); },
@@ -93,7 +134,7 @@ test('cap evicts least recently visible across board and conversation through th
   assert.equal(h.lifecycle.filter(x => !x[1]).length, 16);
 });
 
-for (const kind of ['viewport', 'focus', 'input', 'active', 'docked', 'overview', 'preview', 'max', 'panel-max', 'pinned', 'graft']) {
+for (const kind of ['viewport', 'focus', 'selection', 'active', 'docked', 'overview', 'preview', 'max', 'panel-max', 'pinned', 'graft']) {
   test('protected overflow and transition reclaim: ' + kind, () => {
     const h = harness(), attrs = { active: { class: 'bcard', 'data-active': '' }, docked: { 'data-docked': '' }, overview: { 'data-overview-live': '' }, preview: { class: 'overview-preview-stage' }, max: { 'data-max': '' }, 'panel-max': { 'data-has-panel-max': '' }, pinned: { class: 'bcard', 'data-kind': 'panel' } };
     const group = h.group(attrs[kind] || {}), fs = Array.from({ length: 13 }, () => h.frame(group));
@@ -101,14 +142,14 @@ for (const kind of ['viewport', 'focus', 'input', 'active', 'docked', 'overview'
     // Focus is unique; the other twelve remain viewport-protected.
     fs.forEach((f, i) => h.viewport.report(f, kind === 'viewport' || kind === 'focus' && i > 0));
     if (kind === 'focus') h.c.doc.activeElement = fs[0];
-    if (kind === 'input') fs.forEach(f => f.wbHoldSelection = true);
+    if (kind === 'selection') fs.forEach(f => h.selection.report(f, 'selected'));
     if (kind === 'graft') fs.forEach(f => f.wbNext = {});
     h.flush();
     assert.equal(h.mounted().length, 13);
     assert.equal(h.lifecycle.filter(x => x[1]).length, 0);
     if (kind === 'viewport') h.viewport.report(fs[0], false);
     else if (kind === 'focus') { h.c.doc.activeElement = null; h.event('focusout'); }
-    else if (kind === 'input') { fs[0].wbHoldSelection = false; h.event('selectionchange'); }
+    else if (kind === 'selection') h.selection.report(fs[0], '');
     else if (kind === 'graft') { fs[0].wbNext = null; h.event('pointerup'); }
     else {
       group.attrs = {}; if (kind === 'pinned') h.c.WsCards = { list: () => [] };
@@ -299,7 +340,7 @@ test('ledger syncs reasoned protection leases and releases them on unpin/unmount
   const fPinned = h.frame(panelGroup);
   const fActive = h.frame(activeGroup);
   const fSel = h.frame();
-  fSel.wbHoldSelection = true;
+  h.selection.report(fSel, 'selected');
   const fFocus = h.frame();
   h.c.doc.activeElement = fFocus;
   const fVis = h.frame();
@@ -318,8 +359,7 @@ test('ledger syncs reasoned protection leases and releases them on unpin/unmount
   panelGroup.attrs = {};
   h.c.WsCards = { list: () => [] };
   h.mutations[0].fn([{ type: 'attributes', target: panelGroup }]);
-  fSel.wbHoldSelection = false;
-  h.event('selectionchange');
+  h.selection.report(fSel, '');
   h.c.doc.activeElement = null;
   h.event('focusout');
   h.viewport.report(fVis, false);

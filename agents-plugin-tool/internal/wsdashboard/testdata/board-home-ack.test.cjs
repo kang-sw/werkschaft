@@ -75,7 +75,7 @@ function returningBoard() {
     function clearTimeout(id) { timers.delete(id); }
     var shHidden = false, doc = { hidden: false, scrollingElement: null }, scroller = { scrollTop: 240 };
     var anchor = 360, captures = 0, corrections = 0, morphs = 0;
-    var el = { firstElementChild: {}, children: [], contains: function (n) { return n === this || n === this.firstElementChild; }, getAttribute: function () { return this.hash; }, setAttribute: function (k, v) { this.hash = v; } };
+    var el = { firstElementChild: {}, children: [], contains: function (n) { return n === this || n === this.firstElementChild; }, getAttribute: function () { return this.hash; }, setAttribute: function (k, v) { this.hash = v; }, querySelector: function () { return null; } };
     function region(name) { return name === 'board' ? el : null; }
     function $(id) { return id === 'bcol' ? scroller : null; }
     function boardBoxes() { return [el]; }
@@ -140,14 +140,16 @@ function returningBoard() {
     function railNoteDisconnect() {}
     function trackerLost() {}
     var mainStream = null, mainRetry = null, mainProbe = null, mainEpoch = 0, mainPaused = false;
-    var daemonBridgeEnabled = false, daemonTabId = '';
+    var daemonBridgeEnabled = false, daemonTabId = '', assetsSkewed = false;
     var mode = 'live', shell = false, worktree = false, framed = true, rid = 'session';
     function held() { return ''; }
     function boardInputFull(input) { return input; }
     function boardInputPatch(previous, ev) { return ev.next; }
+    var streamBaselines = Object.create(null), streamConnected = false, railAttention = null;
     var handlers;
     function openStream(path, h) { handlers = h; return { close: function () {} }; }
   ` + funcs(['docHidden', 'pageHidden', 'prepareSwap', 'swap', 'boardKeep', 'boardPendingNames', 'boardPendingBadge',
+    'streamInputBuild', 'streamInputRecord', 'streamInputGet', 'streamInputResolve', 'streamInputReconnect',
     'boardHeldNow', 'boardApplyPending', 'boardApplied', 'boardFlushViewed', 'boardRecordPending', 'boardReturnShown', 'boardReturnEnd',
     'boardReturnApply', 'stopMainStream', 'syncMainStream', 'connect', 'showRegions']) + `
     boardPendingBadge();
