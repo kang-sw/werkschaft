@@ -30,6 +30,13 @@
     fenced: "js.lk.out.fenced", stopped: "js.lk.out.stopped", cancelled: "js.lk.out.cancelled",
     connected: "js.lk.status.connected", online: "js.lk.status.online", idle: "js.lk.status.idle"
   };
+  var LK_CONN_KEY = {
+    connected: "js.lk.status.connected",
+    online: "js.lk.status.online",
+    connected_idle: "js.lk.tele.connected_idle",
+    partial_idle: "js.lk.tele.partial_idle",
+    disconnected: "js.lk.tele.disconnected"
+  };
   function lkBtn(cls, label, ico, text) {
     var b = lkEl("button", cls, text == null ? null : text);
     b.type = "button";
@@ -476,18 +483,57 @@
 
   // --- telemetry readouts: built with the host groups, then only patched in place
   // (text and widths), so a hover, a drag or a tooltip survives every sample.
+  function lkHostById(id) {
+    return lk.view && lk.view.hosts && lk.view.hosts.filter(function (x) { return x.id === id; })[0] || null;
+  }
   function lkHostM(id) {
     var m = lk.metrics;
     if (!m) return null;
-    var h = lk.view && lk.view.hosts.filter(function (x) { return x.id === id; })[0];
+    var h = lkHostById(id);
     return h && h.aliases && window.WsLockPool ? window.WsLockPool.poolMetric(h, m.hosts || {}) || (id === "local" && m.local) || null : m.hosts && m.hosts[id] || (id === "local" && m.local) || null;
+  }
+  function lkConnDetailText(d) {
+    var reason = d.message || lkT(d.status === "connecting" ? "js.lk.tele.connecting" : d.status === "error" ? "js.lk.tele.error" : "js.lk.tele.unavailable");
+    return d.alias ? d.alias + ": " + reason : reason;
+  }
+  function lkHostConn(h) {
+    var hosts = lk.metrics && lk.metrics.hosts || null;
+    if (window.WsLockPool && window.WsLockPool.poolConnection) {
+      return window.WsLockPool.poolConnection(h, hosts);
+    }
+    if (h && h.retired) return { state: "retired", key: "", details: [] };
+    if (h && h.status === "connected") return { state: "connected", key: LK_CONN_KEY.connected, details: [] };
+    if (h && h.status === "online") return { state: "online", key: LK_CONN_KEY.online, details: [] };
+    var m = hosts && h && Object.prototype.hasOwnProperty.call(hosts, h.id) ? hosts[h.id] : null;
+    if (m && m.status === "ok") return { state: "connected_idle", key: LK_CONN_KEY.connected_idle, details: [] };
+    var details = [];
+    if (m && (m.status === "connecting" || m.status === "error" || m.status === "unavailable" || m.error || m.unavailable_reason)) {
+      details.push({ alias: h.id, status: m.status === "connecting" ? "connecting" : m.status === "error" ? "error" : "unavailable", message: m.error || m.unavailable_reason || "" });
+    }
+    return { state: "disconnected", key: LK_CONN_KEY.disconnected, details: details };
+  }
+  function lkConnPatch(el, h) {
+    if (!el || !h) return;
+    var conn = lkHostConn(h), key = LK_CONN_KEY[conn.state] || conn.key || "";
+    var label = conn.state === "retired" || !key ? "" : lkT(key);
+    var detail = (conn.details || []).map(lkConnDetailText).join(" · ");
+    lkSetText(el, label);
+    if (el.title !== detail) el.title = detail;
+    var aria = detail ? (label ? label + " · " + detail : detail) : "";
+    if (!aria && typeof el.removeAttribute === "function") {
+      if (el.getAttribute("aria-label") !== null) el.removeAttribute("aria-label");
+    } else {
+      lkAttr(el, "aria-label", aria);
+    }
+    lkAttr(el, "data-state", conn.state || "");
   }
   function lkMetricsPatch() {
     var E = lk.E;
     if (!E) return;
     if (lkCollectedMetrics !== lk.metrics) { lkSeriesCollect(); lkCollectedMetrics = lk.metrics; }
     E.hosts.querySelectorAll(".lk-host-group").forEach(function (g) {
-      var hm = lkHostM(g.getAttribute("data-host"));
+      var id = g.getAttribute("data-host"), h = lkHostById(id), hm = lkHostM(id);
+      lkConnPatch(g.querySelector(".lk-host-connection"), h);
       g.querySelector(".lk-host-graph-row").hidden = !hm;
       lkTeleHost(g.querySelector(".lk-host-tele"), hm || { status: "unavailable" });
       lkGraphPatch(g);
@@ -680,7 +726,7 @@
     var note = head.appendChild(lkEl("span", "lk-host-note", lkT(noteKey)));
     // Identity evidence must remain visible when narrow layouts hide secondary notes.
     if (!gone) note.style.display = "inline";
-    head.appendChild(lkEl("span", "lk-host-connection", gone ? "" : lkT(h.status === "connected" ? "js.lk.status.connected" : h.status === "online" ? "js.lk.status.online" : "js.lk.tele.disconnected")));
+    lkConnPatch(head.appendChild(lkEl("span", "lk-host-connection")), h);
     if (h.shared) {
       var names = hd.appendChild(lkEl("div", "lk-host-names"));
       h.profile_names.forEach(function (name, i) { if (i) names.appendChild(lkEl("span", "lk-host-join", "+")); names.appendChild(lkEl("strong", null, name)); });

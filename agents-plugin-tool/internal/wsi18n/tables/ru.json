@@ -2475,6 +2475,8 @@
   "js.lk.tele.jobs.only": "Сбор только во время заданий",
   "js.lk.tele.hover": "ЦП {0}% · ПАМ {1}% · Диск {2}",
   "js.lk.tele.disconnected": "Нет подключения (нет задания)",
+  "js.lk.tele.connected_idle": "Подключено (нет заданий)",
+  "js.lk.tele.partial_idle": "Частично подключено (нет заданий)",
   "js.lk.tele.io.pair": "Чтение {0} · Запись {1} {2}/s",
   "js.lk.tele.host.tip": "ЦП {0} · ОЗУ {1} / {2} GiB",
   "js.lk.title": "Блокировки выполнения",

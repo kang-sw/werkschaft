@@ -2475,6 +2475,8 @@
   "js.lk.tele.jobs.only": "잡 실행 구간만 수집",
   "js.lk.tele.hover": "CPU {0}% · 메모리 {1}% · 디스크 {2}",
   "js.lk.tele.disconnected": "미연결 (잡 없음)",
+  "js.lk.tele.connected_idle": "연결됨 (잡 없음)",
+  "js.lk.tele.partial_idle": "일부 연결됨 (잡 없음)",
   "js.lk.tele.io.pair": "읽기 {0} · 쓰기 {1} {2}/s",
   "js.lk.tele.host.tip": "CPU {0} · RAM {1} / {2} GiB",
   "js.lk.title": "실행 락",

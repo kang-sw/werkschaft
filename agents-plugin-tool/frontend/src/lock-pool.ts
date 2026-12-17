@@ -5,7 +5,7 @@ export interface LockSlot {
 }
 export interface LockHost {
   id: string; name: string; queue_id?: string; queue_verified_live?: boolean; capacity_known?: boolean;
-  domain?: string; slots?: LockSlot[]; [key: string]: unknown;
+  domain?: string; status?: string; retired?: boolean; slots?: LockSlot[]; [key: string]: unknown;
 }
 export interface LockItem {
   host_id: string; attempt_id?: string; slot?: string; profile?: string;
@@ -94,6 +94,13 @@ export function groupLockView(view: LockView): LockView & { hosts: PoolHost[] } 
       pool = { ...host, queue_verified_live: !!queue, slots: [], aliases: [], profile_names: [], shared: false };
       hosts.push(pool);
       if (queue) queues.set(queue, pool);
+    } else if (pool.retired && !host.retired) {
+      pool.retired = false;
+      pool.status = host.status;
+    }
+    if (!host.retired) {
+      if (host.status === 'connected') pool.status = 'connected';
+      else if (host.status === 'online' && pool.status !== 'connected') pool.status = 'online';
     }
     // Legacy local views predate the flag. A remote alias needs explicit
     // evidence even if another member of this pool is local or connected.
@@ -151,9 +158,90 @@ export function groupLockView(view: LockView): LockView & { hosts: PoolHost[] } 
     active: active.length, queued: queued.length,
     remote_active: active.filter(it => byAlias.get(it.host_id)?.domain === 'remote').length } };
 }
+export interface PoolMetricSample {
+  status?: string;
+  sampled_at?: string;
+  error?: string;
+  unavailable_reason?: string;
+  [key: string]: unknown;
+}
+export type PoolConnectionState =
+  | 'retired'
+  | 'connected'
+  | 'online'
+  | 'connected_idle'
+  | 'partial_idle'
+  | 'disconnected';
+export interface PoolConnectionDetail {
+  alias: string;
+  status: 'connecting' | 'error' | 'unavailable';
+  message?: string;
+}
+export interface PoolConnection {
+  state: PoolConnectionState;
+  key: string;
+  healthy: number;
+  total: number;
+  details: PoolConnectionDetail[];
+}
 // Prefer one complete live observation, never sum copies of the same resource.
 export function poolMetric<T extends { status?: string; sampled_at?: string }>(host: PoolHost, metrics: Record<string, T>): T | null {
   return host.aliases.map(id => Object.hasOwn(metrics, id) ? metrics[id] : undefined).filter((m): m is T => !!m)
     .sort((a, b) => Number((b.status || 'ok') === 'ok') - Number((a.status || 'ok') === 'ok') ||
       (Date.parse(b.sampled_at || '') || 0) - (Date.parse(a.sampled_at || '') || 0))[0] || null;
+}
+// Aggregate header connection state across pool aliases without masking per-alias
+// error/pending details or coupling connection state to queue_verified_live.
+export function poolConnection(
+  host: LockHost,
+  hostsMetrics?: Record<string, PoolMetricSample> | null,
+): PoolConnection {
+  const aliases = Array.isArray(host.aliases) && host.aliases.length ? host.aliases : [host.id];
+  if (host.retired) {
+    return { state: 'retired', key: '', healthy: 0, total: aliases.length, details: [] };
+  }
+  const messageOf = (entry: PoolMetricSample): string | undefined => {
+    if (typeof entry.error === 'string' && entry.error.trim()) return entry.error.trim();
+    if (typeof entry.unavailable_reason === 'string' && entry.unavailable_reason.trim()) return entry.unavailable_reason.trim();
+    return undefined;
+  };
+  let healthy = 0;
+  for (const alias of aliases) {
+    const entry = hostsMetrics && Object.hasOwn(hostsMetrics, alias) ? hostsMetrics[alias] : undefined;
+    if (entry && entry.status === 'ok') healthy++;
+  }
+  const collectDetails = (includeMissing: boolean): PoolConnectionDetail[] => {
+    const details: PoolConnectionDetail[] = [];
+    for (const alias of aliases) {
+      const entry = hostsMetrics && Object.hasOwn(hostsMetrics, alias) ? hostsMetrics[alias] : undefined;
+      if (entry && entry.status === 'ok') continue;
+      if (!entry) {
+        if (includeMissing) details.push({ alias, status: 'unavailable' });
+        continue;
+      }
+      const msg = messageOf(entry);
+      if (entry.status === 'connecting') {
+        details.push(msg ? { alias, status: 'connecting', message: msg } : { alias, status: 'connecting' });
+      } else if (entry.status === 'error' || entry.status === 'unavailable' || msg || includeMissing) {
+        const status = entry.status === 'error' || (typeof entry.error === 'string' && entry.error.trim() && entry.status !== 'unavailable')
+          ? 'error'
+          : 'unavailable';
+        details.push(msg ? { alias, status, message: msg } : { alias, status });
+      }
+    }
+    return details;
+  };
+  if (host.status === 'connected') {
+    return { state: 'connected', key: 'js.lk.status.connected', healthy, total: aliases.length, details: collectDetails(false) };
+  }
+  if (host.status === 'online') {
+    return { state: 'online', key: 'js.lk.status.online', healthy: aliases.length, total: aliases.length, details: [] };
+  }
+  if (healthy === aliases.length && aliases.length > 0) {
+    return { state: 'connected_idle', key: 'js.lk.tele.connected_idle', healthy, total: aliases.length, details: [] };
+  }
+  if (healthy > 0) {
+    return { state: 'partial_idle', key: 'js.lk.tele.partial_idle', healthy, total: aliases.length, details: collectDetails(true) };
+  }
+  return { state: 'disconnected', key: 'js.lk.tele.disconnected', healthy: 0, total: aliases.length, details: collectDetails(false) };
 }

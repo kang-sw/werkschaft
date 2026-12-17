@@ -2475,6 +2475,8 @@
   "js.lk.tele.jobs.only": "Collected during jobs only",
   "js.lk.tele.hover": "CPU {0}% · MEM {1}% · Disk {2}",
   "js.lk.tele.disconnected": "Disconnected (no job)",
+  "js.lk.tele.connected_idle": "Connected (no jobs)",
+  "js.lk.tele.partial_idle": "Partially connected (no jobs)",
   "js.lk.tele.io.pair": "R {0} · W {1} {2}/s",
   "js.lk.tele.host.tip": "CPU {0} · RAM {1} / {2} GiB",
   "js.lk.title": "Execution locks",

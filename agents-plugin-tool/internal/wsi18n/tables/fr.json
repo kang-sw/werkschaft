@@ -2475,6 +2475,8 @@
   "js.lk.tele.jobs.only": "Collecté uniquement pendant les tâches",
   "js.lk.tele.hover": "CPU {0}% · MÉM {1}% · Disque {2}",
   "js.lk.tele.disconnected": "Déconnecté (aucune tâche)",
+  "js.lk.tele.connected_idle": "Connecté (aucune tâche)",
+  "js.lk.tele.partial_idle": "Partiellement connecté (aucune tâche)",
   "js.lk.tele.io.pair": "Lecture {0} · Écriture {1} {2}/s",
   "js.lk.tele.host.tip": "CPU {0} · RAM {1} / {2} GiB",
   "js.lk.title": "Verrous d’exécution",
