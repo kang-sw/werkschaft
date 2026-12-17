@@ -530,6 +530,9 @@
     "261216-refactor-convo-scroll-read-write-phase-split": {
       "registered_at": "2026-12-16T00:40:15Z"
     },
+    "261217-bug-agy-hashed-mcp-tool-name-normalization": {
+      "registered_at": "2026-12-17T01:13:23Z"
+    },
     "261217-bug-execjob-retention-fallback-global-oldest-and-endseq": {
       "registered_at": "2026-12-17T00:16:45Z"
     },
