@@ -23,7 +23,8 @@ export interface CompactComposerInstance {
   ta: HTMLTextAreaElement;
   sendBtn: HTMLButtonElement;
   harnessBtn: HTMLButtonElement;
-  setRunning(running: boolean): void;
+  /** A null stop target suspends the control without changing turn state. */
+  setRunning(running: boolean, stopTarget?: string | null): void;
   setSelection(sel: { harness?: string; model?: string; effort?: string }): void;
   setSendDisabled(disabled: boolean): void;
   setPickerOpen(open: boolean): void;
@@ -79,7 +80,7 @@ export interface HostWindow extends Window {
           agents?: boolean;
         };
         onSend?: () => void;
-        onStop?: () => void;
+        onStop?: () => void | Promise<void>;
         onPick?: (kind: string) => void;
       },
     ): CompactComposerInstance;
