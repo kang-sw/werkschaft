@@ -51,10 +51,37 @@ declare global {
   }
 }
 
-const states = new Set([
-  "archived", "parked", "handed_off", "compacting", "holding",
-  "permission", "running", "idle", "closed",
-]);
+type CloseState =
+  "archived" | "parked" | "handed_off" | "compacting" | "holding" |
+  "permission" | "running" | "idle" | "closed";
+
+type Group = "target" | "affected" | "excluded" | "failed" | "unattempted" | "closed";
+
+const stateKeys: Readonly<Record<CloseState, string>> = {
+  archived: "js.rail.close.state.archived",
+  parked: "js.rail.close.state.parked",
+  handed_off: "js.rail.close.state.handed_off",
+  compacting: "js.rail.close.state.compacting",
+  holding: "js.rail.close.state.holding",
+  permission: "js.rail.close.state.permission",
+  running: "js.rail.close.state.running",
+  idle: "js.rail.close.state.idle",
+  closed: "js.rail.close.state.closed",
+};
+
+const groupKeys: Readonly<Record<Group, string>> = {
+  target: "js.rail.close.target",
+  affected: "js.rail.close.affected",
+  excluded: "js.rail.close.excluded",
+  failed: "js.rail.close.failed",
+  unattempted: "js.rail.close.unattempted",
+  closed: "js.rail.close.closed",
+};
+
+// Own-property lookup keeps prototype names out of the preview validator.
+function stateKey(state: string): string | undefined {
+  return Object.hasOwn(stateKeys, state) ? stateKeys[state as CloseState] : undefined;
+}
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -74,7 +101,7 @@ export function isClosePreview(value: unknown, id: string): value is ClosePrevie
   function unique(node: unknown, excluded: boolean): boolean {
     if (!record(node) || !validID(node.id) || seen.has(node.id) ||
         typeof node.label !== "string" || !node.label.trim() ||
-        typeof node.state !== "string" || !states.has(node.state) ||
+        typeof node.state !== "string" || stateKey(node.state) === undefined ||
         (!excluded && (node.state === "closed" || node.state === "handed_off"))) return false;
     seen.add(node.id);
     return true;
@@ -100,8 +127,6 @@ export function isCloseOutcome(value: unknown, preview: ClosePreview): value is 
   return remaining.size === 0;
 }
 
-type Group = "target" | "affected" | "excluded" | "failed" | "unattempted" | "closed";
-
 function dialogBody(
   doc: Document, t: RailCloseHooks["t"], plan: ClosePreview,
   outcome?: CloseOutcome, error?: string,
@@ -122,7 +147,7 @@ function dialogBody(
     if (!nodes.length) return;
     const section = body.appendChild(doc.createElement("section"));
     section.setAttribute("data-group", key);
-    section.appendChild(doc.createElement("h3")).textContent = t("js.rail.close." + key);
+    section.appendChild(doc.createElement("h3")).textContent = t(groupKeys[key]);
     const list = section.appendChild(doc.createElement(key === "affected" ? "ol" : "ul"));
     for (const node of nodes) {
       const item = list.appendChild(doc.createElement("li"));
@@ -131,7 +156,8 @@ function dialogBody(
       item.appendChild(doc.createElement("code")).textContent = node.id;
       // The preview's live state is no longer current after a close attempt.
       if (!outcome) {
-        item.appendChild(doc.createElement("span")).textContent = t("js.rail.close.state." + node.state);
+        item.appendChild(doc.createElement("span")).textContent =
+          t(stateKey(node.state) ?? node.state);
       }
     }
   }
