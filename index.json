@@ -511,23 +511,20 @@
       "registered_at": "2026-12-17T00:40:29Z"
     },
     "261217-feat-rail-child-close-cascade-and-archive-transparency": {
-      "registered_at": "2026-12-17T08:17:33Z"
+      "registered_at": "2026-12-17T08:17:33Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-17T15:59:18Z"
+      }
     },
     "261217-feat-rail-slash-folder-free-drag-and-refusal-transparency": {
       "registered_at": "2026-12-17T08:17:33Z"
     },
     "261217-feat-three-process-guards-and-standalone-shard-cleanup": {
       "registered_at": "2026-12-17T02:49:30Z"
-    },
-    "261217-feat-tier-routing-reset-keep-custom-bundles": {
-      "registered_at": "2026-12-17T11:54:53Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-17T15:04:03Z"
-      }
     },
     "261217-feat-unified-session-controls-panel": {
       "registered_at": "2026-12-17T12:15:08Z"
