@@ -523,6 +523,9 @@
     "261217-bug-locks-idle-telemetry-status-and-hello-identity": {
       "registered_at": "2026-12-17T00:55:32Z"
     },
+    "261217-bug-pirpc-compaction-turn-cut-abort-classification-and-handoff": {
+      "registered_at": "2026-12-17T02:51:03Z"
+    },
     "261217-bug-pirpc-uncatalogued-kimi-fallback-and-dual-compaction": {
       "registered_at": "2026-12-17T02:37:16Z"
     },
