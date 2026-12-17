@@ -761,6 +761,57 @@ test("forceKeys discards conflicts, restores canonical changed markup and remove
   assert.equal(f.host.querySelector("#item-b"), null, "resolved deleted item is removed");
 });
 
+test("history order changes affect layout independently of applied items", () => {
+  const { prev } = boardFixture([]);
+  prev.entries_order = ["e1", "e2"];
+  const next = structuredClone(prev);
+  next.th = "0000000000000002";
+  assert.equal(boardJson.historyOrderChanged(undefined, next), false);
+  assert.equal(boardJson.historyOrderChanged(prev, next), false);
+  assert.equal(boardJson.boardUpdateFacts(prev, next).layout, false);
+  for (const order of [["e2", "e1"], ["e1"], ["e1", "e2", "e3"]]) {
+    next.entries_order = order;
+    assert.equal(boardJson.historyOrderChanged(prev, next), true);
+    assert.deepEqual(boardJson.boardUpdateFacts(prev, next), { layout: true, arrivals: [] });
+    assert.equal(boardJson.appliedItemsChanged(prev, next), false);
+  }
+});
+
+test("applied items compare ordered active and settled facts even under a retained hash", () => {
+  const { prev } = boardFixture(["a", "b"].map(key => ({ key, id: key, html: leafMarkup(key, "v1") })));
+  prev.settled_items = ["c", "d"].map(id => ({ id, class: "policy", status: "answered" }));
+  assert.equal(boardJson.appliedItemsChanged(undefined, undefined), false);
+  assert.equal(boardJson.appliedItemsChanged(undefined, prev), true);
+  assert.equal(boardJson.appliedItemsChanged(prev, structuredClone(prev)), false);
+  const changes: Array<(topic: TopicProjection) => void> = [
+    t => t.items_order.reverse(), t => t.items_order.pop(), t => delete t.items.a,
+    t => t.items.a!.node = "new", t => t.items.a!.class = "check",
+    t => t.items.a!.status = "assumed", t => t.items.a!.entry = "e1",
+    t => t.settled_items.reverse(), t => t.settled_items.pop(),
+    t => t.settled_items[0]!.node = "old", t => t.settled_items[0]!.class = "check",
+    t => t.settled_items[0]!.status = "assumed",
+  ];
+  for (const change of changes) {
+    const next = structuredClone(prev);
+    change(next);
+    assert.equal(boardJson.appliedItemsChanged(prev, next), true, String(change));
+    assert.equal(boardJson.historyOrderChanged(prev, next), false);
+  }
+});
+
+test("omitted held matches false for both patch protection and form binding", () => {
+  const { prev, section, dict } = boardFixture([{ key: "a", id: "a", html: leafMarkup("a", "v1") }]);
+  for (const held of [false, true]) {
+    const next = structuredClone(prev);
+    next.items.a!.held = held;
+    assert.equal(boardJson.appliedItemsChanged(prev, next), held);
+    const result = patchTopicDOM(section.dom, prev, next, dict, { isProtected: () => true, wsT: key => key });
+    assert.equal(result.status, held ? "deferred" : "patched");
+    assert.deepEqual(result.deferred, held ? ["a"] : []);
+    assert.equal(boardJson.appliedItemsChanged(prev, result.appliedProjection!), false);
+  }
+});
+
 test("unchanged projections perform zero mutations and keep node identity", () => {
   const f = boardFixture([
     { key: "a", id: "item-a", html: leafMarkup("item-a", "v1") },

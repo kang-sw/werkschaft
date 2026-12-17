@@ -52,6 +52,8 @@ import type {
   TopicProjection,
 } from "./board-json/types.ts";
 
+export { appliedItemsChanged, historyOrderChanged } from "./board-json/projection.ts";
+
 export {
   boardUpdateFacts,
   boardOrderSlots,

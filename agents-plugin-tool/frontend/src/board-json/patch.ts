@@ -24,6 +24,7 @@ import {
   type TranslateFn,
 } from "./protect.ts";
 import type { FragmentLookup } from "./state.ts";
+import { sameItem } from "./projection.ts";
 import { richInsertion } from "./rich.ts";
 import { unchangedBranches } from "./unchanged.ts";
 import type { PrepareFn } from "./insert.ts";
@@ -1052,12 +1053,6 @@ function classifyItemConflict(key: string, prev: TopicProjection, next: TopicPro
 // Only scalar keys follow the synthetic projection through retries.
 const unresolved = new WeakMap<TopicProjection, Set<string>>();
 
-function itemChanged(prev: TopicProjection, next: TopicProjection, key: string): boolean {
-  const a = prev.items[key], b = next.items[key];
-  return !!a && (!b || a.status !== b.status || a.class !== b.class ||
-    a.held !== b.held || a.entry !== b.entry || a.node !== b.node);
-}
-
 function skippableBranches(
   prev: TopicProjection,
   next: TopicProjection,
@@ -1067,7 +1062,7 @@ function skippableBranches(
   const same = unchangedBranches(prev, next);
   const revisit = new Set(pending);
   for (const key of Object.keys(prev.items)) {
-    if (itemChanged(prev, next, key)) revisit.add(key);
+    if (!sameItem(prev.items[key], next.items[key])) revisit.add(key);
   }
   if (!revisit.size) return same;
   // Only descend through unchanged shells on the path to a held item.

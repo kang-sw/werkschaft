@@ -963,6 +963,38 @@ test('P1-6: hidden ?frame=1 and doc.hidden gate BoardViewport measurements, anch
   assert.equal(readCtx.reading(scroller), null, 'reading returns null when data-animation-paused is set');
 });
 
+test('board JSON negotiation falls back for a cached module missing either projection hook', async () => {
+  const current = require('../../../frontend/src/board-json.ts');
+  // Supply only the dynamic import result. Run the actual initialization,
+  // controller creation, capability checks and query selection in the adapter.
+  const src = readAssetSource('wsdashboard', 'dashboard-board-json.js').replace('import(url)', 'Promise.resolve(cached)');
+  for (const missing of [null, 'historyOrderChanged', 'appliedItemsChanged', 'resetProjection']) {
+    const cached = { ...current };
+    if (missing === 'resetProjection') {
+      cached.createBoardJson = opts => {
+        const ctrl = current.createBoardJson(opts);
+        delete ctrl.resetProjection;
+        return ctrl;
+      };
+    } else if (missing) delete cached[missing];
+    const ctx = vm.createContext({
+      cached, root: { dataset: { boardJsonModule: 'board-json.mjs' } },
+      window: {}, doc: new EventTarget(), onSessionReset() {}, wsT: key => key,
+      localStorage: { getItem: () => null }, shell: false, worktree: false, mode: 'session',
+      setTimeout, clearTimeout,
+    });
+    vm.runInContext(src, ctx);
+    await ctx.boardJsonStart();
+    assert.equal(ctx.boardJsonReady, true);
+    assert.equal(ctx.boardJsonQuery(false), missing ? '' : '&board_json_v1=1', missing || 'current');
+    if (missing) {
+      assert.equal(ctx.boardJsonCtrl, null);
+      assert.equal(ctx.boardJsonComposition, null);
+      assert.equal(ctx.boardJsonModule, null);
+    }
+  }
+});
+
 test('JSON retries require outstanding work and zero-mutation applies skip global reconciliation', () => {
   const listeners = {}, calls = {}, section = {
     getAttribute: name => name === 'data-topic' ? 'alpha' : 'th',
@@ -997,9 +1029,11 @@ test('JSON retries require outstanding work and zero-mutation applies skip globa
   ctx.boardJsonActive = true;
   ctx.boardJsonInput = input;
   ctx.boardJsonSlow = false;
-  ctx.boardJsonModule = { patchBoardShell: () => true };
+  ctx.boardJsonModule = { ...require('../../../frontend/src/board-json.ts'), patchBoardShell: () => true };
+  const topic = { th: 'th', entries_order: [], items_order: [], items: {}, settled_items: [] };
   ctx.boardJsonCtrl = {
-    applied: () => ({ th: 'th' }), topic: () => ({ th: 'th' }), adopt: () => false,
+    resetProjection: count('reset'),
+    applied: () => topic, topic: () => topic, adopt: () => false,
     patchTopic: () => ({ status: 'patched', mutations: 0, inserted: [] }),
   };
   for (const name of ['compositionend', 'focusout', 'wb:note-change']) listeners[name]({ type: name, target: section });
@@ -1039,7 +1073,7 @@ test('JSON retries require outstanding work and zero-mutation applies skip globa
   ctx.window.WsBoardSelection.activeIn = () => false;
   // Model a newly inserted control. Metadata-only mutations skip form binding.
   const item = { nodeType: 1, isConnected: true, matches: sel => sel.includes('.card.policy[data-id]') };
-  const applied = { th: 'th', items_order: ['item-1'], items: { 'item-1': { node: 'item-1' } } };
+  const applied = { ...topic, items_order: ['item-1'], items: { 'item-1': { node: 'item-1', class: 'policy', status: 'open' } } };
   ctx.boardJsonCtrl.patchTopic = () => {
     ctx.boardJsonCtrl.applied = () => applied;
     return { status: 'patched', mutations: 1, inserted: [item] };
@@ -1050,6 +1084,7 @@ test('JSON retries require outstanding work and zero-mutation applies skip globa
   assert.equal(Object.keys(ctx.boardPending).length, 0);
   ctx.boardJsonModule = null;
   listeners.reset();
+  assert.equal(calls.reset, 1);
   listeners.compositionend();
   assert.equal(calls.queue, 3, 'session reset cancels retries');
 });

@@ -245,6 +245,7 @@
             boardJsonComposition = mod.createCompositionTracker(doc);
             boardJsonCreate();
             if (typeof mod.boardUpdateFacts !== "function" || typeof mod.panelVersions !== "function" || typeof mod.boardOrderSlots !== "function" ||
+                typeof mod.historyOrderChanged !== "function" || typeof mod.appliedItemsChanged !== "function" ||
                 typeof mod.defaultIsProtected !== "function" || typeof boardJsonCtrl.virtualHeader !== "function" || typeof boardJsonCtrl.resetProjection !== "function") {
               throw new Error("Incompatible board module");
             }
@@ -347,32 +348,6 @@
     return input;
   }
   var BOARD_JSON_BIND_SEL = '.card.policy[data-id], .ckrow[data-id], .arow[data-id], .srow[data-id], button.pfmention, button[data-bpc-trigger], .bpc-pill-slot[data-bpc-key], button[data-tbar-ask], label.ack > input, .wb-treply[data-treply-topic], a[href^="#item-"], a[href^="#check-"], a[href^="#p"], pre > code, .wb-history, .entry-panel, .wb-entry, .tdoc, .doc-body:not(.framed), .pdg-chip';
-  function boardJsonHistoryChanged(before, after) {
-    if (!before || !after) return false;
-    var prev = before.entries_order || [], next = after.entries_order || [];
-    if (prev.length !== next.length) return true;
-    for (var i = 0; i < prev.length; i++) if (prev[i] !== next[i]) return true;
-    return false;
-  }
-  function boardJsonItemsChanged(before, after) {
-    if (!before || !after) return !!(before || after);
-    var po = before.items_order || [], no = after.items_order || [];
-    if (po.length !== no.length) return true;
-    var i;
-    for (i = 0; i < po.length; i++) {
-      var id = po[i];
-      if (id !== no[i]) return true;
-      var a = before.items && before.items[id], b = after.items && after.items[id];
-      if (!a || !b || a.node !== b.node || a.class !== b.class || a.status !== b.status || !!a.held !== !!b.held || a.entry !== b.entry) return true;
-    }
-    var ps = before.settled_items || [], ns = after.settled_items || [];
-    if (ps.length !== ns.length) return true;
-    for (i = 0; i < ps.length; i++) {
-      var sa = ps[i], sb = ns[i];
-      if (!sa || !sb || sa.id !== sb.id || sa.node !== sb.node || sa.class !== sb.class || sa.status !== sb.status) return true;
-    }
-    return false;
-  }
   function boardJsonNeedsBind(el) {
     if (!el || el.nodeType !== 1) return false;
     return !!((el.matches && el.matches(BOARD_JSON_BIND_SEL)) || (el.querySelector && el.querySelector(BOARD_JSON_BIND_SEL)));
@@ -565,7 +540,7 @@
         if (boardJsonFramePending[name]) boardJsonStats.slowReasons.framePending++;
         if (boardJsonAdopt(section)) { boardJsonStats.adopted++; boardSeen["t:" + name] = input.hashes[name]; return; }
         var before = boardJsonCtrl.applied(name), after = boardJsonCtrl.topic(name);
-        var historyChanged = boardJsonHistoryChanged(before, after);
+        var historyChanged = boardJsonModule.historyOrderChanged(before, after);
         var version = historyChanged && input.projections && boardJsonModule.panelVersions(before, after).length;
         var history = window.wbHistory && historyChanged && !version ? window.wbHistory.capture(section) : null;
         // The history lifecycle owns loaded pages and system-run boundaries.
@@ -595,7 +570,7 @@
               current.slots?.some(function (ref, i) { return prior.slots?.[i] !== ref; }))) target.section = section;
         }
         if (historyChanged) anyHistoryChanged = true;
-        if (boardJsonItemsChanged(before, appliedAfter || after)) anyItemsChanged = true;
+        if (boardJsonModule.appliedItemsChanged(before, appliedAfter)) anyItemsChanged = true;
         if (historyChanged && (result.mutations || result.inserted.length)) {
           vpBindSec(section);
         } else {

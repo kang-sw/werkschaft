@@ -1,4 +1,5 @@
 import { modifiedCard } from "./arrival.ts";
+import { historyOrderChanged } from "./projection.ts";
 import {
   CHILDREN_MARKER,
   SLOT_CLOSE,
@@ -45,9 +46,7 @@ export function boardUpdateFacts(
     const node = topic.nodes[key];
     return node && node.kind !== "head" && node.kind !== "recap" && node.kind !== "topic";
   };
-  let layout = !previous || arrivals.length > 0 ||
-    keys.length !== previous.entries_order?.length ||
-    keys.some((id, index) => previous.entries_order[index] !== id);
+  let layout = !previous || arrivals.length > 0 || historyOrderChanged(previous, next);
   if (previous && !layout) {
     let edits = 0;
     for (const key of Object.keys(next.nodes)) {

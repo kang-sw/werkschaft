@@ -711,6 +711,7 @@ test('board-json skips section rebind, wbForm and pill redraw on metadata-only m
   let nextPatch = () => ({ status: 'patched', deferred: [], conflicts: [], inserted: [], mutations: 0 });
   let ctrlOpts = null;
   c.boardJsonModule = {
+    ...require('../../../frontend/src/board-json.ts'),
     defaultIsProtected: () => false,
     patchBoardShell: () => true,
     appendHTML() {},
@@ -718,6 +719,7 @@ test('board-json skips section rebind, wbForm and pill redraw on metadata-only m
     createBoardJson(opts) {
       ctrlOpts = opts;
       return {
+        resetProjection() { applied.clear(); topics.clear(); },
         applied: name => applied.get(name),
         topic: name => topics.get(name),
         adopt: () => false,
@@ -879,7 +881,35 @@ test('board-json skips section rebind, wbForm and pill redraw on metadata-only m
   assert.equal(c.wbPill.pending, 0);
   assert.equal(calls.pillUpdate, 1);
 
-  // 8. Session reset downgrades cleanly.
+  // 8. Capture the incoming order before patching. Only rebind the form
+  // when a change actually reaches the applied projection on release.
+  resetCalls();
+  const prior = applied.get('t0');
+  const incoming = makeTopic('t0', 'th0-h', ['e2', 'e1'], ['i1', 'i2']);
+  incoming.items.i1.held = true;
+  topics.set('t0', incoming);
+  nextPatch = (_sec, name) => {
+    if (name !== 't0') return { status: 'patched', deferred: [], conflicts: [], inserted: [], mutations: 0 };
+    assert.deepEqual(calls.historyCapture, [sec0]);
+    applied.set(name, { ...incoming, th: prior.th, items: prior.items });
+    return { status: 'deferred', deferred: ['i1'], conflicts: [], inserted: [], mutations: 1 };
+  };
+  inp = makeInput('r9', incoming, topics.get('t1'));
+  c.boardJsonInput = inp;
+  c.boardJsonPrepare('r9', inp)();
+  assert.equal(calls.wbForm, 0);
+  resetCalls();
+  nextPatch = (_sec, name) => {
+    applied.set(name, topics.get(name));
+    return { status: 'patched', deferred: [], conflicts: [], inserted: [], mutations: name === 't0' ? 1 : 0 };
+  };
+  c.boardJsonPrepare('r9', inp)();
+  assert.equal(calls.historyCapture.length, 0);
+  assert.equal(calls.wbForm, 1);
+
+  // 9. Session reset downgrades cleanly.
   resetHandlers.forEach(fn => fn());
+  assert.equal(applied.size, 0);
+  assert.equal(topics.size, 0);
   assert.equal(c.boardJsonPrepare('r9', inp), null);
 });
