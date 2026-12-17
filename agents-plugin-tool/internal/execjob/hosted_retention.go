@@ -59,15 +59,20 @@ func (h *Hosted) pruneBeforeAdmit() {
 	}
 	dropped, ids, claim := h.pruneHistoryLocked()
 	h.mu.Unlock()
-	if len(dropped) > 0 {
-		// Only terminal rows were removed. Flush their proof deletions without
-		// rebuilding active lock metadata or invoking Track/Untrack.
-		h.lockMu.Lock()
-		h.syncRemoteCleanupProofs()
-		h.lockMu.Unlock()
-		h.hudChanged()
-	}
+	h.publishHistoryDrops(dropped)
 	h.forget(dropped, ids, claim)
+}
+
+// Only terminal rows were removed. Flush their proof deletions without
+// rebuilding active lock metadata or invoking Track/Untrack.
+func (h *Hosted) publishHistoryDrops(dropped []*hostedJob) {
+	if len(dropped) == 0 {
+		return
+	}
+	h.lockMu.Lock()
+	h.syncRemoteCleanupProofs()
+	h.lockMu.Unlock()
+	h.hudChanged()
 }
 
 // These intrusive indexes and charges are owned exclusively by h.mu.
@@ -79,10 +84,10 @@ type retentionLink struct {
 }
 type retentionList struct{ head, tail *retentionLink }
 
-func (l *retentionList) append(n *retentionLink, j *hostedJob, ordered bool) {
-	// Restored rows arrive sorted at startup. Global live completion uses
-	// endSeq order; owner fairness preserves EndedAt/StartedAt/ID ties.
-	if ordered && l.tail != nil && compareRetentionAge(l.tail.job, j) > 0 {
+func (l *retentionList) insert(n *retentionLink, j *hostedJob) {
+	// Restore and most live completions append at the tail. A late holder
+	// exit can carry an earlier stop time, so both lists need ordered insertion.
+	if l.tail != nil && compareRetentionAge(l.tail.job, j) > 0 {
 		before := l.tail
 		for before.prev != nil && compareRetentionAge(before.prev.job, j) > 0 {
 			before = before.prev
@@ -163,10 +168,8 @@ type retentionIndex struct {
 	jobs     retentionList
 	owners   map[string]*retentionShare
 	heap     retentionHeap
-	// parked holds owners popped by retentionVictimLocked because they cannot
-	// yield a victim in the current mode. Guards cannot change while the
-	// prune holds h.mu, so a parked owner is not re-examined until
-	// retentionUnparkLocked; the slice is empty outside pruneHistoryLocked.
+	// Owners unable to yield a victim above the floor stay off the heap
+	// until pruning ends. Global fallback can still remove their rows.
 	parked []*retentionShare
 	// visits counts owner and candidate examinations, excluding the separately
 	// owned script-unlink retry pass. Tests use it to assert that selection
@@ -197,8 +200,8 @@ func (h *Hosted) retentionRefreshLocked(j *hostedJob) {
 		owner = &retentionShare{key: j.row.Owner, at: -1}
 		idx.owners[j.row.Owner] = owner
 	}
-	idx.jobs.append(&j.retentionGlobal, j, j.endSeq == 0)
-	owner.jobs.append(&j.retentionOwner, j, true)
+	idx.jobs.insert(&j.retentionGlobal, j)
+	owner.jobs.insert(&j.retentionOwner, j)
 	owner.count++
 	idx.finished++
 	if fresh {
@@ -251,18 +254,21 @@ func compareRetentionAge(a, b *hostedJob) int {
 	if c := cmp.Compare(a.row.EndedAt, b.row.EndedAt); c != 0 {
 		return c
 	}
+	if c := cmp.Compare(a.endSeq, b.endSeq); c != 0 {
+		return c
+	}
 	if c := cmp.Compare(a.row.StartedAt, b.row.StartedAt); c != 0 {
 		return c
 	}
 	return cmp.Compare(a.row.ID, b.row.ID)
 }
 
-// retentionFirstLocked returns owner's oldest eligible row, or nil when its
-// guards leave no victim (with protect: no more than the floor eligible).
+// retentionFirstLocked returns the owner's oldest eligible row only when
+// the owner has more eligible rows than the floor.
 // Looking ahead only floor+1 eligible rows preserves the established eligible
 // floor without rebuilding/sorting candidates. Guarded rows never count
 // toward that floor and are never selected.
-func (h *Hosted) retentionFirstLocked(owner *retentionShare, protect bool) *hostedJob {
+func (h *Hosted) retentionFirstLocked(owner *retentionShare) *hostedJob {
 	var first *hostedJob
 	eligible := 0
 	for n := owner.jobs.head; n != nil; n = n.next {
@@ -274,7 +280,7 @@ func (h *Hosted) retentionFirstLocked(owner *retentionShare, protect bool) *host
 			first = n.job
 		}
 		eligible++
-		if !protect || eligible > h.opts.MinOwnerRetained {
+		if eligible > h.opts.MinOwnerRetained {
 			return first
 		}
 	}
@@ -282,16 +288,16 @@ func (h *Hosted) retentionFirstLocked(owner *retentionShare, protect bool) *host
 }
 
 // Select by largest terminal share, then the owner's oldest eligible row.
-// Owners leave the heap in (share desc, oldest retained row asc) order. When
-// protecting the floor, a top share at or below it means no owner can exceed
-// the floor, so selection ends without visiting another owner. An eligible
+// Owners leave the heap in (share desc, oldest retained row asc) order.
+// A top share at or below the floor means no owner can exceed it,
+// so selection ends without visiting another owner. An eligible
 // head beats every later owner of its share, whose heads are all younger, so
 // the common pick reads one owner. Only a guarded head makes the next owners
 // of that share worth reading, and only while their heads are older than the
 // best eligible row found. An owner left without a victim is parked for the
 // rest of the pass, so repeated picks never re-walk it. Each pick therefore
 // costs O(floor + guarded rows examined) plus O(log owners) per heap move.
-func (h *Hosted) retentionVictimLocked(protect bool) *hostedJob {
+func (h *Hosted) retentionVictimLocked() *hostedJob {
 	idx := &h.retention
 	var best *hostedJob
 	share := 0
@@ -299,13 +305,13 @@ func (h *Hosted) retentionVictimLocked(protect bool) *hostedJob {
 	for len(idx.heap) > 0 {
 		owner := idx.heap[0]
 		idx.visits++
-		if protect && owner.count <= h.opts.MinOwnerRetained {
+		if owner.count <= h.opts.MinOwnerRetained {
 			break
 		}
 		if best != nil && (owner.count != share || compareRetentionAge(owner.jobs.head.job, best) >= 0) {
 			break
 		}
-		first := h.retentionFirstLocked(owner, protect)
+		first := h.retentionFirstLocked(owner)
 		if best == nil && first != nil && first == owner.jobs.head.job {
 			return first
 		}
@@ -334,10 +340,19 @@ func (h *Hosted) retentionVictimLocked(protect bool) *hostedJob {
 // fill HostedMaxJobs. Failed deletes retain their claims/ID reservations through
 // forget, so retry capacity never permits ID reuse or blocks memory release.
 func (h *Hosted) pruneHistoryLocked() ([]*hostedJob, []string, uint64) {
+	return h.pruneHistoryWithReserveLocked(0)
+}
+
+// A pending launch adds metadata bytes but no finished row. Include those
+// bytes in budget checks and eviction reasons without charging the index.
+func (h *Hosted) pruneHistoryWithReserveLocked(reservedBytes int64) ([]*hostedJob, []string, uint64) {
 	idx := &h.retention
+	overLimit := func() bool {
+		return idx.bytes+reservedBytes > h.opts.MaxResidentBytes || idx.finished > h.opts.MaxHistoryJobs
+	}
 	cutoff := h.opts.Now().Add(-h.opts.HistoryTTL).UnixMilli()
 	expired := idx.jobs.head != nil && idx.jobs.head.job.row.EndedAt < cutoff
-	if idx.bytes <= h.opts.MaxResidentBytes && idx.finished <= h.opts.MaxHistoryJobs && !expired {
+	if !overLimit() && !expired {
 		return nil, nil, 0
 	}
 	claim := h.claimLocked()
@@ -365,25 +380,11 @@ func (h *Hosted) pruneHistoryLocked() ([]*hostedJob, []string, uint64) {
 		}
 		n = next
 	}
-	if idx.bytes <= h.opts.MaxResidentBytes && idx.finished <= h.opts.MaxHistoryJobs {
+	if !overLimit() {
 		return dropped, ids, claim
 	}
-	protect := true
-	defer h.retentionUnparkLocked()
-	for idx.bytes > h.opts.MaxResidentBytes || idx.finished > h.opts.MaxHistoryJobs {
-		old := h.retentionVictimLocked(protect)
-		if old == nil && protect {
-			// All remaining eligible jobs are at the owner floor. Either hard
-			// limit overrides that floor, retaining the same share/age ordering.
-			// Removals only shrink shares, so the floor pass never resumes.
-			h.retentionUnparkLocked()
-			protect = false
-			old = h.retentionVictimLocked(false)
-		}
-		if old == nil {
-			break
-		}
-		used, finished := idx.bytes, idx.finished
+	dropForLimit := func(old *hostedJob) {
+		used, finished := idx.bytes+reservedBytes, idx.finished
 		reason := ""
 		if used > h.opts.MaxResidentBytes {
 			reason = fmt.Sprintf("resident bytes %d > limit %d", used, h.opts.MaxResidentBytes)
@@ -395,6 +396,24 @@ func (h *Hosted) pruneHistoryLocked() ([]*hostedJob, []string, uint64) {
 			reason += fmt.Sprintf("finished history jobs %d > limit %d", finished, h.opts.MaxHistoryJobs)
 		}
 		drop(old, reason)
+	}
+	defer h.retentionUnparkLocked()
+	for overLimit() {
+		old := h.retentionVictimLocked()
+		if old == nil {
+			break
+		}
+		dropForLimit(old)
+	}
+	// Shares can only shrink while h.mu holds guards stable. Once no owner
+	// exceeds the eligible floor, walk the remaining history oldest first.
+	for n := idx.jobs.head; n != nil && overLimit(); {
+		old := n.job
+		n = n.next // Removal clears the link.
+		idx.visits++
+		if !h.retentionGuardedLocked(old) {
+			dropForLimit(old)
+		}
 	}
 	return dropped, ids, claim
 }

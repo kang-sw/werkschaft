@@ -623,25 +623,24 @@ func (h *Hosted) admit(j *hostedJob) error {
 		}
 		return fmt.Errorf("exec: %d jobs run and %s; retry later, or stop a job", running, strings.Join(waits, " and "))
 	}
-	delete(h.evicted, j.row.ID)
-	h.jobs[j.row.ID] = j
-	h.retentionRefreshLocked(j)
-	h.hudTouchLocked(j)
-	dropped, ids, drop := h.pruneHistoryLocked()
-	// If eligibility guards alone exceed the history safety ceiling, keep
-	// their records and apply admission backpressure until guards clear.
-	history := h.retention.finished
-	var admissionErr error
-	if history > h.opts.MaxHistoryJobs {
-		h.hudRemoveLocked(j)
-		h.retentionRemoveLocked(j)
-		delete(h.jobs, j.row.ID)
-		admissionErr = fmt.Errorf("exec: retained history is full; waiting for protected finished jobs to become eligible")
+	// Guards can keep finished history above the ceiling. Decide admission
+	// before replacing any eviction record or publishing a running job.
+	dropped, ids, drop := h.pruneHistoryWithReserveLocked(residentJobMetadataBytes(j))
+	historyFull := h.retention.finished > h.opts.MaxHistoryJobs
+	if !historyFull {
+		delete(h.evicted, j.row.ID)
+		h.jobs[j.row.ID] = j
+		h.retentionRefreshLocked(j)
+		h.hudTouchLocked(j)
 	}
 	h.mu.Unlock()
 	defer h.forget(dropped, ids, drop)
+	if historyFull {
+		h.publishHistoryDrops(dropped)
+		return errors.New("exec: retained history is full; waiting for protected finished jobs to become eligible")
+	}
 	h.runningChanged()
-	return admissionErr
+	return nil
 }
 
 // errClosedBeforeStart answers a launch whose owner closed (or whose job
