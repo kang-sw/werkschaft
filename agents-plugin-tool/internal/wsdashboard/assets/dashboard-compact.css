@@ -449,9 +449,12 @@
   gap: 6px;
 }
 
-:root[data-compact="1"] .composer .wbonly-btn {
-  display: none;
+:root[data-compact="1"] .composer .d-sc-trigger {
+  gap: 3px;
+  padding: 0 4px;
 }
+:root[data-compact="1"] .composer .d-sc-trigger-label,
+:root[data-compact="1"] .composer .d-sc-trigger-count { display: none; }
 
 /* Body owns a font shorthand, so root inheritance alone cannot select it. */
 :root[data-compact="1"] body { font-family: var(--ws-font-messenger); }

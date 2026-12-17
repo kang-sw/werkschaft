@@ -39,6 +39,7 @@
     if ((!hostedPage && !handedPage) || !window.fetch) return;
     if (lead.busy) { lead.again = true; return; }
     lead.busy = true;
+    var updateControls = typeof wbControls !== "undefined" && wbControls && wbControls.beginRead();
     var live = typeof sessionCurrent === "function" ? sessionCurrent() : null, epoch = leadEpoch;
     tkFetch("/agents/" + encodeURIComponent(rid), undefined, function (status, v) {
       if (live && !live()) {
@@ -48,6 +49,11 @@
       if (epoch !== leadEpoch) { lead.again = false; leadFetch(); return; }
       // A daemon that no longer runs the session answers 404: the page then
       // shows it as any session it only watches.
+      if (updateControls && (status === 200 || status === 404)) {
+        v = updateControls(status === 200 ? v : null);
+        if (v === undefined) return;
+        status = v ? 200 : 404;
+      }
       if (status === 200 && v.id) { lead.st = v; lead.gone = false; }
       else if (status === 404) { lead.st = null; lead.gone = true; }
       if (status === 200 || status === 404) leadDraw();
@@ -238,6 +244,7 @@
   function leadDraw() {
     compactRelayAgentState();
     var st = lead.st, box = $("apbox");
+    if (typeof wbControls !== "undefined" && wbControls && (st || lead.gone)) wbControls.sync(st);
     composerSync(st);
     if (rp.P && rp.kind === "sess") {
       if (leadCan()) rp.P.draw();

@@ -14,7 +14,60 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.d-session-controls[data-surface="composer"] { width: min(600px, 100%); box-shadow: var(--wb-shadow-hi); }
+/* A fixed host escapes the composer well and follows the footer trigger. */
+.d-sc-popover {
+  position: fixed;
+  z-index: var(--z-popovers);
+  right: 8px;
+  bottom: 48px;
+  width: min(600px, calc(100vw - 16px));
+  max-height: calc(100dvh - 56px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 10px;
+  box-shadow: var(--wb-shadow-hi);
+}
+.lmenu-controls:empty { display: none; }
+.composer .cfoot { container: session-footer / inline-size; }
+.composer .d-sc-trigger {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
+  font: 600 12px var(--wb-sans);
+  white-space: nowrap;
+  color: var(--wb-muted-fg);
+  background: var(--wb-card);
+  cursor: pointer;
+}
+.composer .d-sc-trigger[hidden], .d-sc-trigger [hidden] { display: none; }
+.d-sc-trigger .i { width: 15px; height: 15px; }
+.d-sc-trigger:hover { color: var(--wb-fg); background: var(--wb-wash); }
+.d-sc-trigger:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
+.d-sc-trigger[aria-expanded="true"], .d-sc-trigger[data-wbonly="1"] {
+  color: var(--wb-primary);
+  background: color-mix(in srgb, var(--wb-primary) 13%, var(--wb-card));
+}
+.d-sc-trigger[data-wbonly="1"] .d-sc-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--wb-primary); }
+.d-sc-trigger[data-wbonly="0"] .d-sc-dot { display: none; }
+.d-sc-trigger-count {
+  border-radius: 999px;
+  padding: 1px 5px;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--wb-warn-ink);
+  background: color-mix(in srgb, var(--wb-warn) 14%, var(--wb-card));
+}
+@container session-footer (max-width: 520px) {
+  .d-sc-trigger-label { display: none; }
+}
+@container session-footer (max-width: 360px) {
+  .d-sc-trigger-count { display: none; }
+}
 .d-session-controls [hidden], .d-session-controls[hidden] { display: none; }
 .d-session-controls button {
   box-sizing: border-box;

@@ -184,7 +184,6 @@
       cexecPending = cexecEnabled ? cexecLoadAttempt() : null;
     }
     if (typeof ucmdAttemptKey !== "undefined") ucmdAttemptKey = "ws.ucmd.attempt." + rid;
-    if (typeof WBONLY_KEY !== "undefined") WBONLY_KEY = "ws.dashboard.whiteboardFirst." + rid;
     // The board's served state is its new record (boardSeed, dashboard-board.js).
     if (typeof boardSeed === "function") boardSeed(boardInput);
   }

@@ -192,8 +192,8 @@
   // A list read here is stamped with the connection and account epochs it was
   // read in; only a list of the current epochs can offer common permission
   // levels. The request generation also rejects an older retry after a newer
-  // read has started.
-  function leadChoices(done, refresh, active) {
+  // read has started. The live panel observes fresh answers only.
+  function leadChoices(done, refresh, active, observe) {
     var held = !!supChoices && !supChoices.error && !supChoices.wsStale;
     // The daemon bounds one catalog listing at 15 seconds. Leave time for
     // the final publication, and keep polling light on a slow provider.
@@ -208,6 +208,9 @@
         if (accountGen !== (typeof supChoicesGen === "number" ? supChoicesGen : 0) || requestGen !== supLeadChoicesGen) return;
         if (status === 200 && v && Array.isArray(v.harnesses)) { v.wsEpoch = epoch; supChoices = v; }
         else if (supChoices) supChoices.wsEpoch = -1;
+        if (observe && epoch === permEpoch && (!active || active())) {
+          observe(supChoices && supChoices.wsEpoch === epoch ? supChoices.harnesses : undefined);
+        }
         if (!held) { held = true; done(); }
         else if (refresh) refresh();
         if (status === 200 && v && v.pickers_pending && refresh && Date.now() < deadline) {
@@ -438,12 +441,14 @@
   // popover redraws, reading the choices again once the stream is back.
   function permStreamSync(on) {
     if (!on) permEpoch++;
+    if (typeof wbControls !== "undefined" && wbControls) wbControls.support(on);
     var sp = rp.P && (rp.P.permSync ? rp.P : rp.P.sess && rp.P.sess.permSync ? rp.P.sess : null);
     if (sp) sp.permSync(on);
   }
   // permAccountChanged marks or clears cached choices on account/binary changes
   // and immediately re-fetches /support/choices for any open popover.
   function permAccountChanged() {
+    if (typeof wbControls !== "undefined" && wbControls) wbControls.support(true);
     var sp = rp.P && (rp.P.permSync ? rp.P : rp.P.sess && rp.P.sess.permSync ? rp.P.sess : null);
     if (supChoices) supChoices.wsStale = true;
     if (typeof supAccountChanged === "function") supAccountChanged();

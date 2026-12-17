@@ -1,0 +1,596 @@
+import type { ToggleView } from "../session-hire-model.ts";
+import { layoutSchedulerFor } from "./layout-scheduler.ts";
+import { mount, permissionCount } from "./session-controls-panel.ts";
+import type { ControlKey, ControlPlugin, ControlsPanel, PanelOptions, PanelState, RestartKey } from "./session-controls.ts";
+
+interface Agent {
+  id: string;
+  backend: string;
+  status: string;
+  lead?: boolean;
+  can_control?: boolean;
+  is_child?: boolean;
+  parent?: unknown;
+  parent_id?: string;
+  companion_role?: string;
+  process?: boolean;
+  safe_stop?: boolean;
+  permission_level?: string;
+  compacting?: boolean;
+  approvals?: unknown[];
+  holding?: boolean;
+  background_tasks?: number;
+  background?: number;
+  monitors?: number;
+  action_needed?: string;
+  whiteboard_only?: boolean;
+  whiteboard_only_rev?: number;
+  whiteboard_sidecar?: boolean;
+  whiteboard_sidecar_busy?: boolean;
+  dashboard_control_access?: boolean;
+  dashboard_control_access_effective?: boolean;
+  conv_history_access?: boolean;
+  conv_history_access_effective?: boolean;
+  computer_use_access?: boolean;
+  computer_use_access_effective?: boolean;
+  ext_chat_access?: string[];
+  ext_chat_access_effective?: string[];
+}
+
+interface Support {
+  harness: string;
+  lead?: boolean;
+  dashboard_control?: boolean;
+  computer_use_access?: boolean;
+  whiteboard_sidecar?: boolean;
+}
+
+interface LiveWindow extends Window {
+  WsSessionControls?: { ownerFor: typeof ownerFor };
+  WsSessionHireModel?: { toggleView(meta: unknown): ToggleView };
+}
+
+interface Hooks {
+  id: string;
+  tr: PanelOptions["tr"];
+  refresh(): void;
+  saved(st: Agent): void;
+  warn(message: string): void;
+  blocked(): boolean;
+  needsHold(): boolean;
+  markHold(on: boolean): void;
+  hidden(): boolean;
+}
+
+type BoardInfo = { on: boolean; rev: number };
+type WriteKey = ControlKey | "stop";
+const settings = {
+  dashboardControl: "dashboard_control_access", convHistory: "conv_history_access",
+  extChat: "ext_chat_access", computerUse: "computer_use_access", whiteboardSidecar: "whiteboard_sidecar",
+} as const;
+
+function ids(values?: string[]) {
+  return [...new Set((Array.isArray(values) ? values : []).map(id => id.trim()).filter(Boolean))].sort();
+}
+
+function pending(st: Agent): RestartKey[] {
+  if (!st.process) return [];
+  const result: RestartKey[] = [];
+  for (const key of ["dashboardControl", "convHistory", "computerUse"] as const) {
+    const field = settings[key];
+    if (!!st[field] !== !!st[`${field}_effective`]) result.push(key);
+  }
+  if (ids(st.ext_chat_access).join("\0") !== ids(st.ext_chat_access_effective).join("\0")) result.push("extChat");
+  return result;
+}
+
+async function request<T>(path: string, signal: AbortSignal, body?: object) {
+  try {
+    const response = await fetch(path, {
+      signal, credentials: "same-origin", cache: "no-store",
+      ...(body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+    });
+    const text = await response.text();
+    const data = response.ok && text ? JSON.parse(text) as T : null;
+    return { status: response.status, data, error: response.ok ? "" : text.trim() };
+  } catch {
+    return { status: 0, data: null, error: "" };
+  }
+}
+
+interface Listener {
+  tr: Hooks["tr"];
+  draw(): void;
+  saved(st: Agent): void;
+  warn(message: string): void;
+  markHold(on: boolean): void;
+  blocked(): boolean;
+  needsHold(): boolean;
+  refresh(): void;
+}
+
+// Keep the registry and its async continuations in the shell's realm. A frame
+// only contributes a listener for its current session. No dormant session cache.
+const owners = new Map<string, LiveOwner>();
+
+export function ownerFor(id: string): LiveOwner {
+  try {
+    const parent = (window.parent as LiveWindow)?.WsSessionControls;
+    if (window.parent !== window && parent?.ownerFor) return parent.ownerFor(id);
+  } catch { /* A cross-origin embed owns its own controls. */ }
+  let owner = owners.get(id);
+  if (!owner) {
+    owner = new LiveOwner(id);
+    owners.set(id, owner);
+  }
+  return owner;
+}
+
+class LiveOwner {
+  private id: string;
+  private listeners = new Set<Listener>();
+  private lifetime = new AbortController();
+  private agent?: Agent;
+  private reads = 0;
+  private applied = 0;
+  private setting?: object;
+  private choices?: Support[];
+  private discovery?: AbortController;
+  private catalog?: AbortController;
+  private legacyComputer = false;
+  private probedComputer = false;
+  private plugins: ControlPlugin[] = [];
+  private hire?: ToggleView;
+  private hireRead = 0;
+  private hiringPending = false;
+  private notice = "";
+  private lastPage?: boolean;
+  private confirmed = false;
+  private revision = 0;
+  private boardSeq = 0;
+  private confirmedSeq = 0;
+  private inFlight = 0;
+  on = false;
+
+  constructor(id: string) {
+    this.id = id;
+  }
+
+  subscribe(listener: Listener) {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+      if (!this.listeners.size) {
+        this.lifetime.abort();
+        this.discovery?.abort();
+        this.catalog?.abort();
+        owners.delete(this.id);
+      }
+    };
+  }
+
+  private draw() {
+    for (const listener of this.listeners) listener.draw();
+  }
+
+  private tr(key: string, ...args: unknown[]) {
+    return this.listeners.values().next().value?.tr(key, ...args) ?? "";
+  }
+
+  private error(message: string) {
+    this.notice = message;
+    this.listeners.values().next().value?.warn(message);
+  }
+
+  // A changed revision cancels holds even on a flip back to the same value.
+  // Unversioned page echoes track the last *page* value, independently of
+  // the POST answer. Otherwise repeated stale markup would undo a local save.
+  private confirm(on: boolean, rev = 0, seq = 0) {
+    if (rev > 0) {
+      if (rev <= this.revision) return false;
+      this.revision = rev;
+    } else if (this.revision || (seq && seq < this.confirmedSeq)) return false;
+    this.confirmed = on;
+    if (seq) this.confirmedSeq = seq;
+    if (!this.inFlight) this.on = on;
+    return true;
+  }
+
+  page(info: BoardInfo) {
+    if (!info.rev && info.on === this.lastPage) return;
+    this.lastPage = info.on;
+    if (this.confirm(info.on, info.rev)) this.draw();
+  }
+
+  private async board(on: boolean) {
+    const seq = ++this.boardSeq;
+    this.inFlight++;
+    this.on = on;
+    this.notice = "";
+    this.draw();
+    const reply = await request<Agent>("/s/" + encodeURIComponent(this.id) + "/whiteboard-only",
+      this.lifetime.signal, { whiteboard_only: on });
+    if (this.lifetime.signal.aborted) return;
+    this.inFlight--;
+    if (typeof reply.data?.whiteboard_only === "boolean") {
+      this.confirm(reply.data.whiteboard_only, reply.data.whiteboard_only_rev, seq);
+    } else if (seq === this.boardSeq) this.error(reply.error || this.tr("js.post.unreachable"));
+    if (!this.inFlight || seq === this.boardSeq) this.on = this.confirmed;
+    this.draw();
+  }
+
+  // A GET can race another document's GET or a settings write. Reconcile
+  // whiteboard revisions independently, even when the rest has gone stale.
+  beginRead() {
+    const ticket = ++this.reads;
+    return (st: Agent | null) => {
+      if (this.lifetime.signal.aborted || (st && st.id !== this.id)) return;
+      if (ticket < this.applied) {
+        if (st?.whiteboard_only_rev && this.confirm(!!st.whiteboard_only, st.whiteboard_only_rev)) this.draw();
+        // The older reader still needs a snapshot to draw its own menu or approvals.
+        return this.agent ?? null;
+      }
+      this.applied = ticket;
+      this.accept(st, true);
+      return st;
+    };
+  }
+
+  accept(st: Agent | null, read = false) {
+    if (this.lifetime.signal.aborted || (st && st.id !== this.id)) return;
+    if (!read) this.applied = ++this.reads;
+    if (st && (st.whiteboard_only_rev || (this.lastPage === undefined && !this.inFlight))) {
+      this.confirm(!!st.whiteboard_only, st.whiteboard_only_rev);
+    }
+    // Keep a JSON snapshot in this realm so nested approval objects cannot
+    // retain an unloaded frame. Optimistic settings overlay independent reads.
+    if (st && !(st instanceof Object)) st = structuredClone(st);
+    // The board-work bit is only projected by the individual GET.
+    this.agent = st ? { ...st, whiteboard_sidecar_busy: read ? st.whiteboard_sidecar_busy : this.agent?.whiteboard_sidecar_busy } : undefined;
+    if (st?.lead && !st.is_child && st.can_control && !this.hireRead) void this.hiring();
+    this.probeComputer();
+    this.draw();
+  }
+
+  private async hiring() {
+    const model = (window as LiveWindow).WsSessionHireModel;
+    if (!model || this.hiringPending) return;
+    this.hiringPending = true;
+    const ticket = ++this.hireRead;
+    const { data } = await request("/s/" + encodeURIComponent(this.id) + "/hiring", this.lifetime.signal);
+    if (ticket !== this.hireRead || this.lifetime.signal.aborted) return;
+    this.hiringPending = false;
+    this.hire = data ? model.toggleView(data) : undefined;
+    this.draw();
+  }
+
+  // The rail already reads this catalog for its native permission controls.
+  // The composer can also open independently, including in a session frame.
+  support(list?: Support[]) {
+    this.catalog?.abort();
+    this.choices = list?.filter(h => h?.lead === true).map(h => ({
+      harness: h.harness, whiteboard_sidecar: h.whiteboard_sidecar,
+      dashboard_control: h.dashboard_control, computer_use_access: h.computer_use_access,
+    }));
+    this.legacyComputer = this.probedComputer = false;
+    this.probeComputer();
+    this.draw();
+  }
+
+  private probeComputer() {
+    // Older daemons shipped the permission module before the flag existed.
+    // Probe only for a missing flag. An explicit false is authoritative.
+    if (this.probedComputer || !this.choices?.some(h => h.harness === this.agent?.backend
+        && h.computer_use_access === undefined)) return;
+    this.probedComputer = true;
+    const choices = this.choices;
+    const path = "/computer-use.mjs";
+    void import(path).then(mod => {
+      if (this.lifetime.signal.aborted || this.choices !== choices || !mod?.mountComputerUseToggle) return;
+      this.legacyComputer = true;
+      this.draw();
+    }, () => {});
+  }
+
+  discover(load = true, rail = false) {
+    this.discovery?.abort();
+    if (!load || !rail) this.support();
+    this.plugins = [];
+    this.draw();
+    if (!load) return;
+    const { signal } = this.discovery = new AbortController();
+    if (this.agent?.can_control) void this.hiring();
+    void request<{ plugins: ControlPlugin[] }>("/api/ext/chat/plugins", signal).then(({ data }) => {
+      if (signal.aborted) return;
+      if (Array.isArray(data?.plugins)) this.plugins = data.plugins.filter(p => typeof p?.plugin_id === "string");
+      this.draw();
+    });
+    if (rail) return;
+    const catalog = this.catalog = new AbortController();
+    void request<{ harnesses: Support[] }>("/support/choices", catalog.signal).then(({ data }) => {
+      if (!catalog.signal.aborted && Array.isArray(data?.harnesses)) this.support(data.harnesses);
+    });
+  }
+
+  view(tr: Hooks["tr"]): PanelState {
+    const st = this.agent;
+    const eligible = !!st?.lead && !st.is_child && !st.parent && !st.parent_id
+      && st.status !== "closed" && st.status !== "handed_off";
+    const h = this.choices?.find(h => h.harness === st?.backend);
+    const computerEvidence = this.legacyComputer || typeof st?.computer_use_access === "boolean"
+      || typeof st?.computer_use_access_effective === "boolean";
+    const listeners = [...this.listeners];
+    const busy = !eligible || !st?.can_control || !!this.setting || listeners.some(l => l.blocked());
+    return {
+      capable: !st || (eligible && !st.companion_role),
+      whiteboardOnly: this.on, revision: this.revision,
+      whiteboardSidecar: !!st?.whiteboard_sidecar, sidecarSupported: !!h?.whiteboard_sidecar,
+      sidecarBusy: !!this.inFlight || !st || st.status !== "idle" || !!st.compacting || !!st.holding
+        || !!st.approvals?.length || !!st.action_needed || !!st.background_tasks || !!st.background
+        || !!st.monitors || !!st.whiteboard_sidecar_busy,
+      dashboardSupported: !!h?.dashboard_control, dashboardControl: !!st?.dashboard_control_access,
+      computerSupported: h?.computer_use_access ?? (!!h && computerEvidence),
+      computerUse: !!st?.computer_use_access, readOnly: st?.permission_level === "read-only",
+      convHistory: !!st?.conv_history_access, extChat: ids(st?.ext_chat_access), plugins: this.plugins,
+      hiring: !!this.hire?.checked, hiringDisabled: !this.hire || this.hire.disabled,
+      hiringReason: this.hire?.reasonKey ? tr(this.hire.reasonKey) : "",
+      safeStop: !!st?.safe_stop && !listeners.some(l => l.needsHold()),
+      pending: st ? pending(st) : [], busy, notice: this.notice || (st && !st.can_control ? tr("js.lead.controls.host") : ""),
+      ...this.setting,
+    };
+  }
+
+  change(key: ControlKey, value: boolean | readonly string[], tr: Hooks["tr"]) {
+    const s = this.view(tr);
+    if (s.busy) return;
+    if (key === "whiteboardOnly") {
+      if (s.capable && value !== this.on) void this.board(!!value);
+      return;
+    }
+    if ((key === "whiteboardSidecar" && (!s.capable || !s.sidecarSupported || !s.whiteboardOnly || s.sidecarBusy))
+      || (key === "computerUse" && !s.computerSupported) || (key === "dashboardControl" && !s.dashboardSupported)
+      || (key === "hiring" && s.hiringDisabled)) return;
+    void this.write(key, typeof value === "boolean" ? value : [...value]);
+  }
+
+  stop(key: RestartKey, held: boolean, tr: Hooks["tr"]) {
+    const s = this.view(tr);
+    if (s.busy || !s.pending?.includes(key) || (!held && !s.safeStop)) return;
+    void this.write("stop", held);
+  }
+
+  private async write(key: Exclude<WriteKey, "whiteboardOnly">, value: boolean | readonly string[]) {
+    const id = encodeURIComponent(this.id);
+    const path = key === "hiring" ? "/s/" + id + "/hiring"
+      : "/agents/" + id + (key === "stop" ? "/stop" : key === "dashboardControl" ? "/settings/dashboard-control" : "/settings");
+    const body = key === "hiring" ? { enabled: value }
+      : key === "stop" ? (value ? {} : { safe_only: true }) : { [settings[key]]: value };
+    if (key === "hiring") {
+      ++this.hireRead;
+      this.hiringPending = true;
+    }
+    this.setting = key === "stop" ? {} : { [key]: value };
+    this.notice = "";
+    this.draw();
+    const { status, data, error } = await request<Agent>(path, this.lifetime.signal, body);
+    if (this.lifetime.signal.aborted) return;
+    this.setting = undefined;
+    if (key === "hiring") this.hiringPending = false;
+    if (key === "hiring" && data) {
+      this.hire = (window as LiveWindow).WsSessionHireModel?.toggleView(data);
+    } else if (data?.id === this.id) {
+      if (key === "stop") for (const listener of this.listeners) listener.markHold(false);
+      this.accept(data);
+      for (const listener of this.listeners) listener.saved(data);
+    } else {
+      const unsafe = key === "stop" && !value && status === 409;
+      if (unsafe) for (const listener of this.listeners) listener.markHold(true);
+      const refused = key === "dashboardControl" && (status === 404 || status === 405);
+      this.error(unsafe ? this.tr("js.hold.hint") : refused ? this.tr("js.dc.refused", status)
+        : error || (status ? "HTTP " + status : this.tr("js.post.unreachable")));
+      if (refused) this.discover();
+      if (key === "hiring") void this.hiring();
+    }
+    this.draw();
+    if (key !== "hiring") this.listeners.values().next().value?.refresh();
+  }
+}
+
+function bind(hooks: Hooks, summary?: (s: PanelState) => void) {
+  const owner = ownerFor(hooks.id);
+  const { tr } = hooks;
+  let panel: ControlsPanel | undefined;
+  let previous: Agent | null | undefined;
+  let disposed = false;
+  function draw() {
+    if (disposed || hooks.hidden()) return;
+    const s = owner.view(tr);
+    summary?.(s);
+    panel?.update(s);
+  }
+  const unsubscribe = owner.subscribe({
+    ...hooks, draw,
+    saved(st) {
+      previous = st;
+      hooks.saved(st);
+    },
+  });
+  function unmount() {
+    panel?.destroy();
+    panel = undefined;
+  }
+  return {
+    owner, draw, unmount,
+    beginRead() {
+      const apply = owner.beginRead();
+      return (st: Agent | null) => {
+        if (disposed) return;
+        const current = apply(st);
+        if (current !== undefined) previous = current;
+        return current;
+      };
+    },
+    sync(st: Agent | null) {
+      if (disposed) return;
+      if (previous !== st) {
+        previous = st;
+        owner.accept(st);
+      }
+      draw();
+    },
+    open(host: HTMLElement, surface: "composer" | "rail", close: () => void, resize?: () => void) {
+      if (panel || disposed || hooks.hidden()) return;
+      panel = mount(host, {
+        surface, tr, close, resize,
+        change: (key, value) => owner.change(key, value, tr),
+        stop: (key, held) => owner.stop(key, held, tr),
+      });
+      owner.discover(true, surface === "rail");
+    },
+    support(load: boolean, rail = false) { if (panel) owner.discover(load, rail); },
+    choices(list?: Support[]) { if (!disposed) owner.support(list); },
+    focus() { panel?.focus(); },
+    destroy() {
+      disposed = true;
+      unmount();
+      unsubscribe();
+    },
+  };
+}
+
+export function rail(hooks: Hooks, host: HTMLElement, close: () => void, resize: () => void) {
+  const live = bind(hooks);
+  const events = new AbortController();
+  const { signal } = events;
+  window.addEventListener("pagehide", close, { signal });
+  document.addEventListener("ws-page-visibility", () => { if (hooks.hidden()) close(); }, { signal });
+  document.addEventListener("ws-session-reset", close, { signal });
+  return {
+    beginRead: live.beginRead, choices: live.choices,
+    support(load: boolean) {
+      live.choices();
+      live.support(load, true);
+    },
+    sync(st: Agent | null) {
+      live.sync(st);
+      if (st?.lead && !st.is_child && st.can_control && st.status !== "closed" && st.status !== "handed_off") {
+        live.open(host, "rail", close, resize);
+      } else live.unmount();
+    },
+    destroy() {
+      events.abort();
+      live.destroy();
+    },
+  };
+}
+
+export function composer(hooks: Hooks, trigger: HTMLButtonElement, initial: BoardInfo) {
+  const { tr } = hooks;
+  const doc = trigger.ownerDocument;
+  const root = doc.documentElement;
+  const badge = trigger.querySelector<HTMLElement>(".d-sc-trigger-count");
+  const scheduler = layoutSchedulerFor(window);
+  const job = { owner: "session-controls", key: "anchor" };
+  let pop: HTMLElement | undefined;
+  let events: AbortController | undefined;
+  let previous: boolean | undefined;
+  const live = bind(hooks, s => {
+    const on = s.whiteboardOnly;
+    if (previous !== on) {
+      previous = on;
+      root.toggleAttribute("data-wb-only", on);
+      trigger.dataset.wbonly = on ? "1" : "0";
+      const key = "ws.dashboard.whiteboardFirst." + hooks.id;
+      try {
+        if (on) localStorage.setItem(key, "on");
+        else localStorage.removeItem(key);
+      } catch { /* Storage may be unavailable. */ }
+    }
+    const count = permissionCount(s);
+    const label = count ? tr("js.controls.count", count) : "";
+    if (badge && badge.textContent !== label) badge.textContent = label;
+    if (badge && badge.hidden !== !count) badge.hidden = !count;
+    const title = [tr("js.controls.trigger"), tr("js.controls.whiteboard") + " " + tr(on ? "js.dc.on" : "js.dc.off"), label]
+      .filter(Boolean).join(" · ");
+    if (trigger.title !== title) {
+      trigger.title = title;
+      trigger.setAttribute("aria-label", title);
+    }
+  });
+  live.owner.page(initial);
+  live.draw();
+
+  function close(restore = true) {
+    if (!pop) return;
+    events?.abort();
+    scheduler?.cancelOwner(job.owner);
+    live.unmount();
+    pop.remove();
+    pop = undefined;
+    trigger.setAttribute("aria-expanded", "false");
+    trigger.removeAttribute("aria-controls");
+    if (restore && trigger.isConnected) trigger.focus({ preventScroll: true });
+  }
+
+  function place() {
+    scheduler?.readPhase(() => {
+      if (!pop || hooks.hidden()) return;
+      const anchor = trigger.getBoundingClientRect();
+      const right = Math.max(8, Math.min(window.innerWidth - 608, window.innerWidth - anchor.right));
+      const bottom = Math.max(8, Math.min(window.innerHeight - 120, window.innerHeight - anchor.top + 8));
+      scheduler.writePhase(() => {
+        if (!pop) return;
+        pop.style.right = right + "px";
+        pop.style.bottom = bottom + "px";
+        pop.style.maxHeight = "calc(100dvh - " + (bottom + 8) + "px)";
+      }, job);
+    }, job);
+  }
+
+  function outside(event: Event) {
+    const target = event.target;
+    if (target instanceof Node && !trigger.contains(target) && !pop?.contains(target)) close(false);
+  }
+
+  function toggle() {
+    if (pop) return close();
+    if (hooks.hidden()) return;
+    events = new AbortController();
+    const { signal } = events;
+    pop = doc.createElement("div");
+    pop.className = "d-sc-popover";
+    pop.id = "session-controls-popover";
+    doc.body.appendChild(pop);
+    trigger.setAttribute("aria-expanded", "true");
+    trigger.setAttribute("aria-controls", pop.id);
+    live.open(pop, "composer", close);
+    doc.addEventListener("pointerdown", outside, { capture: true, signal });
+    doc.addEventListener("focusin", outside, { signal });
+    doc.addEventListener("keydown", e => {
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        e.preventDefault();
+        close();
+      }
+    }, { signal });
+    window.addEventListener("resize", place, { signal });
+    place();
+    live.focus();
+    hooks.refresh();
+  }
+
+  trigger.addEventListener("click", toggle);
+  return {
+    sync: live.sync, beginRead: live.beginRead, support: live.support,
+    on: () => live.owner.on,
+    page(info: BoardInfo) { live.owner.page(info); },
+    visibility() {
+      if (hooks.hidden()) close(false);
+      else live.draw();
+    },
+    destroy() {
+      trigger.removeEventListener("click", toggle);
+      close(false);
+      live.destroy();
+    },
+  };
+}
