@@ -506,6 +506,9 @@
     },
     "261218-chore-locks-remote-telemetry-live-copy-i18n": {
       "registered_at": "2026-12-17T22:13:25Z"
+    },
+    "261218-refactor-split-dashboard-locks-view-asset": {
+      "registered_at": "2026-12-17T22:13:30Z"
     }
   }
 }
