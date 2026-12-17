@@ -632,7 +632,7 @@ func (c *conv) refreshHolding() bool {
 		otherHold = true
 		if c.r != nil {
 			if peeker, ok := c.r.opts.Mail.(MailPeeker); ok {
-				senders, err := peeker.PeekMailSenders(root, key)
+				senders, err := c.peekMail(peeker, root, key)
 				otherHold = err != nil || len(senders) > 0
 			}
 		}
@@ -675,7 +675,51 @@ func (c *conv) residentWorkLocked() bool {
 	// A cap-fenced child retains reports only for future recovery.
 	hasReports := len(c.rec.Reports) > 0 && c.compactCapAborted == nil
 	return c.heldExec > 0 || len(c.rec.Queued) > 0 || len(c.rec.Mail) > 0 || c.mailDebounce.armed.Load() ||
-		hasReports || c.sends > max(c.settled.mark, c.voided)
+		c.mailClaimed || hasReports || c.sends > max(c.settled.mark, c.voided)
+}
+
+// activeForParent never waits for the child's loop. A watch signal can
+// precede its next refresh, or already have been taken from mailC. Only
+// peek while the mailbox still owns the delivery.
+func (c *conv) activeForParent(ref ParentRef) bool {
+	var peeked uint64
+	var empty bool
+	for {
+		c.mu.Lock()
+		if c.closed || c.parkedOut || c.rec.Parent == nil || *c.rec.Parent != ref {
+			c.mu.Unlock()
+			return false
+		}
+		if c.residentWorkLocked() || c.ownsLiveExec() {
+			c.mu.Unlock()
+			return true
+		}
+		signal := c.mailSignal.Load()
+		if c.wakeRefused || signal == c.mailChecked {
+			c.mu.Unlock()
+			return false
+		}
+		// Drain may itself have emptied the mailbox. Otherwise the peek
+		// proves only the generation captured before it began was stale.
+		if !c.mailDraining && empty && peeked == signal {
+			c.mailChecked = signal
+			c.mu.Unlock()
+			return false
+		}
+		peeker, ok := c.r.opts.Mail.(MailPeeker)
+		if c.mailDraining || !ok || peeked != 0 {
+			c.mailObserved = true
+			c.mu.Unlock()
+			return true
+		}
+		root, key := c.rec.Root, c.rec.WSKey
+		c.mu.Unlock()
+
+		// One peek per scan. Recheck for claim, queueing or promotion
+		// under mu even when the mailbox now looks empty.
+		senders, err := peeker.PeekMailSenders(root, key)
+		peeked, empty = signal, err == nil && len(senders) == 0
+	}
 }
 
 // Snapshot resident pointers under r.mu, then inspect each child under its
@@ -697,11 +741,7 @@ func (c *conv) hasActiveResidentChild(ref ParentRef) bool {
 	r.mu.Unlock()
 
 	for _, k := range kids {
-		k.mu.Lock()
-		isChild := !k.closed && !k.parkedOut && k.rec.Parent != nil && *k.rec.Parent == ref
-		active := isChild && k.residentWorkLocked()
-		k.mu.Unlock()
-		if active || (isChild && k.ownsLiveExec()) {
+		if k.activeForParent(ref) {
 			return true
 		}
 	}

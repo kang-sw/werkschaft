@@ -73,9 +73,9 @@ type mailDebounceState struct {
 	noKick bool
 }
 
-// holdChildMail is the debounce gate mailChanged runs before it claims
-// anything: it reports whether the waiting mail stays in the mailbox for
-// now. It holds mail only through a MailPeeker, and only while every
+// holdChildMail reports whether to defer the claim and whether mail was
+// seen. The caller publishes the claim before disarming an existing timer.
+// It holds mail only through a MailPeeker, and only while every
 // message a claim would take is from the conversation's own spawned
 // children; then it arms the debounce timer once, at the first such
 // arrival, and a later call (more child mail, the watch's retry) neither
@@ -83,35 +83,46 @@ type mailDebounceState struct {
 // empty or failed peek, a flush that must not wait) ends the debounce and
 // lets mailChanged claim the whole mailbox at once, held child mail
 // included. It runs in the loop, mid-turn or not.
-func (c *conv) holdChildMail() bool {
+func (c *conv) holdChildMail() (hold, waiting bool) {
 	flushed := c.mailDebounce.flush.Swap(false)
 	if c.mailDebounce.bypass || flushed {
-		c.stopMailDebounce()
-		return false
+		return false, c.mailDebounce.armed.Load()
 	}
 	peeker, ok := c.r.opts.Mail.(MailPeeker)
 	if !ok {
-		return false
+		return false, false
 	}
 	rec := c.record()
 	c.mailDebounce.deciding.Store(true)
 	defer c.mailDebounce.deciding.Store(false)
-	senders, err := peeker.PeekMailSenders(rec.Root, rec.WSKey)
+	senders, err := c.peekMail(peeker, rec.Root, rec.WSKey)
 	if err != nil || len(senders) == 0 || c.mailDebounce.flush.Swap(false) {
-		c.stopMailDebounce()
-		return false
+		return false, len(senders) > 0 || err != nil && c.mailDebounce.armed.Load()
 	}
 	for _, sender := range senders {
 		if c.r.mailRelation(rec, sender) != "child" {
-			c.stopMailDebounce()
-			return false
+			return false, true
 		}
 	}
 	if c.mailDebounce.timerC == nil {
 		c.mailDebounce.timerC, c.mailDebounce.stop = c.r.opts.Timer(c.r.opts.mailDebounce)
 		c.mailDebounce.armed.Store(true)
 	}
-	return true
+	return true, true
+}
+
+// peekMail runs on the owning loop, before any claim. Cover only signals
+// already published when the peek began. A later arrival may share mailC.
+func (c *conv) peekMail(peeker MailPeeker, root, key string) ([]string, error) {
+	signal := c.mailSignal.Load()
+	senders, err := peeker.PeekMailSenders(root, key)
+	if err == nil && len(senders) == 0 && signal != 0 {
+		c.mu.Lock()
+		// A resident parent may already have verified a newer signal.
+		c.mailChecked = max(c.mailChecked, signal)
+		c.mu.Unlock()
+	}
+	return senders, err
 }
 
 // stopMailDebounce disarms the debounce timer, if armed. It runs in the
@@ -128,14 +139,12 @@ func (c *conv) stopMailDebounce() {
 // ends. It runs in the loop.
 func (c *conv) mailDebounceFired() {
 	c.mailDebounce.timerC, c.mailDebounce.stop = nil, nil
-	c.mailDebounce.armed.Store(false)
 	c.flushMail()
 }
 
 // flushMail is mailChanged past the debounce gate: whatever waits in the
 // mailbox is claimed now, child mail included. It runs in the loop.
 func (c *conv) flushMail() {
-	c.stopMailDebounce()
 	c.mailDebounce.bypass = true
 	c.mailChanged()
 	c.mailDebounce.bypass = false
@@ -145,7 +154,6 @@ func (c *conv) flushMail() {
 // included, into the record (or a running turn that takes mail mid-turn)
 // without the claim's own kick. It runs in the loop.
 func (c *conv) claimMailNoKick() {
-	c.stopMailDebounce()
 	c.mailDebounce.bypass, c.mailDebounce.noKick = true, true
 	c.mailChanged()
 	c.mailDebounce.bypass, c.mailDebounce.noKick = false, false

@@ -468,6 +468,16 @@ type conv struct {
 	mailC       chan struct{}
 	stopMail    func()
 	mailStopped bool
+	// A signal stays visible to resident parents across the loop's receive.
+	// signalMail can run under r.mu. Only the generation is lock-free. Under
+	// mu, mailChecked covers signals proven empty or drained, mailDraining
+	// covers a concurrent claim, and mailClaimed covers known mail through
+	// steering or publication in the record.
+	mailSignal   atomic.Uint64
+	mailChecked  uint64
+	mailDraining bool
+	mailClaimed  bool
+	mailObserved bool // under mu, parent counted mail before the loop published it
 	// mailDebounce holds child-only mail back (runner_mail_debounce.go).
 	mailDebounce mailDebounceState
 	// spawnC coalesces daemon-owned descendant changes for this writer.
@@ -808,6 +818,7 @@ func (c *conv) signalInbox() {
 // signalMail tells the loop the session's mailbox may hold mail, without
 // waiting.
 func (c *conv) signalMail() {
+	c.mailSignal.Add(1) // Even a coalesced send invalidates an earlier empty peek.
 	select {
 	case c.mailC <- struct{}{}:
 	default:

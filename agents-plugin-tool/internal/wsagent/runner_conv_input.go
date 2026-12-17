@@ -22,16 +22,22 @@ import (
 // loop.
 func (c *conv) mailChanged() {
 	if c.closed || c.hidden || c.migrationHold.Load() || c.r.opts.Mail == nil {
+		if c.mailDebounce.bypass {
+			c.stopMailDebounce()
+		}
 		return
 	}
-	if c.holdChildMail() {
+	hold, waiting := c.holdChildMail()
+	if hold {
 		return
 	}
 	rec := c.record()
 	relation := func(sender string) string { return c.r.mailRelation(rec, sender) }
 	var mail []ClaimedMail
 	var err error
+	var recheckParent bool
 	if rec.Lead {
+		c.stopMailDebounce()
 		// The claim and the check that the session is still the daemon's
 		// are one step: a terminal login that takes the row waits for the
 		// lock, and what was claimed before it goes back to the mailbox
@@ -59,8 +65,23 @@ func (c *conv) mailChanged() {
 		unlock()
 		releaseOrder()
 	} else {
+		// Hand off the debounce before disarming it. A drain with no known
+		// mail counts only if an unchecked signal exists or arrives during it.
+		c.mu.Lock()
+		c.mailDraining, c.mailClaimed = true, waiting
+		signal := c.mailSignal.Load()
+		c.mu.Unlock()
+		c.stopMailDebounce()
+
 		// A child's row is never a terminal's: its claim touches no file.
 		mail, err = c.r.opts.Mail.Drain(rec.Root, rec.WSKey, relation)
+		c.mu.Lock()
+		c.mailDraining, c.mailClaimed = false, len(mail) != 0
+		if err == nil {
+			c.mailChecked = signal
+			recheckParent, c.mailObserved = c.mailObserved, false
+		}
+		c.mu.Unlock()
 	}
 	if err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: mailbox: %v\n", rec.ReplyID, err)
@@ -74,6 +95,9 @@ func (c *conv) mailChanged() {
 		c.mu.Unlock()
 		if refresh && c.refreshHolding() {
 			c.watched()
+		} else if recheckParent {
+			// The parent alone may have seen an unpeekable watch signal.
+			c.r.releaseParent(rec.ReplyID)
 		}
 	}
 	if len(mail) > 0 {
@@ -108,6 +132,12 @@ func (c *conv) mailChanged() {
 		})
 	}
 	if len(mail) > 0 {
+		if !rec.Lead {
+			// Every message has now been steered or published in rec.Mail.
+			c.mu.Lock()
+			c.mailClaimed = false
+			c.mu.Unlock()
+		}
 		// The claim changed the session's mail history and held count. A
 		// turn that runs submits nothing now, so nothing else would tell
 		// the page.
