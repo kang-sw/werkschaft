@@ -280,9 +280,13 @@
     virtualSelectionLive = !!(sel && !sel.isCollapsed);
     return virtualSelectionLive ? sel : null;
   }
-  function virtualHasSelection(s) {
-    var sel = virtualLiveSelection();
-    return !!(sel && ((sel.anchorNode && s.contains(sel.anchorNode)) || (sel.focusNode && s.contains(sel.focusNode))));
+  function virtualHasSelection(s, sel = virtualLiveSelection()) {
+    if (!sel) return false;
+    if ((sel.anchorNode && s.contains(sel.anchorNode)) || (sel.focusNode && s.contains(sel.focusNode))) return true;
+    for (var i = 0; i < sel.rangeCount; i++) {
+      if (sel.getRangeAt(i).intersectsNode(s)) return true;
+    }
+    return false;
   }
   // Keep weak host identities even before trackRolling assigns an owner.
   // A host can acquire or change owners without a child-list mutation.
@@ -460,7 +464,7 @@
     });
   }
   if (doc.addEventListener) {
-    doc.addEventListener("compositionstart", function (e) { virtualComposing = e.target; virtualMarkExemptDirty(e.target); });
+    doc.addEventListener("compositionstart", function (e) { virtualComposing = new WeakRef(e.target); virtualMarkExemptDirty(e.target); });
     doc.addEventListener("compositionend", function (e) { virtualComposing = null; virtualMarkExemptDirty(e.target); });
     ["focusin", "focusout", "input", "change", "selectionchange"].forEach(function (type) {
       doc.addEventListener(type, function (e) {
@@ -502,7 +506,7 @@
   }
   function virtualHasActiveEdit(s) {
     if (!s) return false;
-    if (virtualComposing && s.contains(virtualComposing)) return true;
+    if (virtualComposing && s.contains(virtualComposing.deref())) return true;
     var act = doc.activeElement;
     if (act && act !== s && s.contains && s.contains(act)) {
       var h = s.querySelector && s.querySelector(":scope > .tophead");
@@ -512,7 +516,7 @@
     var topic = s.getAttribute("data-topic"), popup = window.BoardPopupComposer && window.BoardPopupComposer.shared();
     if (popup && popup.isOpen() && popup.currentTarget().topic === topic) return true;
     if (window.WsTopicReply && window.WsTopicReply.isOpen() && window.WsTopicReply.activeTopic() === topic) return true;
-    if (s.querySelector('.wb-treply[data-treply-open="1"]')) return true;
+    if (s.querySelector('.wb-treply[data-treply-open="1"], .wb-csr-conflict')) return true;
     var notes = window.WsBoardNotes, i;
     if (notes && (notes.has("topic:" + topic) || notes.entries("panel:").some(function (entry) { return entry.topic === topic && entry.text.trim(); }) || notes.entries("item:").some(function (entry) {
       return entry.text.trim() && (entry.topic === topic || !!s.querySelector('[data-id="' + vpEsc(entry.id) + '"]'));
@@ -526,7 +530,7 @@
     var fs = s.querySelectorAll("iframe.doc-frame");
     for (var i = 0; i < fs.length; i++) {
       var f = fs[i];
-      if (f.wbNext || f.wbOut || f.wbHoldSelection || f === doc.activeElement || (typeof mpend !== "undefined" && mpend && mpend.frame === f)) return true;
+      if (f.wbNext || f.wbOut || (window.WsBoardSelection && window.WsBoardSelection.frameActive(f)) || f === doc.activeElement || (typeof mpend !== "undefined" && mpend && mpend.frame === f)) return true;
     }
     return false;
   }
@@ -566,7 +570,7 @@
         if (!h || !h.contains(act) || /^(INPUT|TEXTAREA|SELECT|IFRAME)$/.test(act.tagName) || act.isContentEditable) editTopic = actTopic;
       }
     }
-    var compTopic = virtualTopicOf(virtualComposing);
+    var compTopic = virtualTopicOf(virtualComposing && virtualComposing.deref());
     var heldTopic = typeof mpend !== "undefined" && mpend && mpend.frame ? virtualTopicOf(mpend.frame) : null;
     var popup = window.BoardPopupComposer && window.BoardPopupComposer.shared ? window.BoardPopupComposer.shared() : null;
     var popupKey = popup && popup.isOpen && popup.isOpen() ? popup.currentTarget().topic : null;
@@ -579,6 +583,8 @@
         if (!card.hasAttribute || !card.hasAttribute("data-topic")) return true;
         if (card === virtualHydrating || virtualExemptSet.has(card)) return true;
         if (card === selTopic || card === selFocusTopic || card === editTopic || card === compTopic || card === heldTopic) return true;
+        if (window.WsBoardSelection && window.WsBoardSelection.frameIn(card)) return true;
+        if (sel && virtualHasSelection(card, sel)) return true;
         if (popupKey || replyKey) {
           var k = topicKey(card);
           if (k === popupKey || k === replyKey) return true;

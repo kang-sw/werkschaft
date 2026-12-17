@@ -347,11 +347,11 @@
   }
   // unmountFrames turns topic t's frames back into placeholders, except a
   // frame the page still holds: a graft's pair (wbNext, wbOut), the focused
-  // frame, one holding the user's selection (wbHoldSelection), and the one
+  // frame, one reporting a live selection, and the one
   // a mention button stands over (mpend).
   function unmountFrames(t) {
     q("iframe.doc-frame[data-srcdoc], iframe.doc-frame[data-mockup-src], iframe.doc-frame.mockup-frame", t).forEach(function (f) {
-      if (f.wbNext || f.wbOut || f.wbHoldSelection || f === doc.activeElement || (mpend && mpend.frame === f)) return;
+      if (f.wbNext || f.wbOut || (window.WsBoardSelection && window.WsBoardSelection.frameActive(f)) || f === doc.activeElement || (mpend && mpend.frame === f)) return;
       unmountFrame(f);
     });
   }
@@ -448,13 +448,16 @@
   // a board swap left for its first height (wbKeep, wbGrow), which the
   // frame mounted again takes; it is marked as unmounted (wbUnmounted).
   function unmountFrame(f, dispose) {
+    var selection = window.WsBoardSelection;
+    if (!dispose && selection && selection.frameActive(f)) return;
+    if (dispose && selection) selection.dispose(f);
     boardLandingRetire(f);
     if (dispose) {
       // Neither a graft reveal nor an eviction placeholder belongs to the
       // incoming session. Unbind directly without saving or restoring a view.
       if (f.wbCancelReveal) f.wbCancelReveal();
       if (f.wbSheetWatch) { f.wbSheetWatch(); f.wbSheetWatch = null; }
-      f.wbNext = f.wbOut = f.wbHoldSelection = false;
+      f.wbNext = f.wbOut = false;
       f.wbOld = null;
       if (f.wbScrollCard && window.WsCards) window.WsCards.frameUnbind(f.wbScrollCard, f);
       f.wbScrollCard = null;
@@ -911,7 +914,9 @@
     } else if (m.wbDoc === "img") {
       relayImage(f, m);
     } else if (m.wbDoc === "sel") {
-      if (cchips) frameMention(f, str(m.text), num(m.x), num(m.y));
+      if (typeof m.text !== "string" || f.wbNext || !inBoard(f)) return;
+      if (cchips) frameMention(f, m.text, num(m.x), num(m.y));
+      if (window.WsBoardSelection) window.WsBoardSelection.report(f, m.text);
     } else if (m.wbDoc === "frontend-dump") {
       var da = navigator.userActivation;
       if ((!da || da.isActive) && !shHidden && !f.wbNext && !f.hidden && f.getClientRects().length)

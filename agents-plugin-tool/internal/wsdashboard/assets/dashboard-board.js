@@ -106,7 +106,15 @@
       boardOffered = !boardLatest || boardLatest.hash !== hash ? { hash: hash, previous: boardLatest ? boardLatest.html : boardRendered, input: canonical } : null;
       boardLatest = { hash: hash, html: canonical };
       var boardPrev = boardRendered;
-      html = boardStageInput(boardLatest.html || html);
+      var staged = boardStageInput(boardLatest.html || html);
+      if (staged === null && typeof html === "string") {
+        // The next release retries only this unkeyable snapshot.
+        boardLatest.raw = html;
+        boardRecordPending(); boardPendingBadge();
+        finish();
+        return;
+      }
+      html = staged;
     }
     var pin = (name === "entries" || name === "convlive") && pinned();
     // #rlist owns rail scrolling. Other panes' contents do not move during

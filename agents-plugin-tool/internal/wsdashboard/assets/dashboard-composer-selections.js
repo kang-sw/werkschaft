@@ -10,6 +10,8 @@
   if (typeof onSessionReset === "function") onSessionReset(function () {
     if (mraf) cancelAnimationFrame(mraf);
     mraf = 0;
+    frameSelections.clear();
+    hostSelectionHeld = false;
     hideMention();
     // End the field's voice take and popup providers with their session.
     // The next selection creates a fresh editor on demand.
@@ -440,6 +442,8 @@
     mnote = popup.getTextarea(); mimgs = popup.getImagesContainer();
     renderImgs();
     releaseSelection(p);
+    // The memo now owns a value snapshot and no longer needs its source.
+    p.frame = null;
   }
   function finishSelection(state, apply) {
     var p = mpend;
@@ -595,12 +599,62 @@
     window.addEventListener("scroll", follow, true);
     window.addEventListener("resize", follow);
   }
-  // Staging must distinguish a live iframe selection from a normal panel
-  // update. The selection remains private here; the board only needs to know
-  // whether its source frame is inside the candidate topic.
+  // Sandboxed frames can each have a live selection. A mention button can
+  // disappear independently (or be absent entirely on a read-only page).
+  var frameSelections = new Set(), hostSelectionHeld = false;
+  function selectedFrame(f) {
+    for (var ref of frameSelections) {
+      var current = ref.deref();
+      if (!current || current.isConnected === false) frameSelections.delete(ref);
+      else if (f === current) return ref;
+    }
+    return null;
+  }
+  function frameSelectionIn(root) {
+    for (var ref of frameSelections) {
+      var f = ref.deref();
+      if (!f || f.isConnected === false) frameSelections.delete(ref);
+      else if (root.contains(f)) return true;
+    }
+    return false;
+  }
+  function hostSelectionIn(root) {
+    var sel = window.getSelection && window.getSelection();
+    if (!sel || sel.isCollapsed) return false;
+    for (var i = 0; i < sel.rangeCount; i++) {
+      var range = sel.getRangeAt(i);
+      if (!range.collapsed && range.intersectsNode(root)) {
+        hostSelectionHeld = true;
+        return true;
+      }
+    }
+    return false;
+  }
+  doc.addEventListener("selectionchange", function () {
+    if (!hostSelectionHeld) return;
+    var sel = window.getSelection();
+    if (sel && !sel.isCollapsed && (inBoard(sel.anchorNode) || inBoard(sel.focusNode))) return;
+    hostSelectionHeld = false;
+    boardSelectionReleased();
+  });
   window.WsBoardSelection = {
-    activeIn: function (root) {
-      return !!(mpend && mpend.frame && root && root.contains && root.contains(mpend.frame));
+    frameActive: function (f) { return !!selectedFrame(f); },
+    frameIn: frameSelectionIn,
+    activeIn: function (root) { return frameSelectionIn(root) || hostSelectionIn(root); },
+    report: function (f, text) {
+      var previous = selectedFrame(f);
+      if (!!previous === !!text) return;
+      if (previous) frameSelections.delete(previous);
+      else frameSelections.add(new WeakRef(f));
+      var virtual = window.WsBoardVirtual;
+      if (virtual) virtual.markExemptDirty(f);
+      frameCapSchedule();
+      if (previous) boardSelectionReleased(f);
+    },
+    dispose: function (f) {
+      var ref = selectedFrame(f);
+      if (ref) frameSelections.delete(ref);
+      if (mpend && mpend.frame === f) hideMention();
     }
   };
 

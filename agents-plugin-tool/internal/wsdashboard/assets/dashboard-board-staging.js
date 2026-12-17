@@ -232,6 +232,12 @@
   function frameReveal(f) {
     if (f.wbCancelReveal) f.wbCancelReveal();
     if (!f.wbNext || !f.isConnected) return;
+    // The reader can select the outgoing document during the two paints.
+    // Resume only this graft on collapse, without keeping a detached pair alive.
+    if (f.wbOld && window.WsBoardSelection && window.WsBoardSelection.frameActive(f.wbOld)) {
+      f.wbOld.wbPausedReveal = new WeakRef(f);
+      return;
+    }
     var scrollOwner = window.WsBoardScroll, update = scrollOwner && scrollOwner.beginUpdate("frame-reveal");
     try {
     var w = window.wbHistory, kept = w && w.keep ? w.keep(f) : null;
@@ -376,19 +382,10 @@
     return changed;
   }
   function boardRecordPending() {
-    boardChanges = boardChanges.filter(function (c) { return c.names.some(function (k) { return boardPending[k]; }); });
-    if (boardRelease) { boardChanges = []; return; }
-    var offer = boardOffered;
+    // The latest input owns the bytes. Keep a single scalar badge entry per
+    // outstanding topic, including holds that survived explicit navigation.
     boardOffered = null;
-    if (!offer || !offer.input) return;
-    var previous = offer.previous, input = offer.input, content = [];
-    Object.keys(boardPending).forEach(function (k) {
-      var old = previous && previous.topics[k], next = input.topics[k];
-      if (!old || !next || topicSeen(old) !== topicSeen(next)) content.push(k);
-    });
-    content.forEach(function (k) { boardChanges.push({ names: [k] }); });
-    if (!content.length && previous && previous.order.join("\n") !== input.order.join("\n") && Object.keys(boardPending).length)
-      boardChanges.push({ names: Object.keys(boardPending) });
+    boardChanges = Object.keys(boardPending).map(function (k) { return { names: [k] }; });
   }
   // A send grants no blanket exemption to its topic: a simultaneous agent
   // rewrite is still external. Server-rendered owner receipts identify the
@@ -442,7 +439,7 @@
     } else if (v.phase === "confirmed" && old && old.attempt === v.attempt) {
       // Retry canonical bytes through ordinary staging: other topics retain
       // their guards, even when this close was buffered before HTTP success.
-      boardFlushViewed(false);
+      boardFlushViewed(false, true);
     }
   });
   function boardAdmitUserCloses(topics) {
@@ -454,53 +451,57 @@
     });
   }
   function boardStageInput(input) { return boardWithSnap(function () { return boardStageSnap(input); }); }
-  // Staging is viewport-scoped: every card intersecting #bcol's visible
-  // viewport (plus any card holding an active editor) keeps its previous bytes
-  // while a change to it is pending. Off-viewport buffer cards and the
-  // canonical order are admitted at once.
-  function boardGuards() {
-    var keys = [], visible = typeof anchorVisibleCards === "function" ? anchorVisibleCards() : [anchorCurrent()];
-    var a = editing() ? doc.activeElement : null;
-    var ed = a && a.closest ? a.closest("section.topic[data-topic]") : null;
-    var popup = window.BoardPopupComposer && window.BoardPopupComposer.shared();
-    var topics = window.WsBoardNotes ? window.WsBoardNotes.entries().filter(function (entry) {
-      return entry.key.indexOf("mention:") !== 0 && entry.text.trim();
-    }).map(function (entry) { return entry.topic; }) : [];
-    if (popup && popup.isOpen()) topics.push(popup.currentTarget().topic);
-    if (window.WsTopicReply && window.WsTopicReply.isOpen()) topics.push(window.WsTopicReply.activeTopic());
-    topics.forEach(function (k) { if (k && keys.indexOf(k) < 0) keys.push(k); });
-    visible.concat(ed ? [ed] : []).forEach(function (n) {
-      var k = n && topicKey(n);
-      if (k && keys.indexOf(k) < 0) keys.push(k);
+  // Legacy replacement needs a whole section. Visibility is a soft guard,
+  // while a selection or live edit survives even an explicit apply.
+  function boardGuards(holds, hardOnly) {
+    var keys = new Set(), popup = window.BoardPopupComposer && window.BoardPopupComposer.shared();
+    function protect(k, reason) {
+      if (!k) return;
+      keys.add(k);
+      if (holds && holds[k] !== "selection") holds[k] = reason;
+    }
+    function protectNode(el) {
+      var section = el && el.closest && el.closest("section.topic[data-topic]");
+      if (section) protect(topicKey(section), "edit");
+    }
+    if (popup && popup.isOpen()) protect(popup.currentTarget().topic, "edit");
+    if (window.WsTopicReply && window.WsTopicReply.isOpen()) protect(window.WsTopicReply.activeTopic(), "edit");
+    if (window.WsBoardNotes) window.WsBoardNotes.entries().forEach(function (entry) {
+      if (entry.key.indexOf("mention:") !== 0 && entry.text.trim()) protect(entry.topic, "edit");
     });
-    return keys;
-  }
-  // Keyed updates protect editors themselves; only the shared read-state
-  // blockers hold their topic bytes behind the pill.
-  function boardReadGuards(input) {
-    var pending = Object.create(null);
-    if (boardRelease) return pending;
-    return boardWithSnap(function () {
-      var shown = boardRendered && Object.prototype.hasOwnProperty.call(boardRendered, "hashes") ? boardRendered.hashes : null;
-      function check(k, live) {
-        if (boardImmediate[k] || !live || live.hasAttribute("data-wb-virtual")) return;
-        // Equal hashes settle it without parsing either lazy topic.
-        if (shown && shown[k] && input.hashes && shown[k] === input.hashes[k]) return;
-        var old = boardRendered && boardRendered.topics[k], next = input.topics[k];
-        if (!old || !next || topicSeen(old) === topicSeen(next)) return;
-        var blockers = boardRenderBlockers(live, old, next);
-        if (blockers.length) pending[k] = blockers;
-      }
-      boardGuards().forEach(function (k) { check(k, anchorNode("t:" + k)); });
-      var docked = window.WsCards && window.WsCards.docked ? window.WsCards.docked() : [];
-      docked.forEach(function (n) { if (boardExposed(n)) check(topicKey(n), n); });
-      return pending;
+    var active = doc.activeElement;
+    if (active && (/^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName) || active.isContentEditable)) protectNode(active);
+    if (typeof virtualComposing !== "undefined" && virtualComposing) protectNode(virtualComposing.deref());
+    if (holds) boardBoxes().forEach(function (box) {
+      // Include offscreen and docked owners. Avoid parsing incoming topics or
+      // measuring visibility to locate a draft or an intersecting range.
+      q('.wb-csr-conflict, .opt[data-opt][aria-pressed="true"], .btn[data-v][aria-pressed="true"], button.no-toggle[aria-pressed="true"], [data-no], textarea, input:not(:disabled)', box).forEach(function (el) {
+        if (/^(TEXTAREA|INPUT)$/.test(el.tagName) && (/^(checkbox|radio)$/.test(el.type) ?
+          el.checked === el.defaultChecked : el.value === el.defaultValue)) return;
+        protectNode(el);
+      });
+      var selection = window.WsBoardSelection;
+      if (selection && selection.activeIn(box)) q("section.topic[data-topic]", box).forEach(function (n) {
+        if (selection.activeIn(n)) protect(topicKey(n), "selection");
+      });
     });
+    if (!hardOnly && !boardRelease) {
+      var visible = typeof anchorVisibleCards === "function" ? anchorVisibleCards() : [anchorCurrent()];
+      visible.forEach(function (n) { var k = n && topicKey(n); if (k) keys.add(k); });
+    }
+    return Array.from(keys);
   }
   function boardStageSnap(input) {
+    var prior = boardPending;
     boardPending = Object.create(null);
     boardImmediate = Object.create(null);
-    if (!input || typeof input === "string") return input;
+    if (typeof input === "string") {
+      // No trustworthy topic keys. Preserve the entire live surface while
+      // any interaction would be lost in a raw HTML swap.
+      boardGuards(boardPending, true);
+      return Object.keys(boardPending).length ? null : input;
+    }
+    if (!input) return input;
     // Copy descriptors, not values: an untouched topic stays an unparsed lazy
     // getter. Overrides are own data properties, since the copied setter would
     // write through to the canonical input, and carry the shown node's hash.
@@ -513,8 +514,10 @@
       Object.defineProperty(topics, k, { value: n, writable: true, enumerable: true, configurable: true });
       hashes[k] = topicSeen(n);
     }
+    var holds = Object.create(null), guarded = boardGuards(holds);
     boardAdmitUserCloses(topics);
     Object.keys(boardOwn).forEach(function (k) {
+      if (holds[k]) return;
       if (boardImmediate[k]) { delete boardOwn[k]; return; }
       if (unchanged(k)) return;
       var old = boardRendered && boardRendered.topics[k] || boardPaged[k];
@@ -523,42 +526,22 @@
       override(k, own.source); boardImmediate[k] = true; delete boardOwn[k];
       if (own.external) boardPending[k] = true;
     });
-    if (!boardRelease) boardGuards().forEach(function (k) {
-      if (boardImmediate[k] || unchanged(k)) return;
-      var old = boardRendered && boardRendered.topics[k], next = topics[k], live = anchorNode("t:" + k);
-      if (!old || !next || !live || topicSeen(old) === topicSeen(next)) return;
-      var a = doc.activeElement, popup = window.BoardPopupComposer && window.BoardPopupComposer.shared();
-      var maxPanel = live.querySelector && live.querySelector(".entry-panel[data-max]");
-      var selection = window.WsBoardSelection && window.WsBoardSelection.activeIn
-        ? window.WsBoardSelection.activeIn(live) : false;
-      var popupTarget = popup && popup.isOpen() ? popup.currentTarget() : null;
-      var selectionPopup = !!(selection && maxPanel && popupTarget && popupTarget.kind === "selection");
-      var held = !selectionPopup && ((editing() && a && live.contains(a)) ||
-        (popupTarget && popupTarget.topic === k) ||
-        (window.WsTopicReply && window.WsTopicReply.isOpen() && window.WsTopicReply.activeTopic() === k) ||
-        selection);
-      if (!held && window.WsBoardNotes) held = window.WsBoardNotes.entries().some(function (entry) {
-        return entry.key.indexOf("mention:") !== 0 && entry.topic === k && entry.text.trim();
-      });
-      var blockers = held ? [live] : boardRenderBlockers(live, old, next);
-      if (!blockers.length) return;
+    function stage(k, live, docked) {
+      if (k === null || unchanged(k)) return;
+      var reason = holds[k];
+      // Once the interaction ends, do not create a second, visibility-only
+      // hold for the same pending revision.
+      if (!reason && (boardRelease || boardImmediate[k] || prior[k] === "selection" || prior[k] === "edit")) return;
+      var old = boardRendered && boardRendered.topics[k] || boardPaged[k], next = topics[k];
+      if (!old || (next && topicSeen(old) === topicSeen(next))) return;
+      if (!reason && (!next || !live || (docked && !boardExposed(live)) || !boardRenderBlockers(live, old, next).length)) return;
       override(k, old);
-      if (order.indexOf(k) < 0) order.push(k);
-      boardPending[k] = blockers;
-    });
-    // Docked units keep their panes whatever the board does, so only their
-    // content follows the same per-panel rendering blockers.
-    var docked = window.WsCards && window.WsCards.docked ? window.WsCards.docked() : [];
-    if (!boardRelease) {
-      docked.filter(function (n) { return !boardImmediate[topicKey(n)] && boardExposed(n); }).forEach(function (n) {
-        var k = topicKey(n);
-        if (unchanged(k)) return;
-        var old = boardRendered && boardRendered.topics[k];
-        if (k === null || !old || !topics[k] || topicSeen(old) === topicSeen(topics[k])) return;
-        var blockers = boardRenderBlockers(n, old, topics[k]);
-        if (blockers.length) { override(k, old); boardPending[k] = blockers; }
-      });
+      if (!next) order.push(k);
+      boardPending[k] = reason || "read";
     }
+    guarded.forEach(function (k) { stage(k, holds[k] ? null : anchorNode("t:" + k), false); });
+    var docked = window.WsCards && window.WsCards.docked ? window.WsCards.docked() : [];
+    docked.forEach(function (n) { stage(topicKey(n), n, true); });
     // A partial input records only bytes actually admitted, never held hashes.
     boardRendered = { staged: true, topics: topics, hashes: hashes, order: order, before: input.before, after: input.after };
     return boardRendered;
@@ -577,7 +560,13 @@
     pill.apply = boardApplyPending;
     if (pill.update) pill.update();
   }
-  function boardHeldNow() { return !!(deferred || boardDragHeld); }
+  function boardHeldNow() {
+    // A drag completion can still need a soft visibility release during
+    // navigation. Only live interaction owners block the continuation.
+    return !!(deferred || boardDragHeld || Object.keys(boardPending).some(function (k) {
+      return boardPending[k] === "selection" || boardPending[k] === "edit";
+    }));
+  }
   // An explicit apply reports completion only once the pending revision is on
   // the board: while a protected interaction holds the swap, retry waits for it.
   function boardApplyPending(retry) {
@@ -588,7 +577,7 @@
     }
     if (Object.keys(boardPending).length) boardFlushViewed(true);
     if (boardHeldNow()) {
-      if (retry) boardAfterApply.push(retry);
+      if (retry && boardAfterApply.indexOf(retry) < 0) boardAfterApply.push(retry);
       return false;
     }
     return true;
@@ -692,16 +681,21 @@
     if (hidden) {
       boardReleaseTimer = setTimeout(function () {
         boardReleaseTimer = 0;
-        boardFlushViewed(false);
+        boardFlushViewed(false, true);
       }, 0);
       return;
     }
     boardReleaseFrame = requestAnimationFrame(function () {
       boardReleaseFrame = 0;
-      boardFlushViewed(false);
+      boardFlushViewed(false, true);
     });
   }
-  function boardFlushViewed(explicit) {
+  function boardFlushViewed(explicit, released) {
+    // Scrolling past a hard hold cannot release it. Leave any scheduled
+    // editor or selection release intact until its own callback runs.
+    if (!explicit && !released && !Object.keys(boardPending).some(function (k) {
+      return boardPending[k] !== "selection" && boardPending[k] !== "edit";
+    })) return;
     if (boardReleaseFrame && typeof cancelAnimationFrame === "function") {
       cancelAnimationFrame(boardReleaseFrame);
     }
@@ -714,23 +708,37 @@
     var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("board", "boardFlushViewed") : null;
     boardRelease = !!explicit;
     try {
-      if (boardLatest) swap("board", boardLatest.hash, boardLatest.html, true);
+      if (boardLatest) swap("board", boardLatest.hash, boardLatest.html || boardLatest.raw, true);
       boardPendingBadge();
     } finally {
       boardRelease = false;
       if (jTok) WsJank.end(jTok);
     }
   }
-  // A card held for an active editor releases when the editor leaves it;
-  // visible cards' staged updates wait until they leave the viewport.
-  doc.addEventListener("focusout", function () {
-    if (!Object.keys(boardPending).length) return;
-    setTimeout(function () {
-      if (editing()) return;
-      var guarded = boardGuards();
-      if (!Object.keys(boardPending).some(function (k) { return guarded.indexOf(k) < 0; })) return;
-      boardFlushViewed(false);
-    }, 0);
-  });
+  function boardSelectionReleased(frame) {
+    var topic = frame && frame.closest("section.topic[data-topic]");
+    if (frame && frame.wbPausedReveal) {
+      var next = frame.wbPausedReveal.deref();
+      delete frame.wbPausedReveal;
+      if (next && next.wbOld === frame) frameReveal(next);
+    }
+    if (topic ? boardPending[topicKey(topic)] !== "selection" :
+        !Object.keys(boardPending).some(function (k) { return boardPending[k] === "selection"; })) return;
+    if (boardJsonActive) boardJsonRetry();
+    else boardScheduleFlushViewed();
+  }
+  // JSON retries are scoped at the region scheduler. Legacy delivery has no
+  // projection to retry, so restage its latest input after the editor closes.
+  function boardLegacyRelease(event) {
+    if (boardJsonActive || !Object.keys(boardPending).some(function (k) { return boardPending[k] === "edit"; })) return;
+    if (event.type === "wb:note-change") {
+      var detail = event.detail;
+      if (detail && (detail.reason === "input" || (detail.topic && !boardPending[detail.topic]))) return;
+    } else if (!boardJsonEditorTarget(event.target)) return;
+    boardScheduleFlushViewed();
+  }
+  doc.addEventListener("focusout", boardLegacyRelease);
+  doc.addEventListener("compositionend", boardLegacyRelease);
+  doc.addEventListener("wb:note-change", boardLegacyRelease);
   // Exposure no longer gates release, so nothing watches the board's units.
   function watchBoard() {}

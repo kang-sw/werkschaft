@@ -472,7 +472,12 @@ details.entry-panel[open][data-max] > .doc-body > .mockup-wrap { flex: 1 1 0; he
 details.entry-panel[open][data-max] > .doc-body > .doc-frame { flex: 1; min-height: 0; height: 100% !important; max-height: none; }
 
 /* Canonical changes wait beside a live draft, using the shared tonal palette. */
-.wb-csr-conflict { background: color-mix(in srgb, var(--wb-warn) 14%, var(--wb-card)); color: var(--wb-fg); border: 0; border-radius: 8px; padding: 6px 10px; font-size: 12px; }
-.wb-csr-conflict-dismiss { border: 0; border-radius: 6px; background: var(--wb-muted); color: var(--wb-fg); padding: 3px 8px; cursor: pointer; }
-.wb-csr-conflict-dismiss:hover { background: color-mix(in srgb, var(--wb-warn) 22%, var(--wb-muted)); }
-.wb-csr-conflict-dismiss:focus-visible { outline: 1.5px solid var(--wb-primary); }
+.wb-csr-conflict { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; background: color-mix(in srgb, var(--wb-warn) 14%, var(--wb-card)); color: var(--wb-fg); border: 0; border-radius: 8px; padding: 6px 10px; font-size: 12px; }
+.wb-csr-conflict-text { flex: 1 1 12em; }
+.wb-csr-conflict button { border: 0; border-radius: 6px; background: var(--wb-muted); color: var(--wb-fg); padding: 3px 8px; font: inherit; cursor: pointer; }
+.wb-csr-conflict .wb-csr-conflict-copy { background: var(--wb-primary); color: var(--wb-primary-fg); }
+.wb-csr-conflict .wb-csr-conflict-copy:hover { background: color-mix(in srgb, var(--wb-primary) 88%, var(--wb-fg)); }
+.wb-csr-conflict-dismiss:hover { background: color-mix(in srgb, var(--wb-fail) 14%, var(--wb-muted)); }
+.wb-csr-conflict button:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 2px; }
+.wb-csr-conflict-error:empty { display: none; }
+.wb-csr-conflict-error { flex-basis: 100%; color: var(--wb-fail); }

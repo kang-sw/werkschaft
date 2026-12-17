@@ -12,8 +12,59 @@
     if (window.wbHistory) window.wbHistory.init(n);
     mountFrames(n);
   }
+  // Only a keyed answer, a panel or a reply bar owns its external note.
+  // Looking up an ancestor topic here would attach its draft to every item.
+  function boardJsonDraft(card) {
+    var id = card.getAttribute("data-id"), topic = card.closest("section.topic[data-topic]");
+    var name = topic && topic.getAttribute("data-topic"), panel = card.getAttribute("data-panel");
+    var replyTopic = card.getAttribute("data-treply-topic");
+    var key = id ? "item:" + id : panel && name ? "panel:" + name + ":" + panel :
+      replyTopic ? "topic:" + replyTopic : card.getAttribute("data-bpc-key");
+    if (!key || !/^(item|panel|topic):/.test(key)) return null;
+    var popup = window.BoardPopupComposer && window.BoardPopupComposer.shared(), reply = window.WsTopicReply;
+    var target = popup && popup.isOpen() && popup.currentTarget();
+    var editor = target && target.key === key ? popup : reply && reply.isOpen() && reply.activeKey() === key ? reply : null;
+    var notes = window.WsBoardNotes, saved = notes && notes.get(key);
+    var text = editor ? editor.getValue() : saved && saved.text;
+    return { key: key, editor: editor, saved: saved, text: text || null,
+      stale: !!((saved && saved.topic && saved.topic !== name) ||
+        (editor === popup && target && target.topic && target.topic !== name) ||
+        (editor && saved && saved.text !== text)) };
+  }
+  function boardJsonExternalProtection(el) {
+    if (window.WsBoardSelection && window.WsBoardSelection.frameIn(el)) return true;
+    var popup = window.BoardPopupComposer && window.BoardPopupComposer.shared();
+    var target = popup && popup.isOpen() && popup.currentTarget();
+    if (target && target.anchorEl && el.contains(target.anchorEl)) return true;
+    var reply = window.WsTopicReply;
+    return !!(reply && reply.isOpen() && el.contains(reply.activeBar()));
+  }
   function boardJsonCreate() {
-    boardJsonCtrl = boardJsonModule.createBoardJson({
+    var controller = boardJsonModule.createBoardJson({
+      isProtected: boardJsonExternalProtection,
+      draftOwner: {
+        text: function (card) {
+          var draft = boardJsonDraft(card);
+          return draft && draft.text;
+        },
+        release: function (card, expected) {
+          // A clipboard prompt can span edits, a session switch or a downgrade.
+          if (controller !== boardJsonCtrl || !card.isConnected || boardJsonComposition.isComposing(card) ||
+              (window.WsBoardSelection && window.WsBoardSelection.activeIn(card))) return false;
+          var draft = boardJsonDraft(card);
+          if (!draft) return expected === null;
+          if (draft.stale || draft.text !== expected) return false;
+          if (draft.editor) {
+            var root = draft.editor === window.WsTopicReply ? draft.editor.activeBar() : draft.editor.getElement();
+            if (boardJsonComposition.isComposing(root)) return false;
+            draft.editor.discard();
+          } else if (draft.saved) {
+            window.WsBoardNotes.delete(draft.key);
+            syncBoardNote(card, { key: draft.key, reason: "discard" });
+          }
+          return controller === boardJsonCtrl && card.isConnected;
+        }
+      },
       wsT: wsT, hydrate: boardJsonHydrate,
       composing: boardJsonComposition.isComposing,
       replaceSlot: function (host, fragment, previous, replace) {
@@ -30,12 +81,14 @@
         return pending ? [pending] : [];
       },
       onConflictDismissed: function (_, __, result) {
+        if (controller !== boardJsonCtrl) return;
         boardJsonCount(result);
         // Dismissal patches synchronously, before the scheduler can count it.
         if (result.mutations) boardJsonReconcileDirty = true;
         boardJsonRetry();
       }
     });
+    boardJsonCtrl = controller;
   }
   var boardJsonComposition = null;
   function boardJsonStart() {
@@ -143,6 +196,8 @@
   // The legacy whole-topic editor hold sources (boardStageSnap): keyed
   // patching protects these itself, so no legacy swap may replace them.
   function boardJsonEditorHeld(name, section) {
+    if (boardJsonModule.defaultIsProtected(section, boardJsonComposition.isComposing) ||
+        boardJsonExternalProtection(section) || section.querySelector(".wb-csr-conflict")) return true;
     var a = doc.activeElement, popup = window.BoardPopupComposer && window.BoardPopupComposer.shared();
     var target = popup && popup.isOpen() ? popup.currentTarget() : null;
     if ((target && target.topic === name) ||
@@ -194,14 +249,12 @@
       boardLatest = { hash: hash, html: input };
       boardImmediate = Object.create(null);
       boardAdmitUserCloses(input.topics);
-      var staged = boardReadGuards(input);
       boardPending = Object.create(null);
       if (boardJsonRetryPending) {
         boardJsonRetryPending = false; boardJsonStats.retries++;
-        // patchTopic also retries deferred conflicts, after the read guards.
+        // patchTopic retries deferred leaves against the latest projection.
       }
       input.order.forEach(function (name) {
-        if (staged[name]) { boardPending[name] = staged[name]; return; }
         var section = anchorNode("t:" + name);
         if (!section) { boardJsonStats.slowReasons.missing++; unpatched[name] = true; fallback = true; return; }
         if (section.hasAttribute("data-wb-virtual")) {
@@ -231,7 +284,9 @@
           unpatched[name] = true; fallback = true; return;
         }
         boardSeen["t:" + name] = section.getAttribute("data-th");
-        if (result.status === "deferred") boardPending[name] = [section];
+        if (result.status === "deferred") {
+          boardPending[name] = window.WsBoardSelection && window.WsBoardSelection.activeIn(section) ? "selection" : "edit";
+        }
         else delete boardPending[name];
       });
       // Commit the canonical captures of successful keyed patches before any
@@ -286,19 +341,25 @@
   // topics included), the shared popup on the body, and the open topic reply.
   function boardJsonEditorTarget(target) {
     if (!target) return false;
-    if (inBoard(target)) return true;
+    if (inBoard(target)) {
+      var topic = target.closest && target.closest("section.topic[data-topic]");
+      return !topic || !!boardPending[topic.getAttribute("data-topic")];
+    }
     var popup = window.BoardPopupComposer && window.BoardPopupComposer.shared(), el = popup && popup.getElement();
     if (el && el.contains(target)) return true;
     var bar = window.WsTopicReply && window.WsTopicReply.activeBar();
     return !!(bar && bar.contains(target));
   }
-  // Direct calls pass no event and always retry. A note change is always the
-  // board's, even when a disconnected editor dispatches it on the document.
+  // Direct calls pass no event. A disconnected note editor can dispatch
+  // completion on the document, with only its topic identifying the owner.
   function boardJsonRetry(event) {
     // boardPending includes read staging, IME/editor deferrals and conflicts.
     // A queued retry is a scheduling flag, never evidence of remaining work.
     if (!boardJsonActive || !boardJsonInput || boardJsonRetryPending || (!Object.keys(boardPending).length && !boardJsonReconcileDirty) || pageHidden()) return;
-    if (event && event.type !== "wb:note-change" && !boardJsonEditorTarget(event.target)) return;
+    if (event && event.type === "wb:note-change") {
+      var detail = event.detail;
+      if (detail && (detail.reason === "input" || (detail.topic && !boardPending[detail.topic]))) return;
+    } else if (event && !boardJsonEditorTarget(event.target)) return;
     boardJsonRetryPending = true;
     queueRegionApply({ name: "board", hash: boardJsonInput.rev, html: boardJsonInput });
   }
