@@ -2193,7 +2193,7 @@
   "js.interrupt.busy": "Interrompendo…",
   "js.interrupt.fail": "Não interrompido: {0}",
   "js.interrupt.ok": "Interrupção enviada.",
-  "js.interrupt.partial": "Mensagens restauradas ({0} de {1}). Para restaurar as demais, reduza o número de anexos.",
+  "js.interrupt.partial": "Mensagens restauradas ({0} de {1}). Para restaurar as demais, envie ou apague o rascunho atual.",
   "js.interrupt.restored": "Interrupção enviada: as mensagens retidas voltaram para a caixa de mensagem.",
   "js.interrupt.title": "parar o turno em andamento do lead; as mensagens retidas voltam para a caixa de mensagem",
   "js.jank.clear": "Limpar",

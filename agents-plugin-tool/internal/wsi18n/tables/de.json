@@ -2193,7 +2193,7 @@
   "js.interrupt.busy": "Unterbreche…",
   "js.interrupt.fail": "Nicht unterbrochen: {0}",
   "js.interrupt.ok": "Unterbrechung gesendet.",
-  "js.interrupt.partial": "{0} von {1} Nachrichten wiederhergestellt. Schaffe Platz für weitere Anhänge, um die übrigen Nachrichten wiederherzustellen.",
+  "js.interrupt.partial": "{0} von {1} Nachrichten wiederhergestellt. Sende oder leere den aktuellen Entwurf, um die übrigen Nachrichten wiederherzustellen.",
   "js.interrupt.restored": "Unterbrechung gesendet: die zurückgehaltenen Nachrichten sind wieder im Eingabefeld.",
   "js.interrupt.title": "den laufenden Zug des Leads stoppen; zurückgehaltene Nachrichten kehren ins Eingabefeld zurück",
   "js.jank.clear": "Leeren",

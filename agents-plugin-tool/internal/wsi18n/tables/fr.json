@@ -2193,7 +2193,7 @@
   "js.interrupt.busy": "Interruption…",
   "js.interrupt.fail": "Non interrompu : {0}",
   "js.interrupt.ok": "Interruption envoyée.",
-  "js.interrupt.partial": "Messages restaurés ({0} sur {1}). Libérez de la place pour les pièces jointes afin de restaurer les autres messages.",
+  "js.interrupt.partial": "Messages restaurés ({0} sur {1}). Pour restaurer les autres messages, envoyez ou effacez le brouillon actuel.",
   "js.interrupt.restored": "Interruption envoyée : les messages en attente sont revenus dans la zone de saisie.",
   "js.interrupt.title": "arrêter le tour en cours du lead ; les messages en attente reviennent dans la zone de saisie",
   "js.jank.clear": "Effacer",

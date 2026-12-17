@@ -2193,7 +2193,7 @@
   "js.interrupt.busy": "正在中断…",
   "js.interrupt.fail": "未能中断：{0}",
   "js.interrupt.ok": "已发送中断。",
-  "js.interrupt.partial": "已恢复 {1} 条消息中的 {0} 条。请减少附件数量以恢复其余消息。",
+  "js.interrupt.partial": "已恢复 {1} 条消息中的 {0} 条。请发送或清空当前草稿以恢复其余消息。",
   "js.interrupt.restored": "已发送中断：暂存的消息已回到输入框。",
   "js.interrupt.title": "停止 lead 正在进行的回合；暂存的消息会回到输入框",
   "js.jank.clear": "清空",

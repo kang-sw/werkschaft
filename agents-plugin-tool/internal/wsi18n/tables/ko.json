@@ -2193,7 +2193,7 @@
   "js.interrupt.busy": "중단 중…",
   "js.interrupt.fail": "중단하지 못함: {0}",
   "js.interrupt.ok": "중단 요청을 보냈습니다.",
-  "js.interrupt.partial": "메시지 {1}개 중 {0}개를 복원했습니다. 나머지를 복원하려면 첨부 파일 수를 줄이세요.",
+  "js.interrupt.partial": "메시지 {1}개 중 {0}개를 복원했습니다. 나머지를 복원하려면 현재 초안을 보내거나 지우세요.",
   "js.interrupt.restored": "중단 요청을 보냈습니다: 보류된 메시지가 입력란으로 돌아왔습니다.",
   "js.interrupt.title": "lead의 진행 중인 턴을 멈춥니다. 보류된 메시지는 입력란으로 돌아옵니다",
   "js.jank.clear": "비우기",

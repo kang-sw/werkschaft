@@ -2193,7 +2193,7 @@
   "js.interrupt.busy": "Interrupting…",
   "js.interrupt.fail": "Not interrupted: {0}",
   "js.interrupt.ok": "Interrupt sent.",
-  "js.interrupt.partial": "Restored {0} of {1} messages. Free up attachment slots to restore the rest.",
+  "js.interrupt.partial": "Restored {0} of {1} messages. Send or clear the current draft to restore the rest.",
   "js.interrupt.restored": "Interrupt sent: the held messages are back in the composer.",
   "js.interrupt.title": "stop the lead's running turn; held messages return to the composer",
   "js.jank.clear": "Clear",

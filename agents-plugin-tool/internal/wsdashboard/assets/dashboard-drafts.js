@@ -3,7 +3,7 @@
   // Blobs and delivery records live separately in browser-owned IndexedDB.
   var draftStore = WsRail && rid && !shell && mode !== "history" ? WsRail.drafts(railStore) : null;
   var draftTimer = null, restoring = false, draftUnsaved = false, draftDetached = false;
-  var draftDB = null, draftReady = null, draftLoaded = false, draftCancelBlockedAt = 0;
+  var draftDB = null, draftReady = null, draftLoaded = false, draftCancelRetry = false;
   var draftLegacy = null, draftCommitted = null, draftWrite = null, draftWriteKey = "";
   var draftDeliveryState = new Map(), draftRetained = null, draftRetainedImages = [], draftRetainedTextFiles = [];
   // Image IDs this renderer has loaded or written, each with its content
@@ -955,27 +955,32 @@
     var tfiles = record && Array.isArray(record.textFiles) ? record.textFiles : [];
     return JSON.stringify([record && draftProjection(record.draft), images.map(function (p) { return [p.n, p.name]; }), tfiles.map(function (f) { return [f.id, f.binary, f.n, f.name, f.bytes]; }), [...states]]);
   }
+  function emptyCancelDraft(d) {
+    return WsRail.emptyDraft(Object.assign({}, d, { open: {}, tab: "", cancelReceipts: [], captureTransfer: null }));
+  }
   function saveDraft() {
     if (draftExitHeld) return Promise.resolve(false);
     if (!draftStore || !draftLoaded || restoring || draftDetached || draftRecoveryAction) return Promise.resolve(!draftUnsaved);
-    var saved = commitDraft();
+    var d = readDraft(), saved = commitDraft(d);
     retireSavedCancels(saved);
-    // Sending and editing both save after releasing slots. Retry only on
-    // a decrease, after this edit, never from the render or marker loop.
-    if (draftCancelBlockedAt && sharedAttachmentCount() < draftCancelBlockedAt) {
-      draftCancelBlockedAt = 0;
+    // Releasing one slot is still an edit to the preceding batch.
+    if (draftCancelRetry && emptyCancelDraft(d)) {
+      draftCancelRetry = false;
       flushCancelRestores();
     }
     return saved;
   }
-  function commitDraft() {
+  function commitDraft(d) {
     clearTimeout(draftTimer);
     draftTimer = null;
     var row = rid, live = typeof sessionCurrent === "function" ? sessionCurrent() : function () { return true; };
-    var d = readDraft(), previous = draftLegacy;
+    var previous = draftLegacy;
     delete d.stamp;
     delete d.cancelReceipts;
     if (draftCancelReceipts.length) d.cancelReceipts = draftCancelReceipts;
+    // Receipts retire after the prefix is durable. Keep the next ID with
+    // that draft so a cold boot can distinguish a suffix from a new return.
+    if (pendingCancelRestores.has(row) && draftCancelDeferred) d.cancelDeferred = draftCancelDeferred;
     var projection = draftProjection(d);
     var stamp = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
     var images = ctext ? imgs.filter(function (p) { return !p.ref && p.blob; }).map(savedImage) : draftRetainedImages;
@@ -1687,7 +1692,8 @@
     var row = rid, live = typeof sessionCurrent === "function" ? sessionCurrent() : function () { return true; };
     var legacy = null, store = draftStore, regularDB = null;
     draftCancelReceipts = [];
-    draftCancelBlockedAt = 0;
+    draftCancelDeferred = "";
+    draftCancelRetry = false;
     if (grid) grid.inert = true;
     draftReady = draftDatabase().then(function (db) {
       if (!live()) return null;
@@ -1836,6 +1842,7 @@
         !(active && active.draft.captureTransfer && draftLegacy !== active.projection);
       var useActive = active && (stampedLegacy || draftLegacy === active.base || draftLegacy === active.projection);
       var prepared = useActive ? active.draft : legacy;
+      draftCancelDeferred = prepared && prepared.cancelDeferred || "";
       if (!ctext) {
         draftRetained = prepared && boardDraft(JSON.parse(JSON.stringify(prepared)));
         draftRetainedImages = active ? active.images : [];
@@ -1873,7 +1880,7 @@
       if (ctext) {
         var cancels = readLocalCancels(row, loaded.cancels || new Map());
         // Keep even ordinary cold-start entries available for a later
-        // capacity change. Flush once the session's draft is fully loaded.
+        // clear or send. Flush once the session's draft is fully loaded.
         if (cancels.size) {
           var pending = pendingCancelRestores.get(row);
           if (!pending) pendingCancelRestores.set(row, pending = new Map());

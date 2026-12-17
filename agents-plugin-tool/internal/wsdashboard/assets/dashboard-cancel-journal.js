@@ -2,7 +2,7 @@
   // entry is an independent recovery delta, keyed by the daemon's message ID.
   var pendingCancelRestores = new Map(), cancelRequests = new Set(), cancelWrites = new Map();
   var cancelRestoreBooted = true, cancelDBOpening = null, cancelHydrations = new Map();
-  var draftCancelReceipts = [], retiringCancelReceipts = null, cancelQueueOrder = 0;
+  var draftCancelReceipts = [], draftCancelDeferred = "", retiringCancelReceipts = null, cancelQueueOrder = 0;
   if (typeof onSessionReset === "function") onSessionReset(function () { cancelRestoreBooted = false; });
   if (typeof onSessionBoot === "function") onSessionBoot(function () { cancelRestoreBooted = true; flushCancelRestores(); });
 
@@ -257,19 +257,30 @@
         ordered.set(id, entries.get(id));
       }
     }
-    var list = Array.from(ordered.values());
+    // restoreHeld prepends and treats existing answers as newer. Never
+    // merge a suffix into its prefix, even if edits raced a queued retry
+    // or protected hydration. Fresh cancellations still merge normally.
+    if (ordered.has(draftCancelDeferred) && !emptyCancelDraft(readDraft())) {
+      draftCancelRetry = true;
+      return false;
+    }
+    var list = Array.from(ordered.values()), keys = Array.from(ordered.keys());
     var fit = list.length > 1 ? heldFilePrefix(list) : list.length;
-    var batch = list.slice(0, fit), ids = Array.from(ordered.keys()).slice(0, fit);
+    var batch = list.slice(0, fit), ids = keys.slice(0, fit);
     var unsaved = ids.some(function (id) {
       var entry = pending && pending.get(id);
       return entry && !entry.saved && protectedCancelPayload(entry.payload);
     });
     if (batch.some(protectedCancelPayload) && (!(unsaved || windowCaptureProtectionReady()) || !window.WsCaptureSerialization)) return false;
     if (list.length && (!fit || restoreHeld(batch, unsaved) === false)) {
-      draftCancelBlockedAt = sharedAttachmentCount();
+      if (sharedAttachmentCount()) {
+        draftCancelDeferred = keys[0];
+        draftCancelRetry = true;
+      }
       return false;
     }
-    draftCancelBlockedAt = fit < list.length ? sharedAttachmentCount() : 0;
+    draftCancelDeferred = keys[fit] || "";
+    draftCancelRetry = !!draftCancelDeferred;
     if (unsaved) { draftUnsaved = true; noteWarn(wsT("js.delivery.savefailed")); }
     if (fit) {
       ids.forEach(function (id) { receipts.add(id); });

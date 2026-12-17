@@ -2193,7 +2193,7 @@
   "js.interrupt.busy": "中断中…",
   "js.interrupt.fail": "中断できませんでした: {0}",
   "js.interrupt.ok": "中断を送信しました。",
-  "js.interrupt.partial": "メッセージ{1}件のうち{0}件を復元しました。残りを復元するには、添付ファイルの空き枠を増やしてください。",
+  "js.interrupt.partial": "メッセージ{1}件のうち{0}件を復元しました。残りを復元するには、現在の下書きを送信するか、内容を消去してください。",
   "js.interrupt.restored": "中断を送信しました: 保留中のメッセージは入力欄に戻りました。",
   "js.interrupt.title": "lead の実行中のターンを止めます。保留中のメッセージは入力欄に戻ります",
   "js.jank.clear": "クリア",

@@ -2193,7 +2193,7 @@
   "js.interrupt.busy": "Interruzione…",
   "js.interrupt.fail": "Non interrotto: {0}",
   "js.interrupt.ok": "Interruzione inviata.",
-  "js.interrupt.partial": "Messaggi ripristinati ({0} su {1}). Per ripristinare gli altri messaggi, riduci il numero di allegati.",
+  "js.interrupt.partial": "Messaggi ripristinati ({0} su {1}). Per ripristinare gli altri messaggi, invia o cancella la bozza corrente.",
   "js.interrupt.restored": "Interruzione inviata: i messaggi in sospeso sono tornati nella casella di scrittura.",
   "js.interrupt.title": "ferma il turno in corso del lead; i messaggi in sospeso tornano nella casella di scrittura",
   "js.jank.clear": "Cancella",
