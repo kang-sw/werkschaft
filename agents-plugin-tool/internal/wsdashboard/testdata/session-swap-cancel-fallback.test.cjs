@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { between } = require('./between.cjs');
+const { heldFilesSource } = require('./composer-files-harness.cjs');
 
 const source = name => fs.readFileSync(path.join(__dirname, '../assets', name + '.js'), 'utf8');
 const fn = (source, name) => {
@@ -191,6 +192,7 @@ function page(state, rid = 'A') {
   const dashboard = source('dashboard');
   run(dashboard.slice(dashboard.indexOf('  var store = null;'), dashboard.indexOf('  var STAGE_FILL_KEY')) +
     '\nvar railStore = { load: load, save: save };');
+  run(heldFilesSource(c.window));
   for (const name of ['rail', 'dashboard-bundles', 'dashboard-composer-references', 'dashboard-composer-restore', 'dashboard-cancel-journal', 'dashboard-drafts']) {
     // Rail state is loaded without a mounted document; references need its listener stub.
     if (name === 'dashboard-composer-references') c.document = c.doc;
