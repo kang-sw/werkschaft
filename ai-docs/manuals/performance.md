@@ -48,6 +48,14 @@ working-set or cold/historical role, rather than requiring eager preload of hist
    user-visible latency. Active-store pattern: update memory, append, return.
 6. **Spawn a process only when no in-process route exists.** Why: a new
    process is scanned at launch and pays every file touch of its own startup.
+   Steady-state resident `ws-mcp` processes are capped at **max 3 per
+   owner/cache root** in same-version steady state (daemon 1 + Core holder 1 +
+   PTY holder 1; no additional shard holder processes). Only these conditional
+   exceptions apply: remote host lock workers (`lock-remote-*`, non-local
+   remote host one-shot/worker processes); build-hash-mismatch or non-pipe
+   native lock fallback; and the direct CLI `serve --stdio` bridge. See
+   [MCP operational runbook](ws-mcp.md) Session holders for the detailed
+   contract; any exception change needs owner approval under Rule 8.
 7. **Decide by measurement.** Follow `## Measuring`.
 8. **Exceptions need the owner's approval.** A change that breaks a rule above
    states which rule, why, and its measured cost, and waits for that approval.

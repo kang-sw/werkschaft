@@ -59,7 +59,7 @@ func (c *conv) steer() {
 		return
 	}
 	c.noteSteerWhiteboard(recs)
-	text := c.steerWithDirective(partsText(parts), recs)
+	text, reservation := c.passiveSteer(c.steerWithDirective(partsText(parts), recs), recs)
 	if err := st.Steer(text); err != nil {
 		c.compactionAmbientSettled(false)
 		if queued := queuedFromRecords(recs, from, true, false); len(queued) > 0 {
@@ -72,6 +72,7 @@ func (c *conv) steer() {
 		}
 		return
 	}
+	c.passive.acceptSteer(reservation)
 	c.acceptBoardSteer(c.boardSteerIDs(recs))
 	c.applyLive(liveEvents(parts))
 	c.compactionAmbientSettled(true)

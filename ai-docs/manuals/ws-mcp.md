@@ -2345,11 +2345,13 @@ that candidate's `daemon-start --below-floor` after stopping the newer
 daemon. Its launcher admits and forwards the flag, and `StartDaemon` lowers
 the floor under the singleton lock before publishing the endpoint.
 
-Session holders: in steady state the dashboard runs **three `ws-mcp-dashboard`
-processes per owner/cache root**: the daemon, one **Core holder** (`kind=core`,
-pipe children, child IDs `gc-`, discovery records under `<dashboard dir>/live/holders-go/`),
-and one **PTY holder** (`kind=pty`, PTY/ConPTY children for `terminal` and
-`pi-login`, child IDs `gp-`, discovery records under `<dashboard dir>/live/holders-go/pty/`).
+Session holders: the steady-state resident `ws-mcp` process budget is **max 3
+per owner/cache root** in same-version steady state: the daemon, one **Core
+holder** (`kind=core`, pipe children, child IDs `gc-`, discovery records under
+`<dashboard dir>/live/holders-go/`), and one **PTY holder** (`kind=pty`,
+PTY/ConPTY children for `terminal` and `pi-login`, child IDs `gp-`, discovery
+records under `<dashboard dir>/live/holders-go/pty/`). No additional shard
+holder processes are part of the budget.
 Both Go holder kinds outlive daemon restarts and replacements (`internal/wsholdergo`,
 `internal/holderhub`) so live sessions survive while their holder and child stay
 alive (Windows holders marked not restart-safe have no such guarantee).
@@ -2362,6 +2364,34 @@ still discover, adopt, stop and retire generations left in
 `<dashboard dir>/holders-go[/pty]`; they never start a generation there, and a
 missing directory is an empty census. Rollback effects are listed under owner
 exception `(3794)=b` in `release-compatibility.md`.
+
+- **Closed conditional exception list:** Beyond the three steady-state
+  residents, only these processes are permitted, and any change requires owner
+  approval under `performance.md` Rule 8:
+  - **Remote host lock workers** (`lock-remote-*`): subcommand dispatch at
+    `cmd/ws-mcp/main.go:32-39`, with remote spawn sites such as
+    `lock_remote_tunnel.go:411-418`, `lock_remote_telemetry_stream.go:91-92`,
+    `lock_remote_prune_worker.go:61`, and `lock_remote_worker.go:257`. These run
+    on remote hosts, not as local steady-state residents.
+  - **Hash-mismatch or non-pipe native lock fallback**
+    (`cmd/ws-mcp/holder_lock.go:109-119`): `holderLockStarter` uses
+    `wsholdergo.NativeStarter()` only when the lock child spec is non-pipe, is
+    not a `lock` argv, or the executable hash mismatches the Core holder.
+  - **Direct CLI `serve --stdio` bridge** (`cmd/ws-mcp/main.go:54-55`;
+    Process Model launcher flow above).
+- **Scope and non-resident helpers:** the cap covers same-version steady state;
+  the other-hash holder generation drain above is documented transience, not a
+  steady-state spawn exception. One-shot non-resident utilities such as
+  `wssplash` (`startup-splash`, `cmd/ws-mcp/main.go:52-53`,
+  `dashboard.go:380-383`, `internal/wssplash/launcher.go:55-63`) do not count.
+  Legacy Python holders (`internal/wsholder/manager_launch.go:37-49`) are
+  drain-only and never newly launched; `lock-supervisor`
+  (`cmd/ws-mcp/main.go:44-49`) is dispatch-only compatibility with no
+  non-test production spawn caller. Current standalone `kind=shard` holders
+  (`holder.go:148-155`, `holderhub/shards.go:420-431`,
+  `wsholdergo/discovery.go:193-211`) are transitional pending
+  `261217-epic-consolidate-adapter-shards-into-core-holder`, which retires them
+  and adds static and runtime guard tests for the <=3 steady-state budget.
 
 - **Holder generations (`internal/holderhub`, `internal/wsholdergo`):** Each
   holder kind is selected by the daemon's captured executable content hash

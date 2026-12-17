@@ -231,7 +231,7 @@
       return;
     }
     if (pending.sending || outboxUnsent()) return;
-    if (pending.draft && !pending.preSteered && (pending.heldBefore || doc.querySelectorAll("#r-convlive [data-steer]").length)) {
+    if (pending.draft && !pending.preSteered && (pending.heldBefore || pending.steerFallback || doc.querySelectorAll("#r-convlive [data-steer]").length)) {
       // Promotion rewrites inbox timestamps, so older held sends must settle first.
       pending.preSteered = Array.prototype.slice.call(doc.querySelectorAll("#r-convlive [data-steer]"));
       pending.sending = true;
@@ -257,7 +257,7 @@
     }
     cancelComposerFlush();
     if (pending.steerDeclined) return;
-    if (pending.steerSent && !pending.steerFallback) {
+    if ((pending.routed || pending.steerSent) && !pending.steerFallback) {
       if (Array.prototype.some.call(doc.querySelectorAll("#r-convlive [data-steer]"), function (btn) { return !pending.preSteered || pending.preSteered.indexOf(btn) < 0; })) steerAllHeld(steerAllBtn);
       return;
     }
@@ -824,6 +824,20 @@
         pauseDeliveries(m, "unknown");
         return;
       }
+      if (res.routed === true) {
+        // The auxiliary slot owns this ID. There is no Lead inbox entry
+        // to echo, promote, or cancel even if cancel raced the response.
+        outboxUnrow(m);
+        outboxDrop(m);
+        releaseTopics(m);
+        if (typeof composerFlush !== "undefined" && composerFlush && (typeof rid === "undefined" || composerFlush.rid === rid)) {
+          composerFlush.routed = true;
+          composerFlush.heldBefore = composerFlush.steerFallback;
+        }
+        saveDraft();
+        outboxPump();
+        return;
+      }
       var files = m.tfiles || [], binary = files.filter(function (f) { return f.binary; }).length;
       var missing = binary > 0 && res.files !== binary;
       if (missing || files.length > binary && res.textFiles !== files.length - binary) {
@@ -854,7 +868,8 @@
           m.sent = true;
           m.live = doc.querySelector("#r-convlive .clive");
           wait = setTimeout(function () { settle(false, wsT("js.post.unreachable"), true); }, OUTBOX_WAIT);
-          post("message", body, settle);
+          // A daemon unaware of binary fields must never route just the prose.
+          post("message", body, settle, !body.files && !body.fileRefs);
         }
         if (!m.recoveryClaimed && !(m.recoveryRestored && previous === "queued")) { submit(); return; }
         // Encoding uploads can yield. Recheck the acquired ID only

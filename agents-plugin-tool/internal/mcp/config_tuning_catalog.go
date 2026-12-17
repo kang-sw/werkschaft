@@ -319,7 +319,7 @@ func buildTuningCatalogForLead(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sess
 	appendKnob(classifierEntry, tuningKnob{
 		ID:          classifierEntry.Key,
 		Kind:        "workflow_preference",
-		Description: "Classifier tier token used when agent.tier_routing_dynamic is true (for example small, claude.small, or werk.small). Resolved through the static tier resolver; unset (builtin) defaults to small. Defaults to global scope.",
+		Description: "Classifier tier token used when agent.tier_routing_dynamic is true (for example small, claude.small, or werk.small). An explicit token uses static tier resolution. Unset uses the shared decision model. Defaults to global scope.",
 		Writer:      tuningWriter{Tool: classifierEntry.WriterTool, FixedArguments: map[string]string{"key": classifierEntry.Key}},
 		Reset: &tuningWriter{
 			Tool:           classifierEntry.ResetTool,
@@ -331,6 +331,21 @@ func buildTuningCatalogForLead(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sess
 	})
 
 	appendCompactionTuningKnobs(resolver, sessionKey, harness, appendKnob, registries...)
+
+	for _, key := range []string{wsconfig.ItemAgentTiny, wsconfig.ItemAgentUserMessagePreRouter} {
+		entry := registryEntryByKey(key)
+		description := tinyHelp
+		if entry.Declared != nil {
+			description = entry.Declared.Description
+		}
+		appendKnob(entry, tuningKnob{
+			ID: entry.Key, Kind: "workflow_preference", Description: description,
+			Writer:      tuningWriter{Tool: entry.WriterTool, FixedArguments: map[string]string{"key": entry.Key}},
+			Reset:       &tuningWriter{Tool: entry.ResetTool, FixedArguments: map[string]string{"key": entry.Key, "reset": "true"}},
+			ValueFields: entry.ValueFields,
+			Current:     currentWorkflowPreference(resolver, sessionKey, entry.Key),
+		})
+	}
 
 	childWaitingEntry := registryEntryByKey(wsconfig.ItemAgentChildWaitingDays)
 	appendKnob(childWaitingEntry, tuningKnob{

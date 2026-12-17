@@ -1,0 +1,292 @@
+package wsagent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsinbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
+)
+
+func TestRouterBypass(t *testing.T) {
+	f := newSilentFixture(t)
+	pool := newFakeSupervisorPool()
+	r, id := f.runner, f.lead.ReplyID
+	r.SetUserRouter(pool, nil)
+	bypass := func(e wsinbox.Entry) {
+		t.Helper()
+		if route := r.ClassifyPageInput(context.Background(), id, e); route != nil || len(pool.requests()) != 0 {
+			t.Fatalf("classified bypass %+v", e)
+		}
+	}
+	query := routerQuestion("Where is the parser?")
+	bypass(query)
+	enableRouter(t, r, true)
+	for _, q := range []string{
+		"", "   ", " /help", "/lead-run", "please @Lead check", "Please /lead-review",
+		"YES!", "ok.", "진행해 주세요", "👍",
+		"<ws:user>", "<textfile name='a'>", "<wb:answers>", strings.Repeat("x", routerQueryMaxBytes+1),
+	} {
+		bypass(routerQuestion(q))
+	}
+	for _, alter := range []func(*wsinbox.Entry){
+		func(e *wsinbox.Entry) { e.User = false },
+		func(e *wsinbox.Entry) { e.Interrupt = true },
+		func(e *wsinbox.Entry) { e.SteeredFrom = "previous" },
+		func(e *wsinbox.Entry) { e.VoiceInput = true },
+		func(e *wsinbox.Entry) { e.SystemNotice = true },
+		func(e *wsinbox.Entry) { e.Command = &wsinbox.Command{Name: "help"} },
+		func(e *wsinbox.Entry) { e.Chips = []wsinbox.Chip{{ID: "1", Answer: "a"}} },
+		func(e *wsinbox.Entry) { e.WhiteboardFirst = true },
+		func(e *wsinbox.Entry) { e.Parts = []string{"first", "second"} },
+		func(e *wsinbox.Entry) { e.Images = []string{"attachment"} },
+	} {
+		e := query
+		alter(&e)
+		bypass(e)
+	}
+	r.SetEndpoint("")
+	bypass(query)
+	r.SetEndpoint(f.endpoint)
+	pool.script("haiku", supervisorPoolReply{text: routerDecision("explore_new")})
+	if r.ClassifyPageInput(context.Background(), id, query) == nil || len(pool.requests()) != 1 {
+		t.Fatal("ordinary question failed positive control")
+	}
+	enableRouter(t, r, false)
+	if r.ClassifyPageInput(context.Background(), id, query) != nil || len(pool.requests()) != 1 {
+		t.Fatal("classified after disabling")
+	}
+	f.quiet(t)
+}
+
+func checkRouterSchema(t *testing.T, req EphemeralRequest, names ...string) {
+	t.Helper()
+	var schema struct {
+		Type                 string
+		AdditionalProperties *bool
+		Required             []string
+		Properties           map[string]struct {
+			Type string
+			Enum []string
+		}
+	}
+	if err := json.Unmarshal(req.ResponseSchema, &schema); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(names)
+	slices.Sort(schema.Required)
+	routes := schema.Properties["route"]
+	slices.Sort(routes.Enum)
+	if schema.Type != "object" || schema.AdditionalProperties == nil || *schema.AdditionalProperties || len(schema.Properties) != 3 ||
+		!slices.Equal(schema.Required, []string{"confidence", "mixed", "route"}) || routes.Type != "string" || !slices.Equal(routes.Enum, names) ||
+		schema.Properties["mixed"].Type != "boolean" || !slices.Equal(schema.Properties["confidence"].Enum, []string{"high", "medium", "low"}) {
+		t.Fatalf("schema %s, want routes %v", req.ResponseSchema, names)
+	}
+	var prompt struct{ Targets map[string]string }
+	if err := json.Unmarshal([]byte(req.Prompt), &prompt); err != nil || len(prompt.Targets) != len(names) {
+		t.Fatalf("targets %v %v", prompt.Targets, err)
+	}
+	for _, key := range names {
+		if prompt.Targets[key] == "" {
+			t.Errorf("missing target %q", key)
+		}
+	}
+}
+
+func TestRouterClassifierStrictReply(t *testing.T) {
+	f := newRouterFixture(t)
+	good := routerDecision("explore_new")
+	for _, tc := range []struct {
+		name, raw string
+		valid     bool
+		err       error
+	}{
+		{"complete", good, true, nil},
+		{"lead", routerDecision("lead"), true, nil},
+		{"mixed", strings.Replace(good, "false", "true", 1), true, nil},
+		{"low", strings.Replace(good, "high", "low", 1), true, nil},
+		{"uncertain", strings.Replace(good, "high", "medium", 1), true, nil},
+		{"transport", good, true, errors.New("lost connection")},
+		{"partial", strings.TrimSuffix(good, "}"), false, nil},
+		{"wrapped", "reply: " + good, false, nil},
+		{"trailing", good + good, false, nil},
+		{"unknown", routerDecision("sidecar-direct"), false, nil},
+		{"unknown slot", routerDecision("explore_reuse(explore-0000000000000000)"), false, nil},
+		{"case", routerDecision("Explore_new"), false, nil},
+		{"field case", strings.Replace(good, "mixed", "Mixed", 1), false, nil},
+		{"unknown field", strings.Replace(good, "{", `{"other":1,`, 1), false, nil},
+		{"missing", `{"route":"explore_new","confidence":"high"}`, false, nil},
+		{"duplicate route", strings.Replace(good, "{", `{"route":"lead",`, 1), false, nil},
+		{"duplicate mixed", strings.Replace(good, "{", `{"mixed":true,`, 1), false, nil},
+		{"null", strings.Replace(good, "false", "null", 1), false, nil},
+		{"wrong type", strings.Replace(good, "false", `"false"`, 1), false, nil},
+		{"oversize", good + strings.Repeat(" ", 2048), false, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := len(f.pool.requests())
+			f.pool.script("haiku", supervisorPoolReply{text: tc.raw, err: tc.err})
+			got := f.runner.ClassifyPageInput(context.Background(), f.c.id, routerQuestion("How does this work?"))
+			calls := f.pool.requests()
+			if (got != nil) != (tc.name == "complete") || len(calls) != before+1 {
+				t.Fatalf("candidate %v, calls %d", got, len(calls)-before)
+			}
+			req := calls[before]
+			if req.Acquire.Mode != PureOneShot || req.Acquire.Model != "haiku" || req.Acquire.Effort != "low" || req.Attribution.Role != "user-message-router" || req.Attribution.Tier != "tiny" ||
+				req.Attribution.Session != f.c.id || req.validateReply == nil {
+				t.Fatal("wrong decision slot, validator or attribution")
+			}
+			checkRouterSchema(t, req, "lead", "explore_new")
+			if err := req.validateReply(tc.raw); (err == nil) != tc.valid || (!tc.valid && !errors.Is(err, ErrSchemaViolation)) {
+				t.Fatalf("raw validation = %v", err)
+			}
+		})
+	}
+	if len(f.runner.RouterHistory(f.c.id).Cards) != 0 || f.backend.startCount() != 0 {
+		t.Fatal("classification dispatched work")
+	}
+}
+
+func TestRouterDynamicTarget(t *testing.T) {
+	f := newRouterFixture(t)
+	var eligible atomic.Bool
+	eligible.Store(true)
+	started := make(chan string, 2)
+	f.runner.userRouter.Load().register = func(c *conv, lead Record, e wsinbox.Entry, targets routerTargets) {
+		if c != f.c || lead.ReplyID != f.c.id || !eligible.Load() {
+			return
+		}
+		targets["sidecar-direct"] = routerTarget{description: "Read board", admit: func(record wsinbox.Record) func() {
+			if !eligible.Load() {
+				return nil
+			}
+			return func() { started <- record.ID() }
+		}}
+	}
+	route, staged := f.classify(t, "sidecar-direct", "Summarize the board?")
+	checkRouterSchema(t, f.pool.requests()[0], "lead", "sidecar-direct", "explore_new")
+	eligible.Store(false)
+	checkRouterFallback(t, route, staged)
+	f.pool.script("haiku", supervisorPoolReply{text: routerDecision("sidecar-direct")})
+	if f.runner.ClassifyPageInput(context.Background(), f.c.id, staged.Entry()) != nil {
+		t.Fatal("accepted inactive capability")
+	}
+	checkRouterSchema(t, f.pool.requests()[1], "lead", "explore_new")
+	eligible.Store(true)
+	route, staged = f.classify(t, "sidecar-direct", "What topics remain open?")
+	id, ok, err := staged.Commit(wsinbox.Dir(t.TempDir()), true, route.Admit)
+	if err != nil || !ok || route.Admit(wsinbox.Record{Name: id + ".json", Entry: staged.Entry()}) {
+		t.Fatalf("target admission %v %v", ok, err)
+	}
+	route.Start()
+	route.Start()
+	got, _ := wstestutil.WaitSignalOr(t, "dynamic target started", nil, started)
+	f.runner.Close()
+	if got != id || len(started) != 0 {
+		t.Fatalf("wrong or duplicate dispatch %q, want %q", got, id)
+	}
+}
+
+// Hold both a real pool cold start and a separate classifier returning a
+// late valid object. Neither honors cancellation. Only the caller's whole
+// classification deadline can release the page before the fixtures unblock.
+func TestRouterClassifierWholeDeadline(t *testing.T) {
+	f := newRouterFixture(t)
+	startup, late := newGate(t, func() {}), newGate(t, func() {})
+	backend := ephemeralBackendFunc(func(context.Context, StartSpec) (Process, error) {
+		startup.wait()
+		return nil, errors.New("released after deadline")
+	})
+	pool := NewEphemeralPool(EphemeralPoolOptions{Backends: map[string]Backend{BackendClaude: backend}, ScratchRoot: t.TempDir(), SweepInterval: -1})
+	defer pool.Close()
+	defer startup.release()
+	defer late.release()
+	type observed struct {
+		ctx      context.Context
+		req      EphemeralRequest
+		acquired time.Time
+	}
+	seen := make(chan observed, 2)
+	f.runner.SetUserRouter(supervisorFuncPool(func(ctx context.Context, req EphemeralRequest) (string, error) {
+		seen <- observed{ctx, req, time.Now()}
+		if strings.Contains(req.Prompt, "cold start") {
+			return pool.Execute(ctx, req)
+		}
+		late.wait()
+		return routerDecision("explore_new"), nil
+	}), nil)
+	u := f.runner.userRouter.Load()
+	u.classifying = make(chan struct{}, 2)
+	results := make(chan wsdashboard.PageRoute, 2)
+	before := time.Now()
+	for _, q := range []string{"cold start?", "late result?"} {
+		go func() { results <- f.runner.ClassifyPageInput(context.Background(), f.c.id, routerQuestion(q)) }()
+	}
+	startup.awaitEntered(t)
+	late.awaitEntered(t)
+	if f.runner.ClassifyPageInput(context.Background(), f.c.id, routerQuestion("overflow?")) != nil || len(seen) != 2 {
+		t.Fatal("classifier overload did not bypass")
+	}
+	for range 2 {
+		route, _ := wstestutil.WaitSignalOr(t, "whole classification deadline", nil, results)
+		if route != nil {
+			t.Fatal("timed out classifier produced a candidate")
+		}
+	}
+	for range 2 {
+		call, _ := wstestutil.WaitSignalOr(t, "pool acquisition", nil, seen)
+		// Check deadline arithmetic, independent of how long the caller or backend ran.
+		deadline, ok := call.ctx.Deadline()
+		created := deadline.Add(-3 * time.Second)
+		if !ok || created.Before(before) || created.After(call.acquired) || !errors.Is(call.ctx.Err(), context.DeadlineExceeded) || call.req.Timeout <= 0 || call.req.Timeout > 3*time.Second {
+			t.Fatalf("pool context %v timeout %v", call.ctx.Err(), call.req.Timeout)
+		}
+	}
+	startup.release()
+	late.release()
+	eventually(t, "classifier calls released", func() bool { return len(u.classifying) == 0 })
+	if len(f.runner.RouterHistory(f.c.id).Cards) != 0 || f.backend.startCount() != 0 {
+		t.Fatal("late reply launched an explorer")
+	}
+	f.quiet(t)
+}
+
+func TestRouterCloseDuringClassification(t *testing.T) {
+	f := newRouterFixture(t)
+	gate := newGate(t, func() {})
+	f.runner.SetUserRouter(supervisorFuncPool(func(context.Context, EphemeralRequest) (string, error) {
+		gate.wait()
+		return routerDecision("explore_new"), nil
+	}), nil)
+	u := f.runner.userRouter.Load()
+	result := make(chan wsdashboard.PageRoute, 1)
+	go func() {
+		result <- f.runner.ClassifyPageInput(context.Background(), f.c.id, routerQuestion("Where is the server?"))
+	}()
+	defer func() {
+		gate.release()
+		eventually(t, "late classifier retired", func() bool { return len(u.classifying) == 0 })
+	}()
+	gate.awaitEntered(t)
+	if _, err := f.runner.CloseConversation(f.c.id); err != nil {
+		t.Fatal(err)
+	}
+	route, _ := wstestutil.WaitSignalOr(t, "classifier refused after close", nil, result)
+	if route != nil {
+		t.Fatal("closed session returned a route")
+	}
+	if _, err := f.runner.Reopen(f.c.id); err != nil {
+		t.Fatal(err)
+	}
+	gate.release()
+	eventually(t, "classifier released after reopen", func() bool { return len(u.classifying) == 0 })
+	if f.backend.startCount() != 0 || len(f.runner.RouterHistory(f.c.id).Cards) != 0 {
+		t.Fatal("late callback reached new generation")
+	}
+}

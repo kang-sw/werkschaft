@@ -20,7 +20,7 @@ func TestHostedWorkerPlaybookPromptHasOneCredentialAndSpawnSteer(t *testing.T) {
 			name               string
 			delegates, mailbox bool
 		}{
-			{"interactive", true, true}, {"no-mailbox", true, false}, {"explore", false, false}, {"ops-runner", false, true},
+			{"interactive", true, true}, {"no-mailbox", true, false}, {"isolated-leaf", false, false}, {"ops-runner", false, true},
 		} {
 			mailbox := scenario.mailbox
 			name := backend + "/" + scenario.name
@@ -187,7 +187,7 @@ func TestHostedWorkerPlaybookShippedLeafMarkers(t *testing.T) {
 	for _, tc := range []struct {
 		stem    string
 		mailbox bool
-	}{{"explore", false}, {"ops-runner", true}} {
+	}{{"explore", true}, {"ops-runner", true}} {
 		text, _, err := renderPlaybookBodyForCaller(f.server, f.key, "", rsrc, tc.stem, nil, f.cfg, "", "", "", nil, "", false)
 		if err != nil {
 			t.Fatal(err)

@@ -21,6 +21,8 @@ type durableSteer struct {
 	// Board IDs travel in the top-level queue stamp, keyed by ID. Older
 	// record writers rebuild this nested struct and would lose new fields.
 	board *boardSteerStamp
+	// RAM-only receipt ownership. Retry submits the same journaled Text.
+	passive *passiveReservation
 }
 
 type durableSteerProcess interface {
@@ -243,6 +245,7 @@ func (c *conv) acceptDurableSteer(id string) {
 		c.retryDurableTurn()
 		return
 	}
+	c.passive.acceptSteer(steer.passive)
 	c.submittedRemoteMail(steer.Mail)
 	c.compactionAmbientSteerAccepted(id)
 }

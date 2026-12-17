@@ -124,6 +124,9 @@ func (p *boardExecution) clean(text string) string {
 
 func (p *boardExecution) result(status string) boardExecuteResult {
 	r := boardExecuteResult{Status: status, RequestID: p.id}
+	if p.route != nil {
+		r.RequestID = p.route.inputID
+	}
 	if p.childKey != "" {
 		r.AgentID = wsmailbox.ReplyIDPrefix + wsmailbox.ReplyID(p.childKey)
 	}
@@ -168,10 +171,21 @@ func (p *boardExecution) prepare(turn wsagent.TurnResult) wsagent.TurnResult {
 	defer p.mu.Unlock()
 	p.sealLocked()
 	r := p.result("noop")
-	report, valid := boardIntentObject([]byte(turn.Message))
-	for k := range report {
-		if p.items[k] == nil {
-			valid = false
+	// A private direct answer is delivered verbatim by the runner. Derive
+	// its separate settlement record exclusively from observed commits.
+	direct := p.route != nil && p.route.checkpoint == nil
+	var report map[string]json.RawMessage
+	valid := true
+	if direct {
+		if turn.Status == wsagent.TurnDone && strings.TrimSpace(turn.Message) == "" {
+			turn.Status = wsagent.TurnFailed
+		}
+	} else {
+		report, valid = boardIntentObject([]byte(turn.Message))
+		for k := range report {
+			if p.items[k] == nil {
+				valid = false
+			}
 		}
 	}
 	switch {
@@ -199,6 +213,10 @@ func (p *boardExecution) prepare(turn wsagent.TurnResult) wsagent.TurnResult {
 		case item.Error != "":
 		case e.refusal != "": // An accepted prefix alone cannot satisfy the intent.
 			item.Error = e.refusal
+		case direct && e.changed:
+			item.Status = "completed"
+		case direct:
+			item.Status = "noop"
 		case report[key] == nil:
 			item.Error = "missing executor report for intent"
 		case json.Unmarshal(report[key], &verdict) != nil:

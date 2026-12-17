@@ -39,6 +39,8 @@ var transferPortableKeys = map[string]string{
 	"agent.tier_routing":                          "tier_routing",
 	"agent.tier_aliases":                          "tier_routing",
 	"agent.child_waiting_days":                    "agents",
+	"agent.tiny":                                  "agents",
+	"agent.user_message_pre_router":               "agents",
 	"agent.keep_awake_during_turns":               "agents",
 	"agent.quota_continuation":                    "agents",
 	"mcp.code_mode":                               "agents",

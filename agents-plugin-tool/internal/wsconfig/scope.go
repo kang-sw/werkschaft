@@ -191,8 +191,14 @@ const (
 	// ItemAgentTierRoutingDynamicClassifier names the tier token (for example
 	// "small" or "claude.small") resolved through the static tier resolver to
 	// run the dynamic tier classifier call when agent.tier_routing_dynamic is
-	// true. Builtin default: empty (defaults to "small").
+	// true. An empty token uses the shared decision model.
 	ItemAgentTierRoutingDynamicClassifier = "agent.tier_routing_dynamic_classifier"
+
+	// ItemAgentTiny pins the decision model independently of spawn tiers.
+	ItemAgentTiny = "agent.tiny"
+
+	// ItemAgentUserMessagePreRouter opts hosted leads into pre-routing.
+	ItemAgentUserMessagePreRouter = "agent.user_message_pre_router"
 
 	// ItemAgentChildWaitingDays is how many days a spawned child agent may
 	// sit in the child-agent-waiting state (asleep, no turn) after its last
@@ -387,6 +393,8 @@ func init() {
 	RegisterGlobalOnly(ItemAgentTierAliases)
 	RegisterGlobalOnly(ItemWerkEndpoints)
 	RegisterGlobalOnly(ItemAgentChildWaitingDays)
+	RegisterGlobalOnly(ItemAgentTiny)
+	RegisterGlobalOnly(ItemAgentUserMessagePreRouter)
 	RegisterGlobalOnly(ItemAgentKeepAwakeDuringTurns)
 	// The tier routing manual knobs are a cross-project habit like
 	// workflow.lang, so a write naming no scope lands in global; they still

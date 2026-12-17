@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"fmt"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -26,6 +27,7 @@ type settlementAttempt struct {
 // goroutines read through state(), act through do(), and tell the loop of an
 // inbox change through signalInbox().
 type conv struct {
+	silent *silentReport // immutable binding, nil for ordinary conversations
 	// Process-local credential state, published with proc under mu.
 	startCredGen      uint64
 	authRefreshQueued bool
@@ -245,6 +247,14 @@ type conv struct {
 	compactNoteStatic                                string
 	pendingCompactionBytes, deliveredCompactionBytes int64
 	pendingNoteDelivered                             func() // loop-owned acknowledgement of the latest render
+	// Lead processes can sleep or reload without retiring this open conversation.
+	router routerRoster
+	// The loop grants an idle board reservation without waiting behind a
+	// request that might itself need PageInput's write lock.
+	boardAdmission chan func()
+	boardRoute     atomic.Pointer[boardRoute]
+	routerRecovery bool        // startup only, before the first ordinary kick
+	routerRetry    atomic.Bool // retry failed publication only after settlement
 	// passive is the pending hand-off of dashboard-run exec results
 	// (passive_input.go); passiveTook is what the send being built took,
 	// set by turnInput in the loop and acknowledged when that send succeeds.
@@ -770,12 +780,18 @@ type conv struct {
 	sup supervisorState
 }
 
-// do runs fn in the loop and waits for it; false when the loop has ended. The
+// do runs fn in the loop and waits for it. A private router child refuses
+// ordinary requests just like a conversation whose loop has ended.
+func (c *conv) do(fn func()) bool {
+	return c.silent == nil && c.doLoop(fn)
+}
+
+// doLoop submits an admitted request. The
 // wrapper closes ran in a defer, so a fn that exits its goroutine (a test's
 // t.Fatal runs runtime.Goexit) still releases the caller instead of leaving it
 // parked until the package timeout; the loop goroutine itself is then gone.
 // Tests copy values out inside fn and assert on their own goroutine.
-func (c *conv) do(fn func()) bool {
+func (c *conv) doLoop(fn func()) bool {
 	ran := make(chan struct{})
 	select {
 	case c.reqs <- func() { defer close(ran); defer c.syncLoopBusy(); fn() }:
@@ -794,7 +810,7 @@ func (c *conv) syncLoopBusy() {
 // stop manually right now. Daemon children and hosted exec jobs survive sleep.
 // Caller holds c.mu.
 func (c *conv) safeStopSelfLocked() bool {
-	if c.closed || c.proc == nil || !isHolderBacked(c.proc) {
+	if c.boardRoute.Load() != nil || c.closed || c.proc == nil || !isHolderBacked(c.proc) {
 		return false
 	}
 	if len(c.approvals) != 0 || c.turn || c.holding || c.bgTasks > 0 || c.cmpActive {
@@ -841,11 +857,18 @@ func (c *conv) releaseMigrationHold() {
 func (c *conv) loop() {
 	defer c.r.wg.Done()
 	defer close(c.done)
+	if c.silent != nil {
+		defer os.RemoveAll(c.silent.dir)
+	}
 	defer c.finishPersistentOwner()
 	defer c.live.closeSlot()
 	// Whatever way the loop ends (close, hand-off, shutdown), this
 	// instance's membership goes with it.
 	defer c.publishAwake(false)
+	if c.silent != nil {
+		c.routerLoop()
+		return
+	}
 	defer func() {
 		c.cancelSummaryRotation()
 		c.stopCompactWatchdog()
@@ -943,11 +966,23 @@ func (c *conv) loop() {
 		}
 		// Keep successor input queued, including harness-initiated turns.
 		// Requests, cancellation, mail and the retry heartbeat stay live.
-		inboxC, events := c.inboxC, c.events
+		inboxC, mailC, events := c.inboxC, c.mailC, c.events
+		var boardDone <-chan struct{}
+		if route := c.boardRoute.Load(); route != nil {
+			// Preserve coalesced wakes and harness-initiated turns until
+			// T2. Control requests and shutdown must remain responsive.
+			boardDone = route.done
+			inboxC, mailC, events = nil, nil, nil
+			idleC, idleNudgeC = nil, nil
+		}
 		if c.pendingSettlement != nil {
 			inboxC, events = nil, nil
 		}
 		select {
+		case admit := <-c.boardAdmission:
+			admit()
+		case <-boardDone:
+			// Select again with queued signals enabled.
 		case fn := <-c.reqs:
 			// An inbox change signaled before the request is handled
 			// first, so a request sees what a send that returned before
@@ -962,7 +997,7 @@ func (c *conv) loop() {
 			c.closeDeletedWorktree(target)
 		case <-inboxC:
 			c.inboxChanged()
-		case <-c.mailC:
+		case <-mailC:
 			c.mailChanged()
 		case <-mailDebounceC:
 			c.mailDebounceFired()
@@ -1057,6 +1092,9 @@ func (c *conv) loop() {
 // registration.json: that file is written only when its content changes.
 func (c *conv) heartbeat() {
 	c.live.heartbeatSnapshot()
+	if c.routerRetry.Load() && c.boardRoute.Load() == nil && c.recoverBoardForwards() {
+		c.signalInbox()
+	}
 	if pending := c.pendingSettlement; pending != nil {
 		wasOpen := c.rec.TurnOpen
 		if !c.trySettlement(*pending) || (c.rec.CloseAfterReport && c.rec.LastTurn != nil) {

@@ -59,6 +59,8 @@ func TestTransferPortabilityInventoryAudit(t *testing.T) {
 		"agent.tier_routing":                          "tier_routing/portable",
 		"agent.tier_aliases":                          "tier_routing/portable",
 		"agent.child_waiting_days":                    "agents/portable",
+		"agent.tiny":                                  "agents/portable",
+		"agent.user_message_pre_router":               "agents/portable",
 		"agent.keep_awake_during_turns":               "agents/portable",
 		"agent.quota_continuation":                    "agents/portable",
 		"agent.git_search_roots":                      "/excluded",

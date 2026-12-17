@@ -288,6 +288,10 @@ func (c *conv) mailLegend(texts, senders []string) []string {
 // inboxChanged takes the inbox's interrupt requests and submits the held
 // messages, starting the process when needed (kick). It runs in the loop.
 func (c *conv) inboxChanged() {
+	if c.boardRoute.Load() != nil {
+		c.signalInbox()
+		return
+	}
 	c.refreshHeld()
 	c.cutoverInstructionGone()
 	c.mu.Lock()
@@ -370,7 +374,7 @@ func (c *conv) steerConfirmedLead(st steerer, take func(wsinbox.Entry) bool) {
 	queued := queuedFromRecords(recs, from, true, true)
 	c.noteSteerWhiteboard(recs)
 	clean := partsText(parts)
-	text := c.steerWithDirective(clean, recs)
+	text, reservation := c.passiveSteer(c.steerWithDirective(clean, recs), recs)
 	c.steerSeq++
 	seq := c.steerSeq
 	ambientID := newReportID()
@@ -381,6 +385,7 @@ func (c *conv) steerConfirmedLead(st steerer, take func(wsinbox.Entry) bool) {
 		InboxClaims: claimNames,
 		Queued:      queued,
 		AmbientID:   ambientID,
+		passive:     reservation,
 	}
 	if text != clean {
 		steered.Clean = clean
@@ -425,7 +430,7 @@ func (c *conv) steerConfirmedLead(st steerer, take func(wsinbox.Entry) bool) {
 // it, which each turn end submits; mail waits for the next message turn, or
 // goes alone once nothing is queued.
 func (c *conv) canKick() bool {
-	if c.pendingSettlement != nil || (c.rec.CloseAfterReport && !c.rec.TurnOpen && c.rec.LastTurn != nil) {
+	if c.boardRoute.Load() != nil || c.pendingSettlement != nil || (c.rec.CloseAfterReport && !c.rec.TurnOpen && c.rec.LastTurn != nil) {
 		return false
 	}
 	if c.proc == nil && !c.r.publicationReady() {
@@ -459,7 +464,7 @@ func (c *conv) hasPendingKick() bool {
 	c.mu.Lock()
 	held := c.held
 	c.mu.Unlock()
-	return held > 0 || len(c.rec.Queued) > 0 || len(c.rec.Mail) > 0 || len(c.rec.Reports) > 0 && !c.reportsParked() ||
+	return c.boardRoute.Load() != nil || held > 0 || len(c.rec.Queued) > 0 || len(c.rec.Mail) > 0 || len(c.rec.Reports) > 0 && !c.reportsParked() ||
 		c.rec.DurableTurn != nil || c.compactCutResume && c.compactPending != nil || c.kickDeferred.Load() || c.quotaPendingFire ||
 		(c.compactResume && c.compactNote != "") ||
 		c.compactPending != nil && c.compactPending.triggerPath == retiredSummaryTriggerPath
@@ -554,6 +559,9 @@ func (c *conv) refuseStart(refused *admissionRefusal) {
 }
 
 func (c *conv) kickInput() {
+	if c.boardRoute.Load() != nil {
+		return
+	}
 	// compactIdle itself can fail to settle an abandoned continuation
 	// after canKick has already admitted this pass.
 	if c.pendingSettlement != nil {

@@ -106,6 +106,7 @@ function pruneStale(entries) {
   keep.add("tier-pins-classic.mjs");
   keep.add("session-hire-model-classic.mjs");
   keep.add("cron-capsule-model-classic.mjs");
+  keep.add("router-stack-classic.mjs");
   keep.add("hud-card-classic.mjs");
   keep.add("card-scroll-store-classic.mjs");
   keep.add("global-docking-classic.mjs");
@@ -221,7 +222,7 @@ const viewFrameAssets = {
 
 // The daemon inlines these modules into an HTML <script>; "<!--" or "</script"
 // in their text would change how the HTML parser ends the element.
-const inlined = ["auth-refresh-classic.mjs", "conv-motion-classic.mjs", "recovery-banner-classic.mjs", "frontend-recovery-classic.mjs", "session-hire-model-classic.mjs", "cron-capsule-model-classic.mjs", "lock-pool-classic.mjs", "card-scroll-store-classic.mjs", "global-docking-classic.mjs", "files-sort-group-classic.mjs", "command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs", "ws-overlay-broker-classic.mjs", "companion-state-machine-bridge.mjs", "companion-launcher-classic.mjs", "voice-chunker-classic.mjs", "overview-agents-classic.mjs", "harness-binary-picker-classic.mjs", "hud-exec-badges-classic.mjs", "exec-hud-model-classic.mjs", "hud-card-classic.mjs", "bundle-badge-classic.mjs", "tier-pins-classic.mjs"];
+const inlined = ["auth-refresh-classic.mjs", "conv-motion-classic.mjs", "recovery-banner-classic.mjs", "frontend-recovery-classic.mjs", "session-hire-model-classic.mjs", "cron-capsule-model-classic.mjs", "router-stack-classic.mjs", "lock-pool-classic.mjs", "card-scroll-store-classic.mjs", "global-docking-classic.mjs", "files-sort-group-classic.mjs", "command-shortcut-classic.mjs", "mini-frame-bridge-classic.mjs", "command-modal-classic.mjs", "ws-overlay-broker-classic.mjs", "companion-state-machine-bridge.mjs", "companion-launcher-classic.mjs", "voice-chunker-classic.mjs", "overview-agents-classic.mjs", "harness-binary-picker-classic.mjs", "hud-exec-badges-classic.mjs", "exec-hud-model-classic.mjs", "hud-card-classic.mjs", "bundle-badge-classic.mjs", "tier-pins-classic.mjs"];
 let inlineFailed = false;
 const inlineGuard = {
   name: "inline-guard",
@@ -407,6 +408,14 @@ const cronCapsuleModelOptions = {
   globalName: "window.WsCronCapsuleModel",
 };
 
+// Optional local Lead router, available before the composer binds.
+const routerStackOptions = {
+  ...options,
+  entryPoints: { "router-stack-classic": path.join(srcDir, "router-stack.ts") },
+  format: "iife",
+  globalName: "window.WsRouterStack",
+};
+
 // Draggable floating Companion Messenger launcher geometry, storage and drag
 // controller, consumed ahead of dashboard-companion-messenger-host.js.
 const companionLauncherOptions = {
@@ -510,6 +519,7 @@ if (args.has("--watch")) {
     await (await esbuild.context(tierPinsOptions)).watch();
     await (await esbuild.context(sessionHireModelOptions)).watch();
     await (await esbuild.context(cronCapsuleModelOptions)).watch();
+    await (await esbuild.context(routerStackOptions)).watch();
     await (await esbuild.context(companionLauncherOptions)).watch();
     await (await esbuild.context(authRefreshOptions)).watch();
     await (await esbuild.context(convMotionCoreOptions)).watch();
@@ -546,6 +556,7 @@ if (args.has("--watch")) {
     companionLauncherOptions,
     sessionHireModelOptions,
     cronCapsuleModelOptions,
+    routerStackOptions,
     authRefreshOptions,
     convMotionCoreOptions,
     recoveryBannerOptions,

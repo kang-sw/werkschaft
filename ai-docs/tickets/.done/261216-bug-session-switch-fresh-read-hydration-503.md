@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: e1b6abbc6bf7ec6a
 sage-review-completeness-reviewed: e1b6abbc6bf7ec6a
+completed: 2026-12-17
 ---
 
 # Resolve Session-Switch Synchronous Fresh-Read/Hydration Serialization and 4s Fallback / HTTP 503
@@ -92,3 +93,47 @@ Verification expectations:
 - Gate a slow pending row A with channels. Prove warm B returns both correct 200 responses before A is released, with zero A hydration triggered by B. Concurrent A callers share a single required successful hydration and see the correct board. Assert a tree hit bypasses admission, a publication arriving during a wait is rechecked, and demand saturation cannot exhaust the disk semaphore through double acquisition. Verify cancellation before release, failure/retry, row replacement, shutdown, tree last-good and cold/archive isolation. Use unified wait helpers and causal barriers.
 - Run focused `-race` tests in `./internal/wsdashboard`, including `TestSwitchRead`, `TestRenderFlight`, `TestSessionFragment`, cancellation, hydration and client fallback regressions. Assert no stale reuse after silent snapshot changes, no lost wake, no accidental fallback on warm success, and one fallback on real timeout.
 - Record before/after latency and per-route file operations on identical fixtures. Require zero redundant target hydrations for warm requests, no scan of unrelated cold stores, and no extra hydration as waiter count grows. Report timings separately from deterministic pass criteria.
+
+### Result (02faaf9657) - 2026-12-17
+
+Full switches and tree misses now share a cancellable wait for one index-owned
+read per pending reply ID before reserving a render flight. Producers join
+shutdown and have a separate eight-slot bound so only lane reads take
+`readSem`. Tree hits check registration in RAM and skip demand. Replacement
+invalidates old publications, including during a competing flight. Full reads
+stay fresh, tree failures retain same-registration last-good data, and archive
+copies stay isolated. Strict T0 preserves v1 envelopes, hashes, error mappings,
+the four-second fallback and persisted rows in both directions.
+
+Matched profile medians from eight alternating runs per build on darwin/arm64
+with Go 1.26.2, comparing `2d2c8ac06b` and `02faaf9657` using the same
+in-process fixture and wsstate counters.
+
+| Route | Before → after (µs) | File operations, both |
+|---|---:|---:|
+| Full warm | 910 → 864 | 9 |
+| Full pending | 1,244 → 1,312 | 23 |
+| Tree warm miss | 399 → 388 | 9 |
+| Tree pending | 531 → 572 | 22 |
+| Tree hit | 13 → 17 | 0 |
+
+Neither route held a flight during the gated lane or store wait. Median
+cancellation return fell from 12,515 to 26 µs for full reads and 12,780 to
+24 µs for tree reads. The synthetic hold shows wait ordering. Production latency remains
+unmeasured. Genuine failed reads without usable evidence still returned 503.
+
+- Targeted dashboard tests passed 212/212 each at `-count=1` with and without `-race`.
+  With `GOMAXPROCS=2`, five race runs passed 165/165. Both wstestutil static
+  guards, 40 Node gate/fallback cases, formatting and diff checks passed.
+  The new tests cover bounded shared reads, cancellation, warm isolation,
+  failure/retry, replacement, publication races, shutdown and archive access.
+- Five of seven browser-tagged checks passed. The lead confirmed both failures
+  on the base and is tracking them separately. B1 counts observed timeline
+  rows in `session-swap.browser.cjs` (line 332). B2 intermittently reads a null
+  topic in `virtualExemptSnapshot` (`session-swap-gate.browser.cjs`, line 76).
+  The unfiltered dashboard suite was excluded for the known drawer hang and
+  stale board golden. Integrated checks emitted zero warnings.
+- The lead's independent full four-lens review of `be706e9af5..02faaf9657`
+  cleared with zero Critical or Important findings. The lead skipped duplicate
+  worker review and deferred Minor F1, a comment explaining that `row.entry`
+  serves only as identity and its mutable target is protected by `Index.mu`.

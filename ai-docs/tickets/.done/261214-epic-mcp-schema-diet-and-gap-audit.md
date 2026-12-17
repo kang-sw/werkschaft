@@ -2,6 +2,7 @@
 title: "코드 모드 MCP 툴 스키마 다이어트 및 4층위 공백 보강 에픽"
 sage-review-design: completed
 sage-review-design-reviewed: 366128534e4f8caf
+completed: 2026-12-17
 ---
 
 # Code Mode MCP Tool Schema Diet and 4-Layer Gap Audit
@@ -32,13 +33,15 @@ All work addresses four audit layers together:
 
 ## Child Tickets
 
-- `261214-feat-mcp-schema-diet-foundation-and-cap-fixes` — Child 1 (`.done/`, completed 2026-12-14 at `db66e508`, prerequisite for Children 2–7): structural generator/renderer/lint engine (`formatDocDetail` dedup, `docCommonParameter` folding, opt-in `CatalogReturn` shallow Tier 1 return-key engine with 0 tools enabled in Child 1 per `(74)`/`(76)`, `@wireOmit`/`@wireDesc` wire-vs-doc split, `ReturnType: "string"` `@returnShape` allowance, adapter/deprecated visibility cleanup, ratchet CI tests).
-- `261214-chore-mcp-schema-diet-exec-fs-board-tracker` — Child 2 (34 tools, 0 opaque Tier 1, blocked-by Child 1): `02_execution.d.ts`, `08_board_tracker.d.ts` (`exec.*`, `fs.*`, `whiteboard.*`, `tracker.*`, `wiki.*`, `git.search`).
-- `261214-chore-mcp-schema-diet-core-config-workflow` — Child 3 (32 tools, 3 opaque Tier 1, blocked-by Child 1): `00_common.d.ts`, `01_core.d.ts`, `04_config.d.ts`, `06_documents.d.ts`, `12_workflow_playbook.d.ts`; enables `@catalogReturn` on its 3 owned opaque Tier 1 tools under `(74)`/`(76)` as amended by `(4211)`.
-- `261214-chore-mcp-schema-diet-git-worktree-notes-mailbox` — Child 4 (25 tools, 19 opaque Tier 1, blocked-by Child 1): `05_git_worktree.d.ts`, `07_notes.d.ts`, `09_mailbox.d.ts`; enables `@catalogReturn` on its 19 owned opaque Tier 1 tools under `(74)`/`(76)` as amended by `(4211)`.
-- `261214-chore-mcp-schema-diet-tickets-review-agents` — Child 5 (26 tools, 7 opaque Tier 1, blocked-by Child 1): `11_tickets_review_path.d.ts`, `16_delegation.d.ts`, `19_agent.d.ts`; enables `@catalogReturn` on its 7 owned opaque Tier 1 tools under `(74)`/`(76)` as amended by `(4211)`.
-- `261214-chore-mcp-schema-diet-studio-daemon-session` — Child 6 (27 tools, 0 opaque Tier 1, blocked-by Child 1): `03_studio.d.ts`, `17_daemon.d.ts`, `10_dashboard.d.ts`, `13_session.d.ts`.
-- `261214-chore-mcp-schema-diet-companion-conv-final-lock` — Child 7 (31 tools, 0 opaque Tier 1 + final strict CI lock, blocked-by Children 1–6): `14_companion.d.ts`, `15_memo.d.ts`, `18_conversations.d.ts`, `20_computer_use.d.ts`, `21_transcript.d.ts` plus removing all temporary ratchet allowlists across all 175 tools and locking 29/29 Tier 1 `CatalogReturn` coverage and final catalog ceilings per `(4211)`.
+| Child | Status | Landing commit | Outcome |
+|---|---|---|---|
+| `261214-feat-mcp-schema-diet-foundation-and-cap-fixes` | `.done/` | `cc98c1a168a7783ff55ad79c05554a6d65e34a7d` | Child 1 foundation: structural generator/renderer/lint engine (`formatDocDetail` dedup, `docCommonParameter` folding, `CatalogReturn` engine with 0 tools enabled in Child 1, `@wireOmit`/`@wireDesc`, `@returnShape` string allowance, adapter/deprecated visibility cleanup, ratchet CI lints); reduced aggregate `ws/doc` by 7,879 B. |
+| `261214-chore-mcp-schema-diet-exec-fs-board-tracker` | `.done/` | `521dce3afc299bcf888d2a0b6ad153c99c5c3aa6` | Child 2: audited 34 tools (`exec.*`, `fs.*`, `whiteboard.*`, `tracker.*`, `wiki.*`, `git.search`), 0 opaque Tier 1, reduced owned wire totals, added 7 explicit return shapes (to 99 shapes: 64 Go + 35 explicit), removed all owned ratchet exceptions; max wire 1,439 B ws / 1,443 B wsflow. |
+| `261214-chore-mcp-schema-diet-core-config-workflow` | `.done/` | `d0c04d60dea235cecb5b0ca722096fa77dce610d` | Child 3: audited 32 declarations across `00_common`, `01_core`, `04_config`, `06_documents`, `12_workflow_playbook`; enabled 3 Tier 1 projections (agenda/workflow/branch), removed 11 brief and 6 duplication exceptions, reached 93 shapes and 29 explicit tags with T0 wire parity. |
+| `261214-chore-mcp-schema-diet-git-worktree-notes-mailbox` | `.done/` | `115fc30197ffef98ce461daaefb1b9756d904cb4` | Child 4: audited 25 tools across `05_git_worktree`, `07_notes`, `09_mailbox`; published 16 automatic and 3 explicit Tier 1 projections (including `note.query`, `mailbox.send`, `mailbox.recipients`), removed 12 brief and 3 duplication exceptions, added optional redirect metadata to full send receipt. |
+| `261214-chore-mcp-schema-diet-tickets-review-agents` | `.done/` | `c55dcee3a6fb86889582dfc8b91b7d0f616373d0` | Child 5: audited 26 tools across `11_tickets_review_path`, `16_delegation`, `19_agent`; published 7 Tier 1 projections (5 Go + 2 explicit), removed 8 brief and 5 duplication exceptions, narrowed ticket/review enums under handler/ws-do parity, kept T0 compatibility. |
+| `261214-chore-mcp-schema-diet-studio-daemon-session` | `.done/` | `377e189c19cbe1fd2aa53469e3e35a3d218261a7` | Child 6: audited 27 Tier 2 tools across `03_studio`, `17_daemon`, `10_dashboard`, `13_session`; all met wire limits, largest brief 83 B, largest schema `daemon.highlight` 1,440 B in wsflow, removed all Batch 6 ratchet exceptions, kept dashboard adapters hidden. |
+| `261214-chore-mcp-schema-diet-companion-conv-final-lock` | `.done/` | `cb4103571c7d88039ebc3d590b7cff14f88aabb3` | Child 7: audited 31 Tier 2 tools, removed all production exception lists, locked 30/30 Tier 1 projections (24 auto + 6 explicit, 0 opaque) and 102-shape inventory (65 Go + 37 explicit), tightened final catalog caps to 24,000/32,000/13,800/8,100 B, and live self-verified the daemon catalog. |
 
 ## Cross-Child Decisions
 
@@ -141,3 +144,56 @@ All work addresses four audit layers together:
 - Done: All 7 child tickets covering the structural foundation and all 22 `toolsot/*.d.ts` files (175 tools) are in `.done/`, final strict CI lints (zero ratchet exceptions: `<= 1,450 B` wire cap across all listed surfaces, `<= 80 B` Tier 0/1 & `<= 96 B` Tier 2 `@brief` caps, zero `Brief`–`Description` duplication, 29/29 Tier 1 `CatalogReturn` coverage under the tightened post-diet ceilings derived from `(4211)`'s `28,000 B` / `32,500 B` / `14,000 B` / `8,500 B` working caps, `tsc --noEmit`, golden/baseline parity) pass in the approved Go verification environment, and measured before/after byte counts and signed deltas are recorded across all four `<tool-catalog>` fixtures, `tools/list`, and `ws/doc`.
 - Dropped: Owner cancels the schema diet effort before foundation work lands.
 - Deferred: Deeper runtime/wire protocol changes (e.g., removing T0 deprecated aliases in a future minor release, changing `fs.*` default output mode in `ws/do`) belong to a separate T3 minor-bump track.
+
+
+### Result (8370cf7b2d43) - 2026-12-17
+
+All 7/7 child tickets landed on `origin/develop` and the final catalog/golden locks were verified; Batch 7 was live self-verified. Closed per Owner `(5539)=a`, leaving Minor `B7-F1` deferred.
+
+**Consistent baseline.** All epic-wide "before" numbers use the epic's recorded 2026-12-14 audit baseline (175 tools; wire golden snapshot commit `f8a8213b7c`), with compact unescaped UTF-8 JSON and no separator spaces. The inventory is 176 tools at the final lock (13 direct, 49 core, 114 on demand); the executor was already present at `f8a8213b7c`. Batch 1 recorded `ws/doc` 229,140 B pre-Child-1 while the 2026-12-14 audit recorded 229,127 B (a 13 B measurement drift); this closure and Batch 7 use the epic-recorded 229,127 B baseline consistently.
+
+#### Final `<tool-catalog>` fixtures
+
+| Catalog | Epic baseline | Final | Change | Final cap | Spare |
+|---|---:|---:|---:|---:|---:|
+| Standard lead | 21,399 | 23,392 | +1,993 | 24,000 | 608 |
+| Full lead | 29,483 | 31,310 | +1,827 | 32,000 | 690 |
+| Tier 1 lead | 11,112 | 13,444 | +2,332 | 13,800 | 356 |
+| Tier 1 worker | 6,709 | 7,887 | +1,178 | 8,100 | 213 |
+| Opted-in hosted Tier 1 lead | — | 12,820 | — | 13,800 | 980 |
+
+The Tier 1 lead fixtures remain 556 B and 1,180 B under the Owner's unchanged 14,000 B ceiling. Final caps were tightened from the `(4211)` working caps (28,000/32,500/14,000/8,500 B) to 24,000/32,000/13,800/8,100 B per `(4224)`.
+
+#### Final `tools/list`, `ws/doc`, and index surfaces
+
+| Surface | Epic baseline | Final | Change |
+|---|---:|---:|---:|
+| Tier 0 `tools/list` (13 direct definitions, compact UTF-8) | 11,311 | 11,454 | +143 |
+| Tier 2 index (excluding two leading newlines) | 13,442 | 11,089 | −2,353 |
+| Aggregate `ws/doc` (`formatDocDetail`, 176 tools) | 229,127 | 226,584 | −2,543 |
+| `tools_golden.json` compact UTF-8 (2026-12-14 audit baseline) | 162,674 | 148,409 | −14,265 |
+| `tools_golden.json` compact UTF-8 (`f8a8213b7c` snapshot) | 162,921 | 148,409 | −14,512 |
+| `tools_golden.json` indented (`f8a8213b7c` snapshot) | 227,511 | 212,788 | −14,723 |
+
+The raw Tier 2 index measures 11,091 B (11,089 B excluding the two leading newlines).
+
+#### Final structural lock metrics
+
+- **176 tools** (13 direct, 49 core, 114 on demand), with **0 production exceptions** across the brief, duplication, and wire-size ratchet allowlists (**0 ratchet allowlist entries** total; `ws-toolgen -check` clean, `tsc --noEmit` passes).
+- **30/30 Tier 1 return projections** (24 automatic + 6 explicit, **0 opaque**).
+- **102 detailed return shapes** pinned (65 Go `@returnsGo` + 37 explicit `@returnShape`).
+- Exact/prefix `Brief`–`Description` duplication check clean; `<= 1,450 B` wire cap and `<= 80 B` Tier 0/1, `<= 96 B` Tier 2 `@brief` caps satisfied across the tested surfaces.
+
+#### Batch 7 live self-verification (2026-12-17)
+
+- Daemon commit `06738c296e480e6c1a80983b6c332c07e2854dc6`, version `0.55.12-dev`, live `<tool-catalog hash="31bed9813a1f">`.
+- Checked visible companion/transcript/whiteboard tools and confirmed role-gated tools remain hidden.
+
+#### Deferred follow-up
+
+- Minor `B7-F1`: `agents-plugin-tool/internal/mcp/toolsot/18_conversations.d.ts:224` — `conv.read` `max_bytes` JSDoc omits the `ws/do` call-budget ceiling override. Explicitly deferred per Owner `(5539)=a`.
+
+
+## Resolution (2026-12-17)
+
+All 7/7 child tickets landed on origin/develop with final catalog/golden locks verified and Batch 7 live self-verified; Minor B7-F1 deferred per (5539)=a.

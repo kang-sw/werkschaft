@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"runtime"
 	"sync"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wslock"
 	"github.com/kang-sw/devenv/internal/wslockremote"
@@ -94,7 +95,7 @@ func (r *remoteRun) route() {
 				r.stopOnce.Do(func() { close(r.stop) })
 			case wslockremote.ControlOpen:
 				r.mu.Lock()
-				allowed := req.Channel >= wslockremote.FirstDynamicChannel &&
+				allowed := r.transferCtx.Err() == nil && req.Channel >= wslockremote.FirstDynamicChannel &&
 					(r.phase == "syncing" && (req.Kind == "tar_push" || req.Kind == "rsync" || req.Kind == "rsync_prepare" || req.Kind == "sftp_push") ||
 						r.phase == "fetching" && req.Kind == "tar_pull")
 				if req.Kind == "rsync" && !wslockremote.RemoteHasRsync(runtime.GOOS, wslockremote.LookRsync) {
@@ -122,6 +123,19 @@ func (r *remoteRun) route() {
 				}()
 			case wslockremote.ControlRun, wslockremote.ControlFinish:
 				r.mu.Lock()
+				if req.Type == wslockremote.ControlRun && (r.phase == "syncing" || r.phase == "stopping") {
+					// Cancel can precede Run before the controller observes r.stop.
+					// A late Run must neither admit nor turn a stop into a protocol error.
+					select {
+					case <-r.stop:
+						r.mu.Unlock()
+						continue
+					case <-r.transferCtx.Done():
+						r.mu.Unlock()
+						continue
+					default:
+					}
+				}
 				valid := req.Type == wslockremote.ControlRun && r.phase == "syncing" || req.Type == wslockremote.ControlFinish && (r.phase == "fetching" || r.phase == "held")
 				if valid {
 					r.phase += "-draining"
@@ -237,6 +251,9 @@ func (r *remoteRun) exitControl(code int) wslockremote.Control {
 }
 
 func (r *remoteRun) window(ctx context.Context, phase string, code any, outcome string, done <-chan struct{}) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	r.mu.Lock()
 	r.phase = phase
 	r.transferCtx = ctx
@@ -317,12 +334,17 @@ func (r *remoteRun) hooks() lockControllerHooks {
 			r.priority = lease.Priority
 			r.mu.Unlock()
 		},
-		Waiting: r.waiting,
+		Waiting:       r.waiting,
+		syncTransport: r.start.Transport,
 		BeforeRun: func(ctx context.Context) error {
+			r.c.BindSyncGuard(ctx)
 			if r.preSyncCheck != nil {
 				if err := r.preSyncCheck(); err != nil {
 					return err
 				}
+			}
+			if err := ctx.Err(); err != nil {
+				return err
 			}
 			if r.claimWorkspace != nil {
 				if err := r.claimWorkspace(); err != nil {
@@ -336,6 +358,9 @@ func (r *remoteRun) hooks() lockControllerHooks {
 				if err := r.prepare(); err != nil {
 					return remoteWorkerError{"payload", err}
 				}
+			}
+			if err := ctx.Err(); err != nil {
+				return err
 			}
 			if r.beforeGate != nil {
 				r.beforeGate()
@@ -351,21 +376,22 @@ func (r *remoteRun) hooks() lockControllerHooks {
 	}
 }
 
-func (r *remoteRun) waiting(ctx context.Context, l *wslock.Lock) func() {
+const remoteWaitingDrainTimeout = 3 * time.Second
+
+func (r *remoteRun) waiting(parent context.Context, l *wslock.Lock, clock wslockremote.Clock) func() error {
 	// The existing lock open has created the root. Resolve identity once, before
 	// publication; state and queue wake paths subsequently use only memory.
 	queueID := wslock.QueueID(r.lockRoot)
 	r.mu.Lock()
 	r.queueID = queueID
 	r.mu.Unlock()
-	done, stop := make(chan struct{}), make(chan struct{})
+	ctx, stop := context.WithCancel(parent)
+	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		var last []byte
 		for {
 			select {
-			case <-stop:
-				return
 			case <-ctx.Done():
 				return
 			case <-r.events:
@@ -409,7 +435,33 @@ func (r *remoteRun) waiting(ctx context.Context, l *wslock.Lock) func() {
 			}
 		}
 	}()
-	return func() { close(stop); <-done }
+	return func() error {
+		// Queue time is unlimited. Only a writer still draining after Acquire
+		// returns can exhaust this budget, even if inbound pings continue.
+		stop()
+		timer := wslockremote.NewTimer(clock, remoteWaitingDrainTimeout)
+		defer timer.Stop()
+		select {
+		case <-done:
+			return nil
+		case <-timer.C():
+		}
+		// Closing the mux can itself cancel the parent. Preserve a caller
+		// stop that won first, including one still pending in the router.
+		var err error
+		select {
+		case <-done:
+			return nil
+		case <-parent.Done():
+		case <-r.stop:
+			r.cancel()
+		default:
+			err = fmt.Errorf("draining queued snapshot: %w", context.DeadlineExceeded)
+		}
+		_ = r.c.Close()
+		<-done
+		return err
+	}
 }
 
 func (r *remoteRun) close() {

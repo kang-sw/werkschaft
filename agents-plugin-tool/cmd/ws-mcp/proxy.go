@@ -725,6 +725,7 @@ func (h *proxyHost) mcpOptions(hello wsdashboard.ProxyHello) mcp.ServerOptions {
 	opts.UserAlerts = h
 	opts.UserCommandsDiscovery = h.userCommandsFor(hello.Conversation)
 	opts.Conversation = hello.Conversation
+	opts.RouterExplore = hello.RouterExplore
 	opts.ExecCutover = hello.ExecCutover
 	opts.NativeReadsRemoved = hello.NativeReadsRemoved
 	opts.DashboardControlAccess = hello.DashboardControlAccess

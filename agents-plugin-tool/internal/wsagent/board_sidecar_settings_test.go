@@ -21,6 +21,7 @@ func TestBoardSidecarHTTP(t *testing.T) {
 	h := permissionHarness(t)
 	h.opts.ReserveWhiteboardSidecarChange = allowBoardModeChange
 	h.start()
+	wstestutil.WaitSignal(t, "initial holder scan", h.runner.rejoined)
 	post := func(path string, args map[string]any, status int) reply {
 		t.Helper()
 		res := h.route(localBrowser, http.MethodPost, "/agents"+path, args)
@@ -67,6 +68,7 @@ func TestBoardSidecarHTTP(t *testing.T) {
 		check(post(settings, map[string]any{"whiteboard_sidecar": true}, 200), true)
 		check(post(settings, map[string]any{"model": "sonnet"}, 200), true)
 		h.restart()
+		wstestutil.WaitSignal(t, "holder scan after restart", h.runner.rejoined)
 		check(h.route(localBrowser, http.MethodGet, "/agents/"+legacy.ID, nil), true)
 		check(post(settings, map[string]any{"whiteboard_sidecar": false}, 200), false)
 		check(h.route(localBrowser, http.MethodGet, "/agents/"+enabled.ID, nil), true)

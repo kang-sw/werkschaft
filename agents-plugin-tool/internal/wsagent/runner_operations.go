@@ -752,6 +752,10 @@ func (r *Runner) CloseConversation(id string) (State, error) {
 // closeConversation returns the deepest-first order on success, or a nil
 // order if the cascade fails.
 func (r *Runner) closeConversation(id string) (State, []string, error) {
+	if c := r.resident(id); c != nil && c.silent != nil {
+		st, err := c.closeRouterWhen(nil)
+		return st, []string{id}, err
+	}
 	// Refuse before closing a mini or waiting for the Move's resume lock.
 	if err := r.migrationAdmissionError(id); err != nil {
 		return State{}, nil, err
@@ -1045,6 +1049,9 @@ func (r *Runner) closeOne(id string) (State, error) {
 }
 
 func (r *Runner) closeOneWhen(id string, permitted func(*conv) bool) (State, error) {
+	if c := r.resident(id); c != nil && c.silent != nil {
+		return c.closeRouterWhen(permitted)
+	}
 	var closedConv *conv
 	var closedRec Record
 	var commands []wslive.SlashCommand
@@ -1244,6 +1251,8 @@ func (r *Runner) openAdmitted(id string) (*conv, error) {
 	// Recheck after resolving the owner, including callers that bypass
 	// archive promotion and arrivals during publication.
 	switch {
+	case open && c.silent != nil:
+		return nil, errClosed
 	case open:
 		if err := r.migrationAdmissionError(id); err != nil {
 			return nil, err
@@ -1264,6 +1273,10 @@ func (r *Runner) act(id string, fn func(c *conv) error) (State, error) {
 	if !c.do(func() {
 		if c.closed {
 			err = endedError(c.record())
+			return
+		}
+		if c.boardRoute.Load() != nil {
+			err = ErrConversationBusy
 			return
 		}
 		err = fn(c)

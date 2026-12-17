@@ -15,7 +15,7 @@ import (
 const PlaybookBoardSidecarMarker = "<!-- ws:playbook board-sidecar=true -->"
 
 // BoardSidecarWSTools is the executor’s complete ws tool surface.
-var BoardSidecarWSTools = []string{"whiteboard.update", "whiteboard.query", "whiteboard.explore", "playbook.read"}
+var BoardSidecarWSTools = []string{"whiteboard.update", "whiteboard.query", "whiteboard.explore", "playbook.read", "transcript.search", "transcript.read"}
 
 // boardSidecarDispatchNotice is the inert inbox entry for an owned dispatch.
 // The literal prompt stays in persistentTurn until this entry's owned ID is

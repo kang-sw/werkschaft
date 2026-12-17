@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 	"unsafe"
 
 	"github.com/google/uuid"
@@ -127,7 +126,7 @@ func TestWindowsAnchorHelperProcess(t *testing.T) {
 		if err != nil {
 			os.Exit(3)
 		}
-		if err := anchor.Admit(StartGatePayload{}); err != nil {
+		if err := anchor.Admit(context.Background(), StartGatePayload{}); err != nil {
 			_ = anchor.Close()
 			os.Exit(4)
 		}
@@ -308,7 +307,7 @@ func TestWindowsAnchorAdmitEnvAndExitCode(t *testing.T) {
 		t.Fatalf("peer expected Alive before Admit, got %v", peer.Probe())
 	}
 
-	if err := anchor.Admit(StartGatePayload{
+	if err := anchor.Admit(context.Background(), StartGatePayload{
 		Env: map[string]string{"WSLOCK_ANCHOR_ENV_PROBE": "admitted-ok"},
 	}); err != nil {
 		t.Fatalf("Admit: %v", err)
@@ -379,7 +378,7 @@ func TestWindowsAnchorPayloadContainmentAndFence(t *testing.T) {
 	}
 	defer anchor.Close()
 
-	if err := anchor.Admit(StartGatePayload{}); err != nil {
+	if err := anchor.Admit(context.Background(), StartGatePayload{}); err != nil {
 		t.Fatalf("Admit: %v", err)
 	}
 
@@ -421,7 +420,7 @@ func TestWindowsAnchorPayloadContainmentAndFence(t *testing.T) {
 		waitErr = anchor.Wait()
 	}()
 
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 10*time.Second))
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	if err := peer.Fence(ctx); err != nil {
 		t.Fatalf("peer.Fence: %v", err)
@@ -464,7 +463,7 @@ func TestWindowsAnchorAbort125(t *testing.T) {
 	if err := anchor.Abort(); err != nil {
 		t.Fatalf("second Abort: %v", err)
 	}
-	if err := anchor.Admit(StartGatePayload{}); err == nil {
+	if err := anchor.Admit(context.Background(), StartGatePayload{}); err == nil {
 		t.Fatal("expected Admit after Abort to fail")
 	}
 
@@ -512,7 +511,7 @@ func TestWindowsAnchorQueuedOpenDomainFence(t *testing.T) {
 		t.Fatalf("expected non-empty queued domain, empty=%v err=%v", empty, err)
 	}
 
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 10*time.Second))
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	if err := peer.Fence(ctx); err != nil {
 		t.Fatalf("queued peer.Fence: %v", err)
@@ -554,7 +553,7 @@ func TestWindowsAnchorLookupFailure127(t *testing.T) {
 	}
 	defer anchor.Close()
 
-	admitErr := anchor.Admit(StartGatePayload{})
+	admitErr := anchor.Admit(context.Background(), StartGatePayload{})
 	if !errors.Is(admitErr, exec.ErrNotFound) || admitErr.Error() != wantLookErr.Error() {
 		t.Fatalf("Admit lookup err = %v, want %v", admitErr, wantLookErr)
 	}
@@ -596,7 +595,7 @@ func TestWindowsAnchorSubJobKillOnClose(t *testing.T) {
 		t.Fatalf("StartAnchor: %v (notice=%q)", err, notice)
 	}
 
-	if err := anchor.Admit(StartGatePayload{}); err != nil {
+	if err := anchor.Admit(context.Background(), StartGatePayload{}); err != nil {
 		_ = anchor.Close()
 		t.Fatalf("Admit: %v", err)
 	}
@@ -649,7 +648,7 @@ func TestWindowsAnchorNilStdio(t *testing.T) {
 	}
 	defer anchor.Close()
 
-	if err := anchor.Admit(StartGatePayload{}); err != nil {
+	if err := anchor.Admit(context.Background(), StartGatePayload{}); err != nil {
 		t.Fatalf("Admit: %v", err)
 	}
 	if err := anchor.Wait(); err != nil {
@@ -684,7 +683,7 @@ func TestWindowsAnchorNestedDescendantIOCPAndAccounting(t *testing.T) {
 	}
 	defer anchor.Close()
 
-	if err := anchor.Admit(StartGatePayload{}); err != nil {
+	if err := anchor.Admit(context.Background(), StartGatePayload{}); err != nil {
 		t.Fatalf("Admit: %v", err)
 	}
 	if err := anchor.Wait(); err != nil {
@@ -736,7 +735,7 @@ func TestWindowsAnchorNestedDescendantIOCPAndAccounting(t *testing.T) {
 		t.Fatalf("expected non-empty job with surviving descendant, empty=%v err=%v", empty, err)
 	}
 
-	ctx, cancel := context.WithDeadline(context.Background(), wstestutil.Deadline(t, 10*time.Second))
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	if err := peer.Fence(ctx); err != nil {
 		t.Fatalf("peer.Fence: %v", err)
@@ -939,7 +938,7 @@ func TestWindowsAnchorInvalidExecutable126(t *testing.T) {
 	}
 	defer anchor.Close()
 	var start *PayloadStartError
-	if err := anchor.Admit(StartGatePayload{}); !errors.As(err, &start) {
+	if err := anchor.Admit(context.Background(), StartGatePayload{}); !errors.As(err, &start) {
 		t.Fatalf("Admit=%v", err)
 	}
 	if code, ok := AnchorExitCode(anchor.Wait()); !ok || code != 126 {
@@ -986,7 +985,7 @@ func TestWindowsAnchorPayloadPIDLifecycle(t *testing.T) {
 			t.Fatalf("Identity().PID = %d, want > 0", stubPID)
 		}
 
-		if err := anchor.Admit(StartGatePayload{}); err != nil {
+		if err := anchor.Admit(context.Background(), StartGatePayload{}); err != nil {
 			t.Fatalf("Admit: %v", err)
 		}
 		admittedPID := anchor.PayloadPID()
@@ -1041,7 +1040,7 @@ func TestWindowsAnchorPayloadPIDLifecycle(t *testing.T) {
 		if got := anchor.PayloadPID(); got != 0 {
 			t.Fatalf("post-abort PayloadPID = %d, want 0", got)
 		}
-		if err := anchor.Admit(StartGatePayload{}); err == nil {
+		if err := anchor.Admit(context.Background(), StartGatePayload{}); err == nil {
 			t.Fatal("Admit after Abort succeeded, want error")
 		}
 		if got := anchor.PayloadPID(); got != 0 {
@@ -1061,7 +1060,7 @@ func TestWindowsAnchorPayloadPIDLifecycle(t *testing.T) {
 		}
 		defer anchor.Close()
 
-		if err := anchor.Admit(StartGatePayload{}); !errors.Is(err, exec.ErrNotFound) {
+		if err := anchor.Admit(context.Background(), StartGatePayload{}); !errors.Is(err, exec.ErrNotFound) {
 			t.Fatalf("Admit = %v, want exec.ErrNotFound", err)
 		}
 		if code, ok := AnchorExitCode(anchor.Wait()); !ok || code != 127 {
@@ -1089,7 +1088,7 @@ func TestWindowsAnchorPayloadPIDLifecycle(t *testing.T) {
 		defer anchor.Close()
 
 		var startErr *PayloadStartError
-		if err := anchor.Admit(StartGatePayload{}); !errors.As(err, &startErr) {
+		if err := anchor.Admit(context.Background(), StartGatePayload{}); !errors.As(err, &startErr) {
 			t.Fatalf("Admit = %v, want *PayloadStartError", err)
 		}
 		if code, ok := AnchorExitCode(anchor.Wait()); !ok || code != 126 {
@@ -1114,7 +1113,7 @@ func TestWindowsAnchorPayloadPIDLifecycle(t *testing.T) {
 		}
 		defer anchor.Close()
 
-		if err := anchor.Admit(StartGatePayload{Env: map[string]string{"BAD=KEY": "x"}}); err == nil {
+		if err := anchor.Admit(context.Background(), StartGatePayload{Env: map[string]string{"BAD=KEY": "x"}}); err == nil {
 			t.Fatal("Admit accepted invalid env key")
 		}
 		if got := anchor.PayloadPID(); got != 0 {

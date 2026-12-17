@@ -44,6 +44,13 @@ func (c *conv) refreshHeld() {
 			if err != nil {
 				continue
 			}
+			// A crash may have published a forward before signaling the
+			// processless Lead. Reuse the initial held read, preserving
+			// lazy startup for unrelated user messages.
+			if len(entry.Parts) > 0 && c.rec.topLevelInteractiveLead() && !c.r.startupReady() &&
+				strings.HasPrefix(entry.Parts[len(entry.Parts)-1], "[sidecar-pre "+(wsinbox.Record{Name: name}).ID()+" ") {
+				c.routerRecovery = true
+			}
 			_, exec := entry.ExecNotice()
 			kind = heldKind{message: !entry.Interrupt, exec: exec, genuineSteer: entry.Steer && entry.Command == nil && entry.EventID == "" && entry.Cron == nil && !entry.SystemNotice}
 		}
@@ -209,7 +216,9 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 		st.Capabilities = &caps
 	}
 	if !c.rec.Lead {
-		st.CapabilityGrants = c.r.grantViews(c.rec, c.dir)
+		if c.silent == nil {
+			st.CapabilityGrants = c.r.grantViews(c.rec, c.dir)
+		}
 		st.PermissionLevel = c.workerPermissionLevel
 		st.PermissionSource = c.workerPermissionSource
 		if st.PermissionLevel != "" {
@@ -264,7 +273,7 @@ func (c *conv) update(fn func(rec *Record)) error {
 // writeRecord persists rec via the test hook (when set) and runner store.
 // Caller holds wmu.
 func (c *conv) writeRecord(rec Record) error {
-	if rec.cloneStaged {
+	if rec.cloneStaged || c.silent != nil {
 		return nil
 	}
 	if rec.Lead && rec.PendingCompaction != nil && rec.PendingCompaction.Stage == compactStageQueued &&
@@ -330,7 +339,7 @@ func (c *conv) setStatus(fn func()) {
 // is.
 func (c *conv) writeRegistration() bool {
 	rec := c.record()
-	if rec.cloneStaged {
+	if rec.cloneStaged || c.silent != nil {
 		return false
 	}
 	var previousRow *wsdashboard.Registration

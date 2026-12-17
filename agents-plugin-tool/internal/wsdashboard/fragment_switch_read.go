@@ -15,10 +15,16 @@ func (d *Daemon) sessionSwitchReadSource(captured *wsdevassets.Snapshot, assets 
 }
 
 func (d *Daemon) sessionSwitchReadSourceContext(ctx context.Context, captured *wsdevassets.Snapshot, assets *dashboardAssets, replyID, lang, theme string, timing *ServerTiming, archiveCopy ...bool) pageSource {
-	pages := d.pagesIn(lang)
-	if len(archiveCopy) > 0 {
-		pages.archiveCopy = archiveCopy[0]
+	pages := d.fragmentReader(replyID, lang, len(archiveCopy) > 0 && archiveCopy[0])
+	src := d.switchReadSourceForReader(ctx, captured, assets, replyID, theme, timing, pages)
+	if pages.coldID == "" {
+		src.fragment = pages.index
 	}
+	return src
+}
+
+func (d *Daemon) switchReadSourceForReader(ctx context.Context, captured *wsdevassets.Snapshot, assets *dashboardAssets, replyID, theme string, timing *ServerTiming, pages pageReader) pageSource {
+	lang := pages.lang
 	pages.freshSnapshots = true
 	pages.boardJSON = false
 	pages.timing = timing
@@ -31,6 +37,7 @@ func (d *Daemon) sessionSwitchReadSourceContext(ctx context.Context, captured *w
 			if snap == nil {
 				snap = wsdevassets.Current()
 			}
+			pages := pages.forFragmentRead(replyID)
 			view, inputs, reads, ok, err := pages.readSessionWithContext(ctx, replyID, nil, true, true)
 			if err != nil || !ok {
 				return pageRender{deps: []string{replyID}, err: err}

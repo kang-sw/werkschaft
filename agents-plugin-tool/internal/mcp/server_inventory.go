@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -351,6 +352,9 @@ func (s *Server) filteredTools() []map[string]any {
 }
 
 func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []map[string]any {
+	if s.routerExplore && !s.routerExploreActive() {
+		return []map[string]any{}
+	}
 	s.webResearchToolsForRole(markerEntry)
 	namespace := s.runtimeNamespace()
 	descriptor := s.connectionDescriptor()
@@ -430,8 +434,18 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 		}
 		if s.toolAllowed(name) {
 			definition := publicToolDefinition(tool, descriptor.aliases.advertised(name), namespace)
+			if s.routerExplore {
+				// Dispatch supplies the private connection key after authentication.
+				// Only change the deep copy advertised to this worker.
+				schema, _ := definition["inputSchema"].(map[string]any)
+				props, _ := schema["properties"].(map[string]any)
+				delete(props, "session_key")
+				if required, ok := schema["required"].([]string); ok {
+					schema["required"] = slices.DeleteFunc(required, func(k string) bool { return k == "session_key" })
+				}
+			}
 			if access.Sidecar {
-				// Only the executor's private wire copy changes. Its four-tool
+				// Only the executor's private wire copy changes. Its restricted
 				// profile includes playbook.read but cannot call doc.
 				switch name {
 				case "whiteboard.update":
@@ -512,6 +526,16 @@ func (s *Server) codeModeDiscoveryTools(key string, entry sessionEntry, found bo
 // call discovery. A successful sub-lead board access also supplies the board
 // rewrite execution needs; discovery never runs a handler or writes a board.
 func (s *Server) sessionToolAccess(name, key string, entry sessionEntry) (*subleadBoard, string) {
+	if s.routerExplore && s.routerBoard != nil {
+		board, ok := s.boardSidecarFor(key, entry)
+		if !ok || !s.routerTool(name) {
+			return nil, "private whiteboard executor unavailable"
+		}
+		if isWhiteboardTool(name) {
+			return board, ""
+		}
+		return nil, ""
+	}
 	if name == whiteboardExecuteTool && !s.boardExecuteAllowed(key, entry) {
 		return nil, "whiteboard.execute requires an opted-in hosted lead"
 	}
@@ -645,6 +669,9 @@ func publicToolDefinition(tool map[string]any, advertisedName, namespace string)
 }
 
 func (s *Server) toolAllowed(name string) bool {
+	if s.routerExplore && !s.routerTool(name) {
+		return false
+	}
 	// Only a descriptor opting into fallback exposes the envelope. The
 	// inner tool is still checked separately, including its allowlist.
 	if name == "call" {

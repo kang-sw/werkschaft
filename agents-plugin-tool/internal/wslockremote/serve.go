@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsexec"
 )
@@ -22,7 +23,8 @@ type Workspace struct {
 // ServeOpen handles legacy mux transfers and out-of-band sync metadata. The caller must
 // dispatch it off the control router, after acquiring workspace ownership.
 // This handler owns opened, reset, and the successful response half-close.
-// Cancellation resets this channel, never the shared connection.
+// Cancellation resets this channel. A sync guard can also break a frozen
+// transport if the reset itself cannot drain.
 func (w Workspace) ServeOpen(ctx context.Context, ch *Channel, req Control) (err error) {
 	defer func() {
 		if err != nil {
@@ -31,7 +33,14 @@ func (w Workspace) ServeOpen(ctx context.Context, ch *Channel, req Control) (err
 			err = ch.CloseWrite()
 		}
 	}()
-	defer abortOnCancel(ctx, ch)()
+	if req.Kind == "tar_pull" {
+		defer abortOnCancel(ctx, ch)()
+	} else {
+		defer ch.abortSync(ctx)()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
 	if req.Type != ControlOpen || req.Channel != ch.id {
 		return fmt.Errorf("invalid open envelope")
 	}
@@ -100,6 +109,7 @@ func (w Workspace) ServeOpen(ctx context.Context, ch *Channel, req Control) (err
 	default:
 		return fmt.Errorf("unsupported transfer kind %q", req.Kind)
 	}
+	guardFrom(ctx).open(req.Kind)
 	var target string
 	if req.Kind == "tar_pull" {
 		target, _, err = safeInfo(root, rel)
@@ -163,6 +173,7 @@ func (w Workspace) ServeOpen(ctx context.Context, ch *Channel, req Control) (err
 	}
 	switch req.Kind {
 	case "rsync":
+		defer ch.trackSync(ctx)()
 		return serveRsync(ctx, ch, root, rel, server, workerExcludes)
 	case "tar_push":
 		return serveTarPush(ctx, ch, target, workerExcludes, rel, policy)
@@ -190,6 +201,7 @@ func serveRsync(ctx context.Context, ch *Channel, root, rel string, args RsyncSe
 	argv = append(argv, ".", "./"+rel+"/")
 	cmd := wsexec.HideWindow(exec.CommandContext(ctx, LookRsync(), argv...))
 	cmd.Dir = root
+	cmd.WaitDelay = time.Second
 	var stderr diagnosticBuffer
 	cmd.Stdout = ch
 	cmd.Stderr = &stderr

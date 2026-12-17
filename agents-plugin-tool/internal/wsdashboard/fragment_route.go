@@ -135,11 +135,19 @@ func (d *Daemon) serveTreeFragment(w http.ResponseWriter, r *http.Request, reply
 	lang, _ := requestLang(r)
 	theme := requestTheme(r)
 	timing.End("theme", started, "")
-	src := d.sessionPageSourceWithFor(snap, replyID, lang, theme, false, timing)
+	pages := d.fragmentReader(replyID, lang, r.URL.Query().Get("copy") == "archive")
+	pages.timing = timing
+	src := d.sessionPageSourceForReader(snap, nil, replyID, theme, pages)
 	src.requestCtx = r.Context()
-	page := d.cache.acquire(src.key, timing)
-	pr, _ := d.cache.get(page, src, false)
-	d.cache.release(src.key, page)
+	var pr pageRender
+	if pages.coldID != "" {
+		pr = src.renderUncached()
+	} else {
+		src.fragment = pages.index
+		page := d.cache.acquire(src.key, timing)
+		pr, _ = d.cache.get(page, src, false)
+		d.cache.release(src.key, page)
+	}
 	if fragmentCancelled(w, r) {
 		return
 	}
@@ -189,7 +197,9 @@ func (d *Daemon) framedPageFor(snap *wsdevassets.Snapshot, r *http.Request, repl
 	cold = cold.coldReader(replyID)
 	uncached := cold.coldID == replyID
 	if uncached {
-		src = d.sessionSwitchReadSourceContext(r.Context(), snap, a, replyID, lang, theme, timing, cold.archiveCopy)
+		pages := d.pagesIn(lang)
+		pages.archiveCopy = cold.archiveCopy
+		src = d.switchReadSourceForReader(r.Context(), snap, a, replyID, theme, timing, pages)
 	}
 	var held *sharedPage
 	if !uncached {
@@ -249,29 +259,24 @@ func (d *Daemon) switchPageFor(snap *wsdevassets.Snapshot, r *http.Request, repl
 	if err := ctx.Err(); err != nil {
 		return sessionPageData{}, pageRender{err: err}, http.StatusServiceUnavailable
 	}
-	cold := d.pagesIn(lang)
-	cold.archiveCopy = r.URL.Query().Get("copy") == "archive"
-	cold = cold.coldReader(replyID)
-	uncached := cold.coldID == replyID
-	if err := ctx.Err(); err != nil {
-		return sessionPageData{}, pageRender{err: err}, http.StatusServiceUnavailable
-	}
-	src := d.sessionSwitchReadSourceContext(ctx, snap, a, replyID, lang, theme, timing, uncached && cold.archiveCopy)
+	src := d.sessionSwitchReadSourceContext(ctx, snap, a, replyID, lang, theme, timing, r.URL.Query().Get("copy") == "archive")
 	var held *sharedPage
 	var pr pageRender
-	if uncached {
-		started := timing.Start()
-		pr = src.render(nil)
-		timing.End("render", started, "fresh")
+	if src.fragment == nil {
+		pr = src.renderUncached()
 	} else {
 		held = d.cache.acquire(src.key, timing)
 		pr = d.cache.renderSwitch(held, src, !snap.Active())
+		if pr.row.entry == nil {
+			d.cache.release(src.key, held)
+			held = nil
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		pr = pageRender{err: err}
 	}
 	if pr.err != nil || !pr.ok || pr.view == nil {
-		if !uncached {
+		if held != nil {
 			d.cache.release(src.key, held)
 		}
 		if pr.err != nil {
@@ -280,7 +285,7 @@ func (d *Daemon) switchPageFor(snap *wsdevassets.Snapshot, r *http.Request, repl
 		return sessionPageData{}, pr, http.StatusNotFound
 	}
 	metaStart := timing.Start()
-	if !uncached {
+	if held != nil {
 		d.cache.holdFor(src.key, held, pageHandoffHold)
 	}
 	view := *pr.view

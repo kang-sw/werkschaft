@@ -242,10 +242,20 @@ func (x *Index) hydratePending(id string) error {
 }
 
 func (x *Index) hydratePendingWithSweep(id string, sweep *RefreshSweep) error {
-	x.mu.Lock()
-	pending := x.sessions[id] != nil && x.sessions[id].pendingHydration
-	x.mu.Unlock()
-	if !pending {
+	return x.withPendingLane(id, func() error {
+		if x.hydrationPending(id) {
+			x.readLaneLocked(id, true, AllLiveStores, sweep)
+		}
+		if x.hydrationPending(id) {
+			return fmt.Errorf("session %s hydration pending retry", id)
+		}
+		return x.readError(id)
+	})
+}
+
+// The callback must recheck pending state after joining any earlier read.
+func (x *Index) withPendingLane(id string, read func() error) error {
+	if !x.hydrationPending(id) {
 		return nil
 	}
 	x.lanesMu.Lock()
@@ -254,16 +264,7 @@ func (x *Index) hydratePendingWithSweep(id string, sweep *RefreshSweep) error {
 	defer func() { x.lanesMu.Lock(); x.unhold(id, l); x.lanesMu.Unlock() }()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	x.mu.Lock()
-	pending = x.sessions[id] != nil && x.sessions[id].pendingHydration
-	x.mu.Unlock()
-	if pending {
-		x.readLaneLocked(id, true, AllLiveStores, sweep)
-	}
-	if x.hydrationPending(id) {
-		return fmt.Errorf("session %s hydration pending retry", id)
-	}
-	return x.readError(id)
+	return read()
 }
 
 func (x *Index) hydrationPending(id string) bool {

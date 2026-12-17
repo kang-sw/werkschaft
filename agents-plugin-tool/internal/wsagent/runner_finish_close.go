@@ -62,7 +62,7 @@ func (c *conv) notifyAbnormalExit(reason string) {
 // TurnOpen, returning a send closure that marks close notification under c.mu
 // and delivers the notice once the close succeeds.
 func (c *conv) prepareAbnormalExit(reason string) func() {
-	if c == nil || c.r == nil {
+	if c == nil || c.r == nil || c.silent != nil {
 		return nil
 	}
 	c.mu.Lock()
