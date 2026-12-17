@@ -1,12 +1,40 @@
 package wslockview
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"sort"
 
 	"github.com/google/uuid"
 	"github.com/kang-sw/devenv/internal/wslock"
 )
+
+// remoteSnapshotKey scopes one reporter's lane bytes to its current profile and
+// queue identity. The queue identity combines the profile's verified queue and
+// the queue reported by the worker.
+type remoteSnapshotKey struct {
+	reporter string
+	profile  string
+	queue    string
+	lane     string
+}
+
+// remoteSnapshotEvidence retains only a digest and the wake sequence at which
+// a reporter's lane bytes first appeared, never a duplicate snapshot.
+type remoteSnapshotEvidence struct {
+	digest [sha256.Size]byte
+	seq    uint64
+}
+
+func remoteSnapshotEvidenceKey(profile, profileQueue, reporter, reporterQueue, lane string) remoteSnapshotKey {
+	return remoteSnapshotKey{reporter: reporter, profile: profile, queue: profileQueue + "\x00" + reporterQueue, lane: lane}
+}
+
+// slotEvidence reports a positive slot, a nonempty slot list or a tier. A slot
+// zero alone stays distinct from a list containing zero.
+func slotEvidence(slot int, slots []int, tier string) bool {
+	return slot > 0 || len(slots) > 0 || tier != ""
+}
 
 // RemoteAttempt is a hosted or externally observed attempt on a target host.
 // Before its first wake a hosted attempt is queued at position zero.
@@ -181,7 +209,7 @@ func (p *Projector) remoteState() []RemoteProfile {
 			if a.State == "queued" {
 				if state := w.admittedOrTerminal(); state != "" {
 					a.State, a.Position, a.observedWaiting = state, 0, false
-				} else if a.Slot > 0 || len(a.Slots) > 0 || a.Tier != "" {
+				} else if slotEvidence(a.Slot, a.Slots, a.Tier) {
 					// Older relays may only carry the lease in the worker JSON.
 					a.State, a.Position, a.observedWaiting = "running", 0, false
 				}
@@ -201,6 +229,8 @@ func (p *Projector) remoteState() []RemoteProfile {
 	sort.Strings(profiles)
 	var result []RemoteProfile
 	var snapshotSeq map[externalLane]uint64
+	nextSnapshots := map[remoteSnapshotKey]remoteSnapshotEvidence{}
+	laneSeq := map[externalLane]uint64{}
 	for _, profile := range profiles {
 		g := groups[profile]
 		g.QueueVerifiedLive = g.QueueID != "" && p.remoteIdentityLive[profile]
@@ -212,6 +242,7 @@ func (p *Projector) remoteState() []RemoteProfile {
 			var details struct {
 				Tier         string                     `json:"tier,omitempty"`
 				BaseCapacity int                        `json:"base_capacity,omitempty"`
+				QueueID      string                     `json:"queue_id,omitempty"`
 				Lanes        map[string]json.RawMessage `json:"lanes"`
 			}
 			w := p.wakes[a.Domain]
@@ -219,8 +250,19 @@ func (p *Projector) remoteState() []RemoteProfile {
 				continue
 			}
 			for lane, raw := range details.Lanes {
-				if wslock.ValidateLane(lane) == nil && p.wakeSeq[a.Domain] > latest[lane] {
-					latest[lane] = p.wakeSeq[a.Domain]
+				if wslock.ValidateLane(lane) != nil {
+					continue
+				}
+				key := remoteSnapshotEvidenceKey(profile, p.remoteQueueIDs[profile], a.Domain, details.QueueID, lane)
+				evidence, ok := p.remoteSnapshots[key]
+				if digest := sha256.Sum256(raw); !ok || evidence.digest != digest {
+					// Changed lane bytes take the reporter's current wake
+					// sequence; retained identical bytes keep their older age.
+					evidence = remoteSnapshotEvidence{digest: digest, seq: p.wakeSeq[a.Domain]}
+				}
+				nextSnapshots[key] = evidence
+				if evidence.seq > latest[lane] {
+					latest[lane] = evidence.seq
 					// The newest lane snapshot and its event share configuration.
 					if lane == a.Lane && a.BaseCapacity > 0 {
 						var fields map[string]json.RawMessage
@@ -292,7 +334,7 @@ func (p *Projector) remoteState() []RemoteProfile {
 							a.Tier = raw.Tier
 						}
 						if a.State == "queued" {
-							if raw.Phase == "held" || raw.Slot > 0 || len(raw.Slots) != 0 || raw.Tier != "" {
+							if raw.Phase == "held" || slotEvidence(raw.Slot, raw.Slots, raw.Tier) {
 								a.State, a.Position, a.observedWaiting = "running", 0, false
 							} else if raw.Phase == "waiting" && current && latest[lane] >= p.wakeSeq[a.Domain] {
 								a.Position, a.observedWaiting = raw.Position, true
@@ -338,9 +380,14 @@ func (p *Projector) remoteState() []RemoteProfile {
 				}
 			}
 		}
+		for lane, seq := range latest {
+			laneSeq[externalLane{profile, lane}] = seq
+		}
 		result = append(result, *g)
 	}
 	p.queueSnapshotSeq = snapshotSeq
+	p.remoteSnapshots = nextSnapshots
+	p.remoteLaneSeq = laneSeq
 	return result
 }
 

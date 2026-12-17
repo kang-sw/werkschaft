@@ -92,7 +92,9 @@ type Projector struct {
 	declaredLanes       map[string]map[string]wslock.DeclaredLane
 	configuredProfiles  map[string]bool
 	externalRemoteSeq   map[externalLane]uint64
+	remoteLaneSeq       map[externalLane]uint64
 	queueSnapshotSeq    map[externalLane]uint64
+	remoteSnapshots     map[remoteSnapshotKey]remoteSnapshotEvidence
 	externalGone        []ExternalGone
 	remoteCleanup       map[string]WakeMeta
 	durableCleanup      map[string]execjob.HostedJobRow
@@ -208,6 +210,7 @@ func (p *Projector) Untrack(domain string) {
 		delete(p.own, domain)
 		delete(p.wakes, domain)
 		delete(p.wakeSeq, domain)
+		p.dropRemoteSnapshots(domain)
 		p.lastErr = p.refresh()
 		return
 	}
@@ -227,6 +230,7 @@ func (p *Projector) Untrack(domain string) {
 	delete(p.own, domain)
 	delete(p.wakes, domain)
 	delete(p.wakeSeq, domain)
+	p.dropRemoteSnapshots(domain)
 	p.lastErr = errors.Join(err, p.refresh())
 }
 
@@ -288,6 +292,16 @@ func (p *Projector) Wake(meta WakeMeta) error {
 	p.wakes[meta.Domain] = meta
 	p.lastErr = p.refresh()
 	return p.lastErr
+}
+
+// dropRemoteSnapshots removes retained lane evidence when a reporter wake is
+// forgotten. The map is bounded by currently observed reporters and lanes.
+func (p *Projector) dropRemoteSnapshots(reporter string) {
+	for key := range p.remoteSnapshots {
+		if key.reporter == reporter {
+			delete(p.remoteSnapshots, key)
+		}
+	}
 }
 
 // Refresh explicitly snapshots lanes and advances the revision only when the view changes.
@@ -566,6 +580,7 @@ func (p *Projector) refresh() error {
 			p.rememberHUDMeta(domain)
 			delete(p.wakes, domain)
 			delete(p.wakeSeq, domain)
+			p.dropRemoteSnapshots(domain)
 		}
 	}
 	if next.QueueID != p.state.QueueID || !reflect.DeepEqual(next.Lanes, p.state.Lanes) || !reflect.DeepEqual(next.Remote, p.state.Remote) {

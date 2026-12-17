@@ -47,7 +47,7 @@ func (w WakeMeta) admittedOrTerminal() string {
 	case "acquired", "held":
 		return "running"
 	}
-	if w.StartedAt > 0 || w.Slot > 0 || len(w.Slots) > 0 || w.Tier != "" {
+	if w.StartedAt > 0 || slotEvidence(w.Slot, w.Slots, w.Tier) {
 		return "running"
 	}
 	return ""
