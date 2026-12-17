@@ -32,6 +32,10 @@ type RemoteAttempt struct {
 	Priority     string          `json:"priority,omitempty"`
 	Holder       json.RawMessage `json:"holder,omitempty"`
 	Notice       string          `json:"notice,omitempty"`
+
+	// The display default is indistinguishable from a real zero-position
+	// waiter on the wire. Record provenance while merging the latest snapshot.
+	observedWaiting bool
 }
 
 // RemoteProfile groups own attempts with the latest worker lanes snapshot.
@@ -94,7 +98,9 @@ func (p *Projector) remoteState() []RemoteProfile {
 		}
 		a := RemoteAttempt{ETA: meta.ETA, Details: p.details(domain), External: !own, Domain: domain, ExecID: meta.ExecID, Owner: meta.Owner, Lane: meta.Lane, State: "queued", Exclusive: meta.Exclusive, Priority: meta.Priority}
 		w, ok := p.wakes[domain]
-		if ok && w.Profile == meta.Profile && w.Lane == meta.Lane {
+		if ok && w.matchesLane(meta.Profile, meta.Lane) {
+			a.Lane = w.Lane
+			a.observedWaiting = w.Event == "queued"
 			var details struct {
 				Tier         string          `json:"tier,omitempty"`
 				BaseCapacity int             `json:"base_capacity,omitempty"`
@@ -112,6 +118,9 @@ func (p *Projector) remoteState() []RemoteProfile {
 				switch details.State {
 				case "queued", "syncing", "running", "fetching":
 					a.State, a.Position = details.State, details.Position
+					a.observedWaiting = details.State == "queued"
+				case "held", "acquired":
+					a.State, a.observedWaiting = "running", false
 				}
 				a.Tier = details.Tier
 				a.BaseCapacity = details.BaseCapacity
@@ -169,6 +178,14 @@ func (p *Projector) remoteState() []RemoteProfile {
 			if len(a.Holder) > 0 {
 				a.Liveness = wslock.Alive
 			}
+			if a.State == "queued" {
+				if state := w.admittedOrTerminal(); state != "" {
+					a.State, a.Position, a.observedWaiting = state, 0, false
+				} else if a.Slot > 0 || len(a.Slots) > 0 || a.Tier != "" {
+					// Older relays may only carry the lease in the worker JSON.
+					a.State, a.Position, a.observedWaiting = "running", 0, false
+				}
+			}
 			if own && !TerminalWake(w.Event) && len(w.Remote) > 0 {
 				group.Connected = true
 			}
@@ -183,6 +200,7 @@ func (p *Projector) remoteState() []RemoteProfile {
 	}
 	sort.Strings(profiles)
 	var result []RemoteProfile
+	var snapshotSeq map[externalLane]uint64
 	for _, profile := range profiles {
 		g := groups[profile]
 		g.QueueVerifiedLive = g.QueueID != "" && p.remoteIdentityLive[profile]
@@ -196,7 +214,8 @@ func (p *Projector) remoteState() []RemoteProfile {
 				BaseCapacity int                        `json:"base_capacity,omitempty"`
 				Lanes        map[string]json.RawMessage `json:"lanes"`
 			}
-			if json.Unmarshal(p.wakes[a.Domain].Remote, &details) != nil {
+			w := p.wakes[a.Domain]
+			if w.Profile != profile || w.Lane != a.Lane || json.Unmarshal(w.Remote, &details) != nil {
 				continue
 			}
 			for lane, raw := range details.Lanes {
@@ -212,6 +231,24 @@ func (p *Projector) remoteState() []RemoteProfile {
 					}
 					lanesRaw[lane] = raw
 				}
+			}
+		}
+		// Losing the newest reporter can expose an older cached snapshot.
+		// Remember only the newest sequence for lanes with current attempts.
+		// An older queued wake also needs confirmation in the newer snapshot.
+		for i := range g.Attempts {
+			a := &g.Attempts[i]
+			key := externalLane{profile, a.Lane}
+			seq := max(latest[a.Lane], p.queueSnapshotSeq[key])
+			if seq == 0 {
+				continue
+			}
+			if snapshotSeq == nil {
+				snapshotSeq = make(map[externalLane]uint64)
+			}
+			snapshotSeq[key] = seq
+			if p.wakeSeq[a.Domain] < seq {
+				a.observedWaiting = false
 			}
 		}
 		if len(lanesRaw) > 0 {
@@ -235,22 +272,30 @@ func (p *Projector) remoteState() []RemoteProfile {
 					continue
 				}
 				snap := snapshots[lane]
+				current := latest[lane] >= snapshotSeq[externalLane{profile, lane}]
 				for _, raw := range snap.Attempts {
 					id, err := uuid.Parse(raw.ID)
-					if err != nil || id == uuid.Nil || id.String() != raw.ID || raw.Liveness == wslock.Dead {
+					if err != nil || id == uuid.Nil || id.String() != raw.ID {
 						continue
 					}
 					cap := max(raw.Capacity, snap.Capacity)
 					if idx, ok := existing[raw.ID]; ok {
 						a := &g.Attempts[idx]
+						if a.Lane != lane {
+							continue
+						}
+						if raw.Liveness == wslock.Dead {
+							a.Liveness = wslock.Dead
+							continue
+						}
 						if raw.Tier != "" {
 							a.Tier = raw.Tier
 						}
 						if a.State == "queued" {
-							if raw.Phase == "held" {
-								a.State, a.Position = "running", 0
-							} else if raw.Phase == "waiting" {
-								a.Position = raw.Position
+							if raw.Phase == "held" || raw.Slot > 0 || len(raw.Slots) != 0 || raw.Tier != "" {
+								a.State, a.Position, a.observedWaiting = "running", 0, false
+							} else if raw.Phase == "waiting" && current && latest[lane] >= p.wakeSeq[a.Domain] {
+								a.Position, a.observedWaiting = raw.Position, true
 							}
 						}
 						if cap > a.Capacity {
@@ -273,7 +318,7 @@ func (p *Projector) remoteState() []RemoteProfile {
 						}
 						continue
 					}
-					if meta, own := p.own[raw.ID]; own && meta.Profile == profile {
+					if meta, own := p.own[raw.ID]; raw.Liveness == wslock.Dead || own && meta.Profile == profile {
 						continue
 					}
 					state := "running"
@@ -286,7 +331,8 @@ func (p *Projector) remoteState() []RemoteProfile {
 					g.Attempts = append(g.Attempts, RemoteAttempt{
 						Domain: raw.ID, Lane: lane, Owner: "unknown external", External: true,
 						State: state, Position: raw.Position, Holder: holder, Liveness: raw.Liveness, Suspected: raw.Suspected,
-						Tier: raw.Tier, Capacity: cap, Slot: raw.Slot, Slots: append([]int(nil), raw.Slots...), Exclusive: raw.Exclusive, Priority: raw.Priority,
+						observedWaiting: current && state == "queued",
+						Tier:            raw.Tier, Capacity: cap, Slot: raw.Slot, Slots: append([]int(nil), raw.Slots...), Exclusive: raw.Exclusive, Priority: raw.Priority,
 					})
 					existing[raw.ID] = len(g.Attempts) - 1
 				}
@@ -294,6 +340,7 @@ func (p *Projector) remoteState() []RemoteProfile {
 		}
 		result = append(result, *g)
 	}
+	p.queueSnapshotSeq = snapshotSeq
 	return result
 }
 

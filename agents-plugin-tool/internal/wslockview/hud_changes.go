@@ -91,11 +91,8 @@ func (p *Projector) hudMeta(domain string) hudLockMeta {
 	}
 	if own.Profile != "" {
 		m.notice = w.Notice
-		if w.Profile == own.Profile && w.Lane == own.Lane && TerminalWake(w.Event) {
-			m.terminalLane, m.terminalState = own.Lane, "done"
-			if w.Event == "canceled" {
-				m.terminalState = "stopped"
-			}
+		if w.matchesLane(own.Profile, own.Lane) && TerminalWake(w.Event) {
+			m.terminalLane, m.terminalState = own.Lane, w.admittedOrTerminal()
 		}
 	}
 	inflight, marked := p.fenced[domain]

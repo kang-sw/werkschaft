@@ -92,6 +92,7 @@ type Projector struct {
 	declaredLanes       map[string]map[string]wslock.DeclaredLane
 	configuredProfiles  map[string]bool
 	externalRemoteSeq   map[externalLane]uint64
+	queueSnapshotSeq    map[externalLane]uint64
 	externalGone        []ExternalGone
 	remoteCleanup       map[string]WakeMeta
 	durableCleanup      map[string]execjob.HostedJobRow
@@ -361,13 +362,12 @@ func (p *Projector) cachedStatus(lane, domain string) (string, int) {
 	if err != nil {
 		return "", 0
 	}
-	if meta, ok := p.own[domain]; ok && meta.Profile != "" && meta.Lane == lane {
-		w := p.wakes[domain]
-		if w.Profile == meta.Profile && w.Lane == lane && TerminalWake(w.Event) {
-			if w.Event == "canceled" {
-				return "stopped", 0
+	if meta, ok := p.own[domain]; ok && meta.Lane == lane {
+		if w := p.wakes[domain]; w.matchesLane(meta.Profile, lane) {
+			lane = w.Lane
+			if meta.Profile != "" && TerminalWake(w.Event) {
+				return w.admittedOrTerminal(), 0
 			}
-			return "done", 0
 		}
 	}
 	for _, g := range p.state.Remote {
