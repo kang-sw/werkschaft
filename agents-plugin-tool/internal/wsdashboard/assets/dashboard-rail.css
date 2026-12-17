@@ -246,6 +246,27 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
 .rpop .d-rconf-btn.d-rconf-danger { background: var(--wb-fail); color: var(--wb-card); }
 .rpop .d-rconf-btn:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
 .rpop .d-rconf-btn:disabled { opacity: .45; cursor: default; }
+
+/* Keep the confirmation and report actions reachable while the full cascade
+   scrolls. Labels and reply IDs wrap independently, including on narrow screens. */
+dialog.rdeldlg.ws-confirm > .rail-close {
+  flex: 0 1 auto; min-height: 4em; overflow-y: auto; overscroll-behavior: contain;
+  overflow-wrap: anywhere; user-select: text; line-height: 1.5;
+}
+.rail-close:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; border-radius: 8px; }
+.rail-close + .rdrow { flex-wrap: wrap; }
+.rdeldlg .rail-close + .rdrow .pbtn { white-space: normal; max-width: 100%; overflow-wrap: anywhere; }
+.rail-close > * + * { margin-top: 10px; }
+.rail-close h3 { margin: 0 0 4px; font-size: 12px; font-weight: 700; }
+.rail-close [data-group="failed"] h3 { color: var(--wb-fail); }
+.rail-close [data-group="excluded"] h3 { color: var(--wb-muted-fg); }
+.rail-close :is(ol, ul) { margin: 0; padding: 4px 10px; border-radius: 8px; background: var(--wb-wash); }
+.rail-close ul { list-style: none; }
+.rail-close ol { padding-inline-start: 3.5em; }
+.rail-close li { padding: 4px 0; }
+.rail-close bdi { font-weight: 700; }
+.rail-close code { font: 12px var(--wb-mono); color: var(--wb-muted-fg); unicode-bidi: isolate; margin-inline-start: 6px; }
+.rail-close li span { display: inline-block; max-width: 100%; background: var(--wb-muted); border-radius: 7px; padding: 1px 6px; margin-inline-start: 6px; font-size: 11.5px; box-sizing: border-box; }
 /* the tree: a parent's children box (.rkids) indents its rows one step
    from the harness column (16px; 12px in the overlay rail) under a guide
    line. The parent's toggle (chevron, person, child count) opens its

@@ -9,7 +9,13 @@
     if (pending.open) pending.close();
   }, true);
 
-  window.wsConfirm = async function (message, { accept, cancel, opener = document.activeElement, tone = "danger", backdropClose = false } = {}) {
+  // body is a caller-built DOM node. A body with accept: null is a
+  // dismiss-only report, which must survive an unrelated pending prompt.
+  window.wsConfirm = async function (message, { accept, cancel, body, opener = document.activeElement, tone = "danger", backdropClose = false } = {}) {
+    var report = body && accept === null;
+    while (report && pending) {
+      await new Promise(function (resolve) { pending.addEventListener("close", resolve, { once: true }); });
+    }
     if (pending) return false;
     var dialog = document.createElement("dialog");
     if (typeof dialog.showModal !== "function") return false;
@@ -20,6 +26,7 @@
     title.id = "ws-confirm-message";
     title.className = "rdhd";
     title.textContent = message;
+    if (body) dialog.appendChild(body);
 
     var actions = dialog.appendChild(document.createElement("div"));
     actions.className = "rdrow";
@@ -28,10 +35,12 @@
     no.className = "pbtn";
     no.autofocus = true;
     no.textContent = cancel ?? wsT("js.confirm.cancel");
-    var yes = actions.appendChild(document.createElement("button"));
-    yes.type = "button";
-    yes.className = tone === "primary" ? "pbtn go" : "pbtn danger";
-    yes.textContent = accept ?? wsT("js.confirm.accept");
+    if (!report) {
+      var yes = actions.appendChild(document.createElement("button"));
+      yes.type = "button";
+      yes.className = tone === "primary" ? "pbtn go" : "pbtn danger";
+      yes.textContent = accept ?? wsT("js.confirm.accept");
+    }
 
     return new Promise(function (resolve) {
       var accepted = false;
@@ -54,7 +63,7 @@
       });
       dialog.addEventListener("cancel", function (e) { e.preventDefault(); if (dialog.open) dialog.close(); });
       no.addEventListener("click", function () { if (dialog.open) dialog.close(); });
-      yes.addEventListener("click", function () {
+      if (yes) yes.addEventListener("click", function () {
         if (!dialog.open) return;
         accepted = true;
         dialog.close();
