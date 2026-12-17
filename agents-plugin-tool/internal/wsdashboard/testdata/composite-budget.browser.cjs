@@ -1177,7 +1177,15 @@ async function expandHistory(frame) {
   // Unfold collapsed runs and load lazy history gaps that are mounted.
   return frame.evaluate(() => {
     let n = 0;
-    document.querySelectorAll('#r-board .history-gap button[data-load="up"], #r-board .wb-history > .mhead button.wb-fall').forEach(b => { b.click(); n++; });
+    document.querySelectorAll('#r-board .history-gap button[data-load="up"], #r-board .wb-history > .mhead button.wb-fall').forEach(b => {
+      // Keep already-open runs open during warmup: clicking .wb-fall unconditionally
+      // toggles them closed. Only click when a collapsed .wb-lfold is present.
+      if (b.matches('button.wb-fall')) {
+        const history = b.closest('.wb-history');
+        if (!history || !history.querySelector('.history-live details.wb-lfold:not([open])')) return;
+      }
+      b.click(); n++;
+    });
     return n;
   });
 }
