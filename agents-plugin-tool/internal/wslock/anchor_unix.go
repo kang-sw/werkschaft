@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -15,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -42,12 +42,18 @@ exit 125
 
 type unixAnchor struct {
 	Domain
-	spec     AnchorSpec
-	mu       sync.Mutex
-	pipe     *os.File
-	admitted bool
-	done     chan struct{}
-	waitErr  error
+	spec    AnchorSpec
+	mu      sync.Mutex
+	pipe    *os.File
+	state   gateState
+	done    chan struct{}
+	waitErr error
+
+	// Per-anchor test barriers, set before Admit. onWouldBlock must
+	// only signal readiness (the poller holds a descriptor reference).
+	onWouldBlock func()
+	beforeCommit func()
+	afterCommit  func()
 }
 
 func startAnchor(id string, spec AnchorSpec, opts StartDomainOptions) (Anchor, string, error) {
@@ -112,106 +118,208 @@ func validAnchorEnv(key, value string) bool {
 	return true
 }
 
-func (a *unixAnchor) Admit(ctx context.Context, p StartGatePayload) error {
-	if err := ctx.Err(); err != nil {
-		_ = a.Abort()
-		return err
+// gateMessage reserves the final G within the 16 KiB start payload limit.
+// Only lookup and format failures have a reply (N or X). Invalid or oversized
+// input gets EOF without a single byte of the tentative message.
+func (a *unixAnchor) gateMessage(ctx context.Context, overlay map[string]string) ([]byte, error) {
+	remaining := maxStartPayload - len(gateCommit)
+	var exports []byte
+	// Only PATH and line need merged values. Track their overrides as we
+	// encode E so a large inherited environment never needs copying.
+	pathEnv := a.spec.Env
+	var line string
+	var lineSet bool
+	keys := make(map[string]string)
+	for key, value := range overlay {
+		if len(key) > remaining-len("E=\n") || len(value) > remaining-len("E=\n")-len(key) {
+			return nil, errGateTooLarge
+		}
+		if !validAnchorEnv(key, value) {
+			return nil, errors.New("wslock: invalid anchor environment")
+		}
+		remaining -= len("E=\n") + len(key) + len(value)
+		exports = append(exports, 'E')
+		exports = append(exports, key...)
+		exports = append(exports, '=')
+		exports = append(exports, value...)
+		exports = append(exports, '\n')
+
+		fold := strings.ToUpper(key)
+		if _, found := keys[fold]; found {
+			keys[fold] = "" // Multiple spellings conflict with any inherited case.
+		} else {
+			keys[fold] = key
+		}
+		switch fold {
+		case "PATH":
+			pathEnv = nil
+			if key == "PATH" {
+				pathEnv = []string{"PATH=" + value}
+			}
+		case "LINE":
+			line, lineSet = value, key == "line"
+		}
 	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.pipe == nil {
-		return errors.New("wslock: anchor admission is closed")
-	}
-	// Validate the complete message before writing even its first byte.
-	var message strings.Builder
+
+	var message []byte
+	_, replacesLine := keys["LINE"]
 	for _, entry := range a.spec.Env {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		key, value, ok := strings.Cut(entry, "=")
-		if !ok || !validAnchorEnv(key, value) {
+		if !ok {
 			continue
 		}
-		for overlay := range p.Env {
-			if key != overlay && strings.EqualFold(key, overlay) {
-				message.WriteString("U" + key + "\n")
-				break
+		if !replacesLine && !lineSet && key == "line" {
+			line, lineSet = value, true
+		}
+		// Only valid ASCII names can produce an unset line. A longer
+		// key cannot match any validated overlay name.
+		if len(keys) == 0 || len(key) > maxStartPayload || !validAnchorEnv(key, value) {
+			continue
+		}
+		if replacement, found := keys[strings.ToUpper(key)]; found && key != replacement {
+			if len(key) > remaining-len("U\n") {
+				return nil, errGateTooLarge
 			}
+			remaining -= len("U\n") + len(key)
+			message = append(message, 'U')
+			message = append(message, key...)
+			message = append(message, '\n')
 		}
 	}
-	for k, v := range p.Env {
-		if !validAnchorEnv(k, v) {
-			_ = a.pipe.Close()
-			a.pipe = nil
-			return errors.New("wslock: invalid anchor environment")
+	// Z and L have the same framing cost. A caller's line value may
+	// appear twice, both in an export and in the shell read-variable reset.
+	remaining -= len("Z\n") + len("P\n")
+	if lineSet {
+		if len(line) > remaining {
+			return nil, errGateTooLarge
 		}
-		message.WriteString("E" + k + "=" + v + "\n")
+		remaining -= len(line)
+		if strings.ContainsAny(line, "\x00\n") {
+			return nil, errors.New("wslock: invalid anchor line value")
+		}
 	}
-	env := mergeGateEnv(append([]string{}, a.spec.Env...), p.Env)
-	path, err := resolveAnchorPath(a.spec.Argv[0], a.spec.Dir, env)
+	name := a.spec.Argv[0]
+	if len(name) > remaining {
+		return nil, errGateTooLarge
+	}
+	if strings.ContainsAny(name, "\x00\n") {
+		return nil, errors.New("wslock: invalid anchor path")
+	}
+	path, err := resolveAnchorPath(name, a.spec.Dir, pathEnv)
 	if err != nil {
-		if a.spec.Stderr != nil {
-			fmt.Fprintln(a.spec.Stderr, err)
-		}
-		_, _ = a.pipe.WriteString("N\n")
-		_ = a.pipe.Close()
-		a.pipe = nil
-		return err
+		return []byte("N\n"), err
+	}
+	if len(path) > remaining {
+		return nil, errGateTooLarge
+	}
+	if strings.ContainsAny(path, "\x00\n") {
+		return nil, errors.New("wslock: invalid anchor path")
 	}
 	checkPath := path
 	if !filepath.IsAbs(checkPath) {
 		checkPath = filepath.Join(a.spec.Dir, checkPath)
 	}
 	if err := anchorExecutableFormat(checkPath); err != nil {
-		if a.spec.Stderr != nil {
-			fmt.Fprintln(a.spec.Stderr, err)
-		}
-		_, _ = a.pipe.WriteString("X\n")
-		_ = a.pipe.Close()
-		a.pipe = nil
-		return &PayloadStartError{Err: err}
+		return []byte("X\n"), &PayloadStartError{Err: err}
 	}
-	if strings.ContainsAny(path, "\x00\n") || strings.ContainsAny(anchorEnv(env, "line"), "\x00\n") {
-		_ = a.pipe.Close()
-		a.pipe = nil
-		return errors.New("wslock: invalid anchor path")
+
+	message = append(message, exports...)
+	message = append(message, 'P')
+	message = append(message, path...)
+	message = append(message, '\n')
+	if lineSet {
+		message = append(message, 'L')
+		message = append(message, line...)
+		message = append(message, '\n')
+	} else {
+		message = append(message, 'Z', '\n')
 	}
-	if p.Nice != nil {
-		pid := a.Identity().PID
-		notice := applyProcessNice(*p.Nice, func() (int, error) { return anchorProcessNice(pid) }, func(n int) error { return unix.Setpriority(unix.PRIO_PROCESS, pid, n) })
-		if notice != "" && a.spec.Stderr != nil {
-			fmt.Fprintln(a.spec.Stderr, notice)
-		}
-	}
-	message.WriteString("P" + path + "\n")
-	// Restore the shell read variable from positional parameters after the last
-	// read so valid caller environments may contain a variable named line.
-	lineSet := false
-	for _, entry := range env {
-		if value, ok := strings.CutPrefix(entry, "line="); ok {
-			message.WriteString("L" + value + "\n")
-			lineSet = true
-			break
-		}
-	}
-	if !lineSet {
-		message.WriteString("Z\n")
-	}
-	message.WriteString("G\n")
-	_, err = a.pipe.WriteString(message.String())
-	err = errors.Join(err, a.pipe.Close())
-	a.pipe = nil
-	if err == nil {
-		a.admitted = true
-	}
-	return err
+	return message, nil
 }
 
-// PayloadPID returns the admitted payload PID after the final gate write+close
-// succeeds, or 0 before admission or on Abort/pre-admission failure.
-// Note: once "G\n" is written and closed without error, this returns the
-// immutable identity PID even if the gate's subsequent exec "$@" fails at
-// runtime (exit 126) after passing the pre-exec format check.
+func (a *unixAnchor) Admit(ctx context.Context, p StartGatePayload) error {
+	if err := ctx.Err(); err != nil {
+		_ = a.Abort()
+		return err
+	}
+	a.mu.Lock()
+	if a.state != gateWaiting || a.pipe == nil {
+		a.mu.Unlock()
+		return errors.New("wslock: anchor admission is closed")
+	}
+	a.state = gateAdmitting
+	pipe := a.pipe
+	a.mu.Unlock()
+
+	// Direct callers also get a finite bound. Reuse a tighter controller
+	// deadline so admission never extends the controller's budget.
+	deadline, bounded := ctx.Deadline()
+	if !bounded || time.Until(deadline) > gateWriteTimeout {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, gateWriteTimeout)
+		defer cancel()
+		deadline, _ = ctx.Deadline()
+	}
+	stopped := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		_ = a.Abort()
+		close(stopped)
+	})
+	defer func() {
+		if !stop() {
+			<-stopped
+		}
+		_ = a.Abort()
+	}()
+
+	message, payloadErr := a.gateMessage(ctx, p.Env)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if message == nil {
+		return payloadErr
+	}
+	if payloadErr != nil {
+		a.gateDiagnostic(ctx, payloadErr.Error())
+	} else if p.Nice != nil {
+		// Keep Abort from releasing the gate PID during the priority calls.
+		pid := a.Identity().PID
+		a.mu.Lock()
+		if a.state != gateAdmitting {
+			a.mu.Unlock()
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			return os.ErrClosed
+		}
+		notice := applyProcessNice(*p.Nice, func() (int, error) { return anchorProcessNice(pid) }, func(n int) error { return unix.Setpriority(unix.PRIO_PROCESS, pid, n) })
+		a.mu.Unlock()
+		if notice != "" {
+			a.gateDiagnostic(ctx, notice)
+		}
+	}
+	if err := a.sendGate(ctx, pipe, deadline, message, payloadErr == nil); err != nil {
+		// An interrupted poll often reports a closed pipe. Remote hold
+		// cleanup needs the original, unwrapped cancellation instead.
+		if cause := ctx.Err(); cause != nil {
+			return cause
+		}
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			return context.DeadlineExceeded
+		}
+		return err
+	}
+	return payloadErr
+}
+
+// PayloadPID retains the immutable identity PID once G has been delivered,
+// including when the subsequent exec fails or cancellation races pipe close.
 func (a *unixAnchor) PayloadPID() int {
 	a.mu.Lock()
-	admitted := a.admitted
+	admitted := a.state == gateAdmitted
 	a.mu.Unlock()
 	if !admitted {
 		return 0
@@ -221,14 +329,21 @@ func (a *unixAnchor) PayloadPID() int {
 
 func (a *unixAnchor) Abort() error {
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.pipe == nil {
+	pipe := a.pipe
+	if pipe == nil {
+		a.mu.Unlock()
 		return nil
 	}
-	err := a.pipe.Close()
 	a.pipe = nil
-	return err
+	a.state = gateAborted
+	a.mu.Unlock()
+	return pipe.Close()
 }
+
+func (a *unixAnchor) emptyContext(ctx context.Context) (bool, error) {
+	return domainEmpty(ctx, a.Domain)
+}
+
 func (a *unixAnchor) Wait() error  { <-a.done; return a.waitErr }
 func (a *unixAnchor) Close() error { return errors.Join(a.Abort(), a.Domain.Close()) }
 
@@ -237,12 +352,14 @@ func (a *unixAnchor) Close() error { return errors.Join(a.Abort(), a.Domain.Clos
 // a registered binfmt handler (including WSL interop). An unreadable header
 // (for example an execute-only binary) is left to the kernel's own exec check.
 func anchorExecutableFormat(path string) error {
-	f, err := os.Open(path)
+	// A FIFO with execute permission must not stall admission waiting
+	// for a writer. ReadAt also avoids waiting for a partial FIFO header.
+	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return nil
 	}
 	var header [4]byte
-	n, readErr := io.ReadFull(f, header[:])
+	n, readErr := f.ReadAt(header[:], 0)
 	defer f.Close()
 	if readErr != nil && readErr != io.EOF && readErr != io.ErrUnexpectedEOF {
 		return readErr
