@@ -157,7 +157,7 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 		if start.KeepaliveSec > 0 {
 			_ = c.SetKeepalive(time.Duration(start.KeepaliveSec) * time.Second)
 		}
-		matched, notice, err := checkRemoteGuard(start.RemoteRoot, start.GuardProcesses, start.GuardOverrideFile, guard)
+		matched, notice, err := checkRemoteGuard(start.RemoteRoot, start.GuardProcesses, start.GuardProcessGlobs, start.GuardOverrideFile, guard)
 		sendNotice(notice)
 		if err != nil {
 			remoteError(c, "guard", err)
@@ -297,7 +297,7 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 	go pump(errReader, wslockremote.ChanStderr)
 	session := newRemoteRun(ctx, c, start, work, cancel, root)
 	session.preSyncCheck = func() error {
-		matched, notice, err := checkRemoteGuard(start.RemoteRoot, start.GuardProcesses, start.GuardOverrideFile, guard)
+		matched, notice, err := checkRemoteGuard(start.RemoteRoot, start.GuardProcesses, start.GuardProcessGlobs, start.GuardOverrideFile, guard)
 		sendNotice(notice)
 		if err != nil {
 			return remoteWorkerError{"guard", err}
@@ -392,9 +392,9 @@ func lockRemoteWorkerWithDeps(argv []string, stdin io.Reader, stdout, stderr io.
 		return nil
 	}
 	hooks.Diagnostic = stderr
-	if len(start.GuardProcesses) > 0 {
+	if len(start.GuardProcesses) > 0 || len(start.GuardProcessGlobs) > 0 {
 		hooks.StartGuard = func(watchCtx context.Context, domain wslock.Domain) (<-chan string, func()) {
-			return startRemoteGuardWatcher(watchCtx, start.RemoteRoot, start.GuardProcesses, start.GuardOverrideFile, guardDomainDeps(guard, domain), sendNotice)
+			return startRemoteGuardWatcher(watchCtx, start.RemoteRoot, start.GuardProcesses, start.GuardProcessGlobs, start.GuardOverrideFile, guardDomainDeps(guard, domain), sendNotice)
 		}
 		hooks.OnGuardTerminated = func(proc string) {
 			guardTripped.Store(true)

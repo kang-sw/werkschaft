@@ -74,19 +74,19 @@ func TestRemoteGuardRealJobSnapshot(t *testing.T) {
 	if deps.SelfPIDs == nil {
 		t.Fatal("missing membership query")
 	}
-	matched, _, err := checkRemoteGuard("", []string{name}, "", deps)
+	matched, _, err := checkRemoteGuard("", []string{name}, nil, "", deps)
 	if err != nil || matched != "" {
 		t.Fatalf("own job: matched=%q err=%v", matched, err)
 	}
 	start(false)
-	matched, _, err = checkRemoteGuard("", []string{name}, "", deps)
+	matched, _, err = checkRemoteGuard("", []string{name}, nil, "", deps)
 	if err != nil || matched != name {
 		t.Fatalf("external: matched=%q err=%v", matched, err)
 	}
 	if err := domain.Close(); err != nil {
 		t.Fatal(err)
 	}
-	matched, _, err = checkRemoteGuard("", []string{name}, "", deps)
+	matched, _, err = checkRemoteGuard("", []string{name}, nil, "", deps)
 	if err != nil || matched != "" {
 		t.Fatalf("closed job: matched=%q err=%v", matched, err)
 	}

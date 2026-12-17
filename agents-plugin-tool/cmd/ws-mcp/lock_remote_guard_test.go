@@ -34,11 +34,11 @@ func TestRemoteGuardNames(t *testing.T) {
 			t.Errorf("%q -> %q want %q", raw, got, want)
 		}
 	}
-	if got := matchGuardProcess([]string{"", " First.exe ", "second"}, []string{"SECOND.exe", `/tools/FIRST`}); got != "First.exe" {
-		t.Fatal(got)
+	if got, err := matchGuardProcess([]string{"", " First.exe ", "second"}, nil, []string{"SECOND.exe", `/tools/FIRST`}); err != nil || got != "First.exe" {
+		t.Fatal(got, err)
 	}
-	if got := matchGuardProcess([]string{"app"}, []string{"other"}); got != "" {
-		t.Fatal(got)
+	if got, err := matchGuardProcess([]string{"app"}, nil, []string{"other"}); err != nil || got != "" {
+		t.Fatal(got, err)
 	}
 }
 
@@ -80,7 +80,7 @@ func TestRemoteGuardOverride(t *testing.T) {
 			t.Fatalf("file link: %v %q", active, notice)
 		}
 	})
-	matched, notice, err := checkRemoteGuard(root, []string{"app"}, "sub/override", remoteGuardDeps{Lister: guardListerFunc(func() ([]string, error) { t.Error("override enumerated processes"); return nil, nil })})
+	matched, notice, err := checkRemoteGuard(root, []string{"app"}, nil, "sub/override", remoteGuardDeps{Lister: guardListerFunc(func() ([]string, error) { t.Error("override enumerated processes"); return nil, nil })})
 	if matched != "" || notice != "" || err != nil {
 		t.Fatalf("override bypass: %q %q %v", matched, notice, err)
 	}
@@ -95,7 +95,7 @@ func TestRemoteGuardWatcher(t *testing.T) {
 		}
 		return nil, nil
 	})}
-	ch, stop := startRemoteGuardWatcher(context.Background(), "", []string{"app"}, "", guard, nil)
+	ch, stop := startRemoteGuardWatcher(context.Background(), "", []string{"app"}, nil, "", guard, nil)
 	defer stop()
 	clock.waitTimer(t, remoteGuardPollInterval)
 	active.Store(true)

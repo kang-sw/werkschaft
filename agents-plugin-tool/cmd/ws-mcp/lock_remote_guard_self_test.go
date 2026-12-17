@@ -35,7 +35,7 @@ func TestRemoteGuardSnapshotBoundary(t *testing.T) {
 				},
 				Snapshot: func() ([]guardProcess, error) { return tc.entries, nil },
 			}
-			got, _, err := checkRemoteGuard("", []string{"app"}, "", deps)
+			got, _, err := checkRemoteGuard("", []string{"app"}, nil, "", deps)
 			if got != tc.want {
 				t.Fatalf("matched=%q want=%q", got, tc.want)
 			}
