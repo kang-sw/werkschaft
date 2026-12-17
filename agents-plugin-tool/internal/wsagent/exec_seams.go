@@ -12,9 +12,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/kang-sw/devenv/internal/wsinbox"
 )
@@ -355,7 +357,27 @@ func (o CompletionOutcome) String() string {
 // replays it; the cap covers far more than that window.
 const acceptedEventsCap = 64
 
-// AdmitCompletion delivers the completion notice text of event eventID to
+// completionEventKey keeps wait reminders out of the exec: namespace that
+// inbox readers (including older ones) treat as terminal. Only the logical
+// event ID is valid on input. Use the same key for deduplication and storage.
+func completionEventKey(raw string) (string, bool, error) {
+	const marker = ":exclusive-wait-nudge"
+	key := strings.TrimSpace(raw)
+	logical := strings.TrimPrefix(key, "system:")
+	if !strings.HasPrefix(logical, wsinbox.ExecEventPrefix) ||
+		(!strings.Contains(logical, marker+":") && !strings.HasSuffix(logical, marker)) {
+		return key, false, nil
+	}
+	job, value, found := strings.Cut(strings.TrimPrefix(logical, wsinbox.ExecEventPrefix), marker+":")
+	step, err := strconv.Atoi(value)
+	if raw != logical || !found || job == "" || strings.Contains(job, ":") || strings.IndexFunc(job, unicode.IsSpace) >= 0 ||
+		err != nil || step <= 0 || strconv.Itoa(step) != value {
+		return "", false, badRequest("invalid exclusive wait reminder event id")
+	}
+	return "system:" + logical, true, nil
+}
+
+// AdmitCompletion delivers the notice text of event eventID to
 // conversation id, admitted under open generation gen (ExecOwner.Gen), as
 // a steered entry: a running turn takes it now where its harness steers, an
 // idle session starts a turn with it, and a harness that takes no steer
@@ -366,7 +388,11 @@ const acceptedEventsCap = 64
 // notice; a closed spawned Pi child is never reopened for it (send's
 // revival is for ordinary input).
 func (r *Runner) AdmitCompletion(id string, gen uint64, eventID, text string) (CompletionOutcome, error) {
-	eventID, text = strings.TrimSpace(eventID), strings.TrimSpace(text)
+	eventID, systemNotice, err := completionEventKey(eventID)
+	if err != nil {
+		return 0, err
+	}
+	text = strings.TrimSpace(text)
 	if eventID == "" || text == "" {
 		return 0, badRequest("a completion notice needs an event id and text")
 	}
@@ -423,7 +449,7 @@ func (r *Runner) AdmitCompletion(id string, gen uint64, eventID, text string) (C
 			c.mu.Unlock()
 			return CompletionDuplicate, nil
 		}
-		entry := wsinbox.Entry{Parts: []string{text}, Steer: true, EventID: eventID}
+		entry := wsinbox.Entry{Parts: []string{text}, Steer: true, EventID: eventID, SystemNotice: systemNotice}
 		name, _, err := wsinbox.Send(c.inbox, entry, r.opts.Now())
 		if err != nil {
 			c.mu.Unlock()
