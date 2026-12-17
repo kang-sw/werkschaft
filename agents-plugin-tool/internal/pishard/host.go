@@ -37,6 +37,11 @@ func New(native wsholdergo.Starter, neutralDir string, _ io.Writer) wsholdergo.S
 // Host owns the native tree until CloseHost succeeds. No native I/O or
 // holder callbacks run under mu.
 type Host struct {
+	// CloseAfterFunc replaces only the one-second virtual close timer. Set it
+	// before Start; like wsholdergo.Clock, callbacks must never run inline.
+	// A nil hook uses the wall clock.
+	CloseAfterFunc func(time.Duration, func()) wsholdergo.Timer
+
 	native     wsholdergo.Starter
 	neutralDir string
 

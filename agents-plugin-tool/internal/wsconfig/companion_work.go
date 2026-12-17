@@ -12,6 +12,7 @@ import (
 )
 
 const (
+	ItemCompanionBodyTier     = "dashboard.companion_body_tier"
 	ItemCompanionWorkTier     = "dashboard.companion_work_tier"
 	ItemCompanionWorkBinding  = "dashboard.companion_work_binding"
 	companionWorkMarkerPrefix = "companion.d-"

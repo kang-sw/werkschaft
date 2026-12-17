@@ -304,6 +304,9 @@ func (s *planUsageStore) recordTokenUsage(d HarnessTokenUsageDelta) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.sealed {
+		return
+	}
 	if s.tokenBuckets == nil {
 		s.tokenBuckets = map[wsmeta.HarnessTokenUsageKey]wsmeta.HarnessTokenUsageBucket{}
 	}
@@ -347,7 +350,7 @@ func (s *planUsageStore) recordTokenUsage(d HarnessTokenUsageDelta) {
 func (s *planUsageStore) flushTokenUsageFromTimer() {
 	s.mu.Lock()
 	s.tokenFlushTimer = nil
-	if s.closed || s.meta == nil || (len(s.tokenPending) == 0 && len(s.sessionPending) == 0 && len(s.costPending) == 0) {
+	if s.closed || s.sealed || s.meta == nil || (len(s.tokenPending) == 0 && len(s.sessionPending) == 0 && len(s.costPending) == 0) {
 		s.mu.Unlock()
 		return
 	}
@@ -487,7 +490,7 @@ func (s *planUsageStore) flushTokenUsage(ctx context.Context) error {
 				addHarnessDaily(s.harnessDailyPending, v)
 			}
 		}
-		if !s.closed && !errors.Is(err, wsmeta.ErrClosed) && s.tokenFlushTimer == nil {
+		if !s.closed && !s.sealed && !errors.Is(err, wsmeta.ErrClosed) && s.tokenFlushTimer == nil {
 			s.tokenFlushTimer = time.AfterFunc(s.tokenDebounce(), s.flushTokenUsageFromTimer)
 		}
 		s.mu.Unlock()

@@ -397,6 +397,21 @@ func (c *Client) Stop(ctx context.Context, id string, epoch uint64) error {
 	return c.call(ctx, request{Op: "stop", ChildID: id, AttachmentEpoch: epoch}, nil, true)
 }
 
+// FeatureShardSessionStop advertises opt-in disposal/expiry evidence. Legacy
+// stop requests retain their ordering and termination behavior (T0).
+const FeatureShardSessionStop = "shard_session_stop"
+
+// StopShardSession bypasses the stdin FIFO and waits for session disposal.
+// Only shard_close_expired proves the virtual close deadline fired. Older
+// peers receive no request: ignoring the optional field could otherwise turn
+// legacy stop acceptance into false disposal evidence.
+func (c *Client) StopShardSession(ctx context.Context, id string, epoch uint64) error {
+	if !holderKind(c.endpoint.Kind).isShard() || !c.Supports(FeatureShardSessionStop) {
+		return refusal("unsupported_feature", "holder does not support "+FeatureShardSessionStop)
+	}
+	return c.call(ctx, request{Op: "stop", ChildID: id, AttachmentEpoch: epoch, ShardSession: true}, nil, true)
+}
+
 // RequestStop waits for acceptance, leaving termination owned by the holder even
 // if this connection closes. Older endpoints retain their synchronous Stop.
 func (c *Client) RequestStop(ctx context.Context, id string, epoch uint64) error {

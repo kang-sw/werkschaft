@@ -165,6 +165,42 @@ func (d *Daemon) setSessionLabel(replyID, label string) error {
 	return nil
 }
 
+// saveSessionLabel persists replyID's label and publishes it to the existing
+// indexed row before returning. Holding the session's lane across the write
+// and publish keeps a concurrent re-read from landing an older label after
+// this one; a removed row is not recreated. The change hook runs without the
+// index mutex.
+func (d *Daemon) saveSessionLabel(replyID, label string) error {
+	x := d.index
+	x.lanesMu.Lock()
+	l := x.hold(replyID)
+	x.lanesMu.Unlock()
+	defer func() {
+		x.lanesMu.Lock()
+		x.unhold(replyID, l)
+		x.lanesMu.Unlock()
+	}()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if err := d.setSessionLabel(replyID, label); err != nil {
+		return err
+	}
+	changed := false
+	x.mu.Lock()
+	if entry := x.sessions[replyID]; entry != nil && entry.session.Label != label {
+		next := entry.session
+		next.Label = label
+		next.Rev++
+		x.setSessionLocked(entry, next)
+		changed = true
+	}
+	x.mu.Unlock()
+	if changed && x.opts.OnChange != nil {
+		x.opts.OnChange(replyID)
+	}
+	return nil
+}
+
 // handleSessionLabel serves POST /s/<reply-id>/label: it sets or clears the
 // session's display label and answers {"label"}, the label as stored.
 func (d *Daemon) handleSessionLabel(w http.ResponseWriter, r *http.Request, replyID string) {
@@ -199,13 +235,13 @@ func (d *Daemon) handleSessionLabel(w http.ResponseWriter, r *http.Request, repl
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if err := d.setSessionLabel(replyID, label); err != nil {
+	if err := d.saveSessionLabel(replyID, label); err != nil {
 		fmt.Fprintf(d.log, "dashboard: write label %s: %v\n", replyID, err)
 		http.Error(w, "the label could not be saved", http.StatusInternalServerError)
 		return
 	}
-	// The re-read finds the label changed, raises the session's revision,
-	// and wakes every stream that shows it.
+	// The label is already published; the scheduled re-read still refreshes
+	// the session's other state without blocking the response.
 	d.index.Reread(replyID)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, labelRecord{Label: label})

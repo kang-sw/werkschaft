@@ -367,7 +367,7 @@ func (s *planUsageStore) restoreCostSessionPendingLocked(rows map[string]wsmeta.
 }
 
 func (s *planUsageStore) scheduleTokenFlushLocked() {
-	if !s.closed && s.tokenFlushTimer == nil {
+	if !s.closed && !s.sealed && s.tokenFlushTimer == nil {
 		s.tokenFlushTimer = time.AfterFunc(s.tokenDebounce(), s.flushTokenUsageFromTimer)
 	}
 }
@@ -430,7 +430,20 @@ func (s *planUsageStore) recordPiTokenUsage(d HarnessTokenUsageDelta) {
 	id := ev.EventID
 	pruneBefore := harnessTokenRetentionCutoffMs(now)
 	s.mu.Lock()
-	if s.closed || s.costDuplicateLocked(id) {
+	if s.sealed || s.costDuplicateLocked(id) {
+		s.mu.Unlock()
+		return
+	}
+	meta := s.meta
+	if s.closed {
+		// Draining: no reservations, probes, or seen reads. Durably backed
+		// events are deferred until the final transactional acceptance; memory
+		// stores keep their synchronous in-RAM admission.
+		if meta == nil {
+			s.stageVerifiedPiCostEventLocked(ev, id, now, pruneBefore, dailyCutoff, false)
+		} else {
+			s.stageDeferredPiCostEventLocked(ev, id)
+		}
 		s.mu.Unlock()
 		return
 	}
@@ -438,7 +451,6 @@ func (s *planUsageStore) recordPiTokenUsage(d HarnessTokenUsageDelta) {
 		s.costReserved = map[string]wsmeta.HarnessCostEvent{}
 	}
 	s.costReserved[id] = ev
-	meta := s.meta
 	if meta == nil {
 		s.stageVerifiedPiCostEventLocked(ev, id, now, pruneBefore, dailyCutoff, false)
 		s.mu.Unlock()

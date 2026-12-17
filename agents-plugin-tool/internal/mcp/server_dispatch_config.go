@@ -260,6 +260,7 @@ func (s *Server) handleConfigTune(id json.RawMessage, args map[string]any) respo
 		if err != nil {
 			return toolTextResponse(id, "", err)
 		}
+		value = wsconfig.DirectTierSelectorValue(entry.Key, value)
 		if err := validateCompactionLeadModeTarget(entry.Key, harness, value, s.agentBackends()...); err != nil {
 			return toolTextResponse(id, "", err)
 		}
@@ -338,7 +339,9 @@ func (s *Server) handleConfigResolveAgent(id json.RawMessage, args map[string]an
 	tier, _ := args["tier"].(string)
 	harness, _ := args["harness"].(string)
 	harness = strings.ToLower(strings.TrimSpace(harness))
-	if harness == "" {
+	if harness != "" {
+		harness = wsconfig.DirectTierHarness(harness)
+	} else {
 		harness = s.currentHarness()
 	}
 	key, _ := args["session_key"].(string)
@@ -353,7 +356,7 @@ func (s *Server) handleConfigResolveAgent(id json.RawMessage, args map[string]an
 		lead = s.tierLeadHarnessForKey(harness, key)
 	}
 	if explicit, ok := args["lead_harness"].(string); ok {
-		lead = strings.ToLower(strings.TrimSpace(explicit))
+		lead = wsconfig.DirectTierHarness(strings.ToLower(strings.TrimSpace(explicit)))
 	}
 	result, err := s.resolveAgentTier(tier, harness, key, lead)
 	if err != nil {

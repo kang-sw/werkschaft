@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { PRESETS, TIER_SIZES, validText, validColor, validSize, valid, validPartial, foreground, contrastRatio, read, resolve, readTiers, resolveTier, isHarness, apply, clear, carried, sync, expectedBadges, expectedTiers, sameBadges, sameTiers, stageBadges } from "./bundle-badge.ts";
+import { PRESETS, TIER_SIZES, validText, validColor, validSize, valid, validPartial, displayHarness, displayTierToken, foreground, contrastRatio, read, resolve, readTiers, resolveTier, isHarness, apply, clear, carried, sync, expectedBadges, expectedTiers, sameBadges, sameTiers, stageBadges } from "./bundle-badge.ts";
 import type { Badges, TierBadges, BundleMap } from "./bundle-badge.ts";
 
 interface Fixture {
@@ -855,4 +855,47 @@ test("stageBadges immutably handles saved vs edited, preserve, clear, and rename
   const deleted = stageBadges(savedBadges, savedTiers, "alpha", "", undefined, undefined);
   assert.deepEqual(deleted.badges, { beta: betaBadge });
   assert.deepEqual(deleted.tierBadges, { beta: betaSlots });
+});
+
+test("displayHarness and displayTierToken format exact pi-rpc surfaces while preserving canonical values, retired pi, and arbitrary aliases/bundles", () => {
+  assert.equal(displayHarness("pi-rpc"), "Pi");
+  for (const unchanged of ["pi", "codex", "claude", "agy", "werk", "", "pi-rpc-custom", "my-pi-rpc", "PI-RPC"]) {
+    assert.equal(displayHarness(unchanged), unchanged, unchanged);
+  }
+
+  assert.equal(displayTierToken("pi-rpc.*"), "pi.*");
+  for (const size of TIER_SIZES) {
+    assert.equal(displayTierToken(`pi-rpc.${size}`), `pi.${size}`, size);
+  }
+  for (const preserved of [
+    "pi.small",
+    "pi.*",
+    "pi-rpc",
+    "pi-rpc.",
+    "pi-rpc.tiny",
+    "pi-rpc.SMALL",
+    "pi-rpc.light",
+    "pi-rpc.custom",
+    "pi-rpc-custom.small",
+    "pi-rpc:small",
+    "codex.small",
+    "my-bundle",
+    "my-bundle:small",
+    "@caller.small",
+    "@lead.*",
+    "",
+  ]) {
+    assert.equal(displayTierToken(preserved), preserved, preserved);
+  }
+
+  const span = fakeSpan();
+  const el = span as unknown as HTMLElement;
+  span.setAttribute("data-h", "pi-rpc");
+  assert.equal(apply(el, { slug: "pi-bundle", text: "PB", color: "#2457c5", harness: "pi-rpc", title: "pi-bundle bundle · runs on Pi" }), true);
+  assert.equal(span.attrs.get("data-h"), "pi-rpc");
+  assert.equal(span.attrs.get("data-tier-bundle"), "pi-bundle");
+  assert.equal(span.attrs.get("title"), "pi-bundle bundle · runs on Pi");
+  assert.equal(sync(el, "pi-bundle", { text: "PB", color: "#2457c5" }, "pi-bundle bundle · runs on Pi", "small"), true);
+  assert.equal(span.attrs.get("data-h"), "pi-rpc");
+  assert.equal(span.attrs.get("data-tier-bundle-tier"), "small");
 });

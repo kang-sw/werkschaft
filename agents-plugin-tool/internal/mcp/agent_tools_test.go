@@ -200,7 +200,7 @@ func TestAgentLeadPassesItsCallerAndMapsErrors(t *testing.T) {
 		caller.Config.RepoRoot != root || caller.Config.ConfigHome != os.Getenv(wsconfig.EnvConfigHome) {
 		t.Fatalf("caller = %+v", caller)
 	}
-	if req := agents.agent.requests[0]; req != (wsagent.AgentSpawnRequest{Prompt: "Fix it\nthen report", Tier: "pi.small", Authority: "read-only", SystemPromptPath: "p.md", Worktree: "wt", Label: "fixer"}) {
+	if req := agents.agent.requests[0]; req != (wsagent.AgentSpawnRequest{Prompt: "Fix it\nthen report", Tier: "pi-rpc.small", Authority: "read-only", SystemPromptPath: "p.md", Worktree: "wt", Label: "fixer"}) {
 		t.Fatalf("request = %+v", req)
 	}
 	raw := callToolWithKey(t, f.server, 3, f.key, "agent.spawn", map[string]any{"prompt": "x", "tier": "small", "authority": "full", "system_prompt": "be brief", "cwd": "sub", "format": "json"})

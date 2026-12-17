@@ -59,7 +59,7 @@ const (
 	// the Lightweight (body) and Work companion sessions. The runtime reads
 	// them at each launch from the global value only (the keys are
 	// global-only), so they are not part of the shell-facing CompanionConfig.
-	CompanionBodyTierKey = "dashboard.companion_body_tier"
+	CompanionBodyTierKey = wsconfig.ItemCompanionBodyTier
 	CompanionWorkTierKey = wsconfig.ItemCompanionWorkTier
 
 	companionChangedPath  = "/config/companion-changed"

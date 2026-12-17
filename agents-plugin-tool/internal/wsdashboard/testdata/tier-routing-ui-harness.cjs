@@ -538,7 +538,7 @@ function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarn
     }) : undefined,
     harness: callerHarness,
     lead_harness: leadHarness,
-    harnesses: ['claude', 'codex', 'agy', 'werk'],
+    harnesses: ['claude', 'codex', 'agy', 'werk', 'pi-rpc'],
     sizes: ['small', 'medium', 'large', 'xlarge'],
     max_hops: 8,
     routing: routing || {},
@@ -550,7 +550,7 @@ function buildView(routing, scope = 'global', callerHarness = 'claude', leadHarn
   };
 }
 
-async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewError = '', descriptions = {}, table = enTable, scope = 'global', editable = true, storedGlobal = null, storedProject = null, badges = null, tierBadges = null, sessionStorageSeed = {}, sessionHarness = '', callerState = {}, storedCaller = '', storedLead = '', canOpenScope, openScope, openTransfer, failScope, selection, workspaceName, globalContextWorktree, snapshotPath, scopeHref, projectOverride, viewPath, refreshChoicesError = false } = {}) {
+async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewError = '', descriptions = {}, table = enTable, scope = 'global', editable = true, storedGlobal = null, storedProject = null, badges = null, tierBadges = null, bundleBadge = true, sessionStorageSeed = {}, sessionHarness = '', callerState = {}, storedCaller = '', storedLead = '', canOpenScope, openScope, openTransfer, failScope, selection, workspaceName, globalContextWorktree, snapshotPath, scopeHref, projectOverride, viewPath, refreshChoicesError = false } = {}) {
   const { doc } = makeFakeDoc();
   const sessionStorage = createMemoryStorage(sessionStorageSeed);
   const localStorage = createMemoryStorage({'ws.settings.tierCaller': storedCaller, 'ws.settings.tierLead': storedLead});
@@ -581,11 +581,12 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
   win.document = doc;
   doc.documentElement.clientWidth = win.innerWidth;
   doc.documentElement.clientHeight = win.innerHeight;
-  // Opt-in: the shared badge module plus stored Global badge maps the fake
-  // server keeps in sync (rename moves, value prunes, body.badges/tier_badges replace).
+  // Load the real shared badge/label helpers by default (matching the live page)
+  // while allowing no-module tests to opt out via bundleBadge: false. Stored Global
+  // badge maps stay opt-in (rename moves, value prunes, body.badges/tier_badges replace).
   let storedBadges = badges ? JSON.parse(JSON.stringify(badges)) : null;
   let storedTierBadges = tierBadges ? JSON.parse(JSON.stringify(tierBadges)) : null;
-  if (badges || tierBadges) win.WsBundleBadge = require('../../../frontend/src/bundle-badge.ts');
+  if (bundleBadge || badges || tierBadges) win.WsBundleBadge = require('../../../frontend/src/bundle-badge.ts');
   win.WsHoldConfirm = {
     attach(el, opts) {
       const handle = {
@@ -699,7 +700,7 @@ async function mountEditor({ choices = {harnesses: []}, unavailable = {}, viewEr
         const requested = u.searchParams.get('harness');
         requests.push(requested);
         leadRequests.push(u.searchParams.get("lead_harness"));
-        const h = ['claude', 'codex', 'agy', 'werk'].includes(requested) ? requested : 'claude';
+        const h = ['claude', 'codex', 'agy', 'werk', 'pi-rpc'].includes(requested) ? requested : 'claude';
         const stored = sc === 'project' ? (storedProject || {nodes: storedGlobal?.nodes}) : storedGlobal;
         const v = buildView(stored, sc, h, u.searchParams.get("lead_harness") || h, unavailable, sc === 'project' ? storedGlobal : stored, storedProject);
         v.error = viewError;

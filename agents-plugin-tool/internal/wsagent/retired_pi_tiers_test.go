@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -60,8 +61,8 @@ func TestRetiredPiTierRedirectsToWerk(t *testing.T) {
 	caller := LeadCaller("lead", t.TempDir(), BackendClaude, cfg)
 
 	for _, direct := range []string{"pi.small", "pi.medium", "pi.large", "pi.xlarge"} {
-		if _, _, _, err := r.resolveTier(caller, direct); err == nil || !strings.Contains(err.Error(), `harness "pi" is not registered in this daemon`) {
-			t.Errorf("direct %s should be refused: %v", direct, err)
+		if _, _, _, err := r.resolveTier(caller, direct); err == nil || !strings.Contains(err.Error(), `harness "pi-rpc" is not registered in this daemon`) {
+			t.Errorf("direct %s should resolve to unregistered pi-rpc: %v", direct, err)
 		}
 	}
 	for _, tc := range []struct{ token, model, rank string }{
@@ -163,5 +164,71 @@ func TestRetiredPiTierListingSharesOpenRouterCatalogSnapshot(t *testing.T) {
 		if count := requests.Load(); count != want {
 			t.Fatalf("after %d listings the catalog was requested %d times", want, count)
 		}
+	}
+}
+
+func TestRetiredPiDirectTierAliasResolvesPiRPC(t *testing.T) {
+	h, _ := agentHarness(t, func(opts *Options) {
+		for _, size := range wsconfig.TierSizes {
+			if _, err := wsconfig.SetGlobalAgentsTierForHarness(opts.Config, size, "", "pi-rpc-"+size, BackendPiRPC, "low"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Stored legacy pi slots stay untouched and are not selected by a fresh
+		// direct pi.<size> call.
+		if _, err := wsconfig.SetGlobalAgentsTierForHarness(opts.Config, "small", "", "vendor/legacy", BackendPi, "high"); err != nil {
+			t.Fatal(err)
+		}
+		reg := BuiltinBackendRegistrations()[BackendPiRPC]
+		reg.Backend = &fakeBackend{}
+		opts.Backends[BackendPiRPC] = reg
+	})
+	caller := h.leadCaller()
+	r := h.runner
+
+	for _, size := range wsconfig.TierSizes {
+		for _, token := range []string{"pi." + size, "pi-rpc." + size} {
+			harness, rank, binding, err := r.resolveTier(caller, token)
+			if err != nil || harness != BackendPiRPC || rank != size || binding.Model != "pi-rpc-"+size {
+				t.Errorf("%s = %s.%s %+v, %v; want pi-rpc.%s pi-rpc-%s", token, harness, rank, binding, err, size, size)
+			}
+		}
+	}
+	for _, token := range []string{"pi", "pi.", "pi.huge"} {
+		if _, _, _, err := r.resolveTier(caller, token); err == nil {
+			t.Errorf("malformed token %q resolved", token)
+		}
+	}
+	tiers, err := r.AgentTiers(caller)
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int{}
+	for _, entry := range tiers.Ext {
+		counts[entry.Tier]++
+	}
+	for _, size := range wsconfig.TierSizes {
+		want := "pi-rpc." + size
+		if counts[want] != 1 {
+			t.Errorf("listing %s count = %d, ext = %+v", want, counts[want], tiers.Ext)
+		}
+	}
+	for tier := range counts {
+		if strings.HasPrefix(tier, "pi.") {
+			t.Errorf("legacy pi selector listed: %s", tier)
+		}
+	}
+	selectable := TierSelectableHarnesses()
+	if slices.Contains(selectable, BackendPi) {
+		t.Fatalf("selectable harnesses = %v, still lists pi", selectable)
+	}
+	count := 0
+	for _, harness := range selectable {
+		if harness == BackendPiRPC {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("pi-rpc selectable count = %d, selectable = %v", count, selectable)
 	}
 }

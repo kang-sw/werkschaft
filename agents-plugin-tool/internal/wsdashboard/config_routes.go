@@ -515,6 +515,9 @@ func (d *Daemon) handleConfigMutation(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if mutation.Action == "set" && !mutation.IsStructured {
+		mutation.Scalar = wsconfig.DirectTierSelectorValue(mutation.Key, mutation.Scalar)
+	}
 	mutation.TierRoutingBadges = request.Badges
 	mutation.TierRoutingTierBadges = request.TierBadges
 	if request.BundleRename != nil {

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 )
 
@@ -393,7 +394,7 @@ func (m *MiniManager) SetHarness(ctx context.Context, leadReplyID, harness, prov
 		return MiniState{}, err
 	}
 	next := e.rec
-	next.ExplicitHarness = strings.TrimSpace(harness)
+	next.ExplicitHarness = wsconfig.DirectTierHarness(strings.TrimSpace(harness))
 	next.ExplicitProvider, next.ExplicitModel, next.ExplicitEffort = provider, model, effort
 	if next.ExplicitHarness == "" {
 		next.ExplicitProvider, next.ExplicitModel, next.ExplicitEffort = "", "", ""

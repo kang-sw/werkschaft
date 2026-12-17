@@ -1008,3 +1008,41 @@ func normalizedTier(tier string) string {
 func NormalizedTier(tier string) string {
 	return normalizedTier(tier)
 }
+
+// DirectTierHarness expands the active Pi alias only for an explicit call
+// argument. Stored harnesses and inferred caller context keep their identity.
+func DirectTierHarness(harness string) string {
+	if strings.EqualFold(strings.TrimSpace(harness), "pi") {
+		return "pi-rpc"
+	}
+	return harness
+}
+
+// DirectTierToken expands a fresh explicit tier before lookup or selector
+// persistence. Never apply it to stored selectors, aliases or graph targets.
+func DirectTierToken(token string) string {
+	h, t, dotted := strings.Cut(strings.TrimSpace(token), ".")
+	if !dotted {
+		return token
+	}
+	canonical := DirectTierHarness(h)
+	if canonical == h {
+		return token
+	}
+	size := NormalizedTier(t)
+	if size == "" {
+		return token
+	}
+	return canonical + "." + size
+}
+
+// DirectTierSelectorValue canonicalizes a fresh explicit user/API selector
+// write for the three tier selector keys. Raw stored and imported bytes are
+// never rewritten through it.
+func DirectTierSelectorValue(key, value string) string {
+	switch key {
+	case ItemAgentTierRoutingDynamicClassifier, ItemCompanionWorkTier, ItemCompanionBodyTier:
+		return DirectTierToken(value)
+	}
+	return value
+}

@@ -22,11 +22,9 @@ func (s *Server) resolveAgentTier(tier, harness, sessionKey string, leadHarnesse
 	opts := s.sessionConfigOptions(sessionKey)
 	resolver := wsagent.NewTierBindingResolver(opts, s.agentBackends()...)
 	harness = strings.ToLower(strings.TrimSpace(harness))
+	tier = wsconfig.DirectTierToken(tier)
 	if err := refuseDirectDynamicTier(opts, tier); err != nil {
 		return resolveAgentTierResult{}, err
-	}
-	if h, t, dotted := strings.Cut(strings.ToLower(strings.TrimSpace(tier)), "."); dotted && wsconfig.NormalizedTier(t) != "" && wsagent.IsRetiredDirectTierHarness(h) {
-		return resolveAgentTierResult{}, fmt.Errorf("tier must be small, medium, large, or xlarge, or a tier agent.spawn accepts: tier %q: harness %q is not registered in this daemon", tier, h)
 	}
 	bare := bareRouted(tier, opts)
 	if size := wsconfig.NormalizedTier(tier); size != "" && !bare && resolver.RequiresOwnBinding(harness) {

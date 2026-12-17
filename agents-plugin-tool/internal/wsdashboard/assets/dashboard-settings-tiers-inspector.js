@@ -15,7 +15,7 @@
   const TB = window.WsTierBadges;
   const tr = (...args) => window.wsT(...args);
   const say = (key, fallback, ...args) => G.text(key, fallback, ...args);
-  const el = G.el, btn = G.btn;
+  const el = G.el, btn = G.btn, dispHarness = G.dispHarness, dispToken = G.dispToken, pinLabel = G.pinLabel;
   const RETIRED = "pi";
   const SCOPE_HINT_ID = "tr-concrete-scope-hint";
   // Set while a panel is replaced by its own newer rendering, when losing focus
@@ -106,8 +106,9 @@
     }
     function clear(next) {
       const fallback = (node.defaults && node.defaults[selector]) || "";
+      const fallbackLabel = dispToken(fallback);
       const label = primary || !hasDefault(node, selector)
-        ? tr("js.settings.tier_routing.edit.pointer", pointerLabel(node, selector), fallback || tr("js.settings.tier_routing.caller.title"))
+        ? tr("js.settings.tier_routing.edit.pointer", pointerLabel(node, selector), fallbackLabel || tr("js.settings.tier_routing.caller.title"))
         : tr("js.settings.tier_routing.edit.follow", pointerLabel(node, selector));
       host.edit(label, function (r) {
         M.clearSel(r, node.name, selector);
@@ -175,7 +176,7 @@
     M.PALETTE.concat(view.harnesses.filter(function (h) { return M.PALETTE.indexOf(h) < 0 && d.kind === "harness" && d.name === h; }))
       .concat(d.kind === "harness" && d.name === RETIRED ? [RETIRED] : [])
       .filter(function (h, i, all) { return all.indexOf(h) === i; })
-      .forEach(function (h) { harnesses.append(option("harness:" + h, h === RETIRED ? retiredLabel() : h)); });
+      .forEach(function (h) { harnesses.append(option("harness:" + h, h === RETIRED ? retiredLabel() : dispHarness(h))); });
     if (!primary) harnesses.append(option("caller:@caller", tr("js.settings.tier_routing.dynamic.caller")));
     harnesses.append(option("lead:@lead", tr("js.settings.tier_routing.dynamic.lead")));
     target.append(harnesses);
@@ -215,7 +216,7 @@
         shown = pointer || tr("js.settings.tier_routing.caller.title");
       } else {
         pointer = M.encode({ kind: kind, name: name, size: kind === "bundle" && size.disabled ? "" : size.value });
-        shown = pointer;
+        shown = dispToken(pointer);
       }
       host.edit(tr("js.settings.tier_routing.edit.pointer", pointerLabel(node, selector), shown), function (r) {
         M.setPtr(r, node.name, selector, pointer);
@@ -245,7 +246,7 @@
   function concreteRows(host, node, selector, st) {
     const pins = window.WsTierPins;
     if (!canAuthor(host)) {
-      const value = el("p", "tr-cx-value mono", pins.label(st.pin));
+      const value = el("p", "tr-cx-value mono", pinLabel(st.pin));
       value.title = value.textContent;
       return [value];
     }
@@ -272,7 +273,7 @@
       const value = JSON.stringify(pins.slotOf(slot));
       if (value === stored) { held.delete(st.key); return false; }
       let done = null;
-      host.edit(tr("js.settings.tier_routing.edit.pointer", pointerLabel(node, selector), pins.label(slot)), function (r) {
+      host.edit(tr("js.settings.tier_routing.edit.pointer", pointerLabel(node, selector), pinLabel(slot)), function (r) {
         done = pins.writePin(r, {
           node: node.name, selector: selector, slot: slot,
           taken: S.view.nodes.map(function (n) { return n.name; })
@@ -386,7 +387,7 @@
     const description = G.roleDescription(node);
     if (description) box.append(el("p", "playbook-description", description));
     const body = el("div", "insp-body");
-    if (node.defaults && node.defaults["*"]) body.append(el("p", "hint", tr("js.settings.tier_routing.default_was", node.defaults["*"])));
+    if (node.defaults && node.defaults["*"]) body.append(el("p", "hint", tr("js.settings.tier_routing.default_was", dispToken(node.defaults["*"]))));
     const star = pointerState(host, node, "*"), starHead = el("div", "tr-ptr-hd"), starMode = modeControl(host, node, "*", star);
     starHead.append(el("div", "sect-lbl", tr("js.settings.tier_routing.target")));
     if (starMode) starHead.append(starMode);
@@ -414,7 +415,7 @@
         row.append(check, el("span", "", tr("js.settings.tier_routing.bare_bypass.label")));
         bypass.append(row, el("p", "hint tr-bare-bypass-hint", noneOk
           ? tr("js.settings.tier_routing.dynamic.bare_hint")
-          : tr("js.settings.tier_routing.bare_bypass.locked_hint", node.defaults["*"])));
+          : tr("js.settings.tier_routing.bare_bypass.locked_hint", dispToken(node.defaults["*"]))));
         body.append(bypass);
       } else body.append(el("p", "hint tr-explicit-hint", tr("js.settings.tier_routing.dynamic.bare_hint")));
       const fallbackSize = node.size && !node.pointers[node.size]
@@ -430,7 +431,7 @@
       } else if (starRoute && starRoute.caller_fallthrough) {
         body.append(el("p", "hint tr-caller-hint", tr(
           "js.settings.tier_routing.caller_parent_hint",
-          node.pointers["*"]
+          dispToken(node.pointers["*"])
         )));
       }
     }
@@ -483,7 +484,7 @@
       return M.PALETTE.indexOf(h) < 0 && h !== "pi";
     }));
     harnesses.forEach(function (h) {
-      const o = el("option", "", h + ".*");
+      const o = el("option", "", dispToken(h + ".*"));
       o.value = h + ".*";
       hGroup.append(o);
     });
@@ -507,7 +508,7 @@
       const bundle = d && d.kind === "bundle" ? M.findBundle(host.S.view, d.name) : null;
       if (badge) TB.syncRef(badge, host.S, d && d.kind === "bundle" ? d.name : "", "", bundle || null);
       if (!v) hint.textContent = tr(host.S.scope === "project" ? "js.settings.tier_routing.group.caller_project_hint" : "js.settings.tier_routing.group.caller_hint");
-      else hint.textContent = tr("js.settings.tier_routing.group.target_hint", v);
+      else hint.textContent = tr("js.settings.tier_routing.group.target_hint", dispToken(v));
     }
     targetSel.addEventListener("change", syncHint);
     syncHint();
