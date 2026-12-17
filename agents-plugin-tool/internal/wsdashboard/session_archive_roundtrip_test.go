@@ -91,7 +91,8 @@ func TestArchiveT2RoundTrip(t *testing.T) {
 	layout.setArchivedProvider(catalogArchivedProvider(meta))
 	idx := NewIndex(IndexOptions{Dir: dir, Source: newFakeSource(), Log: io.Discard, SessionIndex: meta})
 	t.Cleanup(idx.Close)
-	d := &Daemon{dir: dir, meta: meta, index: idx, layout: layout, log: io.Discard, archiveRuntime: &t2Runtime{}, registryRetention: RegistryRetention}
+	rt := &t2Runtime{}
+	d := &Daemon{dir: dir, meta: meta, index: idx, layout: layout, log: io.Discard, archiveRuntime: rt, registryRetention: RegistryRetention}
 	a := newSessionArchive(d)
 	d.archive = a
 	seed := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
@@ -189,6 +190,21 @@ func TestArchiveT2RoundTrip(t *testing.T) {
 	}
 	shadowOK(t, restoreArchiveLayout(ctx, layout, meta))
 	shadowOK(t, a.reconcile(ctx, names))
+	rt.createdAt = seed.Add(-48 * time.Hour)
+	rt.lastActiveAt = seed.Add(-48 * time.Hour)
+	rt.endedAt = seed.Add(-time.Hour)
+	d.support = sessionGCSupport{}
+	d.harnesses = HarnessTraitSet{"claude": {}, "codex": {}}
+	d.childGC.absent = func(_ context.Context, ids []string) map[string]bool {
+		out := make(map[string]bool, len(ids))
+		for _, id := range ids {
+			out[id] = true
+		}
+		return out
+	}
+	a.reconciled.Store(true)
+	shadowOK(t, meta.PutArchiveMigration(ctx, wsmeta.ArchiveMigration{Phase: "done", Classified: true, Complete: true}))
+	a.initArchiveState(ctx)
 	snap, err = meta.Load(ctx)
 	shadowOK(t, err)
 	rows, err := meta.CatalogGet(ctx, append(slices.Clone(cold), hot...))
@@ -225,14 +241,47 @@ func TestArchiveT2RoundTrip(t *testing.T) {
 			if archiveExists(SessionDir(dir, id)) {
 				t.Fatalf("old prune retained %s", id)
 			}
+			if id == "cli" {
+				if _, ok := rows[id]; ok {
+					t.Fatalf("expired ended_cli row %s survived reconcile", id)
+				}
+			}
+		} else {
+			assertArchiveBytes(t, SessionDir(dir, id), id)
+		}
+	}
+	if *t2Age == "beyond" {
+		for id, class := range map[string]string{"retired": "retired_lead", "child": "closed_subagent"} {
+			row, ok := rows[id]
+			if !ok || row.Location != wsmeta.ArchiveHot || row.ExpiryClass != class {
+				t.Fatalf("preserved hot row %s before background proof: %+v (present=%v)", id, row, ok)
+			}
+		}
+	}
+	wantExpiry := 0
+	if *t2Age == "beyond" {
+		wantExpiry = 2
+	}
+	expired, err := a.expiryPass(ctx)
+	shadowOK(t, err)
+	if expired != wantExpiry {
+		t.Fatalf("roundtrip background expiry=%d, want %d", expired, wantExpiry)
+	}
+	if *t2Age == "beyond" {
+		rows, err = meta.CatalogGet(ctx, []string{"retired", "cli", "child"})
+		shadowOK(t, err)
+		snap, err = meta.Load(ctx)
+		shadowOK(t, err)
+		for _, id := range []string{"retired", "cli", "child"} {
+			if archiveExists(SessionDir(dir, id)) {
+				t.Fatalf("expired hot directory %s retained", id)
+			}
 			if _, ok := rows[id]; ok {
-				t.Fatalf("expired row %s retained or marked missing", id)
+				t.Fatalf("expired row %s retained after proof", id)
 			}
 			if _, ok := snap.SessionIndex[id]; ok {
 				t.Fatalf("expired derived row %s retained", id)
 			}
-		} else {
-			assertArchiveBytes(t, SessionDir(dir, id), id)
 		}
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "boards", "sentinel"))
@@ -249,8 +298,6 @@ func TestArchiveT2RoundTrip(t *testing.T) {
 			t.Fatal("post-cutover file edit imported")
 		}
 	}
-	shadowOK(t, meta.PutArchiveMigration(ctx, wsmeta.ArchiveMigration{Phase: "done", Classified: true, Complete: true}))
-	a.initArchiveState(ctx)
 	verifyRoundTripHistoryLayoutAndExpiry(t, ctx, d, a, layout, []string{"cold", "unstar", "onlycold", "opchild"})
 	t.Logf("v0.55.6 roundtrip mode=%s age=%s: archive bytes, cold scope/order/stars, explicit unstar/delete, open-parent child placement, hot edits, history pagination, expiry and board verified", *t2Mode, *t2Age)
 }
@@ -505,16 +552,51 @@ func TestArchivePhase2RoundTripWithHistoryAndExpiry(t *testing.T) {
 				t.Fatalf("reopen layout mismatch: %+v", w)
 			}
 
-			// Run one expiry pass: beyond-retention expires archived ended_cli (oldcli)
-			// and closed_subagent (opchild) while permanent leads/rows survive.
+			if age == "beyond" {
+				before, err := newMeta.CatalogGet(ctx, []string{"retired", "cli", "child", "oldcli", "opchild"})
+				shadowOK(t, err)
+				if row, ok := before["retired"]; !ok || row.Location != wsmeta.ArchiveHot || row.ExpiryClass != "retired_lead" {
+					t.Fatalf("beyond reconcile hot retired row = %+v (present=%v), want retained retired_lead", row, ok)
+				}
+				if row, ok := before["child"]; !ok || row.Location != wsmeta.ArchiveHot || row.ExpiryClass != "closed_subagent" {
+					t.Fatalf("beyond reconcile hot child row = %+v (present=%v), want retained closed_subagent", row, ok)
+				}
+				if _, ok := before["cli"]; ok {
+					t.Fatal("beyond reconcile retained old-pruned ended_cli cli row")
+				}
+				if archiveExists(SessionDir(dir, "retired")) || archiveExists(SessionDir(dir, "child")) {
+					t.Fatal("old prune retained hot retired/child directory")
+				}
+			}
+			// Run one expiry pass: beyond-retention expires archived ended_cli (oldcli),
+			// archived closed_subagent (opchild), and the verified absent-hot retired
+			// lead while the retained child record protects its row.
 			expDel, err := newA.expiryPass(ctx)
 			shadowOK(t, err)
 			wantExp := 0
 			if age == "beyond" {
-				wantExp = 2
+				wantExp = 3
 			}
 			if expDel != wantExp {
 				t.Fatalf("reopen expiryPass=%d, want %d", expDel, wantExp)
+			}
+			if age == "beyond" {
+				after, err := newMeta.CatalogGet(ctx, []string{"retired", "cli", "child", "oldcli", "opchild"})
+				shadowOK(t, err)
+				for _, gone := range []string{"retired", "cli", "oldcli", "opchild"} {
+					if _, ok := after[gone]; ok {
+						t.Fatalf("beyond expiry retained row %s: %+v", gone, after[gone])
+					}
+					if archiveExists(SessionDir(dir, gone)) || archiveExists(ArchivedSessionDir(dir, "20261210", gone)) {
+						t.Fatalf("beyond expiry retained directory %s", gone)
+					}
+					if _, found, err := newMeta.Record(ctx, gone); err != nil || found {
+						t.Fatalf("beyond expiry retained record %s: found=%v err=%v", gone, found, err)
+					}
+				}
+				if row, ok := after["child"]; !ok || row.ExpiryClass != "closed_subagent" {
+					t.Fatalf("beyond expiry lost record-protected child row: %+v (present=%v)", row, ok)
+				}
 			}
 
 			// Verify /rail/history Load More pagination returns retained cold rows.

@@ -302,3 +302,193 @@ func TestChildExpiryGroupReleaseReady(t *testing.T) {
 		t.Fatal("readiness ignored held inbox entry")
 	}
 }
+
+func seedMissingHotRetiredLead(f *expiryFixture, id string, old time.Time) {
+	f.t.Helper()
+	oldStr := old.Format(time.RFC3339)
+	proj := childExpiryProject(f)
+	f.rt.facts[id] = ArchiveRuntimeFacts{Known: true, Lead: true, Closed: true, Retired: true, EndedAt: old}
+	f.seedHot(Registration{ReplyID: id, Project: proj, Hosted: true, EndedAt: oldStr}, "retired_lead", old)
+	shadowOK(f.t, os.RemoveAll(SessionDir(f.dir, id)))
+}
+
+func TestChildExpiryMissingRetiredLeadProtections(t *testing.T) {
+	old := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	const id = "misslead01"
+	allAbsent := func(_ context.Context, ids []string) map[string]bool {
+		out := make(map[string]bool, len(ids))
+		for _, got := range ids {
+			out[got] = true
+		}
+		return out
+	}
+	for _, mode := range []string{"unknown-key", "no-key-callback", "positive-key", "durable", "support-veto", "support-unknown", "freshness"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newChildExpiryFixture(t, old, RegistryRetention)
+			ctx := context.Background()
+			seedMissingHotRetiredLead(f, id, old)
+			restore := func() { f.daemon.childGC.absent = allAbsent }
+			switch mode {
+			case "unknown-key":
+				f.daemon.childGC.absent = func(context.Context, []string) map[string]bool { return nil }
+			case "no-key-callback":
+				f.daemon.childGC.absent = nil
+			case "positive-key":
+				f.daemon.childGC.absent = func(_ context.Context, ids []string) map[string]bool {
+					out := make(map[string]bool, len(ids))
+					for _, got := range ids {
+						out[got] = false
+					}
+					return out
+				}
+			case "durable":
+				shadowOK(t, f.meta.PutDurableAgentRecord(ctx, wsmeta.DurableAgentRecord{ReplyID: id, Backend: "werk", JSON: []byte(`{"reply_id":"misslead01"}`)}))
+				restore = func() { shadowOK(t, f.meta.DeleteDurableAgentRecord(ctx, id)) }
+			case "support-veto":
+				f.rt.supportIDs = []string{id}
+				restore = func() { f.rt.supportIDs = nil }
+			case "support-unknown":
+				f.rt.supportUnknown = true
+				restore = func() { f.rt.supportUnknown = false }
+			case "freshness":
+				facts := f.rt.facts[id]
+				facts.EndedAt = f.now().Add(-time.Hour)
+				f.rt.facts[id] = facts
+				restore = func() {
+					facts := f.rt.facts[id]
+					facts.EndedAt = old
+					f.rt.facts[id] = facts
+				}
+			}
+			before := f.arch.expiryDeleted.Load()
+			del, err := f.arch.expiryPass(ctx)
+			shadowOK(t, err)
+			if del != 0 || f.arch.expiryDeleted.Load() != before {
+				t.Fatalf("protected %s deleted=%d expiryDeleted=%d, want 0/%d", mode, del, f.arch.expiryDeleted.Load(), before)
+			}
+			rows, err := f.meta.CatalogGet(ctx, []string{id})
+			shadowOK(t, err)
+			if row, ok := rows[id]; !ok || row.ExpiryClass != "retired_lead" {
+				t.Fatalf("protected %s lost catalog row: %+v (present=%v)", mode, row, ok)
+			}
+			if archiveExists(f.arch.expiringDir(id)) {
+				t.Fatalf("protected %s left quarantine trash", mode)
+			}
+			marks, err := f.meta.ExpiryMarked(ctx, []string{id})
+			shadowOK(t, err)
+			if len(marks) != 0 {
+				t.Fatalf("protected %s left expiry marks: %+v", mode, marks)
+			}
+			restore()
+			del, err = f.arch.expiryPass(ctx)
+			shadowOK(t, err)
+			if del != 1 || f.arch.expiryDeleted.Load() != before+1 {
+				t.Fatalf("release %s deleted=%d expiryDeleted=%d, want 1/%d", mode, del, f.arch.expiryDeleted.Load(), before+1)
+			}
+			rows, err = f.meta.CatalogGet(ctx, []string{id})
+			shadowOK(t, err)
+			if len(rows) != 0 {
+				t.Fatalf("released %s retained catalog row: %+v", mode, rows)
+			}
+			if archiveExists(SessionDir(f.dir, id)) || archiveExists(f.arch.expiringDir(id)) {
+				t.Fatalf("released %s retained directories", mode)
+			}
+			marks, err = f.meta.ExpiryMarked(ctx, []string{id})
+			shadowOK(t, err)
+			if len(marks) != 0 {
+				t.Fatalf("released %s retained expiry marks: %+v", mode, marks)
+			}
+			del, err = f.arch.expiryPass(ctx)
+			shadowOK(t, err)
+			if del != 0 || f.arch.expiryDeleted.Load() != before+1 {
+				t.Fatalf("duplicate release %s deleted=%d expiryDeleted=%d, want 0/%d", mode, del, f.arch.expiryDeleted.Load(), before+1)
+			}
+		})
+	}
+}
+
+func TestChildExpiryMarkedStandaloneLeadKeyRelease(t *testing.T) {
+	old := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	const bucket = "20250101"
+	const id = "marklead01"
+	for _, keyState := range []string{"absent", "present"} {
+		t.Run(keyState, func(t *testing.T) {
+			f := newChildExpiryFixture(t, old, RegistryRetention)
+			ctx := context.Background()
+			proj := childExpiryProject(f)
+			oldStr := old.Format(time.RFC3339)
+			f.putSQLiteRecord(id, proj, map[string]any{"reply_id": id, "lead": true, "backend": "claude", "closed_at": oldStr})
+			f.seedArchived(Registration{ReplyID: id, Project: proj, Hosted: true, EndedAt: oldStr}, false, bucket, "retired_lead", old)
+			quarantineIntoTrash(f, id, wsmeta.ArchiveArchived, bucket)
+			keyPresent := keyState == "present"
+			f.daemon.childGC.absent = func(_ context.Context, ids []string) map[string]bool {
+				out := make(map[string]bool, len(ids))
+				for _, got := range ids {
+					out[got] = !(keyPresent && got == id)
+				}
+				return out
+			}
+			before := f.arch.expiryDeleted.Load()
+			if keyPresent {
+				del, err := f.arch.expiryPass(ctx)
+				shadowOK(t, err)
+				if del != 0 {
+					t.Fatalf("present key retry deleted=%d, want 0", del)
+				}
+				rows, err := f.meta.CatalogGet(ctx, []string{id})
+				shadowOK(t, err)
+				if len(rows) != 1 || !archiveExists(f.arch.expiringDir(id)) {
+					t.Fatalf("present key retry lost quarantine: rows=%+v trash=%v", rows, archiveExists(f.arch.expiringDir(id)))
+				}
+				marks, err := f.meta.ExpiryMarked(ctx, []string{id})
+				shadowOK(t, err)
+				if m, ok := marks[id]; !ok || m.State != wsmeta.ExpiryPartial {
+					t.Fatalf("present key retry mark = (%+v, ok=%v), want ExpiryPartial", m, ok)
+				}
+				done := make(chan struct{})
+				close(done)
+				f.daemon.initialRefreshDone = done
+				shadowOK(t, f.meta.PutArchiveMigration(ctx, wsmeta.ArchiveMigration{Phase: "done", Classified: true, Complete: true}))
+				var allowed map[string]bool
+				f.daemon.onSessionGC = func(ctx context.Context, _ time.Time, _ time.Duration, check SessionGCCheck) error {
+					var err error
+					allowed, err = check(ctx, []SessionGCCandidate{{ReplyID: id, Harness: "claude", Missing: true}})
+					if err != nil {
+						return err
+					}
+					if allowed[id] {
+						keyPresent = false
+					}
+					return nil
+				}
+				shadowOK(t, f.daemon.runSessionGC(ctx, f.now(), nil))
+				if !allowed[id] {
+					t.Fatalf("session GC vetoed eligible retained key for marked standalone retired lead: allowed=%v", allowed)
+				}
+			}
+			del, err := f.arch.expiryPass(ctx)
+			shadowOK(t, err)
+			if del != 1 || f.arch.expiryDeleted.Load() != before+1 {
+				t.Fatalf("retry deleted=%d expiryDeleted=%d, want 1/%d", del, f.arch.expiryDeleted.Load(), before+1)
+			}
+			if countExpiredArchived(f.rt, id) != 1 {
+				t.Fatalf("archived owner cleanup count=%d, want 1", countExpiredArchived(f.rt, id))
+			}
+			rows, err := f.meta.CatalogGet(ctx, []string{id})
+			shadowOK(t, err)
+			if len(rows) != 0 || archiveExists(f.arch.expiringDir(id)) {
+				t.Fatalf("released mark lead retained evidence: rows=%+v trash=%v", rows, archiveExists(f.arch.expiringDir(id)))
+			}
+			marks, err := f.meta.ExpiryMarked(ctx, []string{id})
+			shadowOK(t, err)
+			if len(marks) != 0 {
+				t.Fatalf("released mark lead retained marks: %+v", marks)
+			}
+			del, err = f.arch.expiryPass(ctx)
+			shadowOK(t, err)
+			if del != 0 || f.arch.expiryDeleted.Load() != before+1 || countExpiredArchived(f.rt, id) != 1 {
+				t.Fatalf("duplicate release deleted=%d expiryDeleted=%d owner=%d", del, f.arch.expiryDeleted.Load(), countExpiredArchived(f.rt, id))
+			}
+		})
+	}
+}
