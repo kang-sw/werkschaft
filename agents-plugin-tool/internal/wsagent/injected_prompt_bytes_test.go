@@ -269,7 +269,7 @@ func TestInjectedPromptBytesPiRPCLaunchAndResume(t *testing.T) {
 			case "get_state":
 				h.holders.out(id, jsonLine(map[string]any{
 					"id": req.ID, "type": "response", "command": "get_state", "success": true,
-					"data": map[string]any{"sessionId": "pi-sess-1", "isStreaming": false, "isCompacting": false},
+					"data": map[string]any{"sessionId": "pi-sess-1", "isStreaming": false, "isCompacting": false, "wsManagedCompaction": true, "autoCompactionEnabled": false},
 				}))
 			case "get_available_models":
 				h.holders.out(id, jsonLine(map[string]any{

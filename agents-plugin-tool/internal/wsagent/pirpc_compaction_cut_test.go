@@ -53,7 +53,7 @@ func newPiCompactCut(t *testing.T, path string) *piCompactCut {
 		body := "{}"
 		switch req.Type {
 		case "get_state":
-			body = fmt.Sprintf(`{"sessionId":%q}`, "pi-"+holder)
+			body = fmt.Sprintf(`{"sessionId":%q,"wsManagedCompaction":true,"autoCompactionEnabled":false}`, "pi-"+holder)
 		case "get_session_stats":
 			return // Asynchronous telemetry may race holder retirement.
 		case "prompt", "follow_up":

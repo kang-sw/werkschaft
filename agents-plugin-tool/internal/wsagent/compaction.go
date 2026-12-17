@@ -513,6 +513,10 @@ func (r *Runner) compactSession(callerKey, target string, resume *bool, lead *ws
 				out = CompactResult{"error", ErrConversationBusy.Error()}
 				return
 			}
+			if !dest.syncPiCompactionPolicy() {
+				out = CompactResult{"error", "Pi compaction policy is changing. Retry when the session is idle."}
+				return
+			}
 			wsWorker := dest.wsManagedWorkerCompaction()
 			if why := dest.compactUnsupported(); why != "" && !wsWorker {
 				out = CompactResult{"unsupported", why}
@@ -724,6 +728,7 @@ var compactionConfigGen atomic.Uint64
 // compaction thresholds on their next threshold check.
 func NotifyCompactionConfigChanged() {
 	compactionConfigGen.Add(1)
+	wakePiCompactionLoops()
 }
 
 // loadCompaction runs at process start, loading thresholds and resetting
@@ -788,6 +793,13 @@ func (r *Runner) WorkerCompactionMode(conversation string) string {
 }
 
 func (c *conv) workerCompactionMode(rec Record) string {
+	if mode := c.piCompactionMode(rec); mode != "" {
+		return mode
+	}
+	return c.configuredWorkerCompactionMode(rec)
+}
+
+func (c *conv) configuredWorkerCompactionMode(rec Record) string {
 	c.compactModeMu.Lock()
 	defer c.compactModeMu.Unlock()
 	gen := compactionConfigGen.Load()
@@ -829,6 +841,13 @@ func (r *Runner) LeadCompactionMode(conversation string) string {
 }
 
 func (c *conv) leadCompactionMode(rec Record) string {
+	if mode := c.piCompactionMode(rec); mode != "" {
+		return mode
+	}
+	return c.configuredLeadCompactionMode(rec)
+}
+
+func (c *conv) configuredLeadCompactionMode(rec Record) string {
 	c.compactModeMu.Lock()
 	defer c.compactModeMu.Unlock()
 	gen := compactionConfigGen.Load()
@@ -1181,7 +1200,7 @@ func (c *conv) recordInferredCompaction(trigger, inferredBy string, preTokens, p
 // compactIdle precedes inbox reads. Crossing and request-only flags stay in
 // memory; queued/retired/completed handoffs mirror PendingCompaction until dispatched or dropped.
 func (c *conv) compactIdle() bool {
-	if c.pendingSettlement != nil {
+	if c.pendingSettlement != nil || !c.syncPiCompactionPolicy() {
 		return true
 	}
 	// Ordinary kick probes do not change pending work. Retain refreshes on

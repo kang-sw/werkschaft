@@ -147,6 +147,12 @@ function adaptSdk() {
     if (${loopback}.test(stripBrackets(hostname))) return false;`],
   ]);
   adapt("main.js", [["function buildSessionOptions(", "export function buildSessionOptions("]]);
+  // A session overlay consists of fully composed models. Reapplying JSON
+  // overrides could replace a verified limit, and rebuilding definitions would
+  // lose model headers. Leave auth, routing and provider methods to Pi.
+  adapt("core/provider-composer.js", [
+    ["const getAllModels = () => {", "const getAllModels = () => { if (extension?.wsComposed) return extension.models;"],
+  ]);
   adapt("modes/rpc/rpc-mode.js", [
     ["runRpcMode(runtimeHost)", "runRpcMode(runtimeHost, channel)"],
     ["    takeOverStdout();", "    if (!channel) takeOverStdout();"],
@@ -158,9 +164,14 @@ function adaptSdk() {
     ["    process.stdin.on(\"end\", onInputEnd);", `    if (channel) {
         inputReady = true;
         checkShutdownRequested();
-        return handleInputLine;
+        return { handleInputLine, busy: () => activeCommands !== 0 };
     }
     process.stdin.on("end", onInputEnd);`],
+    // Return synchronous command responses to the private adapter so a
+    // failed model selection can be rolled back before acknowledging it.
+    ["if (response) {\n                output(response);", "if (response && !channel) {\n                output(response);"],
+    ["checkShutdownRequested();\n        }\n        catch (commandError) {",
+      "checkShutdownRequested(); if (channel) return response;\n        }\n        catch (commandError) { if (channel) throw commandError;"],
     // runtime.newSession() already invokes the rebind callback.
     ["if (!result.cancelled) {\n                    await rebindSession();\n                }\n                return success(id, \"new_session\",",
       "return success(id, \"new_session\","],
@@ -200,7 +211,7 @@ try {
   assert.equal(pkg.version, dependencies[sdk]);
   const esbuild = createRequire(join(root, "package.json"))("esbuild");
   adaptSdk();
-  for (const file of [entry, "rpc-session.mjs", "package-probe.mjs"]) fs.copyFileSync(join(source, file), join(root, file));
+  for (const file of [entry, "rpc-session.mjs", "model-metadata.mjs", "compaction-policy.mjs", "package-probe.mjs"]) fs.copyFileSync(join(source, file), join(root, file));
   for (const file of ["pirpc_bridge.mjs", "pi_login_bridge.mjs"]) fs.copyFileSync(join(runtime, file), join(root, file));
   const result = await esbuild.build({
     absWorkingDir: root, entryPoints: [entry], outfile: "bundle.mjs",

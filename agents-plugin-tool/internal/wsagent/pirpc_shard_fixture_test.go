@@ -221,6 +221,7 @@ func servePiTestHost(mode string) bool {
 				continue
 			}
 			data["sessionId"], data["isStreaming"] = "sdk-"+s.id, s.streaming
+			data["wsManagedCompaction"], data["autoCompactionEnabled"] = s.open.WSManagedCompaction, !s.open.WSManagedCompaction
 		case "get_available_models":
 			data["models"] = []any{}
 		case "get_available_thinking_levels":

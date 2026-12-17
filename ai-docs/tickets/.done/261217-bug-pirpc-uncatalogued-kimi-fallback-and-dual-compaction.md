@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: b885cf99c8e32437
 sage-review-completeness-reviewed: b885cf99c8e32437
+completed: 2026-12-17
 ---
 
 # Block Kimi-Clone Fallback for Uncatalogued OpenRouter Models and Disable Pi Auto-Compaction on wsagent-Managed Pi Sessions
@@ -130,3 +131,21 @@ Verification boundary:
 - Mandatory real bundled-host acceptance through production `pi-mux-host.mjs`: launch an uncatalogued OpenRouter model ID (e.g. the observed DeepSeek ID), verify Pi-reported `contextWindow`/`maxTokens` and wsagent window resolution match the live OpenRouter catalog (not Kimi's 262,144/235,929), verify a ~779 KB compaction no longer splits into three passes solely due to the synthetic 262K window, verify Pi-computed component cost is no longer inflated by Kimi pricing, and verify Pi internal auto-compaction does not fire on a managed session. Record sanitized model ID, bundle/runtime version, observed metadata, and pass/fail evidence; mocked fixtures alone do not satisfy this gate. Keep CI credential-free and free of paid inference.
 - Fast asset/tool checks: rebuild and verify any edited embedded Pi SDK bundle (`agents-plugin-tool/scripts/pi-sdk-poc/build.mjs`, `verify.mjs`) and regenerate packaged assets as required by repo tooling; run focused Go tests with the unified wait criteria and no broad unfiltered race suites beyond changed coverage.
 
+### Result (165fec2006) - 2026-12-17
+
+The bundled Pi 1.5.2 host registers the exact OpenRouter ID in memory before launch, model switches and successor creation. Pi and Werk share a credential-free catalog capped at 8,192 entries, 32 MiB and 15 seconds, with a five-minute freshness window and 30-second retry backoff. Only original models enter bundled choices. If verification fails, the host uses trusted cached limits or provisional 128,000/8,192 limits. The dashboard shows one clearable warning for the current model. Provisional windows stay out of native observations.
+
+The host applies the ws compaction setting to each managed session in memory. Acknowledged mode changes wait for compaction to drain. Ambiguous replies hold input until the owner is verified or the session restarts. A confirmed legacy holder keeps native behavior until the next launch. Standalone `--print`, PTY and login paths are unchanged. Choice discovery in `261216-feat-pirpc-openrouter-model-catalog-refresh` remains separate.
+
+T0 remains intact. The private frames carry metadata and ownership. The optional warning comes from live state in `runner_conv_state.go:185–195` and `runner_state.go:151`. Older dashboard readers use their known fields in `dashboard-leads.js:238–249` at `1f30e0588b97`. No new Record field, tracker event, shared schema, settings write or migration is required.
+
+**Acceptance evidence**
+
+- Rebuilt the embedded host with `node scripts/pi-sdk-poc/build.mjs --refresh`. The production bundle SHA-256 is `b368957c5305a0ca7291d30747f48f307c9c961dca8c7107b946160800e57af7`. The full `verify.mjs` harness passed on Node 25.9.0 and Electron 45.3.2. It observed native threshold compaction in a sibling sharing the same agent directory, zero managed automatic compactions, successful manual compaction, settings isolation, model rollback, cold resume and clean successors.
+- The public OpenRouter catalog and production `pi-mux-host.mjs --stdio` agreed on 1,048,576 context and 393,216 maximum output tokens for `openrouter/deepseek/deepseek-v4.1-flash-1214`. With loopback SSE usage of 1,046,528 input and 20 output tokens, Pi computed USD 0.035581952 plus 0.0000092, totaling 0.035591152 at catalog rates of USD 0.034 and 0.46 per million. At 99.8066% usage, `autoCompactionEnabled` was false and no automatic compaction fired. The cold provisional run sent an 8,192 output cap and omitted cost. No paid inference was used.
+- `TestPiRPCMetadataLiveCatalog` fetched the public catalog and observed an effective window of 1,048,576. The fold planner handled 797,696 bytes in one pass with a local summary response. The targeted wsagent race run passed 151 tests. The SDK extraction and fold/window filters passed 21 tests. `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` passed.
+- The frontend build, `npm run --prefix frontend verify` (six skips), generated asset parity, dashboard presentation and isolation contracts, six popover VM tests and all 11 locale tables passed. Chromium captures in the shared scratchpad show the hosted warning in `mmw-lead-provisional-dark.png`, `mmw-worker-provisional-light.png` and `mmw-worker-stale-dark.png`. Final checks had zero warnings.
+
+**Review**
+
+Full review covered `1f30e0588b97..165fec200613` and repairs in `165fec200613..491a67807ab8`. Two Important correctness findings led to cold-resume cost filtering (`9c135f1992`) and delayed reattach ownership verification (`87e3ba1fb6`). Pi does not store rate provenance, so restored estimates for unbundled IDs are withheld even if originally correct. Verified historical provider totals survive. The repair run exposed two race warnings in the reattach fixture. After installing the callback before startup and combining reset and probe (`491a67807a`), all 39 focused race subtests and the integrated race run passed. Four fresh reviewers confirmed closure in Round 2 with no remaining findings or deferred fixes.

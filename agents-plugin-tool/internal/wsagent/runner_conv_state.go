@@ -182,6 +182,17 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 	}
 	st.ContextTokens = c.contextTokens
 	st.ContextWindow, st.ContextCompaction = c.contextWindow, cloneUsageCompaction(c.contextCompaction)
+	if pi, ok := c.proc.(*pirpcProcess); ok && !c.closed {
+		if selected := pi.m.selection.Load(); selected != nil {
+			if selected.window != st.ContextWindow {
+				st.ContextWindow, st.ContextCompaction = selected.window, nil
+			}
+			if selected.warning.Source != "" {
+				warning := selected.warning
+				st.ModelMetadataWarning = &warning
+			}
+		}
+	}
 	st.Compacting, st.Compactions, st.CompactOrigin = c.cmpActive && !c.closed, c.cmpCount, c.cmpLast
 	st.CompactionWarnings = c.cmpWarn
 	if c.observed != nil {

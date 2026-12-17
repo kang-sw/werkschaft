@@ -173,6 +173,8 @@ type StartSpec struct {
 	// outstanding daemon-sent prompt. Nil means there is no such prompt.
 	reattachedPromptAfter *uint64
 	reattachedPiCut       piReattachedCut
+	// wsManagedCompaction selects the session-local Pi override before first input.
+	wsManagedCompaction bool
 
 	// audit is the session's audit capture tap (Options.AuditSink); nil
 	// captures nothing.
@@ -502,7 +504,10 @@ type steerIdentity interface {
 // Event is one item of a process's output. Metadata such as Seq, Replay,
 // ToolBoundary, and FinalUsage accompanies the event it describes.
 type Event struct {
-	PermissionDenial *wslive.PermissionDenial
+	// piSelectionChanged invalidates the live session projection only.
+	piSelectionChanged bool
+	piPolicyReply      *pirpcEnvelope
+	PermissionDenial   *wslive.PermissionDenial
 	// ToolBoundary accompanies the final result of a tool batch. Forced
 	// batch closures at turn end are displayed but carry no boundary.
 	ToolBoundary bool

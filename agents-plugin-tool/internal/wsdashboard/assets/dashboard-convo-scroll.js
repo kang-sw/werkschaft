@@ -464,7 +464,7 @@
       if (!window.ResizeObserver) return null;
       var obs = new ResizeObserver(cb), seen = new Set(), ids = ["r-entries", "r-convlive"];
       function sync(records) {
-        var want = new Set([convo, $("qcbox"), $("apbox")]);
+        var want = new Set([convo, $("mmwbox"), $("qcbox"), $("apbox")]);
         ids.forEach(function (id) {
           var r = $(id);
           if (!r) return;

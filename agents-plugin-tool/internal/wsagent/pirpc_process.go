@@ -90,12 +90,23 @@ const pirpcMaxLine = 16 << 20
 
 var errPiRPCOpenWrite = errors.New("pi-rpc backend: could not send private session setup")
 
-// Marshal only the two private fields the SDK needs. This line is delivered
-// once on stdin, outside launch metadata, replay, audit and request tracking.
 func pirpcOpenLine(spec StartSpec, cwd string) ([]byte, error) {
+	return pirpcOpenLineWithMetadata(spec, cwd, nil)
+}
+
+// This line is delivered once on stdin, outside launch metadata, replay,
+// audit and request tracking. Inventory probes need no selected model.
+func pirpcOpenLineWithMetadata(spec StartSpec, cwd string, metadata *piModelMetadata) ([]byte, error) {
 	frame := map[string]any{
 		"type": "open", "cwd": cwd, "agentDir": spec.AccountConfigDir,
-		"args": pirpcArgs(spec, "builtin:ws-bridge"),
+		"args":                pirpcArgs(spec, "builtin:ws-bridge"),
+		"wsManagedCompaction": spec.wsManagedCompaction,
+	}
+	if metadata != nil {
+		if !validPiModelMetadata(metadata) || metadata.ID != openRouterModelID(spec.Provider, spec.Model) {
+			return nil, errors.New("pi-rpc backend: invalid launch model metadata")
+		}
+		frame["modelMetadata"] = metadata
 	}
 	if !spec.Ephemeral {
 		session := spec.MCPSession
@@ -135,7 +146,7 @@ func pirpcArgs(spec StartSpec, bridgePath string) []string {
 			args = append(args, "--exclude-tools", strings.Join(removed, ","))
 		}
 	}
-	if model := strings.TrimSpace(spec.Model); model != "" {
+	if model := piModelTarget(spec.Provider, spec.Model); model != "" {
 		args = append(args, "--model", model)
 	}
 	if effort := strings.TrimSpace(spec.Effort); effort != "" {
@@ -202,6 +213,7 @@ func (b PiRPCBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 
 	// An existing holder owns its runtime, session file and authenticated
 	// connection. Rebuild only the filtered hello environment for recovery.
+	var metadata *piModelMetadata
 	var open []byte
 	var cmd *exec.Cmd
 	if attach {
@@ -224,7 +236,11 @@ func (b PiRPCBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 		if err != nil {
 			return nil, err
 		}
-		open, err = pirpcOpenLine(spec, cwd)
+		metadata = b.modelMetadata(ctx, spec.AccountConfigDir, spec.Provider, spec.Model)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		open, err = pirpcOpenLineWithMetadata(spec, cwd, metadata)
 		if err != nil {
 			return nil, err
 		}
@@ -236,6 +252,7 @@ func (b PiRPCBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 	piHome := pirpcHomeFromEnv(cmd.Env)
 	mapper := newPiRPCMapper(spec.SessionID, piHome, spec.Lead == nil)
 	mapper.reattachedCut = spec.reattachedPiCut
+	mapper.startSelection(spec, metadata, attach)
 	if spec.MCPSession != nil {
 		mapper.sessionToken = spec.MCPSession.Token
 	}
@@ -260,6 +277,7 @@ func (b PiRPCBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 	p := &pirpcProcess{
 		streamProcess: stream,
 		m:             mapper,
+		backend:       b,
 		epoch:         newMCPToken(),
 		worker:        spec.Lead == nil,
 		piHome:        piHome,
@@ -328,12 +346,16 @@ func (pirpcProtocol) requestLine(id string, request map[string]any) any {
 
 type pirpcProcess struct {
 	*streamProcess
-	m           *pirpcMapper
-	epoch       string
-	seq         atomic.Uint64
-	worker      bool
-	piHome      string
-	promptBytes int
+	m       *pirpcMapper
+	backend PiRPCBackend
+	policy  piCompactionPolicy
+	// The runner loop owns the settings to restore on an explicit rejection.
+	beforeSwitch *piPreviousSettings
+	epoch        string
+	seq          atomic.Uint64
+	worker       bool
+	piHome       string
+	promptBytes  int
 }
 
 func (p *pirpcProcess) injectedPromptBytes() int { return p.promptBytes }
@@ -378,11 +400,15 @@ func (p *pirpcProcess) callContext(ctx context.Context, kind string, req map[str
 }
 
 func (p *pirpcProcess) open(ctx context.Context, spec StartSpec) error {
-	if _, err := p.callContext(ctx, "getState", map[string]any{"type": "get_state"}); err != nil {
+	raw, err := p.callContext(ctx, "getState", map[string]any{"type": "get_state"})
+	if err != nil {
 		if (spec.SessionID != "" || spec.SessionFile != "") && (missingNativeSessionMessage(err.Error()) || missingNativeSessionMessage(p.stderr.String())) {
 			err = &missingNativeSessionError{cause: fmt.Errorf("%w: %s", err, strings.TrimSpace(p.stderr.String()))}
 		}
 		return fmt.Errorf("get_state: %w", err)
+	}
+	if err := p.policy.open(raw, spec.wsManagedCompaction); err != nil {
+		return err
 	}
 	if !spec.Ephemeral {
 		// Best-effort warm of model and thinking-level choices for this slot.
@@ -468,11 +494,31 @@ func (p *pirpcProcess) SetModel(model string) error {
 	if !ok {
 		return ErrUnsupported
 	}
-	_, err := p.call("setModel", map[string]any{
-		"type":     "set_model",
-		"provider": provider,
-		"modelId":  modelID,
-	})
+	if provider == "openrouter" && !validOpenRouterID(modelID) {
+		return errPiModelRejected
+	}
+	metadata := p.backend.modelMetadata(context.Background(), p.piHome, provider, modelID)
+	req := map[string]any{"type": "set_model", "provider": provider, "modelId": modelID}
+	if metadata != nil {
+		if !validPiModelMetadata(metadata) || metadata.ID != modelID {
+			return errors.New("pi-rpc backend: invalid selection metadata")
+		}
+		req["modelMetadata"] = metadata
+	}
+	// The reader must commit the acknowledged selection before the next
+	// message can be mapped. Never hold its lock during discovery or I/O.
+	id := p.nextKindID("setModel")
+	p.m.mu.Lock()
+	if p.m.pendingModel != nil {
+		p.m.mu.Unlock()
+		return errors.New("pi-rpc backend: model selection in progress")
+	}
+	p.m.pendingModel = &piModelRequest{id, provider, modelID, metadata}
+	p.m.mu.Unlock()
+	_, err := p.requestBodyID(id, "set_model", req, pirpcRequestTimeout)
+	p.m.mu.Lock()
+	p.m.pendingModel = nil
+	p.m.mu.Unlock()
 	return err
 }
 
