@@ -21,6 +21,8 @@ import (
 // memory, and the daemon's caches serve unchanged files, which only skips
 // reads; stream_cache.go, entry_files.go, file_cache.go.)
 type pageReader struct {
+	// Fragment demand is handled before reserving a render flight.
+	fragment        bool
 	archive         *sessionArchive
 	archiveCopy     bool
 	coldID, coldDir string
@@ -206,9 +208,11 @@ func (r pageReader) servedWithErrorContext(ctx context.Context, replyID string) 
 		r.timing.End("meta", started, "")
 		return Session{}, PageContent{}, false, nil
 	}
-	if err := r.index.hydratePending(replyID); err != nil {
-		r.timing.End("meta", started, "")
-		return Session{}, PageContent{}, false, err
+	if !r.fragment {
+		if err := r.index.hydratePending(replyID); err != nil {
+			r.timing.End("meta", started, "")
+			return Session{}, PageContent{}, false, err
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		r.timing.End("meta", started, "")
@@ -323,7 +327,7 @@ func (r pageReader) readSessionWithContext(ctx context.Context, replyID string, 
 	if err := ctx.Err(); err != nil {
 		return SessionView{}, refreshInputs{}, nil, false, err
 	}
-	if r.index != nil && ValidReplyID(replyID) {
+	if !r.fragment && r.index != nil && ValidReplyID(replyID) {
 		if err := r.index.hydratePending(replyID); err != nil {
 			return SessionView{}, refreshInputs{}, nil, false, err
 		}
