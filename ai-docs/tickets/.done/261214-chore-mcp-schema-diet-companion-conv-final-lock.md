@@ -12,6 +12,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 86388455f865a35b
 sage-review-completeness-reviewed: 86388455f865a35b
+completed: 2026-12-17
 ---
 
 # MCP Schema Diet Batch 7: 31 Tier 2 Tools, whiteboard.execute and the Final CI Lock
@@ -129,3 +130,43 @@ Follows cross-child decisions `(60)`–`(76)` and owner-confirmed amendment `(42
 - `go test ./internal/mcp/... ./cmd/ws-toolgen/...` passes in the approved Go verification environment with zero ratchet allowlist entries remaining, 30/30 Tier 1 `CatalogReturn` coverage locked (24 automatic, 6 explicit, zero opaque), `tsc --noEmit` passing, all 4 `(4211)` working caps verified (`28,000 B`/`32,500 B`/`14,000 B`/`8,500 B`), the opted-in lead projection verified within the Tier 1 lead cap, and the final post-diet ceilings tightened with modest headroom.
 - `agents-plugin-wsflow` contract tests (`pytest`) pass cleanly.
 - `### Result` records final epic-wide before/after byte measurements against the 2026-12-14 baseline (`tools_golden.json` 162,674 B, `<tool-catalog>` T1 11,112 B / T2 13,442 B, `ws/doc` 229,127 B), plus the measured post-diet catalog ceilings. Distinguish the historical 175-tool baseline from the 176-tool inventory. Include the opted-in Tier 1 lead measurement, signed change and remaining headroom with `whiteboard.execute` projected.
+
+### Result (63184736cd33) - 2026-12-17
+
+`63184736cd33` audited all 31 Tier 2 tools, regenerated the catalog and fixtures, and removed all three production exception lists. The 176 tools (13 direct, 49 core, 114 on demand) meet the 80/96 B brief limits, the exact/prefix duplication check and the 1,450 B wire limit across the tested surfaces. `22552202702b7795199274ec2267ef3804f32151` restored the conversation ring scope of `conv.history` and the display text used for byte paging in `conv.read` under (4233)=a. Their briefs measure 93 and 96 B and their wire definitions measure 1,283 and 1,322 B.
+
+All 30 generic core returns now have concrete top-level projections (24 automatic and 6 explicit). In opted-in hosted discovery, `whiteboard.execute` shows required `status` and `request_id` plus optional `agent_id`, `results` and `error`. Discovery hides `whiteboard.query`. The detailed return inventory stayed at 102 shapes (65 Go and 37 explicit). `memo.list` kept its inline type.
+
+**T0 compatibility.** Both versions accept an omitted `ext.chat.list_conversations.kind` or one of the same six exact literals. The old and new handler checks at `internal/mcp/ext_chat_tools.go:119–136` reject blank, padded and unknown values. The new schema lets Code Mode reject invalid literals earlier (`do_tool.go:160–176,240–251`). Valid calls work in both directions. Open filters and `format` remain strings. The direct and Code Mode prechecks still reject the undeclared `companion.act.cosmetic_only` argument (`tool_arguments.go:126–156,180–186`, `do_tool.go:160–168`). Neither version changes stored data or needs recovery. The chat guidance covers bounded Markdown and wsext rendering and describes mention offsets as nonnegative pass-through integers with no established text unit.
+
+#### Epic accounting
+
+All values are bytes. The 2026-12-14 audit covered 175 tools. The Batch 7 base `953ddb80de56` and final `22552202702b` both include the executor and cover 176 tools. `git merge-base --is-ancestor 6a1c864123 953ddb80de56` passed.
+
+| Catalog | Epic start | Batch 7 base | Final | Epic change | Batch 7 change | Final cap | Spare |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Standard lead | 21,399 | 23,425 | 23,392 | +1,993 | −33 | 24,000 | 608 |
+| Full lead | 29,483 | 31,135 | 31,310 | +1,827 | +175 | 32,000 | 690 |
+| Tier 1 lead | 11,112 | 13,444 | 13,444 | +2,332 | 0 | 13,800 | 356 |
+| Tier 1 worker | 6,709 | 7,887 | 7,887 | +1,178 | 0 | 8,100 | 213 |
+| Opted-in hosted Tier 1 lead | — | 12,735 | 12,820 | — | +85 | 13,800 | 980 |
+
+The two Tier 1 lead fixtures leave 556 and 1,180 B under the Owner's 14,000 B ceiling. The tightened caps preserve the existing layout and all five executor fields. Across all definitions, Batch 7 changed signature inputs by +71 B, returns by +85 B and briefs by −663 B. Discovery selects different subsets for each catalog.
+
+| Surface | Epic start | Final | Change |
+| --- | ---: | ---: | ---: |
+| Tier 0 tools/list, 13 direct definitions, compact UTF-8 | 11,311 | 11,454 | +143 |
+| Tier 2 index excluding two leading newlines | 13,442 | 11,089 | −2,353 |
+| Aggregate ws/doc (`formatDocDetail`) | 229,127 | 226,584 | −2,543 |
+| Compact UTF-8 golden against the recorded audit | 162,674 | 148,409 | −14,265 |
+| Compact UTF-8 golden against `f8a8213b7c` | 162,921 | 148,409 | −14,512 |
+| Indented golden file against `f8a8213b7c` | 227,511 | 212,788 | −14,723 |
+
+The raw Tier 2 index measures 11,091 B. The direct-tool comparison uses `f8a8213b7c`. Compact measurements use unescaped UTF-8 and no separator spaces. The historical audit and the checked-in snapshot have different starting sizes. At the Batch 7 base, the trimmed index measured 11,752 B, aggregate detail 222,800 B and compact golden 147,261 B.
+
+#### Verification and review
+
+- Locked `go test -count=1 -timeout 40m -json ./internal/mcp/... ./cmd/ws-toolgen/...` passed all three packages with 6,692 pass events including package results and 11 skips. Both catalog syntax checks ran with `tsc --noEmit` 7.0.2.
+- `TestJSTestwaitRatchet`, `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`, native and `GOOS=windows` vet on both Go trees, `ws-toolgen -check`, `generate-package-assets.py --check` and `git diff --check` passed.
+- `uvx --offline pytest -q -rs agents-plugin-wsflow/tests` passed 251 tests and 368 subtests with five environment skips. Verification emitted zero warnings.
+- The lead's independent full review covered correctness, fit, tests and performance over `953ddb80de56..22552202702b`. Round 1 (`ecafcc49-01-findings.md`) identified B7-01. Round 2 (`bce07911-01-findings.md`) verified the repair and cleared all four lenses with no open findings. The lead accepted deferral of pre-existing Minor B7-F1 at `toolsot/18_conversations.d.ts:224`. A follow-up should distinguish direct `conv.read.max_bytes` limits from the Code Mode inner call budget.

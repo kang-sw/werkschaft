@@ -2,14 +2,15 @@
 declare namespace ws {
   namespace conv {
     /**
-     * List dashboard sessions (metadata only, no message bodies). Defaults to the caller's workspace (companion-work: all). Rows show hosted, board/open-ask/focus flags, and, if active and hosted, a mailbox address (id:reply-id) for mailbox.send.
+     * Hosted leads need a history host and history opt-in. Open top-level companion-work guests can read listed sessions without opting in. Metadata only. Rows show hosted, board, open asks and focus flags, plus mailbox.send addresses (id:reply-id) for active hosted sessions.
      * @returnsGo wsdashboard.ConvSessionsResponse
      * @tier 2
-     * @brief List dashboard sessions (metadata only, no message bodies).
+     * @brief List dashboard session metadata and available mailbox addresses without message bodies.
      */
     function sessions(args: {
       /**
        * "json" for structured output.
+       * @wireOmit
        */
       format?: string;
       /**
@@ -30,6 +31,7 @@ declare namespace ws {
       query?: string;
       /**
        * Your ws session key.
+       * @wireOmit
        */
       session_key?: string;
       /**
@@ -37,7 +39,7 @@ declare namespace ws {
        */
       since?: string;
       /**
-       * Status filter (default "all").
+       * Defaults to "all".
        */
       status?: "active" | "archived" | "closed" | "all";
       /**
@@ -45,7 +47,7 @@ declare namespace ws {
        */
       until?: string;
       /**
-       * Workspace path, or "all" (default: current).
+       * Workspace path or "all". Defaults to current, or "all" for companion-work.
        */
       workspace?: string;
     }): Record<string, unknown>;
@@ -55,22 +57,24 @@ declare namespace ws {
 declare namespace ws {
   namespace conv {
     /**
-     * FTS5 search of conversation display rings. Defaults to the caller's workspace (companion-work: all); workspace "all" searches every one.
+     * Hosted leads need a history host and history opt-in. Open top-level companion-work guests can read listed sessions without opting in. Search conversation display rings across workspaces with workspace="all".
      * @returnsGo wsdashboard.ConvSearchResponse
      * @tier 2
-     * @brief FTS5 search of conversation display rings.
+     * @brief Find words or quoted phrases in conversation display rings with FTS5.
      */
     function search(args: {
       /**
-       * Words or quoted phrases (required).
+       * Words or quoted phrases.
        */
       query: string;
       /**
        * "json" for structured output.
+       * @wireOmit
        */
       format?: string;
       /**
-       * Entry kinds (user, reply, mail, tools, command, ...).
+       * Entry kinds, e.g. user, reply, mail, tools or command.
+       * @wireOmit
        */
       kinds?: Array<string>;
       /**
@@ -82,31 +86,33 @@ declare namespace ws {
        */
       order?: "relevance" | "time";
       /**
-       * Restrict the search to one session reply-id.
+       * Restrict to one session reply-id.
+       * @wireOmit
        */
       session_id?: string;
       /**
        * Your ws session key.
+       * @wireOmit
        */
       session_key?: string;
       /**
-       * Inclusive lower time bound (RFC3339 or YYYY-MM-DD UTC).
+       * Inclusive start (RFC3339 or YYYY-MM-DD UTC).
        */
       since?: string;
       /**
-       * Snippet chars per hit. Default 200; max 500.
+       * Characters per hit. Default 200, max 500.
        */
       snippet_chars?: int;
       /**
-       * Status filter (default "all").
+       * Defaults to "all".
        */
       status?: "active" | "archived" | "closed" | "all";
       /**
-       * Inclusive upper time bound (RFC3339 or YYYY-MM-DD UTC).
+       * Inclusive end (RFC3339 or YYYY-MM-DD UTC).
        */
       until?: string;
       /**
-       * Workspace path or "all" (default: current).
+       * Workspace path or "all". Defaults to current, or "all" for companion-work.
        */
       workspace?: string;
     }): Record<string, unknown>;
@@ -116,26 +122,27 @@ declare namespace ws {
 declare namespace ws {
   namespace conv {
     /**
-     * Compact chronological index of one session's conversation ring entries (entry_id, timestamp, kind, preview, byte size, truncated flag) without full message bodies.
+     * Hosted leads need a history host and history opt-in. Open top-level companion-work and mini-assistant guests can read listed sessions without opting in. Mini-assistants can only use conv.history, conv.read, conv.board and conv.workspace in this group. Lists one session's conversation ring entries in time order with IDs, timestamps, kinds, previews, byte sizes and truncation flags, without full bodies.
      * @returnsGo wsdashboard.ConvHistoryResponse
      * @tier 2
-     * @brief Read a chronological index of ring entries with previews and sizes; omits full message bodies.
+     * @brief Preview a session's conversation ring entries in time order with byte counts, no full bodies.
      */
     function history(args: {
       /**
-       * Target session reply-id (required).
+       * Target session reply-id.
        */
       session_id: string;
       /**
-       * Cursor: entries strictly after this entry_id.
+       * Strictly after this entry_id.
        */
       after?: string;
       /**
-       * Cursor: entries strictly before this entry_id.
+       * Strictly before this entry_id.
        */
       before?: string;
       /**
        * "json" for structured output.
+       * @wireOmit
        */
       format?: string;
       /**
@@ -148,10 +155,11 @@ declare namespace ws {
       limit?: int;
       /**
        * Your ws session key.
+       * @wireOmit
        */
       session_key?: string;
       /**
-       * Inclusive lower time bound (RFC3339 or YYYY-MM-DD UTC).
+       * Inclusive start (RFC3339 or YYYY-MM-DD UTC).
        */
       since?: string;
       /**
@@ -159,7 +167,7 @@ declare namespace ws {
        */
       snippet_chars?: int;
       /**
-       * Inclusive upper time bound (RFC3339 or YYYY-MM-DD UTC).
+       * Inclusive end (RFC3339 or YYYY-MM-DD UTC).
        */
       until?: string;
     }): Record<string, unknown>;
@@ -169,22 +177,22 @@ declare namespace ws {
 declare namespace ws {
   namespace conv {
     /**
-     * Read one ring entry's display text (entry_id, paged by byte_offset/max_bytes) or a window around around_entry_id; ids accept a unique prefix. Prose is verbatim; companion-work omits tool output and mail bodies by default.
+     * Hosted leads need a history host and history opt-in. Open top-level companion-work and mini-assistant guests can read listed sessions without opting in. Use entry_id to page through a ring entry's display text by byte or around_entry_id for a window. Prose is verbatim. Entry IDs accept unique prefixes.
      * @returnsGo wsdashboard.ConvReadResponse
      * @tier 2
-     * @brief Read an entry's display text or surrounding window; ids accept unique prefixes. Supports byte paging.
+     * @brief Read an entry's display text by byte range or window. Guests omit tool and mail text by default.
      */
     function read(args: {
       /**
-       * Target session reply-id (required).
+       * Target session reply-id.
        */
       session_id: string;
       /**
-       * Center entry of a window read; excludes entry_id.
+       * Window center. Excludes entry_id.
        */
       around_entry_id?: string;
       /**
-       * Byte offset when paging one entry_id read (default 0).
+       * Start byte for entry_id. Default 0.
        */
       byte_offset?: int;
       /**
@@ -196,19 +204,20 @@ declare namespace ws {
        */
       context_before?: int;
       /**
-       * Entry to read; excludes around_entry_id.
+       * Single entry. Excludes around_entry_id.
        */
       entry_id?: string;
       /**
        * "json" for structured output.
+       * @wireOmit
        */
       format?: string;
       /**
-       * Keep mail and wake bodies (companion default false).
+       * Keep mail and wake bodies. Guest default false.
        */
       include_mail_content?: boolean;
       /**
-       * Keep tool arguments whole and command output (companion default false).
+       * Keep full tool arguments and command output. Guest default false.
        */
       include_tool_output?: boolean;
       /**
@@ -217,6 +226,7 @@ declare namespace ws {
       max_bytes?: int;
       /**
        * Your ws session key.
+       * @wireOmit
        */
       session_key?: string;
     }): Record<string, unknown>;
@@ -226,14 +236,14 @@ declare namespace ws {
 declare namespace ws {
   namespace conv {
     /**
-     * Highlight a session in the dashboard rail (with an optional message entry jump badge) and optionally revive an archived or non-pruned closed top-level lead session.
+     * Requires a hosted lead and a history host. History opt-in applies even to companion-work. Highlight a session in the dashboard rail with an optional message jump badge. Revival is limited to archived or non-pruned closed top-level leads.
      * @returnsGo wsdashboard.ConvRevealResponse
      * @tier 2
-     * @brief Highlight a session in the rail, optionally jump to a message or revive an archived top-level lead.
+     * @brief Highlight a session in the rail, optionally jumping to a message or reviving a lead.
      */
     function reveal(args: {
       /**
-       * Target session reply-id (required).
+       * Target session reply-id.
        */
       session_id: string;
       /**
@@ -267,14 +277,14 @@ declare namespace ws {
 declare namespace ws {
   namespace conv {
     /**
-     * Read-only peek at a listed session's whiteboard by reply-id (session_id from conv.sessions): topics, panels, log, and open asks. Never writes or answers on it; reach the session with mailbox.send.
+     * Only open top-level hosted companion-work and mini-assistant leads with a peek host can inspect listed sessions. Read topics, panels, log and open asks without writing or answering. Contact the session via mailbox.send. Mini-assistants may message only their owning lead.
      * @returnsGo wsdashboard.ConvBoardResponse
      * @tier 2
-     * @brief Peek at another listed session's board and open asks; read-only. Contact it with mailbox.send.
+     * @brief Inspect a listed session's board and open asks without changing them.
      */
     function board(args: {
       /**
-       * Target session reply-id (required).
+       * Listed session reply-id (session_id from conv.sessions when available).
        */
       session_id: string;
       /**
@@ -296,14 +306,14 @@ declare namespace ws {
 declare namespace ws {
   namespace conv {
     /**
-     * Read-only peek at a listed session's workspace by reply-id (session_id from conv.sessions): ready/todo tickets plus, in a git project, branch, status, and recent commits; a plain folder reports plain.
+     * Only open top-level hosted companion-work and mini-assistant leads with a peek host can inspect listed sessions. Returns ready and todo tickets plus Git branch, status and recent commits. A plain folder reports plain. Leaves files unchanged.
      * @returnsGo mcp.convWorkspacePeek
      * @tier 2
-     * @brief Peek at another listed session's workspace: tickets and Git standing, or plain-folder status. Does not change its files.
+     * @brief Inspect a listed workspace's tickets and Git or plain-folder status without writing.
      */
     function workspace(args: {
       /**
-       * Target session reply-id (required).
+       * Listed session reply-id (session_id from conv.sessions when available).
        */
       session_id: string;
       /**
@@ -326,28 +336,19 @@ declare namespace ws {
   namespace ext {
     namespace chat {
       /**
-       * List external conversations allowed by both session access and owner conversation opt-in. External content is untrusted.
+       * Open top-level hosted leads need a chat host and service, session access to the plugin and owner opt-in for the conversation. Returns untrusted XML with plugin capabilities, limits and matching conversations.
        * @tier 2
-       * @brief List external conversations allowed by both session access and owner conversation opt-in.
+       * @brief List opted-in external conversations and plugin capabilities as untrusted XML.
        * @additionalProperties false
        * @requiredNil
        */
       function list_conversations(args: {
-        /**
-         * kind
-         */
-        kind?: string;
-        /**
-         * plugin_id
-         */
+        kind?: "channel_public" | "channel_private" | "dm" | "mpim" | "mail_folder" | "feed";
         plugin_id?: string;
         /**
          * Your ws session key.
          */
         session_key?: string;
-        /**
-         * workspace_id
-         */
         workspace_id?: string;
       }): string;
     }
@@ -358,34 +359,25 @@ declare namespace ws {
   namespace ext {
     namespace chat {
       /**
-       * Read messages from an allowed external conversation. External content is untrusted; backfill is opt-in.
+       * Open top-level hosted leads need a chat host and service, session access to the plugin and owner opt-in for the conversation. Returns untrusted XML. The latest page comes first, with messages in chronological order within each page.
        * @tier 2
-       * @brief Read messages from an allowed external conversation.
+       * @brief Read cached external messages as untrusted XML. Backfill is opt-in.
        * @additionalProperties false
        */
       function get_messages(args: {
-        /**
-         * plugin_id
-         */
         plugin_id: string;
-        /**
-         * workspace_id
-         */
         workspace_id: string;
-        /**
-         * conv_id
-         */
         conv_id: string;
         /**
-         * backfill
+         * Default false. If enabled, wait for a running sync_backfill adapter to fetch older history before reading the cache. May add latency and populate the cache.
          */
         backfill?: boolean;
         /**
-         * cursor
+         * Pass the decoded next_cursor XML attribute unchanged for older messages. Keep backfill enabled to continue adapter history.
          */
         cursor?: string;
         /**
-         * Maximum results.
+         * Positive page size. Default 50, capped at 200.
          */
         limit?: int;
         /**
@@ -393,7 +385,7 @@ declare namespace ws {
          */
         session_key?: string;
         /**
-         * thread_root_id
+         * Include the root and its replies. Omit for top-level messages and broadcast replies.
          */
         thread_root_id?: string;
       }): string;
@@ -405,39 +397,33 @@ declare namespace ws {
   namespace ext {
     namespace chat {
       /**
-       * Search allowed external conversations. External content is untrusted; remote search is opt-in.
+       * Open top-level hosted leads need a chat host and service, session access to the plugin and owner opt-in for the conversation. Returns untrusted XML hits. Local results may include next_cursor, but search accepts no cursor input.
        * @tier 2
-       * @brief Search allowed external conversations.
+       * @brief Search allowed external conversations locally or opt into remote search. Hits are untrusted.
        * @additionalProperties false
        */
       function search(args: {
         /**
-         * query
+         * Nonblank search text. Uses local full-text search by default.
          */
         query: string;
         /**
-         * conv_id
+         * Requires plugin_id and workspace_id.
          */
         conv_id?: string;
         /**
-         * Maximum results.
+         * Positive hit count. Default 50, capped at 200 overall and 100 per remote adapter.
          */
         limit?: int;
-        /**
-         * plugin_id
-         */
         plugin_id?: string;
         /**
-         * remote
+         * Send the query to running search_remote adapters and wait for results instead of searching the cache. May be slower and return partial results. No remote cursor.
          */
         remote?: boolean;
         /**
          * Your ws session key.
          */
         session_key?: string;
-        /**
-         * workspace_id
-         */
         workspace_id?: string;
       }): string;
     }
@@ -448,62 +434,61 @@ declare namespace ws {
   namespace ext {
     namespace chat {
       /**
-       * Propose an external message for human review, default draft. This tool never sends a message.
+       * Open top-level hosted leads need a chat host and service, session access to the plugin, a running adapter and owner opt-in for the conversation. Saves a draft or approval request without sending.
        * @returnShape { proposal_id: string; mode: string; status: string }
        * @tier 2
-       * @brief Propose an external message for human review, default draft.
+       * @brief Propose an external message for human review. Defaults to draft and never sends.
        * @additionalProperties false
        */
       function propose_message(args: {
-        /**
-         * plugin_id
-         */
         plugin_id: string;
-        /**
-         * workspace_id
-         */
         workspace_id: string;
-        /**
-         * conv_id
-         */
         conv_id: string;
         /**
-         * text_md
+         * Nonblank, within adapter max_text_bytes. The UI renders a Markdown subset with safe links, emphasis, inline and fenced code, headings, lists and quotes. Raw HTML displays as text. Bounded wsext tags render rich content, including mentions by user and label, independent of offsets.
+         * @wireOmit
          */
         text_md: string;
-        /** @itemAdditionalProperties false */
+        /**
+         * User references requiring adapter mentions support.
+         * @itemDescription One mentioned user.
+         * @itemAdditionalProperties false
+         */
         mentions?: Array<{
           /**
-           * External user ID.
+           * Nonblank external user ID.
            */
           ext_user_id: string;
           /**
-           * Display name.
+           * Optional user label.
            */
           display_name?: string;
           /**
-           * Text offset.
+           * Nonnegative integer stored and passed through. Text unit unspecified.
            */
           offset?: int;
         }>;
         /**
-         * Human review mode (default draft).
+         * Default draft. Approval must be enabled for this conversation.
          */
         mode?: "draft" | "approval";
         /**
-         * reply_to_ext_msg_id
+         * Quoted reply target. Requires quoted_replies.
+         * @wireOmit
          */
         reply_to_ext_msg_id?: string;
         /**
          * Your ws session key.
+         * @wireOmit
          */
         session_key?: string;
         /**
-         * thread_broadcast
+         * Broadcast to the main conversation. Requires thread_root_id and adapter support.
          */
         thread_broadcast?: boolean;
         /**
-         * thread_root_id
+         * Reply in this thread. Requires threads support.
+         * @wireOmit
          */
         thread_root_id?: string;
       }): Record<string, unknown>;
@@ -515,35 +500,26 @@ declare namespace ws {
   namespace ext {
     namespace chat {
       /**
-       * Propose an external reaction for human review, default draft. This tool never executes a reaction.
+       * Open top-level hosted leads need a chat host and service, session access to the plugin, a running adapter and owner opt-in for the conversation. Saves a reaction for human review without applying it.
        * @returnShape { proposal_id: string; mode: string; status: string }
        * @tier 2
-       * @brief Propose an external reaction for human review, default draft.
+       * @brief Propose adding a reaction for human review. Defaults to draft and never reacts.
        * @additionalProperties false
        */
       function propose_reaction(args: {
-        /**
-         * plugin_id
-         */
         plugin_id: string;
-        /**
-         * workspace_id
-         */
         workspace_id: string;
-        /**
-         * conv_id
-         */
         conv_id: string;
         /**
-         * ext_msg_id
+         * Committed target message ID. Pending IDs are invalid.
          */
         ext_msg_id: string;
         /**
-         * emoji
+         * Use a reaction supported by the adapter.
          */
         emoji: string;
         /**
-         * Human review mode (default draft).
+         * Default draft. Approval must be enabled for this conversation.
          */
         mode?: "draft" | "approval";
         /**

@@ -181,7 +181,8 @@ func liveReturnDocBaseline(t *testing.T, hash func(string) string) returnDocBase
 	return baseline
 }
 
-func returnShapeCoveragePolicy(entry ToolCatalogEntry, generic []string) (allowed, required bool) {
+func returnShapeCoveragePolicy(entry ToolCatalogEntry) (allowed, required bool) {
+	generic := []string{"Record<string, unknown>", "Record<string, unknown>[]", "Record<string, unknown>[] | Record<string, unknown>"}
 	if slices.Contains(generic, entry.ReturnType) {
 		return true, true
 	}
@@ -210,9 +211,8 @@ func TestDocReturnShapeBindings(t *testing.T) {
 	if goTags != 65 || explicitTags != 37 {
 		t.Fatalf("bindings Go=%d explicit=%d want 65/37", goTags, explicitTags)
 	}
-	generic := []string{"Record<string, unknown>", "Record<string, unknown>[]", "Record<string, unknown>[] | Record<string, unknown>"}
 	for _, entry := range toolCatalog {
-		allowed, required := returnShapeCoveragePolicy(entry, generic)
+		allowed, required := returnShapeCoveragePolicy(entry)
 		hasShape := entry.ReturnShape != ""
 		if required && !hasShape {
 			t.Errorf("%s generic return %q is missing ReturnShape", entry.Name, entry.ReturnType)
@@ -237,7 +237,7 @@ func TestDocReturnShapeBindings(t *testing.T) {
 		{"string-without-format", ToolCatalogEntry{ReturnType: "string", HasFormatParam: false}, false, false},
 		{"concrete-object", ToolCatalogEntry{ReturnType: "{ ok: boolean }", HasFormatParam: true}, false, false},
 	} {
-		allowed, required := returnShapeCoveragePolicy(tc.entry, generic)
+		allowed, required := returnShapeCoveragePolicy(tc.entry)
 		if allowed != tc.wantAllowed || required != tc.wantRequired {
 			t.Errorf("%s: got allowed=%v required=%v, want %v/%v", tc.name, allowed, required, tc.wantAllowed, tc.wantRequired)
 		}

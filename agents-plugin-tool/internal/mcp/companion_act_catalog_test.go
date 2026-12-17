@@ -5,6 +5,28 @@ import (
 	"testing"
 )
 
+func TestCompanionActBriefUsesDeclaredInputs(t *testing.T) {
+	t.Parallel()
+
+	entry, ok := ToolCatalogMetadata(companionActTool)
+	if !ok || strings.Contains(entry.Brief, "cosmetic_only") {
+		t.Fatalf("unexpected act brief %q", entry.Brief)
+	}
+	props := catalogSchemaMap(toolInputSchema(companionActTool)["properties"])
+	if _, declared := props["cosmetic_only"]; declared {
+		t.Fatal("cosmetic_only is internal to the host")
+	}
+	args := map[string]any{"cosmetic_only": true}
+	server := newCallTestServerWithEnv(t.TempDir(), parallelMailboxEnv(t))
+	defer server.Close()
+	if reason, accepted := server.precheckToolArguments(companionActTool, args); accepted || !strings.Contains(reason, "unknown arguments: cosmetic_only") {
+		t.Fatalf("direct act precheck: %q", reason)
+	}
+	if reason := strictDoArguments(companionActTool, args, true); !strings.Contains(reason, "unknown argument: cosmetic_only") {
+		t.Fatalf("ws/do act precheck: %q", reason)
+	}
+}
+
 // TestCompanionActGestureActionKey pins the act schema: gesture stays a free
 // string whose description names the ACTIONS block, and a custom action key
 // passes through to the host unchanged.

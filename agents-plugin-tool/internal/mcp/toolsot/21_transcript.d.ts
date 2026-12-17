@@ -2,14 +2,16 @@
 declare namespace ws {
   namespace transcript {
     /**
-     * Search your own retained history across compactions (audit events and conversation ring), or an owned descendant's via target. Each snippet is at most 1 KiB. One call scans at most 64 MiB of audit history, then sets scan_capped; next_cursor continues. Hits carry source and id for transcript.read.
+     * Requires a hosted lead or worker with a transcript host. No conv_history_access opt-in needed. Search retained audit and ring history across compactions. Pass hit source and id to transcript.read. Each snippet is at most 1 KiB. At the 64 MiB audit scan cap, scan_capped signals continuation via next_cursor.
+     * @wireDesc Hosted leads and workers with a transcript host can search retained audit and ring history without history opt-in. Use next_cursor to continue after the 64 MiB audit scan cap. See ws/doc for hit details.
      * @returnsGo wsdashboard.TranscriptSearchResponse
      * @tier 2
-     * @brief Search your or an owned descendant's history across compactions; hits feed transcript.read.
+     * @brief Search across compactions for yourself or owned descendants. Hits feed transcript.read.
      */
     function search(args: {
       /**
        * Your ws session key.
+       * @wireOmit
        */
       session_key: string;
       /**
@@ -17,7 +19,7 @@ declare namespace ws {
        */
       query?: string;
       /**
-       * Owned descendant's session key or id:<reply-id>; default you.
+       * Defaults to you. For owned descendants use a session key or id:<reply-id>.
        */
       target?: string;
       /**
@@ -25,7 +27,8 @@ declare namespace ws {
        */
       sources?: Array<"audit" | "ring">;
       /**
-       * Event kinds, e.g. user, tool_result.
+       * Event kinds, e.g. user or tool_result. Unknown audit kinds match no audit events.
+       * @wireOmit
        */
       kinds?: Array<string>;
       /**
@@ -45,7 +48,7 @@ declare namespace ws {
        */
       limit?: int;
       /**
-       * next_cursor of the previous call.
+       * Pass the previous next_cursor.
        */
       cursor?: string;
       /**
@@ -54,6 +57,7 @@ declare namespace ws {
       max_bytes?: int;
       /**
        * "json" for structured output.
+       * @wireOmit
        */
       format?: string;
     }): Record<string, unknown>;
@@ -63,14 +67,15 @@ declare namespace ws {
 declare namespace ws {
   namespace transcript {
     /**
-     * Read verbatim records of your own retained history from one source, or an owned descendant's via target. With id: that record plus before/after neighbours (each max 20). Without id: forward pages from the oldest retained record (limit default 20, max 100). max_bytes default 64 KiB, max 1 MiB; a longer record continues via next_cursor. history_evicted: the id or span is older than retained history.
+     * Requires a hosted lead or worker with a transcript host. No conv_history_access opt-in needed. Read one record with neighbors or page forward from the oldest retained record without id. Long records continue via next_cursor. history_evicted means the requested ID or span predates retained history.
      * @returnsGo wsdashboard.TranscriptReadResponse
      * @tier 2
-     * @brief Read verbatim history records (yours or an owned descendant's) by id or page.
+     * @brief Read verbatim history from one source for yourself or an owned descendant by ID or page.
      */
     function read(args: {
       /**
        * Your ws session key.
+       * @wireOmit
        */
       session_key: string;
       /**
@@ -90,11 +95,11 @@ declare namespace ws {
        */
       after?: int;
       /**
-       * next_cursor of the previous call.
+       * Pass the previous next_cursor.
        */
       cursor?: string;
       /**
-       * Owned descendant's session key or id:<reply-id>; default you.
+       * Defaults to you. For owned descendants use a session key or id:<reply-id>.
        */
       target?: string;
       /**
@@ -107,6 +112,7 @@ declare namespace ws {
       max_bytes?: int;
       /**
        * "json" for structured output.
+       * @wireOmit
        */
       format?: string;
     }): Record<string, unknown>;

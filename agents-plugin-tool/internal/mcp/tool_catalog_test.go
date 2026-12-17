@@ -160,6 +160,111 @@ func TestToolsGeneratedFreshness(t *testing.T) {
 
 const coreCatalogNames = "git.status git.diff git.log git.commit git.merge git.merge_plan git.merge_base git.resolve_impl_branch git.followups worktree.acquire worktree.release worktree.list worktree.remove tickets.query tickets.move tickets.close tickets.create_empty tickets.template tickets.verify tickets.sage_gate tickets.sage_stamp agent.spawn agent.spawn_playbook agent.interrupt agent.list playbook.read playbook.render mailbox.send mailbox.recv mailbox.history mailbox.read mailbox.recipients whiteboard.execute whiteboard.query whiteboard.read_referenced agenda.set agenda.list agenda.clear todo.list todo.check todo.add note.query note.write workflow_manual workflow_state config.resolve_agent compact review.marker review.stamp"
 
+// The two lead variants share one ceiling. Allow roughly 2-3% growth over
+// the measured catalogs with all 30 generic core returns projected.
+const tierOneLeadByteCap = 13800
+
+func TestToolCatalogCoreReturnCoverage(t *testing.T) {
+	t.Parallel()
+
+	// Discovery never exposes every core tool at once (e.g. query vs execute).
+	core, projected := 0, 0
+	for _, tool := range tools() {
+		name := tool["name"].(string)
+		entry, ok := ToolCatalogMetadata(name)
+		if !ok {
+			t.Fatalf("missing metadata for %s", name)
+		}
+		if entry.Tier != ToolTierCore {
+			continue
+		}
+		core++
+		if _, required := returnShapeCoveragePolicy(entry); !required {
+			continue
+		}
+		projected++
+		rendered := RenderBriefCatalog([]map[string]any{tool}, BriefCatalogOptions{Tiers: []ToolTier{ToolTierCore}})
+		_, sig, found := strings.Cut(rendered, "function ")
+		sig, _, _ = strings.Cut(sig, "\n")
+		_, ret, hasReturn := strings.Cut(sig, "): ")
+		if !found || !hasReturn || entry.CatalogReturn == "" || ret != entry.CatalogReturn+";" {
+			t.Errorf("%s missing projected signature: %s", name, rendered)
+			continue
+		}
+		shape, err := parseReturnShape(ret)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		// Only require keys on the outer object of each alternative. Nested
+		// records and unknown arrays are intentional in a shallow projection.
+		branches := shape.root.branches
+		if shape.root.kind != "union" {
+			branches = []*returnShapeNode{shape.root}
+		}
+		for _, branch := range branches {
+			if branch.kind == "array" {
+				branch = branch.elem
+			}
+			if branch.kind != "object" || len(branch.fields) == 0 {
+				t.Errorf("%s opaque top-level return in %s", name, ret)
+			}
+		}
+	}
+	if core != 49 || projected != 30 {
+		t.Fatalf("core=%d generic=%d, want 49/30", core, projected)
+	}
+
+	// Generation resolves auto to TypeScript, so verify the binding split at source.
+	files, err := filepath.Glob("toolsot/*.d.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	auto, explicit := 0, 0
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, block := range strings.Split(string(data), "/**") {
+			doc, _, _ := strings.Cut(block, "*/")
+			if !strings.Contains(doc, "@tier 1") || !strings.Contains(doc, "@catalogReturn ") {
+				continue
+			}
+			switch {
+			case strings.Contains(doc, "@catalogReturn auto") && strings.Contains(doc, "@returnsGo "):
+				auto++
+			case strings.Contains(doc, "@returnShape "):
+				explicit++
+			default:
+				t.Errorf("unexpected catalog return binding in %s: %s", file, doc)
+			}
+		}
+	}
+	if auto != 24 || explicit != 6 {
+		t.Fatalf("catalog bindings auto=%d explicit=%d, want 24/6", auto, explicit)
+	}
+}
+
+func TestExtChatConversationKindParity(t *testing.T) {
+	t.Parallel()
+	props := catalogSchemaMap(toolInputSchema(extChatListTool)["properties"])
+	kind := catalogSchemaMap(props["kind"])
+	values := strings.Fields("channel_public channel_private dm mpim mail_folder feed")
+	if got := schemaStringList(kind["enum"]); !slices.Equal(got, values) {
+		t.Fatalf("kind enum=%q, want %q", got, values)
+	}
+	for _, value := range append(values, "", " dm", "DM", "unknown") {
+		want := slices.Contains(values, value)
+		args := map[string]any{"kind": value}
+		handler := validateExtChatArguments(extChatListTool, args)
+		preflight := strictDoArguments(extChatListTool, args, true)
+		if (handler == nil) != want || (preflight == "") != want {
+			t.Errorf("kind %q: handler=%v preflight=%q want accepted=%v", value, handler, preflight, want)
+		}
+	}
+}
+
 func TestToolCatalogTiersAndBudget(t *testing.T) {
 	defs := tools()
 	entries := AllToolCatalogMetadata()
@@ -297,18 +402,14 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 			tiers   []ToolTier
 			max     int
 		}{
-			{"standard lead", lead, nil, 28000},
-			// Owner decision (4211) (amending (74)) raises full lead / Tier 1 lead / worker
-			// Tier 1 working caps to fund all 29 Tier 1 @catalogReturn projections cleanly
-			// without readability-harming compression across parallel Batches 2-6; Batch 7
-			// locks final post-diet caps (261214-chore-mcp-schema-diet-companion-conv-final-lock).
-			{"full lead", fullLead, nil, 32500},
-			{"Tier 1 lead", lead, []ToolTier{ToolTierCore}, 14000},
-			{"worker Tier 1", worker, []ToolTier{ToolTierCore}, 8500},
+			{"standard lead", lead, nil, 24000},
+			{"full lead", fullLead, nil, 32000},
+			{"Tier 1 lead", lead, []ToolTier{ToolTierCore}, tierOneLeadByteCap},
+			{"worker Tier 1", worker, []ToolTier{ToolTierCore}, 8100},
 		} {
 			catalog := f.server.renderBriefCatalogForTools(tc.visible, tc.tiers...)
 			count := strings.Count(catalog, "function ")
-			t.Logf("%s: %d bytes, %d tools", tc.name, len(catalog), count)
+			t.Logf("%s: %d bytes, %d tools, %d bytes spare", tc.name, len(catalog), count, tc.max-len(catalog))
 			if count == 0 || len(catalog) > tc.max {
 				t.Errorf("%s catalog %d bytes exceeds %d", tc.name, len(catalog), tc.max)
 			}
@@ -318,6 +419,27 @@ func TestToolCatalogTiersAndBudget(t *testing.T) {
 			if again := f.server.renderBriefCatalogForTools(tc.visible, tc.tiers...); again != catalog {
 				t.Fatal("nondeterministic render")
 			}
+		}
+	})
+	t.Run("opted-in hosted Tier 1 lead", func(t *testing.T) {
+		f := newExecuteFixture(t)
+		enableCatalogMode(t, f.server, f.key)
+		entry, found := f.server.lookupSession(f.key)
+		visible := f.server.codeModeDiscoveryTools(f.key, entry, found)
+		names := discoveryToolNames(visible)
+		if !found || !names[whiteboardExecuteTool] || names["whiteboard.query"] {
+			t.Fatalf("unexpected hosted discovery: %v", sortedCatalogNames(names))
+		}
+		catalog := f.server.renderBriefCatalogForTools(visible, ToolTierCore)
+		_, board, ok := strings.Cut(catalog, "namespace whiteboard {")
+		board, _, _ = strings.Cut(board, "\n  }")
+		const signature = "function execute(args: { intents: Record<string, unknown>; async?: boolean }): { status: string; request_id: string; agent_id?: string; results?: Record<string, unknown>; error?: string };"
+		if !ok || !strings.Contains(board, signature) || strings.Contains(board, "function query(") {
+			t.Fatalf("unexpected opted-in whiteboard signatures: %s", board)
+		}
+		t.Logf("opted-in Tier 1 lead: %d bytes, %d bytes spare", len(catalog), tierOneLeadByteCap-len(catalog))
+		if len(catalog) > tierOneLeadByteCap {
+			t.Errorf("opted-in Tier 1 lead catalog %d bytes exceeds %d", len(catalog), tierOneLeadByteCap)
 		}
 	})
 }
