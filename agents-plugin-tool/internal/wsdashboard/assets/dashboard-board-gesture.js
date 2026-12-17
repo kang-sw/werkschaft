@@ -117,8 +117,10 @@ function maxScroll(override) {
   return isFinite(max) ? Math.max(0, max) : Infinity;
 }
 function writeTop(top, behavior, force, why, raw) {
+  var request = intent, batch = epoch;
   lastWhy = why || lastWhy;
   BoardViewportDOM.scroll(col, top, behavior, force);
+  if (request !== intent || batch !== epoch) return; // input or teardown inside the setter
   if (behavior !== "smooth") { sampledTop = lastTop = echo.top = top; echo.raw = raw ?? top; echo.at = Date.now(); }
 }
 function nudge(delta, why) { if (Math.abs(delta) >= EPS) writeTop(clampTop(sampledTop + delta, maxScroll()), "instant", false, why); }
@@ -202,14 +204,16 @@ function onRelease(e) {
   if (!inputHeld() && mode === GESTURING) { deadman = stopTimer(deadman); armIdle(); }
 }
 function onScroll() {
-  if (!col || isDead(true)) return;
-  dirty |= SCROLLED; schedule();
-  if (mode === GESTURING) { forgetEcho(); idleUnlessHeld(); return; }
-  if (jump?.smooth || inGlideTail() || (!isNaN(echo.top) && Date.now() - echo.at <= ECHO_MS)) return;
-  dropDest(); mode = GESTURING; idleUnlessHeld();
+  if (applying || !col || isDead(true)) return;
+  dirty |= SCROLLED;
+  if (mode === GESTURING) { forgetEcho(); idleUnlessHeld(); }
+  else if (!jump?.smooth && !inGlideTail() && (isNaN(echo.top) || Date.now() - echo.at > ECHO_MS)) {
+    dropDest(); mode = GESTURING; idleUnlessHeld();
+  }
+  schedule(); // With no rAF this can consume the echo synchronously.
 }
 function onScrollEnd(e) {
-  if (!col || isDead(true) || e.target !== col) return;
+  if (applying || !col || isDead(true) || e.target !== col) return;
   scrollEnded = true; dirty |= SCROLLED; schedule();
 }
 function bind(el) {
@@ -336,11 +340,25 @@ function flush() {
   bootFrameGen = 0; dragPending = false;
   inFlush = true;
   try {
-    var plan = measureFrame();
+    var plan = measureFrame(), corrected = !plan.correct;
+    if (plan.correct) {
+      const correct = () => {
+        if (g !== gen || job.gen !== epoch || request !== intent) return;
+        var previous = applying;
+        applying = true;
+        try { plan.correct(); corrected = true; }
+        finally { applying = previous; }
+      };
+      if (boot) correct();
+      else wsWritePhase(correct, { ...job, key: "correction", scrollOnly: true });
+    }
     // A mounting selection joins the existing swap-boot pass synchronously.
     // The next round of pill reads depends on the column already being placed.
     if (boot) {
-      plan.apply(); plan.capture?.(); plan.publish(); finishFrame();
+      if (g !== gen || !inFlush) return;
+      if (intent !== request) dirty |= ORDER | GEOMETRY;
+      else { plan.apply(); plan.capture?.(); plan.publish(); }
+      finishFrame();
       return;
     }
     wsWritePhase(() => {
@@ -348,6 +366,7 @@ function flush() {
       var waiting = false;
       try {
         if (intent !== request) { dirty |= ORDER | GEOMETRY; return; }
+        if (!corrected) return; // the scheduler continues after a setter throws
         plan.apply();
         if (!plan.capture) { plan.publish(); return; }
         scheduler.postWriteRead(() => {
@@ -476,14 +495,14 @@ function measureFrame() {
     held.cardY = m.cardY(hold.index); held.scrollTop = top; hold.found.entry.rel += hold.shift;
     if (hold.parents) for (var p of hold.parents) if (p) { p.entry.offset += lineShift - (p.rel - p.entry.rel); p.entry.rel = p.rel; }
   }
-  return { apply, capture, publish };
+  var correct = early ? () => writeTop(frame.top, frame.behavior, frame.force, frame.why) : null;
+  return { correct, apply, capture, publish };
 
   function apply() {
     // 3. APPLY
     var wasFree = isFree;
     applying = true;
     try {
-      if (early) writeTop(frame.top, frame.behavior, frame.force, frame.why);
       anchorApplySizes(col);
       if (nextFree) { BoardViewportDOM.applyFree(col, board, list, frame.mount, m, layout, mountStart, mountEnd, !wasFree || reindex); vpSyncObserved(frame.mountedSet, gen); }
       else if (wasFree) { BoardViewportDOM.applyFlow(col, board, list, layout.more); vpSyncObserved(null, gen); }
