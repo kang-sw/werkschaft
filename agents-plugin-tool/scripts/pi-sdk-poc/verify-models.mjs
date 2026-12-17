@@ -105,8 +105,9 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
   // The isolated host has no ambient credentials. Also trap any attempts to
   // use a non-loopback endpoint if provider composition regresses.
   const host = start("--mux", [], { PI_CODING_AGENT_DIR: agentDir, HTTPS_PROXY: baseUrl, HTTP_PROXY: baseUrl });
-  function open(s, modelId, control) {
-    host.send(s, "open", openLine({ ...s, modelId }, ["-nbt"], false, control));
+  function open(s, modelId, control, sessionFile) {
+    const extra = sessionFile ? ["-nbt", "--session", sessionFile] : ["-nbt"];
+    host.send(s, "open", openLine({ ...s, modelId }, extra, false, control));
   }
   const inventory = async s => (await host.rpc(s, "get_available_models")).models;
   async function state(s, managed, enabled) {
@@ -316,7 +317,7 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
   });
   assert.deepEqual(selected, original);
   assert.deepEqual((await state(managed, true, false)).model, original);
-  checkUsage(await host.turn(managed, "original"), original, 100);
+  const kimiUsage = checkUsage(await host.turn(managed, "original"), original, 100);
   assert.equal(requests.at(-1), kimi);
   await select(managed, neutral);
   await select(managed, { provider, id: "fixture/unpriced", source: "catalog", contextWindow: 100000000 });
@@ -345,6 +346,78 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
   assert.deepEqual(await inventory(managed), bundled);
   assert.deepEqual(await inventory(native), bundled);
   await host.close(managed);
+
+  // Reopen the actual SDK transcript under recovered rates. The zero placeholder
+  // and the later estimate have no durable proof of which rates Pi applied.
+  const assistants = async () => (await host.rpc(managed, "get_messages")).messages.filter(m => m.role === "assistant");
+  const resume = file => open(managed, recovered.id, { modelMetadata: recovered, wsManagedCompaction: true }, file);
+  const raw = fs.readFileSync(stats.sessionFile, "utf8");
+  const entries = raw.trim().split("\n").map(line => JSON.parse(line));
+  const stored = entries.filter(e => e.message?.role === "assistant");
+  assert.equal(stored[0].message.usage.cost.total, 0);
+  assert.deepEqual(stored[1].message.usage.cost, history[1].usage.cost);
+  resume(stats.sessionFile);
+  const reopened = await host.rpc(managed, "get_session_stats");
+  assert.equal(reopened.sessionId, stats.sessionId);
+  assert.equal(reopened.contextUsage.contextWindow, recovered.contextWindow);
+  assert.equal(reopened.tokens.total, mixedStats.tokens.total);
+  assert.ok(!("cost" in reopened));
+  assert.deepEqual((await assistants()).map(m => m.usage.cost), [undefined, undefined]);
+  assert.equal(fs.readFileSync(stats.sessionFile, "utf8"), raw);
+  const fresh = checkUsage(await host.turn(managed, "priced after resume"), recovered, 100);
+  await select(managed, neutral);
+  assert.deepEqual((await assistants()).map(m => m.usage.cost), [undefined, undefined, fresh.cost]);
+  await select(managed, recovered);
+  assert.ok(!("cost" in await host.rpc(managed, "get_session_stats")));
+  await host.rpc(managed, "new_session");
+  const clean = checkUsage(await host.turn(managed, "clean successor"), recovered, 100);
+  assert.equal((await host.rpc(managed, "get_session_stats")).cost, clean.cost.total);
+  assert.deepEqual((await assistants()).map(m => m.usage.cost), [clean.cost]);
+  await host.close(managed);
+
+  // Reproduce a pre-fix clone using the real bundled Kimi component prices.
+  // Reuse the SDK's entry shape and vary only the stored usage and attribution.
+  const legacy = { ...history[1], model: catalog.id, usage: kimiUsage };
+  const billed = { total: 0.00001126, totalFromProvider: true };
+  const reported = { ...legacy, usage: { ...kimiUsage, cost: { ...kimiUsage.cost, ...billed } } };
+  const bundledMessage = { ...legacy, model: kimi };
+  const unrelated = { ...history[1], provider: "other" };
+  async function fixture(messages, extra) {
+    const file = join(managed.sessionDir, randomUUID() + ".jsonl");
+    const timestamp = new Date().toISOString();
+    const rows = messages.map((message, i) => ({
+      type: "message", id: String(i + 1), parentId: i ? String(i) : null, timestamp, message,
+    }));
+    if (extra) rows.push({ id: "extra", parentId: rows.at(-1).id, timestamp, ...extra });
+    const header = { ...entries[0], id: randomUUID() };
+    fs.writeFileSync(file, [header, ...rows].map(row => JSON.stringify(row) + "\n").join(""));
+    resume(file);
+    const stats = await host.rpc(managed, "get_session_stats");
+    assert.equal(stats.assistantMessages, messages.length);
+    const costs = (await assistants()).map(m => m.usage.cost);
+    await host.close(managed);
+    return { stats, costs };
+  }
+  const clone = await fixture([legacy, reported, bundledMessage, unrelated]);
+  assert.ok(!("cost" in clone.stats));
+  assert.deepEqual(clone.costs, [undefined, billed, kimiUsage.cost, unrelated.usage.cost]);
+  const summary = { type: "compaction", summary: "earlier turn", firstKeptEntryId: "2", tokensBefore: 138 };
+  const compacted = await fixture([legacy, bundledMessage], summary);
+  assert.deepEqual(compacted.costs, [kimiUsage.cost]);
+  assert.ok(!("cost" in compacted.stats));
+  const warmed = await fixture([bundledMessage], {
+    type: "usage", kind: "cache_warm", provider, model: catalog.id, usage: kimiUsage,
+  });
+  assert.ok(!("cost" in warmed.stats));
+  const summaryUsage = { ...summary, usage: kimiUsage };
+  const ambiguous = await fixture([reported, bundledMessage], summaryUsage);
+  assert.ok(!("cost" in ambiguous.stats));
+  const cleanSummary = await fixture([unrelated, bundledMessage], summaryUsage);
+  assert.equal(cleanSummary.stats.cost, unrelated.usage.cost.total + kimiUsage.cost.total + kimiUsage.cost.total);
+  const trusted = await fixture([reported, bundledMessage, unrelated]);
+  assert.deepEqual(trusted.costs, [billed, kimiUsage.cost, unrelated.usage.cost]);
+  assert.equal(trusted.stats.cost, billed.total + kimiUsage.cost.total + unrelated.usage.cost.total);
+  console.log("PASS cold resume, unknown and legacy costs, pre-compaction stats, billed totals and clean successor");
   await host.close(native);
   await host.stop();
   checkDisk();

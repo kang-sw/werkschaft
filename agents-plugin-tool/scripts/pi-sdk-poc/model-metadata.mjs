@@ -75,27 +75,54 @@ export class SessionModels {
     return { ...model, cost: this.injected.cost, wsMetadata: this.injected };
   }
 
-  // SDK usage objects are shared with the transcript. Project copies only at
-  // the RPC boundary, retaining unknown provenance across later model changes
-  // without keeping messages alive or interpreting user/tool content.
-  unpriced = new WeakSet();
+  // getSessionStats counts entries outside the active context, including
+  // pre-compaction messages. Pi 1.5.2 restores the same nested cost objects
+  // into session.messages, even when context edits shallow-copy a message.
+  restoreUsage(entries) {
+    let sawCustomModel = false;
+    for (const entry of entries) {
+      const item = entry.type === "message" ? entry.message : entry;
+      const custom = item.provider === provider && !this.ids.has(item.model ?? item.modelId);
+      sawCustomModel ||= custom;
+      // Pi does not attribute summaries or tool usage to a model. Keep clean
+      // histories intact, but avoid assuming the current model priced them.
+      const unattributed = !item.provider && (entry.type === "compaction" ||
+        entry.type === "branch_summary" || item.role === "toolResult");
+      if (!custom && !(sawCustomModel && unattributed)) continue;
+      const cost = item.usage?.cost;
+      if (!object(cost)) continue;
+      // Stored estimates carry no rate provenance. Even with a billed total
+      // the components may have been calculated from a fallback model.
+      const reported = cost.totalFromProvider === true && Number.isFinite(cost.total) && cost.total >= 0;
+      this.recordCost(cost, reported ? { total: cost.total, totalFromProvider: true } : undefined);
+    }
+  }
+
+  // Only project copies at the RPC boundary. Weak keys preserve provenance
+  // across model changes without keeping transcript objects alive.
+  recordCost(cost, projection) {
+    this.costProjections ??= new WeakMap();
+    this.costProjections.set(cost, projection);
+    if (!projection) this.hasUnpricedUsage = true;
+  }
 
   get unknownCost() {
     return this.hasUnpricedUsage || (this.active !== undefined && !this.active.cost);
   }
 
   filterUsage(event) {
-    if (!this.unknownCost) return event;
-    const unknown = this.active !== undefined && !this.active.cost;
+    // Reading history must never reclassify a priced turn when the same ID
+    // is later selected without rates.
+    const unknown = event.command !== "get_messages" && this.active !== undefined && !this.active.cost;
+    if (!unknown && !this.costProjections) return event;
     const strip = item => {
       const usage = item?.usage;
       if (!usage?.cost) return item;
       if (unknown && (!item.model || (item.provider === provider && item.model === this.active.id))) {
-        this.unpriced.add(usage.cost);
-        this.hasUnpricedUsage = true;
+        this.recordCost(usage.cost, undefined);
       }
-      if (!this.unpriced.has(usage.cost)) return item;
-      return { ...item, usage: { ...usage, cost: undefined } };
+      if (!this.costProjections?.has(usage.cost)) return item;
+      return { ...item, usage: { ...usage, cost: this.costProjections.get(usage.cost) } };
     };
     const project = item => {
       const result = { ...strip(item) };

@@ -86,6 +86,9 @@ async function createRuntime(cwd, agentDir, parsed, extensions, probeSignal, con
       throw Error("Pi extension setup failed");
     }
     const models = control && new SessionModels(modelRuntime);
+    if (models && parsed.session && target.sessionManager === sessionManager) {
+      models.restoreUsage(sessionManager.getEntries());
+    }
     const args = control?.selection ?? parsed;
     const id = openRouterTarget(args);
     models?.prepare(id, control.metadata);
