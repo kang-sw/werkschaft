@@ -320,6 +320,7 @@ func (c *conv) retiredSummaryPending() bool {
 // rotation without abandoning it: the rotation lands on the deterministic
 // fallback and respawns with no continuation, never on the retired session.
 func (c *conv) interruptRetiredSummary() {
+	interruptCut := c.rec.Backend == BackendPiRPC && c.openCutCommand()
 	c.summaryPending.cancel(errSummaryInterrupted)
 	c.compactResume, c.compactResumeInternal = false, false
 	if pc := c.rec.PendingCompaction; pc != nil && pc.Stage == compactStageRetired && (pc.Resume || pc.ResumeInternal) {
@@ -329,6 +330,18 @@ func (c *conv) interruptRetiredSummary() {
 			rec.PendingCompaction = cp
 		})
 	}
+	if interruptCut {
+		// The fallback still replaces the retired process, but no
+		// continuation remains to settle this open worker task.
+		c.compactCutResume = false
+		c.settleInterruptedCut()
+	}
+}
+
+func (c *conv) settleInterruptedCut() {
+	status, diagnostic := classifyTurnEnd("", wslive.TurnAborted)
+	c.setStatus(func() { c.lastErr = diagnostic })
+	c.settleOrRetry(status, diagnostic, c.turnMark)
 }
 
 // requestStop is stopProcess for an explicit user or lead stop request (page
@@ -668,6 +681,12 @@ func (c *conv) cancelTurn() (bool, error) {
 	// Pooled summary rollback belongs to checkInterrupt, not forced release.
 	// Remember the reportable task before revoking the command's resume.
 	interruptCut := c.summaryPending == nil && c.openCutCommand()
+	// A Pi cut can be waiting for admission between acknowledgement
+	// and rotation. There is no running turn left to acknowledge cancel.
+	waitingCut := c.rec.Backend == BackendPiRPC && c.rec.Parent != nil && c.rec.TurnOpen &&
+		c.compactCutResume && !c.turn && c.summaryPending == nil && !c.compactCommand && !c.compacting
+	issued := c.compactCut.issued != nil
+	c.compactCut.issued, c.compactCut.recovered = nil, nil
 	hadCompactIntent := false
 	if c.summaryPending == nil {
 		hadCompactIntent = c.compactPending != nil || c.compactResume || c.compactCutResume || c.compacting || c.compactCommand || c.compactHardInterrupt || c.compactHardAbort || c.compactHardForce
@@ -697,18 +716,19 @@ func (c *conv) cancelTurn() (bool, error) {
 	if interruptCut || !c.turn && c.summaryPending == nil && (c.compacting || c.compactCommand) {
 		c.stopProcess("")
 		if interruptCut {
-			status, diagnostic := classifyTurnEnd("", wslive.TurnAborted)
-			c.setStatus(func() { c.lastErr = diagnostic })
-			c.settleOrRetry(status, diagnostic, c.turnMark)
+			c.settleInterruptedCut()
 		}
+		return true, nil
+	}
+	if waitingCut {
+		c.settleInterruptedCut()
 		return true, nil
 	}
 	if !c.turn || c.proc == nil {
 		return hadCompactIntent, nil
 	}
 	c.interruptAsked = true
-	if c.compactCut.issued != nil {
-		c.compactCut.issued = nil
+	if issued {
 		return true, nil
 	}
 	c.disarmModelWait()

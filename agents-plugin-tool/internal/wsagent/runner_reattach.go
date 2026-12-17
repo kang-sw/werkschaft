@@ -419,13 +419,16 @@ func (c *conv) clearReplayTurn() {
 	c.replayTurnError, c.replayTurnReason, c.replayAbort = "", "", nil
 }
 
+func (c *conv) hasQueuedTaskResume() bool {
+	pc := c.rec.PendingCompaction
+	return pc != nil && pc.Stage == compactStageQueued && pc.Resume &&
+		c.compactPending != nil && c.compactPending.resume
+}
+
 func (c *conv) settleReplayedTurn() {
 	// A terminal abort (including a provider failure) must not leave
 	// another continuation for the replay tail's kick.
-	pc := c.rec.PendingCompaction
-	failedQueuedTask := c.replayTurnError != "" && pc != nil && pc.Stage == compactStageQueued && pc.Resume &&
-		c.compactPending != nil && c.compactPending.resume
-	if c.replayTurnReason == wslive.TurnAborted || failedQueuedTask {
+	if c.replayTurnReason == wslive.TurnAborted || c.replayTurnError != "" && c.hasQueuedTaskResume() {
 		c.dropTaskContinuation()
 	}
 	status, errText := classifyTurnEnd(c.replayTurnError, c.replayTurnReason)
@@ -454,6 +457,9 @@ func (c *conv) hasReplayContinuation() bool {
 	}
 	switch pc.Stage {
 	case compactStageQueued:
+		if c.rec.Backend == BackendPiRPC {
+			return c.restoredPiCut() != nil
+		}
 		return c.compactPending != nil && c.compactPending.resume
 	case compactStageRunning:
 		return c.compactResume && c.compacting && c.compactCommand
@@ -497,8 +503,8 @@ func (c *conv) replayDone(lost bool) {
 	if !c.rec.Lead && c.rec.Parent != nil {
 		// A lost replay also needs the restored request before its idle
 		// probe, even when the tail already showed the turn ending.
-		if c.rec.Backend == BackendPiRPC && (lost || c.turn) && c.hasReplayContinuation() {
-			c.compactCut.recovered = c.restoredPiCut()
+		if c.rec.Backend == BackendPiRPC && (lost || c.turn) && c.hasQueuedTaskResume() && c.hasReplayContinuation() {
+			c.compactCut.recovered = c.compactPending
 		}
 		if lost && c.rec.TurnOpen && deadACPFailure(c.proc) == nil {
 			c.wrapHold = true

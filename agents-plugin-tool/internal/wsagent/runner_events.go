@@ -238,7 +238,11 @@ func (c *conv) handle(ev Event) {
 			c.disarmModelWait()
 			// Every turn end lifts an earlier hold; a lever turn arms anew.
 			c.holdForLever(ev.CompactRequested && !c.interruptAsked && c.compactPending == nil)
-			c.interruptAsked = false
+			// A wrapped Pi worker settles from saved messages. Keep explicit
+			// cancellation evidence until the idle probe consumes it.
+			if !c.wrapHold || c.rec.Backend != BackendPiRPC || c.rec.Parent == nil {
+				c.interruptAsked = false
+			}
 		}
 		if ev.ModelFailure != "" {
 			ev.TurnError = agyTerminalFailureError(ev.ModelFailure, ev.TurnError)
@@ -727,6 +731,12 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 	}
 	reason := c.summaryReason
 	recovered := c.compactCut.recovered != nil && c.compactCut.recovered == c.compactPending
+	piWorker := c.rec.Backend == BackendPiRPC && c.rec.Parent != nil
+	piSelf := piWorker && c.compactPending != nil && c.compactPending.selfQueued
+	if recovered && piWorker && c.restoredPiCut() != c.compactPending {
+		// A later agent_start invalidates even a native aborted flag.
+		c.compactCut.recovered = nil
+	}
 	cut := c.consumeCompactCut(turnErr, quiet)
 	if cut {
 		// Cancellation diagnostics acknowledge our own cut, not a failed task.
@@ -765,8 +775,8 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 			c.compactHardForce = hardInt
 			c.stageHardCompaction(c.compactContinueAtIdle, c.compactIdleInternal)
 			c.compactHardForce = false
-			// Keep the existing interim checkpoint for owned cuts. Only
-			// genuine child aborts bypass holding and notify the parent.
+			// The native abort acknowledges the cut. Only an unrelated
+			// child abort should interrupt the parent task.
 			if cut || hardInt && c.compactContinueAtIdle {
 				reason = ""
 			}
@@ -778,13 +788,14 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 		}
 
 	}
-	// A cut acknowledged just after replay has the same open task as
-	// one acknowledged during replay. Skip even the interim checkpoint.
-	keepOpen := recovered && cut && turnErr == ""
-	// A failed task can still have an independent account-slot rotation.
-	// Revoke only a terminal abort or the failed recovered continuation.
+	// Even an interim checkpoint closes TurnOpen. Keep the original task
+	// through a continuing Pi cut, just as for a replayed acknowledgement.
+	keepOpen := cut && c.compactCutResume && turnErr == "" && (recovered || piSelf)
+	// A provider failure need not carry an abort flag. Drop this task's
+	// continuation while leaving independent account-slot rotations alone.
+	failedCut := turnErr != "" && (recovered || piSelf || piWorker && c.hasQueuedTaskResume())
 	if !c.replaying && c.rec.Parent != nil && c.rec.TurnOpen && !compactCommand &&
-		(reason == wslive.TurnAborted || recovered && turnErr != "") &&
+		(reason == wslive.TurnAborted || failedCut) &&
 		c.compactPending != nil && c.compactPending.resume && !c.r.durableProcess(c.rec.Backend) {
 		c.dropTaskContinuation()
 	}
