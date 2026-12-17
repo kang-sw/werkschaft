@@ -386,6 +386,9 @@ func FormatTextBounded(res Result, maxBytes int) string {
 		if text := FormatText(floor); len(text) <= maxBytes {
 			return text
 		}
+		if text := FormatText(b.floorSummary(0, noteTextClipped)); len(text) <= maxBytes {
+			return text
+		}
 	}
 	if maxBytes >= len("omitted:\n") {
 		return "omitted:\n"
@@ -460,6 +463,10 @@ func withNote(notes []string, note string) []string {
 // recRef addresses one record of a Result by thread and record index.
 type recRef struct{ ti, ri int }
 
+// threadSpan is the half-open range from a thread's first through last
+// active rank. Other threads can be interleaved within it.
+type threadSpan struct{ first, end int }
+
 // unitBounder trims a Result to a byte budget. Every byte bound that may cut
 // records trims the tail of the page's active sort order (Record.seq) before
 // thread grouping, never by thread-order skipping, so next_before taken from
@@ -470,12 +477,14 @@ type unitBounder struct {
 	ordered   []recRef // records in active sort order
 	rank      [][]int  // rank[ti][ri] = position in ordered
 	starts    []int    // starts[u] = position of unit u's first record
+	spans     []threadSpan
 	timeOrder bool
 }
 
 func newUnitBounder(res Result) *unitBounder {
 	b := &unitBounder{res: res, timeOrder: res.order != "relevance"}
 	b.rank = make([][]int, len(res.Threads))
+	b.spans = make([]threadSpan, len(res.Threads))
 	allZero := true
 	for ti, th := range res.Threads {
 		b.rank[ti] = make([]int, len(th.Records))
@@ -513,6 +522,11 @@ func newUnitBounder(res Result) *unitBounder {
 			b.res.Threads[r.ti].Records[r.ri].seq = pos
 		}
 		b.rank[r.ti][r.ri] = pos
+		span := &b.spans[r.ti]
+		if span.end == 0 {
+			span.first = pos
+		}
+		span.end = pos + 1
 		if pos == 0 || !sameGroup(at(r), at(b.ordered[pos-1])) {
 			b.starts = append(b.starts, pos)
 		}
@@ -553,16 +567,48 @@ func (b *unitBounder) firstEnd() int {
 	return len(b.ordered)
 }
 
-// summary advances past the last complete emitted or skipped group. A
-// scan cap or clipped quote alone does not imply another page.
+// The floors advance past a whole group even when only one record (JSON)
+// or none (text) survives. Drop optional metadata without losing the limit
+// count. The value receiver keeps these changes local to the floor.
+func (b unitBounder) floorSummary(emitted int, note string) Result {
+	notes := b.res.Omitted
+	b.res.Omitted = nil
+	for _, n := range notes {
+		if strings.HasSuffix(n, pastLimitSuffix) {
+			b.res.Omitted = append(b.res.Omitted, n)
+		}
+	}
+	b.res.Site = nil
+	out := b.summary(b.firstEnd(), emitted)
+	out.Omitted = append(out.Omitted, note)
+	return out
+}
+
+// summary advances past the last complete emitted or skipped group. Only
+// threads on the original page can be lost to the byte budget. Compare
+// their spans with the emitted prefix, independently of the cursor.
 func (b *unitBounder) summary(keep, emitted int) Result {
 	out := b.res
 	out.Threads = nil
 	out.Truncated = true
 	out.NextBefore = ""
 	out.Omitted = append([]string(nil), b.res.Omitted...)
-	if dropped := len(b.ordered) - emitted; dropped > 0 {
-		out.Omitted = append(out.Omitted, fmt.Sprintf("%d records omitted by byte budget", dropped))
+	var omitted, partial int
+	for _, span := range b.spans {
+		if span.end <= emitted {
+			continue
+		}
+		if span.first >= emitted {
+			omitted++
+		} else {
+			partial++
+		}
+	}
+	if omitted > 0 {
+		out.Omitted = append(out.Omitted, fmt.Sprintf("%d threads omitted by byte budget", omitted))
+	}
+	if partial > 0 {
+		out.Omitted = append(out.Omitted, fmt.Sprintf("%d threads partially trimmed by byte budget", partial))
 	}
 	if b.timeOrder && keep > 0 && (keep < len(b.ordered) || b.res.NextBefore != "") {
 		last := b.ordered[keep-1]
@@ -772,17 +818,8 @@ func (b *unitBounder) jsonFloor(maxBytes int) (string, bool) {
 	th := b.res.Threads[first.ti]
 	rec := th.Records[first.ri]
 	floorRec := Record{Kind: rec.Kind, Hash: rec.Hash, Stem: rec.Stem, Section: rec.Section, Score: rec.Score}
-	floor := Result{
-		detail:         b.res.detail,
-		NextBefore:     b.summary(b.firstEnd(), 1).NextBefore,
-		ScannedCommits: b.res.ScannedCommits,
-		Truncated:      true,
-		Threads:        []Thread{{Stem: th.Stem, Records: []Record{floorRec}}},
-		Omitted:        []string{noteFloor},
-	}
-	if total := len(b.ordered); total > 1 {
-		floor.Omitted = append(floor.Omitted, fmt.Sprintf("%d records omitted by byte budget", total-1))
-	}
+	floor := b.floorSummary(1, noteFloor)
+	floor.Threads = []Thread{{Stem: th.Stem, Records: []Record{floorRec}}}
 	// The record pointer carries ticket identity even when the cursor or the
 	// thread label is too large for the remaining envelope.
 	for step := 0; step < 3; step++ {

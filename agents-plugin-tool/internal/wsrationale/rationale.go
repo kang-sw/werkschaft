@@ -23,11 +23,12 @@ import (
 )
 
 const (
-	// defaultLimit applies in both detail modes; detail "full" restores
+	// defaultLimit counts threads in both detail modes; detail "full" restores
 	// fields and byte budgets, never the implicit limit.
-	defaultLimit = 12
-	maxLimit     = 100
-	noTicket     = "(no ticket)"
+	defaultLimit    = 12
+	maxLimit        = 100
+	noTicket        = "(no ticket)"
+	pastLimitSuffix = " threads past limit"
 
 	// maxQuotesPerThread caps the records a compact thread renders; hidden
 	// records still count as visited by their page (see jsonThread.TotalRecords).
@@ -61,7 +62,7 @@ type Options struct {
 	ExcludeStem string
 	Kinds       []string
 	Order       string
-	Limit       int
+	Limit       int // distinct threads in a contiguous prefix of ranked records
 
 	// Before filters candidates before ranking in both orders. A date alone
 	// keeps older dates. A date|seconds|pointer cursor resumes in time order.
@@ -104,8 +105,8 @@ type Record struct {
 	OtherStems []string `json:"other_stems,omitempty"`
 	Score      float64  `json:"score"`
 
-	// seq is the record's position in the page's global active sort order
-	// (sortRecords), set by assemble; byte bounds trim the highest seq first.
+	// groupThreads stores each record's rank after relevance grouping in seq.
+	// Byte bounds trim the highest seq first.
 	seq int
 }
 
@@ -419,14 +420,15 @@ func querySite(ctx context.Context, runner wsgit.Runner, root string, opts Optio
 }
 
 // Site and pickaxe paths are projections. Stem order affects thread ownership
-// but never filter membership or rank, so only the selected page needs Git.
+// but never filter membership or rank. Resolve all surviving candidates so
+// the page boundary and omission count use the same ownership as grouping.
 func assembleProjected(ctx context.Context, runner wsgit.Runner, root string, commits []rawCommit, opts Options, since, until string) (Result, error) {
 	records, err := buildRecords(ctx, commits, nil)
 	if err != nil {
 		return Result{}, err
 	}
-	return assemblePage(ctx, records, opts, since, until, func(page []Record) (map[string][]string, error) {
-		return projectedStemOrder(ctx, runner, root, commits, page)
+	return assemblePage(ctx, records, opts, since, until, func(candidates []Record) (map[string][]string, error) {
+		return projectedStemOrder(ctx, runner, root, commits, candidates)
 	})
 }
 
@@ -592,25 +594,31 @@ func assemblePage(ctx context.Context, records []Record, opts Options, since, un
 	if order == "relevance" {
 		groupRanked(candidates, func(r Record) Record { return r })
 	}
-	n := pageLen(candidates, effectiveLimit(opts.Limit))
-	page := candidates[:n]
-	var resolved map[string][]string
 	if resolveStems != nil {
-		var err error
-		resolved, err = resolveStems(page)
+		resolved, err := resolveStems(candidates)
 		if err != nil {
 			return Result{}, err
 		}
-	}
-	for i := range page {
-		if stems := resolved[page[i].Hash]; stems != nil {
-			page[i].Stems = stems
-			if i == 0 || page[i-1].Hash != page[i].Hash {
-				primaries[page[i].Hash] = primaryKey(page[i], stemFilter, opts.ExcludeStem)
+		for i := range candidates {
+			if i%ctxCheckStride == 0 {
+				if err := ctx.Err(); err != nil {
+					return Result{}, err
+				}
+			}
+			rec := &candidates[i]
+			if stems := resolved[rec.Hash]; stems != nil {
+				rec.Stems = stems
+				if i == 0 || candidates[i-1].Hash != rec.Hash {
+					primaries[rec.Hash] = primaryKey(*rec, stemFilter, opts.ExcludeStem)
+				}
 			}
 		}
-		page[i].seq = i
 	}
+	n, omitted, err := pageLen(ctx, candidates, effectiveLimit(opts.Limit), primaries)
+	if err != nil {
+		return Result{}, err
+	}
+	page := candidates[:n]
 
 	res := Result{
 		Threads:    groupThreads(page, order, primaries, compiledPaths),
@@ -618,9 +626,9 @@ func assemblePage(ctx context.Context, records []Record, opts Options, since, un
 		order:      order,
 		pathFilter: opts.Paths,
 	}
-	if rest := len(candidates) - n; rest > 0 {
+	if omitted > 0 {
 		res.Truncated = true
-		res.Omitted = append(res.Omitted, fmt.Sprintf("%d records past limit", rest))
+		res.Omitted = append(res.Omitted, fmt.Sprintf("%d%s", omitted, pastLimitSuffix))
 		if order == "time" {
 			res.NextBefore = cursorOf(page[n-1])
 		}
@@ -667,13 +675,35 @@ func groupRanked[T any](items []T, record func(T) Record) {
 	copy(items, out)
 }
 
-// pageLen finishes the last (date, pointer) group in either order.
-func pageLen(sorted []Record, limit int) int {
-	n := min(limit, len(sorted))
-	for n < len(sorted) && sameGroup(sorted[n], sorted[n-1]) {
-		n++
+func recordThreadKey(rec Record, primaries map[string]string) string {
+	if rec.Kind == "commit" {
+		return primaries[rec.Hash]
 	}
-	return n
+	return rec.Stem
+}
+
+// pageLen stops before the first additional thread. Every pointer group
+// shares one key, so the cut cannot split a group. Keep counting distinct
+// keys through the tail without counting recurrences of admitted threads.
+func pageLen(ctx context.Context, sorted []Record, limit int, primaries map[string]string) (int, int, error) {
+	n := len(sorted)
+	seen := make(map[string]bool)
+	for i, rec := range sorted {
+		if i%ctxCheckStride == 0 {
+			if err := ctx.Err(); err != nil {
+				return 0, 0, err
+			}
+		}
+		key := recordThreadKey(rec, primaries)
+		if seen[key] {
+			continue
+		}
+		if len(seen) == limit {
+			n = i
+		}
+		seen[key] = true
+	}
+	return n, max(0, len(seen)-limit), nil
 }
 
 // sameGroup reports whether two records share the (Date, Pointer) cursor key.
@@ -723,9 +753,9 @@ func groupThreads(records []Record, order string, primaries map[string]string, p
 	best := map[string]Record{}
 	var siblings []string
 	for i, rec := range records {
-		key := rec.Stem
+		rec.seq = i
+		key := recordThreadKey(rec, primaries)
 		if rec.Kind == "commit" {
-			key = primaries[rec.Hash]
 			if i == 0 || records[i-1].Hash != rec.Hash {
 				siblings = otherStems(rec.Stems, key)
 			}
