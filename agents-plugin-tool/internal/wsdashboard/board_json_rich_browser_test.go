@@ -57,7 +57,7 @@ func runBoardJSONRichBrowser(t *testing.T, gapRewrite bool) {
 	publish := func(op string) {
 		mu.Lock()
 		defer mu.Unlock()
-		if op == "reset" || op == "sheet" || op == "closed" || op == "churn" {
+		if op == "reset" || op == "sheet" || op == "closed" || op == "churn" || op == "ordered" {
 			history = false
 		}
 		rewriteIndex := 0
@@ -108,6 +108,12 @@ func runBoardJSONRichBrowser(t *testing.T, gapRewrite bool) {
 		case "unpair":
 			st.Topics[0].Entries[0].ForPanel = ""
 			st.Seq++
+		case "ordered":
+			st = &wswhiteboard.State{}
+			apply(`<wb:topic name="alpha"><wb:panel name="report" recap="Report">Ordered sheet.</wb:panel></wb:topic>`)
+			apply(`<wb:topic name="beta"><wb:log>Second topic</wb:log></wb:topic>`)
+		case "reverse", "both-headers":
+			st.Seq++
 		case "sheet":
 			st = &wswhiteboard.State{}
 			apply("<wb:topic name=\"alpha\"><wb:panel name=\"report\" recap=\"Report\">Version one.\n\n" + strings.Repeat("Sheet content.\n\n", 15) + "</wb:panel></wb:topic>")
@@ -131,7 +137,7 @@ func runBoardJSONRichBrowser(t *testing.T, gapRewrite bool) {
 		}
 		// Pairing and sheet scenarios hold membership steady; history deliberately
 		// keeps separate batches so deferred history and folds remain real.
-		if !history && op != "metadata" {
+		if !history && op != "metadata" && op != "reverse" && op != "both-headers" {
 			for i := range st.Topics {
 				for j := range st.Topics[i].Entries {
 					st.Topics[i].Entries[j].Seq = st.Seq
@@ -147,6 +153,21 @@ func runBoardJSONRichBrowser(t *testing.T, gapRewrite bool) {
 		view.Lang = "en"
 		if op == "metadata" {
 			view.Topics[0].Label = fmt.Sprintf("Metadata %d", st.Seq)
+		}
+		if op == "ordered" || op == "reverse" || op == "both-headers" {
+			// Move the framed topic itself through the existing card placement path.
+			first := "alpha"
+			if op == "ordered" {
+				first = "beta"
+			}
+			if view.Topics[0].Name != first {
+				view.Topics[0], view.Topics[1] = view.Topics[1], view.Topics[0]
+			}
+			if op == "both-headers" {
+				for i := range view.Topics {
+					view.Topics[i].Label = "Updated " + view.Topics[i].Name
+				}
+			}
 		}
 		regions, projection, err := wswhiteboard.ProjectBoard(view, wswhiteboard.BoardJSONReuse{})
 		if err != nil {
