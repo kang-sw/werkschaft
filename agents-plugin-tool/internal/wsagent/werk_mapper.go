@@ -359,18 +359,23 @@ func werkTokenUsageDelta(l werk.Line, provider, activeModel string, ephemeral bo
 	if normProvider == "openrouter" || (!ephemeral && rawModel != "") {
 		detail = &wsmeta.WerkUsageDetail{Model: rawModel, ReasoningTokens: l.ReasoningTokens}
 	}
+	openRouterFingerprint := ""
+	if normProvider == "openrouter" {
+		openRouterFingerprint = piOpenRouterFingerprint(l.OpenRouterFingerprint)
+	}
 	return normalizeTokenUsageDelta(TokenUsageDelta{
-		Werk:       detail,
-		Provider:   normProvider,
-		EventKind:  kind,
-		Cost:       werkReportedCost(l.CostUSD),
-		At:         at,
-		Harness:    BackendWerk,
-		Model:      model,
-		Input:      rawInput,
-		Output:     l.OutputTokens,
-		CacheRead:  l.CachedTokens,
-		CacheWrite: cacheWrite,
-		EventID:    werkUsageEventID(kind, normProvider, l.Response, l.Replayed),
+		OpenRouterFingerprint: openRouterFingerprint,
+		Werk:                  detail,
+		Provider:              normProvider,
+		EventKind:             kind,
+		Cost:                  werkReportedCost(l.CostUSD),
+		At:                    at,
+		Harness:               BackendWerk,
+		Model:                 model,
+		Input:                 rawInput,
+		Output:                l.OutputTokens,
+		CacheRead:             l.CachedTokens,
+		CacheWrite:            cacheWrite,
+		EventID:               werkUsageEventID(kind, normProvider, l.Response, l.Replayed),
 	})
 }

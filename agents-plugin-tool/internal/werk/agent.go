@@ -897,6 +897,7 @@ func (a *Agent) report(turn int, resp *Response) {
 		T: LineUsage, Turn: turn, Response: resp.ID, Model: resp.Model,
 		InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, CachedTokens: u.CachedTokens, ReasoningTokens: u.ReasoningTokens,
 		CostUSD: u.CostUSD, CacheWriteTokens: u.CacheWriteTokens, Context: u.InputTokens + u.OutputTokens, Window: resp.window,
+		OpenRouterFingerprint: resp.OpenRouterFingerprint,
 	})
 	for _, raw := range resp.Output {
 		var it responseItem
