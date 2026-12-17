@@ -48,11 +48,14 @@
   }
   doc.addEventListener("visibilitychange", syncMockupFrames);
   doc.addEventListener("toggle", syncMockupFrames, true);
-  var mockupSyncPending = false;
+  var mockupSyncPending = false, mockupSyncFrame = 0;
   function scheduleMockupSync() {
     if (mockupSyncPending) return;
     mockupSyncPending = true;
-    requestAnimationFrame(function () { mockupSyncPending = false; syncMockupFrames(); });
+    mockupSyncFrame = requestAnimationFrame(function () {
+      mockupSyncFrame = 0; mockupSyncPending = false;
+      syncMockupFrames();
+    });
   }
   function mockupMutations(records) {
     var changed = false;
@@ -76,7 +79,10 @@
     if (changed) scheduleMockupSync();
   }
   var mockupChanges = window.MutationObserver && new window.MutationObserver(mockupMutations);
-  if (mockupObserver) q("[data-mockup-src], iframe.doc-frame.mockup-frame").forEach(trackMockup);
+  function watchMockupFrames() {
+    if (mockupObserver) q("[data-mockup-src], iframe.doc-frame.mockup-frame").forEach(trackMockup);
+  }
+  watchMockupFrames();
   // mountFrame replaces placeholder p with its iframe and returns the
   // iframe. sandbox and srcdoc are set before the iframe is connected: a
   // sandbox set later applies only to the next navigation, and an iframe
@@ -286,11 +292,17 @@
   // size change counts as the bands' own (topicSettling) for two frames, so
   // topicResized keeps the view when the topic stands above it. The event
   // does not bubble.
+  var cvUnskip = new Set();
   doc.addEventListener("contentvisibilityautostatechange", function (e) {
     var t = e.skipped ? null : e.target.parentNode;
     if (!t || t.nodeType !== 1 || !t.matches("section.topic[data-topic]")) return;
     t.wbUnskip = true;
-    requestAnimationFrame(function () { requestAnimationFrame(function () { t.wbUnskip = false; }); });
+    var id = requestAnimationFrame(function () {
+      cvUnskip.delete(id);
+      id = requestAnimationFrame(function () { cvUnskip.delete(id); t.wbUnskip = false; });
+      cvUnskip.add(id);
+    });
+    cvUnskip.add(id);
   }, true);
   function bandTopic(t) {
     if (t.wbBand) return;
@@ -339,6 +351,43 @@
       if (f.wbNext || f.wbOut || f.wbHoldSelection || f === doc.activeElement || (mpend && mpend.frame === f)) return;
       unmountFrame(f);
     });
+  }
+  // Cards may have detached their bodies while taking the outgoing snapshot.
+  // Include those frames and any superseded graft still awaiting promotion.
+  function disposeDocFrames(outgoingFrames) {
+    clearTimeout(mountTimer); mountTimer = 0; mountList = []; mountTask = false; mountGen++;
+    if (frameSizeFrame) cancelAnimationFrame(frameSizeFrame);
+    frameSizeFrame = 0;
+    if (mockupSyncFrame) cancelAnimationFrame(mockupSyncFrame);
+    mockupSyncFrame = 0; mockupSyncPending = false;
+    if (mockupChanges) mockupChanges.disconnect();
+    if (mockupObserver) { mockupObserver.disconnect(); mockupObserver.takeRecords(); }
+    if (topicRO) topicRO.disconnect();
+    if (cvRO) cvRO.disconnect();
+    if (cvFrame) cancelAnimationFrame(cvFrame);
+    cvFrame = 0; cvPending = [];
+    cvUnskip.forEach(function (id) { cancelAnimationFrame(id); });
+    cvUnskip.clear();
+    topicNear = {};
+    q("section.topic[data-topic]").forEach(function (t) {
+      if (!t.wbBand) return;
+      t.wbBand.forEach(function (handle) { handle.unwatch(); });
+      t.wbBand = null;
+    });
+
+    // Clear the cap as a unit before retiring landing candidates. Releasing
+    // the last landing lease must not schedule another eviction pass.
+    frameCapReset();
+    var frames = new Set(outgoingFrames || []);
+    q("iframe.doc-frame").forEach(function (f) { frames.add(f); });
+    frameSizes.forEach(function (_, f) { frames.add(f); });
+    if (frameNext.pending) frameNext.pending.forEach(function (f) { frames.add(f); });
+    frames.forEach(function (f) {
+      if (f.wbOld) frames.add(f.wbOld);
+      unmountFrame(f, true);
+    });
+    frameSizes.clear();
+    frameWins = new WeakMap();
   }
   // pauseDocFrames(true) runs as the session page hides (wsHideFrame) while
   // the shell hands off to the next session (CACHE_LIMIT is 1, so the hidden
@@ -395,8 +444,21 @@
   // the one it reported last when that has not landed yet, and the marks
   // a board swap left for its first height (wbKeep, wbGrow), which the
   // frame mounted again takes; it is marked as unmounted (wbUnmounted).
-  function unmountFrame(f) {
+  function unmountFrame(f, dispose) {
     boardLandingRetire(f);
+    if (dispose) {
+      // Neither a graft reveal nor an eviction placeholder belongs to the
+      // incoming session. Unbind directly without saving or restoring a view.
+      if (f.wbCancelReveal) f.wbCancelReveal();
+      if (f.wbSheetWatch) { f.wbSheetWatch(); f.wbSheetWatch = null; }
+      f.wbNext = f.wbOut = f.wbHoldSelection = false;
+      f.wbOld = null;
+      if (f.wbScrollCard && window.WsCards) window.WsCards.frameUnbind(f.wbScrollCard, f);
+      f.wbScrollCard = null;
+      if (f.contentWindow) frameWins.delete(f.contentWindow);
+      f.remove();
+      return;
+    }
     if (window.WsPanelCard) window.WsPanelCard.frameLifecycle(f, true);
     var conversation = convoFrame(f), tok = conversation ? ConvoScroll.captureAnchor() : null;
     var w = window.wbHistory, kept = !conversation && frameSizes.has(f) && w && w.keep ? w.keep(f) : null;
@@ -630,6 +692,7 @@
   doc.addEventListener("click", boardLinkClick);
   window.wbBoardJump = boardJump;
   onSessionReset(cancelBoardJump);
+  onSessionBoot(watchMockupFrames);
   window.addEventListener("pagehide", cancelBoardJump);
   window.addEventListener("popstate", cancelBoardJump);
   doc.addEventListener("close", cancelBoardJump, true);

@@ -32,11 +32,12 @@
     if (window.WsOverview && window.WsOverview.reset) window.WsOverview.reset();
     // Release native frame owners while their windows still exist, then let
     // cards snapshot live geometry before document teardown collapses it.
-    q("iframe.doc-frame").forEach(function (f) {
+    var outgoingFrames = q("iframe.doc-frame");
+    outgoingFrames.forEach(function (f) {
       try { if (window.WsNativeBrowser && window.WsNativeBrowser.release) window.WsNativeBrowser.release(f.contentWindow); } catch (e) { /* unloading */ }
     });
     if (typeof resetBoardCards === "function") resetBoardCards();
-    resetSessionDoc();
+    resetSessionDoc(outgoingFrames);
     BoardViewport.reset();
     resetSessionComposer();
     resetSessionCommands();
@@ -82,18 +83,13 @@
   // resetSessionDoc ends what the old session's nodes hold outside the
   // script's variables: its body frames and their pending mounts, sizes and
   // viewport bands, the conversation's scroll follow, and the reveal pass.
-  function resetSessionDoc() {
+  function resetSessionDoc(outgoingFrames) {
     if (typeof convoFramesReset === "function") convoFramesReset();
     // The column survives a swap. Release its outgoing owners while the
     // board is intact, before BoardViewport.reset removes their targets.
     if (window.wbPanelDiff && window.wbPanelDiff.reset) window.wbPanelDiff.reset();
     if (window.wbRail && window.wbRail.off) window.wbRail.off();
-    if (typeof pauseDocFrames === "function") pauseDocFrames(true);
-    q("iframe.doc-frame").forEach(function (f) { f.remove(); });
-    if (typeof topicRO !== "undefined" && topicRO) topicRO.disconnect();
-    if (typeof cvRO !== "undefined" && cvRO) cvRO.disconnect();
-    if (typeof cvPending !== "undefined") cvPending = [];
-    topicNear = {};
+    if (typeof disposeDocFrames === "function") disposeDocFrames(outgoingFrames);
     if (typeof ConvoScroll !== "undefined" && ConvoScroll && ConvoScroll.reset) ConvoScroll.reset();
     if (window.wbHistory && window.wbHistory.reset) window.wbHistory.reset();
     if (typeof boardRevealRaf !== "undefined" && boardRevealRaf) { cancelAnimationFrame(boardRevealRaf); boardRevealRaf = 0; }
