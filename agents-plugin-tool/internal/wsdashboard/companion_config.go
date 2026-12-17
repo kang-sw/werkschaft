@@ -18,8 +18,10 @@ import (
 
 var companionShellSettingsKeepPrefixes = []string{
 	// Inline page_format.go and framed frame_assets.go dashboard shells both
-	// keep the Voice right-click menu's Settings label.
+	// keep the Voice right-click menu's Settings label and the shared model
+	// picker badges (thinking/unavailable) plus combobox labels.
 	"js.settings.title",
+	"js.settings.combo.",
 	"js.settings.companion.agents.",
 	"js.settings.key.dashboard.companion_work_tier.label",
 	"js.settings.key.dashboard.companion_body_tier.label",
