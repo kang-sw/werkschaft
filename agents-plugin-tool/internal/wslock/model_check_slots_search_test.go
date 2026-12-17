@@ -470,9 +470,11 @@ func smcRunModelCheck(cfg smcConfig) smcStats {
 					next.fresh[i] = 0
 					// Per (4403)=a, explore unrestricted gate delays for safety.
 					// Progress assumes an eventually stable suffix where each
-					// tentative guard validates within its positive cooldown;
-					// production imposes no gate deadline. Classify tentative
-					// expiry as a transient fault only for suffix progress.
+					// tentative guard validates within its positive cooldown.
+					// This transition ages the cooldown. The independent
+					// production gate timeout ends the attempt and is outside
+					// the model. Only suffix progress treats tentative
+					// cooldown expiry as a transient fault.
 					// Every reachable state, including this result, seeds
 					// those checks; admitted holders still age out fairly.
 					c := st.contenders[i]
