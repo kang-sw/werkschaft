@@ -486,10 +486,10 @@
   function lkHostById(id) {
     return lk.view && lk.view.hosts && lk.view.hosts.filter(function (x) { return x.id === id; })[0] || null;
   }
-  function lkHostM(id) {
+  function lkHostM(id, host) {
     var m = lk.metrics;
     if (!m) return null;
-    var h = lkHostById(id);
+    var h = host !== undefined ? host : lkHostById(id);
     return h && h.aliases && window.WsLockPool ? window.WsLockPool.poolMetric(h, m.hosts || {}) || (id === "local" && m.local) || null : m.hosts && m.hosts[id] || (id === "local" && m.local) || null;
   }
   function lkConnDetailText(d) {
@@ -497,34 +497,19 @@
     return d.alias ? d.alias + ": " + reason : reason;
   }
   function lkHostConn(h) {
-    var hosts = lk.metrics && lk.metrics.hosts || null;
-    if (window.WsLockPool && window.WsLockPool.poolConnection) {
-      return window.WsLockPool.poolConnection(h, hosts);
-    }
-    if (h && h.retired) return { state: "retired", key: "", details: [] };
-    if (h && h.status === "connected") return { state: "connected", key: LK_CONN_KEY.connected, details: [] };
-    if (h && h.status === "online") return { state: "online", key: LK_CONN_KEY.online, details: [] };
-    var m = hosts && h && Object.prototype.hasOwnProperty.call(hosts, h.id) ? hosts[h.id] : null;
-    if (m && m.status === "ok") return { state: "connected_idle", key: LK_CONN_KEY.connected_idle, details: [] };
-    var details = [];
-    if (m && (m.status === "connecting" || m.status === "error" || m.status === "unavailable" || m.error || m.unavailable_reason)) {
-      details.push({ alias: h.id, status: m.status === "connecting" ? "connecting" : m.status === "error" ? "error" : "unavailable", message: m.error || m.unavailable_reason || "" });
-    }
-    return { state: "disconnected", key: LK_CONN_KEY.disconnected, details: details };
+    if (!window.WsLockPool || !window.WsLockPool.poolConnection) return null;
+    return window.WsLockPool.poolConnection(h, lk.metrics && lk.metrics.hosts || null);
   }
   function lkConnPatch(el, h) {
     if (!el || !h) return;
-    var conn = lkHostConn(h), key = LK_CONN_KEY[conn.state] || conn.key || "";
-    var label = conn.state === "retired" || !key ? "" : lkT(key);
+    var conn = lkHostConn(h);
+    if (!conn) return;
+    var key = LK_CONN_KEY[conn.state] || "";
+    var label = key ? lkT(key) : "";
     var detail = (conn.details || []).map(lkConnDetailText).join(" · ");
     lkSetText(el, label);
     if (el.title !== detail) el.title = detail;
-    var aria = detail ? (label ? label + " · " + detail : detail) : "";
-    if (!aria && typeof el.removeAttribute === "function") {
-      if (el.getAttribute("aria-label") !== null) el.removeAttribute("aria-label");
-    } else {
-      lkAttr(el, "aria-label", aria);
-    }
+    lkAttr(el, "aria-label", detail ? (label ? label + " · " + detail : detail) : label);
     lkAttr(el, "data-state", conn.state || "");
   }
   function lkMetricsPatch() {
@@ -532,7 +517,7 @@
     if (!E) return;
     if (lkCollectedMetrics !== lk.metrics) { lkSeriesCollect(); lkCollectedMetrics = lk.metrics; }
     E.hosts.querySelectorAll(".lk-host-group").forEach(function (g) {
-      var id = g.getAttribute("data-host"), h = lkHostById(id), hm = lkHostM(id);
+      var id = g.getAttribute("data-host"), h = lkHostById(id), hm = lkHostM(id, h);
       lkConnPatch(g.querySelector(".lk-host-connection"), h);
       g.querySelector(".lk-host-graph-row").hidden = !hm;
       lkTeleHost(g.querySelector(".lk-host-tele"), hm || { status: "unavailable" });
@@ -726,7 +711,7 @@
     var note = head.appendChild(lkEl("span", "lk-host-note", lkT(noteKey)));
     // Identity evidence must remain visible when narrow layouts hide secondary notes.
     if (!gone) note.style.display = "inline";
-    lkConnPatch(head.appendChild(lkEl("span", "lk-host-connection")), h);
+    head.appendChild(lkEl("span", "lk-host-connection"));
     if (h.shared) {
       var names = hd.appendChild(lkEl("div", "lk-host-names"));
       h.profile_names.forEach(function (name, i) { if (i) names.appendChild(lkEl("span", "lk-host-join", "+")); names.appendChild(lkEl("strong", null, name)); });

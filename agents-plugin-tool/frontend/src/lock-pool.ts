@@ -179,9 +179,6 @@ export interface PoolConnectionDetail {
 }
 export interface PoolConnection {
   state: PoolConnectionState;
-  key: string;
-  healthy: number;
-  total: number;
   details: PoolConnectionDetail[];
 }
 // Prefer one complete live observation, never sum copies of the same resource.
@@ -197,51 +194,44 @@ export function poolConnection(
   hostsMetrics?: Record<string, PoolMetricSample> | null,
 ): PoolConnection {
   const aliases = Array.isArray(host.aliases) && host.aliases.length ? host.aliases : [host.id];
-  if (host.retired) {
-    return { state: 'retired', key: '', healthy: 0, total: aliases.length, details: [] };
-  }
+  if (host.retired) return { state: 'retired', details: [] };
   const messageOf = (entry: PoolMetricSample): string | undefined => {
     if (typeof entry.error === 'string' && entry.error.trim()) return entry.error.trim();
     if (typeof entry.unavailable_reason === 'string' && entry.unavailable_reason.trim()) return entry.unavailable_reason.trim();
     return undefined;
   };
   let healthy = 0;
+  const pending: { detail: PoolConnectionDetail; partialOnly: boolean }[] = [];
+  const add = (detail: PoolConnectionDetail, partialOnly = false) => pending.push({ detail, partialOnly });
   for (const alias of aliases) {
     const entry = hostsMetrics && Object.hasOwn(hostsMetrics, alias) ? hostsMetrics[alias] : undefined;
-    if (entry && entry.status === 'ok') healthy++;
-  }
-  const collectDetails = (includeMissing: boolean): PoolConnectionDetail[] => {
-    const details: PoolConnectionDetail[] = [];
-    for (const alias of aliases) {
-      const entry = hostsMetrics && Object.hasOwn(hostsMetrics, alias) ? hostsMetrics[alias] : undefined;
-      if (entry && entry.status === 'ok') continue;
-      if (!entry) {
-        if (includeMissing) details.push({ alias, status: 'unavailable' });
-        continue;
-      }
-      const msg = messageOf(entry);
-      if (entry.status === 'connecting') {
-        details.push(msg ? { alias, status: 'connecting', message: msg } : { alias, status: 'connecting' });
-      } else if (entry.status === 'error' || entry.status === 'unavailable' || msg || includeMissing) {
-        const status = entry.status === 'error' || (typeof entry.error === 'string' && entry.error.trim() && entry.status !== 'unavailable')
-          ? 'error'
-          : 'unavailable';
-        details.push(msg ? { alias, status, message: msg } : { alias, status });
-      }
+    if (entry && entry.status === 'ok') {
+      healthy++;
+      continue;
     }
-    return details;
-  };
-  if (host.status === 'connected') {
-    return { state: 'connected', key: 'js.lk.status.connected', healthy, total: aliases.length, details: collectDetails(false) };
+    if (!entry) {
+      add({ alias, status: 'unavailable' }, true);
+      continue;
+    }
+    const message = messageOf(entry);
+    const detail = (status: PoolConnectionDetail['status']): PoolConnectionDetail =>
+      message ? { alias, status, message } : { alias, status };
+    if (entry.status === 'connecting') {
+      add(detail('connecting'));
+    } else if (entry.status === 'error' || entry.status === 'unavailable' || message) {
+      const status = entry.status === 'error' || (typeof entry.error === 'string' && entry.error.trim() && entry.status !== 'unavailable')
+        ? 'error'
+        : 'unavailable';
+      add(detail(status));
+    } else {
+      add({ alias, status: 'unavailable' }, true);
+    }
   }
-  if (host.status === 'online') {
-    return { state: 'online', key: 'js.lk.status.online', healthy: aliases.length, total: aliases.length, details: [] };
-  }
-  if (healthy === aliases.length && aliases.length > 0) {
-    return { state: 'connected_idle', key: 'js.lk.tele.connected_idle', healthy, total: aliases.length, details: [] };
-  }
-  if (healthy > 0) {
-    return { state: 'partial_idle', key: 'js.lk.tele.partial_idle', healthy, total: aliases.length, details: collectDetails(true) };
-  }
-  return { state: 'disconnected', key: 'js.lk.tele.disconnected', healthy: 0, total: aliases.length, details: collectDetails(false) };
+  const pickDetails = (includePartialOnly: boolean): PoolConnectionDetail[] =>
+    pending.filter(item => includePartialOnly || !item.partialOnly).map(item => item.detail);
+  if (host.status === 'connected') return { state: 'connected', details: pickDetails(false) };
+  if (host.status === 'online' && aliases.length === 1) return { state: 'online', details: [] };
+  if (healthy === aliases.length && aliases.length > 0) return { state: 'connected_idle', details: [] };
+  if (healthy > 0) return { state: 'partial_idle', details: pickDetails(true) };
+  return { state: 'disconnected', details: pickDetails(false) };
 }
