@@ -191,6 +191,7 @@ func (s *sessionStore) claimSession(d sessionDirs, key string, payload []byte, p
 	if !claimed {
 		return false, nil
 	}
+	s.invalidateBoardSidecar(key)
 	s.clearLastTouched(key)
 	return true, nil
 }

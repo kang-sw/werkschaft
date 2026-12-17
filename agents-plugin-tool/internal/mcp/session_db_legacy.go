@@ -30,6 +30,7 @@ type legacySessionRecord struct {
 	sublead       []byte
 	playbook      []byte
 	boardExplorer []byte
+	boardSidecar  []byte
 }
 
 // legacyIdentityError marks an invalid or unsupported-schema legacy identity on
@@ -145,6 +146,10 @@ func loadLegacySplitSession(d sessionDirs, key, keyPath string, keyData []byte) 
 	if err != nil {
 		return legacySessionRecord{}, err
 	}
+	boardSidecar, err := readOptionalLegacyBlob(filepath.Join(keyDir, boardSidecarMarkerName))
+	if err != nil {
+		return legacySessionRecord{}, err
+	}
 	policyParent, err := readOptionalPolicyParent(filepath.Join(keyDir, policyParentName))
 	if err != nil {
 		return legacySessionRecord{}, err
@@ -164,6 +169,7 @@ func loadLegacySplitSession(d sessionDirs, key, keyPath string, keyData []byte) 
 		sublead:       sublead,
 		playbook:      playbook,
 		boardExplorer: boardExplorer,
+		boardSidecar:  boardSidecar,
 	}, nil
 }
 

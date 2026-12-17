@@ -14,8 +14,8 @@ const sessionImportBatchSize = 64
 const insertLegacySessionSQL = `
 INSERT OR IGNORE INTO sessions (
     key, reply_id, parent, policy_parent, scope, root, last_touched_at,
-    identity, agenda, todos, whiteboard, sublead, playbook, board_explorer
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    identity, agenda, todos, whiteboard, sublead, playbook, board_explorer, board_sidecar
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type sessionDBExecer interface {
@@ -45,6 +45,7 @@ func legacySessionInsertArgs(rec legacySessionRecord) []any {
 		nullableSessionBlob(rec.sublead),
 		nullableSessionBlob(rec.playbook),
 		nullableSessionBlob(rec.boardExplorer),
+		nullableSessionBlob(rec.boardSidecar),
 	}
 }
 
@@ -158,7 +159,11 @@ func (db *sessionDB) ensureKey(key string) error {
 	if err := insertLegacySession(ctx, tx, rec); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	db.invalidateSidecar(key)
+	return nil
 }
 
 // importSessions migrates legacy session files in lexicographic 64-key batches
@@ -249,6 +254,9 @@ func (db *sessionDB) importSessions(ctx context.Context) error {
 
 		if err := commitSessionImportBatch(ctx, db.db, toInsert, nextCursor, isLast); err != nil {
 			return err
+		}
+		for _, rec := range toInsert {
+			db.invalidateSidecar(rec.key)
 		}
 		if isLast {
 			db.complete.Store(true)

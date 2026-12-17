@@ -39,6 +39,13 @@ type sessionDB struct {
 	identityMisses        int64
 	identityEvictions     int64
 	identityInvalidations int64
+
+	// Sidecar classification cache is shared by the owning SessionRecordCaches
+	// or standalone sessionStore. Invalidation fences every cache through the
+	// global generation counter as well as deleting this key when wired.
+	sidecarCache        *boardSidecarCache
+	sidecarRoot         string
+	clearSidecarOnClose bool
 }
 
 // Each side store keeps at most one directory stream between bounded passes.

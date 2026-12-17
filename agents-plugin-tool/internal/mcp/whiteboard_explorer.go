@@ -113,8 +113,7 @@ func (s *sessionStore) peekWhiteboard(key string) (sessionRecord, error) {
 	if err != nil {
 		return sessionRecord{}, err
 	}
-	rec, _, err := loadRecordWithBoard(d, key, partKey|partWhiteboard, nil, s.readOnlyReader(d), func(rec *sessionRecord, key string, raw io.Writer, legacy legacyBoardReader) error {
+	return s.loadRecordWithBoard(d, key, partKey|partWhiteboard, nil, func(rec *sessionRecord, key string, raw io.Writer, legacy legacyBoardReader) error {
 		return s.readWhiteboardMode(rec, key, raw, legacy, false, boardReadFull)
 	})
-	return rec, err
 }

@@ -185,6 +185,9 @@ type sessionStore struct {
 	// called both with and without s.mu held.
 	sessionTouchGuard
 	records *SessionRecordCaches
+	// boardSidecar caches immutable marker classification for standalone
+	// stores; shared stores use records.sidecar instead.
+	boardSidecar boardSidecarCache
 }
 
 // knownCompanionReplyIDs caches reply-ids known to belong to companion-body or
@@ -586,6 +589,13 @@ func (s *sessionStore) children(parentKey string, maxDepth int) ([]sessionChild,
 					continue
 				}
 				visited[childKey] = true
+				// Omit the private executor subtree, including predecessors after
+				// a rebind. A malformed marker also stays hidden.
+				if toolRole(record.Scope) == roleLead {
+					if _, marked := s.lookupBoardSidecarDB(d, db, childKey, true); marked {
+						continue
+					}
+				}
 				childDepth := current.depth + 1
 				children = append(children, sessionChild{
 					key:    childKey,

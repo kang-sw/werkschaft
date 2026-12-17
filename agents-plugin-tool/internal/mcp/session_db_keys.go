@@ -100,8 +100,10 @@ func (db *sessionDB) claimSession(key string, payload []byte, policyParent, side
 	}
 	if err := tx.Commit(); err != nil {
 		db.invalidateLocked(key)
+		db.invalidateSidecar(key)
 		return false, err
 	}
+	db.invalidateSidecar(key)
 	db.putIdentityLocked(key, payload)
 	return true, nil
 }
@@ -459,5 +461,79 @@ func (db *sessionDB) writeMarker(key, column string, payload []byte) error {
 	if rows == 0 {
 		return fmt.Errorf("%w: %s", errSessionNotFound, key)
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	db.invalidateSidecar(key)
+	return nil
+}
+
+// readBoardSidecarColumn reads the immutable board_sidecar marker bytes for
+// key. exists reports whether the session row exists; isNull distinguishes a
+// SQL NULL (no marker) from any stored bytes (including malformed markers).
+func (db *sessionDB) readBoardSidecarColumn(key string, ensure bool) (raw []byte, exists, isNull bool, err error) {
+	if db == nil || db.db == nil {
+		return nil, false, false, errSessionDBClosed
+	}
+	if ensure {
+		if err := db.ensureKey(key); err != nil {
+			return nil, false, false, err
+		}
+	}
+	ctx := context.Background()
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	var data []byte
+	err = db.db.QueryRowContext(ctx, `SELECT board_sidecar, board_sidecar IS NULL FROM sessions WHERE key = ?`, key).Scan(&data, &isNull)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, false, nil
+	}
+	if err != nil {
+		return nil, false, false, err
+	}
+	if !isNull {
+		raw = append([]byte(nil), data...)
+	}
+	return raw, true, isNull, nil
+}
+
+// writeBoardSidecarOnce installs a marker only on an existing row whose
+// board_sidecar column is still NULL. It returns written=false for an already
+// issued or malformed identity and errSessionNotFound for a missing row.
+func (db *sessionDB) writeBoardSidecarOnce(key string, payload []byte) (bool, error) {
+	if db == nil || db.db == nil {
+		return false, errSessionDBClosed
+	}
+	if !json.Valid(payload) {
+		return false, fmt.Errorf("invalid JSON for session marker board_sidecar")
+	}
+	ctx := context.Background()
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	res, err := db.db.ExecContext(ctx, `UPDATE sessions SET board_sidecar = ? WHERE key = ? AND board_sidecar IS NULL`, payload, key)
+	if err != nil {
+		db.invalidateSidecar(key)
+		return false, err
+	}
+	rows, err := res.RowsAffected()
+	if err != nil {
+		db.invalidateSidecar(key)
+		return false, err
+	}
+	if rows != 0 {
+		db.invalidateSidecar(key)
+		return true, nil
+	}
+	var one int
+	err = db.db.QueryRowContext(ctx, `SELECT 1 FROM sessions WHERE key = ?`, key).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		db.invalidateSidecar(key)
+		return false, errSessionNotFound
+	}
+	if err != nil {
+		db.invalidateSidecar(key)
+		return false, err
+	}
+	db.invalidateSidecar(key)
+	return false, nil
 }
