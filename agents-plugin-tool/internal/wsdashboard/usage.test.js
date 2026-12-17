@@ -479,11 +479,145 @@ test('Pi OpenRouter footer discards a poll begun before an active slot change an
   env.window.fetch = () => new Promise(resolve => replies.push(data => resolve({ ok: true, json: async () => data })));
   env.window.WsUsage.mount(env.doc, env.top, { accountSwitcher: true });
   env.doc.events['ws-account-changed']();
-  replies[0](payload('previous'));
+  replies[0]({ ...payload('previous'), openRouterPending: true });
   await flush();
   assert.deepEqual(groups(env.button), []);
+  assert.equal(liveTimers(env).length, 0);
   assert.equal(replies.length, 2);
   replies[1](payload('current'));
   await flush();
   assert.deepEqual(groups(env.button).map(group => group.getAttribute('data-or-key')), ['current']);
+});
+
+function liveTimers(env) {
+  return env.timers.filter(timer => timer.live);
+}
+function fireRetry(env) {
+  const timer = liveTimers(env)[0];
+  assert.ok(timer && timer.ms > 0 && timer.ms < env.ticks[0].ms / 4);
+  timer.live = false;
+  timer.fn();
+}
+function assertUsageReads(env, count) {
+  assert.equal(env.calls.length, count);
+  for (const { url, options } of env.calls) {
+    assert.equal(url, '/rail/usage?history=1');
+    assert.equal(options.method ?? 'GET', 'GET');
+    assert.equal(options.headers['X-WS-Usage-Refresh'], undefined);
+    assert.equal(options.cache, 'no-store');
+  }
+}
+
+test('Pi OpenRouter footer follows delayed discovery and probing on cold mount and login with the popover closed', async () => {
+  const env = environment();
+  for (const id of ['cold', 'login']) {
+    const slot = { id, piSlots: [id], activePiSlot: id };
+    env.set({ entries: [], openRouterSlots: [], openRouterPending: true });
+    if (id === 'cold') env.window.WsUsage.mount(env.doc, env.top, { accountSwitcher: true });
+    else env.doc.events['ws-account-changed']();
+    await flush();
+    assert.deepEqual(groups(env.button), []);
+
+    env.set({ entries: [], openRouterPending: true, openRouterSlots: [
+      { ...slot, entry: { harness: 'openrouter', pending: true, openrouter: {} } }
+    ] });
+    fireRetry(env);
+    await flush();
+    assert.equal(groups(env.button)[0].getAttribute('data-or-key'), id);
+    assert.ok(env.button.querySelector('.usage-empty'));
+
+    env.set({ entries: [], openRouterSlots: [
+      { ...slot, entry: { harness: 'openrouter', openrouter: { balance: 18 } } }
+    ] });
+    fireRetry(env);
+    await flush();
+    assert.equal(groups(env.button)[0].getAttribute('data-or-key'), id);
+    assert.equal(env.button.querySelector('.usage-number').textContent, '$18.00');
+    assert.equal(liveTimers(env).length, 0);
+  }
+  assertUsageReads(env, 6);
+});
+
+test('Pi OpenRouter retries coalesce and exhaust one batch until account invalidation or settlement', async () => {
+  const env = environment();
+  env.set({ entries: [], openRouterPending: true });
+  env.window.WsUsage.mount(env.doc, env.top, { accountSwitcher: true });
+  await flush();
+  assert.equal(liveTimers(env).length, 3);
+  for (let i = 0; i < 3; i++) {
+    fireRetry(env);
+    env.doc.events.visibilitychange();
+    await flush();
+  }
+  assertUsageReads(env, 4);
+  assert.equal(liveTimers(env).length, 0);
+  env.ticks[0].fn();
+  await flush();
+  assert.equal(liveTimers(env).length, 0);
+
+  env.doc.events['ws-account-changed']();
+  await flush();
+  const stale = liveTimers(env);
+  assert.equal(stale.length, 3);
+  env.set({ entries: [{ harness: 'openrouter', openrouter: { balance: 9 } }] });
+  env.doc.events['ws-account-changed']();
+  await flush();
+  assert.equal(liveTimers(env).length, 0);
+  stale.forEach(timer => timer.fn());
+  await flush();
+  assertUsageReads(env, 7);
+  assert.equal(env.button.querySelector('.usage-number').textContent, '$9.00');
+});
+
+test('Pi OpenRouter footer suspends pending reads while hidden and resumes after account changes', async () => {
+  const env = environment();
+  env.doc.hidden = true;
+  env.set({ entries: [], openRouterSlots: [], openRouterPending: true });
+  env.window.WsUsage.mount(env.doc, env.top, { accountSwitcher: true });
+  await flush();
+  assertUsageReads(env, 0);
+  env.doc.hidden = false;
+  env.doc.events.visibilitychange();
+  await flush();
+  const stale = liveTimers(env);
+  assert.equal(stale.length, 3);
+  fireRetry(env);
+  env.doc.hidden = true;
+  env.doc.events.visibilitychange();
+  assert.equal(liveTimers(env).length, 0);
+  env.ticks[0].fn();
+  env.doc.events['ws-account-changed']();
+  await flush();
+  assertUsageReads(env, 2);
+  assert.equal(liveTimers(env).length, 0);
+  env.doc.hidden = false;
+  env.doc.events.visibilitychange();
+  await flush();
+  stale.forEach(timer => timer.fn());
+  await flush();
+  assertUsageReads(env, 3);
+  assert.equal(liveTimers(env).length, 3);
+  env.set({ entries: [], openRouterSlots: [] });
+  fireRetry(env);
+  await flush();
+  assertUsageReads(env, 4);
+  assert.equal(liveTimers(env).length, 0);
+});
+
+test('Pi OpenRouter pending footer shares forced follow-ups and keeps them after popover close', async () => {
+  const env = environment();
+  env.set({ entries: [], openRouterPending: true });
+  const mounted = env.window.WsUsage.mount(env.doc, env.top);
+  await flush();
+  const pop = mounted.makePopover(() => {}, () => {});
+  pop.open();
+  await flush();
+  assert.equal(env.calls[1].url, '/rail/usage?history=1&refresh=1');
+  assert.equal(liveTimers(env).length, 3);
+  pop.close();
+  env.set({ entries: [] });
+  fireRetry(env);
+  await flush();
+  assert.equal(env.calls[2].url, '/rail/usage?history=1');
+  assert.equal(liveTimers(env).length, 0);
 });

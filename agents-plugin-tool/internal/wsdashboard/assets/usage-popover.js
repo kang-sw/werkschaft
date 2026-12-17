@@ -391,9 +391,14 @@
       fetchCodexResets(rmState.slotId, false);
     }
     // A poll started before a switch cannot satisfy its refresh.
-    var accountEpoch = 0;
+    var accountEpoch = 0, accountDeferred = false;
+    function invalidateUsage() {
+      accountEpoch++;
+      followPopover = false;
+      clearFollowUps();
+    }
     function refresh(force) {
-      if (pending) {
+      if (pending || doc.hidden) {
         if (force) forceQueued = true;
         return pending;
       }
@@ -410,11 +415,10 @@
       }).then(function (next) {
         if (epoch !== accountEpoch) return;
         loadError = false;
-        applyUsagePayload(next);
+        applyUsagePayload(next, force);
         refreshing = false;
         drawFooter();
         drawPopover();
-        if (force) followUp();
       }).catch(function () {
         if (epoch !== accountEpoch) return;
         loadError = true;
@@ -424,22 +428,14 @@
       }).then(function () {
         pending = null;
         if (epoch !== accountEpoch || (forceQueued && !force)) return refresh(forceQueued);
+        forceQueued = false;
       });
       return pending;
     }
-    function clearFollowUps() {
-      followUps.forEach(function (id) { window.clearTimeout(id); });
-      followUps = [];
-    }
-    function followUp() {
-      clearFollowUps();
-      if (!shown) return;
-      followUps = [2000, 11000, 32000].map(function (ms) {
-        return window.setTimeout(function () { if (shown && !doc.hidden) refresh(false); }, ms);
-      });
-    }
     function fetchAccountStatus() {
       if (!switcherOn) return Promise.resolve();
+      accountDeferred = doc.hidden;
+      if (accountDeferred) return Promise.resolve();
       if (accountPending) return accountPending;
       var epoch = accountEpoch;
       accountPending = window.fetch("/api/account/status", { credentials: "same-origin", cache: "no-store" }).then(function (r) {
@@ -475,7 +471,7 @@
         });
       }).then(function (res) {
         confirmConv = null;
-        accountEpoch++;
+        invalidateUsage();
         if (onSuccess) onSuccess(res);
         return Promise.all([fetchAccountStatus(), refresh(false)]);
       }).catch(function () {
@@ -853,7 +849,7 @@
           focusKey = null;
           focusLocked = false;
           previewState = null;
-          clearFollowUps();
+          endPopoverFollowUps();
         },
         focus: function () {
           flushTokenView();
@@ -881,10 +877,14 @@
     // Only connected, visible pages trigger periodic queries. The daemon
     // coalesces viewers and does no background polling with no page open.
     window.setInterval(function () { if (!doc.hidden) { drawFooter(); drawPopover(); refresh(false); } }, 300000);
-    doc.addEventListener("visibilitychange", function () { if (!doc.hidden) refresh(false); });
+    doc.addEventListener("visibilitychange", function () {
+      if (doc.hidden) return clearFollowUps();
+      if (shown && accountDeferred) fetchAccountStatus();
+      refresh(forceQueued);
+    });
     if (switcherOn) {
       doc.addEventListener("ws-account-changed", function () {
-        accountEpoch++;
+        invalidateUsage();
         if (shown) fetchAccountStatus();
         refresh(false);
       });

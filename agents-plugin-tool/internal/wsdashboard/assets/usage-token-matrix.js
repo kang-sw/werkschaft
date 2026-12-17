@@ -40,9 +40,39 @@
       }
       orSelected = slot;
     }
-    function applyUsagePayload(next) {
+    // The visible footer shares the popover's bounded RAM reads, including
+    // while discovery has no keys. Hold the batch until pending clears so
+    // the last pending response cannot schedule another round.
+    var followPopover = false;
+    function clearFollowUps() {
+      if (!followUps.length) return;
+      followUps.forEach(function (id) { window.clearTimeout(id); });
+      followUps = [];
+    }
+    function endPopoverFollowUps() {
+      followPopover = false;
+      if (data.openRouterPending !== true) clearFollowUps();
+    }
+    function followUp(force) {
+      if (force && shown) {
+        clearFollowUps();
+        followPopover = true;
+      }
+      if (!followPopover && data.openRouterPending !== true) return clearFollowUps();
+      if (doc.hidden || followUps.length) return;
+      var batch = [2000, 11000, 32000].map(function (ms, index, delays) {
+        return window.setTimeout(function () {
+          if (batch !== followUps || doc.hidden) return;
+          if (index === delays.length - 1) endPopoverFollowUps();
+          refresh(false);
+        }, ms);
+      });
+      followUps = batch;
+    }
+    function applyUsagePayload(next, force) {
       data = next && Array.isArray(next.entries) ? next : { entries: [], warnPercent: 80, critPercent: 95 };
       mergeResetSummary(data);
+      followUp(force);
       var legacy = data.openRouterUnattributed;
       orSlots = Array.isArray(data.openRouterSlots) ? data.openRouterSlots : legacy ? [] : null;
       orByPi.clear();
