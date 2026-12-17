@@ -208,9 +208,13 @@ func TestDaemonCloseWithoutAgentShutdownHost(t *testing.T) {
 // shutdownUsageAgents emits a provider-priced late Werk source event from Close.
 type shutdownUsageAgents struct {
 	startOrderAgents
-	d                                       *Daemon
-	at                                      int64
-	emitted, openDrain, deferred, lateTimer bool
+	d  *Daemon
+	at int64
+
+	emitted   bool
+	openDrain bool
+	deferred  bool
+	lateTimer bool
 }
 
 func (a *shutdownUsageAgents) Close() {
@@ -234,17 +238,30 @@ func TestDaemonCloseFlushesLateWerkUsageDuringAgentTeardown(t *testing.T) {
 	}
 	dir := t.TempDir()
 	agents := &shutdownUsageAgents{startOrderAgents: startOrderAgents{dir: dir}}
-	d, err := startDaemonWithPricing(DaemonOptions{Dir: dir, Home: t.TempDir(), Port: 0, Version: "1.0.0", LockWait: 200 * time.Millisecond, Harnesses: testHarnessTraits(), Agents: agents}, func(*planUsageStore) {})
-	usageCostCheck(t, err == nil, "start daemon: %v", err)
+	d, err := startDaemonWithPricing(DaemonOptions{
+		Dir:       dir,
+		Home:      t.TempDir(),
+		Port:      0,
+		Version:   "1.0.0",
+		LockWait:  200 * time.Millisecond,
+		Harnesses: testHarnessTraits(),
+		Agents:    agents,
+	}, func(*planUsageStore) {})
+	usageCostNoErr(t, err, "start daemon")
 	t.Cleanup(d.Close)
+
 	at := time.Now().UnixMilli() - 1000
 	agents.d, agents.at = d, at
 	d.Close()
 	waitDone(t, d)
-	usageCostCheck(t, agents.emitted && agents.openDrain && agents.deferred && !agents.lateTimer, "late Werk event: emitted=%v openDrain=%v deferred=%v timer=%v", agents.emitted, agents.openDrain, agents.deferred, agents.lateTimer)
+	usageCostCheck(t, agents.emitted, "agent host Close did not emit the late Werk event")
+	usageCostCheck(t, agents.openDrain, "agent Close ran outside the open drain")
+	usageCostCheck(t, agents.deferred, "late Werk event was not deferred")
+	usageCostCheck(t, !agents.lateTimer, "late Werk event scheduled a flush timer")
+
 	late := usageCostLateDelta(usageCostLateEventID, at)
 	meta := usageCostReopenMeta(t, dir, wsmeta.Options{})
 	usageCostAssertExactOnce(t, meta, late)
-	usageCostCheck(t, meta.Close() == nil, "meta close failed")
+	usageCostNoErr(t, meta.Close(), "close metadata")
 	usageCostAssertRawCostEvent(t, filepath.Join(dir, wsmeta.DBName), late.EventID, 1)
 }

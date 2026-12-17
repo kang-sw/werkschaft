@@ -827,33 +827,80 @@ const (
 
 func usageCostLateDelta(eventID string, at int64) HarnessTokenUsageDelta {
 	return HarnessTokenUsageDelta{
-		Werk:     &wsmeta.WerkUsageDetail{Model: "openrouter/late-werk", ReasoningTokens: 7},
-		Provider: "openrouter", EventKind: "werk_message", AtMs: at, Harness: "werk", AccountKey: "acct-late",
-		ProjectRoot: "/proj/late", Model: "openrouter/late-model", Input: 120, Output: 30, CacheRead: 10, CacheWrite: 5, Turns: 1,
-		SourceEventTokenUsage: true, EventID: eventID, ReplyID: "late-reply", RootReplyID: "late-reply", AgentID: "late-reply",
-		Cost: wsmeta.ReportedCost{Total: usageCostF(usageCostLateUSD), TotalFromProvider: usageCostB(true)},
+		Werk:                  &wsmeta.WerkUsageDetail{Model: "openrouter/late-werk", ReasoningTokens: 7},
+		Provider:              "openrouter",
+		EventKind:             "werk_message",
+		AtMs:                  at,
+		Harness:               "werk",
+		AccountKey:            "acct-late",
+		ProjectRoot:           "/proj/late",
+		Model:                 "openrouter/late-model",
+		Input:                 120,
+		Output:                30,
+		CacheRead:             10,
+		CacheWrite:            5,
+		Turns:                 1,
+		SourceEventTokenUsage: true,
+		EventID:               eventID,
+		ReplyID:               "late-reply",
+		RootReplyID:           "late-reply",
+		AgentID:               "late-reply",
+		Cost: wsmeta.ReportedCost{
+			Total:             usageCostF(usageCostLateUSD),
+			TotalFromProvider: usageCostB(true),
+		},
 	}
 }
 
 func usageCostLateTotals() tokenMatrixTotals {
 	return tokenMatrixTotals{
-		CostSources: usageCostSources{ProviderActual: usageCostSource{USD: usageCostLateUSD, Tokens: 165, Events: 1}},
-		PricedUSD:   usageCostLateUSD, PricedTokens: 165,
-		Input: 120, Output: 30, CacheRead: 10, CacheWrite: 5, Turns: 1,
+		CostSources: usageCostSources{
+			ProviderActual: usageCostSource{USD: usageCostLateUSD, Tokens: 165, Events: 1},
+		},
+		PricedUSD:    usageCostLateUSD,
+		PricedTokens: 165,
+		Input:        120,
+		Output:       30,
+		CacheRead:    10,
+		CacheWrite:   5,
+		Turns:        1,
 	}
 }
 
 func usageCostAggregateDelta(eventID, replyID string, at int64) HarnessTokenUsageDelta {
 	return HarnessTokenUsageDelta{
-		Provider: "openrouter", EventKind: "message", ProjectRoot: "/proj/agg", AtMs: at, Harness: "claude", AccountKey: "acct-agg", Model: "aggregate-model-xyz",
-		Input: 40, Output: 10, CacheRead: 4, CacheWrite: 2, Turns: 1, EventID: eventID, ReplyID: replyID, RootReplyID: replyID, AgentID: replyID,
+		Provider:    "openrouter",
+		EventKind:   "message",
+		ProjectRoot: "/proj/agg",
+		AtMs:        at,
+		Harness:     "claude",
+		AccountKey:  "acct-agg",
+		Model:       "aggregate-model-xyz",
+		Input:       40,
+		Output:      10,
+		CacheRead:   4,
+		CacheWrite:  2,
+		Turns:       1,
+		EventID:     eventID,
+		ReplyID:     replyID,
+		RootReplyID: replyID,
+		AgentID:     replyID,
 	}
 }
 
 func usageCostLegacyWerkDelta(model string, at int64) WerkUsageDelta {
 	return WerkUsageDelta{
-		ProjectRoot: "/proj/legacy", Provider: "openrouter", AccountKey: "acct-legacy", Model: model,
-		InputTokens: 200, OutputTokens: 50, CachedTokens: 20, CacheWriteTokens: 10, ReasoningTokens: 5, CostUSD: 0.75, At: at,
+		ProjectRoot:      "/proj/legacy",
+		Provider:         "openrouter",
+		AccountKey:       "acct-legacy",
+		Model:            model,
+		InputTokens:      200,
+		OutputTokens:     50,
+		CachedTokens:     20,
+		CacheWriteTokens: 10,
+		ReasoningTokens:  5,
+		CostUSD:          0.75,
+		At:               at,
 	}
 }
 
@@ -864,44 +911,173 @@ func usageCostCheck(t *testing.T, ok bool, format string, args ...any) {
 	}
 }
 
+func usageCostNoErr(t *testing.T, err error, what string) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("%s: %v", what, err)
+	}
+}
+
 func usageCostAssertExactOnce(t *testing.T, meta *wsmeta.Store, d HarnessTokenUsageDelta) {
+	t.Helper()
 	ctx := context.Background()
 	snap := mustLoadUsageCostSnapshot(t, meta, ctx)
-	usageCostCheck(t, len(snap.HarnessTokenUsageBuckets) == 1 && len(snap.HarnessTokenUsageDaily) == 1 && len(snap.WerkModelUsage) == 1 && len(snap.WerkModelUsageBuckets) == 1 && len(snap.WerkModelUsageDaily) == 1, "durable sizes buckets=%d daily=%d werk=%d/%d/%d, want 1 each", len(snap.HarnessTokenUsageBuckets), len(snap.HarnessTokenUsageDaily), len(snap.WerkModelUsage), len(snap.WerkModelUsageBuckets), len(snap.WerkModelUsageDaily))
+	usageCostCheck(t, len(snap.HarnessTokenUsageBuckets) == 1, "harness bucket rows = %d, want 1", len(snap.HarnessTokenUsageBuckets))
+	usageCostCheck(t, len(snap.HarnessTokenUsageDaily) == 1, "harness daily rows = %d, want 1", len(snap.HarnessTokenUsageDaily))
+	usageCostCheck(t, len(snap.WerkModelUsage) == 1, "werk lifetime rows = %d, want 1", len(snap.WerkModelUsage))
+	usageCostCheck(t, len(snap.WerkModelUsageBuckets) == 1, "werk bucket rows = %d, want 1", len(snap.WerkModelUsageBuckets))
+	usageCostCheck(t, len(snap.WerkModelUsageDaily) == 1, "werk daily rows = %d, want 1", len(snap.WerkModelUsageDaily))
+
 	cost, root := *d.Cost.Total, normalizeUsageProjectRoot(d.ProjectRoot)
-	attr := wsmeta.CostAttribution{ProviderActual: wsmeta.CostShare{USD: cost, Events: 1, Input: d.Input, Output: d.Output, CacheRead: d.CacheRead, CacheWrite: d.CacheWrite}}
-	bucket := wsmeta.HarnessTokenUsageBucket{Attribution: attr, BucketStart: wsmeta.FloorHarnessBucketStart(d.AtMs), Harness: d.Harness, AccountKey: d.AccountKey, Model: d.Model, InputTokens: d.Input, OutputTokens: d.Output, CacheReadTokens: d.CacheRead, CacheWriteTokens: d.CacheWrite, Turns: d.Turns, UpdatedAt: d.AtMs}
-	usageCostCheck(t, snap.HarnessTokenUsageBuckets[bucket.Key()] == bucket, "harness bucket = %+v, want %+v", snap.HarnessTokenUsageBuckets[bucket.Key()], bucket)
-	daily := wsmeta.HarnessTokenUsageDaily{Attribution: attr, DayStart: wsmeta.FloorUTCDayStart(d.AtMs), Harness: d.Harness, AccountKey: d.AccountKey, Model: d.Model, ProjectRoot: root, InputTokens: d.Input, OutputTokens: d.Output, CacheReadTokens: d.CacheRead, CacheWriteTokens: d.CacheWrite, Turns: d.Turns, UpdatedAt: d.AtMs}
-	usageCostCheck(t, snap.HarnessTokenUsageDaily[daily.Key()] == daily, "harness daily = %+v, want %+v", snap.HarnessTokenUsageDaily[daily.Key()], daily)
+	attr := wsmeta.CostAttribution{
+		ProviderActual: wsmeta.CostShare{
+			USD:        cost,
+			Events:     1,
+			Input:      d.Input,
+			Output:     d.Output,
+			CacheRead:  d.CacheRead,
+			CacheWrite: d.CacheWrite,
+		},
+	}
+	bucket := wsmeta.HarnessTokenUsageBucket{
+		Attribution:      attr,
+		BucketStart:      wsmeta.FloorHarnessBucketStart(d.AtMs),
+		Harness:          d.Harness,
+		AccountKey:       d.AccountKey,
+		Model:            d.Model,
+		InputTokens:      d.Input,
+		OutputTokens:     d.Output,
+		CacheReadTokens:  d.CacheRead,
+		CacheWriteTokens: d.CacheWrite,
+		Turns:            d.Turns,
+		UpdatedAt:        d.AtMs,
+	}
+	gotBucket, ok := snap.HarnessTokenUsageBuckets[bucket.Key()]
+	usageCostCheck(t, ok, "missing harness bucket %+v", bucket.Key())
+	usageCostCheck(t, gotBucket == bucket, "harness bucket = %+v, want %+v", gotBucket, bucket)
+
+	daily := wsmeta.HarnessTokenUsageDaily{
+		Attribution:      attr,
+		DayStart:         wsmeta.FloorUTCDayStart(d.AtMs),
+		Harness:          d.Harness,
+		AccountKey:       d.AccountKey,
+		Model:            d.Model,
+		ProjectRoot:      root,
+		InputTokens:      d.Input,
+		OutputTokens:     d.Output,
+		CacheReadTokens:  d.CacheRead,
+		CacheWriteTokens: d.CacheWrite,
+		Turns:            d.Turns,
+		UpdatedAt:        d.AtMs,
+	}
+	gotDaily, ok := snap.HarnessTokenUsageDaily[daily.Key()]
+	usageCostCheck(t, ok, "missing harness daily %+v", daily.Key())
+	usageCostCheck(t, gotDaily == daily, "harness daily = %+v, want %+v", gotDaily, daily)
+
 	turns, err := meta.LoadSessionTokenUsageTurns(ctx, wsmeta.SessionTokenUsageQuery{ReplyIDs: []string{d.ReplyID}})
-	wantTurn := wsmeta.SessionTokenUsageTurn{Attribution: attr, EventID: d.EventID, TsMs: d.AtMs, RootReplyID: d.RootReplyID, ReplyID: d.ReplyID, AgentID: d.AgentID, ParentID: d.ParentID, Harness: d.Harness, AccountKey: d.AccountKey, Model: d.Model, InputTokens: d.Input, OutputTokens: d.Output, CacheReadTokens: d.CacheRead, CacheWriteTokens: d.CacheWrite, Turns: d.Turns}
-	usageCostCheck(t, err == nil && len(turns) == 1 && turns[0] == wantTurn, "turns = %+v, %v, want [%+v]", turns, err, wantTurn)
+	usageCostNoErr(t, err, "load session turns")
+	usageCostCheck(t, len(turns) == 1, "session turns = %d, want 1", len(turns))
+	wantTurn := wsmeta.SessionTokenUsageTurn{
+		Attribution:      attr,
+		EventID:          d.EventID,
+		TsMs:             d.AtMs,
+		RootReplyID:      d.RootReplyID,
+		ReplyID:          d.ReplyID,
+		AgentID:          d.AgentID,
+		ParentID:         d.ParentID,
+		Harness:          d.Harness,
+		AccountKey:       d.AccountKey,
+		Model:            d.Model,
+		InputTokens:      d.Input,
+		OutputTokens:     d.Output,
+		CacheReadTokens:  d.CacheRead,
+		CacheWriteTokens: d.CacheWrite,
+		Turns:            d.Turns,
+	}
+	usageCostCheck(t, turns[0] == wantTurn, "session turn = %+v, want %+v", turns[0], wantTurn)
+
 	werkIn := d.Input + d.CacheRead
-	werk := wsmeta.WerkModelUsage{Provider: d.Provider, AccountKey: d.AccountKey, Model: d.Werk.Model, Requests: 1, InputTokens: werkIn, OutputTokens: d.Output, CachedTokens: d.CacheRead, CacheWriteTokens: d.CacheWrite, ReasoningTokens: d.Werk.ReasoningTokens, CostUSD: cost, UpdatedAt: d.AtMs}
-	usageCostCheck(t, snap.WerkModelUsage[werk.Key()] == werk, "werk lifetime = %+v, want %+v", snap.WerkModelUsage[werk.Key()], werk)
-	werkBucket := wsmeta.WerkModelUsageBucket{BucketStart: wsmeta.FloorWerkBucketStart(d.AtMs), Provider: d.Provider, AccountKey: d.AccountKey, Model: d.Werk.Model, Requests: 1, InputTokens: werkIn, OutputTokens: d.Output, CachedTokens: d.CacheRead, CacheWriteTokens: d.CacheWrite, ReasoningTokens: d.Werk.ReasoningTokens, CostUSD: cost, UpdatedAt: d.AtMs}
-	usageCostCheck(t, snap.WerkModelUsageBuckets[werkBucket.Key()] == werkBucket, "werk bucket = %+v, want %+v", snap.WerkModelUsageBuckets[werkBucket.Key()], werkBucket)
-	werkDaily := wsmeta.WerkModelUsageDaily{DayStart: wsmeta.FloorUTCDayStart(d.AtMs), Provider: d.Provider, AccountKey: d.AccountKey, Model: d.Werk.Model, ProjectRoot: root, Requests: 1, InputTokens: werkIn, OutputTokens: d.Output, CachedTokens: d.CacheRead, CacheWriteTokens: d.CacheWrite, ReasoningTokens: d.Werk.ReasoningTokens, CostUSD: cost, UpdatedAt: d.AtMs}
-	usageCostCheck(t, snap.WerkModelUsageDaily[werkDaily.Key()] == werkDaily, "werk daily = %+v, want %+v", snap.WerkModelUsageDaily[werkDaily.Key()], werkDaily)
+	werk := wsmeta.WerkModelUsage{
+		Provider:         d.Provider,
+		AccountKey:       d.AccountKey,
+		Model:            d.Werk.Model,
+		Requests:         1,
+		InputTokens:      werkIn,
+		OutputTokens:     d.Output,
+		CachedTokens:     d.CacheRead,
+		CacheWriteTokens: d.CacheWrite,
+		ReasoningTokens:  d.Werk.ReasoningTokens,
+		CostUSD:          cost,
+		UpdatedAt:        d.AtMs,
+	}
+	gotWerk, ok := snap.WerkModelUsage[werk.Key()]
+	usageCostCheck(t, ok, "missing werk lifetime %+v", werk.Key())
+	usageCostCheck(t, gotWerk == werk, "werk lifetime = %+v, want %+v", gotWerk, werk)
+
+	werkBucket := wsmeta.WerkModelUsageBucket{
+		BucketStart:      wsmeta.FloorWerkBucketStart(d.AtMs),
+		Provider:         d.Provider,
+		AccountKey:       d.AccountKey,
+		Model:            d.Werk.Model,
+		Requests:         1,
+		InputTokens:      werkIn,
+		OutputTokens:     d.Output,
+		CachedTokens:     d.CacheRead,
+		CacheWriteTokens: d.CacheWrite,
+		ReasoningTokens:  d.Werk.ReasoningTokens,
+		CostUSD:          cost,
+		UpdatedAt:        d.AtMs,
+	}
+	gotWerkBucket, ok := snap.WerkModelUsageBuckets[werkBucket.Key()]
+	usageCostCheck(t, ok, "missing werk bucket %+v", werkBucket.Key())
+	usageCostCheck(t, gotWerkBucket == werkBucket, "werk bucket = %+v, want %+v", gotWerkBucket, werkBucket)
+
+	werkDaily := wsmeta.WerkModelUsageDaily{
+		DayStart:         wsmeta.FloorUTCDayStart(d.AtMs),
+		Provider:         d.Provider,
+		AccountKey:       d.AccountKey,
+		Model:            d.Werk.Model,
+		ProjectRoot:      root,
+		Requests:         1,
+		InputTokens:      werkIn,
+		OutputTokens:     d.Output,
+		CachedTokens:     d.CacheRead,
+		CacheWriteTokens: d.CacheWrite,
+		ReasoningTokens:  d.Werk.ReasoningTokens,
+		CostUSD:          cost,
+		UpdatedAt:        d.AtMs,
+	}
+	gotWerkDaily, ok := snap.WerkModelUsageDaily[werkDaily.Key()]
+	usageCostCheck(t, ok, "missing werk daily %+v", werkDaily.Key())
+	usageCostCheck(t, gotWerkDaily == werkDaily, "werk daily = %+v, want %+v", gotWerkDaily, werkDaily)
 }
 
 func usageCostAssertRawCostEvent(t *testing.T, dbPath, eventID string, want int) {
+	t.Helper()
 	ctx := context.Background()
 	db, err := sql.Open("sqlite", wssqlite.FileURI(dbPath))
-	usageCostCheck(t, err == nil, "open raw sqlite: %v", err)
+	usageCostNoErr(t, err, "open raw sqlite")
 	defer db.Close()
+
 	var count int
 	err = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM harness_cost_events WHERE event_id = ?`, eventID).Scan(&count)
-	usageCostCheck(t, err == nil && count == want, "raw cost events for %q = %d, %v, want %d", eventID, count, err, want)
+	usageCostNoErr(t, err, "read raw cost event count")
+	usageCostCheck(t, count == want, "raw cost events for %q = %d, want %d", eventID, count, want)
 	if want == 0 {
 		return
 	}
-	var gotID, provenance string
-	var cost float64
-	var fromProvider int64
+
+	var (
+		gotID, provenance string
+		cost              float64
+		fromProvider      int64
+	)
 	err = db.QueryRowContext(ctx, `SELECT event_id, cost_total_usd, total_from_provider, provenance FROM harness_cost_events WHERE event_id = ?`, eventID).Scan(&gotID, &cost, &fromProvider, &provenance)
-	usageCostCheck(t, err == nil && gotID == eventID && cost == usageCostLateUSD && fromProvider == 1 && provenance == wsmeta.HarnessCostProvenanceProviderActual, "raw cost row = id %q cost %v fromProvider %d provenance %q err=%v", gotID, cost, fromProvider, provenance, err)
+	usageCostNoErr(t, err, "read raw cost event row")
+	usageCostCheck(t, gotID == eventID, "raw cost event id = %q, want %q", gotID, eventID)
+	usageCostCheck(t, cost == usageCostLateUSD, "raw cost total = %v, want %v", cost, usageCostLateUSD)
+	usageCostCheck(t, fromProvider == 1, "raw cost total_from_provider = %d, want 1", fromProvider)
+	usageCostCheck(t, provenance == wsmeta.HarnessCostProvenanceProviderActual, "raw cost provenance = %q, want %q", provenance, wsmeta.HarnessCostProvenanceProviderActual)
 }
 
 func TestUsageCostIngestShutdownDrainExactOnceFlushAndReplay(t *testing.T) {
@@ -931,6 +1107,7 @@ func TestUsageCostIngestShutdownDrainExactOnceFlushAndReplay(t *testing.T) {
 			<-ch
 		}
 	})
+
 	s.beginClose()
 	s.waitClose(ctx)
 	armed.Store(true)
@@ -942,47 +1119,78 @@ func TestUsageCostIngestShutdownDrainExactOnceFlushAndReplay(t *testing.T) {
 		close(writeDone)
 	}()
 	wstestutil.WaitSignal(t, "unrelated wsmeta write reached before-commit", entered)
+
 	late := usageCostLateDelta(usageCostLateEventID, at)
 	admissionDone := make(chan struct{})
 	done = append(done, admissionDone)
-	go func() { s.recordTokenUsage(late); close(admissionDone) }()
+	go func() {
+		s.recordTokenUsage(late)
+		close(admissionDone)
+	}()
 	wstestutil.WaitSignal(t, "drain admission completed without a seen lookup", admissionDone)
+
 	s.mu.Lock()
 	row, pending := s.costPending[late.EventID]
-	drained := pending && row.deferred && s.tokenFlushTimer == nil && s.werkFlushTimer == nil && len(s.costReserved) == 0 && len(s.costInFlight) == 0 && len(s.sessionPending) == 0 && len(s.tokenBuckets) == 0 && len(s.harnessDaily) == 0 && len(s.werkUsage) == 0 && len(s.werkBuckets) == 0 && len(s.werkDaily) == 0
+	noTimers := s.tokenFlushTimer == nil && s.werkFlushTimer == nil
+	noInFlight := len(s.costReserved) == 0 && len(s.costInFlight) == 0
+	noPending := len(s.sessionPending) == 0
+	tokenBuckets, dailyRows := len(s.tokenBuckets), len(s.harnessDaily)
+	werkLife, werkBuckets, werkDaily := len(s.werkUsage), len(s.werkBuckets), len(s.werkDaily)
 	s.mu.Unlock()
-	usageCostCheck(t, drained, "drain admission mutated RAM or scheduled work: pending=%v deferred=%v", pending, row.deferred)
+	usageCostCheck(t, pending && row.deferred, "drain event pending=%v deferred=%v, want deferred", pending, row.deferred)
+	usageCostCheck(t, noTimers, "drain admission started a flush timer")
+	usageCostCheck(t, noInFlight && noPending, "drain admission reserved/in-flight=%v sessionPending=%v", noInFlight, noPending)
+	usageCostCheck(t, tokenBuckets == 0 && dailyRows == 0 && werkLife == 0 && werkBuckets == 0 && werkDaily == 0,
+		"drain admission mutated RAM: buckets=%d daily=%d werk=%d/%d/%d", tokenBuckets, dailyRows, werkLife, werkBuckets, werkDaily)
+
 	probeDone := make(chan struct{})
 	done = append(done, probeDone)
-	go func() { s.probes.Wait(); close(probeDone) }()
+	go func() {
+		s.probes.Wait()
+		close(probeDone)
+	}()
 	wstestutil.WaitSignal(t, "drain admission started no probe", probeDone)
+
 	armed.Store(false)
 	releaseOnce.Do(func() { close(release) })
 	wstestutil.WaitSignal(t, "unrelated wsmeta write released", writeDone)
-	usageCostCheck(t, writeErr == nil, "unrelated write: %v", writeErr)
-	usageCostCheck(t, s.finishClose(ctx) == nil, "finishClose failed")
-	usageCostCheck(t, s.finishClose(ctx) == nil, "second finishClose failed")
+	usageCostNoErr(t, writeErr, "unrelated wsmeta write")
+	usageCostNoErr(t, s.finishClose(ctx), "finishClose")
+	usageCostNoErr(t, s.finishClose(ctx), "second finishClose")
+
 	want := usageCostLateTotals()
 	assertUsageCostTotals(t, "finishClose RAM", s.tokenMatrixView(nil, now).Harnesses["werk"].Totals35d, want)
 	post := usageCostLateDelta("evt-late-shutdown-post-seal", at)
 	s.recordTokenUsage(post)
 	s.mu.Lock()
 	_, postPending := s.costPending[post.EventID]
-	rejected := s.sealed && !postPending && !s.sessionUsage.hasRecent(post.EventID)
+	sealed := s.sealed
+	postRecent := s.sessionUsage.hasRecent(post.EventID)
 	s.mu.Unlock()
-	usageCostCheck(t, rejected, "post-seal event crossed admission or finishClose did not seal")
-	usageCostCheck(t, meta.Close() == nil, "meta close failed")
+	usageCostCheck(t, sealed, "finishClose did not seal usage admission")
+	usageCostCheck(t, !postPending, "post-seal event queued in costPending")
+	usageCostCheck(t, !postRecent, "post-seal event entered recent session usage")
+
+	usageCostNoErr(t, meta.Close(), "close metadata")
 	usageCostAssertRawCostEvent(t, dbPath, late.EventID, 1)
 	usageCostAssertRawCostEvent(t, dbPath, post.EventID, 0)
+
 	meta2 := usageCostReopenMeta(t, meta.Dir(), wsmeta.Options{})
-	s2, err := newPlanUsageStoreFromMeta(meta.Dir(), t.TempDir(), func(string) string { return "" }, meta2, mustLoadUsageCostSnapshot(t, meta2, ctx), planUsageStoreOptions{now: func() time.Time { return time.UnixMilli(now) }})
-	usageCostCheck(t, err == nil, "reopen store: %v", err)
+	s2, err := newPlanUsageStoreFromMeta(
+		meta.Dir(),
+		t.TempDir(),
+		func(string) string { return "" },
+		meta2,
+		mustLoadUsageCostSnapshot(t, meta2, ctx),
+		planUsageStoreOptions{now: func() time.Time { return time.UnixMilli(now) }},
+	)
+	usageCostNoErr(t, err, "reopen store")
 	t.Cleanup(func() { s2.close(ctx) })
 	usageCostAssertExactOnce(t, meta2, late)
 	s2.recordTokenUsage(late)
-	usageCostCheck(t, s2.flushTokenUsage(ctx) == nil, "replay flush failed")
+	usageCostNoErr(t, s2.flushTokenUsage(ctx), "replay flush")
 	usageCostAssertExactOnce(t, meta2, late)
-	usageCostCheck(t, meta2.Close() == nil, "meta2 close failed")
+	usageCostNoErr(t, meta2.Close(), "close reopened metadata")
 	usageCostAssertRawCostEvent(t, dbPath, late.EventID, 1)
 }
 
@@ -996,25 +1204,71 @@ func TestUsageCostIngestShutdownDrainAggregateLegacyAndPostSeal(t *testing.T) {
 	s.waitClose(ctx)
 	s.recordTokenUsage(agg)
 	s.recordWerkUsage(legacy)
+
 	s.mu.Lock()
-	staged := s.closed && !s.sealed && s.tokenFlushTimer == nil && s.werkFlushTimer == nil && len(s.sessionPending) == 1 && len(s.werkPending) == 1 && len(s.costPending) == 0
+	closed, sealed := s.closed, s.sealed
+	openDrain := closed && !sealed
+	noTimers := s.tokenFlushTimer == nil && s.werkFlushTimer == nil
+	sessionPending, werkPending, costPending := len(s.sessionPending), len(s.werkPending), len(s.costPending)
 	s.mu.Unlock()
-	usageCostCheck(t, staged, "open drain did not stage aggregate/legacy without timers")
+	usageCostCheck(t, openDrain, "open drain closed=%v sealed=%v", closed, sealed)
+	usageCostCheck(t, noTimers, "open drain started a flush timer")
+	usageCostCheck(t, sessionPending == 1 && werkPending == 1, "staged sessionPending=%d werkPending=%d, want 1/1", sessionPending, werkPending)
+	usageCostCheck(t, costPending == 0, "aggregate/legacy staged cost events = %d, want 0", costPending)
+
 	wantAgg := tokenMatrixTotals{UnpricedTokens: 56, UnmatchedModelRows: 1, Input: 40, Output: 10, CacheRead: 4, CacheWrite: 2, Turns: 1}
 	assertUsageCostTotals(t, "drain aggregate RAM", s.tokenMatrixView(nil, now).Harnesses["claude"].Totals35d, wantAgg)
-	usageCostCheck(t, s.finishClose(ctx) == nil, "finishClose failed")
+	usageCostNoErr(t, s.finishClose(ctx), "finishClose")
 	s.recordTokenUsage(usageCostAggregateDelta("evt-agg-post-seal", "agg-post-reply", at))
 	s.recordWerkUsage(usageCostLegacyWerkDelta("legacy/werk-post-seal", at))
 	assertUsageCostTotals(t, "post-seal aggregate RAM", s.tokenMatrixView(nil, now).Harnesses["claude"].Totals35d, wantAgg)
-	usageCostCheck(t, meta.Close() == nil, "meta close failed")
+	usageCostNoErr(t, meta.Close(), "close metadata")
+
 	meta2 := usageCostReopenMeta(t, meta.Dir(), wsmeta.Options{})
 	snap := mustLoadUsageCostSnapshot(t, meta2, ctx)
-	aggBucket := snap.HarnessTokenUsageBuckets[wsmeta.HarnessTokenUsageKey{BucketStart: wsmeta.FloorHarnessBucketStart(at), Harness: "claude", AccountKey: agg.AccountKey, Model: agg.Model}]
-	aggDaily := snap.HarnessTokenUsageDaily[wsmeta.HarnessTokenUsageDailyKey{DayStart: wsmeta.FloorUTCDayStart(at), Harness: "claude", AccountKey: agg.AccountKey, Model: agg.Model, ProjectRoot: normalizeUsageProjectRoot(agg.ProjectRoot)}]
-	werk := snap.WerkModelUsage[wsmeta.WerkModelUsageKey{Provider: legacy.Provider, AccountKey: legacy.AccountKey, Model: legacy.Model}]
-	werkBucket := snap.WerkModelUsageBuckets[wsmeta.WerkModelUsageBucketKey{BucketStart: wsmeta.FloorWerkBucketStart(at), Provider: legacy.Provider, AccountKey: legacy.AccountKey, Model: legacy.Model}]
-	werkDaily := snap.WerkModelUsageDaily[wsmeta.WerkModelUsageDailyKey{DayStart: wsmeta.FloorUTCDayStart(at), Provider: legacy.Provider, AccountKey: legacy.AccountKey, Model: legacy.Model, ProjectRoot: normalizeUsageProjectRoot(legacy.ProjectRoot)}]
-	usageCostCheck(t, len(snap.HarnessTokenUsageBuckets) == 1 && len(snap.HarnessTokenUsageDaily) == 1 && len(snap.WerkModelUsage) == 1 && len(snap.WerkModelUsageBuckets) == 1 && len(snap.WerkModelUsageDaily) == 1 && aggBucket.InputTokens == 40 && aggBucket.OutputTokens == 10 && aggDaily.InputTokens == 40 && werk.Requests == 1 && werk.InputTokens == 200 && werk.CostUSD == 0.75 && werkBucket.InputTokens == 200 && werkDaily.InputTokens == 200 && werkDaily.CostUSD == 0.75, "reopened aggregate/legacy: agg=%+v/%+v werk=%+v/%+v/%+v", aggBucket, aggDaily, werk, werkBucket, werkDaily)
+	usageCostCheck(t, len(snap.HarnessTokenUsageBuckets) == 1, "harness bucket rows = %d, want 1", len(snap.HarnessTokenUsageBuckets))
+	usageCostCheck(t, len(snap.HarnessTokenUsageDaily) == 1, "harness daily rows = %d, want 1", len(snap.HarnessTokenUsageDaily))
+	usageCostCheck(t, len(snap.WerkModelUsage) == 1, "werk lifetime rows = %d, want 1", len(snap.WerkModelUsage))
+	usageCostCheck(t, len(snap.WerkModelUsageBuckets) == 1, "werk bucket rows = %d, want 1", len(snap.WerkModelUsageBuckets))
+	usageCostCheck(t, len(snap.WerkModelUsageDaily) == 1, "werk daily rows = %d, want 1", len(snap.WerkModelUsageDaily))
+
+	aggBucket := snap.HarnessTokenUsageBuckets[wsmeta.HarnessTokenUsageKey{
+		BucketStart: wsmeta.FloorHarnessBucketStart(at),
+		Harness:     "claude",
+		AccountKey:  agg.AccountKey,
+		Model:       agg.Model,
+	}]
+	usageCostCheck(t, aggBucket.InputTokens == 40 && aggBucket.OutputTokens == 10, "aggregate bucket = %+v", aggBucket)
+	aggDaily := snap.HarnessTokenUsageDaily[wsmeta.HarnessTokenUsageDailyKey{
+		DayStart:    wsmeta.FloorUTCDayStart(at),
+		Harness:     "claude",
+		AccountKey:  agg.AccountKey,
+		Model:       agg.Model,
+		ProjectRoot: normalizeUsageProjectRoot(agg.ProjectRoot),
+	}]
+	usageCostCheck(t, aggDaily.InputTokens == 40, "aggregate daily = %+v", aggDaily)
+
+	werk := snap.WerkModelUsage[wsmeta.WerkModelUsageKey{
+		Provider:   legacy.Provider,
+		AccountKey: legacy.AccountKey,
+		Model:      legacy.Model,
+	}]
+	usageCostCheck(t, werk.Requests == 1 && werk.InputTokens == 200 && werk.CostUSD == 0.75, "legacy werk lifetime = %+v", werk)
+	werkBucket := snap.WerkModelUsageBuckets[wsmeta.WerkModelUsageBucketKey{
+		BucketStart: wsmeta.FloorWerkBucketStart(at),
+		Provider:    legacy.Provider,
+		AccountKey:  legacy.AccountKey,
+		Model:       legacy.Model,
+	}]
+	usageCostCheck(t, werkBucket.InputTokens == 200, "legacy werk bucket = %+v", werkBucket)
+	werkDaily := snap.WerkModelUsageDaily[wsmeta.WerkModelUsageDailyKey{
+		DayStart:    wsmeta.FloorUTCDayStart(at),
+		Provider:    legacy.Provider,
+		AccountKey:  legacy.AccountKey,
+		Model:       legacy.Model,
+		ProjectRoot: normalizeUsageProjectRoot(legacy.ProjectRoot),
+	}]
+	usageCostCheck(t, werkDaily.InputTokens == 200 && werkDaily.CostUSD == 0.75, "legacy werk daily = %+v", werkDaily)
 }
 
 func TestUsageCostIngestShutdownDrainMemoryOnlyAdmission(t *testing.T) {
@@ -1029,14 +1283,23 @@ func TestUsageCostIngestShutdownDrainMemoryOnlyAdmission(t *testing.T) {
 	s.recordTokenUsage(usageCostLateDelta(usageCostLateEventID, at))
 	s.recordTokenUsage(usageCostAggregateDelta("evt-agg-memory", "agg-memory-reply", at))
 	s.recordWerkUsage(usageCostLegacyWerkDelta("legacy/werk-memory", at))
+
 	s.mu.Lock()
-	drained := s.closed && !s.sealed && s.tokenFlushTimer == nil && s.werkFlushTimer == nil && len(s.costPending) == 0 && len(s.werkUsage) == 2
+	closed, sealed := s.closed, s.sealed
+	openDrain := closed && !sealed
+	noTimers := s.tokenFlushTimer == nil && s.werkFlushTimer == nil
+	costPending, werkLife := len(s.costPending), len(s.werkUsage)
 	s.mu.Unlock()
-	usageCostCheck(t, drained, "memory-only drain deferred or scheduled work")
+	usageCostCheck(t, openDrain, "memory-only drain closed=%v sealed=%v", closed, sealed)
+	usageCostCheck(t, noTimers, "memory-only drain started a flush timer")
+	usageCostCheck(t, costPending == 0, "memory-only drain queued %d cost events", costPending)
+	usageCostCheck(t, werkLife == 2, "memory-only werk RAM rows = %d, want 2", werkLife)
+
 	assertUsageCostTotals(t, "memory-only late", s.tokenMatrixView(nil, now).Harnesses["werk"].Totals35d, usageCostLateTotals())
 	wantAgg := tokenMatrixTotals{UnpricedTokens: 56, UnmatchedModelRows: 1, Input: 40, Output: 10, CacheRead: 4, CacheWrite: 2, Turns: 1}
 	assertUsageCostTotals(t, "memory-only aggregate", s.tokenMatrixView(nil, now).Harnesses["claude"].Totals35d, wantAgg)
-	usageCostCheck(t, s.finishClose(ctx) == nil, "finishClose failed")
+	usageCostNoErr(t, s.finishClose(ctx), "finishClose")
+
 	latePost := usageCostLateDelta("evt-late-memory-post-seal", at)
 	aggPost := usageCostAggregateDelta("evt-agg-memory-post-seal", "agg-memory-post-reply", at)
 	s.recordTokenUsage(latePost)
@@ -1044,8 +1307,17 @@ func TestUsageCostIngestShutdownDrainMemoryOnlyAdmission(t *testing.T) {
 	s.recordWerkUsage(usageCostLegacyWerkDelta("legacy/werk-memory-post-seal", at))
 	assertUsageCostTotals(t, "post-seal late", s.tokenMatrixView(nil, now).Harnesses["werk"].Totals35d, usageCostLateTotals())
 	assertUsageCostTotals(t, "post-seal aggregate", s.tokenMatrixView(nil, now).Harnesses["claude"].Totals35d, wantAgg)
+
 	s.mu.Lock()
-	rejected := s.sealed && s.tokenFlushTimer == nil && s.werkFlushTimer == nil && len(s.werkUsage) == 2 && len(s.costPending) == 0 && !s.sessionUsage.hasRecent(latePost.EventID) && !s.sessionUsage.hasRecent(aggPost.EventID)
+	sealed = s.sealed
+	noTimers = s.tokenFlushTimer == nil && s.werkFlushTimer == nil
+	werkLife = len(s.werkUsage)
+	costPending = len(s.costPending)
+	lateRecent := s.sessionUsage.hasRecent(latePost.EventID)
+	aggRecent := s.sessionUsage.hasRecent(aggPost.EventID)
 	s.mu.Unlock()
-	usageCostCheck(t, rejected, "post-seal memory-only event crossed admission")
+	usageCostCheck(t, sealed, "memory-only finishClose did not seal usage admission")
+	usageCostCheck(t, noTimers, "post-seal memory-only event started a flush timer")
+	usageCostCheck(t, werkLife == 2 && costPending == 0, "post-seal memory-only werk=%d costPending=%d, want 2/0", werkLife, costPending)
+	usageCostCheck(t, !lateRecent && !aggRecent, "post-seal memory-only turns recent=%v/%v, want false/false", lateRecent, aggRecent)
 }
