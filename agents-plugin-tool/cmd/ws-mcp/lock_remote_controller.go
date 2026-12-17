@@ -266,8 +266,7 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 
 	fetches, cancelFetches := context.WithCancel(context.Background())
 	defer cancelFetches()
-	transfers, cancelTransfers := context.WithCancel(context.Background())
-	defer cancelTransfers()
+	transfers, cancelTransfers := context.WithCancel(ctx)
 	var syncDrivers []wslockremote.SyncDriver
 	var syncPlan wslockremote.SyncPlan
 	type transferResult struct {
@@ -278,10 +277,6 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 	completed := make(chan transferResult, 1)
 	var active sync.WaitGroup
 	defer func() { cancelTransfers(); _ = c.Close(); active.Wait() }()
-	transfer := func(next string, f func() error) {
-		active.Add(1)
-		go func() { defer active.Done(); completed <- transferResult{next: next, err: f()} }()
-	}
 	// Control writes may block behind data on a frozen SSH pipe. The single
 	// ordered writer keeps the state router responsive to stop and watchdogs.
 	writes := make(chan wslockremote.Control, 4)
@@ -297,6 +292,9 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 		for {
 			select {
 			case m := <-writes:
+				if m.Type == wslockremote.ControlRun && ctx.Err() != nil {
+					continue
+				}
 				if err := sendControl(c, m); err != nil {
 					select {
 					case writeErrs <- err:
@@ -445,9 +443,6 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 			stopped = true
 			stop = nil
 			helloDeadline = nil
-			if phase != "running" && phase != "fetching" {
-				cancelTransfers()
-			}
 			send(wslockremote.Control{Type: wslockremote.ControlCancel})
 			if phase != "fetching" {
 				stopTimer = wslockremote.NewTimer(deps.Clock, lockRemoteStopTimeout)
@@ -466,7 +461,7 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 				send(wslockremote.Control{Type: result.next})
 				continue
 			}
-			if stopped {
+			if stopped || ctx.Err() != nil {
 				continue
 			}
 			if result.err != nil {
@@ -736,12 +731,17 @@ func attemptLockRemoteController(parent context.Context, opts lockControllerOpti
 					if m.EffectiveSyncMode == wslockremote.SyncModeEphemeral {
 						syncPlan.SyncMode = m.EffectiveSyncMode
 					}
-					if start.TimeoutSec > 0 {
-						syncPlan.Deadline = time.Now().Add(time.Duration(start.TimeoutSec) * time.Second)
+					if ctx.Err() != nil {
+						continue
 					}
-					transfer(wslockremote.ControlRun, func() error {
-						return wslockremote.PushSyncDrivers(transfers, syncDrivers, syncPlan)
-					})
+					active.Add(1)
+					go func() {
+						defer active.Done()
+						err, _ := runLockSyncStage(transfers, deps.Clock, start.Transport, func(syncCtx context.Context) error {
+							return wslockremote.PushSyncDrivers(syncCtx, syncDrivers, syncPlan)
+						})
+						completed <- transferResult{next: wslockremote.ControlRun, err: err}
+					}()
 				case "running":
 					if start.StdinOpen {
 						go func() {

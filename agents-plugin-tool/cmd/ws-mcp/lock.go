@@ -51,6 +51,8 @@ type lockControllerOptions struct {
 	Stdout, Stderr                           io.Writer
 	Timeout                                  time.Duration
 	MaxCPUCount                              int
+	// clock drives the BeforeRun guard and the separate payload timer.
+	clock wslockremote.Clock
 	// admitContext bounds each anchor admission independently of the payload
 	// timer. Nil uses context.WithTimeout with lockAdmitTimeout; tests may
 	// inject a fake clock.
@@ -363,6 +365,8 @@ type lockControllerHooks struct {
 	Acquired   func(*wslock.Lease)
 	Waiting    func(context.Context, *wslock.Lock) func()
 	BeforeRun  func(context.Context) error
+	// syncTransport names the initial remote driver and is empty for ordinary hooks.
+	syncTransport string
 	// Resolved runs once right after lane resolution, before the supervisor
 	// domain starts or any waiting record exists. A non-nil error fails the
 	// attempt (remote workers refuse hold nesting on the effective lane here).
@@ -391,6 +395,19 @@ type lockControllerHooks struct {
 	// ResultRetained runs once when a RetainResult run completes with cleanup
 	// unproven, receiving the classified churn error.
 	ResultRetained func(error)
+}
+
+// runLockSyncStage joins the watchdog before admission, even if work returned
+// nil at the deadline. Stop returns parent.Err() for caller cancellation and
+// a distinct expiry error if the watchdog had to close a wedged transport.
+func runLockSyncStage(parent context.Context, clock wslockremote.Clock, transport string, work func(context.Context) error) (err error, expired bool) {
+	ctx, stop := wslockremote.StartSyncGuard(parent, clock, transport)
+	defer func() {
+		if stageErr := stop(); stageErr != nil {
+			err, expired = stageErr, stageErr != parent.Err()
+		}
+	}()
+	return work(ctx), false
 }
 
 func runLockControllerCore(parent context.Context, opts lockControllerOptions, stops <-chan os.Signal, hooks lockControllerHooks) (code int) {
@@ -564,6 +581,8 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 	waited := make(chan error, 1)
 	go func() { waited <- d.Wait() }()
 	drain := func() error {
+		// Withdraw a pending gate before fencing. Abort is inert after commit.
+		_ = d.Abort()
 		bounded, done := context.WithTimeout(context.Background(), lockDrainTimeout)
 		defer done()
 		err := lockFenceDomain(bounded, d)
@@ -614,7 +633,6 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 	})
 	stopWaiting()
 	if err != nil {
-		_ = d.Abort()
 		fenceErr := drain()
 		_, waitErr := join()
 		drainNotices()
@@ -651,7 +669,6 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 	}
 	if hooks.Hold != nil {
 		code, outcome = hooks.Hold(ctx)
-		_ = d.Abort()
 		fenceErr := drain()
 		_, waitErr := join()
 		drainNotices()
@@ -669,11 +686,12 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 	var gateErr error
 	joined := false
 	var hookErr error
+	var syncExpired bool
 	timedOut := false
 	started := false
 	guardProcess := ""
 	if ctx.Err() == nil && hooks.BeforeRun != nil {
-		hookErr = hooks.BeforeRun(ctx)
+		hookErr, syncExpired = runLockSyncStage(ctx, opts.clock, hooks.syncTransport, hooks.BeforeRun)
 	}
 	if ctx.Err() == nil && hookErr == nil {
 		startPayload := lockStartPayload(lease, effective.SlotNice(lease.Slot))
@@ -698,11 +716,11 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 			if hooks.StartGuard != nil {
 				guardCh, stopGuard = hooks.StartGuard(ctx, d)
 			}
-			var timer *time.Timer
+			var timer wslockremote.Timer
 			var deadline <-chan time.Time
 			if opts.Timeout > 0 {
-				timer = time.NewTimer(opts.Timeout)
-				deadline = timer.C
+				timer = wslockremote.NewTimer(opts.clock, opts.Timeout)
+				deadline = timer.C()
 			}
 			payloadErr, joined, timedOut, guardProcess = waitPayloadWithNotices(ctx, waited, deadline, domainNotices, emitNotice, guardCh)
 			stopGuard()
@@ -715,19 +733,16 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 	fenceErr := drain()
 	var churn *wslock.ProofChurnError
 	unproven := fenceErr != nil && hooks.RetainResult && started && errors.As(fenceErr, &churn)
-	if fenceErr != nil && !unproven {
-		drainNotices()
-		return fail(3, fenceErr)
-	}
+	// A failed proof cannot substitute for joining the sole Wait caller.
+	var waitErr error
 	if !joined {
-		var waitErr error
 		payloadErr, waitErr = join()
-		if waitErr != nil {
-			drainNotices()
-			return fail(3, errors.Join(fenceErr, waitErr))
-		}
 	}
 	drainNotices()
+	if waitErr != nil || fenceErr != nil && !unproven {
+		streams.interruptOutputs()
+		return fail(3, errors.Join(fenceErr, waitErr))
+	}
 	// Determine the payload result after fencing and joining, before fetch.
 	// The session parent remains usable when only PayloadStop was cancelled.
 	var exitErr *exec.ExitError
@@ -742,6 +757,8 @@ func runLockControllerCore(parent context.Context, opts lockControllerOptions, s
 		outcome, code = wslock.OutcomeFenced, wslock.GuardTerminatedExitCode
 	case timedOut:
 		outcome, code = wslock.OutcomeTimeout, wslock.TimeoutExitCode
+	case syncExpired:
+		code = fail(3, hookErr)
 	case ctx.Err() != nil:
 		outcome, code = wslock.OutcomeStopped, lockStopCode(ctx)
 		if !started && hooks.PayloadStop != nil {

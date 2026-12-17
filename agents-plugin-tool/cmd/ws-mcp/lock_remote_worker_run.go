@@ -94,7 +94,7 @@ func (r *remoteRun) route() {
 				r.stopOnce.Do(func() { close(r.stop) })
 			case wslockremote.ControlOpen:
 				r.mu.Lock()
-				allowed := req.Channel >= wslockremote.FirstDynamicChannel &&
+				allowed := r.transferCtx.Err() == nil && req.Channel >= wslockremote.FirstDynamicChannel &&
 					(r.phase == "syncing" && (req.Kind == "tar_push" || req.Kind == "rsync" || req.Kind == "rsync_prepare" || req.Kind == "sftp_push") ||
 						r.phase == "fetching" && req.Kind == "tar_pull")
 				if req.Kind == "rsync" && !wslockremote.RemoteHasRsync(runtime.GOOS, wslockremote.LookRsync) {
@@ -122,6 +122,19 @@ func (r *remoteRun) route() {
 				}()
 			case wslockremote.ControlRun, wslockremote.ControlFinish:
 				r.mu.Lock()
+				if req.Type == wslockremote.ControlRun && (r.phase == "syncing" || r.phase == "stopping") {
+					// Cancel can precede Run before the controller observes r.stop.
+					// A late Run must neither admit nor turn a stop into a protocol error.
+					select {
+					case <-r.stop:
+						r.mu.Unlock()
+						continue
+					case <-r.transferCtx.Done():
+						r.mu.Unlock()
+						continue
+					default:
+					}
+				}
 				valid := req.Type == wslockremote.ControlRun && r.phase == "syncing" || req.Type == wslockremote.ControlFinish && (r.phase == "fetching" || r.phase == "held")
 				if valid {
 					r.phase += "-draining"
@@ -237,6 +250,9 @@ func (r *remoteRun) exitControl(code int) wslockremote.Control {
 }
 
 func (r *remoteRun) window(ctx context.Context, phase string, code any, outcome string, done <-chan struct{}) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	r.mu.Lock()
 	r.phase = phase
 	r.transferCtx = ctx
@@ -317,12 +333,17 @@ func (r *remoteRun) hooks() lockControllerHooks {
 			r.priority = lease.Priority
 			r.mu.Unlock()
 		},
-		Waiting: r.waiting,
+		Waiting:       r.waiting,
+		syncTransport: r.start.Transport,
 		BeforeRun: func(ctx context.Context) error {
+			r.c.BindSyncGuard(ctx)
 			if r.preSyncCheck != nil {
 				if err := r.preSyncCheck(); err != nil {
 					return err
 				}
+			}
+			if err := ctx.Err(); err != nil {
+				return err
 			}
 			if r.claimWorkspace != nil {
 				if err := r.claimWorkspace(); err != nil {
@@ -336,6 +357,9 @@ func (r *remoteRun) hooks() lockControllerHooks {
 				if err := r.prepare(); err != nil {
 					return remoteWorkerError{"payload", err}
 				}
+			}
+			if err := ctx.Err(); err != nil {
+				return err
 			}
 			if r.beforeGate != nil {
 				r.beforeGate()
