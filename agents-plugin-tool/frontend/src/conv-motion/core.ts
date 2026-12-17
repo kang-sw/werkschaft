@@ -78,10 +78,13 @@ function paletteCategory(pal: MotionPalette, id: string): MotionCategory {
 }
 
 export function classifyTool(name: unknown): string {
-  const raw = String(name || "").trim().toLowerCase();
-  if (!raw) return "file";
-  // Strip common MCP prefixes so ws/exec.shell, mcp_ws_exec_shell, exec_shell match uniformly.
-  const norm = raw.replace(/^mcp_/, "").replace(/^ws[/.:_]/, "");
+  const original = String(name || "").trim();
+  if (!original) return "file";
+  // Validate the hashed alias on the original spelling before case folding.
+  const unaliased = original.replace(/^mcp_ws(?:flow)?(?:_[0-9a-f]{8})?_/, "");
+  const raw = unaliased.toLowerCase();
+  // A prefix-like segment inside an AGY suffix belongs to the tool name.
+  const norm = unaliased !== original ? raw : raw.replace(/^mcp_/, "").replace(/^ws[/.:_]/, "");
   if (/^exec([/.:_]|$)/.test(norm) || /(^|[/.:_ -])(shell|bash|zsh|powershell|terminal|run_command|exec_shell|exec_run|command)($|[/.:_ -])/.test(raw) || raw === "sh") {
     return "exec";
   }
