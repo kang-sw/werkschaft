@@ -117,6 +117,11 @@
             boardJsonModule = mod;
             boardJsonComposition = mod.createCompositionTracker(doc);
             boardJsonCreate();
+            // A cached older module can initialize but lacks the keyed transition hooks.
+            if (typeof mod.panelVersions !== "function" || typeof mod.boardOrderSlots !== "function" ||
+                typeof mod.defaultIsProtected !== "function" || typeof boardJsonCtrl.virtualHeader !== "function") {
+              throw new Error("Incompatible board module");
+            }
           } catch (_) {
             try { if (boardJsonComposition && typeof boardJsonComposition.dispose === "function") boardJsonComposition.dispose(); } catch (_) {}
             boardJsonModule = boardJsonComposition = boardJsonCtrl = null;
