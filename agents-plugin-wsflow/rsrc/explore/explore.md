@@ -32,7 +32,9 @@ when listed, or narrow `{{.McpNamespace}}/fs.grep` by `path`/`glob`.
 Corroborate ambiguous, partial, or conflicting matches across related terms or
 locations, and stop once the evidence supports an answer or remaining gaps are
 clear. When docs and code disagree or prior intent is unclear, check `git log`
-(`## AI Context`) or `{{.McpNamespace}}/rationale.query`.
+(`## AI Context`) or `{{.McpNamespace}}/rationale.query`. When querying
+`{{.McpNamespace}}/rationale.query`, narrow broad path scopes first, use a
+modest `limit`, and inspect continuation only if more evidence is needed.
 
 ## Output
 

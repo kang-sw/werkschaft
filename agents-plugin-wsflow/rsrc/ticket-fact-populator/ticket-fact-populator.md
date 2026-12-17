@@ -53,10 +53,12 @@ anything unsettled. Edit only the assigned ticket file; do not commit.
 ## Prior Decisions
 
 Place immediately before `## Route Facts`. Query
-`{{.McpNamespace}}/rationale.query` with `exclude_stem: <this stem>` (at most 6
-calls total):
-1. `paths:` every path the ticket names (no `query`, `limit: 30`).
-2. `query:` distinctive terms of the ticket title (no `paths`).
+`{{.McpNamespace}}/rationale.query` with `exclude_stem: <this stem>` and
+modest `limit` values (at most 6 calls total, following continuation only when
+more evidence is needed):
+1. `paths:` specific files or narrow subtrees covering the paths the ticket
+   names, narrowing broad directories or globs first (no `query`, `limit: 12`).
+2. `query:` distinctive terms of the ticket title (no `paths`, `limit: 12`).
 3. `site:` up to 4 anchors edited by unfinished phases, using
    `<path>#Lstart-Lend` or `<path>:/<regex>/,+N`.
 
