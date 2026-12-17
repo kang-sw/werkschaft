@@ -498,7 +498,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-17T19:15:13Z"
+        "touched_at": "2026-12-17T19:15:48Z",
+        "impl": {
+          "branch": "impl/develop/lark-game-sage"
+        }
       }
     },
     "261217-feat-rail-slash-folder-free-drag-and-refusal-transparency": {
