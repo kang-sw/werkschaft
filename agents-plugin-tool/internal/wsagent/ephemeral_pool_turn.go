@@ -155,7 +155,11 @@ func (p *EphemeralPool) runTurn(ctx context.Context, slot *ephemeralSlot, req Ep
 			}
 			if ev.Live != nil {
 				if status := ev.Live.Context; status != nil && status.Window > 0 {
-					p.windows.Observe(summaryWindowKey(req.Acquire), status.Window)
+					// An OpenRouter observation must belong to this acquisition,
+					// even if a late status straddled a model change.
+					if pi, ok := proc.(*pirpcProcess); !ok || pi.matchesWindow(req.Acquire, status.Window) {
+						p.windows.Observe(summaryWindowKey(req.Acquire), status.Window)
+					}
 				}
 				switch ev.Live.Kind {
 				case wslive.KindReply:

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
@@ -61,16 +62,12 @@ type pirpcResponseEnvelope struct {
 }
 
 type pirpcStateData struct {
-	SessionID    string `json:"sessionId"`
-	SessionFile  string `json:"sessionFile"`
-	IsStreaming  bool   `json:"isStreaming"`
-	IsCompacting bool   `json:"isCompacting"`
-	Model        *struct {
-		Provider      string `json:"provider"`
-		ID            string `json:"id"`
-		ContextWindow int64  `json:"contextWindow"`
-	} `json:"model"`
-	ThinkingLevel string `json:"thinkingLevel"`
+	SessionID     string           `json:"sessionId"`
+	SessionFile   string           `json:"sessionFile"`
+	IsStreaming   bool             `json:"isStreaming"`
+	IsCompacting  bool             `json:"isCompacting"`
+	Model         *piSelectedModel `json:"model"`
+	ThinkingLevel string           `json:"thinkingLevel"`
 }
 
 type pirpcSessionStatsData struct {
@@ -106,7 +103,8 @@ type pirpcMessage struct {
 		CacheWrite  int64 `json:"cacheWrite"`
 		TotalTokens int64 `json:"totalTokens"`
 		Cost        *struct {
-			Total float64 `json:"total"`
+			Total             float64 `json:"total"`
+			TotalFromProvider bool    `json:"totalFromProvider"`
 		} `json:"cost"`
 	} `json:"usage"`
 }
@@ -159,6 +157,15 @@ type pirpcMapper struct {
 	// (spec.MCPSession.Token); the audit adapter masks it wherever a tool or
 	// an error body echoes it. Set once before the first line is mapped.
 	sessionToken string
+
+	provider         string
+	metadata         *piModelMetadata
+	selection        atomic.Pointer[piModelSnapshot]
+	managedSelection bool
+	launchModel      string
+	pendingModel     *piModelRequest
+	legacySelection  bool
+	mixedStats       bool
 }
 
 var _ replayStateMapper = (*pirpcMapper)(nil)
@@ -382,6 +389,16 @@ func (m *pirpcMapper) mapPiLine(line []byte, replies lineReplies, seq uint64, ev
 func (m *pirpcMapper) handleResponse(ev pirpcEnvelope, replies lineReplies) []Event {
 	var out []Event
 	kind := pirpcIDKind(ev.ID)
+	var selectionErr error
+	request := m.pendingModel
+	if request != nil && ev.ID == request.requestID {
+		if ev.Command != "set_model" || !ev.Success {
+			selectionErr = errPiModelRejected
+			ev.Success = false
+		}
+	} else {
+		request = nil
+	}
 	if !ev.Success && kind == "abort" {
 		// The next line can arrive before Interrupt wakes up.
 		delete(m.abortIDs, ev.ID)
@@ -395,50 +412,89 @@ func (m *pirpcMapper) handleResponse(ev pirpcEnvelope, replies lineReplies) []Ev
 		switch ev.Command {
 		case "get_state":
 			var st pirpcStateData
-			if json.Unmarshal(ev.Data, &st) == nil {
-				m.inTurn = st.IsStreaming
-				if st.Model != nil {
-					if st.Model.ContextWindow > 0 {
-						m.contextWindow = st.Model.ContextWindow
-					}
-					if id := strings.TrimSpace(st.Model.ID); id != "" {
-						m.model = id
-					}
+			if json.Unmarshal(ev.Data, &st) != nil {
+				if m.launchModel != "" {
+					selectionErr = errPiModelRejected
 				}
-				sid := strings.TrimSpace(st.SessionID)
-				if sid == "" {
-					sid = strings.TrimSpace(st.SessionFile)
-				}
-				if sid != "" && sid != m.sessionID {
-					m.sessionID = sid
-					out = append(out, Event{SessionID: sid})
-				}
-				out = append(out, m.initEvents()...)
+				break
 			}
+			if st.Model != nil {
+				changed, err := m.selectModel(*st.Model, nil)
+				if err != nil {
+					selectionErr = err
+					break
+				}
+				if changed || m.launchModel != "" {
+					out = append(out, Event{piSelectionChanged: true})
+				}
+			}
+			m.launchModel = ""
+			if kind == "reattachState" && m.legacySelection {
+				replies.send(map[string]any{"type": "get_available_models", "id": "wspi/models/reattach"})
+			}
+			m.inTurn = st.IsStreaming
+			sid := strings.TrimSpace(st.SessionID)
+			if sid == "" {
+				sid = strings.TrimSpace(st.SessionFile)
+			}
+			if sid != "" && sid != m.sessionID {
+				m.sessionID = sid
+				out = append(out, Event{SessionID: sid})
+			}
+			out = append(out, m.initEvents()...)
 		case "get_session_stats":
-			if statusEv := m.parseSessionStats(ev.Data, isFinalStats); statusEv != nil {
+			statusEv := m.parseSessionStats(ev.Data, isFinalStats)
+			if statusEv != nil {
 				out = append(out, *statusEv)
+			}
+			if m.provider == "openrouter" && !strings.HasPrefix(ev.ID, "wspi/stats/auto-") {
+				ev.Data = projectPiStats(ev.Data, statusEv)
+			}
+		case "new_session":
+			var reset struct {
+				Cancelled bool `json:"cancelled"`
+			}
+			if json.Unmarshal(ev.Data, &reset) == nil && !reset.Cancelled {
+				m.mixedStats = false
 			}
 		case "get_available_models":
 			if models := parsePiRPCModels(ev.Data); len(models) > 0 {
 				recordPiRPCChoices(m.piHome, models, nil)
+				if m.legacySelection {
+					for _, choice := range models {
+						if choice.ID == "openrouter/"+m.model && choice.contextWindow > 0 && choice.contextWindow <= piMaxTokens {
+							m.legacySelection = false
+							if m.commitModel(m.provider, m.model, nil, choice.contextWindow) {
+								out = append(out, Event{piSelectionChanged: true})
+							}
+							break
+						}
+					}
+				}
 			}
 		case "get_available_thinking_levels":
 			if levels := parsePiRPCThinkingLevels(ev.Data); len(levels) > 0 {
 				recordPiRPCChoices(m.piHome, nil, levels)
 			}
 		case "set_model":
-			var selected struct {
-				ID            string `json:"id"`
-				ContextWindow int64  `json:"contextWindow"`
+			// A timed-out or superseded request must not overwrite a newer
+			// selection. Replayed successful responses rebuild the old session.
+			_, replay := replies.(silentReplies)
+			if m.managedSelection && request == nil && !replay {
+				break
 			}
-			if json.Unmarshal(ev.Data, &selected) == nil {
-				if id := strings.TrimSpace(selected.ID); id != "" {
-					m.model = id
-				}
-				if selected.ContextWindow > 0 {
-					m.contextWindow = selected.ContextWindow
-				}
+			var selected piSelectedModel
+			if json.Unmarshal(ev.Data, &selected) != nil {
+				selectionErr = errPiModelRejected
+				break
+			}
+			changed, err := m.selectModel(selected, request)
+			selectionErr = err
+			if err == nil {
+				m.mixedStats = true
+			}
+			if changed {
+				out = append(out, Event{piSelectionChanged: true})
 			}
 		case "compact":
 			out = append(out, Event{compactCommandDone: true})
@@ -453,10 +509,14 @@ func (m *pirpcMapper) handleResponse(ev pirpcEnvelope, replies lineReplies) []Ev
 		}
 	}
 
+	if selectionErr != nil && ev.Error != "" {
+		selectionErr = fmt.Errorf("%w: %s", selectionErr, ev.Error)
+	}
 	replies.answer(ev.ID, controlAnswer{
-		ok:   ev.Success,
-		err:  ev.Error,
-		body: ev.Data,
+		ok:     ev.Success && selectionErr == nil,
+		errVal: selectionErr,
+		err:    ev.Error,
+		body:   ev.Data,
 	})
 	return out
 }
@@ -606,10 +666,11 @@ func (m *pirpcMapper) handleMessageEnd(raw json.RawMessage, replaying bool, evid
 	if msg.Usage != nil {
 		u := msg.Usage
 		model := strings.TrimSpace(msg.Model)
-		if model != "" {
-			m.model = model
-		} else {
+		match := m.matchesUsage(msg.Provider, model)
+		if model == "" {
 			model = m.model
+		} else if match && m.provider != "openrouter" {
+			m.model = model
 		}
 		var at time.Time
 		if m.now != nil {
@@ -634,7 +695,7 @@ func (m *pirpcMapper) handleMessageEnd(raw json.RawMessage, replaying bool, evid
 			CacheRead:  u.CacheRead,
 			CacheWrite: u.CacheWrite,
 		})...)
-		if total > 0 || m.contextWindow > 0 {
+		if match && (total > 0 || m.contextWindow > 0) {
 			tokens := total
 			ctxUsage := &wslive.UsageContext{
 				Tokens: &tokens,
@@ -648,10 +709,11 @@ func (m *pirpcMapper) handleMessageEnd(raw json.RawMessage, replaying bool, evid
 				hit := float64(u.CacheRead) * 100 / float64(denom)
 				ctxUsage.CacheHit = &hit
 			}
-			var cost *wslive.UsageCost
-			if u.Cost != nil && u.Cost.Total > 0 {
-				cost = &wslive.UsageCost{USD: u.Cost.Total}
+			var usd float64
+			if u.Cost != nil {
+				usd = u.Cost.Total
 			}
+			cost := m.usageCost(u.Input, u.Output, u.CacheRead, u.CacheWrite, usd, u.Cost != nil && u.Cost.TotalFromProvider)
 			ev := Event{Live: &wslive.Event{
 				Kind:    wslive.KindStatus,
 				Context: ctxUsage,
@@ -788,7 +850,14 @@ func (m *pirpcMapper) parseSessionStats(raw json.RawMessage, final bool) *Event 
 	var ctxUsage *wslive.UsageContext
 	if stats.ContextUsage != nil {
 		window := stats.ContextUsage.ContextWindow
-		if window > 0 {
+		if m.provider == "openrouter" {
+			window = m.contextWindow
+			stats.ContextUsage.Percent = nil
+			if tokens := stats.ContextUsage.Tokens; tokens != nil && window > 0 {
+				pct := float64(*tokens) * 100 / float64(window)
+				stats.ContextUsage.Percent = &pct
+			}
+		} else if window > 0 {
 			m.contextWindow = window
 		} else {
 			window = m.contextWindow
@@ -815,9 +884,13 @@ func (m *pirpcMapper) parseSessionStats(raw json.RawMessage, final bool) *Event 
 			ctxUsage.CacheHit = &hit
 		}
 	}
+	// Pi sums the entire session, including provider totals and calls to
+	// previous models. Do not reprice that history at the current rate.
+	tokens := stats.Tokens
+	trusted := !m.legacySelection && (stats.ContextUsage == nil || stats.ContextUsage.ContextWindow == m.contextWindow)
 	var cost *wslive.UsageCost
-	if stats.Cost > 0 {
-		cost = &wslive.UsageCost{USD: stats.Cost}
+	if m.metadata == nil || trusted && stats.Cost > 0 || !m.mixedStats {
+		cost = m.usageCost(tokens.Input, tokens.Output, tokens.CacheRead, tokens.CacheWrite, stats.Cost, trusted)
 	}
 	if ctxUsage == nil && cost == nil {
 		return nil
@@ -957,11 +1030,12 @@ func extractPiRPCToolResultText(raw json.RawMessage) string {
 func parsePiRPCModels(raw json.RawMessage) []ModelChoice {
 	var wrapper struct {
 		Models []struct {
-			ID            string `json:"id"`
-			Provider      string `json:"provider"`
-			Name          string `json:"name"`
-			Reasoning     *bool  `json:"reasoning"`
-			ContextWindow int64  `json:"contextWindow"`
+			ID            string          `json:"id"`
+			Provider      string          `json:"provider"`
+			Name          string          `json:"name"`
+			Metadata      json.RawMessage `json:"wsMetadata"`
+			Reasoning     *bool           `json:"reasoning"`
+			ContextWindow int64           `json:"contextWindow"`
 		} `json:"models"`
 	}
 	if json.Unmarshal(raw, &wrapper) != nil {
@@ -971,11 +1045,13 @@ func parsePiRPCModels(raw json.RawMessage) []ModelChoice {
 	seen := map[string]bool{}
 	for _, m := range wrapper.Models {
 		id := strings.TrimSpace(m.ID)
-		if id == "" {
+		if id == "" || len(m.Metadata) > 0 {
 			continue
 		}
 		fullID := id
-		if provider := strings.TrimSpace(m.Provider); provider != "" && !strings.HasPrefix(id, provider+"/") {
+		if slug := openRouterModelID(m.Provider, id); slug != "" {
+			fullID = "openrouter/" + slug
+		} else if provider := strings.TrimSpace(m.Provider); provider != "" && !strings.HasPrefix(id, provider+"/") {
 			fullID = provider + "/" + id
 		}
 		if seen[fullID] {
