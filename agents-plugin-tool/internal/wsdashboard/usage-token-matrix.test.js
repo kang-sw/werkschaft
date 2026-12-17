@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { makeEnv, flush, nodes, open, modeButtons, modeButton } = require('./testdata/usage-token-env.cjs');
-const { roster, total, quotaFixture, tokenFixture, telemetrySlots } = require('./testdata/usage-token-fixture.cjs');
+const { roster, total, quotaFixture, tokenFixture, telemetrySlots, costFixture } = require('./testdata/usage-token-fixture.cjs');
 const now = Date.UTC(2026, 10, 30, 12);
 
 function selected(pop) {
@@ -363,7 +363,7 @@ for (const locale of ['en', 'ko']) {
       const pinned = pop.el.querySelector('.up-pinned');
       const source = pinned.querySelector('.d-price-source');
       const translated = key => env.window.wsT('js.usage.tm_d_' + key);
-      assert.match(pinned.textContent, new RegExp(translated('estimate').replace(/[.]/g, '\.')));
+      assert.equal(nodes(pinned, '.up-tv-d-stat')[4].querySelector('span').textContent, translated('combined') + ' ($)');
       assert.ok(pinned.textContent.includes(translated('price_explanation')));
       assert.equal(source.textContent, variant === 'legacy' ? translated('price_unavailable') :
         variant === 'fallback' ? translated('price_fallback') : 'models.dev');
@@ -383,8 +383,18 @@ for (const locale of ['en', 'ko']) {
         const expectedPrice = !totals.pricedTokens || variant === 'legacy' ? '—' :
           variant === 'tiny' ? '<' + usd(locale, 0.01) : usd(locale, totals.pricedUSD);
         assert.equal(price.textContent, expectedPrice, variant + ' ' + range);
-        assert.equal(nodes(pop.el.querySelector('.up-pinned'), '.up-tv-d-stat')[4].querySelector('b').textContent, expectedPrice);
+        const expectedSummary = expectedPrice === '—' ? '—' : usd(locale, totals.pricedUSD, true) +
+          (totals.unpricedTokens ? ' · ' + translated('partial') : '');
+        assert.equal(pinned.querySelector('.d-price-value').textContent, expectedSummary);
         const expectedCoverage = variant === 'legacy' || variant === 'empty' ? '—' : coverage(locale, totals);
+        const split = nodes(pinned.querySelector('.d-price-breakdown'), '.d-price-row');
+        const available = variant !== 'legacy' && variant !== 'empty';
+        assert.deepEqual(split.map(row => row.querySelector('.d-price-amount').textContent),
+          ['—', '—', totals.pricedTokens ? usd(locale, totals.pricedUSD, true) : '—',
+            variant === 'legacy' ? '—' : totals.unpricedTokens.toLocaleString(locale)]);
+        assert.deepEqual(split.map(row => row.querySelector('.d-price-rate').textContent), available ?
+          ['0.0%', '0.0%', expectedCoverage, coverage(locale, { pricedTokens: totals.unpricedTokens, unpricedTokens: totals.pricedTokens })] :
+          ['—', '—', '—', '—']);
         const footCoverage = foot.querySelector('.d-price-coverage');
         assert.ok(footCoverage.textContent.startsWith(expectedCoverage));
         assert.equal(nodes(pop.el.querySelector('.up-pinned'), '.up-tv-d-stat')[5].querySelector('b').textContent, footCoverage.textContent);
@@ -412,6 +422,55 @@ for (const locale of ['en', 'ko']) {
     }
   });
 }
+
+test('telemetry partitions cost and token coverage as the range changes', async () => {
+  const { tokenMatrix } = costFixture(now);
+  const pop = await open(makeEnv({ now }), [], tokenMatrix);
+  modeButton(pop, 'telemetry').emit('click');
+  const pinned = pop.el.querySelector('.up-pinned');
+  const rows = nodes(pinned.querySelector('.d-price-breakdown'), '.d-price-row');
+  const range = key => nodes(pinned, '.up-tv-control').find(b => b.getAttribute('data-range') === key).emit('click');
+  const summary = () => pinned.querySelector('.d-price-value').textContent;
+  const values = cls => rows.map(row => row.querySelector(cls).textContent);
+  assert.deepEqual(rows.map(row => row.getAttribute('data-source')),
+    ['provider_actual', 'pi_estimate', 'pricing_catalog_estimate', 'unmatched']);
+  assert.deepEqual(values('.d-price-label'), ['Provider actual', 'Pi estimate', 'Pricing-catalog estimate', 'Unmatched · Tokens']);
+  assert.equal(summary(), '$0.525011261234 · Partial');
+  assert.equal(pinned.querySelector('.d-price-coverage').textContent, '60.0%');
+  assert.deepEqual(values('.d-price-amount'), ['$0.000011261234', '$0.025', '$0.50', '4,000']);
+  assert.deepEqual(values('.d-price-rate'), ['10.0%', '20.0%', '30.0%', '40.0%']);
+
+  range('24h');
+  assert.equal(summary(), '$0.025011261234');
+  assert.deepEqual(values('.d-price-rate'), ['33.3%', '66.6%', '0.0%', '0.0%']);
+  range('3h');
+  assert.equal(summary(), '$0.00');
+  assert.equal(pinned.querySelector('.d-price-coverage').textContent, '—');
+  assert.deepEqual(values('.d-price-amount'), ['$0.00', '—', '—', '0']);
+  assert.deepEqual(values('.d-price-rate'), ['—', '—', '—', '—']);
+  const zero = pinned.querySelector('.up-tv-d-showZero');
+  zero.checked = false;
+  zero.emit('change');
+  assert.deepEqual(nodes(pop.el, '.up-tv-d-row').map(row => row.getAttribute('data-harness')), ['pi-rpc']);
+  range('7d');
+  assert.equal(summary(), '$0.525011261234 · Partial');
+});
+
+test('telemetry opens on cost-only history with unavailable coverage', async () => {
+  for (const usd of [0, 0.00001126]) {
+    const { tokenMatrix } = costFixture(now);
+    const pi = tokenMatrix.harnesses['pi-rpc'];
+    const totals = { ...pi.rolling['3h'].totals, pricedUSD: usd,
+      costSources: { provider_actual: { usd, tokens: 0, events: 1 } } };
+    tokenMatrix.harnesses = { 'pi-rpc': { hourly: [], rolling: { '7d': { totals, models: [] } } } };
+    const pop = await open(makeEnv({ now }), [], tokenMatrix);
+    modeButton(pop, 'telemetry').emit('click');
+    const pinned = pop.el.querySelector('.up-pinned');
+    assert.equal(pinned.querySelector('.d-price-value').textContent, usd ? '$0.00001126' : '$0.00');
+    assert.equal(pinned.querySelector('.d-price-coverage').textContent, '—');
+    assert.deepEqual(nodes(pinned, '.d-price-rate').map(rate => rate.textContent), ['—', '—', '—', '—']);
+  }
+});
 
 test('coverage weights tokens across harness rows and preserves legacy token mass', async () => {
   const payload = tokenFixture(now, 'partial');

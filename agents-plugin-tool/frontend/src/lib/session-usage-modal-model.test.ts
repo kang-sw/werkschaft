@@ -105,14 +105,53 @@ test("coverage counts unpriced tokens and never prices an all-unpriced range", (
   const k = rangeKpis(selectRange(payload(), "all", KNOWN));
   assert.equal(k.priced, true);
   assert.equal(k.pricedUSD, 1.25);
-  // 1050 priced of 1050 + 360 classified tokens, floored to 0.1.
-  assert.equal(k.coverage, 74.4);
+  // Mystery contributes seven more unmatched tokens, so 1050 / 1417 floors to 74.1%.
+  assert.equal(k.coverage, 74.1);
   assert.equal(coveragePercent(totals({ pricedTokens: 999, unpricedTokens: 1 })), 99.9);
   assert.equal(coveragePercent(blankTotals()), null);
   const codexOnly = payload({ harnesses: { codex: payload().treeMatrix.harnesses["codex"]! } });
   const unpriced = rangeKpis(selectRange(codexOnly, "all", KNOWN));
   assert.equal(unpriced.priced, false);
   assert.equal(unpriced.coverage, 0);
+});
+
+test("reported and legacy cost sources partition the full token denominator once", () => {
+  const p = payload();
+  const mixed = totals({
+    input: 20, output: 40, cacheRead: 50, cacheWrite: 10, pricedTokens: 110, unpricedTokens: 10, pricedUSD: 0.75,
+    costSources: {
+      provider_actual: { usd: 0, tokens: 20, events: 1 },
+      pi_estimate: { usd: 0.5, tokens: 40, events: 2 },
+      pricing_catalog_estimate: { usd: 0.25, tokens: 50 },
+    },
+  });
+  p.treeMatrix.harnesses["pi-rpc"] = { harness: "pi-rpc", totalsAll: mixed, modelsAll: [], rolling: {} };
+  const all = selectRange(p, "all", KNOWN);
+  assert.deepEqual(all.totals.costSources, {
+    provider_actual: { usd: 0, tokens: 20, events: 1 },
+    pi_estimate: { usd: 0.5, tokens: 40, events: 2 },
+    pricing_catalog_estimate: { usd: 1.5, tokens: 1100, events: 0 },
+  });
+  const parts = Object.values(all.totals.costSources!);
+  assert.equal(all.totals.unpricedTokens, 377);
+  assert.equal(parts.reduce((sum, part) => sum + part.tokens, 0), all.totals.pricedTokens);
+  assert.equal(all.totals.pricedTokens + all.totals.unpricedTokens, rangeKpis(all).total);
+  assert.equal(parts.reduce((sum, part) => sum + part.usd, 0), rangeKpis(all).pricedUSD);
+  assert.deepEqual(selectRange(p, "5h", KNOWN).totals.costSources,
+    { pricing_catalog_estimate: { usd: 0.1, tokens: 100, events: 0 } });
+});
+
+test("cost-only reports remain data with unavailable token coverage, even when free", () => {
+  for (const usd of [0, 0.00001126]) {
+    const totalsAll = totals({ pricedUSD: usd, costSources: { provider_actual: { usd, tokens: 0, events: 1 } } });
+    const p = payload({ harnesses: { "pi-rpc": { harness: "pi-rpc", totalsAll, modelsAll: [], rolling: {} } } });
+    assert.equal(classifyResponse(200, p).kind, "data");
+    const k = rangeKpis(selectRange(p, "all", KNOWN));
+    assert.equal(k.priced, true);
+    assert.equal(k.pricedUSD, usd);
+    assert.equal(k.coverage, null);
+    assert.equal(k.total, 0);
+  }
 });
 
 test("sparkBins bins each range against the current hour", () => {
