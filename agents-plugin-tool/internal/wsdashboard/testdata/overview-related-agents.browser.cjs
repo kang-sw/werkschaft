@@ -1,5 +1,6 @@
 'use strict';
 
+const { feedback, hold, busy, desktop, phone } = require('./hold-gestures.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { readAssetSource: asset } = require('./asset-source.cjs');
@@ -68,7 +69,7 @@ async function openHarness(browser, options = {}) {
   const opts = { width: 1920, height: 900, columns: 3, stageFill: false, theme: 'dark', canControl: true, payloadControl: true, endedCount: 5, ...options };
   const ctx = await browser.newContext({ viewport: { width: opts.width, height: opts.height }, deviceScaleFactor: opts.deviceScaleFactor || 1, colorScheme: opts.theme });
   const page = await ctx.newPage();
-  page.setDefaultTimeout(10000);
+  require('../../wstestutil/js/testwait.cjs').applyDefaultTimeouts(page);
   const errors = [];
   page.on('pageerror', e => errors.push(String(e)));
   const payload = agentData(opts.endedCount, opts.payloadControl);
@@ -79,6 +80,7 @@ async function openHarness(browser, options = {}) {
     return route.fulfill({ contentType: 'text/html', body: fixtureHTML(opts) });
   });
   await page.goto('http://overview.test/s/overview-test');
+  await page.addScriptTag({ content: asset('wsdashboard', 'hold-confirm.js') });
   await page.addScriptTag({ content: opts.moduleSource || asset('wsdashboard', 'generated/overview-agents-classic.mjs') });
   await page.addScriptTag({ content: asset('wsdashboard', 'overview.js') });
   await page.evaluate(() => {
@@ -88,7 +90,7 @@ async function openHarness(browser, options = {}) {
       rid: 'overview-test', board: document.getElementById('r-board'),
       place() {}, keep() {}, canControl: () => document.documentElement.getAttribute('data-can-control') === '1',
       openSession: id => window.__calls.open.push(id),
-      interruptAgent: async id => { window.__calls.interrupt.push(id); },
+      interruptAgent: async id => { window.__calls.interrupt.push(id); await window.interruptGate; },
       closeAgent: (id, label, state, trigger) => window.__calls.close.push({ id, label, state, button: trigger.tagName }),
     });
     window.WsOverview.toggle();
@@ -360,6 +362,28 @@ if (require.main === module) test('Overview related agents: real Chromium V4-B a
     assert.equal(await page.locator('.d-ov-agent-pop').count(), 1);
   });
 
+  await t.test('interrupt requires a hold in both Overview layouts', async sub => {
+    for (const size of [desktop, phone]) {
+      const page = await harness(sub, { ...size, columns: size === desktop ? 2 : 1 });
+      await page.locator(active).click();
+      const selector = '[data-ov-action="interrupt"]';
+      const check = async () => assert.deepEqual(await page.evaluate(() => window.__calls.interrupt), []);
+      await feedback(page, selector, 'overview', { sizes: [size], check });
+      await page.evaluate(() => {
+        window.interruptGate = new Promise(resolve => { window.releaseInterrupt = resolve; });
+      });
+      await hold(page, selector, { key: size === desktop ? 'Enter' : undefined, ready: check });
+      await busy(page, selector);
+      assert.deepEqual(await page.evaluate(() => window.__calls.interrupt), ['active-1']);
+      await page.evaluate(() => window.releaseInterrupt());
+      await page.locator(selector + ':enabled').waitFor();
+      await page.locator(selector).click();
+      await page.locator('.d-hold-reject-badge').waitFor();
+      await page.evaluate(() => window.WsOverview.toggle());
+      assert.equal(await page.locator('.d-hold-reject-badge').count(), 0);
+    }
+  });
+
   await t.test('unified inspector: portal/clamping, ended list/back, navigation, Escape and mutation gates', async sub => {
     const page = await harness(sub, { endedCount: 12 });
     await page.locator(active).click();
@@ -372,7 +396,9 @@ if (require.main === module) test('Overview related agents: real Chromium V4-B a
     assert.deepEqual(portal, { body: true, above: true, clamped: true, unclipped: true, hit: true });
     await assertActive(page);
     assert.equal(await page.locator('[data-ov-action="open"]').getAttribute('href'), '/s/active-1');
-    await page.locator('[data-ov-action="interrupt"]').click();
+    await hold(page, '[data-ov-action="interrupt"]', {
+      ready: async () => assert.deepEqual(await page.evaluate(() => window.__calls.interrupt), []),
+    });
     await page.waitForFunction(() => window.__calls.interrupt.length === 1);
     await page.locator('[data-ov-action="delete"]').click();
     assert.deepEqual(await page.evaluate(() => window.__calls.close), [{ id: 'active-1', label: 'Overview gutter implementation', state: 'tool', button: 'BUTTON' }]);

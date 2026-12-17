@@ -36,6 +36,8 @@ function makeHarness() {
       isConnected: true,
       parentNode: null,
       children: [],
+      dataset: {},
+      append(...nodes) { for (const node of nodes) this.appendChild(node); },
       classList: makeClassList(cls),
       style: {
         setProperty(k, v) { styles[k] = String(v); },
@@ -47,6 +49,11 @@ function makeHarness() {
       removeAttribute(k) { delete attrs[k]; },
       hasAttribute(k) { return k in attrs; },
       appendChild(child) { child.parentNode = this; this.children.push(child); return child; },
+      remove() {
+        if (this.parentNode) this.parentNode.children = this.parentNode.children.filter(child => child !== this);
+        this.parentNode = null;
+        this.isConnected = false;
+      },
       replaceChild(next, prev) {
         const i = this.children.indexOf(prev);
         if (i >= 0) {
@@ -109,6 +116,11 @@ function makeHarness() {
     }
   };
 
+  const vibrations = [];
+  window.navigator = { vibrate: ms => vibrations.push(ms) };
+  document.createElement = makeEl;
+  document.createElementNS = (_, tag) => makeEl(tag);
+  document.body = makeEl('body');
   const FakeDate = { now: () => now };
   const ctx = vm.createContext({
     window,
@@ -129,8 +141,134 @@ function makeHarness() {
     return ev;
   }
 
-  return { ctx, window, document, api: window.WsHoldConfirm, makeEl, advance, fire };
+  return { ctx, window, document, api: window.WsHoldConfirm, makeEl, advance, fire, timers, vibrations };
 }
+
+test('duration resolves once per gesture for progress and readiness, with confirmation only on matching release', () => {
+  const h = makeHarness();
+  const btn = h.makeEl('button');
+  let duration = 500;
+  const starts = [], confirmed = [];
+  h.api.attach(btn, {
+    duration(el) { starts.push(el); return duration; },
+    onConfirm: (el, held) => confirmed.push([el, held]),
+  });
+  for (const [key, ms] of [['Enter', 500], [' ', 1500]]) {
+    h.fire(btn, 'keydown', { key });
+    duration = 1500;
+    assert.equal(btn.style.getPropertyValue('--d-hold-dur'), ms + 'ms');
+    h.advance(ms - 1);
+    assert.equal(btn.getAttribute('data-hold-state'), 'holding');
+    h.fire(btn, 'keydown', { key, repeat: true });
+    h.advance(1);
+    assert.equal(btn.getAttribute('data-hold-state'), 'ready');
+    h.fire(h.window, 'keyup', { key: 'x' });
+    assert.equal(confirmed.length, 0);
+    h.fire(h.window, 'keyup', { key });
+    h.fire(btn, 'click');
+    assert.deepEqual(confirmed.splice(0), [[btn, true]]);
+    assert.equal(btn.style.getPropertyValue('--d-hold-dur'), '');
+  }
+  assert.deepEqual(starts, [btn, btn]);
+});
+
+test('default, invalid and throwing durations retain the full silent 1500ms destructive hold', () => {
+  for (const duration of [undefined, 0, -1, NaN, Infinity, 2147483648, () => 0, () => NaN, () => '500', () => { throw Error(); }]) {
+    const h = makeHarness();
+    const btn = h.makeEl('button');
+    let confirms = 0;
+    h.api.attach(btn, { duration, onConfirm: () => confirms++ });
+    h.fire(btn, 'keydown', { key: ' ' });
+    assert.equal(btn.style.getPropertyValue('--d-hold-dur'), '1500ms');
+    h.advance(1499);
+    h.fire(h.window, 'keyup', { key: ' ' });
+    assert.equal(confirms, 0);
+    assert.deepEqual(h.document.body.children, []);
+    assert.deepEqual(h.vibrations, []);
+    h.fire(btn, 'keydown', { key: 'Enter' });
+    h.advance(1500);
+    h.fire(h.window, 'keyup', { key: 'Enter' });
+    assert.equal(confirms, 1);
+  }
+});
+
+test('eligible rejection resolves copy before onCancel clears the snapshot and cleans up after 1600ms', () => {
+  const h = makeHarness();
+  const btn = h.makeEl('button');
+  let snapshot = 'localized warning';
+  const calls = [];
+  h.api.attach(btn, {
+    duration: 500,
+    rejectText(el) { calls.push(el); return snapshot; },
+    onCancel(_el, reason) { snapshot = ''; calls.push(reason); },
+    onConfirm: () => calls.push('confirmed'),
+  });
+  h.fire(btn, 'pointerdown', { pointerId: 1 });
+  h.advance(499);
+  h.fire(h.window, 'pointerup', { pointerId: 1, clientX: 50, clientY: 20 });
+  h.fire(btn, 'click');
+  assert.deepEqual(calls, [btn, 'early-release']);
+  const badge = h.document.body.firstChild;
+  assert.equal(badge.className, 'd-hold-reject-badge');
+  assert.equal(badge.getAttribute('role'), 'status');
+  assert.equal(badge.textContent, 'localized warning');
+  assert.equal(btn.classList.contains('d-hold-rejected'), true);
+  assert.deepEqual(h.vibrations, [40]);
+  h.advance(1599);
+  assert.equal(h.document.body.firstChild, badge);
+  h.advance(1);
+  assert.equal(btn.classList.contains('d-hold-rejected'), false);
+  assert.equal(h.document.body.children.length, 0);
+  assert.equal(h.timers.size, 0);
+
+  h.fire(btn, 'keydown', { key: 'Enter' });
+  h.fire(h.window, 'keyup', { key: 'Enter' });
+  assert.deepEqual(calls, [btn, 'early-release', btn, 'early-release']);
+  assert.equal(h.document.body.children.length, 0);
+  assert.deepEqual(h.vibrations, [40]);
+});
+
+test('keyboard warning survives unavailable haptics, with one badge until retry, sync, blur or teardown', () => {
+  for (const navigator of [{}, { vibrate() { throw Error('blocked'); } }]) {
+    const h = makeHarness();
+    h.window.navigator = navigator;
+    const btn = h.makeEl('button');
+    const ctrl = h.api.attach(btn, { duration: 500, rejectText: 'warning' });
+    for (const dismiss of [ctrl.sync, () => h.fire(h.window, 'blur'), ctrl.destroy]) {
+      for (let i = 0; i < 2; i++) {
+        h.fire(btn, 'keydown', { key: ' ' });
+        assert.equal(h.document.body.children.length, 0);
+        h.fire(h.window, 'keyup', { key: ' ' });
+        assert.equal(h.document.body.children.length, 1);
+      }
+      dismiss();
+      assert.equal(h.document.body.children.length, 0);
+      assert.equal(btn.classList.contains('d-hold-rejected'), false);
+    }
+    assert.equal(h.timers.size, 0);
+  }
+});
+
+test('leaving, detaching, becoming busy or destroying a hold cancels silently even after readiness', () => {
+  for (const ready of [false, true]) {
+    for (const reason of ['leave', 'detach', 'busy', 'destroy']) {
+      const h = makeHarness();
+      const btn = h.makeEl('button');
+      let confirms = 0;
+      const ctrl = h.api.attach(btn, { duration: 500, rejectText: 'warning', onConfirm: () => confirms++ });
+      h.fire(btn, 'pointerdown', { pointerId: 1 });
+      h.advance(ready ? 500 : 499);
+      if (reason === 'detach') btn.remove();
+      if (reason === 'busy') btn.disabled = true;
+      if (reason === 'destroy') ctrl.destroy();
+      h.fire(h.window, 'pointerup', { pointerId: 1, clientX: reason === 'leave' ? 300 : 20, clientY: 20 });
+      assert.equal(h.api.isHolding(), false);
+      assert.equal(confirms, 0);
+      assert.equal(h.document.body.children.length, 0);
+      assert.deepEqual(h.vibrations, []);
+    }
+  }
+});
 
 test('pointer hold requires full duration and release inside bounds, and suppresses trailing click', () => {
   const h = makeHarness();
@@ -184,6 +322,7 @@ test('pointer leaving bounds, pointercancel, Escape, and blur all cancel active 
   let confirms = 0, cancels = 0;
   h.api.attach(btn, {
     duration: 1500,
+    rejectText: 'warning',
     onConfirm: () => confirms++,
     onCancel: () => cancels++
   });
@@ -222,6 +361,8 @@ test('pointer leaving bounds, pointercancel, Escape, and blur all cancel active 
   h.document.hidden = true;
   h.fire(h.document, 'visibilitychange');
   assert.equal(cancels, 5);
+  assert.equal(h.document.body.children.length, 0);
+  assert.deepEqual(h.vibrations, []);
   assert.equal(confirms, 0);
 });
 
@@ -312,6 +453,66 @@ test('delegate routes safe .drstop to immediate click and unsafe .drstop to radi
   h.fire(h.window, 'pointerup', { pointerId: 7, clientX: 50, clientY: 20 });
   assert.deepEqual(confirmed, [safeBtn, unsafeBtn]);
   assert.equal(cancels, 0);
+});
+
+test('compact Stop follows the running target, cancels on suspension and scopes pending requests by target', async () => {
+  const h = makeHarness();
+  h.window.wsT = key => key;
+  vm.runInContext(readAssetSource('wsdashboard', 'dashboard-compact-composer.js'), h.ctx);
+  const stops = [];
+  const composer = h.window.WsCompactComposer.create(h.document, {
+    toolbar: { stop: true },
+    onStop: () => new Promise(resolve => stops.push(resolve)),
+  });
+  const btn = composer.stopBtn;
+  const start = () => h.fire(btn, 'keydown', { key: 'Enter' });
+  const release = () => {
+    h.fire(h.window, 'keyup', { key: 'Enter' });
+    h.fire(btn, 'click');
+  };
+  composer.setRunning(true);
+  start(); h.advance(499); release();
+  assert.equal(stops.length, 0);
+  assert.equal(btn.classList.contains('d-hold-rejected'), true);
+  assert.equal(h.document.body.firstChild.textContent, 'Hold 0.5s to interrupt');
+  assert.deepEqual(h.vibrations, [40]);
+  composer.setRunning(true, null);
+  assert.equal(btn.hidden, true);
+  assert.equal(composer.state.running, true);
+  assert.equal(h.document.body.children.length, 0);
+  composer.setRunning(true, 'A');
+  start(); h.advance(500);
+  composer.setRunning(true, 'B');
+  release();
+  assert.equal(stops.length, 0);
+  start(); h.advance(250);
+  composer.setRunning(true, 'B');
+  h.advance(250);
+  assert.equal(btn.getAttribute('data-hold-state'), 'ready');
+  assert.equal(stops.length, 0);
+  release();
+  assert.equal(btn.disabled, true);
+  start(); h.advance(500); release();
+  assert.equal(stops.length, 1);
+  composer.setRunning(true, 'A');
+  assert.equal(btn.disabled, false);
+  start(); h.advance(500); release();
+  assert.equal(stops.length, 2);
+  stops[0]();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(btn.disabled, true, 'B settling cannot unlock A');
+  stops[1]();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(btn.disabled, false);
+  start(); h.advance(500);
+  composer.setRunning(false, 'A');
+  release();
+  assert.equal(stops.length, 2);
+  composer.setRunning(true, 'A');
+  start();
+  composer.destroy();
+  assert.equal(h.timers.size, 0);
+  assert.equal(h.api.isHolding(), false);
 });
 
 test('rpSessMake uses hold-confirm for unsafe stop, archive hide, and close (no wsConfirm modal)', () => {

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import * as engine from "../../companion-clip-v2.ts";
+import type { holdConfirm } from "../hold-confirm.ts";
 import { mountStudioWorkspace } from "./workspace.ts";
 import type { StudioAsset } from "./asset.ts";
 import type { StudioBridge, StudioItem } from "./bridge.ts";
@@ -124,7 +125,7 @@ export async function asset(key = "hips", amount = 0): Promise<StudioAsset> {
   return { engine, document: engine.validateClipV2(raw).document, program: engine.compileClosure(closure), duration: 2, loop: [0, 2000] };
 }
 type History = StudioBridge["history"] & { undo(): unknown; redo(): unknown; getDebugState(): { undoCount: number }; cloneItemSlice(item: StudioItem): StudioItem };
-export async function fixture() {
+export async function fixture(WsHoldConfirm?: ReturnType<typeof holdConfirm>) {
   const nodes = new Map<string, Element>(), messages = new Map<string, (event: unknown) => void>();
   const allNodes = () => [...new Set([...nodes.values()].flatMap(root => [root, ...root.querySelectorAll("*")]))];
   const node = (id: string) => {
@@ -146,7 +147,7 @@ export async function fixture() {
     sessionStorage: { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => stored.set(key, value) },
     CSS: { escape: (value: string) => value.replace(/[^a-zA-Z0-9_-]/g, char => "\\" + char.codePointAt(0)!.toString(16) + " ") },
     clearTimeout: (id: number) => timers.delete(id),
-    window: { addEventListener: (name: string, fn: (event: unknown) => void) => messages.set(name, fn), setTimeout: (fn: () => void) => { timers.set(++timer, fn); return timer; } } });
+    window: { WsHoldConfirm, addEventListener: (name: string, fn: (event: unknown) => void) => messages.set(name, fn), setTimeout: (fn: () => void) => { timers.set(++timer, fn); return timer; } } });
   const first = await asset();
   const state: StudioBridge["state"] = { packInfo: { id: "one", renderer: "vrm" }, manifest: {}, rev: "r0", items: new Map(), selectedKey: "hips", selectedKfIdx: 0,
     playTime: .4, v2Total: 14.4, playing: false, saving: false, calibrationDirty: false, inspectorTab: "clip", boot: { stdRefs: [] } };

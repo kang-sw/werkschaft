@@ -98,11 +98,13 @@ func pirpcStandin(logPath string) {
 		switch req.Type {
 		case "get_state":
 			replyOK(req.ID, "get_state", map[string]any{
-				"sessionId":     sessionID,
-				"sessionFile":   "/tmp/pi-sess-001.jsonl",
-				"isStreaming":   streaming,
-				"isCompacting":  compacting,
-				"thinkingLevel": thinking,
+				"sessionId":             sessionID,
+				"wsManagedCompaction":   open.WSManagedCompaction,
+				"autoCompactionEnabled": !open.WSManagedCompaction,
+				"sessionFile":           "/tmp/pi-sess-001.jsonl",
+				"isStreaming":           streaming,
+				"isCompacting":          compacting,
+				"thinkingLevel":         thinking,
 				"model": map[string]any{
 					"provider":      provider,
 					"id":            modelID,
@@ -882,7 +884,7 @@ func TestPiRPCSharedRuntimeBinderAndLeadPermissionRestart(t *testing.T) {
 			}
 			switch req.Type {
 			case "get_state":
-				h.holders.out(id, `{"id":"`+req.ID+`","type":"response","command":"get_state","success":true,"data":{"sessionId":"pi-lead-1","isStreaming":false,"isCompacting":false}}`)
+				h.holders.out(id, `{"id":"`+req.ID+`","type":"response","command":"get_state","success":true,"data":{"sessionId":"pi-lead-1","wsManagedCompaction":true,"autoCompactionEnabled":false,"isStreaming":false,"isCompacting":false}}`)
 			case "get_available_models":
 				h.holders.out(id, `{"id":"`+req.ID+`","type":"response","command":"get_available_models","success":true,"data":{"models":[]}}`)
 			case "get_available_thinking_levels":
@@ -1374,6 +1376,7 @@ func TestPiRPCReattachLeadStateReplayDedupAndWorkerRecovery(t *testing.T) {
 
 			switch req.Type {
 			case "get_state":
+				managed := holders.managedCompaction(id)
 				streaming := false
 				sid := "pi-lead-reattach"
 				if isWorkerHolder {
@@ -1382,7 +1385,7 @@ func TestPiRPCReattachLeadStateReplayDedupAndWorkerRecovery(t *testing.T) {
 				}
 				h.holders.out(id, jsonLine(map[string]any{
 					"id": req.ID, "type": "response", "command": "get_state", "success": true,
-					"data": map[string]any{"sessionId": sid, "isStreaming": streaming, "isCompacting": false},
+					"data": map[string]any{"sessionId": sid, "isStreaming": streaming, "isCompacting": false, "wsManagedCompaction": managed, "autoCompactionEnabled": !managed},
 				}))
 			case "get_available_models":
 				h.holders.out(id, `{"id":"`+req.ID+`","type":"response","command":"get_available_models","success":true,"data":{"models":[]}}`)

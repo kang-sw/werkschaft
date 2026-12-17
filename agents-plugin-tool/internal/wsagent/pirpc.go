@@ -60,6 +60,8 @@ type PiRPCBackend struct {
 	// ResolveHome returns the active slot's resolved PI_CODING_AGENT_DIR for
 	// model/thinking-level cache lookups. Nil falls back to the D10 resolver.
 	ResolveHome func() string
+	// Tests can inject an isolated catalog. Command stand-ins stay offline by default.
+	catalog *openRouterCatalog
 }
 
 func (PiRPCBackend) ownsCompactAbort(diagnostic string, observed, replay bool) bool {
@@ -146,6 +148,10 @@ func (b PiRPCBackend) registration() (string, BackendRegistration) {
 		ManualHarness:     BackendPiRPC,
 		PlaybookCommands:  true,
 		ToolNameScheme:    ToolNameSchemeSanitize,
+		// Pi negotiates ws/native compaction ownership at open and shares
+		// the public OpenRouter catalogue for summary windows.
+		LaunchCompactionPolicy: true,
+		SharedSummaryCatalog:   true,
 		Lifecycle: LifecyclePolicy{
 			FileWriteTools:                true,
 			AsyncResumeErrors:             true,
@@ -316,6 +322,23 @@ func cachedPiRPCChoices(home string) ([]ModelChoice, []string, bool) {
 		return nil, nil, false
 	}
 	return slices.Clone(entry.models), slices.Clone(entry.efforts), true
+}
+
+// Only get_available_models populates this inventory. Injected entries live
+// in the session and never acquire bundled trust through a catalog lookup.
+func bundledPiRPCModel(home, id string) (ModelChoice, bool) {
+	key := normalizePiRPCHomeKey(home)
+	pirpcChoices.Lock()
+	defer pirpcChoices.Unlock()
+	entry, ok := pirpcChoices.byHome[key]
+	if ok && time.Since(entry.at) < choicesTTL {
+		for _, model := range entry.models {
+			if model.ID == id {
+				return model, true
+			}
+		}
+	}
+	return ModelChoice{}, false
 }
 
 // ClearPiRPCChoices clears cached Pi RPC model and thinking-level choices.

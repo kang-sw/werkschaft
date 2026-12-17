@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 type wbHTTPStatusErr struct {
@@ -105,9 +106,9 @@ func TestWhiteboardOnlyRouteAndSSEPropagation(t *testing.T) {
 	})
 	base := endpointURL(d.Endpoint(), "")
 	for _, rid := range []string{"leadwb", "childwb", "closedwb"} {
-		waitFor(t, "index to load "+rid, func() bool {
+		wstestutil.Wait(t, "index to load "+rid, func() (bool, string) {
 			_, ok := d.Index().Session(rid)
-			return d.Index().Loaded() && ok
+			return d.Index().Loaded() && ok, rid
 		})
 	}
 
@@ -138,7 +139,8 @@ func TestWhiteboardOnlyRouteAndSSEPropagation(t *testing.T) {
 	stream := openSSE(t, base+"/s/leadwb/events?frame=1")
 	waitConvlive := func(want string) {
 		t.Helper()
-		deadline := time.After(8 * time.Second)
+		ctx, cancel := wstestutil.WaitContext(t)
+		defer cancel()
 		for {
 			select {
 			case ev, ok := <-stream:
@@ -155,12 +157,23 @@ func TestWhiteboardOnlyRouteAndSSEPropagation(t *testing.T) {
 				if strings.Contains(string(r.HTML), want) {
 					return
 				}
-			case <-deadline:
+			case <-ctx.Done():
 				t.Fatalf("timed out waiting for convlive %q", want)
 			}
 		}
 	}
+	checkFrame := func(pressed, guidance string) {
+		t.Helper()
+		code, frame := get(t, base+"/s/leadwb?frame=1")
+		want := `id="wbonly" aria-pressed="` + pressed + `" title="` + guidance + `" aria-label="` + guidance + `"`
+		if code != http.StatusOK || !strings.Contains(frame, want) {
+			t.Fatalf("frame status %d, want toggle with %s", code, want)
+		}
+	}
+	const enable = "Hold 0.5s to turn on Whiteboard only"
+	const disable = "Hold 1.5s to turn off Whiteboard only"
 	waitConvlive(`data-wbonly="0" data-wbonly-rev="100"`)
+	checkFrame("false", enable)
 
 	// Toggle ON -> 200 + Cache-Control: no-store + monotonic rev + frame HTML + SSE wake.
 	code, hdr, raw := postJSON(t, route("leadwb"), base, `{"whiteboard_only":true}`)
@@ -172,9 +185,7 @@ func TestWhiteboardOnlyRouteAndSSEPropagation(t *testing.T) {
 		t.Fatalf("Cache-Control = %q, want no-store", got)
 	}
 	waitConvlive(`data-wbonly="1" data-wbonly-rev="101"`)
-	if _, frame := get(t, base+"/s/leadwb?frame=1"); !strings.Contains(frame, `id="wbonly" aria-pressed="true"`) {
-		t.Fatalf("frame after ON lacks aria-pressed=true")
-	}
+	checkFrame("true", disable)
 
 	// Toggle OFF -> 200 + monotonic rev + SSE wake + frame HTML.
 	code, _, raw = postJSON(t, route("leadwb"), base, `{"whiteboard_only":false}`)
@@ -183,9 +194,7 @@ func TestWhiteboardOnlyRouteAndSSEPropagation(t *testing.T) {
 		t.Fatalf("toggle OFF = %d %q (decoded=%+v)", code, raw, respOff)
 	}
 	waitConvlive(`data-wbonly="0" data-wbonly-rev="102"`)
-	if _, frame := get(t, base+"/s/leadwb?frame=1"); !strings.Contains(frame, `id="wbonly" aria-pressed="false"`) {
-		t.Fatalf("frame after OFF lacks aria-pressed=false")
-	}
+	checkFrame("false", enable)
 }
 
 type stubRecordOnlyAgentHost struct {

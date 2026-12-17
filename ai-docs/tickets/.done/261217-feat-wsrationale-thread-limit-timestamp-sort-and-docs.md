@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 553c1b30eadd30de
 sage-review-completeness-reviewed: 553c1b30eadd30de
+completed: 2026-12-17
 ---
 
 # Thread-Aware Limit, Same-Day Timestamp Ordering, and Schema Docs for ws/rationale.query
@@ -95,6 +96,14 @@ Verification boundary:
 - Confirm cache SchemaVersion remains 1 and no new migration is required.
 - Cover shared commit parsing and `git.followups`, embedded-pipe pointers in both legacy and new timestamp-bearing cursors (including undated forms), and both mixed-version directions without asserting equivalent continuation after changing reader versions.
 
+### Result (4ac9f7d8a605) - 2026-12-17
+
+Git and cached records now use author date descending, committer seconds descending and pointer ascending, with relevance score first when requested. Missing or invalid dates and ticket records use zero seconds. The timestamp stays private. Both readers use the existing schema v1 column (`wsrationalecache/manager.go:48`, `store.go:67,590,705`), so reopening after a downgrade needs no migration (T0).
+
+Time cursors carry seconds. Legacy date and pointer predicates still apply before ranking in either order. An old reader splits at the first pipe and treats the seconds as pointer text. Changing reader versions can skip or repeat same-day results (T1, `dates.go` at base `b41d48036ce2:55-91` and current `parseBefore` / `keeps`).
+
+Focused `go test -count=1 -v ./internal/wsrationale ./internal/wsrationalecache` with timestamp, cursor, parser, follow-up, bounded output and cache parity selectors passed 29 top-level tests with 0 skips and 0 warnings. The missing-date regression initially failed and passed after zeroing the timestamp. Formatting and diff checks passed. Full review covers the combined change before closure.
+
 ### Phase 2: Thread-aware limit, omitted reporting, and compact/read-budget behavior
 
 Implement the `(5695)` choice in the `assemblePage` / `pageLen` / `groupThreads` path, preserving `maxQuotesPerThread=3`, `CompactByteCeiling=4096`, `defaultLimit=12`, `maxLimit=100`, and the 4 KiB `unitBounder` unless the chosen option explicitly changes them. Report omitted threads per (5699), keeping per-thread quote-cap accounting in `total_records`, and ensure thread pages remain stable across `next_before` pagination. Apply the final omission contract to both `unitBounder.summary` and `jsonFloor`. Implement (5704) before counting threads, including bounded ticket-touch lookups in `ticket_touches.go`; retire its record-limit-derived at-most-100-hashes assumption. Replace the old record-budget `pageLen` rule with (5701): retain a contiguous active-sort record prefix containing at most `limit` distinct resolved canonical threads, stopping before the first additional thread; group that prefix for output. Threads may recur on later pages, while records outside each visited prefix must not be skipped or repeated. Count fully absent threads only per (5702); partial byte-trim prose must distinguish them from omitted threads.
@@ -104,6 +113,14 @@ Verification boundary:
 - Verify ordering and pagination interaction with Phase 1 timestamp/cursor behavior, including interleaved A1/B1/A2 records under both limit and byte cuts.
 - Add projected site/pickaxe cases where touched-ticket resolution changes primary ownership and where one thread spans more than 100 distinct hashes; assert bounded Git batches. Refresh the single-thread scan-cap fixture in `parity_test.go:316-365`, which currently assumes a record limit truncates cached and uncached results.
 
+### Result (b70b059e8b78) - 2026-12-17
+
+The page stops before the first extra canonical thread and the cursor follows the retained record order. Projected scans resolve surviving multi-stem commits before counting. A 151-hash fixture used two lookups (100 and 51) and verified error and cancellation propagation. A single-thread scan now compares all 20,010 cached records with the 20,000-record Git prefix. No cache schema or query changes were needed.
+
+Full omissions are counted separately for the thread limit and byte budget. The formatter uses first and last ranks to identify partial trims, including the different text and JSON fallback cases. Compact output keeps the three-quote cap and 4096-byte ceiling.
+
+`go test -count=1 -race -v ./internal/wsrationale` passed 97 top-level tests. Focused `TestRationaleQuery*`, `TestDoRationale*` and `TestCachedScanHasNoScanCap` passed 17 tests, including interleaved direct and inner pagination, compact framing and full-detail exact-fit and over-budget behavior. Zero skips and zero warnings. `go vet ./internal/wsrationale`, formatting and diff checks passed. Combined review and remaining integration checks follow in Phase 3.
+
 ### Phase 3: Tool schema/doc regeneration, wsflow prompt alignment, and full verification
 
 Implement the `(5698)` choice: update `agents-plugin-tool/internal/mcp/toolsot/05_git_worktree.d.ts` to document thread-aware limit semantics, same-day timestamp sort, and broad-path narrowing guidance; keep `limit`/`order` clear in ws/doc and wire description within the wire-diet budget; regenerate `agents-plugin-tool/internal/mcp/tools_generated.go` via `go generate ./internal/mcp`. Align `agents-plugin-wsflow/rsrc/ticket-fact-populator/ticket-fact-populator.md` and `agents-plugin-wsflow/rsrc/explore/explore.md` following the wsflow mirroring and shipped-surface rules. Per (5703), keep shipped query guidance valid on older record-limit daemons (modest limits, narrow paths, inspect continuation) and preserve `agents-plugin-wsflow/runtime.json` ranges; exact thread-count/timestamp semantics belong in the current daemon schema/docs.
@@ -112,3 +129,12 @@ Verification boundary:
 - Run `TestToolsGeneratedFreshness` (`internal/mcp/tool_catalog_test.go`) and targeted MCP rationale/budget tests; verify generated output is fresh and wire descriptions stay within budget, including the 1,450-byte schema ratchet in `tool_schema_size_test.go`.
 - Run package-level tests for `internal/wsrationale` and `internal/wsrationalecache` (including cursor/omission assertions in `format_test.go`, `rationale_test.go`, and `pathspec_test.go`), plus targeted `internal/mcp` tests; record any broader suites intentionally omitted.
 - Regenerate packaged wsflow assets/manifests and affected harness-wording explore goldens through the existing package pipeline; run the associated freshness and prompt-render contract tests.
+
+### Result (502f76f5c0f7) - 2026-12-17
+
+Regenerated the MCP catalog, tools golden and documentation baseline from the TypeScript schema. The wire descriptions now cover thread limits, ordering and path narrowing. The detail description remains in `ws/doc` to keep the wire definitions at 1,443 bytes for ws and 1,447 bytes for wsflow under the 1,450-byte cap. Only descriptions changed in the tool schema. The two prompts use modest limits and narrower paths and check for continuation without assuming a particular counting unit. The package generator refreshed the two manifest hashes and the Claude, Codex and Pi explore goldens. Runtime ranges and cache schema v1 are unchanged.
+
+- Full `go test -race -count=1` runs passed 97 tests in `internal/wsrationale` and 69 in `internal/wsrationalecache`. Targeted `go test -short -race -count=1` passed 51 tests across MCP, wsrsrc and wspackage, including generated freshness, both schema caps, documentation and golden parity, budgets, rendering and manifest checks. Both `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` passed. No Go skips or warnings.
+- Package generation, `--check`, `--inventory` and `git diff --check` passed. The wsflow Python suite ran 256 tests with 5 Windows or remote fixture skips, no failures and no warnings. Unfiltered MCP and repository-wide regression suites were outside the focused verification scope.
+- The lead's independent full review covered all three phases, 31 files and 13 commits in `b41d48036ce2ca79da4ce4dd28a8084649db1b6c..502f76f5c0f729493c461e0477643acbfb320c0a`. The four lenses in `66f42cbf-01-findings.md` returned clear with zero Critical and zero Important findings. The review confirmed T0 cache and MCP compatibility and the T1 same-day continuation limitation across reader versions. The lead waived duplicate worker review and approved closure.
+- The lead deferred Minor FIT-1 concerning explicit `limit: 12` in `explore.md:36` and `ticket-fact-populator.md:57`. Both prompts remain as reviewed.

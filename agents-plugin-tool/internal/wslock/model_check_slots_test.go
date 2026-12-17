@@ -91,9 +91,10 @@ import (
 //       in both safety and liveness checks. In the stable suffix a guard
 //       commits or withdraws within cooldown. Admitted expiry stays fair.
 //     - Dedicated recurring-normal tests allow normal contenders to re-acquire
-//       until a target exclusive or legacy contender enters critical, proving
-//       zero weakly-fair starvation cycles (and negative controls prove the
-//       SCC checker catches leapfrog starvation if aheadDemand += cap is omitted).
+//       until a target enters critical. User exclusives and legacy barriers
+//       must drain. A capable normal exclusive can yield indefinitely while
+//       every recurring normal enters repeatedly. Once arrivals stop, the
+//       same reachable states must all drain under the stable guard assumption.
 
 const (
 	smcMaxContenders     = 4
@@ -426,8 +427,9 @@ const (
 // A FIFO controller and a DRR controller with no owner both publish
 // anonymous records, but only the latter runs the new admission algorithm.
 type smcScheduler struct {
-	owner byte // zero means a private per-record bucket
-	drr   bool
+	owner        byte // zero means a private per-record bucket
+	drr          bool
+	yieldCapable bool // independent of DRR, which predates yield support
 }
 
 type smcConfig struct {
@@ -444,20 +446,24 @@ type smcConfig struct {
 	observe         func(smcState, smcAction, smcState) // coverage on every BFS edge
 	numFencers      int
 
-	includeForeignBoot bool
-	allowG4DoneUnlink  bool
-	nonAtomicGateScan  bool
-	allowStaleENOENT   bool
-	allowCrashes       bool
-	maxCrashes         int // 0 means unbounded crashes up to numContenders
-	arrivalSymmetry    bool
-	reacquireNormal    bool // Allow roleNormal contenders to re-enter pcInit until starvationTarget reaches critical.
-	trackEverCritical  bool
-	checkLiveness      bool // Verify 100% reverse-reachability to clean terminal states + 0 fair non-terminal SCCs.
-	checkTargetStarve  bool // Verify 0 weakly-fair SCCs where starvationTarget never enters critical.
-	starvationTarget   int
+	includeForeignBoot   bool
+	allowG4DoneUnlink    bool
+	nonAtomicGateScan    bool
+	allowStaleENOENT     bool
+	allowCrashes         bool
+	maxCrashes           int // 0 means unbounded crashes up to numContenders
+	arrivalSymmetry      bool
+	reacquireNormal      bool // Allow roleNormal contenders to re-enter pcInit until starvationTarget reaches critical.
+	stopArrivals         bool // Treat future arrivals as prefix-only for suffix liveness.
+	checkRecurringNormal bool // Check every normal enters infinitely often on any infinite run.
+	trackEverCritical    bool
+	checkLiveness        bool // Verify 100% reverse-reachability to clean terminal states + 0 fair non-terminal SCCs.
+	checkTargetStarve    bool // Verify 0 weakly-fair SCCs where starvationTarget never enters critical.
+	starvationTarget     int
 
 	// Negative-control fault injections (each must remain false in positive runs):
+	restoreNormalDrain         bool
+	yieldToTrapped             bool
 	priorityFromRole           bool
 	ignoreOwnerlessBoundary    bool
 	smallerOnlyCooldown        bool
@@ -842,6 +848,12 @@ func smcCheckStateInvariants(st smcState, cfg smcConfig) (kind, detail string) {
 
 	for i := 0; i < cfg.numContenders; i++ {
 		c := st.contenders[i]
+		if cfg.roles[i].isExclusive() {
+			g, phase := smcObservedGen(st.dir, i)
+			if c.flags&smcFlagGuard != 0 || phase == smcPhaseHeld && c.heldMask[smcHeldSlotIdx(g)] != smcFullCapMask(cfg.capacity) {
+				return "EXCLUSIVE_CLAIM", fmt.Sprintf("invalid exclusive claim (%s)", smcFormatState(st, cfg))
+			}
+		}
 		if !c.criticalDomainNonEmpty() {
 			continue
 		}

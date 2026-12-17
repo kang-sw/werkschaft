@@ -104,11 +104,19 @@ async function phase3Regressions(page, {capture, bridge, context, shots}) {
         })};
     });
     console.log('Phase3 pre-capture fixture',JSON.stringify(await captureDiagnostic()));
+    // A running-to-idle transition dismisses any warning as the header hides.
+    await childFrame.evaluate(() => parent.postMessage({wsCompanionCompact:'agent-state',
+      rid:location.pathname.split('/').pop(),status:'running',process:true,running:true,canControl:true},location.origin));
+    await page.locator('#studioAgentInterrupt').click();
+    await page.locator('.d-hold-reject-badge').waitFor();
     // The retained fixture has no real agent process. Supply its active idle
     // state through the same trusted iframe message boundary as layout().
     await childFrame.evaluate(() => parent.postMessage({wsCompanionCompact:'agent-state',
       rid:location.pathname.split('/').pop(),status:'idle',process:true,running:false,canControl:true},location.origin));
     await page.waitForFunction(()=>document.querySelector('#studioAgentStatus').dataset.state==='idle');
+    assert.equal(await page.locator('.d-hold-reject-badge').count(),0);
+    assert.equal(await page.locator('#studioAgentInterrupt').isVisible(),false);
+    assert.equal(posts.some(url=>url.endsWith('/interrupt')),false);
     // A parked child keeps its composer mounted while its process is stopped.
     // Capture must still stage directly through the existing attach-ref path.
     await childFrame.evaluate(() => parent.postMessage({wsCompanionCompact:'agent-state',

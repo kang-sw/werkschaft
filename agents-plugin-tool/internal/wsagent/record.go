@@ -345,6 +345,9 @@ type Record struct {
 	TurnStartSeq uint64          `json:"turn_start_seq,omitempty"`
 	Voided       uint64          `json:"voided,omitempty"`
 	Steered      []steeredReport `json:"steered_reports,omitempty"`
+	// UnansweredInputs and its referenced bodies are top-level members
+	// so older writers preserve both when rebuilding their steer queues.
+	UnansweredInputs *unansweredJournal `json:"unanswered_inputs,omitempty"`
 	// SteerMarks holds Send coverage by steer sequence. Keep this optional
 	// metadata top-level so an older Record writer preserves it as unknown.
 	SteerMarks     map[int]uint64 `json:"steer_marks,omitempty"`
@@ -388,6 +391,11 @@ func (rec *Record) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &members); err != nil {
 		return err
 	}
+	if decoded.UnansweredInputs != nil {
+		if err := decoded.UnansweredInputs.restoreBodies(members); err != nil {
+			return err
+		}
+	}
 	// Older ParentLead writers persisted the result before invoking the callback.
 	// Keep that body only until the outstanding report is migrated.
 	var legacyLast json.RawMessage
@@ -417,6 +425,13 @@ func (rec *Record) UnmarshalJSON(data []byte) error {
 			}
 		}
 	}
+	// The entire body namespace is reserved. An older writer can leave
+	// orphaned bodies even when the journal is gone. Drop them on rewrite.
+	for key := range members {
+		if strings.HasPrefix(key, unansweredBodyPrefix) {
+			delete(members, key)
+		}
+	}
 	if len(legacyLast) > 0 {
 		members["last_turn"] = legacyLast
 	}
@@ -433,8 +448,10 @@ func (rec Record) MarshalJSON() ([]byte, error) {
 	type plain Record
 	rec.BoardSidecarQueue = rec.boardSidecarQueue()
 	rec.validateBoardActive()
+	journal := rec.UnansweredInputs
+	rec.UnansweredInputs = nil
 	raw, err := json.Marshal(plain(rec))
-	if err != nil || len(rec.unknown) == 0 {
+	if err != nil || journal == nil && len(rec.unknown) == 0 {
 		return raw, err
 	}
 	var members map[string]json.RawMessage
@@ -447,6 +464,9 @@ func (rec Record) MarshalJSON() ([]byte, error) {
 		if _, known := members[key]; !known || key == "last_turn" {
 			members[key] = value
 		}
+	}
+	if journal != nil {
+		return journal.marshalRecord(members)
 	}
 	return json.Marshal(members)
 }

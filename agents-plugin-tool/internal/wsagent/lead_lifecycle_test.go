@@ -11,6 +11,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsholder"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // TestLeadAnsweredPromptStaysAnsweredAcrossADaemonRestart: the answer to a
@@ -177,6 +178,7 @@ func TestLeadShutdownFinishesTheLineItStandsIn(t *testing.T) {
 	id, holder := h.runLead("one")
 	h.holders.out(holder, stateLine(HarnessRunning), initLine("sess-1", "auto"))
 	h.sync(id, holder)
+	deadline := wstestutil.WaitDeadline(t)
 	c := h.runner.conv(id)
 	c.do(func() {
 		// The reply line is a turn start and the reply: take the first
@@ -192,6 +194,7 @@ func TestLeadShutdownFinishesTheLineItStandsIn(t *testing.T) {
 		if c.lineOpen == 0 {
 			t.Errorf("the loop should stand inside the reply's line")
 		}
+		c.finishLineTimeout = time.Until(deadline)
 		c.letGo()
 		// The loop returns after letGo; it reads the stream no more.
 		c.events = nil

@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 6e2f9e3b74a1b937
 sage-review-completeness-reviewed: 6e2f9e3b74a1b937
+completed: 2026-12-17
 ---
 
 # 0.5s Hold Guard and Short-Tap Feedback for Interrupt Buttons and Whiteboard-Only Activation
@@ -112,3 +113,64 @@ Approval provenance: `git log -1 --format=%B 855b3b6773` records settled `(5377)
   - Test per-state duration callback evaluation and matching progress timing in `testdata/hold-confirm.test.cjs`, alongside numeric/default legacy callers. No-helper composer click/keyboard activation in either state must send zero requests and mutate neither pressed state nor storage. Test initial and dynamic localized tooltip/aria copy and reduced-motion badge cleanup/visibility.
   - Keep instant New Session expectations in `testdata/lead-popover.test.cjs` and `testdata/new-session-modal.browser.cjs`; update composer single-click ON assumptions in affected fixtures instead of weakening production guards. Run all-locale key/placeholder parity tests. Compare result captures for composer ON reject feedback, existing OFF progress and standalone Studio feedback against (5497)'s matrix and visibility/cleanup assertions.
   - Existing 1500 ms stop controls and default `holdButton` consumers continue working unchanged.
+
+### Result (1b74789922) - 2026-12-17
+
+All five interrupt buttons and composer Whiteboard-only activation now use
+`WsHoldConfirm`. At 500 ms the gesture becomes ready. A valid pointer or
+matching Enter/Space release dispatches once. Early release shows localized
+guidance above the button for 1600 ms, shakes it horizontally up to 7 px for
+360 ms unless reduced motion is requested, and requests a 40 ms vibration
+when supported. All 11 locales and the standalone Studio bundle include the
+guidance. On narrow screens compact Stop previously sat 6 px from the top,
+so the running dialog now reserves 44 px for the warning.
+
+Whiteboard-only snapshots the mode at press time and invalidates the gesture
+on intervening changes, including a flip back. Both directions fail closed
+without the helper. OFF retains its silent 1500 ms hold, destructive stops
+retain their existing timing, and New Session remains instant. Existing
+routes and frame messages are unchanged (T0).
+
+**Verification**
+
+- Frontend install, build, 88-bundle check, package asset generation and
+  check, embedded assets, dashboard assembly, board parity and CSS budget
+  passed. `npm run --prefix frontend verify` passed with 6,836 passes and
+  three gated Chromium cases that passed separately. All three wait and
+  Windows static guards, locale key and placeholder parity, and
+  `TestWhiteboardOnlyRouteAndSSEPropagation` passed. Zero warnings.
+- Chromium passed Command Modal including visual checks, Overview,
+  Messenger, conversation polish, Reply Split, New Session and composer
+  outcome checks. Studio passed the new delegated and fallback holds,
+  pending protection and idle cleanup before the baseline failure below.
+- Compared 52 captures in `/tmp/ws-hold-nerd-kooky-smile` against (5497).
+  All six warnings appeared above their controls and passed clipping and
+  hit tests in light and dark themes with normal and reduced motion at
+  1440×900 and 390×844. Korean standalone Studio used its existing 1120×840
+  narrow layout because chat collapses below 1100 px. Four additional
+  captures showed the 1500 ms OFF progress bar across themes and widths.
+  No raster files were committed.
+
+**Review and follow-ups**
+
+The lead's independent full review (`456f9194-01-findings.md`) cleared all
+60 files in six commits from `d6d51ce5c9125fb4ed10f56ea6f297cbe1fd936c`
+through `1b74789922abbfb5b6d1bf2f7d8594e759fd1195` with zero Critical and
+zero Important findings. The lead verified 73/73 Node tests, static guards,
+locale parity, Whiteboard-only route and SSE propagation, and Reply Split.
+The overlap check against `origin/develop` at `b5577b7c98` found no semantic
+interaction across 14 overlapping files. The lead waived duplicate worker
+review and deferred two Minor items.
+
+- HOLD-01 covers scroll repositioning in browsers without CSS anchor
+  positioning (`agents-plugin-tool/internal/wsdashboard/assets/hold-confirm.js:84-110`).
+- HOLD-02 covers initializing default waits before frame setup
+  (`agents-plugin-tool/internal/wsdashboard/testdata/hold-gestures.cjs:213-238`).
+
+The lead tracked two unrelated baseline failures separately (#68 and #70).
+The idle badge in `agent-popover.browser.cjs:427` expects the muted token
+while `dashboard-composer.css:313` uses 62% foreground. Studio's
+`companion-rig-studio-4pane.browser.cjs:366,427` timed out waiting for an
+inactive animation loop before `other.unknown`, alongside an HTTP 400 on
+`legacy_wave`. The unmodified base reproduced the same timeout and response
+at lines 355 and 416. Both failing assertions remain unchanged.

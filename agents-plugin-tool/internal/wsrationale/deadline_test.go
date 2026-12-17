@@ -298,9 +298,9 @@ func (c *phaseDeadlineContext) Err() error {
 	frame, _ := runtime.CallersFrames(pcs[:]).Next()
 	if frame.Function == c.phase {
 		c.checks++
-		// Entry, i=0, i=stride, i=2*stride, then i=3*stride. With four
-		// strides of input, five checks expire strictly inside the loop
-		// and exceed entry + i=0 + the two post-loop checks in assemblePage.
+		// Five checks reach i=3*stride with an entry check or i=4*stride
+		// without one (pageLen). Both are inside the input and exceed
+		// entry + i=0 + the two post-loop checks in assemblePage.
 		if c.checks == 5 {
 			c.expired = true
 			return context.DeadlineExceeded
@@ -316,14 +316,14 @@ func TestPostLoadQueryPeriodicDeadline(t *testing.T) {
 	scanTimeout = 0
 	t.Cleanup(func() { scanTimeout = previous })
 
-	commits := make([]Commit, 4*ctxCheckStride+1)
+	commits := make([]Commit, 5*ctxCheckStride)
 	for i := range commits {
 		commits[i] = Commit{
 			Hash: fmt.Sprintf("%040x", i+1), Date: "2026-01-01",
 			Subject: "signal", Body: "## AI Context\n- signal choice\n",
 		}
 	}
-	for _, phase := range []string{"buildRecords", "assemblePage"} {
+	for _, phase := range []string{"buildRecords", "assemblePage", "pageLen"} {
 		t.Run(phase, func(t *testing.T) {
 			root := t.TempDir()
 			source := &fakeCommitSource{set: CommitSet{Commits: commits}}

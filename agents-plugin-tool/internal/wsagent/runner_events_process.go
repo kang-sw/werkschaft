@@ -119,18 +119,29 @@ func (c *conv) processGone() {
 		c.launchedNativeAuto, c.reattachedNativeAuto = false, false
 	})
 	c.clearWorkerRejoin()
-	dropQueued := c.dropFailedRejoinLeadQueuedCompaction(false)
+	resumeCut := c.canRecoverFrozenCut()
+	dropQueued := !resumeCut && c.dropFailedRejoinLeadQueuedCompaction(false)
 	c.update(func(rec *Record) {
 		rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0
 		if !rec.Lead {
 			rec.HandedOffAt = ""
+		}
+		if resumeCut {
+			rec.retireMissingCutHolder()
 		} else if dropQueued {
-			rec.PendingCompaction = nil
+			rec.cancelPendingCompaction()
 		}
 	})
 	c.writeRegistration()
 	c.replaying, c.replayAsked = false, false
-	c.interrupted()
+	if resumeCut {
+		c.setStatus(func() { c.turn = false })
+		c.stopCompactWatchdog()
+		c.compacting, c.compactCommand, c.compactResume = false, false, false
+		c.restorePendingCompaction(c.rec.PendingCompaction)
+	} else {
+		c.interrupted()
+	}
 	c.processEnded()
 	if !c.crossHarnessRejoin {
 		c.kick()
@@ -143,7 +154,7 @@ func (c *conv) processGone() {
 // that perform their own record update pass persistClear=false and clear
 // rec.PendingCompaction in the same write to avoid extra I/O.
 func (c *conv) dropFailedRejoinLeadQueuedCompaction(persistClear bool) bool {
-	if c.closed || c.quitting || !c.rec.Lead || c.r == nil || c.r.durableProcess(c.rec.Backend) {
+	if c.closed || c.quitting || !c.rec.Lead || c.r == nil || c.r.durableProcess(c.rec.Backend) || c.quitKeepsRetiredHandoff() {
 		return false
 	}
 	pc := c.rec.PendingCompaction
@@ -155,7 +166,7 @@ func (c *conv) dropFailedRejoinLeadQueuedCompaction(persistClear bool) bool {
 		c.compactOrigin = ""
 	}
 	if persistClear {
-		c.update(func(rec *Record) { rec.PendingCompaction = nil })
+		c.update((*Record).cancelPendingCompaction)
 	}
 	c.publishCompaction(false)
 	if c.compactNote == "" {
@@ -191,6 +202,9 @@ func (c *conv) processEnded() {
 	internal := c.compactInternalTurn
 	c.compactInternalTurn = false
 	c.clearAgyInternalPrompt()
+	if !c.quitting {
+		c.settleNativeUnanswered(false)
+	}
 	if c.turn {
 		var reason string
 		c.setStatus(func() {
@@ -267,7 +281,10 @@ func (c *conv) clearAgyInternalPrompt() bool {
 	if !c.r.internalPrompt(c.record()) {
 		return false
 	}
-	c.update(func(rec *Record) { rec.TurnStartedAt = 0 })
+	c.update(func(rec *Record) {
+		rec.TurnStartedAt = 0
+		rec.checkpointUnanswered()
+	})
 	return true
 }
 
@@ -328,6 +345,7 @@ func (c *conv) interruptRetiredSummary() {
 			cp := clonePendingCompaction(rec.PendingCompaction)
 			cp.Resume, cp.ResumeInternal = false, false
 			rec.PendingCompaction = cp
+			rec.rebindUnanswered()
 		})
 	}
 	if interruptCut {
@@ -583,7 +601,11 @@ func (c *conv) sleepAtShutdown(hp holderProcess) bool {
 // wrote and the next daemon's replay writes none of them again. The line's
 // events are already on their way; a stream that stalls is not waited for.
 func (c *conv) finishLine() {
-	wait := time.After(time.Second)
+	timeout := c.finishLineTimeout
+	if timeout <= 0 {
+		timeout = time.Second
+	}
+	wait := time.After(timeout)
 	for c.lineOpen != 0 && c.events != nil && c.pendingSettlement == nil {
 		select {
 		case ev, ok := <-c.events:

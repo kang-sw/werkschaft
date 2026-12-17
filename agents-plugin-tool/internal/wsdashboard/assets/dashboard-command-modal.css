@@ -613,3 +613,9 @@ button.cq-hpick-sel:focus-visible { outline: 1.5px solid var(--wb-primary); outl
     justify-content: space-between;
   }
 }
+
+/* The running Stop pill straddles the composer's top edge. Leave room for
+   its hold warning above the pill even when the dialog fills the screen. */
+@media (max-width: 680px), (max-height: 540px) {
+  .cq-back:has(.cc-stop:not([hidden])) { padding-top: 44px; }
+}

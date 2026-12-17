@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"sync"
@@ -174,13 +175,40 @@ func TestWhiteboardExecuteInterrupted(t *testing.T) {
 				return
 			}
 			mcpResearchText(t, w.update("plan", executeCommands), false)
+			var failedMu sync.Mutex
+			var failed []string
+			stop := f.host.Runner.Watch(func(st wsagent.State) {
+				if st.ID != w.id || st.Transition == nil || st.Transition.Kind != "failed" {
+					return
+				}
+				failedMu.Lock()
+				failed = append(failed, st.Error)
+				failedMu.Unlock()
+			})
+			t.Cleanup(stop)
 			w.interrupt()
 			var got boardExecuteResult
 			if mode == "inline" {
 				got = executeResult(t, call.await(t), false)
+			}
+			wstestutil.Wait(t, "interrupted executor record settled while resident", func() (bool, string) {
+				rec, ok := f.owner.RecordByReplyID(w.id)
+				if !ok || rec.LastTurn == nil {
+					return false, fmt.Sprintf("exists=%v turn_open=%v last_turn_present=%v", ok, rec.TurnOpen, rec.LastTurn != nil)
+				}
+				return !rec.TurnOpen && rec.LastTurn.Result.Status == wsagent.TurnInterrupted && rec.ClosedAt == "",
+					fmt.Sprintf("turn_open=%v status=%s closed=%q", rec.TurnOpen, rec.LastTurn.Result.Status, rec.ClosedAt)
+			})
+			if mode == "inline" {
 				f.checkDelivery(t, w, 0)
 			} else {
 				got = f.mailed(t, w)
+			}
+			failedMu.Lock()
+			failedCopy := append([]string(nil), failed...)
+			failedMu.Unlock()
+			if len(failedCopy) != 1 || failedCopy[0] != "turn aborted" {
+				t.Fatalf("failed lifecycle emissions = %q, want one with turn aborted", failedCopy)
 			}
 			item := got.Results["plan"]
 			if got.Status != "partial" || item.Status != "partial" || got.Error != "executor turn interrupted" || item.Error != got.Error ||

@@ -173,6 +173,8 @@ type StartSpec struct {
 	// outstanding daemon-sent prompt. Nil means there is no such prompt.
 	reattachedPromptAfter *uint64
 	reattachedPiCut       piReattachedCut
+	// wsManagedCompaction selects the session-local Pi override before first input.
+	wsManagedCompaction bool
 
 	// audit is the session's audit capture tap (Options.AuditSink); nil
 	// captures nothing.
@@ -348,10 +350,13 @@ type processControls struct {
 	mcp      mcpController
 	steer    steerer
 	reports  reportSteerer
-	commands commandRunner
-	turns    turnProber
-	recovery workerRecoverer
-	reset    conversationResetter
+	// queuedSteers survives a turn abort. Leads can also have a queue
+	// even when the steer call itself confirms submission.
+	queuedSteers reportSteerer
+	commands     commandRunner
+	turns        turnProber
+	recovery     workerRecoverer
+	reset        conversationResetter
 	// replacesTurn marks a steer that ends the running turn and starts
 	// another (agy's replacement prompt) rather than joining it: a tool
 	// call in flight loses its turn to it.
@@ -403,6 +408,7 @@ func controlsFor(proc Process) processControls {
 	c.mcp, _ = proc.(mcpController)
 	c.steer, _ = proc.(steerer)
 	c.reports, _ = proc.(reportSteerer)
+	c.queuedSteers = c.reports
 	c.commands, _ = proc.(commandRunner)
 	c.turns, _ = proc.(turnProber)
 	c.recovery, _ = proc.(workerRecoverer)
@@ -502,7 +508,10 @@ type steerIdentity interface {
 // Event is one item of a process's output. Metadata such as Seq, Replay,
 // ToolBoundary, and FinalUsage accompanies the event it describes.
 type Event struct {
-	PermissionDenial *wslive.PermissionDenial
+	// piSelectionChanged invalidates the live session projection only.
+	piSelectionChanged bool
+	piPolicyReply      *pirpcEnvelope
+	PermissionDenial   *wslive.PermissionDenial
 	// ToolBoundary accompanies the final result of a tool batch. Forced
 	// batch closures at turn end are displayed but carry no boundary.
 	ToolBoundary bool
@@ -678,10 +687,12 @@ type Event struct {
 	// steer command (a child's report, children.go), in the order they
 	// were written; UserTaken is the text of a user message its run took
 	// (a prompt, or a steered message it worked in).
-	SteerAnswer       *SteerAnswer
-	UserTaken         string
-	userTakenID       steerIdentity // nil keeps exact UserTaken text matching
-	durableSteerID    string
+	SteerAnswer    *SteerAnswer
+	UserTaken      string
+	userTakenID    steerIdentity // nil keeps exact UserTaken text matching
+	durableSteerID string
+	// answeredSteers identifies durable receipts included in this model request.
+	answeredSteers    []string
 	compactSteerReply *compactSteerReply
 }
 

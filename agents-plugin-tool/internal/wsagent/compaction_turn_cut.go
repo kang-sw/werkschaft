@@ -154,6 +154,7 @@ func (c *conv) cutAtToolBoundary(ev Event) bool {
 		return true
 	}
 	c.compactCut.issued = req
+	c.recordLeadCut(req)
 	fmt.Fprintf(c.r.opts.Log, "agent %s: compaction turn cut issued at completed tool batch\n", c.rec.ReplyID)
 	return true
 }
@@ -201,21 +202,28 @@ func (c *conv) recordDurableCutCheckpoint() {
 	}
 	pc := pendingCompactionFromState(c.compactNote, true, false, c.compactOrigin)
 	pc.Stage = compactStageCompleted
-	if err := c.update(func(rec *Record) { rec.PendingCompaction = pc }); err != nil {
+	if err := c.update(func(rec *Record) {
+		rec.PendingCompaction = pc
+		rec.rebindUnanswered()
+	}); err != nil {
 		c.durableTurnError("save compacted context handoff", err)
 	}
 }
 
-func (c *conv) retryDurableCutContinuation() bool {
-	if !c.compactCutResume {
+func (c *conv) retryCutContinuation() bool {
+	if !c.compactCutResume && !c.frozenCut() {
 		return false
 	}
 	c.compactResume = true
+	c.retryCut()
+	return true
+}
+
+func (c *conv) retryCut() {
 	if !c.compactCutRetried && !c.closed && !c.quitting {
 		c.compactCutRetried = true
 		c.signalInbox()
 	}
-	return true
 }
 
 // leverHoldCap bounds how long queued input waits, after a turn that

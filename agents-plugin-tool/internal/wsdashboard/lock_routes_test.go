@@ -525,6 +525,12 @@ func TestLockRoutesFallbackFenceAndQueuedCancel(t *testing.T) {
 	svc.cancelErr = wslock.ErrNotQueued
 	assertLockCode(t, lockRequest(d, http.MethodPost, "/api/locks/cancel", lockActionJSON(id, ""), "127.0.0.1:12", "http://127.0.0.1"), 409, "not_queued")
 
+	// The holder still holds the lane and the waiter is still queued: assert
+	// the missing LockCanceler path deterministically before fencing frees it.
+	d.SetLockService(svc.routeLockService)
+	assertLockCode(t, lockRequest(d, http.MethodPost, "/api/locks/cancel", lockActionJSON(id, ""), "127.0.0.1:12", "http://127.0.0.1"), 503, "unavailable")
+	d.SetLockService(svc)
+
 	stateForFence, err := p.State()
 	if err != nil {
 		t.Fatal(err)
@@ -544,7 +550,5 @@ func TestLockRoutesFallbackFenceAndQueuedCancel(t *testing.T) {
 	if _, err := os.Stat(requestedDir); !os.IsNotExist(err) {
 		t.Fatalf("requested lane directory exists: %v", err)
 	}
-	d.SetLockService(svc.routeLockService)
-	assertLockCode(t, lockRequest(d, http.MethodPost, "/api/locks/cancel", lockActionJSON(id, ""), "127.0.0.1:12", "http://127.0.0.1"), 503, "unavailable")
 	assertLockCode(t, lockRequest(d, http.MethodPost, "/api/locks/cancel", lockActionJSON(uuid.NewString(), ""), "127.0.0.1:12", "http://127.0.0.1"), 404, "not_found")
 }

@@ -278,6 +278,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-motion.css",
 	"dashboard-conversation.css",
 	"dashboard-composer.css",
+	"dashboard-hold-confirm.css",
 	"dashboard-router.css",
 	"dashboard-hud-card.css",
 	"dashboard-agpanel.css",

@@ -556,6 +556,8 @@ type conv struct {
 	// lineOpen is the holder record sequence of a line some of whose events
 	// are applied and whose LineEnd is not; 0 between lines.
 	lineOpen uint64
+	// Tests can extend the drain on this loop without affecting parallel runners.
+	finishLineTimeout time.Duration
 	// harnessState is the state the harness last reported; actionTimer runs
 	// while it waits on the user with no prompt to show (checkAction).
 	harnessState string
@@ -572,6 +574,8 @@ type conv struct {
 	compactCut        compactTurnCut
 	compactCutResume  bool
 	compactCutRetried bool
+	// Do not retire a holder until its cut checkpoint has reached disk.
+	unansweredSavePending bool
 	// The process's MCP recovery (runner_recovery.go). mcpSeen are the
 	// servers it reported connected; mcpBroken (above) are those that broke
 	// and did not come back in-stream, and a restart is due at the next
@@ -636,6 +640,10 @@ type conv struct {
 	durableRetried      string
 	inboxClaimsAcked    bool
 	checkedOrphanClaims bool
+	// The loop retries these moves only after the associated record flush.
+	pendingSteerClaims []string
+	recheckSteerClaims bool
+	pendingSteerLive   []wslive.Event
 	// steerLive holds deferred ring events for confirmed steers (keyed by
 	// steeredReport.Seq) until the harness confirms acceptance, avoiding
 	// premature or duplicate chat bubbles when a steer is rejected and requeued.
@@ -904,7 +912,7 @@ func (c *conv) loop() {
 		}
 	} else if c.rec.HolderID == "" {
 		if c.rec.Parent != nil {
-			if c.canResumeRetiredPiCut() {
+			if c.canResumeRetiredPiCut() || c.canRecoverFrozenCut() {
 				// The summarizer retired the holder intentionally. Its
 				// replacement takes over the original open task.
 				c.compactCutResume = true
@@ -939,6 +947,7 @@ func (c *conv) loop() {
 		}
 		c.syncLoopBusy()
 		c.syncModelWaitFallback()
+		policyWake, policyTimer := c.piPolicySignals()
 		var idleC, actionC, leverC, compactC, modelWaitC, modelWaitDrainC, modelWaitCancelC, modelWaitBackoffC, quotaC, spawnC, bgGraceC, streamC <-chan time.Time
 		idleNudgeC := c.idleNudge.timerC
 		mailDebounceC := c.mailDebounce.timerC
@@ -979,6 +988,10 @@ func (c *conv) loop() {
 			inboxC, events = nil, nil
 		}
 		select {
+		case <-policyWake:
+			// Recheck the generation before the next select.
+		case <-policyTimer:
+			c.piPolicyTimedOut()
 		case admit := <-c.boardAdmission:
 			admit()
 		case <-boardDone:
@@ -1110,6 +1123,14 @@ func (c *conv) heartbeat() {
 		}
 	}
 	c.persistSeq()
+	if c.unansweredSavePending || len(c.pendingSteerClaims) != 0 || len(c.pendingSteerLive) != 0 {
+		c.flushRecord()
+		c.retrySteerClaims()
+		if c.unansweredSavePending && c.unansweredSaved() {
+			c.unansweredSavePending = false
+			c.signalInbox()
+		}
+	}
 	if c.replaying {
 		// A holder that attached late (a rescan) is found here.
 		c.checkReattach()

@@ -7,7 +7,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -146,7 +145,7 @@ func (c *conv) restorePendingCompaction(pc *PendingCompaction) {
 		}
 		return
 	}
-	if !c.rec.Lead && pc.Stage == compactStageRunning {
+	if c.tracksNativeHandoff() && pc.Stage == compactStageRunning {
 		c.compactResume = pc.Resume
 		c.compactResumeInternal = pc.Resume && pc.ResumeInternal
 		if pc.Origin != "" {
@@ -173,6 +172,9 @@ func (c *conv) restorePendingCompaction(pc *PendingCompaction) {
 		}
 	} else {
 		c.compactNote = pc.Note
+		if c.frozenCut() && c.compactNote == "" {
+			c.queueRestore(RestoreCompaction)
+		}
 	}
 	// Persistence trims the combined note; reconstruct only an exclusion span
 	// actually retained in this compaction handoff. This is a cold restore read.
@@ -201,7 +203,7 @@ func (c *conv) clearPendingCompactionResume() {
 			return
 		}
 	} else if !c.rec.Lead && pc.Stage != compactStageCompleted {
-		c.update(func(rec *Record) { rec.PendingCompaction = nil })
+		c.update((*Record).cancelPendingCompaction)
 		return
 	}
 	if !pc.Resume && !pc.ResumeInternal {
@@ -214,6 +216,7 @@ func (c *conv) clearPendingCompactionResume() {
 		cp := clonePendingCompaction(rec.PendingCompaction)
 		cp.Resume, cp.ResumeInternal = false, false
 		rec.PendingCompaction = cp
+		rec.rebindUnanswered()
 	})
 }
 
@@ -225,8 +228,8 @@ func (c *conv) clearQueuedPendingCompaction() bool {
 	if pc == nil || pc.Stage != compactStageQueued || c.r.durableProcess(c.rec.Backend) {
 		return false
 	}
-	if c.compactPending == nil {
-		c.update(func(rec *Record) { rec.PendingCompaction = nil })
+	if c.compactPending == nil && !c.quitKeepsRetiredHandoff() {
+		c.update((*Record).cancelPendingCompaction)
 	}
 	return true
 }
@@ -235,10 +238,10 @@ func (c *conv) clearQueuedPendingCompaction() bool {
 // failure: non-durable Stage==compactStageQueued records once c.compactPending
 // is nil, and nonqueued/durable worker records, keeping quit-kept retired handoffs.
 func (c *conv) clearDroppedPendingCompaction() {
-	if c.rec.PendingCompaction == nil || c.clearQueuedPendingCompaction() || c.rec.Lead || c.quitKeepsRetiredHandoff() {
+	if c.rec.PendingCompaction == nil || c.quitKeepsRetiredHandoff() || c.clearQueuedPendingCompaction() || !c.tracksNativeHandoff() {
 		return
 	}
-	c.update(func(rec *Record) { rec.PendingCompaction = nil })
+	c.update((*Record).cancelPendingCompaction)
 }
 
 func (c *conv) persistWorkerPendingCompaction(stage string, afterSeq uint64) {
@@ -266,6 +269,7 @@ func (c *conv) persistWorkerPendingCompaction(stage string, afterSeq uint64) {
 			AfterSeq:          afterSeq,
 			Hint:              hint,
 		}
+		rec.rebindUnanswered()
 	})
 }
 
@@ -513,6 +517,10 @@ func (r *Runner) compactSession(callerKey, target string, resume *bool, lead *ws
 				out = CompactResult{"error", ErrConversationBusy.Error()}
 				return
 			}
+			if !dest.syncPiCompactionPolicy() {
+				out = CompactResult{"error", "Pi compaction policy is changing. Retry when the session is idle."}
+				return
+			}
 			wsWorker := dest.wsManagedWorkerCompaction()
 			if why := dest.compactUnsupported(); why != "" && !wsWorker {
 				out = CompactResult{"unsupported", why}
@@ -526,7 +534,7 @@ func (r *Runner) compactSession(callerKey, target string, resume *bool, lead *ws
 			}
 			// An active compaction answers before the holder check: a retire-first
 			// rotation has no holder while its summarizer runs.
-			if dest.compactPending != nil || dest.compacting || dest.compactCommand {
+			if dest.compactPending != nil || dest.compacting || dest.compactCommand || dest.frozenCut() {
 				out = CompactResult{"queued", "compaction already pending" + dest.coalesceCompactHint(hint) + dest.compactQueuedGuidance(dest == own)}
 				return
 			}
@@ -662,6 +670,7 @@ func (c *conv) retireBeforeSummary(hint string) error {
 	resume, internal, origin := c.compactResume, c.compactResume && c.compactResumeInternal, c.compactOrigin
 	c.update(func(rec *Record) {
 		rec.PendingCompaction = &PendingCompaction{Resume: resume, ResumeInternal: internal, Origin: origin, Stage: compactStageRetired, Hint: hint}
+		rec.rebindUnanswered()
 	})
 	return nil
 }
@@ -673,7 +682,7 @@ func (c *conv) clearRetiredSummaryHandoff() {
 		return
 	}
 	if pc := c.rec.PendingCompaction; pc != nil && pc.Stage == compactStageRetired {
-		c.update(func(rec *Record) { rec.PendingCompaction = nil })
+		c.update((*Record).cancelPendingCompaction)
 	}
 }
 
@@ -724,6 +733,7 @@ var compactionConfigGen atomic.Uint64
 // compaction thresholds on their next threshold check.
 func NotifyCompactionConfigChanged() {
 	compactionConfigGen.Add(1)
+	wakePiCompactionLoops()
 }
 
 // loadCompaction runs at process start, loading thresholds and resetting
@@ -788,6 +798,13 @@ func (r *Runner) WorkerCompactionMode(conversation string) string {
 }
 
 func (c *conv) workerCompactionMode(rec Record) string {
+	if mode := c.piCompactionMode(rec); mode != "" {
+		return mode
+	}
+	return c.configuredWorkerCompactionMode(rec)
+}
+
+func (c *conv) configuredWorkerCompactionMode(rec Record) string {
 	c.compactModeMu.Lock()
 	defer c.compactModeMu.Unlock()
 	gen := compactionConfigGen.Load()
@@ -829,6 +846,13 @@ func (r *Runner) LeadCompactionMode(conversation string) string {
 }
 
 func (c *conv) leadCompactionMode(rec Record) string {
+	if mode := c.piCompactionMode(rec); mode != "" {
+		return mode
+	}
+	return c.configuredLeadCompactionMode(rec)
+}
+
+func (c *conv) configuredLeadCompactionMode(rec Record) string {
 	c.compactModeMu.Lock()
 	defer c.compactModeMu.Unlock()
 	gen := compactionConfigGen.Load()
@@ -1181,7 +1205,7 @@ func (c *conv) recordInferredCompaction(trigger, inferredBy string, preTokens, p
 // compactIdle precedes inbox reads. Crossing and request-only flags stay in
 // memory; queued/retired/completed handoffs mirror PendingCompaction until dispatched or dropped.
 func (c *conv) compactIdle() bool {
-	if c.pendingSettlement != nil {
+	if c.pendingSettlement != nil || c.unansweredSavePending || !c.syncPiCompactionPolicy() {
 		return true
 	}
 	// Ordinary kick probes do not change pending work. Retain refreshes on
@@ -1199,6 +1223,9 @@ func (c *conv) compactIdle() bool {
 		}
 	}()
 	if c.summaryPending != nil || c.compacting || c.compactCommand {
+		return true
+	}
+	if c.frozenCut() && !c.retireCutQueue() {
 		return true
 	}
 	if (strings.HasPrefix(c.compactNote, restartRestoreMarker) || strings.HasPrefix(c.compactNote, compactionRestoreMarker)) && !c.r.startupReady() {
@@ -1426,7 +1453,7 @@ func (c *conv) compactIdle() bool {
 			c.setStatus(func() { c.lastErr = "compaction: " + err.Error() })
 			return false
 		}
-		if !c.rec.Lead && !c.r.durableProcess(c.rec.Backend) && c.compactResume {
+		if c.tracksNativeHandoff() && !c.r.durableProcess(c.rec.Backend) && c.compactResume {
 			if c.compacting || c.compactCommand {
 				// Dispatch can run inside the cut's TurnEnd, before LineEnd
 				// advances seq. That line cannot answer the new command.
@@ -1434,7 +1461,7 @@ func (c *conv) compactIdle() bool {
 			} else {
 				c.persistWorkerPendingCompaction(compactStageCompleted, 0)
 			}
-		} else {
+		} else if !c.rec.matchesUnanswered() {
 			c.clearQueuedPendingCompaction()
 		}
 		return true
@@ -1472,53 +1499,7 @@ postCompact:
 		if c.r.durableProcess(c.rec.Backend) {
 			return c.compactDurableContinue()
 		}
-		mail := slices.Clone(c.record().Mail)
-		note := c.compactionContinuationNote(mail)
-		text := strings.TrimSpace(note) + "\n\nContinue the work that was pending."
-		if !c.rec.Lead {
-			text += "\n\n" + wscompact.WorkerConvergenceDirective(c.compactTurnRotations, compactTurnRotationCap)
-		}
-		if c.rec.Lead {
-			text = c.appendAmbient(text, c.rec.WhiteboardOnly)
-		}
-		c.compactResume = false
-		if err := c.sendStandalonePrompt(true, func() error { return c.proc.Send(text) }); err != nil {
-			c.abandonStandaloneCut("continuation after compaction: " + err.Error())
-			c.compactResumeInternal = false
-			c.clearPendingCompactionResume()
-			if checkout, ok := releasedInput(err); ok {
-				c.dropReleasedInput("continuation after compaction", checkout)
-				return false
-			}
-			c.setStatus(func() { c.lastErr = err.Error() })
-			return false
-		}
-		c.submittedRemoteMail(mail...)
-		c.update(func(rec *Record) {
-			consumeCompactionMail(rec, mail)
-			// Consume the handoff and skip its holder lines together. The
-			// accepted continuation keeps the task's start time and send mark.
-			if c.compactCutResume && rec.Parent != nil && rec.TurnOpen {
-				rec.TurnStartSeq = max(c.seq, c.lineOpen)
-			}
-			rec.PendingCompaction = nil
-		})
-		c.compactCutResume = false
-		c.trimHeldSenders()
-		c.clearPendingNote()
-		// Post-compaction continuations open normal steerable turns for both leads and workers.
-		c.compactInternalTurn, c.compactResumeInternal = false, false
-		c.turnDaemonInternal = true
-		c.markIdleCompactionContinuationTurn()
-		c.beginTurn(false)
-		// A steered notice held through the rotation joins this turn now.
-		c.mu.Lock()
-		held := c.held
-		c.mu.Unlock()
-		if held > 0 {
-			c.signalInbox()
-		}
-		return true
+		return c.compactNativeContinue()
 	}
 	// A restart marker restores context on the next real input (compactInput).
 	// It alone is no work to resume, even when mailbox mail has not yet
@@ -1855,6 +1836,7 @@ func (c *conv) finishExternalSessionRotation(req *compactRequest, trigger string
 					rec.advanceAccountSlotStamp(req.slotOverrideRev)
 				}
 				rec.PendingCompaction = saved
+				rec.rebindUnanswered()
 				if !rec.Lead && rec.InitialPrompt == "" && initialPrompt != "" {
 					rec.InitialPrompt = initialPrompt
 					if rec.LatestInstruction == "" && latestInstruction != "" && latestInstruction != initialPrompt {
@@ -2127,7 +2109,7 @@ func (c *conv) compactEvent(ev wslive.Event) {
 		c.compactAdvised, c.compactM1Issued, c.compactM2Issued, c.compactHardIssued = true, true, true, true
 		c.compactFailHold = false
 	case wslive.CompactFailed:
-		cut := c.compactCutResume
+		cut := c.compactCutResume || c.frozenCut()
 		c.abandonStandaloneCut(ev.Text)
 		c.compacting, c.compactResume = false, false
 		c.compactResumeInternal = false
@@ -2140,7 +2122,7 @@ func (c *conv) compactEvent(ev wslive.Event) {
 			nonDurableQueued := pc.Stage == compactStageQueued && !c.r.durableProcess(c.rec.Backend)
 			clearNonCut := !c.replaying && ((nonDurableQueued && c.compactPending == nil) || (!nonDurableQueued && !c.rec.Lead))
 			if (cut || clearNonCut) && !c.quitKeepsRetiredHandoff() {
-				c.update(func(rec *Record) { rec.PendingCompaction = nil })
+				c.update((*Record).cancelPendingCompaction)
 			}
 		}
 	case wslive.CompactEnd:
@@ -2192,7 +2174,7 @@ func (c *conv) compactEvent(ev wslive.Event) {
 			// cold-restart commit until endTurn -> compactIdle() (D6).
 			c.accountSlotBoundaryPending = true
 		}
-		if !c.compactRotated && !reconcile && !c.rec.Lead && !c.r.durableProcess(c.rec.Backend) && c.compactResume && !c.replaying && c.rec.PendingCompaction != nil {
+		if !c.compactRotated && !reconcile && c.tracksNativeHandoff() && !c.r.durableProcess(c.rec.Backend) && c.compactResume && !c.replaying && c.rec.PendingCompaction != nil {
 			c.persistWorkerPendingCompaction(compactStageCompleted, 0)
 		}
 	}
@@ -2315,17 +2297,4 @@ func (c *conv) queueRestore(cause RestoreCause) {
 		return
 	}
 	c.compactNote = marker
-}
-
-// Continuations deliver all held mail, rather than the bounded evidence preview.
-// Callers consume Mail only after send acceptance or durable input commit.
-func (c *conv) compactionContinuationNote(mails []string) string {
-	note := c.renderPendingNote(c.compactNote)
-	if len(mails) > 0 {
-		held := "<held-mail>\n" + wscompact.EscapeFramingCloseTags(strings.Join(c.mailLegend(mails, nil), "\n\n")) + "\n</held-mail>"
-		note = insertBeforeRestoreClose(note, held)
-	}
-	note = new(wscompact.MailProjection).Project(note)
-	c.measurePendingCompactionNote(c.compactNote, note)
-	return note
 }

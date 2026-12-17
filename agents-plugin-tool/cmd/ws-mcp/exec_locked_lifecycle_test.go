@@ -2,13 +2,16 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -70,22 +73,31 @@ func TestHostedLockLifecyclePayload(t *testing.T) {
 }
 
 type lockLifecycleFixture struct {
-	h                     *execjob.Hosted
-	hub                   *holderhub.Hub
-	projection            *wslockview.Projector
-	root, binary, payload string
-	environ               []string
-	unfenceable           atomic.Bool
-	lockFinished          func(execjob.LockFinish)
+	h                                 *execjob.Hosted
+	hub                               *holderhub.Hub
+	projection                        *wslockview.Projector
+	root, binary, lockBinary, payload string
+	environ                           []string
+	unfenceable                       atomic.Bool
+	lockFinished                      func(execjob.LockFinish)
 }
 
 func newLockLifecycleFixture(t *testing.T, unfenceable ...bool) *lockLifecycleFixture {
+	t.Helper()
+	return newLockLifecycleFixtureWithLockBinary(t, "", unfenceable...)
+}
+
+func newLockLifecycleFixtureWithLockBinary(t *testing.T, lockBinary string, unfenceable ...bool) *lockLifecycleFixture {
 	t.Helper()
 	payload, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &lockLifecycleFixture{root: t.TempDir(), binary: buildDashboardTestBin(t, ""), payload: payload, environ: lockTestEnv(t, os.Environ())}
+	binary := buildDashboardTestBin(t, "")
+	if lockBinary == "" {
+		lockBinary = binary
+	}
+	f := &lockLifecycleFixture{root: t.TempDir(), binary: binary, lockBinary: lockBinary, payload: payload, environ: lockTestEnv(t, os.Environ())}
 	f.unfenceable.Store(len(unfenceable) > 0 && unfenceable[0])
 	f.open(t)
 	t.Cleanup(func() {
@@ -116,7 +128,7 @@ func (f *lockLifecycleFixture) open(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.h, err = execjob.NewHosted(execjob.HostedOptions{Holders: f.hub, Store: store, Sessions: allowSessions{}, ExitDir: filepath.Join(f.root, hostedExecExitsName), LockBinary: f.binary, LockRoot: filepath.Join(f.root, "locks"), LockProfileFile: filepath.Join(f.root, "absent-profile"), Locks: lifecycleProbe{Projector: f.projection, fixture: f}, LockFinished: func(finish execjob.LockFinish) {
+	f.h, err = execjob.NewHosted(execjob.HostedOptions{Holders: f.hub, Store: store, Sessions: allowSessions{}, ExitDir: filepath.Join(f.root, hostedExecExitsName), LockBinary: f.lockBinary, LockRoot: filepath.Join(f.root, "locks"), LockProfileFile: filepath.Join(f.root, "absent-profile"), Locks: lifecycleProbe{Projector: f.projection, fixture: f}, LockFinished: func(finish execjob.LockFinish) {
 		if f.lockFinished != nil {
 			f.lockFinished(finish)
 		}
@@ -450,19 +462,185 @@ var _ interface {
 	StopAllFenced() (wsholder.StopAllResult, func())
 } = (*holderhub.Hub)(nil)
 
+const (
+	lockGateAddrEnv     = "WS_HOSTED_LOCK_GATE_ADDR"
+	lockGateDeadlineEnv = "WS_HOSTED_LOCK_GATE_DEADLINE"
+	lockGateReleaseByte = 'R'
+)
+
+type lockTimeoutGate struct {
+	listener net.Listener
+	conn     net.Conn
+	released bool
+}
+
+func startLockTimeoutGate(t *testing.T) *lockTimeoutGate {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := &lockTimeoutGate{listener: listener}
+	t.Cleanup(func() {
+		if g.conn != nil {
+			if !g.released {
+				_, _ = g.conn.Write([]byte{lockGateReleaseByte})
+			}
+			_ = g.conn.Close()
+		}
+		_ = g.listener.Close()
+	})
+	return g
+}
+
+func (g *lockTimeoutGate) environ(t *testing.T) []string {
+	t.Helper()
+	return []string{
+		lockGateAddrEnv + "=" + g.listener.Addr().String(),
+		lockGateDeadlineEnv + "=" + strconv.FormatInt(wstestutil.WaitDeadline(t).UnixNano(), 10),
+	}
+}
+
+func (g *lockTimeoutGate) accept(t *testing.T) {
+	t.Helper()
+	if err := g.listener.(*net.TCPListener).SetDeadline(wstestutil.WaitDeadline(t)); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := g.listener.Accept()
+	if err != nil {
+		t.Fatalf("lock gate accept: %v", err)
+	}
+	g.conn = conn
+	if err := conn.SetDeadline(wstestutil.WaitDeadline(t)); err != nil {
+		t.Fatal(err)
+	}
+	line, err := bufio.NewReader(conn).ReadString('\n')
+	if err != nil {
+		t.Fatalf("lock gate handshake: %v", err)
+	}
+	if line != "1s\n" {
+		t.Fatalf("lock gate timeout=%q want 1s", strings.TrimSpace(line))
+	}
+}
+
+func (g *lockTimeoutGate) release(t *testing.T) {
+	t.Helper()
+	if g.conn == nil {
+		t.Fatal("lock gate not connected")
+	}
+	if err := g.conn.SetWriteDeadline(wstestutil.WaitDeadline(t)); err != nil {
+		t.Fatal(err)
+	}
+	n, err := g.conn.Write([]byte{lockGateReleaseByte})
+	if err != nil || n != 1 {
+		t.Fatalf("lock gate release n=%d err=%v", n, err)
+	}
+	g.released = true
+	if err := g.conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// buildLockGateController builds a fixture-private ws-mcp whose controller
+// pauses immediately before arming its payload timeout.
+func buildLockGateController(t *testing.T) string {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+	original, err := filepath.Abs("lock.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	needle := "timer = wslockremote.NewTimer(opts.clock, opts.Timeout)"
+	if bytes.Count(raw, []byte(needle)) != 1 {
+		t.Fatal("lock controller timer fixture not found uniquely")
+	}
+	ioImport := []byte("\t\"io\"\n")
+	if bytes.Count(raw, ioImport) != 1 {
+		t.Fatal("lock controller io import not found uniquely")
+	}
+	raw = bytes.Replace(raw, ioImport, []byte("\t\"io\"\n\t\"net\"\n"), 1)
+	gate := `
+{
+	if gateAddr := os.Getenv("WS_HOSTED_LOCK_GATE_ADDR"); gateAddr != "" {
+		gateDeadlineNanos, gateErr := strconv.ParseInt(os.Getenv("WS_HOSTED_LOCK_GATE_DEADLINE"), 10, 64)
+		if gateErr == nil && opts.Timeout != time.Second {
+			gateErr = fmt.Errorf("lock gate timeout=%s want 1s", opts.Timeout)
+		}
+		var gateConn net.Conn
+		if gateErr == nil {
+			dialer := net.Dialer{Deadline: time.Unix(0, gateDeadlineNanos)}
+			gateConn, gateErr = dialer.DialContext(ctx, "tcp", gateAddr)
+		}
+		if gateErr == nil {
+			gateErr = gateConn.SetDeadline(time.Unix(0, gateDeadlineNanos))
+		}
+		if gateErr == nil {
+			_, gateErr = fmt.Fprintf(gateConn, "%s\n", opts.Timeout)
+		}
+		var gateRelease [1]byte
+		if gateErr == nil {
+			_, gateErr = io.ReadFull(gateConn, gateRelease[:])
+		}
+		if gateConn != nil {
+			_ = gateConn.Close()
+		}
+		if gateErr == nil && gateRelease[0] != 'R' {
+			gateErr = fmt.Errorf("lock gate release=%q", gateRelease)
+		}
+		if gateErr != nil {
+			fmt.Fprintln(os.Stderr, "lock gate:", gateErr)
+			// Let the controller fence and join the admitted tree on gate failure.
+			cancel(gateErr)
+		}
+	}
+}
+` + needle
+	modified := bytes.Replace(raw, []byte(needle), []byte(gate), 1)
+	dir := t.TempDir()
+	replacement := filepath.Join(dir, "lock.go")
+	if err := os.WriteFile(replacement, modified, 0600); err != nil {
+		t.Fatal(err)
+	}
+	overlay, err := json.Marshal(map[string]any{"Replace": map[string]string{original: replacement}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	overlayPath := filepath.Join(dir, "overlay.json")
+	if err := os.WriteFile(overlayPath, overlay, 0600); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(t.TempDir(), "lock-gate-"+wsMCPTestBinName())
+	build := exec.Command("go", "build", "-overlay", overlayPath, "-o", bin, ".")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build lock gate controller: %v\n%s", err, out)
+	}
+	return bin
+}
+
 // The real holder runs the native controller; a descendant remains blocked
 // until the caller's execution deadline fences the complete containment domain.
 func TestHostedLockedTimeoutOutcome(t *testing.T) {
-	f := newLockLifecycleFixture(t)
+	lockBinary := buildLockGateController(t)
+	f := newLockLifecycleFixtureWithLockBinary(t, lockBinary)
+	gate := startLockTimeoutGate(t)
 	req := f.request("tree", "", "build")
 	req.Lock.TimeoutSec = 1
+	req.Environ = append(req.Environ, gate.environ(t)...)
 	first, err := f.h.Launch(context.Background(), nil, req)
 	if err != nil {
 		t.Fatal(err)
 	}
+	gate.accept(t)
 	identity := f.identity(t, first)
 	f.entered(t, first.ID)
 	next := f.launch(t, "stdin", "", "build")
+	gate.release(t)
 	ended := f.state(t, first.ID, "done", 0)
 	if ended.ExitCode == nil || *ended.ExitCode != wslock.TimeoutExitCode || ended.LockOutcome != wslock.OutcomeTimeout || ended.LockTimeoutSec != 1 {
 		t.Fatalf("timed out hosted view=%+v", ended)

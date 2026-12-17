@@ -13,10 +13,17 @@ import (
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
+func newTestManager(t *testing.T) *Manager {
+	t.Helper()
+	m := NewManager()
+	m.probeTimeout = time.Until(wstestutil.WaitDeadline(t))
+	return m
+}
+
 func TestRunInjectsOwnedOptionsAndPreservesImages(t *testing.T) {
 	h, bin := newFake(t)
 	t.Setenv("GOTTO_HANDO_OUT", "must-not-inherit")
-	m := NewManager()
+	m := newTestManager(t)
 	r := request(t, bin, "captures")
 	r.Args = append(r.Args, "--timeout", "540s")
 	result, err := m.Run(context.Background(), r)
@@ -60,7 +67,7 @@ func TestRunInjectsOwnedOptionsAndPreservesImages(t *testing.T) {
 
 func TestNaturalNonzeroAndStreamTails(t *testing.T) {
 	_, bin := newFake(t)
-	m := NewManager()
+	m := newTestManager(t)
 	r := request(t, bin, "timeout")
 	res, err := m.Run(context.Background(), r)
 	if err != nil || !strings.Contains(res.Text, "E_TIMEOUT") || !strings.HasSuffix(res.Text, "[exit 1]") {
@@ -78,7 +85,7 @@ func TestNaturalNonzeroAndStreamTails(t *testing.T) {
 
 func TestToggleOffCancelsRunningAndQueuedCalls(t *testing.T) {
 	h, bin := newFake(t)
-	m := NewManager()
+	m := newTestManager(t)
 	r := request(t, bin, "wait")
 	first, doneFirst := runAsync(m, context.Background(), r)
 	t.Cleanup(func() { m.Cancel(r.ConversationID); wstestutil.WaitSignal(t, "first cleanup", doneFirst) })
@@ -111,7 +118,7 @@ func TestToggleOffCancelsRunningAndQueuedCalls(t *testing.T) {
 
 func TestRequestCancellationUsesStdinEOF(t *testing.T) {
 	h, bin := newFake(t)
-	m := NewManager()
+	m := newTestManager(t)
 	r := request(t, bin, "wait")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -128,7 +135,7 @@ func TestRequestCancellationUsesStdinEOF(t *testing.T) {
 
 func TestSerializationAndPostQueueAuthorization(t *testing.T) {
 	h, bin := newFake(t)
-	m := NewManager()
+	m := newTestManager(t)
 	r := request(t, bin, "wait")
 	a, da := runAsync(m, context.Background(), r)
 	t.Cleanup(func() { m.Cancel("lead"); wstestutil.WaitSignal(t, "holder cleanup", da) })
@@ -164,7 +171,7 @@ func TestSerializationAndPostQueueAuthorization(t *testing.T) {
 
 func TestHardKillAndHeldKeyDiagnostic(t *testing.T) {
 	h, bin := newFake(t)
-	m := NewManager()
+	m := newTestManager(t)
 	// Shorten only the production grace, after the fake reports it is alive.
 	// This tests eventual forced termination, not an elapsed-time lower bound.
 	m.waitDelay = time.Millisecond
@@ -196,7 +203,7 @@ func TestHardKillAndHeldKeyDiagnostic(t *testing.T) {
 
 func TestReadinessDiagnosticCachedAndSuccessfulCallsDoNotProbe(t *testing.T) {
 	h, bin := newFake(t)
-	m := NewManager()
+	m := newTestManager(t)
 	r := request(t, bin, "ok")
 	if _, err := m.Run(context.Background(), r); err != nil {
 		t.Fatal(err)
@@ -232,7 +239,7 @@ func TestReadinessDiagnosticCachedAndSuccessfulCallsDoNotProbe(t *testing.T) {
 
 func TestCloseConversationDrainsAndReopenWorks(t *testing.T) {
 	h, bin := newFake(t)
-	m := NewManager()
+	m := newTestManager(t)
 	r := request(t, bin, "wait")
 	ch, done := runAsync(m, context.Background(), r)
 	t.Cleanup(func() { m.Cancel("lead"); wstestutil.WaitSignal(t, "close cleanup", done) })
@@ -256,9 +263,8 @@ func TestCloseConversationDrainsAndReopenWorks(t *testing.T) {
 
 func TestResolveCachesVersionAndInvalidatesByStatAndConfig(t *testing.T) {
 	h, bin := newFake(t)
-	m := NewManager()
+	m := newTestManager(t)
 	// The private executable copy below can cold-start under CI security scans.
-	m.probeTimeout = time.Until(wstestutil.Deadline(t, 0))
 	b, err := m.Resolve(context.Background(), bin, t.TempDir())
 	if err != nil || b.Version != "0.2.1" {
 		t.Fatalf("%+v %v", b, err)
@@ -322,7 +328,7 @@ func TestVersions(t *testing.T) {
 
 func TestHostDeadlineClosesStdinAndKeepsPartialOutput(t *testing.T) {
 	h, bin := newFake(t)
-	m := NewManager()
+	m := newTestManager(t)
 	r := request(t, bin, "wait")
 	// An event-controlled deadline cause exercises the expiry path without
 	// making correctness depend on how quickly the test runner schedules work.
@@ -340,7 +346,7 @@ func TestHostDeadlineClosesStdinAndKeepsPartialOutput(t *testing.T) {
 }
 func TestCodeModeRunUsesOuterBudgetAndReportsClamp(t *testing.T) {
 	h, bin := newFake(t)
-	m := NewManager()
+	m := newTestManager(t)
 	r := request(t, bin, "ok")
 	r.CodeMode = true
 	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(100*time.Second))
@@ -363,7 +369,7 @@ func TestCodeModeRunUsesOuterBudgetAndReportsClamp(t *testing.T) {
 }
 func TestSuccessfulQueuedCallRunsAfterFirstCompletion(t *testing.T) {
 	h, bin := newFake(t)
-	m := NewManager()
+	m := newTestManager(t)
 	r := request(t, bin, "wait")
 	first, doneFirst := runAsync(m, context.Background(), r)
 	t.Cleanup(func() { m.Cancel("lead"); wstestutil.WaitSignal(t, "first cleanup", doneFirst) })
@@ -453,7 +459,7 @@ func TestCodeModeQueuedDeadlineClampsRefusesExpiredAndUnderMinimum(t *testing.T)
 		h, bin := newFake(t)
 		t0 := time.Now()
 		clk := newFakeClock(t0)
-		m := NewManager()
+		m := newTestManager(t)
 		m.now = clk.Now
 
 		second, doneSecond, checks, release := queueCodeModeBehindRunning(t, h, m, clk, bin, context.Background(), []string{"--timeout", "20s"})
@@ -484,7 +490,7 @@ func TestCodeModeQueuedDeadlineClampsRefusesExpiredAndUnderMinimum(t *testing.T)
 		h, bin := newFake(t)
 		t0 := time.Now()
 		clk := newFakeClock(t0)
-		m := NewManager()
+		m := newTestManager(t)
 		m.now = clk.Now
 
 		second, doneSecond, checks, release := queueCodeModeBehindRunning(t, h, m, clk, bin, context.Background(), []string{"--timeout", "10s"})
@@ -509,7 +515,7 @@ func TestCodeModeQueuedDeadlineClampsRefusesExpiredAndUnderMinimum(t *testing.T)
 		h, bin := newFake(t)
 		t0 := time.Now()
 		clk := newFakeClock(t0)
-		m := NewManager()
+		m := newTestManager(t)
 		m.now = clk.Now
 
 		ctx, cancel := context.WithDeadline(context.Background(), t0.Add(40*time.Second))

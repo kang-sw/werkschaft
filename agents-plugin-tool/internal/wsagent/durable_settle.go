@@ -10,14 +10,21 @@ import (
 // same checkpoint that retires the durable input.
 func (c *conv) stageDurableSettlement(rec *Record, cut bool) {
 	requeueDurableSteers(rec)
-	rec.DurableTurn = nil
 	if cut {
 		hint := ""
 		if c.compactPending != nil {
 			hint = c.compactPending.hint
 		}
-		rec.PendingCompaction = &PendingCompaction{Stage: compactStageQueued, Resume: true, Origin: wslive.TriggerManual, Hint: hint}
+		origin := wslive.TriggerManual
+		if c.compactPending != nil && c.compactPending.auto {
+			origin = wslive.TriggerAuto
+		}
+		rec.PendingCompaction = &PendingCompaction{Stage: compactStageQueued, Resume: true, Origin: origin, Hint: hint}
+		rec.freezeUnanswered()
+	} else {
+		rec.UnansweredInputs = nil
 	}
+	rec.DurableTurn = nil
 }
 
 func (c *conv) commitDurableTurn(res TurnResult, also func(*Record)) error {
@@ -28,8 +35,9 @@ func (c *conv) commitDurableTurn(res TurnResult, also func(*Record)) error {
 			also(rec)
 		}
 		hadSteers = len(rec.DurableSteers) > 0
-		c.stageDurableSettlement(rec, c.compactCutResume && also == nil)
+		c.stageDurableSettlement(rec, c.compactCutResume && also == nil && res.Status == TurnDone)
 		stageTurnSettlement(rec, res, now, false)
+		rec.checkpointUnanswered()
 	}, func() {
 		if hadSteers {
 			c.parkedReports = 0
@@ -87,18 +95,25 @@ func (c *conv) checkpointChildTurn(res TurnResult, interim bool, pendingKey stri
 	stageTurnSettlement(&next, answer, now, answerInterim)
 	c.checkpointBoardSidecar(&next, res, interim, pendingKey)
 	if durable {
-		c.stageDurableSettlement(&next, c.compactCutResume)
+		c.stageDurableSettlement(&next, c.compactCutResume && res.Status == TurnDone)
 		if inject := c.r.opts.beforeDurableWrite; inject != nil {
 			if err := inject(next); err != nil {
 				return err
 			}
 		}
+	} else if j := next.UnansweredInputs; j != nil && (!interim || j.RequestID == "") {
+		if next.matchesUnanswered() {
+			next.PendingCompaction = nil
+		}
+		next.UnansweredInputs = nil
 	}
+	next.checkpointUnanswered()
 	if err := c.writeRecord(next); err != nil {
 		return err
 	}
 	c.mu.Lock()
 	c.rec.Drained = next.Drained
+	c.rec.UnansweredInputs, c.rec.PendingCompaction = next.UnansweredInputs, next.PendingCompaction
 	c.rec.ActiveMs, c.rec.TurnStartedAt, c.rec.TurnOpen = next.ActiveMs, next.TurnStartedAt, next.TurnOpen
 	if next.isBoardSidecar() {
 		if !interim {
@@ -108,12 +123,12 @@ func (c *conv) checkpointChildTurn(res TurnResult, interim bool, pendingKey stri
 		c.rec.BoardSidecarInterruption = next.BoardSidecarInterruption
 		c.rec.BoardSidecarAdmissionKey = next.BoardSidecarAdmissionKey
 		c.rec.BoardSidecarQuota, c.rec.BoardSidecarResetAt = next.BoardSidecarQuota, next.BoardSidecarResetAt
-		c.rec.Queued, c.rec.PendingCompaction = next.Queued, next.PendingCompaction
+		c.rec.Queued = next.Queued
 	}
 	c.rec.LastTurn, c.rec.Voided, c.rec.LastActiveAt = next.LastTurn, next.Voided, next.LastActiveAt
 	if durable {
 		c.rec.DurableTurn, c.rec.DurableSteers = next.DurableTurn, next.DurableSteers
-		c.rec.Queued, c.rec.Reports, c.rec.PendingCompaction = next.Queued, next.Reports, next.PendingCompaction
+		c.rec.Queued, c.rec.Reports = next.Queued, next.Reports
 		if hadSteers {
 			c.parkedReports = 0
 		}

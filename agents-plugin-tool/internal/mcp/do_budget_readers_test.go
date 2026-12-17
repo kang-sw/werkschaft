@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -79,9 +80,8 @@ return {len: r.length, cut: r.includes("[output truncated")};`)).(map[string]any
 	}
 }
 
-// rationaleBudgetServer commits n ticket files whose decision bullet is
-// width bytes, past the 4096-byte JSON record text cut.
-func rationaleBudgetServer(t *testing.T, n, width int) (*Server, string) {
+// rationaleBudgetServer gives each ticket one decision in its own thread.
+func rationaleBudgetServer(t *testing.T, n int, quote string) (*Server, string) {
 	t.Helper()
 	useLeadProfile(t)
 	root := t.TempDir()
@@ -89,7 +89,7 @@ func rationaleBudgetServer(t *testing.T, n, width int) (*Server, string) {
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
 	commitDated(t, root, "2026-01-01", "seed", map[string]string{"seed.txt": "seed"})
 	for i := 0; i < n; i++ {
-		mustWrite(t, root, fmt.Sprintf("ai-docs/tickets/todo/260701-feat-lossless-%02d.md", i), "---\ntitle: Lossless\n---\n# Lossless\n\n## Decisions\n- "+strings.Repeat("d", width)+"\n")
+		mustWrite(t, root, fmt.Sprintf("ai-docs/tickets/todo/260701-feat-lossless-%02d.md", i), "---\ntitle: Lossless\n---\n# Lossless\n\n## Decisions\n- "+quote+"\n")
 	}
 	server := NewServer(root, "test")
 	t.Cleanup(server.Close)
@@ -102,7 +102,7 @@ func rationaleBudgetServer(t *testing.T, n, width int) (*Server, string) {
 
 func TestDoRationaleQueryLiftsByteBudgetAndTextCut(t *testing.T) {
 	const width = 6000
-	s, key := rationaleBudgetServer(t, 30, width) // ~180 KB of record text
+	s, key := rationaleBudgetServer(t, 30, strings.Repeat("d", width)) // ~180 KB of record text
 	value, ok := doValue(t, runDo(t, s, key, `const r = ws.rationale.query({detail: "full", limit: 100});
 const texts = r.threads.flatMap(th => th.records.map(x => x.text));
 const s = ws.rationale.query({detail: "full", limit: 100, format: "text"});
@@ -120,17 +120,37 @@ return {records: texts.length, min: Math.min(...texts.map(x => x.length)), trunc
 		t.Fatalf("inner text rationale.query = %v, want an unbudgeted string", value)
 	}
 
-	// Over the ceiling (a small budget stands in for 4 MiB of rationale)
-	// both formats fail closed with the narrowing arguments.
-	for format, max := range map[string]int{"json": 64 << 10, "text": 4 << 10} {
-		resp := s.handleRationaleQuery(doBudgetCtx(max), json.RawMessage("1"), map[string]any{"session_key": key, "detail": "full", "limit": 100, "format": format}, nil)
-		assertCeilingError(t, resp, "rationale.query", max, "limit, paths, or a narrower query")
-	}
+	// Check the exact inner ceiling, including the JSON newline, and
+	// require a narrowing error with no partial payload one byte below it.
+	for _, format := range []string{"json", "text"} {
+		// Handler calls receive numbers as decoded JSON values.
+		args := map[string]any{"session_key": key, "detail": "full", "limit": float64(100), "format": format}
+		read := func(max int) response {
+			return s.handleRationaleQuery(doBudgetCtx(max), json.RawMessage("1"), args, nil)
+		}
+		whole := doResponseText(read(0))
+		if len(whole) < 30*width || strings.Count(whole, strings.Repeat("d", width)) != 30 {
+			t.Fatalf("%s expected 30 whole quotes, got %d bytes", format, len(whole))
+		}
+		if exact := read(len(whole)); responseIsError(exact) || doResponseText(exact) != whole {
+			t.Fatalf("%s failed exact fit at %d bytes", format, len(whole))
+		}
+		max := len(whole) - 1
+		over := read(max)
+		assertCeilingError(t, over, "rationale.query", max, "limit, paths, or a narrower query")
+		if strings.Contains(doResponseText(over), "260701-feat-lossless") || strings.Contains(doResponseText(over), "dddd") {
+			t.Fatalf("%s leaked a partial payload", format)
+		}
 
-	// Direct calls keep the 32 KiB budget and the record text cut.
-	direct := toolText(t, callToolOnce(t, s, 2, "rationale.query", map[string]any{"session_key": key, "format": "json", "detail": "full", "limit": 100}))
-	if len(direct) > 32768 || !strings.Contains(direct, "by byte budget") {
-		t.Fatalf("direct rationale.query changed: %d bytes", len(direct))
+		// Direct full detail keeps the 32 KiB budget and the JSON text cut.
+		direct := toolText(t, callToolOnce(t, s, 2, "rationale.query", args))
+		checkRationaleTicketBudget(t, format, direct, 30, 30, 32768)
+		if format == "json" {
+			quote := decodeRationalePage(t, direct).Threads[0].Records[0].Text
+			if len(quote) != 4096 || !strings.HasSuffix(quote, "…") {
+				t.Fatalf("direct full JSON quote: %d bytes, want 4096 with ellipsis", len(quote))
+			}
+		}
 	}
 }
 
@@ -200,27 +220,24 @@ func TestDoWebFetchLosslessAndFailsClosed(t *testing.T) {
 }
 
 func TestDoRationaleQueryCompactDefault(t *testing.T) {
-	s, key := rationaleBudgetServer(t, 30, 6000)
-	for _, code := range []string{
-		`return ws.rationale.query({});`,
-		`return ws.rationale.query({format:"text"});`,
-	} {
-		value := doValue(t, runDo(t, s, key, code))
-		var raw []byte
-		if text, ok := value.(string); ok {
-			raw = []byte(text)
-		} else {
-			var err error
-			raw, err = json.Marshal(value)
-			if err != nil {
+	s, key := rationaleBudgetServer(t, 30, strings.Repeat("界", 2000))
+	for _, format := range []string{"json", "text"} {
+		// Measure the handler payload before ws/do parses JSON into an object.
+		args := map[string]any{"session_key": key, "format": format}
+		resp := s.handleRationaleQuery(doBudgetCtx(0), json.RawMessage("1"), args, nil)
+		raw := doResponseText(resp)
+		checkRationaleTicketBudget(t, format, raw, 30, 12, 4096)
+
+		code := `return ws.rationale.query({format:"text"});`
+		var want any = raw
+		if format == "json" {
+			code = `return ws.rationale.query({});`
+			if err := json.Unmarshal([]byte(raw), &want); err != nil {
 				t.Fatal(err)
 			}
 		}
-		if len(raw) > 4096 || !strings.Contains(string(raw), "next_before") {
-			t.Fatalf("compact output: %d bytes: %s", len(raw), raw)
-		}
-		if obj, ok := value.(map[string]any); ok && obj["truncated"] != true {
-			t.Fatalf("compact result not truncated: %v", obj)
+		if got := doValue(t, runDo(t, s, key, code)); !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s ws/do differs from compact response: %v", format, got)
 		}
 	}
 }

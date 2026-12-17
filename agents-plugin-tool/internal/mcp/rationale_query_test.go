@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -324,87 +325,201 @@ func TestRationaleQueryDispatchMapsRemainingArguments(t *testing.T) {
 		}
 	})
 
-	t.Run("limit", func(t *testing.T) {
-		useLeadProfile(t)
-		root := t.TempDir()
-		initGit(t, root)
-		t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-		commitDated(t, root, "2026-01-01", "seed\n\n## AI Context\n- decision A\n", map[string]string{"a.txt": "1"})
-		commitDated(t, root, "2026-01-02", "next\n\n## AI Context\n- decision B\n", map[string]string{"b.txt": "2"})
-		commitDated(t, root, "2026-01-03", "last\n\n## AI Context\n- decision C\n", map[string]string{"c.txt": "3"})
+	t.Run("limit", checkRationaleThreadPages)
+}
 
-		server := NewServer(root, "test")
-		t.Cleanup(server.Close)
-		key, err := server.sessions.mint(root, roleLead, "")
-		if err != nil {
-			t.Fatalf("mint key: %v", err)
-		}
+func checkRationaleThreadPages(t *testing.T) {
+	s, key := doTestServer(t)
+	// In time order: A7 A6 A5 A4 / B3 B2 / A1. A4 is visited even
+	// when the three-quote cap hides it. Only B is absent on page one.
+	const a, b = "260101-feat-alpha", "260101-feat-beta"
+	var hash [8]string
+	for i, stem := range []string{a, b, b, a, a, a, a} {
+		hash[i+1] = commitRationaleSecond(t, s.root, i+1, stem, "decision")
+	}
+	cursor := "2026-01-01|1767225604|" + hash[4]
+	text := toolText(t, callToolOnce(t, s, 2, "rationale.query", map[string]any{"session_key": key, "limit": 1}))
+	if !strings.Contains(text, "thread: "+a+" — 3 records +1 more") || strings.Count(text, " — decision") != 3 ||
+		!strings.HasSuffix(text, "next_before: "+cursor+"\nomitted: scanned 7 commits; 1 threads past limit\n") {
+		t.Fatalf("compact page: %s", text)
+	}
 
-		resp := toolText(t, callToolOnce(t, server, 2, "rationale.query", map[string]any{
-			"session_key": key, "limit": 1,
-		}))
-		if !strings.Contains(resp, "2 records past limit") {
-			t.Fatalf("limit arg did not map (expected a capped scan to report 2 records past limit): %s", resp)
+	for _, detail := range []string{"compact", "full"} {
+		first, total := []string{hash[7], hash[6], hash[5], hash[4]}, 0
+		if detail == "compact" {
+			first, total = first[:3], 4
 		}
-	})
+		pages := []struct {
+			stem     string
+			pointers []string
+			total    int
+			cursor   string
+		}{
+			{a, first, total, cursor},
+			{b, []string{hash[3], hash[2]}, 0, "2026-01-01|1767225602|" + hash[2]},
+			{a, []string{hash[1]}, 0, ""},
+		}
+		for _, via := range []string{"direct", "do"} {
+			t.Run(via+"/"+detail, func(t *testing.T) {
+				before := ""
+				for i, want := range pages {
+					var raw string
+					if via == "direct" {
+						raw = toolText(t, callToolOnce(t, s, i+3, "rationale.query", map[string]any{
+							"session_key": key, "limit": 1, "order": "time", "detail": detail, "format": "json", "before": before,
+						}))
+					} else {
+						code := fmt.Sprintf(`return JSON.stringify(ws.rationale.query({limit:1, order:"time", detail:%q, before:%q}));`, detail, before)
+						raw = doValue(t, runDo(t, s, key, code)).(string)
+					}
+					got := decodeRationalePage(t, raw)
+					var notes []string
+					if want.cursor != "" {
+						notes = []string{"1 threads past limit"}
+					}
+					if len(got.Threads) != 1 || got.Threads[0].Stem != want.stem || got.Threads[0].TotalRecords != want.total ||
+						!slices.Equal(got.pointers(), want.pointers) || !slices.Equal(got.Omitted, notes) ||
+						got.NextBefore != want.cursor || got.Truncated != (want.cursor != "") {
+						t.Fatalf("page %d want %+v and notes %v, got %s", i+1, want, notes, raw)
+					}
+					before = got.NextBefore
+				}
+			})
+		}
+	}
+}
+
+// Give each commit a known timestamp and a full pointer for cursor assertions.
+func commitRationaleSecond(t *testing.T, root string, second int, stem, bullets string) string {
+	t.Helper()
+	t.Setenv("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z")
+	t.Setenv("GIT_COMMITTER_DATE", fmt.Sprintf("2026-01-01T00:00:%02dZ", second))
+	runGit(t, root, "commit", "--allow-empty", "--cleanup=verbatim", "-m",
+		"fixture\n\n"+stem+"\n\n## AI Context\n- "+bullets+"\n")
+	return strings.TrimSpace(string(runGitOutput(t, root, "rev-parse", "HEAD")))
+}
+
+type rationalePage struct {
+	Threads []struct {
+		Stem         string
+		TotalRecords int `json:"total_records"`
+		Records      []struct{ Pointer, Text string }
+	}
+	Truncated  bool
+	Omitted    []string
+	NextBefore string `json:"next_before"`
+}
+
+func decodeRationalePage(t *testing.T, raw string) rationalePage {
+	t.Helper()
+	var got rationalePage
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatalf("decode rationale page: %v: %.300s", err, raw)
+	}
+	return got
+}
+
+func (p rationalePage) pointers() []string {
+	var out []string
+	for _, th := range p.Threads {
+		for _, r := range th.Records {
+			out = append(out, r.Pointer)
+		}
+	}
+	return out
 }
 
 func TestRationaleQueryByteBudget(t *testing.T) {
-	useLeadProfile(t)
-	root := t.TempDir()
-	initGit(t, root)
-	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	commitDated(t, root, "2026-01-01", "seed", map[string]string{"seed.txt": "seed"})
-	for i := 0; i < 120; i++ {
-		mustWrite(t, root, fmt.Sprintf("ai-docs/tickets/todo/260701-feat-budget-%02d.md", i), "---\ntitle: Budget\n---\n# Budget\n\n## Decisions\n- "+strings.Repeat("界\" budget ", 3000)+"\n")
-	}
-	server := NewServer(root, "test")
-	t.Cleanup(server.Close)
-	key, err := server.sessions.mint(root, roleLead, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	server, key := rationaleBudgetServer(t, 120, strings.Repeat("界\" budget ", 3000))
 	for _, format := range []string{"text", "json"} {
 		text := toolText(t, callToolOnce(t, server, 2, "rationale.query", map[string]any{"session_key": key, "format": format, "limit": 200}))
-		if len(text) > 4096 || !utf8.ValidString(text) {
-			t.Fatalf("%s budget: %d", format, len(text))
+		checkRationaleTicketBudget(t, format, text, 120, 100, 4096)
+		if format == "text" && (!strings.Contains(text, "thread: 260701-feat-lossless-") || !strings.Contains(text, `ticket Decisions — 界" budget `)) {
+			t.Fatalf("missing ticket quote: %s", text)
 		}
-		if format == "json" {
-			if !json.Valid([]byte(text)) || !strings.Contains(text, `"truncated":true`) || !strings.Contains(text, "records omitted by byte budget") {
-				t.Fatalf("JSON shape: %s", text)
-			}
-			var got struct {
-				Threads []struct {
-					Records []struct {
-						Text string `json:"text"`
-					} `json:"records"`
-				} `json:"threads"`
-			}
-			if err := json.Unmarshal([]byte(text), &got); err != nil {
-				t.Fatalf("JSON decode: %v", err)
-			}
-			kept := 0
-			for _, th := range got.Threads {
-				kept += len(th.Records)
-			}
-			if kept == 0 {
-				t.Fatal("JSON budget retained no rationale records; want at least one record beyond the footer")
-			}
-		} else {
-			if !strings.Contains(text, "records omitted by byte budget") || !strings.Contains(text, "next_before:") {
-				t.Fatalf("text footer: %s", text)
-			}
-			if !strings.Contains(text, "thread: 260701-feat-budget-") {
-				t.Fatalf("text budget retained no rationale records: %s", text)
-			}
-			// The thread header alone does not prove retention: FormatText emits it
-			// even for a zero-record shell. A retained ticket record renders a
-			// "  <date> ticket <section> — <quote>" line, so also require the
-			// record's kind/section marker and the fixture's decision content.
-			if !strings.Contains(text, "ticket Decisions — ") || !strings.Contains(text, `界" budget `) {
-				t.Fatalf("text budget retained no rationale record lines: %s", text)
+	}
+}
+
+// Each fixture ticket contributes one record. Derive fully absent thread
+// counts from the actual response, as text and JSON fit different prefixes.
+func checkRationaleTicketBudget(t *testing.T, format, raw string, tickets, limit, ceiling int) {
+	t.Helper()
+	if len(raw) > ceiling || !utf8.ValidString(raw) {
+		t.Fatalf("%s budget: got %d bytes, want valid UTF-8 within %d", format, len(raw), ceiling)
+	}
+	kept := strings.Count(raw, "thread: ")
+	var notes, cursor string
+	if format == "json" {
+		got := decodeRationalePage(t, raw)
+		kept = len(got.Threads)
+		if !got.Truncated {
+			t.Fatalf("expected truncated JSON: %.300s", raw)
+		}
+		for _, th := range got.Threads {
+			if len(th.Records) != 1 || th.Records[0].Text == "" {
+				t.Fatalf("missing ticket quote in %s", th.Stem)
 			}
 		}
+		notes, cursor = strings.Join(got.Omitted, "; "), got.NextBefore
+	} else {
+		if strings.Count(raw, "ticket Decisions — ") != kept {
+			t.Fatalf("missing ticket quotes: %.300s", raw)
+		}
+		_, footer, _ := strings.Cut(raw, "next_before: ")
+		cursor, footer, _ = strings.Cut(footer, "\n")
+		_, notes, _ = strings.Cut(strings.TrimSpace(footer), "omitted: scanned 1 commits; ")
+	}
+	if kept < 1 || kept >= limit || !strings.HasPrefix(cursor, "2026-07-01|0|260701-feat-") || !strings.HasSuffix(cursor, "#Decisions") {
+		t.Fatalf("%s kept %d threads, cursor %q", format, kept, cursor)
+	}
+	var want []string
+	if tickets > limit {
+		want = append(want, fmt.Sprintf("%d threads past limit", tickets-limit))
+	}
+	want = append(want, fmt.Sprintf("%d threads omitted by byte budget", limit-kept))
+	if ceiling == 32768 && format == "json" {
+		want = append([]string{"record text clipped by byte budget"}, want...)
+	}
+	if notes != strings.Join(want, "; ") {
+		t.Fatalf("%s omitted %q, want %v", format, notes, want)
+	}
+}
+
+func TestRationaleQueryPartialByteTrim(t *testing.T) {
+	s, key := doTestServer(t)
+	// A6 B5 A4 fit. B3 adds two quotes as one pointer group, crossing
+	// 4096 bytes in both formats. C2 is absent and D1 is past limit.
+	const a, b = "260101-feat-alpha", "260101-feat-beta"
+	wide := strings.Repeat("🌐", 200)
+	d1 := commitRationaleSecond(t, s.root, 1, "260101-feat-delta", "delta")
+	c2 := commitRationaleSecond(t, s.root, 2, "260101-feat-charlie", "charlie")
+	b3 := commitRationaleSecond(t, s.root, 3, b, wide+"\n- "+wide)
+	a4 := commitRationaleSecond(t, s.root, 4, a, wide)
+	b5 := commitRationaleSecond(t, s.root, 5, b, wide)
+	a6 := commitRationaleSecond(t, s.root, 6, a, wide)
+
+	query := func(format, before string) string {
+		t.Helper()
+		return toolText(t, callToolOnce(t, s, 2, "rationale.query", map[string]any{
+			"session_key": key, "order": "time", "limit": 3, "format": format, "before": before,
+		}))
+	}
+	cursor := "2026-01-01|1767225604|" + a4
+	notes := []string{"1 threads past limit", "1 threads omitted by byte budget", "1 threads partially trimmed by byte budget"}
+	text := query("text", "")
+	footer := "next_before: " + cursor + "\nomitted: scanned 6 commits; " + strings.Join(notes, "; ") + "\n"
+	if len(text) > 4096 || !strings.HasSuffix(text, footer) || strings.Count(text, wide) != 3 {
+		t.Fatalf("unexpected text page: %s", text)
+	}
+	raw := query("json", "")
+	got := decodeRationalePage(t, raw)
+	if len(raw) > 4096 || !got.Truncated || !slices.Equal(got.Omitted, notes) || got.NextBefore != cursor ||
+		!slices.Equal(got.pointers(), []string{a6, a4, b5}) {
+		t.Fatalf("unexpected JSON page: %s", raw)
+	}
+	rest := decodeRationalePage(t, query("json", got.NextBefore))
+	if rest.Truncated || rest.NextBefore != "" || len(rest.Omitted) != 0 || !slices.Equal(rest.pointers(), []string{b3, b3, c2, d1}) {
+		t.Fatalf("unexpected continuation: %+v", rest)
 	}
 }
 

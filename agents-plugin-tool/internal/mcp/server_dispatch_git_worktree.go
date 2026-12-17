@@ -223,7 +223,7 @@ func (s *Server) handleRationaleQuery(ctx context.Context, id json.RawMessage, a
 	if budget, inDo := wsdo.CallBudgetFrom(ctx); inDo {
 		// Inside ws/do: no 32 KiB record budget and no 4096-byte record
 		// text cut; the whole result fits the ceiling or fails closed. The
-		// record limit default and the scan caps stay.
+		// default thread limit and the scan caps stay.
 		const narrowing = "limit, paths, or a narrower query"
 		if wantsJSON(args) {
 			observe, _ := ctx.Value(rationaleJSONObserverKey{}).(func(int, bool))

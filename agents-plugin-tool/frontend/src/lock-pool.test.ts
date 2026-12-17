@@ -1,12 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { groupLockView, poolMetric } from './lock-pool.ts';
-import type { LockHost, LockItem, LockView } from './lock-pool.ts';
+import { groupLockView, poolConnection, poolMetric } from './lock-pool.ts';
+import type { LockHost, LockItem, LockView, PoolConnectionDetail, PoolConnectionState, PoolMetricSample } from './lock-pool.ts';
 const slots = (n: number, known = true) => Array.from({ length: n }, (_, i) => ({ key: `default#${i}`, lane: 'default', slot_index: i, capacity: n, capacity_known: known }));
 const host = (id: string, queue_id?: string, n = 3): LockHost => ({ id, name: id, domain: 'remote', queue_id, capacity_known: true, slots: slots(n) });
 const item = (host_id: string, attempt_id: string, extra = {}): LockItem => ({ host_id, attempt_id, slot: 'default#0', ...extra });
 const view = (hosts: LockHost[], active: LockItem[] = [], queued: LockItem[] = [], history: LockItem[] = []): LockView => ({ hosts, active, queued, history, summary: { active: active.length, queued: queued.length, remote_active: active.length } });
+type ExpectedConnectionDetail = Omit<PoolConnectionDetail, 'alias'>;
+const poolInOrder = (aliases: string[], metrics: Record<string, PoolMetricSample> | null, extra: Partial<LockHost> = {}) =>
+  poolConnection({ id: aliases[0]!, name: aliases[0]!, domain: 'remote', capacity_known: true, aliases, ...extra } as LockHost, metrics);
+const checkBothConnectionOrders = (baseAliases: string[], metrics: Record<string, PoolMetricSample> | null,
+  state: PoolConnectionState, byAlias: Record<string, ExpectedConnectionDetail> = {}, extra: Partial<LockHost> = {}) => {
+  for (const aliases of [baseAliases, [...baseAliases].reverse()]) {
+    const out = poolInOrder(aliases, metrics, extra);
+    assert.equal(out.state, state, `${aliases.join(',')} state`);
+    assert.deepEqual(out.details, aliases.flatMap(alias => byAlias[alias] ? [{ alias, ...byAlias[alias] }] : []), `${aliases.join(',')} details`);
+  }
+};
 test('only matching nonempty opaque queue IDs merge; endpoint and name never prove identity', () => {
   for (const ids of [[undefined, undefined], ['', ''], [' ', ' '], ['one', 'two'], ['one', ' one']]) {
     assert.equal(groupLockView(view([host('a', ids[0]), host('b', ids[1])])).hosts.length, 2);
@@ -145,6 +156,134 @@ test('prototype-named aliases select only owned telemetry observations', () => {
     assert.equal(poolMetric(h, inherited), null);
     const owned = { status: 'ok', cpu_pct: 42 };
     assert.equal(poolMetric(h, { [id]: owned }), owned);
+  }
+});
+test('poolConnection aggregates all, mixed, pending, error, missing and none healthy shared aliases in either order', () => {
+  const ok = { status: 'ok' }, aliases = ['a', 'b'];
+  checkBothConnectionOrders(aliases, { a: ok, b: ok }, 'connected_idle');
+
+  // Mixed: healthy aliases combine with pending/error/unavailable/unknown/missing ones.
+  checkBothConnectionOrders(aliases, { a: ok, b: { status: 'connecting' } }, 'partial_idle',
+    { b: { status: 'connecting' } });
+  checkBothConnectionOrders(aliases, { b: ok, a: { status: 'connecting', unavailable_reason: '  ssh starting  ' } }, 'partial_idle',
+    { a: { status: 'connecting', message: 'ssh starting' } });
+  checkBothConnectionOrders(aliases, { a: ok, b: { status: 'error', error: ' ssh failed ' } }, 'partial_idle',
+    { b: { status: 'error', message: 'ssh failed' } });
+  checkBothConnectionOrders(aliases, { a: ok, b: { status: 'unavailable', unavailable_reason: 'no stream' } }, 'partial_idle',
+    { b: { status: 'unavailable', message: 'no stream' } });
+  checkBothConnectionOrders(aliases, { a: ok, b: {} }, 'partial_idle', { b: { status: 'unavailable' } });
+  checkBothConnectionOrders(aliases, { a: ok }, 'partial_idle', { b: { status: 'unavailable' } });
+
+  // None healthy: explicit pending/error/unavailable details survive; missing or unknown-only entries do not.
+  checkBothConnectionOrders(aliases, { a: { status: 'connecting' }, b: { status: 'connecting' } }, 'disconnected',
+    { a: { status: 'connecting' }, b: { status: 'connecting' } });
+  checkBothConnectionOrders(aliases, { a: { status: 'error', error: 'a failed' }, b: { status: 'error', error: 'b failed' } }, 'disconnected',
+    { a: { status: 'error', message: 'a failed' }, b: { status: 'error', message: 'b failed' } });
+  checkBothConnectionOrders(aliases, { a: { status: 'connecting' }, b: { status: 'error', unavailable_reason: 'b unavailable' } }, 'disconnected',
+    { a: { status: 'connecting' }, b: { status: 'error', message: 'b unavailable' } });
+  checkBothConnectionOrders(aliases, { a: { status: 'error' }, b: { status: 'unavailable' } }, 'disconnected',
+    { a: { status: 'error' }, b: { status: 'unavailable' } });
+  checkBothConnectionOrders(aliases, {}, 'disconnected');
+  checkBothConnectionOrders(aliases, null, 'disconnected');
+  checkBothConnectionOrders(aliases, { a: { status: 'connecting' } }, 'disconnected', { a: { status: 'connecting' } });
+  checkBothConnectionOrders(aliases, { a: { status: '' }, b: {} }, 'disconnected');
+  checkBothConnectionOrders(aliases, { a: { status: 'unavailable', error: '  fallback reason ' } }, 'disconnected',
+    { a: { status: 'unavailable', message: 'fallback reason' } });
+  checkBothConnectionOrders(aliases, { a: { status: 'other', error: '  transport broke  ' } }, 'disconnected',
+    { a: { status: 'error', message: 'transport broke' } });
+});
+test('poolConnection keeps wake-connected precedence in either order including second-alias wake', () => {
+  const ok = { status: 'ok' }, aliases = ['a', 'b'], connected = { status: 'connected' };
+  checkBothConnectionOrders(aliases, { a: ok, b: ok }, 'connected', {}, connected);
+  checkBothConnectionOrders(aliases, { a: ok, b: { status: 'error', error: 'down' } }, 'connected',
+    { b: { status: 'error', message: 'down' } }, connected);
+  checkBothConnectionOrders(aliases, { a: { status: 'connecting' }, b: ok }, 'connected',
+    { a: { status: 'connecting' } }, connected);
+  checkBothConnectionOrders(aliases, { a: { status: 'unavailable' } }, 'connected',
+    { a: { status: 'unavailable' } }, connected);
+  checkBothConnectionOrders(aliases, {}, 'connected', {}, connected);
+
+  const idle = (id: string): LockHost => ({ ...host(id, 'q'), status: 'disconnected', queue_verified_live: true });
+  const awake = (id: string): LockHost => ({ ...host(id, 'q'), status: 'connected', queue_verified_live: true });
+  for (const hosts of [[idle('a'), awake('b')], [awake('b'), idle('a')]]) {
+    const pool = groupLockView(view(hosts)).hosts[0]!;
+    assert.equal(pool.status, 'connected');
+    const out = poolConnection(pool, { a: { status: 'ok' }, b: { status: 'error', error: 'wake only' } });
+    assert.equal(out.state, 'connected');
+    assert.deepEqual(out.details, [{ alias: 'b', status: 'error', message: 'wake only' }]);
+  }
+});
+test('poolConnection uses own telemetry keys and is independent of identity freshness and encounter order', () => {
+  const inherited = Object.create({ constructor: { status: 'ok' }, toString: { status: 'ok' } }) as Record<string, PoolMetricSample>;
+  inherited.real = { status: 'ok' };
+  for (const aliases of [['constructor', 'toString', 'real'], ['real', 'toString', 'constructor']]) {
+    const out = poolInOrder(aliases, inherited);
+    assert.equal(out.state, 'partial_idle');
+    assert.deepEqual(out.details, aliases.filter(alias => alias !== 'real').map(alias => ({ alias, status: 'unavailable' })));
+  }
+  const ownProto = Object.fromEntries([['__proto__', { status: 'ok' }], ['toString', { status: 'ok' }]]) as Record<string, PoolMetricSample>;
+  for (const aliases of [['__proto__', 'toString'], ['toString', '__proto__']]) {
+    assert.deepEqual(poolInOrder(aliases, ownProto), { state: 'connected_idle', details: [] });
+  }
+  const inheritedMetrics = Object.create({ b: { status: 'ok' } }) as Record<string, PoolMetricSample>;
+  inheritedMetrics.a = { status: 'ok' };
+  assert.deepEqual(poolInOrder(['a', 'b'], inheritedMetrics),
+    { state: 'partial_idle', details: [{ alias: 'b', status: 'unavailable' }] });
+
+  const metrics = { a: { status: 'ok' }, b: { status: 'error', error: 'down' } };
+  const before = JSON.stringify(metrics);
+  for (const aliases of [['a', 'b'], ['b', 'a']]) {
+    for (const extra of [{}, { queue_id: 'q', queue_verified_live: true }, { queue_id: 'q', queue_verified_live: false },
+      { queue_id: undefined, queue_verified_live: false, domain: 'local' }] as Array<Partial<LockHost>>) {
+      const out = poolInOrder(aliases, metrics, extra);
+      assert.equal(out.state, 'partial_idle');
+      assert.deepEqual(out.details, [{ alias: 'b', status: 'error', message: 'down' }]);
+    }
+  }
+  for (const queueVerifiedLive of [false, true]) {
+    const pool = groupLockView(view([host('a', 'q'), { ...host('b', 'q'), queue_verified_live: queueVerifiedLive }])).hosts[0]!;
+    assert.equal(poolConnection(pool, metrics).state, 'partial_idle');
+    assert.equal(poolConnection(pool, metrics).details[0]?.alias, 'b');
+  }
+  assert.equal(JSON.stringify(metrics), before);
+});
+test('poolConnection handles single aliases, standalone online, retired, and shared local+remote in either order', () => {
+  const single = (extra: Partial<LockHost> = {}): LockHost => ({ id: 'solo', name: 'solo', domain: 'remote', ...extra });
+  assert.deepEqual(poolConnection(single(), { solo: { status: 'ok' } }), { state: 'connected_idle', details: [] });
+  assert.deepEqual(poolConnection(single({ aliases: ['solo'] }), { solo: { status: 'ok' } }), { state: 'connected_idle', details: [] });
+  assert.deepEqual(poolConnection(single(), null), { state: 'disconnected', details: [] });
+  assert.deepEqual(poolConnection(single(), { solo: { status: 'connecting' } }), { state: 'disconnected', details: [{ alias: 'solo', status: 'connecting' }] });
+  assert.deepEqual(poolConnection(single(), { solo: { status: 'error', error: 'down' } }), { state: 'disconnected', details: [{ alias: 'solo', status: 'error', message: 'down' }] });
+  assert.deepEqual(poolConnection(single({ status: 'connected' }), { solo: { status: 'ok' } }), { state: 'connected', details: [] });
+  assert.deepEqual(poolConnection(single({ status: 'connected' }), { solo: { status: 'error', error: 'down' } }),
+    { state: 'connected', details: [{ alias: 'solo', status: 'error', message: 'down' }] });
+  assert.deepEqual(poolConnection(single({ status: 'online', domain: 'local' }), { solo: { status: 'ok' } }), { state: 'online', details: [] });
+  assert.deepEqual(poolConnection(single({ status: 'online', domain: 'local', aliases: ['solo'] }), { solo: { status: 'error' } }), { state: 'online', details: [] });
+  assert.deepEqual(poolConnection(single({ status: 'connected', retired: true }), { solo: { status: 'ok' } }), { state: 'retired', details: [] });
+
+  const local = (status: string): LockHost => ({ id: 'local', name: 'local', domain: 'local', queue_id: 'q', status, slots: [] });
+  const remote = (status: string): LockHost => ({ id: 'remote', name: 'remote', domain: 'remote', queue_id: 'q', queue_verified_live: true, status, slots: [] });
+  const ok = { status: 'ok' };
+  for (const hosts of [[local('online'), remote('disconnected')], [remote('disconnected'), local('online')]]) {
+    const pool = groupLockView(view(hosts)).hosts[0]!;
+    assert.equal(pool.status, 'online');
+    assert.equal(pool.aliases.length, 2);
+    const ordered = (byAlias: Record<string, ExpectedConnectionDetail>) =>
+      pool.aliases.flatMap(alias => byAlias[alias] ? [{ alias, ...byAlias[alias] }] : []);
+    assert.deepEqual(poolConnection(pool, null), { state: 'disconnected', details: [] });
+    assert.deepEqual(poolConnection(pool, { local: ok, remote: ok }), { state: 'connected_idle', details: [] });
+    assert.deepEqual(poolConnection(pool, { local: ok, remote: { status: 'error', error: 'ssh failed' } }),
+      { state: 'partial_idle', details: ordered({ remote: { status: 'error', message: 'ssh failed' } }) });
+    assert.deepEqual(poolConnection(pool, { local: { status: 'error', error: 'local failed' }, remote: { status: 'unavailable' } }),
+      { state: 'disconnected', details: ordered({ local: { status: 'error', message: 'local failed' }, remote: { status: 'unavailable' } }) });
+  }
+  for (const hosts of [[local('connected'), remote('disconnected')], [remote('disconnected'), local('connected')],
+    [local('online'), remote('connected')], [remote('connected'), local('online')]]) {
+    const pool = groupLockView(view(hosts)).hosts[0]!;
+    assert.equal(pool.status, 'connected');
+    const out = poolConnection(pool, { local: { status: 'ok' }, remote: { status: 'error', error: 'wake error' } });
+    assert.equal(out.state, 'connected');
+    assert.deepEqual(out.details, [{ alias: 'remote', status: 'error', message: 'wake error' }]);
   }
 });
 test('unassigned cancelled history stays in history without synthesizing a bare-lane slot', () => {

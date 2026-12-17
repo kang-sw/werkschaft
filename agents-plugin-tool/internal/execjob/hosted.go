@@ -68,6 +68,7 @@ type Hosted struct {
 	closed          bool
 	retry           *time.Timer
 	cancelSweep     func() bool
+	cancelWaitSweep func() bool
 	lastColdGC      time.Time
 	lastColdGCBytes int64
 	// quit closes with Close: it ends the retried holder stops
@@ -133,10 +134,9 @@ type HostedOptions struct {
 	// between retried holder stops and reconcile scans (a test seam; zero
 	// keeps retireRetryMin and retireRetryMax).
 	RetireRetryMin, RetireRetryMax time.Duration
-	// DeadlineAfter schedules a local deadline's expiry (HostedLaunch.Timeout,
-	// HostedJobRow.DeadlineAt): it runs f once after d, on its own goroutine,
-	// and returns a cancel that reports false once f has started. Nil uses
-	// time.AfterFunc (a test seam: a test fires f when it chooses).
+	// DeadlineAfter schedules local deadlines, output sweeps and exclusive
+	// wait checks. It runs f once after d on its own goroutine and returns
+	// a cancel that reports false once f has started. Nil uses time.AfterFunc.
 	DeadlineAfter func(d time.Duration, f func()) (cancel func() bool)
 	// OnRunning asks observers to reread owner liveness and HUD state
 	// after admission, spawn, end and notice updates. A synchronous
@@ -233,6 +233,10 @@ type hostedJob struct {
 	stopNotice  string
 	noticeMu    sync.Mutex
 	delivering  bool
+	// Wait reminders have their own in-memory admission state under h.mu.
+	// They never hold up a completion or a user-stop notice.
+	waitInFlight bool
+	waitStep     int
 	// noticeHold keeps the owner live from the terminal transition through
 	// the first notice attempt, including any wait for ID publication.
 	// Protected by h.mu and never restored or reacquired for retries.
@@ -565,6 +569,7 @@ func (h *Hosted) Start() {
 			gone = append(gone, j)
 		}
 	}
+	firstStart := !h.started
 	h.started = true
 	h.mu.Unlock()
 	// A holder the manager attached before this sink took events replays
@@ -601,6 +606,9 @@ func (h *Hosted) Start() {
 		}
 	}
 	h.mu.Unlock()
+	if _, ok := h.opts.Locks.(LockQueueSource); ok && firstStart {
+		h.runExclusiveWaitSweep()
+	}
 }
 
 // reconcileUnlisted retries missing holders and failed output recovery. A job whose
@@ -1554,6 +1562,7 @@ type HostedView struct {
 	Outcome       HostedOutcome
 	LockState     string
 	QueuePosition int
+	LockQueue     LockQueueCounts `json:"-"`
 	FetchStatus   *wslock.FetchStatus
 }
 
@@ -1600,6 +1609,9 @@ func (h *Hosted) Close() error {
 		h.closed = true
 		if h.cancelSweep != nil {
 			h.cancelSweep()
+		}
+		if h.cancelWaitSweep != nil {
+			h.cancelWaitSweep()
 		}
 		for _, j := range h.jobs {
 			h.cancelDeadlineLocked(j)

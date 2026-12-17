@@ -399,7 +399,6 @@
       var meta = providerMeta(id);
       persistOrder(next, t("js.settings.voice.moved_announce", meta.label, String(to + 1)));
     }
-
     function renderPowerline() {
       plEl.replaceChildren();
       var built = buildChain();
@@ -415,18 +414,15 @@
           : item.state === "standby"
             ? t("js.settings.voice.state_standby")
             : (item.id === "native" ? nativeReasonCopy(item.ev.reason).seg : t("js.settings.voice.unavailable"));
-
         var seg = el("div", "vpl-seg is-" + item.state);
         seg.setAttribute("role", "listitem");
         seg.tabIndex = 0;
         seg.draggable = true;
         seg.dataset.voiceId = item.id;
         seg.setAttribute("aria-label", t("js.settings.voice.segment_aria", String(idx + 1), meta.label, info));
-
         var sn = el("div", "vpl-sn");
         sn.append(el("span", "vpl-num", String(idx + 1)), el("span", "vpl-nm", meta.label));
         var si = el("div", "vpl-si", info);
-
         var mv = el("span", "vpl-mv");
         var leftBtn = button("", "‹", function (e) {
           if (e && e.stopPropagation) e.stopPropagation();
@@ -443,21 +439,18 @@
         rightBtn.title = t("js.settings.voice.move_right");
         rightBtn.disabled = idx === chain.length - 1;
         mv.append(leftBtn, rightBtn);
-
         seg.append(sn, si, mv);
         plEl.append(seg);
       });
       var dropbar = el("div", "vpl-dropbar");
       dropbar.dataset.voiceDropbar = "1";
       plEl.append(dropbar);
-
       if (pendingFocusId) {
         var target = plEl.querySelector('[data-voice-id="' + pendingFocusId + '"]');
         if (target && typeof target.focus === "function") target.focus();
         pendingFocusId = null;
       }
     }
-
     function bindPowerlineEvents() {
       function segments() {
         return Array.prototype.slice.call(plEl.querySelectorAll(".vpl-seg"));
@@ -485,7 +478,6 @@
         var bar = plEl.querySelector("[data-voice-dropbar]");
         if (bar) bar.style.display = "none";
       }
-
       plEl.addEventListener("dragstart", function (e) {
         var seg = e.target && e.target.closest ? e.target.closest(".vpl-seg") : null;
         if (!seg) return;
@@ -542,11 +534,9 @@
         }
       });
     }
-
     function makePill(text, tone) {
       return el("span", "vprow-pill " + (tone || "off"), text);
     }
-
     function closeKeyForm(id) {
       var st = keyState[id];
       if (!st || !st.form) return;
@@ -554,7 +544,6 @@
       st.form.form.remove();
       st.form = null;
     }
-
     function showKeyForm(spec, row) {
       var st = keyState[spec.id] || (keyState[spec.id] = { busy: false, error: "", form: null });
       if (st.form || st.busy) return;
@@ -597,7 +586,6 @@
       row.append(form);
       input.focus();
     }
-
     function updateStatusVoiceKey(providerId, statusObj) {
       var st = getStatus();
       if (!st) return;
@@ -607,7 +595,6 @@
       else list.push(statusObj);
       st.voice_keys = list;
     }
-
     function changeVoiceKey(spec, op, editor) {
       var st = keyState[spec.id] || (keyState[spec.id] = { busy: false, error: "", form: null });
       if (st.busy) return Promise.resolve();
@@ -647,7 +634,6 @@
         render();
       });
     }
-
     // --- OpenRouter (Voice) modal ---
     function closeOpenRouterModal() {
       if (!modal.open) return;
@@ -661,7 +647,6 @@
       var trigger = rowsEl.querySelector('[data-voice-provider="openrouter"] button');
       if (trigger && typeof trigger.focus === "function") trigger.focus();
     }
-
     function openOpenRouterModal() {
       var ev = evalProvider("openrouter");
       modal.open = true;
@@ -687,7 +672,6 @@
       }
       renderOpenRouterModal();
     }
-
     function saveOpenRouterModal(removeDedicated) {
       if (modal.saving) return;
       var ev = evalProvider("openrouter");
@@ -707,7 +691,6 @@
       modal.saving = true;
       modal.error = "";
       renderOpenRouterModal();
-
       // Always materialize dashboard.voice_openrouter_shared_key on save (T0 migration).
       saveGlobalConfig("dashboard.voice_openrouter_shared_key", useShared).then(function () {
         voiceCfg.sharedExplicit = true;
@@ -741,7 +724,6 @@
         renderOpenRouterModal();
       });
     }
-
     function renderOpenRouterModal() {
       if (!modal.open || !modal.dlg) return;
       var dlg = modal.dlg;

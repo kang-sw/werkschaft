@@ -182,6 +182,17 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 	}
 	st.ContextTokens = c.contextTokens
 	st.ContextWindow, st.ContextCompaction = c.contextWindow, cloneUsageCompaction(c.contextCompaction)
+	if pi, ok := c.proc.(*pirpcProcess); ok && !c.closed {
+		if selected := pi.m.selection.Load(); selected != nil {
+			if selected.window != st.ContextWindow {
+				st.ContextWindow, st.ContextCompaction = selected.window, nil
+			}
+			if selected.warning.Source != "" {
+				warning := selected.warning
+				st.ModelMetadataWarning = &warning
+			}
+		}
+	}
 	st.Compacting, st.Compactions, st.CompactOrigin = c.cmpActive && !c.closed, c.cmpCount, c.cmpLast
 	st.CompactionWarnings = c.cmpWarn
 	if c.observed != nil {
@@ -276,9 +287,9 @@ func (c *conv) writeRecord(rec Record) error {
 	if rec.cloneStaged || c.silent != nil {
 		return nil
 	}
-	if rec.Lead && rec.PendingCompaction != nil && rec.PendingCompaction.Stage == compactStageQueued &&
-		rec.PendingCompaction.RotatedAfterSends != nil && rec.Sends > *rec.PendingCompaction.RotatedAfterSends &&
-		c.r != nil && !c.r.durableProcess(rec.Backend) {
+	if pc := rec.PendingCompaction; pc != nil && pc.RotatedAfterSends != nil && rec.Sends > *pc.RotatedAfterSends &&
+		(rec.Lead && pc.Stage == compactStageQueued && c.r != nil && !c.r.durableProcess(rec.Backend) ||
+			rec.UnansweredInputs != nil && pc.Resume) {
 		// Held sends increment rec.Sends without starting a new turn, so flushing
 		// this private copy refreshes RotatedAfterSends to rec.Sends without mutating
 		// shared PendingCompaction pointers; boot only drops stale older-daemon turns.
@@ -560,7 +571,7 @@ func (c *conv) release() {
 		rec.HandedOffAt = c.r.opts.Now().UTC().Format(time.RFC3339)
 		rec.Mail = mail
 		rec.QuotaContinuation = nil
-		rec.PendingCompaction = nil
+		rec.PendingCompaction, rec.UnansweredInputs = nil, nil
 		c.closed = true
 	})
 	c.syncHost(false)

@@ -247,6 +247,7 @@
     harnessDraw(st);
     quotaDraw(st);
     authRefreshDraw(st);
+    modelMetadataWarningDraw(st);
     if (!box) return;
     var open = !leadGone(st), pin = pinned(), keep = {}, changed = apMountAnswered() || !!lead.approvalChanged;
     lead.approvalChanged = false;
@@ -440,6 +441,68 @@
     e.preventDefault();
     authRefreshReveal();
   });
+  var mmwState = { sig: "" };
+  function mmwFormatCount(n) {
+    var v = Number(n);
+    if (!isFinite(v) || v <= 0) return "";
+    var lang = typeof wsI18n === "object" && wsI18n && wsI18n.lang || undefined;
+    try { return Math.floor(v).toLocaleString(lang); } catch (e) { return String(Math.floor(v)); }
+  }
+  // modelMetadataWarningDraw renders a single nonfatal current-session warning
+  // row for provisional or stale OpenRouter model metadata on both hosted leads
+  // and hosted workers, and clears it on recovery, session switch, or close.
+  function modelMetadataWarningDraw(st) {
+    var box = $("mmwbox");
+    if (!box) return;
+    var w = !leadGone(st) && st && st.model_metadata_warning && typeof st.model_metadata_warning === "object"
+      ? st.model_metadata_warning : null;
+    var source = w && typeof w.source === "string" ? w.source : "";
+    var model = w && typeof w.model === "string" ? w.model : "";
+    if (!w || !model || (source !== "stale" && source !== "provisional")) {
+      var had = !box.hidden || (box.children && box.children.length > 0);
+      if (had) {
+        var pinClear = typeof pinned === "function" && pinned();
+        box.hidden = true;
+        box.textContent = "";
+        if (pinClear) (typeof queuePinConvo === "function" ? queuePinConvo() : pinConvo());
+      }
+      mmwState.sig = "";
+      return;
+    }
+    var ctx = Number(w.contextWindow);
+    if (!isFinite(ctx) || ctx < 0) ctx = 0;
+    var maxOut = Number(w.maxTokens);
+    if (!isFinite(maxOut) || maxOut < 0) maxOut = 0;
+    var pricingKnown = w.pricingKnown === true;
+    var lang = typeof wsI18n === "object" && wsI18n && wsI18n.lang || "";
+    var sig = JSON.stringify([model, source, ctx, maxOut, pricingKnown, lang]);
+    if (mmwState.sig === sig && !box.hidden && box.children && box.children.length === 1) return;
+    mmwState.sig = sig;
+    var pin = typeof pinned === "function" && pinned();
+    box.textContent = "";
+    var row = mk("div", "mmwrow mmwrow-" + source);
+    row.setAttribute("role", "status");
+    row.setAttribute("aria-live", "polite");
+    row.setAttribute("data-mmw-source", source);
+    row.setAttribute("data-mmw-model", model);
+    var ico = row.appendChild(mk("span", "mmwicon"));
+    ico.setAttribute("aria-hidden", "true");
+    ico.appendChild(gIcon("warn"));
+    var body = row.appendChild(mk("div", "mmwbody"));
+    var hd = body.appendChild(mk("div", "mmwhd"));
+    hd.appendChild(mk("b", "mmwtitle", wsT(source === "stale" ? "js.model_warn.title.stale" : "js.model_warn.title.provisional")));
+    hd.appendChild(mk("code", "mmwmodel", model));
+    var priceTag = hd.appendChild(mk("span", pricingKnown ? "mmwprice" : "mmwprice is-unknown",
+      wsT(pricingKnown ? "js.model_warn.pricing.cached" : "js.model_warn.pricing.unknown")));
+    priceTag.setAttribute("data-mmw-pricing", pricingKnown ? "known" : "unknown");
+    var ctxStr = mmwFormatCount(ctx) || "0";
+    var maxStr = mmwFormatCount(maxOut) || "0";
+    body.appendChild(mk("div", "mmwdesc",
+      wsT(source === "stale" ? "js.model_warn.body.stale" : "js.model_warn.body.provisional", ctxStr, maxStr)));
+    box.appendChild(row);
+    box.hidden = false;
+    if (pin) (typeof queuePinConvo === "function" ? queuePinConvo() : pinConvo());
+  }
   function quotaDraw(st) {
     var box = $("qcbox");
     if (!box) return;
@@ -934,6 +997,9 @@
     companionPick.seq++;
     leadEpoch++;
     harnessPopoverClose(false);
+    var mmwbox = $("mmwbox");
+    if (mmwbox) { mmwbox.textContent = ""; mmwbox.hidden = true; }
+    mmwState.sig = "";
     var apbox = $("apbox");
     if (apbox) { apbox.textContent = ""; apbox.hidden = true; }
     if (typeof convo !== "undefined" && convo) convo.classList.remove("ap-on");

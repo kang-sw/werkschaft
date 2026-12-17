@@ -41,15 +41,16 @@ const (
 )
 
 func logFormat() string {
-	return "--pretty=format:" + recSep + "%H" + fieldSep + "%ad" + fieldSep + "%s" + fieldSep + "%b" + bodyEnd
+	return "--pretty=format:" + recSep + "%H" + fieldSep + "%ad" + fieldSep + "%ct" + fieldSep + "%s" + fieldSep + "%b" + bodyEnd
 }
 
 type rawCommit struct {
-	hash    string
-	date    string
-	subject string
-	body    string
-	paths   []string
+	hash          string
+	date          string
+	committerUnix int64
+	subject       string
+	body          string
+	paths         []string
 }
 
 // scanCommits runs a bounded `git log` (optionally a pickaxe `-S` scan) and
@@ -167,16 +168,17 @@ func parseCommitChunk(chunk string) (rawCommit, bool) {
 		return rawCommit{}, false
 	}
 	header, rest, hasBodyEnd := strings.Cut(chunk, bodyEnd)
-	fields := strings.SplitN(header, fieldSep, 4)
-	if len(fields) < 4 {
+	fields := strings.SplitN(header, fieldSep, 5)
+	if len(fields) < 5 {
 		return rawCommit{}, false
 	}
 	c := rawCommit{
 		hash:    strings.TrimSpace(fields[0]),
 		date:    strings.TrimSpace(fields[1]),
-		subject: strings.TrimSpace(fields[2]),
-		body:    fields[3],
+		subject: strings.TrimSpace(fields[3]),
+		body:    fields[4],
 	}
+	c.committerUnix, _ = strconv.ParseInt(strings.TrimSpace(fields[2]), 10, 64)
 	if c.hash == "" {
 		return rawCommit{}, false
 	}
@@ -197,6 +199,9 @@ func parseCommitChunk(chunk string) (rawCommit, bool) {
 func commitRecords(c rawCommit) []Record {
 	c.body = stripTrailerBlock(c.body)
 	date := sourceDate(c.date)
+	if date == "" {
+		c.committerUnix = 0
+	}
 	stems := extractStems(c.body)
 	if len(stems) > 1 {
 		touched := map[string]bool{}
@@ -212,13 +217,14 @@ func commitRecords(c rawCommit) []Record {
 		for _, block := range collectSections(c.body, exactOrPrefixHeading(sec.heading), sec.prefix) {
 			for _, text := range splitRecords(block.lines) {
 				records = append(records, Record{
-					Kind:    "commit",
-					Hash:    c.hash,
-					Date:    date,
-					Subject: c.subject,
-					Text:    text,
-					Paths:   c.paths,
-					Stems:   stems,
+					Kind:          "commit",
+					Hash:          c.hash,
+					Date:          date,
+					committerUnix: c.committerUnix,
+					Subject:       c.subject,
+					Text:          text,
+					Paths:         c.paths,
+					Stems:         stems,
 				})
 			}
 		}

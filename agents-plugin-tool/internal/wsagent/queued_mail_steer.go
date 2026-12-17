@@ -47,26 +47,61 @@ func (c *conv) steerQueuedMail() {
 		}
 	}
 	defer c.trimHeldSenders()
+	c.steerMailBatch(mail, c.rec.Mail)
+}
+
+// A nil backlog is a fresh claim. Its caller holds the unsubmitted suffix.
+// Queued claims instead remove their prefix in the same record transaction.
+func (c *conv) steerMailBatch(mail []ClaimedMail, backlog []string) int {
+	if len(mail) == 0 || !c.steersMail() || c.released() != "" {
+		return 0
+	}
 	if p, ok := c.proc.(durableSteerProcess); ok && c.rec.DurableTurn != nil {
-		c.steerQueuedDurableMail(p, mail)
-		return
+		if c.steerDurableMail(p, mail, backlog) {
+			return len(mail)
+		}
+		return 0
 	}
 	ctl := controlsFor(c.proc)
-	if _, confirmed := ctl.steerTransport(c.rec.Lead); confirmed {
-		c.steerConfirmedMail(ctl, mail, c.rec.Mail)
-		return
+	st, confirmed := ctl.steerTransport(c.rec.Lead)
+	if confirmed {
+		return c.steerConfirmedMail(ctl, mail, backlog)
 	}
-	// An unconfirmed transport takes ownership on a successful write.
+	// A write-only transport has no ordinary receipt queue. Leave queued
+	// mail in place until the successful prefix is known. Stage clean
+	// legends together, but settle ambient directives after each write.
+	batch := make([]unansweredInput, len(mail))
+	for i, m := range mail {
+		text := c.mailLegend([]string{m.Text}, []string{m.Sender})[0]
+		batch[i] = unansweredInput{ID: newReportID(), Text: text, Mail: m.Text, FreshMail: backlog == nil}
+	}
+	if !c.commitMailSteers(backlog, batch, false) {
+		return 0
+	}
 	sent := 0
-	for _, m := range mail {
-		if !c.steerMail(m) {
+	for _, in := range batch {
+		directed := c.steerWithDirective(in.Text, nil)
+		if err := c.submitNativeSteer(st, directed); err != nil {
+			c.compactionAmbientSettled(false)
+			fmt.Fprintf(c.r.opts.Log, "agent %s: steer a mail: %v\n", c.rec.ReplyID, err)
 			break
 		}
 		sent++
+		c.compactionAmbientSettled(true)
+		c.submittedRemoteMail(in.Mail)
+		c.noteGenuineSteer()
+		c.modelWaitExternalSteered()
+		c.apply(*wakeEvent("mail", "mailbox", "", directed).Live)
 	}
-	if sent > 0 {
-		c.update(func(rec *Record) { rec.Mail = slices.Clone(rec.Mail[sent:]) })
-	}
+	// Commit the successful prefix and any refusal together. A failed
+	// acceptance write leaves the accepted snapshot dirty for retry.
+	c.update(func(rec *Record) {
+		rec.settleUnanswered(len(rec.UnansweredInputs.Entries)-len(batch), len(batch), sent)
+		if backlog != nil && sent > 0 {
+			rec.Mail = slices.Clone(rec.Mail[sent:])
+		}
+	})
+	return sent
 }
 
 // prepareMailSteers preserves Drain's text separately from the per-message
@@ -111,29 +146,36 @@ func (c *conv) prepareMailSteers(mail []ClaimedMail) []durableSteer {
 	return batch
 }
 
-// commitMailSteers publishes the transfer only after the holder recovery
-// record is written. A deferred harness switch cannot admit a steer yet.
-func (c *conv) commitMailSteers(backlog []string) bool {
+// commitMailSteers stages the entire batch before the first submission.
+// Only a confirmed transport transfers backlog ownership to Steered now.
+// A failed or deferred write leaves the live queues and journal untouched.
+func (c *conv) commitMailSteers(backlog []string, batch []unansweredInput, confirmed bool) bool {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
 	if c.deferRecordPersist {
 		return false
 	}
 	next := c.record()
-	if len(backlog) > 0 {
-		if !slices.Equal(next.Mail, backlog) {
-			return false
-		}
-		next.Mail = nil
+	if len(backlog) > 0 && !slices.Equal(next.Mail, backlog) {
+		return false
 	}
-	c.applySteeredRecord(&next)
+	next.stageUnanswered(batch)
+	if confirmed {
+		if len(backlog) > 0 {
+			next.Mail = nil
+		}
+		c.applySteeredRecord(&next)
+	}
 	if err := c.writeRecord(next); err != nil {
 		return false
 	}
 	c.mu.Lock()
-	c.rec.Mail = next.Mail
-	c.rec.Steered, c.rec.SteerMarks = next.Steered, next.SteerMarks
-	c.rec.SteerSeq, c.rec.TurnMark = next.SteerSeq, next.TurnMark
+	c.rec.UnansweredInputs = next.UnansweredInputs
+	if confirmed {
+		c.rec.Mail = next.Mail
+		c.rec.Steered, c.rec.SteerMarks = next.Steered, next.SteerMarks
+		c.rec.SteerSeq, c.rec.TurnMark = next.SteerSeq, next.TurnMark
+	}
 	c.recordDirty = false
 	c.syncStateLocked()
 	c.mu.Unlock()
@@ -142,7 +184,7 @@ func (c *conv) commitMailSteers(backlog []string) bool {
 
 // steerConfirmedMail journals the batch before its first holder write.
 // For a fresh claim backlog is nil and mailChanged owns any refusal.
-func (c *conv) steerConfirmedMail(ctl processControls, mail []ClaimedMail, backlog []string) bool {
+func (c *conv) steerConfirmedMail(ctl processControls, mail []ClaimedMail, backlog []string) int {
 	st, _ := ctl.steerTransport(c.rec.Lead)
 	prior, seq := c.steered, c.steerSeq
 	batch := c.prepareMailSteers(mail)
@@ -161,29 +203,26 @@ func (c *conv) steerConfirmedMail(ctl processControls, mail []ClaimedMail, backl
 			return s.Seq > c.steerSeq && s.Seq <= seq+len(batch)
 		})
 	}
-	// A fresh claim for a holderless worker can still stay in memory.
-	// Moving a persisted backlog always needs a recovery record.
-	persist := backlog != nil || c.needsSteeredRecord()
-	if persist && !c.commitMailSteers(backlog) {
+	if !c.commitMailSteers(backlog, mailCandidates(batch, seq+1), true) {
 		discard(0)
 		c.steered = prior
-		return false
+		return 0
 	}
 	for i, s := range batch {
-		if err := c.submitMailSteer(st, s.Text); err != nil {
+		if err := c.submitNativeSteer(st, s.Text); err != nil {
 			// Only successful writes consume sequence numbers. Put the
 			// unsent suffix back before any later arrivals in one write.
 			discard(i)
-			if persist {
-				c.update(func(rec *Record) {
-					if backlog != nil {
-						rec.Mail = slices.Concat(backlog[i:], rec.Mail)
-					}
-					c.applySteeredRecord(rec)
-				})
-			}
+			c.update(func(rec *Record) {
+				if backlog != nil {
+					rec.Mail = slices.Concat(backlog[i:], rec.Mail)
+				}
+				n := len(batch) - i
+				rec.settleUnanswered(len(rec.UnansweredInputs.Entries)-n, n, 0)
+				c.applySteeredRecord(rec)
+			})
 			fmt.Fprintf(c.r.opts.Log, "agent %s: steer a mail: %v\n", c.rec.ReplyID, err)
-			return false
+			return i
 		}
 		c.noteGenuineSteer()
 		ev := *wakeEvent("mail", "mailbox", "", s.Text).Live
@@ -199,10 +238,10 @@ func (c *conv) steerConfirmedMail(ctl processControls, mail []ClaimedMail, backl
 			c.changed(false)
 		}
 	}
-	return true
+	return len(batch)
 }
 
-func (c *conv) submitMailSteer(st steerer, text string) error {
+func (c *conv) submitNativeSteer(st steerer, text string) error {
 	var err error
 	if checkout := c.admitInput(func() { err = st.Steer(text) }); checkout != "" {
 		return checkoutReleasedRefusal(checkout)

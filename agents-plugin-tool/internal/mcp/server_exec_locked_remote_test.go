@@ -171,13 +171,13 @@ func TestExecLockedHoldFormat(t *testing.T) {
 
 	var b strings.Builder
 	v := execjob.HostedView{HostedJobRow: execjob.HostedJobRow{LockDomain: "domain", LockMode: "hold", LockLane: "build"}}
-	formatHostedLock(&b, v)
+	formatHostedLock(&b, v, false)
 	if !strings.Contains(b.String(), "mode: hold") || strings.Contains(b.String(), "lane:") {
 		t.Fatal(b.String())
 	}
 	b.Reset()
 	v.LockMode = "run"
-	formatHostedLock(&b, v)
+	formatHostedLock(&b, v, false)
 	if strings.Contains(b.String(), "mode:") {
 		t.Fatal(b.String())
 	}

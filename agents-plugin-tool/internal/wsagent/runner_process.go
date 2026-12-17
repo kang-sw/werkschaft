@@ -73,10 +73,13 @@ func (c *conv) sendStandalonePrompt(reportable bool, send func() error) error {
 	// A recovered cut already has an open parent task. Its command
 	// must preserve that boundary, and accepting the continuation moves
 	// just the sequence when compactIdle consumes the handoff.
-	if c.compactCutResume && c.rec.TurnOpen {
+	if c.compactCutResume && c.rec.TurnOpen || reportable && c.frozenCut() {
 		return nil
 	}
-	c.update(func(rec *Record) { c.setPromptBoundary(rec, startedAt, reportable) })
+	c.update(func(rec *Record) {
+		c.setPromptBoundary(rec, startedAt, reportable)
+		rec.checkpointUnanswered()
+	})
 	return nil
 }
 
@@ -408,7 +411,7 @@ func (c *conv) startWorkerOnSlot(rec Record, def Profile, attach bool, admitted 
 	if attach {
 		// Harness-initiated wakeups also set TurnOpen. Only a runner send
 		// saves the start time alongside it.
-		if rec.TurnStartedAt != 0 && (rec.TurnOpen || c.r.internalPrompt(rec)) {
+		if rec.TurnStartedAt != 0 && (rec.TurnOpen || c.r.internalPrompt(rec)) && (!c.frozenCut() || c.compactCommand) {
 			startSeq := rec.TurnStartSeq
 			// The task stays open across a recovered cut, but ACP awaits
 			// the command. Its prompt starts after the task's cancellation.

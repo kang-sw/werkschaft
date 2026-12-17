@@ -26,16 +26,18 @@ func TestOwnerQueueAhead(t *testing.T) {
 	const base = normalTicketBase
 	const capacity = 4
 	// Rows are in filename order. Equal tickets use increasing UUIDs.
-	// Each non-legacy waiter takes a turn as self, absent from its own scan.
+	// Each upgraded waiter takes a turn as self, absent from its own scan.
 	type row struct {
 		ticket uint64
 		meta   slotMeta
 		ahead  int
 	}
-	a, b := slotMeta{Owner: "A"}, slotMeta{Owner: "B"}
-	user := slotMeta{Owner: "A", Priority: PriorityUser}
-	fifo, wave1 := slotMeta{}, slotMeta{Legacy: true}
-	exclusive := slotMeta{Owner: "A", Exclusive: true}
+	a, b := slotMeta{Owner: "A", YieldCapable: true}, slotMeta{Owner: "B", YieldCapable: true}
+	user := slotMeta{Owner: "A", Priority: PriorityUser, YieldCapable: true}
+	fifo, wave1 := slotMeta{YieldCapable: true}, slotMeta{Legacy: true}
+	exclusive := slotMeta{Owner: "A", Exclusive: true, YieldCapable: true}
+	anonymous := slotMeta{Exclusive: true, YieldCapable: true}
+	urgent := slotMeta{Owner: "B", Priority: PriorityUser, Exclusive: true, YieldCapable: true}
 	const held = -1
 	for _, tc := range []struct {
 		name string
@@ -64,15 +66,37 @@ func TestOwnerQueueAhead(t *testing.T) {
 		{"Wave 1 in both filename bands", []row{
 			{1, wave1, 0}, {2, user, 4}, {base, a, 5}, {base, wave1, 6}, {base, b, 10},
 		}},
+		{"yielding UUID ties preserve owner rounds and held charges", []row{
+			{base, a, 1}, {base, exclusive, 4}, {base, a, 3},
+			{base, anonymous, 8}, {base, b, 0}, {base, b, 2},
+			{base, slotMeta{Owner: "A", Slots: []int{0}}, held},
+		}},
+		{"ownerless ordinary keeps FIFO across yielding peers", []row{
+			{base, a, 0}, {base, a, 1}, {base, exclusive, 4},
+			{base, fifo, 2}, {base, anonymous, 8}, {base, b, 3},
+		}},
+		{"yield across bands until overflow barrier at UUID tie", []row{
+			{1, user, 0}, {base, a, 1}, {base, exclusive, 3}, {base, b, 2},
+			{base, anonymous, 7}, {base, urgent, 11}, {base, a, 7}, {base, b, 8},
+		}},
+		{"work trapped behind overflow cannot delay earlier exclusives", []row{
+			{base, exclusive, 0}, {base, anonymous, 4}, {base, urgent, 8}, {base, b, 4},
+		}},
+		{"old exclusive still drains ahead of capable work", []row{
+			{base, slotMeta{Exclusive: true}, 0}, {base, a, 4}, {base, b, 5},
+		}},
+		{"old ordinary at tail restores drain for whole scan", []row{
+			{base, exclusive, 0}, {base, a, 4}, {base, slotMeta{Owner: "B"}, 5},
+		}},
 		{"overflow user exclusive follows normal", []row{
 			{base - 1, user, held}, {base, a, 0},
-			{base + 1, slotMeta{Owner: "B", Priority: PriorityUser, Exclusive: true}, 1},
+			{base + 1, urgent, 1},
 			{base + 2, b, 5},
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for self, r := range tc.rows {
-				if r.ahead == held || r.meta.Legacy {
+				if r.ahead == held || !r.meta.YieldCapable {
 					continue
 				}
 				var q ownerQueue

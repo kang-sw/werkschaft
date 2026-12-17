@@ -85,7 +85,32 @@ func (c *conv) handle(ev Event) {
 	case ev.LineEnd:
 		c.lineEnd(ev.Seq)
 	case ev.ReplayDone:
+		// Wait for ownership validation and holder replay before asking
+		// for the current model. A wrapped ring may have lost get_state.
+		if pi, ok := c.proc.(*pirpcProcess); ok {
+			pi.probeCompactionPolicy("reattachState")
+		}
 		c.replayDone(ev.ReplayLost)
+	case ev.piPolicyReply != nil:
+		if !quiet {
+			c.handlePiPolicyReply(ev.piPolicyReply)
+		}
+	case ev.piSelectionChanged:
+		if pi, ok := c.proc.(*pirpcProcess); ok {
+			var window int64
+			if selected := pi.m.selection.Load(); selected != nil {
+				window = selected.window
+			}
+			c.setStatus(func() {
+				if c.contextWindow != window {
+					c.contextWindow, c.contextCompaction = window, nil
+				}
+			})
+		}
+		c.changed(quiet)
+		if !quiet {
+			c.watched()
+		}
 	case ev.acpReplay != nil:
 		if c.replaying {
 			c.modelWaitPending = ev.acpReplay.pendingTools
@@ -128,6 +153,9 @@ func (c *conv) handle(ev Event) {
 		}
 		if ev.Live.Kind == wslive.KindReply && ev.Live.Final && !c.openCutCommand() &&
 			!beforeTask {
+			if !quiet && !c.replaying && len(ev.answeredSteers) != 0 {
+				c.answerDurableSteers(ev.TurnID, ev.answeredSteers)
+			}
 			c.accumulateFinalReply(ev.Live.Text)
 		}
 		if quiet && c.replaying && ev.Live.Kind == wslive.KindCompact {
@@ -683,7 +711,7 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 		// A command-response backend can confirm /compact without a
 		// CompactStart. The preceding cut and dispatch frontier distinguish
 		// that response from the task's own TurnEnd.
-		if pc := c.rec.PendingCompaction; c.replayAbort != nil && compactCommand && pc != nil &&
+		if pc := c.rec.PendingCompaction; (c.replayAbort != nil || c.frozenCut()) && compactCommand && pc != nil &&
 			pc.Stage == compactStageRunning && c.eventSeq > pc.AfterSeq &&
 			c.r.opts.Backends[c.rec.Backend].CompactionProtocol().CommandEndConfirms {
 			c.replayOpenedCompaction = true
@@ -761,6 +789,11 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 	internalPrompt := c.clearAgyInternalPrompt()
 	if c.replaying && c.rec.Parent != nil {
 		c.recordReplayTurn(turnErr, reason, ran)
+	} else if c.replaying && c.rec.Lead && c.rec.UnansweredInputs != nil {
+		// A replayed historical end cannot acknowledge a later interrupt.
+		if pc := c.rec.PendingCompaction; pc != nil && c.eventSeq > max(c.rec.TurnStartSeq, pc.AfterSeq) {
+			c.replayTurnError, c.replayTurnReason = turnErr, reason
+		}
 	}
 	if quiet {
 		if internalPrompt {
@@ -801,6 +834,16 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 			}
 		}
 
+		resumeCut := turnErr == "" && c.compactPending != nil && c.compactPending.resume &&
+			(cut || hardInt && !hardAbort && c.compactContinueAtIdle)
+		if resumeCut && hardInt && c.rec.DurableTurn != nil {
+			c.compactCutResume = true
+		}
+		// A reportable child's ordinary checkpoint clears the journal
+		// together with its result, including on a settlement retry.
+		if resumeCut || c.rec.Parent == nil || !c.rec.TurnOpen || c.compactInternalTurn {
+			c.settleNativeUnanswered(resumeCut)
+		}
 	}
 	// Even an interim checkpoint closes TurnOpen. Keep the original task
 	// through an attributed self-queued cut, just as for a replayed acknowledgement.
@@ -864,6 +907,12 @@ func (c *conv) finishEndedTurn(turnErr, reason string, ran, compactCommand, wasC
 			turnErr = ""
 		}
 		if !c.settleOrRetry(status, turnErr, c.turnMark) && c.pendingSettlement == nil {
+			// The durable loop replays this same admitted turn's end after
+			// a failed checkpoint. Keep its original cut acknowledgement
+			// eligible for consumeCompactCut until that transaction commits.
+			if status == TurnDone && c.compactCutResume && c.rec.DurableTurn != nil {
+				c.compactCut.issued = c.compactPending
+			}
 			return // durable journal recovery owns the next step
 		}
 		// A non-durable failure still needs the turn's cleanup below.
@@ -949,13 +998,36 @@ func (c *conv) setDashboardControlAccess(enabled bool) error {
 	return nil
 }
 
-func (c *conv) setSettings(model, effort *string) {
+type piPreviousSettings struct {
+	model, effort, bundle, tier string
+}
+
+func (c *conv) setSettings(model, effort *string) error {
+	pi, isPi := c.proc.(*pirpcProcess)
+	retry := isPi && model != nil && pi.needsModelRefresh()
+	// An idle rejection can be returned synchronously without publishing
+	// or persisting any part of the requested model/effort pair.
+	selected, restart := false, false
+	if isPi && model != nil && !c.turn && !c.replaying && !c.dirtyPermission {
+		rec := c.record()
+		if *model != rec.Model || retry {
+			err := pi.SetModel(piModelTarget(rec.Provider, *model))
+			if errors.Is(err, errPiModelRejected) {
+				return err
+			}
+			selected, restart = err == nil, err != nil
+		}
+	}
 	c.update(func(rec *Record) {
+		if isPi && !selected && !restart && model != nil && (*model != rec.Model || retry) && pi.beforeSwitch == nil {
+			pi.beforeSwitch = &piPreviousSettings{rec.Model, rec.Effort, rec.TierBundle, rec.TierBundleTier}
+			c.dirtyModel = true
+		}
 		if model != nil && *model != rec.Model {
 			rec.TierBundle = ""
 			rec.TierBundleTier = ""
 			rec.Model = *model
-			c.dirtyModel = true
+			c.dirtyModel = !selected
 		}
 		if effort != nil && *effort != rec.Effort {
 			rec.TierBundle = ""
@@ -964,9 +1036,13 @@ func (c *conv) setSettings(model, effort *string) {
 			c.dirtyEffort = true
 		}
 	})
+	if restart {
+		c.stopProcess("")
+	}
 	if !c.turn {
 		c.applySettings()
 	}
+	return nil
 }
 
 // setConvHistoryAccess persists the lead's conv_history_access flag without
@@ -1011,8 +1087,29 @@ func (c *conv) applySettings() {
 		c.launchedNativeAuto != (c.r.configuredLeadApprovalStrategy(rec, c.dir) == ApprovalStrategyNativeAuto)) {
 		restart = true
 	}
-	if model && !restart && controls.SetModel(rec.Model) != nil {
-		restart = true
+	if model && !restart {
+		target := rec.Model
+		pi, isPi := c.proc.(*pirpcProcess)
+		if isPi {
+			target = piModelTarget(rec.Provider, target)
+		}
+		err := controls.SetModel(target)
+		if isPi && pi.beforeSwitch != nil && errors.Is(err, errPiModelRejected) {
+			// An explicit refusal leaves the host on its previous selection.
+			// Undo the queued settings as a unit, including a paired effort.
+			prev := pi.beforeSwitch
+			c.update(func(r *Record) {
+				r.Model, r.Effort = prev.model, prev.effort
+				r.TierBundle, r.TierBundleTier = prev.bundle, prev.tier
+			})
+			effort = false
+			c.changed(false)
+		} else if err != nil {
+			restart = true
+		}
+		if isPi {
+			pi.beforeSwitch = nil
+		}
 	}
 	if effort && !restart && controls.SetEffort(rec.Effort) != nil {
 		restart = true
@@ -1120,6 +1217,7 @@ func (c *conv) closeIf(done func() bool) bool {
 	c.rec.OpenGen++
 	c.rec.QuotaContinuation = nil
 	c.rec.PendingCompaction = nil
+	c.rec.UnansweredInputs = nil
 	c.closed = true
 	c.syncStateLocked()
 	rec := c.rec

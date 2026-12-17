@@ -63,26 +63,15 @@ func (p *Projector) observeExternalGone(next State) {
 	for _, g := range next.Remote {
 		for _, a := range g.Attempts {
 			present[a.Domain] = true
-			// Only an advancing relayed lane snapshot proves absence. Dropping
-			// a controller (or falling back to an older reporter) is observer loss.
-			var report struct {
-				Lanes map[string]json.RawMessage `json:"lanes"`
-			}
-			if json.Unmarshal(p.wakes[a.Domain].Remote, &report) != nil {
-				continue
-			}
-			for lane := range report.Lanes {
-				key := externalLane{g.Profile, lane}
-				if seq := p.wakeSeq[a.Domain]; seq > remoteSeq[key] {
-					remoteSeq[key] = seq
-				}
-			}
 		}
 		// remoteState omits dead peers; their raw presence still prevents a release.
 		var lanes map[string]wslock.Snapshot
 		if json.Unmarshal(g.Lanes, &lanes) == nil {
 			for lane, l := range lanes {
 				key := externalLane{g.Profile, lane}
+				// Only advancing lane evidence proves absence. Dropping a
+				// controller or falling back to an older reporter is observer loss.
+				remoteSeq[key] = p.remoteLaneSeq[key]
 				fresh[key] = remoteSeq[key] > p.externalRemoteSeq[key]
 				for _, a := range l.Attempts {
 					present[a.ID] = true

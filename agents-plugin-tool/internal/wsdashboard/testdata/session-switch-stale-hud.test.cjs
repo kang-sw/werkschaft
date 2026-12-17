@@ -37,6 +37,76 @@ function extractFn(src, name) {
 
 const { splitClasses, makeEl, matchSimple, matchSelector, matchChain, makeFakeDoc } = require("./session-test-dom.cjs");
 
+test('composer interrupt rejects taps, drops stale holds and keeps the request locked through a turn change', () => {
+  const doc = makeFakeDoc(makeEl('html'));
+  const btn = makeEl('button', 'ibadge'); btn.id = 'ibadge';
+  const live = makeEl('div'); live.id = 'r-convlive';
+  const row = makeEl('div', 'clive');
+  row.setAttribute('data-phase', 'thinking');
+  row.setAttribute('data-turn', 'first');
+  live.appendChild(row);
+  doc.body.appendChild(live);
+  doc.body.appendChild(btn);
+  const timers = new Map(), posts = [], resets = [], vibrations = [], replies = [];
+  const parent = { postMessage: data => replies.push(data) };
+  const window = Object.assign(new EventTarget(), { parent, navigator: { vibrate: ms => vibrations.push(ms) } });
+  const ctx = vm.createContext({
+    window, doc, document: doc, $: doc.$, rid: 'A', mode: 'live', compact: true,
+    location: { origin: 'http://test' }, wsT: key => key,
+    setTimeout(fn, ms) { timers.set(fn, ms); return fn; }, clearTimeout: fn => timers.delete(fn),
+    onSessionReset: fn => resets.push(fn), compactRelayAgentState() {},
+    sessionCurrent: () => () => true, cancelOriginals: () => [], trackCancelResponse: fn => fn,
+    post: (url, body, done) => posts.push({ url, body, done }), noteOk() {},
+  });
+  vm.runInContext(readAssetSource('wsdashboard', 'hold-confirm.js'), ctx);
+  vm.runInContext(statusSrc, ctx);
+  const start = () => btn.listeners.keydown.forEach(fn => fn({ key: ' ', preventDefault() {} }));
+  const release = () => {
+    window.dispatchEvent(Object.assign(new Event('keyup'), { key: ' ' }));
+    btn.listeners.click.forEach(fn => fn({ preventDefault() {}, stopPropagation() {} }));
+  };
+  const ready = () => {
+    start();
+    const fn = [...timers].find(([, ms]) => ms === 500)?.[0];
+    assert.ok(fn);
+    timers.delete(fn); fn();
+    assert.equal(btn.getAttribute('data-hold-state'), 'ready');
+  };
+  const fromParent = () => window.dispatchEvent(Object.assign(new Event('message'), {
+    source: parent, origin: ctx.location.origin, data: { wsCompanionCompact: 'interrupt' },
+  }));
+  ctx.syncBadge();
+  start(); release();
+  assert.equal(doc.body.querySelector('.d-hold-reject-badge').textContent, 'js.interrupt.hold.reject');
+  assert.deepEqual(vibrations, [40]);
+  ready();
+  assert.equal(doc.body.querySelector('.d-hold-reject-badge'), null);
+  row.setAttribute('data-turn', 'second');
+  ctx.syncBadge(); release();
+  ready();
+  resets.forEach(fn => fn());
+  release();
+  assert.equal(btn.hidden, true);
+  ctx.syncBadge();
+  ready();
+  assert.equal(posts.length, 0);
+  release();
+  assert.equal(btn.disabled, true);
+  assert.equal(btn.classList.contains('busy'), true);
+  row.setAttribute('data-turn', 'third');
+  ctx.syncBadge();
+  start(); release(); fromParent();
+  assert.equal(replies.at(-1).pending, true);
+  assert.equal(posts.length, 1);
+  posts[0].done(true, {});
+  assert.equal(btn.disabled, false);
+  fromParent();
+  assert.deepEqual(posts.map(p => p.url), ['/s/A/interrupt', '/s/A/interrupt']);
+  posts[1].done(true, {});
+  assert.equal(replies.at(-1).ok, true);
+  assert.equal(btn.disabled, true, 'completed interrupt remains locked until this turn ends');
+});
+
 test('template and CSS define borderless tonal #agloading pill without :has()', () => {
   assert.ok(tmplSrc.includes('<div id="agloading" class="agview agloading" aria-hidden="true"><span class="spin"></span></div>'),
     'dashboard.tmpl adds #agloading .spin inside #agisland');

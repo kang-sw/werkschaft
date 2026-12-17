@@ -27,6 +27,7 @@ func (r *Runner) deadBindingRefusal(rec Record, checkout string) *admissionRefus
 func stampClosed(rec *Record, now time.Time) {
 	rec.ClosedAt = now.UTC().Format(time.RFC3339)
 	rec.OpenGen++ // completion fence, as closeIf
+	rec.PendingCompaction, rec.UnansweredInputs = nil, nil
 	finishActiveTurn(rec, now.UnixMilli())
 	rec.TurnOpen = false
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsgit"
@@ -14,13 +15,15 @@ import (
 
 var fullCommitOID = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 
-// pageLen can extend a page only with bullets of its last commit. Thus one
-// no-walk batch covers at most maxLimit distinct OIDs (under 7 KiB of argv
-// even for SHA-256). Only retain evidence for stems mentioned by each commit.
-func projectedStemOrder(ctx context.Context, runner wsgit.Runner, root string, commits []rawCommit, page []Record) (map[string][]string, error) {
+// One thread can span the whole scan. Bound each no-walk argv independently
+// of the thread limit (under 7 KiB of hashes even for SHA-256).
+const ticketTouchBatchSize = 100
+
+// Only retain evidence for stems mentioned by each surviving commit.
+func projectedStemOrder(ctx context.Context, runner wsgit.Runner, root string, commits []rawCommit, candidates []Record) (map[string][]string, error) {
 	touches := map[string]map[string]bool{}
 	var hashes []string
-	for i, rec := range page {
+	for i, rec := range candidates {
 		if i%ctxCheckStride == 0 && ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -40,8 +43,13 @@ func projectedStemOrder(ctx context.Context, runner wsgit.Runner, root string, c
 	if len(hashes) == 0 {
 		return nil, nil
 	}
-	if err := readTicketTouches(ctx, runner, root, hashes, touches); err != nil {
-		return nil, fmt.Errorf("lookup ticket touches: %w", err)
+	for batch := range slices.Chunk(hashes, ticketTouchBatchSize) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if err := readTicketTouches(ctx, runner, root, batch, touches); err != nil {
+			return nil, fmt.Errorf("lookup ticket touches: %w", err)
+		}
 	}
 
 	// Reconstruct first-mention order from the original body. The projected

@@ -6,9 +6,11 @@
   // wbOnlyOn is the mode as the page shows it: the toggle's pressed state.
   function wbOnlyOn() { var b = wbButton(); return !!b && b.getAttribute("aria-pressed") === "true"; }
   var wbSeq = 0, wbInFlight = 0, wbLastServer = null, wbLastRev = 0, wbConfirmed = null, wbConfirmedSeq = 0;
-  // WsHoldConfirm controller for the toggle (attached in wbInit) and the
-  // server-rendered OFF-state tooltip saved before the first wbApply rewrites it.
-  var wbHoldCtrl = null, wbOffTitle = null;
+  var wbHoldCtrl = null, wbHoldStart = null, wbEpoch = 0;
+  function wbCancelHold() {
+    wbHoldStart = null;
+    if (wbHoldCtrl) wbHoldCtrl.cancel();
+  }
   function wbParseRev(v) {
     if (typeof v === "number") return isFinite(v) && v > 0 ? v : 0;
     if (typeof v === "string" && /^\d+$/.test(v)) {
@@ -30,14 +32,10 @@
     var b = wbButton();
     if (!b) return;
     b.setAttribute("aria-pressed", on ? "true" : "false");
-    // Dynamic tooltip: while ON the button explains the 1.5s hold that turns
-    // it off; while OFF it restores the server-rendered title saved at boot.
-    if (on) {
-      b.setAttribute("title", typeof wsT === "function" ? wsT("js.wbonly.off.title") : "Hold 1.5s to turn off Whiteboard only");
-    } else if (wbOffTitle !== null) {
-      b.setAttribute("title", wbOffTitle);
-    }
-    if (wbHoldCtrl) wbHoldCtrl.sync();
+    var title = on ? wsT("js.wbonly.off.title") : wsT("js.wbonly.on.title");
+    b.setAttribute("title", title);
+    b.setAttribute("aria-label", title);
+    wbCancelHold();
     root.toggleAttribute("data-wb-only", on);
   }
   function wbSyncFromServer() {
@@ -55,6 +53,9 @@
       wbLastServer = info.on;
       if (changed) wbConfirmed = info.on;
     }
+    // A newer revision may cover a flip and a flip back. Retire the
+    // gesture even when an optimistic request defers updating the button.
+    if (info.rev > 0 || changed) wbCancelHold();
     if (wbInFlight > 0 || !changed) return;
     wbStore(info.on);
     if (info.on !== wbOnlyOn()) wbApply(info.on);
@@ -62,24 +63,27 @@
   // Optimistic toggle + POST with monotonic-rev reconciliation; prev is the
   // mode as shown before the toggle and anchors the failure revert.
   function wbRequest(on, prev) {
-      var seq = ++wbSeq;
+      var seq = ++wbSeq, epoch = wbEpoch;
       wbStore(on);
       wbApply(on);
       if (typeof post !== "function") return;
       wbInFlight++;
       post("whiteboard-only", { whiteboard_only: on }, function (ok, answer) {
+        if (epoch !== wbEpoch) return;
         wbInFlight = Math.max(0, wbInFlight - 1);
         var hasAgreed = ok && answer && typeof answer.whiteboard_only === "boolean";
         var rev = hasAgreed ? wbParseRev(answer.whiteboard_only_rev) : 0;
         if (hasAgreed) {
           if (rev > 0) {
             if (rev > wbLastRev) {
+              wbCancelHold();
               wbLastRev = rev;
               wbLastServer = answer.whiteboard_only;
               wbConfirmed = answer.whiteboard_only;
               wbConfirmedSeq = seq;
             }
           } else if (seq >= wbConfirmedSeq) {
+            if (wbConfirmed !== answer.whiteboard_only) wbCancelHold();
             wbConfirmed = answer.whiteboard_only;
             wbConfirmedSeq = seq;
           }
@@ -105,56 +109,48 @@
         }
       });
   }
-  // WsHoldConfirm entry point: held=true completed the 1.5s hold meant to turn
-  // the mode OFF, held=false was the plain click meant to turn it ON. The state
-  // guard is the mid-hold SSE / multi-tab flip protection: if a sync already
-  // flipped the pressed state under the pointer, the completed gesture must
-  // never flip it back.
   function wbConfirmToggle(el, held) {
-    var on = !held;
-    if (wbOnlyOn() === on) return;
-    wbRequest(on, !on);
+    var prev = wbHoldStart;
+    wbHoldStart = null;
+    if (!held || prev === null || el !== wbButton() || prev !== wbOnlyOn()) return;
+    wbRequest(!prev, prev);
   }
-  (function wbInit() {
+  function wbReset() {
+    wbEpoch++;
+    wbInFlight = 0;
+    wbConfirmedSeq = wbSeq;
+    wbHoldStart = null;
+    if (wbHoldCtrl) wbHoldCtrl.destroy();
+    wbHoldCtrl = null;
+  }
+  function wbInit() {
+    wbReset();
     var b = wbButton();
     if (!b) return;
-    wbOffTitle = b.getAttribute("title");
-    // Turning OFF is a 1.5s hold on the shared WsHoldConfirm controller (frame
-    // asset order injects hold-confirm.js before this bundle); turning ON stays
-    // a single plain click. The controller swallows plain clicks while the
-    // button is in hold state and reports both gestures through onConfirm, so
-    // no raw click listener may remain beside it (double-toggle risk).
+    // Both directions require a confirmed release. Without the helper the
+    // type=button control has no activation path.
     if (typeof window !== "undefined" && window.WsHoldConfirm && typeof window.WsHoldConfirm.attach === "function") {
       wbHoldCtrl = window.WsHoldConfirm.attach(b, {
         mode: "bar",
-        duration: 1500,
-        shouldHold: function (el) { return el.getAttribute("aria-pressed") === "true"; },
+        duration: function () {
+          wbHoldStart = wbOnlyOn();
+          return wbHoldStart ? 1500 : 500;
+        },
+        rejectText: function () { return wbHoldStart === false && !wbOnlyOn() ? wsT("js.wbonly.on.reject") : ""; },
+        onCancel: function () { wbHoldStart = null; },
         onConfirm: wbConfirmToggle,
       });
-    } else {
-      // Fail closed when the controller is absent: a plain click may still turn
-      // the mode ON, but never silently turns it OFF without the hold.
-      b.addEventListener("click", function () {
-        if (wbOnlyOn()) return;
-        wbConfirmToggle(b, false);
-      });
     }
-    var initialInfo = wbServerInfo();
-    wbLastServer = initialInfo ? initialInfo.on : null;
-    wbLastRev = initialInfo ? initialInfo.rev : 0;
-    wbConfirmed = wbLastServer;
-    var initial = wbLastServer;
-    if (initial === null) initial = wbStored();
-    else wbStore(initial);
-    wbApply(initial);
-  })();
-  if (typeof onSessionBoot === "function") onSessionBoot(function () {
-    if (!wbButton()) return;
-    wbSeq++; wbInFlight = 0; wbConfirmedSeq = wbSeq;
     var info = wbServerInfo();
     wbConfirmed = wbLastServer = info ? info.on : null;
     wbLastRev = info ? info.rev : 0;
     var initial = wbLastServer === null ? wbStored() : wbLastServer;
     if (wbLastServer !== null) wbStore(initial);
     wbApply(initial);
+  }
+  wbInit();
+  if (typeof onSessionReset === "function") onSessionReset(wbReset);
+  if (typeof onSessionBoot === "function") onSessionBoot(wbInit);
+  document.addEventListener("ws-page-visibility", function () {
+    if (shHidden) wbCancelHold();
   });

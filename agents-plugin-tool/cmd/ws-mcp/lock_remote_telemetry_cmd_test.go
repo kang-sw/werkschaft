@@ -40,14 +40,31 @@ func telemetryCommandFixtureMain(argv []string) int {
 			return 1
 		}
 		defer c.Close()
-		_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlHello, Version: 1,
-			Features: []string{wslockremote.FeatureTelemetry}})
+		hello := wslockremote.Control{Type: wslockremote.ControlHello, Version: wslockremote.ProtocolVersion,
+			Features: []string{wslockremote.FeatureTelemetry}}
 		frame := wslockremote.TelemetryFrame{SampledAt: 7}
-		if mode == "spoof" {
+		switch mode {
+		case "hello":
+			hello.QueueID = "fixture-queue"
+			hello.DeclaredLanes = map[string]wslockremote.DeclaredLane{"default": {Capacity: 4, BaseCapacity: 2}}
+			_ = c.SendControl(hello)
+			<-c.Done()
+			return 0
+		case "empty-queue":
+			hello.DeclaredLanes = map[string]wslockremote.DeclaredLane{"default": {Capacity: 4}}
+		case "legacy":
+			hello.Version = 1
+		case "invalid-hello":
+			hello.Version = wslockremote.ProtocolVersion + 1
+			hello.QueueID = "untrusted-queue"
+		case "spoof":
 			frame.QueueID = "fixture-queue"
 			frame.ProfileFingerprint = "worker-spoof"
 		}
-		_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlTelemetry, Telemetry: &frame})
+		_ = c.SendControl(hello)
+		if mode != "invalid-hello" {
+			_ = c.SendControl(wslockremote.Control{Type: wslockremote.ControlTelemetry, Telemetry: &frame})
+		}
 		<-c.Done()
 		return 0
 	}

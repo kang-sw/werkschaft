@@ -150,6 +150,48 @@ func TestQueryParityCachedVsUncached(t *testing.T) {
 	}
 }
 
+func TestTimestampParityCachedVsGit(t *testing.T) {
+	// Fix the identity and dates so the newer committer timestamp has
+	// both the larger hash and the earlier author time on the same day.
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	for _, role := range []string{"AUTHOR", "COMMITTER"} {
+		t.Setenv("GIT_"+role+"_NAME", "Test User")
+		t.Setenv("GIT_"+role+"_EMAIL", "test@example.com")
+	}
+	root := initRepo(t)
+	older := commitAt(t, root, "2026-01-01T02:00:00Z", "2026-01-01T00:00:10Z", nil,
+		"change 10\n\n## AI Context\n- 260101-feat-change-0 decision\n")
+	newer := commitAt(t, root, "2026-01-01T01:00:00Z", "2026-01-01T00:00:11Z", nil,
+		"change 11\n\n## AI Context\n- 260101-feat-change-1 decision\n")
+	if newer <= older {
+		t.Fatalf("fixture needs timestamp order opposing hash order: newer=%s older=%s", newer, older)
+	}
+
+	src := &recordingSource{inner: newTestManager(t, "", Options{}).Source(nil)}
+	opts := wsrationale.Options{Order: "time", Limit: 1}
+	for i, hash := range []string{newer, older} {
+		opts.CommitSource = nil
+		raw := runQuery(t, root, opts)
+		opts.CommitSource = src
+		cached := runQuery(t, root, opts)
+		if src.count() != i+1 {
+			t.Fatalf("cache did not serve page %d: %v", i, src.errs)
+		}
+		if !reflect.DeepEqual(cached, raw) || wsrationale.FormatJSON(cached) != wsrationale.FormatJSON(raw) {
+			t.Fatalf("page %d differs:\ncached %+v\nGit %+v", i, cached, raw)
+		}
+		cursor := ""
+		if i == 0 {
+			cursor = "2026-01-01|1767225611|" + newer
+		}
+		if len(raw.Threads) != 1 || len(raw.Threads[0].Records) != 1 || raw.Threads[0].Records[0].Hash != hash || raw.NextBefore != cursor {
+			t.Fatalf("page %d: want %s and cursor %q, got %+v", i, hash, cursor, raw)
+		}
+		opts.Before = raw.NextBefore
+	}
+}
+
 func TestLiteralPathCacheParity(t *testing.T) {
 	root := buildParityRepo(t)
 	commitOn(t, root, "2026-03-21", map[string]string{"src-old/a.go": "other"}, "sibling\n\n## AI Context\n- sibling prefix\n")
@@ -348,19 +390,36 @@ func TestCachedScanHasNoScanCap(t *testing.T) {
 	if src.count() != 1 {
 		t.Fatalf("cache did not serve: %v", src.errs)
 	}
-	// Both pages hit the default record limit. Only the uncached scan
-	// stops reading history at the commit cap.
-	if !uncached.Truncated || !cached.Truncated {
-		t.Fatalf("expected both pages truncated by limit: uncached=%v cached=%v", uncached.Truncated, cached.Truncated)
-	}
+	// All commits share the stemless thread. Only Git's scan cap truncates
+	// the history, and neither scan leaves a thread-limit continuation.
 	capNote := fmt.Sprintf("truncated at %d", scanCap)
-	if uncached.ScannedCommits != scanCap || !slices.Contains(uncached.Omitted, capNote) {
-		t.Fatalf("uncached scanned %d omitted=%v, want the %d cap", uncached.ScannedCommits, uncached.Omitted, scanCap)
+	for _, tc := range []struct {
+		name  string
+		res   wsrationale.Result
+		count int
+		notes []string
+	}{
+		{"uncached", uncached, scanCap, []string{capNote}},
+		{"cached", cached, total, nil},
+	} {
+		r := tc.res
+		if r.ScannedCommits != tc.count || r.Truncated != (tc.count == scanCap) ||
+			!slices.Equal(r.Omitted, tc.notes) || r.NextBefore != "" {
+			t.Fatalf("%s scanned=%d truncated=%v omitted=%v cursor=%q", tc.name, r.ScannedCommits, r.Truncated, r.Omitted, r.NextBefore)
+		}
+		if len(r.Threads) != 1 || r.Threads[0].Stem != "" {
+			t.Fatalf("%s got %d threads, want one stemless thread", tc.name, len(r.Threads))
+		}
+		if n := len(r.Threads[0].Records); n != tc.count {
+			t.Fatalf("%s got %d records, want %d", tc.name, n, tc.count)
+		}
 	}
-	if cached.ScannedCommits != total || slices.Contains(cached.Omitted, capNote) {
-		t.Fatalf("cached scanned %d omitted=%v, want all %d commits without a scan cap", cached.ScannedCommits, cached.Omitted, total)
-	}
-	if !reflect.DeepEqual(uncached.Threads, cached.Threads) {
-		t.Fatalf("newest records differ:\nuncached %+v\ncached   %+v", uncached.Threads, cached.Threads)
+	for i, record := range cached.Threads[0].Records {
+		if want := fmt.Sprintf("decision %d about synthetic history", total-i); record.Text != want {
+			t.Fatalf("cached record %d = %q, want %q", i, record.Text, want)
+		}
+		if i < scanCap && !reflect.DeepEqual(uncached.Threads[0].Records[i], record) {
+			t.Fatalf("record %d differs: uncached %+v cached %+v", i, uncached.Threads[0].Records[i], record)
+		}
 	}
 }

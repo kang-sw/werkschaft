@@ -245,7 +245,16 @@
     try { return window.localStorage.getItem(SOUND_PREF_KEY) !== "0"; } catch (_) { return true; }
   }
 
-  var BADGE_STYLES = ["s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7"];
+  var BADGE_STYLES = [
+    { id: "s0", labelKey: "js.settings.appearance.badge.s0.label", descKey: "js.settings.appearance.badge.s0.description" },
+    { id: "s1", labelKey: "js.settings.appearance.badge.s1.label", descKey: "js.settings.appearance.badge.s1.description" },
+    { id: "s2", labelKey: "js.settings.appearance.badge.s2.label", descKey: "js.settings.appearance.badge.s2.description" },
+    { id: "s3", labelKey: "js.settings.appearance.badge.s3.label", descKey: "js.settings.appearance.badge.s3.description" },
+    { id: "s4", labelKey: "js.settings.appearance.badge.s4.label", descKey: "js.settings.appearance.badge.s4.description" },
+    { id: "s5", labelKey: "js.settings.appearance.badge.s5.label", descKey: "js.settings.appearance.badge.s5.description" },
+    { id: "s6", labelKey: "js.settings.appearance.badge.s6.label", descKey: "js.settings.appearance.badge.s6.description" },
+    { id: "s7", labelKey: "js.settings.appearance.badge.s7.label", descKey: "js.settings.appearance.badge.s7.description" }
+  ];
 
   function searchEntries(tr) {
     var entries = [{
@@ -263,8 +272,8 @@
       section: "appearance",
       label: tr("js.settings.appearance.badge.label"),
       description: tr("js.settings.appearance.badge.description"),
-      keywords: BADGE_STYLES.map(function (id) {
-        return id + " " + tr("js.settings.appearance.badge." + id + ".label");
+      keywords: BADGE_STYLES.map(function (preset) {
+        return preset.id + " " + tr(preset.labelKey);
       }).join(" ")
     }, {
       kind: "static",
@@ -947,8 +956,8 @@
     var badgeGrid = el("div", "ap-badge-grid");
     badgeGrid.setAttribute("role", "group");
     badgeGrid.setAttribute("aria-label", badgeLabel);
-    var badgeButtons = BADGE_STYLES.map(function (id) {
-      var key = "js.settings.appearance.badge." + id;
+    var badgeButtons = BADGE_STYLES.map(function (preset) {
+      var id = preset.id;
       var option = button("ap-badge-option", "", function () {
         ctx.setBadgeStyle(id);
       });
@@ -961,8 +970,8 @@
         sample.dataset.hbStyle = id;
         samples.append(sample);
       });
-      option.append(samples, el("span", "ap-badge-name", id.toUpperCase() + " · " + tr(key + ".label")),
-        el("span", "ap-badge-desc", tr(key + ".description")));
+      option.append(samples, el("span", "ap-badge-name", id.toUpperCase() + " · " + tr(preset.labelKey)),
+        el("span", "ap-badge-desc", tr(preset.descKey)));
       badgeGrid.append(option);
       return option;
     });
