@@ -318,14 +318,16 @@ type EphemeralPool struct {
 	callLog *EphemeralCallLog
 	windows wscompact.WindowCache
 
-	mu         sync.Mutex
-	closed     bool
-	slots      map[ephemeralSlotKey]*ephemeralSlot
-	epochs     map[string]uint64 // per-harness invalidation epochs
-	epochAll   uint64            // bumped by InvalidateHarness("")
-	scratchCwd string
-	stopSweep  chan struct{}
-	sweepDone  chan struct{}
+	mu               sync.Mutex
+	closed           bool
+	slots            map[ephemeralSlotKey]*ephemeralSlot
+	epochs           map[string]uint64 // per-harness invalidation epochs
+	epochAll         uint64            // bumped by InvalidateHarness("")
+	scratchCwd       string
+	scratchNamespace string
+	scratchLease     *ephemeralNamespaceLease
+	stopSweep        chan struct{}
+	sweepDone        chan struct{}
 }
 
 // NewEphemeralPool creates a new EphemeralPool. Call Close on daemon shutdown
@@ -378,6 +380,7 @@ func NewEphemeralPool(opts EphemeralPoolOptions) *EphemeralPool {
 		callLog: NewEphemeralCallLog(DefaultEphemeralLogCapacity, DefaultEphemeralLogMaxBodyBytes, nowFn),
 		slots:   make(map[ephemeralSlotKey]*ephemeralSlot),
 	}
+	sweepStaleEphemeralNamespaces(opts.ScratchRoot)
 	sweep := opts.SweepInterval
 	if sweep == 0 {
 		sweep = min(idleTTL/2, 30*time.Second)
@@ -416,7 +419,11 @@ func (p *EphemeralPool) ensureScratchCwd() (string, error) {
 	if p.scratchCwd != "" {
 		return p.scratchCwd, nil
 	}
-	dir, err := os.MkdirTemp(p.scratchRoot, "ws-ephemeral-cwd-*")
+	ns, err := p.ensureScratchNamespaceLocked()
+	if err != nil {
+		return "", err
+	}
+	dir, err := os.MkdirTemp(ns, "ws-ephemeral-cwd-*")
 	if err != nil {
 		return "", fmt.Errorf("ephemeral pool: create scratch cwd: %w", err)
 	}
@@ -1007,6 +1014,7 @@ func (p *EphemeralPool) Close() error {
 	if scratchCwd != "" {
 		_ = os.RemoveAll(scratchCwd)
 	}
+	p.cleanupScratchNamespace()
 	return nil
 }
 

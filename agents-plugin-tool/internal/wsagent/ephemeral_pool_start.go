@@ -45,7 +45,11 @@ func (p *EphemeralPool) startSlot(ctx context.Context, slot *ephemeralSlot, back
 		spec.Cwd = cwd
 	}
 	if lifecycle.EphemeralIsolatedStateDir {
-		stateDir, err := os.MkdirTemp(p.scratchRoot, "ws-ephemeral-state-*")
+		ns, err := p.ensureScratchNamespace()
+		if err != nil {
+			return fmt.Errorf("ephemeral pool: create isolated state dir: %w", err)
+		}
+		stateDir, err := os.MkdirTemp(ns, "ws-ephemeral-state-*")
 		if err != nil {
 			return fmt.Errorf("ephemeral pool: create isolated state dir: %w", err)
 		}
