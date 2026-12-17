@@ -3,7 +3,6 @@
 package wsdashboard
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -49,7 +48,7 @@ func (a *fourStateAgents) Handler() http.Handler {
 		state := func() {
 			hidden, _ := ReadSessionHidden(a.dir, id)
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{"id": id, "backend": "claude", "status": "running", "can_control": true, "process": false, "hidden": hidden, "model": "claude-opus-5-5", "permission_mode": "auto"})
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": id, "lead": true, "backend": "claude", "status": "running", "can_control": true, "process": false, "hidden": hidden, "model": "claude-opus-5-5", "permission_mode": "auto"})
 		}
 		if r.Method == http.MethodGet && action == "" {
 			state()
@@ -238,11 +237,11 @@ func TestRailFourStateBrowser(t *testing.T) {
 	if u, err := url.Parse(base); err != nil || u.Port() == "29417" {
 		t.Fatal("fixture must use an ephemeral port, never the shared daemon port")
 	}
-	waitFor(t, "the four-state sessions to be indexed", func() bool {
+	wstestutil.Wait(t, "the four-state sessions to be indexed", func() (bool, string) {
 		s, ok := d.Index().Session("docaudit")
-		return ok && s.Hidden
+		return ok && s.Hidden, ""
 	})
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", "testdata/rail-four-state.browser.cjs", base, shots)
 	out, err := cmd.CombinedOutput()

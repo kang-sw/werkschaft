@@ -31,6 +31,10 @@ function toast(){}
 function leadFetch(){}
 function leadDraw(){composerSync(lead.st);}
 function railPopPlace(){}
+function railArchiveTarget(id,st){
+ const child=!!st.is_child;
+ return {dm:{rid:id,section:st.hidden?"arch":"active",hosted:!!st.lead,child},name:st.label||id,child,reason:child?"js.rail.archive.child":"",busy:false};
+}
 var lastRead;
 function tkFetch(url,_o,done){lastRead=fetch(url).then(async r=>done(r.status,await r.json()));}
 function railPost(url,body,done){fetch(url,{method:"POST",body:JSON.stringify(body)}).then(async r=>{var txt=await r.text();done(r.status,JSON.parse(txt),txt);});}

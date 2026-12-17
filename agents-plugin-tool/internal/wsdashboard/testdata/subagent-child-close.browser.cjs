@@ -1,4 +1,6 @@
 const assert = require('node:assert/strict');
+const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
+const { closeFixture, preview } = require('./rail-close-browser-helpers.cjs');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const base = process.env.CHILD_BASE, shots = process.env.WS_SUBAGENT_SHOTS;
 (async () => {
@@ -7,6 +9,7 @@ const base = process.env.CHILD_BASE, shots = process.env.WS_SUBAGENT_SHOTS;
     for (const theme of ['dark', 'light']) {
       const ctx = await b.newContext({viewport: {width: 1560, height: 840}, deviceScaleFactor: 2});
       const tab = await ctx.newPage(), errors = [];
+      applyDefaultTimeouts(tab);
       tab.on('pageerror', e => errors.push(e.message));
       await tab.goto(`${base}/s/boardsession`);
       const frame = await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();
@@ -20,7 +23,8 @@ const base = process.env.CHILD_BASE, shots = process.env.WS_SUBAGENT_SHOTS;
       if (openedRail) { await tab.keyboard.press('Escape'); await tab.locator('html:not(.rail-open)').waitFor(); }
       const button = tab.locator('[data-child-close]');
       await button.waitFor({state: 'visible'});
-      await frame.waitForTimeout(500);
+      await tab.waitForFunction(() => !!window.WsRailClose);
+      await tab.evaluate(() => document.fonts.ready);
       const geom = await tab.evaluate(() => {
         const top = document.querySelector('.dwrap > .top');
         const btn = top.querySelector('[data-child-close]');
@@ -66,19 +70,26 @@ const base = process.env.CHILD_BASE, shots = process.env.WS_SUBAGENT_SHOTS;
       assert.equal(compact.lblDisplay, 'none', 'compact child-close hides label');
       await tab.setViewportSize({width: 1560, height: 840});
       await tab.locator('.dwrap > .top:not(.tch)').waitFor();
-      const calls = [];
-      await tab.route('**/agents/boardsession/close', async route => { calls.push(route.request()); await route.fulfill({status: 200, body: '{}'}); });
+      const plan = { target: { id: 'boardsession', label: 'Idle child', state: 'idle' } };
+      const calls = await closeFixture(tab, { boardsession: plan });
+      // Both activations arrive before the preview response.
+      await button.evaluate(b => { b.click(); b.click(); });
+      const dialog = await preview(tab, plan);
+      assert.deepEqual(calls, ['boardsession/close-preview']);
+      if (process.env.WS_RAIL_CAPTURE_DIR) {
+        await tab.screenshot({ path: process.env.WS_RAIL_CAPTURE_DIR + '/idle-child-' + theme + '.png' });
+      }
+      await tab.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'detached' });
+      assert.ok(await button.evaluate(el => el === document.activeElement));
+      assert.deepEqual(calls, ['boardsession/close-preview']);
       await button.click();
-      const dialog = tab.locator('dialog.rdeldlg[open]');
-      await dialog.waitFor();
-      await dialog.locator('.pbtn:not(.danger)').click();
-      assert.equal(calls.length, 0);
-      await button.click(); await dialog.waitFor(); await dialog.locator('.pbtn.danger').click();
-      await frame.waitForTimeout(100); assert.equal(calls.length, 1);
-      assert.equal(calls[0].method(), 'POST');
-      assert.equal(calls[0].headers()['content-type'], 'application/json');
-      assert.deepEqual(JSON.parse(calls[0].postData()), {});
-      assert.equal(await button.isDisabled(), true);
+      await preview(tab, plan);
+      await dialog.locator('.pbtn.danger').click();
+      await tab.locator('[data-child-close]:disabled').waitFor();
+      await button.evaluate(el => el.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+      assert.deepEqual(calls, ['boardsession/close-preview', 'boardsession/close-preview',
+        'boardsession/close', 'boardsession/close-outcome']);
       assert.deepEqual(errors, []);
       await ctx.close();
     }

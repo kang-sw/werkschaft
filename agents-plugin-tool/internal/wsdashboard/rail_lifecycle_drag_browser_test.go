@@ -3,7 +3,6 @@
 package wsdashboard
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -58,6 +57,8 @@ func (a *lifecycleDragAgents) Handler() http.Handler {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"id":              id,
+				"lead":            id != "kidrow",
+				"is_child":        id == "kidrow",
 				"backend":         "claude",
 				"status":          "running",
 				"can_control":     true,
@@ -245,7 +246,7 @@ func seedLifecycleDragRail(t *testing.T, dir, devenv, soloWt, game string) {
 
 // TestRailLifecycleDragBrowser verifies bidirectional drag-and-drop transitions
 // across Active, Archived, and Deleted sections in Chromium, including empty
-// 0/0 fold reveal, risk confirmation popovers, refusal hints, 500 error recovery,
+// 0/0 fold reveal, mandatory close previews, refusal hints, 500 error recovery,
 // positioned restore, and atomic reopen-to-archive routing.
 func TestRailLifecycleDragBrowser(t *testing.T) {
 	if testing.Short() {
@@ -304,13 +305,13 @@ func TestRailLifecycleDragBrowser(t *testing.T) {
 	if u, err := url.Parse(base); err != nil || u.Port() == "29417" {
 		t.Fatal("fixture must use an ephemeral port, never the shared daemon port")
 	}
-	waitFor(t, "lifecycle drag rail sessions to be indexed", func() bool {
+	wstestutil.Wait(t, "lifecycle drag rail sessions to be indexed", func() (bool, string) {
 		s, ok := d.Index().Session("archidle")
 		_, soloOK := d.Index().Session("solorow")
-		return ok && s.Hidden && soloOK
+		return ok && s.Hidden && soloOK, ""
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", "testdata/rail-lifecycle-drag.browser.cjs", base)
 	out, err := cmd.CombinedOutput()
@@ -327,6 +328,8 @@ func TestRailLifecycleDragBrowser(t *testing.T) {
 		"delreopen/reopen?hidden=true",
 		"delreopen/reopen?hidden=false",
 		"procrow/hide",
+		"peer2/close",
+		"delreopen/close",
 		"kidsrow/close",
 	} {
 		if !strings.Contains(joined, want) {
@@ -336,8 +339,8 @@ func TestRailLifecycleDragBrowser(t *testing.T) {
 	if hidden, _ := ReadSessionHidden(dir, "archfail"); hidden {
 		t.Errorf("archfail must remain unarchived after 500 failure")
 	}
-	if strings.Contains(joined, "bgrow/hide") {
-		t.Errorf("cancelled bgrow archive posted: %s", joined)
+	if strings.Contains(joined, "bgrow/close") || strings.Contains(joined, "kidrow/close") {
+		t.Errorf("cancelled close posted: %s", joined)
 	}
 	if reg, err := ReadRegistration(dir, "delreopen"); err != nil || reg.EndedAt != "" || !reg.HostStopped {
 		t.Errorf("delreopen final registration = %+v, err=%v; want active asleep", reg, err)
