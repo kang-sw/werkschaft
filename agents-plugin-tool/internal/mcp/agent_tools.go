@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 	"github.com/kang-sw/devenv/internal/wswake"
@@ -272,7 +273,7 @@ func agentSpawnRequest(args map[string]any, item bool) (wsagent.AgentSpawnReques
 	}
 	return wsagent.AgentSpawnRequest{
 		Prompt:           prompt,
-		Tier:             str("tier"),
+		Tier:             wsconfig.DirectTierToken(str("tier")),
 		SystemPrompt:     str("system_prompt"),
 		SystemPromptPath: str("system_prompt_path"),
 		Authority:        str("authority"),
