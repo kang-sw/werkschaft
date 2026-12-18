@@ -171,6 +171,128 @@ async function exercise(browser, legacy) {
       assert.equal(await page.locator('section.topic[data-topic="beta"] .wb-entry').filter({ hasText: 'Revised other topic.' }).count(), 1);
       if (shots) await tab.screenshot({ path: path.join(shots, 'board-history-unread.png') });
     }
+    // Unified bottom capsule: the new-arrival segment shares the single 28px
+    // row with the below-fold question segments, separated by a divider.
+    // View the top so the tall first topic's trailing questions sit below the fold.
+    await page.evaluate(() => { document.querySelector('#bcol').scrollTop = 0; });
+    await settled();
+    await page.waitForFunction(() => {
+      const p = document.querySelector('.wb-oq-bot .oq-pill');
+      return !!p && p.getAnimations({ subtree: true }).every(a => a.playState !== 'running');
+    });
+    const capsule = await page.evaluate(() => {
+      const wrap = document.querySelector('.wb-oq-bot');
+      const pill = wrap?.querySelector('.oq-pill');
+      const unread = pill?.querySelector('.oq-unread');
+      const divider = pill?.querySelector('.oq-div');
+      const arrow = pill?.querySelector('.oq-arr');
+      const unreadArr = pill?.querySelector('.oq-unread-arr');
+      const unreadLbl = pill?.querySelector('.oq-unread-label');
+      const rect = el => {
+        if (!el || el.hidden) return null;
+        const r = el.getBoundingClientRect();
+        return { x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, bottom: r.bottom, mid: r.y + r.height / 2 };
+      };
+      const visible = el => !!rect(el) && el.getClientRects().length > 0;
+      return {
+        wrapVisibility: wrap ? getComputedStyle(wrap).visibility : '',
+        pill: rect(pill),
+        pillVisible: visible(pill),
+        unread: rect(unread),
+        unreadText: visible(unread) ? unread.textContent : '',
+        unreadArrow: rect(unreadArr),
+        unreadArrowVisible: visible(unreadArr),
+        unreadLabel: rect(unreadLbl),
+        unreadLabelVisible: visible(unreadLbl),
+        divider: rect(divider),
+        dividerVisible: visible(divider),
+        arrow: rect(arrow),
+        arrowVisible: visible(arrow),
+        segments: [...(pill?.querySelectorAll('.oq-seg') || [])].filter(visible).map(seg => ({ k: seg.dataset.k, text: seg.textContent, rect: rect(seg) })),
+        directSibling: !!document.querySelector('.wb-oq-bot > .oq-unread'),
+      };
+    });
+    const unreadNow = await page.evaluate(() => wbPill.unread);
+    assert(unreadNow > 0, 'unread arrivals present before capsule geometry probe');
+    assert.equal(capsule.pillVisible, true, 'bottom capsule visible with unread arrivals and below-fold questions');
+    assert.equal(capsule.pill.h, 28, 'bottom capsule retains one 28px row');
+    assert.equal(capsule.directSibling, false, 'unread control is integrated, not a floating sibling');
+    assert.equal(capsule.unread.h, 22, 'unread segment fills the 28px capsule content row');
+    assert.match(capsule.unreadText, new RegExp('^↓\\s*new items ' + unreadNow + '$'), 'dedicated new-arrivals copy with separate arrow');
+    assert.equal(capsule.unreadArrowVisible, true, 'unread arrow renders as its own span');
+    assert.equal(capsule.unreadLabelVisible, true, 'unread label renders as its own span');
+    assert(capsule.unreadLabel.x - capsule.unreadArrow.right >= 3, 'unread arrow and label separated by the 4px gap');
+    assert.equal(capsule.dividerVisible, true, 'subtle divider separates unread and question segments');
+    assert.equal(capsule.divider.w, 1);
+    assert.equal(capsule.divider.h, 14);
+    assert.equal(capsule.arrowVisible, false, 'question arrow yields to the unread segment arrow');
+    assert(capsule.segments.map(s => s.k).includes('open'), 'below-fold open question segment visible');
+    assert(capsule.segments.map(s => s.k).includes('held'), 'below-fold held question segment visible');
+    assert(capsule.divider.x >= capsule.unread.right - 0.5 && capsule.divider.right <= capsule.segments[0].rect.x + 0.5, 'divider sits between unread and question segments');
+    for (const part of [capsule.unread, ...capsule.segments.map(s => s.rect)]) {
+      assert(Math.abs(part.mid - capsule.pill.mid) <= 0.6, 'capsule parts share one row');
+      assert(part.y >= capsule.pill.y - 0.5 && part.bottom <= capsule.pill.bottom + 0.5, 'capsule part stays inside 28px row');
+    }
+    if (shots) {
+      await tab.screenshot({ path: path.join(shots, 'board-bottom-capsule-merged.png') });
+      await page.locator('.wb-oq-bot .oq-pill').screenshot({ path: path.join(shots, 'board-bottom-capsule-pill.png') });
+    }
+
+    // Overview suppresses the whole shared capsule; leaving restores it.
+    await page.evaluate(() => document.documentElement.setAttribute('data-overview', ''));
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.wb-oq-bot')).visibility === 'hidden');
+    assert.equal(await page.locator('.wb-oq-bot .oq-pill').isVisible(), false, 'overview suppresses the merged bottom capsule');
+    await page.evaluate(() => document.documentElement.removeAttribute('data-overview'));
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('.wb-oq-bot')).visibility === 'visible');
+    assert.equal(await page.locator('.wb-oq-bot .oq-pill').isVisible(), true, 'leaving overview restores the merged bottom capsule');
+
+    // Reduced motion keeps the capsule readable and clickable with no motion.
+    await tab.emulateMedia({ reducedMotion: 'reduce' });
+    await page.waitForFunction(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
+    await settled();
+    const reduced = await page.evaluate(() => {
+      const pill = document.querySelector('.wb-oq-bot .oq-pill');
+      const seg = pill?.querySelector('.oq-seg[data-k="open"]');
+      const unread = pill?.querySelector('.oq-unread');
+      return {
+        visible: !!pill && !pill.hidden && pill.getClientRects().length > 0,
+        running: pill ? pill.getAnimations({ subtree: true }).filter(a => a.playState === 'running').length : -1,
+        pillTransition: getComputedStyle(pill).transitionDuration,
+        unreadTransition: getComputedStyle(unread).transitionDuration,
+        segText: seg && !seg.hidden ? seg.textContent : '',
+        unreadText: unread && !unread.hidden ? unread.textContent : '',
+        segRect: seg ? { w: seg.getBoundingClientRect().width, h: seg.getBoundingClientRect().height } : null,
+      };
+    });
+    assert.equal(reduced.visible, true, 'reduced-motion capsule remains visible');
+    assert.equal(reduced.running, 0, 'reduced-motion capsule has no running animations');
+    assert.equal(reduced.pillTransition, '0s');
+    assert.equal(reduced.unreadTransition, '0s');
+    assert(reduced.segText.includes('open') && reduced.segRect.w > 0 && reduced.segRect.h === 22, 'reduced-motion question segment is readable');
+    assert(reduced.unreadText.includes('new items ' + unreadNow), 'reduced-motion unread segment is readable');
+    async function waitLanded(selector) {
+      await page.waitForFunction(sel => {
+        const el = document.querySelector(sel), col = document.querySelector('#bcol');
+        if (!el || !col) return false;
+        const r = el.getBoundingClientRect(), cr = col.getBoundingClientRect();
+        return r.height > 0 && r.bottom > cr.top && r.top < cr.bottom;
+      }, selector);
+    }
+    await page.locator('.wb-oq-bot .oq-seg[data-k="open"]').click();
+    await waitLanded('#item-1');
+    await settled();
+    assert.equal(await page.evaluate(() => wbPill.unread), unreadNow, 'question segment click preserves unread count');
+    await tab.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.waitForFunction(() => !matchMedia('(prefers-reduced-motion: reduce)').matches);
+    await settled();
+    // Return to the top so the held question is below the fold again.
+    await page.evaluate(() => { document.querySelector('#bcol').scrollTop = 0; });
+    await settled();
+    await page.locator('.wb-oq-bot .oq-seg[data-k="held"]').click();
+    await waitLanded('#item-2');
+    await settled();
+    assert.equal(await page.evaluate(() => wbPill.unread), unreadNow, 'held question segment click preserves unread count');
+
     await page.locator('.wb-oq-bot button.oq-unread').click();
     await settled();
     const bottom = await measure();

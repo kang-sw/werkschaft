@@ -4,13 +4,14 @@
 .oq-wrap.wb-oq-bot { bottom: 10px; }
 .oq-pill { --board-amber: #9a5b00; position: absolute; left: 50%; translate: -50% 0; pointer-events: auto; display: inline-flex; align-items: center; gap: 3px; box-sizing: border-box; height: 28px; padding: 3px; border-radius: 999px; background: var(--wb-card); color: var(--wb-fg); box-shadow: 0 0 0 2px var(--wb-bg), var(--wb-shadow-hi); font-family: system-ui, -apple-system, "Apple SD Gothic Neo", sans-serif; font-size: 12.5px; font-weight: 700; line-height: 1; white-space: nowrap; transition: background-color .3s, box-shadow .3s; }
 :root:not([data-theme="light"]) .oq-pill { --board-amber: #f2b632; }
-.oq-pill[hidden], .oq-seg[hidden], .oq-updates[hidden] { display: none; }
+.oq-pill[hidden], .oq-seg[hidden], .oq-updates[hidden], .oq-unread[hidden], .oq-div[hidden] { display: none; }
 .oq-wrap.wb-oq-top .oq-pill { top: 0; }
 .oq-wrap.wb-oq-bot .oq-pill { bottom: 0; }
-.oq-unread { position: absolute; bottom: 0; left: 50%; translate: -50% 0; pointer-events: auto; height: 28px; padding: 0 12px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); color: var(--wb-fg); box-shadow: var(--wb-shadow-hi); font: 700 12.5px/1 var(--wb-sans); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
-.oq-pill:not([hidden]) + .oq-unread { bottom: 34px; }
-.oq-unread:hover { background: color-mix(in srgb, var(--wb-primary) 22%, var(--wb-card)); }
+.oq-unread { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 9px; border: 0; border-radius: 999px; background: color-mix(in srgb, var(--wb-primary) 16%, transparent); color: var(--wb-fg); font: inherit; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; transition: background-color .15s, color .15s; }
+.oq-unread-arr { color: var(--wb-primary); font-weight: 800; font-size: 13px; line-height: 1; }
+.oq-unread:hover { background: color-mix(in srgb, var(--wb-primary) 26%, transparent); }
 .oq-unread:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
+.oq-div { flex: none; width: 1px; height: 14px; margin: 0 2px; background: color-mix(in srgb, var(--wb-fg) 18%, transparent); }
 /* one inset capsule per state (pill.js): open, answered, answered with a note */
 .oq-arr { color: var(--wb-muted-fg); }
 button.oq-arr { flex: none; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: transparent; font: inherit; font-size: 18px; font-weight: 400; line-height: 1; cursor: pointer; transition: color .2s, background-color .2s; }
@@ -35,7 +36,7 @@ button.oq-arr:hover { color: var(--wb-fg); background: var(--wb-muted); }
 .oq-seg.nt { background: var(--wb-muted); color: var(--wb-muted-fg); font-weight: 600; }
 .oq-seg .n { font-variant-numeric: tabular-nums; }
 .oq-seg:hover { filter: brightness(1.1); }
-.oq-seg:focus-visible, .oq-arr:focus-visible, .oq-updates:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
+.oq-seg:focus-visible, .oq-arr:focus-visible, .oq-updates:focus-visible, .oq-unread:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
 
 /* topic rail (rail.js): the current topic's head (.tophead: its bar, note,
    and summary line, one sticky unit) sticks at --wb-rail-top, which rail.js

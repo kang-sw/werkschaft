@@ -103,6 +103,7 @@ func runBoardJSONRichBrowser(t *testing.T, script string) {
 	tick := 0
 	history := false
 	alphaFirst := false
+	var anchorHeld []int
 	var boardHTML string
 	apply := func(xml string) {
 		tick++
@@ -140,6 +141,9 @@ func runBoardJSONRichBrowser(t *testing.T, script string) {
 				apply(fmt.Sprintf("<wb:topic name=\"alpha\"><wb:reply>Reading row %02d. %s</wb:reply></wb:topic>", i, strings.Repeat("Review the latest notes before continuing. ", 4)))
 			}
 			apply("<wb:topic name=\"beta\"><wb:log>Other topic.</wb:log></wb:topic>")
+			apply("<wb:topic name=\"beta\"><wb:panel name=\"filler\" recap=\"Filler\">" + strings.Repeat("Filler context for below-fold questions.\n\n", 60) + "</wb:panel></wb:topic>")
+			apply("<wb:topic name=\"beta\"><wb:add class=\"policy\"><wb:title>Below-fold open question</wb:title><wb:option>Approve</wb:option><wb:option>Reject</wb:option></wb:add><wb:add class=\"check\"><wb:title>Below-fold held check</wb:title></wb:add></wb:topic>")
+			anchorHeld = []int{2}
 		case "anchor-grow":
 			for i, e := range st.Topics[0].Entries {
 				if strings.HasPrefix(e.Text, "Reading row 01.") {
@@ -151,7 +155,11 @@ func runBoardJSONRichBrowser(t *testing.T, script string) {
 			alphaFirst = !alphaFirst
 			st.Seq++
 		case "anchor-mixed":
-			st.Topics[1].Entries[len(st.Topics[1].Entries)-1].Text = "Revised other topic. " + strings.Repeat("More context. ", 34)
+			for i, e := range st.Topics[1].Entries {
+				if e.Text == "Other topic." {
+					st.Topics[1].Entries[i].Text = "Revised other topic. " + strings.Repeat("More context. ", 34)
+				}
+			}
 			apply("<wb:topic name=\"alpha\"><wb:reply>Mixed arrival.</wb:reply></wb:topic>")
 		case "anchor-burst":
 			apply("<wb:topic name=\"alpha\"><wb:reply>First arrival.</wb:reply><wb:reply>Second arrival.</wb:reply></wb:topic>")
@@ -235,6 +243,7 @@ func runBoardJSONRichBrowser(t *testing.T, script string) {
 		}
 		view := wswhiteboard.BuildView(st, wswhiteboard.ViewInput{
 			Layout: wswhiteboard.LayoutFull, ReplyID: "boardsession", Location: time.UTC, LazyHistory: !gapRewrite,
+			Held:        anchorHeld,
 			FileText:    func(p string) string { return p },
 			ImageSrc:    func(p string) string { return ImageSrc(f.project, "boardsession", p) },
 			DocImageSrc: func(string) string { return "" },

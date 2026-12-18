@@ -80,7 +80,7 @@ check("top segments", shown(top), [["open", "js.pill.open", "2"], ["ans", "js.pi
 check("bottom segments", shown(bot), [["open", "js.pill.open", "1"], ["ans", "js.pill.answered", "1"]]);
 check("tooltips", top.querySelectorAll(".oq-seg").map(function (b) { return b.title; }), ["js.pill.up", "js.pill.upheld", "js.pill.upanswered", "js.pill.upnoted"]);
 check("bottom tooltips", bot.querySelectorAll(".oq-seg").map(function (b) { return b.title; }), ["js.pill.down", "js.pill.downheld", "js.pill.downanswered", "js.pill.downnoted"]);
-check("arrows", [top.children[0].textContent, bot.children[0].textContent], ["↑", "↓"]);
+check("arrows", [top.querySelector(".oq-arr").textContent, bot.querySelector(".oq-arr").textContent], ["↑", "↓"]);
 press(top, "open"); press(top, "ans"); press(top, "nt"); press(bot, "open"); press(bot, "ans");
 check("jumps", jumped, ["a3", "a2", "a2", "b2", "b1"]);
 var followed = [];

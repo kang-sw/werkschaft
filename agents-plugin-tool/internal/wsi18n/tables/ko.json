@@ -2997,6 +2997,7 @@
   "js.pill.noted": "노트",
   "js.pill.open": "미결",
   "js.pill.unhold": "보류 해제",
+  "js.pill.unread_arrivals": "새 항목 {0}",
   "js.pill.up": "위쪽에서 가장 가까운 미결 항목으로 스크롤",
   "js.pill.upanswered": "위쪽에서 가장 가까운 응답 항목으로 스크롤",
   "js.pill.upheld": "위쪽에서 가장 가까운 보류 항목으로 스크롤",

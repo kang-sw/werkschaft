@@ -2997,6 +2997,7 @@
   "js.pill.noted": "Notiz",
   "js.pill.open": "offen",
   "js.pill.unhold": "Zurückstellung aufheben",
+  "js.pill.unread_arrivals": "neue Einträge {0}",
   "js.pill.up": "zum nächsten offenen Eintrag weiter oben scrollen",
   "js.pill.upanswered": "zum nächsten beantworteten Eintrag weiter oben scrollen",
   "js.pill.upheld": "zum nächsten zurückgestellten Eintrag oben scrollen",

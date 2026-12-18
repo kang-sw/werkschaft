@@ -2997,6 +2997,7 @@
   "js.pill.noted": "備註",
   "js.pill.open": "未完成",
   "js.pill.unhold": "取消暫緩",
+  "js.pill.unread_arrivals": "新項目 {0}",
   "js.pill.up": "捲動至上方最近的未完成項目",
   "js.pill.upanswered": "捲動至上方最近的已回覆項目",
   "js.pill.upheld": "捲動至上方最近的暫緩項目",

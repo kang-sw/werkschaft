@@ -2997,6 +2997,7 @@
   "js.pill.noted": "com nota",
   "js.pill.open": "abertos",
   "js.pill.unhold": "Liberar espera",
+  "js.pill.unread_arrivals": "novos itens {0}",
   "js.pill.up": "rolar até o item aberto mais próximo acima",
   "js.pill.upanswered": "rolar até o item respondido mais próximo acima",
   "js.pill.upheld": "rolar para o item em espera mais próximo acima",
