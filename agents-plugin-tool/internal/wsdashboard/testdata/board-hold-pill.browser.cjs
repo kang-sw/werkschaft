@@ -8,6 +8,7 @@ const {chromium} = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [origin, output] = process.argv.slice(2);
 const reference = path.resolve('../../../ai-docs/tickets/assets/261115-feat-ws-dashboard-board-reorder-hold-rewrite/nav-capsule-accepted.html');
 const report = {cases: [], screenshots: [], errors: []};
+let heldNavigationScenarioRuns = 0;
 (async () => {
   const browser = await chromium.launch({headless: true, args: ['--disable-background-networking', '--no-proxy-server']});
   let active;
@@ -58,36 +59,6 @@ const report = {cases: [], screenshots: [], errors: []};
       const answer = page.locator('section[data-topic="T02"] .opt[data-opt]').first();
       await answer.click();
       assert.equal(await answer.getAttribute('aria-pressed'), 'true');
-      // Keep a real saved note draft on the unrelated topic while the user
-      // navigates through the held-update pill and overview. This is distinct
-      // from the pressed option above and must survive every user action.
-      const navDraftCard = page.locator('section[data-topic="T02"] .card.policy').first();
-      await navDraftCard.locator('.note-toggle').click();
-      await page.evaluate(() => {
-        const input=window.BoardPopupComposer.shared().getEditorElement();
-        input.focus();
-        if (input.tagName==='TEXTAREA') input.value='typed navigation draft';
-        else input.textContent='typed navigation draft';
-        input.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:'typed navigation draft'}));
-        window.__navDraftKey=window.BoardPopupComposer.shared().currentTarget().key;
-      });
-      await page.keyboard.press('Escape');
-      await page.waitForFunction(() => WsBoardNotes.get(window.__navDraftKey)?.text==='typed navigation draft');
-      if (id === '1440-light-reduced-motion') {
-        await update('T02');
-        await page.waitForFunction(() => window.wbPill.pending>0);
-        await pill.locator('.oq-arr').click();
-        await page.waitForFunction(() => window.wbPill.pending===0 && window.__holdScroller().scrollTop<=1);
-        await page.waitForFunction(() => document.querySelector('section[data-topic="T02"] .wb-csr-conflict'));
-        assert.equal(await page.evaluate(() => WsBoardNotes.get(window.__navDraftKey)?.text), 'typed navigation draft', 'pill/home navigation preserves the typed edit');
-        await page.locator('.board-overview').click();
-        await page.waitForFunction(() => document.documentElement.hasAttribute('data-overview'));
-        await page.keyboard.press('Escape');
-        await page.waitForFunction(() => !document.documentElement.hasAttribute('data-overview'));
-        assert.equal(await page.evaluate(() => WsBoardNotes.get(window.__navDraftKey)?.text), 'typed navigation draft', 'overview navigation preserves the typed edit');
-        await page.locator('section[data-topic="T02"] .wb-csr-conflict-dismiss').click();
-        await page.waitForFunction(() => !document.querySelector('section[data-topic="T02"] .wb-csr-conflict'));
-      }
       async function scrollToTopic(name) {
         const selected = await page.evaluate(({name, documentMode}) => {
           const s = window.__holdScroller(), n = document.querySelector(`section.topic[data-topic="${name}"]`);
@@ -291,11 +262,64 @@ const report = {cases: [], screenshots: [], errors: []};
       await update('NEW', false, true);
       assert.equal(await page.locator('section[data-topic="NEW"]').count(), 1, 'new topic admits immediately into canonical order');
       assert.equal((await geometry()).topics[0].name, 'NEW', 'new topic lands at canonical head');
+      if (id === '1440-light-reduced') {
+        heldNavigationScenarioRuns += 1;
+        assert.equal(heldNavigationScenarioRuns, 1, 'held navigation scenario runs only on the intended matrix case');
+        const navDraftCard = page.locator('section[data-topic="T02"] .card.policy').first();
+        await navDraftCard.locator('.note-toggle').click();
+        await page.evaluate(() => {
+          const input = window.BoardPopupComposer.shared().getEditorElement();
+          input.focus();
+          if (input.tagName === 'TEXTAREA') input.value = 'typed navigation draft';
+          else input.textContent = 'typed navigation draft';
+          input.dispatchEvent(new InputEvent('input', {bubbles: true, inputType: 'insertText', data: 'typed navigation draft'}));
+          window.__navDraftKey = window.BoardPopupComposer.shared().currentTarget().key;
+        });
+        await page.keyboard.press('Escape');
+        await page.waitForFunction(() => WsBoardNotes.get(window.__navDraftKey)?.text === 'typed navigation draft');
+        await scrollToTopic('T05');
+        assert.equal(await page.locator('section[data-topic="T05"]').isVisible(), true, 'scenario starts from the scrolled T05 view');
+        await update('T02');
+        await page.waitForFunction(() => window.wbPill.pending > 0 && document.querySelector('section[data-topic="T02"]')?.hasAttribute('data-board-held'));
+        const heldT02 = page.locator('section[data-topic="T02"]');
+        assert.equal(await heldT02.getAttribute('data-board-held'), 'moved', 'legacy update creates the real pending edit hold');
+        assert.equal(await heldT02.locator('.wb-csr-conflict').count(), 0, 'legacy hold is not a keyed conflict element');
+        assert.equal(await heldT02.textContent().then(text => text.includes('Stable reading context for topic 02.')), true, 'held T02 keeps its old content');
+        assert.equal(await heldT02.textContent().then(text => text.includes('Pending review update')), false, 'held T02 does not admit the incoming update yet');
+        const openSegment = pill.locator('.oq-seg[data-k="open"]');
+        await openSegment.click();
+        await page.waitForFunction(() => {
+          const s = window.__holdScroller(), n = document.querySelector('section[data-topic="T01"]');
+          if (!n || !s) return false;
+          const r = n.getBoundingClientRect(), sr = s.getBoundingClientRect();
+          return r.top >= sr.top && r.bottom <= sr.bottom;
+        });
+        assert.equal(await page.locator('section[data-topic="T01"]').isVisible(), true, 'actual open pill segment lands on T01');
+        assert.equal(await page.evaluate(() => window.wbPill.pending > 0), true, 'pill navigation leaves the T02 hold pending');
+        assert.equal(await page.evaluate(() => WsBoardNotes.get(window.__navDraftKey)?.text), 'typed navigation draft', 'pill navigation preserves the saved note');
+        await scrollToTopic('T05');
+        await pill.locator('.oq-arr').click();
+        await page.waitForFunction(() => window.__holdScroller().scrollTop <= 1);
+        assert.equal(await page.evaluate(() => window.wbPill.pending > 0), true, 'home navigation leaves the T02 hold pending');
+        assert.equal(await heldT02.getAttribute('data-board-held'), 'moved', 'home navigation keeps the real T02 edit hold');
+        assert.equal(await page.evaluate(() => WsBoardNotes.get(window.__navDraftKey)?.text), 'typed navigation draft', 'home navigation preserves the saved note');
+        await page.locator('.board-overview').click();
+        await page.waitForFunction(() => document.documentElement.hasAttribute('data-overview'));
+        assert.equal(await page.evaluate(() => window.wbPill.pending > 0), true, 'overview entry leaves the T02 hold pending');
+        await page.keyboard.press('Escape');
+        await page.waitForFunction(() => !document.documentElement.hasAttribute('data-overview'));
+        assert.equal(await page.evaluate(() => WsBoardNotes.get(window.__navDraftKey)?.text), 'typed navigation draft', 'overview round-trip preserves the saved note');
+        assert.equal(await page.evaluate(() => window.wbPill.pending > 0), true, 'overview exit leaves the T02 hold pending until the note is resolved');
+        assert.equal(await heldT02.getAttribute('data-board-held'), 'moved', 'overview round-trip keeps the real T02 edit hold');
+        assert.equal(await heldT02.textContent().then(text => text.includes('Stable reading context for topic 02.')), true, 'overview round-trip keeps old T02 content held');
+      }
       report.cases.push({id, staging: freeCanvas ? 'visible cards' : 'current card', releaseMorphs: 1, animation: style, homeBehavior: homeScrolls[0]?.args[0].behavior || 'auto', mounts, status: 'PASS'});
       console.log(`PASS ${id}: card staging, capsule geometry, bubbles, top, overview, one release, home scroll, leave release, no mount churn`);
       await refContext.close();
       await context.close();
     }
+    assert.equal(heldNavigationScenarioRuns, 1, 'held navigation scenario ran exactly once');
+    report.heldNavigationScenarioRuns = heldNavigationScenarioRuns;
     assert.deepEqual(report.errors, [], 'no browser page errors (full stacks retained)');
   } catch (e) {
     report.failure = {message: e.message, stack: e.stack};
