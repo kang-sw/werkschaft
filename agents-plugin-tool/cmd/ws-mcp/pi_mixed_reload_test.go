@@ -285,9 +285,22 @@ func (h *mixedHub) Spawn(id string, s wsholder.SpawnSpec) (wsholder.ChildStatus,
 
 type mixedOpening struct {
 	*wsdashboard.Daemon
-	runner  *wsagent.Runner
-	hub     *mixedHub
-	release func()
+	runner   *wsagent.Runner
+	hub      *mixedHub
+	release  func()
+	host     *proxyHost
+	port     int
+	done     chan struct{}
+	startErr error
+}
+
+func (o *mixedOpening) waitPublished(t *testing.T) {
+	t.Helper()
+	wstestutil.WaitSignal(t, "daemon publication", o.done)
+	if o.startErr != nil || o.Daemon == nil || o.Endpoint().Port <= 0 || o.port != 0 && o.Endpoint().Port != o.port {
+		t.Fatal("isolated daemon failed to publish on the requested port")
+	}
+	o.host.live.Store(o.Daemon)
 }
 
 func (f *mixedRig) open(port int, stall bool) *mixedOpening {
@@ -345,12 +358,10 @@ func (f *mixedRig) open(port int, stall bool) *mixedOpening {
 		Backends: backends, DaemonVersion: version, Holders: h, WSMCP: agentDaemonMCP})
 	host := runnerProxyHost(t, r)
 	host.dir, host.logw = f.dir, io.Discard
-	o := &mixedOpening{runner: r, hub: h, release: unblock}
-	done := make(chan struct{})
-	var startErr error
+	o := &mixedOpening{runner: r, hub: h, release: unblock, host: host, port: port, done: make(chan struct{})}
 	t.Cleanup(func() {
 		unblock()
-		wstestutil.WaitSignal(t, "joined daemon startup", done)
+		wstestutil.WaitSignal(t, "joined daemon startup", o.done)
 		if o.Daemon != nil {
 			o.Close()
 		} else {
@@ -358,23 +369,18 @@ func (f *mixedRig) open(port int, stall bool) *mixedOpening {
 		}
 	})
 	go func() {
-		defer close(done)
-		if stall {
-			h.ScanShardsForStartup()
-			select {
-			case <-entered:
-			case <-release:
-				return
-			}
-		}
-		o.Daemon, startErr = wsdashboard.StartDaemon(wsdashboard.DaemonOptions{Dir: f.dir, Home: f.home, Port: port, Version: version,
+		defer close(o.done)
+		o.Daemon, o.startErr = wsdashboard.StartDaemon(wsdashboard.DaemonOptions{Dir: f.dir, Home: f.home, Port: port, Version: version,
 			ScratchCapture: true, Proxy: host, Agents: r, Holders: h, Harnesses: r.DashboardHarnesses(), Log: io.Discard})
 	}()
-	wstestutil.WaitSignal(t, "daemon publication independent of Core tenant census", done)
-	if startErr != nil || o.Daemon == nil || o.Endpoint().Port <= 0 || port != 0 && o.Endpoint().Port != port {
-		t.Fatal("isolated daemon failed to publish on the requested port")
+	if stall {
+		// StartDaemon drives the actual startup scan into Core discovery. Hold
+		// it here so the main test goroutine can assert the incomplete census
+		// and release it before waiting for publication.
+		wstestutil.WaitSignal(t, "daemon startup blocked in Core discovery", entered)
+		return o
 	}
-	host.live.Store(o.Daemon)
+	o.waitPublished(t)
 	return o
 }
 
@@ -497,8 +503,8 @@ func (c mixedTurn) pending(t *testing.T, o *mixedOpening) {
 	t.Helper()
 	c.checkBinding(t, o)
 	_, err := o.hub.Hub.Status(c.holder)
-	if !errors.Is(err, wsholder.ErrUnknownHolderIncomplete) || !o.hub.ListForStartup(true).Incomplete || o.hub.ListForStartup(false).Incomplete || c.requests.Load() != 1 {
-		t.Fatal("pending Pi child lost incomplete Core tenant census protection or legacy census incomplete")
+	if !errors.Is(err, wsholder.ErrUnknownHolderIncomplete) || !o.hub.ListForStartup(true).Incomplete || c.requests.Load() != 1 {
+		t.Fatal("pending Pi child lost incomplete Core tenant census protection")
 	}
 	select {
 	case <-c.disconnected:
@@ -620,10 +626,14 @@ func runMixedReload(t *testing.T, exe core.ExecutableIdentity, scenario string) 
 	fire(pi.pid)
 	start := time.Now()
 	next := f.open(port, scenario == "stall")
+	turns := legacy
 	if scenario == "stall" {
 		pi.pending(t, next)
+		next.release()
+		turns = append(append([]mixedTurn{}, legacy...), pi)
 	}
-	exchangeMixed(t, next, legacy, start)
+	next.waitPublished(t)
+	exchangeMixed(t, next, turns, start)
 	switch scenario {
 	case "baseline":
 		return
@@ -636,9 +646,8 @@ func runMixedReload(t *testing.T, exe core.ExecutableIdentity, scenario string) 
 		t.Logf("Pi %s isolated, original holder retired", scenario)
 		return
 	case "stall":
-		pi.pending(t, next)
-		t.Logf("Pi discovery still blocked after all legacy exchanges, releasing at %s", time.Since(start))
-		next.release()
+		t.Logf("Pi discovery released before publication at %s", time.Since(start))
+		return
 	}
 	exchangeMixed(t, next, []mixedTurn{pi}, start)
 }

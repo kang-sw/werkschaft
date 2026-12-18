@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -111,10 +112,12 @@ func newRoutingRig(t *testing.T) *routingRig {
 
 // openHub uses the actual production constructor and config: a separate Core
 // cache root under the dashboard state directory and mandatory Core shards.
-func (r *routingRig) openHub() *holderhub.Hub {
+func (r *routingRig) openHub() *holderhub.Hub { return r.openHubObserve(nil) }
+
+func (r *routingRig) openHubObserve(observe core.Observer) *holderhub.Hub {
 	link := &hostedExecLink{}
 	link.unavailable.Store(true)
-	h := newDashboardHoldersWithCore(r.dir, io.Discard, link, core.EnsureOptions{CacheDir: r.cache, Executable: r.identity})
+	h := newDashboardHoldersWithCore(r.dir, io.Discard, link, core.EnsureOptions{CacheDir: r.cache, Executable: r.identity, Observe: observe})
 	h.AddSink(r.sink)
 	return h
 }
@@ -528,6 +531,72 @@ func TestCoreRoutingSameMinorHotReloadTenantRecovery(t *testing.T) {
 	if err != nil || reg.HostStoppedAt != stoppedAt {
 		t.Fatalf("durable exit rewritten: %q -> %q err=%v", stoppedAt, reg.HostStoppedAt, err)
 	}
+}
+
+func TestCoreRoutingStartupCoreDiscoveryBarrier(t *testing.T) {
+	r := newRoutingRig(t)
+	t.Cleanup(r.cleanupCore)
+	old := r.openHub()
+	id, pid := r.launchPeer(old, `{"kind":"worker","name":"peer"}`)
+	waitRoutingOutput(t, r.sink, id, "state-peer", 1)
+	old.Close()
+
+	entered, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	var claimed atomic.Bool
+	observe := func(op core.FileOperation) {
+		if op.Operation == "read_record" && claimed.CompareAndSwap(false, true) {
+			close(entered)
+			<-release
+		}
+	}
+	h := r.openHubObserve(observe)
+	t.Cleanup(func() {
+		unblock()
+		h.Close()
+	})
+	done := make(chan struct{})
+	var pass <-chan struct{}
+	go func() {
+		defer close(done)
+		pass = h.ScanForRunnerStartup()
+	}()
+	wstestutil.WaitSignal(t, "startup Core discovery blocked on read_record", entered)
+	select {
+	case <-done:
+		t.Fatal("startup scan completed while Core discovery was blocked")
+	default:
+	}
+	if listing := h.ListForStartup(true); !listing.Incomplete {
+		t.Fatalf("gs- listing reported complete during stalled Core discovery: %+v", listing)
+	}
+	if _, err := h.Status(id); !errors.Is(err, wsholder.ErrUnknownHolderIncomplete) {
+		t.Fatalf("stalled Core discovery Status error=%v, want incomplete", err)
+	}
+	// Release before waiting for startup completion. Publication and recovery
+	// must not wait for Core discovery to finish first.
+	unblock()
+	wstestutil.WaitSignal(t, "startup scan returned after Core discovery release", done)
+	wstestutil.WaitSignal(t, "startup shard pass completed", pass)
+	wstestutil.Wait(t, "recovered Core tenant after stalled discovery", func() (bool, string) {
+		listing := h.ListForStartup(true)
+		if listing.Incomplete || len(listing.Holders) != 1 {
+			return false, fmt.Sprintf("incomplete=%v holders=%+v", listing.Incomplete, listing.Holders)
+		}
+		holder := listing.Holders[0]
+		if holder.ID != id || !holder.Attached || holder.Child == nil || holder.Child.State != "running" || holder.Child.PID != pid {
+			return false, fmt.Sprintf("holder=%+v", holder)
+		}
+		return true, ""
+	})
+	if st, err := h.Status(id); err != nil || st.Child.PID != pid || st.Child.State != "running" {
+		t.Fatalf("recovered tenant status=%+v err=%v", st, err)
+	}
+	if err := h.Input(id, []byte("{\"type\":\"get_state\"}\n"), false); err != nil {
+		t.Fatal(err)
+	}
+	waitRoutingOutput(t, r.sink, id, "state-peer", 2)
 }
 
 func TestCoreRoutingDrainActiveTenant(t *testing.T) {
