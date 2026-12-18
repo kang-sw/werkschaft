@@ -501,7 +501,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-18T08:19:12Z"
+        "touched_at": "2026-12-18T08:19:45Z",
+        "impl": {
+          "branch": "impl/develop/couch-gully-spoof"
+        }
       }
     },
     "261218-feat-session-launch-mode-pin-and-forced-rotation-banner": {
