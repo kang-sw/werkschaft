@@ -209,8 +209,8 @@ declare namespace ws {
     /**
      * Record a read-only reviewer receipt in the clone-local project store for tickets.close evidence. Requires server-verified read-only authority and derives identity, playbook, tier, worktree, branch, and lineage from authenticated state.
      * @returnsGo mcp.reviewReceiptJSON
-     * @catalogReturn auto
-     * @tier 1
+     * @catalogReturn { ticket_stem: string; branch: string; reviewed_head: string; verdict: string; reviewer_reply_id: string }
+     * @tier 2
      * @brief Record a read-only review receipt for tickets.close evidence.
      */
     function receipt(args: {

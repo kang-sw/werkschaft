@@ -3876,6 +3876,53 @@
     "name": "review.stamp"
   },
   {
+    "description": "Record a read-only reviewer receipt in the clone-local project store for tickets.close evidence. Requires server-verified read-only authority and derives identity, playbook, tier, worktree, branch, and lineage from authenticated state.",
+    "inputSchema": {
+      "properties": {
+        "base": {
+          "description": "Reviewed range's base commit (full 40-hex pinned commit SHA).",
+          "type": "string"
+        },
+        "findings_path": {
+          "description": "Optional findings artifact path or reference.",
+          "type": "string"
+        },
+        "format": {
+          "description": "\"json\" for structured output.",
+          "type": "string"
+        },
+        "head": {
+          "description": "Reviewed commit on the current branch lineage (full 40-hex pinned commit SHA; defaults to HEAD).",
+          "type": "string"
+        },
+        "session_key": {
+          "description": "Your ws session key.",
+          "type": "string"
+        },
+        "ticket_stem": {
+          "description": "Ticket stem (YYMMDD-category-name).",
+          "type": "string"
+        },
+        "verdict": {
+          "description": "Review verdict.",
+          "enum": [
+            "clean",
+            "non-clean",
+            "blocked"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "ticket_stem",
+        "verdict",
+        "session_key"
+      ],
+      "type": "object"
+    },
+    "name": "review.receipt"
+  },
+  {
     "description": "Stage a ticket status change atomically without committing. Ready rejects epic, research and workset tickets and any ## Open Decision Queue outside fenced code. Ready promotion and epic todo settlement use the configured sage-review posture. Actionable todo is ungated. With the origin ownership index, a lease on another track of this clone only warns. Even with dangerously_override_lease_status the lease stays with its holder.",
     "inputSchema": {
       "properties": {
