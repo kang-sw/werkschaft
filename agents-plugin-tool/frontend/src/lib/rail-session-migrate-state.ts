@@ -120,11 +120,24 @@ export function migrationStatusKey(status: string, key = ""): string {
   return STATUS_KEYS[status] ?? "rail.mig.preparing";
 }
 
-// clientMigrationKey maps a server status key to the page script's wsT table.
 // The server owns the localized rail.mig.* strings, while page scripts receive
 // js.* keys in ClientTable; live status chips and notices look up js keys.
+// Keep the client keys explicit so the i18n key sweep sees every lookup.
+const CLIENT_MIGRATION_KEYS: Readonly<Record<string, string>> = {
+  "rail.mig.preparing": "js.rail.mig.preparing",
+  "rail.mig.summarizing": "js.rail.mig.summarizing",
+  "rail.mig.publishing": "js.rail.mig.publishing",
+  "rail.mig.completed": "js.rail.mig.completed",
+  "rail.mig.canceled": "js.rail.mig.canceled",
+  "rail.mig.failed": "js.rail.mig.failed",
+  "rail.mig.fallback": "js.rail.mig.fallback",
+  "rail.mig.moved": "js.rail.mig.moved",
+  "rail.mig.open": "js.rail.mig.open",
+};
+
+// clientMigrationKey maps a server status key to the page script's wsT table.
 export function clientMigrationKey(key: string): string {
-  return key.startsWith("rail.mig.") ? "js." + key : key;
+  return CLIENT_MIGRATION_KEYS[key] ?? (key.startsWith("rail.mig.") ? "js." + key : key);
 }
 
 export function isTerminalMigrationStatus(status: string): boolean {
