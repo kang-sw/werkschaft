@@ -57,6 +57,8 @@ export interface PatchTopicInternalResult extends PatchResult {
 }
 
 export interface PatchTopicOptions extends ConflictActions {
+  /** Report the live item only after its canonical controls have landed. */
+  readonly onChoiceReset?: (card: Element) => void;
   readonly hydrate?: HydrateFn;
   readonly isProtected: IsProtectedFn;
   readonly wsT: TranslateFn;
