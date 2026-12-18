@@ -158,6 +158,16 @@ Implement tenant panic boundaries/quarantine, independent Limits and adapter-loc
 
 Completion/verification: injected-clock quota/panic/idle/drain, one-tenant queue saturation with live sibling/Core/PTY work, last-exit/Ack failure and real cleanup, uncertain inventory, reservation/Spawn/cancel/expiry vs retirement, generation replacement. Record existing result expiry rather than promising immortal RAM output; no artificial fixture hold may mask loss.
 
+### Result (e7430d61842a) - 2026-12-18
+
+Core owns logical tenants and their retention, reservations, drains, quarantine, per-instance allocation and shutdown. A tenant panic disables its admission and releases adapter startup/PID waiters. Cooldowns cap tracked keys at 1024 and use a shared overflow deadline for new admissions while existing work continues. Panic reports omit raw adapter data. Core, PTY and sibling traffic retain separate service capacity. Tenant transport reserves queued bytes through write completion and resumes retained cursors on pressure relief.
+
+Hub recovery uses authenticated membership, generation checks and a conservative incomplete-census policy. Exits persist locally before Ack and retry after storage failure. If an unacked result reaches the existing bounded retention limit, a current-owner authenticated expiry response after persistence releases Hub residency with an explicit non-Ack outcome. Replay remains bounded by existing retention. No production routing or multiplexer defaults changed.
+
+Full review R1 f11fdae8fe..ce8205b5d8 found two Important issues and one Minor test gap. 550a0af631 and e7430d6184 restore and prove live Hub delivery after transient pressure without reattachment. adceb02ec2 ends impossible Ack retries after authenticated expiry and exercises automatic durability retries. R2 ce8205b5d8..e7430d6184 confirmed closure across all four partitions with no findings remaining.
+
+Focused locked go test -race -count=1 across internal/wsholdergo, internal/wsholder, internal/holderhub, cmd/ws-mcp, internal/wstestutil, internal/acpshard, internal/codexshard and internal/pishard passed 618 tests/subtests including both static guards with 0 skips or warnings. go vet across the same packages and git diff --check passed. The Hub pressure regression passed 21 focused race runs and failed on the prior transport as expected. Broad repository, cross-OS and release suites remain outside this isolated service change.
+
 ### Phase 3: Forward readability and staged T3 compatibility evidence
 
 Use released v0.55.11 and development48e01392 fixtures independently. Released workloads are Core/PTY and optional AGY (false and true); Codex/framed shard hosts are development-only. Verify historical sessions, durable results, raw transcripts, IDs and sequence metadata reopen without destructive rewrite, duplicate delivery or inferred completion; T4 blocks completion. Preserve holder v1 while documenting that daemon major.minor guards require old callers to update the plugin/restart.
