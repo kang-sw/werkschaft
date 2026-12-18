@@ -11,6 +11,9 @@ import (
 )
 
 func (p *EphemeralPool) startSlot(ctx context.Context, slot *ephemeralSlot, backend Backend) error {
+	if err := disabledHarnessError(p.config, slot.key.harness); err != nil {
+		return err
+	}
 	// Captured before Start binds anything: an InvalidateHarness that lands
 	// while the process starts leaves it stale rather than silently current.
 	epoch := p.currentEpoch(slot.key.harness)

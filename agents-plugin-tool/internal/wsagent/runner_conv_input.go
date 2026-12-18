@@ -280,9 +280,11 @@ func (c *conv) inboxChanged() {
 	if c.degenerationTeardownActive() {
 		return // incoming input remains held until this recovery settles
 	}
-	c.steer()
-	// An MCP call's end signals the inbox: a milestone that call held goes now.
-	c.steerDeferredMilestone()
+	if c.r.checkStoredHarness(c.record().Backend) == nil {
+		c.steer()
+		// An MCP call's end signals the inbox: a milestone that call held goes now.
+		c.steerDeferredMilestone()
+	}
 	c.kick()
 	if c.refreshHolding() {
 		c.watched()
@@ -313,6 +315,9 @@ func (c *conv) inboxMutated(n int) {
 // goes alone once nothing is queued.
 func (c *conv) canKick() bool {
 	if c.degenerationTeardownActive() || c.boardRoute.Load() != nil || c.pendingSettlement != nil || (c.rec.CloseAfterReport && !c.rec.TurnOpen && c.rec.LastTurn != nil) {
+		return false
+	}
+	if c.r.checkStoredHarness(c.record().Backend) != nil {
 		return false
 	}
 	if c.proc == nil && !c.r.publicationReady() {
@@ -380,6 +385,10 @@ func (c *conv) kick() {
 		c.signalInbox()
 		return
 	}
+	if err := c.r.checkStoredHarness(c.record().Backend); err != nil {
+		c.setStatus(func() { c.lastErr = err.Error() })
+		return
+	}
 	if err := c.applyGrantLaunch(); err != nil {
 		c.refuseStart(&admissionRefusal{reason: err.Error()})
 		return
@@ -444,6 +453,10 @@ func (c *conv) refuseStart(refused *admissionRefusal) {
 }
 
 func (c *conv) kickInput() {
+	if err := c.r.checkStoredHarness(c.record().Backend); err != nil {
+		c.setStatus(func() { c.lastErr = err.Error() })
+		return
+	}
 	c.retrySteerClaims()
 	if c.boardRoute.Load() != nil || !c.syncPiCompactionPolicy() {
 		return

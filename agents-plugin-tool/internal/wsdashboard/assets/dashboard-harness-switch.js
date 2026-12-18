@@ -3,23 +3,33 @@
   // checkpoint handoff via POST /agents/<id>/harness. Eligible targets come
   // solely from /support/choices's harness_switch flag (never hardcoded
   // harness names), and the switcher never preselects a target harness.
+  function harnessSwitchDisabled(name) {
+    if (typeof wsDisabledHarness === "function") return wsDisabledHarness(name);
+    var key = String(name == null ? "" : name).trim().toLowerCase();
+    var list = typeof supChoices !== "undefined" && supChoices && Array.isArray(supChoices.disabled_harnesses) ? supChoices.disabled_harnesses : [];
+    return list.some(function (item) { return String(item == null ? "" : item).trim().toLowerCase() === key; });
+  }
   function harnessSwitchChoices(curBackend) {
     var cur = String(curBackend || "");
     var list = supChoices && Array.isArray(supChoices.harnesses) ? supChoices.harnesses : [];
     return list.filter(function (h) {
-      return !!(h && h.harness_switch === true && h.available !== false && h.harness && String(h.harness) !== cur);
+      return !!(h && h.harness_switch === true && h.available !== false && h.harness && String(h.harness) !== cur && !harnessSwitchDisabled(h.harness));
     });
   }
   function harnessSwitchCurrentSupported(curBackend) {
     var cur = String(curBackend || "");
     if (!cur) return false;
     if (!supChoices || !Array.isArray(supChoices.harnesses)) return true;
+    // A historical session on a disabled harness may still switch away to
+    // enabled alternatives; an unknown or omitted-switch harness fails closed.
+    if (harnessSwitchDisabled(cur)) return harnessSwitchChoices(cur).length > 0;
     var h = typeof supHarness === "function" ? supHarness(cur) : null;
     return !!(h && h.harness_switch === true);
   }
   function harnessSwitchErr(status, text) {
     var raw = String(text || "").trim();
     if (status === 409) {
+      if (raw.indexOf("disabled_harness") >= 0) return raw;
       if (raw.indexOf("conversation_busy") >= 0) return wsT("js.hswitch.err.busy");
       return raw || wsT("js.hswitch.err.conflict");
     }

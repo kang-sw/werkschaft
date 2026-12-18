@@ -71,6 +71,9 @@ func (c *conv) admitDurableTurn(text string, rest []QueuedInput, mark uint64, st
 // Admit the rendered input and retire exactly its captured owners in one
 // transaction. A cut already has a stable request ID before the first attempt.
 func (c *conv) admitDurableInput(captured continuationInput, rest []QueuedInput, mark uint64, startedAt int64, reports, interactive bool) (bool, error) {
+	if err := c.r.checkStoredHarness(c.record().Backend); err != nil {
+		return false, err
+	}
 	release, err := c.r.admitDurableTransition()
 	if err != nil {
 		return false, err
@@ -140,6 +143,10 @@ func (c *conv) compactDurableContinue() bool {
 	if !c.continuationClaimsReady() {
 		return true
 	}
+	if err := c.r.checkStoredHarness(c.record().Backend); err != nil {
+		c.setStatus(func() { c.lastErr = err.Error() })
+		return false
+	}
 	c.turnDaemonInternal = true
 	c.compactResume = false
 	if err := c.ackInboxClaims(); err != nil {
@@ -188,6 +195,9 @@ func (c *conv) compactDurableContinue() bool {
 }
 
 func (c *conv) submitDurableTurn(input *durableTurnInput) error {
+	if err := c.r.checkStoredHarness(c.record().Backend); err != nil {
+		return err
+	}
 	p, ok := c.proc.(durableTurnProcess)
 	if !ok {
 		return errors.New("the backend does not accept durable turn input")
@@ -218,6 +228,10 @@ func (c *conv) submitDurableTurn(input *durableTurnInput) error {
 }
 
 func (c *conv) resumeDurableTurn() {
+	if err := c.r.checkStoredHarness(c.record().Backend); err != nil {
+		c.setStatus(func() { c.lastErr = err.Error() })
+		return
+	}
 	if checkout := c.released(); checkout != "" {
 		c.refuseStart(checkoutReleasedRefusal(checkout))
 		return

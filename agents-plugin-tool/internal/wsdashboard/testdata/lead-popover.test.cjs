@@ -122,8 +122,8 @@ const legacy = [
   { harness: 'pi', available: true, models: [{ id: 'pi-model' }], efforts: ['off'] }
 ];
 
-function fixture(harness, choices = legacy, delayed = false, translate = k => k) {
-  const nodes = [], events = [], requests = [], storage = {};
+function fixture(harness, choices = legacy, delayed = false, translate = k => k, initialDisabled = []) {
+  const nodes = [], events = [], requests = [], storage = {}, choiceFetches = [];
   const doc = makeDoc();
   const scheduler = makeScheduler();
   const fetchImpl = makeFetch();
@@ -138,9 +138,10 @@ function fixture(harness, choices = legacy, delayed = false, translate = k => k)
   let active, answerChoices, seq = 0;
   const ctx = vm.createContext({
     mk, wsT: translate, rpPop: () => mk('div'), rpBtn: (cls, text) => mk('button', cls, text),
-    supChoices: delayed ? null : { harnesses: choices },
+    supChoices: delayed ? null : { harnesses: choices, disabled_harnesses: initialDisabled },
+    rp: { get P() { return active; } },
     rpId: () => 'row-' + ++seq,
-    tkFetch: (route, options, done) => { assert.equal(route, '/support/choices'); answerChoices = () => done(200, { harnesses: choices }); },
+    tkFetch: (route, options, done) => { assert.equal(route, '/support/choices'); choiceFetches.push(done); answerChoices = () => done(200, { harnesses: choices }); },
     window: win, Node: LeadNode, Element: LeadNode, AbortController: globalThis.AbortController, AbortSignal: globalThis.AbortSignal,
     structuredClone: globalThis.structuredClone, fetch: fetchImpl, wsReadPhase: scheduler.readPhase, wsWritePhase: scheduler.writePhase,
     wsLayoutScheduler: scheduler,
@@ -184,7 +185,7 @@ function fixture(harness, choices = legacy, delayed = false, translate = k => k)
   const isoSw = nodes.find(n => n.attrs['data-iso-switch']);
   const panelHost = nodes.find(n => n.cls === 'ns-controls');
   const panelRow = key => panelHost ? panelHost.querySelector('[data-control="' + key + '"]') : null;
-  return { p, ctx, nodes, events, requests, storage, pick, harnessGroup,
+  return { p, ctx, nodes, events, requests, storage, pick, harnessGroup, choiceFetches,
     terms: nodes.find(n => n.cls === 'spnote spterms'),
     choicesReady() { answerChoices(); },
     model, modelPopupOptions, effort, modeCaps, modeNote, footOpts, isoSw, panelHost, panelRow,
@@ -593,7 +594,7 @@ const harnessNames = f => f.harnessGroup.children.map(n => n.attrs['data-harness
   assert.match(legacy.model.title, /openai/);
 }
 
-function tierFixture({ tiers = [], badgeResp = { badges: {}, tier_badges: {} }, badgeMod = require('../../../frontend/src/bundle-badge.ts'), harnesses = null } = {}) {
+function tierFixture({ tiers = [], badgeResp = { badges: {}, tier_badges: {} }, badgeMod = require('../../../frontend/src/bundle-badge.ts'), harnesses = null, disabledHarnesses = [] } = {}) {
   const nodes = [], events = [], requests = [], fetchCalls = [], importEvents = [];
   let curBadgeResp = badgeResp;
   const defaultHarnesses = harnesses || [
@@ -602,7 +603,11 @@ function tierFixture({ tiers = [], badgeResp = { badges: {}, tier_badges: {} }, 
     { harness: 'agy', lead: true, available: true, models: [{ id: 'gemini' }], efforts: ['high'] }
   ];
   const doc = makeDoc();
-  doc.dispatchEvent = ev => { importEvents.push(ev); return true; };
+  doc.dispatchEvent = ev => {
+    importEvents.push(ev);
+    for (const fn of (doc.listeners[ev.type] || []).slice()) fn(Object.assign({ target: doc, preventDefault() {}, stopPropagation() {} }, ev));
+    return true;
+  };
   const scheduler = makeScheduler();
   const win = Object.assign(badgeMod ? { WsBundleBadge: badgeMod } : {}, {
     addEventListener() {}, removeEventListener() {},
@@ -625,7 +630,8 @@ function tierFixture({ tiers = [], badgeResp = { badges: {}, tier_badges: {} }, 
   let active, seq = 0;
   const ctx = vm.createContext({
     mk, wsT: (k, ...a) => k + (a.length ? ':' + a.join(',') : ''), rpPop: () => mk('div'), rpBtn: (cls, text) => mk('button', cls, text),
-    supChoices: { harnesses: defaultHarnesses, tiers },
+    supChoices: { harnesses: defaultHarnesses, tiers, disabled_harnesses: disabledHarnesses },
+    rp: { get P() { return active; } },
     rpId: () => 'row-' + ++seq,
     tkFetch: (route, options, cb) => { assert.equal(route, '/support/choices'); cb(200, { harnesses: defaultHarnesses, tiers }); },
     fetch: (url) => {
@@ -1286,4 +1292,60 @@ test('model metadata warning renders localized copy and escapes malicious model 
   assert.equal(f.mmwbox.children.length, 1);
   assert.equal(f.mmwbox.children[0].querySelector('.mmwtitle').textContent, 'キャッシュ済みモデル制限 (古い情報)');
   assert.equal(f.mmwbox.children[0].querySelector('.mmwprice').textContent, 'キャッシュ済み料金');
+});
+
+test('New Session live account changes hide disabled harnesses, preserve direct Pi alias, and ignore stale choices replies', () => {
+  const table = { 'js.hb.disabled.title': '{0} is disabled on this machine.' };
+  const translate = (k, ...a) => (table[k] || k).replace(/\{(\d+)\}/g, (m, i) => String(a[Number(i)]));
+  const claude = { harness: 'claude', lead: true, available: true, models: [{ id: 'opus' }], efforts: ['high'], permission_modes: ['auto'] };
+  const piRpc = { harness: 'pi-rpc', lead: true, available: true, models: [{ id: 'pi-m' }], efforts: ['high'], permission_modes: [] };
+  const werk = { harness: 'werk', lead: true, available: true, models: [{ id: 'gpt-5' }], efforts: ['high'], permission_modes: [] };
+  const f = fixture(null, [claude, piRpc, werk], false, translate, ['werk']);
+  const harnessNames = () => f.harnessGroup.children.map(n => n.attrs['data-harness']);
+  assert.deepEqual(harnessNames(), ['claude', 'pi-rpc'], 'initial disabled werk is hidden while direct Pi remains');
+  f.pick('pi-rpc');
+  assert.equal(f.p.harness, 'pi-rpc');
+  f.convSw.listeners.click();
+  assert.equal(f.convSw.attrs['aria-checked'], 'true');
+  const staleReply = f.choiceFetches[0];
+  assert(staleReply, 'open started a choices read');
+  f.ctx.doc.dispatchEvent({ type: 'ws-account-changed', detail: { disabled_harnesses: ['werk', 'pi-rpc'] } });
+  assert.deepEqual(harnessNames(), ['claude'], 'live account change hides both disabled harnesses at once');
+  assert.equal(f.p.harness, '', 'disabled selected harness is cleared, not silently rerouted');
+  assert.equal(f.convSw.attrs['aria-checked'], 'false', 'a new target must not inherit opt-in grants');
+  assert.equal(f.wbSw.attrs['aria-checked'], 'true', 'the whiteboard preference survives');
+  assert.equal(f.start.disabled, true);
+  assert.equal(f.error.hidden, false);
+  assert.equal(f.error.textContent, 'pi-rpc is disabled on this machine.');
+  assert.equal(f.choiceFetches.length, 2);
+  staleReply(200, { harnesses: [claude, piRpc, werk], disabled_harnesses: [] });
+  assert.deepEqual(Array.from(f.ctx.wsDisabledHarnessNames()), ['werk', 'pi-rpc'], 'stale choices reply cannot re-enable harnesses');
+  assert.deepEqual(harnessNames(), ['claude']);
+  assert.equal(f.p.harness, '');
+  f.choiceFetches[1](200, { harnesses: [claude, piRpc, werk], disabled_harnesses: ['werk', 'pi-rpc'] });
+  assert.deepEqual(harnessNames(), ['claude']);
+  f.ctx.doc.dispatchEvent({ type: 'ws-account-changed', detail: { disabled_harnesses: [] } });
+  assert.equal(f.choiceFetches.length, 3);
+  f.choiceFetches[2](200, { harnesses: [claude, piRpc, werk], disabled_harnesses: [] });
+  assert.deepEqual(harnessNames(), ['claude', 'pi-rpc', 'werk'], 're-enable restores direct Pi and werk');
+  f.ctx.wsSetDisabledHarnesses(['werk']);
+  assert.equal(f.ctx.wsDisabledHarness('pi'), true, 'historical bare pi follows retired werk');
+  assert.equal(f.ctx.wsDisabledHarness('pi-rpc'), false, 'direct Pi alias stays distinct from retired werk');
+});
+
+test('New Session named tiers hide disabled harnesses live while direct Pi stays and retired bare pi follows werk', () => {
+  const tiers = [
+    { name: 'claude-high', harness: 'claude', model: 'opus', effort: 'high' },
+    { name: 'pi-direct', harness: 'pi-rpc', model: 'pi-m', effort: 'high' },
+    { name: 'werk-tier', harness: 'werk', model: 'gpt-5', effort: 'high' },
+    { name: 'retired-pi-tier', harness: 'pi', model: 'old', effort: 'high' }
+  ];
+  const f = tierFixture({ tiers });
+  const values = () => f.tierList.children.map(li => li.attrs['data-val']);
+  f.openTierList();
+  assert.deepEqual(values(), ['', 'claude-high', 'pi-direct', 'werk-tier', 'retired-pi-tier']);
+  f.ctx.doc.dispatchEvent({ type: 'ws-account-changed', detail: { disabled_harnesses: ['werk'] } });
+  assert.deepEqual(values(), ['', 'claude-high', 'pi-direct'], 'disabled werk and retired bare pi tiers hide; direct Pi tier stays');
+  f.ctx.doc.dispatchEvent({ type: 'ws-account-changed', detail: { disabled_harnesses: [] } });
+  assert.deepEqual(values(), ['', 'claude-high', 'pi-direct', 'werk-tier', 'retired-pi-tier'], 're-enable restores tiers');
 });

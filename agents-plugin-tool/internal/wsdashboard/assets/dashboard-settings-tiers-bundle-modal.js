@@ -23,6 +23,33 @@
     return RETIRED + " (" + tr("js.settings.tier_routing.retired_pi") + ")";
   }
 
+  function harnessTarget(name) {
+    if (M.harnessTarget) return M.harnessTarget(name);
+    const s = String(name || "").trim().toLowerCase();
+    return s === RETIRED ? "werk" : s;
+  }
+  function disabledText(name) {
+    return tr("js.settings.tier_routing.disabled.reference", dispHarness(harnessTarget(name) || name));
+  }
+  function disabledOptionLabel(name) {
+    const base = name === RETIRED ? retiredLabel() : dispHarness(name);
+    return base + " (" + tr("js.settings.tier_routing.disabled.tag") + ")";
+  }
+  function normalizeDisabled(names) {
+    const out = [];
+    (Array.isArray(names) ? names : []).forEach(function (item) {
+      const name = String(item == null ? "" : item).trim().toLowerCase();
+      if (name && out.indexOf(name) < 0) out.push(name);
+    });
+    return out;
+  }
+  function viewDisabled(view, name) {
+    if (M.harnessDisabled) return Boolean(M.harnessDisabled(view, name));
+    const list = view && Array.isArray(view.disabled_harnesses) ? normalizeDisabled(view.disabled_harnesses) : [];
+    const target = harnessTarget(name);
+    return !!target && list.some(function (item) { return harnessTarget(item) === target; });
+  }
+
   function harnessBadge(harness) {
     const h = String(harness || ""), label = dispHarness(h);
     const hb = el("span", "hb sm");
@@ -57,6 +84,10 @@
     const cb = window.WsSettingsCombobox;
     const size = opts.size || "";
     const readOnly = Boolean(opts.readOnly);
+    const view = opts.view || (opts.host && opts.host.S && opts.host.S.view) || null;
+    const disabled = typeof opts.isHarnessDisabled === "function"
+      ? opts.isHarnessDisabled
+      : function (h) { return viewDisabled(view, h); };
     const hasWerkCol = opts.hasWerkCol !== undefined ? Boolean(opts.hasWerkCol) : slot.harness === "werk";
     const sizeSuffix = size ? " " + M.sh(size) : "";
 
@@ -74,12 +105,18 @@
       control.disabled = readOnly;
     });
 
-    const harnesses = M.PALETTE.slice();
+    const harnesses = M.PALETTE.filter(function (h) { return !disabled(h); });
     if (!slot.harness) harnessSel.append(option("", "—"));
-    if (slot.harness === RETIRED && harnesses.indexOf(RETIRED) < 0) harnesses.push(RETIRED);
-    else if (slot.harness && harnesses.indexOf(slot.harness) < 0) harnesses.push(slot.harness);
+    if (slot.harness && harnesses.indexOf(slot.harness) < 0) harnesses.push(slot.harness);
     harnesses.forEach(function (h) {
-      harnessSel.append(option(h, h === RETIRED ? retiredLabel() : dispHarness(h)));
+      const off = disabled(h);
+      const opt = option(h, off ? disabledOptionLabel(h) : (h === RETIRED ? retiredLabel() : dispHarness(h)));
+      if (off) {
+        opt.disabled = true;
+        opt.dataset.tierDisabled = harnessTarget(h) || h;
+        opt.title = disabledText(h);
+      }
+      harnessSel.append(opt);
     });
     harnessSel.value = slot.harness || "";
     slot.harness = harnessSel.value;
@@ -180,6 +217,10 @@
 
     let prevHarness = harnessSel.value;
     harnessSel.addEventListener("change", function () {
+      if (harnessSel.value !== prevHarness && disabled(harnessSel.value)) {
+        harnessSel.value = prevHarness;
+        return;
+      }
       const prevWasWerk = prevHarness === "werk";
       const nowIsWerk = harnessSel.value === "werk";
       prevHarness = harnessSel.value;
@@ -224,6 +265,7 @@
     let dialog = null;
     let titleWrap = null, modeSeg = null, closeBtn = null, confirmBanner = null, bodyEl = null, footEl = null, liveEl = null;
     let state = null;
+    let policyNames = null;
     let holdCtrl = null;
     // Row clipboard { slot, badge }: lives while the dialog is open.
     let clip = null;
@@ -240,10 +282,50 @@
       list.forEach(function (fn) { fn(); });
     }
 
+    function policyList() {
+      if (policyNames !== null) return policyNames;
+      const view = host.S && host.S.view;
+      return view && Array.isArray(view.disabled_harnesses) ? normalizeDisabled(view.disabled_harnesses) : null;
+    }
+    function modalHarnessDisabled(name) {
+      const target = harnessTarget(name);
+      if (!target) return false;
+      const list = policyList();
+      if (list !== null) return list.some(function (item) { return harnessTarget(item) === target; });
+      return viewDisabled(host.S && host.S.view, name);
+    }
+    function syncChoicePolicy() {
+      const cb = window.WsSettingsCombobox;
+      if (!cb || typeof cb.setDisabledHarnesses !== "function") return;
+      const list = policyList();
+      if (list !== null) cb.setDisabledHarnesses(list);
+    }
+
     function seedHarness() {
       const view = host.S.view;
-      return (view && view.harnesses && view.harnesses.find(function (h) { return M.PALETTE.indexOf(h) >= 0; })) || M.PALETTE[0] || "claude";
+      const palette = M.PALETTE.filter(function (h) { return !modalHarnessDisabled(h); });
+      const offered = view && Array.isArray(view.harnesses) ? view.harnesses : [];
+      const pick = offered.find(function (h) { return palette.indexOf(h) >= 0; });
+      return pick || palette[0] || "";
     }
+
+    const accountDocs = [];
+    try {
+      if (window.parent && window.parent !== window && window.parent.document) accountDocs.push(window.parent.document);
+    } catch (error) { /* cross-origin parent: fall back to this document */ }
+    if (typeof document !== "undefined" && document && accountDocs.indexOf(document) < 0) accountDocs.push(document);
+    function onAccountChanged(event) {
+      const detail = event && event.detail;
+      if (!detail || !Array.isArray(detail.disabled_harnesses)) return;
+      policyNames = normalizeDisabled(detail.disabled_harnesses);
+      if (!state || !dialog || !dialog.open) return;
+      syncChoicePolicy();
+      renderBody();
+      updateLiveFeedback();
+    }
+    accountDocs.forEach(function (doc) {
+      if (doc && typeof doc.addEventListener === "function") doc.addEventListener("ws-account-changed", onAccountChanged);
+    });
 
     function nodeNames() {
       const view = host.S.view;
@@ -906,6 +988,7 @@
       closeBadgePopover(false);
       const cb = window.WsSettingsCombobox;
       if (cb && cb.closeActive) cb.closeActive();
+      syncChoicePolicy();
       disposeRows();
       bodyEl.replaceChildren();
 
@@ -937,11 +1020,17 @@
         if (!state.single) state.single = { harness: seedHarness(), provider: "", model: "", effort: "" };
         const singleRow = el("div", "bm-grid-row");
         singleRow.dataset.editorRow = "*";
+        if (modalHarnessDisabled(state.single.harness)) {
+          singleRow.classList.add("tr-disabled");
+          singleRow.dataset.tierDisabled = harnessTarget(state.single.harness) || state.single.harness;
+        }
         const ctrls = buildSlotControls(state.single, {
           popupMinWidth: 380,
           size: "",
           hasWerkCol: hasWerk,
           readOnly: readOnly,
+          view: host.S.view,
+          isHarnessDisabled: modalHarnessDisabled,
           onChange: function (info) {
             if (info && info.needsRebuild) renderBody();
             updateLiveFeedback();
@@ -976,11 +1065,17 @@
             }
             row.append(unsetSpan);
           } else {
+            if (modalHarnessDisabled(slot.harness)) {
+              row.classList.add("tr-disabled");
+              row.dataset.tierDisabled = harnessTarget(slot.harness) || slot.harness;
+            }
             const ctrls = buildSlotControls(slot, {
               popupMinWidth: 380,
               size: size,
               hasWerkCol: hasWerk,
               readOnly: readOnly,
+              view: host.S.view,
+              isHarnessDisabled: modalHarnessDisabled,
               onChange: function (info) {
                 if (info && info.needsRebuild) renderBody();
                 updateLiveFeedback();
@@ -1279,6 +1374,9 @@
     }
 
     function dispose() {
+      accountDocs.forEach(function (doc) {
+        if (doc && typeof doc.removeEventListener === "function") doc.removeEventListener("ws-account-changed", onAccountChanged);
+      });
       close();
       if (dialog && dialog.parentNode) dialog.parentNode.removeChild(dialog);
       dialog = null;

@@ -31,6 +31,7 @@ type MiniUnavailableError struct {
 	Code    string `json:"code"`
 	Harness string `json:"harness"`
 	Message string `json:"message"`
+	Cause   error  `json:"-"`
 }
 
 func (e *MiniUnavailableError) Error() string {
@@ -38,6 +39,13 @@ func (e *MiniUnavailableError) Error() string {
 		return "<nil>"
 	}
 	return e.Message
+}
+
+func (e *MiniUnavailableError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Cause
 }
 
 // MiniState contains only public session metadata; it never exposes a WSKey.
@@ -398,6 +406,13 @@ func (m *MiniManager) SetHarness(ctx context.Context, leadReplyID, harness, prov
 	next.ExplicitProvider, next.ExplicitModel, next.ExplicitEffort = provider, model, effort
 	if next.ExplicitHarness == "" {
 		next.ExplicitProvider, next.ExplicitModel, next.ExplicitEffort = "", "", ""
+	}
+	if next.ExplicitHarness != "" {
+		if err := m.runner.checkExplicitHarness(next.ExplicitHarness); err != nil {
+			return MiniState{}, err
+		}
+	} else if err := m.runner.checkStoredHarness(lead.Backend); err != nil {
+		return MiniState{}, err
 	}
 	tier, err := m.resolved(ctx, lead, next)
 	if err != nil {

@@ -51,6 +51,71 @@
       return ctx.tr ? ctx.tr.apply(null, arguments) : window.wsT.apply(window, arguments);
     }
 
+    var liveDisabled = null;
+    function normalizeDisabled(names) {
+      var out = [];
+      (Array.isArray(names) ? names : String(names == null ? "" : names).split(",")).forEach(function (item) {
+        var name = String(item == null ? "" : item).trim().toLowerCase();
+        if (name && out.indexOf(name) < 0) out.push(name);
+      });
+      return out;
+    }
+    function harnessTarget(name) {
+      var key = String(name == null ? "" : name).trim().toLowerCase();
+      return key === "pi" ? "werk" : key;
+    }
+    function snapshotDisabled() {
+      var snapshot = getSnapshot();
+      var entries = snapshot && Array.isArray(snapshot.entries) ? snapshot.entries : null;
+      if (entries) {
+        for (var i = 0; i < entries.length; i++) {
+          var entry = entries[i];
+          if (!entry || entry.key !== "agent.disabled_harnesses") continue;
+          var raw = entry.value;
+          if (raw && typeof raw === "object" && !Array.isArray(raw)) raw = raw.value;
+          return normalizeDisabled(raw);
+        }
+      }
+      if (snapshot && Array.isArray(snapshot.disabled_harnesses)) return normalizeDisabled(snapshot.disabled_harnesses);
+      return null;
+    }
+    function disabledNames() {
+      if (liveDisabled !== null) return liveDisabled;
+      var snap = snapshotDisabled();
+      if (snap !== null) return snap;
+      var cb = window.WsSettingsCombobox;
+      if (cb && typeof cb.disabledHarnesses === "function") return normalizeDisabled(cb.disabledHarnesses());
+      return [];
+    }
+    function harnessDisabled(name) {
+      if (!name || name === "default" || name === "*") return false;
+      var target = harnessTarget(name);
+      return disabledNames().some(function (item) { return harnessTarget(item) === target; });
+    }
+    var accountDocs = [];
+    try {
+      if (window.parent && window.parent !== window && window.parent.document) accountDocs.push(window.parent.document);
+    } catch (error) { /* cross-origin parent: fall back to this document */ }
+    if (typeof document !== "undefined" && document && accountDocs.indexOf(document) < 0) accountDocs.push(document);
+    function onAccountChanged(event) {
+      var detail = event && event.detail;
+      if (!detail || !Array.isArray(detail.disabled_harnesses)) return;
+      liveDisabled = normalizeDisabled(detail.disabled_harnesses);
+    }
+    function releaseAccountListeners() {
+      accountDocs.forEach(function (doc) {
+        if (doc && typeof doc.removeEventListener === "function") doc.removeEventListener("ws-account-changed", onAccountChanged);
+      });
+    }
+    accountDocs.forEach(function (doc) {
+      if (doc && typeof doc.addEventListener === "function") doc.addEventListener("ws-account-changed", onAccountChanged);
+    });
+    function onPageHide() {
+      releaseAccountListeners();
+      if (typeof window.removeEventListener === "function") window.removeEventListener("pagehide", onPageHide);
+    }
+    if (typeof window.addEventListener === "function") window.addEventListener("pagehide", onPageHide);
+
     function getScope() { return ctx.getScope ? ctx.getScope() : ctx.scope; }
     function getSelection() { return ctx.getSelection ? ctx.getSelection() : ctx.selection; }
     function getSnapshot() { return ctx.getSnapshot ? ctx.getSnapshot() : ctx.snapshot; }
@@ -671,7 +736,9 @@
 
     function harnessChoices(entries) {
       var order = ["*", "default", "claude", "codex", "agy", "werk", "pi-rpc"];
-      return [...new Set(entries.map(function (entry) { return entry.selectors.harness; }).filter(Boolean))].sort(function (a, b) {
+      return [...new Set(entries.map(function (entry) { return entry.selectors.harness; }).filter(function (h) {
+        return Boolean(h) && !harnessDisabled(h);
+      }))].sort(function (a, b) {
         return (order.indexOf(a) + order.length + 1) % (order.length + 1) - (order.indexOf(b) + order.length + 1) % (order.length + 1);
       });
     }

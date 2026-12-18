@@ -388,6 +388,258 @@ function makeAccountEnv(opts = {}) {
   return { doc, win, el, button, append, svgIcon, fetchCalls, timers, localStorage: localStorageStub };
 }
 
+function mountHarnessPolicy(opts = {}) {
+  const env = makeAccountEnv({
+    onFetch: opts.onFetch || (async url => {
+      if (url === "/api/account/status") {
+        return { ok: true, status: 200, json: async () => ({ loopback_peer: true, slots: {}, harness_auth: [], voice_keys: {} }) };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    })
+  });
+  const requestCalls = [];
+  let currentValue = opts.initialValue || "";
+  let gate = null;
+  let failNext = false;
+  let throwNext = false;
+  let snapshotFails = !!opts.snapshotFails;
+  const request = (path, body) => {
+    requestCalls.push({ path, body });
+    if (path === "/api/config/snapshot?scope=global") {
+      if (snapshotFails) { snapshotFails = false; return Promise.reject(new Error("snapshot failed")); }
+      return Promise.resolve({ entries: [
+        { key: "agent.werk_endpoints", value: "{}" },
+        { key: "agent.disabled_harnesses", value: currentValue }
+      ] });
+    }
+    if (path === "/api/config/set") {
+      if (throwNext) { throwNext = false; throw new Error("synchronous write failure"); }
+      if (failNext) { failNext = false; return Promise.reject(new Error("write failed")); }
+      const apply = () => {
+        currentValue = body.value || "";
+        return { entry: { key: body.key, value: currentValue } };
+      };
+      if (gate) { const pending = gate; gate = null; return pending.then(apply); }
+      return Promise.resolve(apply());
+    }
+    if (path === "/api/config/reset") {
+      currentValue = "";
+      return Promise.resolve({ entry: { key: body.key, value: "" } });
+    }
+    return Promise.resolve({});
+  };
+  const events = [];
+  env.doc.addEventListener("ws-account-changed", event => events.push(event));
+  const combobox = { invalidated: 0, invalidateChoices() { this.invalidated++; } };
+  env.win.WsSettingsCombobox = combobox;
+  const controller = env.win.WsSettingsAccount.create({
+    el: env.el, button: env.button, append: env.append, svgIcon: env.svgIcon,
+    request,
+    showTiers: () => {},
+    onChange: () => {},
+    endpointSpec: { label: "js.settings.key.agent.werk_endpoints.label", description: "js.settings.key.agent.werk_endpoints.description" },
+    openVoice: () => {},
+    isVoiceOpenRouterShared: () => true
+  });
+  env.doc.body.append(controller.panel);
+  return {
+    env, controller, requestCalls, events, combobox,
+    holdNextWrite() {
+      let resolve;
+      const promise = new Promise(done => { resolve = done; });
+      gate = promise;
+      return () => resolve();
+    },
+    failNextWrite() { failNext = true; },
+    throwNextWrite() { throwNext = true; },
+    currentValue: () => currentValue
+  };
+}
+
+const flushAccount = () => new Promise(resolve => setImmediate(resolve));
+
+test("Account harness toggles render all five harnesses without auth, guard the last lead, and write scalar set/reset with live events", async () => {
+  const t = mountHarnessPolicy();
+  const { env, controller, requestCalls, events, combobox } = t;
+  await flushAccount();
+  const en = readLocale("en");
+  const row = name => controller.panel.querySelector('[data-harness-toggle-row="' + name + '"]');
+  const toggle = name => row(name).querySelector('[role="switch"]');
+
+  assert.deepEqual(controller.panel.querySelectorAll("[data-harness-toggle-row]").map(r => r.dataset.harnessToggleRow), ["claude", "codex", "agy", "werk", "pi-rpc"]);
+  const harnessGroup = controller.panel.querySelector('[data-account-group="harness"]');
+  assert.equal(harnessGroup.hidden, false, "harness group stays visible without auth cards");
+  assert.ok(harnessGroup.querySelector("[data-account-harness-policy]"), "toggle-only policy rows mount inside the harness group");
+  assert.equal(row("werk").querySelector(".acc-harness-toggle-title").textContent, en["js.settings.section.werk"]);
+  assert.equal(row("pi-rpc").querySelector(".acc-harness-toggle-title").textContent, "Pi");
+  for (const name of ["claude", "codex", "agy", "werk", "pi-rpc"]) {
+    assert.equal(toggle(name).disabled, false, name + " toggle is usable once the policy loads");
+    assert.equal(toggle(name).getAttribute("aria-checked"), "true");
+    assert.equal(toggle(name).getAttribute("aria-disabled"), "false");
+    assert.equal(row(name).querySelector(".tgl").textContent, en["js.settings.on"]);
+  }
+  assert.equal(toggle("werk").getAttribute("aria-label"), "Werk");
+  assert.equal(toggle("werk").title, "Disable Werk");
+  assert.equal(toggle("pi-rpc").getAttribute("aria-label"), "Pi");
+  assert.equal(toggle("pi-rpc").title, "Disable Pi");
+  assert.equal(requestCalls[0].path, "/api/config/snapshot?scope=global");
+
+  let prevented = 0;
+  toggle("codex").dispatchEvent({ type: "keydown", key: "Enter", code: "Enter", preventDefault() { prevented++; } });
+  assert.equal(prevented, 1, "Enter on the switch prevents default activation");
+  await flushAccount();
+  assert.deepEqual(JSON.parse(JSON.stringify(requestCalls.at(-1))), {
+    path: "/api/config/set",
+    body: { scope: "global", key: "agent.disabled_harnesses", selectors: {}, value: "codex" }
+  });
+  assert.equal(row("codex").dataset.disabled, "true");
+  assert.equal(toggle("codex").getAttribute("aria-checked"), "false");
+  assert.equal(row("codex").querySelector(".tgl").textContent, en["js.settings.off"]);
+  assert.equal(toggle("codex").getAttribute("aria-label"), "Codex CLI");
+  assert.equal(toggle("codex").title, "Enable Codex CLI");
+  assert.equal(combobox.invalidated, 1);
+  assert.deepEqual(Array.from(events.at(-1).detail.disabled_harnesses), ["codex"]);
+
+  let spacePrevented = 0;
+  toggle("agy").dispatchEvent({ type: "keydown", key: " ", code: "Space", preventDefault() { spacePrevented++; } });
+  assert.equal(spacePrevented, 1, "Space on the switch prevents default activation");
+  await flushAccount();
+  assert.equal(requestCalls.at(-1).body.value, "codex,agy");
+  assert.deepEqual(Array.from(events.at(-1).detail.disabled_harnesses), ["codex", "agy"]);
+
+  toggle("pi-rpc").click();
+  await flushAccount();
+  assert.equal(requestCalls.at(-1).body.value, "codex,agy,pi-rpc");
+  toggle("werk").click();
+  await flushAccount();
+  assert.equal(requestCalls.at(-1).body.value, "codex,agy,werk,pi-rpc");
+
+  const claudeRow = row("claude");
+  const claudeToggle = toggle("claude");
+  assert.equal(claudeRow.dataset.locked, "true");
+  assert.equal(claudeToggle.disabled, true);
+  assert.equal(claudeToggle.getAttribute("aria-disabled"), "true");
+  assert.equal(claudeToggle.getAttribute("aria-checked"), "true");
+  const lockNote = claudeRow.querySelector(".acc-harness-toggle-note");
+  assert.equal(lockNote.hidden, false);
+  assert.equal(lockNote.textContent, en["js.settings.account.harness_disable_last_lead"]);
+  assert.equal(lockNote.getAttribute("role"), "status");
+  assert.ok(lockNote.classList.contains("warn"));
+  assert.equal(claudeToggle.getAttribute("aria-describedby"), lockNote.id);
+  const beforeLocked = requestCalls.length;
+  claudeToggle.dispatchEvent({ type: "keydown", key: "Enter", code: "Enter", preventDefault() {} });
+  claudeToggle.dispatchEvent({ type: "click" });
+  await flushAccount();
+  assert.equal(requestCalls.length, beforeLocked, "last enabled lead harness refuses toggle input");
+  assert.equal(toggle("pi-rpc").disabled, false, "disabled harnesses stay re-enablable while the last lead is locked");
+
+  toggle("pi-rpc").click();
+  await flushAccount();
+  assert.equal(requestCalls.at(-1).body.value, "codex,agy,werk");
+  assert.equal(claudeRow.dataset.locked, "false");
+  assert.equal(claudeToggle.disabled, false);
+  assert.equal(lockNote.hidden, true);
+  assert.deepEqual(Array.from(events.at(-1).detail.disabled_harnesses), ["codex", "agy", "werk"]);
+  toggle("agy").click();
+  await flushAccount();
+  assert.equal(requestCalls.at(-1).body.value, "codex,werk");
+  toggle("werk").click();
+  await flushAccount();
+  assert.equal(requestCalls.at(-1).body.value, "codex");
+  toggle("codex").click();
+  await flushAccount();
+  const resetCall = requestCalls.at(-1);
+  assert.equal(resetCall.path, "/api/config/reset");
+  assert.deepEqual(JSON.parse(JSON.stringify(resetCall.body)), { scope: "global", key: "agent.disabled_harnesses", selectors: {} });
+  assert.equal(Object.prototype.hasOwnProperty.call(resetCall.body, "value"), false);
+  assert.deepEqual(Array.from(events.at(-1).detail.disabled_harnesses), []);
+  for (const name of ["claude", "codex", "agy", "werk", "pi-rpc"]) {
+    assert.equal(row(name).dataset.disabled, "false");
+    assert.equal(toggle(name).getAttribute("aria-checked"), "true");
+    assert.equal(toggle(name).disabled, false);
+  }
+  assert.equal(combobox.invalidated, 8);
+  assert.equal(t.currentValue(), "");
+});
+
+test("Account harness toggles recover from load and write failures, hold pending state, and accept external policy updates", async () => {
+  const t = mountHarnessPolicy({ snapshotFails: true });
+  const { env, controller, requestCalls, events, combobox } = t;
+  await flushAccount();
+  const row = name => controller.panel.querySelector('[data-harness-toggle-row="' + name + '"]');
+  const toggle = name => row(name).querySelector('[role="switch"]');
+  const notice = controller.panel.querySelector("[data-harness-policy-error]");
+  assert.equal(notice.hidden, false);
+  assert.match(notice.textContent, /Could not load disabled harnesses/);
+  for (const name of ["claude", "codex", "agy", "werk", "pi-rpc"]) assert.equal(toggle(name).disabled, true);
+  const retry = notice.querySelectorAll("button").find(button => button.textContent.trim() === "Retry");
+  assert.ok(retry, "failed policy load offers a retry");
+  retry.click();
+  await flushAccount();
+  assert.equal(notice.hidden, true);
+  assert.equal(toggle("claude").disabled, false);
+  assert.equal(requestCalls.filter(call => call.path === "/api/config/snapshot?scope=global").length, 2);
+
+  t.failNextWrite();
+  toggle("codex").click();
+  await flushAccount();
+  assert.equal(row("codex").dataset.disabled, "false");
+  assert.equal(toggle("codex").getAttribute("aria-checked"), "true");
+  assert.equal(toggle("codex").disabled, false);
+  const failNote = row("codex").querySelector(".acc-harness-toggle-note");
+  assert.equal(failNote.hidden, false);
+  assert.equal(failNote.textContent, "Could not update disabled harnesses. Try again.");
+  assert.equal(failNote.getAttribute("role"), "alert");
+  assert.ok(failNote.classList.contains("fail"));
+  assert.equal(events.length, 0);
+  assert.equal(combobox.invalidated, 0);
+
+  t.throwNextWrite();
+  toggle("agy").click();
+  await flushAccount();
+  assert.equal(row("agy").dataset.disabled, "false");
+  assert.equal(row("agy").querySelector(".acc-harness-toggle-note").getAttribute("role"), "alert");
+  assert.equal(toggle("agy").disabled, false);
+
+  const release = t.holdNextWrite();
+  toggle("codex").click();
+  assert.equal(row("codex").dataset.pending, "true");
+  for (const name of ["claude", "codex", "agy", "werk", "pi-rpc"]) {
+    assert.equal(toggle(name).disabled, true, name + " is blocked while a write is pending");
+    assert.equal(toggle(name).getAttribute("aria-disabled"), "true");
+  }
+  const beforePending = requestCalls.length;
+  toggle("werk").dispatchEvent({ type: "click" });
+  toggle("agy").dispatchEvent({ type: "keydown", key: " ", code: "Space", preventDefault() {} });
+  await flushAccount();
+  assert.equal(requestCalls.length, beforePending, "pending write ignores other toggle input");
+  assert.equal(events.length, 0);
+  release();
+  await flushAccount();
+  assert.equal(row("codex").dataset.disabled, "true");
+  assert.equal(row("codex").dataset.pending, "false");
+  assert.equal(toggle("codex").disabled, false);
+  assert.equal(row("codex").querySelector(".acc-harness-toggle-note").hidden, true);
+  assert.deepEqual(Array.from(events.at(-1).detail.disabled_harnesses), ["codex"]);
+  assert.equal(combobox.invalidated, 1);
+
+  toggle("agy").click();
+  await flushAccount();
+  assert.equal(requestCalls.at(-1).body.value, "codex,agy");
+  assert.equal(row("agy").querySelector(".acc-harness-toggle-note").hidden, true);
+  assert.equal(events.length, 2);
+  assert.equal(combobox.invalidated, 2);
+
+  controller.applyDisabledHarnesses(["werk", "pi-rpc"]);
+  assert.equal(row("werk").dataset.disabled, "true");
+  assert.equal(row("pi-rpc").dataset.disabled, "true");
+  assert.equal(row("codex").dataset.disabled, "false");
+  assert.equal(row("agy").dataset.disabled, "false");
+  assert.equal(events.length, 2, "applying an external policy event does not echo another event");
+  assert.equal(combobox.invalidated, 2);
+  assert.equal(t.currentValue(), "codex,agy");
+});
+
 test("split account and voice modules stay well under 1,000 lines and pages.go loads them in dependency order", () => {
   const files = [
     "dashboard-settings-account-shared.js",

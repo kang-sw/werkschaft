@@ -187,9 +187,16 @@
       var pins = typeof window !== "undefined" ? window.WsTierPins : null;
       return !!(pins && typeof pins.isPinToken === "function" && pins.isPinToken(name));
     }
+    function tierDisabled(harness) {
+      if (typeof wsDisabledHarness === "function" && wsDisabledHarness(harness)) return true;
+      var list = typeof supChoices !== "undefined" && supChoices && Array.isArray(supChoices.disabled_harnesses) ? supChoices.disabled_harnesses : [];
+      var key = String(harness == null ? "" : harness).trim().toLowerCase();
+      if (key === "pi") key = "werk";
+      return !!key && list.some(function (item) { return String(item == null ? "" : item).trim().toLowerCase() === key; });
+    }
     function tiers() {
       var list = supChoices && Array.isArray(supChoices.tiers) ? supChoices.tiers : [];
-      return list.filter(function (t) { return !isPinToken(t && t.name); });
+      return list.filter(function (t) { return !isPinToken(t && t.name) && !tierDisabled(t && t.harness); });
     }
     function find(name) { return tiers().filter(function (t) { return t.name === name; })[0]; }
     function shown(t) { return [t.harness, t.provider, t.model, t.effort].filter(Boolean).join(" · "); }
@@ -280,6 +287,9 @@
       var t = T.name && find(T.name);
       return t && !why(t) ? t : null;
     };
+    if (typeof doc !== "undefined" && doc && typeof doc.addEventListener === "function") {
+      doc.addEventListener("ws-account-changed", function () { T.draw(); });
+    }
     return T;
   }
 

@@ -156,6 +156,53 @@ async function checkComposer(page) {
   assert.equal(await newRow.isVisible(), true);
   if (process.argv[2]) await page.screenshot({ path: path.join(process.argv[2], 'model-catalog-refresh.png') });
 
+  // Cross-path: disabling pi-rpc through ws-account-changed mid manual reload
+  // clears the staged target; the superseded reload response and the fresh
+  // disabled answer must not resurrect pi-rpc, and re-enabling restores it.
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('.ws-model-pop'));
+  const crossReload = await startReload();
+  await crossReload.fulfill({ json: { ok: true } });
+  const reloaded = await getCatalog();
+  await page.evaluate(() => { window.crossReloadRead = lastRead; });
+  await page.evaluate(() => {
+    document.dispatchEvent(new CustomEvent('ws-account-changed', { detail: { disabled_harnesses: ['pi-rpc'] } }));
+  });
+  const disabledReload = await getCatalog();
+  await page.evaluate(() => { window.crossDisabledRead = lastRead; });
+  assert.equal(await reload.isEnabled(), true, 'account change releases the superseded reload button');
+  assert.equal(await page.evaluate(() => wsDisabledHarness('pi-rpc')), true);
+  await disabledReload.fulfill({
+    json: {
+      harnesses: choices(bundled, discovered).harnesses.filter(h => h.harness !== 'pi-rpc'),
+      disabled_harnesses: ['pi-rpc'],
+    },
+  });
+  await page.evaluate(() => window.crossDisabledRead);
+  await pi.waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => supHarness('pi-rpc')), null);
+  await reloaded.fulfill({ json: { ...choices(bundled, discovered), disabled_harnesses: [] } });
+  await page.evaluate(() => window.crossReloadRead);
+  assert.equal(await pi.count(), 0, 'stale reload completion cannot resurrect disabled pi-rpc');
+  assert.equal(await page.evaluate(() => wsDisabledHarness('pi-rpc')), true);
+  assert.equal(await page.evaluate(() => supHarness('pi-rpc')), null);
+  assert.equal(await reload.isEnabled(), true);
+  assert.equal(await error.isVisible(), false);
+
+  await page.evaluate(() => {
+    document.dispatchEvent(new CustomEvent('ws-account-changed', { detail: { disabled_harnesses: [] } }));
+  });
+  const enabledReload = await getCatalog();
+  await page.evaluate(() => { window.crossEnabledRead = lastRead; });
+  await enabledReload.fulfill({ json: { ...choices(bundled, discovered), disabled_harnesses: [] } });
+  await page.evaluate(() => window.crossEnabledRead);
+  await pi.waitFor();
+  assert.equal(await page.evaluate(() => wsDisabledHarness('pi-rpc')), false);
+  await pi.click();
+  assert.equal(await pi.getAttribute('aria-checked'), 'true', 're-enable restores pi-rpc selection');
+  await model.click();
+  await newRow.waitFor();
+
   await newRow.click();
   await card.locator('[data-effort-stop="high"]').click();
   assert.equal(await page.evaluate(() => lead.st.backend), 'claude');

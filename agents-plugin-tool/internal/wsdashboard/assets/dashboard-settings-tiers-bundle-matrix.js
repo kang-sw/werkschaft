@@ -9,6 +9,40 @@
   const tr = (...args) => window.wsT(...args);
   const el = G.el, btn = G.btn, dispHarness = G.dispHarness;
 
+  function harnessTarget(name) {
+    if (M.harnessTarget) return M.harnessTarget(name);
+    const s = String(name || "").trim().toLowerCase();
+    return s === "pi" ? "werk" : s;
+  }
+  function disabledText(name) {
+    return tr("js.settings.tier_routing.disabled.reference", dispHarness(harnessTarget(name) || name));
+  }
+  function harnessDisabled(view, name) {
+    if (M.harnessDisabled) return Boolean(M.harnessDisabled(view, name));
+    const target = harnessTarget(name);
+    if (!target) return false;
+    const list = view && Array.isArray(view.disabled_harnesses) ? view.disabled_harnesses : [];
+    return list.some(function (item) { return harnessTarget(item) === target; });
+  }
+  function staleDisabledText(view, value) {
+    return Array.isArray(view && view.disabled_harnesses) && String(value || "").indexOf("disabled_harness") >= 0;
+  }
+  function slotDisabledHarness(view, bundle, size) {
+    const slot = size && bundle && bundle.slots ? bundle.slots[size] : bundle;
+    const h = slot && slot.harness;
+    return h && harnessDisabled(view, h) ? h : "";
+  }
+  function bundleDisabledHarness(view, bundle) {
+    if (!bundle) return "";
+    if (bundle.slots && typeof bundle.slots === "object") {
+      for (const size of M.SIZES) {
+        const slot = bundle.slots[size];
+        if (slot && slot.harness && harnessDisabled(view, slot.harness)) return slot.harness;
+      }
+    }
+    return bundle.harness && harnessDisabled(view, bundle.harness) ? bundle.harness : "";
+  }
+
   // A Global badge stored for the bundle (flat lookup by name, or per-tier
   // slot override when size is passed) paints the same span; data-h keeps
   // naming the actual harness.
@@ -17,23 +51,36 @@
       return el("span", "tag caller-pill", G.dynamicRouteText(slot));
     }
     const h = String((slot && slot.harness) || ""), label = dispHarness(h);
-    const hb = el("span", "hb sm");
+    const view = S && S.view;
+    const disabled = h && harnessDisabled(view, h);
+    const hb = el("span", "hb sm" + (disabled ? " hb-disabled" : ""));
     hb.dataset.h = h;
-    hb.title = label;
-    hb.setAttribute("aria-label", label);
+    if (disabled) {
+      hb.dataset.harnessDisabled = "1";
+      hb.dataset.tierDisabled = harnessTarget(h) || h;
+      hb.title = disabledText(h);
+      hb.setAttribute("aria-label", hb.title);
+    } else {
+      hb.title = label;
+      hb.setAttribute("aria-label", label);
+    }
     if (S && bundle && window.WsTierBadges) window.WsTierBadges.decorate(hb, S, bundle, h, size);
     return hb;
   }
 
-  function routeIssue(bundle, size) {
+  function routeIssue(bundle, size, view) {
+    const disabled = slotDisabledHarness(view, bundle, size);
+    if (disabled) return disabledText(disabled);
     const routes = bundle && bundle.routes;
     const route = size && Array.isArray(routes)
       ? routes.find(function (r) { return r && r.size === size; })
       : (bundle && bundle.route) || (Array.isArray(routes) && routes[0]) || null;
     if (!route) return "";
     if (route.error) return route.error;
-    if (route.binding_error) return route.binding_error;
-    if (route.unavailable) return route.unavailable;
+    const routeDisabled = M.routeDisabledHarness ? M.routeDisabledHarness(view, route) : "";
+    if (routeDisabled) return disabledText(routeDisabled);
+    if (route.binding_error && !staleDisabledText(view, route.binding_error)) return route.binding_error;
+    if (route.unavailable && !staleDisabledText(view, route.unavailable)) return route.unavailable;
     if (route.available === false) return tr("js.settings.combo.unavailable");
     return "";
   }
@@ -141,10 +188,12 @@
       const shadowed = project && !legacy && (!effective || effective.legacy_project);
       const isMulti = Boolean(b.slots);
       const isEditing = Boolean(host.isBundleEditing && host.isBundleEditing(b.name, Boolean(legacy)));
-      const row = el("tr", "bm-row" + (isEditing ? " bm-selected" : ""));
+      const rowDisabled = bundleDisabledHarness(view, b);
+      const row = el("tr", "bm-row" + (isEditing ? " bm-selected" : "") + (rowDisabled ? " unavail tr-disabled" : ""));
       row.tabIndex = 0;
       row.dataset.bundleRow = b.name;
       if (legacy) row.dataset.legacyProject = "1";
+      if (rowDisabled) row.dataset.tierDisabled = harnessTarget(rowDisabled) || rowDisabled;
 
       function openThis() {
         hideRefsTip(host.root);
@@ -187,6 +236,11 @@
       if (shadowed || b.shadows_global_bundle) {
         tagsWrap.append(el("span", "tag tr-warning", tr(shadowed ? "js.settings.tier_routing.matrix.shadowed" : "js.settings.tier_routing.matrix.shadow")));
       }
+      if (rowDisabled) {
+        const warn = el("span", "tag warn tr-warning tr-disabled-tag", tr("js.settings.tier_routing.disabled.tag"));
+        warn.title = disabledText(rowDisabled);
+        tagsWrap.append(warn);
+      }
       nameCell.append(nameBtn, tagsWrap);
       nameTd.append(nameCell);
       row.append(nameTd);
@@ -203,7 +257,7 @@
         );
         if (b.provider) spanBox.append(el("span", "bm-single-meta", b.provider));
         if (b.effort) spanBox.append(el("span", "tag", b.effort));
-        const issue = routeIssue(b, "");
+        const issue = routeIssue(b, "", view);
         if (issue) {
           const errBadge = el("span", "bm-route-err", issue);
           errBadge.title = issue;
@@ -222,13 +276,17 @@
           } else {
             const cell = el("div", "bm-tier-cell");
             cell.title = [dispHarness(slot.harness), slot.provider, slot.model, slot.effort].filter(Boolean).join(" · ");
+            if (harnessDisabled(view, slot.harness)) {
+              cell.classList.add("tr-disabled");
+              cell.dataset.tierDisabled = harnessTarget(slot.harness) || slot.harness;
+            }
             const line1 = el("div", "bm-tier-line1");
             line1.append(
               harnessBadge(slot, S, b.name, size),
               el("span", "bm-tier-model", slot.model || tr("js.settings.tier_routing.matrix.unset_model"))
             );
             cell.append(line1);
-            const issue = routeIssue(b, size);
+            const issue = routeIssue(b, size, view);
             if (slot.provider || slot.effort || issue) {
               const meta = el("div", "bm-tier-meta");
               if (slot.provider) meta.append(el("span", "bm-tier-provider", slot.provider));

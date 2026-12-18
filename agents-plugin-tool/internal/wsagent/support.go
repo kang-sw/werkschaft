@@ -199,6 +199,9 @@ func NewSupport(opts SupportOptions) *Support {
 	if opts.Config.CacheHome == "" && opts.Config.ConfigHome == "" && opts.Config.RepoRoot == "" && opts.Config.ProjectRoot == "" && opts.Config.Env == nil {
 		opts.Config = opts.Runner.opts.Config
 	}
+	if opts.Runner != nil && opts.Config.ConfigHome == "" {
+		opts.Config.ConfigHome = opts.Runner.opts.Config.ConfigHome
+	}
 	opts.Config.RepoRoot = ""
 	s := &Support{
 		opts:       opts,
@@ -380,7 +383,7 @@ type SupportHarness struct {
 // left out.
 // Retained name check: old support selection and response notice (TestRetiredPiSupportSelectionFallsBackWithoutRewriting).
 func (s *Support) harnesses() []SupportHarness {
-	var out []SupportHarness
+	out := []SupportHarness{}
 	seen := map[string]bool{}
 	for _, sp := range builtinSupportProfiles() {
 		h := SupportHarness{Harness: sp.backend, Profile: sp.name, Models: []ModelChoice{}, Efforts: []string{}}
@@ -388,7 +391,7 @@ func (s *Support) harnesses() []SupportHarness {
 		if err == nil {
 			h.Harness = rp.Definition.Backend
 		}
-		if h.Harness == BackendPi || seen[h.Harness] {
+		if s.harnessDisabled(h.Harness) || h.Harness == BackendPi || seen[h.Harness] {
 			continue
 		}
 		seen[h.Harness] = true
@@ -474,6 +477,9 @@ func choiceExecutableErrorFor(lister ChoiceLister, lookup func(string) (string, 
 func (s *Support) listChoices(ctx context.Context, hs []SupportHarness) (pending bool) {
 	for i := range hs {
 		h := &hs[i]
+		if s.harnessDisabled(h.Harness) {
+			continue
+		}
 		backend := s.opts.Runner.opts.Backends[h.Harness].Backend
 		if source, ok := backend.(leadProviderAdmitter); ok {
 			h.ModelProviders, h.ModelNotice = source.leadProviders()
@@ -538,20 +544,81 @@ func (s *Support) selection(hs []SupportHarness) (Selection, bool) {
 	last := s.state.Last
 	s.mu.Unlock()
 	if last != nil {
-		if h, ok := findHarness(hs, last.Harness); ok && h.Available && h.Profile != "" {
+		if h, ok := findHarness(hs, last.Harness); ok && h.Available && h.Profile != "" && !s.harnessDisabled(h.Harness) {
 			return *last, false
 		}
 	}
 	retiredPi := last != nil && last.Harness == BackendPi
 	for _, h := range hs {
-		if h.Available && h.Profile != "" {
+		if h.Available && h.Profile != "" && !s.harnessDisabled(h.Harness) {
 			return Selection{Harness: h.Harness}, retiredPi
 		}
 	}
 	return Selection{}, retiredPi
 }
 
-var errNoHarness = &requestError{status: http.StatusServiceUnavailable, msg: "no support harness is installed and registered"}
+var errNoHarness = &requestError{status: http.StatusServiceUnavailable, msg: "no enabled support harness is installed and registered"}
+
+// globalConfig keeps policy reads on the global config home even when a
+// Support was assembled without NewSupport's runner fallback.
+func (s *Support) globalConfig() wsconfig.Options {
+	cfg := s.opts.Config
+	if cfg.ConfigHome == "" && s.opts.Runner != nil {
+		cfg.ConfigHome = s.opts.Runner.opts.Config.ConfigHome
+	}
+	return cfg
+}
+
+// harnessPolicy reads the global-only disabled harness list for one check.
+func (s *Support) harnessPolicy() wsconfig.HarnessPolicy {
+	return wsconfig.LoadHarnessPolicy(s.globalConfig())
+}
+
+// harnessDisabled reports whether a stored or concrete harness is disabled.
+func (s *Support) harnessDisabled(harness string) bool {
+	concrete := concretePolicyHarness(harness)
+	if concrete == "" {
+		return false
+	}
+	return s.harnessPolicy().Disabled(concrete)
+}
+
+// checkStoredSupportHarness refuses a stored selection or conversation target
+// under the stored legacy Pi redirect.
+func (s *Support) checkStoredSupportHarness(harness string) error {
+	concrete := concretePolicyHarness(harness)
+	if concrete == "" {
+		return nil
+	}
+	return s.harnessPolicy().Check(concrete)
+}
+
+// checkExplicitSupportHarness refuses a fresh explicit selection under the
+// direct Pi alias (pi -> pi-rpc).
+func (s *Support) checkExplicitSupportHarness(harness string) error {
+	concrete := explicitPolicyHarness(harness)
+	if concrete == "" {
+		return nil
+	}
+	return s.harnessPolicy().Check(concrete)
+}
+
+// openHarness resolves a support-profile open target before touching a
+// conversation: disabled targets refuse as policy conflicts, and unavailable
+// or non-support targets report no enabled support harness.
+func (s *Support) openHarness(sel Selection, hs []SupportHarness) (SupportHarness, error) {
+	if err := s.checkExplicitSupportHarness(sel.Harness); err != nil {
+		return SupportHarness{}, err
+	}
+	if err := s.checkStoredSupportHarness(sel.Harness); err != nil {
+		return SupportHarness{}, err
+	}
+	h, ok := findHarness(hs, sel.Harness)
+	if !ok || !h.Available || h.Profile == "" || s.harnessDisabled(h.Harness) {
+		return SupportHarness{}, errNoHarness
+	}
+	return h, nil
+}
 
 // current returns the store's open conversation, if any: the mapped one,
 // still open, at root.
@@ -572,9 +639,9 @@ func (s *Support) current(store, root string) (State, bool) {
 // open creates a conversation at root with sel, maps it to store, and
 // saves. The store's lock is held.
 func (s *Support) open(store, root string, sel Selection, hs []SupportHarness) (State, error) {
-	h, ok := findHarness(hs, sel.Harness)
-	if !ok || !h.Available {
-		return State{}, errNoHarness
+	h, err := s.openHarness(sel, hs)
+	if err != nil {
+		return State{}, err
 	}
 	st, err := s.opts.Runner.Create(h.Profile, root)
 	if err != nil {
@@ -620,6 +687,10 @@ type SelectAnswer struct {
 // ChoicesAnswer is the choices route's answer.
 type ChoicesAnswer struct {
 	Harnesses []SupportHarness `json:"harnesses"`
+	// DisabledHarnesses names the built-in harnesses disabled by the global
+	// policy now; always present (empty slice when none) so browser choice
+	// caches invalidate on toggle.
+	DisabledHarnesses []string `json:"disabled_harnesses"`
 	// Last is the selection a new conversation starts with.
 	Last Selection `json:"last"`
 	// Tiers are the agent.tier_routing named bundles the new-session dialog
@@ -675,6 +746,9 @@ func (s *Support) namedTiers() ([]SupportTier, string) {
 			continue
 		}
 		tier.Trace, tier.Harness, tier.Bundle = res.Trace(), TierRuntimeHarness(res.Harness), res.Bundle
+		if s.harnessDisabled(tier.Harness) {
+			continue
+		}
 		if res.Bundle != "" && graph.Routing().Bundles[res.Bundle].Slots != nil {
 			tier.TierBundleTier = res.Size
 		}
@@ -710,7 +784,7 @@ func (s *Support) Choices(ctx context.Context) ChoicesAnswer {
 	}
 	var names []string
 	for name, reg := range s.opts.Runner.opts.Backends {
-		if !seen[name] && reg.LeadProfile != "" {
+		if !seen[name] && reg.LeadProfile != "" && !s.harnessDisabled(name) {
 			names = append(names, name)
 		}
 	}
@@ -734,7 +808,7 @@ func (s *Support) Choices(ctx context.Context) ChoicesAnswer {
 	pickers, pending := s.pickers(seen)
 	tiers, tiersErr := s.namedTiers()
 	last, _ := s.selection(hs)
-	return ChoicesAnswer{Harnesses: hs, Last: last, Tiers: tiers, TiersError: tiersErr, Pickers: pickers, PickersPending: pending || leadPending}
+	return ChoicesAnswer{Harnesses: hs, DisabledHarnesses: DisabledHarnessNames(s.globalConfig()), Last: last, Tiers: tiers, TiersError: tiersErr, Pickers: pickers, PickersPending: pending || leadPending}
 }
 
 // pickers lists the registered worker-only backends that list their choices
@@ -751,7 +825,7 @@ func (s *Support) Choices(ctx context.Context) ChoicesAnswer {
 func (s *Support) pickers(skip map[string]bool) (out []SupportHarness, pending bool) {
 	var names []string
 	for name, reg := range s.opts.Runner.opts.Backends {
-		if _, ok := reg.Backend.(ChoiceLister); ok && reg.WorkerCapable && reg.LeadProfile == "" && !skip[name] {
+		if _, ok := reg.Backend.(ChoiceLister); ok && reg.WorkerCapable && reg.LeadProfile == "" && !skip[name] && !s.harnessDisabled(name) {
 			names = append(names, name)
 		}
 	}
@@ -889,6 +963,12 @@ func (s *Support) New(store string) (State, error) {
 	}
 	hs := s.harnesses()
 	defer s.lockStore(store)()
+	sel, _ := s.selection(hs)
+	// Refuse before closing a mapped conversation, so a disabled or unavailable
+	// target preserves the existing conversation and mapping.
+	if _, err := s.openHarness(sel, hs); err != nil {
+		return State{}, err
+	}
 	if st, ok := s.current(store, root); ok {
 		if _, err := s.opts.Runner.CloseConversation(st.ID); err != nil {
 			return State{}, err
@@ -897,7 +977,6 @@ func (s *Support) New(store string) (State, error) {
 			return State{}, err
 		}
 	}
-	sel, _ := s.selection(hs)
 	return s.open(store, root, sel, hs)
 }
 
@@ -976,11 +1055,19 @@ func (s *Support) Select(store string, req selectRequest) (SelectAnswer, error) 
 	if req.Effort != nil && *req.Effort != "" && !effortPattern.MatchString(*req.Effort) {
 		return SelectAnswer{}, badRequest("effort %q must be a lowercase word", *req.Effort)
 	}
+	if req.Harness != nil {
+		if err := s.checkExplicitSupportHarness(*req.Harness); err != nil {
+			return SelectAnswer{}, err
+		}
+	}
 	hs := s.harnesses()
 	defer s.lockStore(store)()
 	// The base is the open conversation's own settings, else the last
 	// selection: "same harness" is the conversation's.
 	st, open := s.current(store, root)
+	s.mu.Lock()
+	savedLast := s.state.Last
+	s.mu.Unlock()
 	cur, _ := s.selection(hs)
 	if open {
 		cur = Selection{Harness: st.Backend, Model: st.Model, Effort: st.Effort}
@@ -1004,6 +1091,12 @@ func (s *Support) Select(store string, req selectRequest) (SelectAnswer, error) 
 	if req.Effort != nil {
 		next.Effort = *req.Effort
 	}
+	if req.Harness == nil && !open && next.Harness == "" {
+		return SelectAnswer{}, errNoHarness
+	}
+	if err := s.checkStoredSupportHarness(next.Harness); err != nil {
+		return SelectAnswer{}, err
+	}
 	ans := SelectAnswer{Selection: next}
 	switch {
 	case !open:
@@ -1025,8 +1118,12 @@ func (s *Support) Select(store string, req selectRequest) (SelectAnswer, error) 
 	default:
 		ans.Conversation = &st
 	}
-	if err := s.setLastSelection(next); err != nil {
-		return SelectAnswer{}, err
+	preserveSaved := !open && req.Harness == nil && savedLast != nil &&
+		savedLast.Harness != next.Harness && s.harnessDisabled(savedLast.Harness)
+	if !preserveSaved {
+		if err := s.setLastSelection(next); err != nil {
+			return SelectAnswer{}, err
+		}
 	}
 	return ans, nil
 }

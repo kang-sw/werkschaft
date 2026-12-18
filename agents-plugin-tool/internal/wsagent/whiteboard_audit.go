@@ -29,6 +29,9 @@ func (r *Runner) RunWhiteboardAudit(ctx context.Context, pool SupervisorPool, ro
 		return "", err
 	}
 	target := TierRuntimeHarness(routed.Harness)
+	if err := disabledHarnessError(cfg, target); err != nil {
+		return "", err
+	}
 	if target == "" || !pool.SupportsHarness(target) {
 		return "", fmt.Errorf("whiteboard audit resolves to %q, which the ephemeral pool cannot run", target)
 	}
@@ -56,12 +59,19 @@ func (r *Runner) RunWhiteboardAudit(ctx context.Context, pool SupervisorPool, ro
 func (r *Runner) DeliverWhiteboardAudit(replyID, text string) error {
 	if c := r.convKnown(replyID); c != nil {
 		delivered := false
+		var deliveryErr error
 		c.do(func() {
 			if !c.closed && r.migrationAdmissionError(replyID) == nil {
+				if deliveryErr = r.checkStoredHarness(c.rec.Backend); deliveryErr != nil {
+					return
+				}
 				c.takeSteer(text, 0)
 				delivered = true
 			}
 		})
+		if deliveryErr != nil {
+			return deliveryErr
+		}
 		if delivered {
 			return nil
 		}

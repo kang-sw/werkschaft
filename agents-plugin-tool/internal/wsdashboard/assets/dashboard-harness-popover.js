@@ -23,18 +23,27 @@
         if (!st.lead || st.is_child || !harnessSwitchCurrentSupported(cur)) return [];
         var keys = harnessSwitchChoices(cur).map(function (h) { return h.harness; });
         return ((supChoices && supChoices.harnesses) || []).filter(function (h) {
-          return h.harness === cur || keys.indexOf(h.harness) >= 0;
+          return (h.harness === cur || keys.indexOf(h.harness) >= 0) && !harnessSwitchDisabled(h.harness);
         }).map(function (h) { return { harness: h.harness, available: h.available !== false, tooltip: "" }; });
       },
-      models: function (harness, provider) { var h = supHarness(harness); return h && h.available !== false ? leadModelEntries(harness, provider, false) : []; },
+      models: function (harness, provider) {
+        if (harnessSwitchDisabled(harness)) return [];
+        var h = supHarness(harness); return h && h.available !== false ? leadModelEntries(harness, provider, false) : [];
+      },
       efforts: function (harness, model, provider) {
+        if (harnessSwitchDisabled(harness)) return [];
         var h = supHarness(harness), entries = leadModelEntries(harness, provider, false);
         var m = entries.filter(function (en) { return en.id === model; })[0];
         if (!h || h.available === false || !h.efforts || !h.efforts.length || (m && m.thinking === false)) return [];
         return m && Array.isArray(m.efforts) ? m.efforts.map(String) : leadEfforts(harness, model, provider);
       },
       pickTarget: function () { return "stage"; },
-      apply: function (body) { var g = gates(); if (!g.inFlight && g.canControl && !g.isChild) o.apply(body); },
+      apply: function (body) {
+        var g = gates(), cur = String(state().backend || "");
+        if (g.inFlight || !g.canControl || g.isChild) return;
+        if (body && body.harness ? harnessSwitchDisabled(body.harness) : harnessSwitchDisabled(cur)) return;
+        o.apply(body);
+      },
       commit: function (target, model, effort, done, extra) {
         var g = gates(), st = state(), id = o.getId();
         if (!g.canControl || g.isChild || g.inFlight || g.turnBusy || !st.lead ||
@@ -91,7 +100,7 @@
     p.el.hidden = true;
     p.card.dispose();
     p.el.textContent = "";
-    p.card = p.trigger = p.onClose = null;
+    p.card = p.trigger = p.onClose = p.adapter = null;
     trigger.setAttribute("aria-expanded", "false");
     if (onClose) onClose();
     if (focus && trigger.isConnected) trigger.focus({ preventScroll: true });
@@ -132,10 +141,27 @@
       document.addEventListener("focusin", function (e) {
         if (outside(e.target)) harnessPopoverClose(false);
       });
+      document.addEventListener("ws-account-changed", function (e) {
+        if (p.el.hidden) return;
+        var detail = e && e.detail;
+        if (!detail || !Array.isArray(detail.disabled_harnesses)) return;
+        if (supChoices) { harnessPopoverDraw(); return; }
+        // The account listener clears cached choices before the replacement
+        // GET. Redraw now only when the current or staged harness was disabled
+        // so an unrelated event cannot close the picker and drop its state.
+        var sel = p.adapter && p.adapter.selection ? p.adapter.selection() : {};
+        var cur = String(sel && sel.harness || "");
+        var checked = p.el.querySelector('[data-hs-target][aria-checked="true"]');
+        var target = checked ? String(checked.getAttribute("data-hs-target") || "") : "";
+        var staged = target && target !== cur ? target : "";
+        if ((staged && harnessSwitchDisabled(staged)) ||
+            (!staged && cur && harnessSwitchDisabled(cur))) harnessPopoverDraw();
+      });
       window.addEventListener("resize", harnessPopoverPlace);
     }
     p.trigger = trigger;
     p.onClose = onClose;
+    p.adapter = adapter;
     p.card = lmenuHero(adapter);
     p.el.appendChild(p.card.el);
     p.el.hidden = false;

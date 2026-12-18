@@ -182,6 +182,9 @@ func transferExcludedKey(key string) bool {
 		return true
 	case "agent.git_search_roots":
 		return true
+	case "agent.disabled_harnesses":
+		// Which harnesses this machine has and disables stays local.
+		return true
 	case "worktree_pool":
 		return true
 	case "dashboard.port":

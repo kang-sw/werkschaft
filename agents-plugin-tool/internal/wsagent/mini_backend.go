@@ -95,6 +95,12 @@ func (r *Runner) miniTarget(rec Record, spec HarnessSwitchSpec) (*harnessTarget,
 	if IsRetiredDirectTierHarness(backend) {
 		return nil, errPiRetired
 	}
+	if backend == "" {
+		return nil, ErrHarnessUnsupported
+	}
+	if err := r.checkExplicitHarness(backend); err != nil {
+		return nil, err
+	}
 	if why := r.companionHarnessGap(backend); why != "" {
 		return nil, &MiniUnavailableError{Code: "mini_harness_unavailable", Harness: backend, Message: why}
 	}

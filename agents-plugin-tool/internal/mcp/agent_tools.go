@@ -47,6 +47,32 @@ type AgentRunner interface {
 	Deliver(id string, d wsagent.Delivery) (wsagent.State, error)
 }
 
+// spawnTierPolicyError refuses an explicit tier that names a disabled harness
+// before dynamic routing or a host runner call. Bare sizes fall through to the
+// runner when project routing re-points them; routed and role tiers remain the
+// runner's authority.
+func spawnTierPolicyError(opts wsconfig.Options, callerHarness, tier string) error {
+	policy := wsconfig.LoadHarnessPolicy(opts)
+	raw := strings.ToLower(strings.TrimSpace(wsconfig.DirectTierToken(strings.TrimSpace(tier))))
+	if raw == "" {
+		return nil
+	}
+	if harness, size, dotted := strings.Cut(raw, "."); dotted && wsconfig.NormalizedTier(size) != "" {
+		return policy.Check(wsagent.TierRuntimeHarness(harness))
+	}
+	if wsconfig.NormalizedTier(raw) != "" {
+		if bareRouted(raw, opts) {
+			return nil
+		}
+		concrete := wsagent.TierRuntimeHarness(strings.ToLower(strings.TrimSpace(callerHarness)))
+		if concrete == "" {
+			return nil
+		}
+		return policy.Check(concrete)
+	}
+	return nil
+}
+
 func isAgentTool(name string) bool {
 	switch name {
 	case "agent.grant", "agent.revoke", "agent.spawn", spawnPlaybookTool, spawnBatchTool, collectionReleaseTool, "agent.interrupt", "agent.list", "agent.tiers":
@@ -109,6 +135,9 @@ func (s *Server) handleAgentTool(ctx context.Context, id json.RawMessage, tool s
 		req, err := agentSpawnRequest(args, false)
 		if err != nil {
 			return toolTextResponse(id, "", err)
+		}
+		if err := spawnTierPolicyError(caller.Config, caller.Harness, req.Tier); err != nil {
+			return agentFailure(id, tool, err)
 		}
 		req.Tier = s.maybeRouteDynamicTier(ctx, key, replyID, caller.Harness, caller.Config, req, func() (wsagent.AgentTiers, error) {
 			return runner.AgentTiers(caller)

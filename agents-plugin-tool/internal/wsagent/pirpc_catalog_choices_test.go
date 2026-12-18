@@ -940,7 +940,7 @@ func TestPiRPCChoicesCanceledRecordDoesNotPublishAfterClear(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	ClearPiRPCChoices(home)
-	recordPiRPCChoicesContext(ctx, home, []ModelChoice{{ID: "openrouter/test/model"}}, []string{"low"})
+	recordPiRPCChoicesContext(ctx, binaryGeneration.Load(), home, []ModelChoice{{ID: "openrouter/test/model"}}, []string{"low"})
 	if _, _, ok := cachedPiRPCChoices(home); ok {
 		t.Fatal("canceled record published after clear")
 	}
@@ -995,5 +995,197 @@ func TestPiRPCChoicesCatalogCanceledColdListingDoesNotRecordAfterInvalidation(t 
 	}
 	if _, _, ok := cachedPiRPCChoices(home); ok {
 		t.Fatal("canceled cold listing recorded stale bundled choices after forced invalidation")
+	}
+}
+
+// TestSupportRefreshPiDisabledMidFlightHidesAndRestores proves a harness
+// disabled while its listing is in flight is hidden, does not publish cached or
+// raw bundled choices, is skipped by dirty retries and disabled refreshes
+// (including catalog invalidation), and restores merged choices with one new
+// probe after re-enable.
+func TestSupportRefreshPiDisabledMidFlightHidesAndRestores(t *testing.T) {
+	b, f, home, logPath := newPiStandinCatalogBackend(t)
+	probeGate := startStandinProbeGate(t)
+	t.Setenv(pirpcStandinProbeGateEnv, probeGate.addr())
+	now := time.Now()
+	s := newPiCatalogRefreshSupport(t, b, &now, nil)
+	cfg := s.opts.Runner.opts.Config
+
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- postSupportChoicesRefresh(s, BackendPiRPC) }()
+	t.Cleanup(func() { probeGate.releaseOnce() })
+	wstestutil.WaitSignal(t, "pi probe entered", probeGate.entered)
+
+	// Coalesce an unforced account-change refresh while the forced listing is
+	// in flight so the disabled retry path runs after the policy change.
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := s.refreshChoices(canceledCtx, BackendPiRPC, false); !errors.Is(err, context.Canceled) {
+		t.Fatalf("coalesced canceled refresh = %v, want context.Canceled", err)
+	}
+
+	setDisabledHarnessPolicy(t, cfg, BackendPiRPC)
+	t.Cleanup(func() { clearDisabledHarnessPolicy(t, cfg) })
+	probeGate.releaseOnce()
+
+	w, ok := wstestutil.WaitSignalOr(t, "mid-flight disabled refresh completion", nil, done)
+	if !ok || w.Code != http.StatusOK {
+		t.Fatalf("mid-flight disabled refresh = %+v", w)
+	}
+	if models, efforts, ok := cachedPiRPCChoices(home); ok {
+		t.Fatalf("disabled mid-flight probe published raw bundled choices: models=%v efforts=%v", choiceIDs(models), efforts)
+	}
+	s.choicesMu.Lock()
+	_, cached := s.cache[BackendPiRPC]
+	s.choicesMu.Unlock()
+	if cached {
+		t.Fatal("disabled mid-flight probe published Support cache entry")
+	}
+	hidden := s.Choices(context.Background())
+	if _, ok := findHarness(hidden.Harnesses, BackendPiRPC); ok {
+		t.Fatalf("disabled Pi stayed visible: %+v", hidden.Harnesses)
+	}
+	if !slices.Equal(hidden.DisabledHarnesses, []string{BackendPiRPC}) {
+		t.Fatalf("disabled_harnesses = %v, want [%s]", hidden.DisabledHarnesses, BackendPiRPC)
+	}
+	if got := readPirpcLog(t, logPath); pirpcLogCount(got, "boot", "") != 1 || pirpcLogCount(got, "in", "get_available_models") != 1 {
+		t.Fatalf("disabled dirty retry re-probed Pi: %+v", got)
+	}
+
+	// Disabled explicit and all-harness refreshes must not re-probe Pi or
+	// invalidate its catalog (observable when re-enabled below).
+	for _, harness := range []string{BackendPiRPC, ""} {
+		if w := postSupportChoicesRefresh(s, harness); w.Code != http.StatusOK {
+			t.Fatalf("refresh disabled harness %q = %d %s", harness, w.Code, w.Body)
+		}
+	}
+	if models, efforts, ok := cachedPiRPCChoices(home); ok {
+		t.Fatalf("disabled refresh published raw bundled choices: models=%v efforts=%v", choiceIDs(models), efforts)
+	}
+	if got := readPirpcLog(t, logPath); pirpcLogCount(got, "boot", "") != 1 || pirpcLogCount(got, "in", "get_available_models") != 1 {
+		t.Fatalf("disabled refresh re-probed Pi: %+v", got)
+	}
+
+	t.Setenv(pirpcStandinProbeGateEnv, "")
+	clearDisabledHarnessPolicy(t, cfg)
+	restored := s.Choices(context.Background())
+	pi := harnessByName(t, restored, BackendPiRPC)
+	wantModels := []string{
+		"openrouter/anthropic/claude-3.7-sonnet",
+		"openai/gpt-5",
+		"openrouter/deepseek/deepseek-v4.1-flash-1214",
+		"openrouter/test/bundled",
+		"openrouter/test/second",
+	}
+	wantEfforts := []string{"off", "low", "medium", "high", "xhigh"}
+	if pi.Error != "" || !slices.Equal(choiceIDs(pi.Models), wantModels) || !slices.Equal(pi.Efforts, wantEfforts) {
+		t.Fatalf("restored Pi choices = %+v, want models=%v efforts=%v", pi, wantModels, wantEfforts)
+	}
+	if restored.DisabledHarnesses == nil || len(restored.DisabledHarnesses) != 0 {
+		t.Fatalf("restored disabled_harnesses = %#v, want empty non-nil", restored.DisabledHarnesses)
+	}
+	bundled, cachedEfforts, ok := cachedPiRPCChoices(home)
+	if !ok || !slices.Equal(choiceIDs(bundled), wantModels[:2]) || !slices.Equal(cachedEfforts, wantEfforts) {
+		t.Fatalf("restored raw bundled inventory = %v %v ok=%v", choiceIDs(bundled), cachedEfforts, ok)
+	}
+	if _, ok := bundledPiRPCModel(home, "openrouter/test/second"); ok {
+		t.Fatal("merged catalog model contaminated trusted bundled inventory")
+	}
+	if got := f.calls.Load(); got != 1 {
+		t.Fatalf("catalog calls = %d, want 1 (disabled retry must not invalidate the catalog)", got)
+	}
+	warm := harnessByName(t, s.Choices(context.Background()), BackendPiRPC)
+	if !slices.Equal(choiceIDs(warm.Models), wantModels) {
+		t.Fatalf("warm restored Pi choices = %v, want %v", choiceIDs(warm.Models), wantModels)
+	}
+	if got := readPirpcLog(t, logPath); pirpcLogCount(got, "boot", "") != 2 || pirpcLogCount(got, "in", "get_available_models") != 2 {
+		t.Fatalf("restored Pi probes = boot:%d models:%d, want one new probe", pirpcLogCount(got, "boot", ""), pirpcLogCount(got, "in", "get_available_models"))
+	}
+	if got := f.calls.Load(); got != 1 {
+		t.Fatalf("warm restored choices refetched catalog: calls=%d", got)
+	}
+}
+
+// TestSupportRefreshPiDisabledPreservesWerkSharedCatalog checks that a
+// disabled Pi harness is skipped without suppressing the shared public catalog
+// refresh for an enabled Werk registration.
+func TestSupportRefreshPiDisabledPreservesWerkSharedCatalog(t *testing.T) {
+	b, _, home, logPath := newPiStandinCatalogBackend(t)
+	var calls atomic.Int32
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return catalogHTTPResponse(piCatalogJSON), nil
+	})}
+	isolateSharedOpenRouterCatalogForTest(t, "http://catalog.invalid/models", client, time.Now)
+	b.catalog = &sharedOpenRouterCatalog
+	_, werkReg := WerkBackend{}.registration()
+	now := time.Now()
+	s := newPiCatalogRefreshSupport(t, b, &now, map[string]BackendRegistration{BackendWerk: werkReg})
+	cfg := s.opts.Runner.opts.Config
+	setDisabledHarnessPolicy(t, cfg, BackendPiRPC)
+	t.Cleanup(func() { clearDisabledHarnessPolicy(t, cfg) })
+
+	w := postSupportChoicesRefresh(s, "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("all-harness refresh with disabled Pi = %d %s", w.Code, w.Body)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("shared catalog calls = %d, want 1 for enabled Werk", got)
+	}
+	wstestutil.Wait(t, "werk refresh cached shared catalog", func() (bool, string) {
+		s.choicesMu.Lock()
+		c, ok := s.cache[BackendWerk]
+		s.choicesMu.Unlock()
+		return ok && c.err == "" && len(c.models) > 0, fmt.Sprintf("werk cached=%v err=%q models=%d", ok, c.err, len(c.models))
+	})
+	if _, statErr := os.Stat(logPath); !os.IsNotExist(statErr) {
+		t.Fatal("disabled Pi was probed during all-harness refresh")
+	}
+	if models, efforts, ok := cachedPiRPCChoices(home); ok {
+		t.Fatalf("disabled Pi published raw choices: %v %v", choiceIDs(models), efforts)
+	}
+	hidden := s.Choices(context.Background())
+	if _, ok := findHarness(hidden.Harnesses, BackendPiRPC); ok || !slices.Equal(hidden.DisabledHarnesses, []string{BackendPiRPC}) {
+		t.Fatalf("disabled Pi remained visible: %+v", hidden)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("shared catalog calls after choices = %d, want 1", got)
+	}
+}
+
+// TestPiRPCChoicesCatalogPolicyInvalidationDoesNotPublishDelayedInventory
+// disables pi-rpc through the real scalar config write while a Support listing
+// probe is blocked. The policy hook clears Pi choices and bumps binaryGeneration
+// without canceling the listing; releasing the probe must not republish the raw
+// bundled inventory after that clear.
+func TestPiRPCChoicesCatalogPolicyInvalidationDoesNotPublishDelayedInventory(t *testing.T) {
+	b, _, home, _ := newPiStandinCatalogBackend(t)
+	probeGate := startStandinProbeGate(t)
+	t.Setenv(pirpcStandinProbeGateEnv, probeGate.addr())
+	now := time.Now()
+	s := newPiCatalogRefreshSupport(t, b, &now, nil)
+	cfg := s.opts.Runner.opts.Config
+	t.Cleanup(func() { probeGate.releaseOnce() })
+	resultCh := make(chan ChoicesAnswer, 1)
+	go func() { resultCh <- s.Choices(context.Background()) }()
+	wstestutil.WaitSignal(t, "pi probe entered", probeGate.entered)
+	before := binaryGeneration.Load()
+	setDisabledHarnessPolicy(t, cfg, BackendPiRPC)
+	t.Cleanup(func() { clearDisabledHarnessPolicy(t, cfg) })
+	if binaryGeneration.Load() == before {
+		t.Fatal("scalar write did not run the policy cache invalidation hook")
+	}
+	probeGate.releaseOnce()
+	if _, ok := wstestutil.WaitSignalOr(t, "mid-flight listing completion", nil, resultCh); !ok {
+		t.Fatal("mid-flight listing did not return")
+	}
+	if models, efforts, ok := cachedPiRPCChoices(home); ok {
+		t.Fatalf("delayed probe republished raw bundled choices after policy invalidation: models=%v efforts=%v", choiceIDs(models), efforts)
+	}
+	s.choicesMu.Lock()
+	_, cached := s.cache[BackendPiRPC]
+	s.choicesMu.Unlock()
+	if cached {
+		t.Fatal("policy-invalidated listing published Support cache entry")
 	}
 }

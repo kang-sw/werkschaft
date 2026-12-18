@@ -62,6 +62,10 @@ func (r *TierBindingResolver) tierBindings(harness, size string) (map[string]wsc
 	if _, explicit := tiers[size]; explicit {
 		return tiers, nil
 	}
+	// A disabled werk must not inherit stored legacy Pi slots.
+	if r.HarnessDisabled(harness) {
+		return tiers, nil
+	}
 	legacy, err := wsconfig.HarnessTiers(r.config, BackendPi)
 	if err != nil {
 		return nil, err

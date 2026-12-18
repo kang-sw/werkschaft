@@ -429,12 +429,12 @@ function makeEnv(opts = {}) {
   const sessAndGone =
     extractSlice(leadPermSrc, '  var LEAD_MODES =', '  // lead is the viewed hosted session') +
     extractSlice(leadPermSrc, '  function leadErr(', '  // Preserve the overview') +
-    leadPermSrc.slice(leadPermSrc.indexOf('  function leadChoices(')) +
+    leadPermSrc.slice(leadPermSrc.indexOf('  function wsChoiceFresh(')) +
     heroSrc + popoverSrc +
     leadMenuSrc.slice(leadMenuSrc.indexOf('  var leadActions = new Set();')) +
     extractSlice(leadsSrc, '  // leadGone reports', '  // leadFetch reads the viewed session') +
     extractSlice(leadsSrc, '  var quotaState = { busy: false, sig: "" };', '  // leadKey is the conversation') +
-    (opts.composer ? extractSlice(leadsSrc, '  // The footer trigger stays outside swapped regions.', '  if (composerTrigger) composerTrigger.addEventListener') : '');
+    (opts.composer ? extractSlice(leadsSrc, '  // The footer trigger stays outside swapped regions.', '  if (typeof onSessionReset === "function") onSessionReset(function () {') : '');
 
   vm.runInContext(sessAndGone + '\n' + switchSrc, ctx);
   // The popover places itself with layout reads the fake DOM lacks.

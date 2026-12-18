@@ -117,11 +117,14 @@ func (c *conv) prepareHarnessTarget(ctx context.Context, spec HarnessSwitchSpec,
 	}
 
 	targetBackend := strings.TrimSpace(spec.Backend)
-	if targetBackend == rec.Backend {
-		return nil, ErrHarnessUnchanged
-	}
 	if targetBackend == "" {
 		return nil, ErrHarnessUnsupported
+	}
+	if err := c.r.checkExplicitHarness(targetBackend); err != nil {
+		return nil, err
+	}
+	if targetBackend == rec.Backend {
+		return nil, ErrHarnessUnchanged
 	}
 	if c.r.durableProcess(rec.Backend) || c.r.durableProcess(targetBackend) {
 		if c.r.meta == nil {
@@ -216,6 +219,9 @@ func (c *conv) prepareHarnessTarget(ctx context.Context, spec HarnessSwitchSpec,
 }
 
 func (c *conv) switchHarnessTarget(target *harnessTarget) error {
+	if err := c.r.checkExplicitHarness(target.backend); err != nil {
+		return err
+	}
 	queuedCompact := c.compactPending
 	var queuedDraft *wscompact.LeadDraft
 	if queuedCompact != nil && queuedCompact.lead != nil {

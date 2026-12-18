@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsstate"
@@ -312,6 +313,10 @@ func (d *Daemon) handleInboxWrite(w http.ResponseWriter, r *http.Request, replyI
 		}
 		if page && (s.Hosted || s.Agent) {
 			if err := host.PageInput(replyID, write); err != nil {
+				if errors.Is(err, wsconfig.ErrDisabledHarness) {
+					http.Error(w, err.Error(), http.StatusConflict)
+					return
+				}
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}

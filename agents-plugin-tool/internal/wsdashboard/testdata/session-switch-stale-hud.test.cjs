@@ -546,6 +546,7 @@ test('companion hooks reset #apbox, #qcbox, handedEl, composerPop, Workpanel, an
     scopeSrc + '\n' + resetStub +
     fs.readFileSync(path.join(__dirname, '../assets/dashboard-lead-hero.js'), 'utf8') + '\n' +
     fs.readFileSync(path.join(__dirname, '../assets/dashboard-harness-popover.js'), 'utf8') + '\n' +
+    fs.readFileSync(path.join(__dirname, '../assets/dashboard-harness-switch.js'), 'utf8') + '\n' +
     leadsSrc + '\n' +
     wpSrc + '\n' +
     gitSrc + '\n' +

@@ -195,6 +195,10 @@
   // read has started. A manual reload reserves its generation before POST
   // and waits for a complete GET. Partial lists can erase staged efforts.
   // The rail observes fresh responses only, never the initially held list.
+  function wsChoiceFresh(accountGen, policyGen) {
+    return accountGen === (typeof supChoicesGen === "number" ? supChoicesGen : 0) &&
+      (policyGen === undefined || typeof wsHarnessPolicyGen !== "function" || policyGen === wsHarnessPolicyGen());
+  }
   function leadChoices(done, refresh, active, observe, reload) {
     var held = !reload && !!supChoices && !supChoices.error && !supChoices.wsStale;
     // The daemon bounds one catalog listing at 15 seconds. Leave time for
@@ -205,11 +209,19 @@
     var request = reload || beginLeadChoices();
     function loadChoices() {
       if (!request.current() || (active && !active())) return;
-      var epoch = permEpoch;
+      var epoch = permEpoch, accountGen = typeof supChoicesGen === "number" ? supChoicesGen : 0;
+      var policyGen = typeof wsHarnessPolicyGen === "function" ? wsHarnessPolicyGen() : undefined;
       tkFetch("/support/choices", undefined, function (status, v) {
         if (!request.current() || (reload && active && !active())) return;
+        // Another picker can adopt a newer policy without an account event.
+        // Discard the stale reply but release this card's reload button.
+        if (!wsChoiceFresh(accountGen, policyGen)) {
+          if (reload) done(false);
+          return;
+        }
         var ok = status === 200 && v && Array.isArray(v.harnesses) && !v.error;
         var pending = ok && v.pickers_pending;
+        if (ok) wsAdoptChoicesDisabled(v, policyGen);
         if (ok && !(reload && pending)) { v.wsEpoch = epoch; supChoices = v; }
         else if (!ok && supChoices) supChoices.wsEpoch = -1;
         if (observe && epoch === permEpoch && (!active || active())) {
@@ -229,6 +241,50 @@
     loadChoices();
   }
 
+  // Shared disabled-harness policy across pickers, badges, and warnings. The
+  // global Account toggle emits ws-account-changed detail.disabled_harnesses;
+  // /support/choices also carries the authoritative disabled_harnesses list.
+  // A stale choices callback must not re-enable a harness after a newer event.
+  var wsDisabledHarnesses = [];
+  var wsDisabledPolicyGen = 0;
+  function wsNormalizeDisabledHarnesses(names) {
+    var raw = Array.isArray(names) ? names : String(names == null ? "" : names).split(",");
+    var out = [];
+    raw.forEach(function (item) {
+      var name = String(item == null ? "" : item).trim().toLowerCase();
+      if (name && out.indexOf(name) < 0) out.push(name);
+    });
+    return out;
+  }
+  function wsApplyDisabledPolicy(names) {
+    var next = wsNormalizeDisabledHarnesses(names);
+    var changed = next.join(",") !== wsDisabledHarnesses.join(",");
+    wsDisabledHarnesses = next;
+    if (changed) {
+      wsDisabledPolicyGen++;
+      if (typeof wsApplyDisabledHarnessBadges === "function") wsApplyDisabledHarnessBadges();
+    }
+    return changed;
+  }
+  function wsSetDisabledHarnesses(names) {
+    wsApplyDisabledPolicy(names);
+    return wsDisabledHarnesses.slice();
+  }
+  function wsAdoptChoicesDisabled(choices, expectedGen) {
+    if (expectedGen !== undefined && expectedGen !== wsDisabledPolicyGen) return false;
+    if (!choices || !Array.isArray(choices.disabled_harnesses)) return false;
+    wsApplyDisabledPolicy(choices.disabled_harnesses);
+    return true;
+  }
+  function wsDisabledHarness(name) {
+    var key = String(name == null ? "" : name).trim().toLowerCase();
+    if (!key) return false;
+    if (key === "pi") key = "werk"; // Historical session metadata uses the retired backend.
+    return wsDisabledHarnesses.indexOf(key) >= 0;
+  }
+  function wsDisabledHarnessNames() { return wsDisabledHarnesses.slice(); }
+  function wsHarnessPolicyGen() { return wsDisabledPolicyGen; }
+
   // Superseding a reload also releases its button, even if the old GET
   // never returns. All retry callbacks share the original generation.
   var supLeadChoicesGen = 0, cancelLeadReload = null;
@@ -244,7 +300,6 @@
       release: function () { if (gen === supLeadChoicesGen) cancelLeadReload = null; }
     };
   }
-
   // --- common permission level ------------------------------------------------
   // A hosted lead may carry a common permission level (read-only,
   // workdir-write, full) beside its native permission mode. The level is
@@ -313,9 +368,11 @@
   // common level. Never let a late answer replace a newer catalog.
   function leadPreflight(harness, level, done, signal) {
     var epoch = permEpoch, request = beginLeadChoices();
+    var accountGen = typeof supChoicesGen === "number" ? supChoicesGen : 0;
+    var policyGen = typeof wsHarnessPolicyGen === "function" ? wsHarnessPolicyGen() : undefined;
     tkFetch("/support/choices", undefined, function (status, v) {
       if (signal && signal.aborted) return;
-      if (epoch !== permEpoch || !request.current()) {
+      if (epoch !== permEpoch || !request.current() || !wsChoiceFresh(accountGen, policyGen)) {
         done(false);
         return;
       }
@@ -324,10 +381,12 @@
         done(false);
         return;
       }
+      wsAdoptChoicesDisabled(v, policyGen);
       v.wsEpoch = epoch;
       supChoices = v;
       var h = supHarness(harness);
       done(!!h && h.lead === true && h.available === true &&
+        !wsDisabledHarness(harness) &&
         (!level || (permLevels(harness) || []).indexOf(level) >= 0), h);
     }, false, signal);
   }
@@ -470,13 +529,16 @@
   }
   // permAccountChanged marks or clears cached choices on account/binary changes
   // and immediately re-fetches /support/choices for any open popover.
-  function permAccountChanged() {
+  function permAccountChanged(event) {
+    var detail = event && event.detail;
+    if (detail && Array.isArray(detail.disabled_harnesses)) wsSetDisabledHarnesses(detail.disabled_harnesses);
     if (typeof wbControls !== "undefined" && wbControls) wbControls.support(true);
     var sp = rp.P && (rp.P.permSync ? rp.P : rp.P.sess && rp.P.sess.permSync ? rp.P.sess : null);
     // An open session form can queue its own recheck behind the initial load.
     if (!sp || cancelLeadReload) beginLeadChoices();
     if (supChoices) supChoices.wsStale = true;
     if (typeof supAccountChanged === "function") supAccountChanged();
+    else if (typeof supChoicesGen === "number") supChoicesGen++;
     if (sp) sp.permSync(true);
     else supChoices = null;
   }
@@ -530,8 +592,12 @@
   }
   // An older daemon may omit lead markers.
   function leadHarnesses() {
-    var hs = ((supChoices && supChoices.harnesses) || []).filter(function (h) { return h.lead === true && h.harness !== "pi"; });
-    return hs.length ? hs : [supHarness("claude") || { harness: "claude" }];
+    var hs = ((supChoices && supChoices.harnesses) || []).filter(function (h) {
+      return h && h.lead === true && h.harness !== "pi" && !wsDisabledHarness(h.harness);
+    });
+    if (hs.length) return hs;
+    if (!wsDisabledHarness("claude")) return [supHarness("claude") || { harness: "claude" }];
+    return [];
   }
   function leadModes(harness) {
     var h = supHarness(harness);
@@ -689,7 +755,7 @@
       var initial = harness === "claude" && modes.indexOf("auto") >= 0 ? "auto" : modes[0] || "";
       p.sel.value = modes.indexOf(v.mode) >= 0 ? v.mode : initial;
       R.disable = function (busy) {
-        var unavailable = !!h && (h.lead === true ? h.available !== true : h.available === false);
+        var unavailable = wsDisabledHarness(harness) || (!!h && (h.lead === true ? h.available !== true : h.available === false));
         busyNow = !!busy;
         var disabled = busyNow || unavailable || (!models.length && !(keep && cur.model));
         if (m.sel.disabled !== disabled) {

@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsconfig"
 )
 
 func miniChatError(w http.ResponseWriter, status int, code, message string) {
@@ -15,9 +17,19 @@ func miniChatError(w http.ResponseWriter, status int, code, message string) {
 
 func miniChatResult(w http.ResponseWriter, state MiniChatState, err error) {
 	if err != nil {
+		if errors.Is(err, wsconfig.ErrDisabledHarness) {
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"error": err.Error(), "code": "disabled_harness", "message": err.Error(),
+			})
+			return
+		}
 		var unavailable *MiniChatUnavailable
 		if errors.As(err, &unavailable) {
-			writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+			status := http.StatusServiceUnavailable
+			if unavailable.Code == "disabled_harness" {
+				status = http.StatusConflict
+			}
+			writeJSON(w, status, map[string]any{
 				"error": unavailable.Message, "code": unavailable.Code,
 				"harness": unavailable.Harness, "message": unavailable.Message, "unavailable": unavailable,
 			})

@@ -35,6 +35,9 @@ func (s *Support) refreshChoicesInternal(ctx context.Context, harness string, fo
 	if s == nil || s.opts.Runner == nil {
 		return nil
 	}
+	if harness != "" && s.harnessDisabled(harness) {
+		return nil
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -90,8 +93,13 @@ func (s *Support) refreshChoicesInternal(ctx context.Context, harness string, fo
 
 // invalidateChoiceCatalogs expires each distinct public catalog once for an
 // explicit manual refresh, before any harness fan-out starts. Unforced
-// account-change invalidations leave the public catalog untouched.
+// account-change invalidations leave the public catalog untouched. Disabled
+// harnesses are skipped, but an enabled Werk registration still expires the
+// shared public catalog when Pi is disabled.
 func (s *Support) invalidateChoiceCatalogs(harness string) {
+	if harness != "" && s.harnessDisabled(harness) {
+		return
+	}
 	seen := map[*openRouterCatalog]bool{}
 	invalidate := func(backend Backend) {
 		var catalog *openRouterCatalog
@@ -109,7 +117,10 @@ func (s *Support) invalidateChoiceCatalogs(harness string) {
 		}
 	}
 	if harness == "" {
-		for _, reg := range s.opts.Runner.opts.Backends {
+		for name, reg := range s.opts.Runner.opts.Backends {
+			if s.harnessDisabled(name) {
+				continue
+			}
 			invalidate(reg.Backend)
 		}
 		return
@@ -119,11 +130,14 @@ func (s *Support) invalidateChoiceCatalogs(harness string) {
 	}
 }
 
-// refreshAllHarnesses starts every harness independently and waits for them so
-// one slow probe never delays another harness's refresh progress.
+// refreshAllHarnesses starts every enabled harness independently and waits for
+// them so one slow probe never delays another harness's refresh progress.
 func (s *Support) refreshAllHarnesses(forced bool) {
 	names := make([]string, 0, len(s.opts.Runner.opts.Backends))
 	for name := range s.opts.Runner.opts.Backends {
+		if s.harnessDisabled(name) {
+			continue
+		}
 		names = append(names, name)
 	}
 	sort.Strings(names)
@@ -140,7 +154,7 @@ func (s *Support) refreshAllHarnesses(forced bool) {
 
 func (s *Support) refreshHarnessChoices(harness string, forced bool) {
 	reg, ok := s.opts.Runner.opts.Backends[harness]
-	if !ok {
+	if !ok || s.harnessDisabled(harness) {
 		return
 	}
 	s.InvalidateChoices(harness)

@@ -18,6 +18,7 @@
   function supAccountChanged() {
     supChoicesGen++;
     supChoicesBusy = false;
+    if (supChoices) supChoices.wsStale = true;
     var openChat = null;
     Object.keys(supChats).forEach(function (id) {
       if (supChats[id] && supChats[id].pop) openChat = supChats[id];
@@ -31,6 +32,26 @@
     for (var i = 0; i < hs.length; i++) if (hs[i].harness === name) return hs[i];
     return null;
   }
+  // Tracker support runs only the restricted support profile. Current daemons
+  // mark support-profile harnesses with a non-empty profile; older responses
+  // that omit the field stay selectable.
+  function supSupportProfile(h) {
+    if (!h) return false;
+    if (typeof h.support === "boolean") return h.support;
+    if (typeof h.restricted === "boolean") return h.restricted;
+    if (h.profile === undefined || h.profile === null) return true;
+    return !!String(h.profile).trim();
+  }
+  function supChoiceDisabled(name) {
+    if (typeof wsDisabledHarness === "function") return wsDisabledHarness(name);
+    var key = String(name == null ? "" : name).trim().toLowerCase();
+    if (key === "pi") key = "werk";
+    var list = supChoices && Array.isArray(supChoices.disabled_harnesses) ? supChoices.disabled_harnesses : [];
+    return list.some(function (item) { return String(item == null ? "" : item).trim().toLowerCase() === key; });
+  }
+  function supTargetEligible(h) {
+    return !!h && !!h.harness && supSupportProfile(h) && !supChoiceDisabled(h.harness);
+  }
   // The shared hero owns staging; Tracker keeps its select wire contract.
   function trackerHarnessAdapter(c) {
     function gates() { return { canControl: c.loaded, isChild: false, inFlight: !!c.selecting, turnBusy: false }; }
@@ -39,30 +60,35 @@
     // within the current conversation's route, or the target's default.
     function models(key, provider) {
       var h = supHarness(key);
-      if (!h || h.available === false) return [];
+      if (!supTargetEligible(h) || h.available === false) return [];
       return Array.isArray(h.model_providers) ? leadModelEntries(key, provider, false) : h.models || [];
     }
     return {
       selection: function () { return supCur(c); },
       gates: gates,
       targets: function () {
-        return ((supChoices && supChoices.harnesses) || []).map(function (h) {
+        return ((supChoices && supChoices.harnesses) || []).filter(supTargetEligible).map(function (h) {
           return { harness: h.harness, available: h.available !== false,
             tooltip: h.available === false ? wsT("js.sup.unavail", h.harness, h.error || "") : "" };
         });
       },
       models: models,
       efforts: function (key, model, provider) {
-        var h = supHarness(key), levels = (h && h.available !== false && h.efforts) || [];
+        var h = supHarness(key), levels = (supTargetEligible(h) && h.available !== false && h.efforts) || [];
         var m = models(key, provider).find(function (m) { return m.id === model; });
         if (!levels.length || (m && m.thinking === false)) return [];
         return m && Array.isArray(m.efforts) ? m.efforts.map(String) : levels;
       },
       pickTarget: function () { return c.conv ? "stage" : "commit"; },
-      apply: function (body) { if (allowed()) supSelect(c, body); },
+      apply: function (body) {
+        if (!allowed()) return;
+        var target = body && body.harness ? body.harness : supCur(c).harness;
+        if (supChoiceDisabled(target)) return;
+        supSelect(c, body);
+      },
       commit: function (target, model, effort, done) {
         var h = supHarness(target);
-        if (!allowed() || !h || h.available === false || target === supCur(c).harness) return;
+        if (!allowed() || !supTargetEligible(h) || h.available === false || supChoiceDisabled(target) || target === supCur(c).harness) return;
         var body = { harness: target };
         if (c.conv && model) body.model = model;
         if (c.conv && effort) body.effort = effort;
@@ -72,11 +98,15 @@
         if (supChoicesBusy) return;
         supChoicesBusy = true;
         var accountGen = supChoicesGen, requestGen = ++supTrackerChoicesGen;
+        var policyGen = typeof wsHarnessPolicyGen === "function" ? wsHarnessPolicyGen() : undefined;
         tkFetch("/support/choices", undefined, function (status, v) {
           if (accountGen !== supChoicesGen || requestGen !== supTrackerChoicesGen) return;
           supChoicesBusy = false;
-          if (status === 200 && v && Array.isArray(v.harnesses)) supChoices = v;
-          else if (!supChoices) supChoices = { harnesses: [], error: tkErrText(status, v) };
+          if (policyGen !== undefined && typeof wsHarnessPolicyGen === "function" && policyGen !== wsHarnessPolicyGen()) return;
+          if (status === 200 && v && Array.isArray(v.harnesses)) {
+            if (typeof wsAdoptChoicesDisabled === "function") wsAdoptChoicesDisabled(v, policyGen);
+            supChoices = v;
+          } else if (!supChoices) supChoices = { harnesses: [], error: tkErrText(status, v) };
           if (!c.pop) return;
           if (supChoices.error) { c.err = supChoices.error; supDraw(c); }
           refresh();
@@ -506,6 +536,8 @@
   // conversation, a model or effort change with the same one.
   function supSelect(c, req, done) {
     if (!c.loaded || c.selecting) return;
+    var target = req && req.harness ? req.harness : supCur(c).harness;
+    if (supChoiceDisabled(target)) return;
     c.selecting = true;
     c.err = "";
     supDraw(c);

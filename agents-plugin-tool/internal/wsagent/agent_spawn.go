@@ -89,6 +89,9 @@ func (r *Runner) agentSpawn(caller AgentCaller, req AgentSpawnRequest, playbook 
 		if err != nil {
 			return "", err
 		}
+		if err := disabledHarnessError(caller.Config, harness); err != nil {
+			return "", fmt.Errorf("tier %q: %w", tier, err)
+		}
 		if err := checkSpawnTier(caller, tool, bare); err != nil {
 			return "", err
 		}

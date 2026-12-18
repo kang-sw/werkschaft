@@ -291,13 +291,14 @@ func (b PiRPCBackend) resolvedPiHome() string {
 }
 
 func recordPiRPCChoices(home string, models []ModelChoice, efforts []string) {
-	recordPiRPCChoicesContext(nil, home, models, efforts)
+	recordPiRPCChoicesContext(nil, binaryGeneration.Load(), home, models, efforts)
 }
 
-// recordPiRPCChoicesContext publishes only while ctx is active under the same
-// lock ClearPiRPCChoices uses, so a cancel+clear cannot be undone by a listing
+// recordPiRPCChoicesContext publishes only while ctx is active and the policy
+// generation is unchanged under the same lock ClearPiRPCChoices uses, so a
+// cancel+clear or scalar policy invalidation cannot be undone by a listing
 // that completes afterward.
-func recordPiRPCChoicesContext(ctx context.Context, home string, models []ModelChoice, efforts []string) {
+func recordPiRPCChoicesContext(ctx context.Context, generation uint64, home string, models []ModelChoice, efforts []string) {
 	if len(models) == 0 && len(efforts) == 0 {
 		return
 	}
@@ -305,6 +306,9 @@ func recordPiRPCChoicesContext(ctx context.Context, home string, models []ModelC
 	pirpcChoices.Lock()
 	defer pirpcChoices.Unlock()
 	if ctx != nil && ctx.Err() != nil {
+		return
+	}
+	if binaryGeneration.Load() != generation {
 		return
 	}
 	if pirpcChoices.byHome == nil {
@@ -383,6 +387,9 @@ func (b PiRPCBackend) Choices(ctx context.Context) ([]ModelChoice, []string, err
 	if ctx.Err() != nil {
 		return nil, nil, ctx.Err()
 	}
+	// A policy invalidation clears Pi choices without canceling this listing;
+	// remember the generation so a delayed probe cannot republish it.
+	generation := binaryGeneration.Load()
 	st, err := b.resolveRuntime()
 	if err != nil {
 		return nil, nil, err
@@ -422,7 +429,7 @@ func (b PiRPCBackend) Choices(ctx context.Context) ([]ModelChoice, []string, err
 		// Keep only the original bundled inventory trusted by bundledPiRPCModel.
 		// Publish it as soon as the probe succeeds so a slow or timed-out HTTP
 		// fetch neither delays nor loses the bundled partial result.
-		recordPiRPCChoicesContext(ctx, home, probe.models, probe.efforts)
+		recordPiRPCChoicesContext(ctx, generation, home, probe.models, probe.efforts)
 	}
 	var snap openRouterSnapshot
 	if catalogCh != nil {

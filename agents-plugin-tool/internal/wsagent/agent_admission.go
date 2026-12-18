@@ -4,7 +4,9 @@ package wsagent
 import (
 	"fmt"
 	"net/http"
+	"strings"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
 
@@ -17,6 +19,37 @@ type admissionRefusal struct {
 }
 
 func (e *admissionRefusal) Error() string { return e.reason }
+
+// explicitPolicyHarness resolves a fresh explicit harness argument before a
+// policy check: the active Pi direct alias expands to pi-rpc, while other names
+// pass through unchanged.
+func explicitPolicyHarness(harness string) string {
+	name := strings.TrimSpace(harness)
+	if name == "" {
+		return ""
+	}
+	return concretePolicyHarness(wsconfig.DirectTierHarness(name))
+}
+
+// checkExplicitHarness applies the global disabled-harness policy to a fresh
+// explicit harness selection.
+func (r *Runner) checkExplicitHarness(harness string) error {
+	concrete := explicitPolicyHarness(harness)
+	if concrete == "" {
+		return nil
+	}
+	return wsconfig.LoadHarnessPolicy(r.opts.Config).Check(concrete)
+}
+
+// checkStoredHarness applies the global disabled-harness policy to a stored
+// record or profile harness, including the legacy Pi redirect to werk.
+func (r *Runner) checkStoredHarness(harness string) error {
+	concrete := concretePolicyHarness(harness)
+	if concrete == "" {
+		return nil
+	}
+	return wsconfig.LoadHarnessPolicy(r.opts.Config).Check(concrete)
+}
 
 // holdParentAdmission keeps a parent's current selection stable from the
 // child's admission read through the operation that follows it. Permission

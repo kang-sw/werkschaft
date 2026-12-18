@@ -645,7 +645,7 @@
         if (result.changed) window.WsSettingsCombobox?.invalidateChoices();
         if (editor && epForm === editor) closeEndpointEditor();
         nav.projection = Object.fromEntries(result.endpoints.map(({name, base_url, kind}) => [name, {base_url, kind}]));
-        await Promise.all([loadEndpoints(), refreshStatus()]);
+        await Promise.all([loadEndpoints(true), refreshStatus()]);
         if (local.root.isConnected) {
           const changed = Array.from(local.root.querySelectorAll("[data-endpoint-name]")).find(r => r.dataset.endpointName === body.name);
           (changed || local.root).focus({preventScroll: true});
@@ -679,7 +679,7 @@
       if (nav.endpointError) {
         const notice = h.message(nav.endpointError, "fail");
         notice.classList.add("account-endpoint-status");
-        notice.append(" ", h.ab(t("js.settings.account.retry"), loadEndpoints, {cls: "pri"}));
+        notice.append(" ", h.ab(t("js.settings.account.retry"), () => loadEndpoints(true), {cls: "pri"}));
         endpointList.append(notice);
       }
       if (!nav.projection) {

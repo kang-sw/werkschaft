@@ -15,6 +15,9 @@
   var LEAD_DANGER_MODE = { bypassPermissions: 1, "danger-full-access": 1 };
   // The label route's limit (maxLabelRunes in label_route.go).
   var LEAD_LABEL_MAX = 64;
+  function leadHarnessDisabled(k) {
+    return typeof wsDisabledHarness === "function" && wsDisabledHarness(k);
+  }
   // leadLabelClean is the label the field holds as the route reads it: control
   // characters become spaces, the ends are trimmed, and at most LEAD_LABEL_MAX
   // characters stay.
@@ -118,7 +121,8 @@
     hwarn.hidden = true;
     var hbtn = Object.create(null), harnessSig = "";
     function harnessButtons(keep) {
-      var hs = leadHarnesses(), sig = hs.map(function (h) { return h.harness; }).join("\n");
+      var hs = leadHarnesses().filter(function (h) { return h && h.harness && !leadHarnessDisabled(h.harness); });
+      var sig = hs.map(function (h) { return h.harness; }).join("\n");
       if (harnessSig !== sig) {
         harnessSig = sig;
         seg.textContent = "";
@@ -132,7 +136,8 @@
         });
       }
       if (!keep && (!hbtn[P.harness] || off(P.harness))) {
-        P.harness = hs.filter(function (h) { return !off(h.harness); }).map(function (h) { return h.harness; })[0] || hs[0].harness;
+        P.harness = hs.filter(function (h) { return !off(h.harness); }).map(function (h) { return h.harness; })[0] ||
+          (hs.filter(function (h) { return !leadHarnessDisabled(h.harness); }).map(function (h) { return h.harness; })[0] || "");
       }
     }
 
@@ -159,6 +164,7 @@
     var modelPicker = window.WsModelPicker?.attach(modelInput, {
       label: wsT("js.sup.model"), tr: wsT, anchor: modelAnchor, toggle: modelToggle,
       choices: function () {
+        if (leadHarnessDisabled(P.harness)) return [];
         var items = leadModelChoices(P.harness, "", true);
         if (P.harness !== "werk" && items.length) items.unshift({ harness: P.harness, id: "", isDefault: true });
         return items;
@@ -275,7 +281,7 @@
     function syncControls() {
       if (!panel) return false;
       var known = supChoices && !supChoices.error && !supChoices.wsStale && supChoices.wsEpoch === permEpoch;
-      var lost = draft.update(known ? supHarness(P.harness) : undefined, P.busy || P.loading, P.level === "read-only");
+      var lost = draft.update(known && P.harness ? supHarness(P.harness) : undefined, P.busy || P.loading, P.level === "read-only");
       if (lost) setErr(wsT("js.controls.changed"));
       panel.update(draft.state);
       return lost;
@@ -328,14 +334,44 @@
       });
     }
     function setErr(text) { err.textContent = text || ""; err.hidden = !text; }
+    function rawDraft() {
+      var m = leadModelPick(P.model);
+      return { model: m.model, provider: m.provider, mode: P.mode, effort: P.effort, iso: P.iso };
+    }
+    // A disabled selected harness is never rerouted silently on an active form:
+    // keep its per-harness draft, clear the choice and dependent controls, show
+    // the recovery hint, and wait for the user to pick an enabled target.
+    function clearDisabledHarness() {
+      if (!P.harness || !leadHarnessDisabled(P.harness)) return false;
+      var disabled = P.harness;
+      picks[disabled] = rawDraft();
+      tierPick.manual();
+      P.harness = "";
+      P.model = "";
+      modelInput.value = "";
+      if (doc.activeElement === modelInput) modelInput.blur();
+      P.effort = "";
+      P.mode = "";
+      P.level = P.dropped = "";
+      P.refused = 0;
+      if (draft) {
+        // Revoke grants even during preflight without unlocking the form or
+        // changing the whiteboard preferences or the immutable launch snapshot.
+        Object.assign(draft.state, { dashboardControl: false, convHistory: false, computerUse: false, extChat: [] });
+      }
+      P.iso = "default";
+      P.autoPre = true;
+      setErr(wsT("js.hb.disabled.title", permHarness(disabled)));
+      return true;
+    }
     function tierUsable(t) {
-      return !!t.harness && !!hbtn[t.harness] && !off(t.harness) && (!t.model || leadModels(t.harness, "", true).length > 0) && (!t.effort || leadEfforts(t.harness, t.model, t.provider).length > 0);
+      return !!t.harness && !leadHarnessDisabled(t.harness) && !!hbtn[t.harness] && !off(t.harness) && (!t.model || leadModels(t.harness, "", true).length > 0) && (!t.effort || leadEfforts(t.harness, t.model, t.provider).length > 0);
     }
     function applyTier(t) {
-      if (P.busy || P.loading) return;
+      if (P.busy || P.loading || leadHarnessDisabled(t.harness)) return;
       var mode = freeMode();
       if (t.harness !== P.harness) {
-        picks[P.harness] = currentPick();
+        if (P.harness) picks[P.harness] = currentPick();
         P.harness = t.harness;
         P.dropped = "";
         P.refused = 0;
@@ -359,7 +395,7 @@
     }
     function off(k) {
       var h = supHarness(k);
-      return !hbtn[k] || (!!h && (h.lead === true ? h.available !== true : h.available === false));
+      return leadHarnessDisabled(k) || !hbtn[k] || (!!h && (h.lead === true ? h.available !== true : h.available === false));
     }
     function dropped() {
       var levels = permWithAuto(P.harness, permLevels(P.harness));
@@ -519,9 +555,9 @@
       return lost;
     }
     function setHarness(k) {
-      if (P.harness === k) return;
+      if (P.harness === k || leadHarnessDisabled(k)) return;
       tierPick.manual();
-      picks[P.harness] = currentPick();
+      if (P.harness) picks[P.harness] = currentPick();
       P.harness = k;
       P.level = P.dropped = "";
       P.autoPre = true;
@@ -665,6 +701,7 @@
       return snap;
     }
     function launch(snap) {
+      if (leadHarnessDisabled(snap.harness)) return;
       notifAsk();
       var gen = P.gen, form = snap.form, level = form.level, grants = snap.controls;
       var check = level || grants.needsCheck || snap.label || form.tier_bundle;
@@ -713,6 +750,14 @@
       else verify(true);
     }
     function post(gen, snap) {
+      if (leadHarnessDisabled(snap.harness)) {
+        P.busy = false;
+        P.statusText = "";
+        permDraw();
+        sync();
+        railPopPlace();
+        return;
+      }
       var form = snap.form, perm = !!form.level;
       var route = perm ? "/agents/leads/permission" : "/agents/leads";
       var body = WsRail.leadBody(P.root, form);
@@ -816,11 +861,15 @@
       if (branch) { loc.appendChild(gIcon("branch")); loc.appendChild(mk("b", null, branch)); }
       loc.appendChild(mk("code", null, key)).title = key;
       setErr("");
+      if (typeof wsAdoptChoicesDisabled === "function" && supChoices && !supChoices.wsStale) wsAdoptChoicesDisabled(supChoices);
       tierPick.reset();
       harnessButtons();
       setValues(P.harness, { model: "", effort: "", mode: "" });
       permDraw();
       sync();
+      openChoices(gen);
+    };
+    function openChoices(gen) {
       leadChoices(function () {
         if (!rpLive(P, gen)) return;
         P.loading = false;
@@ -836,11 +885,17 @@
       }, function () {
         if (rpLive(P, gen)) choicesArrived();
       }, function () { return rpLive(P, gen); });
-    };
+    }
     function choicesArrived() {
+      harnessButtons(true);
+      if (clearDisabledHarness() || !P.harness) {
+        permDraw();
+        sync();
+        railPopPlace();
+        return;
+      }
       var shown = { model: P.model, effort: P.effort, mode: freeMode() };
       picks[P.harness] = currentPick();
-      harnessButtons(true);
       setValues(P.harness, shown);
       permDraw();
       reapplyTier();
@@ -850,8 +905,20 @@
     P.permSync = function (read) {
       var gen = P.gen, live = function () { return rpLive(P, gen) && !P.loading; };
       var arrived = function () { if (live()) choicesArrived(); };
-      if (live()) { permDraw(); sync(); railPopPlace(); }
-      else if (read && rpLive(P, gen) && P.loading) { P.recheckChoices = true; }
+      if (live()) {
+        harnessButtons(true);
+        clearDisabledHarness();
+        permDraw();
+        sync();
+        railPopPlace();
+      } else if (read && rpLive(P, gen) && P.loading) {
+        // The account change invalidated the first pending read; restart it
+        // with the same open completion path and ignore the stale response.
+        harnessButtons(true);
+        P.recheckChoices = false;
+        openChoices(gen);
+        return;
+      }
       if (read) leadChoices(arrived, arrived, live);
     };
     P.back = function () { return tierPick.close() || !!modelPicker?.close(true); };

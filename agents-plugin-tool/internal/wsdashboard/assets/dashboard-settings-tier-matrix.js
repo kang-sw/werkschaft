@@ -24,6 +24,8 @@
     var rowControls = new Map();
     var unsubscribeReload;
     var generation = 0;
+    var liveDisabled = null;
+    var liveUpdater = null;
 
     function disposeRow(group) {
       var controls = rowControls.get(group);
@@ -34,6 +36,10 @@
 
     function dispose() {
       generation++;
+      liveUpdater = null;
+      accountDocs.forEach(function (doc) {
+        if (doc && typeof doc.removeEventListener === "function") doc.removeEventListener("ws-account-changed", onAccountChanged);
+      });
       rowControls.forEach(function (_, group) { disposeRow(group); });
       if (unsubscribeReload) unsubscribeReload();
       unsubscribeReload = null;
@@ -42,6 +48,61 @@
     function tr() {
       return ctx.tr ? ctx.tr.apply(null, arguments) : window.wsT.apply(window, arguments);
     }
+
+    function normalizeDisabled(names) {
+      var out = [];
+      (Array.isArray(names) ? names : []).forEach(function (item) {
+        var name = String(item == null ? "" : item).trim().toLowerCase();
+        if (name && out.indexOf(name) < 0) out.push(name);
+      });
+      return out;
+    }
+    function snapshotDisabled() {
+      var snapshot = getSnapshot();
+      var entries = snapshot && Array.isArray(snapshot.entries) ? snapshot.entries : null;
+      if (!entries) return null;
+      for (var i = 0; i < entries.length; i++) {
+        var entry = entries[i];
+        if (!entry || entry.key !== "agent.disabled_harnesses") continue;
+        var raw = entry.value;
+        if (raw && typeof raw === "object" && !Array.isArray(raw)) raw = raw.value;
+        if (Array.isArray(raw)) return normalizeDisabled(raw);
+        return normalizeDisabled(String(raw == null ? "" : raw).split(","));
+      }
+      return null;
+    }
+    function disabledNames() {
+      if (liveDisabled !== null) return liveDisabled;
+      var snap = snapshotDisabled();
+      if (snap !== null) return snap;
+      var cb = window.WsSettingsCombobox;
+      if (cb && typeof cb.disabledHarnesses === "function") return normalizeDisabled(cb.disabledHarnesses());
+      return [];
+    }
+    function harnessTarget(name) {
+      if (window.WsTierModel && window.WsTierModel.harnessTarget) return window.WsTierModel.harnessTarget(name);
+      var s = String(name || "").trim().toLowerCase();
+      return s === "pi" ? "werk" : s;
+    }
+    function harnessDisabled(name) {
+      if (!name || name === "default" || name === "*") return false;
+      var target = harnessTarget(name);
+      return disabledNames().some(function (item) { return harnessTarget(item) === target; });
+    }
+    var accountDocs = [];
+    try {
+      if (window.parent && window.parent !== window && window.parent.document) accountDocs.push(window.parent.document);
+    } catch (error) { /* cross-origin parent: fall back to this document */ }
+    if (typeof document !== "undefined" && document && accountDocs.indexOf(document) < 0) accountDocs.push(document);
+    function onAccountChanged(event) {
+      var detail = event && event.detail;
+      if (!detail || !Array.isArray(detail.disabled_harnesses)) return;
+      liveDisabled = normalizeDisabled(detail.disabled_harnesses);
+      if (typeof liveUpdater === "function") liveUpdater();
+    }
+    accountDocs.forEach(function (doc) {
+      if (doc && typeof doc.addEventListener === "function") doc.addEventListener("ws-account-changed", onAccountChanged);
+    });
 
     function getScope() { return ctx.getScope ? ctx.getScope() : ctx.scope; }
     function getSelection() { return ctx.getSelection ? ctx.getSelection() : ctx.selection; }
@@ -56,7 +117,7 @@
 
     function tierHarnessChoices(entries) {
       var seen = new Set(entries.map(function (entry) { return entry.selectors.harness; }).filter(function (h) {
-        return h && h !== "default";
+        return h && h !== "default" && !harnessDisabled(h);
       }));
       return tierHarnessOrder.filter(function (h) { return seen.has(h); }).concat(
         [...seen].filter(function (h) { return !tierHarnessOrder.includes(h); }).sort()
@@ -329,31 +390,41 @@
       tabBar.setAttribute("aria-label", tr("js.settings.tier.harness_select"));
       var tabNodes = new Map();
 
-      choices.forEach(function (choice) {
-        var badgeEl = el("span", "tier-htab-badge");
-        var subEl = el("div", "tier-htab-sub");
-        var hBadge = el("span", "hb");
-        hBadge.dataset.h = choice;
-        hBadge.setAttribute("aria-hidden", "true");
-        var tab = button("tier-htab", "", function () {
-          if (choice === active) return;
-          active = choice;
-          setFocusedTierProvider("");
-          buckets.set(spec.key, choice);
-          syncTabSelection();
-          syncActiveBar();
-          syncTable();
+      function buildTabs() {
+        tabNodes.clear();
+        tabBar.replaceChildren();
+        choices.forEach(function (choice) {
+          var badgeEl = el("span", "tier-htab-badge");
+          var subEl = el("div", "tier-htab-sub");
+          var hBadge = el("span", "hb");
+          hBadge.dataset.h = choice;
+          hBadge.setAttribute("aria-hidden", "true");
+          var tab = button("tier-htab", "", function () {
+            if (choice === active) return;
+            active = choice;
+            setFocusedTierProvider("");
+            buckets.set(spec.key, choice);
+            syncTabSelection();
+            syncActiveBar();
+            syncTable();
+          });
+          tab.setAttribute("role", "tab");
+          tab.dataset.bucketKey = spec.key;
+          tab.dataset.settingsBucket = choice;
+          tab.append(
+            append(el("div", "tier-htab-top"), append(el("span", "tier-htab-id"), hBadge, rows.bucketName(choice)), badgeEl),
+            subEl
+          );
+          tabNodes.set(choice, { tab: tab, badge: badgeEl, sub: subEl });
+          tabBar.append(tab);
         });
-        tab.setAttribute("role", "tab");
-        tab.dataset.bucketKey = spec.key;
-        tab.dataset.settingsBucket = choice;
-        tab.append(
-          append(el("div", "tier-htab-top"), append(el("span", "tier-htab-id"), hBadge, rows.bucketName(choice)), badgeEl),
-          subEl
-        );
-        tabNodes.set(choice, { tab: tab, badge: badgeEl, sub: subEl });
-        tabBar.append(tab);
-      });
+      }
+      function refreshTabs() {
+        buildTabs();
+        choices.forEach(syncTabCard);
+        syncTabSelection();
+      }
+      buildTabs();
 
       var reload = reloadModelsButton();
       var top = append(el("div", "tier-group-head"), append(el("div", "tier-head-top"), heading, reload), tabBar);
@@ -516,6 +587,20 @@
       card.append(top, activeBar, append(el("div", "tier-scroll"), table));
       wrapper.append(card);
       syncLegacyBanner();
+      liveUpdater = function () {
+        if (rendered !== generation) return;
+        var entriesNow = currentEntries();
+        var nextChoices = tierHarnessChoices(entriesNow);
+        var sameChoices = nextChoices.join(",") === choices.join(",");
+        choices = nextChoices;
+        var previous = active;
+        if (!choices.includes(active)) active = activeTierBucket(entriesNow);
+        if (active) buckets.set(spec.key, active);
+        refreshTabs();
+        syncActiveBar();
+        if (!sameChoices || active !== previous) syncTable();
+        syncLegacyBanner();
+      };
       return wrapper;
     }
 

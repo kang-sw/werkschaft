@@ -481,6 +481,9 @@ func (c *conv) retireAndCommitPendingSlot() error {
 // and restarts the current slot so the boundary itself is preserved.
 func (c *conv) coldRestartPendingAccountSlot(reason string) error {
 	rec := c.record()
+	if err := c.r.checkStoredHarness(rec.Backend); err != nil {
+		return err
+	}
 	rp, err := c.r.resolve(rec.Profile, rec.Root)
 	if err != nil {
 		return fmt.Errorf("resolve profile: %w", err)
@@ -587,6 +590,9 @@ func (c *conv) switchAccountSlotNow(slotID string) (wsdashboard.AccountSlotSwitc
 	rec := c.record()
 	if c.closed || rec.ClosedAt != "" || rec.handedOff() {
 		return wsdashboard.AccountSlotSwitchResult{}, endedError(rec)
+	}
+	if err := c.r.checkStoredHarness(rec.Backend); err != nil {
+		return wsdashboard.AccountSlotSwitchResult{}, err
 	}
 	if !wscred.SupportedSlotHarness(rec.Backend) {
 		return wsdashboard.AccountSlotSwitchResult{}, badRequest("account_slot_unsupported")
@@ -1282,6 +1288,9 @@ func SlotAuthPreflight(harness, configDir string) error {
 }
 
 func (c *conv) sendRestoredSlotContinuation(prompt string, internal, idleContinuation bool) error {
+	if err := c.r.checkStoredHarness(c.record().Backend); err != nil {
+		return err
+	}
 	if c.proc == nil {
 		return errors.New("target process not running")
 	}
