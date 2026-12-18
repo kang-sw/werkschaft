@@ -104,6 +104,12 @@ func TestTenantConnectionFailedEncodeWriteAndDisconnectRelease(t *testing.T) {
 				p.wire.Close()
 				wstestutil.WaitSignal(t, "failed writer joined", p.c.done)
 			}
+			if mode == "encode" || mode == "deferred-encode" {
+				rep := p.reply(t, 1, false)
+				if rep.Error == nil || !rep.Error.Uncertain || rep.Error.PreAdmission {
+					t.Fatalf("failed encoding reply=%+v", rep)
+				}
+			}
 			tenantConnectionIdle(t, p.c)
 			f.s.mu.Lock()
 			pending := tenantTestPendingLocked(f.s, id)

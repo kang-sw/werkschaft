@@ -1,5 +1,20 @@
 package wsholdergo
 
+// fenceShutdownLocked is the synchronous admission boundary for every explicit
+// shutdown initiator. Core and its logical tenants share this mutex; passive
+// drains deliberately leave a tenant's reserved Spawn admissible.
+func (s *Service) fenceShutdownLocked() {
+	s.shutdownFence = true
+	if s.logicalTenant {
+		s.enterDrainLocked()
+	} else if s.state == "accepting" {
+		s.state = "draining"
+	}
+	for _, entry := range s.tenants {
+		entry.service.fenceShutdownLocked()
+	}
+}
+
 // The deadline remains the ordinary idle/unconsumed deadline when a tenant
 // drains. A drain must neither consume an exit nor keep restarting its grace.
 func (s *Service) tenantRetentionPendingLocked() bool {

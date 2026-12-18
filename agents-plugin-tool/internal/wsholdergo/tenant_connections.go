@@ -191,10 +191,28 @@ func (c *serverConn) dispatchRequest(r request) {
 	c.dispatch(r)
 }
 
-// Refusals never take worker/inflight slots or close the shared transport.
-// Backpressure at the physical writer bounds refusals without silently dropping
-// RPC replies. Normal sibling work continues while refusal capacity is free.
-func (c *serverConn) sendTenantRefusal(id uint64, err error, after func()) {
+// replyDeliveryError preserves a proven refusal, but delivery failure after
+// dispatch cannot establish that a mutation never committed.
+func replyDeliveryError(err error) *Error {
+	if e, ok := err.(*Error); ok && e.PreAdmission && !e.Uncertain {
+		return refusal(e.Code, "reply unavailable before operation admission")
+	}
+	return uncertain("outcome_unknown", "reply unavailable; query the same holder to resolve the outcome", "")
+}
+
+// Bounded errors use the physical control queue and preserve their admission
+// classification. Callers on the writer must delegate this wait so it can drain.
+// Ordinary sibling work continues while error capacity is free.
+func (c *serverConn) sendTenantError(id uint64, err error, after func()) {
+	b, encodeErr := encodeFrame(response(id, nil, err))
+	if encodeErr != nil || len(b) > c.s.opts.Limits.ConnectionBytes {
+		// No bounded reply can fit. Closing leaves a sent mutation uncertain.
+		c.close()
+		if after != nil {
+			after()
+		}
+		return
+	}
 	for {
 		c.s.mu.Lock()
 		if c.closed {
@@ -204,7 +222,6 @@ func (c *serverConn) sendTenantRefusal(id uint64, err error, after func()) {
 			}
 			return
 		}
-		b, _ := encodeFrame(response(id, nil, err))
 		if c.tenantRefusals < 32 && c.inputBytes+c.controlBytes+c.writingBytes+len(b) <= c.s.opts.Limits.ConnectionBytes && len(c.control)+c.tenantControlCount < c.s.opts.Limits.PendingCalls {
 			c.tenantRefusals++
 			c.control = append(c.control, outbound{data: b, cost: len(b), after: func() {

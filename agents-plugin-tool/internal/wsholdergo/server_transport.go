@@ -25,6 +25,7 @@ type outbound struct {
 	tenant  *tenantConnection
 	cost    int
 	replyID uint64
+	failure *Error // bounded delivery error; never infer pre-admission from queue pressure
 }
 type queuedInput struct {
 	request
@@ -207,10 +208,10 @@ func (c *serverConn) enqueueOutboundLocked(v outbound) bool {
 		// Callbacks acquire the shared lock, so invoke them after unlocking.
 		// Do not retain a rejected snapshot while waiting for refusal space.
 		c.workers.Add(1)
-		go func(id uint64, after func(), tenant bool) {
+		go func(id uint64, after func(), tenant bool, failure *Error) {
 			defer c.workers.Done()
 			if tenant && id != 0 {
-				c.sendTenantRefusal(id, refusal("capacity", "tenant response queue limit reached"), after)
+				c.sendTenantError(id, failure, after)
 				return
 			}
 			if after != nil {
@@ -219,7 +220,7 @@ func (c *serverConn) enqueueOutboundLocked(v outbound) bool {
 			if !tenant {
 				c.close()
 			}
-		}(v.replyID, v.after, v.tenant != nil)
+		}(v.replyID, v.after, v.tenant != nil, v.failure)
 		return false
 	}
 	if v.tenant != nil {
@@ -245,10 +246,10 @@ func (c *serverConn) replyAfter(id uint64, after func()) func() {
 }
 func (c *serverConn) send(id uint64, v any, err error, after func()) {
 	done := c.replyAfter(id, after)
+	failure := replyDeliveryError(err)
 	b, encodeErr := encodeFrame(response(id, v, err))
 	if encodeErr != nil {
-		done()
-		return
+		b, _ = encodeFrame(response(id, nil, failure))
 	}
 	c.s.mu.Lock()
 	if c.closed {
@@ -260,7 +261,7 @@ func (c *serverConn) send(id uint64, v any, err error, after func()) {
 	if call := c.tenantCalls[id]; call != nil {
 		tenant = call.connection
 	}
-	c.enqueueOutboundLocked(outbound{data: b, replyID: id, after: done, tenant: tenant})
+	c.enqueueOutboundLocked(outbound{data: b, replyID: id, after: done, tenant: tenant, failure: failure})
 	c.s.mu.Unlock()
 }
 func (c *serverConn) enqueueReplyLocked(id uint64, v any, err error, after func()) {
@@ -268,7 +269,7 @@ func (c *serverConn) enqueueReplyLocked(id uint64, v any, err error, after func(
 	if call := c.tenantCalls[id]; call != nil {
 		tenant = call.connection
 	}
-	c.enqueueOutboundLocked(outbound{value: replyValue{id, v, err}, replyID: id, after: c.replyAfter(id, after), tenant: tenant})
+	c.enqueueOutboundLocked(outbound{value: replyValue{id, v, err}, replyID: id, after: c.replyAfter(id, after), tenant: tenant, failure: replyDeliveryError(err)})
 }
 func (s *Service) detachLocked(ch *child, reason string) {
 	old := ch.attachment
@@ -515,7 +516,7 @@ func (c *serverConn) writer() {
 		if v.tenant != nil {
 			_, _, limit := v.tenant.domain.limits()
 			overfull = overfull || v.tenant.bytes > limit
-			if overfull {
+			if overfull || encodeFailed {
 				c.suspendTenantLocked(v.tenant)
 			}
 		}
@@ -532,11 +533,21 @@ func (c *serverConn) writer() {
 			v.tenant.bytes -= v.cost
 			v.tenant.pruneLocked()
 		}
+		// The writer must continue draining: waiting here for fallback space
+		// would wait on its own queue. Retain only a bounded error and callback.
+		fallback := !closed && (encodeFailed || overfull) && v.replyID != 0
+		if fallback {
+			c.workers.Add(1)
+			go func(id uint64, failure *Error, after func()) {
+				defer c.workers.Done()
+				c.sendTenantError(id, failure, after)
+			}(v.replyID, v.failure, v.after)
+		}
 		c.s.mu.Unlock()
-		if v.after != nil {
+		if !fallback && v.after != nil {
 			v.after()
 		}
-		if encodeFailed {
+		if fallback || encodeFailed {
 			continue
 		}
 		if closed || err != nil || overfull && v.tenant == nil {
@@ -610,7 +621,7 @@ func (c *serverConn) run() {
 		}
 		if err := c.admitRequestLocked(req, requestBytes); err != nil {
 			c.s.mu.Unlock()
-			c.sendTenantRefusal(req.RequestID, err, nil)
+			c.sendTenantError(req.RequestID, err, nil)
 			continue
 		}
 		c.inflight[req.RequestID] = true
@@ -649,9 +660,7 @@ func (c *serverConn) run() {
 				}
 				c.s.mu.Lock()
 				c.s.closeHolds++
-				if c.s.state == "accepting" {
-					c.s.state = "draining"
-				}
+				c.s.fenceShutdownLocked()
 				c.s.mu.Unlock()
 			}
 			if req.Op == "stdin" || req.Op == "signal" {

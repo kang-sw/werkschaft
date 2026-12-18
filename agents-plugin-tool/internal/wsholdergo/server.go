@@ -149,7 +149,7 @@ func (s *Service) Serve(ctx context.Context, ln net.Listener) error {
 	if s.opts.Hooks.Ready != nil {
 		if err := s.opts.Hooks.Ready(ctx, e); err != nil {
 			s.mu.Lock()
-			s.state = "draining"
+			s.fenceShutdownLocked()
 			s.maybeCloseLocked()
 			attempt := s.closeAttempt
 			s.mu.Unlock()
@@ -184,6 +184,9 @@ func (s *Service) Serve(ctx context.Context, ln net.Listener) error {
 					}
 					continue
 				}
+				s.mu.Lock()
+				s.fenceShutdownLocked()
+				s.mu.Unlock()
 				go s.Shutdown(context.Background(), ShutdownOptions{})
 				return
 			}
@@ -207,6 +210,7 @@ func (s *Service) Serve(ctx context.Context, ln net.Listener) error {
 	case <-ctx.Done():
 		s.mu.Lock()
 		s.forcedShutdown = true
+		s.fenceShutdownLocked()
 		s.mu.Unlock()
 		s.Shutdown(context.Background(), ShutdownOptions{})
 	case <-s.done:
@@ -619,9 +623,8 @@ func (s *Service) Shutdown(ctx context.Context, o ShutdownOptions) (ShutdownResu
 		s.mu.Unlock()
 		return r, err
 	}
-	s.shutdownFence = true
+	s.fenceShutdownLocked()
 	if s.logicalTenant {
-		s.enterDrainLocked()
 		// An explicit retry may retry real host cleanup immediately, but must
 		// not reset the unconsumed deadline or cancel its expiry timer.
 		if s.cleanupErr != nil && !s.closing {
@@ -629,7 +632,6 @@ func (s *Service) Shutdown(ctx context.Context, o ShutdownOptions) (ShutdownResu
 			s.maybeCloseLocked()
 		}
 	} else {
-		s.state = "draining"
 		s.cleanupRetry = 0
 		s.timerGeneration++
 		if s.timer != nil {
@@ -639,9 +641,6 @@ func (s *Service) Shutdown(ctx context.Context, o ShutdownOptions) (ShutdownResu
 	}
 	tenants := make([]*tenantEntry, 0, len(s.tenants))
 	for _, entry := range s.tenants {
-		// Fence every descendant under the shared mutex before releasing it.
-		entry.service.shutdownFence = true
-		entry.service.enterDrainLocked()
 		tenants = append(tenants, entry)
 	}
 	s.shutdownRunning = true
