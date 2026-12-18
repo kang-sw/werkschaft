@@ -53,8 +53,8 @@ func newTinyDecisionRunner(t *testing.T, configure func(*wsconfig.Options)) (*Ru
 
 func TestTinyAcquireResolvesDefaultsAndSmallFallbackAcrossHarnesses(t *testing.T) {
 	runner, cfg, pool := newTinyDecisionRunner(t, nil)
-	if wsconfig.UserMessagePreRouterEnabled(cfg) {
-		t.Fatal("pre-router default must be off")
+	if value, ok := wsconfig.GlobalOverride(cfg, wsconfig.ItemAgentUserMessagePreRouter); ok {
+		t.Fatalf("legacy pre-router default = %q", value)
 	}
 	cases := []struct {
 		harness string
@@ -84,8 +84,8 @@ func TestTinyAcquireExplicitGlobalWinsAcrossHarnesses(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	if wsconfig.UserMessagePreRouterEnabled(cfg) {
-		t.Fatal("explicit false pre-router enabled routing")
+	if value, ok := wsconfig.GlobalOverride(cfg, wsconfig.ItemAgentUserMessagePreRouter); !ok || value != "false" {
+		t.Fatalf("legacy pre-router scalar = %q, %t, want false", value, ok)
 	}
 	want := AcquireSpec{Harness: BackendClaude, Model: "explicit-tiny", Effort: "low", Mode: PureOneShot, SystemPrompt: "decision system"}
 	for _, harness := range []string{BackendClaude, BackendCodex, BackendAgy, BackendPiRPC, BackendWerk} {
@@ -138,8 +138,8 @@ func TestTinyAcquireRejectsMalformedStoredTinyAndUnavailablePool(t *testing.T) {
 
 func TestRunAlarmWatcherUsesTinyWithPreRouterOffAndSmallFallback(t *testing.T) {
 	runner, cfg, pool := newTinyDecisionRunner(t, nil)
-	if wsconfig.UserMessagePreRouterEnabled(cfg) {
-		t.Fatal("pre-router default must be off")
+	if value, ok := wsconfig.GlobalOverride(cfg, wsconfig.ItemAgentUserMessagePreRouter); ok {
+		t.Fatalf("legacy pre-router default = %q", value)
 	}
 	const answer = `{"suspected":[]}`
 	schema := json.RawMessage(`{"type":"object"}`)

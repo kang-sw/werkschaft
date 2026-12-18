@@ -108,6 +108,7 @@ func TestRouterContextIsolationAndReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	enableRouter(t, r, peer.ID, true)
 	clean(peer.ID)
 	if _, err := r.CloseConversation(id); err != nil {
 		t.Fatal(err)
@@ -145,6 +146,7 @@ func TestRouterBusyLead(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.c = f.runner.resident(st.ID)
+	enableRouter(t, f.runner, f.c.id, true)
 	f.lead = f.c.record()
 	pinRouterRing(t, f.c)
 	if _, err := f.runner.Send(f.c.id, "ordinary work"); err != nil {

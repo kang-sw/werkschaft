@@ -71,8 +71,8 @@ func newAlarmWatcherIntegration(t *testing.T, nativeCompaction bool) *alarmWatch
 	if _, err := wsconfig.SetGlobalAgentsTierForHarness(h.opts.Config, "small", "", "claude-small", BackendClaude, "high"); err != nil {
 		t.Fatalf("configure small child tier: %v", err)
 	}
-	if wsconfig.UserMessagePreRouterEnabled(h.opts.Config) {
-		t.Fatal("pre-router default must be off")
+	if value, ok := wsconfig.GlobalOverride(h.opts.Config, wsconfig.ItemAgentUserMessagePreRouter); ok {
+		t.Fatalf("legacy pre-router default = %q", value)
 	}
 
 	got := &reports{}

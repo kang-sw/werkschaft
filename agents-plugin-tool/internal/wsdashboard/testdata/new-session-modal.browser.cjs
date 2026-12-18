@@ -18,7 +18,7 @@ const CHOICES = {
   harnesses: [
     {
       harness: 'claude', lead: true, available: true,
-      whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true,
+      whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, user_message_pre_router: true,
       models: [{ id: 'claude-opus-4-7' }, { id: 'claude-sonnet-4-6' }, { id: 'claude-haiku-4-5' }],
       efforts: ['low', 'medium', 'high', 'max'],
       permission_modes: ['auto', 'default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions'],
@@ -26,7 +26,7 @@ const CHOICES = {
     },
     {
       harness: 'codex', lead: true, available: true,
-      whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true,
+      whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, user_message_pre_router: true,
       models: [{ id: 'gpt-5.4' }, { id: 'gpt-5.4-mini' }],
       efforts: ['low', 'medium', 'high', 'xhigh'],
       permission_modes: ['read-only', 'workspace-write', 'danger-full-access'],
@@ -34,7 +34,7 @@ const CHOICES = {
     },
     {
       harness: 'agy', lead: true, available: true,
-      whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true,
+      whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, user_message_pre_router: true,
       models: [{ id: 'gemini-3-pro' }],
       efforts: ['low', 'high'],
       permission_modes: ['auto'],
@@ -42,7 +42,7 @@ const CHOICES = {
     },
     {
       harness: 'werk', lead: true, available: true,
-      whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true,
+      whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true, user_message_pre_router: true,
       model_providers: ['openrouter', 'openai'],
       models: [{ id: 'vendor/fast', provider: 'openrouter' }, { id: 'gpt-5.4', provider: 'openai', display_name: 'GPT-5.4' }],
       efforts: [],
@@ -129,14 +129,33 @@ async function runUnifiedControlsFlow(browser, base) {
   let modal = await openModal();
   assert.equal(await modal.locator('[data-surface="new"]').getAttribute('role'), 'group');
   assert.match(await modal.locator('[data-surface="new"] .d-sc-heading-text').textContent(), /세션 컨트롤 콘솔/);
+  const preRow = modal.locator('[data-surface="new"] [data-control="userMessagePreRouter"]');
+  await preRow.waitFor({ state: 'visible' });
+  const prePlacement = await modal.locator('[data-surface="new"]').evaluate(root => {
+    const modes = root.querySelectorAll('.d-sc-column')[0];
+    const row = modes && modes.querySelector('[data-control="userMessagePreRouter"]');
+    return {
+      last: !!row && modes.lastElementChild === row,
+      label: row && row.querySelector('.d-sc-name') ? row.querySelector('.d-sc-name').textContent : '',
+      hint: row && row.querySelector('.d-sc-hint') ? row.querySelector('.d-sc-hint').textContent : ''
+    };
+  });
+  assert.equal(prePlacement.last, true, 'New Session pre-router card sits at the bottom of the left modes column');
+  assert.equal(prePlacement.label, '사전 라우터');
+  assert.match(prePlacement.hint, /읽기 전용/);
+  assert.equal(await preRow.getAttribute('aria-checked'), 'false', 'New Session pre-router defaults OFF');
   assert.equal(await modal.locator('[data-surface="new"] [data-control="userInputRouter"], [data-surface="new"] [data-control="user_input_router"]').count(), 0);
   const wb = modal.locator('[data-surface="new"] [data-control="whiteboardOnly"]');
   assert.equal(await wb.getAttribute('aria-checked'), 'true', 'draft starts with whiteboard-only ON');
   await wb.click();
   assert.equal(await wb.getAttribute('aria-checked'), 'false', 'draft toggle is instant');
   assert.equal(await modal.locator('[data-surface="new"] [data-control="whiteboardSidecar"]').isVisible(), false, 'sidecar hidden when whiteboard-only OFF');
+  await preRow.click();
+  assert.equal(await preRow.getAttribute('aria-checked'), 'true', 'pre-router toggles while whiteboard-only is OFF');
+  assert.equal(await wb.getAttribute('aria-checked'), 'false');
   await wb.click();
   assert.equal(await wb.getAttribute('aria-checked'), 'true');
+  assert.equal(await preRow.getAttribute('aria-checked'), 'true', 'whiteboard-only change never clamps pre-router');
   await modal.locator('[data-surface="new"] [data-control="whiteboardSidecar"]:not([disabled])').click();
   await waitChecked('whiteboardSidecar', true);
   await modal.locator('[data-surface="new"] [data-control="extChat"]').click();
@@ -163,13 +182,15 @@ async function runUnifiedControlsFlow(browser, base) {
   await page.waitForFunction(() => !document.querySelector('.rpop.ns-modal:not([hidden])'));
   assert.equal(await page.locator('.ns-controls .d-session-controls, [data-surface="new"]').count(), 0, 'closing disposes draft controls');
   modal = await openModal();
-  for (const key of ['dashboardControl', 'convHistory', 'computerUse']) {
+  for (const key of ['dashboardControl', 'convHistory', 'computerUse', 'userMessagePreRouter']) {
     assert.equal(await modal.locator('[data-surface="new"] [data-control="' + key + '"]').getAttribute('aria-checked'), 'false', key + ' resets OFF on fresh draft');
   }
   assert.equal(await modal.locator('[data-surface="new"] [data-control="extChat"] .d-sc-disclosure').textContent(), '끔');
   await page.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] .d-sc-count').textContent === '0 / 5');
   await selectGrants(modal);
   await page.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] .d-sc-count').textContent === '4 / 5');
+  await modal.locator('[data-surface="new"] [data-control="userMessagePreRouter"]').click();
+  await waitChecked('userMessagePreRouter', true);
   await modal.locator('.pmseg [data-level="workdir-write"]').click();
   await modal.locator('.ns-label-in').fill('fresh');
   const freshNav = page.waitForResponse(r => new URL(r.url()).pathname === '/s/freshsess');
@@ -186,10 +207,12 @@ async function runUnifiedControlsFlow(browser, base) {
   assert.equal(body.computer_use_access, true);
   assert.deepEqual(body.ext_chat_access, ['mock-chat']);
   assert.equal(body.permission_level, 'workdir-write');
+  assert.equal(body.user_message_pre_router, true, 'pre-router selection sent on permission creation');
   assert.equal('hiring' in body, false, 'hiring is never sent on creation');
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('ws.dashboard.newSession') || '{}'));
   assert.equal(stored.whiteboardOnly, true);
   assert.equal(stored.whiteboardSidecar, true);
+  assert.equal(stored.userMessagePreRouter, true, 'pre-router remembered after successful 201');
   assert.equal(JSON.stringify(stored).includes('dashboard'), false, 'high-impact grants never persist');
 
   // Modes persist across reopen; high-impact permissions always reset OFF.
@@ -197,6 +220,7 @@ async function runUnifiedControlsFlow(browser, base) {
   await page.locator('#rail .rnew').first().waitFor({ state: 'attached' });
   modal = await openModal();
   await waitChecked('whiteboardOnly', true);
+  await waitChecked('userMessagePreRouter', true);
   await modal.locator('[data-surface="new"] [data-control="whiteboardSidecar"]:not([disabled])').waitFor();
   await waitChecked('whiteboardSidecar', true);
   for (const key of ['dashboardControl', 'convHistory', 'computerUse']) {
@@ -206,6 +230,7 @@ async function runUnifiedControlsFlow(browser, base) {
   await page.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] .d-sc-count').textContent === '0 / 5');
   await modal.locator('[data-surface="new"] [data-control="whiteboardOnly"]').click();
   assert.equal(await modal.locator('[data-surface="new"] [data-control="whiteboardSidecar"]').isVisible(), false);
+  assert.equal(await modal.locator('[data-surface="new"] [data-control="userMessagePreRouter"]').getAttribute('aria-checked'), 'true', 'restored pre-router stays ON with whiteboard-only OFF');
   await modal.locator('.ns-x').click();
   await page.waitForFunction(() => !document.querySelector('.rpop.ns-modal:not([hidden])'));
   assert.equal(await page.locator('.ns-controls .d-session-controls, [data-surface="new"]').count(), 0);
@@ -222,6 +247,7 @@ async function runUnifiedControlsFlow(browser, base) {
     h.whiteboard_sidecar = false;
     h.dashboard_control = false;
     h.computer_use_access = false;
+    h.user_message_pre_router = false;
   }
   const posts2 = [];
   await context2.route('**/*', async route => {
@@ -257,6 +283,8 @@ async function runUnifiedControlsFlow(browser, base) {
     await page2.waitForFunction(key => document.querySelector('.rpop.ns-modal [data-surface="new"] [data-control="' + key + '"]')?.disabled === true, key);
   }
   await page2.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] [data-control="whiteboardSidecar"]')?.disabled === true);
+  await page2.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] [data-control="userMessagePreRouter"]')?.hidden === true);
+  assert.equal(await modal2.locator('[data-surface="new"] [data-control="userMessagePreRouter"]').isVisible(), false, 'unsupported daemon hides the New Session pre-router card');
   await modal2.locator('[data-surface="new"] [data-control="convHistory"]').click();
   const plainNav = page2.waitForResponse(r => new URL(r.url()).pathname === '/s/plainsess');
   await modal2.locator('.ns-cta.go').click();
@@ -266,7 +294,7 @@ async function runUnifiedControlsFlow(browser, base) {
   const plain = posts2[0].body;
   assert.equal(plain.whiteboard_first, true);
   assert.equal(plain.conv_history_access, true);
-  for (const omitted of ['whiteboard_sidecar', 'computer_use_access', 'dashboard_control_access', 'ext_chat_access', 'hiring']) {
+  for (const omitted of ['whiteboard_sidecar', 'computer_use_access', 'dashboard_control_access', 'ext_chat_access', 'user_message_pre_router', 'hiring']) {
     assert.equal(omitted in plain, false, omitted + ' must be omitted when unsupported or false');
   }
   assert.deepEqual(errors2, [], 'unsupported flags page errors');
@@ -321,12 +349,22 @@ async function runUnifiedControlsFlow(browser, base) {
           const modal = page.locator('.rpop.ns-modal:not([hidden])');
           await modal.waitFor();
           await modal.locator('[data-surface="new"] [data-control="whiteboardOnly"]').waitFor();
+          await modal.locator('[data-surface="new"] [data-control="userMessagePreRouter"]').waitFor({ state: 'visible' });
           await modal.locator('[data-harness="claude"]:not([disabled])').waitFor();
           return modal;
         }
 
         const modal = await openModal();
         assert.equal(await page.locator('.ns-scrim:not([hidden])').isVisible(), true, `${theme}/${width}: backdrop scrim is visible`);
+        const defaultPre = modal.locator('[data-surface="new"] [data-control="userMessagePreRouter"]');
+        assert.equal(await defaultPre.getAttribute('aria-checked'), 'false', `${theme}/${width}: pre-router defaults OFF`);
+        const defaultPlacement = await modal.locator('[data-surface="new"]').evaluate(root => {
+          const modes = root.querySelectorAll('.d-sc-column')[0];
+          const row = modes && modes.querySelector('[data-control="userMessagePreRouter"]');
+          return { last: !!row && modes.lastElementChild === row, label: row?.querySelector('.d-sc-name')?.textContent || '' };
+        });
+        assert.equal(defaultPlacement.last, true, `${theme}/${width}: pre-router card sits at the bottom of modes`);
+        assert.equal(defaultPlacement.label, '사전 라우터', `${theme}/${width}: pre-router label is localized`);
 
         // Measure layout & rects
         const metrics = await modal.evaluate((el, vpW) => {
@@ -454,6 +492,15 @@ async function runUnifiedControlsFlow(browser, base) {
 
           // 5. Switch back to Claude: Advanced disclosure + danger CTA states + isolation switch
           await modal.locator('[data-harness="claude"]').click();
+          // Agy mode keeps the pre-router card available and toggles it without exclusion.
+          await modal.locator('[data-harness="agy"]').click();
+          const agyPre = modal.locator('[data-surface="new"] [data-control="userMessagePreRouter"]');
+          assert.equal(await agyPre.isVisible(), true, 'Agy mode exposes the pre-router card');
+          assert.equal(await agyPre.isDisabled(), false, 'Agy mode pre-router card is enabled');
+          await agyPre.click();
+          assert.equal(await agyPre.getAttribute('aria-checked'), 'true', 'Agy mode toggles pre-router');
+          await modal.locator('[data-harness="claude"]').click();
+          assert.equal(await agyPre.getAttribute('aria-checked'), 'true', 'pre-router mode survives a harness switch');
           const adv = modal.locator('.pmadv');
           assert.equal(await adv.evaluate(d => d.open), false, 'Advanced starts collapsed');
           await adv.locator('summary').click();
@@ -482,20 +529,34 @@ async function runUnifiedControlsFlow(browser, base) {
           assert.equal(await hiringRow.isDisabled(), true, 'hiring is post-creation only');
           assert.match(await hiringRow.locator('.d-sc-hint').textContent(), /세션 생성 후 사용할 수 있습니다/);
           assert.equal(await modal.locator('[data-control="userInputRouter"], [data-control="user_input_router"]').count(), 0);
+          const pre = modal.locator('[data-surface="new"] [data-control="userMessagePreRouter"]');
+          assert.equal(await pre.getAttribute('aria-checked'), 'true');
           await iso.click();
           await wb.click();
+          assert.equal(await wb.getAttribute('aria-checked'), 'false');
+          assert.equal(await pre.getAttribute('aria-checked'), 'true', 'turning whiteboard-only OFF never clamps pre-router OFF');
+          // Claude import is blocked while pre-router is ON and keeps the selection.
+          await page.evaluate(() => {
+            window.__importEvents = 0;
+            document.addEventListener('ws:claude-import-open', () => { window.__importEvents += 1; });
+          });
+          await modal.locator('[data-claude-import-trigger]').click();
+          assert.match(await modal.locator('[data-surface="new"] .d-sc-notice').textContent(), /사전 라우터를 끄세요/);
+          assert.equal(await pre.getAttribute('aria-checked'), 'true', 'blocked Claude import keeps the pre-router selection');
+          assert.equal(await page.evaluate(() => window.__importEvents), 0, 'blocked Claude import dispatches no launch event');
           await conv.click();
           assert.equal(await iso.getAttribute('aria-checked'), 'true');
-          assert.equal(await wb.getAttribute('aria-checked'), 'false');
           assert.equal(await conv.getAttribute('aria-checked'), 'true');
           await modal.locator('[data-surface="new"]').screenshot({ path: out(`ns-console-${theme}-${width}.png`) });
           await page.screenshot({ path: out(`ns-toggles-${theme}-${width}.png`) });
+          await modal.locator('[data-surface="new"]').screenshot({ path: out(`ns-prerouter-${theme}-${width}.png`) });
 
           // Dismiss via x button, reopen, dismiss via backdrop scrim click
           await modal.locator('.ns-x').click();
           assert.equal(await page.locator('.rpop.ns-modal').isVisible(), false, 'x button hides modal completely');
           assert.equal(await page.locator('.ns-scrim:not([hidden])').count(), 0, 'scrim hides on close');
           const m2 = await openModal();
+          assert.equal(await m2.locator('[data-surface="new"] [data-control="userMessagePreRouter"]').getAttribute('aria-checked'), 'false', 'closed unsaved draft resets pre-router OFF');
           await page.mouse.click(4, 4);
           assert.equal(await page.locator('.rpop.ns-modal').isVisible(), false, 'backdrop scrim click hides modal completely');
         } else {
@@ -524,7 +585,14 @@ async function runUnifiedControlsFlow(browser, base) {
           } else await lin.fill('  스모크 라벨  ');
           // wbOnly starts ON by default; enable conv-history to verify both payloads & whiteboardFirst seeding
           assert.equal(await m.locator('[data-surface="new"] [data-control="whiteboardOnly"]').getAttribute('aria-checked'), 'true', `${theme}/${width}: whiteboardOnly starts ON`);
+          const labelPre = m.locator('[data-surface="new"] [data-control="userMessagePreRouter"]');
+          assert.equal(await labelPre.getAttribute('aria-checked'), 'false', `${theme}/${width}: fresh modal defaults pre-router OFF`);
           await m.locator('[data-surface="new"] [data-control="convHistory"]').click();
+          await labelPre.click();
+          assert.equal(await labelPre.getAttribute('aria-checked'), 'true', `${theme}/${width}: pre-router toggles in New Session`);
+          if (shots) {
+            await m.locator('[data-surface="new"]').screenshot({ path: out(`ns-prerouter-on-${theme}-${width}.png`) });
+          }
           leadCreated = true;
           seq.length = 0; labels.length = 0;
           await lin.focus();
@@ -535,12 +603,14 @@ async function runUnifiedControlsFlow(browser, base) {
           assert.equal(posts.at(-1).path, '/agents/leads');
           assert.equal(posts.at(-1).body.conv_history_access, true, `${theme}/${width}: conv_history_access=true sent on creation`);
           assert.equal(posts.at(-1).body.whiteboard_first, true, `${theme}/${width}: whiteboard_first=true sent on creation`);
+          assert.equal(posts.at(-1).body.user_message_pre_router, true, `${theme}/${width}: user_message_pre_router=true sent on creation`);
           const stored = await page.evaluate(() => ({
             wbFirst: localStorage.getItem('ws.dashboard.whiteboardFirst.newsess'),
             newSess: JSON.parse(localStorage.getItem('ws.dashboard.newSession') || '{}')
           }));
           assert.equal(stored.wbFirst, '1', `${theme}/${width}: whiteboardFirst.<id> seeded on 201`);
           assert.equal(stored.newSess.whiteboardOnly, true, `${theme}/${width}: whiteboardOnly remembered in ws.dashboard.newSession`);
+          assert.equal(stored.newSess.userMessagePreRouter, true, `${theme}/${width}: pre-router remembered in ws.dashboard.newSession`);
         }
 
         assert.deepEqual(errors, [], `${theme}/${width} page errors`);
