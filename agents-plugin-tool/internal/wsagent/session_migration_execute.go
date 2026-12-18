@@ -140,13 +140,20 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 	if r.sameMigrationRoot(srcRec.Root, targetRoot) {
 		return wsdashboard.SessionMigrationResult{}, badRequest("target_root %q must differ from source root", targetRoot)
 	}
-	checkpoint, turnSnap, err := srcConv.migrationCheckpointSnapshot(&baseline)
+	frozen, turnSnap, err := srcConv.freezeMigration(ctx, &baseline)
 	if err != nil {
 		if errors.Is(err, errClosed) {
 			return wsdashboard.SessionMigrationResult{}, r.closedMigrationRefusal(sourceID)
 		}
 		return wsdashboard.SessionMigrationResult{}, err
 	}
+	checkpoint, _, err := r.foldMigration(ctx, frozen, false)
+	if err != nil {
+		return wsdashboard.SessionMigrationResult{}, err
+	}
+	// Destination publication uses the capture-time launch record; ordinary
+	// source turns or compactions after the frozen snapshot do not change it.
+	srcRec = frozen.Source
 	if !isMove {
 		if err := srcConv.recheckCloneSnapshot(turnSnap); err != nil {
 			return wsdashboard.SessionMigrationResult{}, err
