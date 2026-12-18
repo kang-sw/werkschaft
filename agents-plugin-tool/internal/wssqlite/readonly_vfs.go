@@ -17,8 +17,8 @@ import (
 
 // The read-only VFS is registered exactly once per process and never closed.
 //
-// Pinned upstream trap in modernc.org/sqlite@v1.30.2: vfs.New passes the vfs
-// pointer to Xsqlite3_fsFS (vfs/vfs_darwin_arm64.go:1294), which allocates it
+// Pinned upstream trap in modernc.org/sqlite@v1.30.2: vfs.New calls
+// Xsqlite3_fsFS (vfs/vfs_darwin_arm64.go:1294), which allocates the VFS
 // through sqlite3.Xsqlite3_malloc. On Darwin arm64 that allocator stores an
 // 8-byte size header and returns malloc+8 (lib/sqlite_darwin_arm64.go:17885-93),
 // and its free path subtracts 8 before calling libc free
@@ -39,11 +39,12 @@ var (
 func readonlyVFS() (string, *readonlyVFSRegistry, error) {
 	readonlyVFSOnce.Do(func() {
 		registry := &readonlyVFSRegistry{files: make(map[string]*readonlyOverlayFS)}
-		name, _, err := sqlitevfs.New(registry)
+		name, handle, err := sqlitevfs.New(registry)
 		if err != nil {
 			readonlyVFSErr = err
 			return
 		}
+		registry.handle = handle
 		readonlyVFSName = name
 		readonlyVFSInstance = registry
 	})
@@ -55,9 +56,10 @@ func readonlyVFS() (string, *readonlyVFSRegistry, error) {
 // snapshot is alive; entries are removed once the snapshot database is closed.
 // Virtual names carry no source paths and are never reused.
 type readonlyVFSRegistry struct {
-	mu    sync.RWMutex
-	files map[string]*readonlyOverlayFS
-	seq   atomic.Uint64
+	handle *sqlitevfs.FS // Own the registration and its TLS for the process lifetime.
+	mu     sync.RWMutex
+	files  map[string]*readonlyOverlayFS
+	seq    atomic.Uint64
 }
 
 const readonlyVirtualNamePrefix = "wsmeta-readonly-"
