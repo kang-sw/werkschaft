@@ -1,0 +1,300 @@
+import assert from 'node:assert/strict';
+import test, { afterEach } from 'node:test';
+import { createRequire } from 'node:module';
+import { createDraft } from './session-controls-draft.ts';
+import { mount } from './session-controls-panel.ts';
+import { composer, ownerFor } from './session-controls-live.ts';
+import type { PanelOptions, PanelState } from './session-controls.ts';
+
+const require = createRequire(import.meta.url);
+const fixture = require('../../../internal/wsdashboard/testdata/session-controls-fixture.cjs');
+
+const tr = (key: string, ...args: unknown[]) => args.length ? key + '(' + args.join('|') + ')' : key;
+const flush = async (turns = 40) => {
+  for (let i = 0; i < turns; i++) await Promise.resolve();
+};
+
+const savedGlobals = new Map<string, PropertyDescriptor | undefined>();
+function setGlobal(name: string, value: unknown) {
+  if (!savedGlobals.has(name)) savedGlobals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+  Object.defineProperty(globalThis, name, { value, writable: true, configurable: true, enumerable: true });
+}
+afterEach(() => {
+  for (const [name, desc] of savedGlobals) {
+    if (desc) Object.defineProperty(globalThis, name, desc);
+    else Reflect.deleteProperty(globalThis, name);
+  }
+  savedGlobals.clear();
+});
+
+const preRouterSupport = [{
+  harness: 'claude', lead: true, available: true, user_message_pre_router: true,
+  dashboard_control: true, computer_use_access: true, whiteboard_sidecar: true,
+}];
+
+function baseState(over: Partial<PanelState> = {}): PanelState {
+  return {
+    capable: true, whiteboardOnly: false, revision: 1, whiteboardSidecar: false,
+    sidecarSupported: true, sidecarBusy: false, userMessagePreRouter: false,
+    preRouterSupported: true, dashboardSupported: true, dashboardControl: false,
+    computerSupported: true, computerUse: false, readOnly: false, convHistory: false,
+    extChat: [], plugins: [], hiring: false, hiringDisabled: false, hiringReason: '',
+    safeStop: false, pending: [], busy: false, notice: '', ...over,
+  };
+}
+
+function mountPanel(state: PanelState, over: Partial<PanelOptions> = {}, opts: any = {}) {
+  const dom = fixture.createDom(opts);
+  if (opts.hold !== false) fixture.installHoldConfirm(dom);
+  setGlobal('window', dom.window);
+  setGlobal('document', dom.document);
+  setGlobal('localStorage', dom.localStorage);
+  setGlobal('fetch', dom.fetch);
+  setGlobal('Node', fixture.FakeNode);
+  setGlobal('Element', fixture.El);
+  const host = dom.document.createElement('div');
+  dom.body.appendChild(host);
+  const changes: unknown[][] = [];
+  const panel = mount(host, {
+    surface: 'composer', tr,
+    change: (key, value) => { changes.push([key, value]); },
+    stop: () => {}, close: () => {}, resize: () => {}, ...over,
+  });
+  panel.update(state);
+  const root = host.querySelector('.d-session-controls');
+  return { dom, panel, root, changes };
+}
+
+function setupLive(opts: any = {}) {
+  const dom = fixture.createDom({
+    ...opts,
+    support: opts.support === undefined ? preRouterSupport : opts.support,
+  });
+  fixture.installHoldConfirm(dom);
+  setGlobal('window', dom.window);
+  setGlobal('document', dom.document);
+  setGlobal('localStorage', dom.localStorage);
+  setGlobal('Node', fixture.FakeNode);
+  setGlobal('Element', fixture.El);
+  const pending: Array<{ url: string; body: any; resolve: (response: any) => void }> = [];
+  const base = dom.fetch;
+  const fetch = (url: string, init: any = {}) => {
+    const pathname = new URL(String(url), 'http://127.0.0.1').pathname;
+    if (init.method === 'POST' && pathname.endsWith('/pre-router')) {
+      return new Promise(resolve => pending.push({
+        url: String(url), body: JSON.parse(init.body), resolve,
+      }));
+    }
+    return base(url, init);
+  };
+  setGlobal('fetch', fetch);
+  const warn: string[] = [];
+  const hooks = {
+    id: dom.agent.id, tr,
+    refresh() {}, saved() {}, warn(message: string) { warn.push(message); },
+    blocked: () => false, needsHold: () => false, markHold() {}, hidden: () => false,
+  };
+  return { dom, hooks, pending, warn };
+}
+
+async function openPanel(dom: any) {
+  dom.trigger.click();
+  await flush();
+  const pop = dom.document.querySelector('.d-sc-popover');
+  assert.ok(pop, 'composer panel must open');
+  return pop;
+}
+
+test('draft defaults pre-router off, gates capability, validates and blocks Claude import without losing selection', () => {
+  const fresh = createDraft({});
+  assert.equal(fresh.state.userMessagePreRouter, false);
+  assert.equal(fresh.state.preRouterSupported, false);
+  fresh.change('userMessagePreRouter', true);
+  assert.equal(fresh.state.userMessagePreRouter, false, 'unsupported switch refuses');
+  assert.equal(createDraft({ userMessagePreRouter: 'true' as unknown as boolean }).state.userMessagePreRouter, false);
+
+  const draft = createDraft({ whiteboardOnly: true, userMessagePreRouter: true });
+  assert.equal(draft.state.userMessagePreRouter, true);
+  assert.equal(draft.update({ lead: true, available: true, user_message_pre_router: true }, false, false), false);
+  assert.equal(draft.state.preRouterSupported, true);
+  assert.equal(draft.snapshot().userMessagePreRouter, true);
+  assert.equal(draft.snapshot().needsCheck, true, 'pre-router requires a fresh capability check');
+  assert.equal(draft.importBlocked(), true);
+  assert.equal(draft.state.userMessagePreRouter, true, 'blocked import keeps the selection');
+
+  const selections = {
+    whiteboardOnly: true, whiteboardSidecar: false, userMessagePreRouter: true,
+    dashboardControl: false, convHistory: false, extChat: [], computerUse: false, hiring: false,
+  };
+  const modern = { lead: true, available: true, approval_capabilities: {}, user_message_pre_router: true };
+  assert.equal(draft.validate(selections, modern, [], '', undefined), '');
+  assert.equal(draft.validate(selections, { ...modern, user_message_pre_router: false }, [], '', undefined), 'js.controls.changed');
+
+  draft.change('whiteboardOnly', false);
+  assert.equal(draft.state.userMessagePreRouter, true, 'whiteboardOnly off never clamps pre-router off');
+  assert.equal(draft.update({ lead: true, available: true, user_message_pre_router: false }, false, false), true);
+  assert.equal(draft.state.userMessagePreRouter, false, 'confirmed capability loss clears the switch');
+  assert.equal(draft.importBlocked(), false);
+});
+
+test('panel renders an independent pre-router card gated by capability and privileged busy only', () => {
+  const h = mountPanel(baseState({ userMessagePreRouter: true, preRouterSupported: true }));
+  const modes = h.root.querySelectorAll('.d-sc-column')[0];
+  const row = modes.querySelector('[data-control="userMessagePreRouter"]');
+  assert.ok(row, 'pre-router row renders');
+  assert.equal(modes.lastElementChild, row, 'row sits at the bottom of the modes column');
+  assert.equal(row.querySelector('.d-sc-name').textContent, 'js.controls.pre_router');
+  assert.equal(row.querySelector('.d-sc-hint').textContent, 'js.controls.pre_router_hint');
+  assert.equal(row.hidden, false);
+  assert.equal(row.getAttribute('aria-checked'), 'true');
+  assert.equal(h.root.querySelector('.d-sc-empty').hidden, true, 'no empty mode label while router is on');
+  const chips = h.root.querySelector('.d-sc-chips').children;
+  assert.equal(chips[chips.length - 1].textContent, 'js.controls.pre_router');
+  assert.equal(chips[chips.length - 1].hidden, false);
+  assert.equal([...h.root.querySelectorAll('.d-sc-restart')].every((band: any) => band.hidden), true,
+    'pre-router never adds a pending restart band');
+  assert.equal([...h.root.querySelectorAll('.d-sc-badge')].some((badge: any) => badge.getAttribute('data-restart') === 'userMessagePreRouter'), false);
+
+  row.click();
+  assert.deepEqual(h.changes, [['userMessagePreRouter', false]], 'normal click toggles without a hold');
+  assert.equal(h.dom.timers.length, 0);
+
+  h.panel.update(baseState({ userMessagePreRouter: false, preRouterSupported: true, boardBusy: true, busy: false, revision: 2 }));
+  assert.equal(row.disabled, false, 'boardBusy does not gate the privileged pre-router control');
+  h.panel.update(baseState({ userMessagePreRouter: false, preRouterSupported: true, boardBusy: false, busy: true, revision: 3 }));
+  assert.equal(row.disabled, true, 'privileged busy gates pre-router');
+  h.panel.update(baseState({ userMessagePreRouter: false, preRouterSupported: false, capable: true, revision: 4 }));
+  assert.equal(row.hidden, true, 'unsupported harness hides the row');
+  h.panel.update(baseState({ userMessagePreRouter: false, preRouterSupported: true, capable: false, revision: 5 }));
+  assert.equal(row.hidden, true, 'non-lead or companion session hides the row');
+});
+
+test('live pre-router toggles optimistically across panel, posts independently, reconciles revisions, and hides on 404', async () => {
+  const env = setupLive({
+    id: 'pre-router-a',
+    agent: { whiteboard_only: false, whiteboard_only_rev: 5, user_message_pre_router: false, user_message_pre_router_rev: 5 },
+  });
+  const control = composer(env.hooks as any, env.dom.trigger as any, { on: false, rev: 5, preRouter: { on: false, rev: 5 } });
+  control.sync({ ...env.dom.agent });
+  await flush();
+  const pop = await openPanel(env.dom);
+  const row = pop.querySelector('[data-control="userMessagePreRouter"]');
+  assert.ok(row);
+  assert.equal(row.hidden, false);
+
+  row.click();
+  assert.equal(control.on(), false, 'whiteboard mode stays independent');
+  assert.equal(ownerFor('pre-router-a').preRouterOn, true, 'optimistic state before the POST resolves');
+  assert.equal(row.getAttribute('aria-checked'), 'true');
+  assert.equal(pop.querySelector('.d-sc-empty').hidden, true);
+  const chip = pop.querySelector('.d-sc-chips').children[pop.querySelector('.d-sc-chips').children.length - 1];
+  assert.equal(chip.textContent, 'js.controls.pre_router');
+  assert.equal(chip.hidden, false);
+  assert.equal([...pop.querySelectorAll('.d-sc-restart')].every((band: any) => band.hidden), true,
+    'pre-router never adds a pending restart band');
+  assert.equal(env.pending.length, 1);
+  const first = env.pending[0]!;
+  assert.equal(first.url, '/s/pre-router-a/pre-router');
+  assert.deepEqual(first.body, { user_message_pre_router: true });
+
+  first.resolve(fixture.makeResponse(200, { user_message_pre_router: true, user_message_pre_router_rev: 6 }));
+  await flush();
+  assert.equal(ownerFor('pre-router-a').preRouterOn, true);
+
+  // Stale page and stale read revisions never undo the newer save.
+  ownerFor('pre-router-a').page({ on: false, rev: 5, preRouter: { on: false, rev: 5 } });
+  assert.equal(ownerFor('pre-router-a').preRouterOn, true);
+  const apply1 = control.beginRead();
+  const apply2 = control.beginRead();
+  apply2({ ...env.dom.agent, user_message_pre_router: true, user_message_pre_router_rev: 7, dashboard_control_access: true });
+  apply1({ ...env.dom.agent, user_message_pre_router: false, user_message_pre_router_rev: 6, dashboard_control_access: false });
+  await flush();
+  assert.equal(ownerFor('pre-router-a').preRouterOn, true, 'older read still reconciles a newer pre-router revision');
+
+  // Newer page revision turns it off; a failed toggle rolls back and a 404 hides it.
+  ownerFor('pre-router-a').page({ on: false, rev: 5, preRouter: { on: false, rev: 8 } });
+  assert.equal(ownerFor('pre-router-a').preRouterOn, false);
+  row.click();
+  await flush();
+  assert.equal(env.pending.length, 2);
+  env.pending[1]!.resolve(fixture.makeResponse(404, 'pre-router unavailable'));
+  await flush();
+  assert.equal(ownerFor('pre-router-a').preRouterOn, false, '404 rolls back optimistic state');
+  assert.equal(ownerFor('pre-router-a').preRouterUnsupported, true);
+  assert.equal(row.hidden, true, '404 hides the pre-router row');
+  control.destroy();
+});
+
+test('live pre-router ignores stale POST failures and stays capability and permission gated', async () => {
+  const env = setupLive({
+    id: 'pre-router-b',
+    agent: { user_message_pre_router: false, user_message_pre_router_rev: 1 },
+  });
+  const control = composer(env.hooks as any, env.dom.trigger as any, { on: false, rev: 1, preRouter: { on: false, rev: 1 } });
+  control.sync({ ...env.dom.agent });
+  await flush();
+  const pop = await openPanel(env.dom);
+  const row = pop.querySelector('[data-control="userMessagePreRouter"]');
+  row.click();
+  row.click();
+  await flush();
+  assert.equal(env.pending.length, 2);
+  env.pending[1]!.resolve(fixture.makeResponse(200, { user_message_pre_router: false, user_message_pre_router_rev: 3 }));
+  await flush();
+  assert.equal(ownerFor('pre-router-b').preRouterOn, false);
+  env.pending[0]!.resolve(fixture.makeResponse(500, 'stale failure'));
+  await flush();
+  assert.equal(ownerFor('pre-router-b').preRouterOn, false, 'stale failure does not undo the newer answer');
+  assert.deepEqual(env.warn, [], 'stale failure is not reported as the latest error');
+  control.destroy();
+
+  const unsupported = setupLive({
+    id: 'pre-router-c',
+    agent: { user_message_pre_router: false, user_message_pre_router_rev: 1 },
+    support: [{ harness: 'claude', lead: true, available: true, dashboard_control: true, computer_use_access: true, whiteboard_sidecar: true }],
+  });
+  const c2 = composer(unsupported.hooks as any, unsupported.dom.trigger as any, { on: false, rev: 1 });
+  c2.sync({ ...unsupported.dom.agent });
+  await flush();
+  const pop2 = await openPanel(unsupported.dom);
+  const row2 = pop2.querySelector('[data-control="userMessagePreRouter"]');
+  assert.equal(row2.hidden, true, 'missing capability hides the row');
+  ownerFor('pre-router-c').change('userMessagePreRouter', true, tr);
+  await flush();
+  assert.equal(unsupported.pending.length, 0, 'unsupported capability refuses the write');
+  c2.destroy();
+
+  const lan = setupLive({
+    id: 'pre-router-d',
+    agent: { can_control: false, user_message_pre_router: false, user_message_pre_router_rev: 1 },
+  });
+  const c3 = composer(lan.hooks as any, lan.dom.trigger as any, { on: false, rev: 1 });
+  c3.sync({ ...lan.dom.agent });
+  await flush();
+  const pop3 = await openPanel(lan.dom);
+  const row3 = pop3.querySelector('[data-control="userMessagePreRouter"]');
+  assert.equal(row3.disabled, true, 'can_control false gates the privileged pre-router control');
+  row3.click();
+  await flush();
+  assert.equal(lan.pending.length, 0, 'privileged busy refuses the LAN write');
+  c3.destroy();
+});
+
+test('whiteboard adapter reads data-pre-router independently of data-wbonly and forwards it to the shared owner', async () => {
+  const h = fixture.createSessionHarness({
+    id: 'pre-router-js', serverOn: null,
+    support: preRouterSupport,
+    agent: { user_message_pre_router: false, user_message_pre_router_rev: 2 },
+  });
+  assert.equal(h.clive.hasAttribute('data-wbonly'), false);
+  h.clive.setAttribute('data-pre-router', '1');
+  h.clive.setAttribute('data-pre-router-rev', '4');
+  h.wbSyncFromServer();
+  await h.flush();
+  await h.openPanel();
+  const row = h.row('userMessagePreRouter', h.panel());
+  assert.ok(row, 'pre-router row renders without a data-wbonly attribute');
+  assert.equal(row.hidden, false);
+  assert.equal(row.getAttribute('aria-checked'), 'true');
+  assert.equal(h.wbOnlyOn(), false, 'whiteboard mode remains off');
+});

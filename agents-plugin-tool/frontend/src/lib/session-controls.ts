@@ -3,6 +3,7 @@
 export interface Selections {
   whiteboardOnly: boolean;
   whiteboardSidecar: boolean;
+  userMessagePreRouter: boolean;
   dashboardControl: boolean;
   convHistory: boolean;
   extChat: readonly string[];
@@ -11,7 +12,7 @@ export interface Selections {
 }
 
 export type ControlKey = keyof Selections;
-export type RestartKey = Exclude<ControlKey, "whiteboardOnly" | "whiteboardSidecar" | "hiring">;
+export type RestartKey = Exclude<ControlKey, "whiteboardOnly" | "whiteboardSidecar" | "userMessagePreRouter" | "hiring">;
 
 export interface ControlPlugin {
   plugin_id: string;
@@ -23,6 +24,7 @@ export interface PanelState extends Selections {
   capable: boolean;
   sidecarSupported: boolean;
   sidecarBusy: boolean;
+  preRouterSupported: boolean;
   dashboardSupported: boolean;
   computerSupported: boolean;
   plugins: readonly ControlPlugin[];

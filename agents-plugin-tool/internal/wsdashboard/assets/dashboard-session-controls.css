@@ -188,6 +188,11 @@
 }
 .d-session-controls .d-sc-sub .d-sc-row { min-height: 30px; padding: 4px 6px; font-size: 11.5px; }
 .d-session-controls .d-sc-sub .d-sc-hint { font-size: 10px; }
+.d-session-controls .d-sc-pre-router {
+  margin-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--wb-muted-fg) 18%, transparent);
+  border-radius: 0 0 7px 7px;
+}
 .d-session-controls .d-sc-switch {
   flex: none;
   width: 30px;

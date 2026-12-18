@@ -57,7 +57,7 @@ test('new session saves only successful starts and restores available per-harnes
   env.typeModel('opus'); env.pickMode('plan'); env.pickEffort('high');
   click(start); reply(500, {}, 'error'); assert.equal(writes, 0);
   click(start); reply(201, { id: '1' }); assert.equal(writes, 1);
-  assert.deepEqual(JSON.parse(raw), { harness: 'claude', harnesses: { claude: { model: 'opus', provider: '', mode: 'plan', effort: 'high', iso: 'default' } }, whiteboardOnly: true, whiteboardSidecar: false });
+  assert.deepEqual(JSON.parse(raw), { harness: 'claude', harnesses: { claude: { model: 'opus', provider: '', mode: 'plan', effort: 'high', iso: 'default' } }, whiteboardOnly: true, whiteboardSidecar: false, userMessagePreRouter: false });
   p.open('root', 'name', btn);
   assert.equal(modelInput.value, 'opus');
   assert.equal(env.checkedMode(), 'plan');

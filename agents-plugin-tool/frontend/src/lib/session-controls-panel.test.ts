@@ -30,6 +30,8 @@ function baseState(over: Partial<PanelState> = {}): PanelState {
     whiteboardSidecar: false,
     sidecarSupported: true,
     sidecarBusy: false,
+    userMessagePreRouter: false,
+    preRouterSupported: false,
     dashboardSupported: true,
     dashboardControl: false,
     computerSupported: true,
@@ -136,7 +138,7 @@ test('panel mounts Layout B columns, summary chips, counter meter, and controls'
 
 test('permissionCount and summary meter count each enabled permission once', () => {
   assert.equal(permissionCount({
-    whiteboardOnly: true, whiteboardSidecar: true, dashboardControl: true,
+    whiteboardOnly: true, whiteboardSidecar: true, userMessagePreRouter: false, dashboardControl: true,
     convHistory: true, extChat: ['a', 'b'], computerUse: true, hiring: true,
   }), 5);
   const h = mountPanel(baseState({

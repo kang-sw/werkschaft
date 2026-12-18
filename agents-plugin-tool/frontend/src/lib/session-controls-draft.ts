@@ -4,6 +4,7 @@ interface Harness {
   lead?: boolean;
   available?: boolean;
   whiteboard_sidecar?: boolean;
+  user_message_pre_router?: boolean;
   computer_use_access?: boolean;
   dashboard_control?: boolean;
   approval_capabilities?: object;
@@ -21,14 +22,16 @@ function support(h?: Harness | null) {
     dashboardSupported: lead && h.dashboard_control === true,
     computerSupported: lead && h.computer_use_access === true,
     sidecarSupported: lead && h.whiteboard_sidecar === true,
+    preRouterSupported: lead && h.user_message_pre_router === true,
   };
 }
 
 // Never reuse a live owner. Only these two preferences can seed a new draft.
-export function createDraft(saved: { whiteboardOnly?: boolean; whiteboardSidecar?: boolean }) {
+export function createDraft(saved: { whiteboardOnly?: boolean; whiteboardSidecar?: boolean; userMessagePreRouter?: boolean }) {
   const whiteboardOnly = saved.whiteboardOnly !== false;
   const state: PanelState = {
     whiteboardOnly, whiteboardSidecar: whiteboardOnly && saved.whiteboardSidecar === true,
+    userMessagePreRouter: saved.userMessagePreRouter === true,
     dashboardControl: false, convHistory: false, computerUse: false, extChat: [], hiring: false,
     capable: true, sidecarBusy: false, hiringDisabled: true, busy: true, plugins: [], ...support(),
   };
@@ -42,6 +45,7 @@ export function createDraft(saved: { whiteboardOnly?: boolean; whiteboardSidecar
     }
     if (typeof value !== "boolean") return;
     if (value && ((key === "whiteboardSidecar" && (!state.whiteboardOnly || !state.sidecarSupported))
+        || (key === "userMessagePreRouter" && !state.preRouterSupported)
         || (key === "dashboardControl" && !state.dashboardSupported)
         || (key === "computerUse" && !state.computerSupported))) return;
     state[key] = value;
@@ -54,22 +58,25 @@ export function createDraft(saved: { whiteboardOnly?: boolean; whiteboardSidecar
     Object.assign(state, support(h), { busy, readOnly });
     if (busy || h === undefined) return false;
     const removed = (state.whiteboardSidecar && !state.sidecarSupported)
+      || (state.userMessagePreRouter && !state.preRouterSupported)
       || (state.dashboardControl && !state.dashboardSupported)
       || (state.computerUse && !state.computerSupported);
     state.whiteboardSidecar &&= state.sidecarSupported;
+    state.userMessagePreRouter &&= state.preRouterSupported;
     state.dashboardControl &&= state.dashboardSupported;
     state.computerUse &&= state.computerSupported;
     return removed;
   }
 
   function importBlocked() {
-    return state.whiteboardSidecar || state.computerUse || state.extChat.length > 0;
+    return state.whiteboardSidecar || state.userMessagePreRouter || state.computerUse || state.extChat.length > 0;
   }
 
   function snapshot() {
     return Object.freeze({
       needsCheck: importBlocked() || state.dashboardControl || state.convHistory,
       whiteboardOnly: state.whiteboardOnly, whiteboardSidecar: state.whiteboardSidecar,
+      userMessagePreRouter: state.userMessagePreRouter,
       dashboardControl: state.dashboardControl, convHistory: state.convHistory,
       computerUse: state.computerUse, extChat: Object.freeze([...state.extChat]), hiring: false,
     });
@@ -95,6 +102,7 @@ export function createDraft(saved: { whiteboardOnly?: boolean; whiteboardSidecar
   function validate(s: Selections, h: Harness, tiers: Tier[] | undefined, label: string, tier?: Tier) {
     const caps = support(h);
     if ((s.whiteboardSidecar && (!s.whiteboardOnly || !caps.sidecarSupported))
+        || (s.userMessagePreRouter && !caps.preRouterSupported)
         || (s.computerUse && !caps.computerSupported)
         || (s.dashboardControl && !caps.dashboardSupported)
         || s.extChat.some(id => !state.plugins.some(p => p.plugin_id.trim() === id))) {
