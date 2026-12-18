@@ -86,6 +86,20 @@ class GoEvidence:
         return bool(attributed) and not self.fatal and self.packages_failed <= attributed
 
 
+def emit(stream, text):
+    try:
+        stream.write(text)
+    except UnicodeEncodeError:
+        # Windows consoles may be cp1252/ascii; replay UTF-8 bytes intact.
+        buffer = getattr(stream, "buffer", None)
+        if buffer is not None:
+            buffer.write(text.encode("utf-8"))
+        else:
+            encoding = getattr(stream, "encoding", None) or "ascii"
+            stream.write(text.encode(encoding, "replace").decode(encoding))
+    stream.flush()
+
+
 def stop_tree(process):
     if os.name == "nt":
         subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],
@@ -133,8 +147,7 @@ def attempt(argv, path, until, go):
                     pending = lines.pop()
                     for line in lines:
                         evidence.line(line)
-                sys.stdout.write(chunk)
-                sys.stdout.flush()
+                emit(sys.stdout, chunk)
             if go and pending:
                 evidence.line(pending)
                 pending = ""
@@ -233,7 +246,7 @@ def main():
             parser.error("run requires a command after --")
         return run(args.label, argv)
     except (ValueError, KeyError, OSError) as error:
-        print(f"ci-retry: {error}", file=sys.stderr)
+        emit(sys.stderr, f"ci-retry: {error}\n")
         return 2
     except KeyboardInterrupt:
         return 130
