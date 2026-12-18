@@ -479,3 +479,96 @@ test("picker filter chips count and narrow providers; slot chips show catalog di
   assert.equal(env.calls.find(c => c.path === "pi/native-login/start").body.provider, "deepseek", "a single-method row launches from the whole row");
   pirpc.destroy();
 });
+
+test("Pi OpenRouter recheck posts only the slot, prevents duplicates, and refreshes verification and balance", async t => {
+  const status = piStatus();
+  const [primary, work] = status.slots["pi-rpc"];
+  const provider = openrouter => ({ id: "openrouter", name: "OpenRouter", type: "api_key", openrouter });
+  primary.pi_providers = [provider({ verification: "verified", credits_restricted: true, limit_remaining: 0 })];
+  work.pi_providers = [provider({ verification: "unverified" })];
+  const replies = [];
+  const env = makeEnv({ routes: {
+    "pi/openrouter/recheck": () => new Promise(resolve => replies.push(resolve))
+  } });
+  const { pirpc } = makePiGroup(env, status);
+  t.after(() => pirpc.destroy());
+  const root = pirpc.element;
+  const chip = slot => root.querySelector('[data-pi-providers="' + slot + '"] [data-pi-provider="openrouter"][data-verification]');
+  const recheck = slot => root.querySelector('[data-pi-recheck="' + slot + '"]');
+  const badge = () => chip("work").querySelector(".acc-pill");
+  assert.equal(chip("default").querySelector(".acc-pv-balance").textContent, "Credits restricted · Key limit $0.00 left");
+  const unchanged = chip("default").textContent;
+  assert.equal(chip("work").dataset.verification, "unverified");
+  assert.equal(badge().querySelector(".lbl").textContent, "Unverified");
+  assert.equal(chip("work").querySelector(".acc-pv-balance"), null);
+  assert.equal(recheck("work").getAttribute("aria-label"), "Check again · OpenRouter · Work Pi");
+  recheck("work").focus();
+  recheck("work").click();
+  assert.equal(badge().textContent, "Checking…");
+  assert.equal(recheck("work").getAttribute("aria-disabled"), "true");
+  assert.equal(recheck("default").disabled, true);
+  recheck("work").click();
+  assert.deepEqual(env.calls.map(({ path, method, body }) => [path, method, body]),
+    [["pi/openrouter/recheck", "POST", { slot_id: "work" }]]);
+  const checked = Date.UTC(2026, 10, 29, 12);
+  replies[0]({ slot_id: "work", openrouter: { verification: "verified", checked_at: checked, balance: 12.5, limit_remaining: 0.002 } });
+  await tick();
+  assert.equal(env.state.refreshed, 1);
+  assert.equal(env.doc.activeElement, recheck("work"));
+  assert.equal(chip("work").dataset.verification, "verified");
+  assert.equal(badge().querySelector(".lbl").textContent, "Verified");
+  assert.equal(badge().title, "Last checked " + new Date(checked).toLocaleString("en"));
+  assert.equal(chip("work").querySelector(".acc-pv-balance").textContent, "Balance $12.50 · Key limit $0.0020 left");
+  assert.equal(chip("default").textContent, unchanged);
+
+  recheck("work").click();
+  assert.equal(chip("work").querySelector(".acc-pv-balance"), null);
+  replies[1]({ slot_id: "work", openrouter: { verification: "rejected" } });
+  await tick();
+  assert.equal(chip("work").dataset.verification, "rejected");
+  assert.equal(badge().querySelector(".lbl").textContent, "Key rejected");
+  assert.equal(chip("work").querySelector(".acc-pv-balance"), null);
+  assert.equal(chip("default").textContent, unchanged);
+  assert.equal(env.state.refreshed, 2);
+});
+
+test("Pi OpenRouter failed recheck clears stale balance and offers retry after a credential change", async t => {
+  const env = makeEnv({ routes: { "pi/openrouter/recheck": () => ({ __error: "credential_changed", __status: 409 }) } });
+  const status = piStatus();
+  status.slots["pi-rpc"][0].pi_providers = [
+    { id: "openrouter", type: "api_key", openrouter: { verification: "verified", balance: 5 } }
+  ];
+  const { pirpc } = makePiGroup(env, status);
+  t.after(() => pirpc.destroy());
+  const root = pirpc.element;
+  assert.equal(root.querySelector(".acc-pv-balance").textContent, "Balance $5.00");
+  root.querySelector('[data-pi-recheck="default"]').click();
+  await tick();
+  assert.equal(env.state.refreshed, 1);
+  assert.match(root.querySelector('[role="alert"]').textContent, /credential changed/);
+  assert.ok(root.querySelector('[data-pi-provider="openrouter"][data-verification="unverified"]'));
+  assert.equal(root.querySelector(".acc-pv-balance"), null);
+  const retry = root.querySelector('[data-pi-recheck="default"]');
+  assert.ok(!retry.disabled);
+  assert.equal(retry.getAttribute("aria-disabled"), null);
+});
+
+test("Pi OpenRouter OAuth, old API-key payloads and other providers retain logout without key controls", t => {
+  const env = makeEnv();
+  const status = piStatus();
+  const [primary, work] = status.slots["pi-rpc"];
+  const summary = { verification: "verified", balance: 19 };
+  primary.pi_providers = [
+    { id: "openrouter", type: "oauth", openrouter: summary },
+    { id: "deepseek", type: "api_key", openrouter: summary }
+  ];
+  work.pi_providers = [{ id: "openrouter", type: "api_key" }];
+  const { pirpc } = makePiGroup(env, status);
+  t.after(() => pirpc.destroy());
+  const root = pirpc.element;
+  assert.match(root.querySelector('[data-pi-providers="default"] [data-pi-provider="openrouter"]').textContent, /OAuth/);
+  assert.deepEqual(root.querySelectorAll("[data-pi-logout]").map(button => button.dataset.piLogout),
+    ["default:openrouter", "default:deepseek", "work:openrouter"]);
+  assert.equal(root.querySelector("[data-verification], [data-pi-recheck], .acc-pv-balance"), null);
+  assert.deepEqual(env.calls, []);
+});

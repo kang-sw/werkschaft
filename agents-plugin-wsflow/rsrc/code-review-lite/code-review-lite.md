@@ -27,6 +27,7 @@ Assigned partition: **Lite** (correctness and test integrity combined; general r
 8. **Unreachable assert paths** — assertions inside code paths that can never execute under any input.
 9. **Mock integrity** — mocks that bypass the code under test or stub away the behavior being validated.
 10. **Test isolation** — tests must not share mutable state or depend on execution order.
+11. **Realistic non-false-positive fixtures** — when the diff changes a heuristic, filter, detector, or circuit-breaker, verify that test fixtures include a corpus of realistic negative or benign inputs that should not trigger it (not only synthetic positive cases), so false-positive regressions do not pass unchecked. Skip for changes that do not touch such logic.
 
 ## Out of scope
 

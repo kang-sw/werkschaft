@@ -140,7 +140,7 @@ async function hold(scope, selector, { key, ready, duration = 500, progress } = 
   assert.equal(timing.state, 'holding', selector);
   assert.equal(timing.duration, duration + 'ms');
   if (!timing.reduced) {
-    assert.equal(timing.animation, selector === '#wbonly' ? 'd-hold-bar' : 'd-hold-progress');
+    assert.equal(timing.animation, selector === '#wbonly' || selector.includes('whiteboardOnly') ? 'd-hold-bar' : 'd-hold-progress');
     assert.equal(timing.seconds, duration / 1000 + 's');
   }
   if (progress && process.env.WS_HOLD_SHOTS) {

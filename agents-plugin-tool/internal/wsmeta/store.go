@@ -582,6 +582,22 @@ var schema = []string{
 		topup_usd REAL NOT NULL DEFAULT 0,
 		updated_at INTEGER NOT NULL DEFAULT 0
 	)`,
+	// Per-fingerprint OpenRouter 3-hour UTC balance snapshots. T0 additive
+	// table: SchemaVersion stays 1 so older binaries ignore and preserve it;
+	// the legacy singleton openrouter_balance_buckets stays shared-key only.
+	`CREATE TABLE IF NOT EXISTS openrouter_key_balance_buckets (
+		fingerprint TEXT NOT NULL,
+		bucket_start INTEGER NOT NULL,
+		balance_usd REAL NOT NULL DEFAULT 0,
+		total_credits REAL NOT NULL DEFAULT 0,
+		total_usage REAL NOT NULL DEFAULT 0,
+		topup_usd REAL NOT NULL DEFAULT 0,
+		updated_at INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY(fingerprint, bucket_start)
+	)`,
+	// Cross-key retention prune ranges over bucket_start without a fingerprint
+	// prefix. T0 additive index: schema-1 binaries ignore and preserve it.
+	`CREATE INDEX IF NOT EXISTS openrouter_key_balance_buckets_bucket_start ON openrouter_key_balance_buckets(bucket_start)`,
 
 	// Type 2 per-lead mini selection and identity. T0: older schema-1 writers
 	// never touch this table, including when they update support_state.
@@ -702,6 +718,14 @@ var schema = []string{
 		ts_ms INTEGER NOT NULL
 	)`,
 	`CREATE INDEX IF NOT EXISTS idx_harness_cost_seen_expiry ON harness_cost_seen (ts_ms)`,
+	// Opaque carry-stable event_kind discriminator mapping for fingerprinted
+	// cost events. T0 additive table: SchemaVersion stays 1 so older binaries
+	// ignore it while their event_kind carry folding preserves the discriminator.
+	`CREATE TABLE IF NOT EXISTS harness_cost_event_kinds (
+		encoded_kind TEXT PRIMARY KEY,
+		event_kind TEXT NOT NULL DEFAULT '',
+		fingerprint TEXT NOT NULL DEFAULT ''
+	)`,
 	`CREATE TABLE IF NOT EXISTS harness_cost_daily (
 		day_start INTEGER NOT NULL,
 		harness TEXT NOT NULL,

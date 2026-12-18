@@ -89,6 +89,15 @@ async function readTick(frame) {
     require('../../wstestutil/js/testwait.cjs').applyDefaultTimeouts(page);
     const errors = [];
     page.on("pageerror", e => errors.push(e.message));
+    await page.route(/\/agents\/splitfixture(?:\?.*)?$/, async route => {
+      if (route.request().method() !== "GET") return route.continue();
+      await route.fulfill({ json: {
+        id: "splitfixture", lead: true, is_child: false, backend: "claude", model: "claude-opus-4-7", effort: "high",
+        permission_mode: "auto", active_mode: "auto", permission_level: "workdir-write",
+        permission_source: "explicit", permission_enforcement: "partial", can_control: true,
+        status: "idle", process: true, safe_stop: true, whiteboard_only: false, whiteboard_only_rev: 1,
+      } });
+    });
     await page.route("**/reply-split-fixture", route => route.fulfill({
       contentType: "text/html",
       body: '<!doctype html><body style="margin:0"><iframe id="chat" width="960" height="730" style="border:0" src="' + session + '?frame=1"></iframe>',
@@ -97,6 +106,7 @@ async function readTick(frame) {
     await page.goto(new URL("/reply-split-fixture", session).href);
     await socket;
     const frame = await (await page.locator("#chat").elementHandle()).contentFrame();
+    await frame.waitForFunction(() => document.readyState === 'complete' && !!window.WsSessionControls && !!window.WsHoldConfirm);
     await frame.locator(segments + ' > .bub > .caret').waitFor();
     await frame.evaluate(selector => {
       const head = document.querySelector(selector), clive = head.parentElement;
@@ -134,29 +144,40 @@ async function readTick(frame) {
     assert.deepEqual(full.actions, [true, true]);
     await copyBlocks(frame, replay, key);
 
-    const toggle = frame.locator("#wbonly");
-    await hold(frame, "#wbonly", {
+    const trigger = frame.locator('#session-controls-trigger');
+    await trigger.waitFor({ state: 'visible' });
+    await trigger.click();
+    const toggleSel = '#session-controls-popover [data-control="whiteboardOnly"]';
+    const toggle = frame.locator(toggleSel);
+    await toggle.waitFor({ state: 'visible' });
+    await hold(frame, toggleSel, {
       key: "Enter",
-      ready: async () => assert.equal(await toggle.getAttribute("aria-pressed"), "false"),
+      ready: async () => assert.equal(await toggle.getAttribute("aria-checked"), "false"),
     });
-    await frame.waitForSelector('#wbonly[aria-pressed="true"]');
+    await frame.waitForFunction(sel => document.querySelector(sel)?.getAttribute('aria-checked') === 'true', toggleSel);
     assert.equal(await replay.isVisible(), true, "prompt posture preserves the original reply");
     assert.equal(await frame.locator('[data-wb-clone-entry]').count(), 0);
     assert.equal(await frame.locator('#r-entries [data-entry="' + key + '"]').count(), 1);
+    await trigger.click();
+    await frame.waitForFunction(() => !document.querySelector('#session-controls-popover'));
     await copyBlocks(frame, replay, key);
-    await frame.hover("#wbonly");
+    await trigger.click();
+    await toggle.waitFor({ state: "visible" });
+    await toggle.hover();
     await page.mouse.down();
-    await frame.waitForSelector('#wbonly[data-hold-state="holding"]');
+    await frame.waitForSelector(toggleSel + '[data-hold-state="holding"]');
     const bar = await toggle.evaluate(el => {
       const before = getComputedStyle(el, "::before");
       return { animation: before.animationName, duration: before.animationDuration };
     });
     assert.equal(bar.animation, "d-hold-bar");
     assert.equal(bar.duration, "1.5s");
-    await frame.waitForSelector('#wbonly[data-hold-state="ready"]');
+    await frame.waitForSelector(toggleSel + '[data-hold-state="ready"]');
     await page.mouse.up();
-    await frame.waitForSelector('#wbonly[aria-pressed="false"]');
+    await frame.waitForFunction(sel => document.querySelector(sel)?.getAttribute('aria-checked') === 'false', toggleSel);
     await replay.waitFor();
+    await trigger.click();
+    await frame.waitForFunction(() => !document.querySelector('#session-controls-popover'));
 
     await page.locator("#chat").evaluate((iframe, url) => {
       iframe.width = "360";

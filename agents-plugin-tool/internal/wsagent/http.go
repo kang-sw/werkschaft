@@ -339,6 +339,9 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 		writeAnswer(w, http.StatusCreated, st, err)
 	case action == "" && req.Method == http.MethodGet:
 		st, err := r.Get(id)
+		if err == nil {
+			st = r.withWhiteboardSidecarBusy(st)
+		}
 		writeAnswer(w, http.StatusOK, view(st), err)
 	case req.Method != http.MethodPost || action == "":
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)

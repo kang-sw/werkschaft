@@ -580,7 +580,8 @@
     }
     if (attempt.cancelled || boardJump.attempt !== attempt) return;
     if (typeof id !== "string" || !/^(?:(?:item|check)-[0-9]+|[pe][1-9][0-9]*|topic-(?:[0-9a-f]{2})+)$/.test(id)) return;
-    if (window.wbPill && window.wbPill.apply && !window.wbPill.apply(function () { boardJump(id, opts, attempt); })) return true;
+    var gate = window.wbPill && window.wbPill.beforeNavigate;
+    if (gate && !gate(function () { boardJump(id, opts, attempt); }, { cancel: function () { attempt.cancelled = true; } })) return true;
     if (doc.body.classList.contains("tk-paged") && tkApi) tkApi.leavePage();
     // A target in the conversation gallery shows there (WsCards.activate), not on the board side.
     var cvc = window.WsCards && window.WsCards.convo, held = function (n) { return !!(cvc && cvc.holds(n)); };

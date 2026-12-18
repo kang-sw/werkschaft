@@ -13,12 +13,15 @@ export const CONFLICT_DISMISS_CLASS = "wb-csr-conflict-dismiss";
 export const CONFLICT_KEY_ATTR = "data-wb-csr-conflict-key";
 export const CONFLICT_KIND_ATTR = "data-wb-csr-conflict-kind";
 
-const PRESSED_DRAFT_SELECTOR =
-  '.opt[data-opt][aria-pressed="true"], .btn[data-v][aria-pressed="true"], button.no-toggle[aria-pressed="true"], [data-no]';
+export const CHOICE_SELECTOR = ".opt[data-opt], .btn[data-v], button.no-toggle";
+const PRESSED_CHOICE_SELECTOR =
+  '.opt[data-opt][aria-pressed="true"], .btn[data-v][aria-pressed="true"], button.no-toggle[aria-pressed="true"]';
+const PRESSED_DRAFT_SELECTOR = `${PRESSED_CHOICE_SELECTOR}, [data-no]`;
 const OPEN_TRIGGER_SELECTOR = 'button[data-bpc-trigger][aria-expanded="true"]';
 const PENDING_PILL_SELECTOR = ".bpc-pill-slot .bpc-pending-pill";
 const ACTIVE_TREPLY_SELECTOR =
   '.wb-treply[data-treply-open="1"], .wb-treply[data-treply-has-draft="1"]';
+const TRANSIENT_SELECTOR = [OPEN_TRIGGER_SELECTOR, PENDING_PILL_SELECTOR, ACTIVE_TREPLY_SELECTOR].join(", ");
 
 export interface CompositionTracker {
   isComposing(within?: Element): boolean;
@@ -70,6 +73,20 @@ function isDirtyFormControl(el: Element): boolean {
   return false;
 }
 
+/** A pressed choice is client state, not an unsaved text/control draft. */
+export function hasPressedChoice(card: Element): boolean {
+  return card.hasAttribute("data-no") || card.querySelector(PRESSED_DRAFT_SELECTOR) !== null;
+}
+
+/** Dirty native controls remain protected even when a card also has a choice. */
+export function hasDirtyFormControl(card: Element): boolean {
+  if (isDirtyFormControl(card)) return true;
+  for (const control of card.querySelectorAll("textarea, input")) {
+    if (isDirtyFormControl(control)) return true;
+  }
+  return false;
+}
+
 /** Focus can move before compositionend. The tracker understands a root,
  * while legacy zero-argument predicates describe only the active control. */
 export function defaultIsProtected(el: Element, composing?: (within?: Element) => boolean): boolean {
@@ -78,14 +95,15 @@ export function defaultIsProtected(el: Element, composing?: (within?: Element) =
   // A doc frame stays focused after a selection collapses. Its host reports
   // actual selection lifetime through the external protection hook.
   if (active && active !== doc.body && active !== doc.documentElement &&
-      active.tagName !== "IFRAME" && el.contains(active)) return true;
+      active.tagName !== "IFRAME" && el.contains(active)) {
+    const focusedChoice = active.matches(CHOICE_SELECTOR) ||
+      (active.closest?.(CHOICE_SELECTOR) ?? null) !== null;
+    if (!focusedChoice) return true;
+  }
   if (composing && composing.length && composing(el)) return true;
 
-  if (selectionIn(el) || isDirtyFormControl(el)) return true;
-  for (const control of el.querySelectorAll("textarea, input")) {
-    if (isDirtyFormControl(control)) return true;
-  }
-  return el.matches(DRAFT_SELECTOR) || el.querySelector(DRAFT_SELECTOR) !== null;
+  if (selectionIn(el) || hasDirtyFormControl(el)) return true;
+  return el.matches(TRANSIENT_SELECTOR) || el.querySelector(TRANSIENT_SELECTOR) !== null;
 }
 
 export function selectionIn(el: Element): boolean {
@@ -97,10 +115,6 @@ export function selectionIn(el: Element): boolean {
   }
   return false;
 }
-
-const DRAFT_SELECTOR = [
-  PRESSED_DRAFT_SELECTOR, OPEN_TRIGGER_SELECTOR, PENDING_PILL_SELECTOR, ACTIVE_TREPLY_SELECTOR,
-].join(", ");
 
 /** Only unsent answers count here. An expanded pen, a focused field and
  * a selection protect their owners but have no draft to resolve. */

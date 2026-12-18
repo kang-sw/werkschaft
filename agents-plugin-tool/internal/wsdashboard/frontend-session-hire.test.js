@@ -330,7 +330,7 @@ test('without the model build the fragment stays off', async () => {
   const env = await makeEnv({ noModel: true, ghosts: [['h1', 'R1']] });
   assert.equal(Object.keys(env.doc.listeners).length, 0);
   assert.equal(env.badge.hidden, true);
-  assert.equal(env.run('hireToggleCard(doc.body)'), null);
+  assert.equal(env.run('typeof hireToggleCard'), 'undefined');
   assert.equal(env.run('hireMenuItem(function () { throw new Error("no item") }, "R1", function () { return true; })'), null);
 });
 
@@ -571,19 +571,6 @@ for (const [name, meta, key] of [
 ]) {
   test('the root switch is disabled for a ' + name + ' session', async () => {
     const env = await makeEnv();
-    const host = env.ctx.__host = env.doc.body.appendChild(env.ctx.mk('div', 'lmenu'));
-    const card = env.run('hireToggleCard(__host)');
-    card.open('R1');
-    assert.equal(card.el.hidden, true, 'hidden until read');
-    env.answer('/s/R1/hiring', 200, meta);
-    const sw = host.querySelector('.d-hire-sw');
-    assert.equal(card.el.hidden, false);
-    assert.equal(sw.disabled, true);
-    assert.equal(sw.getAttribute('aria-checked'), 'false');
-    assert.equal(host.querySelector('.d-hire-root-why').textContent, key);
-    sw.click();
-    assert.equal(env.pending('/s/R1/hiring').length, 0, 'a locked switch posts nothing');
-
     const menu = env.doc.body.appendChild(env.ctx.mk('div', 'rmenu'));
     env.ctx.__menu = menu;
     const item = env.run('hireMenuItem(function (icon, text, fn) { var b = rpBtn("rmi", text); b.addEventListener("click", fn); return __menu.appendChild(b); }, "R1", function () { return true; })');
@@ -591,7 +578,10 @@ for (const [name, meta, key] of [
     env.answer('/s/R1/hiring', 200, meta);
     assert.equal(item.hidden, false);
     assert.equal(item.getAttribute('aria-disabled'), 'true');
+    assert.equal(item.getAttribute('aria-checked'), 'false');
     assert.equal(item.title, key);
+    assert.equal(item.querySelector('.d-hire-mi-why').textContent, key);
+    assert.equal(item.querySelector('.d-hire-mi-why').hidden, false);
     item.click();
     assert.equal(env.pending('/s/R1/hiring').length, 0);
   });
@@ -599,35 +589,38 @@ for (const [name, meta, key] of [
 
 test('the root switch is enabled for a plain root session and posts the flip', async () => {
   const env = await makeEnv();
-  const host = env.ctx.__host = env.doc.body.appendChild(env.ctx.mk('div', 'lmenu'));
-  const card = env.run('hireToggleCard(__host)');
-  card.open('R1');
-  env.answer('/s/R1/hiring', 200, { enabled: false });
-  const sw = host.querySelector('.d-hire-sw');
-  assert.equal(sw.disabled, false);
-  assert.equal(sw.getAttribute('aria-checked'), 'false');
-  assert.equal(host.querySelector('.d-hire-root-why').hidden, true);
-  sw.click();
-  const [post] = env.pending('/s/R1/hiring');
-  assert.deepEqual(plain(post.body), { enabled: true });
-  env.answer('/s/R1/hiring', 200, { enabled: true });
-  assert.equal(sw.getAttribute('aria-checked'), 'true');
-  sw.click();
-  env.answer('/s/R1/hiring', 409, {}, 'session is nested\n');
-  assert.equal(host.querySelector('.d-hire-root-why').textContent, 'session is nested');
-  assert.equal(sw.getAttribute('aria-checked'), 'true', 'a refused flip keeps the state');
-
   const menu = env.doc.body.appendChild(env.ctx.mk('div', 'rmenu'));
   env.ctx.__menu = menu;
   const item = env.run('hireMenuItem(function (icon, text, fn) { var b = rpBtn("rmi", text); b.addEventListener("click", fn); return __menu.appendChild(b); }, "R2", function () { return true; })');
-  env.answer('/s/R2/hiring', 200, { enabled: true });
+  env.answer('/s/R2/hiring', 200, { enabled: false });
+  assert.equal(item.hidden, false);
   assert.equal(item.hasAttribute('aria-disabled'), false);
+  assert.equal(item.getAttribute('aria-checked'), 'false');
+  assert.equal(item.querySelector('.d-hire-mi-sw').getAttribute('data-on'), 'false');
+  assert.equal(item.title, 'js.hire.root.desc');
+  assert.equal(item.querySelector('.d-hire-mi-why').hidden, true);
+  item.click();
+  assert.deepEqual(plain(env.pending('/s/R2/hiring')[0].body), { enabled: true });
+  env.answer('/s/R2/hiring', 200, { enabled: true });
   assert.equal(item.getAttribute('aria-checked'), 'true');
   assert.equal(item.querySelector('.d-hire-mi-sw').getAttribute('data-on'), 'true');
   item.click();
   assert.deepEqual(plain(env.pending('/s/R2/hiring')[0].body), { enabled: false });
+  env.answer('/s/R2/hiring', 409, {}, 'session is nested\n');
+  assert.equal(env.toasts[env.toasts.length - 1], 'session is nested');
+  assert.equal(item.getAttribute('aria-checked'), 'true', 'a refused flip keeps the state');
 
-  card.open('R2');
-  env.answer('/s/R2/hiring', 404, {});
-  assert.equal(card.el.hidden, true, 'a viewer on another machine gets no switch');
+  const other = env.run('hireMenuItem(function (icon, text, fn) { var b = rpBtn("rmi", text); b.addEventListener("click", fn); return __menu.appendChild(b); }, "R3", function () { return true; })');
+  assert.equal(other.hidden, true);
+  env.answer('/s/R3/hiring', 200, { enabled: true });
+  assert.equal(other.hidden, false);
+  assert.equal(other.hasAttribute('aria-disabled'), false);
+  assert.equal(other.getAttribute('aria-checked'), 'true');
+  assert.equal(other.querySelector('.d-hire-mi-sw').getAttribute('data-on'), 'true');
+  other.click();
+  assert.deepEqual(plain(env.pending('/s/R3/hiring')[0].body), { enabled: false });
+
+  const gone = env.run('hireMenuItem(function (icon, text, fn) { var b = rpBtn("rmi", text); b.addEventListener("click", fn); return __menu.appendChild(b); }, "R4", function () { return true; })');
+  env.answer('/s/R4/hiring', 404, {});
+  assert.equal(gone.hidden, true, 'a viewer on another machine gets no switch');
 });

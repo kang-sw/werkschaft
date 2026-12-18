@@ -200,15 +200,19 @@ function assertDisposed(h, outgoing) {
 test('held navigation and shell return are discarded on session reset', () => {
   const { c } = dashboard();
   c.resetSessionState();
-  c.anchorUserScroll = 0;
-  c.boardDragHeld = {};
+  let holding = true;
+  const callbacks = [];
+  c.window.WsOverview = { holding: () => holding, after: fn => callbacks.push(fn) };
+  c.boardQ = () => [];
+  c.boardBeforeNavigate(() => assert.fail('navigation from a previous session'), { cancel: () => {} });
+  assert.equal(callbacks.length, 1);
   c.boardReturnTimer = 1;
   c.boardReturnApply();
-  const stale = () => assert.fail('navigation from a previous session');
-  assert.equal(c.boardApplyPending(stale), false);
-  assert.equal(c.boardAfterApply.length, 2);
+  assert.equal(c.boardAfterApply.length, 1);
   c.resetSession();
   assert.equal(c.boardAfterApply.length, 0);
+  holding = false;
+  callbacks.shift()();
   c.boardApplied();
 });
 

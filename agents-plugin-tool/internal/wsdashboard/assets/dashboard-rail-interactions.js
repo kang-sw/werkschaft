@@ -1,8 +1,17 @@
   function railMove(row, z) {
-    if (railSaving || z.noop || z.refusal) return;
+    var reason = railSaving ? wsT("js.rail.drag.pending", railName(row)) :
+      railEditing() ? wsT("js.rail.drag.editing") :
+      z.refusal ? wsT(WsRail.layoutRefusal(z.refusal)) :
+      z.noop ? wsT("js.rail.drag.unchanged", railName(row)) : "";
+    if (reason) { toast(reason); railSay(reason); return; }
     var o = z.op, name = railName(row), undo = null, link = row.querySelector(".rl");
     var ref = z.ref ? WsRail.refind(railEl, { cls: "rs", attr: "data-rid", val: z.ref }) : null;
-    var text = o.op === "attach" ? wsT("js.rail.moved.under", name, railName(WsRail.refind(railEl, { cls: "rs", attr: "data-rid", val: o.parent })))
+    var parent = o.parent && WsRail.refind(railEl, { cls: "rs", attr: "data-rid", val: o.parent });
+    if (!row.isConnected || (z.ref && !ref) || (o.parent && !parent)) {
+      reason = wsT(WsRail.layoutRefusal(row.isConnected ? "missing-reference" : "missing-source"));
+      toast(reason); railSay(reason); return;
+    }
+    var text = o.op === "attach" ? wsT("js.rail.moved.under", name, railName(parent))
       : o.op === "detach" ? wsT("js.rail.moved.top", name)
       : o.before ? wsT("js.rail.moved.before", name, railName(ref)) : wsT("js.rail.moved.after", name, railName(ref));
     if (ref && z.zone) {
@@ -275,9 +284,8 @@
     // The keyboard path: Alt and an arrow on a focused row move it
     // (WsRail.keyMove; railMove): Up and Down past the next row of its
     // level, Right under the top-level row above it as its last child,
-    // Left out of its parent. One move posts at a time (another key
-    // meanwhile does nothing, as two posts in flight could land out of
-    // order), and a refused one toasts the route's reason. Alt+Left and
+    // Left out of its parent. Alt+Home previews extraction at the root.
+    // One move posts at a time. Refusals are announced. Alt+Left and
     // Alt+Right are also the browser's Back and Forward (Windows, Linux;
     // under the iframe shell a Back would pop the shell's history), so the
     // row takes them even when they move nothing. Shift+F10 and the
@@ -291,13 +299,13 @@
         railRowMenu(row, null);
         return;
       }
-      var dir = RAIL_KEYS[e.key];
-      if (!dir || !e.altKey || e.shiftKey) return;
+      var dir = RAIL_KEYS[e.key], home = e.key === "Home";
+      if ((!dir && !home) || !e.altKey || e.shiftKey) return;
       e.preventDefault();
-      if (railSaving > 0 || rdrag || railEditing()) return;
-      var z = WsRail.keyMove(row, dir);
-      if (z && z.refusal) toast(wsT(WsRail.layoutRefusal(z.refusal)));
-      else if (z) railMove(row, z);
+      var busy = rdBusy(row) || (rdrag && wsT("js.rail.drag.pending", railName(row)));
+      if (busy) { toast(busy); railSay(busy); return; }
+      if (home) { rdRootKey(row, t); return; }
+      railMove(row, WsRail.keyMove(row, dir) || { refusal: "edge" });
     });
     // The rail list keeps its scroll across navigations.
     var savedRailTop = parseInt(load(RAIL_SCROLL_KEY), 10);
@@ -324,8 +332,8 @@
   // middle half of every top-level row at once, so a drop aimed at a row
   // nested under it, and its quarters left 7px for a reorder on a
   // one-line row. Anywhere else in its own
-  // group the drop takes the nearest place among its top-level peers on
-  // its side of the stars. A line shows where it lands, clamped to the
+  // group a folder or section target chooses the destination label.
+  // A line shows an actual insertion boundary, clamped to the
   // list's edge when that place is scrolled out of view, and the drop
   // shows at once and posts its op to the rail layout (layoutSave), which
   // the next rail swap shows; a refused op goes back to where it stood,
@@ -349,7 +357,9 @@
       return ws ? c.classList.contains("rws") : wt ? c.classList.contains("rwt") : c.classList.contains("rs") && !c.classList.contains("ended");
     });
   }
-  function rdLine(box) {
+  var rdLineTarget = null;
+  function rdLine(box, target) {
+    rdLineTarget = target || null;
     if (!box) { if (rdLineEl) rdLineEl.hidden = true; return; }
     if (!rdLineEl) {
       rdLineEl = doc.body.appendChild(doc.createElement("div"));
@@ -362,14 +372,15 @@
     rdLineEl.hidden = false;
   }
   var rdHintMig = false, rdHintText = "", rdHintDrno = false, rdHintLife = "";
-  function rdHintShow(text, mig, x, y, life) {
-    var drno = !mig && !life;
+  function rdHintShow(text, mig, x, y, life, placement) {
+    var drno = !mig && !life && !placement;
     if (rdHintDrno !== drno) { rdHintDrno = drno; root.classList.toggle("drno", drno); }
     if (!rdHintEl) {
       rdHintEl = doc.body.appendChild(doc.createElement("div"));
       rdHintEl.className = "drhint";
       rdHintEl.setAttribute("role", "status");
     }
+    rdHintEl.classList.toggle("rplacement", !!placement);
     if (rdHintMig !== !!mig) { rdHintMig = !!mig; rdHintEl.classList.toggle("rmig", rdHintMig); }
     if (rdHintLife !== (life || "")) {
       rdHintLife = life || "";
@@ -415,26 +426,47 @@
     }
     return kids && kids.classList.contains("rkids") && !row.classList.contains("kcol") && kids.querySelector(":scope > .rs") ? row : null;
   }
-  // rdHomePeers are a dragged row's top-level peers for a drop over no
-  // row: the live rows of its own group's list (WsRail.homeRows).
-  function rdHomePeers(item) {
-    var box = WsRail.homeRows(item);
-    return box ? Array.prototype.filter.call(box.children, function (c) {
-      return c.classList.contains("rs") && !c.classList.contains("ended");
-    }) : [];
+  function rdBusy(item) {
+    return railSaving ? wsT("js.rail.drag.pending", railName(item)) : railEditing() ? wsT("js.rail.drag.editing") : "";
+  }
+  function rdFeedback(item, z) {
+    var preview = z.preview ? z.preview(wsT) : "";
+    var reason = z.refusal ? wsT(WsRail.layoutRefusal(z.refusal)) :
+      z.noop ? wsT("js.rail.drag.unchanged", railName(item)) : "";
+    return preview && reason ? preview + "\n" + reason : preview || reason;
+  }
+  // Focus a real button so Enter, Space and assistive technology all use
+  // the same click. Hold swaps until the preview is cancelled or committed.
+  function rdRootKey(item, origin) {
+    var active = WsRail.rowSection(item) === "active";
+    var labels = active && window.WsLabelFolders?.drag(item, WsRail.homeRows(item));
+    if (!labels) {
+      var reason = wsT(WsRail.layoutRefusal(active ? "hidden-target" : "ended"));
+      toast(reason); railSay(reason); return;
+    }
+    railRootKey = labels;
+    var focus = labels.focusRoot(wsT("js.rail.drag.root_action"), origin, function (drop, reason) {
+      railRootKey = null;
+      rdLine(null); rdHint("");
+      if (reason) { var msg = wsT(WsRail.layoutRefusal(reason)); toast(msg); railSay(msg); }
+      else if (drop) rdDrop(item, drop);
+      railRelease();
+    });
+    if (!focus) return;
+    var z = focus.z, text = rdFeedback(item, z);
+    railSay(text);
+    labels.draw({ line: z.line, list: $("rlist"), button: focus.root }, function (p) {
+      if (railRootKey !== labels) return;
+      rdHintShow(text, false, p.button.right, p.button.top, "", !!z.transfer);
+      rdLine(p.line);
+    });
   }
   // rdRow places a session row's drop (rdOver): d.z the zone and op, or
   // none with no line (no drop there, or one that changes nothing) or the
   // hint (refused).
   function rdRow(d, over, x, y, lr) {
     var row = over && over.closest ? over.closest(".rs") : null, z = null, ref = null;
-    // Left of a child row (a grip held at the top-level indent) the
-    // pointer is over its indent: the row is the one at its height.
-    if (!row && lr) {
-      var mid = doc.elementFromPoint(lr.left + lr.width / 2, y);
-      row = mid && mid.closest ? mid.closest(".rs") : null;
-    }
-    if (row && (!railEl.contains(row) || row.classList.contains("ended"))) row = null;
+    if (row && (!railEl.contains(row) || WsRail.rowSection(row) !== "active")) row = null;
     if (row) {
       var rr = row.getBoundingClientRect(), df = WsRail.rowFacts(d.item), tf0 = WsRail.rowFacts(row);
       var frac = rr.height ? (y - rr.top) / rr.height : 0.5, kz = WsRail.dropZone(df, tf0, frac);
@@ -456,44 +488,47 @@
         uf.first = "";
         z = WsRail.dropZone(df, uf, ub > ut ? (y - ut) / (ub - ut) : 0.5, true);
         row = unit;
-      } else z = WsRail.dropZone(df, tf0, frac, true);
+      } else {
+        // A direct top-level hit retains that row's path, even above a
+        // visible children box. Actual child hits keep the ownership rules.
+        if (!tf0.parent) tf0.first = "";
+        z = WsRail.dropZone(df, tf0, frac, true);
+      }
       ref = row;
       if (z && z.ref !== row.getAttribute("data-rid")) ref = row.nextElementSibling && row.nextElementSibling.firstElementChild;
-      if (d.labels && z?.op && z.zone !== "child" && (z.op.op === "detach" || (!df.parent && z.op.op === "move"))) {
-        z = d.labels.reorder(z.ref, z.zone === "after") || z;
+      // A nested child can have no home list. Only top-level placement
+      // needs a label plan, so sibling moves and attaches still work.
+      if (z?.op && z.zone !== "child" && (z.op.op === "detach" || (!df.parent && z.op.op === "move"))) {
+        z = d.labels ? d.labels.place(z.ref, z.zone === "after") : { refusal: "hidden-target" };
       }
     } else {
       rdDwell(d, "");
-      var why = WsRail.dropRefusal(d.item, over);
-      if (why) z = { refusal: why };
-      else if (d.labels) z = d.labels.destination(over, y) || d.labels.background(y);
+      z = d.labels ? d.labels.place(over) : { refusal: WsRail.dropRefusal(d.item, over) || "hidden-target" };
+    }
+    if (!z) z = { noop: true };
+    if (z.op && !z.transfer && !z.refusal && !z.noop) {
+      if (!ref) z = { refusal: "missing-reference" };
       else {
-        var peers = rdHomePeers(d.item), at = peers.length, i;
-        for (i = 0; i < peers.length; i++) {
-          var pr = peers[i].getBoundingClientRect();
-          if (y < pr.top + pr.height / 2) { at = i; break; }
-        }
-        if (peers.length) {
-          ref = peers[Math.min(at, peers.length - 1)];
-          var tf = WsRail.rowFacts(ref);
-          tf.first = "";
-          z = WsRail.dropZone(WsRail.rowFacts(d.item), tf, at < peers.length ? 0 : 1);
-        }
+        z.anchor = ref;
+        if (WsRail.dropNoop(d.item, z)) z = { noop: true };
       }
     }
-    rdHint(z && z.refusal ? z.refusal : "", x, y);
-    if (z?.error) rdHintShow(rdLabelError(z.error), false, x, y);
-    if (!z || z.refusal || z.noop) { rdLine(null); return; }
-    if (z.transfer || z.error || z.line) {
-      d.z = z;
-      d.noop = false;
+    d.z = z;
+    d.noop = !!(z.refusal || z.noop);
+    var text = rdFeedback(d.item, z);
+    if (text) rdHintShow(text, false, x, y, "", !!z.transfer);
+    else rdHint("");
+    if (d.noop) { rdLine(null); return; }
+    if (z.transfer) {
       rdKid(z.mark);
-      rdRestoreLine(z.line, null, lr);
+      if (!z.line) { rdLine(null); return; }
+      // Keep the painted line only while the same cached boundary is pending.
+      if (rdLineTarget !== z.line) rdLine(null);
+      d.labels.draw({ line: z.line, list: $("rlist") }, function (p) {
+        if (rdrag === d && d.z === z) rdLine(p.line, z.line);
+      });
       return;
     }
-    if (!ref || WsRail.dropNoop(d.item, z)) { rdLine(null); return; }
-    d.z = z;
-    d.noop = false;
     if (z.zone === "child") { rdKid(ref); rdLine(null); return; }
     var box = ref.getBoundingClientRect(), top = Math.round((z.zone === "after" ? rdBottom(ref) : box.top) - 1);
     if (lr) top = Math.max(Math.round(lr.top), Math.min(Math.round(lr.bottom) - 2, top));
@@ -523,7 +558,9 @@
     if (!n) return false;
     d.item = n;
     d.migSrc = undefined;
+    d.labels?.dispose();
     d.labels = undefined;
+    d.meta = null;
     if (d.on) {
       n.classList.add("rdrag");
       if (d.lifeEligible && n.classList.contains("rs")) {
@@ -549,13 +586,10 @@
     q(".rsessions.d-rlife-src", railEl).forEach(function (b) { b.classList.remove("d-rlife-src"); });
   }
   function rdLifeHit(x, y, over, dm, labels) {
-    var i, els, r;
-    els = railEl.querySelectorAll(".rfh");
-    for (i = 0; i < els.length; i++) {
-      r = els[i].getBoundingClientRect();
-      if (r.width > 0 && r.height > 0 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
-        return { section: els[i].getAttribute("data-k") === "del" ? "del" : "arch", groupKey: WsRail.groupKey(els[i]), targetEl: els[i], kind: "rfh" };
-      }
+    var fold = over.closest(".rfh");
+    if (fold) {
+      return { section: fold.getAttribute("data-k") === "del" ? "del" : "arch",
+        groupKey: WsRail.groupKey(fold), targetEl: fold, kind: "rfh" };
     }
     if (dm && (dm.section === "arch" || dm.section === "del")) {
       var row = over && over.closest ? over.closest(".rs") : null;
@@ -596,8 +630,8 @@
     }
     return null;
   }
-  function rdRestoreLine(rp, box, lr) {
-    if (!rp || (!rp.ref && !rp.boxTop)) { rdLine(null); return; }
+  function rdLineBox(rp, box, lr) {
+    if (!rp || (!rp.ref && !rp.boxTop)) return null;
     var left, width, top;
     if (rp.ref) {
       var rr = rp.ref.getBoundingClientRect();
@@ -607,12 +641,9 @@
       var br = box.getBoundingClientRect();
       left = br.left; width = br.width;
       top = Math.round(br.top - 1);
-    } else {
-      rdLine(null);
-      return;
-    }
+    } else return null;
     if (lr) top = Math.max(Math.round(lr.top), Math.min(Math.round(lr.bottom) - 2, top));
-    rdLine({ left: left, width: width, top: top });
+    return { left: left, width: width, top: top };
   }
   // A hosted lead dropped over another workspace, or another worktree of
   // its own, is a Move/Clone (WsRailMigrate): rdMig marks that place and
@@ -662,16 +693,30 @@
     M.open({ rid: item.getAttribute("data-rid") || "", label: railName(item), mode: "move", workspace: tg.workspace, worktree: tg.worktree, onOpenSession: function (u) { go(u); }, toast: toast });
   }
   function rdRowOrLife(d, over, x, y, lr) {
-    var dm = WsRail.rowMeta(d.item), canCtrl = root.hasAttribute("data-can-control");
+    var dm = d.meta || (d.meta = WsRail.rowMeta(d.item)), canCtrl = root.hasAttribute("data-can-control");
     if (dm && d.labels === undefined) {
       var home = dm.section === "active" ? WsRail.homeRows(d.item) : dm.box;
       d.labels = window.WsLabelFolders?.drag(d.item, home) || null;
+      if (d.labels && dm.section === "active") {
+        d.labels.mountRoot(wsT("js.rail.drag.root_action"), function () {
+          return d.z?.transfer ? d.z : undefined;
+        }, function (reason) {
+          if (rdrag !== d) return;
+          if (reason) toast(wsT(WsRail.layoutRefusal(reason)));
+          rdEnd(null);
+        });
+      }
     }
     var hit = dm ? rdLifeHit(x, y, over, dm, d.labels) : null;
     if (dm && dm.section === "active" && (!hit || hit.section === "active")) {
       rdLifeMark(null);
       d.life = null;
       if (rdMig(d, over, x, y, dm)) { rdDwell(d, ""); return; }
+      if (over.closest(".rended, .ended, .archived, .rfpop, .rpend, .rrej, .d-pend")) {
+        rdDwell(d, ""); rdLine(null);
+        rdHint(over.closest(".rpend, .rrej, .d-pend") ? "group" : "ended", x, y);
+        return;
+      }
       rdRow(d, over, x, y, lr);
       return;
     }
@@ -679,7 +724,7 @@
     var activeRows = hit?.section === "active" && !d.labels ? WsRail.activeTopRows(hit.box || dm?.box) : [];
     var res = WsRail.lifecycleDrop(dm, hit, { canControl: canCtrl, activeRows: activeRows });
     if (!res) {
-      rdLifeMark(null); rdLine(null); rdHint(""); d.life = null; d.noop = true;
+      rdLifeMark(null); rdLine(null); rdHint("hidden-target", x, y); d.life = null; d.noop = true;
       return;
     }
     if (res.refusal) {
@@ -701,11 +746,15 @@
       rdLifeMark(null);
       if (d.labels && d.labels.nodes.length) {
         var plan = d.labels.restore(hit.targetRow || over.closest(".rlabel-folder"), hit.frac >= 0.5);
-        if (!plan.op) { d.noop = true; rdHint("level", x, y); rdLine(null); return; }
+        if (!plan.op) {
+          d.noop = true; d.life = null;
+          rdHintShow(rdFeedback(d.item, plan), false, x, y); rdLine(null); return;
+        }
+        d.restore = plan;
         rdKid(plan.mark);
         res.restore = Object.assign({ op: plan.op }, plan.line);
       }
-      rdRestoreLine(res.restore, hit && hit.box ? hit.box : (dm ? dm.box : null), lr);
+      rdLine(rdLineBox(res.restore, hit && hit.box ? hit.box : (dm ? dm.box : null), lr));
     } else {
       rdLine(null);
       rdLifeMark(hit.targetEl, res.targetSection, hit.kind);
@@ -737,13 +786,14 @@
     if (d.edge && !rdRaf) rdRaf = requestAnimationFrame(rdScroll);
     d.noop = true;
     d.z = null;
+    d.restore = null;
     d.life = null;
     d.mig = null;
     rdKid(null);
     if (remoteOver || !railEl.contains(doc.elementFromPoint(x, y))) {
       d.edge = 0; rdLifeMark(null); rdLine(null); rdHint(""); return;
     }
-    if (!rdItem(d)) { rdHint(""); rdLine(null); rdLifeMark(null); return; }
+    if (!rdItem(d)) { rdHint("missing-source", x, y); rdLine(null); rdLifeMark(null); return; }
     if (d.item.classList.contains("rs")) { rdRowOrLife(d, doc.elementFromPoint(x, y), x, y, lr); return; }
     var wt = d.item.classList.contains("rwt");
     var why = wt ? WsRail.dropRefusal(d.item, doc.elementFromPoint(x, y)) : "";
@@ -802,12 +852,14 @@
     }
     var touch = e.pointerType === "touch";
     rdrag = { item: item, key: WsRail.itemKey(item), id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, on: false, remote: shell && rcRailPayload(grip ? item : t), touch: touch, hold: touch && !grip, timer: 0, ref: null, after: false, z: null, life: null, lifeEligible: false, mig: null, migEl: null, migSrc: undefined, noop: true, edge: 0, dwell: "", dwellTimer: 0, nest: "" };
+    // Pointerdown can blur (and close) a rename before the drag threshold.
+    rdrag.editing = railEditing();
     if (rdrag.hold) rdrag.timer = setTimeout(function () { if (rdrag && !rdrag.on) rdBegin(); }, RD_HOLD);
   }
   function rdBegin() {
-    if (railSaving > 0 || railEditing()) { rdEnd(null); return; }
-    var d = rdrag;
-    if (!rdItem(d)) { rdEnd(null); return; }
+    var d = rdrag, busy = d.editing ? wsT("js.rail.drag.editing") : rdBusy(d.item);
+    if (busy) { toast(busy); rdEnd(null); return; }
+    if (!rdItem(d)) { toast(wsT(WsRail.layoutRefusal("missing-source"))); rdEnd(null); return; }
     d.on = true;
     if (d.remote) rcStartRailDrag(d.remote);
     // an open archived/deleted popup would cover the rows and the fold
@@ -817,7 +869,7 @@
     d.item.classList.add("rdrag");
     root.classList.add("rdragging");
     if (d.item.classList.contains("rs")) {
-      var dm = WsRail.rowMeta(d.item), elig = WsRail.lifecycleEligibility(dm, root.hasAttribute("data-can-control"));
+      var dm = d.meta = WsRail.rowMeta(d.item), elig = WsRail.lifecycleEligibility(dm, root.hasAttribute("data-can-control"));
       d.lifeEligible = elig.eligible;
       if (elig.eligible && dm && dm.box) {
         root.classList.add("rdragging-life");
@@ -862,11 +914,13 @@
     if (!d || (e && e.pointerId !== d.id)) return;
     clearTimeout(d.releaseTimer);
     d.releaseTimer = 0;
-    if (d.on && !d.item.isConnected) rdOver(d.x, d.y);
+    var stale = d.labels?.stale(d.z?.transfer ? d.z : d.restore);
+    if (d.on && !stale && !d.item.isConnected) rdOver(d.x, d.y);
     rdrag = null;
     clearTimeout(d.timer);
     clearTimeout(d.dwellTimer);
     if (d.on) {
+      d.labels?.dispose();
       d.item.classList.remove("rdrag");
       root.classList.remove("rdragging");
       if (typeof rdClearLifeUI === "function") rdClearLifeUI();
@@ -879,8 +933,13 @@
       var remoteDrop = d.remote && e && e.type === "pointerup" && rcPointerDrop(e.clientX, e.clientY);
       if (d.remote) rcEndRailDrag();
       try { d.item.releasePointerCapture(d.id); } catch (x) {}
-      if (!remoteDrop && e && e.type === "pointerup" && !d.noop && d.item.isConnected) {
-        if (d.mig) rdMigOpen(d.item, d.mig); else if (d.life) rdDropLife(d.item, d.life); else if (d.z) rdDrop(d.item, d.z); else rdSave(d.item, d.ref, d.after);
+      if (!remoteDrop && e && e.type === "pointerup") {
+        if (stale || !d.item.isConnected) toast(wsT(WsRail.layoutRefusal(stale || "missing-source")));
+        else if (d.noop) { if (d.z) toast(rdFeedback(d.item, d.z)); }
+        else if (d.mig) rdMigOpen(d.item, d.mig);
+        else if (d.life) rdDropLife(d.item, d.life);
+        else if (d.z) rdDrop(d.item, d.z);
+        else rdSave(d.item, d.ref, d.after);
       }
       railMarks();
     }
@@ -928,16 +987,22 @@
         if (heldSwap) railRelease();
         return;
       }
-      if (visibility) toast(wsT(plan.action === "archive" ? "js.rail.archive.success" : "js.rail.unarchive.success", name));
       if (plan.action === "reopen-active" || plan.action === "reopen-archive") clearRailClosed(plan.rid);
-      if (heldSwap) {
-        var moveOp = plan.restore && plan.restore.op;
-        if (moveOp) {
-          layoutSave(moveOp, function () {});
-        }
-        railSaving--;
-        if (!moveOp) railRelease();
+      function reportSuccess() {
+        toast(wsT(plan.action === "archive" ? "js.rail.archive.success" :
+          plan.action === "unarchive" ? "js.rail.unarchive.success" : "js.rail.reopen.success", name));
       }
+      // Transfer the hold to layoutSave before releasing any queued render.
+      // It can finish synchronously when the transport is unavailable.
+      if (heldSwap) railSaving--;
+      if (plan.restore?.op) {
+        layoutSave(plan.restore.op, null, reportSuccess, function (reason) {
+          toast(wsT("js.rail.drag.restore_failed_position", name, reason));
+        });
+        return;
+      }
+      reportSuccess();
+      if (heldSwap) railRelease();
     }, visibility ? 30000 : 0);
   }
   function rdDropLife(item, plan) {
@@ -956,10 +1021,12 @@
   // rdDrop shows a session row's drop (z, from WsRail.dropZone) at once
   // (WsRail.moveRow) and posts its op, with an undo that puts the rows back.
   function rdDrop(item, z) {
-    if (z.error) { toast(rdLabelError(z.error)); return; }
+    var reason = rdBusy(item) || ((z.refusal || z.noop) && rdFeedback(item, z));
+    if (reason) { toast(reason); railSay(reason); return; }
+    if (!item.isConnected) { toast(wsT(WsRail.layoutRefusal("missing-source"))); return; }
     if (z.transfer) { railLabelDrop(item, z.transfer); return; }
     var ref = WsRail.refind(railEl, { cls: "rs", attr: "data-rid", val: z.ref });
-    if (!ref) return;
+    if (!ref || (z.anchor && ref !== z.anchor)) { toast(wsT(WsRail.layoutRefusal("missing-reference"))); return; }
     var undo = WsRail.moveRow(item, ref, z.zone, function () {
       var b = doc.createElement("div");
       b.className = "rkids";
@@ -972,7 +1039,7 @@
   // posts wsmove/wtmove, with an undo that restores the whole subtree.
   function rdSave(item, ref, after) {
     var box = item.parentNode, next = item.nextSibling;
-    if (!WsRail.drop(item, ref, after)) return;
+    if (!WsRail.drop(item, ref, after)) { toast(wsT(WsRail.layoutRefusal("missing-reference"))); return; }
     railMarks();
     var wt = item.classList.contains("rwt"), attr = wt ? "data-g" : "data-ws";
     var body = { op: wt ? "wtmove" : "wsmove", path: item.getAttribute(attr) || "" };

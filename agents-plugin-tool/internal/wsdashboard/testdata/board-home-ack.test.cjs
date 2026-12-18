@@ -22,6 +22,7 @@ for (const latched of [[], ['T20'], ['T20', 'NEW']]) {
       var deferred = null, boardDragHeld = null, boardOverviewHeld = null, boardAfterApply = [];
       var flashed = [];
       function boardFlash(names, inView) { flashed.push({ names: names, inView: inView }); }
+      function boardQ() { return []; }
       function topicKey(n) { return n.key; }
       function anchorCards() { return [{ key: null }, first, { key: 'T20' }]; }
       function anchorSelect(n, opt) { selected.push(n); return true; }
@@ -40,7 +41,7 @@ for (const latched of [[], ['T20'], ['T20', 'NEW']]) {
         boardPending = Object.create(null);
         boardRecordPending();
       }
-    ` + funcs(['boardPendingNames', 'boardPendingBadge', 'boardHeldNow', 'boardApplyPending', 'boardApplied', 'boardHome', 'boardFlushViewed', 'boardRecordPending']) + `
+    ` + funcs(['boardPendingNames', 'boardPendingBadge', 'boardApplyPending', 'boardBeforeNavigate', 'boardApplied', 'boardHome', 'boardFlushViewed', 'boardRecordPending']) + `
       boardPendingBadge(); assert.equal(window.wbPill.pending, latched.length + 1);
       assert.deepEqual(boardPendingNames(), latched.concat('T04'));
       assert.equal(window.wbPill.apply, boardApplyPending, 'explicit navigation acknowledges through the same apply');
@@ -54,11 +55,8 @@ for (const latched of [[], ['T20'], ['T20', 'NEW']]) {
 
       deferred = {};
       window.wbPill.home();
-      assert.equal(boardAfterApply.length, 1, 'a held board update defers the alignment');
-      anchorUserScroll++;
-      deferred = null;
-      boardApplied();
-      assert.deepEqual(selected, [first], 'new scroll input supersedes the deferred jump');
+      assert.equal(boardAfterApply.length, 0, 'edit/selection/IME/deferred holds do not queue home');
+      assert.deepEqual(selected, [first, first], 'home selects immediately despite the hold');
     `, c);
   });
 }
@@ -150,7 +148,7 @@ function returningBoard() {
     function openStream(path, h) { handlers = h; return { close: function () {} }; }
   ` + funcs(['docHidden', 'pageHidden', 'prepareSwap', 'swap', 'boardKeep', 'boardPendingNames', 'boardPendingBadge',
     'streamInputBuild', 'streamInputRecord', 'streamInputGet', 'streamInputResolve', 'streamInputReconnect',
-    'boardHeldNow', 'boardApplyPending', 'boardApplied', 'boardFlushViewed', 'boardRecordPending', 'boardReturnShown', 'boardReturnEnd',
+    'boardApplyPending', 'boardBeforeNavigate', 'boardApplied', 'boardFlushViewed', 'boardRecordPending', 'boardReturnShown', 'boardReturnEnd',
     'boardReturnApply', 'stopMainStream', 'syncMainStream', 'connect', 'showRegions']) + `
     boardPendingBadge();
   `, c);
@@ -232,6 +230,7 @@ function docHomeWorld(opts = {}) {
     };
     var deferred = null, boardDragHeld = null, boardOverviewHeld = null, boardAfterApply = [];
     function boardFlash(names, inView) { flashed.push({ names: names, inView: inView }); }
+    function boardQ() { return []; }
     function topicKey(n) { return n.key; }
     function anchorCards() { return ${hasTopic ? "[{ key: null }, first, { key: 'T20' }]" : "[{ key: null }]"}; }
     function anchorSelect(n, opt) { selected.push({ node: n, opt: opt }); return true; }
@@ -248,7 +247,7 @@ function docHomeWorld(opts = {}) {
       boardRecordPending();
       ${bumpOnSwap ? "anchorUserScroll++;" : ""}
     }
-  ` + funcs(['boardPendingNames', 'boardPendingBadge', 'boardHeldNow', 'boardApplyPending', 'boardApplied', 'boardHome', 'boardFlushViewed', 'boardRecordPending']) + `
+  ` + funcs(['boardPendingNames', 'boardPendingBadge', 'boardApplyPending', 'boardBeforeNavigate', 'boardApplied', 'boardHome', 'boardFlushViewed', 'boardRecordPending']) + `
     boardPendingBadge();
   `, c);
   return c;
@@ -267,37 +266,28 @@ test('document-flow home selects first with still:true and routes top:0 through 
   `, c);
 });
 
-test('document-flow home defers while held and runs still select plus doc jump once on release', () => {
+test('document-flow home runs still select plus doc jump immediately while held', () => {
   const c = docHomeWorld({ documentMode: true });
   vm.runInContext(`
     deferred = {};
     window.wbPill.home();
     assert.equal(swaps, 1);
-    assert.equal(boardAfterApply.length, 1);
-    assert.deepEqual(selected, []);
-    assert.deepEqual(jumps, []);
-    deferred = null;
-    boardApplied();
-    boardApplied();
+    assert.equal(rendered, 'new');
+    assert.equal(window.wbPill.pending, 0);
     assert.equal(boardAfterApply.length, 0);
     assert.deepEqual(selected, [{ node: first, opt: { still: true } }]);
     assert.deepEqual(jumps, [{ node: first, opt: { top: 0, behavior: 'instant' } }]);
   `, c);
 });
 
-test('document-flow home suppresses doc scroll when user scrolls before deferred release', () => {
+test('document-flow home does not wait for a deferred release after user input', () => {
   const c = docHomeWorld({ documentMode: true });
   vm.runInContext(`
     deferred = {};
     window.wbPill.home();
-    assert.equal(boardAfterApply.length, 1);
-    assert.deepEqual(jumps, []);
-    anchorUserScroll++;
-    deferred = null;
-    boardApplied();
     assert.equal(boardAfterApply.length, 0);
-    assert.deepEqual(selected, []);
-    assert.deepEqual(jumps, [], 'stale generation must not cause an unintended doc scroll');
+    assert.deepEqual(selected, [{ node: first, opt: { still: true } }]);
+    assert.deepEqual(jumps, [{ node: first, opt: { top: 0, behavior: 'instant' } }]);
   `, c);
 });
 

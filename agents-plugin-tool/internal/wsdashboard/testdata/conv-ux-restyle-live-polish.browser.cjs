@@ -13,9 +13,16 @@ const [base] = process.argv.slice(2);
       require('../../wstestutil/js/testwait.cjs').applyDefaultTimeouts(page);
       const errors = [];
       page.on('pageerror', e => errors.push(e.message));
+      await page.route(/\/agents\/polishsession(?:\?.*)?$/, async route => {
+        if (route.request().method() !== 'GET') return route.continue();
+        const response = await route.fetch();
+        const data = await response.json();
+        await route.fulfill({ status: response.status(), contentType: 'application/json', body: JSON.stringify({ id: 'polishsession', lead: true, is_child: false, safe_stop: true, ...data }) });
+      });
       await page.goto(base + '/s/polishsession', { waitUntil: 'domcontentloaded' });
       await page.waitForSelector('iframe.sframe.on');
       const frame = await (await page.locator('iframe.sframe.on').elementHandle()).contentFrame();
+      await frame.waitForFunction(() => document.readyState === 'complete' && !!window.WsSessionControls && !!window.WsHoldConfirm);
       await frame.waitForSelector('#r-convlive .clive .activity');
       await frame.waitForSelector('#r-entries details.turnline');
       await frame.locator('.d-conv-motion-canvas:not([hidden])').waitFor();
@@ -52,16 +59,22 @@ const [base] = process.argv.slice(2);
       assert.equal(motion.overlayHidden, false, 'active motion overlay visible');
       assert.equal(motion.canvasHidden, false, 'active motion canvas visible');
 
-      // 3. Check Fix 3: #wbonly-hint removed & #wbonly ON keeps composer-harness un-truncated
+      // 3. Check Fix 3: #wbonly-hint removed & whiteboard-only ON keeps composer-harness un-truncated
       const wbOnly = await frame.evaluate(() => {
         const hint = document.getElementById('wbonly-hint');
-        const btn = document.getElementById('wbonly');
+        const legacy = document.getElementById('wbonly');
+        const trigger = document.getElementById('session-controls-trigger');
         const pills = document.getElementById('composer-harness');
-        return { hasHint: !!hint, hasBtn: !!btn, hasPills: !!pills };
+        return { hasHint: !!hint, hasLegacy: !!legacy, hasTrigger: !!trigger, hasPills: !!pills };
       });
       assert.equal(wbOnly.hasHint, false, '#wbonly-hint must be removed');
-      assert.equal(wbOnly.hasBtn, true, '#wbonly button present on capable session');
-      const toggle = frame.locator('#wbonly');
+      assert.equal(wbOnly.hasLegacy, false, 'standalone #wbonly is retired');
+      assert.equal(wbOnly.hasTrigger, true, 'shared session controls trigger present on capable session');
+      const trigger = frame.locator('#session-controls-trigger');
+      await trigger.click();
+      await frame.locator('#session-controls-popover [data-control="whiteboardOnly"]').waitFor();
+      const toggleSel = '#session-controls-popover [data-control="whiteboardOnly"]';
+      const toggle = frame.locator(toggleSel);
       const requests = [];
       const endpoint = '/s/polishsession/whiteboard-only';
       page.on('request', request => {
@@ -71,10 +84,11 @@ const [base] = process.argv.slice(2);
       const state = async on => {
         const title = on ? 'Hold 1.5s to turn off Whiteboard only' : onText;
         assert.deepEqual(await toggle.evaluate(el => [
-          el.getAttribute('aria-pressed'), el.title, el.getAttribute('aria-label'),
+          el.getAttribute('aria-checked'), el.title,
           localStorage.getItem('ws.dashboard.whiteboardFirst.polishsession'),
           document.documentElement.hasAttribute('data-wb-only'),
-        ]), [String(on), title, title, on ? 'on' : null, on]);
+          document.getElementById('session-controls-trigger').getAttribute('data-wbonly'),
+        ]), [String(on), title, on ? 'on' : null, on, on ? '1' : '0']);
       };
       const expected = [];
       const check = async on => {
@@ -84,7 +98,7 @@ const [base] = process.argv.slice(2);
       async function switchMode(on, key, progress) {
         const [result] = await Promise.all([
           page.waitForResponse(r => new URL(r.url()).pathname === endpoint),
-          hold(frame, '#wbonly', { duration: on ? 500 : 1500, key, progress, ready: () => check(!on) }),
+          hold(frame, toggleSel, { duration: on ? 500 : 1500, key, progress, ready: () => check(!on) }),
         ]);
         assert.equal((await result.json()).whiteboard_only, on);
         expected.push({ whiteboard_only: on });
@@ -92,7 +106,7 @@ const [base] = process.argv.slice(2);
       }
       await check(false);
       if (vp.width === 1440) {
-        await feedback(frame, '#wbonly', 'whiteboard-on', {
+        await feedback(frame, toggleSel, 'whiteboard-on', {
           text: onText, check: () => check(false),
           afterTap: async theme => {
             const key = theme === 'dark' ? 'Space' : undefined;
@@ -107,19 +121,24 @@ const [base] = process.argv.slice(2);
       }
       await switchMode(true);
       const wbAfter = await frame.evaluate(() => {
-        const btn = document.getElementById('wbonly');
+        const row = document.querySelector('#session-controls-popover [data-control="whiteboardOnly"]');
+        const trigger = document.getElementById('session-controls-trigger');
         const cfoot = document.querySelector('#composer .cfoot');
         const pills = document.getElementById('composer-harness');
         return {
-          pressed: btn.getAttribute('aria-pressed'),
+          pressed: row.getAttribute('aria-checked'),
+          wbonly: trigger.getAttribute('data-wbonly'),
           cfootOverflow: cfoot ? cfoot.scrollWidth - cfoot.clientWidth : 0,
           pillsOverflow: pills ? pills.scrollWidth - pills.clientWidth : 0,
         };
       });
-      assert.equal(wbAfter.pressed, 'true', '#wbonly toggles on');
+      assert.equal(wbAfter.pressed, 'true', 'shared whiteboard-only toggles on');
+      assert.equal(wbAfter.wbonly, '1', 'trigger state follows whiteboard-only');
       assert(wbAfter.cfootOverflow <= 1, `cfoot must not overflow (${wbAfter.cfootOverflow}px)`);
       assert(wbAfter.pillsOverflow <= 1, `composer-harness must not truncate (${wbAfter.pillsOverflow}px)`);
       await switchMode(false);
+      await frame.locator('#session-controls-popover').press('Escape');
+      await frame.waitForFunction(() => !document.querySelector('#session-controls-popover'));
       await interruptPost(frame, '#ibadge', '/s/polishsession/interrupt', {
         name: vp.width === 1440 ? 'main' : undefined,
         key: vp.width === 1440 ? 'Enter' : undefined,

@@ -22,6 +22,42 @@ func degenerationDistinct(n int) string {
 	return string(b)
 }
 
+func degenerationExactShortRepeat(token string) string {
+	const expectedShortRepeatMinMatch = 256
+	matched := expectedShortRepeatMinMatch
+	period := len(token)
+	total := matched + period
+	repeats := (total + period - 1) / period
+	return strings.Repeat(token, repeats)[:total]
+}
+
+func degenerationHealthyCorpus(n int) string {
+	var corpus strings.Builder
+	corpus.Grow(n)
+	r := rand.New(rand.NewSource(261218))
+	words := []string{"stream", "boundary", "request", "distinct", "response", "history", "storage", "normal", "reasoning", "context", "window", "signal", "source", "adapter", "segment", "reopen", "policy", "healthy"}
+	for corpus.Len() < n {
+		var id [24]byte
+		_, _ = r.Read(id[:])
+		fmt.Fprintf(&corpus, "// decision %x: ", id[:8])
+		for i := 0; i < 11; i++ {
+			fmt.Fprintf(&corpus, "%s ", words[r.Intn(len(words))])
+		}
+		fmt.Fprintf(&corpus, "\nconst token_%x = %q\n", id[:6], hex.EncodeToString(id[:]))
+		fmt.Fprintf(&corpus, "func step_%x(input string) string { return input + %q }\n", id[:5], words[r.Intn(len(words))])
+	}
+	return corpus.String()[:n]
+}
+
+func degenerationLowEntropy(n int) string {
+	r := rand.New(rand.NewSource(261219))
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = byte('a' + r.Intn(4))
+	}
+	return string(b)
+}
+
 func degenerationFeedChunks(d *degenerationDetector, s string, chunk int) *degenerationTrip {
 	for start := 0; start < len(s); start += chunk {
 		end := min(start+chunk, len(s))
@@ -54,14 +90,18 @@ func TestDegenerationEveryShortPeriodThresholdAndChunkInvariant(t *testing.T) {
 			for i := range pattern {
 				pattern[i] = byte('!' + i)
 			}
-			payload := strings.Repeat(string(pattern), 32)
+			wantBytes := 32 * period
+			if period <= 4 {
+				wantBytes = 256 + period
+			}
+			payload := strings.Repeat(string(pattern), (wantBytes+period-1)/period)[:wantBytes]
 			for _, chunk := range []int{1, 2, 7, 31, 64, 257, len(payload)} {
 				var d degenerationDetector
 				if trip := degenerationFeedChunks(&d, payload[:len(payload)-1], chunk); trip != nil {
 					t.Fatalf("chunk=%d: premature trip %+v", chunk, trip)
 				}
 				trip := d.Feed(payload[len(payload)-1:])
-				if trip == nil || trip.signal != "repetition" || trip.bytes != 32*period {
+				if trip == nil || trip.signal != "repetition" || trip.bytes != wantBytes {
 					t.Fatalf("chunk=%d: threshold trip = %+v", chunk, trip)
 				}
 				degenerationCheckSample(t, trip.sample)
@@ -94,7 +134,7 @@ func TestDegenerationSignalsAndChunkInvariant(t *testing.T) {
 		at                    int
 	}{
 		{"broken closing tags", strings.Repeat("</parameter>", 400), "repetition", 32 * len("</parameter>")},
-		{"Arabic conjunction", strings.Repeat("و", 2048), "repetition", 64},
+		{"Arabic conjunction", degenerationExactShortRepeat("و"), "repetition", 256 + len("و")},
 		{"scattered broken tags", tags, "broken_tool_tag", len(tags)},
 		{"low entropy", string(lowEntropy), "entropy_collapse", 4 * 1024},
 		{"sustained compression", strings.Repeat(degenerationDistinct(257), 24), "entropy_collapse", 4 * 1024},
@@ -147,6 +187,73 @@ func degenerationNegativeFixtures() map[string]string {
 		"two isolated tags in prose":    strings.Join(strings.Fields(prose.String())[:80], " ") + " </parameter> " + strings.Join(strings.Fields(prose.String())[80:200], " ") + " </tool_call> " + strings.Join(strings.Fields(prose.String())[200:], " "),
 		"one duplicated 512-byte span":  duplicate,
 		"31 repeats of 64-byte pattern": strings.Repeat(degenerationDistinct(64), 31),
+		"markdown separator 160 dashes": strings.Repeat("-", 160),
+		"equals code banner":            strings.Repeat("=", 160),
+		"alignment spaces":              strings.Repeat(" ", 160),
+		"box drawing run":               strings.Repeat("─", 64), // 192 UTF-8 bytes
+		"hex zero padding":              "0x" + strings.Repeat("0", 190),
+	}
+}
+
+func TestDegenerationPerStreamCapsAndChunkInvariant(t *testing.T) {
+	for _, tc := range []struct {
+		name, signal string
+		max          int
+		policy       int
+	}{
+		{name: "text", signal: degenerationSignalNoProgress, max: 96 * 1024, policy: 0},
+		{name: "thinking", signal: degenerationSignalNoProgress, max: 1024 * 1024, policy: degenerationThinkingNoProgressMax},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			payload := degenerationDistinct(tc.max)
+			for _, chunk := range []int{1, 127, len(payload)} {
+				var d degenerationDetector
+				d.noProgressMax = tc.policy
+				if trip := degenerationFeedChunks(&d, payload[:tc.max-1], chunk); trip != nil {
+					t.Fatalf("chunk=%d: cap-1 tripped %+v", chunk, trip)
+				}
+				trip := degenerationFeedChunks(&d, payload[tc.max-1:], chunk)
+				if trip == nil || trip.signal != tc.signal || trip.bytes != tc.max {
+					t.Fatalf("chunk=%d: cap trip=%+v, want %s at %d", chunk, trip, tc.signal, tc.max)
+				}
+			}
+		})
+	}
+}
+
+func TestDegenerationSegmentsThinkingPolicyInitializesAndSurvivesReset(t *testing.T) {
+	var zero degenerationSegments
+	if _, trip := zero.feed("thinking_delta", "seed", ""); trip != nil {
+		t.Fatalf("seed thinking delta tripped: %+v", trip)
+	}
+	if zero.thinking.noProgressMax != degenerationThinkingNoProgressMax {
+		t.Fatalf("zero-value thinking policy=%d, want %d", zero.thinking.noProgressMax, degenerationThinkingNoProgressMax)
+	}
+	zero.reset()
+	if zero.thinking.noProgressMax != degenerationThinkingNoProgressMax {
+		t.Fatalf("reset lost thinking policy=%d, want %d", zero.thinking.noProgressMax, degenerationThinkingNoProgressMax)
+	}
+
+	var resetBeforeFeed degenerationSegments
+	resetBeforeFeed.reset()
+	if _, trip := resetBeforeFeed.feed("thinking_delta", "seed", ""); trip != nil {
+		t.Fatalf("post-reset seed thinking delta tripped: %+v", trip)
+	}
+	if resetBeforeFeed.thinking.noProgressMax != degenerationThinkingNoProgressMax {
+		t.Fatalf("zero-value segment initialized after reset with policy=%d, want %d", resetBeforeFeed.thinking.noProgressMax, degenerationThinkingNoProgressMax)
+	}
+}
+
+func TestDegenerationHealthyLongThinkingCorpusDoesNotTrip(t *testing.T) {
+	payload := degenerationHealthyCorpus(192 * 1024)
+	for _, chunk := range []int{1, 32749, len(payload)} {
+		var segments degenerationSegments
+		for start := 0; start < len(payload); start += chunk {
+			end := min(start+chunk, len(payload))
+			if _, trip := segments.feed("thinking_delta", payload[start:end], ""); trip != nil {
+				t.Fatalf("chunk=%d: healthy thinking tripped %+v at %d bytes", chunk, trip, start)
+			}
+		}
 	}
 }
 

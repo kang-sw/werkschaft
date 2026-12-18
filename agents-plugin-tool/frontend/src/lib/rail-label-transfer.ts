@@ -1,4 +1,7 @@
-import { moveLabel, type LabelLayoutOp } from "./rail-label-folders.ts";
+import {
+  candidateViolation, sourceOp, validPath,
+  type LabelEffect, type LabelLayoutOp, type LabelSource, type LabelTarget,
+} from "./rail-label-folders.ts";
 
 export interface RailLabelSnapshot {
   label: string;
@@ -18,16 +21,7 @@ export interface RailLabelTransferPorts {
   refresh(rid: string): Promise<RailLabelSnapshot>;
   cancelled?(): boolean;
 }
-export interface RailLabelTransferRequest {
-  rid: string;
-  /** Stored label, possibly empty; folder moves then use the reply-ID fallback. */
-  label: string;
-  destinationPath: string;
-  isChild: boolean;
-  parentRid?: string;
-  /** Planner-produced detach with a faithful before/after reference. */
-  placement?: LabelLayoutOp | null;
-}
+export type RailLabelTransferRequest = Omit<LabelEffect, "op"> & { op?: LabelLayoutOp | null };
 export type RailLabelTransferStatus = "done" | "noop" | "cancelled" | "invalid" | "conflict" | "failed" | "unknown";
 export interface RailLabelTransferResult {
   status: RailLabelTransferStatus;
@@ -35,6 +29,30 @@ export interface RailLabelTransferResult {
   reason: string;
   rollback: "none" | "restored" | "failed" | "unknown" | "conflict";
   snapshot?: RailLabelSnapshot;
+}
+
+const DESTINATIONS: ReadonlySet<LabelTarget["kind"]> = new Set(["row", "folder", "header", "background", "root"]);
+
+function validSource(source: LabelSource | undefined | null): source is LabelSource {
+  if (!source || typeof source.rid !== "string" || source.rid === "" || typeof source.label !== "string") return false;
+  if (source.kind === "top") return true;
+  if (source.kind === "child") return typeof source.parentRid === "string" && source.parentRid !== "";
+  if (source.kind === "restore") return typeof source.storedChild === "boolean";
+  return false;
+}
+
+function validOp(op: LabelLayoutOp | null, source: LabelSource): boolean {
+  if (op === null) return source.kind === "top";
+  if (typeof op !== "object" || typeof op.rid !== "string" || op.rid !== source.rid) return false;
+  if (op.op !== "move" && op.op !== "detach") return false;
+  if (op.op !== sourceOp(source)) return false;
+  if (op.before !== undefined && typeof op.before !== "string") return false;
+  if (op.after !== undefined && typeof op.after !== "string") return false;
+  const before = typeof op.before === "string" && op.before !== "";
+  const after = typeof op.after === "string" && op.after !== "";
+  if (before === after) return false;
+  const ref = before ? op.before : op.after;
+  return ref !== source.rid;
 }
 
 /**
@@ -47,51 +65,60 @@ export interface RailLabelTransferResult {
 export async function transferRailLabel(
   request: RailLabelTransferRequest, ports: RailLabelTransferPorts,
 ): Promise<RailLabelTransferResult> {
-  let intended: string;
-  let knownLabel = request.label;
+  const source = request?.source;
+  const known = typeof source?.label === "string" ? source.label : "";
+  let knownLabel = known;
   const result = (status: RailLabelTransferStatus, reason = "", snapshot?: RailLabelSnapshot): RailLabelTransferResult => ({
     status, reason, label: snapshot?.label ?? knownLabel, rollback: "none", ...(snapshot ? { snapshot } : {}),
   });
-  try { intended = moveLabel(request.destinationPath ? request.label || request.rid : request.label, request.destinationPath, request.isChild); }
-  catch { return result("invalid", "folder-path"); }
-  if (Array.from(intended).length > 64 || intended.includes('"')) return result("invalid", "label");
-  const op = request.placement;
-  if (request.isChild && (!request.parentRid || !op || op.op !== "detach" || op.rid !== request.rid ||
-      (!op.before && !op.after) || (op.before && op.after) || op.before === request.rid || op.after === request.rid)) {
-    return result("invalid", "detach-position");
+  if (!validSource(source) || typeof request.label !== "string") return result("invalid", "source");
+  if (typeof request.destinationPath !== "string" || !validPath(request.destinationPath)) {
+    return result("invalid", "folder-path");
+  }
+  if (!DESTINATIONS.has(request.destination)) return result("invalid", "destination");
+  const violation = candidateViolation(source, request.destinationPath, request.label);
+  if (violation) return result("invalid", "label");
+  const op = request.op ?? null;
+  if (!validOp(op, source)) {
+    return result("invalid", source.kind === "child" ? "detach-position" : "position");
   }
   if (ports.cancelled?.()) return result("cancelled");
-  if (!request.isChild && intended === request.label) return result("noop");
+  if (request.label === source.label && !op) return result("noop");
+
+  const rid = source.rid;
+  const original = source.label;
+  const intended = request.label;
   const read = async (): Promise<RailLabelSnapshot | undefined> => {
-    try { return await ports.refresh(request.rid); } catch { return undefined; }
+    try { return await ports.refresh(rid); } catch { return undefined; }
   };
   const write = async (label: string): Promise<RailWriteResult> => {
-    try { return await ports.writeLabel(request.rid, label); }
+    try { return await ports.writeLabel(rid, label); }
     catch { return { ok: false, status: 0, reason: "transport" }; }
   };
-  const expectedParent = request.isChild ? request.parentRid! : null;
+  const expectedParent = source.kind === "child" ? source.parentRid : null;
+
   async function restore(status: RailLabelTransferStatus, reason: string, observed?: RailLabelSnapshot): Promise<RailLabelTransferResult> {
     const current = observed || await read();
     if (!current) return { ...result("unknown", reason), rollback: "unknown" };
     if (current.parentRid !== expectedParent) return result("conflict", "ownership-changed", current);
-    if (current.label === request.label) return { ...result(status, reason, current), rollback: "restored" };
+    if (current.label === original) return { ...result(status, reason, current), rollback: "restored" };
     if (current.label !== intended) return { ...result("conflict", "label-changed", current), rollback: "conflict" };
-    const answer = await write(request.label);
+    const answer = await write(original);
     if (answer.ok) {
-      knownLabel = request.label;
+      knownLabel = original;
       return { ...result(status, reason), rollback: "restored" };
     }
     if (answer.status !== 0) return { ...result("failed", reason, current), rollback: "failed" };
     const final = await read();
     if (!final) return { ...result("unknown", reason), rollback: "unknown" };
-    if (final.parentRid !== expectedParent || (final.label !== intended && final.label !== request.label)) {
+    if (final.parentRid !== expectedParent || (final.label !== intended && final.label !== original)) {
       return { ...result("conflict", "rollback-conflict", final), rollback: "conflict" };
     }
-    return { ...result(final.label === request.label ? status : "unknown", reason, final),
-      rollback: final.label === request.label ? "restored" : "unknown" };
+    return { ...result(final.label === original ? status : "unknown", reason, final),
+      rollback: final.label === original ? "restored" : "unknown" };
   }
 
-  const changed = intended !== request.label;
+  const changed = intended !== original;
   if (changed) {
     const answer = await write(intended);
     if (!answer.ok) {
@@ -99,22 +126,34 @@ export async function transferRailLabel(
       const current = await read();
       if (!current) return result("unknown", "label-refresh");
       if (current.parentRid !== expectedParent) return result("conflict", "ownership-changed", current);
-      if (current.label !== intended) return result(current.label === request.label ? "failed" : "conflict", "label-not-confirmed", current);
+      if (current.label !== intended) {
+        return result(current.label === original ? "failed" : "conflict", "label-not-confirmed", current);
+      }
     }
     knownLabel = intended;
     if (ports.cancelled?.()) return restore("cancelled", "cancelled");
-    if (!request.isChild) return result("done");
+    if (!op) return result("done");
   } else if (ports.cancelled?.()) return result("cancelled");
 
+  if (!op) return result(changed ? "done" : "noop");
   let answer: RailWriteResult;
-  try { answer = await ports.layout(op!); }
+  try { answer = await ports.layout(op); }
   catch { answer = { ok: false, status: 0, reason: "transport" }; }
   if (answer.ok) return result("done");
+  const layoutReason = answer.reason || "layout-refused";
   if (answer.status !== 0) {
-    return changed ? restore("failed", answer.reason || "detach-refused") : result("failed", answer.reason || "detach-refused");
+    return changed ? restore("failed", layoutReason) : result("failed", layoutReason);
   }
   const current = await read();
   if (!current) return result("unknown", "ownership-refresh");
+
+  // A top-level/restored row stays unowned before and after a move, so its
+  // authoritative label and ownership cannot prove the refreshed order.
+  if (op.op === "move") {
+    if (current.parentRid !== expectedParent) return result("conflict", "ownership-changed", current);
+    if (current.label !== intended) return result("conflict", "label-changed", current);
+    return result("unknown", "layout-unconfirmed", current);
+  }
   if (current.parentRid === null) {
     return result(current.label === intended ? "done" : "conflict", current.label === intended ? "" : "label-changed", current);
   }

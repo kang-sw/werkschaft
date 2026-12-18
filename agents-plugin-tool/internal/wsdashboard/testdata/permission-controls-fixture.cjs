@@ -10,6 +10,8 @@
 // read, a refused selection route is never retried on the legacy route,
 // and the session menu's state/selection consumer.
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const vm = require('node:vm');
 const { readAssetSource } = require('./asset-source.cjs');
 
@@ -36,7 +38,8 @@ function matchPart(el, sel) {
   if (!el || el.nodeType !== 1) return false;
   let s = sel.trim();
   if (!s) return false;
-  if (s.endsWith(':disabled')) { if (!el.disabled) return false; s = s.slice(0, -':disabled'.length).trim(); }
+  if (s.includes(':disabled')) { if (!el.disabled) return false; s = s.replace(':disabled', '').trim(); }
+  if (s.includes(':enabled')) { if (el.disabled) return false; s = s.replace(':enabled', '').trim(); }
   if (!s) return true;
   const tag = /^[a-zA-Z][a-zA-Z0-9-]*/.exec(s);
   if (tag) { if (el.tagName !== tag[0].toUpperCase()) return false; s = s.slice(tag[0].length); }
@@ -89,8 +92,8 @@ class Node {
     this.classList = {
       toggle(k, on) { const s = new Set(self.cls.split(' ').filter(Boolean)); if (on === undefined ? !s.has(k) : on) s.add(k); else s.delete(k); self.cls = [...s].join(' '); },
       contains(k) { return self.cls.split(' ').includes(k); },
-      add(k) { this.toggle(k, true); },
-      remove(k) { this.toggle(k, false); }
+      add(...ks) { for (const k of ks) this.toggle(k, true); },
+      remove(...ks) { for (const k of ks) this.toggle(k, false); }
     };
   }
   get className() { return this.cls; }
@@ -118,15 +121,20 @@ class Node {
   remove() { if (this.parentNode) this.parentNode.removeChild(this); }
   get firstChild() { return this.children[0] || null; }
   get lastChild() { return this.children[this.children.length - 1] || null; }
+  get firstElementChild() { return this.children.find(c => c.nodeType === 1) || null; }
   get nextSibling() { if (!this.parentNode) return null; const a = this.parentNode.children; return a[a.indexOf(this) + 1] || null; }
+  get nextElementSibling() { let n = this.nextSibling; while (n && n.nodeType !== 1) n = n.nextSibling; return n; }
+  get previousElementSibling() { let n = this.parentNode ? this.parentNode.children[this.parentNode.children.indexOf(this) - 1] : null; while (n && n.nodeType !== 1) n = n.parentNode ? n.parentNode.children[n.parentNode.children.indexOf(n) - 1] : null; return n || null; }
+  after(...items) { if (!this.parentNode) return; const p = this.parentNode, ref = this.nextSibling; for (const it of items) p.insertBefore(it, ref); }
+  replaceChildren(...items) { for (const c of this.children.slice()) this.removeChild(c); for (const it of items) this.appendChild(it); }
   replaceChild(c, old) { this.insertBefore(c, old); this.removeChild(old); return old; }
   get textContent() { return this.text + this.children.map(c => c.textContent).join(''); }
   set textContent(v) { this.children.forEach(c => { c.parentNode = null; }); this.children = []; this.text = String(v == null ? '' : v); }
   setAttribute(k, v) { v = String(v); this.attrs[k] = v; if (k === 'class') this.cls = v; if (k === 'id') this.id = v; if (k.startsWith('data-')) this._dataset[k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = v; }
   getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
   hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); }
-  removeAttribute(k) { delete this.attrs[k]; }
-  toggleAttribute(k, on) { if (on === undefined ? !this.hasAttribute(k) : on) this.attrs[k] = ''; else delete this.attrs[k]; }
+  removeAttribute(k) { delete this.attrs[k]; if (k.startsWith('data-')) delete this._dataset[k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())]; }
+  toggleAttribute(k, on) { const next = on === undefined ? !this.hasAttribute(k) : !!on; if (next) this.setAttribute(k, ''); else this.removeAttribute(k); return next; }
   addEventListener(k, f, options) {
     const capture = typeof options === 'boolean' ? options : !!(options && options.capture);
     const signal = options && typeof options === 'object' ? options.signal : null;
@@ -186,4 +194,9 @@ function choices(levels = LEVELS, piLevels = LEVELS, claude = {}) {
   ] };
 }
 
-module.exports = { source, leadsHead, modalMaker, region, sessMaker, gone, connected, supHarness, tierPicker, rail, Node, shown, byCls, plain, selectOf, LEVELS, MODES, choices };
+function installBridge(ctx) {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'assets', 'generated', 'session-controls-classic.mjs'), 'utf8');
+  vm.runInContext(src, ctx, { filename: 'session-controls-classic.mjs' });
+  return ctx.window.WsSessionControls;
+}
+module.exports = { source, leadsHead, modalMaker, region, sessMaker, gone, connected, supHarness, tierPicker, rail, Node, shown, byCls, plain, selectOf, LEVELS, MODES, choices, installBridge };

@@ -58,7 +58,8 @@ func (d *Daemon) handleAccountPi(w http.ResponseWriter, r *http.Request, action 
 	case "pi/runtime/install", "pi/runtime/uninstall",
 		"pi/login/start", "pi/login/complete", "pi/login/cancel",
 		"pi/native-login/start", "pi/native-login/respond",
-		"pi/native-login/cancel", "pi/native-login/logout":
+		"pi/native-login/cancel", "pi/native-login/logout",
+		"pi/openrouter/recheck":
 		wantMethod = http.MethodPost
 	case "pi/login/status", "pi/login/ws", "pi/providers", "pi/native-login/events":
 		wantMethod = http.MethodGet
@@ -96,6 +97,8 @@ func (d *Daemon) handleAccountPi(w http.ResponseWriter, r *http.Request, action 
 	case "pi/providers", "pi/native-login/start", "pi/native-login/events",
 		"pi/native-login/respond", "pi/native-login/cancel", "pi/native-login/logout":
 		d.handleAccountPiNative(w, r, action)
+	case "pi/openrouter/recheck":
+		d.handleAccountPiOpenRouterRecheck(w, r)
 	case "pi/runtime/install", "pi/runtime/uninstall":
 		// Legacy clients still post these actions. Both read the same
 		// automatic readiness as account status, even during a login.

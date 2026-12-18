@@ -129,85 +129,39 @@
       P.draw();
       if (typeof railPopPlace === "function") railPopPlace();
     });
-    // The MCP card: one switch line each, the description behind its "?".
-    var tcard = el.appendChild(mk("section", "lmenu-card lmenu-tog-card"));
-    tcard.hidden = true;
-    var computerUseToggle = null;
-    import("/computer-use.mjs").then(function (mod) {
-      computerUseToggle = mod.mountComputerUseToggle({
-        host: tcard, state: state, busy: function () { return P.busy; },
-        post: function (enabled) { act("settings", { computer_use_access: enabled }); }, tr: wsT
+    var controls = null, controlsHost = el.appendChild(mk("div", "lmenu-controls"));
+    function openControls() {
+      if (controls) controls.destroy();
+      if (!window.WsSessionControls) return;
+      var id = P.rid, gen = P.gen;
+      controls = window.WsSessionControls.rail({
+        id: id, tr: wsT,
+        refresh: function () { if (P.live(gen)) P.fetch(); },
+        saved: function (st) {
+          if (!P.live(gen)) return;
+          if (inRow) P.st = st;
+          if (id === rid && (hostedPage || handedPage)) {
+            leadEpoch++;
+            lead.st = st;
+          }
+          P.redraw();
+        },
+        warn: toast,
+        blocked: function () { return P.busy || leadActions.has(id); },
+        needsHold: function () { return stopNeedsHold.has(id); },
+        markHold: function (on) {
+          if (on) stopNeedsHold.add(id);
+          else stopNeedsHold.delete(id);
+          railMarks();
+          P.draw();
+        },
+        hidden: pageHidden
+      }, controlsHost, function () {
+        if (P.live(gen)) railPopClose(!pageHidden());
+      }, function () {
+        wsReadPhase(function () { if (P.live(gen)) railPopPlace(true); });
       });
-      P.draw();
-    }).catch(function () {});
-    // The root's "can request sessions" card (dashboard-session-hire.js).
-    var hireCard = typeof hireToggleCard === "function" ? hireToggleCard(el) : null;
-    var dcsec = tcard.appendChild(mk("div", "dcsec lmenu-tog-blk"));
-    dcsec.hidden = true;
-    var dchead = dcsec.appendChild(mk("div", "lmenu-tog-row"));
-    var dcl = dchead.appendChild(mk("div", "lmenu-tog-left"));
-    dcl.appendChild(mk("span", "lmenu-tog-title", wsT("js.dc.title")));
-    dcl.appendChild(tip(wsT("js.dc.desc")));
-    var dcSw = dchead.appendChild(rpBtn("lmenu-sw", ""));
-    dcSw.setAttribute("role", "switch");
-    dcSw.setAttribute("data-dashboard-control-toggle", "1");
-    dcSw.setAttribute("aria-label", wsT("js.dc.title"));
-    dcSw.setAttribute("aria-checked", "false");
-    var dcStateLbl = dcSw.appendChild(mk("span", "lmenu-sw-state", wsT("js.dc.off")));
-    dcSw.appendChild(mk("i"));
-    var dcPend = dcsec.appendChild(mk("div", "lmenu-pend"));
-    dcPend.setAttribute("data-dashboard-control-pending", "1");
-    dcPend.setAttribute("role", "status");
-    dcPend.hidden = true;
-    dcPend.appendChild(mk("span", "lmenu-pend-badge", wsT("js.dc.pending.badge")));
-    var dcPendText = dcPend.appendChild(mk("span", "lmenu-pend-msg"));
-    var dcStopBtn = dcPend.appendChild(rpBtn("lmenu-pend-stop", wsT("js.dc.stop_now")));
-    dcStopBtn.setAttribute("data-dashboard-control-stop", "1");
-    var convSec = tcard.appendChild(mk("div", "spconv lmenu-tog-blk"));
-    convSec.hidden = true;
-    var convRow = convSec.appendChild(mk("div", "lmenu-tog-row"));
-    var convL = convRow.appendChild(mk("div", "lmenu-tog-left"));
-    convL.appendChild(mk("span", "lmenu-tog-title", wsT("js.lead.conv_history")));
-    convL.appendChild(tip(wsT("js.lead.conv_history.hint")));
-    var convSw = convRow.appendChild(rpBtn("lmenu-sw", ""));
-    convSw.setAttribute("role", "switch");
-    convSw.setAttribute("data-conv-history-toggle", "1");
-    convSw.setAttribute("aria-checked", "false");
-    convSw.setAttribute("aria-label", wsT("js.lead.conv_history"));
-    convSw.title = wsT("js.lead.conv_history.hint");
-    var convStateLbl = convSw.appendChild(mk("span", "lmenu-sw-state", wsT("js.dc.off")));
-    convSw.appendChild(mk("i"));
-    var convRestart = convSec.appendChild(mk("div", "lmenu-pend"));
-    convRestart.setAttribute("data-conv-restart-banner", "1");
-    convRestart.setAttribute("role", "status");
-    convRestart.hidden = true;
-    convRestart.appendChild(mk("span", "lmenu-pend-msg", wsT("js.lead.conv_history.restart_needed")));
-    var convStopNow = convRestart.appendChild(rpBtn("lmenu-pend-stop", wsT("js.lead.conv_history.stop_now")));
-    convStopNow.setAttribute("data-conv-stop-now", "1");
-    var extChatSec = tcard.appendChild(mk("div", "spextchat lmenu-tog-blk"));
-    extChatSec.setAttribute("data-ext-chat-access-section", "1");
-    extChatSec.hidden = true;
-    var extChatRow = extChatSec.appendChild(mk("div", "lmenu-tog-row"));
-    var extChatL = extChatRow.appendChild(mk("div", "lmenu-tog-left"));
-    extChatL.appendChild(mk("span", "lmenu-tog-title", wsT("js.lead.ext_chat")));
-    extChatL.appendChild(tip(wsT("js.lead.ext_chat.hint")));
-    var extChatSummary = extChatRow.appendChild(mk("span", "lmenu-extchat-summary", wsT("js.dc.off")));
-    var extChatEmpty = extChatSec.appendChild(mk("p", "lmenu-extchat-empty", wsT("js.lead.ext_chat.empty")));
-    extChatEmpty.hidden = true;
-    var extChatList = extChatSec.appendChild(mk("div", "lmenu-extchat-list"));
-    extChatList.setAttribute("role", "group");
-    extChatList.setAttribute("aria-label", wsT("js.lead.ext_chat"));
-    extChatList.hidden = true;
-    var extChatEff = extChatSec.appendChild(mk("p", "lmenu-extchat-eff"));
-    extChatEff.setAttribute("data-ext-chat-effective", "1");
-    extChatEff.hidden = true;
-    var extChatRestart = extChatSec.appendChild(mk("div", "lmenu-pend"));
-    extChatRestart.setAttribute("data-ext-chat-restart-banner", "1");
-    extChatRestart.setAttribute("role", "status");
-    extChatRestart.hidden = true;
-    extChatRestart.appendChild(mk("span", "lmenu-pend-msg", wsT("js.lead.ext_chat.restart_needed")));
-    var extChatStopNow = extChatRestart.appendChild(rpBtn("lmenu-pend-stop", wsT("js.lead.ext_chat.stop_now")));
-    extChatStopNow.setAttribute("data-ext-chat-stop-now", "1");
+    }
     var life = P.life = mk("div", "lmenu-life");
     life.appendChild(mk("div", "lmenu-sec-lbl", wsT("js.lmenu.control")));
     var acts = life.appendChild(mk("div", "spacts"));
@@ -355,11 +309,9 @@
         var msg = leadErr(st, s);
         // A daemon without the selection route changed nothing; its support
         // is read again, and nothing is resent on the legacy route.
-        var refused = (action === "settings/permission" || action === "settings/dashboard-control") && permRefused(st);
+        var refused = action === "settings/permission" && permRefused(st);
         if (refused) {
-          msg = action === "settings/dashboard-control"
-            ? wsT("js.dc.refused", st)
-            : wsT("js.perm.refused", st) + " " + wsT("js.perm.refused.settings");
+          msg = wsT("js.perm.refused", st) + " " + wsT("js.perm.refused.settings");
           if (supChoices) supChoices.wsEpoch = -1;
         }
         if (P.live(gen)) failed = msg;
@@ -410,8 +362,14 @@
     P.fetch = function () {
       if (!inRow) { leadFetch(); return; }
       var gen = P.gen;
+      var updateControls = controls && controls.beginRead();
       tkFetch("/agents/" + encodeURIComponent(P.rid), undefined, function (status, v) {
         if (gen !== P.gen) return;
+        if (updateControls && (status === 200 || status === 404)) {
+          v = updateControls(status === 200 ? v : null);
+          if (v === undefined) return;
+          status = v ? 200 : 404;
+        }
         if (status === 200 && v.id) P.st = v;
         else if (status === 404) P.st = null;
         P.draw();
@@ -494,187 +452,6 @@
           !leadGone(st) && !!st.can_control;
       });
     });
-    convSw.addEventListener("click", function () {
-      var st = state();
-      if (P.busy || !st || !st.lead || st.is_child) return;
-      act("settings", { conv_history_access: !st.conv_history_access });
-    });
-    var convStopHold = window.WsHoldConfirm
-      ? window.WsHoldConfirm.attach(convStopNow, {
-          mode: "bar",
-          shouldHold: function () { return !canClickStop(state()); },
-          canStart: function () { return canActOn(convStopNow, function (st) { return !!st.process; }); },
-          onCancel: function () { if (typeof railRelease === "function") railRelease(); },
-          onConfirm: function (el, held) {
-            if (!canActOn(convStopNow, function (st) { return !!st.process; })) return;
-            if (held) railPopClose(false);
-            act("stop", held ? {} : { safe_only: true });
-            if (typeof railRelease === "function") railRelease();
-          }
-        })
-      : (convStopNow.addEventListener("click", function () {
-          if (!canActOn(convStopNow, function (st) { return !!st.process; })) return;
-          var safe = canClickStop(state());
-          act("stop", safe ? { safe_only: true } : {});
-        }), { sync: function () {}, cancel: function () {} });
-    var extChatPlugins = [];
-    var extChatFetchGen = -1;
-    var extChatListSig = "";
-    var extChatRows = [];
-    function normalizeExtChatList(raw) {
-      if (!Array.isArray(raw)) return [];
-      var seen = Object.create(null), out = [];
-      for (var i = 0; i < raw.length; i++) {
-        var id = raw[i] == null ? "" : String(raw[i]).trim();
-        if (!id || seen[id]) continue;
-        seen[id] = true;
-        out.push(id);
-      }
-      out.sort();
-      return out;
-    }
-    function fetchExtChatPlugins(gen) {
-      if (typeof fetch !== "function") return;
-      Promise.resolve(fetch("/api/ext/chat/plugins", { credentials: "same-origin", cache: "no-store" }))
-        .then(function (r) { return r && r.ok ? r.json() : null; })
-        .then(function (d) {
-          if (gen !== P.gen) return;
-          extChatPlugins = d && Array.isArray(d.plugins) ? d.plugins : [];
-          if (P.live(gen)) {
-            P.draw();
-            if (typeof railPopPlace === "function") railPopPlace();
-          }
-        }, function () {});
-    }
-    var extChatStopHold = window.WsHoldConfirm
-      ? window.WsHoldConfirm.attach(extChatStopNow, {
-          mode: "bar",
-          shouldHold: function () { return !canClickStop(state()); },
-          canStart: function () { return canActOn(extChatStopNow, function (st) { return !!st.process; }); },
-          onCancel: function () { if (typeof railRelease === "function") railRelease(); },
-          onConfirm: function (el, held) {
-            if (!canActOn(extChatStopNow, function (st) { return !!st.process; })) return;
-            if (held) railPopClose(false);
-            act("stop", held ? {} : { safe_only: true });
-            if (typeof railRelease === "function") railRelease();
-          }
-        })
-      : (extChatStopNow.addEventListener("click", function () {
-          if (!canActOn(extChatStopNow, function (st) { return !!st.process; })) return;
-          var safe = canClickStop(state());
-          act("stop", safe ? { safe_only: true } : {});
-        }), { sync: function () {}, cancel: function () {} });
-    function drawExtChat(st, safeStop) {
-      if (extChatFetchGen !== P.gen) {
-        extChatFetchGen = P.gen;
-        fetchExtChatPlugins(P.gen);
-      }
-      var cur = normalizeExtChatList(st.ext_chat_access);
-      var eff = st.process ? normalizeExtChatList(st.ext_chat_access_effective) : cur;
-      var curSet = new Set(cur);
-      var effSet = new Set(eff);
-      setText(extChatSummary, cur.length ? wsTn("js.lead.ext_chat.enabled_count", cur.length) : wsT("js.dc.off"));
-      extChatSummary.classList.toggle("is-on", cur.length > 0);
-      var byId = Object.create(null);
-      for (var i = 0; i < extChatPlugins.length; i++) {
-        var p = extChatPlugins[i];
-        var pid = p && typeof p.plugin_id === "string" ? p.plugin_id.trim() : "";
-        if (!pid) continue;
-        byId[pid] = {
-          plugin_id: pid,
-          display_name: p.display_name ? String(p.display_name) : pid,
-          status: p.status ? String(p.status) : "",
-          installed: true
-        };
-      }
-      for (var j = 0; j < cur.length; j++) {
-        if (!byId[cur[j]]) byId[cur[j]] = { plugin_id: cur[j], display_name: cur[j], status: "", installed: false };
-      }
-      for (var k = 0; k < eff.length; k++) {
-        if (!byId[eff[k]]) byId[eff[k]] = { plugin_id: eff[k], display_name: eff[k], status: "", installed: false };
-      }
-      var items = Object.keys(byId).map(function (id) { return byId[id]; });
-      items.sort(function (a, b) {
-        var an = a.display_name.toLowerCase(), bn = b.display_name.toLowerCase();
-        if (an !== bn) return an < bn ? -1 : 1;
-        return a.plugin_id < b.plugin_id ? -1 : a.plugin_id > b.plugin_id ? 1 : 0;
-      });
-      extChatEmpty.hidden = items.length > 0;
-      extChatList.hidden = items.length === 0;
-      if (items.length > 0) {
-        var itemsSig = items.map(function (x) {
-          return x.plugin_id + "\0" + x.display_name + "\0" + (x.installed ? "1" : "0") + "\0" + x.status;
-        }).join("\n");
-        if (extChatListSig !== itemsSig) {
-          extChatList.textContent = "";
-          extChatRows = [];
-          for (var idx = 0; idx < items.length; idx++) {
-            (function (item) {
-              var btn = extChatList.appendChild(rpBtn("lmenu-extchat-item"));
-              btn.setAttribute("role", "switch");
-              btn.setAttribute("data-ext-chat-plugin", item.plugin_id);
-              btn.setAttribute("aria-checked", "false");
-              var main = btn.appendChild(mk("span", "lmenu-extchat-main"));
-              main.appendChild(mk("span", "lmenu-extchat-name", item.display_name));
-              var meta = main.appendChild(mk("span", "lmenu-extchat-meta"));
-              meta.hidden = true;
-              var sw = btn.appendChild(mk("span", "lmenu-extchat-sw"));
-              sw.setAttribute("aria-hidden", "true");
-              btn.addEventListener("click", function () {
-                var curSt = state();
-                if (P.busy || !curSt || !curSt.lead || curSt.is_child) return;
-                var latest = normalizeExtChatList(curSt.ext_chat_access);
-                var nextSet = new Set(latest);
-                if (nextSet.has(item.plugin_id)) nextSet.delete(item.plugin_id);
-                else nextSet.add(item.plugin_id);
-                act("settings", { ext_chat_access: Array.from(nextSet).sort() });
-              });
-              extChatRows.push({ item: item, btn: btn, meta: meta });
-            })(items[idx]);
-          }
-          extChatListSig = itemsSig;
-        }
-        for (var r = 0; r < extChatRows.length; r++) {
-          var row = extChatRows[r], rowId = row.item.plugin_id;
-          var on = curSet.has(rowId), effOn = effSet.has(rowId);
-          row.btn.setAttribute("aria-checked", String(on));
-          row.btn.disabled = P.busy;
-          var parts = [];
-          if (!row.item.installed) parts.push(wsT("js.lead.ext_chat.status.unavailable"));
-          else if (row.item.status && row.item.status !== "ready") {
-            parts.push(row.item.status === "stopped" ? wsT("js.lead.ext_chat.status.stopped") : row.item.status);
-          }
-          if (st.process && on !== effOn) {
-            parts.push(wsT(on ? "js.lead.ext_chat.item.pending" : "js.lead.ext_chat.item.revoked"));
-          }
-          var metaTxt = parts.join(" · ");
-          setText(row.meta, metaTxt);
-          row.meta.hidden = !metaTxt;
-          row.meta.classList.toggle("is-warn", !!(st.process && on !== effOn) || !row.item.installed);
-        }
-      } else {
-        extChatListSig = "";
-        extChatRows = [];
-        if (extChatList.children.length) extChatList.textContent = "";
-      }
-      var extDiffers = !!st.process && cur.join("\0") !== eff.join("\0");
-      extChatEff.hidden = !extDiffers;
-      if (extDiffers) {
-        var effNames = eff.map(function (id) { return byId[id] ? byId[id].display_name : id; }).join(", ");
-        setText(extChatEff, wsT("js.lead.ext_chat.effective", eff.length ? effNames : wsT("js.dc.off")));
-      }
-      var needExtRestart = !!st.process && ((cur.length > 0) !== (eff.length > 0));
-      extChatRestart.hidden = !needExtRestart;
-      extChatStopNow.disabled = P.busy || !st.process;
-      var extStopSig = (needExtRestart ? "1" : "0") + ":" + (safeStop ? "1" : "0");
-      if (extChatStopNow.getAttribute("data-stop-sig") !== extStopSig) {
-        extChatStopNow.setAttribute("data-stop-sig", extStopSig);
-        extChatStopNow.setAttribute("data-safe", safeStop ? "1" : "0");
-        extChatStopNow.title = safeStop ? wsT("js.lead.ext_chat.stop_now") : holdHintNote(wsT("js.lead.ext_chat.stop_now"));
-        extChatStopHold.sync();
-      }
-      if (extChatStopNow.disabled || extChatRestart.hidden) extChatStopHold.cancel();
-    }
     restart.b.addEventListener("click", function () {
       var n = bgTasks(), st = state();
       if (authStale(st)) {
@@ -686,24 +463,11 @@
       }
       confirmAction("restart", restart.b, n > 0 ? wsTn("js.lead.restart.confirm", n) : "", n);
     });
-    dcSw.addEventListener("click", function () {
-      var st = state();
-      if (P.busy || dcSw.disabled || !st || !st.can_control || leadGone(st) || !st.lead || st.is_child) return;
-      act("settings/dashboard-control", { dashboard_control_access: !st.dashboard_control_access });
-    });
-    dcStopBtn.addEventListener("click", function () {
-      var st = state();
-      if (!canActOn(dcStopBtn, function (s) { return !!s.process; })) return;
-      if (canClickStop(st)) {
-        act("stop", { safe_only: true });
-        return;
-      }
-      confirmAction("stop", dcStopBtn, wsT("js.dc.stop_confirm"), bgTasks());
-    });
     // draw shows the session's state; it runs when the menu opens and after
     // every read of the state while it is open.
     P.draw = function () {
       var st = state();
+      if (controls && st) controls.sync(st);
       if (inRow) {
         var can = !!(st && st.can_control && !leadGone(st));
         if (el.hidden !== !can) {
@@ -726,39 +490,9 @@
       var text = failed || (st.error ? String(st.error) : "");
       rows.set(String(st.backend || ""), { model: String(st.model || ""), provider: String(st.provider || ""), effort: String(st.effort || ""), mode: String(st.permission_mode || ""), active: st.process ? String(st.active_mode || "") : "" });
       permDraw(st);
-      if (computerUseToggle) computerUseToggle.sync();
       rows.disable(P.busy);
       var safeStop = canClickStop(st);
-      var isLead = !!st.lead && !st.is_child;
       roNote.hidden = !st.is_child;
-      convSec.hidden = !isLead;
-      extChatSec.hidden = !isLead;
-      tcard.hidden = dcsec.hidden && convSec.hidden && extChatSec.hidden;
-      if (isLead) {
-        var convCur = !!st.conv_history_access;
-        var convEff = typeof st.conv_history_access_effective === "boolean" ? st.conv_history_access_effective : convCur;
-        convSw.setAttribute("aria-checked", String(convCur));
-        setText(convStateLbl, wsT(convCur ? "js.dc.on" : "js.dc.off"));
-        convSw.disabled = P.busy;
-        var needRestart = !!st.process && convCur !== convEff;
-        convRestart.hidden = !needRestart;
-        convStopNow.disabled = P.busy || !st.process;
-        var convStopSig = (needRestart ? "1" : "0") + ":" + (safeStop ? "1" : "0");
-        if (convStopNow.getAttribute("data-stop-sig") !== convStopSig) {
-          convStopNow.setAttribute("data-stop-sig", convStopSig);
-          convStopNow.setAttribute("data-safe", safeStop ? "1" : "0");
-          convStopNow.title = safeStop ? wsT("js.lead.conv_history.stop_now") : holdHintNote(wsT("js.lead.conv_history.stop_now"));
-          convStopHold.sync();
-        }
-        if (convStopNow.disabled || convRestart.hidden) convStopHold.cancel();
-        drawExtChat(st, safeStop);
-      } else {
-        convRestart.hidden = true;
-        convStopHold.cancel();
-        extChatEff.hidden = true;
-        extChatRestart.hidden = true;
-        extChatStopHold.cancel();
-      }
       if (hero) hero.draw();
       stop.b.disabled = P.busy || !st.process;
       var stopSig = (st.process ? "1" : "0") + ":" + (safeStop ? "1" : "0");
@@ -790,19 +524,14 @@
       failed = "";
       advOpen = false;
       pddClose(false);
-      extChatPlugins = [];
-      extChatFetchGen = -1;
-      extChatListSig = "";
-      extChatRows = [];
-      if (extChatList.children.length) extChatList.textContent = "";
       P.rid = inRow ? id : rid;
       if (inRow) P.st = null;
+      openControls();
       if (hero) hero.reset();
       P.draw();
       var redraw = function () { if (P.live(gen)) { P.draw(); railPopPlace(); } };
-      leadChoices(redraw, redraw, function () { return P.live(gen); });
+      leadChoices(redraw, redraw, function () { return P.live(gen); }, controls && controls.choices);
       P.fetch();
-      if (hireCard) hireCard.open(P.rid);
     };
     // permDraw shows st's permission state and, for a lead whose harness
     // the current daemon offers levels for, the change segment. A worker
@@ -838,28 +567,14 @@
       advOwn.hidden = !owned;
       rows.inline(!supported);
       adv.hidden = !(supported && modes);
-      var dcSup = lead && dashboardControlSupported(harness) === true;
-      var dcPersisted = !!st.dashboard_control_access;
-      var dcEffective = !!st.dashboard_control_access_effective;
-      var dcPending = !!(st.process && dcPersisted !== dcEffective);
-      dcsec.hidden = !dcSup;
-      if (dcSup) {
-        dcSw.setAttribute("aria-checked", String(dcPersisted));
-        dcSw.disabled = P.busy;
-        dcStateLbl.textContent = wsT(dcPersisted ? "js.dc.on" : "js.dc.off");
-        dcPend.hidden = !dcPending;
-        if (dcPending) {
-          dcPendText.textContent = wsT(dcPersisted ? "js.dc.pending.enable" : "js.dc.pending.disable");
-          dcStopBtn.disabled = P.busy || !st.process;
-        }
-      }
     }
     // permSync redraws after the live stream dropped or a refusal (support
     // unknown) and re-reads the choices when read is set.
     P.permSync = function (read) {
+      if (controls) controls.support(read);
       var gen = P.gen, redraw = function () { if (P.live(gen)) { P.draw(); railPopPlace(); } };
       redraw();
-      if (read) leadChoices(redraw, redraw, function () { return P.live(gen); });
+      if (read) leadChoices(redraw, redraw, function () { return P.live(gen); }, controls && controls.choices);
     };
     P.openHarnessSwitch = function (focusTarget) {
       if (hero) hero.open(focusTarget);
@@ -875,10 +590,8 @@
     };
     P.close = function () {
       rows.picker?.close();
-      if (hireCard) hireCard.close();
+      if (controls) { controls.destroy(); controls = null; }
       stopHold.cancel();
-      convStopHold.cancel();
-      extChatStopHold.cancel();
       permFullDrop();
       pddClose(false);
       if (typeof lmenuTipHide === "function") lmenuTipHide();

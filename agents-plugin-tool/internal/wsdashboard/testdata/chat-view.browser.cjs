@@ -23,7 +23,12 @@ window.__chatView = {
    pending: mountList.length, task: !!mountTask, sizing: !!frameSizeFrame, band: !!convoBand }; },
  clone: convoFrameClone, allowed: convoFrameAllowed, place: ConvoScroll.place,
  heights: function(f,h) { queueFrameHeight(f,h); },
- fold: function(on) { wbApply(on, false); },
+ fold: function(on) {
+   // Whiteboard-only is prompt posture only; visual reply folding retired with wbApply.
+   document.documentElement.toggleAttribute('data-wb-only', !!on);
+   var t = document.getElementById('session-controls-trigger');
+   if (t) t.setAttribute('data-wbonly', on ? '1' : '0');
+ },
  jumps: [], links: []
 };
 var originalChatJump = effectJump, originalChatLink = openLinkMenu;

@@ -1,6 +1,7 @@
 package wsagent
 
 import (
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -23,20 +24,30 @@ func degenerationAuditMarkers(events []auditEvent) int {
 }
 
 func TestPiRPCDegenerationAuditMapperThresholdParity(t *testing.T) {
-	payloads := map[string]string{
-		"Arabic":             strings.Repeat("و", 2048),
-		"closing tags":       strings.Repeat("</parameter>", 400),
-		"sustained collapse": strings.Repeat(degenerationDistinct(257), 24),
-		"hard cap":           degenerationDistinct(96 * 1024),
+	fixtures := []struct {
+		name, payload, signal string
+		at                    int
+		types                 []string
+	}{
+		{name: "Arabic", payload: degenerationExactShortRepeat("و"), signal: degenerationSignalRepetition, at: degenerationShortRepeatMinMatch + len("و"), types: []string{"text_delta", "thinking_delta", "text_end"}},
+		{name: "closing tags", payload: strings.Repeat("</parameter>", 400), signal: degenerationSignalRepetition, at: 32 * len("</parameter>"), types: []string{"text_delta", "thinking_delta", "text_end"}},
+		{name: "low entropy", payload: degenerationLowEntropy(4 * 1024), signal: degenerationSignalEntropyCollapse, at: 4 * 1024, types: []string{"text_delta", "thinking_delta", "text_end"}},
+		{name: "sustained collapse", payload: strings.Repeat(degenerationDistinct(257), 24), signal: degenerationSignalEntropyCollapse, at: 4 * 1024, types: []string{"text_delta", "thinking_delta", "text_end"}},
+		{name: "text cap", payload: degenerationDistinct(degenerationNoProgressMax), signal: degenerationSignalNoProgress, at: degenerationNoProgressMax, types: []string{"text_delta", "text_end"}},
+		{name: "thinking cap", payload: degenerationDistinct(degenerationThinkingNoProgressMax), signal: degenerationSignalNoProgress, at: degenerationThinkingNoProgressMax, types: []string{"thinking_delta"}},
 	}
-	for name, payload := range payloads {
-		for _, typ := range []string{"text_delta", "thinking_delta", "text_end"} {
+	for _, fixture := range fixtures {
+		for _, typ := range fixture.types {
+			name, payload := fixture.name, fixture.payload
 			t.Run(name+"/"+typ, func(t *testing.T) {
 				m := newPiRPCMapper("parity", "", true)
 				a := newPiRPCAudit("s1", "")
 				var mapperTrip, auditTrip *degenerationTrip
 				markers := 0
-				chunk := 127
+				chunk := 4093 // Detector tests own 1-byte coverage; adapters use non-aligned chunks.
+				if len(payload) >= degenerationThinkingNoProgressMax {
+					chunk = 32749
+				}
 				if typ == "text_end" {
 					chunk = len(payload)
 				}
@@ -51,7 +62,7 @@ func TestPiRPCDegenerationAuditMapperThresholdParity(t *testing.T) {
 					trips := degenerationTrips(m.mapLine(line, nopReplies{}))
 					if len(trips) > 0 {
 						mapperTrip, auditTrip = trips[0], a.degeneration
-						if auditTrip == nil || *mapperTrip != *auditTrip || markers != 1 {
+						if auditTrip == nil || *mapperTrip != *auditTrip || markers != 1 || mapperTrip.signal != fixture.signal || mapperTrip.bytes != fixture.at {
 							t.Fatalf("trip mismatch mapper=%+v audit=%+v markers=%d", mapperTrip, auditTrip, markers)
 						}
 						if mapperTrip == auditTrip {
@@ -77,10 +88,13 @@ func TestPiRPCDegenerationAuditMapperBoundaryParity(t *testing.T) {
 			t.Run(name+"/"+typ, func(t *testing.T) {
 				m := newPiRPCMapper("boundary", "", true)
 				a := newPiRPCAudit("s1", "")
-				prefix := degenerationUpdate(t, typ, strings.Repeat("ab", 31))
+				prefix := degenerationUpdate(t, typ, strings.Repeat("ab", degenerationShortRepeatMinMatch/2))
 				for i, line := range [][]byte{prefix, boundary, prefix, degenerationUpdate(t, typ, "ab")} {
 					_, _, events := a.mapLine(line, time.Unix(1, 0))
 					trips := degenerationTrips(m.mapLine(line, nopReplies{}))
+					if i == 1 && typ == "thinking_delta" && (m.segments.thinking.noProgressMax != degenerationThinkingNoProgressMax || a.segments.thinking.noProgressMax != degenerationThinkingNoProgressMax) {
+						t.Fatalf("boundary lost thinking cap: mapper=%d audit=%d", m.segments.thinking.noProgressMax, a.segments.thinking.noProgressMax)
+					}
 					want := 0
 					if i == 3 {
 						want = 1
@@ -104,18 +118,18 @@ func TestPiRPCDegenerationAuditTextEndAndCounterParity(t *testing.T) {
 	}{
 		{"empty delta permits fallback", [][]byte{
 			degenerationUpdate(t, "text_delta", ""),
-			degenerationUpdate(t, "text_end", strings.Repeat("xy", 32)),
+			degenerationUpdate(t, "text_end", degenerationExactShortRepeat("xy")),
 		}},
 		{"separate thinking counter", [][]byte{
-			degenerationUpdate(t, "text_delta", strings.Repeat("ab", 31)),
-			degenerationUpdate(t, "thinking_delta", strings.Repeat("ab", 31)),
+			degenerationUpdate(t, "text_delta", strings.Repeat("ab", degenerationShortRepeatMinMatch/2)),
+			degenerationUpdate(t, "thinking_delta", strings.Repeat("ab", degenerationShortRepeatMinMatch/2)),
 			degenerationUpdate(t, "thinking_delta", "ab"),
 		}},
 		{"seen text ignores fallback until assistant start", [][]byte{
 			degenerationUpdate(t, "text_delta", "safe"),
-			degenerationUpdate(t, "text_end", strings.Repeat("xy", 32)),
+			degenerationUpdate(t, "text_end", degenerationExactShortRepeat("xy")),
 			[]byte(`{"type":"message_start","message":{"role":"assistant"}}`),
-			degenerationUpdate(t, "text_end", strings.Repeat("xy", 32)),
+			degenerationUpdate(t, "text_end", degenerationExactShortRepeat("xy")),
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -139,7 +153,7 @@ func TestPiRPCDegenerationAuditTextEndAndCounterParity(t *testing.T) {
 func TestPiRPCDegenerationAuditMapperTripLatchParity(t *testing.T) {
 	m := newPiRPCMapper("latch-parity", "", true)
 	a := newPiRPCAudit("s1", "")
-	failed := degenerationUpdate(t, "thinking_delta", strings.Repeat("و", 2048))
+	failed := degenerationUpdate(t, "thinking_delta", degenerationExactShortRepeat("و"))
 	mapBoth := func(line []byte, want int) {
 		t.Helper()
 		_, _, audit := a.mapLine(line, time.Unix(1, 0))
@@ -181,6 +195,24 @@ func TestPiRPCDegenerationAuditMapperNegativeParity(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestPiRPCDegenerationHealthyThinkingCorpusParity(t *testing.T) {
+	payload := degenerationHealthyCorpus(192 * 1024)
+	for _, chunk := range []int{32749, len(payload)} {
+		t.Run(fmt.Sprintf("chunk-%d", chunk), func(t *testing.T) {
+			m := newPiRPCMapper("healthy-thinking", "", true)
+			a := newPiRPCAudit("s1", "")
+			for start := 0; start < len(payload); start += chunk {
+				end := min(start+chunk, len(payload))
+				line := degenerationUpdate(t, "thinking_delta", payload[start:end])
+				_, _, audit := a.mapLine(line, time.Unix(1, 0))
+				if degenerationAuditMarkers(audit) != 0 || len(degenerationTrips(m.mapLine(line, nopReplies{}))) != 0 {
+					t.Fatalf("healthy thinking tripped at %d bytes", start)
+				}
+			}
+		})
 	}
 }
 

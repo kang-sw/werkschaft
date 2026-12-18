@@ -472,6 +472,44 @@ check("whiteboard_first emitted when boolean", [
   { root: "/w/r", harness: "claude", plugin_isolation: "default" },
   { root: "/w/r", harness: "claude", plugin_isolation: "default", whiteboard_first: true }
 ]);
+check("computer use access opt-in emitted only when explicitly true", [
+  R.leadBody("/w/r", { harness: "claude", computerUseAccess: false }),
+  R.leadBody("/w/r", { harness: "claude", computerUseAccess: "yes" }),
+  R.leadBody("/w/r", { harness: "claude", computerUseAccess: true })
+], [
+  { root: "/w/r", harness: "claude", plugin_isolation: "default" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default", computer_use_access: true }
+]);
+check("whiteboard_sidecar only with whiteboard_first true", [
+  R.leadBody("/w/r", { harness: "claude", whiteboardSidecar: true }),
+  R.leadBody("/w/r", { harness: "claude", whiteboardSidecar: true, whiteboardFirst: false }),
+  R.leadBody("/w/r", { harness: "claude", whiteboardSidecar: true, whiteboardFirst: true }),
+  R.leadBody("/w/r", { harness: "claude", whiteboardSidecar: false, whiteboardFirst: true })
+], [
+  { root: "/w/r", harness: "claude", plugin_isolation: "default" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default", whiteboard_first: false },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default", whiteboard_sidecar: true, whiteboard_first: true },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default", whiteboard_first: true }
+]);
+check("ext_chat_access sent only for a non-empty array", [
+  R.leadBody("/w/r", { harness: "claude", extChatAccess: [] }),
+  R.leadBody("/w/r", { harness: "claude", extChatAccess: "plugin" }),
+  R.leadBody("/w/r", { harness: "claude", extChatAccess: ["p1", "p2"] })
+], [
+  { root: "/w/r", harness: "claude", plugin_isolation: "default" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default", ext_chat_access: ["p1", "p2"] }
+]);
+check("conv_history_access emitted when boolean", [
+  R.leadBody("/w/r", { harness: "claude", convHistoryAccess: true }),
+  R.leadBody("/w/r", { harness: "claude", convHistoryAccess: false }),
+  R.leadBody("/w/r", { harness: "claude", convHistoryAccess: "yes" })
+], [
+  { root: "/w/r", harness: "claude", plugin_isolation: "default", conv_history_access: true },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default", conv_history_access: false },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default" }
+]);
 
 // reviveRoute: a known move of a named session, its id escaped.
 check("takeover route", R.reviveRoute("takeover", "a b"), "/agents/a%20b/takeover");
@@ -984,6 +1022,7 @@ var i18n = {
     "js.rail.moved.after": "moved after",
     "js.rail.moved.under": "moved under",
     "js.rail.moved.top": "moved top",
+    "js.rail.drag.editing": "Finish editing the label before dragging a session.",
     "js.post.unreachable": "Server unreachable"
   },
   ko: {
@@ -999,6 +1038,7 @@ var i18n = {
     "js.rail.moved.after": "뒤로 이동",
     "js.rail.moved.under": "하위로 이동",
     "js.rail.moved.top": "상위로 이동",
+    "js.rail.drag.editing": "세션을 드래그하기 전에 라벨 편집을 끝내세요.",
     "js.post.unreachable": "서버에 연결할 수 없음"
   }
 };
@@ -1018,6 +1058,7 @@ function kidFold() {}
 
 var railEl = mk("div", "rail");
 function region(name) { return name === "rail" ? railEl : null; }
+function railEditing() { return !!(railEl && railEl.querySelector(".drinp")); }
 
 function makeRow(id, opts) {
   opts = opts || {};
@@ -1226,6 +1267,24 @@ function topOrder(g) {
   await Promise.resolve();
   check("keyboard-focused promote commits exact move op", posts[posts.length - 1].body, { op: "move", rid: "f2", before: "f1" });
   check("keyboard-focused promote moves f2 to slot 0", topOrder(g3), ["f2", "f1", "f3"]);
+
+  // 7. Inline rail editing blocks railMove with localized feedback and no post.
+  var editInp = mk("input", "drinp");
+  railEl.appendChild(editInp);
+  toasts = [];
+  said = [];
+  var postsBeforeEdit = posts.length;
+  lang = "en";
+  P.open("f3", f3);
+  findPromote().click();
+  await Promise.resolve();
+  check("railEditing blocks promote without posting or reordering", [posts.length, topOrder(g3), toasts, said], [
+    postsBeforeEdit,
+    ["f2", "f1", "f3"],
+    ["Finish editing the label before dragging a session."],
+    ["Finish editing the label before dragging a session."]
+  ]);
+  editInp.remove();
 
   if (bad.length) console.log(bad.join("\n"));
 })().catch(function (e) { console.log("UNCAUGHT: " + (e && e.stack || e)); });

@@ -99,6 +99,15 @@ func validPiModelMetadata(m *piModelMetadata) bool {
 	return err == nil && len(raw) <= 4096
 }
 
+// Discovery and model resolution share one public snapshot. A command
+// stand-in stays offline unless its caller supplies an isolated catalog.
+func (b PiRPCBackend) openRouterCatalog() *openRouterCatalog {
+	if b.catalog != nil || b.Command != "" {
+		return b.catalog
+	}
+	return &sharedOpenRouterCatalog
+}
+
 // Both selection and compaction use the original SDK inventory first. On a
 // cold inventory the host itself still recognizes and preserves originals.
 func (b PiRPCBackend) resolveOpenRouterModel(ctx context.Context, home, id string) (*piModelMetadata, int64) {
@@ -112,11 +121,7 @@ func (b PiRPCBackend) resolveOpenRouterModel(ctx context.Context, home, id strin
 		return nil, 0
 	}
 
-	catalog := b.catalog
-	if catalog == nil && b.Command == "" {
-		catalog = &sharedOpenRouterCatalog
-	}
-	if catalog != nil {
+	if catalog := b.openRouterCatalog(); catalog != nil {
 		snapshot, err := catalog.load(ctx)
 		if m, ok := snapshot.metadata[id]; ok {
 			if err != nil {

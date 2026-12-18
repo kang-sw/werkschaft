@@ -366,6 +366,12 @@ type SupportHarness struct {
 	// DashboardControl advertises support for per-session dashboard_control_access
 	// opt-in on hosted leads (POST /agents/leads*, /agents/<id>/settings/dashboard-control).
 	DashboardControl bool `json:"dashboard_control,omitempty"`
+	// WhiteboardSidecar advertises support for create-time whiteboard_sidecar
+	// and its live settings path on hosted leads. Additive T0.
+	WhiteboardSidecar bool `json:"whiteboard_sidecar,omitempty"`
+	// ComputerUseAccess advertises support for create-time computer_use_access
+	// and its live settings path on top-level hosted leads. Additive T0.
+	ComputerUseAccess bool `json:"computer_use_access,omitempty"`
 	// HarnessSwitch advertises whether this harness can participate in
 	// cross-harness session switching (non-durable lead backend). Additive T0.
 	HarnessSwitch bool `json:"harness_switch,omitempty"`
@@ -392,6 +398,8 @@ func (s *Support) harnesses() []SupportHarness {
 		reg := s.opts.Runner.opts.Backends[h.Harness]
 		h.Lead = reg.LeadProfile != ""
 		h.DashboardControl = h.Lead
+		h.WhiteboardSidecar = h.Lead
+		h.ComputerUseAccess = h.Lead
 		h.HarnessSwitch = h.Lead && s.opts.Runner.harnessSwitchSupported(h.Harness)
 		h.ApprovalCapabilities = reg.ApprovalCapabilities
 		h.PermissionModes = append([]string(nil), reg.PermissionModes...)
@@ -783,7 +791,7 @@ func (s *Support) Choices(ctx context.Context) ChoicesAnswer {
 	sort.Strings(names)
 	for _, name := range names {
 		reg := s.opts.Runner.opts.Backends[name]
-		h := SupportHarness{Harness: name, Lead: true, DashboardControl: true, HarnessSwitch: s.opts.Runner.harnessSwitchSupported(name), PermissionModes: append([]string(nil), reg.PermissionModes...), Models: []ModelChoice{}, Efforts: []string{}}
+		h := SupportHarness{Harness: name, Lead: true, DashboardControl: true, WhiteboardSidecar: true, ComputerUseAccess: true, HarnessSwitch: s.opts.Runner.harnessSwitchSupported(name), PermissionModes: append([]string(nil), reg.PermissionModes...), Models: []ModelChoice{}, Efforts: []string{}}
 		h.PermissionLevels = s.leadPermissionLevels(name)
 		h.Available, h.Error = s.opts.Runner.supportBackendAvailability(name, reg.Backend)
 		hs = append(hs, h)

@@ -265,8 +265,15 @@
                 setFrameHeights(n, frameH);
                 mountFrames(n);
                 if (stageJank) stageMark("answers");
-                if (taken && taken.answers) writeAnswers(n, taken.answers);
-                writeAnswers(n, answers);
+                var sectionKey = topicKey(n), previousTopic = sectionKey !== null && boardPrev && boardPrev.topics ? boardPrev.topics[sectionKey] : null;
+                var nextTopic = sectionKey !== null && html && html.topics ? html.topics[sectionKey] : null;
+                var answerChoiceResets = sectionKey === null ? Object.create(null) : boardChoiceResets(previousTopic, nextTopic, answers);
+                if (taken && taken.answers) {
+                  var takenChoiceResets = boardChoiceResets(previousTopic, nextTopic, taken.answers);
+                  Object.keys(takenChoiceResets).forEach(function (id) { answerChoiceResets[id] = true; });
+                }
+                if (taken && taken.answers) writeAnswers(n, taken.answers, answerChoiceResets);
+                writeAnswers(n, answers, answerChoiceResets);
                 if (taken && taken.scrollTop) n.scrollTop = taken.scrollTop;
                 if (stageJank) stageMark("decoration");
                 if (window.WsCards && window.WsCards.decorate) window.WsCards.decorate(n);

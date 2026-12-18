@@ -39,23 +39,38 @@ func (u *pirpcUsage) reportedCost() wsmeta.ReportedCost {
 	return *u.Cost
 }
 
-func (u *pirpcUsage) tokenDelta(provider, model, eventKind, eventID string, at time.Time) TokenUsageDelta {
+func (u *pirpcUsage) tokenDelta(provider, model, eventKind, eventID, fingerprint string, at time.Time) TokenUsageDelta {
 	if u == nil {
 		return TokenUsageDelta{}
 	}
-	return TokenUsageDelta{
-		Provider:   provider,
-		EventKind:  eventKind,
-		Cost:       u.reportedCost(),
-		At:         at,
-		Harness:    BackendPiRPC,
-		Model:      model,
-		Input:      u.Input,
-		Output:     u.Output,
-		CacheRead:  u.CacheRead,
-		CacheWrite: u.CacheWrite,
-		EventID:    eventID,
+	if provider != "openrouter" {
+		fingerprint = ""
 	}
+	return TokenUsageDelta{
+		Provider:              provider,
+		EventKind:             eventKind,
+		Cost:                  u.reportedCost(),
+		At:                    at,
+		Harness:               BackendPiRPC,
+		Model:                 model,
+		Input:                 u.Input,
+		Output:                u.Output,
+		CacheRead:             u.CacheRead,
+		CacheWrite:            u.CacheWrite,
+		EventID:               eventID,
+		OpenRouterFingerprint: piOpenRouterFingerprint(fingerprint),
+	}
+}
+
+// piOpenRouterFingerprint accepts only a canonical lowercase SHA-256 hex
+// fingerprint through wsmeta's persisted-identity validator. Absent,
+// whitespace-padded, uppercase, or malformed values are unattributed and
+// return empty.
+func piOpenRouterFingerprint(value string) string {
+	if wsmeta.ValidOpenRouterFingerprint(value) {
+		return value
+	}
+	return ""
 }
 
 // piUsageIdentity resolves the provider/model written onto a usage delta.

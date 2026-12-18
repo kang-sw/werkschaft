@@ -3,7 +3,7 @@
    rpSessMake, dashboard-lead-hero.js). A hosted row the viewer controls
    gets two columns: actions (identity, row actions, session controls) on
    the left and the setup cards (hero: model and effort or the harness
-   switch; permission; MCP switches) on the right; at 640px and below they
+   switch; permission; session controls) on the right; at 720px and below they
    stack in one column. The model list, the level list, and the "?" tips
    are fixed layers placed against their anchors, inside the menu's DOM. */
 .rpop.lmenu-pop, .rpop.lmenu-solo {
@@ -36,12 +36,12 @@
 
 /* the frame: one column (a row with no session setup), two once the setup shows */
 .rpop.rmenu.lmenu-pop { width: 260px; max-width: calc(100vw - 16px); padding: 6px; gap: 6px; border-radius: 12px; line-height: 1.4; }
-.rpop.rmenu.lmenu-pop.lmenu-two { width: 644px; grid-template-columns: 232px minmax(0, 1fr); align-items: stretch; gap: 12px; padding: 12px; border-radius: 16px; }
+.rpop.rmenu.lmenu-pop.lmenu-two { width: 868px; grid-template-columns: 232px minmax(0, 1fr); align-items: stretch; gap: 12px; padding: 12px; border-radius: 16px; }
 .lmenu-pop .lmenu-col-act { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .lmenu-pop.lmenu-two .lmenu-col-act { gap: 10px; padding: 10px; border-radius: 12px; background: var(--lm-well); }
 .lmenu-pop .lmenu-col-setup { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; align-content: start; min-width: 0; }
-@media (max-width: 640px) {
-  .rpop.rmenu.lmenu-pop.lmenu-two { width: min(440px, calc(100vw - 16px)); grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 10px; }
+@media (max-width: 720px) {
+  .rpop.rmenu.lmenu-pop.lmenu-two { width: min(620px, calc(100vw - 16px)); grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 10px; }
   .lmenu-pop.lmenu-two .lmenu-col-act { display: contents; }
   .lmenu-pop.lmenu-two .lmenu-id { order: 1; }
   .lmenu-pop.lmenu-two .lmenu-act-group { order: 2; padding: 6px; border-radius: 12px; background: var(--lm-well); }
@@ -96,7 +96,7 @@
 .lmenu-life .spact .gs > .gs-ready { color: var(--wb-fail); font-weight: 800; }
 
 /* the setup column (and the head's own session menu) */
-.rpop.lmenu-solo { width: 380px; gap: 9px; padding: 12px; border-radius: 14px; }
+.rpop.lmenu-solo { width: 624px; gap: 9px; padding: 12px; border-radius: 14px; }
 .lmenu-setup { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; align-content: start; min-width: 0; }
 .lmenu-setup .lmenu-card { display: grid; gap: 8px; min-width: 0; padding: 12px; border-radius: 12px; background: var(--lm-well); }
 .lmenu-setup .lmenu-card-hd { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }

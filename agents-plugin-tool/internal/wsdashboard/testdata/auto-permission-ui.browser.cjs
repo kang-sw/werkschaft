@@ -1,11 +1,11 @@
 // Run by TestAutoPermissionUIBrowser against an isolated page fixture.
 // argv: <base> <failure shots dir|"">
 // Only /support/choices and the viewed session's /agents routes are
-// answered here; the page HTML is the daemon's own, marked data-hosted as a
-// hosted session's page is. The fixture's ring holds one permission_denied
-// entry for livesession.
+// answered here; the daemon renders its own hosted session page and stream.
+// The fixture's ring holds one permission_denied entry for livesession.
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const { applyDefaultTimeouts, waitUntil } = require('../../wstestutil/js/testwait.cjs');
 const path = require('node:path');
 const [base, shots] = process.argv.slice(2);
 
@@ -49,16 +49,10 @@ const SAVED = { harness: 'claude', harnesses: { claude: { model: 'opus-4.7', eff
           }
           return route.fulfill({ status: 404, body: 'not found' });
         }
-        // Both the shell and its conversation frame are a hosted page.
-        if (url.pathname === '/s/livesession' && req.resourceType() === 'document') {
-          const r = await route.fetch();
-          const html = (await r.text()).replace('<html ', '<html data-hosted="1" ');
-          return route.fulfill({ response: r, body: html });
-        }
         return route.continue();
       });
       const page = await context.newPage();
-      page.setDefaultTimeout(10000);
+      applyDefaultTimeouts(page);
       const errors = [];
       page.on('pageerror', e => { if (!/serviceWorker/.test(e.message)) errors.push(e.stack || e.message); });
       const frame = () => page.frameLocator('.sframe.on');
@@ -67,32 +61,41 @@ const SAVED = { harness: 'claude', harnesses: { claude: { model: 'opus-4.7', eff
         S.answer = () => ({ status: 404, body: 'not found' });
         await page.goto(base + '/s/livesession');
         await frame().locator('#grid').waitFor();
-        await page.waitForTimeout(250);
+        await frame().locator('html[data-hosted]').waitFor({ state: 'attached' });
+        await frame().locator('#sse:not(.off)').waitFor({ state: 'attached' });
       }
       async function railOpen() {
         if (await page.locator('#railbtn').isVisible() && !await page.locator('html').evaluate(el => el.classList.contains('rail-open'))) {
           await page.locator('#railbtn').click();
-          await page.waitForTimeout(250);
+          await page.waitForFunction(() => document.documentElement.classList.contains('rail-open'));
         }
       }
       async function create() {
         await railOpen();
-        await page.locator('#rail .rnew').first().click();
+        const btn = page.locator('#rail .rnew').first();
+        await btn.waitFor();
+        await btn.click();
         const pop = page.locator('.rpop:not([hidden])').filter({ has: page.locator('.pmsec') });
         await pop.waitFor();
-        await page.waitForTimeout(200);
+        await pop.locator('.pmseg [data-level]').first().waitFor({ state: 'attached' });
+        await pop.locator('.spseg [data-harness="claude"]:not([disabled])').waitFor();
         return pop;
       }
       async function menu() {
         await railOpen();
-        await page.locator('.rail .rs[data-rid="livesession"] .rl').click({ button: 'right' });
+        const row = page.locator('.rail .rs[data-rid="livesession"] .rl');
+        await row.waitFor();
+        await row.click({ button: 'right' });
         const pop = page.locator('.rpop:not([hidden])').filter({ has: page.locator('.pmstate') });
         await pop.waitFor();
-        await page.waitForTimeout(200);
+        await pop.locator('.lmenu-dd .pmseg [data-level]').first().waitFor({ state: 'attached' });
+        await pop.locator('.pmstate:not([hidden])').waitFor({ state: 'attached' });
         return pop;
       }
-      async function closePop() { await page.keyboard.press('Escape'); await page.waitForTimeout(150); }
-      async function settle() { await page.waitForTimeout(400); }
+      async function closePop() {
+        await page.keyboard.press('Escape');
+        await page.waitForFunction(() => !document.querySelector('.rpop:not([hidden])'));
+      }
       const checked = pop => pop.locator('.pmseg button[aria-checked="true"]').getAttribute('data-level');
       const step = async (label, fn) => {
         try { await fn(); } catch (e) { const m = `${theme}/${width} ${label}: ${e.message.split('\n').slice(0, 6).join(' | ')}`; failures.push(m); console.error(m);
@@ -109,7 +112,8 @@ const SAVED = { harness: 'claude', harnesses: { claude: { model: 'opus-4.7', eff
         assert.match(await pop.locator('.pmseg [data-level="auto"]').textContent(), /Auto/);
         assert.match(await pop.textContent(), /permissions\.allow/);
         await pop.locator('.ns-cta.go').click();
-        await settle();
+        await waitUntil('create auto POST recorded', () => S.posts.length > 0);
+        await pop.locator('.spnote.err:not([hidden])').waitFor();
         assert.deepEqual(S.posts.map(p => [p.path, p.body.permission_level, p.body.approval_strategy]),
           [['/agents/leads/permission', 'workdir-write', 'native_auto']]);
         await closePop();
@@ -122,17 +126,21 @@ const SAVED = { harness: 'claude', harnesses: { claude: { model: 'opus-4.7', eff
         S.answer = () => ({ status: 500, body: 'fixture: no runner' });
         const pop = await create();
         await pop.locator('.spseg [data-harness="werk"]').click();
-        await page.waitForTimeout(200);
+        await pop.locator('.spseg [data-harness="werk"][aria-checked="true"]').waitFor();
         const auto = pop.locator('.pmseg [data-level="auto"]');
+        await auto.waitFor({ state: 'attached' });
+        await pop.locator('.pmseg [data-level="auto"]:disabled').waitFor({ state: 'attached' });
         assert.equal(await auto.isDisabled(), true);
         assert.match(await auto.getAttribute('title'), /unavailable/i);
         assert.notEqual(await checked(pop), 'auto');
         await pop.locator('.spseg [data-harness="claude"]').click();
-        await page.waitForTimeout(200);
-        await pop.locator('.pmseg [data-level="workdir-write"]').click();
+        await pop.locator('.spseg [data-harness="claude"][aria-checked="true"]').waitFor();
+        await pop.locator('.pmseg [data-level="workdir-write"]:not([disabled])').click();
+        await pop.locator('.pmseg [data-level="workdir-write"][aria-checked="true"]').waitFor();
         assert.equal(await checked(pop), 'workdir-write');
         await pop.locator('.ns-cta.go').click();
-        await settle();
+        await waitUntil('opt-out POST recorded', () => S.posts.length > 0);
+        await pop.locator('.spnote.err:not([hidden])').waitFor();
         assert.deepEqual(S.posts.map(p => [p.path, p.body.permission_level, 'approval_strategy' in p.body]),
           [['/agents/leads/permission', 'workdir-write', false]]);
         await closePop();
@@ -154,9 +162,11 @@ const SAVED = { harness: 'claude', harnesses: { claude: { model: 'opus-4.7', eff
         const pop = await menu();
         assert.match(await pop.locator('.lmenu-sel').textContent(), /Auto/);
         await pop.locator('.lmenu-sel').click();
+        await pop.locator('.lmenu-dd:not([hidden])').waitFor();
         assert.equal(await pop.locator('.lmenu-dd .pmseg [data-level="auto"]').getAttribute('aria-checked'), 'true');
         await pop.locator('.lmenu-dd .pmseg [data-level="workdir-write"]').click();
-        await settle();
+        await waitUntil('menu opt-out POST recorded', () => S.posts.length > 0);
+        await page.waitForFunction(() => document.querySelector('.rpop:not([hidden]) .lmenu-dd .pmseg [data-level="workdir-write"]')?.getAttribute('aria-checked') === 'true');
         assert.deepEqual(S.posts.map(p => [p.path, p.body]),
           [['/agents/livesession/settings/permission', { permission_level: 'workdir-write' }]]);
         await closePop();
@@ -205,7 +215,7 @@ const SAVED = { harness: 'claude', harnesses: { claude: { model: 'opus-4.7', eff
         await load(lead({ ...MANUAL, approvals: [near] }));
         const card = frame().locator('#apbox .apcard[data-fold="1"]');
         await card.waitFor();
-        await frame().locator('#apbox .apcard[data-settled="1"]').waitFor({ timeout: 8000 });
+        await frame().locator('#apbox .apcard[data-settled="1"]').waitFor();
         assert.equal(await card.locator('.d-apclock').textContent(), '0:00');
         for (const b of await card.locator('button').all()) assert.equal(await b.isDisabled(), true);
         assert.equal(S.posts.length, 0, 'expiry sends nothing');

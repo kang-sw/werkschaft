@@ -60,7 +60,7 @@ async function box(page, sel) {
 
 async function showRail(page) {
   await page.locator(row('starlead')).waitFor({ state: 'attached' });
-  await page.waitForFunction(() => !!window.WsRailClose);
+  await page.waitForFunction(() => !!window.WsRailClose && !!window.WsLabelFolders);
   if (!(await page.locator(row('starlead')).isVisible())) {
     await page.locator('#railbtn').click();
   }
@@ -223,35 +223,61 @@ async function drag(page, fromId, targetFn, { grip = false, inspect = null, diag
     await dialog.waitFor({ state: 'detached' });
     assert.deepEqual(calls, ['kidrow/close-preview', 'kidsrow/close-preview']);
 
-    // 1. 0/0 empty fold hidden at rest, margin-top buffer preserves Active reorder.
+    // 1. Empty controls stay visible. The active list's buffer is a root
+    // background target, while the last row's lower edge offers a move.
     const restEmptyDisplays = await page.evaluate(({ solo, game }) => [solo, game].map((s) => {
       const f = document.querySelector(s + ' .rficons');
       return f ? getComputedStyle(f).display : 'missing';
     }), { solo: DEVENV_SOLO, game: GAME });
     assert.deepEqual(restEmptyDisplays, ['flex', 'flex'], 'empty header controls remain visible at rest');
 
-    const bufLayoutP = page.waitForResponse((r) => r.url().endsWith('/rail/layout') && r.request().method() === 'POST');
+    // Keep the point six pixels below the row inside this section.
+    const buffer = await page.addStyleTag({ content: GAME + ' > .wsbody > .rsessions { padding-bottom: 12px }' });
+    // Both write paths call fetch during drop dispatch. Observe them in the
+    // page so the completed pointerup is a barrier even for a slow network.
+    const writes = await page.evaluateHandle(() => {
+      const fetch = window.fetch, posts = [];
+      window.fetch = (url, init) => {
+        if (init?.method === 'POST' && /\/(rail\/layout|label)$/.test(url)) posts.push(url);
+        return fetch(url, init);
+      };
+      return () => { window.fetch = fetch; return posts; };
+    });
     const bufDrag = await drag(page, 'gameone', async () => {
       const b = await box(page, row('gametwo'));
       return [b.x + b.width / 2, b.y + b.height + 6];
     }, {
-      inspect: () => page.evaluate((g) => {
-        const rs = document.querySelector(g + ' > .rsessions, ' + g + ' > .wsbody > .rsessions');
-        const f = document.querySelector(g + ' .rficons');
-        const l = document.querySelector('.rdrop');
-        return {
-          srcClass: rs.classList.contains('d-rlife-src'),
-          foldDisplay: f ? getComputedStyle(f).display : '',
-          archHighlight: !!document.querySelector(g + ' .rfh.d-rdrop-arch'),
-          lineHidden: !l || l.hidden,
-        };
-      }, GAME),
+      inspect: async () => {
+        const unchanged = await page.evaluate(() => wsT('js.rail.drag.unchanged', 'Game One'));
+        await page.locator('.drhint', { hasText: unchanged }).waitFor();
+        return page.evaluate((g) => {
+          const rs = document.querySelector(g + ' > .rsessions, ' + g + ' > .wsbody > .rsessions');
+          const f = document.querySelector(g + ' .rficons');
+          const l = document.querySelector('.rdrop');
+          return {
+            srcClass: rs.classList.contains('d-rlife-src'),
+            foldDisplay: f ? getComputedStyle(f).display : '',
+            archHighlight: !!document.querySelector(g + ' .rfh.d-rdrop-arch'),
+            lineHidden: !l || l.hidden,
+          };
+        }, GAME);
+      },
     });
-    assert.equal((await bufLayoutP).status(), 200, 'Case 1 layout reorder persisted');
+    assert.deepEqual(await writes.evaluate(finish => finish()), [], 'active buffer posts no writes');
+    await writes.dispose();
+    await buffer.evaluate(el => el.remove());
     assert.equal(bufDrag.srcClass, true, 'source group gets d-rlife-src');
     assert.equal(bufDrag.foldDisplay, 'flex', '0/0 fold reveals for eligible hosted drag');
-    assert.equal(bufDrag.archHighlight, false, '6px below last row stays in Active reorder zone, not fold');
-    assert.equal(bufDrag.lineHidden, false, 'drop line renders for Active reorder');
+    assert.equal(bufDrag.archHighlight, false, '6px below last row stays in Active');
+    assert.equal(bufDrag.lineHidden, true, 'active background has no insertion line');
+    assert.deepEqual(await groupOrder(page, GAME), ['gameone', 'gametwo'], 'buffer preserves order');
+
+    const layout = page.waitForResponse(r => r.url().endsWith('/rail/layout') && r.request().method() === 'POST');
+    await drag(page, 'gameone', async () => {
+      const b = await box(page, row('gametwo'));
+      return [b.x + b.width / 2, b.y + b.height - 2];
+    }, { inspect: () => page.locator('.rdrop').waitFor() });
+    assert.equal((await layout).status(), 200, 'last row lower edge persists reorder');
     await waitUntil('gameone reordered after gametwo', async () => (await groupOrder(page, GAME)).join(',') === 'gametwo,gameone');
 
     // Both folds mark the exact target and suppress the insertion line.

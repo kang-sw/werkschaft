@@ -129,6 +129,7 @@ func (s *planUsageStore) loadWerkUsageFromMetaLocked(snap *wsmeta.Snapshot) {
 			s.openRouterBuckets[k] = v
 		}
 	}
+	s.loadOpenRouterKeyedBalancesLocked(snap)
 }
 
 func sanitizeWerkUsageDelta(d WerkUsageDelta) (wsmeta.WerkModelUsage, bool) {
@@ -247,6 +248,9 @@ func (s *planUsageStore) recordWerkUsage(d WerkUsageDelta) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.sealed {
+		return
+	}
 	if s.werkUsage == nil {
 		s.werkUsage = map[wsmeta.WerkModelUsageKey]wsmeta.WerkModelUsage{}
 	}
@@ -309,7 +313,7 @@ func (s *planUsageStore) recordWerkUsage(d WerkUsageDelta) {
 func (s *planUsageStore) flushWerkUsageFromTimer() {
 	s.mu.Lock()
 	s.werkFlushTimer = nil
-	if s.closed || s.meta == nil || (len(s.werkPending) == 0 && len(s.werkBucketPending) == 0) {
+	if s.closed || s.sealed || s.meta == nil || (len(s.werkPending) == 0 && len(s.werkBucketPending) == 0) {
 		s.mu.Unlock()
 		return
 	}
@@ -410,7 +414,7 @@ func (s *planUsageStore) flushWerkUsage(ctx context.Context) error {
 				addWerkDaily(s.werkDailyPending, v)
 			}
 		}
-		if !s.closed && !errors.Is(err, wsmeta.ErrClosed) && s.werkFlushTimer == nil {
+		if !s.closed && !s.sealed && !errors.Is(err, wsmeta.ErrClosed) && s.werkFlushTimer == nil {
 			s.werkFlushTimer = time.AfterFunc(s.werkDebounce(), s.flushWerkUsageFromTimer)
 		}
 		s.mu.Unlock()

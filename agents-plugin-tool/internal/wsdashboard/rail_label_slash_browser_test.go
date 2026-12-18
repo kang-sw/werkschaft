@@ -35,6 +35,22 @@ func TestRailLabelSlashTargetsBrowser(t *testing.T) {
 	runRailLabelSlash(t, "targets")
 }
 
+func TestRailLabelSlashRootDropBrowser(t *testing.T) {
+	runRailLabelSlash(t, "rootDrop")
+}
+
+func TestRailLabelSlashChildLeafPreviewBrowser(t *testing.T) {
+	runRailLabelSlash(t, "childLeafPreview")
+}
+
+func TestRailLabelSlashCollapseRetentionBrowser(t *testing.T) {
+	runRailLabelSlash(t, "collapseRetention")
+}
+
+func TestRailLabelSlashRefusalReasonsBrowser(t *testing.T) {
+	runRailLabelSlash(t, "refusalReasons")
+}
+
 func TestRailLabelSlashDetachBrowser(t *testing.T) {
 	for _, scenario := range []string{
 		"folder", "root", "label-refused", "detach-refused",
@@ -70,7 +86,7 @@ func runRailLabelSlash(t *testing.T, scenario string) {
 	// The drag fixture has an empty .git marker and no real worktree
 	// list. Resolve its unique directory as a plain workspace so the
 	// daemon can elect the actual leader from the persisted order.
-	if scenario == "projection" || scenario == "keyboard" || scenario == "move" {
+	if scenario == "projection" || scenario == "keyboard" || scenario == "move" || scenario == "rootDrop" {
 		session, ok := d.Index().Session("discuss")
 		if !ok {
 			t.Fatal("missing fixture session")

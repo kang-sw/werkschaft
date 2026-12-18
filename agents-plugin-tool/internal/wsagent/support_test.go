@@ -439,6 +439,95 @@ func TestSupportChoicesListEachHarness(t *testing.T) {
 	}
 }
 
+func TestSupportChoicesSessionControlCapabilities(t *testing.T) {
+	t.Run("profile and registry lead harnesses", func(t *testing.T) {
+		sh := newSupportHarness(t)
+		sh.config.Backends["custom-lead"] = BackendRegistration{
+			Backend:         &fakeBackend{exe: "custom-lead"},
+			LeadProfile:     "custom-lead-profile",
+			PermissionModes: LeadPermissionModes,
+		}
+		sh.restart()
+		ans := sh.support.Choices(context.Background())
+		for _, name := range []string{BackendClaude, "custom-lead"} {
+			h := harnessByName(t, ans, name)
+			if !h.Lead || !h.DashboardControl || !h.WhiteboardSidecar || !h.ComputerUseAccess {
+				t.Fatalf("%s capabilities = lead:%v dashboard:%v sidecar:%v computer_use:%v", name, h.Lead, h.DashboardControl, h.WhiteboardSidecar, h.ComputerUseAccess)
+			}
+			raw, err := json.Marshal(h)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, field := range []string{`"dashboard_control":true`, `"whiteboard_sidecar":true`, `"computer_use_access":true`} {
+				if !strings.Contains(string(raw), field) {
+					t.Fatalf("%s JSON lacks %s: %s", name, field, raw)
+				}
+			}
+		}
+	})
+
+	t.Run("non-lead support profile", func(t *testing.T) {
+		sh := newSupportHarness(t)
+		reg := sh.config.Backends[BackendClaude]
+		reg.LeadProfile = ""
+		sh.config.Backends[BackendClaude] = reg
+		sh.restart()
+		ans := sh.support.Choices(context.Background())
+		h := harnessByName(t, ans, BackendClaude)
+		if h.Lead || h.DashboardControl || h.WhiteboardSidecar || h.ComputerUseAccess {
+			t.Fatalf("non-lead profile capabilities = lead:%v dashboard:%v sidecar:%v computer_use:%v", h.Lead, h.DashboardControl, h.WhiteboardSidecar, h.ComputerUseAccess)
+		}
+		raw, err := json.Marshal(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, field := range []string{"dashboard_control", "whiteboard_sidecar", "computer_use_access"} {
+			if strings.Contains(string(raw), `"`+field+`"`) {
+				t.Fatalf("false capability %s was not omitted: %s", field, raw)
+			}
+		}
+	})
+
+	t.Run("old clients and old responses", func(t *testing.T) {
+		// New responses keep the additive flags and old clients ignore them.
+		newHarness := SupportHarness{Harness: BackendClaude, Profile: SupportProfileClaude, Available: true, Lead: true, DashboardControl: true, WhiteboardSidecar: true, ComputerUseAccess: true}
+		raw, err := json.Marshal(ChoicesAnswer{Harnesses: []SupportHarness{newHarness}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		type oldSupportHarness struct {
+			Harness          string `json:"harness"`
+			Profile          string `json:"profile"`
+			Available        bool   `json:"available"`
+			Lead             bool   `json:"lead,omitempty"`
+			DashboardControl bool   `json:"dashboard_control,omitempty"`
+		}
+		var oldView struct {
+			Harnesses []oldSupportHarness `json:"harnesses"`
+		}
+		if err := json.Unmarshal(raw, &oldView); err != nil {
+			t.Fatalf("old client rejected new response: %v", err)
+		}
+		if len(oldView.Harnesses) != 1 || oldView.Harnesses[0].Harness != BackendClaude || !oldView.Harnesses[0].Lead || !oldView.Harnesses[0].DashboardControl {
+			t.Fatalf("old client view = %+v", oldView.Harnesses)
+		}
+
+		// New clients decode old responses without the additive flags.
+		for _, oldResponse := range []string{
+			`{"harness":"claude","profile":"tracker-support-claude","available":true,"lead":true,"dashboard_control":true}`,
+			`{"harness":"claude","profile":"tracker-support-claude","available":true,"lead":true,"dashboard_control":false,"whiteboard_sidecar":false,"computer_use_access":false}`,
+		} {
+			var got SupportHarness
+			if err := json.Unmarshal([]byte(oldResponse), &got); err != nil {
+				t.Fatalf("new client rejected old response: %v", err)
+			}
+			if got.WhiteboardSidecar || got.ComputerUseAccess || got.Harness != BackendClaude || !got.Lead {
+				t.Fatalf("old response decoded to %+v", got)
+			}
+		}
+	})
+}
+
 func TestSupportChoicesMarkAMissingBinaryUnavailable(t *testing.T) {
 	stubLookPath(t, "claude-x")
 	listing := &supportListingFixture{ClaudeBackend: ClaudeBackend{Command: "claude-x"}}

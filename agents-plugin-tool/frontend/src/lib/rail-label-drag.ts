@@ -1,37 +1,71 @@
 import {
-  parseLabel, planLabelDestination, planLabelKeyMove, planLabelPlacement,
-  type LabelEntry, type LabelLayoutOp, type LabelPlacement, type PlacementTarget,
+  parseLabel, planLabelKeyMove, planLabelPlacement,
+  type LabelEffect, type LabelEntry, type LabelLayoutOp, type LabelPlacement, type LabelSource, type LabelTarget,
+  type LabelViolation,
 } from "./rail-label-folders.ts";
-import type { RailLabelTransferRequest } from "./rail-label-transfer.ts";
+import { layoutSchedulerFor } from "./layout-scheduler.ts";
 
 type ServerRows = (box: HTMLElement) => HTMLElement[];
 type Line = { ref: HTMLElement; after: boolean };
+type PreviewGeometry = { line?: Line; list: HTMLElement | null; button?: HTMLButtonElement };
+type PreviewSnapshot = {
+  line: { left: number; width: number; top: number } | null;
+  button?: DOMRect;
+};
+type Translate = (key: string, ...args: (string | number)[]) => string;
 type Zone = {
   zone?: "before" | "after";
   ref?: string;
   op?: LabelLayoutOp;
   line?: Line;
   refusal?: string;
-  transfer?: RailLabelTransferRequest;
+  transfer?: LabelEffect;
   mark?: HTMLElement;
+  anchor?: HTMLElement;
   noop?: boolean;
-  error?: string;
+  preview?: (t: Translate) => string;
 };
 
 function id(row: HTMLElement): string { return row.dataset.rid!; }
 function stored(row: HTMLElement): string { return row.querySelector<HTMLElement>(".drren")?.dataset.label ?? ""; }
 
-// Only the current gesture owns these references. A keyed replacement starts
-// a new snapshot. Cache compact decisions, never the planner's candidate lists.
+const violationKeys: Record<LabelViolation, string> = {
+  "child-slash": "js.label.child-slash",
+  "empty-segment": "js.label.empty-segment",
+  "padded-segment": "js.label.padded-segment",
+  malformed: "js.label.malformed",
+  quote: "js.session.label.no_double_quotes",
+  "too-long": "js.label.too-long",
+};
+
+export function labelViolationText(violation: LabelViolation, t: Translate, label: string, max: number): string {
+  const key = violationKeys[violation];
+  return violation === "too-long" ? t(key, Array.from(label).length, max) : t(key);
+}
+
+function preview(effect: LabelEffect, violation: LabelPlacement["violation"]) {
+  return (t: Translate): string => {
+    const text = t("js.rail.drag.preview", effect.destinationPath || t("js.rail.drag.root"), effect.label);
+    if (!violation) return text;
+    return text + "\n" + labelViolationText(violation, t, effect.label, 64);
+  };
+}
+
+// Only the current gesture owns these references. Cache compact decisions,
+// never the planner's candidate lists or projected member arrays.
 export function labelDrag(item: HTMLElement, box: HTMLElement, serverRows: ServerRows) {
   if (!box?.matches(".wsbody > .rsessions, .wsbody > .rwt > .rsessions") ||
       box.closest(".rpend, .rrej, .d-pend, .rwt[data-admission]:not([data-admission=admitted])")) return;
-  const parentRid = item.parentElement?.dataset.parent;
-  const source = { rid: id(item), label: stored(item), isChild: !!parentRid };
-  const foldered = parseLabel(source.label).foldered;
+  const owner = item.parentElement;
+  const rid = id(item), label = stored(item);
+  const source: LabelSource = item.closest(".rended, .ended, .archived")
+    ? { kind: "restore", rid, label, storedChild: item.querySelector<HTMLElement>(".drgrip")?.dataset.storedChild === "1" }
+    : owner?.matches(".rkids") ? { kind: "child", rid, label, parentRid: owner.dataset.parent ?? "" }
+      : { kind: "top", rid, label };
   const nodes = serverRows(box);
   const byID = new Map(nodes.map(row => [id(row), row]));
   const rows = nodes.map(row => ({ rid: id(row), label: stored(row) || id(row) }));
+  const firstOther = rows.find(row => row.rid !== rid) ?? rows[0];
   const firstMember = new Map<string, string>();
   for (const row of rows) {
     let path = parseLabel(row.label).path;
@@ -52,108 +86,173 @@ export function labelDrag(item: HTMLElement, box: HTMLElement, serverRows: Serve
     } else if (!byID.has(id(node))) continue;
     if (!node.classList.contains("rlabel-hidden")) visible.push(node);
   }
+
   const cache = new Map<string, Zone>();
-  function memo(key: string, make: () => Zone): Zone {
-    const cached = cache.get(key);
-    if (cached) return cached;
-    const zone = make();
-    cache.set(key, zone);
-    return zone;
-  }
   function resolve(entry: LabelEntry | null): HTMLElement | undefined {
     if (!entry) return;
     return entry.kind === "row" ? byID.get(entry.rid) : headers.get(entry.path);
   }
-  function zone(plan: LabelPlacement): Zone {
-    if (plan.noop) return { noop: true };
-    if (!plan.allowed || !plan.op || !plan.boundary) return { refusal: "level" };
-    const { before, after, container } = plan.boundary;
-    // A restore can add a new header at the very end of the section.
-    const next = resolve(after), edge = next ?? resolve(before) ?? visible.at(-1);
-    return {
-      noop: false, zone: plan.op.after ? "after" : "before", ref: plan.op.after ?? plan.op.before, op: plan.op,
-      line: edge && !container ? { ref: edge, after: !next } : undefined,
-      mark: resolve(container),
-    };
-  }
 
-  function key(direction: -1 | 1): Zone | null {
-    const z = zone(planLabelKeyMove(rows, source.rid, direction, closed));
-    return z.noop ? null : z;
-  }
-
-  function placement(target: PlacementTarget, restoring = false): Zone {
-    return memo(JSON.stringify([target, restoring]), () => {
-      const moving = restoring ? { ...source, isChild: true } : source;
-      const z = zone(planLabelPlacement(rows, moving, target, closed));
-      if (restoring && z.op) z.op.op = item.querySelector<HTMLElement>(".drgrip")?.dataset.storedChild ? "detach" : "move";
-      return z;
-    });
-  }
-
-  function reorder(ref: string, after: boolean): Zone | undefined {
-    if (!byID.has(ref)) return;
-    return placement({ kind: "row", rid: ref, after });
-  }
-
-  // Search only visible units, including collapsed headers. Geometry stays
-  // live across auto-scroll, without laying out every peer on each move.
-  function nearest(y: number): { node: HTMLElement; after: boolean } | undefined {
-    let lo = 0, hi = visible.length;
-    while (lo < hi) {
-      const i = (lo + hi) >>> 1;
-      const rect = visible[i]!.getBoundingClientRect();
-      if (y < rect.top + rect.height / 2) hi = i;
-      else lo = i + 1;
+  function zone(plan: LabelPlacement, active: boolean): Zone {
+    const { source, destination, destinationPath, label, op } = plan;
+    const effect = { source, destination, destinationPath, label, op };
+    const z: Zone = {};
+    if (active && (plan.allowed || plan.reason === "label")) z.preview = preview(effect, plan.violation);
+    // The keyboard edge case is both disallowed and a no-op.
+    if (!plan.allowed) return { ...z, refusal: plan.reason };
+    if (plan.noop) return { ...z, noop: true };
+    if (op) {
+      z.zone = op.after ? "after" : "before";
+      z.ref = op.after ?? op.before;
+      z.op = op;
     }
-    const node = visible[Math.min(lo, visible.length - 1)];
-    if (node) return { node, after: lo === visible.length };
+    if (active) z.transfer = effect;
+    const boundary = plan.boundary;
+    if (op && !boundary) return { refusal: "unrepresentable" };
+    if (boundary && (op || destination === "root")) {
+      // A collapsed destination has a real container, but no visible
+      // insertion slot. The server reference can itself be a hidden member.
+      if (boundary.container) z.mark = resolve(boundary.container);
+      else {
+        const next = resolve(boundary.after), previous = resolve(boundary.before);
+        const edge = next ?? previous ?? (active ? visible[0] : visible.at(-1));
+        if (!edge) return { refusal: "missing-reference" };
+        z.line = { ref: edge, after: !next && (!!previous || !active) };
+      }
+    }
+    return z;
   }
 
-  function destination(over: HTMLElement, y: number): Zone | undefined {
-    const header = over.closest<HTMLElement>(".rlabel-folder");
+  function key(direction: -1 | 1): Zone {
+    return zone(planLabelKeyMove(rows, rid, direction, closed), false);
+  }
+
+  function placement(target: LabelTarget, mark?: HTMLElement): Zone {
+    const key = JSON.stringify(target);
+    let z = cache.get(key);
+    if (!z) {
+      z = zone(planLabelPlacement(rows, source, target, closed), source.kind !== "restore");
+      if (target.kind === "row") z.anchor = byID.get(target.rid);
+      if (target.kind === "root" && target.beforeRid) z.anchor = byID.get(target.beforeRid);
+      cache.set(key, z);
+    }
+    return mark && !z.mark ? { ...z, mark } : z;
+  }
+
+  // A row ID comes from the ownership hit test. Blank areas have their own
+  // meaning and must never borrow a nearby row's folder or ordering slot.
+  function place(over: HTMLElement | string, after = false): Zone {
+    if (typeof over === "string") return placement({ kind: "row", rid: over, after });
+    if (over.closest(".rended, .rfh, .rfpop, .ended, .archived")) return { refusal: "ended" };
+    if (over.closest(".rpend, .rrej, .d-pend, .rwt[data-admission]:not([data-admission=admitted])")) return { refusal: "group" };
+    if (over.closest(".rws") !== box.closest(".rws")) return { refusal: "workspace" };
+    const wt = over.closest(".rwt");
+    if (wt && wt !== box.closest(".rwt")) return { refusal: "group" };
+    const section = over.closest(".rsessions");
+    if (section && section !== box) return { refusal: "group" };
+    if (over.closest(".rlabel-root")) return placement({ kind: "root", beforeRid: firstOther?.rid }, button);
+    const folder = over.closest<HTMLElement>("[data-folder-path]");
+    if (folder) return placement({ kind: "folder", path: folder.dataset.folderPath! }, folder);
     const bar = over.closest<HTMLElement>(".wthd, .wsbar");
-    const group = box.closest(".rwt, .rws");
-    if (over.closest(".rended, .rfh, .rpend, .rrej, .d-pend")) return { noop: true };
-    if (over.closest(".rwt, .rws") !== group) return header ? { refusal: "group" } : undefined;
-    const path = header?.dataset.folderPath ?? "";
-    if (!path && !parentRid && !foldered) return;
-    if (!header && !bar && !over.matches(".rsessions, .wsbody, .rwt, .rws, .rkids")) return;
-    const gap = parentRid && !bar && !path ? nearest(y) : undefined;
-    const ref = gap?.node;
-    let hint: { parentRid?: string; beforeRid?: string } = { parentRid };
-    if (ref) {
-      const first = ref.dataset.folderPath ? firstMember.get(ref.dataset.folderPath) : id(ref);
-      hint = gap?.after ? { parentRid: first } : { beforeRid: first };
-    }
-    return memo(JSON.stringify(["destination", path, hint, !!bar]), () => {
-      const plan = planLabelDestination(rows, source, path, hint, closed);
-      if (plan.noop) return { noop: true };
-      if (!plan.allowed) return plan.reason === "label" ? { error: plan.label } : { refusal: "level" };
-      const transfer = { ...source, destinationPath: path, placement: plan.op, parentRid };
-      return { transfer, mark: header ?? bar ?? box, line: gap ? zone(plan).line : undefined };
-    });
-  }
-
-  function background(y: number): Zone {
-    const hit = nearest(y);
-    if (!hit) return { noop: true };
-    const path = hit.node.dataset.folderPath;
-    return placement(path ? { kind: "folder", path, after: hit.after } :
-      { kind: "row", rid: id(hit.node), after: hit.after });
+    if (bar) return placement({ kind: "header" }, bar);
+    if (over.matches(".rsessions, .wsbody, .rwt, .rws, .rkids")) return placement({ kind: "background" }, box);
+    return { refusal: "hidden-target" };
   }
 
   function restore(target: HTMLElement | null, after: boolean): Zone {
     const row = target?.closest(".rkids")?.previousElementSibling as HTMLElement | null;
     const ref = row || target || (after ? visible.at(-1) : visible[0]);
-    if (!ref) return { noop: true };
+    if (!ref) return { refusal: "missing-reference" };
     const path = ref.dataset.folderPath;
     const refID = path ? firstMember.get(path) : id(ref);
-    if (!refID) return { refusal: "level" };
-    // A restored row can introduce an entirely new header. Root placement
-    // computes its actual projected boundary even when that happens.
-    return placement(row || after ? { kind: "root", parentRid: refID } : { kind: "root", beforeRid: refID }, true);
+    if (!refID) return { refusal: path ? "missing-folder" : "missing-reference" };
+    return placement(row || after ? { kind: "root", afterRid: refID } : { kind: "root", beforeRid: refID });
   }
 
-  return { key, reorder, destination, background, restore, nodes, visible };
+  const scheduler = layoutSchedulerFor(item.ownerDocument.defaultView);
+  const job = { owner: "rail-label-drag", key: "preview" };
+  let button: HTMLButtonElement | undefined;
+  let observer: MutationObserver | undefined;
+  function stale(z?: Zone): string {
+    if (!item.isConnected || item.parentElement !== owner || id(item) !== rid || stored(item) !== label) return "missing-source";
+    if (!box.isConnected || (button && button.parentElement !== box)) return "missing-reference";
+    if (z?.ref && (byID.get(z.ref)?.parentElement !== box || byID.get(z.ref)?.dataset.rid !== z.ref)) return "missing-reference";
+    if (z?.anchor && z.anchor.parentElement !== box) return "missing-reference";
+    if (z?.line && !z.line.ref.isConnected) return "missing-reference";
+    if (z?.mark && !z.mark.isConnected) return "hidden-target";
+    return "";
+  }
+  const events = new AbortController();
+  function mountRoot(title: string, selected: () => Zone | undefined, lost: (reason: string) => void): HTMLButtonElement {
+    button = box.ownerDocument.createElement("button");
+    button.type = "button";
+    button.className = "rlabel-root";
+    button.title = title;
+    button.setAttribute("aria-label", title);
+    button.textContent = "↥";
+    box.append(button);
+    observer = new MutationObserver(() => {
+      const reason = stale(selected());
+      if (reason) lost(reason);
+    });
+    observer.observe(box.closest(".rail") ?? box, { childList: true, subtree: true });
+    box.ownerDocument.addEventListener("visibilitychange", () => {
+      if (box.ownerDocument.hidden) lost("");
+    }, { signal: events.signal });
+    return button;
+  }
+  // Native button activation covers Enter, Space, click and assistive tech.
+  // Blur releases the preview without stealing focus back from the next target.
+  function focusRoot(title: string, origin: HTMLElement, done: (drop: Zone | null, reason: string) => void) {
+    const root = mountRoot(title, () => z, reason => finish(false, reason));
+    const z = place(root);
+    function finish(commit: boolean, why = "", leave = false): void {
+      const reason = why || stale(z);
+      dispose();
+      if (!leave && origin.isConnected) origin.focus();
+      done(commit && !reason ? z : null, reason);
+    }
+    const options = { signal: events.signal };
+    root.addEventListener("click", () => finish(true), options);
+    root.addEventListener("blur", () => finish(false, "", true), options);
+    root.addEventListener("keydown", event => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      finish(false);
+    }, options);
+    root.focus();
+    if (events.signal.aborted) return;
+    if (box.ownerDocument.activeElement !== root) { finish(false, "hidden-target"); return; }
+    return { root, z };
+  }
+  function draw({ line, list, button }: PreviewGeometry, paint: (snapshot: PreviewSnapshot) => void): void {
+    if (!scheduler) return;
+    scheduler.readPhase(() => {
+      const snapshot: PreviewSnapshot = { line: null, button: button?.getBoundingClientRect() };
+      if (line) {
+        const { ref, after } = line;
+        const rect = ref.getBoundingClientRect();
+        let edge = after ? rect.bottom : rect.top;
+        const kids = ref.nextElementSibling;
+        if (after && kids?.classList.contains("rkids") && !ref.classList.contains("kcol")) {
+          edge = Math.max(edge, kids.getBoundingClientRect().bottom);
+        }
+        const bounds = list?.getBoundingClientRect();
+        let top = Math.round(edge - 1);
+        if (bounds) top = Math.max(Math.round(bounds.top), Math.min(Math.round(bounds.bottom) - 2, top));
+        snapshot.line = { left: rect.left, width: rect.width, top };
+      }
+      scheduler.writePhase(() => paint(snapshot), job);
+    }, job);
+  }
+  function dispose(): void {
+    events.abort();
+    observer?.disconnect();
+    scheduler?.cancelOwner(job.owner);
+    button?.remove();
+    button = undefined;
+    cache.clear();
+  }
+  return { key, place, restore, nodes, visible, mountRoot, focusRoot, draw, stale, dispose };
 }

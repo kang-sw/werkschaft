@@ -18,7 +18,8 @@ func TestBoardKeepWiring(t *testing.T) {
 	swap := dashboardFuncs(t, "prepareSwap")
 	order := []string{
 		"boardUpdate = BoardScroll.beginUpdate(\"board\");",
-		"html = boardStageInput(boardLatest.html || html);",
+		"var staged = boardStageInput(boardLatest.html || html);",
+		"html = staged;",
 		"var anchored = board ? anchorCards() : null;",
 		"kept = board ? boardKeep() : null",
 		"ins = morphBoard(el, html, boardPrev);",
@@ -37,6 +38,9 @@ func TestBoardKeepWiring(t *testing.T) {
 			t.Fatalf("swap lacks %q after offset %d", s, at)
 		}
 		at += i + len(s)
+	}
+	if !regexp.MustCompile(`(?s)var staged = boardStageInput\(boardLatest\.html \|\| html\);\s*if \(staged === null && typeof html === "string"\) \{[^{}]*boardLatest\.raw = html;[^{}]*boardRecordPending\(\); boardPendingBadge\(\);[^{}]*finish\(\);[^{}]*return;[^{}]*\}\s*html = staged;`).MatchString(swap) {
+		t.Error("swap must preserve an unkeyable raw snapshot and record it pending before returning, then commit staged html")
 	}
 	for _, finalizer := range []string{"if (kept && kept.h.end) kept.h.end();", "if (boardUpdate) BoardScroll.commitUpdate(boardUpdate);"} {
 		if !strings.Contains(swap, finalizer) {

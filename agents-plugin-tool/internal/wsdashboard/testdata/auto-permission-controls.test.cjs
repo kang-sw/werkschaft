@@ -11,7 +11,7 @@
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const { readAssetSource } = require('./asset-source.cjs');
-const { region, sessMaker, gone, connected, supHarness, tierPicker, rail, Node, shown, byCls, plain, LEVELS, choices } = require('./permission-controls-fixture.cjs');
+const { region, sessMaker, gone, connected, supHarness, tierPicker, rail, Node, shown, byCls, plain, LEVELS, choices, installBridge } = require('./permission-controls-fixture.cjs');
 const { installModelPicker } = require('./model-picker-fixture.cjs');
 class FakeInputElement { static [Symbol.hasInstance](obj) { return !!obj && obj.tagName === 'INPUT'; } }
 
@@ -21,6 +21,16 @@ function world() {
   const doc = { body, activeElement: null, hidden: false, documentElement: new Node('html') };
   body.ownerDocument = doc;
   doc.documentElement.ownerDocument = doc;
+  doc.createElement = tag => { const n = new Node(tag); n.ownerDocument = doc; return n; };
+  const read = fn => { fn(); return { queued: false, cancel() {} }; };
+  const scheduler = { version: 1, readPhase: read, writePhase: read, cancelOwner() {}, phase: () => '', pending: () => ({ reads: 0, writes: 0, postReads: 0, trailingWrites: 0 }), flush() {} };
+  const makeResponse = (status, data) => {
+    const text = JSON.stringify(data === undefined ? {} : data);
+    return { ok: status >= 200 && status < 300, status, async text() { return text; }, async json() { return text ? JSON.parse(text) : null; } };
+  };
+  const fetchImpl = url => Promise.resolve(String(url) === '/api/ext/chat/plugins' ? makeResponse(200, { plugins: [] }) : makeResponse(404, {}));
+  const win = { document: doc, parent: null, innerWidth: 1024, innerHeight: 768, addEventListener() {}, removeEventListener() {}, fetch: fetchImpl, wsLayoutScheduler: scheduler, wsReadPhase: read, wsWritePhase: read };
+  win.window = win; win.parent = win; doc.defaultView = win;
   const ctx = {
     doc, document: doc,
     mk: (tag, cls, text) => { const n = new Node(tag, cls, text); n.ownerDocument = doc; return n; },
@@ -35,9 +45,11 @@ function world() {
     tkFetch: (route, opt, done) => fetches.push({ route, done }),
     railPost: (route, b, done, timeout) => posts.push({ route, body: plain(b), done, timeout }),
     localStorage: { getItem: () => null, setItem() {} },
-    window: {}, Date: { now: () => 1 },
+    window: win, Date: { now: () => 1 }, Node, Element: Node, AbortController: globalThis.AbortController, AbortSignal: globalThis.AbortSignal,
+    structuredClone: globalThis.structuredClone, fetch: fetchImpl, wsReadPhase: read, wsWritePhase: read, wsLayoutScheduler: scheduler,
     railOpen() {}, railPopPlace() {}, notifAsk() {}, saveDraft() {}, go: href => events.push(['go', href]),
     toast: t => events.push(['toast', t]), railPopClose() { events.push('close'); },
+    pageHidden: () => doc.hidden,
     archErr: (a, st, s) => s, leadDraw() {}, leadFetch() {}, hostedPage: false, handedPage: false,
     rid: 'viewed', lead: { st: null }, rp: { P: null }, q: () => [], sseOn: false,
     railArchiveTarget: (id, st) => { const child = !!(st && st.is_child); return { dm: { rid: id, section: st && st.hidden ? 'arch' : 'active', hosted: !!(st && st.lead), child }, name: (st && (st.label || st.id)) || id, child, reason: child ? 'js.rail.archive.child' : '', busy: false }; },
@@ -48,6 +60,7 @@ function world() {
   installModelPicker(ctx, { classes: { Node: Node, Element: Node, HTMLInputElement: FakeInputElement } });
   vm.runInContext(rail, ctx);
   ctx.WsRail = ctx.window.WsRail;
+  installBridge(ctx);
   vm.runInContext(supHarness + tierPicker + region[0] + sessMaker[0] + gone[0] + connected[0], ctx);
   return { ctx, fetches, posts, events,
     choices(c) { const f = fetches.shift(); assert.equal(f.route, '/support/choices'); f.done(200, plain(c)); } };

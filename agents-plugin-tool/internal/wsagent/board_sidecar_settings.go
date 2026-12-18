@@ -49,6 +49,9 @@ func (r *Runner) SetWhiteboardSidecar(id string, enabled bool) (State, error) {
 		if current.BoardSidecarEnabled == enabled {
 			return nil
 		}
+		if enabled && !current.WhiteboardOnly {
+			return conflict("whiteboard_sidecar requires whiteboard_only")
+		}
 		// Only a lead with no live, resumable or restored context can
 		// adopt the setting lazily on its first launch.
 		if c.proc == nil && current.HolderID == "" && current.SessionID == "" && current.SessionFile == "" &&
@@ -84,6 +87,25 @@ func (r *Runner) boundBoardSidecarBusy(lead Record) bool {
 	}
 	rec, ok := r.memoryRecordOf(id)
 	return ok && (rec.BoardSidecarRequest != "" || rec.TurnOpen || rec.DurableTurn != nil)
+}
+
+// withWhiteboardSidecarBusy projects whether a live hosted lead has active
+// board work or rotation that would reject a sidecar change. It runs only on
+// the individual GET, outside conversation locks and the list's hot path.
+func (r *Runner) withWhiteboardSidecarBusy(st State) State {
+	if !st.Lead || st.Status == StatusClosed || st.Status == StatusHandedOff {
+		return st
+	}
+	c := r.resident(st.ID)
+	if c == nil {
+		return st
+	}
+	rec := c.record()
+	if !rec.topLevelInteractiveLead() || r.isChildRecord(rec) {
+		return st
+	}
+	st.WhiteboardSidecarBusy = c.boardModeBusy() || r.boundBoardSidecarBusy(rec)
+	return st
 }
 
 func (c *conv) boardModeBusy() bool {

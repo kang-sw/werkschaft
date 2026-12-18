@@ -241,7 +241,9 @@ function harness(bundles, opts = {}) {
   root.setAttribute("data-rid", rid);
   const sandbox = {
     root, rid,
-    doc, document: doc, shHidden: false, CustomEvent, fetch, window: { fetch }, Map, Object, Array, Promise, WeakSet, Number, isFinite,
+    doc, document: doc, shHidden: false, CustomEvent, fetch,
+    window: { fetch, addEventListener() {}, removeEventListener() {} },
+    Map, Object, Array, Promise, WeakSet, Number, isFinite,
     encodeURIComponent, decodeURIComponent, String, JSON,
     auInlinePending: new WeakSet(),
     auFocusedAuditEl: null,

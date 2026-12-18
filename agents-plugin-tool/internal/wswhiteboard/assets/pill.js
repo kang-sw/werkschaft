@@ -977,11 +977,20 @@
   retitle();
 
   function click(edge) {
+    function findItem(key) {
+      if (!key) return null;
+      var direct = d.getElementById && d.getElementById(key);
+      if (direct) return direct;
+      var list = d.querySelectorAll ? d.querySelectorAll(ASK_SELECTOR) : [];
+      for (var i = 0; i < list.length; i++) if (itemKey(list[i]) === key) return list[i];
+      return null;
+    }
     function jump(id, topic) {
       // A swap can replace both the button and its nearest ask. Retry only
       // the original ID, even if this segment now points at another card.
-      if (!st.apply(jump.bind(null, id, topic), { topic: topic })) return;
-      var el = d.getElementById(id);
+      var gate = st.beforeNavigate;
+      if (gate && !gate(jump.bind(null, id, topic), { topic: topic })) return;
+      var el = findItem(id);
       if (el) navigate(el);
       else {
         // The row may now be in an inert history gap.
@@ -1013,9 +1022,15 @@
       var b = e.target.closest && e.target.closest(".oq-seg");
       var el = b && target[edge][b.getAttribute("data-k")];
       if (!el) return;
-      if (!st.apply) return navigate(el);
       var section = el.closest && el.closest("section.topic[data-topic]");
-      if (el.id) jump(el.id, section && section.getAttribute("data-topic"));
+      // History resolves DOM ids. The displayed answer number is only a
+      // fallback for rows without a DOM id.
+      var id = el.id || itemKey(el), gate = st.beforeNavigate;
+      if (id) jump(id, section && section.getAttribute("data-topic"));
+      else {
+        var land = function () { var fresh = el.isConnected === false ? null : el; if (fresh) navigate(fresh); };
+        if (!gate || gate(land, { topic: section && section.getAttribute("data-topic") })) land();
+      }
     };
   }
   pills.top.onclick = click("top");

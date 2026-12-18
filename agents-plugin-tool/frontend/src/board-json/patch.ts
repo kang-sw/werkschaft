@@ -15,7 +15,10 @@ import {
 } from "./insert.ts";
 import {
   CONFLICT_CLASS,
+  CHOICE_SELECTOR,
   ensureConflictIndicator,
+  hasDirtyFormControl,
+  hasPressedChoice,
   localDraftText,
   removeConflictIndicator,
   type ConflictActions,
@@ -57,6 +60,8 @@ export interface PatchTopicInternalResult extends PatchResult {
 }
 
 export interface PatchTopicOptions extends ConflictActions {
+  /** Report the live item only after its canonical controls have landed. */
+  readonly onChoiceReset?: (card: Element) => void;
   readonly hydrate?: HydrateFn;
   readonly isProtected: IsProtectedFn;
   readonly wsT: TranslateFn;
@@ -82,6 +87,7 @@ const CLIENT_STATE_ATTRS: ReadonlySet<string> = new Set([
   "hidden",
   "data-no",
 ]);
+const CHOICE_NOTICE_CLASS = "wb-csr-choice-notice";
 
 const NTH_CHILD_PATTERN = /^(.*):nth-child\((\d+)\)$/;
 const HTML_NS = "http://www.w3.org/1999/xhtml";
@@ -111,6 +117,7 @@ function isClientOnlyElement(node: Node): boolean {
   const cl = el.classList;
   return (
     cl.contains(CONFLICT_CLASS) ||
+    cl.contains(CHOICE_NOTICE_CLASS) ||
     cl.contains("bpc-pending-pill") ||
     cl.contains("sheet-width") ||
     cl.contains("doc-frame-next")
@@ -120,6 +127,41 @@ function isClientOnlyElement(node: Node): boolean {
 function splitClasses(raw: string | null): string[] {
   if (!raw) return [];
   return raw.trim().split(/\s+/).filter(Boolean);
+}
+
+function restoreDraftFreeChoiceState(liveEl: Element, canonicalEl: Element): number {
+  let mutations = 0;
+  if (liveEl.hasAttribute("data-no")) {
+    liveEl.removeAttribute("data-no");
+    mutations++;
+  }
+  for (const choice of liveEl.querySelectorAll("[data-no]")) {
+    choice.removeAttribute("data-no");
+    mutations++;
+  }
+
+  const liveChoices = [
+    ...(liveEl.matches(CHOICE_SELECTOR) ? [liveEl] : []),
+    ...liveEl.querySelectorAll(CHOICE_SELECTOR),
+  ];
+  const canonicalChoices = [
+    ...(canonicalEl.matches(CHOICE_SELECTOR) ? [canonicalEl] : []),
+    ...canonicalEl.querySelectorAll(CHOICE_SELECTOR),
+  ];
+  for (let i = 0; i < liveChoices.length; i++) {
+    const liveChoice = liveChoices[i]!;
+    const canonicalPressed = canonicalChoices[i]?.getAttribute("aria-pressed");
+    if (canonicalPressed === null || canonicalPressed === undefined) {
+      if (liveChoice.hasAttribute("aria-pressed")) {
+        liveChoice.removeAttribute("aria-pressed");
+        mutations++;
+      }
+    } else if (liveChoice.getAttribute("aria-pressed") !== canonicalPressed) {
+      liveChoice.setAttribute("aria-pressed", canonicalPressed);
+      mutations++;
+    }
+  }
+  return mutations;
 }
 
 function hasOwn(obj: Record<string, unknown>, key: string): boolean {
@@ -1292,6 +1334,14 @@ export function patchTopicDOM(
   const deferredSet = new Set(heldVersions.map(version => version.from));
   const conflicts: ConflictInfo[] = [];
 
+  const draftFreeChoice = (el: Element): boolean =>
+    hasPressedChoice(el) && !hasDirtyFormControl(el) && options.draftOwner?.text(el) == null;
+  const isDraftFreeChoiceItem = (key: string, el: Element): boolean =>
+    hasOwn(prev.items as Record<string, unknown>, key) && draftFreeChoice(el);
+  const notifyChoiceReset = (el: Element, wasDraftFreeChoice: boolean): void => {
+    if (wasDraftFreeChoice && !hasPressedChoice(el)) options.onChoiceReset?.(el);
+  };
+
   // Track which nodes stay from prev (so we can construct an exact synthetic
   // applied projection when any part of the topic is deferred).
   const appliedNodes: Record<string, NodeProjection> = {};
@@ -1313,6 +1363,7 @@ export function patchTopicDOM(
     if (!hasOwn(prev.items as Record<string, unknown>, key)) return;
     appliedItems[key] = prev.items[key]!;
     if (!pending.has(key) && localDraftText(el) === null && options.draftOwner?.text(el) == null) return;
+    if (draftFreeChoice(el)) return;
     const kind = classifyItemConflict(key, prev, next);
     if (!kind || (kind === "changed" && unchanged.has(key) && !pending.has(key))) return;
     if (ensureConflictIndicator(el, key, kind, options.wsT, options)) ctx.mutations++;
@@ -1485,11 +1536,15 @@ export function patchTopicDOM(
           deferredSet.add(item.key);
           cloneNodeSubtreeInto(prev, appliedNodes, item.key);
         } else {
+          const wasDraftFreeChoice = isDraftFreeChoiceItem(item.key, childEl);
           const html = assembleNode(next, ctx.insertionDict, item.key);
           const roots = replaceNodeHTML(childEl, html, ctx.hydrate, ctx.prepare);
           ctx.inserted.push(...roots);
           ctx.mutations++;
-          if (roots[0]) loc.childElements.set(item.key, roots[0]);
+          if (roots[0]) {
+            loc.childElements.set(item.key, roots[0]);
+            notifyChoiceReset(roots[0], wasDraftFreeChoice);
+          }
         }
       }
     }
@@ -1571,8 +1626,12 @@ export function patchTopicDOM(
     if (retiring.has(key)) {
       // Install the historical article now. Keep its outgoing sheet connected
       // until the new current row has been inserted and prepared.
+      const wasDraftFreeChoice = isDraftFreeChoiceItem(key, liveEl);
       const roots = insertBeforeHTML(liveEl.parentElement!, liveEl, assembleNode(next, ctx.insertionDict, key), ctx.hydrate, ctx.prepare);
-      if (roots[0]) loc.childElements.set(key, roots[0]);
+      if (roots[0]) {
+        loc.childElements.set(key, roots[0]);
+        notifyChoiceReset(roots[0], wasDraftFreeChoice);
+      }
       ctx.inserted.push(...roots);
       dropped.push(liveEl);
       ctx.mutations++;
@@ -1584,6 +1643,7 @@ export function patchTopicDOM(
     const newFrag = dict.get(nextNode.ref);
     const newRoot = newFrag && parseSanitizedHTML(doc, newFrag.html ?? "").firstElementChild;
     const rebound = newRoot && bindSlots(newRoot, nextNode);
+    const wasDraftFreeChoice = isDraftFreeChoiceItem(key, liveEl);
     const replace = (): void => {
       const html = rebound ? serializedNodeWithSlots(newRoot, ctx.insertionDict)
         : assembleNode(next, ctx.insertionDict, key);
@@ -1591,6 +1651,7 @@ export function patchTopicDOM(
       if (roots[0]) loc.childElements.set(key, roots[0]);
       ctx.inserted.push(...roots);
       ctx.mutations++;
+      if (roots[0]) notifyChoiceReset(roots[0], wasDraftFreeChoice);
     };
     const oldFrag = dict.get(prevNode.ref);
     // Three-way morphing intentionally retains client-owned dirty fields.
@@ -1609,6 +1670,8 @@ export function patchTopicDOM(
       bindSlots(oldRoot, prevNode);
       const outcome = morphElement3Way(ctx, liveEl, oldRoot, newRoot);
       if (outcome === "ok") {
+        if (wasDraftFreeChoice) ctx.mutations += restoreDraftFreeChoiceState(liveEl, newRoot);
+        notifyChoiceReset(liveEl, wasDraftFreeChoice);
         return;
       }
       if (outcome === "deferred") {

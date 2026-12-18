@@ -1,0 +1,742 @@
+import assert from 'node:assert/strict';
+import test, { afterEach } from 'node:test';
+import vm from 'node:vm';
+import { createRequire } from 'node:module';
+import { composer, ownerFor, rail } from './session-controls-live.ts';
+
+const require = createRequire(import.meta.url);
+const fixture = require('../../../internal/wsdashboard/testdata/session-controls-fixture.cjs');
+
+const tr = (key: string, ...args: unknown[]) => args.length ? key + '(' + args.join('|') + ')' : key;
+
+const savedGlobals = new Map<string, PropertyDescriptor | undefined>();
+function setGlobal(name: string, value: unknown) {
+  if (!savedGlobals.has(name)) savedGlobals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+  Object.defineProperty(globalThis, name, { value, writable: true, configurable: true, enumerable: true });
+}
+afterEach(() => {
+  for (const [name, desc] of savedGlobals) {
+    if (desc) Object.defineProperty(globalThis, name, desc);
+    else Reflect.deleteProperty(globalThis, name);
+  }
+  savedGlobals.clear();
+});
+
+const flush = async (turns = 40) => {
+  for (let i = 0; i < turns; i++) await Promise.resolve();
+};
+
+function loadHireModel(dom: any) {
+  const sandbox: any = { window: dom.window };
+  vm.createContext(sandbox);
+  fixture.loadClassic(sandbox, 'generated/session-hire-model-classic.mjs');
+  return dom.window.WsSessionHireModel;
+}
+
+function instrumentFetch(dom: any) {
+  const textCalls: string[] = [];
+  const base = dom.fetch;
+  const fetch = (url: string, init: any = {}) => base(url, init).then((response: any) => {
+    const original = response.text.bind(response);
+    response.text = async () => {
+      textCalls.push(String(url));
+      return original();
+    };
+    return response;
+  });
+  return { fetch, textCalls };
+}
+
+function makeHooks(id: string) {
+  const state = {
+    warn: [] as string[],
+    saved: [] as any[],
+    refresh: 0,
+    blocked: false,
+    needsHold: false,
+    hidden: false,
+    markHold: [] as boolean[],
+  };
+  const hooks = {
+    id,
+    tr,
+    refresh() { state.refresh++; },
+    saved(st: any) { state.saved.push(st); },
+    warn(message: string) { state.warn.push(message); },
+    blocked() { return state.blocked; },
+    needsHold() { return state.needsHold; },
+    markHold(on: boolean) {
+      state.markHold.push(on);
+      state.needsHold = on;
+    },
+    hidden() { return state.hidden; },
+  };
+  return { hooks, state };
+}
+
+function setupLive(opts: any = {}) {
+  const dom = fixture.createDom(opts);
+  if (opts.hold !== false) fixture.installHoldConfirm(dom);
+  setGlobal('window', dom.window);
+  setGlobal('document', dom.document);
+  setGlobal('localStorage', dom.localStorage);
+  setGlobal('Node', fixture.FakeNode);
+  setGlobal('Element', fixture.El);
+  const inst = instrumentFetch(dom);
+  setGlobal('fetch', inst.fetch);
+  if (opts.model !== false) loadHireModel(dom);
+  const first = makeHooks(dom.agent.id);
+  return {
+    dom, inst, hooks: first.hooks, hookState: first.state,
+    makeHooks: () => makeHooks(dom.agent.id),
+  };
+}
+
+function pointer(dom: any, el: any, type: string) {
+  el.dispatchEvent(fixture.makeEvent(type, { button: 0, isPrimary: true, pointerId: 1, clientX: 10, clientY: 10 }));
+}
+
+async function holdRow(dom: any, row: any, ms: number) {
+  pointer(dom, row, 'pointerdown');
+  assert.equal(row.getAttribute('data-hold-state'), 'holding');
+  const timer = dom.timers.find((entry: any) => entry.ms === ms);
+  assert.ok(timer, ms + 'ms hold timer must be armed');
+  dom.timers.splice(dom.timers.indexOf(timer), 1);
+  timer.fn();
+  assert.equal(row.getAttribute('data-hold-state'), 'ready');
+  dom.window.dispatchEvent(fixture.makeEvent('pointerup', { pointerId: 1, clientX: 10, clientY: 10 }));
+  row.click();
+  await flush();
+}
+
+async function openPanel(dom: any) {
+  dom.trigger.click();
+  await flush();
+  const pop = dom.document.querySelector('.d-sc-popover');
+  assert.ok(pop, 'composer panel must open');
+  return pop;
+}
+
+function rowIn(scope: any, key: string) {
+  const row = scope.querySelector('[data-control="' + key + '"]');
+  assert.ok(row, key + ' row must exist');
+  return row;
+}
+
+function postCalls(dom: any, url: string) {
+  return dom.fetchCalls.filter((call: any) => call.method === 'POST' && call.url === url);
+}
+
+test('composer binds shared whiteboard state, trigger summary, storage, and panel routes', async () => {
+  const env = setupLive({ id: 'live-a', agent: { whiteboard_only_rev: 1, dashboard_control_access: false } });
+  const { dom, inst, hooks, hookState } = env;
+  const control = composer(hooks as any, dom.trigger as any, { on: false, rev: 1 });
+  control.sync({ ...dom.agent });
+  await flush();
+
+  assert.equal(control.on(), false);
+  assert.equal(dom.trigger.getAttribute('data-wbonly'), '0');
+  assert.equal(dom.root.hasAttribute('data-wb-only'), false);
+  assert.equal(dom.localStorage.getItem('ws.dashboard.whiteboardFirst.live-a'), null);
+  assert.equal(dom.trigger.title, 'js.controls.trigger · js.controls.whiteboard js.dc.off');
+  const badge = dom.trigger.querySelector('.d-sc-trigger-count');
+  assert.ok(badge);
+  assert.equal(badge.hidden, true);
+  assert.equal(badge.textContent, '');
+
+  control.sync({ ...dom.agent, dashboard_control_access: true });
+  await flush();
+  assert.equal(badge.hidden, false);
+  assert.equal(badge.textContent, 'js.controls.count(1)');
+  assert.equal(dom.trigger.title, 'js.controls.trigger · js.controls.whiteboard js.dc.off · js.controls.count(1)');
+  assert.equal(dom.trigger.getAttribute('aria-label'), dom.trigger.title);
+
+  const baseline = {
+    doc: dom.document.listenerCount(),
+    win: dom.window.listenerCount(),
+    trigger: dom.trigger.listenerCount(),
+  };
+  const pop = await openPanel(dom);
+  assert.equal(dom.trigger.getAttribute('aria-expanded'), 'true');
+  assert.equal(dom.trigger.getAttribute('aria-controls'), 'session-controls-popover');
+  assert.equal(dom.document.listenerCount(), baseline.doc + 3);
+  assert.equal(dom.window.listenerCount(), baseline.win + 1);
+  assert.equal(hookState.refresh, 1);
+
+  const urls = dom.fetchCalls.map((call: any) => call.method + ' ' + call.url);
+  assert.ok(urls.includes('GET /s/live-a/hiring'));
+  assert.ok(urls.includes('GET /api/ext/chat/plugins'));
+  assert.ok(urls.includes('GET /support/choices'));
+  assert.equal(urls.includes('GET /agents/live-a'), false, 'discovery uses individual routes');
+  for (const url of ['/s/live-a/hiring', '/api/ext/chat/plugins', '/support/choices']) {
+    assert.ok(inst.textCalls.includes(url), url + ' response text must be consumed');
+  }
+
+  const board = rowIn(pop, 'whiteboardOnly');
+  await holdRow(dom, board, 500);
+  const [post] = postCalls(dom, '/s/live-a/whiteboard-only');
+  assert.ok(post, 'whiteboard-only POST sent');
+  assert.deepEqual(post.body, { whiteboard_only: true });
+  assert.equal(post.init.credentials, 'same-origin');
+  assert.equal(post.init.cache, 'no-store');
+  assert.ok(inst.textCalls.includes('/s/live-a/whiteboard-only'));
+  assert.equal(control.on(), true);
+  assert.equal(dom.trigger.getAttribute('data-wbonly'), '1');
+  assert.equal(dom.root.hasAttribute('data-wb-only'), true);
+  assert.equal(dom.localStorage.getItem('ws.dashboard.whiteboardFirst.live-a'), 'on');
+  assert.equal(badge.textContent, 'js.controls.count(1)');
+
+  // Escape closes and releases every popover-scoped listener.
+  dom.document.dispatchEvent(fixture.makeEvent('keydown', { key: 'Escape' }));
+  await flush();
+  assert.equal(dom.document.querySelector('.d-sc-popover'), null);
+  assert.equal(dom.trigger.getAttribute('aria-expanded'), 'false');
+  assert.equal(dom.trigger.getAttribute('aria-controls'), null);
+  assert.equal(dom.document.listenerCount(), baseline.doc);
+  assert.equal(dom.window.listenerCount(), baseline.win);
+  assert.equal(dom.trigger.listenerCount(), baseline.trigger);
+
+  // Closed-panel page sync updates trigger, storage, and badge.
+  const rev = dom.agent.whiteboard_only_rev;
+  control.page({ on: false, rev: rev + 1 });
+  await flush();
+  assert.equal(control.on(), false);
+  assert.equal(dom.trigger.getAttribute('data-wbonly'), '0');
+  assert.equal(dom.root.hasAttribute('data-wb-only'), false);
+  assert.equal(dom.localStorage.getItem('ws.dashboard.whiteboardFirst.live-a'), null);
+  assert.equal(badge.textContent, 'js.controls.count(1)');
+
+  control.destroy();
+  assert.equal(dom.trigger.listenerCount(), 0);
+  control.sync({ ...dom.agent });
+  assert.equal(control.on(), false);
+});
+
+test('composer closes on hidden and places the popover through wsLayoutScheduler', async () => {
+  const env = setupLive({ id: 'live-b', agent: { whiteboard_only_rev: 1 } });
+  const { dom, hooks, hookState } = env;
+  dom.trigger.setRect({ left: 1000, right: 1120, top: 740, bottom: 764, width: 120, height: 24 });
+  const control = composer(hooks as any, dom.trigger as any, { on: false, rev: 1 });
+  control.sync({ ...dom.agent });
+  await flush();
+  const baseline = { doc: dom.document.listenerCount(), win: dom.window.listenerCount() };
+
+  const pop = await openPanel(dom);
+  dom.scheduler.flush();
+  assert.equal(pop.style.right, '160px');
+  assert.equal(pop.style.bottom, '68px');
+  assert.equal(pop.style.maxHeight, 'calc(100dvh - 76px)');
+
+  dom.trigger.setRect({ left: 800, right: 920, top: 500, bottom: 524, width: 120, height: 24 });
+  dom.window.innerWidth = 900;
+  dom.window.innerHeight = 600;
+  dom.window.dispatchEvent(fixture.makeEvent('resize'));
+  dom.scheduler.flush();
+  assert.equal(pop.style.right, '8px');
+  assert.equal(pop.style.bottom, '108px');
+  assert.equal(pop.style.maxHeight, 'calc(100dvh - 116px)');
+
+  // Closing while a hold is armed cancels its timer and posts nothing.
+  const board = rowIn(pop, 'whiteboardOnly');
+  pointer(dom, board, 'pointerdown');
+  assert.ok(dom.timers.some((entry: any) => entry.ms === 500));
+  hookState.hidden = true;
+  control.visibility();
+  await flush();
+  assert.equal(dom.document.querySelector('.d-sc-popover'), null);
+  assert.equal(dom.timers.some((entry: any) => entry.ms === 500), false);
+  dom.window.dispatchEvent(fixture.makeEvent('pointerup', { pointerId: 1, clientX: 10, clientY: 10 }));
+  board.click();
+  await flush();
+  assert.equal(postCalls(dom, '/s/live-b/whiteboard-only').length, 0);
+  assert.equal(dom.document.listenerCount(), baseline.doc);
+  assert.equal(dom.window.listenerCount(), baseline.win);
+
+  // Hidden blocks opening until visible again.
+  dom.trigger.click();
+  await flush();
+  assert.equal(dom.document.querySelector('.d-sc-popover'), null);
+  hookState.hidden = false;
+  await openPanel(dom);
+  control.destroy();
+  assert.equal(dom.document.querySelector('.d-sc-popover'), null);
+  assert.equal(dom.document.listenerCount(), baseline.doc);
+  assert.equal(dom.window.listenerCount(), baseline.win);
+});
+
+test('composer and rail share one owner; rail closes on pagehide/reset and destroy unsubscribes', async () => {
+  const env = setupLive({ id: 'live-c', agent: { whiteboard_only_rev: 1 } });
+  const { dom } = env;
+  const base = { doc: dom.document.listenerCount(), win: dom.window.listenerCount() };
+  const control = composer(env.hooks as any, dom.trigger as any, { on: false, rev: 1 });
+  const railHost = dom.document.createElement('div');
+  dom.body.appendChild(railHost);
+  const rh = env.makeHooks();
+  let railClose = 0;
+  const railControl = rail(rh.hooks as any, railHost as any, () => { railClose++; }, () => {});
+  const agent = { ...dom.agent };
+  control.sync(agent);
+  railControl.sync(agent);
+  await flush();
+
+  const owner = ownerFor('live-c');
+  assert.equal(ownerFor('live-c'), owner);
+  assert.ok(railHost.querySelector('.d-session-controls[data-surface="rail"]'));
+  assert.equal(railHost.querySelector('.d-session-controls').getAttribute('role'), 'group');
+  assert.ok(railHost.querySelector('[data-control="whiteboardOnly"]'));
+
+  const pop = await openPanel(dom);
+  await holdRow(dom, rowIn(pop, 'whiteboardOnly'), 500);
+  assert.equal(control.on(), true);
+  assert.equal(rowIn(railHost, 'whiteboardOnly').getAttribute('aria-checked'), 'true');
+  assert.equal(dom.trigger.getAttribute('data-wbonly'), '1');
+  dom.document.dispatchEvent(fixture.makeEvent('keydown', { key: 'Escape' }));
+  await flush();
+
+  dom.window.dispatchEvent(fixture.makeEvent('pagehide'));
+  assert.equal(railClose, 1);
+  dom.document.dispatchEvent(fixture.makeEvent('ws-session-reset'));
+  assert.equal(railClose, 2);
+  rh.state.hidden = true;
+  dom.document.dispatchEvent(fixture.makeEvent('ws-page-visibility'));
+  assert.equal(railClose, 3);
+  rh.state.hidden = false;
+
+  railControl.destroy();
+  dom.window.dispatchEvent(fixture.makeEvent('pagehide'));
+  dom.document.dispatchEvent(fixture.makeEvent('ws-session-reset'));
+  dom.document.dispatchEvent(fixture.makeEvent('ws-page-visibility'));
+  assert.equal(railClose, 3, 'rail listeners abort on destroy');
+  assert.equal(railHost.children.length, 0);
+  assert.equal(dom.document.listenerCount(), base.doc);
+  assert.equal(dom.window.listenerCount(), base.win);
+
+  const liveOwner = ownerFor('live-c');
+  assert.equal(liveOwner, owner, 'composer still holds the owner subscription');
+  assert.equal(liveOwner.on, true);
+  control.destroy();
+  assert.notEqual(ownerFor('live-c'), owner, 'last unsubscribe releases the owner');
+  assert.equal(dom.trigger.listenerCount(), 0);
+  assert.equal(dom.document.listenerCount(), base.doc);
+  assert.equal(dom.window.listenerCount(), base.win);
+});
+
+test('panel discovery and settings write individual routes and update shared state', async () => {
+  const env = setupLive({
+    id: 'live-d',
+    agent: {
+      whiteboard_only_rev: 1,
+      dashboard_control_access: false,
+      conv_history_access: false,
+      whiteboard_sidecar: false,
+      ext_chat_access: [],
+      computer_use_access: false,
+      process: true,
+    },
+    plugins: [
+      { plugin_id: 'p1', display_name: 'Plugin One', status: 'ready' },
+      { plugin_id: 'p2', display_name: 'Plugin Two', status: 'stopped' },
+    ],
+  });
+  const { dom, inst, hooks, hookState } = env;
+  const control = composer(hooks as any, dom.trigger as any, { on: false, rev: 1 });
+  control.sync({ ...dom.agent });
+  await flush();
+  const pop = await openPanel(dom);
+
+  for (const url of ['/s/live-d/hiring', '/api/ext/chat/plugins', '/support/choices']) {
+    assert.ok(inst.textCalls.includes(url), url + ' must be fetched via text()');
+  }
+
+  // Dashboard control: dedicated route with optimistic busy state.
+  const dashboard = rowIn(pop, 'dashboardControl');
+  dashboard.click();
+  const [dashPost] = postCalls(dom, '/agents/live-d/settings/dashboard-control');
+  assert.ok(dashPost);
+  assert.deepEqual(dashPost.body, { dashboard_control_access: true });
+  await flush();
+  assert.equal(rowIn(pop, 'dashboardControl').getAttribute('aria-checked'), 'true');
+  assert.equal(hookState.saved.length, 1);
+  assert.equal(hookState.refresh, 2);
+
+  // Conversation history: generic settings route.
+  rowIn(pop, 'convHistory').click();
+  const [historyPost] = postCalls(dom, '/agents/live-d/settings');
+  assert.deepEqual(historyPost.body, { conv_history_access: true });
+  await flush();
+  assert.equal(rowIn(pop, 'convHistory').getAttribute('aria-checked'), 'true');
+
+  // Plugins expand and toggle grants.
+  rowIn(pop, 'extChat').click();
+  const pluginList = rowIn(pop, 'extChat').parentNode.querySelector('.d-sc-sub[role="group"]');
+  assert.equal(pluginList.hidden, false);
+  const p2 = pluginList.querySelector('[data-plugin-id="p2"]');
+  p2.click();
+  await flush();
+  let settingsPosts = postCalls(dom, '/agents/live-d/settings');
+  assert.deepEqual(settingsPosts[settingsPosts.length - 1].body, { ext_chat_access: ['p2'] });
+  assert.equal(rowIn(pop, 'extChat').querySelector('.d-sc-disclosure').textContent, '1');
+  pluginList.querySelector('[data-plugin-id="p2"]').click();
+  await flush();
+  settingsPosts = postCalls(dom, '/agents/live-d/settings');
+  assert.deepEqual(settingsPosts[settingsPosts.length - 1].body, { ext_chat_access: [] });
+
+  // Whiteboard-only ON unlocks the sidecar switch.
+  await holdRow(dom, rowIn(pop, 'whiteboardOnly'), 500);
+  assert.equal(control.on(), true);
+  const sidecar = rowIn(pop, 'whiteboardSidecar');
+  assert.equal(sidecar.disabled, false);
+  sidecar.click();
+  await flush();
+  settingsPosts = postCalls(dom, '/agents/live-d/settings');
+  assert.deepEqual(settingsPosts[settingsPosts.length - 1].body, { whiteboard_sidecar: true });
+  assert.equal(rowIn(pop, 'whiteboardSidecar').getAttribute('aria-checked'), 'true');
+
+  // Computer use writes through the generic settings route.
+  rowIn(pop, 'computerUse').click();
+  await flush();
+  settingsPosts = postCalls(dom, '/agents/live-d/settings');
+  assert.deepEqual(settingsPosts[settingsPosts.length - 1].body, { computer_use_access: true });
+  assert.equal(rowIn(pop, 'computerUse').getAttribute('aria-checked'), 'true');
+
+  // Hiring GET/POST use /s/:id/hiring and the real hire model.
+  assert.equal(rowIn(pop, 'hiring').disabled, false);
+  rowIn(pop, 'hiring').click();
+  await flush();
+  const hirePosts = postCalls(dom, '/s/live-d/hiring');
+  assert.deepEqual(hirePosts[0].body, { enabled: true });
+  assert.equal(rowIn(pop, 'hiring').getAttribute('aria-checked'), 'true');
+  rowIn(pop, 'hiring').click();
+  await flush();
+  assert.deepEqual(postCalls(dom, '/s/live-d/hiring')[1].body, { enabled: false });
+  assert.equal(rowIn(pop, 'hiring').getAttribute('aria-checked'), 'false');
+
+  for (const url of [
+    '/agents/live-d/settings/dashboard-control', '/agents/live-d/settings',
+    '/agents/live-d/stop', '/s/live-d/hiring',
+  ]) {
+    if (url.endsWith('/stop')) continue;
+    assert.ok(inst.textCalls.includes(url), url + ' response text must be consumed');
+  }
+  assert.equal(hookState.warn.length, 0);
+});
+
+test('stop buttons send held and safe_only bodies and mark holds on refusal', async () => {
+  const pending = ['dashboardControl', 'convHistory', 'extChat', 'computerUse'];
+  const env = setupLive({
+    id: 'live-e',
+    agent: {
+      whiteboard_only_rev: 1,
+      process: true,
+      safe_stop: false,
+      dashboard_control_access: true,
+      dashboard_control_access_effective: false,
+      conv_history_access: true,
+      conv_history_access_effective: false,
+      ext_chat_access: ['p1'],
+      ext_chat_access_effective: [],
+      computer_use_access: true,
+      computer_use_access_effective: false,
+    },
+  });
+  const { dom, hooks, hookState } = env;
+  const control = composer(hooks as any, dom.trigger as any, { on: false, rev: 1 });
+  control.sync({ ...dom.agent });
+  await flush();
+  const pop = await openPanel(dom);
+
+  const bands = pop.querySelectorAll('.d-sc-restart');
+  assert.equal(bands.length, 4);
+  assert.deepEqual(bands.map((band: any) => band.querySelector('.d-sc-badge').getAttribute('data-restart')), pending);
+  const stops = pop.querySelectorAll('[data-stop]');
+  assert.deepEqual(stops.map((stop: any) => stop.getAttribute('data-stop')), pending);
+  for (const stop of stops) {
+    assert.equal(stop.getAttribute('data-safe'), '0');
+    assert.equal(stop.title, 'js.dc.stop_now · js.hold.hint');
+    assert.equal(stop.disabled, false);
+  }
+
+  // Unsafe stop requires the hold gesture; a plain click does nothing.
+  stops[0].click();
+  assert.equal(postCalls(dom, '/agents/live-e/stop').length, 0);
+  pointer(dom, stops[0], 'pointerdown');
+  const holdTimer = dom.timers.find((entry: any) => entry.ms === 1500);
+  assert.ok(holdTimer);
+  dom.timers.splice(dom.timers.indexOf(holdTimer), 1);
+  holdTimer.fn();
+  dom.window.dispatchEvent(fixture.makeEvent('pointerup', { pointerId: 1, clientX: 10, clientY: 10 }));
+  await flush();
+  const [unsafeStop] = postCalls(dom, '/agents/live-e/stop');
+  assert.ok(unsafeStop);
+  assert.deepEqual(unsafeStop.body, {});
+  assert.deepEqual(hookState.markHold, [false]);
+  assert.equal(hookState.saved.length, 1);
+  assert.equal(hookState.refresh, 2);
+
+  // Safe stop clicks immediately with safe_only.
+  const safeEnv = setupLive({
+    id: 'live-e2',
+    agent: {
+      whiteboard_only_rev: 1,
+      process: true,
+      safe_stop: true,
+      dashboard_control_access: true,
+      dashboard_control_access_effective: false,
+    },
+  });
+  const safeControl = composer(safeEnv.hooks as any, safeEnv.dom.trigger as any, { on: false, rev: 1 });
+  safeControl.sync({ ...safeEnv.dom.agent });
+  await flush();
+  const safePop = await openPanel(safeEnv.dom);
+  const safeStop = rowIn(safePop, 'dashboardControl').nextElementSibling.querySelector('[data-stop]');
+  assert.ok(safeStop);
+  assert.equal(safeStop.getAttribute('data-safe'), '1');
+  assert.equal(safeStop.title, 'js.dc.stop_now');
+  safeStop.click();
+  await flush();
+  const [safePost] = postCalls(safeEnv.dom, '/agents/live-e2/stop');
+  assert.ok(safePost);
+  assert.deepEqual(safePost.body, { safe_only: true });
+  assert.deepEqual(safeEnv.hookState.markHold, [false]);
+
+  // 409 refusal asks for a hold and shows the hold hint.
+  const refusedEnv = setupLive({
+    id: 'live-e3',
+    stopStatus: 409,
+    stopBody: { error: 'unsafe stop' },
+    agent: {
+      whiteboard_only_rev: 1,
+      process: true,
+      safe_stop: true,
+      dashboard_control_access: true,
+      dashboard_control_access_effective: false,
+    },
+  });
+  const refused = composer(refusedEnv.hooks as any, refusedEnv.dom.trigger as any, { on: false, rev: 1 });
+  refused.sync({ ...refusedEnv.dom.agent });
+  await flush();
+  const refusedPop = await openPanel(refusedEnv.dom);
+  const refusedStop = rowIn(refusedPop, 'dashboardControl').nextElementSibling.querySelector('[data-stop]');
+  assert.ok(refusedStop);
+  refusedStop.click();
+  await flush();
+  assert.deepEqual(postCalls(refusedEnv.dom, '/agents/live-e3/stop')[0].body, { safe_only: true });
+  assert.deepEqual(refusedEnv.hookState.markHold, [true]);
+  assert.equal(refusedEnv.hookState.refresh, 2);
+  const retryStop = rowIn(refusedPop, 'dashboardControl').nextElementSibling.querySelector('[data-stop]');
+  assert.equal(retryStop.getAttribute('data-safe'), '0');
+  assert.equal(retryStop.title, 'js.dc.stop_now · js.hold.hint');
+  assert.equal(refusedPop.querySelector('.d-sc-notice').textContent, 'js.hold.hint');
+});
+
+test('live owner reconciles revision/SSE races, stale callbacks, and rollback', async () => {
+  const pending: any[] = [];
+  const env = setupLive({
+    id: 'live-f',
+    agent: { whiteboard_only_rev: 100, whiteboard_only: false },
+    boardPost(call: any) {
+      return new Promise((resolve) => pending.push({ call, resolve }));
+    },
+  });
+  const { dom, hooks, hookState } = env;
+  const control = composer(hooks as any, dom.trigger as any, { on: false, rev: 100 });
+  control.sync({ ...dom.agent });
+  await flush();
+  const pop = await openPanel(dom);
+  const snapshot = () => ({
+    trigger: dom.trigger.getAttribute('data-wbonly'),
+    title: dom.trigger.title,
+    root: dom.root.hasAttribute('data-wb-only'),
+    storage: dom.localStorage.getItem('ws.dashboard.whiteboardFirst.live-f'),
+  });
+
+  // Same/stale revisions are write-free; a newer revision syncs the composer.
+  const initial = snapshot();
+  control.page({ on: false, rev: 100 });
+  await flush();
+  assert.deepEqual(snapshot(), initial);
+  control.page({ on: true, rev: 101 });
+  await flush();
+  assert.equal(control.on(), true);
+  assert.equal(dom.trigger.getAttribute('data-wbonly'), '1');
+  const onSnap = snapshot();
+  control.page({ on: false, rev: 100 });
+  control.page({ on: true, rev: 101 });
+  await flush();
+  assert.deepEqual(snapshot(), onSnap, 'stale and same-rev page ticks are write-free');
+  control.page({ on: false, rev: 102 });
+  await flush();
+  assert.equal(control.on(), false);
+  assert.equal(dom.trigger.getAttribute('data-wbonly'), '0');
+
+  // In-flight optimistic ON waits for POST settlement against a newer SSE rev.
+  const board = rowIn(pop, 'whiteboardOnly');
+  pointer(dom, board, 'pointerdown');
+  let timer = dom.timers.find((entry: any) => entry.ms === 500);
+  assert.ok(timer);
+  dom.timers.splice(dom.timers.indexOf(timer), 1);
+  timer.fn();
+  dom.window.dispatchEvent(fixture.makeEvent('pointerup', { pointerId: 1, clientX: 10, clientY: 10 }));
+  await flush();
+  assert.equal(control.on(), true, 'optimistic ON applies immediately');
+  assert.equal(dom.trigger.getAttribute('data-wbonly'), '1');
+  assert.equal(pending.length, 1);
+  control.page({ on: false, rev: 103 });
+  await flush();
+  assert.equal(control.on(), true, 'newer SSE does not clobber an in-flight optimistic toggle');
+  pending.shift().resolve(fixture.makeResponse(200, { whiteboard_only: true, whiteboard_only_rev: 102 }));
+  await flush();
+  assert.equal(control.on(), false, 'POST settles to the newer SSE revision');
+  assert.equal(dom.trigger.getAttribute('data-wbonly'), '0');
+  assert.equal(dom.localStorage.getItem('ws.dashboard.whiteboardFirst.live-f'), null);
+
+  // Rapid flips resolved out of order settle to the highest revision.
+  pointer(dom, rowIn(pop, 'whiteboardOnly'), 'pointerdown');
+  timer = dom.timers.find((entry: any) => entry.ms === 500);
+  assert.ok(timer);
+  dom.timers.splice(dom.timers.indexOf(timer), 1);
+  timer.fn();
+  dom.window.dispatchEvent(fixture.makeEvent('pointerup', { pointerId: 1, clientX: 10, clientY: 10 }));
+  await flush();
+  assert.equal(pending.length, 1);
+  pointer(dom, rowIn(pop, 'whiteboardOnly'), 'pointerdown');
+  timer = dom.timers.find((entry: any) => entry.ms === 1500);
+  assert.ok(timer);
+  dom.timers.splice(dom.timers.indexOf(timer), 1);
+  timer.fn();
+  dom.window.dispatchEvent(fixture.makeEvent('pointerup', { pointerId: 1, clientX: 10, clientY: 10 }));
+  await flush();
+  assert.equal(pending.length, 2);
+  const firstDone = pending.shift();
+  const secondDone = pending.shift();
+  secondDone.resolve(fixture.makeResponse(200, { whiteboard_only: false, whiteboard_only_rev: 104 }));
+  await flush();
+  assert.equal(control.on(), false);
+  firstDone.resolve(fixture.makeResponse(200, { whiteboard_only: true, whiteboard_only_rev: 105 }));
+  await flush();
+  assert.equal(control.on(), true);
+  assert.equal(dom.trigger.getAttribute('data-wbonly'), '1');
+  assert.equal(dom.localStorage.getItem('ws.dashboard.whiteboardFirst.live-f'), 'on');
+
+  // Latest failure warns and rolls back to confirmed state.
+  pointer(dom, rowIn(pop, 'whiteboardOnly'), 'pointerdown');
+  timer = dom.timers.find((entry: any) => entry.ms === 1500);
+  assert.ok(timer);
+  dom.timers.splice(dom.timers.indexOf(timer), 1);
+  timer.fn();
+  dom.window.dispatchEvent(fixture.makeEvent('pointerup', { pointerId: 1, clientX: 10, clientY: 10 }));
+  await flush();
+  assert.equal(pending.length, 1);
+  pending.shift().resolve(fixture.makeResponse(500, 'conversation closed'));
+  await flush();
+  assert.equal(control.on(), true, 'failure rolls back to confirmed true');
+  assert.deepEqual(hookState.warn, ['conversation closed']);
+  assert.equal(rowIn(pop, 'whiteboardOnly').parentNode.parentNode.parentNode.querySelector('.d-sc-notice').textContent, 'conversation closed');
+
+  // A pending callback after destroy must not touch state or DOM.
+  pointer(dom, rowIn(pop, 'whiteboardOnly'), 'pointerdown');
+  timer = dom.timers.find((entry: any) => entry.ms === 1500);
+  assert.ok(timer);
+  dom.timers.splice(dom.timers.indexOf(timer), 1);
+  timer.fn();
+  dom.window.dispatchEvent(fixture.makeEvent('pointerup', { pointerId: 1, clientX: 10, clientY: 10 }));
+  await flush();
+  assert.equal(pending.length, 1);
+  const late = pending.shift();
+  const oldOwner = ownerFor('live-f');
+  const beforeDestroy = snapshot();
+  control.destroy();
+  assert.notEqual(ownerFor('live-f'), oldOwner);
+  late.resolve(fixture.makeResponse(200, { whiteboard_only: true, whiteboard_only_rev: 106 }));
+  await flush();
+  assert.deepEqual(snapshot(), beforeDestroy);
+  assert.deepEqual(hookState.warn, ['conversation closed']);
+  assert.equal(dom.document.querySelector('.d-sc-popover'), null);
+});
+
+test('owner reconciles whiteboard revision across racing reads', async () => {
+  const env = setupLive({ id: 'live-g', agent: { whiteboard_only_rev: 100 } });
+  const { dom, hooks } = env;
+  const control = composer(hooks as any, dom.trigger as any, { on: false, rev: 100 });
+  control.sync({ ...dom.agent });
+  await flush();
+
+  const apply1 = control.beginRead();
+  const apply2 = control.beginRead();
+  const newer = { ...dom.agent, whiteboard_only: false, whiteboard_only_rev: 101, dashboard_control_access: true };
+  const older = { ...dom.agent, whiteboard_only: true, whiteboard_only_rev: 102, dashboard_control_access: false };
+  const second = apply2(newer);
+  await flush();
+  assert.equal(second?.dashboard_control_access, true);
+  assert.equal(control.on(), false);
+  const first = apply1(older);
+  await flush();
+  assert.equal(control.on(), true, 'older read still reconciles its newer whiteboard revision');
+  assert.equal(first?.dashboard_control_access, true, 'older read returns the current snapshot');
+  assert.equal(dom.trigger.getAttribute('data-wbonly'), '1');
+
+  const apply3 = control.beginRead();
+  const apply4 = control.beginRead();
+  apply4({ ...dom.agent, whiteboard_only: true, whiteboard_only_rev: 105 });
+  await flush();
+  assert.equal(control.on(), true);
+  apply3({ ...dom.agent, whiteboard_only: false, whiteboard_only_rev: 104 });
+  await flush();
+  assert.equal(control.on(), true, 'stale read with lower whiteboard revision is ignored');
+});
+
+test('LAN can_control:false live owner and panel keep whiteboardOnly holds while privileged controls stay denied', async () => {
+  const env = setupLive({
+    id: 'live-lan',
+    agent: {
+      can_control: false,
+      whiteboard_only_rev: 1,
+      process: true,
+      safe_stop: true,
+      dashboard_control_access: true,
+      dashboard_control_access_effective: false,
+      whiteboard_sidecar: false,
+      ext_chat_access: [],
+      ext_chat_access_effective: [],
+    },
+  });
+  const { dom, hooks } = env;
+  const control = composer(hooks as any, dom.trigger as any, { on: false, rev: 1 });
+  control.sync({ ...dom.agent });
+  await flush();
+  const pop = await openPanel(dom);
+  const owner = ownerFor('live-lan');
+  const board = rowIn(pop, 'whiteboardOnly');
+  assert.equal(board.disabled, false, 'same-origin LAN whiteboardOnly stays editable');
+  for (const keyName of ['whiteboardSidecar', 'dashboardControl', 'convHistory', 'extChat', 'computerUse', 'hiring']) {
+    assert.equal(rowIn(pop, keyName).disabled, true, keyName + ' stays privileged-busy');
+  }
+  const stop = pop.querySelector('[data-stop="dashboardControl"]');
+  assert.ok(stop);
+  assert.equal(stop.disabled, true, 'stop stays privileged-busy');
+
+  owner.change('dashboardControl', true, tr);
+  owner.change('convHistory', true, tr);
+  owner.change('extChat', ['p1'], tr);
+  owner.change('computerUse', true, tr);
+  owner.change('hiring', true, tr);
+  owner.change('whiteboardSidecar', true, tr);
+  owner.stop('dashboardControl', true, tr);
+  await flush();
+  assert.equal(dom.fetchCalls.filter((call: any) => call.method === 'POST').length, 0, 'privileged dispatch stays denied');
+
+  await holdRow(dom, board, 500);
+  let boardPosts = postCalls(dom, '/s/live-lan/whiteboard-only');
+  assert.equal(boardPosts.length, 1);
+  assert.deepEqual(boardPosts[0].body, { whiteboard_only: true });
+  assert.equal(control.on(), true);
+  assert.equal(rowIn(pop, 'whiteboardOnly').getAttribute('aria-checked'), 'true');
+  assert.equal(rowIn(pop, 'whiteboardSidecar').disabled, true, 'sidecar stays privileged-busy while visible');
+
+  await holdRow(dom, rowIn(pop, 'whiteboardOnly'), 1500);
+  boardPosts = postCalls(dom, '/s/live-lan/whiteboard-only');
+  assert.equal(boardPosts.length, 2);
+  assert.deepEqual(boardPosts[1].body, { whiteboard_only: false });
+  assert.equal(control.on(), false);
+  assert.equal(rowIn(pop, 'whiteboardOnly').getAttribute('aria-checked'), 'false');
+});

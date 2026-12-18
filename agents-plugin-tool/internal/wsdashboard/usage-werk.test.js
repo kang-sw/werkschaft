@@ -934,3 +934,165 @@ for (const entry of [
   assert.ok(group.querySelector('.up-w-root'));
   assert.equal(group.querySelector('.up-w-slim'), null);
 });
+
+function keyedOpenRouterPayload() {
+  const payload = openRouterPayload(Date.UTC(2026, 10, 29, 12));
+  const history = payload.werkHistory;
+  const rows = (...ids) => history.modelBuckets.filter(row => ids.includes(row.model));
+  const entry = (balance, limitRemaining) => ({ harness: 'openrouter', openrouter: { balance, limitRemaining } });
+  // Both keys use the same model. Its cost, provenance and share must follow the key.
+  const workRows = rows('vendor-a/shared', 'example/catalog').map(row =>
+    row.model === 'vendor-a/shared' ? { ...row, model: deepseek } : row);
+  const firstBucket = history.windowEnd - history.bucketMs * 56;
+  payload.entries = payload.entries.filter(row => row.harness === 'openrouter');
+  payload.openRouterSlots = [
+    { id: 'combined', shared: true, piSlots: ['default'], activePiSlot: 'default', entry: entry(31, 17),
+      history: { ...history, modelBuckets: rows(deepseek, 'vendor-b/shared'),
+        balanceBuckets: [{ bucketStart: firstBucket, balance: 39 }] } },
+    { id: 'separate', piSlots: ['work'], entry: entry(13, 8),
+      history: { ...history, modelBuckets: workRows, balanceBuckets: [{ bucketStart: firstBucket, balance: 21 }] } }
+  ];
+  const legacy = rows('old/model');
+  payload.openRouterUnattributed = {
+    usage: { totalCostUsd: 2, totalInputTokens: 1000, models: legacy },
+    history: { ...history, modelBuckets: legacy }
+  };
+  return payload;
+}
+
+// The VM has no native default actions. Enter and Space on enabled buttons
+// dispatch a click with zero detail, on keydown and keyup respectively.
+function activateButton(button, key) {
+  assert.equal(button.tagName, 'button');
+  assert.equal(button.type, 'button');
+  assert.ok(!button.disabled && button.getAttribute('aria-disabled') !== 'true');
+  assert.notEqual(button.getAttribute('tabindex'), '-1');
+  button.focus();
+  const event = { key, target: button, preventDefault() { this.defaultPrevented = true; } };
+  const click = () => button.emit('click', { target: button, detail: 0, stopPropagation() {} });
+  button.emit('keydown', event);
+  if (key === 'Enter' && !event.defaultPrevented) click();
+  button.emit('keyup', event);
+  if (key === ' ' && !event.defaultPrevented) click();
+}
+
+test('Pi OpenRouter keys scope both charts, full model shares, provenance and keyboard filter resets', async t => {
+  const { card, env } = await openRouterCard(t, keyedOpenRouterPayload());
+  const list = card.querySelector('.up-w-key-list');
+  assert.equal(list.getAttribute('role'), 'group');
+  assert.equal(list.getAttribute('aria-label'), 'OpenRouter keys');
+  const keys = nodes(list, 'button');
+  assert.deepEqual(keys.map(key => key.getAttribute('data-or-key')), ['combined', 'separate']);
+  const pressed = el => el.getAttribute('aria-pressed');
+  const model = () => modelRow(card, deepseek);
+  const select = () => model().querySelector('.up-w-select');
+  const legend = () => nodes(card, '.up-w-lr').map(el => el.querySelector('.v').textContent);
+  const totals = () => values(card.querySelector('tfoot'));
+  function checkBalance(live, limit, opening) {
+    assert.equal(card.querySelector('.up-w-bal').textContent, live);
+    assert.ok(card.querySelector('.up-w-kpi').textContent.includes('Key limit ' + limit + ' left'));
+    const chart = card.querySelector('.up-w-chart');
+    const hit = chart.querySelector('.up-w-hit');
+    hit.emit('pointerenter', { clientX: 0 });
+    const balance = nodes(chart, '.up-w-tp-r').find(row => row.querySelector('.up-w-tp-l').textContent === 'Balance');
+    assert.equal(balance.querySelector('.up-w-tp-v').textContent, opening);
+    hit.emit('pointerleave');
+  }
+
+  assert.deepEqual(keys.map(pressed), ['true', 'false']);
+  checkBalance('$31.00', '$17.00', '$39.00');
+  assert.deepEqual(totals(), ['$4.50', '4.5K', '5', '100.0%']);
+  assert.deepEqual(values(model()), ['$4.00', '4K', '4', '88.9%']);
+  assert.deepEqual(Object.keys(details(model(), 'harness')), ['pi', 'werk']);
+  const sources = {
+    provider_actual: 'Provider actual $2.50 · 2K tok', pi_estimate: 'Pi estimate $1.00 · 1K tok',
+    pricing_catalog_estimate: 'Pricing-catalog estimate $0.50 · 1K tok'
+  };
+  assert.deepEqual(details(model(), 'source'), sources);
+  for (const label of Object.values(sources)) assert.ok(card.querySelector('.up-w-lr').title.includes(label));
+  assert.equal(nodes(card, '.up-w-bar').length, 3);
+  assert.equal(select().getAttribute('aria-label'), 'Filter chart by ' + deepseek);
+  activateButton(select(), 'Enter');
+  assert.equal(pressed(select()), 'true');
+  assert.deepEqual(legend(), ['$4.00']);
+  assert.equal(nodes(card, '.up-w-bar').length, 2);
+  assert.deepEqual(values(model()), ['$4.00', '4K', '4', '88.9%']);
+
+  activateButton(keys[1], ' ');
+  assert.equal(env.doc.activeElement, keys[1]);
+  assert.deepEqual(keys.map(pressed), ['false', 'true']);
+  assert.equal(pressed(select()), 'false');
+  assert.ok(card.querySelector('.up-w-filter').hidden);
+  assert.equal(modelRow(card, 'vendor-b/shared'), undefined);
+  checkBalance('$13.00', '$8.00', '$21.00');
+  assert.deepEqual(legend(), ['$2.50', '$1.00']);
+  assert.deepEqual(totals(), ['$3.50', '2K', '2', '100.0%']);
+  assert.deepEqual(values(model()), ['$2.50', '1K', '1', '71.4%']);
+  assert.deepEqual(details(model(), 'source'), { provider_actual: 'Provider actual $2.50 · 1K tok' });
+  assert.deepEqual(Object.keys(details(model(), 'harness')), ['pi']);
+  const table = card.querySelector('.up-w-models').textContent;
+  activateButton(select(), ' ');
+  assert.equal(nodes(card, '.up-w-bar').length, 1);
+  assert.equal(nodes(card, '.up-w-dslice').length, 1);
+  activateButton(select(), 'Enter');
+  assert.deepEqual(legend(), ['$2.50', '$1.00']);
+  nodes(card, '.up-w-tab').find(el => el.getAttribute('data-wt') === 'tab2').emit('click');
+  select().emit('click');
+  assert.equal(nodes(card, '.up-w-strata-band').length, 1);
+  assert.equal(card.querySelector('.up-w-fchip').querySelector('.v').textContent, '$2.50');
+  assert.equal(card.querySelector('.up-w-models').textContent, table);
+  activateButton(card.querySelector('.up-w-clear'), 'Enter');
+  assert.equal(env.doc.activeElement, select());
+  assert.equal(pressed(select()), 'false');
+  assert.equal(nodes(card, '.up-w-strata-band').length, 2);
+  assert.equal(card.querySelector('.up-w-models').textContent, table);
+});
+
+test('Pi OpenRouter legacy costs stay outside key totals and remain a read-only summary after the last key disappears', async t => {
+  const payload = keyedOpenRouterPayload();
+  const { card, env } = await openRouterCard(t, payload);
+  function checkSummary(value) {
+    const section = card.querySelector('.up-w-legacy');
+    assert.equal(section.tagName, 'section');
+    assert.equal(section.getAttribute('aria-label'), 'Unattributed OpenRouter costs (legacy records)');
+    assert.equal(section.querySelector('b').textContent, section.getAttribute('aria-label'));
+    assert.equal(section.querySelector('strong').textContent, value);
+    assert.equal(section.getAttribute('data-or-key'), null);
+    assert.equal(section.querySelector('button'), null);
+    assert.equal(section.querySelector('a'), null);
+    assert.ok(!section.events.click && !section.events.keydown);
+    return section;
+  }
+  checkSummary('$2.00 · 1K tok');
+  assert.equal(modelRow(card, 'old/model'), undefined);
+  assert.equal(card.querySelector('.up-w-delta').textContent, '−$4.50 / 7d');
+  activateButton(card.querySelector('.up-w-key'), 'Enter');
+  env.set({ entries: [], openRouterSlots: [], openRouterUnattributed: payload.openRouterUnattributed });
+  env.doc.events.visibilitychange();
+  await flush();
+  assert.equal(env.doc.activeElement, checkSummary('$2.00 · 1K tok'));
+  for (const cls of ['.up-w-key-list', '.up-w-kpi', '.up-w-chart', '.up-w-models', '.up-w-foot']) {
+    assert.equal(card.querySelector(cls), null, cls);
+  }
+  assert.equal(env.button.querySelector('.usage-harness'), null);
+
+  // Legacy-only summaries can omit the key collection. Explicit lifetime
+  // zero must still win over a nonzero overlapping history projection.
+  const { entries, werkHistory, openRouterUnattributed } = payload;
+  env.set({ entries, werkHistory, openRouterUnattributed: {
+    usage: { totalCostUsd: 0, totalInputTokens: 500 }, history: openRouterUnattributed.history
+  } });
+  env.doc.events.visibilitychange();
+  await flush();
+  checkSummary('$0.00 · 500 tok');
+  assert.equal(card.querySelector('.up-w-bal'), null);
+  assert.equal(env.button.querySelector('.usage-harness'), null);
+
+  env.set({ entries, werkHistory });
+  env.doc.events.visibilitychange();
+  await flush();
+  assert.equal(card.querySelector('.up-w-legacy'), null);
+  assert.equal(card.querySelector('.up-w-key-list'), null);
+  assert.equal(card.querySelector('.up-w-bal').textContent, '$38.40');
+  assert.deepEqual(values(card.querySelector('tfoot')), ['$10.00', '10K', '10', '100.0%']);
+});

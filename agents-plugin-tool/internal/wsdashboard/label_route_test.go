@@ -1,18 +1,26 @@
 package wsdashboard
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"html"
 	"io/fs"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // labelPost posts a label body to session id's label route with the
@@ -30,6 +38,265 @@ func (f *pageFixture) waitLabel(t *testing.T, id, label string) {
 		s, ok := f.d.Index().Session(id)
 		return ok && s.Label == label
 	})
+}
+
+// TestLabelRouteImmediatePublish pins the label route's synchronous
+// publication before its response: two rapid writes and a clear are visible
+// to an immediate root GET and the session revision without waiting for the
+// asynchronous re-read, while another session and the source read count stay
+// untouched.
+func TestLabelRouteImmediatePublish(t *testing.T) {
+	f := startStoredRailFixture(t)
+	idx := f.d.index
+	// Keep scheduled re-reads in their cooldown so any observed change came
+	// from publication, not a background source read.
+	idx.lanesMu.Lock()
+	if idx.lastScheduled == nil {
+		idx.lastScheduled = map[string]time.Time{}
+	}
+	future := time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)
+	idx.lastScheduled["livesession"] = future
+	idx.lastScheduled["boardsession"] = future
+	idx.lanesMu.Unlock()
+	readsBefore := f.src.readCounts()
+	session := func(id string) Session {
+		t.Helper()
+		s, ok := f.d.Index().Session(id)
+		if !ok {
+			t.Fatalf("session %s missing from index", id)
+		}
+		return s
+	}
+	railRow := func(page, id string) string {
+		t.Helper()
+		rail := regexp.MustCompile(`(?s)<aside id="rail"[^>]*>(.*?)</aside>`).FindStringSubmatch(page)
+		if rail == nil {
+			t.Fatal("root lacks the shell's session rail")
+		}
+		row := regexp.MustCompile(`(?s)<a class="rl" href="/s/` + regexp.QuoteMeta(id) + `">(.*?)</a>`).FindStringSubmatch(rail[1])
+		if row == nil {
+			t.Fatalf("root rail lacks %s", id)
+		}
+		return row[1]
+	}
+	postLabel := func(id, body, want string) {
+		t.Helper()
+		code, raw := f.labelPost(t, id, body)
+		if code != http.StatusOK || strings.TrimSpace(raw) != `{"label":"`+want+`"}` {
+			t.Fatalf("label %s %s = %d %s, want 200 %q", id, body, code, raw, want)
+		}
+	}
+	// Give another session a label first so its row can be checked for changes.
+	initialBoard := session("boardsession")
+	postLabel("boardsession", `{"label":"peer"}`, "peer")
+	board := session("boardsession")
+	if board.Label != "peer" || board.Rev != initialBoard.Rev+1 {
+		t.Fatalf("boardsession after label = %+v, want label peer rev %d", board, initialBoard.Rev+1)
+	}
+	live := session("livesession")
+	_, page := get(t, f.base+"/")
+	if row := railRow(page, "boardsession"); !strings.Contains(row, `<span class="rid lbl">peer</span>`) {
+		t.Fatalf("root rail boardsession row after label lacks peer: %s", row)
+	}
+	postLabel("livesession", `{"label":"one"}`, "one")
+	if got := session("livesession"); got.Label != "one" || got.Rev != live.Rev+1 {
+		t.Fatalf("livesession after first write = %+v, want label one rev %d", got, live.Rev+1)
+	}
+	if got := session("boardsession"); got.Label != board.Label || got.Rev != board.Rev {
+		t.Fatalf("unrelated boardsession changed by livesession write: %+v, want %+v", got, board)
+	}
+	_, page = get(t, f.base+"/")
+	if row := railRow(page, "livesession"); !strings.Contains(row, `<span class="rid lbl">one</span>`) {
+		t.Fatalf("root rail livesession row after first write lacks one: %s", row)
+	}
+	postLabel("livesession", `{"label":"two"}`, "two")
+	if got := session("livesession"); got.Label != "two" || got.Rev != live.Rev+2 {
+		t.Fatalf("livesession after second write = %+v, want label two rev %d", got, live.Rev+2)
+	}
+	if got := session("boardsession"); got.Label != board.Label || got.Rev != board.Rev {
+		t.Fatalf("unrelated boardsession changed by second livesession write: %+v, want %+v", got, board)
+	}
+	_, page = get(t, f.base+"/")
+	if row := railRow(page, "livesession"); !strings.Contains(row, `<span class="rid lbl">two</span>`) || strings.Contains(row, `<span class="rid lbl">one</span>`) {
+		t.Fatalf("root rail livesession row after second write lacks two or kept one: %s", row)
+	}
+	postLabel("livesession", `{"label":"   "}`, "")
+	if got := session("livesession"); got.Label != "" || got.Rev != live.Rev+3 {
+		t.Fatalf("livesession after clear = %+v, want clear rev %d", got, live.Rev+3)
+	}
+	if got := session("boardsession"); got.Label != board.Label || got.Rev != board.Rev {
+		t.Fatalf("unrelated boardsession changed by livesession clear: %+v, want %+v", got, board)
+	}
+	_, page = get(t, f.base+"/")
+	if row := railRow(page, "livesession"); !strings.Contains(row, `<span class="rid">livesession</span>`) || strings.Contains(row, `<span class="rid lbl">two</span>`) {
+		t.Fatalf("root rail livesession row after clear does not show the reply-id: %s", row)
+	}
+	if row := railRow(page, "boardsession"); !strings.Contains(row, `<span class="rid lbl">peer</span>`) {
+		t.Fatalf("root rail boardsession row lost its label after livesession clear: %s", row)
+	}
+	if after := f.src.readCounts(); after["livesession"] != readsBefore["livesession"] || after["boardsession"] != readsBefore["boardsession"] || len(after) != len(readsBefore) {
+		t.Fatalf("label publication triggered session reads: before %v after %v", readsBefore, after)
+	}
+}
+
+// TestLabelRouteSerializesInFlightRereadWithPublication pins the label
+// route's lane ordering against a concurrent re-read: publication holds the
+// session lane from persistence through the indexed update and change hook, so
+// an older re-read that already sampled the old label cannot overwrite it.
+func TestLabelRouteSerializesInFlightRereadWithPublication(t *testing.T) {
+	var armed atomic.Bool
+	lookupEntered := make(chan struct{})
+	releaseLookup := make(chan struct{})
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(releaseLookup) }) }
+	var noticesMu sync.Mutex
+	var notices []string
+	var goroutines sync.WaitGroup
+
+	f := startStoredRailFixture(t, func(o *DaemonOptions) {
+		o.OnMetaReady = func(d *Daemon, _ *wsmeta.Store, _ *wsmeta.Snapshot) {
+			if d.index == nil || d.index.opts.LabelLookup == nil {
+				t.Fatal("fixture index lacks the SQLite label lookup")
+			}
+			baseLookup := d.index.opts.LabelLookup
+			d.index.opts.LabelLookup = func(id string) string {
+				if id != "livesession" || !armed.CompareAndSwap(true, false) {
+					return baseLookup(id)
+				}
+				stale := baseLookup(id)
+				close(lookupEntered)
+				<-releaseLookup
+				return stale
+			}
+			baseOnChange := d.index.opts.OnChange
+			d.index.opts.OnChange = func(id string) {
+				noticesMu.Lock()
+				notices = append(notices, id)
+				noticesMu.Unlock()
+				if baseOnChange != nil {
+					baseOnChange(id)
+				}
+			}
+		}
+	})
+	t.Cleanup(func() {
+		release()
+		goroutines.Wait()
+	})
+	wstestutil.WaitSignal(t, "the initial session refresh", f.d.InitialRefreshDone())
+
+	idx := f.d.index
+	live, ok := idx.Session("livesession")
+	if !ok || live.Label != "" {
+		t.Fatalf("initial livesession = %+v, ok=%v, want no label", live, ok)
+	}
+	board, ok := idx.Session("boardsession")
+	if !ok {
+		t.Fatal("boardsession missing from the index")
+	}
+	noticesMu.Lock()
+	notices = nil
+	noticesMu.Unlock()
+
+	// The older re-read samples the old label and waits inside the label
+	// callback, still holding the session lane.
+	armed.Store(true)
+	rereadDone := make(chan struct{})
+	goroutines.Add(1)
+	go func() {
+		defer goroutines.Done()
+		defer close(rereadDone)
+		idx.RefreshSession("livesession")
+	}()
+	wstestutil.WaitSignal(t, "the older re-read to reach the label lookup", lookupEntered)
+
+	// Publish through the label route while the older re-read is in flight.
+	req := httptest.NewRequest(http.MethodPost, f.base+"/s/livesession/label", strings.NewReader(`{"label":"fresh"}`))
+	req.RemoteAddr = "127.0.0.1:50000"
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", f.base)
+	addLocalhostTestCookie(t, f.d, req)
+	rec := httptest.NewRecorder()
+	writerDone := make(chan struct{})
+	goroutines.Add(1)
+	go func() {
+		defer goroutines.Done()
+		defer close(writerDone)
+		f.d.Handler().ServeHTTP(rec, req)
+	}()
+
+	wstestutil.Wait(t, "the label writer to wait on the session lane", func() (bool, string) {
+		idx.lanesMu.Lock()
+		l := idx.lanes["livesession"]
+		refs := 0
+		if l != nil {
+			refs = l.refs
+		}
+		idx.lanesMu.Unlock()
+		if refs >= 2 {
+			return true, ""
+		}
+		select {
+		case <-writerDone:
+			return true, "label writer returned without taking the lane"
+		default:
+			return false, fmt.Sprintf("livesession lane refs = %d, want 2", refs)
+		}
+	})
+	select {
+	case <-writerDone:
+		t.Fatal("label publication returned while the older reread still held the lane")
+	default:
+	}
+	if got := f.d.sessionLabel("livesession"); got != "" {
+		t.Fatalf("label writer stored %q before the older reread released the lane", got)
+	}
+	release()
+	wstestutil.WaitSignal(t, "the older re-read to finish", rereadDone)
+	wstestutil.WaitSignal(t, "the label publication to finish", writerDone)
+	idx.Settle()
+
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"label":"fresh"}` {
+		t.Fatalf("label publication = %d %q, want 200 fresh", rec.Code, rec.Body.String())
+	}
+	if got := f.d.sessionLabel("livesession"); got != "fresh" {
+		t.Fatalf("stored label = %q, want fresh", got)
+	}
+	snap, err := f.d.meta.Load(context.Background())
+	if err != nil {
+		t.Fatalf("load metadata snapshot: %v", err)
+	}
+	if got := snap.Labels["livesession"]; got != "fresh" {
+		t.Fatalf("durable stored label = %q, want fresh", got)
+	}
+	got, ok := idx.Session("livesession")
+	if !ok || got.Label != "fresh" || got.Rev != live.Rev+1 {
+		t.Fatalf("indexed livesession = %+v, ok=%v; want label fresh rev %d", got, ok, live.Rev+1)
+	}
+	published := false
+	for _, s := range idx.Sessions() {
+		switch s.ReplyID {
+		case "livesession":
+			published = s.Label == "fresh" && s.Rev == live.Rev+1
+		case "boardsession":
+			if s.Label != board.Label || s.Rev != board.Rev {
+				t.Fatalf("unrelated boardsession changed: got %+v, want label %q rev %d", s, board.Label, board.Rev)
+			}
+		}
+	}
+	if !published {
+		t.Fatal("published session list lacks livesession label fresh at the expected revision")
+	}
+	boardAfter, ok := idx.Session("boardsession")
+	if !ok || boardAfter.Label != board.Label || boardAfter.Rev != board.Rev {
+		t.Fatalf("unrelated boardsession changed: got %+v, ok=%v, want %+v", boardAfter, ok, board)
+	}
+	noticesMu.Lock()
+	gotNotices := append([]string(nil), notices...)
+	noticesMu.Unlock()
+	if len(gotNotices) != 1 || gotNotices[0] != "livesession" {
+		t.Fatalf("change notifications = %v, want [livesession]", gotNotices)
+	}
 }
 
 // TestLabelRouteSavesShowsAndResets pins the display label: a POST stores
@@ -139,22 +406,23 @@ func TestLabelRouteValidates(t *testing.T) {
 	if code, raw := f.labelPost(t, "livesession", `{"label":"kept"}`); code != http.StatusOK {
 		t.Fatalf("label = %d %s", code, raw)
 	}
-	for _, body := range []string{
-		`{"label":"a\"b"}`,
-		`{"label":"` + strings.Repeat("가", 65) + `"}`,
-		`{"label":"two\nlines"}`,
-		`{"label":"tab\there"}`,
-		`{"label":"nul\u0000"}`,
-		`{"label":"line\u2028sep"}`,
-		`{"label":`,
-		`{"label":7}`,
+	for _, tc := range []struct{ body, want string }{
+		{`{"label":"a\"b"}`, "a session label cannot contain double quotes\n"},
+		{`{"label":"` + strings.Repeat("가", 65) + `"}`, "a label holds at most 64 characters\n"},
+		{`{"label":"` + strings.Repeat("😀", 65) + `"}`, "a label holds at most 64 characters\n"},
+		{`{"label":"two\nlines"}`, "a label is one line of text: no line breaks or control characters\n"},
+		{`{"label":"tab\there"}`, "a label is one line of text: no line breaks or control characters\n"},
+		{`{"label":"nul\u0000"}`, "a label is one line of text: no line breaks or control characters\n"},
+		{`{"label":"line\u2028sep"}`, "a label is one line of text: no line breaks or control characters\n"},
+		{`{"label":`, "malformed request body\n"},
+		{`{"label":7}`, "malformed request body\n"},
 	} {
-		if code, raw := f.labelPost(t, "livesession", body); code != http.StatusBadRequest {
-			t.Errorf("label %s = %d %s, want 400", body, code, raw)
+		if code, raw := f.labelPost(t, "livesession", tc.body); code != http.StatusBadRequest || raw != tc.want {
+			t.Errorf("label %s = %d %q, want 400 %q", tc.body, code, raw, tc.want)
 		}
 	}
-	if code, _, _ := postJSON(t, f.base+"/s/livesession/label", f.base, `{"label":"`+strings.Repeat("x", labelBodyLimit)+`"}`); code != http.StatusRequestEntityTooLarge {
-		t.Errorf("oversized body = %d, want 413", code)
+	if code, raw := f.labelPost(t, "livesession", `{"label":"`+strings.Repeat("x", labelBodyLimit)+`"}`); code != http.StatusRequestEntityTooLarge || raw != "request body too large\n" {
+		t.Errorf("oversized body = %d %q, want 413 request body too large", code, raw)
 	}
 	if got := f.d.sessionLabel("livesession"); got != "kept" {
 		t.Fatalf("a refused label changed the stored one to %q", got)
@@ -169,6 +437,14 @@ func TestLabelRouteValidates(t *testing.T) {
 	if got := f.d.sessionLabel("livesession"); got != full {
 		t.Fatalf("stored label = %q", got)
 	}
+	nonBMP := strings.Repeat("😀", 64)
+	wantNonBMP, _ := json.Marshal(labelRecord{Label: nonBMP})
+	if code, raw := f.labelPost(t, "livesession", `{"label":"`+nonBMP+`"}`); code != http.StatusOK || strings.TrimSpace(raw) != string(wantNonBMP) {
+		t.Fatalf("64 non-BMP code points = %d %s, want %s", code, raw, wantNonBMP)
+	}
+	if got := f.d.sessionLabel("livesession"); got != nonBMP {
+		t.Fatalf("stored non-BMP label = %q", got)
+	}
 
 	// A file no route wrote (hand-edited, or invalid) reads as no label.
 	dir := SessionDir(f.dir, "livesession")
@@ -179,6 +455,64 @@ func TestLabelRouteValidates(t *testing.T) {
 		if got := readSessionLabel(dir); got != "" {
 			t.Errorf("label file %q reads as %q", raw, got)
 		}
+	}
+}
+
+// TestLabelRouteLegacySlashLabels pins the route's T0 transparency: malformed
+// slash strings stored by older callers remain accepted verbatim (outer
+// whitespace still trimmed by cleanLabel), 64 non-BMP code points fit while 65
+// do not, and new-entry quote/control refusals keep the exact error bodies.
+func TestLabelRouteLegacySlashLabels(t *testing.T) {
+	f := startPageFixture(t)
+	accepted := []struct{ name, raw, stored string }{
+		{"leading slash", "/a", "/a"},
+		{"trailing slash", "a/", "a/"},
+		{"double slash", "a//b", "a//b"},
+		{"padded segments", "  a / b  ", "a / b"},
+		{"padded leading segment", " a/ b /c ", "a/ b /c"},
+		{"64 non-BMP code points", strings.Repeat("😀", 64), strings.Repeat("😀", 64)},
+	}
+	lastStored := ""
+	for _, tc := range accepted {
+		t.Run(tc.name, func(t *testing.T) {
+			body, err := json.Marshal(labelRecord{Label: tc.raw})
+			if err != nil {
+				t.Fatal(err)
+			}
+			code, raw := f.labelPost(t, "livesession", string(body))
+			want, _ := json.Marshal(labelRecord{Label: tc.stored})
+			if code != http.StatusOK || strings.TrimSpace(raw) != string(want) {
+				t.Fatalf("label = %d %s, want 200 %s", code, raw, want)
+			}
+			if got := f.d.sessionLabel("livesession"); got != tc.stored {
+				t.Fatalf("stored label = %q, want %q", got, tc.stored)
+			}
+		})
+		lastStored = tc.stored
+	}
+	f.waitLabel(t, "livesession", lastStored)
+	if _, page := get(t, f.base+"/s/livesession"); !strings.Contains(page, `data-label="`+html.EscapeString(lastStored)+`"`) {
+		t.Errorf("legacy slash label is not shown verbatim on the session page")
+	}
+	before := f.d.sessionLabel("livesession")
+	for _, tc := range []struct{ name, raw, want string }{
+		{"65 non-BMP code points", strings.Repeat("😀", 65), "a label holds at most 64 characters\n"},
+		{"quote", `Folder/"quoted`, "a session label cannot contain double quotes\n"},
+		{"padded slash quote", ` a/"b `, "a session label cannot contain double quotes\n"},
+		{"control in slash label", "a/\tb", "a label is one line of text: no line breaks or control characters\n"},
+	} {
+		t.Run("refuse "+tc.name, func(t *testing.T) {
+			body, err := json.Marshal(labelRecord{Label: tc.raw})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if code, raw := f.labelPost(t, "livesession", string(body)); code != http.StatusBadRequest || raw != tc.want {
+				t.Fatalf("label = %d %q, want 400 %q", code, raw, tc.want)
+			}
+		})
+	}
+	if got := f.d.sessionLabel("livesession"); got != before {
+		t.Fatalf("refused labels changed the stored label to %q, want %q", got, before)
 	}
 }
 

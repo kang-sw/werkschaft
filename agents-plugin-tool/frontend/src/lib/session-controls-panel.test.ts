@@ -1,0 +1,488 @@
+import assert from 'node:assert/strict';
+import test, { afterEach } from 'node:test';
+import { createRequire } from 'node:module';
+import { mount, permissionCount } from './session-controls-panel.ts';
+import type { PanelOptions, PanelState } from './session-controls.ts';
+
+const require = createRequire(import.meta.url);
+const fixture = require('../../../internal/wsdashboard/testdata/session-controls-fixture.cjs');
+
+const tr = (key: string, ...args: unknown[]) => args.length ? key + '(' + args.join('|') + ')' : key;
+
+const savedGlobals = new Map<string, PropertyDescriptor | undefined>();
+function setGlobal(name: string, value: unknown) {
+  if (!savedGlobals.has(name)) savedGlobals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+  Object.defineProperty(globalThis, name, { value, writable: true, configurable: true, enumerable: true });
+}
+afterEach(() => {
+  for (const [name, desc] of savedGlobals) {
+    if (desc) Object.defineProperty(globalThis, name, desc);
+    else delete (globalThis as Record<string, unknown>)[name];
+  }
+  savedGlobals.clear();
+});
+
+function baseState(over: Partial<PanelState> = {}): PanelState {
+  return {
+    capable: true,
+    whiteboardOnly: false,
+    revision: 1,
+    whiteboardSidecar: false,
+    sidecarSupported: true,
+    sidecarBusy: false,
+    dashboardSupported: true,
+    dashboardControl: false,
+    computerSupported: true,
+    computerUse: false,
+    readOnly: false,
+    convHistory: false,
+    extChat: [],
+    plugins: [],
+    hiring: false,
+    hiringDisabled: false,
+    hiringReason: '',
+    safeStop: false,
+    pending: [],
+    busy: false,
+    notice: '',
+    ...over,
+  };
+}
+
+interface Harness {
+  dom: any;
+  host: any;
+  panel: ReturnType<typeof mount>;
+  root: any;
+  changes: unknown[][];
+  stops: unknown[][];
+  counters: { closes: number; resizes: number };
+}
+
+function mountPanel(state: PanelState, over: Partial<PanelOptions> = {}, opts: any = {}): Harness {
+  const dom = fixture.createDom(opts);
+  if (opts.hold !== false) fixture.installHoldConfirm(dom);
+  setGlobal('window', dom.window);
+  setGlobal('document', dom.document);
+  setGlobal('localStorage', dom.localStorage);
+  setGlobal('fetch', dom.fetch);
+  setGlobal('Node', fixture.FakeNode);
+  setGlobal('Element', fixture.El);
+  const host = dom.document.createElement('div');
+  dom.body.appendChild(host);
+  const changes: unknown[][] = [];
+  const stops: unknown[][] = [];
+  const counters = { closes: 0, resizes: 0 };
+  const panel = mount(host, {
+    surface: 'composer',
+    tr,
+    change: (key, value) => { changes.push([key, value]); },
+    stop: (key, held) => { stops.push([key, held]); },
+    close: () => { counters.closes++; },
+    resize: () => { counters.resizes++; },
+    ...over,
+  });
+  panel.update(state);
+  const root = host.querySelector('.d-session-controls');
+  return { dom, host, panel, root, changes, stops, counters };
+}
+
+function row(h: Harness, key: string, scope?: any): any {
+  return (scope || h.root).querySelector('[data-control="' + key + '"]');
+}
+
+function pointer(dom: any, el: any, type: string) {
+  el.dispatchEvent(fixture.makeEvent(type, { button: 0, isPrimary: true, pointerId: 1, clientX: 10, clientY: 10 }));
+}
+
+function fireTimer(dom: any, ms: number) {
+  const timer = dom.timers.find((entry: any) => entry.ms === ms);
+  assert.ok(timer, ms + 'ms hold timer must be armed');
+  dom.timers.splice(dom.timers.indexOf(timer), 1);
+  timer.fn();
+}
+
+function key(el: any, keyName: string, extra: any = {}) {
+  el.dispatchEvent(fixture.makeEvent('keydown', Object.assign({
+    key: keyName, ctrlKey: false, metaKey: false, altKey: false, repeat: false,
+  }, extra)));
+}
+
+test('panel mounts Layout B columns, summary chips, counter meter, and controls', () => {
+  const h = mountPanel(baseState());
+  assert.equal(h.root.dataset.surface, 'composer');
+  assert.equal(h.root.getAttribute('role'), 'dialog');
+  assert.equal(h.root.getAttribute('aria-label'), 'js.controls.title');
+  assert.equal(h.root.hidden, false);
+  assert.equal(h.root.querySelectorAll('.d-sc-column').length, 2);
+  assert.equal(h.root.querySelectorAll('.d-sc-column')[0].getAttribute('aria-label'), 'js.controls.modes');
+  assert.equal(h.root.querySelectorAll('.d-sc-column')[1].getAttribute('aria-label'), 'js.controls.permissions');
+  const chips = h.root.querySelector('.d-sc-chips').children;
+  assert.equal(chips.length, 3);
+  assert.equal(chips[0].hidden, false, 'empty chip shown when off');
+  assert.equal(chips[1].hidden, true, 'whiteboard chip hidden when off');
+  assert.equal(chips[2].hidden, true, 'sidecar chip hidden when off');
+  assert.equal(h.root.querySelector('.d-sc-count').textContent, '0 / 5');
+  assert.equal(h.root.querySelectorAll('.d-sc-segment').length, 5);
+  for (const keyName of ['whiteboardOnly', 'whiteboardSidecar', 'dashboardControl', 'convHistory', 'extChat', 'computerUse', 'hiring']) {
+    assert.ok(row(h, keyName), keyName + ' row must render');
+  }
+  assert.equal(row(h, 'whiteboardOnly').getAttribute('aria-checked'), 'false');
+  assert.equal(row(h, 'whiteboardOnly').getAttribute('title'), 'js.wbonly.on.title');
+  assert.equal(row(h, 'whiteboardOnly').querySelector('.d-sc-hint').textContent, 'js.wbonly.on.title');
+  assert.equal(h.root.querySelector('.d-sc-footer').querySelectorAll('.d-sc-reminder').length, 2);
+  assert.equal(h.root.querySelector('.d-sc-notice').getAttribute('role'), 'status');
+});
+
+test('permissionCount and summary meter count each enabled permission once', () => {
+  assert.equal(permissionCount({
+    whiteboardOnly: true, whiteboardSidecar: true, dashboardControl: true,
+    convHistory: true, extChat: ['a', 'b'], computerUse: true, hiring: true,
+  }), 5);
+  const h = mountPanel(baseState({
+    whiteboardOnly: true, whiteboardSidecar: true, dashboardControl: true,
+    convHistory: true, extChat: ['a', 'b'], computerUse: true, hiring: true,
+  }));
+  assert.equal(h.root.querySelector('.d-sc-count').textContent, '5 / 5');
+  assert.equal(h.root.querySelectorAll('.d-sc-segment.is-on').length, 5);
+  const chips = h.root.querySelector('.d-sc-chips').children;
+  assert.equal(chips[0].hidden, true);
+  assert.equal(chips[1].hidden, false);
+  assert.equal(chips[2].hidden, false);
+  assert.equal(row(h, 'whiteboardSidecar').parentNode.hidden, false, 'sidecar sub row is visible');
+  assert.equal(row(h, 'whiteboardOnly').getAttribute('aria-checked'), 'true');
+  assert.equal(row(h, 'whiteboardOnly').getAttribute('title'), 'js.wbonly.off.title');
+  assert.equal(row(h, 'extChat').querySelector('.d-sc-disclosure').textContent, '2');
+  assert.equal(row(h, 'hiring').getAttribute('aria-checked'), 'true');
+});
+
+test('draft surface toggles whiteboard instantly and excludes hiring/restart holds', () => {
+  const h = mountPanel(baseState({ hiring: true }), { surface: 'new' });
+  assert.equal(h.root.dataset.surface, 'new');
+  assert.equal(h.root.getAttribute('role'), 'group');
+  const board = row(h, 'whiteboardOnly');
+  assert.equal(board.disabled, false);
+  assert.equal(board.getAttribute('title'), 'js.lead.wb_only.hint');
+  assert.equal(board.querySelector('.d-sc-hint').textContent, 'js.controls.whiteboard_hint');
+  board.click();
+  assert.deepEqual(h.changes, [['whiteboardOnly', true]]);
+  const hiring = row(h, 'hiring');
+  assert.equal(hiring.disabled, true);
+  assert.equal(hiring.getAttribute('aria-checked'), 'false');
+  assert.equal(hiring.querySelector('.d-sc-hint').textContent, 'js.controls.hiring_new');
+  assert.equal(h.root.querySelector('.d-sc-count').textContent, '0 / 5', 'draft hiring is not counted');
+  assert.equal(h.root.querySelectorAll('.d-sc-restart').length, 0);
+  assert.equal(h.root.querySelectorAll('[data-stop]').length, 0);
+  // Draft has no hold controller at all.
+  board.click();
+  assert.deepEqual(h.changes, [['whiteboardOnly', true], ['whiteboardOnly', true]]);
+});
+
+test('live whiteboardOnly uses 500ms ON and 1500ms OFF holds with silent OFF cancellation', () => {
+  const h = mountPanel(baseState());
+  let board = row(h, 'whiteboardOnly');
+  board.click();
+  assert.deepEqual(h.changes, [], 'plain click never toggles a live whiteboard switch');
+
+  // Early release ON warns and posts nothing.
+  pointer(h.dom, board, 'pointerdown');
+  assert.equal(board.getAttribute('data-hold-state'), 'holding');
+  h.dom.window.dispatchEvent(fixture.makeEvent('pointerup', { pointerId: 1, clientX: 10, clientY: 10 }));
+  assert.equal(board.classList.contains('d-hold-rejected'), true);
+  assert.equal(h.dom.body.querySelector('.d-hold-reject-badge').textContent, 'js.wbonly.on.reject');
+  assert.deepEqual(h.changes, []);
+
+  // New press clears rejection; 500ms readiness then release confirms ON once.
+  pointer(h.dom, board, 'pointerdown');
+  assert.equal(h.dom.body.querySelector('.d-hold-reject-badge'), null);
+  fireTimer(h.dom, 500);
+  assert.equal(board.getAttribute('data-hold-state'), 'ready');
+  h.dom.window.dispatchEvent(fixture.makeEvent('pointerup', { pointerId: 1, clientX: 10, clientY: 10 }));
+  assert.deepEqual(h.changes, [['whiteboardOnly', true]]);
+
+  h.panel.update(baseState({ whiteboardOnly: true, revision: 2 }));
+  board = row(h, 'whiteboardOnly');
+  assert.equal(board.getAttribute('aria-checked'), 'true');
+  assert.equal(board.getAttribute('title'), 'js.wbonly.off.title');
+
+  // OFF early release is silent (no badge) and leaves state untouched.
+  pointer(h.dom, board, 'pointerdown');
+  h.dom.window.dispatchEvent(fixture.makeEvent('pointerup', { pointerId: 1, clientX: 10, clientY: 10 }));
+  assert.equal(h.dom.body.querySelector('.d-hold-reject-badge'), null);
+  assert.equal(board.classList.contains('d-hold-rejected'), false);
+  assert.deepEqual(h.changes, [['whiteboardOnly', true]]);
+
+  // A revision change cancels a ready OFF hold.
+  pointer(h.dom, board, 'pointerdown');
+  fireTimer(h.dom, 1500);
+  assert.equal(board.getAttribute('data-hold-state'), 'ready');
+  h.panel.update(baseState({ whiteboardOnly: true, revision: 3 }));
+  assert.equal(row(h, 'whiteboardOnly').getAttribute('data-hold-state'), null);
+  h.dom.window.dispatchEvent(fixture.makeEvent('pointerup', { pointerId: 1, clientX: 10, clientY: 10 }));
+  assert.deepEqual(h.changes, [['whiteboardOnly', true]]);
+
+  // A full 1500ms OFF hold confirms once.
+  pointer(h.dom, row(h, 'whiteboardOnly'), 'pointerdown');
+  fireTimer(h.dom, 1500);
+  h.dom.window.dispatchEvent(fixture.makeEvent('pointerup', { pointerId: 1, clientX: 10, clientY: 10 }));
+  assert.deepEqual(h.changes, [['whiteboardOnly', true], ['whiteboardOnly', false]]);
+});
+
+test('without WsHoldConfirm live whiteboardOnly fails closed', () => {
+  const h = mountPanel(baseState(), {}, { hold: false });
+  const board = row(h, 'whiteboardOnly');
+  assert.equal(board.disabled, true);
+  board.click();
+  key(board, ' ');
+  key(board, 'Enter');
+  h.dom.window.dispatchEvent(fixture.makeEvent('keyup', { key: ' ' }));
+  assert.deepEqual(h.changes, []);
+});
+
+test('sidecar gating, busy state, and unsupported hint', () => {
+  const h = mountPanel(baseState());
+  let sidecar = row(h, 'whiteboardSidecar');
+  assert.equal(sidecar.disabled, true, 'sidecar requires whiteboard-only ON');
+  assert.equal(sidecar.querySelector('.d-sc-hint').textContent, 'js.controls.sidecar_hint');
+
+  h.panel.update(baseState({ whiteboardOnly: true, whiteboardSidecar: true, revision: 2 }));
+  sidecar = row(h, 'whiteboardSidecar');
+  assert.equal(sidecar.disabled, false);
+  assert.equal(sidecar.getAttribute('aria-checked'), 'true');
+  sidecar.click();
+  assert.deepEqual(h.changes, [['whiteboardSidecar', false]]);
+
+  h.panel.update(baseState({ whiteboardOnly: true, whiteboardSidecar: true, sidecarBusy: true, revision: 3 }));
+  sidecar = row(h, 'whiteboardSidecar');
+  assert.equal(sidecar.disabled, true);
+  assert.equal(sidecar.querySelector('.d-sc-hint').textContent, 'js.controls.sidecar_busy');
+
+  h.panel.update(baseState({ whiteboardOnly: true, whiteboardSidecar: true, sidecarSupported: false, revision: 4 }));
+  sidecar = row(h, 'whiteboardSidecar');
+  assert.equal(sidecar.disabled, true);
+  assert.equal(sidecar.querySelector('.d-sc-hint').textContent, 'js.controls.unsupported');
+  sidecar.click();
+  assert.deepEqual(h.changes, [['whiteboardSidecar', false]]);
+});
+
+test('extChat expands plugins and preserves disappeared grants until revoked', () => {
+  const plugins = [
+    { plugin_id: 'p1', display_name: 'Plugin One', status: 'ready' },
+    { plugin_id: 'p2', display_name: 'Plugin Two', status: 'stopped' },
+  ];
+  const h = mountPanel(baseState({ extChat: ['gone', 'p1'], plugins }));
+  const chat = row(h, 'extChat');
+  assert.equal(chat.getAttribute('aria-expanded'), 'false');
+  assert.equal(chat.querySelector('.d-sc-disclosure').textContent, '2');
+  const list = chat.parentNode.querySelector('.d-sc-sub[role="group"]');
+  assert.equal(list.hidden, true);
+  chat.click();
+  assert.equal(chat.getAttribute('aria-expanded'), 'true');
+  assert.equal(list.hidden, false);
+  const rows = list.querySelectorAll('[data-plugin-id]');
+  assert.equal(rows.length, 3);
+  assert.deepEqual(rows.map((r: any) => r.dataset.pluginId), ['p1', 'p2', 'gone']);
+  const gone = list.querySelector('[data-plugin-id="gone"]');
+  assert.equal(gone.getAttribute('aria-checked'), 'true');
+  assert.equal(gone.querySelector('.d-sc-hint').textContent, 'js.lead.ext_chat.status.unavailable');
+  const p1 = list.querySelector('[data-plugin-id="p1"]');
+  assert.equal(p1.getAttribute('aria-checked'), 'true');
+  assert.equal(p1.querySelector('.d-sc-hint').textContent, '');
+  const p2 = list.querySelector('[data-plugin-id="p2"]');
+  assert.equal(p2.getAttribute('aria-checked'), 'false');
+  assert.equal(p2.querySelector('.d-sc-hint').textContent, 'js.lead.ext_chat.status.stopped');
+  p2.click();
+  assert.deepEqual(h.changes, [['extChat', ['gone', 'p1', 'p2']]]);
+
+  // Plugin p2 disappears from the catalog while still granted: keep its row.
+  h.panel.update(baseState({ extChat: ['gone', 'p1', 'p2'], plugins: [plugins[0]!], revision: 2 }));
+  const kept = list.querySelector('[data-plugin-id="p2"]');
+  assert.ok(kept, 'disappeared grant row stays visible');
+  assert.equal(kept.getAttribute('aria-checked'), 'true');
+  assert.equal(kept.querySelector('.d-sc-hint').textContent, 'js.lead.ext_chat.status.unavailable');
+  kept.click();
+  assert.deepEqual(h.changes, [['extChat', ['gone', 'p1', 'p2']], ['extChat', ['gone', 'p1']]]);
+
+  // Empty selection and empty catalog collapse the list.
+  h.panel.update(baseState({ extChat: [], plugins: [], revision: 3 }));
+  const collapsed = row(h, 'extChat');
+  assert.equal(collapsed.getAttribute('aria-expanded'), 'false');
+  assert.equal(collapsed.querySelector('.d-sc-disclosure').textContent, 'js.dc.off');
+  const collapsedList = collapsed.parentNode.querySelector('.d-sc-sub[role="group"]');
+  assert.equal(collapsedList.hidden, true);
+  assert.equal(collapsedList.children.length, 0);
+  assert.equal(collapsed.disabled, true);
+  assert.equal(collapsed.querySelector('.d-sc-hint').textContent, 'js.lead.ext_chat.empty');
+});
+
+test('restart bands render all four pending keys with held and safe stop buttons', () => {
+  const pending = ['dashboardControl', 'convHistory', 'extChat', 'computerUse'] as const;
+  const h = mountPanel(baseState({ pending: [...pending] }));
+  const bands = h.root.querySelectorAll('.d-sc-restart');
+  assert.equal(bands.length, 4);
+  assert.deepEqual(bands.map((b: any) => b.querySelector('.d-sc-badge').getAttribute('data-restart')), [...pending]);
+  assert.equal(bands.every((b: any) => b.hidden === false), true);
+  const stops = h.root.querySelectorAll('[data-stop]');
+  assert.deepEqual(stops.map((s: any) => s.getAttribute('data-stop')), [...pending]);
+  for (const stop of stops) {
+    assert.equal(stop.getAttribute('data-safe'), '0');
+    assert.equal(stop.title, 'js.dc.stop_now · js.hold.hint');
+    assert.equal(stop.disabled, false);
+  }
+
+  // Unsafe stop needs the hold gesture; a plain click does nothing.
+  const stop = stops[0];
+  stop.click();
+  assert.deepEqual(h.stops, []);
+  pointer(h.dom, stop, 'pointerdown');
+  fireTimer(h.dom, 1500);
+  h.dom.window.dispatchEvent(fixture.makeEvent('pointerup', { pointerId: 1, clientX: 10, clientY: 10 }));
+  assert.deepEqual(h.stops, [['dashboardControl', true]]);
+
+  // Safe stop activates on click and drops the hold hint.
+  h.panel.update(baseState({ pending: [...pending], safeStop: true, revision: 2 }));
+  const safeStops = h.root.querySelectorAll('[data-stop]');
+  for (const item of safeStops) {
+    assert.equal(item.getAttribute('data-safe'), '1');
+    assert.equal(item.title, 'js.dc.stop_now');
+  }
+  safeStops[1].click();
+  assert.deepEqual(h.stops, [['dashboardControl', true], ['convHistory', false]]);
+
+  // No stop callback disables every stop button.
+  h.panel.update(baseState({ pending: [...pending], safeStop: true, revision: 3 }));
+  const noStop = mountPanel(baseState({ pending: [...pending], safeStop: true }), { stop: undefined });
+  assert.equal(noStop.root.querySelectorAll('[data-stop]')[0].disabled, true);
+});
+
+test('without WsHoldConfirm unsafe stops disable and safe stops still click', () => {
+  const pending = ['dashboardControl'] as const;
+  const h = mountPanel(baseState({ pending: [...pending] }), {}, { hold: false });
+  const stop = h.root.querySelector('[data-stop]');
+  assert.equal(stop.disabled, true);
+  stop.click();
+  assert.deepEqual(h.stops, []);
+
+  h.panel.update(baseState({ pending: [...pending], safeStop: true, revision: 2 }));
+  const safe = h.root.querySelector('[data-stop]');
+  assert.equal(safe.disabled, false);
+  safe.click();
+  assert.deepEqual(h.stops, [['dashboardControl', false]]);
+});
+
+test('hiring toggle respects disabled reason, draft state, and capability', () => {
+  const h = mountPanel(baseState({ hiring: false, hiringDisabled: false }));
+  let hiring = row(h, 'hiring');
+  assert.equal(hiring.disabled, false);
+  hiring.click();
+  assert.deepEqual(h.changes, [['hiring', true]]);
+
+  h.panel.update(baseState({ hiring: false, hiringDisabled: true, hiringReason: 'js.hire.root.lock.nested', revision: 2 }));
+  hiring = row(h, 'hiring');
+  assert.equal(hiring.disabled, true);
+  assert.equal(hiring.querySelector('.d-sc-hint').textContent, 'js.hire.root.lock.nested');
+  assert.equal(hiring.getAttribute('title'), 'js.hire.root.lock.nested');
+  hiring.click();
+  assert.deepEqual(h.changes, [['hiring', true]]);
+
+  // Unsupported capabilities and read-only computer use show disabled hints.
+  h.panel.update(baseState({
+    capable: false, whiteboardOnly: true,
+    dashboardSupported: false, computerSupported: false, readOnly: true,
+    revision: 3,
+  }));
+  assert.equal(row(h, 'whiteboardOnly').hidden, true);
+  assert.equal(h.root.querySelector('.d-sc-unavailable').hidden, false);
+  assert.equal(row(h, 'dashboardControl').disabled, true);
+  assert.equal(row(h, 'dashboardControl').querySelector('.d-sc-hint').textContent, 'js.controls.unsupported');
+  assert.equal(row(h, 'computerUse').disabled, true);
+  assert.equal(row(h, 'computerUse').querySelector('.d-sc-hint').textContent, 'js.controls.unsupported');
+  assert.equal(row(h, 'whiteboardSidecar').disabled, true);
+
+  h.panel.update(baseState({ computerSupported: true, readOnly: true, revision: 4 }));
+  assert.equal(row(h, 'computerUse').querySelector('.d-sc-hint').textContent, 'js.computer_use.read_only');
+});
+
+test('busy state disables all controls and shows notice text', () => {
+  const h = mountPanel(baseState({ busy: true, notice: 'js.lead.controls.host', revision: 1 }));
+  for (const keyName of ['whiteboardOnly', 'whiteboardSidecar', 'dashboardControl', 'convHistory', 'extChat', 'computerUse', 'hiring']) {
+    assert.equal(row(h, keyName).disabled, true, keyName + ' disabled while busy');
+  }
+  assert.equal(h.root.querySelector('.d-sc-notice').textContent, 'js.lead.controls.host');
+});
+
+test('boardBusy gates only live whiteboardOnly while privileged controls stay busy', () => {
+  const h = mountPanel(baseState({ busy: true, boardBusy: false, notice: 'js.lead.controls.host', revision: 1 }));
+  const board = row(h, 'whiteboardOnly');
+  assert.equal(board.disabled, false, 'live whiteboardOnly bypasses only the privileged busy gate');
+  for (const keyName of ['whiteboardSidecar', 'dashboardControl', 'convHistory', 'extChat', 'computerUse', 'hiring']) {
+    assert.equal(row(h, keyName).disabled, true, keyName + ' stays disabled while busy');
+  }
+  pointer(h.dom, board, 'pointerdown');
+  fireTimer(h.dom, 500);
+  h.dom.window.dispatchEvent(fixture.makeEvent('pointerup', { pointerId: 1, clientX: 10, clientY: 10 }));
+  assert.deepEqual(h.changes, [['whiteboardOnly', true]]);
+
+  h.panel.update(baseState({ busy: true, boardBusy: false, whiteboardOnly: true, revision: 2 }));
+  pointer(h.dom, row(h, 'whiteboardOnly'), 'pointerdown');
+  fireTimer(h.dom, 1500);
+  h.dom.window.dispatchEvent(fixture.makeEvent('pointerup', { pointerId: 1, clientX: 10, clientY: 10 }));
+  assert.deepEqual(h.changes, [['whiteboardOnly', true], ['whiteboardOnly', false]]);
+
+  h.panel.update(baseState({ busy: false, boardBusy: true, revision: 3 }));
+  assert.equal(row(h, 'whiteboardOnly').disabled, true, 'live boardBusy still disables whiteboardOnly');
+
+  // Drafts ignore boardBusy and keep the shared busy gate.
+  const draft = mountPanel(baseState({ busy: false, boardBusy: true }), { surface: 'new' });
+  assert.equal(row(draft, 'whiteboardOnly').disabled, false);
+  draft.panel.update(baseState({ busy: true, boardBusy: false, revision: 2 }));
+  assert.equal(row(draft, 'whiteboardOnly').disabled, true, 'draft keeps the shared busy gate');
+});
+
+test('close, Escape, focus, resize, and destroy remove listeners and DOM', () => {
+  const h = mountPanel(baseState());
+  assert.equal(h.counters.resizes, 1, 'initial update resizes once');
+  h.panel.update(baseState());
+  assert.equal(h.counters.resizes, 1, 'unchanged update does not resize again');
+  h.panel.update(baseState({ notice: 'changed', revision: 2 }));
+  assert.equal(h.counters.resizes, 2);
+
+  h.panel.focus();
+  assert.equal(h.dom.document.activeElement, row(h, 'whiteboardOnly'));
+
+  h.root.querySelector('.d-sc-close').click();
+  assert.equal(h.counters.closes, 1);
+
+  const esc = fixture.makeEvent('keydown', { key: 'Escape' });
+  h.root.dispatchEvent(esc);
+  assert.equal(esc.defaultPrevented, true);
+  assert.equal(h.counters.closes, 2);
+
+  const prevented = fixture.makeEvent('keydown', { key: 'Escape' });
+  prevented.preventDefault();
+  h.root.dispatchEvent(prevented);
+  assert.equal(h.counters.closes, 2, 'already handled Escape is ignored');
+
+  // All rows disabled: focus falls back to the close button.
+  h.panel.update(baseState({ busy: true, revision: 3 }));
+  h.panel.focus();
+  assert.equal(h.dom.document.activeElement, h.root.querySelector('.d-sc-close'));
+
+  // An armed hold is cancelled when the panel is destroyed.
+  h.panel.update(baseState({ revision: 4 }));
+  const board = row(h, 'whiteboardOnly');
+  pointer(h.dom, board, 'pointerdown');
+  assert.ok(h.dom.timers.some((t: any) => t.ms === 500));
+  const noticeBefore = h.root.querySelector('.d-sc-notice').textContent;
+  h.panel.destroy();
+  assert.equal(h.root.parentNode, null);
+  assert.equal(h.dom.timers.some((t: any) => t.ms === 500), false);
+  const changesBefore = h.changes.length;
+  board.click();
+  h.root.dispatchEvent(fixture.makeEvent('keydown', { key: 'Escape' }));
+  assert.equal(h.changes.length, changesBefore);
+  assert.equal(h.counters.closes, 2);
+  // Updates after destroy are inert.
+  h.panel.update(baseState({ notice: 'late', revision: 5 }));
+  assert.equal(h.root.querySelector('.d-sc-notice').textContent, noticeBefore);
+});

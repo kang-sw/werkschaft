@@ -12,9 +12,13 @@ function makeEnv(opts = {}) {
     if (!el || el.nodeType !== 1) return false;
     let s = sel.trim();
     if (!s) return false;
-    if (s.endsWith(':disabled')) {
+    if (s.includes(':disabled')) {
       if (!el.disabled) return false;
-      s = s.slice(0, -':disabled'.length);
+      s = s.replace(':disabled', '');
+    }
+    if (s.includes(':enabled')) {
+      if (el.disabled) return false;
+      s = s.replace(':enabled', '');
     }
     if (!s) return true;
     const tagM = s.match(/^[a-zA-Z][a-zA-Z0-9-]*/);
@@ -186,6 +190,19 @@ function makeEnv(opts = {}) {
       return c;
     }
     remove() { if (this.parentNode) this.parentNode.removeChild(this); }
+    after(...items) {
+      if (!this.parentNode) return;
+      const parent = this.parentNode, ref = this.nextSibling;
+      for (const item of items) parent.insertBefore(item, ref);
+    }
+    replaceChildren(...items) {
+      for (const c of this.children.slice()) this.removeChild(c);
+      for (const item of items) this.appendChild(item);
+    }
+    get nextElementSibling() { let n = this.nextSibling; while (n && n.nodeType !== 1) n = n.nextSibling; return n; }
+    get previousElementSibling() { let n = this.previousSibling; while (n && n.nodeType !== 1) n = n.previousSibling; return n; }
+    get firstElementChild() { return this.children.find((c) => c.nodeType === 1) || null; }
+    click() { return this.dispatchEvent({ type: 'click' }); }
     contains(n) { for (; n; n = n.parentNode) if (n === this) return true; return false; }
     matches(sel) { return matches(this, sel); }
     closest(sel) { for (let n = this; n && n.nodeType === 1; n = n.parentNode) if (matches(n, sel)) return n; return null; }
@@ -298,26 +315,47 @@ function makeEnv(opts = {}) {
     stopImmediatePropagation() { this._stopped = true; this._stopImmediate = true; }
   }
 
-  const dialogs = [], sessionWrites = [], docEvents = [];
+  const dialogs = [], sessionWrites = [], docEvents = [], fetchCalls = [];
   const win = {
     document: doc,
     Node, Element, HTMLInputElement,
     Event: FakeEvent,
     CustomEvent: FakeEvent,
     AbortController: globalThis.AbortController,
+    AbortSignal: globalThis.AbortSignal,
     performance: { now: () => Date.now() },
     innerWidth: opts.innerWidth || 1024,
     innerHeight: opts.innerHeight || 768,
     getComputedStyle: () => ({ getPropertyValue: () => '', visibility: 'visible', display: 'block' }),
+    location: { origin: 'http://127.0.0.1' },
+    parent: null,
+    localStorage: opts.localStorage || { getItem: () => null, setItem() {} },
   };
-  doc.defaultView = win;
+  makeEventTarget(win);
   win.window = win;
+  win.parent = win;
+  const makeFetchResponse = (status, data) => {
+    const text = typeof data === 'string' ? data : JSON.stringify(data === undefined ? {} : data);
+    return { ok: status >= 200 && status < 300, status, async text() { return text; }, async json() { return text ? JSON.parse(text) : null; } };
+  };
+  const fetchImpl = opts.fetch || ((url, init = {}) => {
+    fetchCalls.push({ url: String(url), init });
+    if (String(url) === '/api/ext/chat/plugins') return makeFetchResponse(200, { plugins: opts.plugins || [] });
+    if (String(url) === '/support/choices') return makeFetchResponse(200, { harnesses: (opts.supChoices && opts.supChoices.harnesses) || [] });
+    return makeFetchResponse(404, {});
+  });
+  win.fetch = fetchImpl;
   const c = {
     window: win,
     document: doc,
+    Node, Element, HTMLInputElement,
     Event: FakeEvent,
     CustomEvent: FakeEvent,
     AbortController: globalThis.AbortController,
+    AbortSignal: globalThis.AbortSignal,
+    structuredClone: globalThis.structuredClone,
+    fetch: fetchImpl,
+    setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout,
     mode: 'index', root: { hasAttribute: () => false }, supChoices: opts.supChoices ?? null,
     localStorage: opts.localStorage || { getItem: () => null, setItem() {} },
     sessionStorage: { setItem(k, v) { sessionWrites.push([k, v]); } },
@@ -337,7 +375,7 @@ function makeEnv(opts = {}) {
   };
   let rpSeq = 0;
   // Keep production code's globals aligned with window.
-  for (const k of ['document', 'Event', 'CustomEvent', 'AbortController', 'requestAnimationFrame', 'cancelAnimationFrame']) {
+  for (const k of ['document', 'Event', 'CustomEvent', 'AbortController', 'AbortSignal', 'requestAnimationFrame', 'cancelAnimationFrame']) {
     if (!(k in c)) c[k] = win[k];
   }
   // dialogs collects modal roots appended to body (excluding model popups).
@@ -351,6 +389,20 @@ function makeEnv(opts = {}) {
   doc.dispatchEvent = function (ev) { docEvents.push(ev); return rawDocDispatch.call(this, ev); };
   vm.createContext(c);
   if (!opts.withoutModelPicker) installModelPicker(c, { classes: { Node, Element, HTMLInputElement } });
+  else {
+    const layoutSrc = require('./testdata/model-picker-fixture.cjs').assetSource('wb/layout-phase.js');
+    vm.runInContext(layoutSrc, c, { filename: 'layout-phase.js' });
+  }
+  if (!win.wsLayoutScheduler) {
+    const read = (fn) => { fn(); return { cancel() {} }; };
+    win.wsLayoutScheduler = { version: 1, readPhase: read, writePhase: read, cancelOwner() {}, phase: () => '', pending: () => ({ reads: 0, writes: 0, postReads: 0, trailingWrites: 0 }), flush() {} };
+  }
+  if (!win.wsReadPhase) win.wsReadPhase = win.wsLayoutScheduler.readPhase;
+  if (!win.wsWritePhase) win.wsWritePhase = win.wsLayoutScheduler.writePhase;
+  c.wsReadPhase = win.wsReadPhase;
+  c.wsWritePhase = win.wsWritePhase;
+  c.wsLayoutScheduler = win.wsLayoutScheduler;
+  vm.runInContext(fs.readFileSync(__dirname + '/assets/generated/session-controls-classic.mjs', 'utf8'), c, { filename: 'session-controls-classic.mjs' });
   const source = fs.readFileSync(__dirname + '/assets/dashboard-lead-permissions.js', 'utf8');
   const modal = fs.readFileSync(__dirname + '/assets/dashboard-new-session.js', 'utf8');
   vm.runInContext(fs.readFileSync(__dirname + '/assets/dashboard-tier-picker.js', 'utf8') + source + modal, c);
@@ -437,7 +489,9 @@ function makeEnv(opts = {}) {
     return b;
   }
   return {
-    c, p, btn, dialogs, sessionWrites, docEvents, all, find, texts, doc, win,
+    c, p, btn, dialogs, sessionWrites, docEvents, fetchCalls, all, find, texts, doc, win,
+    controlsHost: find(p.el, e => (e.cls || '').split(/\s+/).includes('ns-controls')),
+    panelRow(key) { const host = find(p.el, e => (e.cls || '').split(/\s+/).includes('ns-controls')); return host ? host.querySelector('[data-control="' + key + '"]') : null; },
     tierInput, tierBox, tierList, pickTier,
     modelInput, modelToggle, modelBox, modelTag, typeModel, pickModel, modelOptions, openModel,
     effortKnob, effortReset, effortDots, pickEffort,

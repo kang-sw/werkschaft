@@ -138,7 +138,7 @@ func TestHideComposerFlagT0(t *testing.T) {
 	}
 	for _, forbidID := range []string{
 		"composer", "ctext", "csend", "cchips", "cimgs",
-		"cfile", "cattach", "composer-harness", "ibadge", "cvox", "wbonly", "heldacts",
+		"cfile", "cattach", "composer-harness", "ibadge", "cvox", "wbonly", "session-controls-trigger", "heldacts",
 	} {
 		if findByID(hiddenDoc, forbidID) != nil {
 			t.Errorf("hide_composer=1 page must omit #%s", forbidID)

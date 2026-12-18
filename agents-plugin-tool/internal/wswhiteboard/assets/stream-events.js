@@ -27,7 +27,8 @@
     cancel();
     var topic = recap.closest('.topic'), entry = recap.getAttribute('data-entry'), history = window.wbHistory;
     if (!topic || !history || !history.loadTarget) return null;
-    if (window.wbPill && window.wbPill.apply && !window.wbPill.apply(function () { jump(recap); })) return null;
+    var gate = window.wbPill && window.wbPill.beforeNavigate;
+    if (gate && !gate(function () { jump(recap); }, { cancel: cancel })) return null;
     if (topic.isConnected === false) topic = topic.id ? document.getElementById(topic.id) : null;
     if (!topic) return null;
     // A dashboard card fold hides the whole topic; reveal it before geometry.

@@ -67,10 +67,23 @@ func (s *planUsageStore) resetOpenRouterLocked() {
 // /api/v1/credits probe when an OpenRouter key is configured. It never blocks
 // /rail/usage reads and is debounced to at most once per 10 minutes by default.
 func (s *planUsageStore) refreshOpenRouter() {
+	if _, ok := s.openRouterFingerprintStore(); ok {
+		if meta, ok := s.credentials.(openRouterMetaStore); ok {
+			if s.refreshOpenRouterKeyed(meta) {
+				return
+			}
+		}
+	}
 	store := s.openRouterStore()
 	if store == nil {
 		return
 	}
+	s.refreshOpenRouterLegacy(store)
+}
+
+// refreshOpenRouterLegacy preserves the original singleton-table probe path for
+// credential stores without the fingerprint interface.
+func (s *planUsageStore) refreshOpenRouterLegacy(store openRouterUsageStore) {
 	configured, _, rejected, gen := store.OpenRouterUsageMeta()
 
 	s.mu.Lock()
@@ -225,6 +238,7 @@ func (s *planUsageStore) openRouterEntryWithMetaLocked(configured bool, masked s
 	if gen != s.openRouterGen {
 		s.resetOpenRouterLocked()
 		s.openRouterGen = gen
+		s.resetOpenRouterKeyedSharedForEntryLocked(gen)
 	}
 	models, totalIn, totalOut, totalCost, latestModelAt := s.werkModelRowsLocked(string(wscred.ProviderOpenRouter), false, "", false)
 	if !configured && len(models) == 0 {

@@ -1,16 +1,93 @@
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
-const { source, leadsHead, modalMaker, region, sessMaker, gone, connected, supHarness, tierPicker, rail, Node, shown, byCls, plain, selectOf, LEVELS, MODES, choices } = require('./permission-controls-fixture.cjs');
+const { source, leadsHead, modalMaker, region, sessMaker, gone, connected, supHarness, tierPicker, rail, Node, shown, byCls, plain, selectOf, LEVELS, MODES, choices, installBridge } = require('./permission-controls-fixture.cjs');
 const { installModelPicker } = require('./model-picker-fixture.cjs');
 class FakeInputElement { static [Symbol.hasInstance](obj) { return !!obj && obj.tagName === 'INPUT'; } }
 
 // world builds one page context: fetches and posts queue until answered.
 function world() {
-  const fetches = [], posts = [], events = [];
+  const fetches = [], posts = [], events = [], fetchLog = [];
   const body = new Node('body');
-  const doc = { body, activeElement: null, hidden: false, documentElement: new Node('html') };
+  const doc = { body, activeElement: null, hidden: false, documentElement: new Node('html'), _listeners: {} };
   body.ownerDocument = doc;
   doc.documentElement.ownerDocument = doc;
+  doc.createElement = tag => { const n = new Node(tag); n.ownerDocument = doc; return n; };
+  doc.addEventListener = (type, fn, opts) => {
+    const signal = opts && typeof opts === 'object' ? opts.signal : null;
+    if (signal && signal.aborted) return;
+    (doc._listeners[type] = doc._listeners[type] || []).push(fn);
+    if (signal) signal.addEventListener('abort', () => doc.removeEventListener(type, fn));
+  };
+  doc.removeEventListener = (type, fn) => {
+    doc._listeners[type] = (doc._listeners[type] || []).filter(x => x !== fn);
+  };
+  doc.dispatchEvent = ev => {
+    for (const fn of (doc._listeners[ev.type] || []).slice()) fn(Object.assign({ target: doc, preventDefault() {}, stopPropagation() {} }, ev));
+    return true;
+  };
+  const win = {
+    document: doc, parent: null, innerWidth: 1024, innerHeight: 768,
+    _listeners: {},
+    addEventListener(type, fn, opts) {
+      const signal = opts && typeof opts === 'object' ? opts.signal : null;
+      if (signal && signal.aborted) return;
+      (win._listeners[type] = win._listeners[type] || []).push(fn);
+      if (signal) signal.addEventListener('abort', () => win.removeEventListener(type, fn));
+    },
+    removeEventListener(type, fn) { win._listeners[type] = (win._listeners[type] || []).filter(x => x !== fn); },
+    dispatchEvent(ev) { for (const fn of (win._listeners[ev.type] || []).slice()) fn(Object.assign({ target: win, preventDefault() {}, stopPropagation() {} }, ev)); return true; },
+    getComputedStyle: () => ({ display: 'block', visibility: 'visible' }),
+    performance: { now: () => 1 },
+    location: { origin: 'http://127.0.0.1' },
+  };
+  win.window = win; win.parent = win; doc.defaultView = win;
+  const read = (fn) => { fn(); return { queued: false, cancel() {} }; };
+  win.wsLayoutScheduler = { version: 1, readPhase: read, writePhase: read, cancelOwner() {}, phase: () => '', pending: () => ({ reads: 0, writes: 0, postReads: 0, trailingWrites: 0 }), flush() {} };
+  win.wsReadPhase = read; win.wsWritePhase = read;
+  const makeResponse = (status, data) => {
+    const text = typeof data === 'string' ? data : JSON.stringify(data === undefined ? {} : data);
+    return { ok: status >= 200 && status < 300, status, async text() { return text; }, async json() { return text ? JSON.parse(text) : null; } };
+  };
+  const w = { agent: null, fetchLog };
+  const defaultFetch = (url, init = {}) => {
+    const u = String(url), method = String(init.method || 'GET').toUpperCase();
+    let body;
+    if (typeof init.body === 'string' && init.body) { try { body = JSON.parse(init.body); } catch { body = init.body; } }
+    const call = { url: u, init, method, body };
+    fetchLog.push(call);
+    if (u === '/api/ext/chat/plugins') return Promise.resolve(makeResponse(200, { plugins: [] }));
+    if (u === '/support/choices') return Promise.resolve(makeResponse(200, { harnesses: [] }));
+    if (method === 'GET' && u === '/s/s1/hiring') return Promise.resolve(makeResponse(200, { enabled: false }));
+    if (method === 'POST' && u === '/s/s1/hiring') { if (w.agent) w.agent.hire = body; return Promise.resolve(makeResponse(200, { enabled: !!(body && body.enabled) })); }
+    if (method === 'POST' && u === '/agents/s1/settings') {
+      if (!w.agent) w.agent = { id: 's1' };
+      for (const key of ['dashboard_control_access', 'conv_history_access', 'ext_chat_access', 'computer_use_access', 'whiteboard_sidecar']) {
+        if (body && key in body) w.agent[key] = body[key];
+      }
+      return Promise.resolve(makeResponse(200, { ...w.agent }));
+    }
+    if (method === 'POST' && u === '/agents/s1/settings/dashboard-control') {
+      if (!w.agent) w.agent = { id: 's1' };
+      if (body && 'dashboard_control_access' in body) w.agent.dashboard_control_access = body.dashboard_control_access;
+      return Promise.resolve(makeResponse(200, { ...w.agent }));
+    }
+    if (method === 'POST' && u === '/agents/s1/stop') {
+      if (!w.agent) w.agent = { id: 's1' };
+      w.agent.process = false;
+      for (const key of ['dashboard_control_access', 'conv_history_access', 'ext_chat_access', 'computer_use_access']) {
+        if (key in w.agent) w.agent[key + '_effective'] = w.agent[key];
+      }
+      return Promise.resolve(makeResponse(200, { ...w.agent }));
+    }
+    if (method === 'POST' && u === '/s/s1/whiteboard-only') {
+      if (!w.agent) w.agent = { id: 's1' };
+      w.agent.whiteboard_only = !!(body && body.whiteboard_only);
+      w.agent.whiteboard_only_rev = (w.agent.whiteboard_only_rev || 0) + 1;
+      return Promise.resolve(makeResponse(200, { whiteboard_only: w.agent.whiteboard_only, whiteboard_only_rev: w.agent.whiteboard_only_rev }));
+    }
+    return Promise.resolve(makeResponse(404, {}));
+  };
+  win.fetch = defaultFetch;
   const ctx = {
     doc, document: doc,
     mk: (tag, cls, text) => { const n = new Node(tag, cls, text); n.ownerDocument = doc; return n; },
@@ -25,7 +102,13 @@ function world() {
     tkFetch: (route, opt, done) => fetches.push({ route, done }),
     railPost: (route, b, done, timeout) => posts.push({ route, body: plain(b), done, timeout }),
     localStorage: { getItem: () => null, setItem() {} },
-    window: {}, Date: { now: () => 1 },
+    window: win, Date: { now: () => 1 },
+    Node, Element: Node, AbortController: globalThis.AbortController, AbortSignal: globalThis.AbortSignal,
+    structuredClone: globalThis.structuredClone,
+    fetch: defaultFetch,
+    wsReadPhase: read, wsWritePhase: read, wsLayoutScheduler: win.wsLayoutScheduler,
+    pageHidden: () => doc.hidden,
+    setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout,
     railOpen() {}, railPopPlace() {}, notifAsk() {}, saveDraft() {}, go: href => events.push(['go', href]),
     toast: t => events.push(['toast', t]), railPopClose() { events.push('close'); },
     archErr: (a, st, s) => s, leadDraw() {}, leadFetch() {}, hostedPage: false, handedPage: false,
@@ -38,12 +121,13 @@ function world() {
   installModelPicker(ctx, { classes: { Node: Node, Element: Node, HTMLInputElement: FakeInputElement } });
   vm.runInContext(rail, ctx);
   ctx.WsRail = ctx.window.WsRail;
+  installBridge(ctx);
   vm.runInContext(supHarness + tierPicker + region[0] + sessMaker[0] + gone[0] + connected[0], ctx);
-  return { ctx, fetches, posts, events, body,
+  return { ctx, fetches, posts, events, body, fetchLog, makeResponse, doc, win, w,
+    fetchPosts(url) { return fetchLog.filter(c => c.method === 'POST' && c.url === url); },
     choices(c) { const f = fetches.shift(); assert.equal(f.route, '/support/choices'); f.done(200, plain(c)); },
     fail() { const f = fetches.shift(); assert.equal(f.route, '/support/choices'); f.done(0, {}); } };
 }
-
 function creation(w, c = choices()) {
   const p = w.ctx.rpLeadMake();
   p.open('/repo', 'repo', new Node('button'));
@@ -308,8 +392,10 @@ for (const [level, native] of [['read-only', 'plan'], ['workdir-write', 'acceptE
   assert.equal(v.ctx.permLevels('claude'), null, 'pre-drop preflight response must not satisfy current epoch');
   assert.equal(v.posts.length, 0, 'mid-preflight stream drop blocks sending /agents/leads/permission');
   assert.equal(g.p.busy, false);
-  assert.equal(shown(g.seg), false);
-  assert.equal(g.off.textContent, 'js.perm.off.again(js.perm.level.readonly)');
+  assert.equal(shown(g.seg), true, 'selected level remains visible for fresh confirmation');
+  assert.deepEqual(g.checked(), ['read-only']);
+  assert.equal(byCls(g.p.el, 'err').textContent, 'js.controls.changed');
+  assert.equal(g.p.dropped, '');
 }
 
 // 6. A daemon without the selection route (old router: 404/405) created
@@ -339,6 +425,7 @@ for (const status of [404, 405]) {
 // after a fresh read; full warns and its cancel sends nothing; the native
 // mode under Advanced still posts the legacy settings route.
 function menu(w, st, c = choices()) {
+  w.w.agent = { ...st };
   const p = w.ctx.rpSessMake(true);
   w.ctx.rp.P = { sess: p };
   p.open('s1');
@@ -458,36 +545,39 @@ const rowsOf = m => m.state.children.map(n => n.textContent);
   assert.equal(b.posts.length, 0, 'non-lead harness cannot authorize /settings/permission');
   assert.equal(byCls(s.p.el, 'err').textContent, 'js.perm.unsent');
 }
-{
-  // 8. Existing-session conv_history_access toggle: lead-only, posts plain
-  // /agents/<id>/settings without stopping the process, shows the restart
-  // banner + Stop now button only while running and effective != persisted.
+(async function () {
+  // 8. Existing-session conv_history_access toggle lives in the shared rail
+  // panel: lead-only, posts plain /agents/<id>/settings without stopping the
+  // process, shows the restart band + Stop now button only while running and
+  // effective != persisted.
+  const flush = async () => { await new Promise(resolve => setImmediate(resolve)); };
   const w = world();
-  const m = menu(w, { ...base, process: true, conv_history_access: false, conv_history_access_effective: false });
-  const convSec = byCls(m.p.el, 'spconv');
-  const convSw = m.p.el.find(n => n.getAttribute('data-conv-history-toggle') === '1');
-  const banner = m.p.el.find(n => n.getAttribute('data-conv-restart-banner') === '1');
-  const stopNow = m.p.el.find(n => n.getAttribute('data-conv-stop-now') === '1');
-  assert.equal(shown(convSec), true, 'lead session shows conv_history_access control');
+  const m = menu(w, { ...base, process: true, safe_stop: true, conv_history_access: false, conv_history_access_effective: false });
+  await flush();
+  const rowOf = key => m.p.el.querySelector('[data-control="' + key + '"]');
+  const bandOf = key => rowOf(key).nextElementSibling;
+  const stopOf = key => bandOf(key).querySelector('[data-stop="' + key + '"]');
+  const convSw = rowOf('convHistory');
+  assert.ok(convSw, 'lead session shows conv_history_access control');
   assert.equal(convSw.getAttribute('aria-checked'), 'false');
-  assert.equal(shown(banner), false, 'matching effective/persisted hides restart banner');
-  // Toggle ON -> posts /agents/s1/settings only (no stop, no /settings/permission).
+  assert.equal(bandOf('convHistory').hidden, true, 'matching effective/persisted hides restart band');
   convSw.click();
-  assert.equal(w.posts.length, 1);
-  assert.equal(w.posts[0].route, '/agents/s1/settings');
-  assert.deepEqual(w.posts[0].body, { conv_history_access: true });
-  w.posts[0].done(200, { ...base, process: true, safe_stop: true, conv_history_access: true, conv_history_access_effective: false }, '');
-  assert.equal(convSw.getAttribute('aria-checked'), 'true');
-  assert.equal(shown(banner), true, 'running mismatch reveals restart-needed banner');
+  await flush();
+  const settingsCalls = w.fetchPosts('/agents/s1/settings');
+  assert.equal(settingsCalls.length, 1);
+  assert.deepEqual(settingsCalls[0].body, { conv_history_access: true });
+  assert.equal(rowOf('convHistory').getAttribute('aria-checked'), 'true');
+  assert.equal(bandOf('convHistory').hidden, false, 'running mismatch reveals restart-needed band');
+  assert.equal(bandOf('convHistory').querySelector('.d-sc-badge').getAttribute('data-restart'), 'convHistory');
+  const stopNow = stopOf('convHistory');
   assert.equal(stopNow.disabled, false);
   assert.equal(stopNow.getAttribute('data-safe'), '1');
-  // Stop now button on safe_stop:true posts { safe_only: true } to /agents/s1/stop.
   stopNow.click();
-  assert.equal(w.posts.length, 2);
-  assert.equal(w.posts[1].route, '/agents/s1/stop');
-  assert.deepEqual(w.posts[1].body, { safe_only: true });
-  w.posts[1].done(200, { ...base, process: false, conv_history_access: true, conv_history_access_effective: true }, '');
-  assert.equal(shown(banner), false, 'stopped session hides restart-needed banner');
+  await flush();
+  const stopCalls = w.fetchPosts('/agents/s1/stop');
+  assert.equal(stopCalls.length, 1);
+  assert.deepEqual(stopCalls[0].body, { safe_only: true });
+  assert.equal(bandOf('convHistory').hidden, true, 'stopped session hides restart-needed band');
 
   // With WsHoldConfirm attached, safe_stop:false requires hold-to-confirm (no plain click stop)
   // and posts {} (force stop) when held confirmation completes.
@@ -500,50 +590,59 @@ const rowsOf = m => m.state.children.map(n => n.textContent);
     }
   };
   const mh = menu(wh, { ...base, process: true, safe_stop: false, background_tasks: 2, conv_history_access: true, conv_history_access_effective: false });
-  const stopNowHeld = mh.p.el.find(n => n.getAttribute('data-conv-stop-now') === '1');
+  await flush();
+  const stopNowHeld = mh.p.el.querySelector('[data-control="convHistory"]').nextElementSibling.querySelector('[data-stop="convHistory"]');
   const rec = attached.find(x => x.el === stopNowHeld);
-  assert.ok(rec, 'convStopNow attaches WsHoldConfirm');
-  assert.equal(rec.opts.mode, 'bar');
-  assert.equal(rec.opts.shouldHold(), true, 'unsafe stop requires 1.5s hold');
+  assert.ok(rec, 'convHistory stop attaches WsHoldConfirm');
+  assert.equal(rec.opts.shouldHold(), true, 'unsafe stop requires hold');
   assert.equal(stopNowHeld.getAttribute('data-safe'), '0');
   stopNowHeld.click();
-  assert.equal(wh.posts.length, 0, 'single click does not stop when safe_stop is false');
+  await flush();
+  assert.equal(wh.fetchPosts('/agents/s1/stop').length, 0, 'single click does not stop when safe_stop is false');
   rec.opts.onConfirm(stopNowHeld, true);
-  assert.equal(wh.posts.length, 1);
-  assert.equal(wh.posts[0].route, '/agents/s1/stop');
-  assert.deepEqual(wh.posts[0].body, {}, 'held confirmation posts force stop');
+  await flush();
+  assert.equal(wh.fetchPosts('/agents/s1/stop').length, 1);
+  assert.deepEqual(wh.fetchPosts('/agents/s1/stop')[0].body, {}, 'held confirmation posts force stop');
 
-  // Stopped process with mismatched effective flag still hides banner.
+  // Stopped process with mismatched effective flag still hides band.
   const w2 = world();
   const m2 = menu(w2, { ...base, process: false, conv_history_access: true, conv_history_access_effective: false });
-  assert.equal(shown(m2.p.el.find(n => n.getAttribute('data-conv-restart-banner') === '1')), false);
+  await flush();
+  const band2 = m2.p.el.querySelector('[data-control="convHistory"]').nextElementSibling;
+  assert.equal(band2.hidden, true);
 
-  // Child session hides the conv_history_access toggle completely.
+  // Child session has no panel controls.
   const w3 = world();
   const m3 = menu(w3, { ...base, lead: false, is_child: true, process: true, conv_history_access: false });
-  assert.equal(shown(byCls(m3.p.el, 'spconv')), false, 'child session hides conv_history_access');
-  assert.equal(shown(m3.p.el.find(n => n.getAttribute('data-conv-restart-banner') === '1')), false);
-}
-// 9. Existing-session ext_chat_access plugin picker: lead-only, merges
-// /api/ext/chat/plugins with desired/effective grants, handles omitempty
-// (omitted ext_chat_access_effective on running lead != cur), shows effective
-// summary and restart banner with WsHoldConfirm Stop-now parity, and avoids
-// hammering /api/ext/chat/plugins on repeated SSE redraws.
+  await flush();
+  assert.equal(m3.p.el.querySelector('.d-session-controls'), null, 'child session hides controls panel');
+})();
+// 9. Existing-session ext_chat_access plugin picker in the shared rail panel:
+// lead-only, merges /api/ext/chat/plugins with desired/effective grants,
+// handles omitempty (omitted ext_chat_access_effective on running lead != cur),
+// shows restart band with WsHoldConfirm Stop-now parity, and avoids hammering
+// /api/ext/chat/plugins on repeated SSE redraws.
 const extChatPromise = (async function () {
-  const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+  const flush = async () => { await new Promise(resolve => setImmediate(resolve)); };
+  function clickBubble(node) { node.dispatchEvent({ type: 'click', bubbles: true }); }
   function makeFetchWorld(pluginsPayload) {
     const w = world();
     let pluginFetches = 0;
-    w.ctx.fetch = async (url) => {
-      assert.equal(url, '/api/ext/chat/plugins');
-      pluginFetches++;
-      return { ok: true, json: async () => ({ plugins: pluginsPayload }) };
+    const baseFetch = w.ctx.fetch;
+    const fetchImpl = async (url, init) => {
+      if (String(url) === '/api/ext/chat/plugins') {
+        pluginFetches++;
+        return w.makeResponse(200, { plugins: pluginsPayload });
+      }
+      return baseFetch(url, init);
     };
+    w.ctx.fetch = fetchImpl;
+    w.win.fetch = fetchImpl;
     return { w, count: () => pluginFetches };
   }
 
-  // 9a. Lead session fetches plugins once per open, renders sorted toggles,
-  // toggles ON -> omitempty omitted effective triggers restart banner, Stop now clears it.
+  // 9a. Lead session fetches plugins once per open, renders toggles,
+  // toggling ON -> omitempty omitted effective triggers restart band, Stop now clears it.
   {
     const { w, count } = makeFetchWorld([
       { plugin_id: 'mock-chat', display_name: 'Mock Chat', status: 'ready' },
@@ -551,54 +650,51 @@ const extChatPromise = (async function () {
     ]);
     const m = menu(w, { ...base, process: true, safe_stop: true });
     await flush();
-    const sec = byCls(m.p.el, 'spextchat');
-    const list = byCls(sec, 'lmenu-extchat-list');
-    const effLine = sec.find(n => n.getAttribute('data-ext-chat-effective') === '1');
-    const banner = sec.find(n => n.getAttribute('data-ext-chat-restart-banner') === '1');
-    const stopNow = sec.find(n => n.getAttribute('data-ext-chat-stop-now') === '1');
-    assert.equal(shown(sec), true, 'lead shows spextchat section');
+    const rowOf = key => m.p.el.querySelector('[data-control="' + key + '"]');
+    const bandOf = key => rowOf(key).nextElementSibling;
+    const extRow = rowOf('extChat');
+    assert.ok(extRow, 'lead shows extChat control');
     assert.equal(count(), 1, 'fetches plugins once on open');
     m.p.draw();
     m.p.draw();
+    await flush();
     assert.equal(count(), 1, 'repeated draw() calls do not re-fetch plugins');
-    assert.deepEqual(list.children.map(n => n.getAttribute('data-ext-chat-plugin')), ['alpha-chat', 'mock-chat']);
+    extRow.click();
+    await flush();
+    const list = extRow.parentNode.querySelector('.d-sc-sub[role="group"]');
+    assert.equal(list.hidden, false);
+    assert.deepEqual(list.children.map(n => n.getAttribute('data-plugin-id')), ['mock-chat', 'alpha-chat']);
     assert.equal(list.children[0].getAttribute('aria-checked'), 'false');
     assert.equal(list.children[1].getAttribute('aria-checked'), 'false');
-    assert.equal(shown(effLine), false);
-    assert.equal(shown(banner), false);
+    assert.equal(bandOf('extChat').hidden, true);
 
-    // Toggle mock-chat ON.
-    list.children[1].click();
-    assert.equal(w.posts.length, 1);
-    assert.equal(w.posts[0].route, '/agents/s1/settings');
-    assert.deepEqual(w.posts[0].body, { ext_chat_access: ['mock-chat'] });
-    // Simulated Go response omits ext_chat_access_effective (omitempty -> undefined).
-    w.posts[0].done(200, { ...base, process: true, safe_stop: true, ext_chat_access: ['mock-chat'] }, '');
-    assert.equal(list.children[1].getAttribute('aria-checked'), 'true');
-    assert.equal(shown(effLine), true, 'effective line shown when running lead omits ext_chat_access_effective');
-    assert(effLine.textContent.includes('js.dc.off'));
-    assert.equal(shown(banner), true, 'restart banner shown when enabling from empty on running lead');
+    clickBubble(list.children[0]);
+    await flush();
+    const settingsCalls = w.fetchPosts('/agents/s1/settings');
+    assert.equal(settingsCalls.length, 1);
+    assert.deepEqual(settingsCalls[0].body, { ext_chat_access: ['mock-chat'] });
+    const extRow2 = rowOf('extChat');
+    const list2 = extRow2.parentNode.querySelector('.d-sc-sub[role="group"]');
+    assert.equal(list2.querySelector('[data-plugin-id="mock-chat"]').getAttribute('aria-checked'), 'true');
+    assert.equal(bandOf('extChat').hidden, false, 'restart band shown when enabling from empty on running lead');
+    const stopNow = bandOf('extChat').querySelector('[data-stop="extChat"]');
     assert.equal(stopNow.disabled, false);
     assert.equal(stopNow.getAttribute('data-safe'), '1');
 
-    // Stop now clears banner and effective mismatch once stopped.
     stopNow.click();
-    assert.equal(w.posts.length, 2);
-    assert.equal(w.posts[1].route, '/agents/s1/stop');
-    assert.deepEqual(w.posts[1].body, { safe_only: true });
-    w.posts[1].done(200, { ...base, process: false, ext_chat_access: ['mock-chat'] }, '');
-    assert.equal(shown(banner), false, 'stopped session hides restart banner even with omitted effective');
-    assert.equal(shown(effLine), false, 'stopped session hides effective mismatch');
+    await flush();
+    const stopCalls = w.fetchPosts('/agents/s1/stop');
+    assert.equal(stopCalls.length, 1);
+    assert.deepEqual(stopCalls[0].body, { safe_only: true });
+    assert.equal(bandOf('extChat').hidden, true, 'stopped session hides restart band even with omitted effective');
 
-    // Toggle mock-chat OFF.
-    list.children[1].click();
-    assert.equal(w.posts.length, 3);
-    assert.deepEqual(w.posts[2].body, { ext_chat_access: [] });
+    clickBubble(rowOf('extChat').parentNode.querySelector('[data-plugin-id="mock-chat"]'));
+    await flush();
+    assert.deepEqual(w.fetchPosts('/agents/s1/settings')[1].body, { ext_chat_access: [] });
   }
 
   // 9b. Running lead revoking ["mock-chat"] -> [] while effective is ["mock-chat"]
-  // shows effective state and restart banner; adding a second plugin while already
-  // non-empty shows effective state without restart banner.
+  // shows restart band; persisted differing from effective also shows it.
   {
     const { w } = makeFetchWorld([
       { plugin_id: 'mock-chat', display_name: 'Mock Chat', status: 'ready' },
@@ -606,12 +702,9 @@ const extChatPromise = (async function () {
     ]);
     const m = menu(w, { ...base, process: true, safe_stop: true, ext_chat_access_effective: ['mock-chat'] });
     await flush();
-    const sec = byCls(m.p.el, 'spextchat');
-    const effLine = sec.find(n => n.getAttribute('data-ext-chat-effective') === '1');
-    const banner = sec.find(n => n.getAttribute('data-ext-chat-restart-banner') === '1');
-    assert.equal(shown(effLine), true, 'revoking to empty shows effective summary');
-    assert(effLine.textContent.includes('Mock Chat'));
-    assert.equal(shown(banner), true, 'revoking to empty shows restart banner');
+    const rowOf = key => m.p.el.querySelector('[data-control="' + key + '"]');
+    const bandOf = key => rowOf(key).nextElementSibling;
+    assert.equal(bandOf('extChat').hidden, false, 'revoking to empty shows restart band');
 
     const w2 = makeFetchWorld([
       { plugin_id: 'mock-chat', display_name: 'Mock Chat', status: 'ready' },
@@ -619,9 +712,8 @@ const extChatPromise = (async function () {
     ]).w;
     const m2 = menu(w2, { ...base, process: true, safe_stop: true, ext_chat_access: ['mock-chat', 'slack'], ext_chat_access_effective: ['mock-chat'] });
     await flush();
-    const sec2 = byCls(m2.p.el, 'spextchat');
-    assert.equal(shown(sec2.find(n => n.getAttribute('data-ext-chat-effective') === '1')), true);
-    assert.equal(shown(sec2.find(n => n.getAttribute('data-ext-chat-restart-banner') === '1')), false, 'non-empty -> non-empty keeps tool visibility unchanged');
+    const row2 = m2.p.el.querySelector('[data-control="extChat"]');
+    assert.equal(row2.nextElementSibling.hidden, false, 'persisted differing from effective shows restart band');
   }
 
   // 9c. Uninstalled granted plugin stays visible for revocation; empty state when none exist.
@@ -629,20 +721,25 @@ const extChatPromise = (async function () {
     const { w } = makeFetchWorld([]);
     const m = menu(w, { ...base, process: false, ext_chat_access: ['gone-plugin'] });
     await flush();
-    const sec = byCls(m.p.el, 'spextchat');
-    const btn = sec.find(n => n.getAttribute('data-ext-chat-plugin') === 'gone-plugin');
+    const extRow = m.p.el.querySelector('[data-control="extChat"]');
+    extRow.click();
+    await flush();
+    const btn = extRow.parentNode.querySelector('[data-plugin-id="gone-plugin"]');
     assert.ok(btn, 'uninstalled granted plugin remains visible');
     assert.equal(btn.getAttribute('aria-checked'), 'true');
-    btn.click();
-    assert.deepEqual(w.posts[0].body, { ext_chat_access: [] });
+    clickBubble(btn);
+    await flush();
+    assert.deepEqual(w.fetchPosts('/agents/s1/settings')[0].body, { ext_chat_access: [] });
 
     const { w: wEmpty } = makeFetchWorld([]);
     const mEmpty = menu(wEmpty, { ...base, process: false });
     await flush();
-    assert.equal(shown(byCls(mEmpty.p.el, 'lmenu-extchat-empty')), true, 'empty state shown with no plugins and no grants');
+    const emptyRow = mEmpty.p.el.querySelector('[data-control="extChat"]');
+    assert.equal(emptyRow.disabled, true, 'empty state disables extChat');
+    assert.equal(emptyRow.querySelector('.d-sc-hint').textContent, 'js.lead.ext_chat.empty');
   }
 
-  // 9d. WsHoldConfirm parity on extChatStopNow when safe_stop:false.
+  // 9d. WsHoldConfirm parity on extChat stop when safe_stop:false.
   {
     const { w } = makeFetchWorld([{ plugin_id: 'mock-chat', display_name: 'Mock Chat', status: 'ready' }]);
     const attached = [];
@@ -654,27 +751,26 @@ const extChatPromise = (async function () {
     };
     const m = menu(w, { ...base, process: true, safe_stop: false, background_tasks: 2, ext_chat_access: ['mock-chat'] });
     await flush();
-    const stopNowHeld = m.p.el.find(n => n.getAttribute('data-ext-chat-stop-now') === '1');
+    const stopNowHeld = m.p.el.querySelector('[data-control="extChat"]').nextElementSibling.querySelector('[data-stop="extChat"]');
     const rec = attached.find(x => x.el === stopNowHeld);
-    assert.ok(rec, 'extChatStopNow attaches WsHoldConfirm');
-    assert.equal(rec.opts.mode, 'bar');
+    assert.ok(rec, 'extChat stop attaches WsHoldConfirm');
     assert.equal(rec.opts.shouldHold(), true);
     assert.equal(stopNowHeld.getAttribute('data-safe'), '0');
     stopNowHeld.click();
-    assert.equal(w.posts.length, 0, 'single click does not stop when safe_stop is false');
+    await flush();
+    assert.equal(w.fetchPosts('/agents/s1/stop').length, 0, 'single click does not stop when safe_stop is false');
     rec.opts.onConfirm(stopNowHeld, true);
-    assert.equal(w.posts.length, 1);
-    assert.equal(w.posts[0].route, '/agents/s1/stop');
-    assert.deepEqual(w.posts[0].body, {});
+    await flush();
+    assert.equal(w.fetchPosts('/agents/s1/stop').length, 1);
+    assert.deepEqual(w.fetchPosts('/agents/s1/stop')[0].body, {});
   }
 
-  // 9e. Child session hides spextchat completely and never fetches /api/ext/chat/plugins.
+  // 9e. Child session hides panel controls and never fetches /api/ext/chat/plugins.
   {
     const { w, count } = makeFetchWorld([{ plugin_id: 'mock-chat', display_name: 'Mock Chat', status: 'ready' }]);
     const m = menu(w, { ...base, lead: false, is_child: true, process: true, ext_chat_access: ['mock-chat'] });
     await flush();
-    assert.equal(shown(byCls(m.p.el, 'spextchat')), false, 'child session hides ext_chat_access');
-    assert.equal(shown(m.p.el.find(n => n.getAttribute('data-ext-chat-restart-banner') === '1')), false);
+    assert.equal(m.p.el.querySelector('.d-session-controls'), null, 'child session hides panel controls');
     assert.equal(count(), 0, 'child session does not fetch /api/ext/chat/plugins');
   }
 })();
@@ -722,5 +818,156 @@ console.log('permission control cases passed');
       button.click();
       assert.deepEqual(w.posts.map(p => p.route), writes, 'pending request is sent once');
     }
+  }
+})();
+
+// 10. Rail grant support and individual routes: dashboardControl uses its own
+// route, computerUse uses /settings, unsupported switches refuse clicks, and
+// the shared leadBody keeps strict optional fields absent when false.
+(async function () {
+  const flush = async () => { await new Promise(resolve => setImmediate(resolve)); };
+  {
+    const w = world();
+    const supported = choices(LEVELS, LEVELS, {
+      approval_capabilities: {},
+      whiteboard_sidecar: true,
+      dashboard_control: true,
+      computer_use_access: true
+    });
+    const m = menu(w, {
+      ...base, process: true, safe_stop: true,
+      dashboard_control_access: false, dashboard_control_access_effective: false,
+      computer_use_access: false, computer_use_access_effective: false,
+      conv_history_access: false, conv_history_access_effective: false
+    }, supported);
+    await flush();
+    const rowOf = key => m.p.el.querySelector('[data-control="' + key + '"]');
+    const bandOf = key => rowOf(key).nextElementSibling;
+    assert.equal(rowOf('dashboardControl').disabled, false, 'supported dashboard switch is enabled');
+    assert.equal(rowOf('computerUse').disabled, false, 'supported computer switch is enabled');
+    rowOf('dashboardControl').click();
+    await flush();
+    const dashCalls = w.fetchPosts('/agents/s1/settings/dashboard-control');
+    assert.equal(dashCalls.length, 1, 'dashboard control uses its individual route');
+    assert.deepEqual(dashCalls[0].body, { dashboard_control_access: true });
+    assert.equal(rowOf('dashboardControl').getAttribute('aria-checked'), 'true');
+    assert.equal(bandOf('dashboardControl').hidden, false, 'dashboard restart band appears on mismatch');
+    assert.equal(bandOf('dashboardControl').querySelector('.d-sc-badge').getAttribute('data-restart'), 'dashboardControl');
+    rowOf('computerUse').click();
+    await flush();
+    const computerCalls = w.fetchPosts('/agents/s1/settings');
+    assert.equal(computerCalls.length, 1, 'computer use uses the generic settings route');
+    assert.deepEqual(computerCalls[0].body, { computer_use_access: true });
+    assert.equal(rowOf('computerUse').getAttribute('aria-checked'), 'true');
+    assert.equal(bandOf('computerUse').hidden, false);
+    bandOf('computerUse').querySelector('[data-stop="computerUse"]').click();
+    await flush();
+    assert.equal(w.fetchPosts('/agents/s1/stop').length, 1);
+    assert.deepEqual(w.fetchPosts('/agents/s1/stop')[0].body, { safe_only: true });
+    assert.equal(bandOf('computerUse').hidden, true, 'stop clears the restart band');
+  }
+  {
+    const w = world();
+    const unsupported = choices(LEVELS, LEVELS, {
+      approval_capabilities: {},
+      whiteboard_sidecar: false,
+      dashboard_control: false,
+      computer_use_access: false
+    });
+    const m = menu(w, {
+      ...base, process: true, safe_stop: true,
+      dashboard_control_access: false, computer_use_access: false
+    }, unsupported);
+    await flush();
+    const rowOf = key => m.p.el.querySelector('[data-control="' + key + '"]');
+    for (const key of ['dashboardControl', 'computerUse']) {
+      assert.equal(rowOf(key).disabled, true, key + ' unsupported switch is disabled');
+      rowOf(key).click();
+      assert.equal(rowOf(key).getAttribute('aria-checked'), 'false', key + ' unsupported click does nothing');
+    }
+    assert.equal(w.fetchPosts('/agents/s1/settings').length, 0);
+    assert.equal(w.fetchPosts('/agents/s1/settings/dashboard-control').length, 0);
+  }
+  {
+    const w = world();
+    const plain = w.ctx.WsRail.leadBody('/repo', {
+      harness: 'claude', level: 'workdir-write', ack: false,
+      dashboardControl: false, computerUseAccess: false, whiteboardSidecar: false,
+      whiteboardFirst: false, extChatAccess: [], convHistoryAccess: false
+    });
+    assert.deepEqual(JSON.parse(JSON.stringify(plain)), {
+      root: '/repo', harness: 'claude', plugin_isolation: 'default',
+      permission_level: 'workdir-write', conv_history_access: false, whiteboard_first: false
+    }, 'false optional grants stay off the strict request');
+    const full = w.ctx.WsRail.leadBody('/repo', {
+      harness: 'claude', level: 'full', ack: true,
+      dashboardControl: true, computerUseAccess: true, whiteboardSidecar: true,
+      whiteboardFirst: true, extChatAccess: ['plug-a', 'plug-b'], convHistoryAccess: true
+    });
+    assert.equal(full.permission_level, 'full');
+    assert.equal(full.permission_full_ack, true);
+    assert.equal(full.dashboard_control_access, true);
+    assert.equal(full.computer_use_access, true);
+    assert.equal(full.whiteboard_sidecar, true);
+    assert.equal(full.conv_history_access, true);
+    assert.equal(full.whiteboard_first, true);
+    assert.deepEqual(JSON.parse(JSON.stringify(full.ext_chat_access)), ['plug-a', 'plug-b']);
+    const sidecarWithoutBoard = w.ctx.WsRail.leadBody('/repo', {
+      harness: 'claude', whiteboardSidecar: true, whiteboardFirst: false
+    });
+    assert.equal('whiteboard_sidecar' in sidecarWithoutBoard, false, 'sidecar requires whiteboard_first');
+  }
+})();
+
+// 11. Rail panel lifecycle: hidden/pagehide/reset close it, destroy unsubscribes,
+// and a late response after close never calls back into the closed menu.
+(async function () {
+  const flush = async () => { await new Promise(resolve => setImmediate(resolve)); };
+  {
+    const w = world();
+    const m = menu(w, { ...base, process: true, safe_stop: true, conv_history_access: false });
+    await flush();
+    w.events.length = 0;
+    w.win.dispatchEvent({ type: 'pagehide' });
+    assert.deepEqual(w.events, ['close'], 'pagehide closes the rail panel');
+    w.doc.hidden = true;
+    w.doc.dispatchEvent({ type: 'ws-page-visibility' });
+    assert.deepEqual(w.events, ['close', 'close'], 'hidden visibility closes the rail panel');
+    w.doc.hidden = false;
+    w.doc.dispatchEvent({ type: 'ws-session-reset' });
+    assert.deepEqual(w.events, ['close', 'close', 'close'], 'session reset closes the rail panel');
+    const owner = w.ctx.WsSessionControls.ownerFor('s1');
+    m.p.close();
+    assert.equal(m.p.el.querySelector('.d-session-controls'), null, 'close removes the panel DOM');
+    assert.notEqual(w.ctx.WsSessionControls.ownerFor('s1'), owner, 'close releases the owner subscription');
+    w.events.length = 0;
+    w.win.dispatchEvent({ type: 'pagehide' });
+    w.doc.dispatchEvent({ type: 'ws-page-visibility' });
+    w.doc.dispatchEvent({ type: 'ws-session-reset' });
+    assert.deepEqual(w.events, [], 'destroyed rail listeners do not call back');
+  }
+  {
+    const w = world();
+    let release;
+    const baseFetch = w.ctx.fetch;
+    const deferredFetch = (url, init = {}) => {
+      if (String(init.method || 'GET').toUpperCase() === 'POST' && String(url) === '/agents/s1/settings') {
+        return new Promise(resolve => { release = () => resolve(w.makeResponse(200, { ...w.w.agent, conv_history_access: true })); });
+      }
+      return baseFetch(url, init);
+    };
+    w.ctx.fetch = deferredFetch;
+    w.win.fetch = deferredFetch;
+    const m = menu(w, { ...base, process: true, safe_stop: true, conv_history_access: false, conv_history_access_effective: false });
+    await flush();
+    const rowOf = key => m.p.el.querySelector('[data-control="' + key + '"]');
+    rowOf('convHistory').click();
+    assert.equal(typeof release, 'function', 'settings write is pending');
+    m.p.close();
+    release();
+    await flush();
+    assert.equal(m.p.st.conv_history_access, false, 'closed menu ignores the late settings response');
+    assert.equal(m.p.el.querySelector('.d-session-controls'), null, 'closed panel is not recreated by the late response');
+    assert.equal(w.fetchPosts('/agents/s1/stop').length, 0);
   }
 })();

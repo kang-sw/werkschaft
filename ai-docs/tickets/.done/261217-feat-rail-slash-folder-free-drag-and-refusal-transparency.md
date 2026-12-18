@@ -9,6 +9,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 8a2055f1beda4405
 sage-review-design-reviewed: 8a2055f1beda4405
+completed: 2026-12-18
 ---
 # Rail slash-folder free drag placement, preview, and refusal transparency
 
@@ -129,6 +130,13 @@ Acceptance for Phase 1:
 - Malformed legacy-child root detach preserves the full verbatim label; folder detach previews the exact candidate and rejects invalid new-entry candidates before all writes with repair guidance per (5763)=a.
 - Existing keyboard move, restore, detach sequencing, no-op destinations, hired-peer metadata, and label-length rules remain preserved; slot-0/leader behavior follows prior `(5071)-(5072)`.
 
+### Result (d33d0624ee54) - 2026-12-18
+
+- Pointer, keyboard and restore now share `planLabelPlacement`. A gesture retains the planned label and optional layout operation through preview and commit. The explicit root control supports Alt+Home and shows the insertion boundary before the first unit. For top-level rows, workspace and worktree headers and blank space only change the label. The lifecycle fixture now tests a row edge for reorder and verifies that a background no-op sends no layout request.
+- Valid child paths contribute their leaf on detach. Malformed child labels survive root extraction verbatim. Invalid prefixed candidates fail before writes. Label-first detach, guarded reconciliation and rollback preserve concurrent edits. The sibling Archive and permanent Close behavior remains intact.
+- Review repair `f8c5690425d2` lets a child whose home list is absent reorder siblings or attach after dwell. Both operations issue only a layout request. A detach or top-level placement without a plan still fails visibly. The migration VM now exercises a real same-group plan and checks the exact move, unchanged label and absence of migration.
+- Typecheck and 36 planner and transfer tests passed at this checkpoint. Integrated Chromium checks below covered all nine detach outcomes. The live drag fixture landed 20 of 20 moves at the previewed boundary with no rail swap while pressed. One root preview grew from 319 to 321 elements across eight moves and seven mutation records. The 203.1 ms gesture includes harness work and does not measure frame latency.
+
 ### Phase 2: Refusal/busy transparency, validation errors, collapse memory, and immediate feedback
 
 Surface exact reasons and eliminate silent drops while preserving collapse memory.
@@ -156,3 +164,16 @@ Verification (run from `agents-plugin-tool/`; record actual commands/results and
 4. Targeted browser checks: run `go test -count=1 -tags browser -timeout=20m -run '^(TestRailLabelSlash(Move|Targets|Detach|RootDrop|ChildLeafPreview|CollapseRetention|RefusalReasons)Browser)$' ./internal/wsdashboard`. Existing `Move/Targets/Detach` functions are in `rail_label_slash_browser_test.go:22,34,38`; add the named `RootDrop/ChildLeafPreview/CollapseRetention/RefusalReasons` functions for explicit root insertion/slot-0 protection, child/malformed candidate preview, retained collapse memory and exact refusal/busy feedback. Never run unfiltered `go test -tags browser ./internal/wsdashboard` or `./internal/wswhiteboard` sweeps.
 5. Follow `live-ui-workflow.md` for a dedicated live-source worktree visual peek/look in both themes (nested folders, foldered/top-level and child drags, root affordance line, label preview, refusal hints/busy feedback, retained collapse state). Trigger live-source swap only under the manual's explicit owner-approval rule; otherwise provide the exact prepared command for the owner. Capture observed evidence and use EMS if needed.
 6. Record skips, warnings, omitted broad suites, and measured DOM/interaction costs honestly in the implementation Result. No backend race sweep is required unless backend label validation or persistence changes.
+
+### Result (a17b0d3c5896) - 2026-12-18
+
+- Added localized refusal, no-op, busy and success feedback across 11 locales. Drag preview and rename share typed validation messages. The rail keeps disclosure state for archived and ended members without empty active headers. Popup restore remains button-only. Direct-call tests cover restore success with placement failure and confirm zero placement attempts after failed restore.
+- Three detach cases exposed stale reads immediately after a successful label POST. `internal/wsdashboard/label_route.go:173–201,238–247` now publishes the saved label and revision under the session lane before replying. The overlap test holds an older read in flight and verifies SQLite, cache, published rows, one revision increment, one notification and an unchanged peer. Compatibility remains T0. Both versions read and write the same strings through the existing store and validation paths (`label_route.go:60–92,127–166`). Reopening requires no migration.
+- The lead completed full correctness, fit, test and performance review of both phases. Round 1 covered `30828bca9632368c77a3dda8434f0e0bb8a9e6f3..a17b0d3c589603da052ebf55170167f5993866fa` (`/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@c0670dfb/review-paths/3fec6dbf-01-findings.md`). Targeted full Round 2 covered `a17b0d3c589603da052ebf55170167f5993866fa..97b7f1fb28e190e210545968ef882eff09e2b9e5` (`/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@c0670dfb/review-paths/1f36b35f-01-findings.md`). All four lenses cleared the repairs. R1-I1 (ownership dispatch), R1-M1 (overlapping publication), R1-M2 (shared active root visibility check) and R1-M3 (shared formatter) closed. The lead accepted deferral of Minor R1-M4 because combining the parser, view and event-driven DOM mocks would require unrelated fixture changes. No Critical or Important findings remain.
+
+Integrated verification from `agents-plugin-tool/` through `97b7f1fb28e1` produced zero warnings.
+
+- `node frontend/build.mjs --install` built 90 bundles. `python3 scripts/generate-package-assets.py` and its `--check` passed. `npm run --prefix frontend verify` passed typecheck and 6,980 tests after the migration fixture update. The Node runner skipped three unrelated opt-in Chromium row, drawer and hold tests.
+- `go test -count=1 -v` passed for `./internal/wsi18n` (33), `./internal/frontendcontract/...` (23 including the JS wait ratchet), the Go wait and Windows static guards (2) and the dashboard selector in step 3 (19). The focused dashboard race run passed all eight label route, history group and targeted refresh tests. The lead also ran the overlapping publication test ten times under `-race` and compared 27,648 explicit root planner cases with identical outcomes.
+- The step 4 Chromium command passed all seven selectors. The four other slash-folder scenarios, reorder, live drag, lifecycle and four script tests passed without skips. Inspected 16 light and dark captures under `/private/tmp/rail-visual.xiDNuN/slash-*.png` for nested folders, root lines, exact labels, refusal guidance, pending feedback and collapsed re-entry. Some captures also show an unrelated remote-chat initialization toast from the disposable fixture.
+- Verification used the worktree build. No unfiltered browser or package-wide race sweep ran. The shared daemon was left untouched. The owner-only command prepared from the worktree root is `python3 scripts/dev.py live-source swap /Users/kang-sw/.ws-worktrees/devenv/arrogant-entrench-jaybird`.

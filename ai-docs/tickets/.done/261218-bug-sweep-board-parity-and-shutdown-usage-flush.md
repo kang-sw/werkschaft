@@ -7,6 +7,7 @@ related:
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 49e58863ab5430cf
+completed: 2026-12-18
 ---
 
 # Immediate Sweep Repair: Board Golden/Wiring Parity and Graceful-Shutdown Usage Flush
@@ -102,3 +103,12 @@ Run Go commands from `agents-plugin-tool/` (the Go module); run the root-relativ
 - `go test -race -count=1 ./internal/wsdashboard` via `ws/exec.locked` and `go test ./internal/wstestutil -run '^(TestTestwaitRatchet|TestWindowsTestStaticGuards)$'`.
 - `GOOS=windows go vet ./internal/wsdashboard/... ./cmd/ws-mcp/...` and `git diff --check`.
 - `npm run --prefix agents-plugin-tool/frontend verify` (or `node --test agents-plugin-tool/frontend/src/board-json/board-json.test.ts` for the golden consumer).
+
+### Result (87b8f5187a) - 2026-12-18
+
+- SUITE-1 and SUITE-2 landed in `d591806a0c`. Across eight golden steps, only the frame CSS and JS filenames and their derived hashes and references changed. HTML and lengths otherwise matched. The wiring test checks raw snapshot preservation, pending publication and early return before the staged value can reach the board morph. Production assets are unchanged.
+- INT-1 landed in `f87902b2f5`. Shutdown stops background work first. Durable source events arriving during agent and ephemeral pool teardown enter the deferred queue without a seen lookup or timer. After both teardown and flush hooks finish, the store seals admission, joins outstanding work, and attempts both serialized flushes before SQLite closes. The existing schema-1 transaction still owns event-ID deduplication (T0).
+- The store and daemon regressions exercise a real Werk event, blocked SQLite writer, admission boundaries, exact-once durable rows after reopen and replay, and aggregate, legacy and memory-only paths.
+- The focused dashboard race run passed 196 tests and subtests. Five race repetitions of the four new regressions passed all 20 runs. The default package deadline coincided with a `TestEntryRowsStreams` failure. It passed five isolated race runs. With Homebrew Python first on PATH, locked `go test -timeout 40m -race -count=1 ./internal/wsdashboard` passed 7,886 tests and subtests with eight opt-in or fixture skips in 2,108 seconds.
+- Both wait and Windows guards passed without baseline additions, as did Windows vet for the dashboard and ws-mcp, `git diff --check`, and the ticket's targeted Node golden consumer (16 passed). Verification emitted zero warnings. Go 1.26.2 ran the checks with the module's Go 1.23.0 language target.
+- Full four-lens review covered all nine changed code, fixture and test files in `02a1267d95a7dbc5808427e4352b419c49ae6149..87b8f5187a4d52d89d453641c82dfdcb811b80d3`. No Critical or Important findings or post-review repairs. Fit noted three minor opportunities to reuse the token retry scheduler, clarify skipped lookups in deferred-event comments and share the test write barrier. FLAKE-1 remains separate.

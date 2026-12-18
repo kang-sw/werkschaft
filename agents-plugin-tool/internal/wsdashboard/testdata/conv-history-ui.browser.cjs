@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
 const [base, ctrlUrl, pagedEntry, tooOldEntry, liveEntry, shots] = process.argv.slice(2);
 
 function out(name) { return shots ? path.join(shots, name) : undefined; }
@@ -38,13 +39,14 @@ async function getJSON(url) {
       });
       await context.addCookies([{ name: 'ws_dashboard_lang', value: 'ko', url: base }]);
       const page = await context.newPage();
+      applyDefaultTimeouts(page);
       const errors = [];
       page.on('pageerror', e => { if (!/serviceWorker/.test(e.message)) errors.push(e.stack || e.message); });
 
       // 1. Existing-session popover ("대시보드가 실행하는 세션") on /s/leadsess
       await page.goto(base + '/s/leadsess');
       const sessFrame = page.frameLocator('iframe.sframe.on');
-      await sessFrame.locator('#convo .centries [data-entry]').first().waitFor({ timeout: 10000 });
+      await sessFrame.locator('#convo .centries [data-entry]').first().waitFor();
       // Hosted session controls live in the rail right-click menu.
       if (await page.locator('#railbtn').isVisible() && !await page.locator('html').evaluate(el => el.classList.contains('rail-open'))) {
         await page.locator('#railbtn').click();
@@ -52,23 +54,24 @@ async function getJSON(url) {
       await page.locator('.rail .rs[data-rid="leadsess"] .rl').click({ button: 'right' });
 
       const pop = page.locator('.rpop:not([hidden])').filter({ has: page.locator('.pmstate') });
-      const convSw = pop.locator('[data-conv-history-toggle="1"]');
-      const banner = pop.locator('[data-conv-restart-banner="1"]');
-      const stopNow = pop.locator('[data-conv-stop-now="1"]');
-      await convSw.waitFor({ timeout: 10000 });
+      const railPanel = pop.locator('[data-surface="rail"]');
+      const convSw = railPanel.locator('[data-control="convHistory"]');
+      const banner = railPanel.locator('.d-sc-restart:has([data-restart="convHistory"])');
+      const stopNow = railPanel.locator('[data-stop="convHistory"]');
+      await convSw.waitFor();
 
-      assert.equal(await pop.locator('[data-wb-only-switch]').count(), 0, `${theme}: whiteboard-only not duplicated in session popover`);
+      assert.equal(await railPanel.locator('[data-control="whiteboardOnly"]').count(), 1, `${theme}: shared panel exposes whiteboard-only once`);
       assert.equal(await convSw.getAttribute('aria-checked'), 'false', `${theme}: conv toggle starts OFF`);
       assert.equal(await banner.isVisible(), false, `${theme}: restart banner starts hidden`);
 
-      // Toggle ON -> plain /settings only (process remains running), restart banner appears.
+      // Toggle ON -> plain /settings only (process remains running), restart band appears.
       await convSw.click();
-      await banner.waitFor({ state: 'visible', timeout: 10000 });
+      await banner.waitFor({ state: 'visible' });
       assert.equal(await convSw.getAttribute('aria-checked'), 'true', `${theme}: conv toggle flipped ON`);
-      const bannerTxt = await banner.textContent();
-      assert(bannerTxt.includes('스키마 반영을 위해 중지 후 재시작 필요'), `${theme}: Korean restart hint rendered: ${bannerTxt}`);
+      const badgeTxt = await banner.locator('[data-restart="convHistory"]').textContent();
+      assert(badgeTxt.includes('재시작 필요'), `${theme}: Korean restart badge rendered: ${badgeTxt}`);
+      assert((await stopNow.textContent()).includes('지금 중지'), `${theme}: Stop now localized`);
       assert(await stopNow.isVisible(), `${theme}: Stop now button visible`);
-      await page.waitForTimeout(180);
       await page.screenshot({ path: out(`conv-popover-restart-${theme}.png`) });
 
       let calls = await getJSON(ctrlUrl + '/calls');
@@ -77,7 +80,7 @@ async function getJSON(url) {
 
       // Click Stop now -> /agents/leadsess/stop with safe_only:true, restart banner clears.
       await stopNow.click();
-      await banner.waitFor({ state: 'hidden', timeout: 10000 });
+      await banner.waitFor({ state: 'hidden' });
       calls = await getJSON(ctrlUrl + '/calls');
       assert.equal(calls.length, 2);
       assert.equal(calls[1].path, '/agents/leadsess/stop', `${theme}: Stop now posts /stop`);
@@ -85,17 +88,20 @@ async function getJSON(url) {
 
       // Close popover before moving to conv-reveal tests.
       await page.keyboard.press('Escape');
-      await pop.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {});
+      await pop.waitFor({ state: 'hidden' }).catch(() => {});
 
       // 2. conv-reveal WS event (focus: false) while viewing /s/othersess:
       //    pulses leadsess in rail + mounts Jump badge without auto-navigating.
       await page.goto(base + '/s/othersess');
+      await page.waitForFunction(() => {
+        const ifr = document.querySelector('iframe.sframe.on');
+        return !!ifr && !!ifr.contentDocument && ifr.contentDocument.readyState === 'complete' && document.readyState === 'complete';
+      });
       if (await page.locator('#railbtn').isVisible() && !await page.locator('html').evaluate(el => el.classList.contains('rail-open'))) {
         await page.locator('#railbtn').click();
-        await page.waitForTimeout(260);
+        await page.waitForFunction(() => document.documentElement.classList.contains('rail-open'));
       }
-      await page.locator('#rail .rs[data-rid="leadsess"]').waitFor({ timeout: 10000 });
-      await page.waitForTimeout(300);
+      await page.locator('#rail .rs[data-rid="leadsess"]').waitFor();
 
       await postJSON(ctrlUrl + '/reveal', {
         replyId: 'leadsess',
@@ -105,7 +111,7 @@ async function getJSON(url) {
       });
       const targetRow = page.locator('#rail .rs[data-rid="leadsess"]');
       const jumpBadge = targetRow.locator('.conv-reveal-jump');
-      await jumpBadge.waitFor({ state: 'visible', timeout: 10000 });
+      await jumpBadge.waitFor({ state: 'visible' });
       assert.equal(await targetRow.evaluate(el => el.classList.contains('conv-reveal-pulse')), true, `${theme}: rail row pulsed`);
       assert.equal(await jumpBadge.getAttribute('href'), `/s/leadsess#entry=${encodeURIComponent(pagedEntry)}`);
       assert(new URL(page.url()).pathname === '/s/othersess', `${theme}: focus:false does not auto-navigate`);
@@ -114,12 +120,12 @@ async function getJSON(url) {
       // 3. Click Jump badge -> navigates to /s/leadsess#entry=<pagedEntry>,
       //    paginates /s/leadsess/history, scrolls into view & flashes target entry.
       await Promise.all([
-        page.waitForURL(u => u.pathname === '/s/leadsess' && u.hash === `#entry=${encodeURIComponent(pagedEntry)}`, { timeout: 10000 }),
+        page.waitForURL(u => u.pathname === '/s/leadsess' && u.hash === `#entry=${encodeURIComponent(pagedEntry)}`),
         jumpBadge.click()
       ]);
       const leadFrame = page.frameLocator('iframe.sframe.on');
       const pagedEl = leadFrame.locator(`#convo [data-entry="${pagedEntry}"]`);
-      await pagedEl.waitFor({ state: 'visible', timeout: 15000 });
+      await pagedEl.waitFor({ state: 'visible' });
       // Wait for smooth scrollIntoView to bring the jumped entry into #convo's viewport.
       await page.waitForFunction((entryKey) => {
         const ifr = document.querySelector('iframe.sframe.on');
@@ -129,7 +135,7 @@ async function getJSON(url) {
         if (!convo || !el) return false;
         const cr = convo.getBoundingClientRect(), er = el.getBoundingClientRect();
         return er.top >= cr.top - 4 && er.bottom <= cr.bottom + 4;
-      }, pagedEntry, { timeout: 5000 });
+      }, pagedEntry);
       const flashed = await pagedEl.evaluate(el => el.classList.contains('conv-entry-flash'));
       assert.equal(flashed, true, `${theme}: jumped entry received conv-entry-flash highlight`);
       await page.screenshot({ path: out(`conv-entry-flash-${theme}.png`) });
@@ -138,7 +144,7 @@ async function getJSON(url) {
       //    on a fresh page load so histBefore starts at the live 50-entry boundary.
       await page.goto(base + '/s/leadsess');
       const freshFrame = page.frameLocator('iframe.sframe.on');
-      await freshFrame.locator('#convo [data-entry]').first().waitFor({ timeout: 10000 });
+      await freshFrame.locator('#convo [data-entry]').first().waitFor();
       // Scroll to bottom and record distance from bottom before jumping to an unreachably old entry.
       const beforeOffset = await freshFrame.locator('#convo').evaluate(el => {
         el.scrollTop = el.scrollHeight;
@@ -149,7 +155,7 @@ async function getJSON(url) {
         ifr.contentWindow.location.hash = h;
       }, `#entry=${encodeURIComponent(tooOldEntry)}`);
       const notice = freshFrame.locator('.conv-entry-notice:not([hidden])');
-      await notice.waitFor({ state: 'visible', timeout: 15000 });
+      await notice.waitFor({ state: 'visible' });
       const noticeTxt = await notice.textContent();
       assert(noticeTxt.includes('항목을 찾을 수 없음'), `${theme}: Korean not-found notice rendered: ${noticeTxt}`);
       assert.equal(await freshFrame.locator(`#convo [data-entry="${tooOldEntry}"]`).count(), 0,
@@ -162,10 +168,9 @@ async function getJSON(url) {
       // 5. conv-reveal with focus:true navigates an active/focused tab directly
       //    even when the rail drawer is closed.
       await page.goto(base + '/s/othersess');
-      await page.locator('#rail .rs[data-rid="leadsess"]').waitFor({ state: 'attached', timeout: 10000 });
-      await page.waitForTimeout(300);
+      await page.locator('#rail .rs[data-rid="leadsess"]').waitFor({ state: 'attached' });
       await Promise.all([
-        page.waitForURL(u => u.pathname === '/s/leadsess' && u.hash === `#entry=${encodeURIComponent(liveEntry)}`, { timeout: 10000 }),
+        page.waitForURL(u => u.pathname === '/s/leadsess' && u.hash === `#entry=${encodeURIComponent(liveEntry)}`),
         postJSON(ctrlUrl + '/reveal', {
           replyId: 'leadsess',
           entryId: liveEntry,
@@ -174,7 +179,7 @@ async function getJSON(url) {
         })
       ]);
       const liveEl = page.frameLocator('iframe.sframe.on').locator(`#convo [data-entry="${liveEntry}"]`);
-      await liveEl.waitFor({ state: 'visible', timeout: 10000 });
+      await liveEl.waitFor({ state: 'visible' });
 
       assert.deepEqual(errors, [], `${theme}: zero page errors`);
       await context.close();

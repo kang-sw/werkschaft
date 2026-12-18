@@ -137,6 +137,148 @@ test("WsSettingsCombobox.reloadChoices skips unmounted views, refreshes open com
   assert.equal((parentListeners["ws-account-changed"] || []).length, 0);
 });
 
+test("Settings choices expire at five minutes and refresh the opening dropdown with one GET", async () => {
+  const { doc } = createFakeDOM();
+  doc.body.removeChild = node => node.remove();
+  const win = { document: doc, addEventListener() {}, removeEventListener() {} };
+  const ttl = 5 * 60 * 1000;
+  let now = 1000;
+  const requests = [];
+  const ctx = vm.createContext({
+    window: win, document: doc, Date: { now: () => now },
+    fetch: async (url, options) => {
+      requests.push([options.method || "GET", url]);
+      const id = "model-" + requests.length;
+      const data = options.method === "POST" ? { ok: true }
+        : { harnesses: [{ harness: "pi-rpc", models: [{ id }] }] };
+      return { ok: true, json: async () => data };
+    }
+  });
+  vm.runInContext(readAsset("dashboard-settings-combobox.js"), ctx);
+  const cb = win.WsSettingsCombobox;
+  const ctrl = cb.attach(doc.createElement("input"), { getOptions: () => cb.modelOptions("pi-rpc") });
+  doc.body.append(ctrl.node);
+  function checkOpen(id) {
+    assert.equal(ctrl.popup.hidden, false);
+    assert.deepEqual(ctrl.popup.children.map(li => li.dataset.value), [id]);
+  }
+
+  await cb.loadChoices();
+  now += ttl - 1;
+  ctrl.button.click();
+  checkOpen("model-1");
+  ctrl.close();
+  assert.equal(requests.length, 1);
+
+  now++;
+  ctrl.button.click();
+  assert.equal(requests.length, 2, "opening the picker starts the expired read");
+  await Promise.all([cb.loadChoices(), cb.loadChoices()]);
+  checkOpen("model-2");
+  const get = ["GET", "/support/choices"];
+  assert.deepEqual(requests, [get, get], "concurrent loads share the opening GET");
+
+  // Both explicit invalidations bypass the fresh cache without another open.
+  assert.equal(await cb.reloadModels(), "success");
+  checkOpen("model-4");
+  doc.dispatchEvent({ type: "ws-account-changed" });
+  await tick();
+  checkOpen("model-5");
+  assert.deepEqual(requests, [get, get, ["POST", "/support/choices/refresh"], get, get]);
+  ctrl.dispose();
+
+  now += ttl;
+  const fresh = await cb.loadChoices();
+  assert.equal(fresh.harnesses[0].models[0].id, "model-6", "load without opening also expires");
+});
+
+test("Settings choices drop stale TTL replies across disable toggles, filter disabled harnesses, and restore on re-enable", async () => {
+  const { doc } = createFakeDOM();
+  doc.body.removeChild = node => node.remove();
+  const en = readLocale("en");
+  const win = {
+    document: doc,
+    wsT(k, ...args) {
+      let s = en[k] || k;
+      args.forEach((v, i) => { s = s.replaceAll("{" + i + "}", String(v)); });
+      return s;
+    },
+    addEventListener() {}, removeEventListener() {}
+  };
+  const ttl = 5 * 60 * 1000;
+  let now = 1000;
+  const requests = [];
+  const pending = [];
+  const ctx = vm.createContext({
+    window: win, document: doc, Date: { now: () => now },
+    fetch: (url, options = {}) => {
+      requests.push([options.method || "GET", url]);
+      return new Promise(resolve => pending.push(resolve));
+    }
+  });
+  vm.runInContext(readAsset("dashboard-settings-combobox.js"), ctx);
+  const cb = win.WsSettingsCombobox;
+  const input = doc.createElement("input");
+  const ctrl = cb.attach(input, { getOptions: () => cb.backendOptions(input.value) });
+  doc.body.append(ctrl.node);
+  const pi = { harness: "pi-rpc", available: true, models: [{ id: "pi-model" }] };
+  const codex = { harness: "codex", available: true, models: [{ id: "gpt-5" }] };
+  const respond = (index, data) => pending[index]({ ok: true, json: async () => data });
+  const get = ["GET", "/support/choices"];
+  const disabledTag = en["js.settings.tier_routing.disabled.tag"];
+  const disabledTitle = en["js.settings.tier_routing.disabled.reference"].replace("{0}", "pi-rpc");
+
+  const initial = cb.loadChoices();
+  respond(0, { harnesses: [pi, codex], disabled_harnesses: [] });
+  await initial;
+  assert.deepEqual(cb.backendOptions("").map(o => o.id), ["pi-rpc", "codex"]);
+
+  // The five-minute cache expires when the picker opens; its GET is held
+  // while the Account toggle disables pi-rpc and starts a replacement read.
+  now += ttl;
+  ctrl.button.click();
+  assert.equal(requests.length, 2, "opening the expired picker starts a GET");
+  const stale = cb.loadChoices();
+  doc.dispatchEvent({ type: "ws-account-changed", detail: { disabled_harnesses: ["pi-rpc"] } });
+  assert.equal(requests.length, 3, "the disable toggle starts a replacement GET");
+  assert.deepEqual(Array.from(cb.disabledHarnesses()), ["pi-rpc"]);
+
+  const fresh = cb.loadChoices();
+  respond(2, { harnesses: [pi, codex], disabled_harnesses: ["pi-rpc"] });
+  const freshData = await fresh;
+  assert.deepEqual(freshData.harnesses.map(h => h.harness), ["codex"], "disabled harnesses are filtered from harnesses");
+  assert.deepEqual(freshData.all_harnesses.map(h => h.harness), ["pi-rpc", "codex"]);
+  assert.deepEqual(cb.backendOptions("").map(o => o.id), ["codex"], "disabled pi-rpc is not offered as a normal option");
+  const disabledOpt = cb.backendOptions("pi-rpc").find(o => o.id === "pi-rpc");
+  assert.deepEqual({ ...disabledOpt }, {
+    id: "pi-rpc", tag: disabledTag, unavailable: true, disabled: true, title: disabledTitle
+  });
+  assert.deepEqual(Array.from(cb.modelOptions("pi-rpc")), [], "disabled harness model options stay hidden");
+  assert.deepEqual(ctrl.popup.children.map(li => li.dataset.value), ["codex"], "the open picker filters disabled harnesses");
+
+  // The older TTL response tries to re-enable pi-rpc after the fresh answer;
+  // its generation and policy are stale, so it must be discarded.
+  respond(1, { harnesses: [pi, codex], disabled_harnesses: [] });
+  await stale;
+  assert.deepEqual(Array.from(cb.disabledHarnesses()), ["pi-rpc"], "stale TTL response cannot change the disabled policy");
+  assert.deepEqual(cb.backendOptions("").map(o => o.id), ["codex"], "stale TTL response cannot resurrect pi-rpc");
+  assert.deepEqual(Array.from(cb.modelOptions("pi-rpc")), []);
+  assert.deepEqual(requests, [get, get, get]);
+
+  // Re-enabling through Account restores pi-rpc and its models.
+  doc.dispatchEvent({ type: "ws-account-changed", detail: { disabled_harnesses: [] } });
+  assert.equal(requests.length, 4, "re-enable reloads choices");
+  const restored = cb.loadChoices();
+  respond(3, { harnesses: [pi, codex], disabled_harnesses: [] });
+  await restored;
+  assert.deepEqual(Array.from(cb.disabledHarnesses()), []);
+  assert.deepEqual(cb.backendOptions("").map(o => o.id), ["pi-rpc", "codex"]);
+  assert.equal(cb.backendOptions("pi-rpc").find(o => o.id === "pi-rpc").disabled, undefined);
+  assert.deepEqual(Array.from(cb.modelOptions("pi-rpc"), o => o.id), ["pi-model"]);
+  assert.deepEqual(ctrl.popup.children.map(li => li.dataset.value), ["pi-rpc", "codex"]);
+  ctrl.dispose();
+});
+
 test("Settings Account harness actions and ws-account-changed invalidate and reload combobox choices", async () => {
   const { doc } = createFakeDOM();
   let invalidated = 0;
@@ -590,6 +732,75 @@ test("Tracker and lead choices discard reversed pre-account-change responses", (
   assert.deepEqual(lead.supChoices.harnesses[0].models, [{ id: "new-model" }]);
   assert.equal(leadRefreshes, leadRefreshesAfterNew, "stale lead response does not refresh the picker");
   assert.equal(leadDone, leadDoneAfterNew, "stale lead response does not complete the pending read");
+});
+
+test("Lead manual reload discards a stale reply after a policy change without an account event", () => {
+  const requests = [];
+  const doneCalls = [];
+  const heldChoices = {
+    harnesses: [
+      { harness: "claude", lead: true, available: true, models: [{ id: "opus" }], efforts: ["low"], permission_levels: ["read-only"] },
+      { harness: "pi-rpc", lead: true, available: true, models: [{ id: "held-pi" }], efforts: ["low"], permission_levels: [] }
+    ],
+    disabled_harnesses: [],
+    wsEpoch: 0
+  };
+  const lead = vm.createContext({
+    mode: "index",
+    root: { hasAttribute: () => false },
+    supChoices: heldChoices,
+    supChoicesGen: 0,
+    doc: {
+      body: { appendChild() {} },
+      addEventListener() {}
+    },
+    rp: { P: {} },
+    supHarness: () => null,
+    tkFetch(path, options, done) {
+      assert.equal(path, "/support/choices");
+      requests.push(done);
+    },
+    wsT: k => k,
+    mk: () => ({ appendChild() {}, setAttribute() {}, classList: { toggle() {} }, style: {}, addEventListener() {} }),
+    rpBtn: () => ({ addEventListener() {} }),
+    rpId: () => "id"
+  });
+  vm.runInContext(readAsset("dashboard-lead-permissions.js"), lead);
+  const request = lead.beginLeadChoices();
+  lead.leadChoices((...args) => { doneCalls.push(args); }, null, () => true, null, request);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(doneCalls, [], "a manual reload waits for its choices GET");
+
+  assert.deepEqual(Array.from(lead.wsSetDisabledHarnesses(["pi-rpc"])), ["pi-rpc"]);
+  requests[0](200, {
+    harnesses: [
+      { harness: "claude", lead: true, available: true, models: [{ id: "opus" }], efforts: ["low"], permission_levels: ["read-only"] },
+      { harness: "pi-rpc", lead: true, available: true, models: [{ id: "stale-pi" }], efforts: ["low"], permission_levels: [] }
+    ],
+    disabled_harnesses: []
+  });
+
+  assert.deepEqual(doneCalls, [[false]], "the stale manual reload finishes done(false) so the button is released");
+  assert.deepEqual(Array.from(lead.wsDisabledHarnessNames()), ["pi-rpc"], "the newer policy survives the old response");
+  assert.equal(lead.supChoices, heldChoices, "the held choices object stays intact");
+  assert.deepEqual(Array.from(lead.supChoices.harnesses.map(h => h.harness)), ["claude", "pi-rpc"]);
+  assert.deepEqual(Array.from(lead.supChoices.disabled_harnesses), []);
+  assert.equal(lead.supChoices.wsEpoch, 0);
+
+  // leadPreflight keeps its fail-closed disabled-harness semantics.
+  lead.supHarness = name => ((lead.supChoices && lead.supChoices.harnesses) || []).find(h => h.harness === name) || null;
+  const preflight = [];
+  lead.leadPreflight("pi-rpc", null, (ok, h) => preflight.push([ok, h && h.harness]));
+  assert.equal(requests.length, 2);
+  const fresh = { harnesses: heldChoices.harnesses, disabled_harnesses: ["pi-rpc"] };
+  requests[1](200, fresh);
+  assert.deepEqual(preflight, [[false, "pi-rpc"]], "leadPreflight refuses a disabled harness");
+  assert.deepEqual(Array.from(lead.wsDisabledHarnessNames()), ["pi-rpc"]);
+  const allowed = [];
+  lead.leadPreflight("claude", null, ok => allowed.push(ok));
+  assert.equal(requests.length, 3);
+  requests[2](200, { ...fresh });
+  assert.deepEqual(allowed, [true], "leadPreflight still admits an enabled harness");
 });
 
 test("Tracker account invalidation after picker close releases the choices gate", () => {

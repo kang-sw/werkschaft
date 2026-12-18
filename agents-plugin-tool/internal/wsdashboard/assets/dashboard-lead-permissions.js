@@ -192,33 +192,47 @@
   // A list read here is stamped with the connection and account epochs it was
   // read in; only a list of the current epochs can offer common permission
   // levels. The request generation also rejects an older retry after a newer
-  // read has started.
+  // read has started. A manual reload reserves its generation before POST
+  // and waits for a complete GET. Partial lists can erase staged efforts.
+  // The rail observes fresh responses only, never the initially held list.
   function wsChoiceFresh(accountGen, policyGen) {
     return accountGen === (typeof supChoicesGen === "number" ? supChoicesGen : 0) &&
       (policyGen === undefined || typeof wsHarnessPolicyGen !== "function" || policyGen === wsHarnessPolicyGen());
   }
-  function leadChoices(done, refresh, active) {
-    var held = !!supChoices && !supChoices.error && !supChoices.wsStale;
+  function leadChoices(done, refresh, active, observe, reload) {
+    var held = !reload && !!supChoices && !supChoices.error && !supChoices.wsStale;
     // The daemon bounds one catalog listing at 15 seconds. Leave time for
     // the final publication, and keep polling light on a slow provider.
     var deadline = Date.now() + 18000, delay = 250;
     if (held) done();
+    if (active && !active()) return;
+    var request = reload || beginLeadChoices();
     function loadChoices() {
-      if (active && !active()) return;
+      if (!request.current() || (active && !active())) return;
       var epoch = permEpoch, accountGen = typeof supChoicesGen === "number" ? supChoicesGen : 0;
       var policyGen = typeof wsHarnessPolicyGen === "function" ? wsHarnessPolicyGen() : undefined;
-      var requestGen = (typeof supLeadChoicesGen === "number" ? supLeadChoicesGen : 0) + 1;
-      supLeadChoicesGen = requestGen;
       tkFetch("/support/choices", undefined, function (status, v) {
-        if (!wsChoiceFresh(accountGen, policyGen) || requestGen !== supLeadChoicesGen) return;
-        if (status === 200 && v && Array.isArray(v.harnesses)) {
-          wsAdoptChoicesDisabled(v, policyGen);
-          v.wsEpoch = epoch;
-          supChoices = v;
-        } else if (supChoices) supChoices.wsEpoch = -1;
-        if (!held) { held = true; done(); }
+        if (!request.current() || (reload && active && !active())) return;
+        // Another picker can adopt a newer policy without an account event.
+        // Discard the stale reply but release this card's reload button.
+        if (!wsChoiceFresh(accountGen, policyGen)) {
+          if (reload) done(false);
+          return;
+        }
+        var ok = status === 200 && v && Array.isArray(v.harnesses) && !v.error;
+        var pending = ok && v.pickers_pending;
+        if (ok) wsAdoptChoicesDisabled(v, policyGen);
+        if (ok && !(reload && pending)) { v.wsEpoch = epoch; supChoices = v; }
+        else if (!ok && supChoices) supChoices.wsEpoch = -1;
+        if (observe && epoch === permEpoch && (!active || active())) {
+          observe(ok ? v.harnesses : undefined);
+        }
+        var retry = pending && (reload || refresh) && Date.now() < deadline;
+        if (reload) {
+          if (!retry) done(!!ok && !pending);
+        } else if (!held) { held = true; done(); }
         else if (refresh) refresh();
-        if (status === 200 && v && v.pickers_pending && refresh && Date.now() < deadline) {
+        if (retry) {
           setTimeout(loadChoices, delay);
           delay = Math.min(delay * 2, 2000);
         }
@@ -271,6 +285,21 @@
   function wsDisabledHarnessNames() { return wsDisabledHarnesses.slice(); }
   function wsHarnessPolicyGen() { return wsDisabledPolicyGen; }
 
+  // Superseding a reload also releases its button, even if the old GET
+  // never returns. All retry callbacks share the original generation.
+  var supLeadChoicesGen = 0, cancelLeadReload = null;
+  function beginLeadChoices(cancel) {
+    if (cancelLeadReload) cancelLeadReload();
+    cancelLeadReload = cancel || null;
+    var gen = ++supLeadChoicesGen;
+    var account = typeof supChoicesGen === "number" ? supChoicesGen : 0;
+    return {
+      current: function () {
+        return gen === supLeadChoicesGen && account === (typeof supChoicesGen === "number" ? supChoicesGen : 0);
+      },
+      release: function () { if (gen === supLeadChoicesGen) cancelLeadReload = null; }
+    };
+  }
   // --- common permission level ------------------------------------------------
   // A hosted lead may carry a common permission level (read-only,
   // workdir-write, full) beside its native permission mode. The level is
@@ -292,7 +321,7 @@
     claude: { "read-only": "plan", "workdir-write": "acceptEdits", auto: "auto", full: "bypassPermissions" },
     codex: { "read-only": "read-only", "workdir-write": "workspace-write", full: "danger-full-access" }
   };
-  var permEpoch = 0, supLeadChoicesGen = 0, supPreflightChoicesGen = 0, permDlg = null;
+  var permEpoch = 0, permDlg = null;
   function permHarness(k) { return k === "claude" ? "Claude" : k; }
   // permLevels is harness's offered levels in order: null while unknown (no
   // list of the current epoch), empty when the daemon offers none.
@@ -332,47 +361,37 @@
   function permBody(level) {
     return level === "auto" ? { permission_level: "workdir-write", approval_strategy: "native_auto" } : { permission_level: level };
   }
-  // dashboardControlSupported reports whether the current daemon epoch
-  // advertises per-session dashboard_control_access opt-in for harness:
-  // null while unknown (no choices of this epoch), boolean otherwise.
-  function dashboardControlSupported(harness) {
-    if (!supChoices || supChoices.error || supChoices.wsEpoch !== permEpoch) return null;
-    var h = supHarness(harness);
-    return !!(h && h.lead === true && h.dashboard_control === true);
+  function leadAccountEpoch() {
+    return typeof supChoicesGen === "number" ? supChoicesGen : 0;
   }
-  function dashboardControlPreflight(harness, done) {
-    var epoch = permEpoch;
+  // A native creation with opt-ins needs the same fresh harness as a
+  // common level. Never let a late answer replace a newer catalog.
+  function leadPreflight(harness, level, done, signal) {
+    var epoch = permEpoch, request = beginLeadChoices();
     var accountGen = typeof supChoicesGen === "number" ? supChoicesGen : 0;
     var policyGen = typeof wsHarnessPolicyGen === "function" ? wsHarnessPolicyGen() : undefined;
-    var requestGen = ++supPreflightChoicesGen;
     tkFetch("/support/choices", undefined, function (status, v) {
-      if (!wsChoiceFresh(accountGen, policyGen) || requestGen !== supPreflightChoicesGen) { done(false); return; }
-      if (status === 200 && v && Array.isArray(v.harnesses)) {
-        wsAdoptChoicesDisabled(v, policyGen);
-        v.wsEpoch = epoch;
-        supChoices = v;
-      } else if (supChoices) supChoices.wsEpoch = -1;
+      if (signal && signal.aborted) return;
+      if (epoch !== permEpoch || !request.current() || !wsChoiceFresh(accountGen, policyGen)) {
+        done(false);
+        return;
+      }
+      if (status !== 200 || !v || v.error || !Array.isArray(v.harnesses)) {
+        if (supChoices) supChoices.wsEpoch = -1;
+        done(false);
+        return;
+      }
+      wsAdoptChoicesDisabled(v, policyGen);
+      v.wsEpoch = epoch;
+      supChoices = v;
       var h = supHarness(harness);
-      done(!!h && h.lead === true && h.available === true && h.dashboard_control === true);
-    });
+      done(!!h && h.lead === true && h.available === true &&
+        !wsDisabledHarness(harness) &&
+        (!level || (permLevels(harness) || []).indexOf(level) >= 0), h);
+    }, false, signal);
   }
-  // permPreflight re-reads the choices and answers whether the daemon that
-  // answers now offers level on an available lead-capable harness.
   function permPreflight(harness, level, done) {
-    var epoch = permEpoch;
-    var accountGen = typeof supChoicesGen === "number" ? supChoicesGen : 0;
-    var policyGen = typeof wsHarnessPolicyGen === "function" ? wsHarnessPolicyGen() : undefined;
-    var requestGen = ++supPreflightChoicesGen;
-    tkFetch("/support/choices", undefined, function (status, v) {
-      if (!wsChoiceFresh(accountGen, policyGen) || requestGen !== supPreflightChoicesGen) { done(false); return; }
-      if (status === 200 && v && Array.isArray(v.harnesses)) {
-        wsAdoptChoicesDisabled(v, policyGen);
-        v.wsEpoch = epoch;
-        supChoices = v;
-      } else if (supChoices) supChoices.wsEpoch = -1;
-      var h = supHarness(harness);
-      done(!!h && h.lead === true && h.available === true && (permLevels(harness) || []).indexOf(level) >= 0);
-    });
+    leadPreflight(harness, level, function (ok) { done(!!level && ok); });
   }
   // permRefused reports a selection route the daemon does not have: an
   // older daemon answers 404 or 405 before any creation or change.
@@ -504,6 +523,7 @@
   // popover redraws, reading the choices again once the stream is back.
   function permStreamSync(on) {
     if (!on) permEpoch++;
+    if (typeof wbControls !== "undefined" && wbControls) wbControls.support(on);
     var sp = rp.P && (rp.P.permSync ? rp.P : rp.P.sess && rp.P.sess.permSync ? rp.P.sess : null);
     if (sp) sp.permSync(on);
   }
@@ -512,7 +532,10 @@
   function permAccountChanged(event) {
     var detail = event && event.detail;
     if (detail && Array.isArray(detail.disabled_harnesses)) wsSetDisabledHarnesses(detail.disabled_harnesses);
+    if (typeof wbControls !== "undefined" && wbControls) wbControls.support(true);
     var sp = rp.P && (rp.P.permSync ? rp.P : rp.P.sess && rp.P.sess.permSync ? rp.P.sess : null);
+    // An open session form can queue its own recheck behind the initial load.
+    if (!sp || cancelLeadReload) beginLeadChoices();
     if (supChoices) supChoices.wsStale = true;
     if (typeof supAccountChanged === "function") supAccountChanged();
     else if (typeof supChoicesGen === "number") supChoicesGen++;

@@ -152,11 +152,10 @@
     var h = region("head");
     return !!(h && h.querySelector(".sinp"));
   }
-  // labelClean is the value the route stores: one line without control
-  // characters, trimmed, at most max characters.
-  function labelClean(s, max) {
-    var v = String(s).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").trim();
-    return Array.from(v).slice(0, max).join("").trim();
+  // Whitespace around a plain name is incidental. Around a slash path
+  // it belongs to a segment and must reach the validator unchanged.
+  function labelClean(s) {
+    return s.includes("/") ? s : s.trim();
   }
   // labelClick handles a click inside the head: the name copies, the pencil
   // starts the rename.
@@ -185,6 +184,7 @@
       box: sn, at: nm, cls: "sinp", hide: [nm, pen], route: "label",
       label: sn.getAttribute("data-label") || "", max: +sn.getAttribute("data-max") || 64,
       ph: id, aria: pen.getAttribute("aria-label") || "",
+      host: host,
       child: function () { return row()?.closest(".rkids"); },
       saved: function (label) {
         labelShow(sn, label);
@@ -224,7 +224,6 @@
     inp.className = ed.cls;
     inp.value = ed.label;
     inp.placeholder = ed.ph;
-    inp.maxLength = ed.max;
     inp.spellcheck = false;
     inp.setAttribute("autocomplete", "off");
     inp.setAttribute("aria-label", ed.aria);
@@ -232,13 +231,23 @@
     ed.box.insertBefore(inp, ed.at);
     ed.inp = inp;
     inp.addEventListener("keydown", function (e) { labelKey(ed, inp, e); });
+    var previous = "";
     ed.valid = function (v, typing) {
-      var invalid = v !== ed.label && v.includes("/") && !!ed.child?.();
-      if (invalid && (!typing || inp.getAttribute("aria-invalid") !== "true")) toast(wsT("js.label.fail", "🚫 /"));
-      inp.setAttribute("aria-invalid", String(invalid));
-      return !invalid;
+      // The shell owns the bridge for a framed header. Check on each
+      // edit so a late mount can recover without losing the draft.
+      var view = ed.host && ed.host !== doc ? ed.host.defaultView : window;
+      var bridge = view?.WsLabelFolders;
+      var check = bridge?.labelViolation;
+      var why = v === ed.label ? "" : check ? check(v, !!ed.child(), ed.max) : "loading";
+      if (why && (!typing || why !== previous)) {
+        toast(why === "loading" ? wsT("js.rail.layout.retry") :
+          bridge.labelViolationText(why, wsT, v, ed.max));
+      }
+      previous = why;
+      inp.setAttribute("aria-invalid", String(!!why));
+      return !why;
     };
-    function validate() { if (!inp.composing) ed.valid(labelClean(inp.value, inp.maxLength), true); }
+    function validate() { if (!inp.composing) ed.valid(labelClean(inp.value), true); }
     inp.addEventListener("input", validate);
     inp.addEventListener("compositionstart", function () { inp.composing = true; });
     inp.addEventListener("compositionend", function () {
@@ -263,9 +272,8 @@
   // input open. An unchanged value just closes it.
   function labelSave(ed, inp) {
     if (inp.saving || inp.composing) return;
-    if (inp.value.indexOf('"') !== -1) { toast(wsT("js.session.label.no_double_quotes")); return; }
-    var v = labelClean(inp.value, inp.maxLength);
-    if (v === ed.label) { labelEnd(ed); return; }
+    var v = labelClean(inp.value);
+    if (inp.value === ed.label || v === ed.label) { labelEnd(ed); return; }
     if (!ed.valid(v)) return;
     inp.saving = true;
     post(ed.route, { label: v }, function (ok, ans) {

@@ -384,3 +384,56 @@ test("moving a changed cold row into view consumes its existing parsed node", ()
   assert.equal(next.rows.b.node, null);
   assert.equal(parses.length, 0, "a new visible destination reuses the delta parse");
 });
+
+test("cold foldedLabels follow mergeRows changes without reviving history DOM", () => {
+  const { doc, parses, caches, R } = world();
+  const raw = '<div class="rws"><div class="wsbody"><div class="rwt"><div class="rsessions">' + row("a") +
+    '<div class="rended" data-k="arch"><div class="rsessions">' +
+    row("coldA", "", "", "Folder/Arch A", "archived") + '</div></div>' +
+    '<div class="rended" data-k="del"><div class="rsessions">' +
+    row("coldD", "", "", "Folder/Del D", "ended") + '</div></div>' +
+    '</div></div></div></div>';
+  const input = R.rowInputFull(raw, doc);
+  const root = parse(doc, raw), box = root.querySelector(".rsessions");
+  R.hoverUpdates(root);
+  assert.equal(root.querySelector(".rended"), null, "both history folds are cold");
+  assert.equal(root.querySelector('[data-rid="coldA"]'), null);
+  assert.equal(root.querySelector('[data-rid="coldD"]'), null);
+  assert.deepEqual(Array.from(R.foldedLabels(box)), ["Folder/Arch A", "Folder/Del D"]);
+  assert.equal(root.querySelector(".rended"), null, "reading cold labels creates no nodes");
+  assertColdValues(caches);
+
+  const before = root.querySelectorAll("*").length;
+  const next = patch(R, doc, input, input.order, [
+    ["coldA", row("coldA", "", "", "Folder/Arch A2", "archived")],
+    ["coldD", row("coldD", "", "", "Folder/Del D2", "ended")],
+    ["a", row("a").replace(">hover<", ">active<")],
+  ]);
+  parses.length = 0;
+  let creates = 0;
+  const create = doc.createElement;
+  doc.createElement = tag => { creates++; return create(tag); };
+  assert.equal(R.mergeRows(root, input, next), true, "changed cold labels are visible work for marks");
+  doc.createElement = create;
+  assert.equal(creates, 0, "cold label merge creates no history elements");
+  assert.equal(parses.length, 0, "cold label merge parses no history markup");
+  assert.equal(root.querySelectorAll("*").length, before);
+  assert.equal(root.querySelector(".rended"), null, "merge never revives history folds");
+  assert.equal(root.querySelector('[data-rid="coldA"]'), null);
+  assert.equal(root.querySelector('[data-rid="coldD"]'), null);
+  assert.deepEqual(Array.from(R.foldedLabels(box)), ["Folder/Arch A2", "Folder/Del D2"]);
+  assert.equal(root.querySelector(".rended"), null, "updated cold labels stay cold");
+  assertColdValues(caches);
+
+  const hover = patch(R, doc, next, next.order, [
+    ["coldA", row("coldA", "", "", "Folder/Arch A2", "archived").replace(">hover<", ">arch hover<")],
+  ]);
+  parses.length = 0;
+  assert.equal(R.mergeRows(root, next, hover), false, "hover-only cold source changes keep the rail in place");
+  assert.equal(parses.length, 0);
+  assert.equal(root.querySelector(".rended"), null);
+  assert.equal(root.querySelector('[data-rid="coldA"]'), null);
+  assert.deepEqual(Array.from(R.foldedLabels(box)), ["Folder/Arch A2", "Folder/Del D2"]);
+  assert.equal(root.querySelector(".rended"), null, "foldedLabels never materializes hover-only updates");
+  assertColdValues(caches);
+});

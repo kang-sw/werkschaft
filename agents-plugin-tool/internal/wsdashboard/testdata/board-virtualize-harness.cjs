@@ -242,6 +242,8 @@ function loadVirtualWorld(nodes = [], ledger = false, extra = {}) {
     mountFramesPaced: sec => calls.mountedFrames.push({ topic: sec.getAttribute('data-topic'), immediate: false }),
     readAnswers: sec => ({ [`ans-${sec.getAttribute('data-topic')}`]: 'draft-1' }),
     writeAnswers: (sec, a) => calls.answersWritten.push({ topic: sec.getAttribute('data-topic'), answers: a }),
+    boardChoiceResetNotice: () => {},
+    queueDraft: () => {},
     frameHeights: sec => ({ [`doc-${sec.getAttribute('data-topic')}`]: '320px' }),
     setFrameHeights: () => {},
     restoreOpen: sec => calls.restoredOpen.push(sec.getAttribute('data-topic')),

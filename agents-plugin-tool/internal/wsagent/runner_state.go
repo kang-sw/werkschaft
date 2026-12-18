@@ -112,8 +112,14 @@ type State struct {
 	// Lead marks a hosted lead session; the fields below are its own.
 	Lead bool `json:"lead,omitempty"`
 	// WhiteboardOnly reports the lead's sticky whiteboard-only mode.
-	WhiteboardOnly    bool `json:"whiteboard_only,omitempty"`
-	WhiteboardSidecar bool `json:"whiteboard_sidecar,omitempty"`
+	WhiteboardOnly bool `json:"whiteboard_only,omitempty"`
+	// WhiteboardOnlyRev is the live monotonic revision synchronized with
+	// WhiteboardOnly; additive T0, absent when zero.
+	WhiteboardOnlyRev int64 `json:"whiteboard_only_rev,omitempty"`
+	WhiteboardSidecar bool  `json:"whiteboard_sidecar,omitempty"`
+	// WhiteboardSidecarBusy reports active board work or rotation that would
+	// reject a sidecar change; projected only by the individual GET.
+	WhiteboardSidecarBusy bool `json:"whiteboard_sidecar_busy,omitempty"`
 	// ConvHistoryAccess is the persisted opt-in flag for conv.* MCP tools.
 	ConvHistoryAccess bool `json:"conv_history_access,omitempty"`
 	ComputerUseAccess bool `json:"computer_use_access,omitempty"`

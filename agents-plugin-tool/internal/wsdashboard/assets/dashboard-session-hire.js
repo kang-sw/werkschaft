@@ -3,8 +3,8 @@
   // owner to create a session for it. The rail marks each pending request
   // (the requester's chip, a pending ghost row under it, and the shell's
   // topbar badge); this fragment adds the arrival toast, the queue popover,
-  // the approval modal, and the root switch (a card in the hosted session
-  // menu, an item in a CLI lead row's menu). Its pure rules come from the
+  // the approval modal, and the CLI root switch. Hosted
+  // sessions use the shared session controls panel. Its pure rules come from the
   // classic session-hire-model build (window.WsSessionHireModel); a page
   // without that build leaves the whole UI off. The queue (GET
   // /session-hire) and the switch (/s/<rid>/hiring) answer viewers on this
@@ -652,69 +652,6 @@
   }
   function hireFlagErr(status, text) {
     return status ? String(text || "").trim() || "HTTP " + status : wsT("js.post.unreachable");
-  }
-  // hireToggleCard mounts the switch as a card in the hosted session menu
-  // under host; open(rid) reads its state (the card stays hidden for a
-  // session that cannot have one, or a viewer on another machine).
-  function hireToggleCard(host) {
-    if (!HIRE_MODEL) return null;
-    var C = { gen: 0, rid: "", meta: null, busy: false, err: "" };
-    var card = C.el = host.appendChild(mk("section", "lmenu-card lmenu-tog-card d-hire-root-card"));
-    card.hidden = true;
-    var row = card.appendChild(mk("div", "lmenu-tog-row"));
-    var left = row.appendChild(mk("div", "lmenu-tog-left"));
-    left.appendChild(mk("span", "lmenu-tog-title", wsT("js.hire.root.title")));
-    var sw = row.appendChild(rpBtn("lmenu-sw d-hire-sw", ""));
-    sw.setAttribute("role", "switch");
-    sw.setAttribute("aria-label", wsT("js.hire.root.title"));
-    var st = sw.appendChild(mk("span", "lmenu-sw-state"));
-    sw.appendChild(mk("i"));
-    var desc = card.appendChild(mk("p", "d-hire-root-desc", wsT("js.hire.root.desc")));
-    var why = card.appendChild(mk("p", "d-hire-root-why"));
-    desc.id = rpId();
-    sw.setAttribute("aria-describedby", desc.id);
-    function draw() {
-      var v = HIRE_MODEL.toggleView(C.meta);
-      sw.setAttribute("aria-checked", String(v.checked));
-      st.textContent = wsT(v.checked ? "js.hire.root.on" : "js.hire.root.off");
-      sw.disabled = C.busy || v.disabled;
-      var text = C.err || (v.disabled ? wsT(v.reasonKey) : "");
-      why.textContent = text;
-      why.hidden = !text;
-      why.classList.toggle("err", !!C.err);
-      card.classList.toggle("is-locked", v.disabled);
-    }
-    sw.addEventListener("click", function () {
-      var v = HIRE_MODEL.toggleView(C.meta), gen = C.gen;
-      if (C.busy || v.disabled) return;
-      C.busy = true;
-      C.err = "";
-      draw();
-      hireFlag(C.rid, !v.checked, function (status, m, _tag, text) {
-        if (gen !== C.gen) return;
-        C.busy = false;
-        if (status === 200) C.meta = { enabled: m.enabled === true, hired: m.hired === true, locked: (C.meta && C.meta.locked) || "" };
-        else C.err = hireFlagErr(status, text);
-        draw();
-      });
-    });
-    C.open = function (rid) {
-      var gen = ++C.gen;
-      C.rid = rid;
-      C.meta = null;
-      C.busy = false;
-      C.err = "";
-      card.hidden = true;
-      if (!rid) return;
-      hireFlag(rid, undefined, function (status, m) {
-        if (gen !== C.gen) return;
-        card.hidden = status !== 200;
-        if (status === 200) { C.meta = m; draw(); }
-        if (typeof railPopPlace === "function") railPopPlace();
-      });
-    };
-    C.close = function () { C.gen++; C.busy = false; };
-    return C;
   }
   // hireMenuItem adds the switch to a CLI lead row's menu: add(icon, text,
   // fn) makes the item, live() says the menu still shows this row. The
