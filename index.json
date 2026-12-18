@@ -491,6 +491,9 @@
         }
       }
     },
+    "261218-feat-whiteboard-bottom-unread-pill-inline-merge": {
+      "registered_at": "2026-12-18T01:02:02Z"
+    },
     "261218-refactor-split-dashboard-locks-view-asset": {
       "registered_at": "2026-12-17T22:13:30Z"
     }
