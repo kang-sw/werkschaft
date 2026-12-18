@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 6e5f47497305610c
 sage-review-completeness-reviewed: 6e5f47497305610c
+completed: 2026-12-18
 ---
 
 # Werkschaft per-harness disable toggle (tier-routing and picker hide plus global fail-closed block)
@@ -101,6 +102,12 @@ Users need a machine/user-level way to disable any builtin Werkschaft harness (`
 
 - Phase 1 verification: include companion/mini explicit refusal, automatic exclusion and re-enable restoration, restart/wake preservation, stored graph re-save, canonical explicit errors, stale compaction/browser-cache invalidation, and final-lead refusal for both UI and non-UI scalar writes; targeted config/admission/fallback tests prove global-only validation, canonical refusal, disabled-target exclusion, unchanged routing/records, live toggle visibility, and restoration on re-enable before proceeding to Phase 2.
 
+### Result (d4fae6008b) - 2026-12-18
+
+- Registered `agent.disabled_harnesses` as a global-only scalar. Both Settings and direct writes validate builtin names and preserve at least one registered lead. Explicit disabled targets return `disabled_harness` through MCP or HTTP 409. Implicit tracker support returns HTTP 503 when no eligible support profile remains and preserves the saved selection.
+- Applied the policy at admission, launch, wake, switch, new-turn and fallback boundaries. Selectable tier and support projections omit disabled targets while saved graphs and sessions remain readable. Direct `pi.<size>` resolves to `pi-rpc` and stored legacy Pi redirects resolve to Werk before policy checks.
+- The focused Go matrix passed all 33 disabled-harness tests across wsconfig, wsagent, mcp and wsdashboard. Coverage includes companion, mini, restart, fallback, final-lead refusal and restoration. Phase 3 verified warm compaction I/O and cache invalidation.
+
 ### Phase 2: Dashboard Settings toggle, guard, warnings, and selector hiding
 
 - Add dedicated per-harness enable/disable controls in Dashboard Settings (`dashboard-settings-account-harness.js`, per `(5626)`) covering `claude`, `codex`, `agy`, `pi-rpc`, `werk`; render `pi-rpc`/`werk` as named toggle-only rows in this group independent of identity/auth cards per `(5736)`, with the last-lead guard chosen by `(5627)`, using existing `/api/config/*` snapshot/set routes and `dashboard-style.md` patterns.
@@ -109,12 +116,26 @@ Users need a machine/user-level way to disable any builtin Werkschaft harness (`
 
 - Phase 2 verification: run fast frontend gates plus targeted dashboard/VM tests and a live-source visual check of all five toggles, last-lead refusal, selector hiding, warnings, and existing-session badges before proceeding to Phase 3.
 
+### Result (2e5a776959) - 2026-12-18
+
+- Added all five Account toggles and the last-lead guard. Pi and Werk remain available as toggle-only rows without identity data. Account changes and refreshed server choices update new-session, composer, switch, support and tier pickers. An open form clears a newly disabled choice without substituting another harness.
+- Session badges and tier rules warn about disabled references. Stored options remain visible and read-only while users can switch away or repair a bundle. Drafts and existing sessions survive disable and re-enable.
+- Offline Chromium against live-source assets and mocked responses verified desktop and mobile controls, keyboard access, last-lead locking, filtered session options, badge and warning restoration, and distinct direct Pi and retired Pi-to-Werk labels. Focused Account, picker, badge and tier VM suites passed. The frontend build passed with one existing size warning for `remote-chat.mjs` (1.1 MB).
+
 ### Phase 3: Regression matrix and compatibility verification
 
 - Add targeted Go and JS/VM tests for allow/deny behavior across single and multiple disabled harnesses, persisted routing preservation and re-enable restoration, saved/historical sessions, explicit refusal errors, all fallback exclusions, support saved-selection preservation, Claude-disabled no-enabled-support HTTP 503 versus explicit-disabled HTTP 409, re-enable restoration without broadening support tools/authority, config resolve behavior, `/support/choices`, `agent.tiers`, tier-routing editor warnings, session badges, Settings toggle and last-lead guard (including visible, usable `pi-rpc`/`werk` toggle-only rows without auth data), and manifest/config drift.
 - Keep `agent.tier_routing` shape and leave all stored-session/record schemas unchanged; confirm T0 compatibility evidence in tests or commit context.
 
 - Phase 3 verification: run the cross-path regression matrix and settings/manifest/static guards listed below, including T0 scalar preservation and unchanged routing/session schemas.
+
+### Result (de9dd600ab) - 2026-12-18
+
+- Added regression coverage for admission, routing, fallback, HTTP errors, persisted state, live choice changes and Settings lifecycle. Cached the policy with the pooled summary generation, filtered concrete disabled bundle slots and wildcard group targets, and detached Settings account listeners on pagehide.
+- T0 scalar preservation uses `wsconfig/config.go:41-47` and the existing whole-map writer in `wsconfig/resolver.go:359-390`. Older writers retain the sibling override and reopening reads it through `wsconfig/global.go:48-51`. `TestDisabledHarnessT0RoundTripAndGraphResave` and `TestDisabledHarnessWakeAndRestartPreserveStoredSessions` passed. Routing and record schemas are unchanged.
+- The cross-package Go matrix passed 98 tests. The settings, manifest and static guard run passed 31. Full wsconfig, wsagent and mcp passed across runs. The dashboard rerun passed with the two baseline board tests excluded. Baseline exceptions (#112 and `4366504879`) were verified separately. The standalone `frontend-settings.test.js` expectations at lines 131, 184 and 1773 also failed on the base (40 of 43 passed). Both `TestBoardJSONGoldenParity` and `TestBoardKeepWiring` reproduced on the base and were fixed separately on develop in `4366504879`.
+- `node frontend/build.mjs --install`, `npm run --prefix frontend verify` (6,975 passed, six skipped), full frontendcontract, wsi18n and wstestutil, package asset generation check and diff checks passed. The final build retained one existing size warning. Final tests emitted zero warnings. The repair rerun included both wait ratchets, Windows guards, 61 disabled-harness and pooled-summary tests, and seven Settings session tests including two close/reopen cycles. Broad browser-tagged and race suites were omitted. No live daemon or paid-service tests ran.
+- Independent full review covered correctness, fit, tests and performance in R1 (`f88d45087abd..cea8d6ad8125`) and targeted R2 (`cea8d6ad8125..de9dd600ab00`). R2 cleared HARN-001 (listener teardown), HARN-002 (process and send assertions) and HARN-003 (unified inbox wait). The lead accepted HARN-004, extracting the shared policy helpers to TypeScript, as a non-blocking Minor follow-up.
 
 ## Verification
 
