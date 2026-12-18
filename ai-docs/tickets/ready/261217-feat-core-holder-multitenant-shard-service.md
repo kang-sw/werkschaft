@@ -144,6 +144,14 @@ Implement the tenant registry, identities, flat shard_launch/shard_drain/shard_i
 
 Completion/verification: direct adapter/control tests cover same-key overflow/lifetime replacement, non-reused candidate IDs, daemon boot/generation overlap, exact slot/profile/boot credential fences, bounded multi-page inventory, authentication/frame/error bounds and single physical Core record regardless of tenant count. Existing holder v1 call/auth semantics remain valid at this service boundary; daemon 0.55.x caller continuity is not promised across the approved 0.56 minor boundary.
 
+### Result (f11fdae8fe) - 2026-12-18
+
+Implemented authenticated holder v1 shard controls and bounded inventory, boot-scoped candidate allocation and credential floors, listenerless tenant services and virtual child routing on a single Core record. The command registers lazy adapter factories. The explicitly selected CoreShardHost reuses the physical Hub generation and maps the returned raw identity to gs-. Production selection, both multiplexer defaults and the T3 floor transition remain unchanged.
+
+The integrated focused run on f11fdae8fe passed 264 tests and subtests across wsholdergo, wsholder, holderhub, cmd/ws-mcp and wstestutil, including TestTestwaitRatchet and TestWindowsTestStaticGuards. It reported zero skips and zero warnings. The focused TestCoreShard race run, affected vet checks and diff checks passed.
+
+Full correctness, fit, test and performance review of f42f91667d..f11fdae8fe found no Critical or Important issues. Phase 2 will strengthen the minor replay assertion gap alongside retention and restart tests. Broad suites were omitted in favor of focused integration checks.
+
 ### Phase 2: Tenant isolation and Core-owned lifecycle
 
 Implement tenant panic boundaries/quarantine, independent Limits and adapter-local queues, idle/profile/credential drains, per-instance allocation, reservation pinning and generation-safe retirement. Core remains alive while a tenant has active/reserved/unconsumed work under the established bounded-result semantics. Durable exit persistence precedes Ack; active==0 alone cannot discard an unacked result. One failing/exhausted/drained tenant cannot stop Core/PTY children or siblings. Same/newer-compatible-runtime restart recovers live tenants normally, without first-cutover quiescence or process transplant.
