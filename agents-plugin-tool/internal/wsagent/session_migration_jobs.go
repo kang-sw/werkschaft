@@ -494,6 +494,7 @@ func (r *Runner) releaseJobSourceOwned(job *sessionMigrationJob, releaseHold boo
 	delete(r.migrationReservationOwners, id)
 	delete(r.migrating, id)
 	r.mu.Unlock()
+	r.forgetMigrationReplaySettled(c)
 	return true
 }
 

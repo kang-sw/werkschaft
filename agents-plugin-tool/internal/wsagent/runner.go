@@ -702,6 +702,11 @@ type Runner struct {
 	migrationWake         func()
 	migrationJobsShutdown bool
 	migrationJobWG        sync.WaitGroup
+	// migrationReplayMu guards migrationReplaySettled, one-shot channels
+	// closed when a restored Move source actor's rejoin replay ends. A closed
+	// channel stays in the map so a late reader observes settlement.
+	migrationReplayMu      sync.Mutex
+	migrationReplaySettled map[*conv]chan struct{}
 	// slotEpoch/harnessSlotCursor/harnessSlotTarget record the latest
 	// QueueHarnessAccountSlot broadcast per harness combining durable registry
 	// revisions with a runner-wide monotonic in-memory epoch so parked children

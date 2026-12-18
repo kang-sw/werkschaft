@@ -257,9 +257,57 @@ func (r *Runner) migrationJobSourceLifecycle(c *conv) error {
 	return err
 }
 
+// migrationReplaySettledChan returns the one-shot signal for a restored Move
+// source actor's replay completion, creating it if no startup binding did.
+func (r *Runner) migrationReplaySettledChan(c *conv) <-chan struct{} {
+	if r == nil || c == nil {
+		return nil
+	}
+	r.migrationReplayMu.Lock()
+	defer r.migrationReplayMu.Unlock()
+	if r.migrationReplaySettled == nil {
+		r.migrationReplaySettled = map[*conv]chan struct{}{}
+	}
+	ch := r.migrationReplaySettled[c]
+	if ch == nil {
+		ch = make(chan struct{})
+		r.migrationReplaySettled[c] = ch
+	}
+	return ch
+}
+
+// signalMigrationReplaySettled closes the actor's replay signal once. A closed
+// channel stays in the map so a reader that arrives after settlement sees it.
+func (r *Runner) signalMigrationReplaySettled(c *conv) {
+	if r == nil || c == nil {
+		return
+	}
+	r.migrationReplayMu.Lock()
+	if ch := r.migrationReplaySettled[c]; ch != nil {
+		select {
+		case <-ch:
+		default:
+			close(ch)
+		}
+	}
+	r.migrationReplayMu.Unlock()
+}
+
+func (r *Runner) forgetMigrationReplaySettled(c *conv) {
+	if r == nil || c == nil {
+		return
+	}
+	r.migrationReplayMu.Lock()
+	delete(r.migrationReplaySettled, c)
+	r.migrationReplayMu.Unlock()
+}
+
 // bindStartupMigrationSource associates a started source conversation with its
 // rehydrated job before resumed work is launched. The Move hold itself was
-// installed when the conversation actor was constructed.
+// installed when the conversation actor was constructed. Clone keeps the
+// immediate actor baseline; Move defers its baseline and eligibility until the
+// restored actor's replay settles so quiet historical turns cannot look like
+// post-admission activity.
 func (r *Runner) bindStartupMigrationSource(id string, c *conv) {
 	if r == nil || c == nil {
 		return
@@ -276,12 +324,20 @@ func (r *Runner) bindStartupMigrationSource(id string, c *conv) {
 	job.mu.Lock()
 	if job.sourceConv == nil {
 		job.sourceConv = c
-		job.turnSnap = snap
+		if job.mode != wsdashboard.MigrationMove {
+			job.turnSnap = snap
+		}
 	}
 	mode := job.mode
 	job.mu.Unlock()
 	if mode == wsdashboard.MigrationMove {
 		c.migrationHold.Store(true)
+		r.migrationReplaySettledChan(c)
+		var replaying bool
+		ran := c.do(func() { replaying = c.replaying })
+		if !ran || !replaying {
+			r.signalMigrationReplaySettled(c)
+		}
 	}
 }
 
@@ -346,14 +402,11 @@ func (r *Runner) launchStartupMigrationJob(job *sessionMigrationJob) {
 		r.failStartupMigrationJob(job, errors.New("source conversation unavailable during migration recovery"))
 		return
 	}
-	if err := r.migrationJobSourceLifecycle(srcConv); err != nil {
-		if r.stopping.Load() || job.isCanceled() {
-			return
-		}
-		r.failStartupMigrationJob(job, err)
-		return
-	}
 	if mode == wsdashboard.MigrationMove {
+		// Keep the pre-replay durable continuity guard, then defer the
+		// restored baseline, lifecycle eligibility and post-replay continuity
+		// check until the actor's replay has settled. The wait runs off the
+		// startup path and never blocks inference or new input.
 		if err := r.verifyMigrationContinuityValue(srcConv, continuity); err != nil {
 			if r.stopping.Load() || job.isCanceled() {
 				return
@@ -361,7 +414,84 @@ func (r *Runner) launchStartupMigrationJob(job *sessionMigrationJob) {
 			r.failStartupMigrationJob(job, err)
 			return
 		}
+		r.startStartupMoveAfterReplay(job, srcConv)
+		return
 	}
+	if err := r.migrationJobSourceLifecycle(srcConv); err != nil {
+		if r.stopping.Load() || job.isCanceled() {
+			return
+		}
+		r.failStartupMigrationJob(job, err)
+		return
+	}
+	r.resumeStartupMigrationJob(job)
+}
+
+// startStartupMoveAfterReplay registers the replay wait on the migration
+// waitgroup under migrationJobsMu, keeping Close's Wait free of Add races.
+func (r *Runner) startStartupMoveAfterReplay(job *sessionMigrationJob, srcConv *conv) {
+	r.migrationJobsMu.Lock()
+	if r.migrationJobsShutdown || r.stopping.Load() || job.isCanceled() || job.isTerminal() {
+		r.migrationJobsMu.Unlock()
+		return
+	}
+	r.migrationJobWG.Add(1)
+	r.migrationJobsMu.Unlock()
+	go func() {
+		defer r.migrationJobWG.Done()
+		r.resumeStartupMoveAfterReplay(job, srcConv)
+	}()
+}
+
+func (r *Runner) resumeStartupMoveAfterReplay(job *sessionMigrationJob, srcConv *conv) {
+	if settled := r.migrationReplaySettledChan(srcConv); settled != nil {
+		select {
+		case <-settled:
+		case <-job.ctx.Done():
+			return
+		case <-r.quit:
+			return
+		}
+	}
+	if r.stopping.Load() || job.isCanceled() || job.isTerminal() {
+		return
+	}
+	var snap migrationTurnSnap
+	if !srcConv.do(func() { snap = srcConv.migrationTurnSnapNow() }) {
+		if r.stopping.Load() || job.isCanceled() || job.isTerminal() {
+			return
+		}
+		r.failStartupMigrationJob(job, errors.New("source conversation unavailable during migration recovery"))
+		return
+	}
+	if r.stopping.Load() || job.isCanceled() || job.isTerminal() {
+		return
+	}
+	job.mu.Lock()
+	if job.sourceConv == nil {
+		job.sourceConv = srcConv
+	}
+	job.turnSnap = snap
+	continuity := job.continuity
+	job.mu.Unlock()
+	if err := r.migrationJobSourceLifecycle(srcConv); err != nil {
+		if r.stopping.Load() || job.isCanceled() {
+			return
+		}
+		r.failStartupMigrationJob(job, err)
+		return
+	}
+	if err := r.verifyMigrationContinuityValue(srcConv, continuity); err != nil {
+		if r.stopping.Load() || job.isCanceled() {
+			return
+		}
+		r.failStartupMigrationJob(job, err)
+		return
+	}
+	r.resumeStartupMigrationJob(job)
+}
+
+func (r *Runner) resumeStartupMigrationJob(job *sessionMigrationJob) {
 	if err := r.ResumeSessionMigrationJobWithSnapshot(context.Background(), job, migrationRestartResumeMaxAttempts); err != nil {
 		if errors.Is(err, errMigrationJobShutdown) || r.stopping.Load() || job.isCanceled() || job.isTerminal() {
 			return

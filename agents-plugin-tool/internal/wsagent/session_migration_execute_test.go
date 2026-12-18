@@ -923,3 +923,68 @@ func TestExecuteSessionMigrationValidationAndRefusals(t *testing.T) {
 		t.Fatalf("worktree refusal = %+v, want [worktree]", refWT)
 	}
 }
+
+func TestExecuteSessionMigrationSameRootCloneAllowedAndMoveRefused(t *testing.T) {
+	t.Parallel()
+	stores := &fakeMigrationStores{
+		boards: map[string]string{}, agendas: map[string]string{}, attachments: map[string][]string{},
+	}
+	h := newLeadHarness(t)
+	h.opts.SessionMigration = stores
+	h.start()
+	src, holder := h.runLead("same-root task alpha")
+	h.holders.out(holder,
+		stateLine(HarnessRunning),
+		replyLine("u1", "same-root answer beta"),
+		resultLine(),
+		stateLine(HarnessIdle),
+	)
+	h.idle(src)
+	srcRec := h.record(src)
+	stores.mu.Lock()
+	stores.boards[src] = "board-same-root"
+	stores.agendas[srcRec.WSKey] = `{"topic":"same-root"}`
+	stores.attachments[src] = []string{"same.png"}
+	stores.mu.Unlock()
+
+	_, err := h.runner.ExecuteSessionMigration(context.Background(), wsdashboard.SessionMigrationRequest{
+		SourceReplyID: src, Mode: wsdashboard.MigrationMove, TargetRoot: srcRec.Root,
+	})
+	assertHTTPStatus(t, "same-root synchronous move", err, http.StatusBadRequest)
+	if h.runner.resident(src) == nil || h.runner.RetiredByMove(src) {
+		t.Fatal("same-root Move refusal disturbed the source")
+	}
+	if calls := stores.recordedCalls(); len(calls) != 0 {
+		t.Fatalf("same-root Move refusal ran store copies: %v", calls)
+	}
+
+	res, err := h.runner.ExecuteSessionMigration(context.Background(), wsdashboard.SessionMigrationRequest{
+		SourceReplyID: src, Mode: wsdashboard.MigrationClone, TargetRoot: srcRec.Root,
+	})
+	if err != nil {
+		t.Fatalf("same-root synchronous clone: %v", err)
+	}
+	if res.ReplyID == "" || res.ReplyID == src || res.Root != srcRec.Root ||
+		res.Mode != wsdashboard.MigrationClone || res.SourceRetired {
+		t.Fatalf("same-root Clone result = %+v", res)
+	}
+	if h.runner.resident(src) == nil || h.runner.RetiredByMove(src) {
+		t.Fatal("same-root Clone disturbed the source")
+	}
+	dstRec := h.record(res.ReplyID)
+	if dstRec.Root != srcRec.Root || dstRec.MigrationNotice == nil ||
+		dstRec.MigrationNotice.Mode != string(wsdashboard.MigrationClone) || dstRec.MigrationNotice.SourceReplyID != src {
+		t.Fatalf("same-root Clone destination = %+v", dstRec)
+	}
+	stores.mu.Lock()
+	if stores.agendas[dstRec.WSKey] != `{"topic":"same-root"}` || stores.boards[res.ReplyID] != "board-same-root" ||
+		len(stores.attachments[res.ReplyID]) != 1 || stores.attachments[res.ReplyID][0] != "same.png" {
+		t.Fatalf("same-root Clone stores = agenda %q board %q attachments %v",
+			stores.agendas[dstRec.WSKey], stores.boards[res.ReplyID], stores.attachments[res.ReplyID])
+	}
+	transfers := len(stores.transferCalls)
+	stores.mu.Unlock()
+	if transfers != 0 {
+		t.Fatalf("same-root Clone transferred mail %d times", transfers)
+	}
+}
