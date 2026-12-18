@@ -234,9 +234,36 @@ test("Settings Account harness actions and ws-account-changed invalidate and rel
   assert.equal(invalidated, 4, "slot sign-in poll success invalidates choices");
   assert.equal(statusRefreshes, 4);
 
-  // Preserve Settings shell account.refreshStatus listener on ws-account-changed while combobox owns reloadChoices.
+  // Preserve Settings shell wrapper listener contract and cleanup while combobox owns reloadChoices.
   const settingsSrc = readAsset("dashboard-settings.js");
-  assert.match(settingsSrc, /addEventListener\("ws-account-changed",\s*account\.refreshStatus\)/);
+  const wrapperMatch = settingsSrc.match(/var onAccountChanged = (function \(event\) \{[\s\S]*?\n      \});/);
+  assert.ok(wrapperMatch, "dashboard-settings.js defines the onAccountChanged wrapper");
+  assert.match(settingsSrc, /addEventListener\("ws-account-changed",\s*onAccountChanged\)/);
+  assert.match(settingsSrc, /removeEventListener\("ws-account-changed",\s*onAccountChanged\)/);
+  const order = [];
+  const applied = [];
+  let renders = 0;
+  const policyEntries = [{ key: "agent.disabled_harnesses", value: "" }];
+  const wrapperCtx = vm.createContext({
+    account: {
+      refreshStatus() { order.push("refreshStatus"); },
+      applyDisabledHarnesses(names) { order.push("apply"); applied.push(Array.from(names)); }
+    },
+    snapshot: { entries: policyEntries },
+    renderCounts() { renders++; }
+  });
+  const onAccountChanged = vm.runInContext("(" + wrapperMatch[1] + ")", wrapperCtx);
+  onAccountChanged({ detail: { disabled_harnesses: ["codex", "werk"] } });
+  assert.deepEqual(order, ["refreshStatus", "apply"], "refreshStatus runs before applying disabled_harnesses");
+  assert.deepEqual(applied, [["codex", "werk"]]);
+  assert.equal(policyEntries[0].value, "codex,werk");
+  assert.equal(renders, 1);
+  onAccountChanged({ detail: { unrelated: true } });
+  assert.deepEqual(order, ["refreshStatus", "apply", "refreshStatus"]);
+  assert.equal(applied.length, 1);
+  assert.equal(renders, 1);
+  onAccountChanged(undefined);
+  assert.equal(order.filter(step => step === "refreshStatus").length, 3);
   assert.equal(reloaded, 0);
 });
 
@@ -318,6 +345,51 @@ test("New Session invalidates closed cache and live-reloads open modal on accoun
   assert.equal(syncCalls, 1);
   assert.equal(supCalls, 1);
   assert.equal(lpCtx.supChoices.wsStale, true);
+});
+
+test("New Session excludes disabled harnesses on account changes, restores on re-enable, and ignores stale choices callbacks", () => {
+  const fetches = [];
+  const claudeReady = { harness: "claude", lead: true, available: true, models: [{ id: "opus" }], efforts: ["low"], permission_modes: ["auto"] };
+  const codexReady = { harness: "codex", lead: true, available: true, models: [{ id: "gpt-5" }], efforts: ["medium"], permission_modes: ["read-only"] };
+  const werkReady = { harness: "werk", lead: true, available: true, models: [{ id: "m1", provider: "openrouter" }], efforts: ["low"], permission_modes: [] };
+  const env = makeEnv({
+    supChoices: { harnesses: [claudeReady, codexReady, werkReady], disabled_harnesses: ["codex"] },
+    tkFetch(path, opt, cb) {
+      assert.equal(path, "/support/choices");
+      fetches.push(cb);
+    }
+  });
+  env.c.supChoicesGen = 0;
+  const { p, btn, seg } = env;
+  env.c.rp = { P: p };
+  const harnessButtons = () => env.all(seg, e => e.attrs && e.attrs["data-harness"]).map(e => e.attrs["data-harness"]);
+
+  p.open("root", "name", btn);
+  assert.deepEqual(harnessButtons(), ["claude", "werk"], "initial disabled_harnesses hides codex before the refresh resolves");
+  assert.equal(p.loading, false, "held choices answer immediately");
+  assert.equal(fetches.length, 1);
+  const oldPolicyGen = env.c.wsHarnessPolicyGen();
+
+  // Account event disables werk and re-enables codex; the in-flight pre-change
+  // response must not resurrect werk or overwrite the new policy.
+  env.doc.dispatchEvent({ type: "ws-account-changed", detail: { disabled_harnesses: ["werk"] } });
+  assert.deepEqual(Array.from(env.c.wsDisabledHarnessNames()), ["werk"]);
+  assert.equal(env.c.supChoices.wsStale, true);
+  assert.equal(fetches.length, 2, "account event starts a fresh choices read");
+  fetches[0](200, { harnesses: [claudeReady, codexReady, werkReady], disabled_harnesses: [] });
+  assert.deepEqual(Array.from(env.c.wsDisabledHarnessNames()), ["werk"], "stale pre-change choices cannot re-enable werk");
+  assert.equal(env.c.wsAdoptChoicesDisabled({ disabled_harnesses: ["codex"] }, oldPolicyGen), false, "stale policy generation callback is rejected");
+  assert.deepEqual(Array.from(env.c.wsDisabledHarnessNames()), ["werk"]);
+  assert.equal(fetches.length, 2);
+  fetches[1](200, { harnesses: [claudeReady, codexReady, werkReady], disabled_harnesses: ["werk"] });
+  assert.deepEqual(harnessButtons(), ["claude", "codex"], "fresh choices hide werk and restore codex");
+
+  // Re-enable through another account event and fresh choices restores the button.
+  env.doc.dispatchEvent({ type: "ws-account-changed", detail: { disabled_harnesses: [] } });
+  assert.equal(fetches.length, 3);
+  fetches[2](200, { harnesses: [claudeReady, codexReady, werkReady], disabled_harnesses: [] });
+  assert.deepEqual(harnessButtons(), ["claude", "codex", "werk"]);
+  assert.deepEqual(Array.from(env.c.wsDisabledHarnessNames()), []);
 });
 
 test("Tracker and lead choices discard reversed pre-account-change responses", () => {
