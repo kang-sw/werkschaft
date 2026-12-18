@@ -30,6 +30,13 @@ function extractHoldAllAction() {
 
 function makeHarness(opts = {}) {
   let layoutReads = 0;
+  const readPhases = [], writePhases = [];
+  function flushPhases() {
+    while (readPhases.length || writePhases.length) {
+      for (const fn of readPhases.splice(0)) fn();
+      for (const fn of writePhases.splice(0)) fn();
+    }
+  }
   function matchSingle(el, sel) {
     sel = sel.trim();
     if (!sel) return false;
@@ -293,6 +300,8 @@ function makeHarness(opts = {}) {
     removeEventListener: (t, fn, c) => html.removeEventListener(t, fn, c),
     requestAnimationFrame: () => 1,
     cancelAnimationFrame: () => {},
+    wsReadPhase(fn) { readPhases.push(fn); return fn; },
+    wsWritePhase(fn) { writePhases.push(fn); return fn; },
     IntersectionObserver: function () { return { observe() {}, disconnect() {} }; },
     WsToast: { show(msg, toastOpts) { toasts.push({ msg, opts: toastOpts }); return { close() {} }; } },
     fetch(url, init) {
@@ -340,8 +349,9 @@ function makeHarness(opts = {}) {
           holdAll: holdAllFn
         }
       });
+      flushPhases();
     },
-    bootPill() { vm.runInContext(pillSource, ctx); return win.wbPill; }
+    bootPill() { vm.runInContext(pillSource, ctx); flushPhases(); return win.wbPill; }
   };
 }
 
