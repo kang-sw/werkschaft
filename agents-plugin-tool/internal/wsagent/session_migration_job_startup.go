@@ -270,9 +270,13 @@ func (r *Runner) bindStartupMigrationSource(id string, c *conv) {
 	if job == nil {
 		return
 	}
+	// Publication needs the new actor identity and process-local counters.
+	// Persisted continuity still fences work done before the restart.
+	snap := c.migrationTurnSnapNow()
 	job.mu.Lock()
 	if job.sourceConv == nil {
 		job.sourceConv = c
+		job.turnSnap = snap
 	}
 	mode := job.mode
 	job.mu.Unlock()
