@@ -1,6 +1,7 @@
 package holderhub
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -410,8 +411,8 @@ func TestCoreRequiredCompetingSlowSelectionPreservesScanUncertainty(t *testing.T
 			return false, "pending"
 		}
 	})
-	if got.err != nil || got.g == nil {
-		t.Fatalf("slow selection g=%v err=%v", got.g, got.err)
+	if got.err == nil || got.g != nil || !errors.Is(got.err, errCoreShardInventory) {
+		t.Fatalf("slow selection during competing census g=%v err=%v, want errCoreShardInventory refusal", got.g, got.err)
 	}
 	h.mu.Lock()
 	uncertainWhileScanning := h.coreUncertain
@@ -427,6 +428,10 @@ func TestCoreRequiredCompetingSlowSelectionPreservesScanUncertainty(t *testing.T
 	h.mu.Unlock()
 	if uncertainAfter || inFlight != 0 {
 		t.Fatalf("complete scan did not clear uncertainty: uncertain=%v inFlight=%d", uncertainAfter, inFlight)
+	}
+	recovered, err := h.ensureCoreShardGeneration(ctx)
+	if err != nil || recovered == nil {
+		t.Fatalf("selection after competing scan g=%v err=%v", recovered, err)
 	}
 }
 
@@ -690,6 +695,272 @@ func TestCoreRequiredHarnessReplacementDuringFloorsRequiresNewCensus(t *testing.
 	launchMu.Unlock()
 	if !checked {
 		t.Fatal("ShardLaunch used an unverified replaced harness client after floor replay")
+	}
+}
+
+type launchTapConn struct {
+	net.Conn
+	mu       sync.Mutex
+	launches int
+}
+
+func (c *launchTapConn) Write(b []byte) (int, error) {
+	if bytes.Contains(b, []byte(`"op":"shard_launch"`)) {
+		c.mu.Lock()
+		c.launches++
+		c.mu.Unlock()
+	}
+	return c.Conn.Write(b)
+}
+
+func (c *launchTapConn) launchCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.launches
+}
+
+func dialLaunchTap(t *testing.T, ctx context.Context, ep core.Endpoint) (*core.Client, *launchTapConn) {
+	t.Helper()
+	var tap *launchTapConn
+	c, err := core.Dial(ctx, ep, core.ClientOptions{DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+		conn, err := (&net.Dialer{}).DialContext(ctx, network, address)
+		if err != nil {
+			return nil, err
+		}
+		tap = &launchTapConn{Conn: conn}
+		return tap, nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, tap
+}
+
+func TestCoreRequiredNewerFailedDiscoveryRefusesSupersededSelection(t *testing.T) {
+	f := newCoreShardFixture(t)
+	legacyRoot := t.TempDir()
+	legacy, err := core.NewManager(core.EnsureOptions{
+		Kind: "core", CacheDir: legacyRoot, DrainOnly: true,
+		Executable: core.ExecutableIdentity{Path: os.Args[0], Hash: f.s.Endpoint().BinaryHash},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := coreRequiredHub(t, f, func(o *Options) { o.LegacyCore = legacy })
+	h.Scan()
+	h.mu.Lock()
+	var g *generation
+	for _, candidate := range h.generations {
+		g = candidate
+	}
+	if g == nil {
+		h.mu.Unlock()
+		t.Fatal("scan did not adopt the real Core")
+	}
+	h.clearCoreGenerationVerifiedLocked(g)
+	before := h.coreUncertainFailure
+	h.mu.Unlock()
+	recordPath := filepath.Join(f.root, "holders-go", g.record.Generation()+".json")
+	recordBytes, err := os.ReadFile(recordPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyPath := filepath.Join(legacyRoot, "holders-go")
+	t.Cleanup(func() {
+		_ = os.WriteFile(recordPath, recordBytes, 0600)
+		_ = os.Remove(legacyPath)
+	})
+
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	unblock := sync.OnceFunc(func() { close(release) })
+	f.wire.setReply(func(op string, b []byte) ([]byte, error) {
+		if op == "list" {
+			once.Do(func() { close(entered); <-release })
+		}
+		return b, nil
+	})
+	defer f.wire.setReply(nil)
+	type launchResult struct {
+		id  string
+		err error
+	}
+	result := make(chan launchResult, 1)
+	launchDone := make(chan struct{})
+	go func() {
+		defer close(launchDone)
+		id, err := h.CoreShardHost().LaunchShard(wsholder.LaunchSpec{RingBytes: 1024}, wsholder.ShardKey{Harness: "agy"})
+		result <- launchResult{id, err}
+	}()
+	t.Cleanup(func() {
+		unblock()
+		wstestutil.WaitSignal(t, "superseded selection joined", launchDone)
+	})
+	wstestutil.WaitSignal(t, "superseded selection census list", entered)
+
+	// A newer failed discovery must not carry g.err: hide the active record so
+	// the concurrent census does not need this blocked connection, and make the
+	// legacy namespace discovery fail after this selection pass started.
+	if err := os.Remove(recordPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacyPath, []byte("not-a-directory"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	h.scanCoreWithBudget(30 * time.Second)
+	h.mu.Lock()
+	failedEpoch := h.coreUncertain && h.coreUncertainFailure > before &&
+		h.coreShardInventoryErrorLocked() == nil && g.err == nil
+	h.mu.Unlock()
+	if !failedEpoch {
+		t.Fatal("newer failed discovery did not leave uncertainty without a generation error")
+	}
+	if err := os.WriteFile(recordPath, recordBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(legacyPath); err != nil {
+		t.Fatal(err)
+	}
+	unblock()
+	var got launchResult
+	wstestutil.Wait(t, "superseded selection refused", func() (bool, string) {
+		select {
+		case got = <-result:
+			return true, "returned"
+		default:
+			return false, "pending"
+		}
+	})
+	if got.err == nil || got.id != "" || !errors.Is(got.err, errCoreShardInventory) {
+		t.Fatalf("superseded launch id=%q err=%v, want errCoreShardInventory refusal", got.id, got.err)
+	}
+	h.mu.Lock()
+	uncertain := h.coreUncertain
+	verified := h.coreGenerationVerifiedLocked(g)
+	h.mu.Unlock()
+	if !uncertain || !verified {
+		t.Fatalf("superseded selection uncertain=%v verified=%v", uncertain, verified)
+	}
+	launches, _ := f.wire.snapshot()
+	if len(launches) != 0 {
+		t.Fatalf("superseded selection reached shard_launch: %+v", launches)
+	}
+
+	f.wire.setReply(nil)
+	id, err := h.CoreShardHost().LaunchShard(wsholder.LaunchSpec{RingBytes: 1024}, wsholder.ShardKey{Harness: "agy"})
+	if err != nil || id == "" {
+		t.Fatalf("recovered admission id=%q err=%v", id, err)
+	}
+	h.mu.Lock()
+	uncertain = h.coreUncertain
+	h.mu.Unlock()
+	if uncertain {
+		t.Fatal("recovered admission left Core uncertainty")
+	}
+	launches, _ = f.wire.snapshot()
+	if len(launches) != 1 {
+		t.Fatalf("recovered launches=%d want 1", len(launches))
+	}
+	if _, err := os.Stat(filepath.Join(f.root, "holders-go", "shards")); !os.IsNotExist(err) {
+		t.Fatalf("Core-required admission created standalone shard discovery: %v", err)
+	}
+}
+
+func TestCoreRequiredExecRoleReplacementDuringFloorsUsesCurrentClient(t *testing.T) {
+	f := newCoreShardFixture(t)
+	h := coreRequiredHub(t, f)
+	h.Scan()
+	// Establish a local floor without updating the generation's applied
+	// version, so the next LaunchShard must replay it before admission.
+	h.DrainShards("agy", "slot", 5)
+	h.mu.Lock()
+	var g *generation
+	for _, candidate := range h.generations {
+		g = candidate
+	}
+	if g == nil {
+		h.mu.Unlock()
+		t.Fatal("scan did not adopt the real Core")
+	}
+	h.mu.Unlock()
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	var dialMu sync.Mutex
+	var taps []*launchTapConn
+	h.dialRole = func(ctx context.Context, ep core.Endpoint) (*core.Client, error) {
+		c, tap := dialLaunchTap(t, ctx, ep)
+		dialMu.Lock()
+		taps = append(taps, tap)
+		dialMu.Unlock()
+		return c, nil
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	unblock := sync.OnceFunc(func() { close(release) })
+	f.wire.setReply(func(op string, b []byte) ([]byte, error) {
+		if op == "shard_drain" {
+			once.Do(func() { close(entered); <-release })
+		}
+		return b, nil
+	})
+	defer f.wire.setReply(nil)
+	type launchResult struct {
+		id  string
+		err error
+	}
+	result := make(chan launchResult, 1)
+	launchDone := make(chan struct{})
+	go func() {
+		defer close(launchDone)
+		id, err := h.CoreShardHost().LaunchShard(wsholder.LaunchSpec{
+			RingBytes: 1024, Session: json.RawMessage(`{"kind":"exec"}`),
+		}, wsholder.ShardKey{Harness: "agy", Slot: "slot"})
+		result <- launchResult{id, err}
+	}()
+	t.Cleanup(func() {
+		unblock()
+		wstestutil.WaitSignal(t, "exec role launch joined", launchDone)
+	})
+	wstestutil.WaitSignal(t, "exec launch floor replay", entered)
+	dialMu.Lock()
+	if len(taps) != 1 {
+		dialMu.Unlock()
+		t.Fatalf("exec role dials=%d want 1", len(taps))
+	}
+	oldTap := taps[0]
+	dialMu.Unlock()
+	next, nextTap := dialLaunchTap(t, ctx, f.s.Endpoint())
+	t.Cleanup(func() { _ = next.Close() })
+	h.adoptRole(g, next, execRole)
+	h.mu.Lock()
+	replaced := g.clients[execRole] == next
+	h.mu.Unlock()
+	if !replaced {
+		t.Fatal("exec role replacement did not install new client")
+	}
+	unblock()
+	var got launchResult
+	wstestutil.Wait(t, "exec launch after role replacement", func() (bool, string) {
+		select {
+		case got = <-result:
+			return true, "returned"
+		default:
+			return false, "pending"
+		}
+	})
+	if got.err != nil || got.id == "" {
+		t.Fatalf("exec launch id=%q err=%v", got.id, got.err)
+	}
+	if nextTap.launchCount() != 1 || oldTap.launchCount() != 0 {
+		t.Fatalf("launch clients next=%d old=%d, want next=1 old=0", nextTap.launchCount(), oldTap.launchCount())
+	}
+	h.mu.Lock()
+	finalClient := g.clients[execRole]
+	harness := g.clients[harnessRole]
+	verified := h.coreGenerationVerifiedLocked(g)
+	h.mu.Unlock()
+	if finalClient != next || harness == nil || !verified {
+		t.Fatalf("final exec client=%p want=%p harness=%p verified=%v", finalClient, next, harness, verified)
 	}
 }
 

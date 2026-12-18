@@ -127,6 +127,7 @@ func (a *CoreShardHost) LaunchShard(spec wsholder.LaunchSpec, key wsholder.Shard
 	}()
 	ctx, cancel := h.callContext()
 	defer cancel()
+	role := childRole("core", spec.Session)
 	var g *generation
 	var c *core.Client
 	var sequence uint64
@@ -153,8 +154,9 @@ func (a *CoreShardHost) LaunchShard(spec wsholder.LaunchSpec, key wsholder.Shard
 		ready := setup == g && h.coreShardSelectionReadyLocked(g)
 		h.mu.Unlock()
 		var err error
+		c = nil
 		if ready {
-			c, err = h.roleClient(ctx, setup, childRole("core", spec.Session))
+			c, err = h.roleClient(ctx, setup, role)
 			h.endSetup(setup)
 			if err == nil {
 				err = h.applyCoreShardFloors(ctx, g, c)
@@ -167,7 +169,7 @@ func (a *CoreShardHost) LaunchShard(spec wsholder.LaunchSpec, key wsholder.Shard
 		}
 		if ready && err == nil {
 			h.mu.Lock()
-			if !h.coreShardSelectionReadyLocked(g) {
+			if !h.coreShardSelectionReadyLocked(g) || !h.coreShardClientReadyLocked(g, role, c) {
 				h.mu.Unlock()
 				h.endAdmission(g)
 				if ctx.Err() != nil {
@@ -200,11 +202,12 @@ func (a *CoreShardHost) LaunchShard(spec wsholder.LaunchSpec, key wsholder.Shard
 			h.mu.Lock()
 			stopped := h.stopping || h.closed || g.retiring || h.generations[g.record.ID] != g
 			stillReady := h.coreShardSelectionReadyLocked(g)
+			roleCurrent := c != nil && h.coreShardClientReadyLocked(g, role, c)
 			h.mu.Unlock()
 			if stopped {
 				return "", wsholder.ErrStopping
 			}
-			if stillReady {
+			if stillReady && (c == nil || roleCurrent) {
 				return "", err
 			}
 			continue
@@ -355,12 +358,15 @@ func (h *Hub) setGenerationErrorLocked(g *generation, err error) {
 }
 
 // Caller holds Hub.mu. Clear only when this is the last complete Core
-// inventory pass and no Core failure occurred since it started.
-func (h *Hub) maybeClearCoreUncertaintyLocked(failureVersion uint64) {
+// inventory pass and no Core failure occurred since it started. Reports
+// whether this pass established a cleared Core inventory.
+func (h *Hub) maybeClearCoreUncertaintyLocked(failureVersion uint64) bool {
 	if h.coreUncertainFailure == failureVersion && h.coreInventoryInFlight == 1 &&
 		h.coreShardInventoryErrorLocked() == nil {
 		h.coreUncertain = false
+		return true
 	}
+	return false
 }
 
 // ensureCoreShardGeneration selects the physical Core generation for tenant
@@ -442,9 +448,18 @@ func (h *Hub) ensureCoreShardGeneration(ctx context.Context) (*generation, error
 		return nil, coreErr
 	}
 	if g := h.pickCoreShardGenerationLocked(expected.Hash); g != nil {
-		h.maybeClearCoreUncertaintyLocked(failureVersion)
+		if !h.maybeClearCoreUncertaintyLocked(failureVersion) {
+			h.mu.Unlock()
+			return nil, errCoreShardInventory
+		}
 		h.mu.Unlock()
 		return g, nil
+	}
+	// A newer failed discovery or overlapping census owns the inventory state;
+	// do not start or ensure a replacement from a superseded pass.
+	if h.coreUncertainFailure != failureVersion || h.coreInventoryInFlight != 1 {
+		h.mu.Unlock()
+		return nil, errCoreShardInventory
 	}
 	h.mu.Unlock()
 
@@ -458,19 +473,25 @@ func (h *Hub) ensureCoreShardGeneration(ctx context.Context) (*generation, error
 	}
 	g := h.pickCoreShardGenerationLocked(expected.Hash)
 	if g != nil {
-		h.maybeClearCoreUncertaintyLocked(failureVersion)
-	}
-	h.mu.Unlock()
-	if g != nil {
+		if !h.maybeClearCoreUncertaintyLocked(failureVersion) {
+			h.mu.Unlock()
+			return nil, errCoreShardInventory
+		}
+		h.mu.Unlock()
 		return g, nil
 	}
+	if !h.maybeClearCoreUncertaintyLocked(failureVersion) {
+		h.mu.Unlock()
+		return nil, errCoreShardInventory
+	}
+	h.mu.Unlock()
 	return nil, &core.Error{Code: "unsupported_feature", Message: "holder does not support " + core.FeatureMultiTenantShards, PreAdmission: true}
 }
 
 // Caller holds Hub.mu. Production Core-required admission requires a verified
-// current harness client and no Core inventory error; fast selection also
-// refuses unresolved uncertainty or in-flight passes. Explicit standalone
-// CoreShardHost fixtures keep their existing selection contract.
+// current harness client, no Core inventory error, and no unresolved
+// uncertainty or overlapping inventory pass. Explicit standalone CoreShardHost
+// fixtures keep their existing selection contract.
 func (h *Hub) coreShardSelectionReadyLocked(g *generation) bool {
 	if h.stopping || h.closed || g.retiring || h.generations[g.record.ID] != g {
 		return false
@@ -478,7 +499,14 @@ func (h *Hub) coreShardSelectionReadyLocked(g *generation) bool {
 	if !h.opts.RequireCoreShards {
 		return true
 	}
-	return h.coreShardGenerationEligibleLocked(g) && h.coreShardInventoryErrorLocked() == nil
+	return !h.coreUncertain && h.coreInventoryInFlight == 0 &&
+		h.coreShardGenerationEligibleLocked(g) && h.coreShardInventoryErrorLocked() == nil
+}
+
+// Caller holds Hub.mu. The local client obtained for the child's role must
+// still own that slot and remain live at candidate linearization.
+func (h *Hub) coreShardClientReadyLocked(g *generation, role connectionRole, c *core.Client) bool {
+	return c != nil && c.Err() == nil && g.clients[role] == c
 }
 
 // Caller holds Hub.mu. Fast selection requires a complete verified Core census
