@@ -68,7 +68,6 @@
 @container session-footer (max-width: 360px) {
   .d-sc-trigger-count { display: none; }
 }
-.d-session-controls [hidden], .d-session-controls[hidden] { display: none; }
 .d-session-controls button {
   box-sizing: border-box;
   min-width: 0;
@@ -256,3 +255,6 @@
   .d-session-controls .d-sc-switch::before { transition: transform .14s ease; }
   .d-session-controls .d-hold-btn[data-hold-state="holding"]::before { animation: d-hold-bar var(--d-hold-dur) linear both; }
 }
+/* Hidden must win over the layout display rules above (unavailable text,
+   rows, hints, restart bands, and switches declare display later). */
+.d-session-controls [hidden], .d-session-controls[hidden] { display: none !important; }

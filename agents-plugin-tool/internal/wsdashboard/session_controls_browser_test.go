@@ -3,7 +3,6 @@
 package wsdashboard
 
 import (
-	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -86,13 +85,13 @@ func TestSessionControlsBrowser(t *testing.T) {
 	writeSnapshot(t, f.dir, "livesession", liveSnap(now, wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}}))
 	writeSnapshot(t, f.dir, "boardsession", liveSnap(now, wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}}))
 	f.d.Index().Refresh()
-	waitFor(t, "the hosted session controls sessions to be indexed", func() bool {
+	wstestutil.Wait(t, "the hosted session controls sessions to be indexed", func() (bool, string) {
 		live, ok1 := f.d.Index().Session("livesession")
 		board, ok2 := f.d.Index().Session("boardsession")
-		return ok1 && ok2 && live.Hosted && board.ParentReplyID == "livesession"
+		return ok1 && ok2 && live.Hosted && board.ParentReplyID == "livesession", ""
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", "testdata/session-controls.browser.cjs", f.base, shots)
 	cmd.WaitDelay = 5 * time.Second

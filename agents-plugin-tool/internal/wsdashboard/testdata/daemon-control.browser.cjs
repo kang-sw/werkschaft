@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const { applyDefaultTimeouts, waitUntil } = require('../../wstestutil/js/testwait.cjs');
 const [base, ctrl] = process.argv.slice(2);
 
 async function ctrlJSON(path, body) {
@@ -15,19 +16,8 @@ async function ctrlJSON(path, body) {
   return res.json();
 }
 
-async function waitFor(label, fn, timeoutMs = 10000) {
-  const deadline = Date.now() + timeoutMs;
-  let lastErr = null;
-  while (Date.now() < deadline) {
-    try {
-      const val = await fn();
-      if (val) return val;
-    } catch (e) {
-      lastErr = e;
-    }
-    await new Promise(r => setTimeout(r, 80));
-  }
-  throw new Error(`timed out waiting for ${label}` + (lastErr ? `: ${lastErr.message}` : ''));
+function waitFor(label, fn) {
+  return waitUntil(label, fn);
 }
 
 const CHOICES_WITH_DC = {
@@ -114,8 +104,11 @@ const CHOICES_WITH_DC = {
 
     // --- Part 1: Multi-tab registration, focused-only banner, non-overlap with
     // data-openai-consent, anti-self-approval, and trusted Approve/Deny/Dismiss.
+    applyDefaultTimeouts(context);
     const page1 = await context.newPage();
     const page2 = await context.newPage();
+    applyDefaultTimeouts(page1);
+    applyDefaultTimeouts(page2);
     for (const [idx, p] of [[1, page1], [2, page2]]) {
       p.on('pageerror', e => {
         if (!/serviceWorker/.test(e.message)) {
@@ -131,7 +124,7 @@ const CHOICES_WITH_DC = {
     await page1.goto(base + '/s/livesession');
     await page1.frameLocator('.sframe.on').locator('#grid').waitFor();
     try {
-      await page1.locator('[data-openai-consent]:not([hidden])').waitFor({ timeout: 5000 });
+      await page1.locator('[data-openai-consent]:not([hidden])').waitFor();
     } catch (e) {
       const diag = await page1.evaluate(() => ({
         shell: document.documentElement.hasAttribute('data-shell'),
@@ -154,8 +147,20 @@ const CHOICES_WITH_DC = {
     assert.ok(tab1 && tab2 && tab1 !== tab2, `expected distinct tab IDs, got ${tab1} / ${tab2}`);
 
     // Make page2 the most recently focused visible tab.
+    await waitFor('both local shell tabs registered before focus switch', async () => {
+      const { tabs } = await ctrlJSON('/ctrl/tabs');
+      const t1 = tabs.find(t => t.tab_id === tab1);
+      const t2 = tabs.find(t => t.tab_id === tab2);
+      return !!(t1 && t2);
+    });
+    const tabsBeforeBlur = await ctrlJSON('/ctrl/tabs');
+    const tab1BeforeBlur = tabsBeforeBlur.tabs.find(t => t.tab_id === tab1);
     await page1.evaluate(() => window.dispatchEvent(new Event('blur')));
-    await new Promise(r => setTimeout(r, 80));
+    await waitFor('page1 blur heartbeat delivered', async () => {
+      const { tabs } = await ctrlJSON('/ctrl/tabs');
+      const t1 = tabs.find(t => t.tab_id === tab1);
+      return !!t1 && (!t1.focused || t1.last_focused_at > (tab1BeforeBlur ? tab1BeforeBlur.last_focused_at : 0));
+    });
     await page2.bringToFront();
     await page2.evaluate(() => window.dispatchEvent(new Event('focus')));
 
@@ -224,7 +229,7 @@ const CHOICES_WITH_DC = {
       btn.click();
       btn.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     });
-    await new Promise(r => setTimeout(r, 200));
+    await page2.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     assert.equal(await confirm2.isVisible(), true, 'untrusted synthetic click must NOT dismiss or approve banner');
 
     // Trusted Playwright click approves and resolves real DaemonCurl (POST /health

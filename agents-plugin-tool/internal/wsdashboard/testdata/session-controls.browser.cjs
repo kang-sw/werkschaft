@@ -144,6 +144,89 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
       await scope.waitForFunction(({ selector, count }) => document.querySelectorAll(selector).length === count,
         { selector, count });
     }
+    async function waitFrames(scope, count = 2) {
+      await scope.evaluate(n => new Promise(resolve => {
+        let left = n;
+        const step = () => (--left <= 0 ? resolve() : requestAnimationFrame(step));
+        requestAnimationFrame(step);
+      }), count);
+    }
+    async function assertHiddenHonored(scope, label) {
+      const violations = await scope.evaluate(root => {
+        const nodes = [root, ...root.querySelectorAll('[hidden]')].filter(el => el.hasAttribute('hidden'));
+        return nodes.map(el => {
+          const style = getComputedStyle(el);
+          const rect = el.getBoundingClientRect();
+          return { cls: typeof el.className === 'string' ? el.className : el.tagName, display: style.display, width: rect.width, height: rect.height };
+        }).filter(v => v.display !== 'none' || v.width > 0 || v.height > 0);
+      });
+      assert.deepEqual(violations, [], `${label}: hidden elements must not render`);
+    }
+    async function triggerState(trigger) {
+      return trigger.evaluate(el => {
+        const dot = el.querySelector('.d-sc-dot');
+        const badge = el.querySelector('.d-sc-trigger-count');
+        const dotStyle = dot ? getComputedStyle(dot) : null;
+        const badgeStyle = badge ? getComputedStyle(badge) : null;
+        const dotRect = dot ? dot.getBoundingClientRect() : null;
+        const badgeRect = badge ? badge.getBoundingClientRect() : null;
+        return {
+          wbonly: el.getAttribute('data-wbonly'),
+          dotDisplay: dotStyle ? dotStyle.display : null,
+          dotWidth: dotRect ? dotRect.width : 0,
+          dotHeight: dotRect ? dotRect.height : 0,
+          countHidden: !!badge && badge.hasAttribute('hidden'),
+          countDisplay: badgeStyle ? badgeStyle.display : null,
+          countText: badge ? badge.textContent : '',
+          countWidth: badgeRect ? badgeRect.width : 0,
+          countHeight: badgeRect ? badgeRect.height : 0
+        };
+      });
+    }
+    async function assertPanelUnobstructed(panel, label) {
+      const geo = await panel.evaluate(el => {
+        const r = el.getBoundingClientRect();
+        const frameEl = window.frameElement;
+        const fr = frameEl.getBoundingClientRect();
+        const originX = fr.left + frameEl.clientLeft, originY = fr.top + frameEl.clientTop;
+        const points = [
+          [r.left + 8, r.top + 8], [r.right - 8, r.top + 8],
+          [r.left + r.width / 2, r.top + r.height / 2],
+          [r.left + 8, r.bottom - 8], [r.right - 8, r.bottom - 8]
+        ];
+        return {
+          inside: r.left >= -1 && r.top >= -1 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1,
+          rect: { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height },
+          frameHits: points.map(([x, y]) => { const hit = document.elementFromPoint(x, y); return !!hit && (hit === el || el.contains(hit)); }),
+          parentPoints: points.map(([x, y]) => ({ x: originX + x, y: originY + y }))
+        };
+      });
+      assert.equal(geo.inside, true, `${label}: panel must sit inside the viewport ${JSON.stringify(geo.rect)}`);
+      assert.deepEqual(geo.frameHits, geo.frameHits.map(() => true), `${label}: panel points must hit frame content`);
+      const overlays = await page.evaluate(() => {
+        const root = document.documentElement;
+        const shown = el => {
+          if (!el) return false;
+          const style = getComputedStyle(el), rect = el.getBoundingClientRect();
+          return style.display !== 'none' && style.visibility !== 'hidden' && Number(style.opacity) > 0.01 && style.pointerEvents !== 'none' && rect.width > 0 && rect.height > 0;
+        };
+        return {
+          railOpen: root.classList.contains('rail-open'),
+          memo: shown(document.getElementById('memo-pad')),
+          scrim: shown(document.getElementById('rscrim')),
+          rail: shown(document.getElementById('rail'))
+        };
+      });
+      assert.deepEqual(overlays, { railOpen: false, memo: false, scrim: false, rail: false }, `${label}: parent overlays must be closed`);
+      const blocked = await page.evaluate(points => {
+        const iframe = document.querySelector('iframe.sframe.on');
+        return points.filter(p => document.elementFromPoint(p.x, p.y) !== iframe).map(p => {
+          const hit = document.elementFromPoint(p.x, p.y);
+          return { ...p, hit: hit ? (hit.id || hit.className || hit.tagName) : null };
+        });
+      }, geo.parentPoints);
+      assert.deepEqual(blocked, [], `${label}: panel must not be covered by parent overlays`);
+    }
     // The rail popover overlaps the frame; dispatch click on covered composer
     // controls so the shared live owner path runs without moving focus.
     async function activate(locator) {
@@ -168,13 +251,38 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
       await pop.locator('[data-surface="rail"] [data-control="dashboardControl"]:not([disabled])').waitFor();
       return pop;
     }
+    async function waitRailDrawerClosed() {
+      await page.waitForFunction(() => {
+        const root = document.documentElement;
+        if (root.classList.contains('rail-open')) return false;
+        const memo = document.getElementById('memo-pad');
+        if (memo) {
+          const style = getComputedStyle(memo);
+          if (memo.getAttribute('aria-hidden') !== 'true' || style.visibility !== 'hidden' || style.opacity !== '0' || style.pointerEvents !== 'none') return false;
+        }
+        const scrim = document.getElementById('rscrim');
+        if (scrim) {
+          const style = getComputedStyle(scrim);
+          if (style.display !== 'none' && (style.opacity !== '0' || style.pointerEvents !== 'none')) return false;
+        }
+        const rail = document.getElementById('rail');
+        if (rail && innerWidth < 1600) {
+          const style = getComputedStyle(rail);
+          if (style.visibility !== 'hidden') return false;
+        }
+        return true;
+      });
+    }
     async function closeRail(pop) {
       await pop.locator('.d-sc-close').click();
       await page.waitForFunction(() => !document.querySelector('[data-surface="rail"]'));
       if (await page.locator('html').evaluate(el => el.classList.contains('rail-open'))) {
-        await page.keyboard.press('Escape');
-        await page.waitForFunction(() => !document.documentElement.classList.contains('rail-open'));
+        const memoClose = page.locator('#memo-close');
+        if (await memoClose.isVisible()) await memoClose.click();
+        else await page.locator('#railbtn').click();
       }
+      await waitRailDrawerClosed();
+      await waitFrames(frame, 2);
     }
 
     await page.goto(base + '/s/livesession');
@@ -196,6 +304,48 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     assert.equal(await composer.locator('[data-control="userInputRouter"], [data-control="user_input_router"]').count(), 0,
       'reserved user_input_router stays unrendered');
     assert.match(await composer.locator('.d-sc-count').textContent(), /^0 \/ 5$/);
+    // Default all-off state: hidden hints/rows must not render, and the
+    // desktop 600px panel and narrow collapsed panel are unobstructed.
+    await assertHiddenHonored(composer, 'composer all-off desktop');
+    assert.equal(await composer.locator('.d-sc-unavailable').evaluate(el => el.hasAttribute('hidden') && getComputedStyle(el).display === 'none'), true,
+      'unavailable hint stays hidden while the session is capable');
+    await assertPanelUnobstructed(composer, 'composer all-off desktop');
+    const defaultTrigger = await triggerState(trigger);
+    assert.equal(defaultTrigger.wbonly, '0');
+    assert.equal(defaultTrigger.dotDisplay, 'none');
+    assert.equal(defaultTrigger.countHidden, true);
+    assert.equal(defaultTrigger.countDisplay, 'none');
+    assert.equal(defaultTrigger.countText, '');
+    if (shots) {
+      await page.screenshot({ path: out('composer-default-desktop-ko-dark.png') });
+      await composer.screenshot({ path: out('composer-default-panel-ko-dark.png') });
+      await trigger.screenshot({ path: out('composer-default-trigger-ko-dark.png') });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await frame.waitForFunction(() => {
+      const panel = document.querySelector('#session-controls-popover');
+      const r = panel && panel.getBoundingClientRect();
+      return !!r && r.left >= 0 && r.right <= innerWidth + 1;
+    });
+    await waitFrames(frame, 2);
+    await assertHiddenHonored(composer, 'composer all-off narrow');
+    await assertPanelUnobstructed(composer, 'composer all-off narrow');
+    const defaultNarrowTrigger = await triggerState(trigger);
+    assert.equal(defaultNarrowTrigger.wbonly, '0');
+    assert.equal(defaultNarrowTrigger.dotDisplay, 'none');
+    assert.equal(defaultNarrowTrigger.countHidden, true);
+    assert.equal(defaultNarrowTrigger.countDisplay, 'none');
+    if (shots) {
+      await page.screenshot({ path: out('composer-default-narrow-ko-dark.png') });
+      await composer.screenshot({ path: out('composer-default-narrow-panel-ko-dark.png') });
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await frame.waitForFunction(() => {
+      const panel = document.querySelector('#session-controls-popover');
+      const r = panel && panel.getBoundingClientRect();
+      return !!r && r.width <= 600 && r.right <= innerWidth + 1;
+    });
+    await waitFrames(frame, 2);
     const hiring = await waitRow(frame, 'composer', 'hiring');
     await frame.waitForFunction(() => {
       const el = document.querySelector('[data-surface="composer"] [data-control="hiring"]');
@@ -215,6 +365,9 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     let railPop = await openRail();
     let rail = railPop.locator('[data-surface="rail"]');
     await waitRow(page, 'rail', 'dashboardControl');
+    await assertHiddenHonored(rail, 'rail all-off');
+    assert.equal(await rail.locator('.d-sc-unavailable').evaluate(el => el.hasAttribute('hidden') && getComputedStyle(el).display === 'none'), true,
+      'rail unavailable hint stays hidden while the session is capable');
 
     // Rail toggle updates the composer popover, the composer trigger count, and both restart bands.
     const dcResp = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/agents/livesession/settings/dashboard-control');
@@ -330,6 +483,16 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     await closeRail(railPop);
 
     // Capture Korean dark desktop composer popover + trigger with dot and count.
+    await assertHiddenHonored(composer, 'composer enabled desktop');
+    await assertPanelUnobstructed(composer, 'composer enabled desktop');
+    const enabledTrigger = await triggerState(trigger);
+    assert.equal(enabledTrigger.wbonly, '1');
+    assert.notEqual(enabledTrigger.dotDisplay, 'none');
+    assert.ok(enabledTrigger.dotWidth > 0 && enabledTrigger.dotHeight > 0, 'trigger dot is visible while whiteboard-only is ON');
+    assert.equal(enabledTrigger.countHidden, false);
+    assert.notEqual(enabledTrigger.countDisplay, 'none');
+    assert.equal(enabledTrigger.countText, '권한 5');
+    assert.ok(enabledTrigger.countWidth > 0 && enabledTrigger.countHeight > 0, 'trigger permission count is visible');
     if (shots) {
       await page.screenshot({ path: out('composer-desktop-ko-dark.png') });
       await composer.screenshot({ path: out('composer-panel-ko-dark.png') });
@@ -409,6 +572,17 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
       const r = panel && panel.getBoundingClientRect();
       return !!r && r.left >= 0 && r.right <= innerWidth + 1;
     });
+    await waitFrames(frame, 2);
+    await assertHiddenHonored(composer, 'composer narrow');
+    await assertPanelUnobstructed(composer, 'composer narrow');
+    const narrowTrigger = await triggerState(trigger);
+    assert.equal(narrowTrigger.wbonly, '0');
+    assert.equal(narrowTrigger.dotDisplay, 'none');
+    assert.equal(narrowTrigger.countHidden, false);
+    assert.equal(narrowTrigger.countText, '권한 5');
+    const footerWidth = await frame.evaluate(() => document.querySelector('.composer .cfoot')?.getBoundingClientRect().width ?? 0);
+    assert.equal(narrowTrigger.countDisplay, footerWidth <= 360 ? 'none' : narrowTrigger.countDisplay, 'narrow trigger count follows footer container query');
+    if (narrowTrigger.countDisplay !== 'none') assert.ok(narrowTrigger.countWidth > 0 && narrowTrigger.countHeight > 0, 'narrow trigger count stays visible when the footer fits it');
     if (shots) {
       await page.screenshot({ path: out('composer-narrow-ko-dark.png') });
       await frame.locator('#session-controls-popover').screenshot({ path: out('composer-narrow-panel-ko-dark.png') });
