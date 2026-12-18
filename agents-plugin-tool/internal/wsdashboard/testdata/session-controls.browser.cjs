@@ -668,8 +668,6 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     if (shots) {
       await page.screenshot({ path: out('composer-narrow-ko-dark.png') });
       await frame.locator('#session-controls-popover').screenshot({ path: out('composer-narrow-panel-ko-dark.png') });
-      await page.screenshot({ path: out('composer-prerouter-narrow-ko-dark.png') });
-      await frame.locator('#session-controls-popover').screenshot({ path: out('composer-prerouter-narrow-panel-ko-dark.png') });
     }
     // A wider narrow viewport puts the real footer above 360px; the count returns with positive geometry.
     await page.setViewportSize({ width: 480, height: 844 });
@@ -694,8 +692,6 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     if (shots) {
       await page.screenshot({ path: out('rail-ko-dark.png') });
       await rail.screenshot({ path: out('rail-panel-ko-dark.png') });
-      await page.screenshot({ path: out('rail-prerouter-ko-dark.png') });
-      await rail.screenshot({ path: out('rail-prerouter-panel-ko-dark.png') });
     }
 
     // Stop now from the composer with safe stop posts safe_only and clears all bands.
@@ -709,6 +705,37 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     // popover and restores aria-expanded.
     await closeRail(railPop);
     assert.equal(await page.locator('[data-surface="rail"]').count(), 0, 'closing the rail menu destroys its panel');
+
+    // Capture the actual pre-router rail panel at the narrow viewport and keep
+    // the pre-router control fully visible and inside the viewport.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await waitFrames(frame, 2);
+    railPop = await openRail();
+    rail = railPop.locator('[data-surface="rail"]');
+    const narrowRailPre = rail.locator('[data-control="userMessagePreRouter"]');
+    await narrowRailPre.waitFor({ state: 'visible' });
+    await narrowRailPre.scrollIntoViewIfNeeded();
+    await waitChecked(page, 'rail', 'userMessagePreRouter', true);
+    const narrowRailPreGeometry = await narrowRailPre.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      return {
+        visible: style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0,
+        checked: el.getAttribute('aria-checked'),
+        left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom
+      };
+    });
+    assert.equal(narrowRailPreGeometry.visible, true, 'narrow rail pre-router control is visible');
+    assert.equal(narrowRailPreGeometry.checked, 'true', 'narrow rail pre-router control is ON');
+    assert.ok(narrowRailPreGeometry.left >= -1 && narrowRailPreGeometry.top >= -1
+      && narrowRailPreGeometry.right <= 391 && narrowRailPreGeometry.bottom <= 845,
+    `narrow rail pre-router control must fit in the viewport ${JSON.stringify(narrowRailPreGeometry)}`);
+    if (shots) {
+      await page.screenshot({ path: out('rail-prerouter-narrow-ko-dark.png') });
+      await rail.screenshot({ path: out('rail-prerouter-narrow-panel-ko-dark.png') });
+    }
+    await closeRail(railPop);
+    await page.setViewportSize({ width: 1440, height: 900 });
     await frame.locator('[data-control="convHistory"]').press('Escape');
     await frame.waitForFunction(() => !document.querySelector('#session-controls-popover'));
     assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
