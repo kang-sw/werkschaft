@@ -6,7 +6,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 )
@@ -25,8 +24,8 @@ type userRouter struct {
 	register func(*conv, Record, wsinbox.Entry, routerTargets)
 }
 
-// SetUserRouter wires the shared decision pool and page invalidation. The
-// independent global opt-in is checked for each classification and admission.
+// SetUserRouter wires the shared decision pool and page invalidation. Each
+// classification and admission reads the live lead's per-session mode.
 func (r *Runner) SetUserRouter(pool SupervisorPool, changed func(replyID string)) {
 	if pool == nil {
 		r.userRouter.Store(nil)
@@ -73,11 +72,11 @@ func (p *pageRoute) Admit(record wsinbox.Record) bool {
 	ok := false
 	p.admitted.Do(func() {
 		c, r := p.c, p.c.r
-		if record.ID() == "" || r.userRouter.Load() != p.router || !wsconfig.UserMessagePreRouterEnabled(r.opts.Config) {
+		if record.ID() == "" || r.userRouter.Load() != p.router {
 			return
 		}
 		lead, live := r.routerLead(c.id)
-		if !live || lead.OpenGen != p.gen || r.resident(c.id) != c {
+		if !live || !r.userMessagePreRouterCapable(lead) || !lead.UserMessagePreRouter || lead.OpenGen != p.gen || r.resident(c.id) != c {
 			return
 		}
 		input, _ := routerInput(record.Entry, p.router.register != nil)

@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
@@ -23,10 +22,9 @@ type routerFixture struct {
 	c    *conv
 }
 
-func enableRouter(t *testing.T, r *Runner, enabled bool) {
+func enableRouter(t *testing.T, r *Runner, leadID string, enabled bool) {
 	t.Helper()
-	resolver := wsconfig.NewResolver(r.opts.Config, nil, nil, nil)
-	if err := resolver.Set(wsconfig.ItemAgentUserMessagePreRouter, fmt.Sprint(enabled), wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+	if _, err := r.SetUserMessagePreRouter(leadID, enabled); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -35,7 +33,8 @@ func newRouterFixture(t *testing.T) *routerFixture {
 	t.Helper()
 	s := newSilentFixture(t)
 	f := &routerFixture{s, newFakeSupervisorPool(), s.runner.resident(s.lead.ReplyID)}
-	enableRouter(t, f.runner, true)
+	enableRouter(t, f.runner, f.c.id, true)
+	f.lead = f.c.record()
 	f.runner.SetUserRouter(f.pool, nil)
 	return f
 }
@@ -95,7 +94,7 @@ func TestRouterStaleAdmission(t *testing.T) {
 			route, staged := f.classify(t, "explore_new", "Where is the entry point?")
 			switch tc {
 			case "disabled":
-				enableRouter(t, r, false)
+				enableRouter(t, r, id, false)
 			case "replaced":
 				r.SetUserRouter(f.pool, nil)
 			case "unavailable":
@@ -167,12 +166,12 @@ func TestUserMessageRouterDashboard(t *testing.T) {
 	r.SetEndpoint(f.endpoint)
 	pool := newFakeSupervisorPool()
 	r.SetUserRouter(pool, d.RouterChanged)
-	enableRouter(t, r, true)
 	lead, err := r.CreateLead(BackendClaude, f.root, LeadOptions{Model: "claude-large"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	id := lead.ID
+	enableRouter(t, r, id, true)
 	f.lead = r.resident(id).record()
 	pinRouterRing(t, r.resident(id))
 	d.Index().Refresh()

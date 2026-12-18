@@ -28,11 +28,11 @@ func TestRouterBoardCapabilities(t *testing.T) {
 	if _, err := r.SetWhiteboardSidecar(id, true); err != nil {
 		t.Fatal(err)
 	}
-	enableRouter(t, r, false)
+	enableRouter(t, r, id, false)
 	if r.ClassifyPageInput(context.Background(), id, routerQuestion(boardQuestion)) != nil || len(f.pool.requests()) != 1 {
 		t.Fatal("router opt-out ignored")
 	}
-	enableRouter(t, r, true)
+	enableRouter(t, r, id, true)
 	if _, err := r.Send(id, "ongoing work"); err != nil {
 		t.Fatal(err)
 	}

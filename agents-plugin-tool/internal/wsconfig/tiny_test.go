@@ -120,10 +120,10 @@ func TestTinyRejectsMalformedInput(t *testing.T) {
 	}
 }
 
-func TestUserMessagePreRouterEnabledOptInAndGlobalPrecedence(t *testing.T) {
+func TestUserMessagePreRouterGlobalOnlyLegacyScalar(t *testing.T) {
 	opts := newTinyTestOptions(t)
-	if UserMessagePreRouterEnabled(opts) {
-		t.Fatal("pre-router must default off")
+	if value, ok := GlobalOverride(opts, ItemAgentUserMessagePreRouter); ok || value != "" {
+		t.Fatalf("pre-router default override = (%q, %t), want unset", value, ok)
 	}
 	if !GlobalOnly(ItemAgentTiny) || !GlobalOnly(ItemAgentUserMessagePreRouter) {
 		t.Fatal("tiny and user_message_pre_router must be global-only")
@@ -138,28 +138,21 @@ func TestUserMessagePreRouterEnabledOptInAndGlobalPrecedence(t *testing.T) {
 			t.Errorf("%s accepted a project-scope write", key)
 		}
 	}
-	if err := resolver.Set(ItemAgentUserMessagePreRouter, "true", SetOptions{ExplicitScope: ScopeGlobal}); err != nil {
-		t.Fatal(err)
-	}
-	if !UserMessagePreRouterEnabled(opts) {
-		t.Fatal("pre-router global true did not opt in")
-	}
-	for _, raw := range []string{"false", " FALSE ", "1", "yes", "on", ""} {
+	// The retired global gate keeps its legacy scalar text verbatim so old
+	// callers and config files round-trip unchanged.
+	for _, raw := range []string{"true", "false", " FALSE ", "1", "yes", "on", "", " TRUE "} {
 		if err := resolver.Set(ItemAgentUserMessagePreRouter, raw, SetOptions{ExplicitScope: ScopeGlobal}); err != nil {
-			t.Fatal(err)
+			t.Fatalf("set legacy scalar %q: %v", raw, err)
 		}
-		if UserMessagePreRouterEnabled(opts) {
-			t.Errorf("pre-router value %q enabled routing", raw)
+		if got, ok := GlobalOverride(opts, ItemAgentUserMessagePreRouter); !ok || got != raw {
+			t.Fatalf("legacy scalar after set %q = (%q, %t)", raw, got, ok)
 		}
 	}
-	if err := resolver.Set(ItemAgentUserMessagePreRouter, " TRUE ", SetOptions{ExplicitScope: ScopeGlobal}); err != nil {
-		t.Fatal(err)
-	}
-	if !UserMessagePreRouterEnabled(opts) {
-		t.Fatal("trimmed case-insensitive true did not opt in")
+	if got, err := resolver.Get("", ItemAgentUserMessagePreRouter); err != nil || got.Value != " TRUE " || got.Scope != ScopeGlobal {
+		t.Fatalf("resolver legacy scalar = (%+v, %v)", got, err)
 	}
 
-	// An unreadable global config fails closed.
+	// An unreadable global config still reports an error to config readers.
 	path, err := GlobalPath(opts)
 	if err != nil {
 		t.Fatal(err)
@@ -168,8 +161,8 @@ func TestUserMessagePreRouterEnabledOptInAndGlobalPrecedence(t *testing.T) {
 		t.Fatal(err)
 	}
 	InvalidatePath(path)
-	if UserMessagePreRouterEnabled(opts) {
-		t.Fatal("malformed global config enabled pre-router")
+	if _, err := GlobalOverrides(opts); err == nil {
+		t.Fatal("malformed global config did not report an error")
 	}
 }
 
@@ -214,8 +207,8 @@ func TestTinyScalarOverridesSurviveLegacyWriterUnrelatedWriteAndReopen(t *testin
 	if got, found, err := ResolveTiny(reopened, "claude"); err != nil || !found || got != (AgentTier{Backend: "codex", Model: "gpt-legacy", Effort: "low"}) {
 		t.Fatalf("ResolveTiny after legacy writer/reopen = (%+v, %t, %v)", got, found, err)
 	}
-	if !UserMessagePreRouterEnabled(reopened) {
-		t.Fatal("pre-router opt-in lost across legacy writer/reopen")
+	if value, ok := GlobalOverride(reopened, ItemAgentUserMessagePreRouter); !ok || value != "true" {
+		t.Fatalf("legacy pre-router scalar lost across legacy writer/reopen: (%q, %t)", value, ok)
 	}
 	files, err := FileLayers(reopened)
 	if err != nil {
@@ -243,7 +236,7 @@ func TestTinyScalarOverridesSurviveLegacyWriterUnrelatedWriteAndReopen(t *testin
 	if got, found, err := ResolveTiny(reopened, "werk"); err != nil || !found || got.Model != "gpt-legacy" {
 		t.Fatalf("ResolveTiny after unrelated write/reopen = (%+v, %t, %v)", got, found, err)
 	}
-	if !UserMessagePreRouterEnabled(reopened) {
-		t.Fatal("pre-router opt-in lost across unrelated write/reopen")
+	if value, ok := GlobalOverride(reopened, ItemAgentUserMessagePreRouter); !ok || value != "true" {
+		t.Fatalf("legacy pre-router scalar lost across unrelated write/reopen: (%q, %t)", value, ok)
 	}
 }

@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 )
@@ -19,11 +18,8 @@ Return only a JSON object with route, confidence (high, medium or low) and mixed
 
 func (u *userRouter) classify(ctx context.Context, c *conv, entry wsinbox.Entry, query string, explore bool) wsdashboard.PageRoute {
 	r, id := c.r, c.id
-	if !wsconfig.UserMessagePreRouterEnabled(r.opts.Config) {
-		return nil
-	}
 	lead, live := r.routerLead(id)
-	if !live || ctx.Err() != nil || r.resident(id) != c {
+	if !live || !r.userMessagePreRouterCapable(lead) || !lead.UserMessagePreRouter || ctx.Err() != nil || r.resident(id) != c {
 		return nil
 	}
 	targets := routerTargets{}

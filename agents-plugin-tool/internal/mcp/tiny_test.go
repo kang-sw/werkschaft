@@ -12,8 +12,8 @@ import (
 
 func TestDynamicTierRouterUsesTinyDefaultWithPreRouterOff(t *testing.T) {
 	f := newDynamicRouterSpawnFixture(t)
-	if wsconfig.UserMessagePreRouterEnabled(f.cfg) {
-		t.Fatal("pre-router must default off")
+	if value, ok := wsconfig.GlobalOverride(f.cfg, wsconfig.ItemAgentUserMessagePreRouter); ok {
+		t.Fatalf("legacy pre-router default = %q", value)
 	}
 	setGlobalConfigForTest(t, f.server, f.key, wsconfig.ItemAgentTierRoutingDynamic, "true")
 	// classifier is unset, so the dynamic router resolves the shared tiny slot
@@ -40,8 +40,8 @@ func TestDynamicTierRouterUsesTinyDefaultWithPreRouterOff(t *testing.T) {
 	if !spec.Ephemeral || spec.Model != "haiku" || spec.Effort != "low" {
 		t.Fatalf("classifier StartSpec = %+v, want ephemeral claude default haiku/low", spec)
 	}
-	if wsconfig.UserMessagePreRouterEnabled(f.cfg) {
-		t.Fatal("dynamic classifier routing enabled the user-message pre-router")
+	if value, ok := wsconfig.GlobalOverride(f.cfg, wsconfig.ItemAgentUserMessagePreRouter); ok {
+		t.Fatalf("dynamic classifier set legacy pre-router = %q", value)
 	}
 	worker, _ := f.claudeWork.waitStart(t, 0)
 	if worker.Model != "claude-opus-test" {
@@ -88,8 +88,8 @@ func TestDynamicTierRouterTinyConfigValidationAndMalformedFailOpen(t *testing.T)
 	if v, err := resolver.Get(f.key, wsconfig.ItemAgentUserMessagePreRouter); err != nil || v.Value != "false" {
 		t.Fatalf("default pre-router = (%+v, %v), want false", v, err)
 	}
-	if wsconfig.UserMessagePreRouterEnabled(f.cfg) {
-		t.Fatal("pre-router default enabled routing")
+	if _, ok := wsconfig.GlobalOverride(f.cfg, wsconfig.ItemAgentUserMessagePreRouter); ok {
+		t.Fatal("legacy pre-router default set")
 	}
 	if out := callToolWithKey(t, f.server, 2, f.key, "config.tune", map[string]any{
 		"key": wsconfig.ItemAgentTiny, "value": `{"harness":"claude"}`,
