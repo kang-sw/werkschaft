@@ -457,7 +457,14 @@
       "registered_at": "2026-12-17T02:49:21Z"
     },
     "261217-feat-core-holder-multitenant-shard-service": {
-      "registered_at": "2026-12-17T02:49:14Z"
+      "registered_at": "2026-12-17T02:49:14Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "track/0.56",
+        "phase": "active",
+        "touched_at": "2026-12-18T00:15:44Z"
+      }
     },
     "261217-feat-isolated-web-research-reporting-channel": {
       "registered_at": "2026-12-17T02:53:08Z"
