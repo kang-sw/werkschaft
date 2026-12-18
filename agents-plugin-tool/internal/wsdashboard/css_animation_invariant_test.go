@@ -70,6 +70,7 @@ func TestCSSInfiniteAnimationBudget(t *testing.T) {
 		"wsdashboard/assets/dashboard-voice.css|.cvox[data-state=\"transcribing\"]::after":                                          "ws-step-rot",
 		"wsdashboard/assets/dashboard-voice.css|.cvox-cap[data-state=\"recording\"] .cvox-dot":                                      "ws-eq8",
 		"wsdashboard/assets/dashboard-voice.css|.cvox-cap[data-state=\"transcribing\"] .cvox-dot":                                   "ws-step-rot",
+		"wsdashboard/assets/dashboard-harness-selector.css|.lmenu-hero .lmenu-model-reload:disabled .i":                             "ws-step-rot",
 		"wsdashboard/assets/dashboard-workpanel.css|.wp-act-btn:disabled .wp-ic":                                                    "ws-step-rot",
 		"wsdashboard/assets/dashboard-workpanel.css|:is(#bgal, #conv-right-group) .gal-dot.sys[data-sys=\"workpanel\"].wait::after": "ws-perm-blink",
 		"wsdashboard/assets/dashboard.css|.pulse":                                                                                   "ws-step-rot",
