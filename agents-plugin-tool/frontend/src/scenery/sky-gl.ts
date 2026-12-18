@@ -153,46 +153,96 @@ export function* buildNoiseSteps(gl: WebGL2RenderingContext, vao: WebGLVertexArr
 export const SAVE_CAPS = ['BLEND', 'DEPTH_TEST', 'CULL_FACE', 'STENCIL_TEST', 'SCISSOR_TEST',
   'RASTERIZER_DISCARD', 'POLYGON_OFFSET_FILL', 'SAMPLE_ALPHA_TO_COVERAGE', 'SAMPLE_COVERAGE', 'DITHER'] as const;
 
-export function saveGL(gl: WebGL2RenderingContext) {
-  const s = {
-    drawFb: gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING),
-    readFb: gl.getParameter(gl.READ_FRAMEBUFFER_BINDING),
+export interface SavedTextureBinding {
+  unit: number;
+  kind: '2d' | '3d';
+  texture: WebGLTexture | null;
+}
+
+export interface SavedGLState {
+  drawFb: WebGLFramebuffer | null;
+  /** Present only on full snapshots (resource init, blits, tier replacement). */
+  readFb?: WebGLFramebuffer | null;
+  viewport: ArrayLike<number> | null;
+  scissor: ArrayLike<number> | null;
+  program: WebGLProgram | null;
+  vao: WebGLVertexArrayObject | null;
+  active: number;
+  colorMask: ArrayLike<boolean> | null;
+  caps: boolean[];
+  tex: SavedTextureBinding[];
+}
+
+const FULL_TEXTURE_BINDINGS: readonly { unit: number; kind: '2d' | '3d' }[] = [
+  { unit: 0, kind: '2d' }, { unit: 0, kind: '3d' },
+  { unit: 1, kind: '2d' }, { unit: 1, kind: '3d' },
+];
+
+// Sky bake draws only touch unit 0's 2D/3D bindings (noise + atmosphere)
+// and unit 1's 2D binding (atmosphere/atlas). Unit 1's 3D binding is never
+// mutated, so draw-only snapshots skip that query.
+const DRAW_TEXTURE_BINDINGS: readonly { unit: number; kind: '2d' | '3d' }[] = [
+  { unit: 0, kind: '2d' }, { unit: 0, kind: '3d' },
+  { unit: 1, kind: '2d' },
+];
+
+function snapshotGL(gl: WebGL2RenderingContext, includeReadFb: boolean, bindings: readonly { unit: number; kind: '2d' | '3d' }[]): SavedGLState {
+  const s: SavedGLState = {
+    drawFb: gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING) as WebGLFramebuffer | null,
     viewport: gl.getParameter(gl.VIEWPORT),
     scissor: gl.getParameter(gl.SCISSOR_BOX),
-    program: gl.getParameter(gl.CURRENT_PROGRAM),
-    vao: gl.getParameter(gl.VERTEX_ARRAY_BINDING),
-    active: gl.getParameter(gl.ACTIVE_TEXTURE),
+    program: gl.getParameter(gl.CURRENT_PROGRAM) as WebGLProgram | null,
+    vao: gl.getParameter(gl.VERTEX_ARRAY_BINDING) as WebGLVertexArrayObject | null,
+    active: gl.getParameter(gl.ACTIVE_TEXTURE) as number,
     colorMask: gl.getParameter(gl.COLOR_WRITEMASK),
-    depthMask: gl.getParameter(gl.DEPTH_WRITEMASK),
-    depthFunc: gl.getParameter(gl.DEPTH_FUNC),
     caps: SAVE_CAPS.map(c => gl.isEnabled(gl[c]!)),
-    tex: [] as [WebGLTexture | null, WebGLTexture | null][],
+    tex: [],
   };
-  for (let unit = 0; unit < 2; unit++) {
-    gl.activeTexture(gl.TEXTURE0 + unit);
-    s.tex.push([gl.getParameter(gl.TEXTURE_BINDING_2D), gl.getParameter(gl.TEXTURE_BINDING_3D)]);
+  if (includeReadFb) s.readFb = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
+  let activeUnit = -1;
+  for (const binding of bindings) {
+    if (binding.unit !== activeUnit) {
+      gl.activeTexture(gl.TEXTURE0 + binding.unit);
+      activeUnit = binding.unit;
+    }
+    const query = binding.kind === '3d' ? gl.TEXTURE_BINDING_3D : gl.TEXTURE_BINDING_2D;
+    s.tex.push({ unit: binding.unit, kind: binding.kind, texture: gl.getParameter(query) as WebGLTexture | null });
   }
   gl.activeTexture(s.active);
   return s;
 }
 
-export function restoreGL(gl: WebGL2RenderingContext, s: ReturnType<typeof saveGL> | null) {
+/** Full snapshot including the read framebuffer for blits, resource
+ *  construction and tier replacement. Bake draws never mutate depth state, so
+ *  DEPTH_WRITEMASK/DEPTH_FUNC are deliberately not queried. */
+export function saveGL(gl: WebGL2RenderingContext): SavedGLState {
+  return snapshotGL(gl, true, FULL_TEXTURE_BINDINGS);
+}
+
+/** Draw-only snapshot for bake callbacks: DRAW_FRAMEBUFFER is restored and
+ *  the caller's READ_FRAMEBUFFER binding is left untouched. */
+export function saveDrawGL(gl: WebGL2RenderingContext): SavedGLState {
+  return snapshotGL(gl, false, DRAW_TEXTURE_BINDINGS);
+}
+
+export function restoreGL(gl: WebGL2RenderingContext, s: SavedGLState | null) {
   if (!s || gl.isContextLost()) return;
-  for (let unit = 0; unit < 2; unit++) {
-    gl.activeTexture(gl.TEXTURE0 + unit);
-    gl.bindTexture(gl.TEXTURE_2D, s.tex[unit]![0]!);
-    gl.bindTexture(gl.TEXTURE_3D, s.tex[unit]![1]!);
+  let activeUnit = -1;
+  for (const entry of s.tex) {
+    if (entry.unit !== activeUnit) {
+      gl.activeTexture(gl.TEXTURE0 + entry.unit);
+      activeUnit = entry.unit;
+    }
+    gl.bindTexture(entry.kind === '3d' ? gl.TEXTURE_3D : gl.TEXTURE_2D, entry.texture);
   }
   gl.activeTexture(s.active);
   gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, s.drawFb);
-  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, s.readFb);
+  if (s.readFb !== undefined) gl.bindFramebuffer(gl.READ_FRAMEBUFFER, s.readFb);
   if (s.viewport) gl.viewport(s.viewport[0]!, s.viewport[1]!, s.viewport[2]!, s.viewport[3]!);
   if (s.scissor) gl.scissor(s.scissor[0]!, s.scissor[1]!, s.scissor[2]!, s.scissor[3]!);
   gl.useProgram(s.program);
   gl.bindVertexArray(s.vao);
   if (s.colorMask) gl.colorMask(s.colorMask[0]!, s.colorMask[1]!, s.colorMask[2]!, s.colorMask[3]!);
-  gl.depthMask(s.depthMask);
-  gl.depthFunc(s.depthFunc);
   SAVE_CAPS.forEach((c, i) => (s.caps[i]! ? gl.enable(gl[c]!) : gl.disable(gl[c]!)));
 }
 
@@ -201,9 +251,8 @@ export function restoreGL(gl: WebGL2RenderingContext, s: ReturnType<typeof saveG
  *  texture raises INVALID_OPERATION, which a later getError() reader (a
  *  shader pack upload) misreads as its own failure. Bindings for textures
  *  outside `deleted` are left intact. */
-export function dropDeletedTextureBindings(s: ReturnType<typeof saveGL>, deleted: ReadonlySet<WebGLTexture>): void {
-  for (const pair of s.tex) {
-    if (pair[0] && deleted.has(pair[0])) pair[0] = null;
-    if (pair[1] && deleted.has(pair[1])) pair[1] = null;
+export function dropDeletedTextureBindings(s: SavedGLState, deleted: ReadonlySet<WebGLTexture>): void {
+  for (const entry of s.tex) {
+    if (entry.texture && deleted.has(entry.texture)) entry.texture = null;
   }
 }

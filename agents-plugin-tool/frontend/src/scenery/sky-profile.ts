@@ -99,7 +99,9 @@ export const FULL_SKY_PROFILE_2X: SkyQualityProfile = {
 export const RAIL_COMPACT_SKY_PROFILE: SkyQualityProfile = {
   id: 'rail-compact',
   tier: 1,
-  ambientTilesPerSec: {slow: 25, normal: 30},
+  // Slower wind/phase-driven ambient morph: 6-7 tiles/s cap, batched into
+  // coalesced strips instead of the old continuous 25/30 tiles/s treadmill.
+  ambientTilesPerSec: {slow: 6, normal: 7},
   layers: LAYERS.map(layer => cloneLayer(layer, 0.5)),
   shadowSize: Math.max(64, Math.round(SHADOW_TEX_SIZE * 0.5)),
   shadowExtentM: SHADOW_EXTENT_M,

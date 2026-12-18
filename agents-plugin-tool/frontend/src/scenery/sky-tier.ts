@@ -111,16 +111,23 @@ export function allocatedProfile(profile: ResolvedSkyProfile, res: SkyResources)
 export interface BakeSize { w: number; h: number; texelRad: number }
 type SetupUnit = (unit: SkyUnit, snap: SkySnapshot, q: number[], size?: BakeSize) => void;
 
-/** Reuse S as low-resolution scratch; only the current B is displayed during warm-up. */
-export function warmUpUnit(gl: WebGL2RenderingContext, unit: SkyUnit, snap: SkySnapshot, setupUnit: SetupUnit): number {
+export function warmUpDimensions(unit: SkyUnit) {
   const maxWidth = unit.index === SHADOW_UNIT ? 128 : unit.index === 0 ? 256 : 512;
   const w = Math.min(unit.w, maxWidth);
   const h = Math.max(1, Math.round(unit.h * w / unit.w));
-  const texelRad = unit.texelRad * unit.w / w;
+  return {w, h, texelRad: unit.texelRad * unit.w / w, upscale: w !== unit.w || h !== unit.h};
+}
+
+export function warmUpUpscales(unit: SkyUnit): boolean {
+  return warmUpDimensions(unit).upscale;
+}
+
+/** Reuse S as low-resolution scratch; only the current B is displayed during warm-up. */
+export function warmUpUnit(gl: WebGL2RenderingContext, unit: SkyUnit, snap: SkySnapshot, setupUnit: SetupUnit): number {
+  const {w, h, texelRad, upscale} = warmUpDimensions(unit);
   unit.B.snapshot = snap;
-  const upscale = w !== unit.w || h !== unit.h;
   setupUnit(unit, snap, PREVIEW_QUALITY, {w, h, texelRad});
-  gl.bindFramebuffer(gl.FRAMEBUFFER, upscale ? unit.S.fbo : unit.B.fbo);
+  gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, upscale ? unit.S.fbo : unit.B.fbo);
   gl.viewport(0, 0, w, h);
   gl.enable(gl.SCISSOR_TEST);
   try {
@@ -137,7 +144,9 @@ export function warmUpUnit(gl: WebGL2RenderingContext, unit: SkyUnit, snap: SkyS
   } finally {
     if (!gl.isContextLost()) {
       gl.disable(gl.SCISSOR_TEST);
-      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+      // Only the upscale blit touches the read binding; draw-only warm-ups
+      // leave the caller's READ_FRAMEBUFFER binding intact.
+      if (upscale) gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
     }
   }

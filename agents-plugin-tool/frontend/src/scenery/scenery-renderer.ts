@@ -16,6 +16,7 @@ import { resolveArchetype } from './sky-presets.ts';
 import { createSceneryPackHost } from './pack-host.ts';
 import type { ShaderPackSource } from '../shader-pack/contract-types.ts';
 import type { GroundFrameInput, SceneryHostHandle, SceneryHostStats, WeatherStatePayload, SceneryPresentation, SceneryInitStage, SceneryInitStats } from './types.ts';
+import type { OverlayYieldSignal } from '../lib/overlay-yield.ts';
 
 /** Context attributes every scenery canvas (DOM or offscreen) requests. */
 export const SCENERY_GL_FLAGS: Readonly<WebGLContextAttributes> = Object.freeze({
@@ -87,6 +88,8 @@ export interface SceneryRendererOptions {
   onContextRestored?: (stats: SceneryInitStats) => void;
   onInitStage?: (stage: string, ms: number) => void;
   onFallback?: (reason: string) => void;
+  /** Optional per-document overlay-yield signal; pauses all rendering/baking while yielded. */
+  overlayYield?: OverlayYieldSignal | null;
 }
 
 export interface SceneryRendererHandle extends SceneryHostHandle {
@@ -96,6 +99,10 @@ export interface SceneryRendererHandle extends SceneryHostHandle {
   setSize(width?: number, height?: number): void;
   /** Marks recent interaction and wakes the loop. */
   activity(): void;
+  /** Marks user scroll/input activity and temporarily pauses ambient cloud morph. */
+  userActivity(): void;
+  /** True while recent input holds ambient cloud morph paused. */
+  isAmbientPaused(): boolean;
   /** Re-evaluates every gate (visibility, owner DOM gates, restoration). */
   wake(force?: boolean): void;
   /** Applies a chosen user seed; reseed() === reseedTo(nextReseedSeed(state)). */
@@ -154,12 +161,14 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
     input.pointerActive = true;
     // Mark recent pointer interaction for active/idle pacing without waking a suspended loop.
     lastActivityMs = clock; idle = false; precipOnly = false; lastSlot = -1;
+    pulseAmbientPause();
   }
   let started = false;
   let clock = 0, lastActivityMs = 0, idle = false, precipOnly = false, lastSlot = -1, lastMode = 0;
   let drewLastTick = false, lastDrawWallMs = 0;
   const activity = () => { lastActivityMs = clock; idle = false; precipOnly = false; lastSlot = -1; drewLastTick = false; wake(); };
   let active = true, disposed = false, lost = false, ready = false, initEpoch = 0, pending: number | null = null, looping = false;
+  let overlayYielded = false, stopOverlayYield: (() => void) | null = null, pendingInit = false;
   let override = options.weather == null ? null : { ...options.weather }, userSeed = options.initialUserSeed;
   let weatherDirty = true, weatherVersion = 0, appliedSeed: number | undefined;
   let frames = 0, elapsed = 0, previous: number | null = null, visibleBefore = false;
@@ -245,6 +254,8 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
   let gl = surface.gl;
   let sky: Sky | undefined;
   let ground: Ground | undefined;
+  const AMBIENT_RESUME_MS = 180;
+  let ambientPaused = false, ambientTimer: number | null = null;
   let packDirty = false;
   const packs = createSceneryPackHost(() => {
     packDirty = true;
@@ -252,6 +263,23 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
     if (visible()) schedule();
   }, surface.frameCost);
   const cleanup: (() => void)[] = [];
+  function clearAmbientTimer() { if (ambientTimer !== null) cancelTimer(ambientTimer); ambientTimer = null; }
+  function applyAmbientPaused(paused: boolean) {
+    paused = !!paused;
+    if (paused === ambientPaused) return;
+    ambientPaused = paused;
+    sky?.setAmbientPaused(ambientPaused);
+  }
+  function resetAmbientPause() { clearAmbientTimer(); applyAmbientPaused(false); }
+  function pulseAmbientPause() {
+    if (disposed || overlayYielded || reduced || !visible()) return;
+    if (!ambientPaused) applyAmbientPaused(true);
+    clearAmbientTimer();
+    ambientTimer = setTimer(() => {
+      ambientTimer = null;
+      if (!disposed && !overlayYielded) applyAmbientPaused(false);
+    }, AMBIENT_RESUME_MS);
+  }
   function setLooping(value: boolean) {
     if (looping === value) return;
     looping = value; surface.onLoopChange?.(value);
@@ -260,6 +288,7 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
     if (pending !== null) cancel?.(pending);
     pending = null; previous = null; lastSlot = -1; drewLastTick = false;
     setLooping(false);
+    resetAmbientPause();
   }
   function schedule() {
     if (pending !== null) return;
@@ -267,7 +296,7 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
     if (pending !== null) setLooping(true);
   }
   function initAllowed() {
-    if (!active || disposed || lost || !gl || surface.documentHidden()) return false;
+    if (!active || disposed || lost || overlayYielded || !gl || surface.documentHidden()) return false;
     if (external) return !presentationSet || presentation.visible && !presentation.paused && (presentation.width ?? 0) > 0 && (presentation.height ?? 0) > 0;
     return surface.domAllowed?.() ?? true;
   }
@@ -348,6 +377,8 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
   }
   function clearResources() {
     clearTierTimer();
+    clearAmbientTimer();
+    ambientPaused = false;
     failedTier = undefined;
     ground?.dispose(); ground = undefined; sky?.dispose(); sky = undefined;
   }
@@ -380,7 +411,7 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
         return;
       }
       cancelInit = undefined;
-      sky = nextSky; sky.setReducedMotion(reduced); ground = nextGround;
+      sky = nextSky; sky.setReducedMotion(reduced); sky.setAmbientPaused(ambientPaused); ground = nextGround;
       // Foliage density is independent of the backing scale and sky atlas.
       ground.setQuality('balanced');
       const s = preview ?? state();
@@ -618,6 +649,8 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
       activity(); wake(true);
     },
     activity,
+    userActivity() { activity(); pulseAmbientPause(); },
+    isAmbientPaused: () => ambientPaused,
     wake,
     acceptsPointer: () => !reduced && visible() && !dragging(),
     centerPointer: center,
@@ -631,6 +664,21 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
       gl = null; surface.onDispose?.();
     },
   };
+  if (options.overlayYield) {
+    stopOverlayYield = options.overlayYield.subscribe(next => {
+      next = !!next;
+      if (next === overlayYielded) return;
+      overlayYielded = next;
+      if (overlayYielded) {
+        stop();
+        clearTierTimer();
+        resetAmbientPause();
+      } else if (disposed) return;
+      else if (pendingInit) { pendingInit = false; initialize(); }
+      else wake(true);
+    });
+    cleanup.push(() => { if (stopOverlayYield) { stopOverlayYield(); stopOverlayYield = null; } });
+  }
   surface.attach?.(handle);
   if (!gl) { fail('webgl2-unavailable'); return handle; }
   function listen(name: string, fn: (event: Event) => void) { canvas.addEventListener(name, fn); cleanup.push(() => canvas.removeEventListener(name, fn)); }
@@ -651,5 +699,6 @@ export function mountSceneryRenderer(surface: SceneryRenderSurface, options: Sce
     else initialize(true);
   });
   if (options.shaderPack) void packs.setShaderPack(options.shaderPack);
-  initialize(); return handle;
+  if (overlayYielded) pendingInit = true; else initialize();
+  return handle;
 }

@@ -10,7 +10,19 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function fixture({ urls = { engine: "engine", colosseum: "colosseum", moraine: "moraine" }, mount, importer, weatherFeed, shaderFeed, overlay } = {}) {
+function overlaySignal(initial = false) {
+  const listeners = new Set();
+  const signal = {
+    value: !!initial,
+    current: () => signal.value,
+    subscribe(listener) { listeners.add(listener); listener(signal.value); return () => listeners.delete(listener); },
+    set(next) { next = !!next; if (next === signal.value) return; signal.value = next; for (const fn of [...listeners]) fn(next); },
+    get count() { return listeners.size; }
+  };
+  return signal;
+}
+
+function fixture({ urls = { engine: "engine", colosseum: "colosseum", moraine: "moraine" }, mount, importer, weatherFeed, shaderFeed, overlay, overlaySignal: signal } = {}) {
   let windowMode = "bottom";
   let preset = "off", tod = "auto", quality = "balanced", view = "", paints = 0, contexts = 0, runtimes = 0;
   const imports = [], mounts = [], lighting = [];
@@ -42,7 +54,8 @@ function fixture({ urls = { engine: "engine", colosseum: "colosseum", moraine: "
   rail.querySelector = () => list;
   const THREE = {};
   const makeHandle = () => ({
-    binds: [], presets: [], options: [], weather: [], packs: [], packListeners: new Set(), disposed: 0,
+    binds: [], presets: [], options: [], weather: [], packs: [], packListeners: new Set(), overlayYields: [], disposed: 0,
+    setOverlayYield(value) { this.overlayYields.push(!!value); },
     async setShaderPack(source) { this.packs.push(source); return { ok: true }; },
     onShaderPackEvent(listener) { this.packListeners.add(listener); return () => this.packListeners.delete(listener); },
     applyWeatherState(payload) { this.weather.push(payload); },
@@ -67,7 +80,7 @@ function fixture({ urls = { engine: "engine", colosseum: "colosseum", moraine: "
     vrmExprInternals: { loadVrmRuntime: async () => { runtimes++; return { THREE }; } }
   };
   vm.runInNewContext(fs.readFileSync(__dirname + "/assets/dashboard-companion-stage-window.js", "utf8"), {
-    window: { WsCompanion: C, wsCompanionStageWindow: "legacy", wsCompanionSceneModules: urls, WsWeatherFeed: weatherFeed, WsShaderPackFeed: shaderFeed, WsShaderPackOverlay: overlay },
+    window: { WsCompanion: C, wsCompanionStageWindow: "legacy", wsCompanionSceneModules: urls, WsWeatherFeed: weatherFeed, WsShaderPackFeed: shaderFeed, WsShaderPackOverlay: overlay, wsOverlayYield: signal },
     MutationObserver: class { observe() {} disconnect() {} }
   });
   const stage = C.stageWindow(rail, () => preset, () => false, () => {}, {
@@ -772,4 +785,78 @@ test("a pack load failure reaches the overlay and a pack change re-tracks the id
   assert.deepEqual(log.track, ["midwater:dev:r1", "ocean:dev:r1"]);
   f.stage.dispose();
   assert.equal(log.disposed, 1);
+});
+
+test("stage window subscribes to overlay yield before mounting, gates weather and restores on close", async () => {
+  const feed = mockWeatherFeed(), signal = overlaySignal(true);
+  const f = fixture({ weatherFeed: feed, overlaySignal: signal });
+  f.select("ocean"); await flush();
+  const handle = f.mounts[0].handle;
+  assert.deepEqual(handle.overlayYields, [true], "initial yield reaches the mounted stage before bind");
+  assert.equal(f.stage.debugState().overlayYielded, true);
+  assert.equal(feed.count(), 0, "initial overlay yield makes no weather subscription");
+  signal.set(false);
+  assert.deepEqual(handle.overlayYields, [true, false]);
+  assert.equal(f.stage.debugState().overlayYielded, false);
+  assert.equal(feed.count(), 1, "closing the overlay resumes the weather feed");
+  signal.set(true);
+  assert.deepEqual(handle.overlayYields, [true, false, true]);
+  assert.equal(feed.count(), 0, "opening an overlay unsubscribes from WsWeatherFeed immediately");
+  signal.set(false);
+  assert.equal(feed.count(), 1);
+  const seen = handle.overlayYields.length;
+  f.stage.dispose();
+  assert.equal(feed.count(), 0);
+  assert.equal(signal.count, 0, "dispose releases the shared overlay subscription");
+  signal.set(true);
+  assert.equal(handle.overlayYields.length, seen, "disposed stage ignores later overlay changes");
+});
+
+test("overlay close applies null then a synchronously replayed cached weather snapshot through one subscription", async () => {
+  let requests = 0;
+  const W = {
+    addEventListener() {}, removeEventListener() {},
+    fetch: async () => {
+      requests++;
+      return { ok: true, json: async () => ({ enabled: true, weather: "rain", season: "summer" }) };
+    }
+  };
+  W.top = W;
+  const context = vm.createContext({ window: W, Intl });
+  vm.runInContext(fs.readFileSync(__dirname + "/assets/dashboard-weather-feed.js", "utf8"), context);
+  const signal = overlaySignal(false);
+  let onVisibility = null, yielded = false;
+  const f = fixture({
+    weatherFeed: W.WsWeatherFeed,
+    overlaySignal: signal,
+    mount: (args, options, handle) => {
+      onVisibility = args.onVisibility;
+      const baseSetOverlayYield = handle.setOverlayYield.bind(handle);
+      handle.setOverlayYield = value => {
+        const next = !!value;
+        baseSetOverlayYield(next);
+        if (next !== yielded) { yielded = next; onVisibility?.(!next); }
+      };
+      return handle;
+    }
+  });
+  f.select("ocean"); await flush();
+  const handle = f.mounts[0].handle;
+  assert.equal(requests, 1);
+  assert.equal(W.WsWeatherFeed.subscriberCount(), 1);
+  assert.equal(handle.weather.length, 2);
+  assert.equal(handle.weather[0], null);
+  assert.equal(handle.weather[1].weather, "rain");
+  signal.set(true);
+  assert.equal(W.WsWeatherFeed.subscriberCount(), 0, "overlay yield releases the weather feed");
+  const resumedAt = handle.weather.length;
+  signal.set(false);
+  assert.equal(W.WsWeatherFeed.subscriberCount(), 1, "one resumed weather subscription");
+  assert.equal(requests, 1, "the cached snapshot replays without a new fetch");
+  assert.equal(handle.weather.length, resumedAt + 2, "resume applies null then the cached snapshot exactly once");
+  assert.equal(handle.weather[resumedAt], null);
+  assert.equal(handle.weather[resumedAt + 1].weather, "rain");
+  assert.equal(handle.weather[resumedAt + 1].season, "summer");
+  f.stage.dispose();
+  assert.equal(W.WsWeatherFeed.subscriberCount(), 0);
 });

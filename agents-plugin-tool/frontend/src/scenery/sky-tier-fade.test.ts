@@ -218,7 +218,8 @@ test('frame-counted bursts progress at full=4 / compact=2 tiles even at zero dt,
 });
 
 function scheduler(profileId: 'full' | 'rail-compact' = 'full', mode = 'normal',
-  enabled: readonly SkyLayerName[] = ABOVE_CLOUD_SEA_ENABLED_LAYERS, frameDt = 1 / 30) {
+  enabled: readonly SkyLayerName[] = ABOVE_CLOUD_SEA_ENABLED_LAYERS, frameDt = 1 / 30,
+  ambientMotionScale?: () => number) {
   const {gl, calls} = fakeGL();
   const profile = resolveSkyProfile(profileId, enabled);
   const units: (SkyUnit | null)[] = profile.enabledMask.map((on, i) => on && i !== 2 ? createUnitTargets(gl, profile, i) : null);
@@ -232,12 +233,14 @@ function scheduler(profileId: 'full' | 'rail-compact' = 'full', mode = 'normal',
     refAltitude: 0, light: [0,1,0], atmosphere: [1,0,0],
   });
   for (const unit of units) if (unit) unit.snap = makeSnap(unit.index, 'balanced', 0);
-  const fade = createSkyFade({profile, units, params, frameDt, makeSnap, differs: () => false,
-    bakeStage(unit, count) {
+  const fadeCtx = {profile, units, params, frameDt, makeSnap, differs: () => false,
+    bakeStage(unit: SkyUnit, count: number) {
       const consumed = Math.min(count, unit.totalTiles - unit.stage!.done);
       unit.stage!.done += consumed; baked += consumed;
       return consumed;
-    }});
+    }};
+  if (ambientMotionScale) Object.defineProperty(fadeCtx, 'ambientMotionScale', {get: ambientMotionScale});
+  const fade = createSkyFade(fadeCtx);
   return {profile, params, units, unit: units.find((u): u is SkyUnit => !!u)!, fade, calls,
     get baked() { return baked; }};
 }
@@ -528,10 +531,104 @@ test('the same world ray reaches both banks through wind reversals and wrap duri
   sky.dispose();
 });
 
-test('preview resolves in four seconds and the entire ambient rotation plus last fade stays within ten', () => {
+test('hasAmbientWork is pure and ambient debt advances once per tick without starving', () => {
+  const h = scheduler('rail-compact', 'normal', ['cirrus'], 1 / 60);
+  const dt = 1 / 60;
+  for (let i = 0; i < 10; i++) assert.equal(h.fade.hasAmbientWork(dt), false);
+  assert.equal(h.baked, 0, 'pure probe consumes no debt and draws nothing');
+  let zeroTicks = 0, drew = false;
+  for (let i = 0; i < 40; i++) {
+    const before: number = h.baked;
+    const work = h.fade.hasAmbientWork(dt);
+    h.fade.runBakes(dt);
+    if (h.baked === before) {
+      assert.equal(work, false, 'zero-tile tick must report no ambient work');
+      zeroTicks++;
+    } else {
+      assert.equal(work, true, 'draw tick must be predicted by hasAmbientWork');
+      drew = true;
+      break;
+    }
+  }
+  assert.ok(zeroTicks > 0 && drew, 'debt accumulates on zero-tile ticks and eventually draws');
+});
+
+test('setAmbientPaused cancels ambient debt/work, keeps bursts and fades, and resumes without catch-up', () => {
+  const h = scheduler('rail-compact', 'normal', ['hero'], 1 / 60);
+  h.fade.runBakes(1 / 60);
+  h.fade.setAmbientPaused(true);
+  const before = h.baked;
+  for (let i = 0; i < 600; i++) h.fade.runBakes(1 / 60);
+  assert.equal(h.baked, before, 'paused ambient draws nothing');
+  h.fade.setAmbientPaused(false);
+  h.fade.runBakes(1 / 60);
+  assert.equal(h.baked, before, 'resume adds no elapsed-time catch-up debt');
+  // Bursts still refine while ambient is paused.
+  h.fade.startStage(h.unit, true);
+  h.fade.setAmbientPaused(true);
+  const b = h.baked;
+  h.fade.runBakes(0);
+  assert.ok(h.baked > b, 'zero-dt burst runs while ambient is paused');
+  while (h.unit.stage) h.fade.runBakes(0);
+  // CPU fade progression continues while paused; runBakes does not step fades.
+  h.unit.fade = 0; h.unit.fadeDur = 1; h.unit.pendingPromote = true; h.unit.pendingBurst = false; h.unit.burstFade = false;
+  h.fade.updateFades(0.25);
+  assert.equal(h.unit.fade, 0.25);
+  assert.equal(h.unit.pendingPromote, true);
+  h.fade.runBakes(0.25);
+  assert.equal(h.unit.fade, 0.25);
+  assert.equal(h.unit.pendingPromote, true);
+});
+
+test('compact ambientMotionScale defaults to 1, scales only compact rate, and freezes debt without catch-up', () => {
+  const run = (profile: 'full' | 'rail-compact', scale: (() => number) | undefined, frames: number, dt = 1 / 30) => {
+    const h = scheduler(profile, 'normal', ['hero'], dt, scale);
+    for (let i = 0; i < frames; i++) h.fade.runBakes(dt);
+    return h.baked;
+  };
+  const compactRate = resolveSkyProfile('rail-compact').ambientTilesPerSec.normal;
+  const fullRate = resolveSkyProfile('full').ambientTilesPerSec.normal;
+  const standaloneCompact = run('rail-compact', undefined, 30);
+  assert.ok(standaloneCompact > 0 && standaloneCompact <= compactRate + 2, JSON.stringify({standaloneCompact}));
+  const fullZero = run('full', () => 0, 30);
+  assert.ok(fullZero > 0 && fullZero <= fullRate + 4, 'full cadence ignores compact motion getter');
+
+  const nominal = run('rail-compact', () => 1, 60);
+  const half = run('rail-compact', () => 0.5, 60);
+  assert.ok(nominal > 0 && nominal <= compactRate * 2 + 2);
+  assert.ok(half > 0 && half < nominal * 0.75, JSON.stringify({nominal, half}));
+  for (const scale of [5, Number.POSITIVE_INFINITY, Number.NaN]) {
+    const capped = run('rail-compact', () => scale, 60);
+    assert.ok(capped > 0 && capped <= compactRate * 2 + 2, JSON.stringify({scale, capped}));
+  }
+  assert.equal(run('rail-compact', () => -1, 60), 0);
+
+  let scale = 0;
+  const h = scheduler('rail-compact', 'normal', ['hero'], 1 / 30, () => scale);
+  for (let i = 0; i < 30; i++) h.fade.runBakes(1 / 30);
+  assert.equal(h.baked, 0, 'zero motion freezes compact ambient work');
+  assert.equal(h.fade.hasAmbientWork(1 / 6), false, 'frozen probe reports no work');
+  scale = 1;
+  for (let i = 0; i < 5; i++) h.fade.runBakes(1 / 30);
+  assert.equal(h.baked, 0, 'sub-batch debt accrues without drawing');
+  scale = 0;
+  h.fade.runBakes(1 / 30);
+  scale = 1;
+  h.fade.runBakes(1 / 30);
+  assert.equal(h.baked, 0, 'freeze clears accrued debt without resume catch-up');
+  assert.equal(h.fade.hasAmbientWork(1 / 6), false, 'pure probe does not consume or add debt');
+  let drew = false;
+  for (let i = 0; i < 30; i++) {
+    h.fade.runBakes(1 / 30);
+    if (h.baked > 0) { drew = true; break; }
+  }
+  assert.ok(drew, 'ambient resumes from fresh debt after freeze');
+});
+
+test('preview resolves in four seconds; full rotation stays within ten and compact caps its 10s window', () => {
   for (const profile of ['full', 'rail-compact'] as const) for (const tier of [1, 2] as const) {
     if (profile === 'rail-compact' && tier === 2) continue;
-    for (const mode of ['normal', 'slow']) for (const fps of [6, 30, 60]) {
+    for (const mode of ['normal', 'slow'] as const) for (const fps of [6, 30, 60]) {
       const {gl, calls} = fakeGL();
       const sky = createSkyBase(gl, {profile, tier, morphTickMode: mode});
       const frame = (i: number, cadence: number) => {
@@ -547,13 +644,24 @@ test('preview resolves in four seconds and the entire ambient rotation plus last
       assert.equal(sky.isTransitioning(), false);
       const initial = sky.getDebugInfo();
       const remaining = new Set([0, 1, 3, 4]);
-      let idleFrames = 0;
-      for (let i = 1; i <= fps * 10 && remaining.size; i++) {
+      const compact = profile === 'rail-compact';
+      // Full profiles keep the original 10s rotation+fade budget. Compact's
+      // slower 6-7 tiles/s cadence gets a 40s rotation budget but must still
+      // cap tiles inside the first 10s virtual window.
+      const window = compact ? 40 : 10;
+      const rate: number = sky.getProfile().ambientTilesPerSec[mode];
+      let tiles10 = 0, idleFrames = 0;
+      for (let i = 1; i <= fps * window && remaining.size; i++) {
         const info = frame(i, fps);
         if (!info.bakePxThisFrame) idleFrames++;
+        if (i <= fps * 10) tiles10 += info.bakePxThisFrame / (64 * 64);
         for (const index of remaining) {
           const bank = info.banks![index]!;
           if (bank.timestamp !== initial.banks![index]!.timestamp && bank.fade === 1) remaining.delete(index);
+        }
+        if (compact && i === fps * 10) {
+          assert.ok(tiles10 <= rate * 10 + sky.getProfile().burstTiles + 1e-9,
+            JSON.stringify({profile, tier, mode, fps, tiles10, rate}));
         }
       }
       assert.equal(remaining.size, 0, JSON.stringify({profile, tier, mode, fps, missing: [...remaining]}));

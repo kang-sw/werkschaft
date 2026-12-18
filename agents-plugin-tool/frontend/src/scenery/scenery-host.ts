@@ -3,6 +3,7 @@ import { canvasFrameCost } from '../shader-pack/canvas-frame-cost.ts';
 import { mountSceneryRenderer, SCENERY_GL_FLAGS } from './scenery-renderer.ts';
 import type { SceneryRendererHandle } from './scenery-renderer.ts';
 import type { SceneryMountOptions, SceneryHostHandle, WeatherStatePayload } from './types.ts';
+import { overlayYieldFor } from '../lib/overlay-yield.ts';
 
 export interface HostOptions extends SceneryMountOptions {
   registry?: GroundRegistry;
@@ -30,6 +31,7 @@ export function retainedWeatherState(): WeatherStatePayload | null {
 /** Main-thread DOM wrapper: an HTMLCanvasElement surface plus DOM observers driving the renderer core. */
 export function mount(options: MainHostOptions): SceneryHostHandle {
   const host = options.host, doc = host.ownerDocument, win = doc.defaultView;
+  const overlayYield = overlayYieldFor(win);
   const created = host.tagName !== 'CANVAS' && !host.querySelector('canvas');
   const canvas = (host.tagName === 'CANVAS' ? host : host.querySelector('canvas') ?? doc.createElement('canvas')) as HTMLCanvasElement;
   if (created) { canvas.className = 'gl-scenery-canvas'; canvas.setAttribute('aria-hidden', 'true'); host.appendChild(canvas); }
@@ -96,7 +98,7 @@ export function mount(options: MainHostOptions): SceneryHostHandle {
     if (!gl) return;
     mounts.add(handle);
     syncPointer(); cleanup.push(detachPointer);
-    if (!external) for (const target of new Set([host, page])) for (const name of ['pointermove', 'pointerdown', 'wheel', 'keydown']) listen(target, name, handle.activity);
+    if (!external) for (const target of new Set([host, page])) for (const name of ['pointermove', 'pointerdown', 'wheel', 'keydown']) listen(target, name, handle.userActivity);
     listen(doc, 'visibilitychange', () => handle.wake()); listen(doc, 'ws-page-visibility', () => handle.wake());
     if (mql) {
       const onMotion = (e?: MediaQueryListEvent) => { reduced = e ? !!e.matches : !!mql.matches; syncPointer(); handle.setReducedMotion(reduced); };
@@ -154,6 +156,7 @@ export function mount(options: MainHostOptions): SceneryHostHandle {
     },
   }, {
     registry: options.registry, now: options.now, yieldTask: options.yieldTask, isIdle: options.isIdle,
+    overlayYield,
     idleAfterMs: options.idleAfterMs, groundId: options.groundId, shaderPack: options.shaderPack,
     asyncInit: options.asyncInit, weather: retained, initialUserSeed: options.initialUserSeed,
     onReady: options.onReady, onContextLost: options.onContextLost, onContextRestored: options.onContextRestored,

@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 74caacdf11f77c7a
 sage-review-design-reviewed: 74caacdf11f77c7a
+completed: 2026-12-18
 ---
 
 # Remove Companion Sky Bake Main-Thread Stall and Integrate Overlay Yield (P0)
@@ -123,3 +124,29 @@ Implement the settled `(6029)=a`, `(6030)=a`, and `(6031)=ok` architecture acros
 Out of scope: Overview DOM fast-update and DOM-hotspot fixes (sibling ticket `261218-bug-overview-fast-updates-and-dom-hotspots`), VRM/Three.js rendering changes, and any MCP tool, wire protocol, config, or persistent store schema change.
 
 Verification boundary: run `cd agents-plugin-tool && node frontend/build.mjs --install`, `npm run --prefix agents-plugin-tool/frontend verify`, `python3 scripts/generate-package-assets.py`, targeted untagged Go tests (`./internal/frontendcontract`, `./internal/wsdashboard`), and a live-source visual check plus targeted browser test if needed (never unfiltered `-tags browser`). Report measured before/after GL-query counts, bake-draw wait, cadence, and any pre-existing baseline failures separately.
+
+### Result (60b9aa65) - 2026-12-18
+
+Implemented the shared CPU-only bake-work gate, draw-only GL snapshots, wind/evolution-scaled compact ambient cadence, ambient input pause, and seeded shared overlay yield across stage and gallery. Runnable bursts and CPU fades continue independently of ambient work; paused ambient debt does not accumulate. Draw-only paths preserve caller read-framebuffer state, while initialization, blits and tier replacement retain full snapshots. Only the two already-tracked shipping bundles were refreshed.
+
+Overlay yield cancels stage callbacks, reports `fpsMode===0`, unsubscribes weather, and pauses gallery work. Ordinary pointer, keyboard, wheel, touch and scroll input pauses ambient baking while visible scene drawing continues. Review repair `4075449b` adds real input listeners and absorbs synchronous weather restoration into one immediate resume frame with the latest payload and one scheduler chain. Source checkpoints: `eac3df71`, `96135e9e`, `e1079b6f`, `afde2b75`, `8ae5feb0`, `4075449b`, `60b9aa65`.
+
+Verification:
+
+- Final `node agents-plugin-tool/frontend/build.mjs`: 92 bundles, exit 0, zero warnings. Existing installed dependencies were reused. Package asset generation and `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` passed; the repair changed only the tracked stage bundle.
+- Final `npm run --prefix agents-plugin-tool/frontend verify`: 7,051 passed / 7,057 total, zero failures, six unrelated opt-in skips, zero warnings. Includes typecheck, TypeScript/VM tests, frontend source contracts and `TestJSTestwaitRatchet`. Logs: `/tmp/sky-repair-build.log`, `/tmp/sky-repair-verify.log`.
+- Repair focused suites: stage TypeScript 30 passed; host Node/VM 40 passed; zero failures or warnings. Tests distinguish real legacy/ShaderPack sky bake draws from visible scene draws, cover sustained non-scroll input and fresh-debt resume, and exercise synchronous null/cached weather restoration.
+- Targeted untagged Go checks passed across `internal/wstestutil`, `internal/wsdashboard` and `internal/frontendcontract`, including `TestTestwaitRatchet`, `TestWindowsTestStaticGuards`, asset source/delivery and parse/read-write contracts. Affected dashboard asset/delivery and `TestPostWriteRead` checks passed again after repair; zero warnings.
+- Isolated `TestSceneryPortalBrowser` passed main and worker paths in 77.82s, zero skips or warnings. Its launcher screenshot assertion confirmed painted output. Gallery/browser inputs were unchanged by the later stage-only repair; that passing evidence was retained.
+- Settled 10-second / 600-tick compact diagnostic: `getParameter` 8,400 -> 300, `isEnabled` 6,000 -> 300, bake draws 250 -> 30; off and ambient-paused modes made zero queries/capability checks/draws. Supporting step CPU time: 154.8ms -> 6.1ms.
+- Cold/burst 88-tick diagnostic: queries 1,232 -> 770, capability checks 880 -> 770, draws 90 -> 77, step CPU 27.3ms -> 12.5ms. Batch GPU timer 114.60ms -> approximately 79-81ms supports material bake cost on this fixture. Synchronous readPixels drain was 5.9ms -> 9.1ms; no drain-time improvement is claimed.
+
+Decisions and limits:
+
+- T0 remains unchanged: frontend assets/tests only; no Go source, MCP, wire, config or persisted-store changes.
+- The lead explicitly authorized isolated headless evidence instead of a live-source swap. No daemon/live-source mutation was performed. Diagnostics used Apple M3 Max ANGLE Metal Chromium; they do not reproduce the Owner's Office trace, establish hardware parity, or isolate its original GPU-wait versus IPC-readback attribution. No approved visual reference was linked for side-by-side comparison.
+- Full review covers runtime `53a4780855e9ca8b9d82308b93d0d2ff0450b6eb..60b9aa6511eb925225795c9b172b208d84d3d39b`: Round 1 four-lens review through `8ae5feb0`, followed by fresh Round 2 correctness/test/performance finding closure over `8ae5feb0..60b9aa65`. All Critical/Important findings closed. Two unchanged Minor suggestions remain: assert root observer subscription options and add a direct ordinary draw-only caller-state restoration assertion; no runtime defect was established for either.
+- All seven reviewer artifacts were read, including clean reports. Required lifecycle escalation lines were forwarded verbatim to the lead; uncapped large review-handler clearance remains a pre-merge lead obligation. The worker retains `impl/develop/crowd-manor-canon` and does not merge or push.
+- Read-only reviewers hit `ws.local` state-size and `ws/do` memory-growth caps while processing the escaped gallery worker diff. Bounded call-local decoding and paged/filter reads preserved full semantic coverage; the out-of-scope tool friction was reported to the lead.
+
+Review artifacts (under `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@5efbde3a/review-paths/`): Round 1 `92c4508f-01-findings.md` (correctness), `3b41cc98-01-findings.md` (fit), `4b1756c4-01-findings.md` (test), `0af579b5-01-findings.md` (performance); Round 2 `4caeff30-01-findings.md` (correctness), `62d80182-01-findings.md` (test), `33764b7b-01-findings.md` (performance).

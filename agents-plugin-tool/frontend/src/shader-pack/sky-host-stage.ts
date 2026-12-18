@@ -9,6 +9,7 @@ import { createSkyCamera, updateSkyCamera } from "./sky-camera.ts";
 export interface StageSkyHost extends ShaderPackSkyHost {
   applyWeatherState(state: WeatherStatePayload | null): void;
   setRuntimeBlend(frame: RuntimeBlendFrame): void;
+  setAmbientPaused(paused: boolean): void;
   dispose(): void;
 }
 
@@ -52,6 +53,7 @@ export function createStageSkyHost(gl: WebGL2RenderingContext): StageSkyHost {
     busy: () => !lost && !!core && core.isTransitioning(),
     applyWeatherState: stage.applyWeatherState,
     setRuntimeBlend: stage.setRuntimeBlend,
+    setAmbientPaused: stage.setAmbientPaused,
     // SkyBase listens for loss itself and lazily rebuilds at the next update.
     onContextLost() { lost = true; precip = null; environment = null; },
     onContextRestored() { lost = false; },

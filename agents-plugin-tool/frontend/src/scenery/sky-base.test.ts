@@ -10,6 +10,7 @@ import type { SkyBaseGroundView, SkyEnvironmentFrame, WeatherModeId, SeasonId, T
 
 import {fakeGL} from './testing/sky-fixture.ts';
 import type {GLCall} from './testing/sky-fixture.ts';
+import {saveGL, restoreGL, dropDeletedTextureBindings} from './sky-gl.ts';
 
 test('renderer consumes continuous frame and exposes the ground service contract', () => {
   const { gl, listeners } = fakeGL();
@@ -367,6 +368,277 @@ test('unified volume preserves sampler API while allocating no Bank targets', ()
   assert.equal(sky.bindSamplers(gl, {} as WebGLProgram), 9);
   assert.equal(sky.getDebugInfo().layerTextures.length, 4);
   sky.dispose();
+});
+
+test('dropDeletedTextureBindings nulls deleted 2D/3D handles on every saved unit', () => {
+  const { gl, calls } = fakeGL({ trackTextures: true });
+  const keep0 = gl.createTexture()!;
+  const del0 = gl.createTexture()!;
+  const del1 = gl.createTexture()!;
+  const keep1 = gl.createTexture()!;
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, keep0);
+  gl.bindTexture(gl.TEXTURE_3D, del0);
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, del1);
+  gl.bindTexture(gl.TEXTURE_3D, keep1);
+  const saved = saveGL(gl);
+  gl.deleteTexture(del0);
+  gl.deleteTexture(del1);
+  dropDeletedTextureBindings(saved, new Set([del0, del1]));
+  calls.length = 0;
+  restoreGL(gl, saved);
+  assert.equal(gl.getError(), gl.NO_ERROR);
+  assert.deepEqual(calls.filter(c => c.name === 'bindTexture' && (c.args[1] === del0 || c.args[1] === del1)), []);
+  gl.activeTexture(gl.TEXTURE0);
+  assert.equal(gl.getParameter(gl.TEXTURE_BINDING_2D), keep0);
+  assert.equal(gl.getParameter(gl.TEXTURE_BINDING_3D), null);
+  gl.activeTexture(gl.TEXTURE1);
+  assert.equal(gl.getParameter(gl.TEXTURE_BINDING_2D), null);
+  assert.equal(gl.getParameter(gl.TEXTURE_BINDING_3D), keep1);
+});
+
+const zeroGL = (calls: GLCall[]) => calls.filter(c => c.name === 'getParameter' || c.name === 'isEnabled' || c.name === 'drawArrays');
+
+function settleZero(sky: ReturnType<typeof createSkyBase>) {
+  for (let i = 0; i < 400 && sky.isTransitioning(); i++) sky.stepBake(0, 0);
+  assert.equal(sky.isTransitioning(), false, 'bounded zero-dt settle');
+}
+
+test('idle ticks with morph off or clouds disabled issue zero queries and draws', () => {
+  for (const options of [
+    { morphTickMode: 'off', cloudsEnabled: false },
+    { morphTickMode: 'slow', cloudsEnabled: false },
+  ] as const) {
+    const { gl, calls } = fakeGL();
+    const sky = createSkyBase(gl, { profile: 'rail-compact', enabledLayers: ['cirrus'], ...options });
+    settleZero(sky);
+    calls.length = 0;
+    for (let i = 0; i < 20; i++) sky.stepBake(0.1, i * 0.1);
+    assert.deepEqual(zeroGL(calls), [], JSON.stringify(options));
+    assert.equal(sky.getDebugInfo().bakePxThisFrame, 0);
+    sky.dispose();
+  }
+});
+
+test('zero-tile ambient ticks skip GL while accumulating debt exactly once per tick', () => {
+  const { gl, calls } = fakeGL();
+  const sky = createSkyBase(gl, { profile: 'rail-compact', enabledLayers: ['cirrus'], morphTickMode: 'normal' });
+  settleZero(sky);
+  let sawZero = false, drew = false;
+  const dt = 1 / 60;
+  for (let i = 1; i <= 25; i++) {
+    calls.length = 0;
+    sky.stepBake(dt, i * dt);
+    if (sky.getDebugInfo().bakePxThisFrame === 0) {
+      assert.deepEqual(zeroGL(calls), [], 'zero-tile tick must not enter withSkyBake');
+      sawZero = true;
+    } else {
+      assert.ok(calls.some(c => c.name === 'drawArrays'));
+      drew = true;
+      break;
+    }
+  }
+  assert.ok(sawZero && drew, 'zero-tile ticks must not starve future ambient work');
+  sky.dispose();
+});
+
+test('fade-only ticks progress CPU fades with zero GL work', () => {
+  const { gl, calls } = fakeGL();
+  const sky = createSkyBase(gl, { profile: 'rail-compact', enabledLayers: ['cirrus'], morphTickMode: 'off', cloudsEnabled: false });
+  sky.stepBake(0, 0);
+  let guard = 0;
+  while (sky.getDebugInfo().banks![0]!.fade >= 1 && guard++ < 200) sky.stepBake(0, 0);
+  const before = sky.getDebugInfo().banks![0]!.fade;
+  assert.ok(before < 1);
+  calls.length = 0;
+  sky.stepBake(0.1, 1);
+  const after = sky.getDebugInfo().banks![0]!.fade;
+  assert.ok(after > before && after <= 1, 'fade must advance without GL work');
+  assert.deepEqual(zeroGL(calls), []);
+  sky.dispose();
+});
+
+test('zero-dt runnable bursts are not gated away with ambient morph off', () => {
+  const { gl, calls } = fakeGL();
+  const sky = createSkyBase(gl, { profile: 'rail-compact', enabledLayers: ['cirrus'], morphTickMode: 'off' });
+  sky.stepBake(0, 0);
+  calls.length = 0;
+  sky.stepBake(0, 0);
+  assert.ok(calls.some(c => c.name === 'drawArrays'), 'zero-dt burst work must open the GL gate');
+  sky.dispose();
+});
+
+test('setAmbientPaused is CPU-only, suppresses ambient without freezing bursts/fades, and has no catch-up', () => {
+  const { gl, calls } = fakeGL();
+  const sky = createSkyBase(gl, { profile: 'rail-compact', enabledLayers: ['cirrus'], morphTickMode: 'normal' });
+  settleZero(sky);
+  calls.length = 0;
+  sky.setAmbientPaused(true);
+  assert.equal(calls.length, 0, 'setAmbientPaused issues no GL calls');
+  for (let i = 0; i < 30; i++) sky.stepBake(1 / 6, i / 6);
+  assert.deepEqual(zeroGL(calls), [], 'paused ambient stays silent');
+  assert.equal(sky.getDebugInfo().morphCycleCount, 0);
+  // Parameter changes still burst while paused.
+  sky.setParams({ coverage: sky.getEnvironmentState().coverage + 0.1 });
+  calls.length = 0;
+  sky.stepBake(0, 0);
+  assert.ok(calls.some(c => c.name === 'drawArrays'), 'bursts must not freeze while ambient is paused');
+  settleZero(sky);
+  // Resume adds no debt from the paused interval.
+  sky.setAmbientPaused(false);
+  calls.length = 0;
+  sky.stepBake(1 / 60, 10);
+  assert.equal(sky.getDebugInfo().bakePxThisFrame, 0, 'resume must not catch up paused time');
+  assert.deepEqual(zeroGL(calls), []);
+  let drew = false;
+  for (let i = 1; i <= 25; i++) {
+    calls.length = 0;
+    sky.stepBake(1 / 60, 10 + i / 60);
+    if (sky.getDebugInfo().bakePxThisFrame > 0) { drew = true; break; }
+  }
+  assert.ok(drew, 'ambient resumes from fresh debt');
+  sky.dispose();
+});
+
+test('compact ambient cadence caps 10s tiles and coalesces strips', () => {
+  for (const [mode, fps] of [['slow', 6], ['normal', 30]] as const) {
+    const { gl, calls } = fakeGL();
+    const sky = createSkyBase(gl, { profile: 'rail-compact', enabledLayers: ['hero'], morphTickMode: mode });
+    settleZero(sky);
+    calls.length = 0;
+    let tiles = 0, draws = 0;
+    const dt = 1 / fps;
+    for (let i = 1; i <= fps * 10; i++) {
+      sky.stepBake(dt, i * dt);
+      tiles += sky.getDebugInfo().bakePxThisFrame / (64 * 64);
+      draws += calls.filter(c => c.name === 'drawArrays').length;
+      calls.length = 0;
+    }
+    const rate = sky.getProfile().ambientTilesPerSec[mode];
+    assert.ok(tiles <= rate * 10 + sky.getProfile().burstTiles + 1e-9, JSON.stringify({ mode, fps, tiles, rate }));
+    assert.ok(tiles > 0 && draws > 0, JSON.stringify({ mode, fps, tiles, draws }));
+    assert.ok(draws * 2 >= tiles, 'tiles are coalesced into strips of at most the batch cap');
+    assert.ok(tiles > draws, 'adjacent tiles share strip draws');
+    sky.dispose();
+  }
+});
+
+function measureCompactAmbient(windSpeed: number, evolutionRateScale = 1) {
+  const { gl, calls } = fakeGL();
+  const sky = createSkyBase(gl, { profile: 'rail-compact', enabledLayers: ['hero'], morphTickMode: 'normal', windSpeed });
+  if (evolutionRateScale !== 1) {
+    const base = evaluateRuntimeBlend(new Date(2024, 0, 15, 12), 42);
+    sky.setRuntimeBlend({ ...base, windSpeedDelta: 0, evolutionRateScale });
+  }
+  settleZero(sky);
+  calls.length = 0;
+  let tiles = 0, draws = 0;
+  const dt = 1 / 30;
+  for (let i = 1; i <= 150; i++) {
+    sky.stepBake(dt, i * dt);
+    tiles += sky.getDebugInfo().bakePxThisFrame / (64 * 64);
+    draws += calls.filter(c => c.name === 'drawArrays').length;
+    calls.length = 0;
+  }
+  sky.dispose();
+  return { tiles, draws };
+}
+
+test('compact ambient motion scales with wind and evolution and caps high motion', () => {
+  const rate = resolveSkyProfile('rail-compact').ambientTilesPerSec.normal;
+  const cap = rate * 5 + 2 + 1e-9;
+  const nominal = measureCompactAmbient(7.5, 1);
+  assert.ok(nominal.tiles > 0 && nominal.tiles <= cap, JSON.stringify(nominal));
+  const lowWind = measureCompactAmbient(3.75, 1);
+  const lowEvolution = measureCompactAmbient(7.5, 0.5);
+  const combined = measureCompactAmbient(3.75, 0.5);
+  for (const [label, measured] of [['wind', lowWind], ['evolution', lowEvolution], ['combined', combined]] as const) {
+    assert.ok(measured.tiles > 0 && measured.tiles < nominal.tiles * 0.75,
+      JSON.stringify({ label, ...measured, nominal: nominal.tiles }));
+  }
+  assert.ok(combined.tiles < lowWind.tiles, JSON.stringify({ combined: combined.tiles, lowWind: lowWind.tiles }));
+  const highWind = measureCompactAmbient(30, 1);
+  const highEvolution = measureCompactAmbient(7.5, 100);
+  for (const [label, measured] of [['wind', highWind], ['evolution', highEvolution]] as const) {
+    assert.ok(measured.tiles > 0 && measured.tiles <= cap,
+      JSON.stringify({ label, ...measured, cap }));
+    assert.ok(measured.tiles >= nominal.tiles * 0.75, JSON.stringify({ label, ...measured, nominal: nominal.tiles }));
+  }
+});
+
+test('compact ambient freezes at zero wind and zero evolution without catch-up while bursts and fades continue', () => {
+  {
+    const { gl, calls } = fakeGL();
+    const sky = createSkyBase(gl, { profile: 'rail-compact', enabledLayers: ['cirrus'], morphTickMode: 'normal', windSpeed: 0 });
+    settleZero(sky);
+    calls.length = 0;
+    let t = 0;
+    for (let i = 0; i < 30; i++) { t += 1 / 6; sky.stepBake(1 / 6, t); }
+    assert.deepEqual(zeroGL(calls), [], 'zero wind issues no ambient GL work');
+    assert.equal(sky.getDebugInfo().bakePxThisFrame, 0);
+    assert.equal(sky.getDebugInfo().morphCycleCount, 0);
+    // Requested changes still burst, and their CPU crossfade advances with zero ambient motion.
+    sky.setParams({ coverage: sky.getEnvironmentState().coverage + 0.1 });
+    calls.length = 0;
+    sky.stepBake(0, t);
+    assert.ok(calls.some(c => c.name === 'drawArrays'), 'requested changes burst with zero wind');
+    let guard = 0;
+    while (sky.getDebugInfo().banks![0]!.fade >= 1 && guard++ < 200) sky.stepBake(0, t);
+    assert.ok(guard < 200);
+    const before = sky.getDebugInfo().banks![0]!.fade;
+    calls.length = 0;
+    t += 0.05;
+    sky.stepBake(0.05, t);
+    const after = sky.getDebugInfo().banks![0]!.fade;
+    assert.ok(after > before && after <= 1, 'CPU fades advance with zero ambient motion');
+    assert.deepEqual(zeroGL(calls), [], 'fade-only tick stays outside the GL gate');
+    guard = 0;
+    while (sky.isTransitioning() && guard++ < 200) { t += 0.1; sky.stepBake(0.1, t); }
+    assert.equal(sky.isTransitioning(), false);
+    // Resume at nominal wind starts from fresh debt, then resumes normal ambient cadence.
+    sky.setParams({ windSpeed: 7.5 });
+    calls.length = 0;
+    t += 1 / 60;
+    sky.stepBake(1 / 60, t);
+    assert.equal(sky.getDebugInfo().bakePxThisFrame, 0, 'zero-wind resume must not catch up');
+    assert.deepEqual(zeroGL(calls), []);
+    let drew = false;
+    for (let i = 1; i <= 25; i++) {
+      t += 1 / 60;
+      sky.stepBake(1 / 60, t);
+      if (sky.getDebugInfo().bakePxThisFrame > 0) { drew = true; break; }
+    }
+    assert.ok(drew, 'nominal wind resumes fresh ambient cadence');
+    sky.dispose();
+  }
+  {
+    const { gl, calls } = fakeGL();
+    const sky = createSkyBase(gl, { profile: 'rail-compact', enabledLayers: ['cirrus'], morphTickMode: 'normal' });
+    const base = evaluateRuntimeBlend(new Date(2024, 0, 15, 12), 42);
+    sky.setRuntimeBlend({ ...base, windSpeedDelta: 0, evolutionRateScale: 0 });
+    settleZero(sky);
+    calls.length = 0;
+    let t = 0;
+    for (let i = 0; i < 30; i++) { t += 1 / 6; sky.stepBake(1 / 6, t); }
+    assert.deepEqual(zeroGL(calls), [], 'zero evolution issues no ambient GL work');
+    assert.equal(sky.getDebugInfo().bakePxThisFrame, 0);
+    assert.equal(sky.getDebugInfo().morphCycleCount, 0);
+    sky.setRuntimeBlend({ ...base, windSpeedDelta: 0, evolutionRateScale: 1 });
+    calls.length = 0;
+    t += 1 / 60;
+    sky.stepBake(1 / 60, t);
+    assert.equal(sky.getDebugInfo().bakePxThisFrame, 0, 'zero-evolution resume must not catch up');
+    assert.deepEqual(zeroGL(calls), []);
+    let drew = false;
+    for (let i = 1; i <= 25; i++) {
+      t += 1 / 60;
+      sky.stepBake(1 / 60, t);
+      if (sky.getDebugInfo().bakePxThisFrame > 0) { drew = true; break; }
+    }
+    assert.ok(drew, 'nominal evolution resumes fresh ambient cadence');
+    sky.dispose();
+  }
 });
 
 test('reported memory matches actual texture formats with and without half float', () => {

@@ -1,6 +1,6 @@
 import {clamp, mod} from './math-utils.ts';
 import {updateAtmosphere} from './sky-atmosphere.ts';
-import {saveGL, restoreGL, SAVE_CAPS} from './sky-gl.ts';
+import {saveGL, saveDrawGL, restoreGL, SAVE_CAPS} from './sky-gl.ts';
 import {PRESET_DATA, seedOffsetsFor, archetypeTraits, RISE_SPEED, TILE_W, TILE_H} from './sky-presets.ts';
 import type {SkyParams, SkyResources, SkySnapshot, SkyUnit} from './sky-engine-types.ts';
 import type {BakeSize} from './sky-tier.ts';
@@ -87,8 +87,10 @@ function snapshotMaker(ctx: SnapshotContext) {
 }
 
 // A frame or another renderer can bind different resources between slices.
-export function withSkyBake<T>(gl: WebGL2RenderingContext, res: SkyResources, draw: () => T): T {
-  const saved = saveGL(gl);
+// Draw-only callbacks snapshot the draw framebuffer and skip READ_FRAMEBUFFER;
+// callers that blit (warm preview upscales) request the full snapshot.
+export function withSkyBake<T>(gl: WebGL2RenderingContext, res: SkyResources, draw: () => T, options?: {readFb?: boolean}): T {
+  const saved = options?.readFb ? saveGL(gl) : saveDrawGL(gl);
   try {
     for (const c of SAVE_CAPS) gl.disable(gl[c]!);
     gl.colorMask(true, true, true, true);
@@ -111,6 +113,9 @@ export function createSkyBakeSetup(gl: WebGL2RenderingContext, ctx: {
     const prog = i === 1 ? res.hero : i === 3 ? res.puff : i === 0 ? res.cirrus : res.shadow;
     const u = prog.u;
     const P = PRESET_DATA[snap.preset] ?? PRESET_DATA.summer!;
+    // Host texture-unit clobbering self-heals on every real bake/preview unit,
+    // not on idle ticks that skip GL entirely.
+    bindNoise();
     if (i !== 4) {
       const atlas = updateAtmosphere(gl, res, snap, true);
       gl.activeTexture(gl.TEXTURE1);
@@ -165,7 +170,7 @@ export function createSkyBakeSetup(gl: WebGL2RenderingContext, ctx: {
     const n = Math.min(count, unit.totalTiles - stage.done);
     if (n <= 0) return 0;
     setupUnit(unit, stage.snap, stage.q);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, unit.S.fbo);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, unit.S.fbo);
     gl.viewport(0, 0, unit.w, unit.h);
     gl.enable(gl.SCISSOR_TEST);
     let pixels = 0;

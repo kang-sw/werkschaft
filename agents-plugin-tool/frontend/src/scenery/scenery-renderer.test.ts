@@ -7,7 +7,7 @@ import { fakeGL } from './testing/sky-fixture.ts';
 
 const clock = () => new Date(2024, 6, 15, 12);
 
-function fixture(options: { external?: boolean; reduced?: boolean; gl?: boolean } = {}) {
+function fixture(options: { external?: boolean; reduced?: boolean; gl?: boolean; overlayYield?: { current(): boolean; subscribe(listener: (yielded: boolean) => void): () => void } } = {}) {
   const canvas = Object.assign(new EventTarget(), { width: 0, height: 0 });
   const base = fakeGL();
   let losses = 0;
@@ -41,8 +41,8 @@ function fixture(options: { external?: boolean; reduced?: boolean; gl?: boolean 
     onLoopChange(looping) { loops.push(looping); },
     onFrame() { frames++; },
   };
-  const handle: SceneryRendererHandle = mountSceneryRenderer(surface, { registry, now: clock, onFallback: reason => reasons.push(reason) });
-  return { handle, canvas, env, rafs, timers, loops, attributes, reasons,
+  const handle: SceneryRendererHandle = mountSceneryRenderer(surface, { registry, now: clock, onFallback: reason => reasons.push(reason), overlayYield: options.overlayYield });
+  return { handle, canvas, env, rafs, timers, loops, attributes, reasons, glCalls: base.calls,
     get frames() { return frames; }, get disposed() { return disposed; }, get attached() { return attached; }, get losses() { return losses; },
     frame(time: number) { const entries = [...rafs.values()]; rafs.clear(); for (const fn of entries) fn(time); },
     settle() { for (let i = 1; i <= 1000 && rafs.size; i++) this.frame(i * 200); assert.equal(rafs.size, 0); },
@@ -125,4 +125,39 @@ test('a missing context fails once, releases the owner and never loops', () => {
   assert.deepEqual(f.loops, []); assert.equal(f.handle.isReady(), false);
   f.handle.wake(); f.handle.reseed(); f.handle.dispose();
   assert.equal(f.disposed, 1); assert.equal(f.rafs.size, 0);
+});
+
+test('overlay yield gates direct renderer init, GL, loop and input work until resume', () => {
+  let value = true;
+  const listeners = new Set<(yielded: boolean) => void>();
+  const signal = {
+    current: () => value,
+    subscribe(listener: (yielded: boolean) => void) { listeners.add(listener); listener(value); return () => listeners.delete(listener); },
+  };
+  const set = (next: boolean) => { value = next; for (const fn of [...listeners]) fn(next); };
+  const f = fixture({ overlayYield: signal });
+  assert.equal(f.handle.isReady(), false);
+  assert.equal(f.glCalls.length, 0, 'initial yield allocates no GL');
+  assert.equal(f.rafs.size, 0); assert.equal(f.timers.size, 0);
+  assert.equal(f.attached, 1);
+  f.handle.wake(); f.handle.userActivity(); f.handle.setSize(100, 100); f.handle.applyWeatherState({ seed: 7 });
+  assert.equal(f.glCalls.length, 0, 'input and state work stay quiet while yielded');
+  assert.equal(f.rafs.size, 0); assert.equal(f.timers.size, 0);
+  set(false);
+  assert.equal(f.handle.isReady(), true);
+  assert.equal(f.loops.at(-1), true); assert.equal(f.rafs.size, 1);
+  const calls = f.glCalls.length;
+  f.frame(0);
+  assert.ok(f.glCalls.length > calls); assert.equal(f.handle.getStats().frames, 1);
+  set(true);
+  assert.equal(f.rafs.size, 0); assert.equal(f.loops.at(-1), false);
+  const frozen = f.glCalls.length;
+  f.handle.wake(); f.handle.setSize(200, 200); f.handle.applyWeatherState({ seed: 9 }); f.frame(100);
+  assert.equal(f.glCalls.length, frozen, 'zero GL while yielded');
+  set(false);
+  assert.equal(f.rafs.size, 1);
+  f.frame(200); assert.ok(f.glCalls.length > frozen);
+  f.handle.dispose();
+  assert.equal(listeners.size, 0, 'dispose releases the overlay subscription');
+  set(true);
 });
