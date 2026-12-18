@@ -55,6 +55,7 @@
   "js.composer.capture.lineage": "DOM-Hierarchie",
   "js.composer.capture.remove": "Aufnahme entfernen",
   "js.hb.bundle.title": "Bundle {0} · läuft auf {1}",
+  "js.hb.disabled.title": "{0} ist auf diesem Rechner deaktiviert. Zum Wiederaktivieren in Einstellungen → Konto wechseln.",
   "agent.background": "Hintergrund",
   "agent.context": "Kontext: {0} Tokens",
   "agent.deleted": "gelöscht",

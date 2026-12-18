@@ -55,6 +55,7 @@
   "js.composer.capture.lineage": "DOM 层级",
   "js.composer.capture.remove": "移除截图",
   "js.hb.bundle.title": "{0} 组合 · 在 {1} 上运行",
+  "js.hb.disabled.title": "{0} 已在此设备上停用。请在 设置 → 账户 中重新启用。",
   "agent.background": "后台",
   "agent.context": "上下文：{0} token",
   "agent.deleted": "已删除",

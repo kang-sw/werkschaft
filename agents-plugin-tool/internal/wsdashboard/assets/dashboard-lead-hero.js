@@ -329,6 +329,7 @@
     go.setAttribute("data-hs-submit", "1");
     go.disabled = true;
     var warning = el.appendChild(mk("p", "lmenu-hs-warning"));
+    warning.setAttribute("data-hs-warning", "1");
     var busyHint = el.appendChild(mk("p", "lmenu-hs-busy", wsT("js.hswitch.idle")));
     busyHint.hidden = true;
     var errLine = el.appendChild(mk("p", "lmenu-hs-err"));
@@ -428,6 +429,7 @@
       var st = o.selection();
       if (!st) return;
       var cur = String(st.harness || ""), gates = o.gates(), targets = o.targets(), sw = targets.length > 0;
+      var curDisabled = !!cur && typeof wsDisabledHarness === "function" && wsDisabledHarness(cur);
       if (H.backend !== cur) {
         H.backend = cur;
         clearTarget();
@@ -451,6 +453,10 @@
       tTip.set(wsT(hasT ? "js.hswitch.desc" : "js.lmenu.hero.model.tip"));
       text(chip, cur ? (hasT ? hname(cur) + " → " + hname(H.target) : hname(cur)) : "");
       lmenuClass(chip, "is-switch", hasT);
+      lmenuClass(chip, "is-disabled", curDisabled);
+      lmenuClass(el, "is-harness-disabled", curDisabled);
+      var curWarning = curDisabled ? wsT("js.hb.disabled.title", hname(cur)) : "";
+      lmenuAttr(chip, "title", curDisabled ? curWarning : null);
       lmenuHide(chip, !cur);
       var harness = hasT ? H.target : cur;
       var provider = hasT ? H.tProvider : String(st.provider || "");
@@ -510,7 +516,12 @@
       text(go, busy ? wsT("js.hswitch.switching") : o.strings.confirm);
       var gated = hasT && !!gates.turnBusy;
       lmenuHide(busyHint, !gated);
-      text(warning, hasT && o.strings.warning ? o.strings.warning(hname(H.target)) : "");
+      var warnText = curWarning;
+      if (hasT && o.strings.warning) {
+        var targetWarn = o.strings.warning(hname(H.target));
+        if (targetWarn) warnText = warnText ? warnText + " · " + targetWarn : targetWarn;
+      }
+      text(warning, warnText);
       lmenuHide(warning, !warning.textContent);
       var disabled = off || gated || !H.target || !targets.length;
       if (go.disabled !== disabled) go.disabled = disabled;

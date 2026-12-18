@@ -55,6 +55,7 @@
   "js.composer.capture.lineage": "Gerarchia DOM",
   "js.composer.capture.remove": "Rimuovi acquisizione",
   "js.hb.bundle.title": "Bundle {0} · esecuzione su {1}",
+  "js.hb.disabled.title": "{0} è disattivato su questa macchina. Riattivalo in Impostazioni → Account.",
   "agent.background": "background",
   "agent.context": "contesto: {0} token",
   "agent.deleted": "eliminato",

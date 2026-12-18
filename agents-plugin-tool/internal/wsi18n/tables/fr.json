@@ -55,6 +55,7 @@
   "js.composer.capture.lineage": "Ascendance DOM",
   "js.composer.capture.remove": "Supprimer la capture",
   "js.hb.bundle.title": "Bundle {0} · exécution sur {1}",
+  "js.hb.disabled.title": "{0} est désactivé sur cette machine. Réactivez-le dans Paramètres → Compte.",
   "agent.background": "arrière-plan",
   "agent.context": "contexte : {0} tokens",
   "agent.deleted": "supprimé",

@@ -55,6 +55,7 @@
   "js.composer.capture.lineage": "Иерархия DOM",
   "js.composer.capture.remove": "Удалить снимок",
   "js.hb.bundle.title": "Набор {0} · выполняется на {1}",
+  "js.hb.disabled.title": "{0} отключён на этом компьютере. Включите его снова в Настройки → Аккаунт.",
   "agent.background": "фон",
   "agent.context": "контекст: {0} токенов",
   "agent.deleted": "удалён",

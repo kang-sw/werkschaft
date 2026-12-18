@@ -55,6 +55,7 @@
   "js.composer.capture.lineage": "DOM 階層",
   "js.composer.capture.remove": "移除擷取",
   "js.hb.bundle.title": "{0} 組合 · 在 {1} 上執行",
+  "js.hb.disabled.title": "{0} 已在此裝置上停用。請在 設定 → 帳號 中重新啟用。",
   "agent.background": "背景",
   "agent.context": "上下文：{0} token",
   "agent.deleted": "已刪除",

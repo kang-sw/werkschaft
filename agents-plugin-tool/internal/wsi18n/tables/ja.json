@@ -55,6 +55,7 @@
   "js.composer.capture.lineage": "DOM系譜",
   "js.composer.capture.remove": "キャプチャを削除",
   "js.hb.bundle.title": "{0} バンドル · {1} で実行",
+  "js.hb.disabled.title": "{0} はこのマシンで無効になっています。設定 → アカウント で再有効化してください。",
   "agent.background": "バックグラウンド",
   "agent.context": "コンテキスト: {0} トークン",
   "agent.deleted": "削除済み",

@@ -55,6 +55,7 @@
   "js.composer.capture.lineage": "DOM lineage",
   "js.composer.capture.remove": "Remove capture",
   "js.hb.bundle.title": "{0} bundle · runs on {1}",
+  "js.hb.disabled.title": "{0} is disabled on this machine. Re-enable it in Settings → Account.",
   "agent.background": "background",
   "agent.context": "context: {0} tokens",
   "agent.deleted": "deleted",

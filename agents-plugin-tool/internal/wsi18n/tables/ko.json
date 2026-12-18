@@ -55,6 +55,7 @@
   "js.composer.capture.lineage": "DOM 계보",
   "js.composer.capture.remove": "캡처 제거",
   "js.hb.bundle.title": "{0} 번들 · {1}에서 실행",
+  "js.hb.disabled.title": "{0} 하네스가 이 기기에서 비활성화되어 있습니다. 설정 → 계정에서 다시 활성화하세요.",
   "agent.background": "백그라운드",
   "agent.context": "컨텍스트: {0} 토큰",
   "agent.deleted": "삭제됨",

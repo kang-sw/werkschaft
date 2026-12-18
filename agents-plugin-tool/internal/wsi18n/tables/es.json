@@ -55,6 +55,7 @@
   "js.composer.capture.lineage": "Jerarquía DOM",
   "js.composer.capture.remove": "Eliminar captura",
   "js.hb.bundle.title": "Paquete {0} · se ejecuta en {1}",
+  "js.hb.disabled.title": "{0} está desactivado en esta máquina. Reactívalo en Ajustes → Cuenta.",
   "agent.background": "segundo plano",
   "agent.context": "contexto: {0} tokens",
   "agent.deleted": "eliminado",

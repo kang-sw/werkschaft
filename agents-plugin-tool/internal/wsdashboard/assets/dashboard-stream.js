@@ -570,6 +570,78 @@
     });
     Object.keys(held).forEach(function (name) { hiddenRegions[name] = held[name]; });
   }
+  // --- disabled harness warnings on session badges ---------------------------
+  // wsApplyDisabledHarnessBadges is the hook dashboard-lead-permissions.js
+  // calls after a policy change. It decorates existing .hb[data-h] badges
+  // (the current composer emblem and historic rail, hover, tree and HUD
+  // rows) in place and restores their original attributes on re-enable.
+  function wsDisabledHarnessBadgeName(name) {
+    var key = String(name == null ? "" : name).trim().toLowerCase();
+    if (key === "pi") key = "werk";
+    return key;
+  }
+  function wsApplyDisabledHarnessBadges() {
+    var host = typeof doc !== "undefined" && doc && doc.querySelectorAll ? doc :
+      (typeof document !== "undefined" && document && document.querySelectorAll ? document : null);
+    if (!host || typeof wsDisabledHarness !== "function") return 0;
+    var badges = host.querySelectorAll(".hb[data-h]");
+    var marked = 0;
+    for (var i = 0; i < badges.length; i++) {
+      var el = badges[i];
+      var disabled = !!wsDisabledHarness(el.getAttribute("data-h"));
+      var was = el.getAttribute("data-harness-disabled") === "1";
+      if (disabled) {
+        marked++;
+        if (!was && el.getAttribute("data-ws-badge-orig") !== "1") {
+          el.setAttribute("data-ws-badge-orig", "1");
+          if (el.hasAttribute("title")) el.setAttribute("data-ws-orig-title", el.getAttribute("title"));
+          if (el.hasAttribute("aria-label")) el.setAttribute("data-ws-orig-aria", el.getAttribute("aria-label"));
+        }
+        if (el.getAttribute("data-harness-disabled") !== "1") el.setAttribute("data-harness-disabled", "1");
+        if (!el.classList.contains("hb-disabled")) el.classList.add("hb-disabled");
+        if (!el.classList.contains("is-disabled")) el.classList.add("is-disabled");
+        var label = wsDisabledHarnessBadgeName(el.getAttribute("data-h"));
+        var warning = typeof wsT === "function" ? wsT("js.hb.disabled.title", label) : label + " disabled";
+        if (el.getAttribute("title") !== warning) el.setAttribute("title", warning);
+        if (el.getAttribute("aria-hidden") !== "true" && el.getAttribute("aria-label") !== warning) {
+          el.setAttribute("aria-label", warning);
+        }
+      } else if (was || el.getAttribute("data-ws-badge-orig") === "1") {
+        el.removeAttribute("data-harness-disabled");
+        el.classList.remove("hb-disabled");
+        el.classList.remove("is-disabled");
+        if (el.hasAttribute("data-ws-orig-title")) el.setAttribute("title", el.getAttribute("data-ws-orig-title"));
+        else el.removeAttribute("title");
+        if (el.hasAttribute("data-ws-orig-aria")) el.setAttribute("aria-label", el.getAttribute("data-ws-orig-aria"));
+        else el.removeAttribute("aria-label");
+        el.removeAttribute("data-ws-orig-title");
+        el.removeAttribute("data-ws-orig-aria");
+        el.removeAttribute("data-ws-badge-orig");
+      }
+    }
+    return marked;
+  }
+  // A cold page has server-rendered badges but no account event yet. Read
+  // the shared choices list once (no refresh/poll loop) so existing sessions
+  // warn immediately; later account changes arrive through ws-account-changed.
+  var wsBadgeBootstrapStarted = false;
+  function wsBootstrapDisabledHarnessBadges() {
+    wsApplyDisabledHarnessBadges();
+    if (wsBadgeBootstrapStarted) return;
+    wsBadgeBootstrapStarted = true;
+    if (typeof tkFetch !== "function") return;
+    var accountGen = typeof supChoicesGen === "number" ? supChoicesGen : 0;
+    var policyGen = typeof wsHarnessPolicyGen === "function" ? wsHarnessPolicyGen() : undefined;
+    var requestGen = typeof supLeadChoicesGen === "number" ? ++supLeadChoicesGen : 0;
+    tkFetch("/support/choices", undefined, function (status, v) {
+      var fresh = typeof wsChoiceFresh === "function" ? wsChoiceFresh(accountGen, policyGen) :
+        (accountGen === (typeof supChoicesGen === "number" ? supChoicesGen : 0) &&
+          (policyGen === undefined || typeof wsHarnessPolicyGen !== "function" || policyGen === wsHarnessPolicyGen()));
+      if (!fresh || (requestGen && requestGen !== supLeadChoicesGen)) return;
+      if (status === 200 && v && typeof wsAdoptChoicesDisabled === "function") wsAdoptChoicesDisabled(v, policyGen);
+      wsApplyDisabledHarnessBadges();
+    });
+  }
   function flushRegionApplies(paced) {
     // Invalidates an already queued callback, including across hide/show.
     pendingRegionFrame++;
@@ -586,6 +658,7 @@
     var updates = paced ? [pendingRegions.values().next().value] : Array.from(pendingRegions.values());
     updates.forEach(function (ev) { pendingRegions.delete(ev.name); });
     applyRegions(updates);
+    if (typeof wsApplyDisabledHarnessBadges === "function") wsApplyDisabledHarnessBadges();
     if (pendingRegions.size) scheduleRegionApply();
   }
   function queueRegionApply(ev, immediate) {
@@ -907,8 +980,10 @@
     doc.addEventListener("ws-daemon-native-capture-ready", function () { sendDaemonHeartbeat(); });
   }
   function connect(withoutBoard) {
+    if (typeof wsBootstrapDisabledHarnessBadges === "function") wsBootstrapDisabledHarnessBadges();
     if (typeof boardJsonStart === "function" && !boardJsonReady) { boardJsonStart().then(function () { connect(withoutBoard); }); return; }
     flushRegionApplies();
+    if (typeof wsApplyDisabledHarnessBadges === "function") wsApplyDisabledHarnessBadges();
     if (!window.WebSocket || shHidden) return;
     if (framed && rid) companionStream(false);
     stopMainStream();

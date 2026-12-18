@@ -34,6 +34,9 @@
 .lmenu-hero .lmenu-hs-cur::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--wb-primary); }
 .lmenu-hero .lmenu-hs-cur.is-switch { display: block; background: color-mix(in srgb, var(--wb-primary) 16%, var(--lm-s2)); color: var(--wb-primary); }
 .lmenu-hero .lmenu-hs-cur.is-switch::before { display: none; }
+.lmenu-hero .lmenu-hs-cur.is-disabled { background: color-mix(in srgb, var(--wb-warn) 16%, var(--lm-s2)); color: var(--wb-warn); }
+.lmenu-hero .lmenu-hs-cur.is-disabled::before { background: var(--wb-warn); }
+.lmenu-hero .lmenu-hs-cur.is-switch.is-disabled { background: color-mix(in srgb, var(--wb-warn) 16%, var(--lm-s2)); color: var(--wb-warn); }
 .lmenu-hero .lmenu-hs { display: grid; gap: 6px; min-width: 0; }
 .lmenu-hero .lmenu-hs-bar { display: flex; flex-wrap: wrap; gap: 3px; width: 100%; padding: 3px; border-radius: 999px; background: var(--lm-s2); }
 .lmenu-hero .lmenu-hs-pill { flex: 1 1 0; min-width: 54px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 999px; padding: 6px 8px; background: transparent; color: var(--wb-muted-fg); font: 700 12px/1.2 var(--wb-sans); white-space: nowrap; cursor: pointer; transition: background-color .1s, color .1s, box-shadow .1s; }
