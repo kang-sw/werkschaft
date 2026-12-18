@@ -447,7 +447,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "track/0.56",
         "phase": "active",
-        "touched_at": "2026-12-18T05:50:11Z"
+        "touched_at": "2026-12-18T05:54:01Z",
+        "impl": {
+          "branch": "impl/track/0.56/boozy-jolt-femur"
+        }
       }
     },
     "261217-feat-core-holder-multitenant-shard-service": {
