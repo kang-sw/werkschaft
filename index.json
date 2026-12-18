@@ -495,7 +495,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-18T01:41:12Z"
+        "touched_at": "2026-12-18T01:42:11Z",
+        "impl": {
+          "branch": "impl/develop/droop-bribe-niece"
+        }
       }
     },
     "261218-bug-whiteboard-edit-hold-nav-freeze-and-pressed-option-conflict": {
