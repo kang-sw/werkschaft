@@ -5,6 +5,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 
 const [base, controlBase, shots, cfgRaw] = process.argv.slice(2);
@@ -166,6 +167,7 @@ function isMigrateRequest(r) {
       { name: 'ws_dashboard_theme', value: 'light', url: base },
     ]);
     page = await context.newPage();
+    applyDefaultTimeouts(page);
     const requests = [];
     const wsUrls = [];
     page.on('request', req => requests.push({ method: req.method(), url: req.url() }));
