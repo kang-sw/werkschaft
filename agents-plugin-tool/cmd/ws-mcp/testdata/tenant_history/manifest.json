@@ -60,7 +60,7 @@
       "go test -count=1 -short ./cmd/ws-mcp -run '^TestTenantHistoryFrozenFixtures$'",
       "go test -count=1 -short ./cmd/ws-mcp -run '^TestTenantHistoryFrozenFixtures/(release|development)/unresolved$'"
     ],
-    "selectors_status": "Proposed names for the separate reader-test leaf, not existing or executed tests."
+    "selectors_status": "Implemented and passed TestTenantHistoryFrozenFixtures: 6 release and 8 development cases, each also passed independently, plus both suggested selectors; 0 warnings and 0 skips. Current production metadata, transcript, snapshot, registration and conversation-index history readers exercised across two opens without activating holders or routing."
   },
   "fixtures": [
     {
