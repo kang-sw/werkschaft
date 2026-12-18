@@ -455,7 +455,8 @@ test('P0-2: wbUpdateBeginBatch/EndBatch and swap("board") coalesce syncWbUpdateI
     'wbUpdateInvalidateVirtual', 'wbUpdateBeginBatch', 'wbUpdateEndBatch',
   ].map(n => extractFn(convSrc, n)).join('\n');
 
-  const swapFn = extractFn(boardSrc, 'prepareSwap') + '\n' + extractFn(boardSrc, 'swap');
+  const swapFn = [extractFn(boardSrc, 'topicKey'), extractFn(dashSrc, 'boardCanonicalItem'),
+    extractFn(dashSrc, 'boardChoiceResets'), extractFn(boardSrc, 'prepareSwap'), extractFn(boardSrc, 'swap')].join('\n');
   const t0 = makeEl('section', { className: 'topic' });
   const t1 = makeEl('section', { className: 'topic' });
   const timers = makeTimerHarness();
