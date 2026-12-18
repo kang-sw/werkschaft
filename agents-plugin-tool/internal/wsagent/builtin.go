@@ -111,6 +111,7 @@ var ChildSafeWSTools = []string{
 	"transcript.search",
 	"transcript.read",
 	"review.marker",
+	"review.receipt",
 	// agent.spawn_playbook: the spawn gate caps a child's authority at its own
 	// level, so a read-only child can only start read-only explorers.
 	AgentSpawnPlaybookTool,

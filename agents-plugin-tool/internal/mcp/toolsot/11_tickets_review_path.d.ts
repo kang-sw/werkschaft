@@ -205,6 +205,48 @@ declare namespace ws {
 }
 
 declare namespace ws {
+  namespace review {
+    /**
+     * Record a read-only reviewer receipt in the clone-local project store for tickets.close evidence. Requires server-verified read-only authority and derives identity, playbook, tier, worktree, branch, and lineage from authenticated state.
+     * @returnsGo mcp.reviewReceiptJSON
+     * @catalogReturn auto
+     * @tier 1
+     * @brief Record a read-only review receipt for tickets.close evidence.
+     */
+    function receipt(args: {
+      /**
+       * Ticket stem (YYMMDD-category-name).
+       */
+      ticket_stem: string;
+      /**
+       * Review verdict.
+       */
+      verdict: "clean" | "non-clean" | "blocked";
+      /**
+       * Your ws session key.
+       */
+      session_key: string;
+      /**
+       * Reviewed range's base commit (full 40-hex pinned commit SHA).
+       */
+      base?: string;
+      /**
+       * Reviewed commit on the current branch lineage (full 40-hex pinned commit SHA; defaults to HEAD).
+       */
+      head?: string;
+      /**
+       * Optional findings artifact path or reference.
+       */
+      findings_path?: string;
+      /**
+       * "json" for structured output.
+       */
+      format?: string;
+    }): Record<string, unknown>;
+  }
+}
+
+declare namespace ws {
   namespace tickets {
     /**
      * Stage a ticket status change atomically without committing. Ready rejects epic, research and workset tickets and any ## Open Decision Queue outside fenced code. Ready promotion and epic todo settlement use the configured sage-review posture. Actionable todo is ungated. With the origin ownership index, a lease on another track of this clone only warns. Even with dangerously_override_lease_status the lease stays with its holder.
