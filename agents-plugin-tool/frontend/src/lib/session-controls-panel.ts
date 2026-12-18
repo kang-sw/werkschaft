@@ -278,7 +278,8 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
     revision = s.revision;
     state = s;
     const on = s.capable && s.whiteboardOnly;
-    const boardDisabled = s.busy || !s.capable || (!draft && !boardHold);
+    const boardBusy = draft ? s.busy : (s.boardBusy ?? s.busy);
+    const boardDisabled = boardBusy || !s.capable || (!draft && !boardHold);
     if (revised || boardDisabled || board.el.getAttribute("aria-checked") !== String(on)) boardHold?.cancel();
     show(root, true);
     show(none, !on);

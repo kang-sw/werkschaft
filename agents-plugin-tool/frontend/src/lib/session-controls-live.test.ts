@@ -684,3 +684,59 @@ test('owner reconciles whiteboard revision across racing reads', async () => {
   await flush();
   assert.equal(control.on(), true, 'stale read with lower whiteboard revision is ignored');
 });
+
+test('LAN can_control:false live owner and panel keep whiteboardOnly holds while privileged controls stay denied', async () => {
+  const env = setupLive({
+    id: 'live-lan',
+    agent: {
+      can_control: false,
+      whiteboard_only_rev: 1,
+      process: true,
+      safe_stop: true,
+      dashboard_control_access: true,
+      dashboard_control_access_effective: false,
+      whiteboard_sidecar: false,
+      ext_chat_access: [],
+      ext_chat_access_effective: [],
+    },
+  });
+  const { dom, hooks } = env;
+  const control = composer(hooks as any, dom.trigger as any, { on: false, rev: 1 });
+  control.sync({ ...dom.agent });
+  await flush();
+  const pop = await openPanel(dom);
+  const owner = ownerFor('live-lan');
+  const board = rowIn(pop, 'whiteboardOnly');
+  assert.equal(board.disabled, false, 'same-origin LAN whiteboardOnly stays editable');
+  for (const keyName of ['whiteboardSidecar', 'dashboardControl', 'convHistory', 'extChat', 'computerUse', 'hiring']) {
+    assert.equal(rowIn(pop, keyName).disabled, true, keyName + ' stays privileged-busy');
+  }
+  const stop = pop.querySelector('[data-stop="dashboardControl"]');
+  assert.ok(stop);
+  assert.equal(stop.disabled, true, 'stop stays privileged-busy');
+
+  owner.change('dashboardControl', true, tr);
+  owner.change('convHistory', true, tr);
+  owner.change('extChat', ['p1'], tr);
+  owner.change('computerUse', true, tr);
+  owner.change('hiring', true, tr);
+  owner.change('whiteboardSidecar', true, tr);
+  owner.stop('dashboardControl', true, tr);
+  await flush();
+  assert.equal(dom.fetchCalls.filter((call: any) => call.method === 'POST').length, 0, 'privileged dispatch stays denied');
+
+  await holdRow(dom, board, 500);
+  let boardPosts = postCalls(dom, '/s/live-lan/whiteboard-only');
+  assert.equal(boardPosts.length, 1);
+  assert.deepEqual(boardPosts[0].body, { whiteboard_only: true });
+  assert.equal(control.on(), true);
+  assert.equal(rowIn(pop, 'whiteboardOnly').getAttribute('aria-checked'), 'true');
+  assert.equal(rowIn(pop, 'whiteboardSidecar').disabled, true, 'sidecar stays privileged-busy while visible');
+
+  await holdRow(dom, rowIn(pop, 'whiteboardOnly'), 1500);
+  boardPosts = postCalls(dom, '/s/live-lan/whiteboard-only');
+  assert.equal(boardPosts.length, 2);
+  assert.deepEqual(boardPosts[1].body, { whiteboard_only: false });
+  assert.equal(control.on(), false);
+  assert.equal(rowIn(pop, 'whiteboardOnly').getAttribute('aria-checked'), 'false');
+});

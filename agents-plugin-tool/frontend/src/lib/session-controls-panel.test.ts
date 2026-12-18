@@ -411,6 +411,34 @@ test('busy state disables all controls and shows notice text', () => {
   assert.equal(h.root.querySelector('.d-sc-notice').textContent, 'js.lead.controls.host');
 });
 
+test('boardBusy gates only live whiteboardOnly while privileged controls stay busy', () => {
+  const h = mountPanel(baseState({ busy: true, boardBusy: false, notice: 'js.lead.controls.host', revision: 1 }));
+  const board = row(h, 'whiteboardOnly');
+  assert.equal(board.disabled, false, 'live whiteboardOnly bypasses only the privileged busy gate');
+  for (const keyName of ['whiteboardSidecar', 'dashboardControl', 'convHistory', 'extChat', 'computerUse', 'hiring']) {
+    assert.equal(row(h, keyName).disabled, true, keyName + ' stays disabled while busy');
+  }
+  pointer(h.dom, board, 'pointerdown');
+  fireTimer(h.dom, 500);
+  h.dom.window.dispatchEvent(fixture.makeEvent('pointerup', { pointerId: 1, clientX: 10, clientY: 10 }));
+  assert.deepEqual(h.changes, [['whiteboardOnly', true]]);
+
+  h.panel.update(baseState({ busy: true, boardBusy: false, whiteboardOnly: true, revision: 2 }));
+  pointer(h.dom, row(h, 'whiteboardOnly'), 'pointerdown');
+  fireTimer(h.dom, 1500);
+  h.dom.window.dispatchEvent(fixture.makeEvent('pointerup', { pointerId: 1, clientX: 10, clientY: 10 }));
+  assert.deepEqual(h.changes, [['whiteboardOnly', true], ['whiteboardOnly', false]]);
+
+  h.panel.update(baseState({ busy: false, boardBusy: true, revision: 3 }));
+  assert.equal(row(h, 'whiteboardOnly').disabled, true, 'live boardBusy still disables whiteboardOnly');
+
+  // Drafts ignore boardBusy and keep the shared busy gate.
+  const draft = mountPanel(baseState({ busy: false, boardBusy: true }), { surface: 'new' });
+  assert.equal(row(draft, 'whiteboardOnly').disabled, false);
+  draft.panel.update(baseState({ busy: true, boardBusy: false, revision: 2 }));
+  assert.equal(row(draft, 'whiteboardOnly').disabled, true, 'draft keeps the shared busy gate');
+});
+
 test('close, Escape, focus, resize, and destroy remove listeners and DOM', () => {
   const h = mountPanel(baseState());
   assert.equal(h.counters.resizes, 1, 'initial update resizes once');

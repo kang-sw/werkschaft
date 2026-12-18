@@ -33,6 +33,9 @@ export interface PanelState extends Selections {
   pending?: readonly RestartKey[];
   readOnly?: boolean;
   busy: boolean;
+  // Live same-origin LAN viewers may toggle whiteboardOnly without the
+  // privileged host-control grant; drafts omit it and use busy.
+  boardBusy?: boolean;
   safeStop?: boolean;
   notice?: string;
 }

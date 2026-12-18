@@ -320,7 +320,8 @@ class LiveOwner {
     const computerEvidence = this.legacyComputer || typeof st?.computer_use_access === "boolean"
       || typeof st?.computer_use_access_effective === "boolean";
     const listeners = [...this.listeners];
-    const busy = !eligible || !st?.can_control || !!this.setting || listeners.some(l => l.blocked());
+    const boardBusy = !eligible || !!this.setting || listeners.some(l => l.blocked());
+    const busy = boardBusy || !st?.can_control;
     return {
       capable: !st || (eligible && !st.companion_role),
       whiteboardOnly: this.on, revision: this.revision,
@@ -335,18 +336,20 @@ class LiveOwner {
       hiring: !!this.hire?.checked, hiringDisabled: !this.hire || this.hire.disabled,
       hiringReason: this.hire?.reasonKey ? tr(this.hire.reasonKey) : "",
       safeStop: !!st?.safe_stop && !listeners.some(l => l.needsHold()),
-      pending: st ? pending(st) : [], busy, notice: this.notice || (st && !st.can_control ? tr("js.lead.controls.host") : ""),
+      pending: st ? pending(st) : [], busy, boardBusy,
+      notice: this.notice || (st && !st.can_control ? tr("js.lead.controls.host") : ""),
       ...this.setting,
     };
   }
 
   change(key: ControlKey, value: boolean | readonly string[], tr: Hooks["tr"]) {
     const s = this.view(tr);
-    if (s.busy) return;
     if (key === "whiteboardOnly") {
-      if (s.capable && value !== this.on) void this.board(!!value);
+      if ((s.boardBusy ?? s.busy) || !s.capable || value === this.on) return;
+      void this.board(!!value);
       return;
     }
+    if (s.busy) return;
     if ((key === "whiteboardSidecar" && (!s.capable || !s.sidecarSupported || !s.whiteboardOnly || s.sidecarBusy))
       || (key === "computerUse" && !s.computerSupported) || (key === "dashboardControl" && !s.dashboardSupported)
       || (key === "hiring" && s.hiringDisabled)) return;

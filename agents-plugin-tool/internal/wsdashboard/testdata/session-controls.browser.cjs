@@ -166,6 +166,7 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
       return trigger.evaluate(el => {
         const dot = el.querySelector('.d-sc-dot');
         const badge = el.querySelector('.d-sc-trigger-count');
+        const footer = el.ownerDocument.querySelector('.composer .cfoot');
         const dotStyle = dot ? getComputedStyle(dot) : null;
         const badgeStyle = badge ? getComputedStyle(badge) : null;
         const dotRect = dot ? dot.getBoundingClientRect() : null;
@@ -179,7 +180,8 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
           countDisplay: badgeStyle ? badgeStyle.display : null,
           countText: badge ? badge.textContent : '',
           countWidth: badgeRect ? badgeRect.width : 0,
-          countHeight: badgeRect ? badgeRect.height : 0
+          countHeight: badgeRect ? badgeRect.height : 0,
+          footerWidth: footer ? footer.getBoundingClientRect().width : 0
         };
       });
     }
@@ -580,13 +582,24 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     assert.equal(narrowTrigger.dotDisplay, 'none');
     assert.equal(narrowTrigger.countHidden, false);
     assert.equal(narrowTrigger.countText, '권한 5');
-    const footerWidth = await frame.evaluate(() => document.querySelector('.composer .cfoot')?.getBoundingClientRect().width ?? 0);
-    assert.equal(narrowTrigger.countDisplay, footerWidth <= 360 ? 'none' : narrowTrigger.countDisplay, 'narrow trigger count follows footer container query');
-    if (narrowTrigger.countDisplay !== 'none') assert.ok(narrowTrigger.countWidth > 0 && narrowTrigger.countHeight > 0, 'narrow trigger count stays visible when the footer fits it');
+    assert.ok(narrowTrigger.footerWidth <= 360, `narrow footer width ${narrowTrigger.footerWidth} should be <= 360`);
+    assert.equal(narrowTrigger.countDisplay, 'none', 'trigger count hides at <=360 footer width');
     if (shots) {
       await page.screenshot({ path: out('composer-narrow-ko-dark.png') });
       await frame.locator('#session-controls-popover').screenshot({ path: out('composer-narrow-panel-ko-dark.png') });
     }
+    // A wider narrow viewport puts the real footer above 360px; the count returns with positive geometry.
+    await page.setViewportSize({ width: 480, height: 844 });
+    await frame.waitForFunction(() => {
+      const footer = document.querySelector('.composer .cfoot');
+      const badge = document.querySelector('#session-controls-trigger .d-sc-trigger-count');
+      return !!footer && footer.getBoundingClientRect().width > 360
+        && !!badge && getComputedStyle(badge).display !== 'none';
+    });
+    const wideFooterTrigger = await triggerState(trigger);
+    assert.ok(wideFooterTrigger.footerWidth > 360, `wider footer width ${wideFooterTrigger.footerWidth} should be > 360`);
+    assert.notEqual(wideFooterTrigger.countDisplay, 'none', 'trigger count shows above 360 footer width');
+    assert.ok(wideFooterTrigger.countWidth > 0 && wideFooterTrigger.countHeight > 0, 'visible trigger count has positive geometry');
     await page.setViewportSize({ width: 1440, height: 900 });
 
     // Rail menu capture with the expanded messenger rows and all restart badges.
