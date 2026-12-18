@@ -30,7 +30,7 @@ Apply each gate below that falls within your assigned partition (when no partiti
   When tracing broad repo-wide callers, aliases, readers, or a deleted invariant's blast radius and current discovery advertises the tool, delegate bounded fact-finding with `{{.McpNamespace}}/agent.spawn_playbook(playbook: "explore:small", session_key: <your key>, authority: "read-only", prompt: <scoped question with symbol and paths>)` so your context stays on the diff (never delegate review judgment or dismissal to `explore`; read the relevant code directly before concluding; on a capability miss, inspect directly).
 <!-- ws:hosted-only:end -->
   For broad lookups without delegation (or when spawning is unavailable or denied), prefer `{{.McpNamespace}}/git.search` when listed, otherwise a narrowed `{{.McpNamespace}}/fs.grep` with `{{.McpNamespace}}/fs.read`; never call `ws.exec.shell` inside `{{.McpNamespace}}/do` during read-only reviews.
-- **Gate 1 — contract and shape-change sweep:** [Correctness; Performance when the change alters lifecycle or export] when the diff changes a symbol's signature, type (value ↔ function), lifecycle, or export, or a shared helper's observable behavior (defaults, return/error semantics, side effects, or ordering), verify every affected repo-wide caller, alias, and non-call property or field read (truthiness and existence checks included). Internal-only edits keep the existing shape-change scope; unchanged signatures do not prove callers remain compatible.
+- **Gate 1 — contract and shape-change sweep:** [Correctness; Performance when the change alters lifecycle or export] when the diff changes a symbol's signature, type (value ↔ function), lifecycle, or export, or a shared helper's observable behavior (defaults, return/error semantics, side effects, or ordering), verify every affected repo-wide caller, alias, and non-call property or field read (truthiness and existence checks included). When neither shape nor observable behavior changes, no additional caller sweep is required; unchanged signatures alone do not prove compatibility.
 - **Gate 2 — deleted-invariant accounting:** [Correctness] for every removed guard, check, or fallback, name the replacement that preserves its invariant, or confirm the retirement is intentional and regresses nothing. An unaccounted deletion is a finding. [Test; Correctness when the unverified behavior is a stateful transition] apply the same accounting to existing test assertions weakened, skipped, disabled, or removed by the diff: name replacement coverage preserving the invariant or verify intentional retirement regresses nothing. Untouched assertions require no test-diff accounting.
 - **Gate 3 — non-vacuous verification:** [Test; Correctness when the unverified behavior is a stateful transition] for stateful or interactive behavior changes, confirm the tests drive real chained transitions and assert non-empty observations; a test that passes on an empty array or a no-op does not cover the change.
 
@@ -39,11 +39,11 @@ Apply each gate below that falls within your assigned partition (when no partiti
 
 ### Escalation signal
 
-In any review mode, including lite and tier-clamped full reviews, when the actual diff crosses concurrency/lock/lifecycle, timeout/cancellation/retry-backoff, or safety/circuit-breaker/abort-heuristic boundaries, put this single line in the findings artifact, including a clean artifact:
+In any review mode, including lite and tier-clamped full reviews, when the actual diff changes concurrency, locking, lifecycle, timeout/cancellation/retry-backoff behavior, or safety/circuit-breaker/abort heuristics, put this single line in the findings artifact, including a clean artifact:
 
 `escalation: uncapped large review-handler required — <boundary; file:line evidence>`
 
-Omit the line when none of those boundaries is present. This requests lead-dispatched uncapped large review-handler review and clearance before merge; it does not change severity, the final status-and-path format, or scope selection. Keeping the signal in clean artifacts prevents a clean verdict from hiding review-depth requirements.
+Omit the line when none of those boundaries is present. This requests lead-dispatched review-handler review with large reviewers unconstrained by the worker tier cap, and clearance before merge; it does not change severity, the final status-and-path format, or scope selection. Keeping the signal in clean artifacts prevents a clean verdict from hiding review-depth requirements.
 
 ### Severity
 
