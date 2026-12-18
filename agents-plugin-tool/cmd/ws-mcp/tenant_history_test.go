@@ -25,9 +25,9 @@ type tenantHistoryCase struct {
 	exitCode, exitSignal    *int
 }
 
-func TestTenantHistoryFrozenFixtures(t *testing.T) {
+func tenantHistoryCases() []tenantHistoryCase {
 	number := func(n int) *int { return &n }
-	cases := []tenantHistoryCase{
+	return []tenantHistoryCase{
 		{"corelead", "pi", "gc-102030405060708090a0b0c0d0e0f001-1", 11, true, number(0), nil},
 		{"coreworker", "claude", "gc-102030405060708090a0b0c0d0e0f001-2", 21, false, number(7), nil},
 		{"ptyterminal", "terminal", "gp-102030405060708090a0b0c0d0e0f002-1", 31, true, nil, number(15)},
@@ -37,6 +37,28 @@ func TestTenantHistoryFrozenFixtures(t *testing.T) {
 		{"codexenabled", "codex", "gs-102030405060708090a0b0c0d0e0f004-1", 71, true, number(3), nil},
 		{"framedenabled", "pi", "gs-102030405060708090a0b0c0d0e0f005-1", 81, true, number(0), nil},
 	}
+}
+
+type tenantHistorySettledCase struct {
+	replyID string
+	c       tenantHistoryCase
+	ordinal int
+}
+
+func tenantHistorySettledCases(baseline tenantHistoryBaseline) []tenantHistorySettledCase {
+	cases := tenantHistoryCases()
+	out := make([]tenantHistorySettledCase, 0, len(baseline.replyIDs))
+	for i, replyID := range baseline.replyIDs {
+		if cases[i].name == "unresolved" {
+			continue
+		}
+		out = append(out, tenantHistorySettledCase{replyID: replyID, c: cases[i], ordinal: i + 1})
+	}
+	return out
+}
+
+func TestTenantHistoryFrozenFixtures(t *testing.T) {
+	cases := tenantHistoryCases()
 	for _, baseline := range tenantHistoryBaselines {
 		t.Run(baseline.name, func(t *testing.T) {
 			fixture := readTenantHistoryFixture(t, baseline)
