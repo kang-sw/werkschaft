@@ -5,6 +5,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const { applyDefaultTimeouts } = require('../../wstestutil/js/testwait.cjs');
 
 (async () => {
   const pageItemsPath = process.argv[2];
@@ -60,6 +61,7 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    applyDefaultTimeouts(page.context());
     await page.setContent(html);
     const cdp = await page.context().newCDPSession(page);
     let traceSink = null;
