@@ -83,6 +83,8 @@ type coreShardWire struct {
 	launches []core.ShardLaunchOptions
 	drains   []core.ShardDrainOptions
 	fault    string
+	requests map[string]int
+	reply    func(string, []byte) ([]byte, error)
 }
 
 func (w *coreShardWire) snapshot() ([]core.ShardLaunchOptions, []core.ShardDrainOptions) {
@@ -91,16 +93,17 @@ func (w *coreShardWire) snapshot() ([]core.ShardLaunchOptions, []core.ShardDrain
 	return append([]core.ShardLaunchOptions(nil), w.launches...), append([]core.ShardDrainOptions(nil), w.drains...)
 }
 func (w *coreShardWire) wrap(c net.Conn) net.Conn {
-	return &coreShardConn{Conn: c, reader: bufio.NewReader(c), wire: w, launchIDs: make(map[uint64]bool)}
+	return &coreShardConn{Conn: c, reader: bufio.NewReader(c), wire: w, launchIDs: make(map[uint64]bool), operations: make(map[uint64]string)}
 }
 
 type coreShardConn struct {
 	net.Conn
-	reader    *bufio.Reader
-	pending   []byte
-	wire      *coreShardWire
-	mu        sync.Mutex
-	launchIDs map[uint64]bool
+	reader     *bufio.Reader
+	pending    []byte
+	wire       *coreShardWire
+	mu         sync.Mutex
+	launchIDs  map[uint64]bool
+	operations map[uint64]string
 }
 
 func (c *coreShardConn) Read(b []byte) (int, error) {
@@ -115,7 +118,14 @@ func (c *coreShardConn) Read(b []byte) (int, error) {
 			ID uint64 `json:"request_id"`
 		}
 		if json.Unmarshal(line, &envelope) == nil {
+			c.mu.Lock()
+			c.operations[envelope.ID] = envelope.Op
+			c.mu.Unlock()
 			c.wire.mu.Lock()
+			if c.wire.requests == nil {
+				c.wire.requests = make(map[string]int)
+			}
+			c.wire.requests[envelope.Op]++
 			switch envelope.Op {
 			case "shard_launch":
 				var o core.ShardLaunchOptions
@@ -143,9 +153,25 @@ func (c *coreShardConn) Write(b []byte) (int, error) {
 	}
 	if json.Unmarshal(b, &rep) == nil {
 		c.mu.Lock()
+		op := c.operations[rep.ID]
+		delete(c.operations, rep.ID)
 		launch := c.launchIDs[rep.ID]
 		delete(c.launchIDs, rep.ID)
 		c.mu.Unlock()
+		c.wire.mu.Lock()
+		hook := c.wire.reply
+		c.wire.mu.Unlock()
+		if hook != nil && op != "" {
+			out, err := hook(op, b)
+			if err != nil {
+				_ = c.Conn.Close()
+				return 0, err
+			}
+			if _, err := c.Conn.Write(out); err != nil {
+				return 0, err
+			}
+			return len(b), nil
+		}
 		if launch {
 			c.wire.mu.Lock()
 			fault := c.wire.fault
@@ -175,6 +201,7 @@ type coreShardFixture struct {
 	wire          *coreShardWire
 	root          string
 	factories     atomic.Int32
+	closedHosts   atomic.Int32
 	native        atomic.Int32
 	launchProcess atomic.Int32
 	mu            sync.Mutex
@@ -254,10 +281,21 @@ func newCoreShardFixture(t *testing.T, configure ...func(*core.Options)) *coreSh
 	}
 	f.g = f.h.adopt(r, hc)
 	t.Cleanup(func() { f.h.Close() })
-	// Phase 1 has no tenant shutdown propagation. Teardown uses public child
-	// Ack and injected-clock expiry after assertions, without claiming shutdown
-	// correctness or pinning a synthetic live child to keep the Core alive.
+	// Teardown consumes remaining results and expires unused reservations only
+	// after assertions. Lifecycle tests observe real tenant cleanup themselves;
+	// no synthetic child keeps the physical Core alive.
 	t.Cleanup(func() {
+		f.h.Close()
+		defer func() {
+			if n := f.launchProcess.Load(); n != 0 {
+				t.Errorf("attempted subprocess launches=%d", n)
+			}
+		}()
+		select {
+		case <-ended:
+			return
+		default:
+		}
 		f.mu.Lock()
 		procs := append([]*process(nil), f.processes...)
 		f.mu.Unlock()
@@ -272,6 +310,11 @@ func newCoreShardFixture(t *testing.T, configure ...func(*core.Options)) *coreSh
 		wstestutil.Wait(t, "fixture processes exited", func() (bool, string) {
 			inv, err := f.c.ShardInventory(ctx, core.ShardInventoryOptions{})
 			if err != nil {
+				select {
+				case <-ended:
+					return true, "Core retired"
+				default:
+				}
 				return false, err.Error()
 			}
 			for _, tenant := range inv.Tenants {
@@ -292,11 +335,13 @@ func newCoreShardFixture(t *testing.T, configure ...func(*core.Options)) *coreSh
 		f.clock.advance(core.DefaultIdleGrace)
 		wstestutil.Wait(t, "listenerless tenants released", func() (bool, string) {
 			inv, err := f.c.ShardInventory(ctx, core.ShardInventoryOptions{})
+			select {
+			case <-ended:
+				return true, "Core retired"
+			default:
+			}
 			return err == nil && len(inv.Tenants) == 0, fmt.Sprintf("tenants=%d err=%v", len(inv.Tenants), err)
 		})
-		if n := f.launchProcess.Load(); n != 0 {
-			t.Errorf("attempted subprocess launches=%d", n)
-		}
 	})
 	return f
 }
@@ -311,8 +356,11 @@ func (s *coreShardStarter) Start(_ context.Context, spec core.SpawnSpec) (core.P
 	s.fixture.mu.Unlock()
 	return p, nil
 }
-func (*coreShardStarter) SetDrain(func())  {}
-func (*coreShardStarter) CloseHost() error { return nil }
+func (*coreShardStarter) SetDrain(func()) {}
+func (s *coreShardStarter) CloseHost() error {
+	s.fixture.closedHosts.Add(1)
+	return nil
+}
 
 func coreShardLaunch(t *testing.T, h *Hub, key wsholder.ShardKey) string {
 	t.Helper()
