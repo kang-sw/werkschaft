@@ -1,5 +1,6 @@
 // Relevant, offline behavior checks only; no visual matrix or runtime install.
 const assert = require('node:assert/strict');
+const { applyDefaultTimeouts, waitUntil } = require('../../wstestutil/js/testwait.cjs');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base, emptyBase] = process.argv.slice(2);
 
@@ -7,7 +8,7 @@ const [base, emptyBase] = process.argv.slice(2);
   const browser = await chromium.launch({ headless: true });
   try {
     const context = await browser.newContext({ viewport: { width: 1700, height: 900 }, serviceWorkers: 'allow', reducedMotion: 'reduce' });
-    context.setDefaultTimeout(10000);
+    applyDefaultTimeouts(context);
     // Playwright's built-in blocker throws in opaque sandboxed topic frames.
     // Match the existing dashboard fixtures: forbid registration without
     // reading Navigator.serviceWorker in an opaque origin.
@@ -41,7 +42,7 @@ const [base, emptyBase] = process.argv.slice(2);
       await dialog.waitFor({ state: 'visible' });
     }
     async function rootIsEmpty() {
-      await page.waitForFunction(() => document.documentElement.getAttribute('data-rid') === '', null, {timeout: 5000}).catch(() => {});
+      await page.waitForFunction(() => document.documentElement.getAttribute('data-rid') === '').catch(() => {});
       await current().locator('#grid .dlanding').waitFor();
       assert.equal(await page.locator('html').getAttribute('data-rid'), '');
       assert.equal(await page.locator('.rs.cur').count(), 0);
@@ -78,6 +79,21 @@ const [base, emptyBase] = process.argv.slice(2);
         assert.ok(part.w > 30, `footer button ${i} shows icon plus label`);
       }
     }
+    async function waitForStableFooter(target) {
+      let previous = '';
+      await waitUntil('footer layout settles', async () => {
+        const current = await target.evaluate(() => {
+          const elements = ['shell-bottom', 'slot-bot-left', 'slot-bot-right'].map(id => document.getElementById(id));
+          return elements.map(e => {
+            const r = e.getBoundingClientRect();
+            return [r.x, r.y, r.width, r.height, e.scrollWidth, e.scrollHeight].join(',');
+          }).join('|');
+        });
+        const stable = current === previous;
+        previous = current;
+        return { ok: stable, detail: current };
+      });
+    }
     await page.goto(base + '/');
     await rootIsEmpty();
     await page.locator('.usage-number').first().waitFor();
@@ -103,6 +119,76 @@ const [base, emptyBase] = process.argv.slice(2);
     await current().locator(editor).waitFor();
     assert.equal(await page.locator('html').getAttribute('data-rid'), 'livesession');
     const oldHint = await current().locator('#ctext').getAttribute('placeholder');
+    await page.evaluate(() => {
+      window.__settingsPointerDown = [];
+      document.addEventListener('pointerdown', e => {
+        const chain = [];
+        for (let node = e.target; node && chain.length < 5; node = node.parentElement) {
+          const cls = typeof node.className === 'string' && node.className ? `.${node.className.split(/\s+/).join('.')}` : '';
+          chain.push(`${node.tagName.toLowerCase()}${node.id ? `#${node.id}` : ''}${cls}`);
+        }
+        window.__settingsPointerDown.push({ chain });
+      }, true);
+    });
+    await openSettings();
+    const suppressedTarget = await page.evaluate(() => {
+      const frames = document.querySelector('.frames');
+      const menu = document.querySelector('#gmenu');
+      const opener = document.querySelector('.settings-toggle');
+      const box = frames.getBoundingClientRect();
+      const points = [
+        { x: box.left + box.width * .5, y: box.top + box.height * .5 },
+        { x: box.left + box.width * .75, y: box.top + box.height * .25 },
+        { x: box.left + 8, y: box.top + 8 }
+      ];
+      const point = points.find(candidate => {
+        const target = document.elementFromPoint(candidate.x, candidate.y);
+        return target && !menu.contains(target) && !opener.contains(target);
+      });
+      if (!point) throw new Error('no point over the suppressed .frames area outside #gmenu and its opener');
+      const target = document.elementFromPoint(point.x, point.y);
+      const cls = typeof target.className === 'string' && target.className ? `.${target.className.split(/\s+/).join('.')}` : '';
+      return {
+        point,
+        target: `${target.tagName.toLowerCase()}${target.id ? `#${target.id}` : ''}${cls}`,
+        inMenu: menu.contains(target),
+        isOpener: opener.contains(target),
+        framesPointerEvents: getComputedStyle(frames).pointerEvents
+      };
+    });
+    console.log('Settings loaded-session actual suppressed-frame hit target:', JSON.stringify(suppressedTarget));
+    assert.equal(suppressedTarget.inMenu, false);
+    assert.equal(suppressedTarget.isOpener, false);
+    assert.equal(suppressedTarget.framesPointerEvents, 'none');
+    await page.mouse.move(suppressedTarget.point.x, suppressedTarget.point.y);
+    await page.mouse.down();
+    const outsidePointer = await page.evaluate(() => window.__settingsPointerDown.at(-1));
+    assert.equal(outsidePointer.chain.some(name => name.startsWith('gmenu#') || name.includes('#gmenu.')), false, 'outside pointerdown target is not #gmenu');
+    assert.equal(outsidePointer.chain.some(name => name.includes('settings-toggle')), false, 'outside pointerdown target is not the settings opener');
+    assert.equal(await dialog.isVisible(), false, 'settings closes on the captured pointerdown');
+    await page.mouse.up();
+    assert.equal(await page.locator('html').getAttribute('data-settings-open'), null);
+    assert.equal(await page.locator('.frames').evaluate(e => getComputedStyle(e).pointerEvents), 'auto');
+    assert.equal(await page.locator('html').getAttribute('data-rid'), 'livesession', 'outside dismissal does not click through into the session');
+    await openSettings();
+    const inside = await page.locator('#gmenu [data-extra-motion="off"]').boundingBox();
+    await page.mouse.move(inside.x + inside.width / 2, inside.y + inside.height / 2);
+    await page.mouse.down();
+    const insidePointer = await page.evaluate(() => window.__settingsPointerDown.at(-1));
+    assert.equal(insidePointer.chain.some(name => name.startsWith('div#gmenu') || name.includes('#gmenu.')), true, 'inside pointerdown target remains in #gmenu');
+    assert.equal(await dialog.isVisible(), true, 'inside settings pointerdown is excluded');
+    await page.mouse.up();
+    assert.equal(await dialog.isVisible(), true, 'inside settings control remains open');
+    await page.keyboard.press('Escape');
+    await openSettings();
+    const opener = await gear.boundingBox();
+    await page.mouse.move(opener.x + opener.width / 2, opener.y + opener.height / 2);
+    await page.mouse.down();
+    const openerPointer = await page.evaluate(() => window.__settingsPointerDown.at(-1));
+    assert.equal(openerPointer.chain.some(name => name.includes('settings-toggle')), true, 'opener pointerdown target remains on the opener');
+    assert.equal(await dialog.isVisible(), true, 'settings opener pointerdown is excluded');
+    await page.mouse.up();
+    await dialog.waitFor({ state: 'hidden' });
     await openSettings();
     assert.equal(await page.locator('#gmenu [data-layout]').count(), 0, 'obsolete layout switcher is removed');
     await page.locator('#gmenu [data-extra-motion="off"]').click();
@@ -206,7 +292,7 @@ const [base, emptyBase] = process.argv.slice(2);
           a.textContent = show ? 'Quota nearly exhausted for the current plan window' : '';
           a.hidden = !show;
         }, talert);
-        await mp.waitForTimeout(250);
+        await waitForStableFooter(mp);
         const m = await mp.evaluate(() => {
           const bar = document.getElementById('shell-bottom'), left = document.getElementById('slot-bot-left'), bb = bar.getBoundingClientRect(), lb = left.getBoundingClientRect();
           const btns = [...left.querySelectorAll('.bot-btn:not([hidden])')].map(b => {
@@ -284,7 +370,7 @@ const [base, emptyBase] = process.argv.slice(2);
     // visible and freshly loaded frames when storage is denied or full.
     for (const failure of ['denied', 'writes']) {
       const locked = await browser.newContext({ viewport: { width: 1700, height: 900 }, serviceWorkers: 'allow', reducedMotion: 'reduce' });
-      locked.setDefaultTimeout(10000);
+      applyDefaultTimeouts(locked);
       await locked.addInitScript(failure => {
         if (self.origin === 'null') return;
         const workers = navigator.serviceWorker;
@@ -315,7 +401,7 @@ const [base, emptyBase] = process.argv.slice(2);
       // the frame's own cache-safety check, which turns true only once its
       // draft store has loaded. Settle that before leaving so the assertions
       // below follow one contract rather than a race.
-      const retained = await previous.waitForFunction(() => window.wsCanCacheSession && window.wsCanCacheSession(), null, { timeout: 2000 }).then(() => true, () => false);
+      const retained = await waitUntil('session cache readiness', () => previous.evaluate(() => window.wsCanCacheSession && window.wsCanCacheSession()).catch(() => false)).then(() => true, () => false);
       await tab.goBack();
       await tab.waitForURL(base + '/');
       await tab.frameLocator('.sframe.on').locator('#grid .dlanding').waitFor();
@@ -326,11 +412,11 @@ const [base, emptyBase] = process.argv.slice(2);
       // via location.replace (keeping one persistent iframe); an unsafe frame is
       // torn down after the switch's own transition.
       if (retained) {
-        await tab.waitForTimeout(500);
+        await tab.frameLocator('.sframe.on').locator('html[data-input="mod"]').waitFor();
         assert.equal(previous.isDetached(), false, 'a cache-safe previous session frame is reused in place');
         assert.equal(await tab.locator('iframe.sframe').count(), 1);
       } else {
-        for (let i = 0; i < 100 && !previous.isDetached(); i++) await tab.waitForTimeout(50);
+        await waitUntil('previous session frame detaches', () => previous.isDetached());
         assert.equal(previous.isDetached(), true, 'session switch destroys the previous iframe');
         assert.equal(await tab.locator('iframe.sframe').count(), 1);
       }
