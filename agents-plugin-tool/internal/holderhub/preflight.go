@@ -9,12 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kang-sw/devenv/internal/wsholder"
 	core "github.com/kang-sw/devenv/internal/wsholdergo"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
-
-func init() { wsholder.RegisterGoHolderPreflight(PreflightGoHolders) }
 
 const (
 	holderPreflightRPCTimeout    = 30 * time.Second
@@ -24,12 +21,6 @@ const (
 	holderPreflightLockOwner     = ".owner.lock"
 	holderPreflightRecordSuffix  = ".json"
 	holderPreflightLiveCacheRoot = "live"
-)
-
-// Test seams for holder namespace discovery and authentication.
-var (
-	preflightHolderDiscover = core.Discover
-	preflightHolderAttach   = core.Attach
 )
 
 // PreflightGoHolders verifies every Go holder namespace under the dashboard
@@ -124,7 +115,7 @@ func PreflightGoHolderNamespace(ctx context.Context, cacheDir, kind string) erro
 	}
 
 	discoverCtx, cancel := context.WithTimeout(ctx, holderPreflightRPCTimeout)
-	discovered, err := preflightHolderDiscover(discoverCtx, core.DiscoveryOptions{Kind: kind, CacheDir: cacheDir})
+	discovered, err := core.Discover(discoverCtx, core.DiscoveryOptions{Kind: kind, CacheDir: cacheDir})
 	cancel()
 	if err != nil {
 		return fmt.Errorf("holder discovery failed: %w", err)
@@ -163,7 +154,7 @@ func PreflightGoHolderNamespace(ctx context.Context, cacheDir, kind string) erro
 		seenIDs[entry.Record.ID] = true
 
 		rpcCtx, cancel := context.WithTimeout(ctx, holderPreflightRPCTimeout)
-		client, err := preflightHolderAttach(rpcCtx, entry.Record)
+		client, err := core.Attach(rpcCtx, entry.Record)
 		if err != nil {
 			cancel()
 			return fmt.Errorf("holder %s authentication failed: %w", entry.Name, err)
@@ -232,6 +223,9 @@ func validateListedHolderInventory(ctx context.Context, c *core.Client) error {
 		if err != nil {
 			return err
 		}
+		if page.Children == nil {
+			return errors.New("holder inventory page has no children field")
+		}
 		if !validHolderServiceState(page.State) {
 			return errors.New("holder inventory has an invalid service state")
 		}
@@ -243,6 +237,9 @@ func validateListedHolderInventory(ctx context.Context, c *core.Client) error {
 		if len(page.Children) == 0 {
 			if page.Next != "" {
 				return errors.New("empty holder inventory page carries a next cursor")
+			}
+			if after != "" {
+				return errors.New("holder inventory is missing its continuation terminal page")
 			}
 			return nil
 		}

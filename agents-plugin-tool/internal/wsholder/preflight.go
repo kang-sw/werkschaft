@@ -8,32 +8,6 @@ import (
 	"path/filepath"
 )
 
-// RegisterGoHolderPreflight installs the Go holder namespace preflight from
-// internal/holderhub. Wsdashboard cannot import holderhub directly because
-// holderhub's package tests import wsdashboard; an unregistered hook fails
-// closed.
-func RegisterGoHolderPreflight(fn func(context.Context, string) error) {
-	goHolderPreflight = fn
-}
-
-var goHolderPreflight func(context.Context, string) error
-
-// PreflightGoHolders runs the registered Go holder namespace preflight over
-// the dashboard state directory. It fails closed when no implementation is
-// registered.
-func PreflightGoHolders(ctx context.Context, stateDir string) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if goHolderPreflight == nil {
-		return errors.New("wsholder: Go holder preflight is not registered")
-	}
-	return goHolderPreflight(ctx, stateDir)
-}
-
 // PreflightLegacyHolders verifies that no retained legacy Python holder
 // descriptor or holder directory exists under stateDir. It is strictly
 // read-only: it never scans, attaches, or removes descriptors, because

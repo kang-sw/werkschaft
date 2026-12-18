@@ -297,6 +297,9 @@ type holderRecordShape struct {
 	BackendSessionID  string `json:"backend_session_id"`
 	HolderID          string `json:"holder_id"`
 	HolderSeq         uint64 `json:"holder_seq"`
+	Lead              bool   `json:"lead"`
+	TurnOpen          bool   `json:"turn_open"`
+	MCPHolder         string `json:"mcp_holder_id"`
 	HostPID           int    `json:"host_pid"`
 	ClosedAt          string `json:"closed_at"`
 	HandedOffAt       string `json:"handed_off_at"`

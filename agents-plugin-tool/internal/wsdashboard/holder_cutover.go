@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/kang-sw/devenv/internal/execjob"
+	"github.com/kang-sw/devenv/internal/holderhub"
 	"github.com/kang-sw/devenv/internal/wsholder"
 )
 
@@ -29,7 +30,7 @@ func preflightHolderCutover(ctx context.Context, dir string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := wsholder.PreflightGoHolders(ctx, dir); err != nil {
+	if err := holderhub.PreflightGoHolders(ctx, dir); err != nil {
 		return fmt.Errorf("holder cutover preflight: Go holders: %w", err)
 	}
 	if err := ctx.Err(); err != nil {

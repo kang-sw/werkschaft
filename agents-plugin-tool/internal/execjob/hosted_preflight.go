@@ -15,14 +15,11 @@ import (
 )
 
 const (
-	hostedPreflightDBName   = "exec-jobs.db"
-	hostedPreflightTimeout  = 30 * time.Second
-	hostedPreflightRowLimit = 1 << 20
+	hostedPreflightDBName  = "exec-jobs.db"
+	hostedPreflightTimeout = 30 * time.Second
 )
 
-var hostedPreflightColumns = []string{
-	"id", "state", "notify", "notice", "lock_domain", "lock_profile", "remote_cleanup_state",
-}
+var hostedPreflightColumns = []string{"id", "state"}
 
 // PreflightHostedExec verifies the hosted exec store under stateDir without
 // creating or modifying the database or its sidecars. A missing database is
@@ -42,11 +39,13 @@ func PreflightHostedExec(ctx context.Context, stateDir string) error {
 
 // PreflightHostedExecDB is PreflightHostedExec over an explicit database path.
 // It never creates or modifies the database or its sidecars. When stable
-// WAL/SHM sidecars already exist it opens with mode=ro so committed WAL rows
-// are visible. A cleanly closed store has no sidecars; a plain mode=ro open
-// would create them, so that no-WAL snapshot uses mode=ro&immutable=1 and
-// relies on before/after file stamps. It validates schema and terminal rows,
-// and fails uncertain on any change to the database or sidecars.
+// WAL/SHM sidecars already exist it opens with mode=ro&readonly_shm=1 so
+// committed WAL rows are visible without writing the SHM file, refusing if
+// the sidecars cannot be read purely. A cleanly closed store has no sidecars;
+// a plain mode=ro open would create them, so that no-WAL snapshot uses
+// mode=ro&immutable=1 and relies on before/after file stamps. It validates
+// schema and unresolved running holder associations, and fails uncertain on
+// any change to the database or sidecars.
 func PreflightHostedExecDB(ctx context.Context, dbPath string) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -74,11 +73,15 @@ func PreflightHostedExecDB(ctx context.Context, dbPath string) error {
 	opCtx, cancel := context.WithTimeout(ctx, hostedPreflightTimeout)
 	defer cancel()
 	uri := wssqlite.FileURI(dbPath) + "?mode=ro"
-	if !before.wal.exists {
+	if before.wal.exists {
 		// validateHostedPreflightState already required WAL and SHM to exist
-		// together, so neither sidecar is present and there is no WAL to
-		// ignore. immutable avoids creating them; the after stamp check
-		// rejects a racing writer that publishes sidecars or changes the DB.
+		// together. readonly_shm forbids opening or writing the SHM file, so
+		// a pure reader refuses rather than creating or revising a sidecar.
+		uri += "&readonly_shm=1"
+	} else {
+		// Neither sidecar is present and there is no WAL to ignore.
+		// immutable avoids creating them; the after stamp check rejects a
+		// racing writer that publishes sidecars or changes the DB.
 		uri += "&immutable=1"
 	}
 	db, err := sql.Open("sqlite", uri)
@@ -252,26 +255,20 @@ func validateHostedPreflightSchema(ctx context.Context, db *sql.DB) error {
 }
 
 func validateHostedPreflightRows(ctx context.Context, db *sql.DB) error {
-	rows, err := db.QueryContext(ctx, `SELECT id, state, notify, notice, lock_domain, lock_profile, remote_cleanup_state FROM exec_jobs ORDER BY id`)
+	rows, err := db.QueryContext(ctx, `SELECT state FROM exec_jobs`)
 	if err != nil {
 		return fmt.Errorf("execjob: hosted exec store is unreadable: %w", err)
 	}
 	defer rows.Close()
-	count := 0
 	for rows.Next() {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		count++
-		if count > hostedPreflightRowLimit {
-			return errors.New("execjob: hosted exec store exceeds the preflight row bound")
-		}
-		var id, state, notice, lockDomain, lockProfile, remoteCleanup string
-		var notify bool
-		if err := rows.Scan(&id, &state, &notify, &notice, &lockDomain, &lockProfile, &remoteCleanup); err != nil {
+		var state string
+		if err := rows.Scan(&state); err != nil {
 			return fmt.Errorf("execjob: hosted exec store row is unreadable: %w", err)
 		}
-		if err := validateHostedPreflightRow(id, state, notify, notice, lockDomain, lockProfile, remoteCleanup); err != nil {
+		if err := validateHostedPreflightRow(state); err != nil {
 			return err
 		}
 	}
@@ -281,37 +278,13 @@ func validateHostedPreflightRows(ctx context.Context, db *sql.DB) error {
 	return rows.Close()
 }
 
-func validateHostedPreflightRow(id, state string, notify bool, notice, lockDomain, lockProfile, remoteCleanup string) error {
+func validateHostedPreflightRow(state string) error {
 	switch state {
 	case HostedRunning:
-		return fmt.Errorf("execjob: hosted exec job %s is still running", id)
+		return errors.New("execjob: hosted exec store has an unresolved running holder association")
 	case HostedExited, HostedStopped, HostedFailed, HostedLost, HostedTimedOut:
+		return nil
 	default:
-		return fmt.Errorf("execjob: hosted exec job %s has unknown state %q", id, state)
+		return errors.New("execjob: hosted exec store has an unknown job state")
 	}
-	switch notice {
-	case NoticeNone, NoticeDelivered, NoticeSuppressed:
-	case NoticePending:
-		return fmt.Errorf("execjob: hosted exec job %s has an unacknowledged pending completion notice", id)
-	default:
-		return fmt.Errorf("execjob: hosted exec job %s has unknown notice state %q", id, notice)
-	}
-	// notify=true with NoticeNone is a settled user-stopped job (its stop
-	// notice is not persisted); notify=false with a recorded notice is not a
-	// state this store writes and is therefore ambiguous.
-	if !notify && notice != NoticeNone {
-		return fmt.Errorf("execjob: hosted exec job %s is inconsistent: notice state is set without notify", id)
-	}
-	if remoteCleanup != "" && remoteCleanup != RemoteCleanupAcked && remoteCleanup != RemoteCleanupNeverStarted {
-		return fmt.Errorf("execjob: hosted exec job %s has unknown remote cleanup state %q", id, remoteCleanup)
-	}
-	if lockProfile != "" {
-		if lockDomain == "" {
-			return fmt.Errorf("execjob: hosted exec job %s remote lock has no domain", id)
-		}
-		if remoteCleanup != RemoteCleanupAcked && remoteCleanup != RemoteCleanupNeverStarted {
-			return fmt.Errorf("execjob: hosted exec job %s remote lock cleanup is not proven", id)
-		}
-	}
-	return nil
 }

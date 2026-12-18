@@ -18,18 +18,12 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/execjob"
-	"github.com/kang-sw/devenv/internal/wsagent"
-	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsholder"
 	core "github.com/kang-sw/devenv/internal/wsholdergo"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
-var _ wsagent.HolderHost = (*Hub)(nil)
-var _ wsagent.HolderStopRequester = (*Hub)(nil)
-var _ wsagent.HolderCaptureNoter = (*Hub)(nil)
 var _ execjob.HostedHolders = (*Hub)(nil)
-var _ wsdashboard.HolderHost = (*Hub)(nil)
 
 type process struct {
 	out, stderr     *io.PipeReader

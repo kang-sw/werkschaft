@@ -24,6 +24,15 @@ import (
 
 const holderRecordBatchSize = 256
 
+// holderKeysetOp includes an empty-string reply-id on the initial page so a
+// malformed stored row is validated and rejected instead of skipped by > ”.
+func holderKeysetOp(cursor string) string {
+	if cursor == "" {
+		return ">="
+	}
+	return ">"
+}
+
 type holderPathStamp struct {
 	exists bool
 	stamp  wsstate.FileStamp
@@ -290,7 +299,7 @@ func (it *holderDurableIter) next(ctx context.Context) (holderRecord, bool, erro
 func (it *holderDurableIter) loadBatch(ctx context.Context) error {
 	it.batch = it.batch[:0]
 	it.idx = 0
-	rows, err := it.db.QueryContext(driverCtx(ctx), `SELECT reply_id, backend, record_json FROM durable_agent_records WHERE reply_id > ? ORDER BY reply_id LIMIT ?`, it.after, holderRecordBatchSize)
+	rows, err := it.db.QueryContext(driverCtx(ctx), fmt.Sprintf(`SELECT reply_id, backend, record_json FROM durable_agent_records WHERE reply_id %s ? ORDER BY reply_id LIMIT ?`, holderKeysetOp(it.after)), it.after, holderRecordBatchSize)
 	if err != nil {
 		return fmt.Errorf("holder durable records are unreadable: %w", err)
 	}
@@ -373,7 +382,7 @@ func (it *holderCommonIter) loadBatch(ctx context.Context) error {
 		nextDelta int64
 	}
 	var bases []commonBase
-	rows, err := it.db.QueryContext(driverCtx(ctx), `SELECT reply_id, snapshot_json, next_delta FROM agent_records WHERE reply_id > ? ORDER BY reply_id LIMIT ?`, prevAfter, holderRecordBatchSize)
+	rows, err := it.db.QueryContext(driverCtx(ctx), fmt.Sprintf(`SELECT reply_id, snapshot_json, next_delta FROM agent_records WHERE reply_id %s ? ORDER BY reply_id LIMIT ?`, holderKeysetOp(prevAfter)), prevAfter, holderRecordBatchSize)
 	if err != nil {
 		return fmt.Errorf("holder agent records are unreadable: %w", err)
 	}
@@ -412,7 +421,7 @@ func (it *holderCommonIter) loadBatch(ctx context.Context) error {
 	lastID := bases[len(bases)-1].id
 
 	deltas := make(map[string][][]byte)
-	drows, err := it.db.QueryContext(driverCtx(ctx), `SELECT reply_id, seq, patch_json FROM agent_record_deltas WHERE reply_id > ? AND reply_id <= ? ORDER BY reply_id, seq`, prevAfter, lastID)
+	drows, err := it.db.QueryContext(driverCtx(ctx), fmt.Sprintf(`SELECT reply_id, seq, patch_json FROM agent_record_deltas WHERE reply_id %s ? AND reply_id <= ? ORDER BY reply_id, seq`, holderKeysetOp(prevAfter)), prevAfter, lastID)
 	if err != nil {
 		return fmt.Errorf("holder agent record deltas are unreadable: %w", err)
 	}
@@ -452,7 +461,7 @@ func (it *holderCommonIter) loadBatch(ctx context.Context) error {
 	}
 
 	cursors := make(map[string]map[string]uint64)
-	crows, err := it.db.QueryContext(driverCtx(ctx), `SELECT reply_id, holder_id, holder_seq FROM agent_holder_cursors WHERE reply_id > ? AND reply_id <= ? ORDER BY reply_id, holder_id`, prevAfter, lastID)
+	crows, err := it.db.QueryContext(driverCtx(ctx), fmt.Sprintf(`SELECT reply_id, holder_id, holder_seq FROM agent_holder_cursors WHERE reply_id %s ? AND reply_id <= ? ORDER BY reply_id, holder_id`, holderKeysetOp(prevAfter)), prevAfter, lastID)
 	if err != nil {
 		return fmt.Errorf("holder agent record cursors are unreadable: %w", err)
 	}
