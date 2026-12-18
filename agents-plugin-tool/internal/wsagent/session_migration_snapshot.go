@@ -22,9 +22,22 @@ const migrationSnapshotVersion = 1
 // migrationSnapshotMaxBytes is the hard serialized-size ceiling for one
 // frozen migration snapshot. It uses the documented rotation audit read
 // ceiling (compactionAuditReadBudget), the byte budget that already bounds the
-// captured evidence; marshal refuses larger payloads and decode refuses to
-// parse them before allocating the decoded snapshot.
+// captured evidence. Freeze enforces this as a single aggregate serialized
+// budget (including JSON expansion and the duplicated tool evidence) before
+// the first fold, so a supported near-cap audit cannot make the frozen
+// snapshot unpersistable; marshal still refuses larger payloads and decode
+// refuses to parse them before allocating the decoded snapshot.
 const migrationSnapshotMaxBytes = compactionAuditReadBudget
+
+// migrationSnapshotBudgetReason is the partial-evidence token recorded when
+// freeze trims oldest evidence to fit the aggregate serialized budget.
+const migrationSnapshotBudgetReason = "migration-snapshot-budget"
+
+// migrationSnapshotSliceOverhead is conservative JSON framing slack per
+// variable snapshot collection (field name, brackets, separators). The exact
+// overhead is smaller; keeping it explicit lets budget selection stay linear
+// without re-marshaling the whole snapshot after every removed record.
+const migrationSnapshotSliceOverhead = 64
 
 // migrationAuditSnapshot is the bounded audit capture needed by the read-only
 // migration fold. It mirrors compactionAuditCapture without retaining live
@@ -439,33 +452,13 @@ func migrationToolEvidence(window wsauditstore.CompactionWindow, base wscompact.
 
 // migrationPriorSummary derives the prior cut summary from the frozen audit
 // window (the same raw-window cut the rotation carryover reader uses) without
-// issuing another audit read.
+// issuing another audit read. It shares the carryover decoder with
+// loadPriorCompactionSummary so both readers apply identical policy.
 func migrationPriorSummary(r *Runner, window wsauditstore.CompactionWindow, replyID string) *wscompact.LeadSummary {
 	if r == nil || strings.TrimSpace(replyID) == "" || window.Compaction == nil || window.Archived {
 		return nil
 	}
-	ev := *window.Compaction
-	if window.HistoryUnknown {
-		meta := make(map[string]any, len(ev.Meta)+1)
-		for key, value := range ev.Meta {
-			meta[key] = value
-		}
-		meta[wsauditstore.MetaHistoryUnknown] = true
-		ev.Meta = meta
-	}
-	if raw, ok := ev.Meta[wsaudit.MetaCompactionSummary]; ok {
-		if summary, ok := wscompact.DecodeCompactionSummaryMeta(raw); ok {
-			return wscompact.DropCarryoverUnavailableNote(summary)
-		}
-	}
-	if ev.StoredTrunc != nil && ev.StoredTrunc.Out != nil {
-		if log := r.opts.Log; log != nil {
-			fmt.Fprintf(log, "agent %s: warning: compaction carryover unavailable: checkpoint audit event %s was stored as head and tail (%d of %d bytes) under the audit body cap; its carried summary is not parsed\n",
-				replyID, ev.ID, ev.StoredTrunc.Out.HeadBytes+ev.StoredTrunc.Out.TailBytes, ev.StoredTrunc.Out.OriginalBytes)
-		}
-		return wscompact.CarryoverUnavailableSummary()
-	}
-	return wscompact.DropCarryoverUnavailableNote(wscompact.ParseCheckpointSummary(ev.Out))
+	return r.decodePriorCompactionSummary(*window.Compaction, replyID, window.HistoryUnknown)
 }
 
 // freezeMigration captures the bounded read-only migration snapshot on the
@@ -616,7 +609,211 @@ func (c *conv) freezeMigration(ctx context.Context, prior *migrationTurnSnap) (*
 	if err := ctx.Err(); err != nil {
 		return nil, migrationTurnSnap{}, err
 	}
+	if err := frozen.fitSerializedBudget(migrationSnapshotMaxBytes); err != nil {
+		return nil, migrationTurnSnap{}, err
+	}
 	return frozen, snap, nil
+}
+
+// migrationJSONSizes measures each element's encoded JSON length once, so
+// budget selection stays linear in the serialized payload instead of
+// re-marshaling the full snapshot after every trim.
+func migrationJSONSizes[T any](items []T) ([]int, error) {
+	if len(items) == 0 {
+		return nil, nil
+	}
+	sizes := make([]int, len(items))
+	for i := range items {
+		raw, err := json.Marshal(items[i])
+		if err != nil {
+			return nil, err
+		}
+		sizes[i] = len(raw)
+	}
+	return sizes, nil
+}
+
+func migrationKeptSlice[T any](items []T, keep []bool) []T {
+	kept := make([]T, 0, len(items))
+	for i, ok := range keep {
+		if ok {
+			kept = append(kept, items[i])
+		}
+	}
+	if len(kept) == 0 {
+		return nil
+	}
+	return kept
+}
+
+// fitSerializedBudget enforces the single aggregate serialized budget on the
+// in-memory frozen snapshot before the first fold, so the folded inputs and a
+// rehydrated snapshot stay identical. It preserves the prior cut, the newest
+// evidence in each collection, and the ring's newest successful cut marker,
+// shedding oldest evidence and marking evidence partial when anything is
+// trimmed. Selection is linear in the serialized bytes and never reads the
+// source or store again.
+func (s *migrationSnapshot) fitSerializedBudget(maxBytes int) error {
+	if s == nil {
+		return errors.New("migration snapshot is nil")
+	}
+	if maxBytes <= 0 {
+		return errors.New("migration snapshot budget is unset")
+	}
+	// Normalize empty collections so the measured baseline and the decoded
+	// round-trip encode them identically (nil rather than [] or null drift).
+	if len(s.Ring) == 0 {
+		s.Ring = nil
+	}
+	if len(s.Audit.Events) == 0 {
+		s.Audit.Events = nil
+	}
+	if len(s.Tools.Records) == 0 {
+		s.Tools.Records = nil
+	}
+
+	base := *s
+	base.Ring = nil
+	base.Audit.Events = nil
+	base.Tools.Records = nil
+	baseRaw, err := json.Marshal(&base)
+	if err != nil {
+		return fmt.Errorf("migration snapshot: measure fixed payload: %w", err)
+	}
+	remaining := maxBytes - len(baseRaw)
+	if remaining < 0 {
+		return fmt.Errorf("migration snapshot fixed payload exceeds %d-byte cap (%d bytes)", maxBytes, len(baseRaw))
+	}
+
+	ringSizes, err := migrationJSONSizes(s.Ring)
+	if err != nil {
+		return fmt.Errorf("migration snapshot: measure ring: %w", err)
+	}
+	toolSizes, err := migrationJSONSizes(s.Tools.Records)
+	if err != nil {
+		return fmt.Errorf("migration snapshot: measure tools: %w", err)
+	}
+	eventSizes, err := migrationJSONSizes(s.Audit.Events)
+	if err != nil {
+		return fmt.Errorf("migration snapshot: measure audit events: %w", err)
+	}
+
+	ringKeep := make([]bool, len(s.Ring))
+	toolKeep := make([]bool, len(s.Tools.Records))
+	eventKeep := make([]bool, len(s.Audit.Events))
+	ringCount, toolCount, eventCount := 0, 0, 0
+	ringCost := 0
+
+	// Each element is charged its encoded length plus one byte for its comma;
+	// the first element in a collection also pays the conservative framing
+	// slack. The resulting bound never underestimates encoding/json output.
+	add := func(keep []bool, idx, size int, count *int, cost *int) bool {
+		if idx < 0 || idx >= len(keep) || keep[idx] {
+			return false
+		}
+		delta := 1 + size
+		if *count == 0 {
+			delta += migrationSnapshotSliceOverhead
+		}
+		if delta > remaining {
+			return false
+		}
+		keep[idx] = true
+		*count++
+		if cost != nil {
+			*cost += delta
+		}
+		remaining -= delta
+		return true
+	}
+
+	// Reserve the newest evidence from each collection (and the ring's prior
+	// cut marker) first so a large lower-priority collection cannot starve a
+	// newer one completely.
+	ringCut := -1
+	for i := len(s.Ring) - 1; i >= 0; i-- {
+		if s.Ring[i].Kind == wslive.RingCompact && !s.Ring[i].CompactFailed {
+			ringCut = i
+			break
+		}
+	}
+	if ringCut >= 0 {
+		add(ringKeep, ringCut, ringSizes[ringCut], &ringCount, &ringCost)
+	}
+	if n := len(s.Ring); n > 0 {
+		add(ringKeep, n-1, ringSizes[n-1], &ringCount, &ringCost)
+	}
+	if n := len(s.Tools.Records); n > 0 {
+		add(toolKeep, n-1, toolSizes[n-1], &toolCount, nil)
+	}
+	if n := len(s.Audit.Events); n > 0 {
+		add(eventKeep, n-1, eventSizes[n-1], &eventCount, nil)
+	}
+
+	// Keep the full ring when it fits; otherwise keep the newest contiguous
+	// suffix after the preserved prior cut marker and drop older records.
+	if n := len(s.Ring); n > 0 && ringKeep[n-1] {
+		fullCost := migrationSnapshotSliceOverhead + n
+		for _, size := range ringSizes {
+			fullCost += size
+		}
+		if fullCost-ringCost <= remaining {
+			for i := range ringKeep {
+				ringKeep[i] = true
+			}
+			remaining -= fullCost - ringCost
+			ringCount = n
+			ringCost = fullCost
+		} else {
+			stop := 0
+			if ringCut >= 0 {
+				stop = ringCut + 1
+			}
+			for i := n - 2; i >= stop; i-- {
+				if !add(ringKeep, i, ringSizes[i], &ringCount, &ringCost) {
+					break
+				}
+			}
+		}
+	}
+
+	// Keep the newest contiguous suffix of tool records and audit events that
+	// fits the shared remaining budget.
+	if n := len(s.Tools.Records); n > 0 && toolKeep[n-1] {
+		for i := n - 2; i >= 0; i-- {
+			if !add(toolKeep, i, toolSizes[i], &toolCount, nil) {
+				break
+			}
+		}
+	}
+	if n := len(s.Audit.Events); n > 0 && eventKeep[n-1] {
+		for i := n - 2; i >= 0; i-- {
+			if !add(eventKeep, i, eventSizes[i], &eventCount, nil) {
+				break
+			}
+		}
+	}
+
+	ringTrimmed := ringCount != len(s.Ring)
+	toolTrimmed := toolCount != len(s.Tools.Records)
+	eventTrimmed := eventCount != len(s.Audit.Events)
+	if ringTrimmed {
+		s.Ring = migrationKeptSlice(s.Ring, ringKeep)
+	}
+	if toolTrimmed {
+		s.Tools.Records = migrationKeptSlice(s.Tools.Records, toolKeep)
+	}
+	if eventTrimmed {
+		s.Audit.Events = migrationKeptSlice(s.Audit.Events, eventKeep)
+	}
+	if ringTrimmed || toolTrimmed || eventTrimmed {
+		s.Audit.Truncated = true
+		s.Audit.Status = wscompact.EvidencePartial
+		s.Audit.Reason = migrationSnapshotBudgetReason
+		s.Tools.Status = wscompact.EvidencePartial
+		s.Tools.Reason = migrationSnapshotBudgetReason
+	}
+	return nil
 }
 
 func (s *migrationSnapshot) marshal() ([]byte, error) {
