@@ -54,6 +54,11 @@ type Service struct {
 	shutdownResult  ShutdownResult
 	shutdownRunning bool
 	shutdownErr     error
+	tenants         map[string]*tenantEntry
+	tenantBoots     map[string]*tenantBoot
+	tenantBuckets   map[tenantBucketKey]*tenantBucket
+	tenantUse       uint64
+	tenantPins      int
 }
 
 func NewService(o Options) (*Service, error) {
@@ -92,7 +97,7 @@ func newService(o Options, parent *sync.Mutex) (*Service, error) {
 	if parent == nil {
 		parent = &sync.Mutex{}
 	}
-	s := &Service{mu: parent, terminalVictims: childHeap{terminal: true}, opts: o, endpoint: o.Endpoint, state: "accepting", running: logicalTenant, children: make(map[string]*child), connections: make(map[*serverConn]bool), done: make(chan struct{})}
+	s := &Service{mu: parent, terminalVictims: childHeap{terminal: true}, opts: o, endpoint: o.Endpoint, state: "accepting", running: logicalTenant, children: make(map[string]*child), connections: make(map[*serverConn]bool), tenants: make(map[string]*tenantEntry), tenantBoots: make(map[string]*tenantBoot), tenantBuckets: make(map[tenantBucketKey]*tenantBucket), done: make(chan struct{})}
 	s.bindShardStarter()
 	return s, nil
 }
@@ -286,7 +291,7 @@ func (s *Service) onTimer(gen uint64) {
 	s.scheduleLocked()
 }
 func (s *Service) maybeCloseLocked() {
-	if s.state != "draining" || s.active != 0 || s.pending != 0 || s.closing {
+	if s.state != "draining" || s.active != 0 || s.pending != 0 || s.closing || s.tenantPins != 0 {
 		return
 	}
 	if s.retired {
