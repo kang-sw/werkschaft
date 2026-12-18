@@ -125,6 +125,14 @@ Out of scope for this phase: any change to `tickets.close` or playbook text.
 
 Verification boundary: targeted Go tests in `internal/mcp` and `internal/wsdostate` via single filter/file runs; `go generate ./internal/mcp` staleness check.
 
+### Result (a9e3cfdfb4) - 2026-12-18
+
+Added the authenticated review.receipt tool and clone-local receipt and override tables. The ledger is unchanged. The tool uses on-demand discovery because the full Tier 1 signature exceeded the lead and worker catalog budgets. Static file permissions alone cannot prove read-only authority.
+
+T0 evidence comes from wsdostate/store.go:327-366 and wsdostate/review_evidence_test.go:279. An old schema-1 reader accepts the version, and the simulated legacy write preserves both new tables through the next reopen. Pre-receipt servers refuse unknown tools before dispatch. Prompt fallback and its test are grouped with Phase 3 to keep prompt edits together.
+
+Go 1.23.12 passed 55 focused tests across mcp, wsdostate, wsagent, cmd/ws-mcp and wstestutil, including direct and Code Mode dispatch, store round trips, runtime inventory, schema parity and both static guards. No skips or warnings. Regeneration left no diff. Package asset checks passed. Full independent correctness, fit, test and performance review of f91df64aa5..a9e3cfdfb4 found no material issues. The active daemon did not advertise receipts.
+
 ### Phase 2: Minimal `tickets.close` gate, classifier reuse, and lead override audit
 
 Wire the minimal deterministic gate and the single escape hatch:
