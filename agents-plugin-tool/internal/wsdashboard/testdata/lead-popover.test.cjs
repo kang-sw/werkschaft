@@ -1077,7 +1077,7 @@ test('dashboard template, scroll watcher, reset, and CSS wire mmwbox cleanly', (
   const tmpl = readAssetSource('wsdashboard', 'dashboard.tmpl');
   assert.match(tmpl, /\{\{if \.Hosted\}\}<div class="mmwbox" id="mmwbox" hidden><\/div><div class="qcbox" id="qcbox" hidden><\/div>/);
   const scrollSrc = readAssetSource('wsdashboard', 'dashboard-convo-scroll.js');
-  assert.match(scrollSrc, /new Set\(\[convo,\s*\$\("mmwbox"\),\s*\$\("qcbox"\),\s*\$\("apbox"\)\]\)/);
+  assert.match(scrollSrc, /new Set\(\[convo,\s*deps\.\$\("mmwbox"\),\s*deps\.\$\("qcbox"\),\s*deps\.\$\("apbox"\)\]\)/);
   const css = readAssetSource('wsdashboard', 'dashboard-rail-leads.css');
   assert.ok(Buffer.byteLength(css, 'utf8') < 40960, 'dashboard-rail-leads.css must stay under 40960 bytes');
   assert.match(css, /\.mmwrow\b[^}]*--wb-warn/);

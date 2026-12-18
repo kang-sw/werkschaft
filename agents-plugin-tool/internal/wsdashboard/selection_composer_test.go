@@ -108,6 +108,7 @@ func selectionProductionRuntime(t *testing.T) string {
 	// Follow pages.go's fragment order, including the real initialization
 	// bindings that the former function-only harnesses accidentally omitted.
 	source := selectionActualSource(t, base, []string{"doc =", "mode =", "rid =", "shell =", "store =", "openState =", "PEER_KEY =", "SHUT_KEY =", "paneScroll =", "deferred =", "PANE =", "convo =", "ConvoScroll =", "grid ="}, []string{"q", "$", "load", "save", "region", "boardBoxes", "boardQ", "inBoard", "boardRead", "visible", "isPanel", "isFold", "foldOpen", "setFoldOpen", "wbPanelApi", "shutList", "shutHas", "isPeer", "openKey", "restoreOpenOne", "restoreOpen", "postDoc", "pickKey", "triggerTopic", "readAnswers", "paneShown", "tabShown", "setCheckNo", "writeAnswers"}, false)
+	source += selectionActualSource(t, read("dashboard-conversation.js"), nil, []string{"entriesBox", "entryKeys"}, false)
 	// Keep the actual guarded browser storage initialization too.
 	storageInit := regexp.MustCompile(`(?m)^  try \{ store = window\.localStorage;[^\n]*\n`).FindString(base)
 	if storageInit == "" {
@@ -121,6 +122,7 @@ func selectionProductionRuntime(t *testing.T) string {
 	// wrappers load as shipped (with no #convo in the fixture it returns its
 	// inert API, exactly as on a page without a conversation).
 	source += selectionActualSource(t, read("dashboard-convo-scroll.js"), nil, []string{"createConvoScroll", "convoVisible", "atBottom", "pinConvo", "followConvo"}, false)
+	source += selectionActualSource(t, read("dashboard-stream.js"), []string{"routerStack ="}, nil, false)
 	source += selectionActualSource(t, read("dashboard-board.js")+read("dashboard-board-staging.js"), []string{"boardSeen =", "boardOwn =", "boardChanges ="}, []string{"boardFlushViewed"}, false)
 	source += read("dashboard-bundles.js")
 	source += selectionActualSource(t, read("dashboard-animation.js"), nil, []string{"animationSpinBlocks"}, false)
