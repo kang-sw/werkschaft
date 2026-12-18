@@ -183,10 +183,27 @@ const cases = {
         : frame.locator('#convo').getByText('Conversation paragraph').last();
       await target.click();
       assert.equal(await frame.evaluate(() => document.activeElement.tagName), 'BODY', 'clicking text leaves focus on the page body');
+      const baseline = await frame.evaluate(() => document.querySelectorAll('#convo .x-stream').length);
       await resumeStream();
-      await frame.waitForFunction(() => document.getElementById('convo').getAttribute('data-scroll') === 'follow');
-      await frames(frame, 6);
-      assert((await geometry(frame)).gap <= 1, key + ': following the stream');
+      // The stream appends on a 50ms timer independently of rAF/ResizeObserver:
+      // an append can land after rAF resolves and before a Node geometry snapshot,
+      // ahead of the next frame's ResizeObserver pin. Require new stream progress
+      // and return the FOLLOW bottom-gap geometry atomically from the predicate
+      // that observes it, so the assertion cannot sample that transient.
+      const wait = await frame.waitForFunction(({ baseline, progress }) => {
+        const c = document.getElementById('convo');
+        const streams = document.querySelectorAll('#convo .x-stream').length;
+        if (streams - baseline < progress) return false;
+        if (c.getAttribute('data-scroll') !== 'follow') return false;
+        const top = c.scrollTop, height = c.scrollHeight, client = c.clientHeight;
+        const gap = height - client - top;
+        if (gap > 1) return false;
+        return { top, height, client, gap, streams, progress: streams - baseline };
+      }, { baseline, progress: 2 });
+      const followed = await wait.jsonValue();
+      await wait.dispose();
+      assert(followed.gap <= 1, key + ': following the stream ' + JSON.stringify(followed));
+      assert(followed.progress >= 2, key + ': stream advanced while following ' + JSON.stringify(followed));
       await page.keyboard.press(key);
       await frame.waitForFunction(() => document.getElementById('convo').getAttribute('data-scroll') === 'reading');
       const streamed = await frame.locator('#convo .x-stream').count();
