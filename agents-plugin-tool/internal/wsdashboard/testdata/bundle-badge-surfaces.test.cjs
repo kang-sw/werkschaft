@@ -14,6 +14,7 @@ const WsBundleBadge = require('../../../frontend/src/bundle-badge.ts');
 const animSrc = readAssetSource('wsdashboard', 'dashboard-animation.js');
 const hudSrc = readAssetSource('wsdashboard', 'dashboard-hud.js');
 const popSrc = readAssetSource('wsdashboard', 'dashboard-harness-popover.js');
+const switchSrc = readAssetSource('wsdashboard', 'dashboard-harness-switch.js');
 const leadsSrc = readAssetSource('wsdashboard', 'dashboard-leads.js');
 const compactSrc = readAssetSource('wsdashboard', 'dashboard-compact-composer.js');
 const composerAt = leadsSrc.indexOf('  var composerTrigger');
@@ -130,17 +131,17 @@ function composerContext() {
     console, Object, Array, Map, Set, Number, String, JSON, Date, Math, encodeURIComponent,
     doc, document: doc, root, rid: 'sess1', wsT,
     $: id => doc.$(id),
-    leadActions: new Set(), supChoices: { harnesses: [{ harness: 'claude' }, { harness: 'codex' }] },
+    leadActions: new Set(), supChoices: { harnesses: [{ harness: 'claude', harness_switch: true }, { harness: 'codex', harness_switch: true }] },
     lead: { st: { id: 'sess1', lead: true, can_control: true, backend: 'claude', model: 'opus', effort: 'max', status: 'idle', tier_bundle: 'opus-max' }, gone: false },
     leadGone: st => st.status === 'closed', leadErr: (s, t) => t || 'HTTP ' + s, harnessSwitchErr: (s, t) => t || 'HTTP ' + s, toast: () => {},
     leadFetch: () => fetches.push(1), leadEpoch: 0, lmenuHide: () => {}, lmenuFloat: () => {},
     harnessSwitchCurrentSupported: () => true, harnessSwitchChoices: () => [{ harness: 'codex' }],
-    supHarness: () => null, leadModelEntries: () => [], leadEfforts: () => [], leadChoices: () => {},
+    supHarness: harness => ({ harness, harness_switch: true, available: true }), leadModelEntries: () => [], leadEfforts: () => [], leadChoices: () => {},
     railPost: (url, body, done) => posts.push({ url, body, done }),
     window: { WsBundleBadge, addEventListener() {} },
   };
   vm.createContext(ctx);
-  vm.runInContext(popSrc + '\nfunction leadDraw() { composerSync(lead.st); }\n' + composerSrc +
+  vm.runInContext(popSrc + '\n' + switchSrc + '\nfunction leadDraw() { composerSync(lead.st); }\n' + composerSrc +
     '\nvar composerTest = { adapter: composerAdapter, sync: composerSync };\n', ctx);
   return { ctx, emblem, head, posts, fetches };
 }
@@ -372,7 +373,7 @@ test('leadSwapped head callback updates composer emblem from rendered head carri
     region: () => null,
     sessionCurrent: () => () => true,
     onSessionReset: fn => resets.push(fn),
-    leadActions: new Set(), supChoices: { harnesses: [{ harness: 'claude' }, { harness: 'codex' }] },
+    leadActions: new Set(), supChoices: { harnesses: [{ harness: 'claude', harness_switch: true }, { harness: 'codex', harness_switch: true }] },
     lead: {
       st: { id: 'sess1', lead: true, can_control: true, backend: 'claude', model: 'opus', effort: 'max', status: 'idle', tier_bundle: 'opus-max', tier_bundle_tier: 'small' },
       gone: false, busy: false, again: false, key: '', cards: {}, answered: {}, approvalChanged: false,
@@ -381,7 +382,7 @@ test('leadSwapped head callback updates composer emblem from rendered head carri
     tkFetch: (url, _opts, done) => pendingFetches.push({ url, done }),
     lmenuHide: () => {}, lmenuFloat: () => {},
     harnessSwitchCurrentSupported: () => true, harnessSwitchChoices: () => [{ harness: 'codex' }],
-    supHarness: () => null, leadModelEntries: () => [], leadEfforts: () => [], leadChoices: () => {},
+    supHarness: harness => ({ harness, harness_switch: true, available: true }), leadModelEntries: () => [], leadEfforts: () => [], leadChoices: () => {},
     railPost: () => {},
     WsRail: { handedNotice: () => null },
     mk: (tag, cls, text) => makeEl(tag, cls, text),
@@ -389,7 +390,7 @@ test('leadSwapped head callback updates composer emblem from rendered head carri
     window: { WsBundleBadge, fetch: () => {}, addEventListener() {} },
   };
   vm.createContext(ctx);
-  vm.runInContext(popSrc + '\n' + leadsSrc + '\nvar swapTest = { leadSwapped: leadSwapped, leadDraw: leadDraw };\n', ctx);
+  vm.runInContext(popSrc + '\n' + switchSrc + '\n' + leadsSrc + '\nvar swapTest = { leadSwapped: leadSwapped, leadDraw: leadDraw };\n', ctx);
 
   const title = 'js.hb.bundle.title:opus-max,claude';
   mountHeadCarrier({
