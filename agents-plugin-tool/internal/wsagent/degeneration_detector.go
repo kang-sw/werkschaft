@@ -4,25 +4,27 @@ import "math"
 
 // Detector thresholds from the streaming output-degeneration contract.
 const (
-	degenerationWindowSize     = 8 * 1024
-	degenerationWindowMask     = degenerationWindowSize - 1
-	degenerationEntropyWindow  = 4 * 1024
-	degenerationEntropyStride  = 512
-	degenerationMaxShortPeriod = 64
-	degenerationMinRepeats     = 32
-	degenerationBrokenTagMin   = 2 * 1024
-	degenerationBrokenTagSpan  = 2 * 1024
-	degenerationBrokenTagCount = 8
-	degenerationNoProgressMax  = 96 * 1024
-	degenerationEntropyMinBits = 2.5
-	degenerationLeadSize       = 64
-	degenerationTagHistory     = 8
-	degenerationLZIndexBits    = 11
-	degenerationLZTableSize    = 1 << degenerationLZIndexBits
-	degenerationLZLongMatch    = 512
-	degenerationLZMediumMatch  = 256
-	degenerationCollapseRatioN = 3
-	degenerationCollapseRatioD = 5
+	degenerationWindowSize            = 8 * 1024
+	degenerationWindowMask            = degenerationWindowSize - 1
+	degenerationEntropyWindow         = 4 * 1024
+	degenerationEntropyStride         = 512
+	degenerationMaxShortPeriod        = 64
+	degenerationMinRepeats            = 32
+	degenerationBrokenTagMin          = 2 * 1024
+	degenerationBrokenTagSpan         = 2 * 1024
+	degenerationBrokenTagCount        = 8
+	degenerationNoProgressMax         = 96 * 1024
+	degenerationThinkingNoProgressMax = 1024 * 1024
+	degenerationShortRepeatMinMatch   = 256
+	degenerationEntropyMinBits        = 2.5
+	degenerationLeadSize              = 64
+	degenerationTagHistory            = 8
+	degenerationLZIndexBits           = 11
+	degenerationLZTableSize           = 1 << degenerationLZIndexBits
+	degenerationLZLongMatch           = 512
+	degenerationLZMediumMatch         = 256
+	degenerationCollapseRatioN        = 3
+	degenerationCollapseRatioD        = 5
 )
 
 const (
@@ -49,8 +51,10 @@ var degenerationBrokenToolTags = [...]string{
 type degenerationDetector struct {
 	ring [degenerationWindowSize]byte
 
-	total   int
-	tripped bool
+	// noProgressMax is segment policy, preserved by Reset. Zero keeps the text cap.
+	noProgressMax int
+	total         int
+	tripped       bool
 
 	// evictParser holds the ANSI parser state immediately before the retained
 	// ring window. Streaming each evicted byte into it keeps the window start
