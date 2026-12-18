@@ -564,7 +564,8 @@
     var seenKey = "t:" + key, h = topicSeen(incoming);
     if (boardSeen[seenKey] === h) return;
     var prevTopics = prev && prev.topics ? prev.topics : (boardRendered && boardRendered.topics ? boardRendered.topics : null);
-    var held = holdEcho(liveNode, prevTopics ? prevTopics[key] : null, incoming);
+    var prevTopic = prevTopics ? prevTopics[key] : null;
+    var held = holdEcho(liveNode, prevTopic, incoming);
     boardSeen[seenKey] = h;
     if (boardRendered && boardRendered.topics) {
       // After a keyed patch the shown input can be the canonical one itself.
@@ -585,7 +586,7 @@
     var hadOverviewHere = liveNode.classList.contains("overview-here");
     var focusSaved = capturePreviewFocus(liveNode);
     var answers = readAnswers(liveNode);
-    var answerChoiceResets = boardChoiceResets(prevTopics && prevTopics[key], incoming, answers);
+    var answerChoiceResets = boardChoiceResets(prevTopic, incoming, answers);
     var frameH = frameHeights(liveNode);
     var history = window.wbHistory ? window.wbHistory.capture(liveNode) : null;
     var scrollTop = liveNode.scrollTop;

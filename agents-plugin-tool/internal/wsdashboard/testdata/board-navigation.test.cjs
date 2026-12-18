@@ -95,31 +95,32 @@ function heldBoard() {
   return h;
 }
 
-test('beforeNavigate supersedes one Overview continuation while shell return keeps its lifecycle retry', () => {
-  const { context: c, events } = heldBoard();
-  let holding = true;
-  const callbacks = [];
-  c.window.WsOverview = { holding: () => holding, after: fn => callbacks.push(fn) };
-  c.boardBeforeNavigate(() => events.push('first'), { cancel: () => events.push('cancel:first') });
-  c.boardBeforeNavigate(() => events.push('second'));
-  assert.equal(callbacks.length, 1);
-  assert.deepEqual(events, ['cancel:first']);
-  holding = false;
-  callbacks.shift()();
-  assert.deepEqual(events, ['cancel:first', 'second']);
-  c.boardPending = { alpha: 'edit' };
-  holding = true;
-  c.boardReturnTimer = 1;
-  c.boardReturnFresh = true;
-  c.clearTimeout = () => {};
-  c.boardReturnApply();
-  assert.equal(c.boardAfterApply.length, 1);
-  c.boardPending = {};
-  holding = false;
-  callbacks.shift()();
-  assert.equal(c.boardAfterApply.length, 0);
-  assert.equal(c.boardReturnTimer, 0, 'Overview release completes the fresh shell return without another swap');
-});
+for (const order of ['overview-first', 'shell-first']) {
+  test('superseded Overview navigation keeps the shell-return callback (' + order + ')', () => {
+    const { context: c, events } = heldBoard();
+    let holding = true, flushes = 0, clears = 0;
+    const callbacks = [];
+    c.window.WsOverview = { holding: () => holding, after: fn => callbacks.push(fn) };
+    c.boardReturnTimer = 1;
+    c.boardReturnFresh = true;
+    c.clearTimeout = () => { clears++; };
+    c.boardFlushViewed = () => { flushes++; c.boardPending = {}; };
+    if (order === 'shell-first') c.boardReturnApply();
+    c.boardBeforeNavigate(() => events.push('first'), { cancel: () => events.push('cancel:first') });
+    c.boardBeforeNavigate(() => events.push('second'));
+    if (order === 'overview-first') c.boardReturnApply();
+    assert.equal(callbacks.length, 2, 'Overview and shell continuations coexist');
+    assert.deepEqual(events, ['cancel:first']);
+    holding = false;
+    callbacks.splice(0).forEach(fn => fn());
+    assert.equal(events.filter(event => event === 'second').length, 1, 'newest navigation fires once');
+    assert.equal(flushes, 1, 'shell return applies its pending snapshot once');
+    assert.equal(clears, 1, 'shell return completes once');
+    assert.equal(c.boardAfterApply.length, 0);
+    assert.equal(c.boardReturnTimer, 0, 'shell return releases after Overview navigation');
+    assert.equal(callbacks.length, 0, 'released callbacks are not retained for a second fire');
+  });
+}
 
 test('edit-held navigation opens the unrelated beta pen without queueing navigation', () => {
   const { context: c, events } = heldBoard();
