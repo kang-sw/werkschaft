@@ -79,10 +79,21 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 		metaStore   *wsmeta.Store
 		metaSnap    *wsmeta.Snapshot
 		sessionKeys *sessionKeyLifecycle
+		d           *Daemon
 	)
 	started := false
 	defer func() {
 		if !started {
+			if d != nil {
+				// Roll back resources opened before pre-publish failure. These
+				// closes are idempotent with cleanupBeforePublish and pricing must
+				// join before the metadata store closes.
+				if d.planUsage != nil {
+					d.planUsage.close(context.Background())
+				}
+				d.closeCompanionMessengerRing()
+				d.foreign.close()
+			}
 			if sessionKeys != nil {
 				sessionKeys.closeKeys()
 			}
@@ -233,7 +244,7 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 		}
 	}
 	stats := &streamStats{}
-	d := &Daemon{
+	d = &Daemon{
 		bootID:             newDaemonBootID(),
 		initialRefreshDone: make(chan struct{}),
 
@@ -398,6 +409,9 @@ func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore)
 	}
 	d.cache = newPageCache(d.broker, stats)
 	d.foreign = newForeignSchedule(opts.foreignInterval, opts.MailWake)
+	if hooks.afterStartupResources != nil {
+		hooks.afterStartupResources(d)
+	}
 	d.web = newWebRegistry(d.endpoint.Port, d.endpoint.Token, logw)
 	if d.refreshInterval <= 0 {
 		d.refreshInterval = sseRefreshInterval
