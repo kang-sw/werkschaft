@@ -267,8 +267,15 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 				retiredPiHolders[rec.HolderID] = true
 				r.rememberRetiredPiBinding(rec)
 			}
-			if rec.ClosedAt == "" && !rec.handedOff() && r.closeAtStart(rec) {
-				continue
+			if rec.ClosedAt == "" && !rec.handedOff() {
+				if r.historicalSettledAssociation(rec) {
+					recordsPhase.Count("historical_settled", 1)
+					r.loadClosed(rec)
+					continue
+				}
+				if r.closeAtStart(rec) {
+					continue
+				}
 			}
 			// Even if the record could not be written, never rejoin a Pi process.
 			r.loadClosed(rec)
@@ -280,6 +287,14 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 			// writes its row, watches its mail, or starts a process for it.
 			r.loadClosed(rec)
 			r.restoreRetainedReleaseOccupancy(rec, bindingScan)
+		} else if r.historicalSettledAssociation(rec) {
+			recordsPhase.Count("historical_settled", 1)
+			// A completed holder association left open by an older daemon
+			// (durable stopped registration with recorded exit, no host PID,
+			// and no pending work) is history. Keep the record, its durable
+			// exit row, credentials, session identity, and position untouched
+			// instead of reattaching or clearing them.
+			r.loadClosed(rec)
 		} else {
 			open = append(open, rec)
 			binding := bindingScan.resolveAgentBinding(rec)
@@ -618,6 +633,51 @@ func (r *Runner) expireBeforeServingProtected(open []Record, dead map[string]*ad
 		_, keep := startupOpen[rec.ReplyID]
 		return !keep
 	})
+}
+
+// historicalSettledAssociation reports whether rec is an open record whose
+// holder association already settled before this daemon started. It requires
+// durable evidence in the session's registration row, not merely HostPID 0:
+// a recorded stopped host with a durable exit, no host process, and a
+// record with no pending turn, input, or handoff fence.
+func (r *Runner) historicalSettledAssociation(rec Record) bool {
+	if rec.ClosedAt != "" || rec.handedOff() || rec.HandedOffAt != "" ||
+		rec.HolderID == "" || rec.HostPID != 0 ||
+		rec.TurnOpen || rec.DurableTurn != nil || len(rec.DurableSteers) != 0 ||
+		rec.PendingCompaction != nil || rec.QuotaContinuation != nil ||
+		rec.BoardSidecarRequest != "" || rec.UnansweredInputs != nil ||
+		rec.CloseAfterReport || rec.DeadBindingClosure != nil ||
+		len(rec.Mail) != 0 || len(rec.Queued) != 0 || len(rec.Reports) != 0 ||
+		len(rec.Steered) != 0 || len(rec.DurableInboxClaims) != 0 {
+		return false
+	}
+	reg, err := wsdashboard.ReadRegistrationFresh(r.opts.Dir, rec.ReplyID)
+	if err != nil {
+		return false
+	}
+	return historicalSettledRegistration(rec, reg)
+}
+
+func historicalSettledRegistration(rec Record, reg wsdashboard.Registration) bool {
+	if reg.ReplyID != rec.ReplyID || reg.Project != rec.Root || reg.Harness != rec.Backend ||
+		reg.HostPID != 0 || !reg.HostStopped || reg.HostStoppedAt == "" ||
+		reg.EndedAt != "" || (reg.HostExitReason == "" && reg.HostExitCode == nil && reg.HostExitSignal == nil) {
+		return false
+	}
+	if _, err := time.Parse(time.RFC3339, reg.HostStoppedAt); err != nil {
+		return false
+	}
+	if rec.Lead {
+		if !reg.Hosted || reg.Agent {
+			return false
+		}
+		if shared := rec.SharedHolderID(); reg.SharedHolderID != "" && reg.SharedHolderID != shared {
+			return false
+		}
+	} else if !reg.Agent || reg.Hosted || reg.SharedHolderID != "" {
+		return false
+	}
+	return true
 }
 
 // loadClosed lists closed (or handed-off) record rec at Start.
