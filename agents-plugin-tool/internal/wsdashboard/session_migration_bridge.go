@@ -44,6 +44,10 @@ type SessionMigrationView struct {
 	Root, Label, Status           string
 	Mode                          SessionMigrationMode
 	Fallback                      bool
+	// UpdatedAt is the unix-millisecond terminal transition time for a
+	// completed/failed/canceled view (zero for active or unknown). The
+	// dashboard bounds terminal notices and interim rows with it.
+	UpdatedAt int64
 }
 
 const (

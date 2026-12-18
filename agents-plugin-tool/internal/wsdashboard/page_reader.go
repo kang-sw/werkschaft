@@ -63,7 +63,6 @@ type pageReader struct {
 	cardBound       func(replyID string) bool
 	answerThrough   func(string) int64
 	migrationNotice func(string) *SessionMigrationNotice
-	migrationGen    func() uint64
 }
 
 func (r pageReader) clock() time.Time {
@@ -667,9 +666,6 @@ func (r pageReader) sessionStampContext(ctx context.Context, replyID string, in 
 	if r.tiers != nil {
 		fmt.Fprint(h, r.tiers.revision())
 	}
-	if r.migrationGen != nil {
-		fmt.Fprintf(h, "mig\x00%d\x01", r.migrationGen())
-	}
 	if metaHost, ok := r.agents.(AgentSessionMetaHost); ok {
 		meta, found := metaHost.SessionMeta(replyID)
 		if found && meta.CanSteer != nil && !*meta.CanSteer {
@@ -867,7 +863,7 @@ func (d *Daemon) pages() pageReader {
 	if d.config != nil {
 		opts = d.config.Options
 	}
-	return pageReader{archive: d.archive, planUsage: d.planUsage, miniSession: d.isMiniSession, tiers: &d.hudTiers, badges: &d.tierBadges, tierOptions: opts, dir: d.dir, index: d.index, source: d.source, version: d.endpoint.Version, entries: d.entryFiles, snapshots: d.snapshots, foreign: d.foreign, layout: d.layout, agents: d.agents, cardBound: d.cardBound, harnesses: d.harnesses, answerThrough: d.cachedAnswerThrough, migrationNotice: d.migrationNoticeForReply, migrationGen: func() uint64 { return d.migrationGen.Load() }}
+	return pageReader{archive: d.archive, planUsage: d.planUsage, miniSession: d.isMiniSession, tiers: &d.hudTiers, badges: &d.tierBadges, tierOptions: opts, dir: d.dir, index: d.index, source: d.source, version: d.endpoint.Version, entries: d.entryFiles, snapshots: d.snapshots, foreign: d.foreign, layout: d.layout, agents: d.agents, cardBound: d.cardBound, harnesses: d.harnesses, answerThrough: d.cachedAnswerThrough, migrationNotice: d.migrationNoticeForReply}
 }
 
 // pagesIn is pages reading in the viewer's language.

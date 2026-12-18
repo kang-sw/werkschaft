@@ -293,6 +293,7 @@ func migrationViewFromRow(row wsmeta.SessionMigrationJob) wsdashboard.SessionMig
 		JobID: row.JobID, SourceReplyID: row.SourceReplyID, ReplyID: row.TargetReplyID,
 		Root: row.TargetRoot, Label: row.Label, Status: row.Phase,
 		Mode: wsdashboard.SessionMigrationMode(row.Mode), Fallback: row.Fallback,
+		UpdatedAt: row.UpdatedAt,
 	}
 }
 
@@ -325,6 +326,7 @@ func (r *Runner) wakeMigrationViews() {
 func (r *Runner) markMigrationRowTerminalView(row wsmeta.SessionMigrationJob, phase string, fallback bool) {
 	v := migrationViewFromRow(row)
 	v.Status = phase
+	v.UpdatedAt = time.Now().UnixMilli()
 	if fallback {
 		v.Fallback = true
 	}
@@ -339,6 +341,9 @@ func (r *Runner) markMigrationRowTerminalView(row wsmeta.SessionMigrationJob, ph
 
 func (r *Runner) recordJobView(job *sessionMigrationJob, terminal bool) {
 	v := job.view()
+	if terminal && v.UpdatedAt == 0 {
+		v.UpdatedAt = time.Now().UnixMilli()
+	}
 	r.migrationJobsMu.Lock()
 	if r.migrationLoadedActive == nil {
 		r.migrationLoadedActive = map[string]wsdashboard.SessionMigrationView{}
