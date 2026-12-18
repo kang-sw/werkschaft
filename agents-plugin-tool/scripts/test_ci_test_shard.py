@@ -556,7 +556,8 @@ list*)
     example/internal/wsledger \\
     example/internal/wstrackerhost \\
     example/internal/wsdoc \\
-    example/internal/wsfuture
+    example/internal/wsfuture \\
+    example/internal/wsindex
   exit 0
   ;;
 *"-list ."*)
@@ -579,12 +580,76 @@ exit 2
         self.assertEqual(len(verify_lines), 2)
         self.assertTrue(verify_lines[0].startswith("OK: full:"))
         self.assertTrue(verify_lines[1].startswith("OK: lite:"))
+        for line in verify_lines:
+            self.assertIn("rest[1,1,1]", line)
+            self.assertIn("rest/3 and legacy rest/2 package partitions", line)
+            self.assertIn("wsagent/5", line)
 
         list_out = self.run_raw(["all", "-list", "."], go_script)
         self.assertEqual(list_out.returncode, 0, list_out.stdout + list_out.stderr)
         self.assertEqual(list_out.stdout.strip(), "Test1\nTest2\nTest3\nTest4\nTest5\nTest6")
         self.assertNotIn("log_dir=", list_out.stdout)
         self.assertNotIn("[ci-test-shard]", list_out.stdout)
+
+    def test_rest_pin_maps_preserve_legacy_selectors(self):
+        go_script = '''case "$*" in
+list*)
+  printf '%s\\n' \\
+    example/cmd/ws-mcp \\
+    example/internal/mcp \\
+    example/internal/wsagent \\
+    example/internal/wsdashboard \\
+    example/internal/wsledger \\
+    example/internal/wstrackerhost \\
+    example/internal/wsauditstore \\
+    example/internal/wsdoc \\
+    example/internal/wsfuture \\
+    example/internal/wsgit \\
+    example/internal/wsholdergo \\
+    example/internal/wsindex \\
+    example/internal/wsledger/child \\
+    example/internal/wslive \\
+    example/internal/wsremote \\
+    example/internal/wsreview \\
+    example/internal/wstracker \\
+    example/internal/wswhiteboard
+  exit 0
+  ;;
+test*)
+  printf 'arg:%s\\n' "$@"
+  exit 0
+  ;;
+esac
+exit 2
+'''
+
+        def selected(*args):
+            out = self.run_raw(list(args), go_script)
+            self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+            return sorted({line[len("arg:"):] for line in out.stdout.splitlines()
+                           if line.startswith("arg:example/")})
+
+        for bucket, want in {
+            0: ["example/internal/wsholdergo", "example/internal/wswhiteboard",
+                "example/internal/wsfuture"],
+            1: ["example/internal/wsdoc", "example/internal/wsgit",
+                "example/internal/wsremote", "example/internal/wsreview",
+                "example/internal/wsledger/child"],
+            2: ["example/internal/wsauditstore", "example/internal/wsindex",
+                "example/internal/wstracker", "example/internal/wslive"],
+        }.items():
+            self.assertEqual(selected("rest", str(bucket), "3"), sorted(want))
+
+        for bucket, want in {
+            0: ["example/internal/wsauditstore", "example/internal/wsindex",
+                "example/internal/wsgit", "example/internal/wslive",
+                "example/internal/wsdoc", "example/internal/wsledger/child"],
+            1: ["example/internal/wswhiteboard", "example/internal/wsremote",
+                "example/internal/wsreview", "example/internal/wsholdergo",
+                "example/internal/wsfuture", "example/internal/wstracker"],
+        }.items():
+            self.assertEqual(selected("rest", str(bucket), "2"), sorted(want))
+        self.assertEqual(selected("rest", "2", "4"), ["example/internal/wsledger/child"])
 
     def test_playwright_skip_ci_opt_in(self):
         body = (

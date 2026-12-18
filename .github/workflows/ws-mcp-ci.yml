@@ -71,6 +71,7 @@ on:
           - "wsagent-1"
           - "wsagent-2"
           - "wsagent-3"
+          - "wsagent-4"
           - "wsdashboard-0"
           - "wsdashboard-1"
           - "wsdashboard-2"
@@ -79,6 +80,7 @@ on:
           - "wsdashboard-5"
           - "rest-0"
           - "rest-1"
+          - "rest-2"
 
 permissions:
   contents: read
@@ -145,18 +147,20 @@ jobs:
             {"os":"windows-latest","shard":"mcp-5","args":"mcp 5 6"},
             {"os":"windows-latest","shard":"ws-mcp-0","args":"ws-mcp 0 2"},
             {"os":"windows-latest","shard":"ws-mcp-1","args":"ws-mcp 1 2"},
-            {"os":"windows-latest","shard":"wsagent-0","args":"wsagent 0 4"},
-            {"os":"windows-latest","shard":"wsagent-1","args":"wsagent 1 4"},
-            {"os":"windows-latest","shard":"wsagent-2","args":"wsagent 2 4"},
-            {"os":"windows-latest","shard":"wsagent-3","args":"wsagent 3 4"},
+            {"os":"windows-latest","shard":"wsagent-0","args":"wsagent 0 5"},
+            {"os":"windows-latest","shard":"wsagent-1","args":"wsagent 1 5"},
+            {"os":"windows-latest","shard":"wsagent-2","args":"wsagent 2 5"},
+            {"os":"windows-latest","shard":"wsagent-3","args":"wsagent 3 5"},
+            {"os":"windows-latest","shard":"wsagent-4","args":"wsagent 4 5"},
             {"os":"windows-latest","shard":"wsdashboard-0","args":"wsdashboard 0 6"},
             {"os":"windows-latest","shard":"wsdashboard-1","args":"wsdashboard 1 6"},
             {"os":"windows-latest","shard":"wsdashboard-2","args":"wsdashboard 2 6"},
             {"os":"windows-latest","shard":"wsdashboard-3","args":"wsdashboard 3 6"},
             {"os":"windows-latest","shard":"wsdashboard-4","args":"wsdashboard 4 6"},
             {"os":"windows-latest","shard":"wsdashboard-5","args":"wsdashboard 5 6"},
-            {"os":"windows-latest","shard":"rest-0","args":"rest 0 2"},
-            {"os":"windows-latest","shard":"rest-1","args":"rest 1 2"}
+            {"os":"windows-latest","shard":"rest-0","args":"rest 0 3"},
+            {"os":"windows-latest","shard":"rest-1","args":"rest 1 3"},
+            {"os":"windows-latest","shard":"rest-2","args":"rest 2 3"}
           ]'
           if [ "$EVENT" != workflow_dispatch ] || [ -z "$WIN_SHARD" ] || [ "$WIN_SHARD" = all ]; then
             selected=$(printf '%s' "$full_matrix" | jq -c '{include: .}')
@@ -273,10 +277,10 @@ jobs:
       #     in separate jobs. cmd/ws-mcp runs whole and internal/wsdashboard
       #     splits 3-way.
       #   - Windows splits internal/mcp and internal/wsdashboard 6-way,
-      #     internal/wsagent 4-way, and cmd/ws-mcp and `rest` 2-way, with
-      #     heavy-package pins splitting the slowest rest packages across both
-      #     shards. Deterministic mod assignment places every future package in
-      #     exactly one `rest-*` shard.
+      #     internal/wsagent 5-way, and cmd/ws-mcp 2-way and `rest` 3-way, with
+      #     measured heavy-package pins spreading the slowest rest packages
+      #     across all three shards. Deterministic mod assignment places every
+      #     future package in exactly one `rest-*` shard.
       # On each OS, the union of its shards covers exactly `all`. Add the
       # opt-in long job for full coverage (agents-plugin-tool/scripts/ci-test-shard.sh).
       matrix: ${{ fromJson(needs.test-matrix.outputs.value) }}
