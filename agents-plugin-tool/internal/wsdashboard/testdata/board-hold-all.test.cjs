@@ -14,6 +14,13 @@ const overviewSource = readAssetSource('wsdashboard', 'overview.js');
 const mountSource = readAssetSource('wsdashboard', 'dashboard-board-mount.js');
 const pillSource = readAssetSource('wswhiteboard', 'pill.js');
 
+function extractGalleryMount() {
+  const from = mountSource.indexOf('  var cardBoard =');
+  const to = mountSource.indexOf('\n  function resetBoardCards', from);
+  assert(from >= 0 && to > from, 'gallery mount registration present in dashboard-board-mount.js');
+  return mountSource.slice(from, to);
+}
+
 function extractHoldAllAction() {
   const from = mountSource.indexOf('holdAll: worktree ? null :');
   const to = mountSource.indexOf('\n        },', from);
@@ -447,4 +454,97 @@ test('holdAll modal confirmation intersects open asks mid-modal and toasts + rol
   assert.equal(h.toasts.length, 1);
   assert.equal(h.toasts[0].msg, 'Could not save holds. Your asks are still open.');
   assert.equal(h.toasts[0].opts.kind, 'warn');
+});
+
+test('gallery document scroll capture ignores unrelated targets and preserves valid callers', () => {
+  const h = makeHarness();
+  const col = h.board.parentNode;
+  const grid = col.parentNode;
+  const convo = new h.El('div', { id: 'convo' });
+  const convoDescendant = new h.El('div', { class: 'convo-child' });
+  convo.appendChild(convoDescendant);
+  grid.appendChild(convo);
+  const gallery = new h.El('div', { class: 'gallery' });
+  const reads = [];
+  const writes = [];
+  let mountOptions;
+  h.win.WsCards = {
+    mount(_board, options) { mountOptions = options; },
+    refreshLaunch() {},
+    gallery: () => gallery
+  };
+  h.win.wsLayoutScheduler = { cancelOwner() {} };
+  const ctx = vm.createContext({
+    window: h.win,
+    document: h.doc,
+    doc: h.doc,
+    root: h.html,
+    grid,
+    mode: 'live',
+    live: false,
+    worktree: false,
+    cardIdentity: 'cards',
+    region: () => h.board,
+    $: (id) => id === 'bcol' ? col : null,
+    wsReadPhase(fn) { reads.push(fn); return fn; },
+    wsWritePhase(fn) { writes.push(fn); return fn; },
+    load() { return null; },
+    save() {},
+    filesSheet: null,
+    toggleStageFill() {},
+    wsT() { return ''; },
+    wsTn() { return ''; },
+    boardBoxes() { return []; },
+    watchBoard() {},
+    requestAnimationFrame: h.win.requestAnimationFrame,
+    cancelAnimationFrame: h.win.cancelAnimationFrame,
+    ResizeObserver: undefined,
+    console
+  });
+  vm.runInContext(extractGalleryMount(), ctx);
+  assert.equal(typeof mountOptions.layout, 'function');
+  mountOptions.layout({ narrow: true, column: false });
+  reads.shift()();
+  writes.shift()();
+  const scroll = h.html.captureListeners.scroll[0];
+  const resize = h.html.listeners.resize.at(-1);
+  assert.equal(typeof scroll, 'function', 'registered document capture scroll handler');
+  assert.equal(typeof resize, 'function', 'registered resize caller');
+
+  function flush(label) {
+    assert.equal(reads.length, 1, label + ': one read scheduled');
+    reads.shift()();
+    assert.equal(writes.length, 1, label + ': one placement scheduled');
+    writes.shift()();
+    assert.equal(gallery.style.getPropertyValue('--gal-width'), '400px', label + ': placement applied');
+  }
+  function ignored(target, label) {
+    h.resetReads(); reads.length = 0; writes.length = 0;
+    scroll({ target });
+    assert.equal(reads.length, 0, label + ': no read scheduled');
+    assert.equal(writes.length, 0, label + ': no placement scheduled');
+    assert.equal(h.reads(), 0, label + ': no layout read');
+  }
+  function accepted(target, label) {
+    h.resetReads(); reads.length = 0; writes.length = 0;
+    scroll({ target });
+    flush(label);
+    assert.equal(h.reads(), 1, label + ': one board layout read');
+  }
+
+  ignored(convo, '#convo sibling');
+  ignored(convoDescendant, '#convo descendant');
+  for (const [target, label] of [
+    [h.doc, 'document'],
+    [h.win, 'window'],
+    [h.html, 'documentElement'],
+    [h.body, 'body'],
+    [col, 'board column'],
+    [grid, 'column ancestor']
+  ]) accepted(target, label);
+
+  h.resetReads(); reads.length = 0; writes.length = 0;
+  resize();
+  flush('programmatic resize');
+  assert.equal(h.reads(), 1, 'programmatic no-event call reads the board once');
 });
