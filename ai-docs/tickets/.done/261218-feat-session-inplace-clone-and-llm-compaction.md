@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 1dbe146940b10b51
 sage-review-completeness-reviewed: 1dbe146940b10b51
+completed: 2026-12-19
 ---
 
 # In-Place Session Clone and Default LLM Compaction Across Clone, Move, and Fork
@@ -262,3 +263,11 @@ The session rail's Clone/Move subsystem is synchronous and mechanically summariz
   - Run `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` if Go tests/fixtures changed.
   - Verify Clone, Move, and in-place fork each close the modal without changing the current URL/view on async admission or completion; open the stable preparing row on demand, refresh it, and compare completion behavior with the legacy synchronous-response navigation fixture.
   - Verify existing rail SSE/broker updates at admission, summarizing, publication, and abort, with refresh showing the same state and no dedicated status request or polling.
+
+### Result (db7761284a) - 2026-12-19
+
+- Clone defaults to the current worktree or plain folder when preview advertises `current_clone`. Explicit drop targets are preserved. Move requires a different root. Admission closes the modal and leaves the current view in place. Older synchronous responses still open the destination.
+- The existing rail stream carries progress and terminal notices. Opening a preparing destination keeps its URL through refresh and activation. A viewed Move source retains the destination link after retirement. The client bounds notice history and uses explicit `js.rail.mig.*` keys in all 11 locales. English and Korean keys and wording were checked.
+- Typecheck, 100 focused TypeScript tests, 11 isolated stream fixture tests and `npm run verify` passed (7,123 passes, six unrelated skips, zero warnings). The isolated stream fixture now sets the normal session mode when extracting the region handler. All 92 bundles built and checked with one existing remote-chat size advisory per build. Package asset parity, wsi18n, both Go static guards, the focused dashboard race filter and diff checks passed.
+- `TestRailSessionMigrateBrowser` ran against the rendered dashboard, real broker and a controlled job bridge. It covered same-root and cross-root Clone, Move, refresh, active handoff, terminal failure and cancellation, refusal and legacy navigation. Captures exposed a clipped status and an unknown adapter badge. The interim row now keeps the status visible and suppresses unavailable controls. One intermediate concurrent run timed out waiting for the completed rail row. The isolated rerun and three further repeats passed.
+- Full cumulative review covered `b8cc5d3d8c..652b7a9d35`. The repair range `652b7a9d35..db7761284a` makes an open Move source follow the new job after cancellation or failure and uses the shared Playwright wait budget. The focused browser run passed again on the repaired candidate. Four independent read-only reviewers recorded clean receipts for each round. Round 2 confirmed closure of both minor findings and found no regressions.
