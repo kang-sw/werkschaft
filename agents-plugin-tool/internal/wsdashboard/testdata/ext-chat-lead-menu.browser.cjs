@@ -45,8 +45,7 @@ const LOCALES = [
     hintPart: 'ext.chat.*',
     stoppedBadge: 'Stopped',
     unavailableBadge: 'Unavailable',
-    effectivePrefix: 'Active in session schema:',
-    restartMsg: 'Stop and restart required for schema update',
+    restartBadge: 'Restart needed',
     stopNow: 'Stop now'
   },
   {
@@ -57,8 +56,7 @@ const LOCALES = [
     hintPart: 'ext.chat.*',
     stoppedBadge: '중지됨',
     unavailableBadge: '사용 불가',
-    effectivePrefix: '세션 도구 목록 활성:',
-    restartMsg: '스키마 반영을 위해 중지 후 재시작 필요',
+    restartBadge: '재시작 필요',
     stopNow: '지금 중지'
   }
 ];
@@ -79,55 +77,49 @@ const LOCALES = [
       const errors = [];
       page.on('pageerror', e => { if (!/serviceWorker/.test(e.message)) errors.push(e.stack || e.message); });
 
-      // 1. Open lead menu on /s/leadsess and verify plugin list + localized strings.
+      // 1. Open lead menu on /s/leadsess and verify shared console plugin list + localized strings.
       await page.goto(base + '/s/leadsess');
       let pop = await openRowMenu(page, 'leadsess', '.pmstate');
-      const sec = pop.locator('[data-ext-chat-access-section="1"]');
-      await sec.waitFor({ state: 'visible', timeout: 10000 });
-      const mockBtn = sec.locator('[data-ext-chat-plugin="mock-chat"]');
-      const slackBtn = sec.locator('[data-ext-chat-plugin="slack"]');
+      const panel = pop.locator('[data-surface="rail"]');
+      await panel.waitFor({ state: 'visible', timeout: 10000 });
+      const chat = panel.locator('[data-control="extChat"]');
+      await chat.waitFor({ state: 'visible', timeout: 10000 });
+      const panelText = await panel.textContent();
+      assert(panelText.includes(loc.title), `${loc.lang}: missing localized title in ${panelText}`);
+      assert(!panelText.includes('js.lead.ext_chat') && !panelText.includes('js.controls.'), `${loc.lang}: raw i18n key leaked: ${panelText}`);
+      const chatHint = await chat.getAttribute('title');
+      assert(chatHint && chatHint.includes(loc.hintPart) && !chatHint.includes('js.lead.ext_chat'), `${loc.lang}: hint localized: ${chatHint}`);
+
+      await chat.click();
+      await page.waitForFunction(() => document.querySelector('[data-surface="rail"] [data-control="extChat"]')?.getAttribute('aria-expanded') === 'true');
+      const mockBtn = panel.locator('[data-plugin-id="mock-chat"]');
+      const slackBtn = panel.locator('[data-plugin-id="slack"]');
       await mockBtn.waitFor({ state: 'visible', timeout: 10000 });
       await slackBtn.waitFor({ state: 'visible', timeout: 10000 });
+      assert((await slackBtn.locator('.d-sc-hint').textContent()).includes(loc.stoppedBadge), `${loc.lang}: stopped badge rendered`);
 
-      const secText = await sec.textContent();
-      assert(secText.includes(loc.title), `${loc.lang}: missing localized title in ${secText}`);
-      assert(!secText.includes('js.lead.ext_chat'), `${loc.lang}: raw i18n key leaked: ${secText}`);
-      assert((await slackBtn.textContent()).includes(loc.stoppedBadge), `${loc.lang}: stopped badge rendered`);
-
-      // Verify tooltip text renders without raw i18n key.
-      await sec.locator('.lmenu-q').click();
-      const tip = sec.locator('.lmenu-tooltip:not([hidden])');
-      await tip.waitFor({ state: 'visible', timeout: 5000 });
-      const tipText = await tip.textContent();
-      assert(tipText.includes(loc.hintPart) && !tipText.includes('js.lead.ext_chat'), `${loc.lang}: tooltip localized: ${tipText}`);
-      await page.keyboard.press('Escape'); // closes tooltip only
-
-      const effLine = sec.locator('[data-ext-chat-effective="1"]');
-      const banner = sec.locator('[data-ext-chat-restart-banner="1"]');
-      const stopNow = sec.locator('[data-ext-chat-stop-now="1"]');
+      const band = panel.locator('.d-sc-restart:has([data-restart="extChat"])');
+      const stopNow = panel.locator('[data-stop="extChat"]');
       assert.equal(await mockBtn.getAttribute('aria-checked'), 'false', `${loc.lang}: mock-chat starts OFF`);
-      assert.equal(await effLine.isVisible(), false, `${loc.lang}: effective summary starts hidden`);
-      assert.equal(await banner.isVisible(), false, `${loc.lang}: restart banner starts hidden`);
+      assert.equal(await band.isVisible(), false, `${loc.lang}: restart band starts hidden`);
+      assert.equal(await stopNow.isVisible(), false, `${loc.lang}: Stop now starts hidden`);
 
-      // 2. Toggle Mock Chat ON on running lead -> settings persisted + effective + restart banner.
+      // 2. Toggle Mock Chat ON on running lead -> settings persisted + restart badge + Stop now.
       await mockBtn.click();
-      await banner.waitFor({ state: 'visible', timeout: 10000 });
-      await effLine.waitFor({ state: 'visible', timeout: 10000 });
+      await band.waitFor({ state: 'visible', timeout: 10000 });
       assert.equal(await mockBtn.getAttribute('aria-checked'), 'true', `${loc.lang}: mock-chat toggled ON`);
-
-      const effEnableTxt = await effLine.textContent();
-      const bannerTxt = await banner.textContent();
-      assert(effEnableTxt.includes(loc.effectivePrefix) && !effEnableTxt.includes('js.lead.ext_chat'), `${loc.lang}: effective line: ${effEnableTxt}`);
-      assert(bannerTxt.includes(loc.restartMsg) && !bannerTxt.includes('js.lead.ext_chat'), `${loc.lang}: restart banner: ${bannerTxt}`);
+      const badgeTxt = await panel.locator('[data-restart="extChat"]').textContent();
+      assert(badgeTxt.includes(loc.restartBadge) && !badgeTxt.includes('js.'), `${loc.lang}: restart badge localized: ${badgeTxt}`);
       assert.equal((await stopNow.textContent()).trim(), loc.stopNow, `${loc.lang}: Stop now localized`);
+      assert.equal(await stopNow.isVisible(), true, `${loc.lang}: Stop now visible on mismatch`);
 
       let calls = await getJSON(ctrlUrl + '/calls');
       assert.deepEqual(calls, [{ method: 'POST', path: '/agents/leadsess/settings', body: { ext_chat_access: ['mock-chat'] } }]);
 
-      // 3. Click Stop now -> /stop clears restart banner & effective mismatch.
+      // 3. Click Stop now -> /stop clears restart band and effective mismatch.
       await stopNow.click();
-      await banner.waitFor({ state: 'hidden', timeout: 10000 });
-      assert.equal(await effLine.isVisible(), false, `${loc.lang}: effective mismatch clears after stop`);
+      await band.waitFor({ state: 'hidden', timeout: 10000 });
+      assert.equal(await stopNow.isVisible(), false, `${loc.lang}: Stop now hides after stop`);
       calls = await getJSON(ctrlUrl + '/calls');
       assert.equal(calls.length, 2);
       assert.equal(calls[1].path, '/agents/leadsess/stop');
@@ -139,19 +131,18 @@ const LOCALES = [
       // 4. Simulate restarted running lead with effective=["mock-chat"], then revoke to empty.
       await postJSON(ctrlUrl + '/restart');
       pop = await openRowMenu(page, 'leadsess', '.pmstate');
-      const secAfterRestart = pop.locator('[data-ext-chat-access-section="1"]');
-      const mockBtnAfter = secAfterRestart.locator('[data-ext-chat-plugin="mock-chat"]');
+      const panelAfterRestart = pop.locator('[data-surface="rail"]');
+      await panelAfterRestart.waitFor({ state: 'visible', timeout: 10000 });
+      await panelAfterRestart.locator('[data-control="extChat"]').click();
+      const mockBtnAfter = panelAfterRestart.locator('[data-plugin-id="mock-chat"]');
       await mockBtnAfter.waitFor({ state: 'visible', timeout: 10000 });
       assert.equal(await mockBtnAfter.getAttribute('aria-checked'), 'true');
-      assert.equal(await secAfterRestart.locator('[data-ext-chat-restart-banner="1"]').isVisible(), false);
+      assert.equal(await panelAfterRestart.locator('.d-sc-restart:has([data-restart="extChat"])').isVisible(), false);
 
       await mockBtnAfter.click();
-      const revokeBanner = secAfterRestart.locator('[data-ext-chat-restart-banner="1"]');
-      const revokeEff = secAfterRestart.locator('[data-ext-chat-effective="1"]');
-      await revokeBanner.waitFor({ state: 'visible', timeout: 10000 });
-      await revokeEff.waitFor({ state: 'visible', timeout: 10000 });
-      const revokeEffTxt = await revokeEff.textContent();
-      assert(revokeEffTxt.includes('Mock Chat'), `${loc.lang}: effective summary names Mock Chat on revoke: ${revokeEffTxt}`);
+      const revokeBand = panelAfterRestart.locator('.d-sc-restart:has([data-restart="extChat"])');
+      await revokeBand.waitFor({ state: 'visible', timeout: 10000 });
+      assert.equal(await mockBtnAfter.getAttribute('aria-checked'), 'false', `${loc.lang}: mock-chat toggled OFF on revoke`);
       calls = await getJSON(ctrlUrl + '/calls');
       assert.deepEqual(calls, [{ method: 'POST', path: '/agents/leadsess/settings', body: { ext_chat_access: [] } }]);
 
@@ -161,29 +152,30 @@ const LOCALES = [
       // 5. Uninstalled/stale granted plugin remains visible so the owner can revoke it.
       await postJSON(ctrlUrl + '/seed-stale-grant');
       pop = await openRowMenu(page, 'leadsess', '.pmstate');
-      const staleBtn = pop.locator('[data-ext-chat-plugin="gone-plugin"]');
+      const panelStale = pop.locator('[data-surface="rail"]');
+      await panelStale.waitFor({ state: 'visible', timeout: 10000 });
+      await panelStale.locator('[data-control="extChat"]').click();
+      const staleBtn = panelStale.locator('[data-plugin-id="gone-plugin"]');
       await staleBtn.waitFor({ state: 'visible', timeout: 10000 });
       assert.equal(await staleBtn.getAttribute('aria-checked'), 'true');
-      assert((await staleBtn.textContent()).includes(loc.unavailableBadge), `${loc.lang}: unavailable badge rendered`);
+      assert((await staleBtn.locator('.d-sc-hint').textContent()).includes(loc.unavailableBadge), `${loc.lang}: unavailable badge rendered`);
       await staleBtn.click();
-      await staleBtn.waitFor({ state: 'hidden', timeout: 10000 }).catch(async () => {
-        // Detached from DOM once revoked when not installed.
-        await page.waitForFunction(() => !document.querySelector('[data-ext-chat-plugin="gone-plugin"]'), { timeout: 10000 });
-      });
+      await page.waitForFunction(() => !document.querySelector('[data-plugin-id="gone-plugin"]'), { timeout: 10000 });
       calls = await getJSON(ctrlUrl + '/calls');
       assert.deepEqual(calls, [{ method: 'POST', path: '/agents/leadsess/settings', body: { ext_chat_access: [] } }]);
 
       await page.keyboard.press('Escape');
       await pop.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {});
 
-      // 6. Child session hides the external chat access control completely.
+      // 6. Child session hides the shared console (and ext_chat_access) completely.
       const childRow = page.locator('.rail .rs[data-rid="childsess"]');
       if (!await childRow.isVisible()) {
         const kidTog = page.locator('.rail .rs[data-rid="leadsess"] .kidtog');
         if (await kidTog.count()) await kidTog.click();
       }
       pop = await openRowMenu(page, 'childsess', '.lmenu-readonly-note');
-      assert.equal(await pop.locator('[data-ext-chat-access-section="1"]').isVisible(), false, `${loc.lang}: child session hides ext_chat_access`);
+      await page.waitForFunction(() => !document.querySelector('.rpop:not([hidden]) [data-surface="rail"]'));
+      assert.equal(await pop.locator('[data-control="extChat"]').count(), 0, `${loc.lang}: child session hides ext_chat_access`);
 
       assert.deepEqual(errors, [], `${loc.lang}: zero page errors`);
       await context.close();

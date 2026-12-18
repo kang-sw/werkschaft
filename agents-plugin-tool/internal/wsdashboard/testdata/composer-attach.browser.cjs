@@ -92,7 +92,7 @@ async function checkFooter(card, board, compact, label) {
     return {
       inRow: !!attach.closest('.crow,.cacts'), hidden: foot.hidden || foot.hasAttribute('data-cfoot-empty'),
       border: getComputedStyle(attach).borderTopWidth, attach: rect('#cattach'), foot: rect('.cfoot'),
-      wb: rect('#wbonly'), ctx: rect('[data-region="ctx"]'), ring: rect('.cc-real-ring'),
+      wb: rect('#session-controls-trigger'), ctx: rect('[data-region="ctx"]'), ring: rect('.cc-real-ring'),
       card: el.getBoundingClientRect().toJSON(), row: rect('.crow'),
       images: rect('.cimgs'), chips: rect('.cchips')
     };

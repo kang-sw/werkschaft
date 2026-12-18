@@ -52,7 +52,7 @@ function deferred() {
     await route.fulfill({ json: { ok: true } });
   });
   await page.route("**/support/choices", route => route.fulfill({ json: {
-    harnesses: [{ harness: "codex", available: true, models: [{ id: "default" }], efforts: ["medium"] }],
+    harnesses: [{ harness: "codex", lead: true, available: true, models: [{ id: "default" }], efforts: ["medium"] }],
     tiers: [], last: { harness: "codex" },
   } }));
   try {
@@ -108,20 +108,25 @@ function deferred() {
     await view.waitForFunction(() => document.querySelector("#ctext").value === "");
     assert.equal(messages.length, 1, "bare command sends no turn");
 
-    // The rendered session menu uses its real lazy-import glue.
+    // The rendered session menu uses the shared controls console.
     if (!(await page.locator("html").evaluate(el => el.classList.contains("rail-open")))) {
       await page.locator("#railbtn").click();
+      await page.waitForFunction(() => document.documentElement.classList.contains("rail-open"));
     }
     await page.locator('.rs[data-rid="livesession"] .rl:visible').first().click({ button: "right" });
-    const toggle = page.locator(".lmenu-pop [data-computer-use-toggle]");
+    const railPanel = page.locator('.lmenu-pop [data-surface="rail"]');
+    const toggle = railPanel.locator('[data-control="computerUse"]');
     await toggle.waitFor({ state: "visible" });
+    await page.waitForFunction(() => {
+      const el = document.querySelector('.lmenu-pop [data-surface="rail"] [data-control="computerUse"]');
+      return !!el && !el.disabled;
+    });
     assert.equal(await toggle.isEnabled(), true, "read-only toggle stays settable");
-    const unavailable = page.locator(".lmenu-pop [data-computer-use-unavailable]");
-    assert.match(await unavailable.innerText(), /Unavailable under read-only/);
+    assert.match(await toggle.locator(".d-sc-hint").innerText(), /Unavailable under read-only/);
     assert.equal(await toggle.getAttribute("aria-checked"), "true");
     await toggle.click();
     await page.waitForFunction(() =>
-      document.querySelector(".lmenu-pop [data-computer-use-toggle]")?.getAttribute("aria-checked") === "false");
+      document.querySelector(".lmenu-pop [data-surface=\"rail\"] [data-control=\"computerUse\"]")?.getAttribute("aria-checked") === "false");
     assert.equal(settings.at(-1).computer_use_access, false);
     console.log("PASS: rendered read-only menu remains settable");
 
@@ -139,7 +144,8 @@ function deferred() {
     await view.waitForFunction(() => document.querySelector("#wstoasts")?.textContent.includes("top-level hosted lead"));
     assert.equal(settings.length, before);
     assert.equal(messages.length, 1);
-    assert.equal(await view.locator("[data-computer-use-toggle]:visible").count(), 0);
+    assert.equal(await view.locator("#session-controls-trigger").count(), 0);
+    assert.equal(await view.locator("[data-surface=\"rail\"] [data-control=\"computerUse\"]").count(), 0);
     console.log("PASS: rendered child hides and refuses command");
 
     // Use the actual Settings snapshot, config mutations, installer routes,

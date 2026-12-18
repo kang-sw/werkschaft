@@ -50,7 +50,7 @@ const offOf = (key) => {
     await frame.waitForSelector('#convo [data-entry]', { state: 'attached', timeout: 10000 });
     await sleep(800);
     if (wbOnly) {
-      assert.equal(await frame.evaluate(() => document.getElementById('wbonly')?.getAttribute('aria-pressed')), 'true', 'whiteboard-only is on');
+      assert.equal(await frame.evaluate(() => document.getElementById('session-controls-trigger')?.getAttribute('data-wbonly')), '1', 'whiteboard-only is on');
       const win = await frame.evaluate(() => { const b = document.querySelector('#convo .centries'); return { trimmed: Number(b.getAttribute('data-trimmed') || 0), n: b.querySelectorAll('[data-entry]').length }; });
       assert(win.trimmed > 0 && win.n < 50, 'framed page draws a windowed entry set: ' + JSON.stringify(win));
     }

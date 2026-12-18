@@ -52,23 +52,24 @@ async function getJSON(url) {
       await page.locator('.rail .rs[data-rid="leadsess"] .rl').click({ button: 'right' });
 
       const pop = page.locator('.rpop:not([hidden])').filter({ has: page.locator('.pmstate') });
-      const convSw = pop.locator('[data-conv-history-toggle="1"]');
-      const banner = pop.locator('[data-conv-restart-banner="1"]');
-      const stopNow = pop.locator('[data-conv-stop-now="1"]');
+      const railPanel = pop.locator('[data-surface="rail"]');
+      const convSw = railPanel.locator('[data-control="convHistory"]');
+      const banner = railPanel.locator('.d-sc-restart:has([data-restart="convHistory"])');
+      const stopNow = railPanel.locator('[data-stop="convHistory"]');
       await convSw.waitFor({ timeout: 10000 });
 
-      assert.equal(await pop.locator('[data-wb-only-switch]').count(), 0, `${theme}: whiteboard-only not duplicated in session popover`);
+      assert.equal(await railPanel.locator('[data-control="whiteboardOnly"]').count(), 1, `${theme}: shared panel exposes whiteboard-only once`);
       assert.equal(await convSw.getAttribute('aria-checked'), 'false', `${theme}: conv toggle starts OFF`);
       assert.equal(await banner.isVisible(), false, `${theme}: restart banner starts hidden`);
 
-      // Toggle ON -> plain /settings only (process remains running), restart banner appears.
+      // Toggle ON -> plain /settings only (process remains running), restart band appears.
       await convSw.click();
       await banner.waitFor({ state: 'visible', timeout: 10000 });
       assert.equal(await convSw.getAttribute('aria-checked'), 'true', `${theme}: conv toggle flipped ON`);
-      const bannerTxt = await banner.textContent();
-      assert(bannerTxt.includes('스키마 반영을 위해 중지 후 재시작 필요'), `${theme}: Korean restart hint rendered: ${bannerTxt}`);
+      const badgeTxt = await banner.locator('[data-restart="convHistory"]').textContent();
+      assert(badgeTxt.includes('재시작 필요'), `${theme}: Korean restart badge rendered: ${badgeTxt}`);
+      assert((await stopNow.textContent()).includes('지금 중지'), `${theme}: Stop now localized`);
       assert(await stopNow.isVisible(), `${theme}: Stop now button visible`);
-      await page.waitForTimeout(180);
       await page.screenshot({ path: out(`conv-popover-restart-${theme}.png`) });
 
       let calls = await getJSON(ctrlUrl + '/calls');
@@ -90,12 +91,15 @@ async function getJSON(url) {
       // 2. conv-reveal WS event (focus: false) while viewing /s/othersess:
       //    pulses leadsess in rail + mounts Jump badge without auto-navigating.
       await page.goto(base + '/s/othersess');
+      await page.waitForFunction(() => {
+        const ifr = document.querySelector('iframe.sframe.on');
+        return !!ifr && !!ifr.contentDocument && ifr.contentDocument.readyState === 'complete' && document.readyState === 'complete';
+      });
       if (await page.locator('#railbtn').isVisible() && !await page.locator('html').evaluate(el => el.classList.contains('rail-open'))) {
         await page.locator('#railbtn').click();
-        await page.waitForTimeout(260);
+        await page.waitForFunction(() => document.documentElement.classList.contains('rail-open'));
       }
       await page.locator('#rail .rs[data-rid="leadsess"]').waitFor({ timeout: 10000 });
-      await page.waitForTimeout(300);
 
       await postJSON(ctrlUrl + '/reveal', {
         replyId: 'leadsess',
@@ -163,7 +167,6 @@ async function getJSON(url) {
       //    even when the rail drawer is closed.
       await page.goto(base + '/s/othersess');
       await page.locator('#rail .rs[data-rid="leadsess"]').waitFor({ state: 'attached', timeout: 10000 });
-      await page.waitForTimeout(300);
       await Promise.all([
         page.waitForURL(u => u.pathname === '/s/leadsess' && u.hash === `#entry=${encodeURIComponent(liveEntry)}`, { timeout: 10000 }),
         postJSON(ctrlUrl + '/reveal', {

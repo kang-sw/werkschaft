@@ -260,23 +260,26 @@ const CHOICES_WITH_DC = {
     async function openRail() {
       if (await page2.locator('#railbtn').isVisible() && !await page2.locator('html').evaluate(el => el.classList.contains('rail-open'))) {
         await page2.locator('#railbtn').click();
-        await page2.waitForTimeout(200);
+        await page2.waitForFunction(() => document.documentElement.classList.contains('rail-open'));
       }
     }
     await openRail();
     await page2.locator('#rail .rnew').first().click();
     const newPop = page2.locator('.rpop:not([hidden])').filter({ has: page2.locator('.pmsec') });
     await newPop.waitFor();
-    const nsSwitch = newPop.locator('[data-dashboard-control-switch="1"]');
+    const nsSwitch = newPop.locator('[data-surface="new"] [data-control="dashboardControl"]');
     await nsSwitch.waitFor();
+    await page2.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] [data-control="dashboardControl"]')?.disabled === false);
     assert.equal(await nsSwitch.getAttribute('aria-checked'), 'false', 'new-session switch must default OFF');
 
-    // Switching to harness without dashboard_control hides the switch.
+    // Switching to harness without dashboard_control disables the shared control.
     await newPop.locator('.spseg [data-harness="codex"]').click();
-    assert.equal(await nsSwitch.isHidden(), true, 'switch must hide when harness lacks dashboard_control');
+    await page2.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] [data-control="dashboardControl"]')?.disabled === true);
+    assert.equal(await nsSwitch.isDisabled(), true, 'switch must disable when harness lacks dashboard_control');
 
-    // Back to claude: switch visible and OFF; toggle ON and submit.
+    // Back to claude: switch enabled and OFF; toggle ON and submit.
     await newPop.locator('.spseg [data-harness="claude"]').click();
+    await page2.waitForFunction(() => document.querySelector('.rpop.ns-modal [data-surface="new"] [data-control="dashboardControl"]')?.disabled === false);
     assert.equal(await nsSwitch.isVisible(), true);
     assert.equal(await nsSwitch.getAttribute('aria-checked'), 'false');
     await nsSwitch.click();
@@ -309,10 +312,12 @@ const CHOICES_WITH_DC = {
     await page2.locator('.rail .rs.cur .rl').click({ button: 'right' });
     const sessPop = page2.locator('.rpop:not([hidden])').filter({ has: page2.locator('.pmstate') });
     await sessPop.waitFor();
-    const dcToggle = sessPop.locator('[data-dashboard-control-toggle="1"]');
-    const dcPending = sessPop.locator('[data-dashboard-control-pending="1"]');
-    const dcStop = sessPop.locator('[data-dashboard-control-stop="1"]');
-    await dcToggle.waitFor();
+    const railPanel = sessPop.locator('[data-surface="rail"]');
+    const dcToggle = railPanel.locator('[data-control="dashboardControl"]');
+    const dcPending = railPanel.locator('.d-sc-restart:has([data-restart="dashboardControl"])');
+    const dcStop = railPanel.locator('[data-stop="dashboardControl"]');
+    await railPanel.waitFor();
+    await railPanel.locator('[data-control="dashboardControl"]:not([disabled])').waitFor();
     assert.equal(await dcToggle.getAttribute('aria-checked'), 'false');
     assert.equal(await dcPending.isHidden(), true, 'no restart banner when persisted == effective');
 
@@ -335,6 +340,10 @@ const CHOICES_WITH_DC = {
     await waitFor('restart banner hides after stop', () => dcPending.isHidden());
     await page2.keyboard.press('Escape');
     await waitFor('session popover closed', () => sessPop.isHidden());
+    if (await page2.locator('html').evaluate(el => el.classList.contains('rail-open'))) {
+      await page2.keyboard.press('Escape');
+      await waitFor('rail closed after session popover', () => page2.locator('html').evaluate(el => !el.classList.contains('rail-open')));
+    }
 
     // --- Part 4: Phase 2 — daemon.tabs, cross-frame daemon.dom (password/token
     // masking + exclusion + refs), and daemon.ui (immediate nav/panel/settings +
