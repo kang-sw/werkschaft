@@ -508,7 +508,14 @@
       "registered_at": "2026-12-18T02:05:39Z"
     },
     "261218-feat-wsflow-review-lenses-escalation-and-leaf-discipline": {
-      "registered_at": "2026-12-18T02:02:38Z"
+      "registered_at": "2026-12-18T02:02:38Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-12-18T02:51:25Z"
+      }
     },
     "261218-refactor-split-dashboard-locks-view-asset": {
       "registered_at": "2026-12-17T22:13:30Z"
