@@ -33,6 +33,10 @@ var carrierTypeFields = map[string]map[string]bool{
 	"DaemonOptions":         {"Executable": true},
 }
 
+var carrierFieldTypes = map[string]map[string]string{
+	"Hosted": {"opts": "HostedOptions"},
+}
+
 type guardFile struct {
 	rel, dir string
 	af       *ast.File
@@ -706,7 +710,7 @@ func (m *guardModel) selfExpr(a *guardFuncInfo, taints map[*guardBinding]bool, e
 		if id, ok := x.X.(*ast.Ident); ok && f.imports[id.Name] == "os" && x.Sel.Name == "Executable" {
 			return true
 		}
-		if b := receiverBinding(a, x.X); b != nil && carrierTypeFields[b.typeName][x.Sel.Name] {
+		if rt := carrierFieldChain(a, x.X); carrierTypeFields[rt][x.Sel.Name] {
 			return true
 		}
 		return m.selfExpr(a, taints, x.X)
@@ -737,19 +741,22 @@ func (m *guardModel) selfExpr(a *guardFuncInfo, taints map[*guardBinding]bool, e
 	}
 	return false
 }
-func receiverBinding(a *guardFuncInfo, e ast.Expr) *guardBinding {
-	for {
-		switch x := e.(type) {
-		case *ast.Ident:
-			return a.uses[x]
-		case *ast.ParenExpr:
-			e = x.X
-		case *ast.StarExpr:
-			e = x.X
-		default:
-			return nil
+func carrierFieldChain(a *guardFuncInfo, e ast.Expr) string {
+	switch x := e.(type) {
+	case *ast.Ident:
+		if b := a.uses[x]; b != nil {
+			return b.typeName
+		}
+	case *ast.ParenExpr:
+		return carrierFieldChain(a, x.X)
+	case *ast.StarExpr:
+		return carrierFieldChain(a, x.X)
+	case *ast.SelectorExpr:
+		if nested, ok := carrierFieldTypes[carrierFieldChain(a, x.X)]; ok {
+			return nested[x.Sel.Name]
 		}
 	}
+	return ""
 }
 func (m *guardModel) callees(f *guardFile, c *ast.CallExpr) []*guardFunc {
 	switch fun := c.Fun.(type) {
@@ -815,7 +822,7 @@ func shellProgram(e ast.Expr) bool {
 		return false
 	}
 	switch strings.ToLower(path.Base(strings.ReplaceAll(s, "\\", "/"))) {
-	case "sh", "bash", "zsh", "dash", "ksh", "fish", "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh", "pwsh.exe":
+	case "sh", "bash", "zsh", "dash", "ksh", "fish", "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh", "pwsh.exe", "env", "env.exe":
 		return true
 	}
 	return false
@@ -1247,6 +1254,29 @@ func pkgOrLocalCall(f *guardFile, c *ast.CallExpr, imp, dir, name string) bool {
 	}
 	return pkgCall(f, c, imp, name)
 }
+func (m *guardModel) refAllowed(f *guardFile, name string, node ast.Node) bool {
+	switch name {
+	case "EnsureHolder":
+		return f.rel == "internal/wsholdergo/ensure.go" && (m.inFunc(f, "EnsureCoreHolder", node) || m.inFunc(f, "Ensure", node))
+	case "launchCore":
+		return f.rel == "internal/wsholdergo/ensure.go" && m.inFunc(f, "ensureLockedResult", node)
+	case "NewManager":
+		return (f.rel == "cmd/ws-mcp/dashboard.go" && m.inFunc(f, "newDashboardHoldersWithCore", node)) ||
+			(f.rel == "internal/wsholdergo/ensure.go" && m.inFunc(f, "ShardManagerFor", node))
+	case "ShardManagerFor":
+		return (f.rel == "internal/wsholdergo/ensure.go" && m.inFunc(f, "ShardManager", node)) ||
+			(f.rel == "internal/holderhub/shards.go" && m.inFunc(f, "launchStandaloneShard", node))
+	}
+	return false
+}
+func isFuncDeclName(f *guardFile, id *ast.Ident) bool {
+	for _, d := range f.af.Decls {
+		if fd, ok := d.(*ast.FuncDecl); ok && fd.Name == id {
+			return true
+		}
+	}
+	return false
+}
 func isCoreShardLaunch(f *guardFile, c *ast.CallExpr) bool {
 	sel, ok := c.Fun.(*ast.SelectorExpr)
 	if !ok || sel.Sel.Name != "LaunchShard" {
@@ -1315,7 +1345,29 @@ func validateLaunchShard(fn *guardFunc, add func(string, ...any)) {
 func (m *guardModel) validateGates(add func(string, ...any)) {
 	wsholdergoImp := selfSpawnModule + "/internal/wsholdergo"
 	wsdashboardImp := selfSpawnModule + "/internal/wsdashboard"
+	checkRef := func(f *guardFile, name string, node ast.Node) {
+		if m.refAllowed(f, name, node) {
+			return
+		}
+		switch name {
+		case "EnsureHolder", "EnsureCoreHolder":
+			add("%s: %s reference bypasses the classified holder manager", f.rel, name)
+		case "launchCore":
+			add("%s: launchCore reference outside ensureLockedResult bypasses the bootstrap gate", f.rel)
+		case "NewManager":
+			add("%s: NewManager reference outside classified manager construction", f.rel)
+		case "ShardManagerFor":
+			add("%s: ShardManagerFor reference outside gated shard manager", f.rel)
+		}
+	}
 	for _, f := range m.files {
+		selIdents := map[*ast.Ident]bool{}
+		ast.Inspect(f.af, func(n ast.Node) bool {
+			if sel, ok := n.(*ast.SelectorExpr); ok {
+				selIdents[sel.Sel] = true
+			}
+			return true
+		})
 		ast.Inspect(f.af, func(n ast.Node) bool {
 			switch x := n.(type) {
 			case *ast.CallExpr:
@@ -1323,29 +1375,12 @@ func (m *guardModel) validateGates(add func(string, ...any)) {
 					if sel.Sel.Name == "ShardManager" && !(f.rel == "internal/holderhub/hub.go" && m.inFunc(f, "New", x) && m.gatedIf(m.fn(f.rel, "New").decl.Body, x, "o.RequireCoreShards")) {
 						add("%s: ShardManager discovery must be inside gated Hub.New", f.rel)
 					}
-					if sel.Sel.Name == "ShardManagerFor" && !((f.rel == "internal/wsholdergo/ensure.go" && m.inFunc(f, "ShardManager", x)) || (f.rel == "internal/holderhub/shards.go" && m.inFunc(f, "launchStandaloneShard", x))) {
-						add("%s: ShardManagerFor outside gated shard manager", f.rel)
-					}
-				}
-				if pkgCall(f, x, wsholdergoImp, "NewManager") && !(f.rel == "cmd/ws-mcp/dashboard.go" && m.inFunc(f, "newDashboardHoldersWithCore", x)) {
-					add("%s: wsholdergo.NewManager outside gated newDashboardHoldersWithCore", f.rel)
 				}
 				if pkgCall(f, x, selfSpawnModule+"/internal/holderhub", "New") && !(f.rel == "cmd/ws-mcp/dashboard.go" && m.inFunc(f, "newDashboardHoldersWithCore", x)) {
 					add("%s: holderhub.New outside gated newDashboardHoldersWithCore", f.rel)
 				}
 				if id, ok := x.Fun.(*ast.Ident); ok && id.Name == "startDetached" && strings.HasPrefix(f.rel, "internal/wsholder/") {
 					add("%s: legacy Python holder spawn caller is forbidden", f.rel)
-				}
-				if pkgOrLocalCall(f, x, wsholdergoImp, "internal/wsholdergo", "EnsureHolder") {
-					if !(f.rel == "internal/wsholdergo/ensure.go" && (m.inFunc(f, "EnsureCoreHolder", x) || m.inFunc(f, "Ensure", x))) {
-						add("%s: direct EnsureHolder bypasses the classified holder manager", f.rel)
-					}
-				}
-				if pkgOrLocalCall(f, x, wsholdergoImp, "internal/wsholdergo", "EnsureCoreHolder") {
-					add("%s: direct EnsureCoreHolder bypasses the classified holder manager", f.rel)
-				}
-				if pkgOrLocalCall(f, x, wsholdergoImp, "internal/wsholdergo", "launchCore") && !(f.rel == "internal/wsholdergo/ensure.go" && m.inFunc(f, "ensureLockedResult", x)) {
-					add("%s: launchCore outside ensureLockedResult bypasses the bootstrap gate", f.rel)
 				}
 				if isCoreShardLaunch(f, x) && !(f.rel == "internal/holderhub/shards.go" && m.inFunc(f, "LaunchShard", x)) {
 					add("%s: CoreShardHost.LaunchShard outside LaunchShard", f.rel)
@@ -1354,6 +1389,15 @@ func (m *guardModel) validateGates(add func(string, ...any)) {
 					add("%s: launchStandaloneShard outside LaunchShard", f.rel)
 				}
 			case *ast.SelectorExpr:
+				if x.Sel.Name == "ShardManagerFor" {
+					checkRef(f, "ShardManagerFor", x)
+				}
+				if id, ok := x.X.(*ast.Ident); ok && f.imports[id.Name] == wsholdergoImp {
+					switch x.Sel.Name {
+					case "EnsureHolder", "EnsureCoreHolder", "launchCore", "NewManager":
+						checkRef(f, x.Sel.Name, x)
+					}
+				}
 				if id, ok := x.X.(*ast.Ident); ok && f.imports[id.Name] == wsdashboardImp {
 					switch x.Sel.Name {
 					case "SpawnDetached", "SpawnDetachedStrict", "SpawnDetachedContext", "PrepareDetachedSuccessor":
@@ -1361,6 +1405,13 @@ func (m *guardModel) validateGates(add func(string, ...any)) {
 						if !allowed {
 							add("%s: wsdashboard.%s outside classified dashboard starters", f.rel, x.Sel.Name)
 						}
+					}
+				}
+			case *ast.Ident:
+				if f.dir == "internal/wsholdergo" && !selIdents[x] && !isFuncDeclName(f, x) {
+					switch x.Name {
+					case "EnsureHolder", "EnsureCoreHolder", "launchCore", "NewManager":
+						checkRef(f, x.Name, x)
 					}
 				}
 			case *ast.CompositeLit:
@@ -1795,11 +1846,17 @@ func structCarrier() { exe, _ := o.Executable(); c := carrier{Executable: exe}; 
 type unrelated struct{ Executable string }
 func unrelatedField() { u := unrelated{Executable: "go"}; _ = x.Command(u.Executable) }
 func unrelatedParam(u unrelated) { _ = x.Command(u.Executable) }
+type HostedOptions struct{ LockBinary string }
+type Hosted struct{ opts HostedOptions }
+func nestedCarrier(h *Hosted) { _ = x.Command(h.opts.LockBinary, "dashboard") }
+type unrelatedHost struct{ opts unrelated }
+func unrelatedNested(h *unrelatedHost) { _ = x.Command(h.opts.Executable) }
 func literalSelf() { _ = x.Command("ws-mcp.exe", "lock") }
 func arbitrary(payload []string) { _ = x.Command(payload[0], payload[1:]...) }
 func shellSelf() { exe, _ := o.Executable(); _ = x.Command("/bin/sh", "-c", exe) }
 func benignInspect() { exe, _ := o.Executable(); _ = x.Command("go", "version", "-m", exe) }
 func copyArg() { exe, _ := o.Executable(); _ = x.Command("cp", exe, exe+".bak") }
+func envSelf() { exe, _ := o.Executable(); _ = x.Command("/usr/bin/env", exe, "dashboard") }
 func shadowParam(exe string) { _ = x.Command(exe) }
 func shadowBlock() { exe, _ := o.Executable(); if len(exe) > 0 { exe := "go"; _ = x.Command(exe) } }
 func startProc() { exe, _ := o.Executable(); _, _ = o.StartProcess(exe, []string{exe}, nil) }
@@ -1824,6 +1881,7 @@ func windowsLiteral() { exe, _ := os.Executable(); _ = &exec.Cmd{Path: exe} }`,
 		"cmd/ws-mcp/fixture.go|aliasExe|os/exec.Command", "cmd/ws-mcp/fixture.go|argsZero|os/exec.Command",
 		"cmd/ws-mcp/fixture.go|namedSelf|wrapper:runPath", "cmd/ws-mcp/fixture.go|argvWrapper|os/exec.Command",
 		"cmd/ws-mcp/fixture.go|structCarrier|os/exec.Command", "cmd/ws-mcp/fixture.go|literalSelf|os/exec.Command",
+		"cmd/ws-mcp/fixture.go|nestedCarrier|os/exec.Command", "cmd/ws-mcp/fixture.go|envSelf|os/exec.Command",
 		"cmd/ws-mcp/fixture.go|shellSelf|os/exec.Command", "cmd/ws-mcp/fixture.go|startProc|os.StartProcess",
 		"cmd/ws-mcp/fixture.go|syscallExec|syscall.Exec", "cmd/ws-mcp/fixture.go|syscallStart|syscall.StartProcess",
 		"cmd/ws-mcp/fixture.go|wsCmd|wsexec.Command", "cmd/ws-mcp/fixture.go|wsCmdCtx|wsexec.CommandContext",
@@ -1835,7 +1893,8 @@ func windowsLiteral() { exe, _ := os.Executable(); _ = &exec.Cmd{Path: exe} }`,
 	}
 	for _, neg := range []string{
 		"cmd/ws-mcp/fixture.go|arbitrary|os/exec.Command", "cmd/ws-mcp/fixture.go|unrelatedField|os/exec.Command",
-		"cmd/ws-mcp/fixture.go|unrelatedParam|os/exec.Command", "cmd/ws-mcp/fixture.go|benignInspect|os/exec.Command",
+		"cmd/ws-mcp/fixture.go|unrelatedParam|os/exec.Command", "cmd/ws-mcp/fixture.go|unrelatedNested|os/exec.Command",
+		"cmd/ws-mcp/fixture.go|benignInspect|os/exec.Command",
 		"cmd/ws-mcp/fixture.go|copyArg|os/exec.Command", "cmd/ws-mcp/fixture.go|shadowParam|os/exec.Command",
 		"cmd/ws-mcp/fixture.go|shadowBlock|os/exec.Command", "cmd/ws-mcp/fixture.go|wsEnvOnly|wsexec.Command",
 		"cmd/ws-mcp/fixture.go|wsCtxEnvOnly|wsexec.CommandContext",
@@ -1925,7 +1984,14 @@ func launchCore(ctx context.Context, dir string, o EnsureOptions) (Record, error
 		reject("direct EnsureHolder shard", map[string]string{"cmd/ws-mcp/rogue.go": `package main; import "github.com/kang-sw/devenv/internal/wsholdergo"; func bypass(ctx context.Context, dir string) { _, _ = wsholdergo.EnsureHolder(ctx, wsholdergo.EnsureOptions{CacheDir: dir, Kind: "shard", InstanceID: "00000000000000000000000000000001", ShardAdapter: "framed"}) }`})
 		reject("direct EnsureCoreHolder", map[string]string{"cmd/ws-mcp/rogue.go": `package main; import "github.com/kang-sw/devenv/internal/wsholdergo"; func bypass(ctx context.Context) { _, _ = wsholdergo.EnsureCoreHolder(ctx, wsholdergo.EnsureOptions{Kind: "shard"}) }`})
 		reject("package EnsureHolder", map[string]string{"internal/wsholdergo/rogue.go": `package wsholdergo; func bypass(ctx context.Context) { _, _ = EnsureHolder(ctx, EnsureOptions{Kind: "shard"}) }`})
+		reject("aliased EnsureHolder shard", map[string]string{"cmd/ws-mcp/rogue.go": `package main; import "github.com/kang-sw/devenv/internal/wsholdergo"; func bypass(ctx context.Context, dir string) { ensure := wsholdergo.EnsureHolder; _, _ = ensure(ctx, wsholdergo.EnsureOptions{CacheDir: dir, Kind: "shard", InstanceID: "00000000000000000000000000000001", ShardAdapter: "framed"}) }`})
+		reject("aliased EnsureCoreHolder", map[string]string{"cmd/ws-mcp/rogue.go": `package main; import "github.com/kang-sw/devenv/internal/wsholdergo"; func bypass(ctx context.Context) { ensure := wsholdergo.EnsureCoreHolder; _, _ = ensure(ctx, wsholdergo.EnsureOptions{Kind: "shard"}) }`})
+		reject("internal EnsureHolder alias", map[string]string{"internal/wsholdergo/rogue.go": `package wsholdergo; func bypass(ctx context.Context, dir string) { ensure := EnsureHolder; _, _ = ensure(ctx, EnsureOptions{CacheDir: dir, Kind: "shard", InstanceID: "00000000000000000000000000000001", ShardAdapter: "framed"}) }`})
 		reject("unqualified launchCore", map[string]string{"internal/wsholdergo/rogue.go": `package wsholdergo; func rogue(ctx context.Context, dir string, o EnsureOptions) { _, _ = launchCore(ctx, dir, o) }`})
+		reject("internal launchCore alias", map[string]string{"internal/wsholdergo/rogue.go": `package wsholdergo; func rogue(ctx context.Context, dir string, o EnsureOptions) { launch := launchCore; _, _ = launch(ctx, dir, o) }`})
+		reject("aliased NewManager", map[string]string{"cmd/ws-mcp/rogue.go": `package main; import "github.com/kang-sw/devenv/internal/wsholdergo"; func rogue(opts wsholdergo.EnsureOptions) { nm := wsholdergo.NewManager; _, _ = nm(opts) }`})
+		reject("internal NewManager alias", map[string]string{"internal/wsholdergo/rogue.go": `package wsholdergo; func rogue(o EnsureOptions) { nm := NewManager; _, _ = nm(o) }`})
+		reject("aliased ShardManagerFor", map[string]string{"cmd/ws-mcp/rogue.go": `package main; func rogue(m *Manager) { sm := m.ShardManagerFor; _, _ = sm("i", "") }`})
 		reject("direct SpawnDetached", map[string]string{"cmd/ws-mcp/rogue.go": `package main; import ws "github.com/kang-sw/devenv/internal/wsdashboard"; func rogue(exe string, args []string, dir string) { _ = ws.SpawnDetached(exe, args, dir) }`})
 		reject("direct SpawnDetachedContext", map[string]string{"cmd/ws-mcp/rogue.go": `package main; import ws "github.com/kang-sw/devenv/internal/wsdashboard"; func rogue(ctx context.Context, exe string, args []string, dir string) { _ = ws.SpawnDetachedContext(ctx, exe, args, dir, true) }`})
 		reject("RequireCoreShards reassigned", map[string]string{"cmd/ws-mcp/rogue.go": `package main; import "github.com/kang-sw/devenv/internal/holderhub"; func rogue() { o := holderhub.Options{RequireCoreShards: true}; o.RequireCoreShards = false; _ = o }`})
@@ -1987,5 +2053,12 @@ func lockRemoteWorkerWithDeps() { self, err := os.Executable(); _ = err; work, c
 		worker := `package main; import ("os"; "os/exec")
 func lockRemoteWorkerWithDeps() { self, err := os.Executable(); _ = err; work, cwd := "", ""; argvPayload := append([]string{self, "lock-remote-payload", work, cwd, "--"}, payload...); opts := lockControllerOptions{Executable: self, Payload: argvPayload}; _ = opts; _ = exec.Command("ws-mcp", "dashboard") }`
 		reject("worker extra spawn", map[string]string{"cmd/ws-mcp/lock_remote_worker.go": worker})
+		lockBase := `package execjob; import "os/exec"
+type HostedOptions struct{ LockBinary string }
+type Hosted struct{ opts HostedOptions }
+type HostedJobRow struct{ LockDomain, LockLane string }
+func (h *Hosted) lockedArgv(row HostedJobRow, payload []string, spec *LockSpec) []string { if row.LockDomain == "" { return payload }; argv := []string{h.opts.LockBinary, "lock", "--domain", row.LockDomain, "--lane", row.LockLane}; return argv }`
+		accept("hosted lock role baseline", map[string]string{"internal/execjob/hosted_lock.go": lockBase})
+		reject("hosted lock extra cmd literal", map[string]string{"internal/execjob/hosted_lock.go": strings.Replace(lockBase, `return argv`, `extra := &exec.Cmd{Path: h.opts.LockBinary, Args: []string{h.opts.LockBinary, "dashboard"}}; _ = extra.Start(); return argv`, 1)})
 	})
 }
