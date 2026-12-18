@@ -254,8 +254,9 @@ func TestCreateMigratedLeadOptionsFirstTurnAndNoticeLifecycle(t *testing.T) {
 		dstRec.WhiteboardOnly != srcRec.WhiteboardOnly {
 		t.Fatalf("copied options mismatch:\nsrc=%+v\ndst=%+v", srcRec, dstRec)
 	}
-	if dstSt.Label != "Migrated Workspace Lead" {
-		t.Fatalf("dst label = %q, want %q", dstSt.Label, "Migrated Workspace Lead")
+	// The source still owns its label until Move retires it in step 6.
+	if want := "Migrated Workspace Lead 2"; dstSt.Label != want {
+		t.Fatalf("dst label = %q, want %q", dstSt.Label, want)
 	}
 
 	// Permission selection copied from source.
