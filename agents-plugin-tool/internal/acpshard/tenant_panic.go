@@ -131,3 +131,28 @@ func (h *Host) finishPanicWait() {
 		h.failTenant()
 	}
 }
+
+// hosted stays true after unregistration without retaining Core's callback.
+func (b *tenantPanicBoundary) hosted() bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return b.registered
+}
+
+func (h *Host) finishStart(done chan struct{}) {
+	if done == nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.starting = false
+	h.startDone = nil
+	close(done)
+}
+
+func (h *Host) startPumps(proc wsholdergo.Process, stdoutDone, stderrDone chan struct{}) {
+	go h.runStdinWriter(proc)
+	go h.runStdoutReader(proc, stdoutDone)
+	go h.runStderrReader(proc, stderrDone)
+	go h.waitHost(proc, stdoutDone, stderrDone)
+}

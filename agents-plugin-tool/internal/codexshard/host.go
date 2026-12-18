@@ -121,23 +121,28 @@ func launchSpec(s wsholdergo.SpawnSpec, dir string) (wsholdergo.SpawnSpec, error
 	}, nil
 }
 
-func (h *host) Start(ctx context.Context, s wsholdergo.SpawnSpec) (wsholdergo.Process, error) {
+func (h *host) Start(ctx context.Context, s wsholdergo.SpawnSpec) (process wsholdergo.Process, err error) {
+	var ownedStart chan struct{}
+	defer func() { h.finishStart(ownedStart) }()
+	defer h.recoverTenantError(&err)
+	lock := tenantLock{mu: &h.mu}
+	defer lock.release()
+
 	spec, err := launchSpec(s, h.dir)
 	if err != nil || h.native == nil {
 		return nil, errLaunch
 	}
 	// Neither list admits NUL or empty entries. Retain only the fingerprint.
 	id := sha256.Sum256([]byte(strings.Join(spec.Argv, "\x00") + "\x00\x00" + strings.Join(spec.Env, "\x00")))
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	lock.Lock()
 	for h.starting != nil && !h.stopped {
 		ready := h.starting
-		h.mu.Unlock()
+		lock.Unlock()
 		select {
 		case <-ready:
 		case <-ctx.Done():
 		}
-		h.mu.Lock()
+		lock.Lock()
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -149,24 +154,31 @@ func (h *host) Start(ctx context.Context, s wsholdergo.SpawnSpec) (wsholdergo.Pr
 		return nil, io.ErrClosedPipe
 	}
 	if h.proc == nil {
-		h.starting = make(chan struct{})
-		h.mu.Unlock()
+		ownedStart = make(chan struct{})
+		h.starting = ownedStart
+		lock.Unlock()
 		proc, err := h.native.Start(ctx, spec)
-		h.mu.Lock()
-		defer close(h.starting)
-		h.starting = nil
+		lock.Lock()
 		if err != nil {
 			return nil, err
 		}
 		// Even if CloseHost raced Start it must join this exact process.
-		h.proc, h.pid, h.identity = proc, proc.PID(), id
+		h.proc, h.identity = proc, id
 		h.stdoutDone = make(chan struct{})
 		h.reported = make(chan struct{})
 		h.pumps.Add(4)
-		go h.writeInput(proc)
-		go h.readOutput(proc)
-		go h.readDiagnostics(proc)
-		go h.wait(proc)
+		pumpsStarted := false
+		defer func() {
+			if !pumpsStarted {
+				h.startPumps(proc)
+			}
+		}()
+		lock.Unlock()
+		pid := proc.PID()
+		lock.Lock()
+		h.pid = pid
+		h.startPumps(proc)
+		pumpsStarted = true
 		if h.stopped {
 			return nil, io.ErrClosedPipe
 		}

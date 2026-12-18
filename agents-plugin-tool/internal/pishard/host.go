@@ -68,7 +68,13 @@ func (h *Host) SetDrain(fn func()) {
 	h.mu.Unlock()
 }
 
-func (h *Host) Start(ctx context.Context, spec wsholdergo.SpawnSpec) (wsholdergo.Process, error) {
+func (h *Host) Start(ctx context.Context, spec wsholdergo.SpawnSpec) (process wsholdergo.Process, err error) {
+	var ownedStart chan struct{}
+	defer func() { h.finishStart(ownedStart) }()
+	defer h.recoverTenantError(&err)
+	lock := tenantLock{mu: &h.mu}
+	defer lock.release()
+
 	if h.native == nil || !validID(spec.ChildID) {
 		return nil, errors.New("pishard: missing starter or invalid child id")
 	}
@@ -79,17 +85,17 @@ func (h *Host) Start(ctx context.Context, spec wsholdergo.SpawnSpec) (wsholdergo
 	// NUL is forbidden in argv and env. An empty env key is forbidden too.
 	profile := sha256.Sum256([]byte(strings.Join(hostSpec.Argv, "\x00") + "\x00\x00" + strings.Join(hostSpec.Env, "\x00")))
 	for {
-		h.mu.Lock()
+		lock.Lock()
 		if h.closed || h.fenced {
-			h.mu.Unlock()
+			lock.Unlock()
 			return nil, io.ErrClosedPipe
 		}
 		if err := ctx.Err(); err != nil {
-			h.mu.Unlock()
+			lock.Unlock()
 			return nil, err
 		}
 		if wait := h.starting; wait != nil {
-			h.mu.Unlock()
+			lock.Unlock()
 			select {
 			case <-h.stopping:
 				return nil, io.ErrClosedPipe
@@ -101,17 +107,15 @@ func (h *Host) Start(ctx context.Context, spec wsholdergo.SpawnSpec) (wsholdergo
 		}
 		break
 	}
-	defer h.mu.Unlock()
 	if _, ok := h.children[spec.ChildID]; ok {
 		return nil, errors.New("pishard: duplicate child id")
 	}
 	if h.proc == nil {
-		h.starting = make(chan struct{})
-		h.mu.Unlock()
+		ownedStart = make(chan struct{})
+		h.starting = ownedStart
+		lock.Unlock()
 		proc, err := h.native.Start(ctx, hostSpec)
-		h.mu.Lock()
-		close(h.starting)
-		h.starting = nil
+		lock.Lock()
 		if err != nil {
 			return nil, err
 		}

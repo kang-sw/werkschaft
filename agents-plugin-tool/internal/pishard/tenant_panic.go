@@ -125,3 +125,13 @@ func (h *Host) failTenant() {
 		}
 	}
 }
+
+func (h *Host) finishStart(done chan struct{}) {
+	if done == nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.starting = nil
+	close(done)
+}

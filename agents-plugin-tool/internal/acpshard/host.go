@@ -122,7 +122,13 @@ func (h *Host) SetDrain(drain func()) {
 
 // Start validates spec against shard constraints, lazily starts the single
 // shared physical process on first call, and returns a virtual Process.
-func (h *Host) Start(ctx context.Context, spec wsholdergo.SpawnSpec) (wsholdergo.Process, error) {
+func (h *Host) Start(ctx context.Context, spec wsholdergo.SpawnSpec) (process wsholdergo.Process, err error) {
+	var ownedStart chan struct{}
+	defer func() { h.finishStart(ownedStart) }()
+	defer h.recoverTenantError(&err)
+	lock := tenantLock{mu: &h.mu}
+	defer lock.release()
+
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -141,18 +147,18 @@ func (h *Host) Start(ctx context.Context, spec wsholdergo.SpawnSpec) (wsholdergo
 	}
 
 	for {
-		h.mu.Lock()
+		lock.Lock()
 		if h.closed || h.hostClosing || h.hostExited || h.hostFailed {
-			h.mu.Unlock()
+			lock.Unlock()
 			return nil, errors.New("acpshard: shard host is closed")
 		}
 		if h.children[spec.ChildID] != nil {
-			h.mu.Unlock()
+			lock.Unlock()
 			return nil, fmt.Errorf("acpshard: child %q is already active", spec.ChildID)
 		}
 		if h.starting {
 			startDone := h.startDone
-			h.mu.Unlock()
+			lock.Unlock()
 			select {
 			case <-ctx.Done():
 				return nil, ctx.Err()
@@ -162,45 +168,41 @@ func (h *Host) Start(ctx context.Context, spec wsholdergo.SpawnSpec) (wsholdergo
 		}
 		if h.proc != nil {
 			if argvDigest != h.argvDigest {
-				h.mu.Unlock()
+				lock.Unlock()
 				return nil, errors.New("acpshard: argv differs from shard host")
 			}
 			if envDigest != h.envDigest {
-				h.mu.Unlock()
+				lock.Unlock()
 				return nil, errors.New("acpshard: env differs from shard host")
 			}
 			vp := newVirtualProcess(h, spec.ChildID, h.hostPID)
 			h.children[spec.ChildID] = vp
 			h.router.ensureChild(spec.ChildID)
-			h.mu.Unlock()
+			lock.Unlock()
 			return vp, nil
 		}
 
 		h.starting = true
-		startDone := make(chan struct{})
-		h.startDone = startDone
-		h.mu.Unlock()
+		ownedStart = make(chan struct{})
+		h.startDone = ownedStart
+		lock.Unlock()
 
 		proc, startErr := h.native.Start(ctx, hostSpec)
 		hostSpec.Env = nil
 		hostSpec.Argv = nil
 
-		h.mu.Lock()
-		h.starting = false
-		h.startDone = nil
-		close(startDone)
+		lock.Lock()
 		if startErr != nil {
-			h.mu.Unlock()
+			lock.Unlock()
 			return nil, startErr
 		}
-		if h.closed || h.hostClosing || h.hostFailed {
-			h.mu.Unlock()
+		if (h.closed || h.hostClosing || h.hostFailed) && !h.tenantPanic.hosted() {
+			lock.Unlock()
 			cleanupAbortedHostProcess(proc)
 			return nil, errors.New("acpshard: shard host closed during start")
 		}
 
 		h.proc = proc
-		h.hostPID = proc.PID()
 		h.argvDigest = argvDigest
 		h.envDigest = envDigest
 		h.stdinWake = make(chan struct{}, 1)
@@ -213,15 +215,28 @@ func (h *Host) Start(ctx context.Context, spec wsholdergo.SpawnSpec) (wsholdergo
 		stdoutDone := make(chan struct{})
 		stderrDone := make(chan struct{})
 
+		// Own the process and its barriers before native metadata, while
+		// preserving normal publication before the pumps start. On panic the
+		// deferred launch gives CloseHost those same workers to join.
+		pumpsStarted := false
+		defer func() {
+			if !pumpsStarted {
+				h.startPumps(proc, stdoutDone, stderrDone)
+			}
+		}()
+		lock.Unlock()
+		pid := proc.PID()
+		lock.Lock()
+		h.hostPID = pid
+		if h.closed || h.hostClosing || h.hostFailed {
+			return nil, errors.New("acpshard: shard host closed during start")
+		}
 		vp := newVirtualProcess(h, spec.ChildID, h.hostPID)
 		h.children[spec.ChildID] = vp
 		h.router.ensureChild(spec.ChildID)
-
-		go h.runStdinWriter(proc)
-		go h.runStdoutReader(proc, stdoutDone)
-		go h.runStderrReader(proc, stderrDone)
-		go h.waitHost(proc, stdoutDone, stderrDone)
-		h.mu.Unlock()
+		h.startPumps(proc, stdoutDone, stderrDone)
+		pumpsStarted = true
+		lock.Unlock()
 		return vp, nil
 	}
 }

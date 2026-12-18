@@ -4,6 +4,8 @@ import (
 	"errors"
 	"sync"
 	"sync/atomic"
+
+	"github.com/kang-sw/devenv/internal/wsholdergo"
 )
 
 // The handler belongs to Core and captures only safe function names while the
@@ -106,7 +108,30 @@ func (h *host) tenantError(call func() error) error {
 func (h *host) failTenant() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.proc == nil {
+		// A native Start panic has no process or pumps to join. Startup still
+		// owns its gate until this failure has been reported to Core.
+		h.stopLocked()
+		return
+	}
 	// failLocked launches its owner outside mu; that owner drains before exits
 	// and settles failing even if native cleanup panics.
 	h.failLocked("tenant_panic", -1)
+}
+
+func (h *host) finishStart(done chan struct{}) {
+	if done == nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.starting = nil
+	close(done)
+}
+
+func (h *host) startPumps(proc wsholdergo.Process) {
+	go h.writeInput(proc)
+	go h.readOutput(proc)
+	go h.readDiagnostics(proc)
+	go h.wait(proc)
 }
