@@ -62,6 +62,27 @@ func (h *Hub) stopError(id string, e *entry, c *core.Client, err error) error {
 		h.retireEntryLocked(e)
 		return wsholder.ErrUnknownHolder
 	}
+	// An authenticated terminal refusal from the current physical owner proves
+	// that an unadmitted Core tenant reservation expired. Retire it before a
+	// replacement re-enters tenant admission, without aliasing the old raw or
+	// public identity.
+	if e.coreShard && e.status.State == "reserved" && !e.status.Acked && errors.As(err, &protocol) &&
+		(protocol.Code == "result_expired" || protocol.Code == "not_found") &&
+		(protocol.ChildID == "" || protocol.ChildID == e.raw) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		current := h.entries[id] == e && h.rawIDs[e.raw] == id &&
+			h.generations[e.generation.record.ID] == e.generation &&
+			e.clientLocked() == c && c != nil && c.Err() == nil &&
+			c.Endpoint().ID == e.generation.record.ID && tenantCapable(c)
+		if !current {
+			return consumerError(id, c, err)
+		}
+		h.retireEntryLocked(e)
+		h.dirtyShardLocked(e.generation)
+		h.requestRetirement()
+		return nil
+	}
 	return consumerError(id, c, err)
 }
 

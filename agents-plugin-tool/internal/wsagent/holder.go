@@ -280,8 +280,36 @@ func (h *holderChild) start(p *streamProcess, cmd *exec.Cmd) error {
 	return h.spawn(id, cmd)
 }
 
-// A sign-in can drain a reserved shard before Spawn admits the child.
-// Only a definite refusal lets us bind this process to another reservation.
+// shardAdmissionRetryable reports whether a failed shard start may bind this
+// process to a fresh reservation. Only a definite pre-admission refusal, a
+// pre-spawn cancellation, or an authoritative pre-spawn reservation expiry is
+// retryable; ambiguous mutation outcomes and shutdown fences never are.
+func shardAdmissionRetryable(err error, reserved bool) bool {
+	if err == nil || errors.Is(err, wsholder.ErrStopping) || errors.Is(err, errRunnerStopping) ||
+		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	var draining *wsholdergo.ErrHolderDraining
+	if errors.As(err, &draining) {
+		return true
+	}
+	var wire *wsholdergo.Error
+	if !errors.As(err, &wire) {
+		return false
+	}
+	if wire.PreAdmission && !wire.Uncertain && wire.Code == "draining" {
+		return true
+	}
+	// A Spawn result_expired is the physical owner's authenticated proof that
+	// a never-admitted reservation is gone. Replacement still re-enters tenant
+	// admission with a new public identity; other uncertain outcomes stop.
+	return reserved && !wire.PreAdmission && wire.Code == "result_expired"
+}
+
+// A sign-in can drain a reserved shard before Spawn admits the child, and an
+// unspawned reservation can expire. Only a confirmed pre-spawn refusal,
+// cancellation or authoritative expiry lets us bind this process to a fresh
+// reservation on tenant admission.
 func (h *holderChild) startShard(sh wsholder.ShardHost, spec wsholder.LaunchSpec, cmd *exec.Cmd) error {
 	const maxAttempts = 3
 	key := *h.shardKey
@@ -303,16 +331,15 @@ func (h *holderChild) startShard(sh wsholder.ShardHost, spec wsholder.LaunchSpec
 				return err
 			}
 		}
-		id, err := sh.LaunchShard(spec, key)
+		id, launchErr := sh.LaunchShard(spec, key)
+		reserved := launchErr == nil
+		err := launchErr
 		if err != nil {
 			err = fmt.Errorf("start a session holder: %w", err)
 		} else {
 			err = h.spawn(id, cmd)
 		}
-		var wire *wsholdergo.Error
-		if !errors.As(err, &wire) || wire.Code != "draining" || !wire.PreAdmission || wire.Uncertain ||
-			errors.Is(err, wsholder.ErrStopping) || errors.Is(err, errRunnerStopping) ||
-			errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		if !shardAdmissionRetryable(err, reserved) {
 			return err
 		}
 		// spawn removed the binding. Drain callbacks and the capture's
