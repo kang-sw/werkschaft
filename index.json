@@ -487,7 +487,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "track/0.56",
         "phase": "active",
-        "touched_at": "2026-12-18T23:09:09Z"
+        "touched_at": "2026-12-18T23:10:32Z",
+        "impl": {
+          "branch": "impl/track/0.56/drum-say-map"
+        }
       }
     },
     "261219-chore-ci-test-fixture-and-windows-shard-stabilization": {
