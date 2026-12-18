@@ -21,7 +21,7 @@
     var mode = FOLLOW, anchor = null, anchorUntil = 0, expect = [], lastTop = convo && !(typeof swapBoot !== "undefined" && swapBoot) ? convo.scrollTop : 0, canScroll = true;
     var glide = null, glideSeq = 0, glidePendingSeq = null;
     var pendingReadTop = null, phasedTop = null, phasedPin = false;
-    var jumpGen = 0;
+    var jumpGen = 0, jumpArm = 0;
     var pinFrame = 0, pinClearPending = false, compFrame = 0, capFrame = 0, btnFrame = 0, btnShown = false;
     var pressed = false, onBar = false, touchY = null, jumpTimer = 0, jumpEnd = 0, lastMax = 0, lastClient = 0;
     var epoch = 0, modeWriteHandle = null, modeFollowPending = false;
@@ -131,6 +131,13 @@
         if (a) {
           a.top = after;
           plan.rebase.offs.forEach(function (p) { p[0].off = p[1]; });
+        }
+        // A read pass can publish a fresh anchor before this offset write;
+        // rebase it by the same known scroll delta without measuring in write.
+        if (anchor && anchor !== a) {
+          var moved = after - before;
+          anchor.top = after;
+          anchor.refs.forEach(function (r) { r.off -= moved; });
         }
       }
       if (nextGlide) queueGlide();
@@ -509,7 +516,11 @@
     // --- JUMPING --------------------------------------------------------------
     function armJump(ms) {
       globalThis.clearTimeout(jumpTimer);
-      jumpTimer = globalThis.setTimeout(endJumpPhased, Math.max(0, Math.min(ms, jumpEnd - now())));
+      var ep = epoch, gen = jumpGen, arm = ++jumpArm;
+      jumpTimer = globalThis.setTimeout(function () {
+        if (ep !== epoch || gen !== jumpGen || arm !== jumpArm) return;
+        endJumpPhased();
+      }, Math.max(0, Math.min(ms, jumpEnd - now())));
     }
     function endJump() {
       globalThis.clearTimeout(jumpTimer); jumpTimer = 0;
@@ -521,7 +532,7 @@
     // Scrollend and the idle fallback are passive: read and transition in the
     // scheduler read pass instead of forcing geometry in the event or timer.
     function endJumpPhased() {
-      jumpTimer = 0;
+      globalThis.clearTimeout(jumpTimer); jumpTimer = 0;
       var ep = epoch, gen = jumpGen;
       wsReadPhase(function () {
         if (ep !== epoch || gen !== jumpGen || mode !== JUMPING) return;

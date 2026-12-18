@@ -17,7 +17,7 @@ const TOP = 100, WIDTH = 400;
 
 function createHarness(opts) {
   const o = Object.assign({ rows: 20, rowH: 60, client: 300, atBottom: true }, opts || {});
-  const L = { clock: 1000, st: 0, client: o.client, events: [], raf: [], timers: [], ro: [], dirty: false,
+  const L = { clock: 1000, st: 0, client: o.client, events: [], raf: [], timers: [], timerSeq: 0, canceledTimers: [], ro: [], dirty: false,
     smooth: null, endPending: false, observed: new Set(), mo: [], layoutReads: 0, controllerWrites: 0, lastWriteReason: "",
     writeReads: 0, writeLog: [] };
   const winListeners = {};
@@ -66,7 +66,7 @@ function createHarness(opts) {
   const convo = new Node("div", { id: "convo" });
   Object.defineProperties(convo, {
     scrollTop: {
-      get() { return L.st; },
+      get() { noteRead(); return L.st; },
       set(v) { noteWrite({ kind: "offset", value: v }); L.controllerWrites++; browserSet(v); }
     },
     scrollHeight: { get() { noteRead(); return convo.height(); } },
@@ -141,8 +141,12 @@ function createHarness(opts) {
     window: { addEventListener: (t, fn) => { winListeners[t] = fn; }, ResizeObserver: RO, MutationObserver: MO, getComputedStyle: (el) => ({ position: el.position || "static" }) },
     requestAnimationFrame: (fn) => { L.raf.push(fn); return L.raf.length; },
     cancelAnimationFrame: () => {},
-    setTimeout: (fn, ms) => { L.timers.push({ fn, at: L.clock + ms, id: L.timers.length + 1 }); return L.timers.length; },
-    clearTimeout: (id) => { L.timers = L.timers.filter((t) => t.id !== id); },
+    setTimeout: (fn, ms) => { const id = ++L.timerSeq; L.timers.push({ fn, at: L.clock + ms, id }); return id; },
+    clearTimeout: (id) => {
+      const hit = L.timers.find((t) => t.id === id);
+      if (hit) L.canceledTimers.push(hit);
+      L.timers = L.timers.filter((t) => t.id !== id);
+    },
     Date: { now: () => L.clock }, Math, Object, Array, Set, isFinite,
     onFollow: o.onFollow,
     reducedMotion: () => false,
