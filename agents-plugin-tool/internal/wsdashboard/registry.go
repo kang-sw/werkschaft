@@ -628,18 +628,19 @@ func retainsPiHistory(harness string) bool {
 // (AgentRecordFileName, written by internal/wsagent): whether it is a lead
 // session's, and whether the runner still serves it.
 type agentRecordEnd struct {
-	TierBundle     string `json:"tier_bundle,omitempty"`
-	TierBundleTier string `json:"tier_bundle_tier,omitempty"`
-	Lead           bool   `json:"lead"`
-	CompanionRole  string `json:"companion_role"`
-	WhiteboardOnly bool   `json:"whiteboard_only"`
-	ClosedAt       string `json:"closed_at"`
-	HandedOffAt    string `json:"handed_off_at"`
-	HolderID       string `json:"holder_id"`
-	Backend        string `json:"backend"`
-	Model          string `json:"model"`
-	Effort         string `json:"effort"`
-	Parent         *struct {
+	TierBundle           string `json:"tier_bundle,omitempty"`
+	TierBundleTier       string `json:"tier_bundle_tier,omitempty"`
+	Lead                 bool   `json:"lead"`
+	CompanionRole        string `json:"companion_role"`
+	WhiteboardOnly       bool   `json:"whiteboard_only"`
+	UserMessagePreRouter bool   `json:"user_message_pre_router"`
+	ClosedAt             string `json:"closed_at"`
+	HandedOffAt          string `json:"handed_off_at"`
+	HolderID             string `json:"holder_id"`
+	Backend              string `json:"backend"`
+	Model                string `json:"model"`
+	Effort               string `json:"effort"`
+	Parent               *struct {
 		Kind    string `json:"kind"`
 		ReplyID string `json:"reply_id"`
 	} `json:"parent"`
