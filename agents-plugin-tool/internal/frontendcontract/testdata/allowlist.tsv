@@ -17,7 +17,6 @@ raf	frontend/src/lib/context-bar-morph.ts	mount.onResize	debt	Existing frame acq
 raf	frontend/src/lib/overlay-presentation.ts	present.message	debt	Existing frame acquisition in present.message	migrate this component to the document scheduler in follow-up work
 raf	frontend/src/lib/window-camera.ts	mountShellCamera.chromeHide	debt	Existing frame acquisition in mountShellCamera.chromeHide	migrate this component to the document scheduler in follow-up work
 raf	frontend/src/lib/window-camera.ts	openFrozenOverlay.schedule	debt	Existing frame acquisition in openFrozenOverlay.schedule	migrate this component to the document scheduler in follow-up work
-raf	frontend/src/overview-agents.ts	createController.scheduleFit	debt	Existing frame acquisition in createController.scheduleFit	migrate this component to the document scheduler in follow-up work
 raf	frontend/src/remote-chat/ui-chat.ts	createTimeline.scrollToBottom	debt	Existing frame acquisition in createTimeline.scrollToBottom	migrate this component to the document scheduler in follow-up work
 raf	frontend/src/remote-chat/ui-shell.ts	mountRemoteChat.syncViewport	debt	Existing frame acquisition in mountRemoteChat.syncViewport	migrate this component to the document scheduler in follow-up work
 raf	frontend/src/scenery/scenery-host.ts	mount	debt	Existing frame acquisition in mount	migrate this component to the document scheduler in follow-up work
@@ -233,8 +232,6 @@ scroll-listener	internal/wswhiteboard/assets/topic-close.js	(top)	debt	Existing 
 scroll-listener-read	frontend/src/board-audit.ts	mount.place	debt	Existing synchronous scroll geometry path in mount.place	migrate this component to the document scheduler in follow-up work
 scroll-listener-read	frontend/src/companion-stage-window.ts	mount.onScroll	debt	Existing synchronous scroll geometry path in mount.onScroll	migrate this component to the document scheduler in follow-up work
 scroll-listener-read	frontend/src/ext-chat/chat-view.ts	RoomPane.constructor.this.timeline.onscroll	debt	Existing synchronous scroll geometry path in RoomPane.constructor.this.timeline.onscroll	migrate this component to the document scheduler in follow-up work
-scroll-listener-read	frontend/src/overview-agents.ts	createController.closePopover	debt	Existing synchronous scroll geometry path in createController.closePopover	migrate this component to the document scheduler in follow-up work
-scroll-listener-read	frontend/src/overview-agents.ts	createController.positionPopover	debt	Existing synchronous scroll geometry path in createController.positionPopover	migrate this component to the document scheduler in follow-up work
 scroll-listener-read	internal/wsdashboard/assets/cards-drag.js	scroller	debt	Existing synchronous scroll geometry path in scroller	migrate this component to the document scheduler in follow-up work
 scroll-listener-read	internal/wsdashboard/assets/cards-scroll.js	scrollTrack	debt	Existing synchronous scroll geometry path in scrollTrack	migrate this component to the document scheduler in follow-up work
 scroll-listener-read	internal/wsdashboard/assets/cards-toolbar.js	readStatePop	debt	Existing synchronous scroll geometry path in readStatePop	migrate this component to the document scheduler in follow-up work

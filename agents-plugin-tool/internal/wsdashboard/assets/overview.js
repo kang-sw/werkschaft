@@ -886,10 +886,14 @@
       if (prevIdx >= 0) for (var p = prevIdx; p < prevOrder.length && !nextRoved; p++) if (nextKeys.has(prevOrder[p])) nextRoved = prevOrder[p];
       nextRoved = nextRoved || entries[entries.length - 1].ks;
     }
-    var hadCardFocus = false, activeEl = doc.activeElement, focusedKey = null;
+    var hadCardFocus = false, focusedControl = null, activeEl = doc.activeElement, focusedKey = null;
     if (activeEl && overlay.list && overlay.list.contains(activeEl)) {
       var activeCard = activeEl.closest ? activeEl.closest(".d-ov-card") : null;
-      if (activeCard) { hadCardFocus = true; focusedKey = activeCard.getAttribute("data-ov-key"); }
+      if (activeCard) {
+        focusedKey = activeCard.getAttribute("data-ov-key");
+        if (activeEl === activeCard) hadCardFocus = true;
+        else focusedControl = activeEl;
+      }
     }
     var heights = overlay.heights || (overlay.heights = new Map());
     overlay.rows.forEach(function (rowInfo, rks) {
@@ -960,12 +964,13 @@
       overlay: overlay, order: entries, nextKeys: nextKeys, rendered: rendered, renderedSet: renderedSet,
       start: start, end: end, sepAt: sepAt, sepRendered: sepRendered, topPad: topPad, bottomPad: bottomPad,
       extra: extra, extraIdx: extraIdx, extraBefore: extraBefore, extraGap: extraGap,
-      rovedKey: nextRoved, focus: st.focus !== undefined ? st.focus : hadCardFocus,
+      rovedKey: nextRoved, focus: st.focus !== undefined ? st.focus : hadCardFocus, focusedControl: focusedControl,
       scrollTop: scrollTop, reveal: st.reveal, center: st.center, force: st.force, preview: st.preview, after: st.after,
       remeasure: needsRemeasure
     };
   }
   function applyRefreshPlan(plan, st) {
+    var agentsDirty = false;
     overlay.order = plan.order;
     overlay.heights = overlay.heights || new Map();
     overlay.heights.forEach(function (_h, hk) { if (!plan.nextKeys.has(hk)) overlay.heights.delete(hk); });
@@ -974,6 +979,7 @@
       if (rowInfo && rowInfo.row) rowInfo.row.remove();
       overlay.rows.delete(rks);
       overlay.cards.delete(rks);
+      agentsDirty = true;
     });
     var i, item, ks, rowInfo, card, row;
     for (i = 0; i < plan.rendered.length; i++) {
@@ -981,7 +987,7 @@
       rowInfo = overlay.rows.get(ks);
       if (rowInfo && rowInfo.card && overlay.cards.get(ks) === rowInfo.card) {
         syncCardData(rowInfo.card, item.data, { force: plan.force });
-        rowInfo.topic = item.data.topic;
+        if (rowInfo.topic !== item.data.topic) { rowInfo.topic = item.data.topic; agentsDirty = true; }
       } else {
         card = createCardEl(item.data);
         row = doc.createElement("div"); row.className = "d-ov-row"; row.setAttribute("data-ov-row-key", ks);
@@ -990,6 +996,7 @@
         rowInfo = { row: row, gutter: gutter, card: card, topic: item.data.topic };
         overlay.rows.set(ks, rowInfo);
         overlay.cards.set(ks, card);
+        agentsDirty = true;
       }
     }
     if (overlay.empty) overlay.empty.hidden = plan.rendered.length > 0;
@@ -1078,7 +1085,12 @@
       if (ck === rovedKey) rovedCard = c;
     }
     if (plan.focus && rovedCard && rovedCard.focus && doc.activeElement !== rovedCard) rovedCard.focus({ preventScroll: true });
-    if (agentsCtrl) agentsCtrl.refreshRows();
+    var focusedControl = plan.focusedControl;
+    if (focusedControl && focusedControl.isConnected && overlay.list.contains(focusedControl) && doc.activeElement !== focusedControl) {
+      var activeNow = doc.activeElement;
+      if (!activeNow || activeNow === doc.body || activeNow === doc.documentElement) focusedControl.focus({ preventScroll: true });
+    }
+    if (agentsDirty && agentsCtrl) agentsCtrl.refreshRows();
     if (plan.reveal && rovedKey) requestReveal(rovedKey, plan.center);
     if (plan.remeasure) scheduleWindowRecompute();
     if (plan.preview) schedulePreviewKey(rovedKey);
@@ -1414,7 +1426,6 @@
     previewSyncing = true;
     try {
       positionOverlay();
-      if (agentsCtrl) agentsCtrl.refreshRows();
       if (preview && !canPreview()) teardownPreview();
       else if (!preview && canPreview()) {
         var cards = overlayCards();
