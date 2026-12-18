@@ -65,7 +65,8 @@ test('full tiers keep cirrus fixed, reserve three targets, and leave compact pin
   assert.deepEqual([full.burstTiles, high.burstTiles], [4, 9]);
   assert.deepEqual(full.ambientTilesPerSec, {slow: 100, normal: 120});
   assert.deepEqual(high.ambientTilesPerSec, {slow: 224, normal: 272});
-  assert.deepEqual(resolveSkyProfile('rail-compact').ambientTilesPerSec, {slow: 25, normal: 30});
+  assert.deepEqual(resolveSkyProfile('rail-compact').ambientTilesPerSec, {slow: 6, normal: 7});
+  assert.ok(resolveSkyProfile('rail-compact').ambientTilesPerSec.normal <= 8);
   assert.equal(high.vram.totalBytes - full.vram.totalBytes, 3 * 1024 ** 2 * 8 * 3);
   assert.ok(high.vram.totalMiB < 129);
   assert.deepEqual(estimateSkyVramBytes(FULL_SKY_PROFILE_2X), high.vram);
