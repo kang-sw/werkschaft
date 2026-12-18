@@ -43,9 +43,31 @@ interface FadeContext extends SkyStageContext {
 
 export function createSkyFade(ctx: FadeContext) {
   let ambientDebt = 0, rr = 0, morphCycleCount = 0;
-  let reducedMotion = false;
+  let reducedMotion = false, ambientPaused = false;
   const morphOrder = () => ROUND_ROBIN.filter(i => i !== 2 && ctx.profile.enabledMask[i]);
   const modeFade = () => MORPH_FADE[ctx.params.morphTickMode as keyof typeof MORPH_FADE];
+  const ambientRate = (mode: string) => ctx.profile.ambientTilesPerSec[mode === 'slow' ? 'slow' : 'normal'];
+  const ambientCap = () => Math.max(ctx.profile.burstTiles, Math.ceil(ctx.profile.ambientTilesPerSec.normal / 6));
+  // Full profile keeps its 4-tile batch; compact's slower rate coalesces into
+  // 2-tile strips (ceil(7 / 4) = 2, clamped by burstTiles = 2).
+  const ambientBatch = () => Math.min(ctx.profile.burstTiles, Math.max(1, Math.ceil(ctx.profile.ambientTilesPerSec.normal / 4)));
+  const cancelAmbientStages = () => {
+    for (const unit of ctx.units) if (unit?.stage && !unit.stage.burst) unit.stage = null;
+  };
+  const hasBurstWork = () => BURST_ORDER.some(index => !!ctx.units[index]?.stage?.burst);
+  function ambientDecision(dt: number, order: readonly number[] = morphOrder()) {
+    const mode = ctx.params.morphTickMode;
+    if (ambientPaused || reducedMotion || mode === 'off' || ctx.params.cloudsEnabled === false || !order.length) return {kind: 'blocked' as const};
+    const unit = ctx.units[order[rr % order.length]!];
+    if (!unit) return {kind: 'blocked' as const};
+    if (unit.pendingPromote) return {kind: 'clamp' as const};
+    if (dt <= 0) return {kind: 'zero' as const};
+    const cap = ambientCap(), batch = ambientBatch();
+    const debt = Math.min(ambientDebt + ambientRate(mode) * dt, cap);
+    const count = debt + 1e-9 < batch ? 0 : Math.min(Math.floor(debt + 1e-9), dt < 1 / 12 ? batch * 2 : cap);
+    const remaining = unit.stage ? Math.max(0, unit.totalTiles - unit.stage.done) : unit.totalTiles;
+    return {kind: 'run' as const, unit, cap, batch, debt, count, remaining};
+  }
 
   function startStage(unit: SkyUnit, burst: boolean, source: SkyStageContext = ctx) {
     if (burst && unit.fade < 1) unit.fadeDur = Math.min(unit.fadeDur, BURST_FADE);
@@ -100,9 +122,7 @@ export function createSkyFade(ctx: FadeContext) {
 
   function runBakes(dt: number) {
     const profile = ctx.profile;
-    if (reducedMotion || ctx.params.morphTickMode === 'off') {
-      for (const unit of ctx.units) if (unit?.stage && !unit.stage.burst) unit.stage = null;
-    }
+    if (ambientPaused || reducedMotion || ctx.params.morphTickMode === 'off') cancelAmbientStages();
     let budget = profile.burstTiles;
     if (profile.tier === 2 && dt > 1 / 60) {
       budget = Math.min(2 * budget, Math.round(budget * dt * 60));
@@ -117,28 +137,46 @@ export function createSkyFade(ctx: FadeContext) {
       if (unit.stage!.done >= unit.totalTiles) finishStage(unit, BURST_FADE);
     }
     if (bursting) { ambientDebt = Math.min(ambientDebt, profile.burstTiles); return; }
+    if (ambientPaused) { ambientDebt = 0; return; }
     const order = morphOrder(), mode = ctx.params.morphTickMode;
-    if (reducedMotion || mode === 'off' || !order.length) { ambientDebt = Math.min(ambientDebt, profile.burstTiles); return; }
-    const unit = ctx.units[order[rr % order.length]!]!;
-    if (unit.pendingPromote) { ambientDebt = Math.min(ambientDebt, profile.burstTiles); return; }
-    if (dt <= 0) return;
-    if (!unit.stage) startStage(unit, false);
-    ambientDebt += profile.ambientTilesPerSec[mode === 'slow' ? 'slow' : 'normal'] * dt;
-    // Idle hosts render at 6 Hz. Spend their elapsed share in one strip,
-    // bounded even on resume. At 60 Hz batch small strips to leave drift-only frames.
-    const cap = Math.max(profile.burstTiles, Math.ceil(profile.ambientTilesPerSec.normal / 6));
-    const batch = Math.min(profile.burstTiles, Math.ceil(profile.ambientTilesPerSec.normal / 30));
-    ambientDebt = Math.min(ambientDebt, cap);
-    if (ambientDebt + 1e-9 < batch) return;
-    const count = Math.min(Math.floor(ambientDebt + 1e-9), dt < 1 / 12 ? batch * 2 : cap);
-    const consumed = ctx.bakeStage(unit, count);
+    if (reducedMotion || mode === 'off' || ctx.params.cloudsEnabled === false || !order.length) {
+      ambientDebt = Math.min(ambientDebt, profile.burstTiles);
+      return;
+    }
+    const decision = ambientDecision(dt, order);
+    if (decision.kind !== 'run') {
+      if (decision.kind === 'clamp' || decision.kind === 'blocked') ambientDebt = Math.min(ambientDebt, profile.burstTiles);
+      return;
+    }
+    if (!decision.unit.stage) startStage(decision.unit, false);
+    ambientDebt = decision.debt;
+    if (decision.count <= 0) return;
+    const consumed = ctx.bakeStage(decision.unit, decision.count);
     ambientDebt -= consumed;
-    if (unit.stage!.done >= unit.totalTiles) {
-      finishStage(unit, modeFade());
+    if (decision.unit.stage!.done >= decision.unit.totalTiles) {
+      finishStage(decision.unit, modeFade());
       morphCycleCount++;
       rr = (rr + 1) % order.length;
       ambientDebt = Math.min(ambientDebt, profile.burstTiles);
     }
+  }
+
+  /** Cheap pure ambient-work probe: predicts whether runBakes(dt) would issue
+   *  GL draws, without consuming debt or starting a stage. */
+  function hasAmbientWork(dt: number) {
+    if (hasBurstWork()) return false;
+    const decision = ambientDecision(dt);
+    return decision.kind === 'run' && decision.count > 0 && decision.remaining > 0;
+  }
+
+  /** CPU-only ambient pause: cancels debt/in-flight ambient stages while
+   *  leaving bursts, parameter changes and CPU fades untouched. Resume adds
+   *  no elapsed-time catch-up because debt is zeroed and never accrued while paused. */
+  function setAmbientPaused(paused: boolean) {
+    ambientPaused = !!paused;
+    if (!ambientPaused) return;
+    ambientDebt = 0;
+    cancelAmbientStages();
   }
 
   /** Fades are scalar state only; consumers mix A/B directly in their shader. */
@@ -171,7 +209,8 @@ export function createSkyFade(ctx: FadeContext) {
       || (unit.pendingPromote && unit.pendingBurst) || (unit.burstFade && unit.fade < 1)));
   }
 
-  return {startStage, scheduleChanges, runBakes, updateFades, setReducedMotion, isTransitioning, reset,
+  return {startStage, scheduleChanges, runBakes, hasAmbientWork, hasBurstWork, setAmbientPaused,
+    updateFades, setReducedMotion, isTransitioning, reset,
     get morphCycleCount() { return morphCycleCount; },
     get currentMorphUnit() { return morphOrder()[rr] ?? -1; }};
 }

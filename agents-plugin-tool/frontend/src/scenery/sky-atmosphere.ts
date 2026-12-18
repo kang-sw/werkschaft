@@ -43,7 +43,7 @@ export function updateAtmosphere(gl: WebGL2RenderingContext, res: SkyResources, 
     if (p.u.uMulti) gl.uniform1i(p.u.uMulti,1);
     if (p.u.uSunY) gl.uniform1f(p.u.uSunY,snap.sunW[1]!);
     if (p.u.uEncoded) gl.uniform1f(p.u.uEncoded,t.halfFloat ? 0 : 1);
-    gl.bindFramebuffer(gl.FRAMEBUFFER,t.fbo);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,t.fbo);
     gl.viewport(0,0,t.w,t.h);
     gl.drawArrays(gl.TRIANGLES,0,3);
     t.snapshot = snap;

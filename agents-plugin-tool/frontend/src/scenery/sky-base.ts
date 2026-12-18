@@ -13,7 +13,7 @@ import {createSkyDraw} from './sky-draw.ts';
 import type {SkyOptions, SkyParams, SkyResources, SkySnapshot, SkyUnit} from './sky-engine-types.ts';
 import {resolveSkyProfile} from './sky-profile.ts';
 import type {SkyTier} from './sky-profile.ts';
-import {allocatedProfile, createTierBank, deleteUnitTargets, reallocateUnitTargets, warmUpUnit} from './sky-tier.ts';
+import {allocatedProfile, createTierBank, deleteUnitTargets, reallocateUnitTargets, warmUpUnit, warmUpUpscales} from './sky-tier.ts';
 import {createSkyFade, createSkyFrameClock} from './sky-fade.ts';
 import type {SkyStageContext} from './sky-fade.ts';
 const nowMs = () => performance.now();
@@ -477,7 +477,7 @@ function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profil
   });
 
   const bake = createSkyBakeSetup(gl, {get res(){return res;}, compFor});
-  const {setupUnit, bindNoise} = bake;
+  const {setupUnit} = bake;
   function bakeStage(unit: SkyUnit, count: number) {
     const before = unit.stage!.done;
     bakePxThisFrame += bake.bakeStage(unit, count);
@@ -563,10 +563,7 @@ function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profil
       checkBank(bank);
       const start = nowMs();
       // setupUnit's updateAtmosphere(..., true) refreshes a displaced scratch LUT atomically before drawing.
-      pixels += withSkyBake(gl, bank, () => {
-        setup.bindNoise();
-        return warmPreview(unit, source, setup.setupUnit);
-      });
+      pixels += withSkyBake(gl, bank, () => warmPreview(unit, source, setup.setupUnit), {readFb: warmUpUpscales(unit)});
       ms += nowMs() - start;
       lastLayer = unit.index;
       yield 'sky preview unit ' + unit.index;
@@ -685,23 +682,56 @@ function assembleSkyBase(gl: WebGL2RenderingContext, options: SkyOptions, profil
     const dt = frameClock.frameDelta(dtSec, nowSec);
     advanceClocks(dt);
 
-    withSkyBake(gl, res!, () => {
-      if (!matchesAtmosphere(res!.air.view, sunW[1]!, params.haze + 2 * params.fogBoost, params.overcast, params.nightFactor)) {
-        updateAtmosphere(gl, res!, makeSnap(0, params.quality, 0), false);
-      }
-      bindNoise();
-      if (cold || presetChanged || compositionDirty) {
-        previewAll();
-      } else if (pendingPreviews.length) {
-        previewUnit(res!.units[pendingPreviews.shift()!]!);
-      } else if (params.cloudsEnabled || fades.isTransitioning()) {
-        fades.updateFades(dt);
-        fades.scheduleChanges();
-        fades.runBakes(dt);
-      }
-    });
+    const previewing = cold || presetChanged || compositionDirty || pendingPreviews.length > 0;
+    if (!previewing) {
+      // CPU-only fade progression and change scheduling stay outside the GL gate.
+      fades.updateFades(dt);
+      fades.scheduleChanges();
+    }
+    const atmosphereDirty = !matchesAtmosphere(res!.air.view, sunW[1]!, params.haze + 2 * params.fogBoost, params.overcast, params.nightFactor);
+    const burstWork = !previewing && fades.hasBurstWork();
+    const ambientWork = !previewing && fades.hasAmbientWork(dt);
+    const hasWork = previewing || atmosphereDirty || burstWork || ambientWork;
+    if (hasWork) {
+      const readFb = previewing && previewNeedsReadFb();
+      withSkyBake(gl, res!, () => {
+        if (atmosphereDirty) {
+          updateAtmosphere(gl, res!, makeSnap(0, params.quality, 0), false);
+        }
+        if (cold || presetChanged || compositionDirty) {
+          previewAll();
+        } else if (pendingPreviews.length) {
+          previewUnit(res!.units[pendingPreviews.shift()!]!);
+        } else if (!previewing) {
+          fades.runBakes(dt);
+        }
+      }, {readFb});
+    } else if (!previewing) {
+      // Zero-GL tick: still advance ambient debt/stage exactly once so future work
+      // is not starved while runBakes stays draw-free under the same predicates.
+      fades.runBakes(dt);
+    }
     recordStats();
     bakeMs = nowMs() - started;
+  }
+
+  function previewNeedsReadFb() {
+    if (!res) return false;
+    let indices: number[] = [];
+    if (cold || presetChanged || compositionDirty) {
+      indices = res.units.flatMap(unit => unit ? [unit.index] : []);
+      if (cold || !profile.amortizePreview) {
+        // previewAll warms every enabled layer.
+      } else if (indices.length) {
+        indices = [indices[0]!];
+      }
+    } else if (pendingPreviews.length) {
+      indices = [pendingPreviews[0]!];
+    }
+    return indices.some(index => {
+      const unit = res!.units[index];
+      return !!unit && warmUpUpscales(unit);
+    });
   }
 
   const {displayTexture, bindSamplers, drawSkyBackdrop, drawPrecipitation, drawLayerMapsDebug} = createSkyDraw(gl, {
@@ -852,6 +882,7 @@ get ready() {return ready;}, get contextDirty() {return contextDirty;}, get laye
     tierSteps,
     setTier,
     setReducedMotion: fades.setReducedMotion,
+    setAmbientPaused(paused: boolean) { fades.setAmbientPaused(paused); },
     setParams,
     applyWeatherState,
     setSeed,
