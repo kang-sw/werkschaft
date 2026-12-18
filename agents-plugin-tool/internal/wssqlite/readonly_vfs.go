@@ -3,11 +3,103 @@ package wssqlite
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
+
+	sqlitevfs "modernc.org/sqlite/vfs"
 )
+
+// The read-only VFS is registered exactly once per process and never closed.
+//
+// Pinned upstream trap in modernc.org/sqlite@v1.30.2: vfs.New passes the vfs
+// pointer to Xsqlite3_fsFS (vfs/vfs_darwin_arm64.go:1294), which allocates it
+// through sqlite3.Xsqlite3_malloc. On Darwin arm64 that allocator stores an
+// 8-byte size header and returns malloc+8 (lib/sqlite_darwin_arm64.go:17885-93),
+// and its free path subtracts 8 before calling libc free
+// (lib/sqlite_darwin_arm64.go:17910-15). vfs.FS.Close, however, calls
+// libc.Xfree(f.cvfs) directly on the interior pointer
+// (vfs/patches.go:209-220), corrupting the process allocator when a snapshot
+// is closed. Calling sqlitevfs.New once and deliberately retaining its FS
+// handle for the process lifetime avoids that upstream Close entirely while
+// still letting each snapshot register its own unique virtual file name in
+// readonlyVFSRegistry.
+var (
+	readonlyVFSOnce     sync.Once
+	readonlyVFSName     string
+	readonlyVFSInstance *readonlyVFSRegistry
+	readonlyVFSErr      error
+)
+
+func readonlyVFS() (string, *readonlyVFSRegistry, error) {
+	readonlyVFSOnce.Do(func() {
+		registry := &readonlyVFSRegistry{files: make(map[string]*readonlyOverlayFS)}
+		name, _, err := sqlitevfs.New(registry)
+		if err != nil {
+			readonlyVFSErr = err
+			return
+		}
+		readonlyVFSName = name
+		readonlyVFSInstance = registry
+	})
+	return readonlyVFSName, readonlyVFSInstance, readonlyVFSErr
+}
+
+// readonlyVFSRegistry maps opaque per-snapshot virtual database names to their
+// overlay files. SQLite resolves the virtual file name through Open while the
+// snapshot is alive; entries are removed once the snapshot database is closed.
+// Virtual names carry no source paths and are never reused.
+type readonlyVFSRegistry struct {
+	mu    sync.RWMutex
+	files map[string]*readonlyOverlayFS
+	seq   atomic.Uint64
+}
+
+const readonlyVirtualNamePrefix = "wsmeta-readonly-"
+
+func (r *readonlyVFSRegistry) register(overlay *readonlyOverlayFS) string {
+	name := fmt.Sprintf("%s%d", readonlyVirtualNamePrefix, r.seq.Add(1))
+	overlay.name = name
+	r.mu.Lock()
+	r.files[name] = overlay
+	r.mu.Unlock()
+	return name
+}
+
+func (r *readonlyVFSRegistry) remove(name string) {
+	if name == "" {
+		return
+	}
+	r.mu.Lock()
+	delete(r.files, name)
+	r.mu.Unlock()
+}
+
+func (r *readonlyVFSRegistry) count() int {
+	r.mu.RLock()
+	n := len(r.files)
+	r.mu.RUnlock()
+	return n
+}
+
+func (r *readonlyVFSRegistry) Open(name string) (fs.File, error) {
+	key := name
+	if strings.HasPrefix(key, "/") {
+		key = key[1:]
+	}
+	r.mu.RLock()
+	overlay := r.files[key]
+	r.mu.RUnlock()
+	if overlay == nil {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
+	}
+	return overlay.Open(key)
+}
 
 // readonlyOverlayFS exposes one synthetic database file whose bytes are read
 // directly from the source database and committed WAL pages. It never

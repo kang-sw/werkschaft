@@ -14,7 +14,6 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsstate"
 	_ "modernc.org/sqlite"
-	sqlitevfs "modernc.org/sqlite/vfs"
 )
 
 const (
@@ -25,7 +24,6 @@ const (
 	sqliteMinPageSize  = 512
 	sqliteMaxPageSize  = 65536
 	snapshotReadChunk  = 32 * 1024
-	snapshotVirtualDB  = "wsmeta-readonly"
 
 	walIndexVersion      = 3007000
 	walIndexHdrSize      = 48
@@ -47,17 +45,18 @@ var ErrSourceChanged = errors.New("wssqlite: read-only snapshot source changed w
 // ReadOnlySnapshot is an immutable SQLite connection over a database file and
 // its committed WAL pages. Close verifies that the source files did not change.
 type ReadOnlySnapshot struct {
-	db        *sql.DB
-	vfs       *sqlitevfs.FS
-	dbSrc     *readonlySource
-	walSrc    *readonlySource
-	walPath   string
-	walExist  bool
-	shmSrc    *readonlySource
-	shmPath   string
-	shmExist  bool
-	shmHeader []byte
-	closed    bool
+	db          *sql.DB
+	registry    *readonlyVFSRegistry
+	virtualName string
+	dbSrc       *readonlySource
+	walSrc      *readonlySource
+	walPath     string
+	walExist    bool
+	shmSrc      *readonlySource
+	shmPath     string
+	shmExist    bool
+	shmHeader   []byte
+	closed      bool
 }
 
 // DB returns the read-only SQLite connection.
@@ -94,17 +93,22 @@ func OpenReadOnlySnapshot(ctx context.Context, dbPath string) (*ReadOnlySnapshot
 		shmExist: false,
 	}
 	cleanup := func() {
-		if snap.vfs != nil {
-			_ = snap.vfs.Close()
+		if snap.db != nil {
+			_ = snap.db.Close()
+			snap.db = nil
 		}
+		snap.releaseVFS()
 		if snap.dbSrc != nil {
 			_ = snap.dbSrc.close()
+			snap.dbSrc = nil
 		}
 		if snap.walSrc != nil {
 			_ = snap.walSrc.close()
+			snap.walSrc = nil
 		}
 		if snap.shmSrc != nil {
 			_ = snap.shmSrc.close()
+			snap.shmSrc = nil
 		}
 	}
 	walSrc, exists, err := openReadonlyOptionalSource(snap.walPath)
@@ -140,9 +144,14 @@ func OpenReadOnlySnapshot(ctx context.Context, dbPath string) (*ReadOnlySnapshot
 		cleanup()
 		return nil, err
 	}
-	vfsName, vfsHandle, err := sqlitevfs.New(&readonlyOverlayFS{
+	vfsName, registry, err := readonlyVFS()
+	if err != nil {
+		cleanup()
+		return nil, fmt.Errorf("wssqlite: register read-only VFS: %w", err)
+	}
+	snap.registry = registry
+	snap.virtualName = registry.register(&readonlyOverlayFS{
 		ctx:      ctx,
-		name:     snapshotVirtualDB,
 		db:       dbSrc.file,
 		wal:      readonlyWALFile(walSrc),
 		dbSize:   dbSrc.handle.Size,
@@ -151,12 +160,7 @@ func OpenReadOnlySnapshot(ctx context.Context, dbPath string) (*ReadOnlySnapshot
 		size:     overlay.size,
 		modTime:  dbSrc.handle.ModTime,
 	})
-	if err != nil {
-		cleanup()
-		return nil, fmt.Errorf("wssqlite: register read-only VFS: %w", err)
-	}
-	snap.vfs = vfsHandle
-	dsn := fmt.Sprintf("file:%s?mode=ro&immutable=1&vfs=%s", snapshotVirtualDB, vfsName)
+	dsn := fmt.Sprintf("file:%s?mode=ro&immutable=1&vfs=%s", snap.virtualName, vfsName)
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		cleanup()
@@ -168,22 +172,29 @@ func OpenReadOnlySnapshot(ctx context.Context, dbPath string) (*ReadOnlySnapshot
 	db.SetConnMaxIdleTime(0)
 	snap.db = db
 	if err := db.PingContext(ctx); err != nil {
-		_ = db.Close()
-		snap.db = nil
 		cleanup()
 		return nil, fmt.Errorf("wssqlite: open read-only SQLite snapshot: %w", err)
 	}
 	if err := snap.verifySources(); err != nil {
-		_ = db.Close()
-		snap.db = nil
 		cleanup()
 		return nil, err
 	}
 	return snap, nil
 }
 
-// Close releases the SQLite connection and VFS, then verifies that the source
-// database and WAL are unchanged. It never checkpoints or truncates them.
+// releaseVFS removes this snapshot's virtual file from the process-lifetime
+// read-only VFS registry. It must run only after the snapshot database has
+// been closed so SQLite can no longer open the virtual file.
+func (s *ReadOnlySnapshot) releaseVFS() {
+	if s.registry != nil && s.virtualName != "" {
+		s.registry.remove(s.virtualName)
+		s.virtualName = ""
+	}
+}
+
+// Close releases the SQLite connection and virtual file registration, then
+// verifies that the source database and WAL are unchanged. It never
+// checkpoints or truncates them.
 func (s *ReadOnlySnapshot) Close() error {
 	if s == nil || s.closed {
 		return nil
@@ -196,12 +207,7 @@ func (s *ReadOnlySnapshot) Close() error {
 		}
 		s.db = nil
 	}
-	if s.vfs != nil {
-		if err := s.vfs.Close(); err != nil {
-			errs = append(errs, err)
-		}
-		s.vfs = nil
-	}
+	s.releaseVFS()
 	if err := s.verifySources(); err != nil {
 		errs = append(errs, err)
 	}

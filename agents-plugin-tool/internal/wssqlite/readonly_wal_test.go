@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -587,5 +588,257 @@ func TestReadonlyWALCanceledContextLeavesSources(t *testing.T) {
 	after := readonlyWALSnapshotTree(t, dir)
 	if !reflect.DeepEqual(before, after) {
 		t.Fatalf("canceled snapshot changed source tree:\nbefore %v\nafter  %v", before, after)
+	}
+}
+
+func TestReadonlyWALVFSRegistryConcurrentSnapshotsAndOrdinaryAccess(t *testing.T) {
+	_, registry, err := readonlyVFS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseline := registry.count()
+
+	_, dbPathA, _, _ := writeReadonlyWALFixture(t)
+	sharedDir := t.TempDir()
+	sharedDB, sharedPath := createReadonlyWALSharedStore(t, sharedDir)
+	defer sharedDB.Close()
+	ordinaryDir := t.TempDir()
+	ordinaryDB, _ := createReadonlyWALStore(t, ordinaryDir)
+	defer ordinaryDB.Close()
+
+	errCh := make(chan error, 8)
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 40; i++ {
+			key := fmt.Sprintf("ordinary%d", i)
+			if _, err := ordinaryDB.Exec(`INSERT INTO kv(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v`, key, "v"); err != nil {
+				errCh <- fmt.Errorf("ordinary insert: %w", err)
+				return
+			}
+			var value string
+			if err := ordinaryDB.QueryRow(`SELECT v FROM kv WHERE k = ?`, key).Scan(&value); err != nil {
+				errCh <- fmt.Errorf("ordinary select: %w", err)
+				return
+			}
+			if value != "v" {
+				errCh <- fmt.Errorf("ordinary value = %q, want v", value)
+				return
+			}
+		}
+	}()
+
+	const workers = 6
+	const iterations = 4
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			for i := 0; i < iterations; i++ {
+				if (w+i)%2 == 0 {
+					snap, err := OpenReadOnlySnapshot(context.Background(), dbPathA)
+					if err != nil {
+						errCh <- fmt.Errorf("worker %d open fixture A: %w", w, err)
+						return
+					}
+					var value string
+					queryErr := snap.DB().QueryRow(`SELECT v FROM kv WHERE k = 'alpha'`).Scan(&value)
+					closeErr := snap.Close()
+					if queryErr != nil {
+						errCh <- fmt.Errorf("worker %d query fixture A: %w", w, queryErr)
+						return
+					}
+					if closeErr != nil {
+						errCh <- fmt.Errorf("worker %d close fixture A: %w", w, closeErr)
+						return
+					}
+					if value != "three" {
+						errCh <- fmt.Errorf("worker %d fixture A value = %q, want three", w, value)
+						return
+					}
+					continue
+				}
+				snap, err := OpenReadOnlySnapshot(context.Background(), sharedPath)
+				if err != nil {
+					errCh <- fmt.Errorf("worker %d open shared: %w", w, err)
+					return
+				}
+				var value string
+				queryErr := snap.DB().QueryRow(`SELECT v FROM kv WHERE k = 'k0'`).Scan(&value)
+				closeErr := snap.Close()
+				if queryErr != nil {
+					errCh <- fmt.Errorf("worker %d query shared: %w", w, queryErr)
+					return
+				}
+				if closeErr != nil {
+					errCh <- fmt.Errorf("worker %d close shared: %w", w, closeErr)
+					return
+				}
+				if value != "after" {
+					errCh <- fmt.Errorf("worker %d shared value = %q, want after", w, value)
+					return
+				}
+			}
+		}(w)
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := registry.count(); got != baseline {
+		t.Fatalf("registry entries after concurrent snapshots = %d, want %d", got, baseline)
+	}
+
+	snapA, err := OpenReadOnlySnapshot(context.Background(), dbPathA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapB, err := OpenReadOnlySnapshot(context.Background(), sharedPath)
+	if err != nil {
+		_ = snapA.Close()
+		t.Fatal(err)
+	}
+	nameA, nameB := snapA.virtualName, snapB.virtualName
+	if nameA == "" || nameB == "" || nameA == nameB {
+		_ = snapA.Close()
+		_ = snapB.Close()
+		t.Fatalf("snapshot virtual names = (%q, %q), want distinct non-empty", nameA, nameB)
+	}
+	if strings.Contains(nameA, dbPathA) || strings.Contains(nameB, sharedPath) {
+		_ = snapA.Close()
+		_ = snapB.Close()
+		t.Fatalf("virtual names expose source paths: (%q, %q)", nameA, nameB)
+	}
+	if got := registry.count(); got != baseline+2 {
+		_ = snapA.Close()
+		_ = snapB.Close()
+		t.Fatalf("registry entries with two snapshots = %d, want %d", got, baseline+2)
+	}
+	var valueA, valueB string
+	if err := snapA.DB().QueryRow(`SELECT v FROM kv WHERE k = 'alpha'`).Scan(&valueA); err != nil {
+		_ = snapA.Close()
+		_ = snapB.Close()
+		t.Fatal(err)
+	}
+	if err := snapB.DB().QueryRow(`SELECT v FROM kv WHERE k = 'k0'`).Scan(&valueB); err != nil {
+		_ = snapA.Close()
+		_ = snapB.Close()
+		t.Fatal(err)
+	}
+	if valueA != "three" || valueB != "after" {
+		_ = snapA.Close()
+		_ = snapB.Close()
+		t.Fatalf("isolated values = (%q, %q), want (three, after)", valueA, valueB)
+	}
+	if err := snapA.Close(); err != nil {
+		_ = snapB.Close()
+		t.Fatal(err)
+	}
+	if got := registry.count(); got != baseline+1 {
+		_ = snapB.Close()
+		t.Fatalf("registry entries after closing A = %d, want %d", got, baseline+1)
+	}
+	registry.mu.RLock()
+	_, stillA := registry.files[nameA]
+	_, stillB := registry.files[nameB]
+	registry.mu.RUnlock()
+	if stillA || !stillB {
+		_ = snapB.Close()
+		t.Fatalf("registry after closing A: A present=%v B present=%v", stillA, stillB)
+	}
+	if err := snapB.DB().QueryRow(`SELECT v FROM kv WHERE k = 'k0'`).Scan(&valueB); err != nil {
+		_ = snapB.Close()
+		t.Fatalf("snapshot B after closing A: %v", err)
+	}
+	if valueB != "after" {
+		_ = snapB.Close()
+		t.Fatalf("snapshot B value = %q, want after", valueB)
+	}
+	if err := snapB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := registry.count(); got != baseline {
+		t.Fatalf("registry entries after closing B = %d, want %d", got, baseline)
+	}
+}
+
+// readonlyCancelAfterRegister cancels once the snapshot has registered its
+// virtual file, forcing PingContext to fail through the open error path.
+type readonlyCancelAfterRegister struct {
+	context.Context
+	registry *readonlyVFSRegistry
+	baseline int
+	closed   chan struct{}
+}
+
+func (c *readonlyCancelAfterRegister) active() bool {
+	return c.registry.count() > c.baseline
+}
+
+func (c *readonlyCancelAfterRegister) Err() error {
+	if c.active() {
+		return context.Canceled
+	}
+	return nil
+}
+
+func (c *readonlyCancelAfterRegister) Done() <-chan struct{} {
+	if c.active() {
+		return c.closed
+	}
+	return nil
+}
+
+func TestReadonlyWALVFSRegistryReleasesAfterOpenError(t *testing.T) {
+	_, registry, err := readonlyVFS()
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseline := registry.count()
+	_, dbPath, _, _ := writeReadonlyWALFixture(t)
+	closed := make(chan struct{})
+	close(closed)
+	ctx := &readonlyCancelAfterRegister{
+		Context:  context.Background(),
+		registry: registry,
+		baseline: baseline,
+		closed:   closed,
+	}
+	snap, err := OpenReadOnlySnapshot(ctx, dbPath)
+	if snap != nil {
+		_ = snap.Close()
+		t.Fatal("snapshot opened despite canceled registration context")
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("OpenReadOnlySnapshot = %v, want context.Canceled", err)
+	}
+	if got := registry.count(); got != baseline {
+		t.Fatalf("registry entries after open error = %d, want %d", got, baseline)
+	}
+	snap, err = OpenReadOnlySnapshot(context.Background(), dbPath)
+	if err != nil {
+		t.Fatalf("snapshot after open error: %v", err)
+	}
+	if got := registry.count(); got != baseline+1 {
+		_ = snap.Close()
+		t.Fatalf("registry entries with recovered snapshot = %d, want %d", got, baseline+1)
+	}
+	var value string
+	if err := snap.DB().QueryRow(`SELECT v FROM kv WHERE k = 'alpha'`).Scan(&value); err != nil {
+		_ = snap.Close()
+		t.Fatal(err)
+	}
+	if err := snap.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if value != "three" {
+		t.Fatalf("recovered snapshot value = %q, want three", value)
+	}
+	if got := registry.count(); got != baseline {
+		t.Fatalf("registry entries after recovered close = %d, want %d", got, baseline)
 	}
 }
