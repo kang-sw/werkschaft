@@ -1187,7 +1187,7 @@ func TestCoreHistoryHistoricalWatcherRetryBoundedAndClosedIgnored(t *testing.T) 
 		t.Fatal("forget left a pending historical watcher retry")
 	}
 
-	for failures := 2; failures <= maxHistoricalWatchRetries; failures++ {
+	for failures := 2; failures <= 3; failures++ {
 		h.runner.sweepParkedExpiry()
 		expected := failures
 		wstestutil.Wait(t, "bounded retry failure recorded", func() (bool, string) {

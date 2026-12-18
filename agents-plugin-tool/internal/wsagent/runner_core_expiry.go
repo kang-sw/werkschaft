@@ -46,14 +46,18 @@ type historicalExpiryCandidate struct {
 }
 
 const (
-	// historicalExpiryRetryBackoff bounds cheap re-screening of an overdue
-	// historical worker blocked by a descendant or runtime transition. It is a
-	// heap deadline checked by the existing parked-expiry heartbeat, never a
-	// per-item timer. Descendant transitions move blocked ancestors back to
-	// the ready heap immediately so leaf->ancestor progress stays immediate.
+	// historicalExpiryRetryBackoff bounds re-attempts of an overdue historical
+	// worker deferred by a descendant/runtime transition or by a post-screen
+	// failure (pending mailbox, peek error, cold read, registration lock, or
+	// persist failure). It is a heap deadline checked by the existing
+	// parked-expiry heartbeat, never a per-item timer. Descendant transitions
+	// still move blocked ancestors back to the ready heap immediately so
+	// leaf->ancestor progress stays immediate.
 	historicalExpiryRetryBackoff = time.Hour
 	// historicalExpiryPassBatch bounds candidate screening per sweep pass. A
-	// sweep repeats passes only while a candidate actually retired.
+	// sweep repeats passes while due ready candidates remain; deferred
+	// failures move to the retry heap, so each due entry is attempted at most
+	// once per sweep.
 	historicalExpiryPassBatch = 64
 )
 
@@ -235,8 +239,9 @@ func (r *Runner) wakeHistoricalExpiryAncestorsLocked(parent *ParentRef) {
 // sweepHistoricalExpiry periodically retires due idle historical associations
 // in place. It schedules only summary-eligible historical workers in deadline
 // heaps, screens runtime ownership and guarded descendants under r.mu before
-// any mailbox peek or body hydration, and repeats passes so a due leaf retires
-// before its due historical ancestor.
+// any mailbox peek or body hydration, and repeats bounded passes while due
+// ready candidates remain so a due leaf retires before its due historical
+// ancestor and a wholly blocked batch cannot starve later ready rows.
 func (r *Runner) sweepHistoricalExpiry() {
 	if !r.startupReady() {
 		return
@@ -250,25 +255,22 @@ func (r *Runner) sweepHistoricalExpiry() {
 			return
 		}
 		sort.Slice(candidates, func(i, j int) bool { return candidates[i].id < candidates[j].id })
-		progress := false
 		for _, candidate := range candidates {
-			if r.retireDueHistorical(candidate, now, expiry) {
-				progress = true
-			} else {
-				r.requeueHistoricalExpiryCandidate(candidate.id)
+			if !r.retireDueHistorical(candidate, now, expiry) {
+				r.deferHistoricalExpiryCandidate(candidate.id, now)
 			}
-		}
-		if !progress {
-			return
 		}
 	}
 }
 
-func (r *Runner) requeueHistoricalExpiryCandidate(id string) {
+// deferHistoricalExpiryCandidate backs a candidate that failed after summary
+// screening off to the retry heap so later ready rows make progress and sweeps
+// before its retry deadline perform no mailbox peeks or record I/O.
+func (r *Runner) deferHistoricalExpiryCandidate(id string, now time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if e, ok := r.historicalExpiry[id]; ok && e.readyIndex < 0 && e.retryIndex < 0 {
-		r.scheduleHistoricalExpiryReadyLocked(e)
+		r.scheduleHistoricalExpiryRetryLocked(e, now.Add(historicalExpiryRetryBackoff))
 	}
 }
 

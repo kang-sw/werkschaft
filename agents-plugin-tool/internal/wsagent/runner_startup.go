@@ -682,9 +682,10 @@ func (r *Runner) legacyMailSettled(rec Record) bool {
 // holder association already settled before this daemon started. It requires
 // durable evidence in the session's registration row, not merely HostPID 0:
 // a recorded stopped host with a durable exit, no host process, and a record
-// with no pending turn, input, or handoff fence. Non-Pi callers also require
-// legacyMailSettled so outstanding or undecodable legacy child mail keeps the
-// record on the normal startup drain path.
+// with no pending turn, input, or handoff fence. Startup classifies such a
+// record as historical before legacy child-mail drain, and pending or
+// undecodable legacy child mail keeps it protected from expiry until that drain
+// settles it; legacyMailSettled only controls a startup counter.
 func (r *Runner) historicalSettledAssociationBase(rec Record) bool {
 	if rec.ClosedAt != "" || rec.handedOff() || rec.HandedOffAt != "" ||
 		rec.HolderID == "" || rec.HostPID != 0 ||

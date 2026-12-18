@@ -295,17 +295,21 @@ type coreExpiryPeekMail struct {
 	*fakeMail
 	mu      sync.Mutex
 	pending map[string]bool
+	failing map[string]bool
 	peeks   int
 }
 
 func newCoreExpiryPeekMail(mail *fakeMail) *coreExpiryPeekMail {
-	return &coreExpiryPeekMail{fakeMail: mail, pending: map[string]bool{}}
+	return &coreExpiryPeekMail{fakeMail: mail, pending: map[string]bool{}, failing: map[string]bool{}}
 }
 
 func (m *coreExpiryPeekMail) PeekMailSenders(_, key string) ([]string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.peeks++
+	if m.failing[key] {
+		return nil, errors.New("mailbox peek unavailable")
+	}
 	if m.pending[key] {
 		return []string{"mail-sender"}, nil
 	}
@@ -320,6 +324,22 @@ func (m *coreExpiryPeekMail) setPending(key string, pending bool) {
 		delete(m.pending, key)
 	}
 	m.mu.Unlock()
+}
+
+func (m *coreExpiryPeekMail) setFailing(key string, failing bool) {
+	m.mu.Lock()
+	if failing {
+		m.failing[key] = true
+	} else {
+		delete(m.failing, key)
+	}
+	m.mu.Unlock()
+}
+
+func (m *coreExpiryPeekMail) peekCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.peeks
 }
 
 func TestCoreHistoryHistoricalExpiryRespectsSubtreeAndMailboxProtection(t *testing.T) {
@@ -359,9 +379,17 @@ func TestCoreHistoryHistoricalExpiryRespectsSubtreeAndMailboxProtection(t *testi
 	assertCoreExpiryOpenHistorical(t, h, mailWorker, false)
 	assertCoreExpiryNoHolderOps(t, h)
 
-	// Releasing mailbox protection retires only that due leaf; the still-open
-	// young historical child continues to block its due ancestor.
+	// Releasing mailbox protection leaves the backed-off retry deadline in
+	// charge: sweeps before it do no work, and the due retry then retires only
+	// that leaf; the still-open young historical child continues to block its
+	// due ancestor.
 	pm.setPending("key-"+mailWorker.id, false)
+	clk.advance(historicalExpiryRetryBackoff - time.Minute)
+	h.runner.sweepParkedExpiry()
+	assertCoreExpiryOpenHistorical(t, h, mailWorker, false)
+	assertCoreExpiryOpenHistorical(t, h, parent, false)
+	assertCoreExpiryOpenHistorical(t, h, youngChild, false)
+	clk.advance(2 * time.Minute)
 	h.runner.sweepParkedExpiry()
 	assertCoreExpiryClosedPreserved(t, h, mailWorker, clk.Now())
 	assertCoreExpiryOpenHistorical(t, h, parent, false)
@@ -373,6 +401,190 @@ func TestCoreHistoryHistoricalExpiryRespectsSubtreeAndMailboxProtection(t *testi
 	h.runner.sweepParkedExpiry()
 	assertCoreExpiryClosedPreserved(t, h, youngChild, clk.Now())
 	assertCoreExpiryClosedPreserved(t, h, parent, clk.Now())
+	assertCoreExpiryOpenHistorical(t, h, root, false)
+	assertCoreExpiryNoHolderOps(t, h)
+}
+
+func TestCoreHistoryHistoricalExpiryBacksOffBlockedCohortAndAdvancesLaterDue(t *testing.T) {
+	h := newLeadHarness(t)
+	h.opts.heartbeat = time.Hour
+	clk := &testClock{now: time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)}
+	h.opts.Now = clk.Now
+	h.opts.closedColdCap = 1
+	pm := newCoreExpiryPeekMail(h.mail)
+	h.opts.Mail = pm
+	h.globalProfile("fixture", `{"backend":"claude","lead":true}`)
+	const endpoint = "http://127.0.0.1:1"
+
+	root := coreExpiryLead(t, h, 0, "histbackofflead", "gc-102030405060708090a0b0c0d0e0f9a01-1", nil)
+	const cohort = historicalExpiryPassBatch
+	cohortFixtures := make([]settledHistoryFixture, 0, cohort)
+	for i := 0; i < cohort; i++ {
+		id := fmt.Sprintf("histbackoffcohort%02d", i)
+		f := coreExpiryWorker(t, h, i+1, id,
+			fmt.Sprintf("gc-102030405060708090a0b0c0d0e0f9b%02d-2", i), root.id, coreExpiryLastActive, nil)
+		if i < cohort/2 {
+			pm.setPending("key-"+id, true)
+		} else {
+			pm.setFailing("key-"+id, true)
+		}
+		cohortFixtures = append(cohortFixtures, f)
+	}
+	later := coreExpiryWorker(t, h, cohort+1, "histbackofflater",
+		"gc-102030405060708090a0b0c0d0e0f9c00-2", root.id, "2026-12-02T00:00:00Z", nil)
+	protectedTranscript := writeCoreExpiryTranscript(t, h, cohortFixtures[0].id, `{"turn":"protected-raw"}`+"\n")
+	failingTranscript := writeCoreExpiryTranscript(t, h, cohortFixtures[cohort/2].id, `{"turn":"failing-raw"}`+"\n")
+
+	h.endpoint = endpoint
+	h.start()
+	wstestutil.WaitSignal(t, "startup rejoin", h.runner.rejoined)
+
+	clk.advance(18 * 24 * time.Hour)
+	ioBeforeFirst := wsstate.FileIOCounters()["file_io_total"]
+	h.runner.sweepParkedExpiry()
+	ioAfterFirst := wsstate.FileIOCounters()["file_io_total"]
+	if ioAfterFirst <= ioBeforeFirst {
+		t.Fatalf("cohort sweep performed no file I/O for the later retiring worker: before=%d after=%d", ioBeforeFirst, ioAfterFirst)
+	}
+	retryAt := clk.Now().Add(historicalExpiryRetryBackoff)
+	assertCohortBackedOff := func() {
+		t.Helper()
+		h.runner.mu.Lock()
+		defer h.runner.mu.Unlock()
+		for _, f := range cohortFixtures {
+			s, ok := h.runner.closedIndex[f.id]
+			if !ok || !s.historical || s.state.ClosedAt != "" {
+				t.Fatalf("backed-off historical %s summary = %+v (ok=%v)", f.id, s, ok)
+			}
+			e, ok := h.runner.historicalExpiry[f.id]
+			if !ok || e.readyIndex >= 0 || e.retryIndex < 0 || !e.retryAt.Equal(retryAt) {
+				t.Fatalf("backed-off historical %s entry = %+v (ok=%v), want retry at %s", f.id, e, ok, retryAt)
+			}
+		}
+	}
+	assertCohortBackedOff()
+	h.runner.mu.Lock()
+	laterSummary, laterKnown := h.runner.closedIndex[later.id]
+	_, laterScheduled := h.runner.historicalExpiry[later.id]
+	h.runner.mu.Unlock()
+	if !laterKnown || laterSummary.historical || laterSummary.state.ClosedAt == "" || laterScheduled {
+		t.Fatalf("later due historical %s summary = %+v (known=%v scheduled=%v), want retired", later.id, laterSummary, laterKnown, laterScheduled)
+	}
+
+	peeks := pm.peekCount()
+	if peeks == 0 {
+		t.Fatal("blocked cohort sweep did not peek the protected or failing mailboxes")
+	}
+	h.runner.sweepParkedExpiry()
+	if got := pm.peekCount(); got != peeks {
+		t.Fatalf("sweep before retry deadline repeated mailbox peeks: %d -> %d", peeks, got)
+	}
+	if got := wsstate.FileIOCounters()["file_io_total"]; got != ioAfterFirst {
+		t.Fatalf("sweep before retry deadline performed %d file operations", got-ioAfterFirst)
+	}
+	assertCohortBackedOff()
+	assertCoreExpiryClosedPreserved(t, h, later, clk.Now())
+
+	for i, f := range cohortFixtures {
+		if i < cohort/2 {
+			pm.setPending("key-"+f.id, false)
+		} else {
+			pm.setFailing("key-"+f.id, false)
+		}
+	}
+	clk.advance(historicalExpiryRetryBackoff - time.Minute)
+	ioBeforeDeadline := wsstate.FileIOCounters()["file_io_total"]
+	h.runner.sweepParkedExpiry()
+	if got := pm.peekCount(); got != peeks {
+		t.Fatalf("released but not-yet-due cohort repeated mailbox peeks: %d -> %d", peeks, got)
+	}
+	if got := wsstate.FileIOCounters()["file_io_total"]; got != ioBeforeDeadline {
+		t.Fatalf("released but not-yet-due cohort sweep performed %d file operations", got-ioBeforeDeadline)
+	}
+	assertCohortBackedOff()
+
+	clk.advance(2 * time.Minute)
+	h.runner.sweepParkedExpiry()
+	if got := pm.peekCount(); got <= peeks {
+		t.Fatalf("due retry sweep did not peek released cohort mailboxes: %d -> %d", peeks, got)
+	}
+	for _, f := range cohortFixtures {
+		assertCoreExpiryClosedPreserved(t, h, f, clk.Now())
+	}
+	assertCoreExpiryTranscript(t, h, cohortFixtures[0].id, protectedTranscript)
+	assertCoreExpiryTranscript(t, h, cohortFixtures[cohort/2].id, failingTranscript)
+	assertCoreExpiryOpenHistorical(t, h, root, false)
+	assertCoreExpiryNoHolderOps(t, h)
+}
+
+func TestCoreHistoryHistoricalExpiryColdReadFailureBacksOffAndRetries(t *testing.T) {
+	h := newLeadHarness(t)
+	h.opts.heartbeat = time.Hour
+	clk := &testClock{now: time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)}
+	h.opts.Now = clk.Now
+	h.opts.closedColdCap = 1
+	h.globalProfile("fixture", `{"backend":"claude","lead":true}`)
+	const endpoint = "http://127.0.0.1:1"
+
+	root := coreExpiryLead(t, h, 0, "histcoldfaillead", "gc-102030405060708090a0b0c0d0e0f9a02-1", nil)
+	worker := coreExpiryWorker(t, h, 1, "histcoldfailworker", "gc-102030405060708090a0b0c0d0e0f9d01-2", root.id, coreExpiryLastActive,
+		map[string]json.RawMessage{"custom_keep": json.RawMessage(`"cold-fail-keep"`)})
+	transcript := writeCoreExpiryTranscript(t, h, worker.id, `{"turn":"cold-fail-raw"}`+"\n")
+
+	h.endpoint = endpoint
+	h.start()
+	wstestutil.WaitSignal(t, "startup rejoin", h.runner.rejoined)
+	recordFile := recordPath(wsdashboard.SessionDir(h.dir, worker.id))
+	if err := os.WriteFile(recordFile, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	clk.advance(18 * 24 * time.Hour)
+	ioBefore := wsstate.FileIOCounters()["file_io_total"]
+	h.runner.sweepParkedExpiry()
+	ioAfterFailure := wsstate.FileIOCounters()["file_io_total"]
+	if ioAfterFailure <= ioBefore {
+		t.Fatalf("corrupt cold record sweep performed no file I/O: before=%d after=%d", ioBefore, ioAfterFailure)
+	}
+	retryAt := clk.Now().Add(historicalExpiryRetryBackoff)
+	h.runner.mu.Lock()
+	s, known := h.runner.closedIndex[worker.id]
+	e, scheduled := h.runner.historicalExpiry[worker.id]
+	h.runner.mu.Unlock()
+	if !known || !s.historical || s.state.ClosedAt != "" {
+		t.Fatalf("cold-read failed historical summary = %+v (known=%v), want open historical", s, known)
+	}
+	if !scheduled || e.readyIndex >= 0 || e.retryIndex < 0 || !e.retryAt.Equal(retryAt) {
+		t.Fatalf("cold-read failed historical entry = %+v (scheduled=%v), want retry at %s", e, scheduled, retryAt)
+	}
+	if raw, err := os.ReadFile(recordFile); err != nil || string(raw) != "{" {
+		t.Fatalf("failed cold read rewrote corrupt record: raw=%q err=%v", string(raw), err)
+	}
+	h.runner.sweepParkedExpiry()
+	if got := wsstate.FileIOCounters()["file_io_total"]; got != ioAfterFailure {
+		t.Fatalf("sweep before cold-read retry deadline performed %d file operations", got-ioAfterFailure)
+	}
+
+	if err := os.WriteFile(recordFile, worker.recordRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	clk.advance(historicalExpiryRetryBackoff - time.Minute)
+	ioBeforeDeadline := wsstate.FileIOCounters()["file_io_total"]
+	h.runner.sweepParkedExpiry()
+	if got := wsstate.FileIOCounters()["file_io_total"]; got != ioBeforeDeadline {
+		t.Fatalf("restored record was retried before its backed-off deadline: %d file operations", got-ioBeforeDeadline)
+	}
+	h.runner.mu.Lock()
+	_, stillScheduled := h.runner.historicalExpiry[worker.id]
+	s, known = h.runner.closedIndex[worker.id]
+	h.runner.mu.Unlock()
+	if !stillScheduled || !known || s.state.ClosedAt != "" {
+		t.Fatalf("restored record retired before retry deadline: scheduled=%v summary=%+v", stillScheduled, s)
+	}
+
+	clk.advance(2 * time.Minute)
+	h.runner.sweepParkedExpiry()
+	assertCoreExpiryClosedPreserved(t, h, worker, clk.Now())
+	assertCoreExpiryTranscript(t, h, worker.id, transcript)
 	assertCoreExpiryOpenHistorical(t, h, root, false)
 	assertCoreExpiryNoHolderOps(t, h)
 }
