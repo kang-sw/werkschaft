@@ -585,8 +585,7 @@
     var hadOverviewHere = liveNode.classList.contains("overview-here");
     var focusSaved = capturePreviewFocus(liveNode);
     var answers = readAnswers(liveNode);
-    var answerChoiceResets = typeof boardChoiceResets === "function" && prevTopics && prevTopics[key]
-      ? boardChoiceResets({ topics: { current: prevTopics[key] } }, { topics: { current: incoming } }, answers) : null;
+    var answerChoiceResets = boardChoiceResets(prevTopics && prevTopics[key], incoming, answers);
     var frameH = frameHeights(liveNode);
     var history = window.wbHistory ? window.wbHistory.capture(liveNode) : null;
     var scrollTop = liveNode.scrollTop;

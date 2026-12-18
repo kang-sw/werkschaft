@@ -339,7 +339,7 @@
   }
   function boardClearChoiceNotice(event) {
     var card = boardChoiceNoticeCard(event && event.target);
-    if (!card || (event.target.closest && event.target.closest(".wb-csr-choice-notice"))) return;
+    if (!card) return;
     var notice = card.querySelector(":scope > .wb-csr-choice-notice");
     if (notice) notice.remove();
   }
@@ -867,23 +867,19 @@
     });
     return out;
   }
-  function boardCanonicalItem(input, id) {
-    if (!input || !input.topics) return null;
-    var topics = input.topics;
-    for (var key in topics) {
-      if (!Object.prototype.hasOwnProperty.call(topics, key)) continue;
-      var topic = topics[key], item = topic && topic.querySelector && topic.querySelector(
-        ".card[data-id=\"" + id + "\"], .arow[data-id=\"" + id + "\"], .ckrow[data-id=\"" + id + "\"], .srow[data-id=\"" + id + "\"]"
-      );
-      if (item) return item;
+  function boardCanonicalItem(topic, id) {
+    if (!topic || !topic.querySelectorAll) return null;
+    var items = topic.querySelectorAll(".card[data-id], .arow[data-id], .ckrow[data-id], .srow[data-id]");
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].getAttribute("data-id") === id) return items[i];
     }
     return null;
   }
-  function boardChoiceResets(previous, next, saved) {
+  function boardChoiceResets(previousTopic, nextTopic, saved) {
     var resets = Object.create(null);
     Object.keys(saved || {}).forEach(function (id) {
-      if (!saved[id] || !saved[id].pick) return;
-      var before = boardCanonicalItem(previous, id), after = boardCanonicalItem(next, id);
+      if (!saved[id] || (!saved[id].pick && !saved[id].no)) return;
+      var before = boardCanonicalItem(previousTopic, id), after = boardCanonicalItem(nextTopic, id);
       if (before && after && before.outerHTML !== after.outerHTML) resets[id] = true;
     });
     return resets;
@@ -922,14 +918,14 @@
         if (s.pick && !(choiceResets && choiceResets[id])) q(".opt[data-opt], .btn[data-v]", item).forEach(function (b) { if (pickKey(b) === s.pick && b.getAttribute("aria-pressed") !== "true") { b.setAttribute("aria-pressed", "true"); changed = true; } });
         if (choiceResets && choiceResets[id]) {
           boardChoiceResetNotice(item);
-          if (typeof queueDraft === "function") queueDraft();
+          queueDraft();
         }
         if (notes && Object.prototype.hasOwnProperty.call(s, "note")) {
           var section = item.closest("section.topic[data-topic]");
           changed = restoreNote("item:" + id, { text: s.note || "", capsules: s.capsules || [], voiceInput: !!s.voiceInput, topic: section ? section.getAttribute("data-topic") : "" }, item) || changed;
         }
         if (box && s.checked && !box.checked) { box.checked = true; changed = true; }
-        if (s.no && setCheckNo(item, true)) changed = true;
+        if (s.no && !(choiceResets && choiceResets[id]) && setCheckNo(item, true)) changed = true;
         if (changed) {
           changedIds.push(id);
           hints[id] = { openEl: item, skipVirtual: true };

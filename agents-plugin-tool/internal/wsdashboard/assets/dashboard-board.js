@@ -139,7 +139,6 @@
     var panelReader = name === "panels" ? panelReaderState(el) : null;
     if (stageJank) stageMark("capture");
     var answers = board ? boardRead(readAnswers) : null;
-    var answerChoiceResets = board && typeof boardChoiceResets === "function" ? boardChoiceResets(boardPrev, html, answers) : null;
     if (name === "rail") wsAdmissionCapture();
     var railTop = name === "rail" ? railScrollTop() : null, railFoc = name === "rail" ? railFocus() : null;
     var frameH = board ? boardRead(frameHeights) : null;
@@ -266,6 +265,13 @@
                 setFrameHeights(n, frameH);
                 mountFrames(n);
                 if (stageJank) stageMark("answers");
+                var sectionKey = topicKey(n), previousTopic = sectionKey !== null && boardPrev && boardPrev.topics ? boardPrev.topics[sectionKey] : null;
+                var nextTopic = sectionKey !== null && html && html.topics ? html.topics[sectionKey] : null;
+                var answerChoiceResets = sectionKey === null ? Object.create(null) : boardChoiceResets(previousTopic, nextTopic, answers);
+                if (taken && taken.answers) {
+                  var takenChoiceResets = boardChoiceResets(previousTopic, nextTopic, taken.answers);
+                  Object.keys(takenChoiceResets).forEach(function (id) { answerChoiceResets[id] = true; });
+                }
                 if (taken && taken.answers) writeAnswers(n, taken.answers, answerChoiceResets);
                 writeAnswers(n, answers, answerChoiceResets);
                 if (taken && taken.scrollTop) n.scrollTop = taken.scrollTop;

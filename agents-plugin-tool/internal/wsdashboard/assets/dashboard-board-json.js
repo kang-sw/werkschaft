@@ -195,8 +195,8 @@
       composing: boardJsonComposition.isComposing,
       onChoiceReset: function (card) {
         if (controller !== boardJsonCtrl || !card || !card.isConnected) return;
-        if (typeof boardChoiceResetNotice === "function") boardChoiceResetNotice(card);
-        if (typeof queueDraft === "function") queueDraft();
+        boardChoiceResetNotice(card);
+        queueDraft();
         boardJsonReconcileDirty = true;
       },
       replacePanelFrame: function (old, incoming) {
