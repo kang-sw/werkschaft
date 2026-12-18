@@ -36,15 +36,18 @@ function record(target: unknown, added: unknown[] = [], removed: unknown[] = [],
 }
 function observeFixture(t: TestContext, root?: FakeElement) {
   const callbacks = new Set<MutationCallback>();
+  let observers = 0;
   const original = Object.getOwnPropertyDescriptor(globalThis, "MutationObserver");
   Object.defineProperty(globalThis, "MutationObserver", { configurable: true, value: class {
     readonly callback: MutationCallback;
-    constructor(callback: MutationCallback) { this.callback = callback; }
+    constructor(callback: MutationCallback) { observers++; this.callback = callback; }
     observe(target: unknown) { if (!root || target === root) callbacks.add(this.callback); }
     disconnect() { callbacks.delete(this.callback); }
   } });
   t.after(() => { if (original) Object.defineProperty(globalThis, "MutationObserver", original); else Reflect.deleteProperty(globalThis, "MutationObserver"); });
-  return (records: MutationRecord[]) => callbacks.forEach(callback => callback(records, {} as MutationObserver));
+  const deliver = (records: MutationRecord[]) => callbacks.forEach(callback => callback(records, {} as MutationObserver));
+  Object.defineProperty(deliver, "observerCount", { get: () => observers });
+  return deliver as typeof deliver & { readonly observerCount: number };
 }
 
 test("maximize observer does no queries for draft edits or unrelated hidden writes, but tracks sheets", t => {
@@ -65,6 +68,31 @@ test("maximize observer does no queries for draft edits or unrelated hidden writ
   const old = sheet; sheet = null;
   deliver([record(body, [], [old])]);
   assert.equal(closes, 1);
+});
+
+test("maximize ignores board churn with zero subtree sweeps and reacts to owner attribute transitions", t => {
+  const deliver = observeFixture(t);
+  let queries = 0, opens = 0;
+  let sheet: FakeElement | null = null;
+  const body = element("BODY");
+  const doc = { body, querySelector() { queries++; return sheet; } };
+  const win = { parent: {}, document: doc } as unknown as Window;
+  installMaximizeAdapter(win, () => { opens++; return { close() {}, replace() {} }; });
+  queries = 0;
+  const board = element("DIV", "", body);
+  const boardChild = element("DIV", "", board), removed = element("DIV", "", board);
+  deliver([record(board, [boardChild]), record(board, [], [removed])]);
+  assert.equal(queries, 0); assert.equal(boardChild.queries, 0); assert.equal(removed.queries, 0);
+  assert.equal(deliver.observerCount, 1);
+  sheet = element("DIV", "sheet", body);
+  deliver([record(sheet, [], [], "attributes", "data-max")]);
+  assert.equal(opens, 1); assert.equal(queries, 1);
+  deliver([record(sheet, [], [], "attributes", "data-float")]);
+  deliver([record(sheet, [], [], "attributes", "hidden")]);
+  assert.equal(queries, 3);
+  const tip = element("ASIDE", "tooltip", body);
+  deliver([record(tip, [], [], "attributes", "hidden")]);
+  assert.equal(queries, 3);
 });
 
 // Exercise the real parent presentation, keeping its observer separate from child mutations.
@@ -133,13 +161,39 @@ for (const nested of [false, true]) {
   });
 }
 
-test("broker ignores typing without document/subtree queries and registers mounted frame hosts", t => {
+test("removing a SPAN wrapper around the active owner closes the shell once", t => {
+  const body = element("BODY");
+  const deliver = observeFixture(t, body);
+  const { frame, sibling } = shellFrame(t);
+  const wrapper = element("SPAN", "", body);
+  const card = element("DIV", "", wrapper);
+  card.attributes.push({ name: "data-max" });
+  card.matches = selector => selector.includes(".bcard") &&
+    (!selector.includes("[data-max]") || card.attributes.some(a => a.name === "data-max"));
+  const doc = { body, querySelector: (selector: string) => body.contains(card) && card.matches(selector) ? card : null };
+  const win = { parent: {}, document: doc } as unknown as Window;
+  let closes = 0;
+  installMaximizeAdapter(win, descriptor => {
+    assert.equal(descriptor.kind, "frame-expand");
+    const view = expandFrame(frame, () => assert.fail("frame stayed mounted"));
+    return { close() { closes++; view.close(); }, replace() {} };
+  });
+  assert.equal(sibling.inert, true);
+  assert.equal(closes, 0);
+  wrapper.parentElement = null;
+  wrapper.isConnected = card.isConnected = false;
+  deliver([record(body, [], [wrapper])]);
+  assert.equal(closes, 1);
+  assert.equal(sibling.inert, false);
+  assert.equal(frame.getAttribute("data-ws-overlay-expanded"), null);
+});
+
+test("broker ignores draft and board churn with zero sweeps and discovers direct-body wrappers including SPAN", t => {
   const deliver = observeFixture(t);
   let queries = 0;
-  const frames: FakeElement[] = [];
   const documentElement = element("HTML");
   const body = element("BODY", "", documentElement);
-  const doc = { documentElement, body, querySelectorAll() { queries++; return frames; } };
+  const doc = { documentElement, body, querySelectorAll() { queries++; return []; } };
   const win = { location: { origin: "https://test.local", href: "https://test.local/" }, document: doc, addEventListener() {} };
   Object.assign(win, { parent: win });
   installOverlayBroker(win as unknown as Window);
@@ -147,13 +201,39 @@ test("broker ignores typing without document/subtree queries and registers mount
   const editor = element("DIV", "editor", body), span = element("SPAN", "", editor);
   const pill = element("DIV", "", body); pill.classList.push("bpc-pill");
   const preview = element("DIV", "", body); preview.attributes.push({ name: "data-bpc-preview" });
-  deliver([record(editor, [{ nodeType: 3 }]), record(editor, [span]), record(pill, [element()]), record(preview, [element()]), record(body, [{ nodeType: 8 }]), record(body, [], [], "attributes", "class")]);
-  assert.equal(queries, 0); assert.equal(span.queries, 0);
-  const frame = element("IFRAME", "frame", body); frames.push(frame);
-  const wrapper = element("DIV", "", body); wrapper.querySelector = () => frame;
+  const board = element("DIV", "", body), boardChild = element("DIV", "", board), boardRemoved = element("DIV", "", board);
+  deliver([record(editor, [{ nodeType: 3 }]), record(editor, [span]), record(pill, [element()]), record(preview, [element()]), record(body, [{ nodeType: 8 }]), record(body, [], [], "attributes", "class"), record(board, [boardChild]), record(board, [], [boardRemoved])]);
+  assert.equal(queries, 0); assert.equal(span.queries, 0); assert.equal(boardChild.queries, 0); assert.equal(boardRemoved.queries, 0);
+  assert.equal(deliver.observerCount, 1);
+  const frame = element("IFRAME", "frame", body);
+  const wrapper = element("SPAN", "", body);
+  frame.parentElement = wrapper;
+  wrapper.querySelector = () => { wrapper.queries++; return frame; };
   deliver([record(body, [wrapper])]);
-  assert.equal(frame.loads, 1); assert.equal(queries, 1);
-  frame.isConnected = false; frames.pop();
-  deliver([record(body, [], [frame])]);
+  assert.equal(frame.loads, 1);
+  assert.equal(wrapper.queries, 1);
+  assert.equal(queries, 0);
+  const more = element("DIV", "", board);
+  deliver([record(board, [more])]);
+  assert.equal(queries, 0); assert.equal(more.queries, 0); assert.equal(wrapper.queries, 1);
+  wrapper.parentElement = null;
+  wrapper.isConnected = frame.isConnected = false;
+  deliver([record(body, [], [wrapper])]);
   assert.equal(frame.loads, 0);
+  assert.equal(queries, 0);
+});
+
+test("broker and maximize share one mutation hub observer and stay quiet on board churn", t => {
+  const deliver = observeFixture(t);
+  let queries = 0;
+  const documentElement = element("HTML");
+  const body = element("BODY", "", documentElement);
+  const doc = { documentElement, body, querySelector() { queries++; return null; } };
+  const win = { parent: {}, location: { origin: "https://test.local", href: "https://test.local/" }, document: doc, addEventListener() {} };
+  installOverlayBroker(win as unknown as Window);
+  assert.equal(deliver.observerCount, 1);
+  queries = 0;
+  const board = element("DIV", "", body), child = element("DIV", "", board);
+  deliver([record(board, [child])]);
+  assert.equal(queries, 0); assert.equal(child.queries, 0);
 });

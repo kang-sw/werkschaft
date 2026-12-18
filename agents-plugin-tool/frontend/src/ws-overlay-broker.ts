@@ -1,4 +1,4 @@
-import { inOverlayDraft, changedElements } from "./lib/overlay-mutations.ts";
+import { inOverlayDraft } from "./lib/overlay-mutations.ts";
 import { getDocumentMutationHub } from "./lib/document-mutation-hub.ts";
 import { OverlayRouter, descriptor, routeWindow, type Descriptor, type Hooks } from "./lib/overlay-protocol.ts";
 import { present, expandFrame } from "./lib/overlay-presentation.ts";
@@ -61,23 +61,58 @@ export function installOverlayBroker(win: Window) {
   // Known hosts opt in by iframe identity. Opaque doc frames are handled only by
   // viewer.js, which extracts authoritative srcdoc before creating a descriptor.
   const selector = "iframe.sframe, iframe.rsa-chat-frame, iframe.ws-cm-frame, iframe[data-ws-overlay-child]";
-  const scan = () => {
-    win.document.querySelectorAll<HTMLIFrameElement>(selector).forEach(registerFrame);
-    for (const frame of frames.keys()) if (!frame.isConnected) unregisterFrame(frame);
+  const childless = /^(BR|BUTTON|INPUT|TEXTAREA)$/;
+  const discoverFrames = (root: Element) => {
+    if (root.matches(selector)) registerFrame(root as HTMLIFrameElement);
+    if (childless.test(root.tagName)) return;
+    if (typeof root.querySelectorAll === "function") {
+      root.querySelectorAll<HTMLIFrameElement>(selector).forEach(registerFrame);
+      return;
+    }
+    const frame = typeof root.querySelector === "function" ? root.querySelector<HTMLIFrameElement>(selector) : null;
+    if (frame) registerFrame(frame);
+  };
+  const forgetRemoved = (nodes: ArrayLike<Node>) => {
+    for (const node of Array.from(nodes)) {
+      if (node.nodeType !== 1) continue;
+      for (const frame of Array.from(frames.keys())) {
+        if (node === frame || (typeof (node as Element).contains === "function" && (node as Element).contains(frame))) unregisterFrame(frame);
+      }
+    }
   };
   getDocumentMutationHub(win).subscribe({
     root: win.document.documentElement,
     options: { childList: true, subtree: true },
     callback(records) {
-      // Native typing mutates text and inline nodes, never frame ownership.
-      if (records.some(record => record.type === "childList" && !inOverlayDraft(record.target) &&
-        changedElements(record).some(el => !inOverlayDraft(el) &&
-          (el.matches(selector) || !!el.querySelector(selector))))) scan();
+      const doc = win.document;
+      for (const record of records) {
+        if (record.type !== "childList") continue;
+        if (record.removedNodes.length) forgetRemoved(record.removedNodes);
+        for (const node of Array.from(record.addedNodes)) {
+          if (node.nodeType !== 1) continue;
+          const el = node as Element;
+          if (record.target === doc.body) {
+            // Direct-body wrappers are the cheap fallback for unregistered hosts.
+            // SPAN wrappers may contain frames, matching the maximize prefilter's
+            // childless exclusions without scanning board-region subtrees.
+            if (!inOverlayDraft(el)) discoverFrames(el);
+          } else if (el.tagName === "IFRAME" && el.matches(selector)) {
+            registerFrame(el as HTMLIFrameElement);
+          }
+        }
+      }
+      for (const frame of Array.from(frames.keys())) if (!frame.isConnected) unregisterFrame(frame);
     },
   });
-  scan();
-  if (win.document.body) installMaximizeAdapter(win, request);
-  else win.document.addEventListener("DOMContentLoaded", () => installMaximizeAdapter(win, request), { once: true });
+  const body = win.document.body;
+  if (body) {
+    for (const child of Array.from(body.children ?? [])) {
+      if (child.nodeType === 1 && (child as Element).matches(selector)) registerFrame(child as HTMLIFrameElement);
+    }
+    installMaximizeAdapter(win, request);
+  } else {
+    win.document.addEventListener("DOMContentLoaded", () => installMaximizeAdapter(win, request), { once: true });
+  }
   return { request, registerFrame, unregisterFrame, closeTop, openDiagram(frame: HTMLIFrameElement, message: Parameters<typeof openSourceDiagram>[2]) { return openSourceDiagram(win, frame, message, request); } };
 }
 if (typeof window !== "undefined" && !window.WsOverlayBroker) window.WsOverlayBroker = installOverlayBroker(window);
