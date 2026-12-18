@@ -85,16 +85,23 @@ type Hub struct {
 	shardSlots       map[shardSlotKey]map[*shardInstance]struct{}
 	shardByID        map[string]*shardInstance
 	shardFloor       map[shardSlotKey]uint64
+	// Core tenant identity and fences belong to this Hub, not a Core generation.
+	coreShardSequence     uint64
+	coreShardOldest       uint64
+	coreShardPending      [coreShardCandidateWindow]*coreShardAdmission
+	coreShardFloors       map[shardSlotKey]uint64
+	coreShardFloorVersion uint64
 }
 type generation struct {
-	setupUsers int        // pins map identity across setupMu waits; protected by Hub.mu
-	setupMu    sync.Mutex // serializes this generation's adopt/census
-	record     core.Record
-	clients    [roleCount]*core.Client
-	err        error
-	inflight   int // protected by Hub.mu
-	retiring   bool
-	shard      shardRetirement
+	coreShardFloorVersion uint64     // last fully applied Hub floor snapshot; protected by Hub.mu
+	setupUsers            int        // pins map identity across setupMu waits; protected by Hub.mu
+	setupMu               sync.Mutex // serializes this generation's adopt/census
+	record                core.Record
+	clients               [roleCount]*core.Client
+	err                   error
+	inflight              int // protected by Hub.mu
+	retiring              bool
+	shard                 shardRetirement
 	// reclaiming marks a running orphan reclaim loop per role; reclaimWake
 	// (lazily created, capacity 1) restarts its backoff on a new displacement.
 	// Both are protected by Hub.mu.
@@ -693,8 +700,9 @@ func (h *Hub) Spawn(id string, spec wsholder.SpawnSpec) (result wsholder.ChildSt
 	submitted = true
 	st, err := c.Spawn(ctx, request)
 	var expired *core.Error
-	if firstAttempt && errors.As(err, &expired) && expired.Code == "result_expired" {
+	if firstAttempt && (!IsShardID(id) || e.generation.record.Kind == "shard") && errors.As(err, &expired) && expired.Code == "result_expired" {
 		// Only authoritative expiry of a never-spawned reservation can allocate anew.
+		// Core tenant reservations must never fall back to native Core Reserve.
 		// Preserve consumer bindings without periodic refresh I/O or wire changes.
 		replacement, reserveErr := c.Reserve(ctx)
 		if reserveErr != nil {
