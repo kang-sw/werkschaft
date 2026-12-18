@@ -218,6 +218,7 @@ scroll-listener	internal/wsdashboard/assets/files-views.js	create.renderColumns	
 scroll-listener	internal/wsdashboard/assets/gal-launch.js	attachSc.watch	adapter	Lease-managed capturing scroll adapter records intent and queues coalesced scheduler read	permanent designated adapter
 scroll-listener	internal/wsdashboard/assets/gal-rail-preview.js	createController.attach	debt	Existing raw scroll registration in createController.attach	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wsdashboard/assets/mention.js	attach	debt	Existing raw scroll registration in attach	migrate this component to the document scheduler in follow-up work
+scroll-listener	internal/wsdashboard/assets/overview.js	bindOverlayScroll	adapter	Passive overlay scroll adapter records intent and queues a coalesced wsReadPhase refresh	permanent designated adapter
 scroll-listener	internal/wsdashboard/assets/preview-region.js	regionListen	debt	Existing raw scroll registration in regionListen	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wsdashboard/assets/rail.js	hover	debt	Existing raw scroll registration in hover	migrate this component to the document scheduler in follow-up work
 scroll-listener	internal/wsdashboard/assets/tracker-mount.js	installTrackerLeases	adapter	Lease-managed capturing scroll adapters record intent and queue coalesced document scheduler jobs	permanent designated adapter

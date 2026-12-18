@@ -15,10 +15,6 @@
   var refreshPending = false, refreshState = null, refreshAgain = false;
   var positionPending = false, positionState = null;
   var revealPending = false, revealState = null;
-  var phaseRead = typeof wsReadPhase === "function" ? wsReadPhase : window.wsReadPhase;
-  var phaseWrite = typeof wsWritePhase === "function" ? wsWritePhase : window.wsWritePhase;
-  function scheduleRead(fn, key) { return phaseRead(fn, { owner: "overview", key: key }); }
-  function scheduleWrite(fn, key) { return phaseWrite(fn, { owner: "overview", key: key }); }
   function setAttrIfChanged(el, name, value) { if (el.getAttribute(name) !== value) el.setAttribute(name, value); }
   function setClass(el, name, want) { if (el.classList.contains(name) !== !!want) el.classList.toggle(name, !!want); }
   var ITEM = "section.topic[data-topic], .bcard[data-card]";
@@ -47,17 +43,18 @@
   }
   function keyStr(k) { return !k ? "" : k.card ? "c:" + k.card : k.topic !== undefined ? "t:" + k.topic : ""; }
   function matchesKey(n, key) { var nk = keyOf(n); return !!(nk && key && keyStr(nk) === keyStr(key)); }
+  function collectBoardItems(box, out) {
+    var kids = box.children || [];
+    for (var i = 0; i < kids.length; i++) {
+      var c = kids[i];
+      if (c.classList && c.classList.contains("closed-page")) collectBoardItems(c, out);
+      else if (!c.hidden && !c.hasAttribute("data-state-filtered") && keyOf(c)) out.push(c);
+    }
+  }
   function boardItems() {
     if (!o || !o.board) return [];
     var out = [];
-    (function walk(box) {
-      var kids = box.children || [];
-      for (var i = 0; i < kids.length; i++) {
-        var c = kids[i];
-        if (c.classList && c.classList.contains("closed-page")) walk(c);
-        else if (!c.hidden && !c.hasAttribute("data-state-filtered") && keyOf(c)) out.push(c);
-      }
-    })(o.board);
+    collectBoardItems(o.board, out);
     return out;
   }
   function findBoardNode(key) {
@@ -90,11 +87,13 @@
   function unbindPreviewCancel() { if (previewLeaveCleanup) previewLeaveCleanup(); }
   function bindPreviewCancel() {
     unbindPreviewCancel();
-    var target = overlay && overlay.panel;
-    if (target && target.addEventListener) target.addEventListener("pointerleave", cancelHoverPreview);
+    var targets = [];
+    if (overlay && overlay.list && overlay.list.addEventListener) targets.push(overlay.list);
+    if (overlay && overlay.panel && overlay.panel !== overlay.list && overlay.panel.addEventListener) targets.push(overlay.panel);
+    targets.forEach(function (target) { target.addEventListener("pointerleave", cancelHoverPreview); });
     if (window.addEventListener) window.addEventListener("blur", cancelHoverPreview);
     previewLeaveCleanup = function () {
-      if (target && target.removeEventListener) target.removeEventListener("pointerleave", cancelHoverPreview);
+      targets.forEach(function (target) { target.removeEventListener("pointerleave", cancelHoverPreview); });
       if (window.removeEventListener) window.removeEventListener("blur", cancelHoverPreview);
       previewLeaveCleanup = null;
     };
@@ -116,7 +115,7 @@
   function nodeTitle(node, isTopic) {
     var head = isTopic ? (node.querySelector(":scope > .tophead") || node) : (node.querySelector(".bc-hd") || node);
     var el = head.querySelector(isTopic ? ".tname" : ".bc-nm");
-    var txt = el && el.textContent ? el.textContent.trim().replace(/\s+/g, " ") : "";
+    var txt = el && el.textContent ? el.textContent.trim().split(/\s+/).join(" ") : "";
     return txt || (node.getAttribute("aria-label") || node.getAttribute(isTopic ? "data-topic" : "data-card") || "").trim();
   }
   function readAgoData(srcNode, isTopic) {
@@ -171,14 +170,14 @@
     } else {
       el = node.querySelector(".bc-sub") || node.querySelector(".bc-folded");
     }
-    return el && el.textContent ? el.textContent.trim().replace(/\s+/g, " ") : "";
+    return el && el.textContent ? el.textContent.trim().split(/\s+/).join(" ") : "";
   }
   function nodeContext(node, isTopic) {
     if (!isTopic || !node) return [];
     var entries = all(".wb-history .wb-entry", node), out = [];
     for (var i = 0; i < entries.length; i++) {
       var entry = entries[i], source = entry.querySelector(".entry-recap") || entry.querySelector(".entry-text");
-      var text = source && source.textContent ? source.textContent.trim().replace(/\s+/g, " ") : "";
+      var text = source && source.textContent ? source.textContent.trim().split(/\s+/).join(" ") : "";
       if (text) out.push(text);
     }
     return out.slice(Math.max(0, out.length - 16));
@@ -436,7 +435,7 @@
     };
     if (full) {
       data.content = true;
-      data.title = nodeTitle(srcNode, isTopic);
+      data.cardTitle = nodeTitle(srcNode, isTopic);
       data.recap = nodeRecap(srcNode, isTopic);
       data.context = nodeContext(srcNode, isTopic);
     }
@@ -538,8 +537,8 @@
     setAttrIfChanged(card._iconUse, "href", "#i-" + icon);
     var full = !!data.content && (!card._stamp || card._stamp !== data.stamp || !!(opts && opts.force));
     if (full) {
-      if (card._title.textContent !== data.title) card._title.textContent = data.title;
-      setAttrIfChanged(card, "aria-label", data.title);
+      if (card._title.textContent !== data.cardTitle) card._title.textContent = data.cardTitle;
+      setAttrIfChanged(card, "aria-label", data.cardTitle);
       if (card._recap.textContent !== data.recap) card._recap.textContent = data.recap;
       writeContext(card, data.context || []);
       card._stamp = data.stamp;
@@ -585,7 +584,7 @@
     if (entries && entries.length) positionState.entries = entries;
     if (positionPending) return;
     positionPending = true;
-    scheduleRead(runPositionRead, "position");
+    window.wsReadPhase(runPositionRead, { owner: "overview", key: "position" });
   }
   function findResizeEntry(entries, el, alt) {
     if (!entries || !el) return null;
@@ -617,14 +616,12 @@
       return { left: cached.left, top: cached.top, width: w, height: h, right: cached.left + w, bottom: cached.top + h };
     }
     var r = el.getBoundingClientRect ? el.getBoundingClientRect() : { left: 16, top: 0, width: 520, height: 600, right: 536, bottom: 600 };
-    var out = { left: r.left, top: r.top, width: r.width, height: r.height, right: r.right, bottom: r.bottom };
+    var left = r.left, top = r.top, width = r.width, height = r.height;
     if (size) {
-      out.width = size.width || out.width;
-      out.height = size.height || out.height;
-      out.right = out.left + out.width;
-      out.bottom = out.top + out.height;
+      width = size.width || width;
+      height = size.height || height;
     }
-    return out;
+    return { left: left, top: top, width: width, height: height, right: left + width, bottom: top + height };
   }
   function computePosition(entries) {
     var col = doc.getElementById("bcol") || o.board;
@@ -641,7 +638,7 @@
     var colBottom = cr.bottom > top + 80 ? Math.min(Math.round(cr.bottom), vh - 8) : vh - 8;
     var rail = doc.getElementById("rail"), leftEdge = 8;
     if (rail && !rail.hidden && rail.getBoundingClientRect) {
-      var rr = rail.getBoundingClientRect(), rs = getComputedStyle(rail);
+      var rr = rail.getBoundingClientRect(), rs = window.getComputedStyle(rail);
       if (rr.width > 0 && rr.right <= cr.left + 4 && rs.display !== "none" && rs.visibility !== "hidden" && rs.position !== "fixed") leftEdge = Math.max(8, Math.round(rr.right) + 8);
     }
     var grid = doc.getElementById("grid") || doc.querySelector(".dgrid");
@@ -669,14 +666,14 @@
     var state = positionState; positionState = null;
     if (!on || !overlay || !o || !o.board) { positionPending = false; return; }
     var plan = computePosition(state && state.entries);
-    scheduleWrite(function () {
+    window.wsWritePhase(function () {
       if (!on || !overlay || plan.overlay !== overlay) { positionPending = false; return; }
       try { applyPosition(plan); }
       finally {
         positionPending = false;
-        if (positionState) { positionPending = true; scheduleRead(runPositionRead, "position"); }
+        if (positionState) { positionPending = true; window.wsReadPhase(runPositionRead, { owner: "overview", key: "position" }); }
       }
-    }, "position");
+    }, { owner: "overview", key: "position" });
   }
   function revealOverlayCard(card, center) {
     if (!overlay || !overlay.scroll || !card || !card.getBoundingClientRect || !overlay.scroll.getBoundingClientRect) return;
@@ -690,7 +687,7 @@
     revealState = { key: ks, center: !!center };
     if (revealPending) return;
     revealPending = true;
-    scheduleRead(runRevealRead, "reveal");
+    window.wsReadPhase(runRevealRead, { owner: "overview", key: "reveal" });
   }
   function runRevealRead() {
     var state = revealState; revealState = null;
@@ -708,14 +705,14 @@
       var targetTop = Math.max(0, Math.min(maxTop, top + delta));
       plan = { overlay: overlay, scroll: scroll, targetTop: targetTop };
     }
-    scheduleWrite(function () {
+    window.wsWritePhase(function () {
       if (!on || !overlay || !plan || plan.overlay !== overlay) { revealPending = false; return; }
       try { if (plan.scroll.scrollTop !== plan.targetTop) plan.scroll.scrollTop = plan.targetTop; }
       finally {
         revealPending = false;
-        if (revealState) { revealPending = true; scheduleRead(runRevealRead, "reveal"); }
+        if (revealState) { revealPending = true; window.wsReadPhase(runRevealRead, { owner: "overview", key: "reveal" }); }
       }
-    }, "reveal");
+    }, { owner: "overview", key: "reveal" });
   }
   function rove(card, focus, scrollIntoPanel) {
     var ks = card ? card.getAttribute("data-ov-key") : null;
@@ -806,14 +803,14 @@
     }
     if (!refreshPending) {
       refreshPending = true;
-      scheduleRead(runRefreshRead, "refresh");
+      window.wsReadPhase(runRefreshRead, { owner: "overview", key: "refresh" });
     }
   }
   function runRefreshRead() {
     var st = refreshState; refreshState = null;
     if (!on || !overlay || !o || !o.board) { refreshPending = false; return; }
     var plan = computeRefreshPlan(st);
-    scheduleWrite(function () {
+    window.wsWritePhase(function () {
       if (!on || !overlay || !plan || plan.overlay !== overlay) {
         refreshPending = false;
         if (refreshState && !refreshAgain) { refreshAgain = true; }
@@ -824,28 +821,28 @@
         refreshPending = false;
         if (refreshAgain || refreshState) {
           refreshAgain = false;
-          if (refreshState) { refreshPending = true; scheduleRead(runRefreshRead, "refresh"); }
+          if (refreshState) { refreshPending = true; window.wsReadPhase(runRefreshRead, { owner: "overview", key: "refresh" }); }
         }
       }
-    }, "refresh");
+    }, { owner: "overview", key: "refresh" });
   }
   function fillCardContent(srcNode, data) {
     var isTopic = data.isTopic;
     data.content = true;
-    data.title = nodeTitle(srcNode, isTopic);
+    data.cardTitle = nodeTitle(srcNode, isTopic);
     data.recap = nodeRecap(srcNode, isTopic);
     data.context = nodeContext(srcNode, isTopic);
     return data;
   }
   function computeRefreshPlan(st) {
-    var itemsList = boardItems(), nextKeys = new Set(), entries = [], sourceByKey = new Map();
+    var itemsList = boardItems(), nextKeys = new Map(), entries = [], sourceByKey = new Map();
     var i, raw, src, key, ks;
     for (i = 0; i < itemsList.length; i++) {
       raw = itemsList[i];
       src = raw.hasAttribute("data-overview-placeholder") && preview && preview.node ? preview.node : raw;
       key = keyOf(src); ks = keyStr(key);
       if (!ks || nextKeys.has(ks)) continue;
-      nextKeys.add(ks);
+      nextKeys.set(ks, true);
       sourceByKey.set(ks, { node: src, key: key });
       entries.push({ ks: ks, key: key, topic: key.topic !== undefined ? key.topic : null,
         closed: !!(src.hasAttribute("data-topic") && src.classList && src.classList.contains("closed")) });
@@ -876,7 +873,7 @@
     var clientHeight = overlay.scroll ? overlay.scroll.clientHeight || 0 : 0;
     var win = computeWindow(entries, heights, sepAt, scrollTop, clientHeight, st.reveal ? nextRoved : null, focusedKey);
     var start = win.start, end = win.end, prefixes = win.prefixes;
-    var rendered = [], renderedSet = new Set();
+    var rendered = [], renderedSet = new Map();
     for (i = start; i < end; i++) {
       var entry = entries[i];
       var info = sourceByKey.get(entry.ks);
@@ -885,7 +882,7 @@
       var existing = overlay.cards.get(entry.ks);
       if (!existing || !existing._stamp || existing._stamp !== data.stamp || st.force) fillCardContent(info.node, data);
       rendered.push({ entry: entry, data: data });
-      renderedSet.add(entry.ks);
+      renderedSet.set(entry.ks, true);
     }
     var extra = null, extraIdx = win.extra >= 0 ? win.extra : -1;
     if (extraIdx >= 0) {
@@ -896,7 +893,7 @@
         if (!eExisting || !eExisting._stamp || eExisting._stamp !== eData.stamp || st.force) fillCardContent(eInfo.node, eData);
         extra = { entry: eEntry, data: eData };
         rendered.push({ entry: eEntry, data: eData, extra: true });
-        renderedSet.add(eEntry.ks);
+        renderedSet.set(eEntry.ks, true);
       } else extraIdx = -1;
     }
     var n = entries.length;
@@ -1082,6 +1079,9 @@
   function onOverlayScroll() {
     if (on && overlay) refresh();
   }
+  function bindOverlayScroll(scroll) {
+    scroll.addEventListener("scroll", onOverlayScroll, { passive: true });
+  }
   function mountOverlay() {
     unmountOverlay();
     var layerEl = doc.createElement("div"); layerEl.className = "d-ov-layer"; layerEl.setAttribute("role", "presentation");
@@ -1095,7 +1095,7 @@
     scroll.appendChild(list); scroll.appendChild(empty); panel.appendChild(scroll);
     layerEl.appendChild(scrim); layerEl.appendChild(panel);
     list.addEventListener("pointermove", overlayPointerMove, { passive: true });
-    scroll.addEventListener("scroll", onOverlayScroll, { passive: true });
+    bindOverlayScroll(scroll);
     doc.body.appendChild(layerEl);
     overlay = { layer: layerEl, scrim: scrim, panel: panel, scroll: scroll, list: list, empty: empty,
       cards: new Map(), rows: new Map(), order: [], heights: new Map(), geo: {}, window: null,
