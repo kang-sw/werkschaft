@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="ko" data-lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Werkschaft — 워크플로우 선택 (0페이지) 및 범위 상속 목업</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="demo-bar" role="region" aria-label="목업 미리보기 컨트롤">
+    <div class="demo-bar-left">
+      <span class="demo-tag">목업 미리보기 컨트롤</span>
+      <span class="demo-sub">실제 앱 화면이 아닌 시나리오 전환용 데모 툴바입니다</span>
+    </div>
+    <div class="demo-presets" role="group" aria-label="시나리오 프리셋">
+      <button type="button" class="demo-preset-btn" data-preset="fresh-page0" aria-pressed="true">신규 설치 (0페이지)</button>
+      <button type="button" class="demo-preset-btn" data-preset="three-mode-preview" aria-pressed="false">3모드 확장 미리보기</button>
+      <button type="button" class="demo-preset-btn" data-preset="existing-wsflow" aria-pressed="false">기존 사용자 (wsflow 유지)</button>
+    </div>
+  </div>
+
+  <div class="ws-shell">
+    <header class="ws-topbar">
+      <div class="ws-brand-pill">
+        <span class="ws-brand-mark" aria-hidden="true">W</span>
+        <span>Werkschaft</span>
+      </div>
+      <button type="button" class="ws-hang" id="topbar-search-btn" title="빠른 찾기">
+        <span>빠른 찾기</span>
+        <kbd class="ws-hang-kbd">Ctrl+K</kbd>
+      </button>
+      <div class="ws-sse" title="로컬 대시보드 연결됨">
+        <span class="ws-sse-dot" aria-hidden="true"></span>
+        <span>실시간 동기화</span>
+      </div>
+      <div class="ws-topbar-sp"></div>
+      <div class="ws-usage-pill" id="topbar-global-pill">글로벌 기본값: 미설정</div>
+    </header>
+
+    <div class="ws-body">
+      <aside id="rail" class="rail" aria-label="워크스페이스 레일">
+        <div class="rail-head">
+          <span class="rail-title">워크스페이스 · 세션</span>
+          <button type="button" class="rail-global-chip" id="rail-global-settings-btn" title="글로벌 워크플로우 설정 열기">
+            <span>⚙ 글로벌</span>
+          </button>
+        </div>
+        <div class="rail-list" id="rail-list"></div>
+      </aside>
+
+      <main class="stage-well" aria-label="홈 스테이지">
+        <div class="wob-stage" id="stage-root"></div>
+      </main>
+    </div>
+
+    <footer class="shell-bottom" aria-label="하단 상태 바">
+      <div class="bot-group">
+        <button type="button" class="bot-btn" id="bot-home-btn">홈</button>
+        <button type="button" class="bot-btn" id="bot-memo-btn">메모</button>
+        <button type="button" class="bot-btn" id="bot-settings-btn">⚙ 전역 설정</button>
+      </div>
+      <div class="bot-group">
+        <span id="bot-mode-summary">범위 우선순위: 세션 &gt; 프로젝트 &gt; 저장소 &gt; 글로벌 &gt; 내장 기본값</span>
+      </div>
+    </footer>
+  </div>
+
+  <div id="modal-host" class="modal-scrim" hidden></div>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="./mock-api.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
