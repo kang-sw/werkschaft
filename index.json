@@ -482,7 +482,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-18T05:05:02Z"
+        "touched_at": "2026-12-18T05:05:58Z",
+        "impl": {
+          "branch": "impl/develop/crowd-manor-canon"
+        }
       }
     },
     "261218-bug-overview-fast-updates-and-dom-hotspots": {
