@@ -71,6 +71,7 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
   let visible = false;
   let reportedVisible = false;
   let overlayYielded = false, pendingRebind = false;
+  let updating = false;
   const AMBIENT_RESUME_MS = 180;
   let ambientPaused = false, ambientTimer = 0;
   function clearAmbientTimer() { if (ambientTimer) clearTimeout(ambientTimer); ambientTimer = 0; }
@@ -323,26 +324,31 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
 
   function refresh(force = false) {
     if (lifetime.signal.aborted) return;
-    if (overlayYielded) { stop(); syncLeases(); return; }
-    const changed = measure();
-    if (!visible) {
-      stop();
-      syncLeases();
-      return;
-    }
-    syncLeases();
-    if (changed || force || lastDraw === -Infinity) {
-      render(performance.now());
-      slot = lastDraw;
-      if (unavailable || lost || pack?.quarantined()) {
+    updating = true;
+    try {
+      if (overlayYielded) { stop(); syncLeases(); return; }
+      const changed = measure();
+      if (!visible) {
         stop();
-        visible = false;
-        reportVisibility(false);
         syncLeases();
         return;
       }
+      syncLeases();
+      if (changed || force || lastDraw === -Infinity) {
+        render(performance.now());
+        slot = lastDraw;
+        if (unavailable || lost || pack?.quarantined()) {
+          stop();
+          visible = false;
+          reportVisibility(false);
+          syncLeases();
+          return;
+        }
+      }
+      schedule();
+    } finally {
+      updating = false;
     }
-    schedule();
   }
 
   function scheduleWakeMeasure() {
@@ -360,24 +366,29 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
       wakeWriteTicket = layoutScheduler.writePhase(() => {
         wakeWriteTicket = null;
         if (lifetime.signal.aborted || overlayYielded) return;
-        reportVisibility(visible);
-        syncLeases();
-        if (!visible) {
-          stop();
-          return;
-        }
-        if (changed || lastDraw === -Infinity) {
-          render(performance.now());
-          slot = lastDraw;
-          if (unavailable || lost || pack?.quarantined()) {
+        updating = true;
+        try {
+          reportVisibility(visible);
+          syncLeases();
+          if (!visible) {
             stop();
-            visible = false;
-            reportVisibility(false);
-            syncLeases();
             return;
           }
+          if (changed || lastDraw === -Infinity) {
+            render(performance.now());
+            slot = lastDraw;
+            if (unavailable || lost || pack?.quarantined()) {
+              stop();
+              visible = false;
+              reportVisibility(false);
+              syncLeases();
+              return;
+            }
+          }
+          schedule();
+        } finally {
+          updating = false;
         }
-        schedule();
       }, { owner: LEASE_OWNER, key: "wake-apply" });
     }, { owner: LEASE_OWNER, key: "wake-measure" });
   }
@@ -414,6 +425,12 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
       scrollFrame = requestAnimationFrame(scrollTick);
       accountFrames();
     }
+  }
+  const INPUT_EVENTS = ["pointermove", "pointerdown", "keydown", "wheel", "touchstart"];
+  function onUserInput() {
+    if (lifetime.signal.aborted || overlayYielded || doc.hidden || lost || unavailable || pack?.quarantined()) return;
+    activity();
+    if (visible) pulseAmbientPause();
   }
 
   const size = new ResizeObserver(() => refresh());
@@ -462,12 +479,14 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
     wakeLease.observe(railClass, doc.documentElement, { attributes: true, attributeFilter: ["class"] });
     wakeLease.addListener(wide, "change", () => refresh());
     stageLease.addListener(motion, "change", () => { stop(); refresh(true); });
+    for (const type of INPUT_EVENTS) wakeLease.addListener(doc, type, onUserInput, { capture: true, passive: true });
   } else {
     size.observe(bay);
     railClass.observe(doc.documentElement, { attributes: true, attributeFilter: ["class"] });
     doc.addEventListener("visibilitychange", () => refresh(true), options);
     wide.addEventListener("change", () => refresh(), options);
     motion.addEventListener("change", () => { stop(); refresh(true); }, options);
+    for (const type of INPUT_EVENTS) doc.addEventListener(type, onUserInput, { ...options, capture: true, passive: true });
   }
   canvas.addEventListener("webglcontextlost", (event) => {
     event.preventDefault();
@@ -567,6 +586,7 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
     },
     wake() {
       if (!visible || overlayYielded || motion.matches || lost || unavailable) return;
+      pulseAmbientPause();
       stop();
       refresh(true);
     },
@@ -575,6 +595,7 @@ export function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMo
       weatherPayload = payload === null ? null : { ...payload };
       weatherDirty = true;
       stop();
+      if (updating) return;
       refresh(true);
     },
     setPreset(next: Preset) {

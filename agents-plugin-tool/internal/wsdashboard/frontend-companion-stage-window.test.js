@@ -811,3 +811,52 @@ test("stage window subscribes to overlay yield before mounting, gates weather an
   signal.set(true);
   assert.equal(handle.overlayYields.length, seen, "disposed stage ignores later overlay changes");
 });
+
+test("overlay close applies null then a synchronously replayed cached weather snapshot through one subscription", async () => {
+  let requests = 0;
+  const W = {
+    addEventListener() {}, removeEventListener() {},
+    fetch: async () => {
+      requests++;
+      return { ok: true, json: async () => ({ enabled: true, weather: "rain", season: "summer" }) };
+    }
+  };
+  W.top = W;
+  const context = vm.createContext({ window: W, Intl });
+  vm.runInContext(fs.readFileSync(__dirname + "/assets/dashboard-weather-feed.js", "utf8"), context);
+  const signal = overlaySignal(false);
+  let onVisibility = null, yielded = false;
+  const f = fixture({
+    weatherFeed: W.WsWeatherFeed,
+    overlaySignal: signal,
+    mount: (args, options, handle) => {
+      onVisibility = args.onVisibility;
+      const baseSetOverlayYield = handle.setOverlayYield.bind(handle);
+      handle.setOverlayYield = value => {
+        const next = !!value;
+        baseSetOverlayYield(next);
+        if (next !== yielded) { yielded = next; onVisibility?.(!next); }
+      };
+      return handle;
+    }
+  });
+  f.select("ocean"); await flush();
+  const handle = f.mounts[0].handle;
+  assert.equal(requests, 1);
+  assert.equal(W.WsWeatherFeed.subscriberCount(), 1);
+  assert.equal(handle.weather.length, 2);
+  assert.equal(handle.weather[0], null);
+  assert.equal(handle.weather[1].weather, "rain");
+  signal.set(true);
+  assert.equal(W.WsWeatherFeed.subscriberCount(), 0, "overlay yield releases the weather feed");
+  const resumedAt = handle.weather.length;
+  signal.set(false);
+  assert.equal(W.WsWeatherFeed.subscriberCount(), 1, "one resumed weather subscription");
+  assert.equal(requests, 1, "the cached snapshot replays without a new fetch");
+  assert.equal(handle.weather.length, resumedAt + 2, "resume applies null then the cached snapshot exactly once");
+  assert.equal(handle.weather[resumedAt], null);
+  assert.equal(handle.weather[resumedAt + 1].weather, "rain");
+  assert.equal(handle.weather[resumedAt + 1].season, "summer");
+  f.stage.dispose();
+  assert.equal(W.WsWeatherFeed.subscriberCount(), 0);
+});

@@ -64,7 +64,7 @@ function stageGL(overrides: Record<string, (...args: never[]) => unknown> = {}) 
 
 // Drives the real mount() frame loop on virtual time. rAF fires on rounded 60 Hz
 // boundaries like a browser; a Proxy GL context counts draws through uTime.
-function harness(idle: boolean, hz = 60, preset: StageScene = "earth", config: { bind?: boolean; gl?: WebGL2RenderingContext; reduced?: boolean } = {}) {
+function harness(idle: boolean, hz = 60, preset: StageScene = "earth", config: { bind?: boolean; gl?: WebGL2RenderingContext; reduced?: boolean; onVisibility?: (visible: boolean) => void; activity?: () => void } = {}) {
   let now = 1000, id = 0;
   const tasks = new Map<number, { at: number; run: (timestamp?: number) => void }>();
   const frames = new Set<number>();
@@ -78,7 +78,45 @@ function harness(idle: boolean, hz = 60, preset: StageScene = "earth", config: {
     },
   });
   let contexts = 0;
-  const gl = config.gl ?? fake.gl;
+  const drawLog: { name: string; framebuffer: unknown }[] = [];
+  let drawFramebuffer: unknown = null, readFramebuffer: unknown = null;
+  const drawNames = new Set(["drawArrays", "drawArraysInstanced", "drawElements", "drawElementsInstanced"]);
+  function glConstant(target: object, name: string): number | undefined {
+    try {
+      const value = Reflect.get(target, name);
+      return typeof value === "number" ? value : undefined;
+    } catch { return undefined; }
+  }
+  function trackedGL(source: WebGL2RenderingContext): WebGL2RenderingContext {
+    return new Proxy(source, {
+      get(target, key) {
+        if (key === "bindFramebuffer") return (targetFb: number, fb: unknown) => {
+          const both = glConstant(target, "FRAMEBUFFER");
+          const draw = glConstant(target, "DRAW_FRAMEBUFFER");
+          const read = glConstant(target, "READ_FRAMEBUFFER");
+          if (targetFb === both) { drawFramebuffer = fb; readFramebuffer = fb; }
+          else if (targetFb === draw) drawFramebuffer = fb;
+          else if (targetFb === read) readFramebuffer = fb;
+          return Reflect.apply(Reflect.get(target, "bindFramebuffer") as (...args: unknown[]) => unknown, target, [targetFb, fb]);
+        };
+        if (key === "getParameter") return (p: number) => {
+          const both = glConstant(target, "FRAMEBUFFER_BINDING");
+          const draw = glConstant(target, "DRAW_FRAMEBUFFER_BINDING");
+          const read = glConstant(target, "READ_FRAMEBUFFER_BINDING");
+          if ((both !== undefined && p === both) || (draw !== undefined && p === draw)) return drawFramebuffer;
+          if (read !== undefined && p === read) return readFramebuffer;
+          return Reflect.apply(Reflect.get(target, "getParameter") as (...args: unknown[]) => unknown, target, [p]);
+        };
+        if (typeof key === "string" && drawNames.has(key)) return (...args: unknown[]) => {
+          drawLog.push({ name: key, framebuffer: drawFramebuffer });
+          return Reflect.apply(Reflect.get(target, key) as (...args: unknown[]) => unknown, target, args);
+        };
+        const value = Reflect.get(target, key);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    }) as WebGL2RenderingContext;
+  }
+  const gl = trackedGL(config.gl ?? fake.gl);
   const listRect = { top: 0, bottom: 200, width: 300, height: 200 };
   const bayRect = { top: 0, bottom: 200, width: 300, height: 200 };
   const listListeners: Record<string, ((event?: unknown) => void)[]> = {};
@@ -87,8 +125,34 @@ function harness(idle: boolean, hz = 60, preset: StageScene = "earth", config: {
     addEventListener(type: string, fn: (event?: unknown) => void) { (listListeners[type] ??= []).push(fn); },
     removeEventListener(type: string, fn: (event?: unknown) => void) { listListeners[type] = (listListeners[type] ?? []).filter(x => x !== fn); },
   };
+  const docListeners = new Map<string, { fn: (event?: unknown) => void; options?: unknown }[]>();
+  function addDocListener(type: string, fn: (event?: unknown) => void, options?: unknown) {
+    const entry = { fn, options };
+    const current = docListeners.get(type) ?? [];
+    current.push(entry);
+    docListeners.set(type, current);
+    const signal = options && typeof options === "object" && "signal" in options
+      ? (options as { signal?: AbortSignal }).signal : undefined;
+    if (signal) {
+      const remove = () => {
+        const list = docListeners.get(type);
+        if (list) docListeners.set(type, list.filter(item => item !== entry));
+      };
+      if (signal.aborted) remove();
+      else signal.addEventListener("abort", remove, { once: true });
+    }
+  }
+  function removeDocListener(type: string, fn: (event?: unknown) => void) {
+    const list = docListeners.get(type);
+    if (list) docListeners.set(type, list.filter(item => item.fn !== fn));
+  }
   let railOpen = false, wideMatches = true;
-  const doc = { hidden: false, documentElement: { classList: { contains: (c: string) => c === "rail-open" && railOpen } }, addEventListener() {} };
+  const doc = {
+    hidden: false,
+    documentElement: { classList: { contains: (c: string) => c === "rail-open" && railOpen } },
+    addEventListener: addDocListener,
+    removeEventListener: removeDocListener,
+  };
   const bay = { ownerDocument: doc, getBoundingClientRect: () => bayRect };
   const canvas = Object.assign(new EventTarget(), { width: 0, height: 0, getContext: () => { contexts++; return gl; } });
   const fallbacks: boolean[] = [];
@@ -128,10 +192,12 @@ function harness(idle: boolean, hz = 60, preset: StageScene = "earth", config: {
   let idleNow = idle;
   let stage: ReturnType<typeof mount>;
   let passes = 0;
+  let activityCalls = 0;
   try {
     stage = mount({
-      bay: bay as never, canvas: canvas as never, fallback: enabled => fallbacks.push(enabled), isIdle: () => idleNow, activity() {},
-      onVisibility: v => visibilityEvents.push(v),
+      bay: bay as never, canvas: canvas as never, fallback: enabled => fallbacks.push(enabled), isIdle: () => idleNow,
+      activity: () => { activityCalls++; config.activity?.(); },
+      onVisibility: v => { visibilityEvents.push(v); config.onVisibility?.(v); },
     }, preset);
     if (config.bind !== false) stage.bind(list as never);
     passes = uniformCalls;
@@ -151,8 +217,13 @@ function harness(idle: boolean, hz = 60, preset: StageScene = "earth", config: {
     now = Math.max(now, end);
   }
   return {
-    advance, stage, fake, visibilityEvents, bayRect, list, canvas, fallbacks,
+    advance, stage, fake, visibilityEvents, bayRect, list, canvas, fallbacks, doc,
     fireList(type: string) { for (const fn of [...(listListeners[type] ?? [])]) fn({}); },
+    fireDoc(type: string) { for (const entry of [...(docListeners.get(type) ?? [])]) entry.fn({}); },
+    docListenerCount: (type: string) => docListeners.get(type)?.length ?? 0,
+    activity: () => activityCalls,
+    fboDraws: () => drawLog.filter(entry => entry.framebuffer !== null && entry.framebuffer !== undefined).length,
+    screenDraws: () => drawLog.filter(entry => entry.framebuffer === null).length,
     get contexts() { return contexts; },
     pose: (pose: ShaderPackPose | null) => (canvas as unknown as { __wsShaderPackPose: (pose: ShaderPackPose | null) => void }).__wsShaderPackPose(pose),
     setNarrowRail: (narrow: boolean, open: boolean) => { wideMatches = !narrow; railOpen = open; stage.refresh(); },
@@ -863,40 +934,201 @@ test("initial overlay yield suppresses the first GL frame until close", () => {
   } finally { h.dispose(); }
 });
 
-test("scroll input pauses ambient morph temporarily while legacy drawing continues", () => {
-  const h = harness(false, 60, "earth");
+function settleStageBursts(h: ReturnType<typeof harness>, limitMs = 30000) {
+  let elapsed = 0;
+  while (elapsed < limitMs && h.stats().fpsMode !== 6) {
+    h.advance(100);
+    elapsed += 100;
+  }
+  assert.equal(h.stats().fpsMode, 6, "initial sky bursts settle before input");
+}
+
+test("overlay yield resume absorbs synchronous null and cached weather into one render and one schedule", () => {
+  const originalNow = Date.now;
+  Date.now = () => new Date(2024, 6, 15, 12).getTime();
+  const cached = { weather: "rain", season: "summer", seed: 817 } as const;
+  let stageRef: ReturnType<typeof mount> | null = null;
+  let visible = false, weatherOff: (() => void) | null = null, subscriptions = 0;
+  const feed = {
+    subscribe(listener: (snap: { adapted: typeof cached }) => void) {
+      subscriptions++;
+      listener({ adapted: cached });
+      return () => { weatherOff = null; };
+    },
+  };
+  function syncWeather() {
+    if (!stageRef || !visible) {
+      weatherOff?.();
+      weatherOff = null;
+      return;
+    }
+    if (weatherOff) return;
+    stageRef.applyWeatherState(null);
+    weatherOff = feed.subscribe(snap => stageRef!.applyWeatherState(snap.adapted));
+  }
+  const h = harness(false, 60, "cloud", {
+    bind: false,
+    onVisibility(next) { visible = next; syncWeather(); },
+  });
   try {
-    h.advance(100);
-    assert.equal(h.stats().ambientPaused, false);
-    const frames = h.stats().frames;
-    h.list.scrollTop = 100;
-    h.fireList("scroll");
-    assert.equal(h.stats().ambientPaused, true);
-    h.advance(120);
-    assert.equal(h.stats().ambientPaused, true, "ambient pause stays active through the debounce");
-    assert.ok(h.stats().frames > frames, "visible companion animation keeps drawing");
-    h.advance(100);
-    assert.equal(h.stats().ambientPaused, false, "ambient pause resumes causally after input stops");
-    const settled = h.stats().frames;
-    h.advance(200);
-    assert.ok(h.stats().frames > settled, "no resume backlog or stalled cadence");
-  } finally { h.dispose(); }
+    stageRef = h.stage;
+    h.stage.bind(h.list as never);
+    assert.equal(subscriptions, 1);
+    assert.equal(h.stats().frames, 1, "initial bind renders once with the latest weather");
+    assert.equal(h.stats().weatherActive, true);
+    assert.equal(h.stats().profileKey, "cirrus");
+    h.stage.setOverlayYield(true);
+    assert.equal(visible, false);
+    assert.equal(weatherOff, null, "overlay yield unsubscribes weather");
+    h.advance(500);
+    const frames = h.stats().frames, screen = h.screenDraws(), calls = h.fake.calls.length;
+    h.stage.setOverlayYield(false);
+    assert.equal(subscriptions, 2, "one resumed weather subscription");
+    assert.equal(h.stats().frames, frames + 1, "exactly one immediate resume render");
+    assert.equal(h.screenDraws(), screen + 1, "exactly one visible draw for the resumed cloud scene");
+    assert.equal(h.stats().weatherActive, true, "latest cached weather is applied");
+    const weather = h.fake.calls.slice(calls).filter(c => c.name === "uniform4f" && c.args[0] === "uWeatherEnv");
+    assert.ok(weather.length > 0, "weather uniforms reach the resumed render");
+    assert.ok(Number(weather.at(-1)!.args[3]) > 0, "cached rain weather reached the single render");
+    assert.deepEqual(h.pending(), { timers: 1, frames: 0 }, "one resumed scheduler chain");
+    const resumed = h.stats().frames;
+    h.advance(1000);
+    assert.ok(h.stats().frames - resumed >= 28, "cadence resumes normally after the resume frame");
+    const pending = h.pending();
+    assert.equal(pending.timers + pending.frames, 1, "still a single scheduler chain");
+    const updateFrames = h.stats().frames;
+    h.stage.applyWeatherState({ weather: "snow", season: "winter", seed: 817 });
+    assert.equal(h.stats().frames, updateFrames + 1, "ordinary weather updates still render once");
+    assert.equal(h.stats().profileKey, "cirrus", "the scene survives weather restoration");
+    const snow = h.fake.calls.filter(c => c.name === "uniform4f" && c.args[0] === "uWeatherEnv").at(-1)!;
+    assert.ok(Number(snow.args[2]) > 0, "ordinary snow update reaches the scene");
+  } finally { h.dispose(); Date.now = originalNow; }
 });
 
-test("scroll input propagates ambient pause to a mounted ShaderPack sky", async () => {
-  const r = recordingSkyGL(), h = harness(true, 60, null, { gl: r.gl });
+test("keyboard, pointer, wheel and scroll input plus wake pause ambient bakes while legacy drawing continues", () => {
+  const originalNow = Date.now;
+  Date.now = () => new Date(2024, 0, 15, 12).getTime();
+  const h = harness(true, 60, "meadow");
+  let disposed = false;
   try {
-    await h.stage.setShaderPack(cameraPack());
-    h.advance(100);
-    assert.equal(h.stats().ambientPaused, false);
-    const frames = h.draws();
+    settleStageBursts(h);
+    assert.equal(h.stats().profileKey, "ground", "meadow mounts a real SkyBase profile");
+    h.setIdle(false);
+    h.refresh();
+    const baseFbo = h.fboDraws(), baseScreen = h.screenDraws();
+    h.advance(1000);
+    assert.ok(h.fboDraws() > baseFbo, "ambient sky bakes draw to offscreen targets");
+    assert.ok(h.screenDraws() > baseScreen, "visible scene draws continue before input");
+    const inputFbo = h.fboDraws(), inputScreen = h.screenDraws(), inputActivity = h.activity();
+    const inputs = ["pointermove", "pointerdown", "keydown", "wheel", "touchstart"];
+    for (const type of inputs) {
+      h.fireDoc(type);
+      assert.equal(h.stats().ambientPaused, true, `${type} pauses ambient baking`);
+      h.advance(100);
+    }
+    assert.equal(h.list.scrollTop, 0, "ordinary input did not scroll the list");
+    assert.ok(h.activity() >= inputActivity + inputs.length, "ordinary input reaches the host activity seam");
+    assert.equal(h.fboDraws(), inputFbo, "ambient-only bake draws stop during active input");
+    assert.ok(h.screenDraws() > inputScreen, "visible companion animation keeps drawing");
+    assert.equal(h.stats().ambientPaused, true, "repeated input extends the debounce");
+    const scrollScreen = h.screenDraws();
     h.list.scrollTop = 100;
     h.fireList("scroll");
     assert.equal(h.stats().ambientPaused, true);
-    h.advance(120);
-    assert.equal(h.stats().ambientPaused, true);
-    assert.ok(h.draws() > frames, "pack keeps drawing while ambient morph is paused");
     h.advance(100);
+    assert.equal(h.fboDraws(), inputFbo, "scroll input also suppresses ambient bakes");
+    assert.ok(h.screenDraws() > scrollScreen, "scroll input keeps visible draws");
+    h.advance(79);
+    assert.equal(h.stats().ambientPaused, true, "pause holds through the debounce");
+    h.advance(1);
+    assert.equal(h.stats().ambientPaused, false, "ambient resumes causally after input stops");
+    const resumedFbo = h.fboDraws();
+    assert.equal(resumedFbo, inputFbo, "resume adds no catch-up bake");
+    const beforeFrame = h.screenDraws();
+    for (let i = 0; i < 100 && h.screenDraws() === beforeFrame; i++) h.advance(1);
+    assert.ok(h.screenDraws() > beforeFrame, "visible frame after resume");
+    assert.equal(h.fboDraws(), resumedFbo, "first resumed frame adds no elapsed-time catch-up debt");
+    h.advance(1000);
+    assert.ok(h.fboDraws() > resumedFbo, "fresh debt resumes ambient bakes");
+    const wakeFbo = h.fboDraws(), wakeScreen = h.screenDraws(), wakeFrames = h.stats().frames;
+    h.stage.wake();
+    assert.equal(h.stats().ambientPaused, true, "wake pulses ambient pause");
+    assert.equal(h.stats().frames, wakeFrames + 1, "wake renders one visible frame");
+    assert.equal(h.fboDraws(), wakeFbo, "wake frame suppresses ambient bakes");
+    assert.ok(h.screenDraws() > wakeScreen, "wake keeps visible scene draws");
+    h.stage.setOverlayYield(true);
+    assert.deepEqual(h.pending(), { timers: 0, frames: 0 }, "overlay cancels the ambient debounce timer");
     assert.equal(h.stats().ambientPaused, false);
-  } finally { h.dispose(); }
+    const yieldedActivity = h.activity();
+    h.fireDoc("keydown");
+    assert.equal(h.activity(), yieldedActivity, "yielded stage ignores input listeners");
+    h.stage.setOverlayYield(false);
+    h.fireDoc("keydown");
+    assert.equal(h.stats().ambientPaused, true);
+    h.dispose();
+    disposed = true;
+    assert.deepEqual(h.pending(), { timers: 0, frames: 0 }, "dispose cancels the ambient debounce timer");
+    assert.equal(h.docListenerCount("keydown"), 0, "dispose removes input listeners");
+    const disposedActivity = h.activity();
+    h.fireDoc("keydown");
+    assert.equal(h.activity(), disposedActivity, "disposed stage ignores input");
+  } finally {
+    if (!disposed) h.dispose();
+    Date.now = originalNow;
+  }
+});
+
+test("keyboard, pointer and wheel input pauses a mounted ShaderPack sky ambient bake while pack frames continue", async () => {
+  const originalNow = Date.now;
+  Date.now = () => new Date(2024, 0, 15, 12).getTime();
+  const r = recordingSkyGL(), h = harness(true, 60, null, { gl: r.gl });
+  try {
+    const source = cameraPack();
+    source.manifest.cadence = { activeWhen: "skyBusy", activeFps: 30, idleFps: 6 };
+    source.manifest.passes.unshift({ id: "sky", type: "ws-sky", profile: "rail-compact", layers: "ground" });
+    source.manifestText = JSON.stringify(source.manifest);
+    assert.equal((await h.stage.setShaderPack(source))?.ok, true);
+    settleStageBursts(h);
+    h.setIdle(false);
+    h.refresh();
+    const baseFbo = h.fboDraws(), baseScreen = h.screenDraws();
+    h.advance(1000);
+    assert.ok(h.fboDraws() > baseFbo, "pack sky ambient bakes draw to offscreen targets");
+    assert.ok(h.screenDraws() > baseScreen, "visible pack draws continue before input");
+    const inputFbo = h.fboDraws(), inputScreen = h.screenDraws(), inputActivity = h.activity();
+    const inputs = ["pointermove", "keydown", "wheel"];
+    for (const type of inputs) {
+      h.fireDoc(type);
+      assert.equal(h.stats().ambientPaused, true, `${type} pauses pack sky ambient baking`);
+      h.advance(100);
+    }
+    assert.equal(h.list.scrollTop, 0, "ordinary input did not scroll the list");
+    assert.ok(h.activity() >= inputActivity + inputs.length, "pack input reaches the host activity seam");
+    assert.equal(h.fboDraws(), inputFbo, "ambient-only pack sky bakes stop during active input");
+    assert.ok(h.screenDraws() > inputScreen, "pack frames keep drawing");
+    const scrollScreen = h.screenDraws();
+    h.list.scrollTop = 100;
+    h.fireList("scroll");
+    h.advance(100);
+    assert.equal(h.fboDraws(), inputFbo, "scroll input also suppresses pack ambient bakes");
+    assert.ok(h.screenDraws() > scrollScreen, "scroll input keeps pack frames drawing");
+    h.advance(79);
+    assert.equal(h.stats().ambientPaused, true);
+    h.advance(1);
+    assert.equal(h.stats().ambientPaused, false);
+    const resumedFbo = h.fboDraws();
+    assert.equal(resumedFbo, inputFbo, "pack resume adds no catch-up bake");
+    const beforeFrame = h.screenDraws();
+    for (let i = 0; i < 100 && h.screenDraws() === beforeFrame; i++) h.advance(1);
+    assert.ok(h.screenDraws() > beforeFrame, "pack frame after resume");
+    assert.equal(h.fboDraws(), resumedFbo, "first resumed pack frame adds no elapsed-time catch-up debt");
+    h.advance(1000);
+    assert.ok(h.fboDraws() > resumedFbo, "fresh debt resumes pack sky ambient bakes");
+    const wakeFbo = h.fboDraws(), wakeFrames = h.stats().frames, wakeScreen = h.screenDraws();
+    h.stage.wake();
+    assert.equal(h.stats().ambientPaused, true);
+    assert.equal(h.stats().frames, wakeFrames + 1);
+    assert.equal(h.fboDraws(), wakeFbo);
+    assert.ok(h.screenDraws() > wakeScreen);
+  } finally { h.dispose(); Date.now = originalNow; }
 });
