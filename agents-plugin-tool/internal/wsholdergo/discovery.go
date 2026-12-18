@@ -243,6 +243,30 @@ func readRecord(path string, observe Observer) (Record, error) {
 	return r, r.Validate(filepath.Base(path))
 }
 
+// missingDiscoveryDir classifies an os.ReadDir ErrNotExist failure. Windows
+// reports a non-directory path component as ErrNotExist (ENOTDIR aliases
+// ERROR_PATH_NOT_FOUND), so walk existing ancestors to distinguish a genuinely
+// absent namespace from a file in the path. Stats run only on this failure path.
+func missingDiscoveryDir(dir string, readErr error) error {
+	for current := dir; ; {
+		info, err := os.Stat(current)
+		if err == nil {
+			if !info.IsDir() {
+				return readErr
+			}
+			return nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return err
+		}
+		current = parent
+	}
+}
+
 // Discover performs one explicit census. It never deletes records: failed
 // authentication, unknown formats and uncertain OS identities are preserved.
 // Manager retains this result in memory; recovery is explicit, not a heartbeat.
@@ -254,6 +278,9 @@ func Discover(ctx context.Context, o DiscoveryOptions) ([]Discovered, error) {
 	o.Observe.emit("state", "read_dir")
 	files, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
+		if pathErr := missingDiscoveryDir(dir, err); pathErr != nil {
+			return nil, pathErr
+		}
 		return []Discovered{}, nil
 	}
 	if err != nil {
