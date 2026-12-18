@@ -453,7 +453,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "track/0.56",
         "phase": "active",
-        "touched_at": "2026-12-18T19:02:47Z"
+        "touched_at": "2026-12-18T19:03:56Z",
+        "impl": {
+          "branch": "impl/track/0.56/fax-tried-outer"
+        }
       }
     },
     "261218-epic-workflow-mode-vanilla-and-registry": {
