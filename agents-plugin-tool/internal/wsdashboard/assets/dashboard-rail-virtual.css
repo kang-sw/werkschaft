@@ -24,7 +24,7 @@
 .rail .vzone[hidden] { display: none; }
 .rail .vzone-intro { display: flex; align-items: center; gap: 6px; padding: 2px 4px 0; color: var(--wb-muted-fg); font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
 .rail .vzone-intro .i { width: 11px; height: 11px; }
-.rail .vzone-intro .hint { margin-left: auto; font-weight: 500; letter-spacing: 0; text-transform: none; opacity: .75; font-size: 10.5px; }
+.rail .vzone-intro .vg-hint { margin-left: auto; font-weight: 500; letter-spacing: 0; text-transform: none; opacity: .75; font-size: 10.5px; }
 .rail .vgroup { border-radius: 10px; background: var(--wb-card); overflow: hidden; transition: background .14s; }
 .rail .vgroup.dragging { opacity: .45; }
 .rail .vgroup.drop-target { background: color-mix(in srgb, var(--wb-primary) 10%, var(--wb-card)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 35%, transparent); }
@@ -35,7 +35,7 @@
 .rail .vg-grip .i { width: 10px; height: 14px; stroke-width: 2.4; }
 .rail .vg-name { font-size: 12.5px; font-weight: 750; color: var(--wb-fg); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rail .vg-count { font-size: 10.5px; font-weight: 700; padding: 0 6px; border-radius: 999px; background: rgb(127 127 127/.24); color: var(--wb-muted-fg); font-variant-numeric: tabular-nums; }
-.rail .vg-head .sp { flex: 1; }
+.rail .vg-head .vg-sp { flex: 1; }
 .rail .vg-act { display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--wb-muted-fg); cursor: pointer; opacity: .55; }
 .rail .vg-head:hover .vg-act, .rail .vg-act:focus-visible { opacity: 1; }
 .rail .vg-act:hover { color: var(--wb-primary); background: var(--wb-muted); }
@@ -65,7 +65,7 @@
 .rail .kidtog:hover { color: var(--wb-primary); background: var(--wb-muted); }
 .rail .kidtog .i { width: 11px; height: 11px; transition: transform .15s; }
 .rail .vrow.kcol .kidtog .i { transform: rotate(-90deg); }
-.rail .vrow-line1 .sp { flex: 1; }
+.rail .vrow-line1 .vg-sp { flex: 1; }
 .rail .vrow-origin { display: flex; align-items: center; gap: 5px; min-width: 0; padding-left: 17px; font-family: var(--wb-mono); font-size: 10.5px; line-height: 1.35; color: var(--wb-muted-fg); white-space: nowrap; }
 .rail .vorg-folder { overflow: hidden; text-overflow: ellipsis; min-width: 0; opacity: .82; }
 .rail .vorg-sep { opacity: .4; }
