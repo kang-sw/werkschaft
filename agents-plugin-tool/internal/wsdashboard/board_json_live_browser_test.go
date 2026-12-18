@@ -45,50 +45,151 @@ func TestBoardJSONLiveBrowser(t *testing.T) {
 				mu.Lock()
 				defer mu.Unlock()
 				tick++
-				xml := fmt.Sprintf(`<wb:topic name="alpha"><wb:log>mutation %d</wb:log></wb:topic>`, tick)
-				if op == "reset" {
-					st = &wswhiteboard.State{}
-					xml = `<wb:topic name="alpha" label="Alpha"><wb:add class="policy"><wb:title>Live choice</wb:title><wb:option>A</wb:option><wb:option>B</wb:option></wb:add><wb:log>initial</wb:log></wb:topic>`
-				}
-				if _, problems := wswhiteboard.Apply(st, xml, wswhiteboard.Env{Now: time.Date(2026, 12, 1, 0, tick, 0, 0, time.UTC)}); len(problems) > 0 {
-					t.Errorf("apply: %v", problems)
-				}
-				if revision, ok := strings.CutPrefix(op, "revise-"); ok {
-					st.Items[0].Title = "Revised choice " + revision
-					if revision == "X" {
-						// Keep the second option stable while the first option's
-						// canonical text changes under a focused pressed control.
-						st.Items[0].Options = []string{"Canonical X", "B"}
+				apply := func(xml string) {
+					if _, problems := wswhiteboard.Apply(st, xml, wswhiteboard.Env{Now: time.Date(2026, 12, 1, 0, tick, 0, 0, time.UTC)}); len(problems) > 0 {
+						t.Errorf("apply: %v", problems)
 					}
 				}
-				if op == "legacy" {
-					st.Items[0].Options = []string{"Legacy X", "B"}
-				}
-				if op == "settle" {
-					st.Items[0].Status = wswhiteboard.StatusAnswered
-					st.Items[0].Answer = "a"
-					st.Items[0].Settled = 1
-					st.SettleSeq = 1
-				}
-				if op == "delete" {
-					st.Items = nil
-				}
-				// This fixture exercises stable live membership; folded/history navigation
-				// has its own independent acceptance suites.
-				for i := range st.Topics {
-					for j := range st.Topics[i].Entries {
-						st.Topics[i].Entries[j].Seq = st.Seq
+				var view wswhiteboard.View
+				if strings.HasPrefix(op, "ov-") {
+					order := []string{"alpha", "beta", "gamma"}
+					removeLog := func(name, text string) {
+						for i := range st.Topics {
+							if st.Topics[i].Name != name {
+								continue
+							}
+							entries := st.Topics[i].Entries
+							out := entries[:0]
+							removed := false
+							for _, entry := range entries {
+								if !removed && strings.Contains(entry.Text, text) {
+									removed = true
+									continue
+								}
+								out = append(out, entry)
+							}
+							st.Topics[i].Entries = out
+							if !removed {
+								t.Errorf("removeLog %s %q: not found", name, text)
+							}
+							return
+						}
+						t.Errorf("removeLog %s: topic missing", name)
 					}
-				}
-				view := wswhiteboard.BuildView(st, wswhiteboard.ViewInput{ReplyID: "boardsession", Location: time.UTC, LazyHistory: true, Observe: func(s string) { counts[s]++ }})
-				view.Lang = "en"
-				view.Topics[0].Doc = "Stable mounted document"
-				// A log update does not mutate the independently authored document.
-				view.Topics[0].BodyUpdatedAt = "2026-12-01T00:00:00Z"
-				if op != "reset" {
-					view.Topics[0].Label = fmt.Sprintf("Alpha %d", tick)
-					view.Topics[0].State = &wswhiteboard.TopicState{Value: wswhiteboard.StateResearching, Owner: "worker", ETAMinutes: int64(tick)}
-					view.Topics[0].RelatedTopics = []wswhiteboard.TopicRelation{{Topic: "beta", Label: fmt.Sprintf("Beta %d", tick), Role: "dependency"}}
+					switch op {
+					case "ov-base":
+						st = &wswhiteboard.State{}
+						apply(`<wb:topic name="alpha" label="Alpha Base"><wb:log>Alpha history one</wb:log><wb:log>Alpha history two</wb:log><wb:log>Alpha history three</wb:log><wb:log>Alpha history four</wb:log><wb:add class="policy"><wb:title>Alpha choice base</wb:title><wb:option>A</wb:option><wb:option>B</wb:option></wb:add></wb:topic>`)
+						apply(`<wb:topic name="beta" label="Beta Base"><wb:log>Beta history one</wb:log><wb:log>Beta history two</wb:log></wb:topic>`)
+						apply(`<wb:topic name="gamma" label="Gamma Base"><wb:log>Gamma history one</wb:log><wb:log>Gamma history two</wb:log></wb:topic>`)
+					case "ov-alpha-beta":
+						apply(`<wb:topic name="alpha" label="Alpha Live"><wb:log>Alpha live delta</wb:log></wb:topic>`)
+						apply(`<wb:topic name="beta" label="Beta Live"><wb:log>Beta live delta</wb:log></wb:topic>`)
+					case "ov-alpha":
+						apply(`<wb:topic name="alpha" label="Alpha Only"><wb:log>Alpha only delta</wb:log></wb:topic>`)
+					case "ov-beta":
+						apply(`<wb:topic name="beta" label="Beta Only"><wb:log>Beta only delta</wb:log></wb:topic>`)
+					case "ov-permute":
+						order = []string{"gamma", "alpha", "beta"}
+					case "ov-shell":
+						apply(`<wb:topic name="gamma"><wb:add class="technical"><wb:title>Gamma ack shell</wb:title></wb:add></wb:topic>`)
+					case "ov-alpha-card":
+						apply(`<wb:topic name="alpha"><wb:log>Alpha card revision</wb:log></wb:topic>`)
+						if len(st.Items) == 0 {
+							t.Errorf("ov-alpha-card: no item")
+							break
+						}
+						st.Items[0].Title = fmt.Sprintf("Alpha choice %d", tick)
+						st.Items[0].Options = []string{fmt.Sprintf("Canonical %d", tick), "B"}
+						st.Items[0].Changed = st.Seq
+					case "ov-history-beta":
+						removeLog("beta", "Beta history one")
+						apply(`<wb:topic name="beta" label="Beta History"><wb:log>Beta fallback delta</wb:log></wb:topic>`)
+					case "ov-history-alpha":
+						removeLog("alpha", "Alpha history one")
+						apply(`<wb:topic name="alpha" label="Alpha History"><wb:log>Alpha fallback delta</wb:log></wb:topic>`)
+					case "ov-add-delta":
+						apply(`<wb:topic name="delta" label="Delta Added"><wb:log>Delta arrived</wb:log></wb:topic>`)
+						order = []string{"gamma", "alpha", "beta", "delta"}
+					default:
+						t.Errorf("unknown overview op %q", op)
+					}
+					st.Seq++
+					for i := range st.Topics {
+						for j := range st.Topics[i].Entries {
+							st.Topics[i].Entries[j].Seq = st.Seq
+						}
+					}
+					view = wswhiteboard.BuildView(st, wswhiteboard.ViewInput{ReplyID: "boardsession", Location: time.UTC, LazyHistory: true, Observe: func(s string) { counts[s]++ }})
+					view.Lang = "en"
+					byName := map[string]wswhiteboard.TopicView{}
+					for _, topic := range view.Topics {
+						byName[topic.Name] = topic
+					}
+					ordered := make([]wswhiteboard.TopicView, 0, len(order))
+					for _, name := range order {
+						if topic, ok := byName[name]; ok {
+							ordered = append(ordered, topic)
+							delete(byName, name)
+						}
+					}
+					for _, topic := range view.Topics {
+						if _, ok := byName[topic.Name]; ok {
+							ordered = append(ordered, topic)
+							delete(byName, topic.Name)
+						}
+					}
+					view.Topics = ordered
+					for i := range view.Topics {
+						if view.Topics[i].Name == "alpha" {
+							view.Topics[i].Doc = "Stable mounted document"
+							view.Topics[i].BodyUpdatedAt = "2026-12-01T00:00:00Z"
+						}
+					}
+				} else {
+					xml := fmt.Sprintf(`<wb:topic name="alpha"><wb:log>mutation %d</wb:log></wb:topic>`, tick)
+					if op == "reset" {
+						st = &wswhiteboard.State{}
+						xml = `<wb:topic name="alpha" label="Alpha"><wb:add class="policy"><wb:title>Live choice</wb:title><wb:option>A</wb:option><wb:option>B</wb:option></wb:add><wb:log>initial</wb:log></wb:topic>`
+					}
+					apply(xml)
+					if revision, ok := strings.CutPrefix(op, "revise-"); ok {
+						st.Items[0].Title = "Revised choice " + revision
+						if revision == "X" {
+							// Keep the second option stable while the first option's
+							// canonical text changes under a focused pressed control.
+							st.Items[0].Options = []string{"Canonical X", "B"}
+						}
+					}
+					if op == "legacy" {
+						st.Items[0].Options = []string{"Legacy X", "B"}
+					}
+					if op == "settle" {
+						st.Items[0].Status = wswhiteboard.StatusAnswered
+						st.Items[0].Answer = "a"
+						st.Items[0].Settled = 1
+						st.SettleSeq = 1
+					}
+					if op == "delete" {
+						st.Items = nil
+					}
+					// This fixture exercises stable live membership; folded/history navigation
+					// has its own independent acceptance suites.
+					for i := range st.Topics {
+						for j := range st.Topics[i].Entries {
+							st.Topics[i].Entries[j].Seq = st.Seq
+						}
+					}
+					view = wswhiteboard.BuildView(st, wswhiteboard.ViewInput{ReplyID: "boardsession", Location: time.UTC, LazyHistory: true, Observe: func(s string) { counts[s]++ }})
+					view.Lang = "en"
+					view.Topics[0].Doc = "Stable mounted document"
+					// A log update does not mutate the independently authored document.
+					view.Topics[0].BodyUpdatedAt = "2026-12-01T00:00:00Z"
+					if op != "reset" {
+						view.Topics[0].Label = fmt.Sprintf("Alpha %d", tick)
+						view.Topics[0].State = &wswhiteboard.TopicState{Value: wswhiteboard.StateResearching, Owner: "worker", ETAMinutes: int64(tick)}
+						view.Topics[0].RelatedTopics = []wswhiteboard.TopicRelation{{Topic: "beta", Label: fmt.Sprintf("Beta %d", tick), Role: "dependency"}}
+					}
 				}
 				regions, projection, err := wswhiteboard.ProjectBoard(view, wswhiteboard.BoardJSONReuse{})
 				if err != nil {
