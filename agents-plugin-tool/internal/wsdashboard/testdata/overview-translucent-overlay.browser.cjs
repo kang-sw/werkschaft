@@ -933,6 +933,77 @@ test('Overview translucent overlay regressions (4 required invariants and openin
       assert.equal(landed.offwindow, false, 'target topic mounted in viewport');
       assert.equal(landed.virtual, false, 'target topic hydrated');
       assert.ok(landed.connected <= ceilings.connectedPeak, `connected DOM after navigation ${landed.connected} within ${ceilings.connectedPeak}`);
+
+      // Keyboard ArrowDown across an unmounted virtual boundary mounts, focuses,
+      // reveals and previews the next key, then Enter commits the same target.
+      await page.evaluate(() => { if (!window.WsOverview.active()) window.WsOverview.toggle(); });
+      await page.waitForSelector('.d-ov-scroll', { state: 'visible' });
+      await page.waitForSelector('.d-ov-card', { state: 'attached' });
+      await waitFrames(page, 4);
+      assert.equal(await page.evaluate(() => window.WsCards.isFourCol()), true, 'wide layout enables Quick Look preview');
+      await page.evaluate(() => { document.querySelector('.d-ov-scroll').scrollTop = 0; });
+      await page.waitForFunction(() => !!document.querySelector('.d-ov-card[data-ov-topic="topic-1"]'));
+      await waitFrames(page, 3);
+      const boundary = await page.evaluate(() => {
+        const cards = [...document.querySelectorAll('.d-ov-card:not(.d-ov-closed)')];
+        const topics = cards.map(c => c.dataset.ovTopic).filter(Boolean)
+          .sort((a, b) => Number(a.slice('topic-'.length)) - Number(b.slice('topic-'.length)));
+        const last = topics[topics.length - 1];
+        const next = 'topic-' + (Number(last.slice('topic-'.length)) + 1);
+        const card = document.querySelector('.d-ov-card[data-ov-topic="' + last + '"]');
+        card.focus({ preventScroll: true });
+        return { last, next,
+          active: document.activeElement?.dataset.ovTopic || null,
+          nextMounted: !!document.querySelector('.d-ov-card[data-ov-topic="' + next + '"]'),
+          nextClosed: document.getElementById(next)?.classList.contains('closed') || false };
+      });
+      assert.ok(boundary.last && boundary.next, 'identified last mounted open card and its next key');
+      assert.equal(boundary.active, boundary.last, 'last mounted open card focused without scrolling');
+      assert.equal(boundary.nextMounted, false, `next key ${boundary.next} is unmounted before ArrowDown`);
+      assert.equal(boundary.nextClosed, false, 'next key is an open topic');
+      await page.keyboard.press('ArrowDown');
+      await page.waitForFunction(target => {
+        const active = document.activeElement;
+        if (!active || !active.classList.contains('d-ov-card') || active.dataset.ovTopic !== target) return false;
+        if (active.getAttribute('tabindex') !== '0') return false;
+        const sc = document.querySelector('.d-ov-scroll'), sr = sc.getBoundingClientRect(), cr = active.getBoundingClientRect();
+        if (!(cr.height > 0 && cr.top >= sr.top && cr.bottom <= sr.bottom)) return false;
+        const preview = window.WsOverview.previewNode();
+        if (!preview || preview.dataset.topic !== target) return false;
+        return document.querySelectorAll('.d-ov-row').length <= 33;
+      }, boundary.next);
+      const crossed = await page.evaluate(target => {
+        const active = document.activeElement, sc = document.querySelector('.d-ov-scroll');
+        const preview = window.WsOverview.previewNode();
+        const stage = preview ? preview.closest('.overview-preview-stage') : null;
+        return {
+          active: active?.dataset?.ovTopic || null,
+          roved: [...document.querySelectorAll('.d-ov-card[tabindex="0"]')].map(c => c.dataset.ovTopic),
+          preview: preview?.dataset?.topic || null,
+          previewInStage: !!(stage && stage.contains(preview)),
+          previewMarked: document.querySelectorAll('.d-ov-card.d-ov-previewing[data-ov-topic="' + target + '"]').length,
+          scrollTop: sc.scrollTop,
+          rowCount: document.querySelectorAll('.d-ov-row').length,
+        };
+      }, boundary.next);
+      assert.equal(crossed.active, boundary.next, 'ArrowDown activates exact unmounted next card');
+      assert.deepEqual(crossed.roved, [boundary.next], 'exactly one roved card at next key');
+      assert.equal(crossed.preview, boundary.next, 'Quick Look preview matches next key');
+      assert.equal(crossed.previewInStage, true, 'preview node moved into Quick Look stage');
+      assert.equal(crossed.previewMarked, 1, 'next key card marked previewing');
+      assert.ok(crossed.scrollTop > 0, 'reveal scrolled overlay to next key');
+      assert.ok(crossed.rowCount <= 33, `bounded rows after keyboard reveal (${crossed.rowCount})`);
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() => !document.documentElement.hasAttribute('data-overview'));
+      await waitFrames(page, 6);
+      const keyboardLanded = await page.evaluate(topic => ({
+        current: document.querySelector('section.topic[data-current]')?.dataset.topic || null,
+        offwindow: document.getElementById(topic)?.hasAttribute('data-wb-offwindow') || false,
+        virtual: document.getElementById(topic)?.hasAttribute('data-wb-virtual') || false,
+      }), boundary.next);
+      assert.equal(keyboardLanded.current, boundary.next, 'Enter commits board navigation to same target');
+      assert.equal(keyboardLanded.offwindow, false, 'keyboard target mounted in viewport');
+      assert.equal(keyboardLanded.virtual, false, 'keyboard target hydrated');
       assert.deepEqual(errors, []);
     } finally { await ctx.close(); }
   });

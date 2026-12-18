@@ -556,14 +556,25 @@ if (require.main === module) test('Overview related agents: real Chromium V4-B a
       const first = board.querySelector('[data-topic="topic-1"]');
       const second = board.querySelector('[data-topic="topic-2"]');
       board.insertBefore(second, first);
+    });
+    await refreshDone();
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.d-ov-card')].map(n => n.dataset.ovTopic).slice(0, 2)),
+      ['topic-2', 'topic-1'], 'pre-keyed refresh places topic-2 row before topic-1');
+    await page.evaluate(() => {
+      const board = document.getElementById('r-board');
+      const first = board.querySelector('[data-topic="topic-1"]');
+      const second = board.querySelector('[data-topic="topic-2"]');
+      board.insertBefore(first, second);
       first.setAttribute('data-th', 'keyed-move');
       const recap = second.querySelector('.trecap .rtext');
       if (recap) recap.textContent = 'Keyed delta content refresh';
     });
     await refreshDone();
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.d-ov-card')].map(n => n.dataset.ovTopic).slice(0, 2)),
+      ['topic-1', 'topic-2'], 'keyed move returns topic-1 ahead of topic-2');
     assert.equal(await page.evaluate(() => document.activeElement === window.__inlineFocus && window.__inlineFocus.isConnected &&
       window.__inlineFocus.closest('.d-ov-card[data-ov-topic="topic-1"]') !== null), true,
-      'keyed refresh with row DOM movement keeps the surviving inline agent button focused');
+      'keyed refresh with detached/reinserted focused row keeps the surviving inline agent button focused');
     await page.locator(inlineSummary).evaluate(n => { n.focus(); window.__inlineFocus = n; });
     await refreshDone();
     assert.equal(await page.evaluate(() => document.activeElement === window.__inlineFocus && window.__inlineFocus.isConnected), true,
@@ -596,6 +607,12 @@ if (require.main === module) test('Overview related agents: real Chromium V4-B a
     });
     await page.evaluate(() => {
       window.__agentRuns = [];
+      window.__gutterAriaMutations = 0;
+      if (window.__gutterObserver) window.__gutterObserver.disconnect();
+      window.__gutterObserver = new MutationObserver(records => {
+        for (const r of records) if (r.type === 'attributes' && r.attributeName === 'aria-label' && r.target.classList?.contains('d-ov-gutter')) window.__gutterAriaMutations++;
+      });
+      window.__gutterObserver.observe(document.querySelector('.d-ov-list'), { subtree: true, attributes: true, attributeFilter: ['aria-label'] });
       const s = window.wsLayoutScheduler;
       const read = s.readPhase, write = s.writePhase;
       const wrap = (phase, fn, job) => {
@@ -621,7 +638,15 @@ if (require.main === module) test('Overview related agents: real Chromium V4-B a
       return { before, after: sc.scrollTop };
     });
     assert.ok(scrolled.after > scrolled.before, 'overlay scroll moved within the unchanged window');
+    await page.waitForFunction(() => {
+      const p = window.wsLayoutScheduler.pending();
+      return !p.reads && !p.writes && !p.postReads && !p.trailingWrites && !p.frame && !p.flushing;
+    });
     assert.deepEqual(await page.evaluate(() => window.__agentRuns), [], 'unchanged-window scroll performs no agent reconciliation or fitting work');
+    assert.equal(await page.evaluate(() => {
+      if (window.__gutterObserver) { window.__gutterObserver.disconnect(); window.__gutterObserver = null; }
+      return window.__gutterAriaMutations;
+    }), 0, 'unchanged-window scroll does not reconcile agent gutter rows');
     await page.setViewportSize({ width: 1200, height: 900 });
     await page.waitForFunction(() => {
       const runs = window.__agentRuns;
