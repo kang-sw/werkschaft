@@ -15,7 +15,10 @@ import {
 } from "./insert.ts";
 import {
   CONFLICT_CLASS,
+  CHOICE_SELECTOR,
   ensureConflictIndicator,
+  hasDirtyFormControl,
+  hasPressedChoice,
   localDraftText,
   removeConflictIndicator,
   type ConflictActions,
@@ -84,6 +87,7 @@ const CLIENT_STATE_ATTRS: ReadonlySet<string> = new Set([
   "hidden",
   "data-no",
 ]);
+const CHOICE_NOTICE_CLASS = "wb-csr-choice-notice";
 
 const NTH_CHILD_PATTERN = /^(.*):nth-child\((\d+)\)$/;
 const HTML_NS = "http://www.w3.org/1999/xhtml";
@@ -113,6 +117,7 @@ function isClientOnlyElement(node: Node): boolean {
   const cl = el.classList;
   return (
     cl.contains(CONFLICT_CLASS) ||
+    cl.contains(CHOICE_NOTICE_CLASS) ||
     cl.contains("bpc-pending-pill") ||
     cl.contains("sheet-width") ||
     cl.contains("doc-frame-next")
@@ -593,6 +598,7 @@ function morphAttributes3Way(
   oldEl: Element,
   newEl: Element,
   skipAttrs?: ReadonlySet<string>,
+  restoreChoiceState = false,
 ): number {
   let mutations = 0;
   const names = new Set<string>();
@@ -628,7 +634,13 @@ function morphAttributes3Way(
     }
 
     const liveVal = liveEl.getAttribute(name);
-    if (CLIENT_STATE_ATTRS.has(name) && liveVal !== oldVal) {
+    const choiceStateAttr = restoreChoiceState && (
+      name === "data-no" ||
+      (name === "aria-pressed" && (
+        liveEl.matches(CHOICE_SELECTOR) || oldEl.matches(CHOICE_SELECTOR) || newEl.matches(CHOICE_SELECTOR)
+      ))
+    );
+    if (CLIENT_STATE_ATTRS.has(name) && liveVal !== oldVal && !choiceStateAttr) {
       // Client toggled this interactive state attribute; preserve live value.
       continue;
     }
@@ -784,6 +796,7 @@ function morphChildList3Way(
   oldChildren: Node[],
   newChildren: Node[],
   endAnchor: Node | null,
+  restoreChoiceState = false,
 ): MorphOutcome {
   // Align liveChildren (excluding client-only elements) 1:1 with oldChildren.
   const liveServerNodes: Node[] = [];
@@ -873,7 +886,7 @@ function morphChildList3Way(
       const liveEl = liveNode as Element;
       const oldEl = oldNode as Element;
       const newEl = newNode as Element;
-      const outcome = morphElement3Way(ctx, liveEl, oldEl, newEl);
+      const outcome = morphElement3Way(ctx, liveEl, oldEl, newEl, undefined, restoreChoiceState);
       if (outcome === "deferred") {
         hadDeferred = true;
         anchor = liveEl;
@@ -918,6 +931,7 @@ function morphElement3Way(
   oldEl: Element,
   newEl: Element,
   skipAttrs?: ReadonlySet<string>,
+  restoreChoiceState = false,
 ): MorphOutcome {
   if (liveEl.tagName !== oldEl.tagName || oldEl.tagName !== newEl.tagName) {
     return "diverged";
@@ -933,7 +947,7 @@ function morphElement3Way(
     return oldEl.outerHTML === newEl.outerHTML ? "ok" : "diverged";
   }
 
-  ctx.mutations += morphAttributes3Way(liveEl, oldEl, newEl, skipAttrs);
+  ctx.mutations += morphAttributes3Way(liveEl, oldEl, newEl, skipAttrs, restoreChoiceState);
 
   const oldSlotRef = isSlotHost(oldEl);
   const newSlotRef = isSlotHost(newEl);
@@ -990,6 +1004,7 @@ function morphElement3Way(
     Array.from(oldEl.childNodes),
     Array.from(newEl.childNodes),
     null,
+    restoreChoiceState,
   );
 }
 
@@ -1294,6 +1309,12 @@ export function patchTopicDOM(
   const deferredSet = new Set(heldVersions.map(version => version.from));
   const conflicts: ConflictInfo[] = [];
 
+  const draftFreeChoice = (el: Element): boolean =>
+    hasPressedChoice(el) && !hasDirtyFormControl(el) && options.draftOwner?.text(el) == null;
+  const notifyChoiceReset = (el: Element, wasDraftFreeChoice: boolean): void => {
+    if (wasDraftFreeChoice && !hasPressedChoice(el)) options.onChoiceReset?.(el);
+  };
+
   // Track which nodes stay from prev (so we can construct an exact synthetic
   // applied projection when any part of the topic is deferred).
   const appliedNodes: Record<string, NodeProjection> = {};
@@ -1315,6 +1336,7 @@ export function patchTopicDOM(
     if (!hasOwn(prev.items as Record<string, unknown>, key)) return;
     appliedItems[key] = prev.items[key]!;
     if (!pending.has(key) && localDraftText(el) === null && options.draftOwner?.text(el) == null) return;
+    if (draftFreeChoice(el)) return;
     const kind = classifyItemConflict(key, prev, next);
     if (!kind || (kind === "changed" && unchanged.has(key) && !pending.has(key))) return;
     if (ensureConflictIndicator(el, key, kind, options.wsT, options)) ctx.mutations++;
@@ -1487,11 +1509,15 @@ export function patchTopicDOM(
           deferredSet.add(item.key);
           cloneNodeSubtreeInto(prev, appliedNodes, item.key);
         } else {
+          const wasDraftFreeChoice = draftFreeChoice(childEl);
           const html = assembleNode(next, ctx.insertionDict, item.key);
           const roots = replaceNodeHTML(childEl, html, ctx.hydrate, ctx.prepare);
           ctx.inserted.push(...roots);
           ctx.mutations++;
-          if (roots[0]) loc.childElements.set(item.key, roots[0]);
+          if (roots[0]) {
+            loc.childElements.set(item.key, roots[0]);
+            notifyChoiceReset(roots[0], wasDraftFreeChoice);
+          }
         }
       }
     }
@@ -1573,8 +1599,12 @@ export function patchTopicDOM(
     if (retiring.has(key)) {
       // Install the historical article now. Keep its outgoing sheet connected
       // until the new current row has been inserted and prepared.
+      const wasDraftFreeChoice = draftFreeChoice(liveEl);
       const roots = insertBeforeHTML(liveEl.parentElement!, liveEl, assembleNode(next, ctx.insertionDict, key), ctx.hydrate, ctx.prepare);
-      if (roots[0]) loc.childElements.set(key, roots[0]);
+      if (roots[0]) {
+        loc.childElements.set(key, roots[0]);
+        notifyChoiceReset(roots[0], wasDraftFreeChoice);
+      }
       ctx.inserted.push(...roots);
       dropped.push(liveEl);
       ctx.mutations++;
@@ -1586,6 +1616,7 @@ export function patchTopicDOM(
     const newFrag = dict.get(nextNode.ref);
     const newRoot = newFrag && parseSanitizedHTML(doc, newFrag.html ?? "").firstElementChild;
     const rebound = newRoot && bindSlots(newRoot, nextNode);
+    const wasDraftFreeChoice = draftFreeChoice(liveEl);
     const replace = (): void => {
       const html = rebound ? serializedNodeWithSlots(newRoot, ctx.insertionDict)
         : assembleNode(next, ctx.insertionDict, key);
@@ -1593,6 +1624,7 @@ export function patchTopicDOM(
       if (roots[0]) loc.childElements.set(key, roots[0]);
       ctx.inserted.push(...roots);
       ctx.mutations++;
+      if (roots[0]) notifyChoiceReset(roots[0], wasDraftFreeChoice);
     };
     const oldFrag = dict.get(prevNode.ref);
     // Three-way morphing intentionally retains client-owned dirty fields.
@@ -1609,8 +1641,9 @@ export function patchTopicDOM(
       newRoot.nextElementSibling === null
     ) {
       bindSlots(oldRoot, prevNode);
-      const outcome = morphElement3Way(ctx, liveEl, oldRoot, newRoot);
+      const outcome = morphElement3Way(ctx, liveEl, oldRoot, newRoot, undefined, wasDraftFreeChoice);
       if (outcome === "ok") {
+        notifyChoiceReset(liveEl, wasDraftFreeChoice);
         return;
       }
       if (outcome === "deferred") {
