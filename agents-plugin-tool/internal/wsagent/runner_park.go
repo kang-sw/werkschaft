@@ -183,6 +183,12 @@ func (r *Runner) watchParked(rec Record, gen uint64) {
 	}
 }
 
+// historicalWatchTarget holds only the lightweight identity a historical mail
+// watch needs, avoiding a full Record allocation per historical summary.
+type historicalWatchTarget struct {
+	id, root, key string
+}
+
 // watchHistoricalAssociations installs one-shot parked mail watches for open
 // historical associations after startup migration and loops are ready. Idle
 // records keep their durable bytes untouched and start nothing; real pending
@@ -195,38 +201,33 @@ func (r *Runner) watchHistoricalAssociations() {
 		return
 	}
 	r.mu.Lock()
-	recs := make([]Record, 0)
+	targets := make([]historicalWatchTarget, 0)
 	for id, summary := range r.closedIndex {
-		if !summary.historical || summary.state.ClosedAt != "" || summary.state.HandedOffAt != "" || summary.state.Backend == BackendPi || summary.wsKey == "" ||
+		if !summary.historical || summary.retiredHistory || summary.state.ClosedAt != "" || summary.state.HandedOffAt != "" || summary.state.Backend == BackendPi || summary.wsKey == "" ||
 			r.convs[id] != nil || r.parked[id] || r.unparking[id] != nil {
 			continue
 		}
-		// The summary holds the watch identity even if the full historical
-		// record later cools out of memory; wakeHistorical loads it lazily.
-		rec := summary.record()
-		if full, ok := r.closed[id]; ok {
-			rec = full
-		}
-		recs = append(recs, rec)
+		targets = append(targets, historicalWatchTarget{id: id, root: summary.state.Root, key: summary.wsKey})
 	}
 	r.mu.Unlock()
-	sort.Slice(recs, func(i, j int) bool { return recs[i].ReplyID < recs[j].ReplyID })
-	for _, rec := range recs {
-		r.watchHistorical(rec)
+	sort.Slice(targets, func(i, j int) bool { return targets[i].id < targets[j].id })
+	for _, target := range targets {
+		r.watchHistorical(target)
 	}
 }
 
-// watchHistorical installs rec's one-shot parked mail watch for its current
-// historical incarnation generation. The callback wakes the conversation only
-// while it remains an unwoken historical association in that generation.
-func (r *Runner) watchHistorical(rec Record) {
+// watchHistorical installs target's one-shot parked mail watch for its current
+// historical incarnation generation. The callback captures only the identity
+// and generation, never a full historical Record; wakeHistorical hydrates the
+// body lazily if it has cooled out of memory.
+func (r *Runner) watchHistorical(target historicalWatchTarget) {
 	r.parkedWatchMu.Lock()
 	defer r.parkedWatchMu.Unlock()
 	w, ok := r.opts.Mail.(ParkedMailWatcher)
-	if !ok || rec.WSKey == "" {
+	if !ok || target.key == "" || target.id == "" {
 		return
 	}
-	id := rec.ReplyID
+	id, root, key := target.id, target.root, target.key
 	r.mu.Lock()
 	if r.closing || r.convs[id] != nil || r.parked[id] || r.unparking[id] != nil || !r.historicalLocked(id) {
 		r.mu.Unlock()
@@ -238,7 +239,7 @@ func (r *Runner) watchHistorical(rec Record) {
 	r.convGen[id]++
 	gen := r.convGen[id]
 	r.mu.Unlock()
-	stop := w.WatchParked(rec.Root, rec.WSKey, func() {
+	stop := w.WatchParked(root, key, func() {
 		r.mu.Lock()
 		if r.closing || r.convs[id] != nil || r.parked[id] || r.unparking[id] != nil || r.convGen[id] != gen || !r.historicalLocked(id) {
 			r.mu.Unlock()
@@ -432,8 +433,9 @@ func (r *Runner) wakeHistoricalWithGen(id string, gen uint64, checkGen bool) *co
 			}
 			return c
 		}
-		rec, ok := r.closed[id]
-		if !ok || !rec.historicalAssociation || rec.CloneIncomplete || (checkGen && (r.convGen[id] != gen || r.parked[id])) {
+		s, known := r.closedIndex[id]
+		if !known || !s.historical || s.retiredHistory || s.state.Backend == BackendPi ||
+			(checkGen && (r.convGen[id] != gen || r.parked[id])) {
 			r.mu.Unlock()
 			return nil
 		}
@@ -460,6 +462,48 @@ func (r *Runner) wakeHistoricalWithGen(id string, gen uint64, checkGen bool) *co
 			r.unparking = map[string]chan struct{}{}
 		}
 		r.unparking[id] = ch
+		rec, resident := r.closed[id]
+		if resident {
+			if !rec.historicalAssociation || rec.CloneIncomplete {
+				delete(r.unparking, id)
+				r.mu.Unlock()
+				close(ch)
+				return nil
+			}
+		} else {
+			// A cold historical body hydrates on demand outside r.mu. The
+			// summary revision and incarnation guards are rechecked after I/O
+			// so a concurrent edit or lifecycle change never resurrects a
+			// stale record.
+			r.mu.Unlock()
+			loaded, rev, ok := r.loadClosedRecordWithRev(id)
+			r.mu.Lock()
+			current, still := r.closedIndex[id]
+			valid := ok && still && current.historical && !current.retiredHistory &&
+				current.state.Backend != BackendPi &&
+				current.openGen == s.openGen && current.state.ClosedAt == s.state.ClosedAt &&
+				current.state.HandedOffAt == s.state.HandedOffAt && current.rev == rev &&
+				loaded.historicalAssociation && !loaded.CloneIncomplete &&
+				r.convs[id] == nil && !r.closing &&
+				(!checkGen || (r.convGen[id] == gen && !r.parked[id]))
+			if !valid {
+				delete(r.unparking, id)
+				retry := ok && still && current.historical && !current.retiredHistory &&
+					current.state.Backend != BackendPi &&
+					current.openGen == s.openGen && current.state.ClosedAt == s.state.ClosedAt &&
+					current.state.HandedOffAt == s.state.HandedOffAt &&
+					loaded.historicalAssociation && !loaded.CloneIncomplete &&
+					r.convs[id] == nil && !r.closing &&
+					(!checkGen || (r.convGen[id] == gen && !r.parked[id]))
+				r.mu.Unlock()
+				close(ch)
+				if retry {
+					continue
+				}
+				return nil
+			}
+			rec = loaded
+		}
 		stop := r.parkStop[id]
 		delete(r.parkStop, id)
 		r.mu.Unlock()

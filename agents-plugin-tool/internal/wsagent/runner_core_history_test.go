@@ -3,6 +3,7 @@ package wsagent
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -734,4 +735,309 @@ func TestCoreHistoryStoppedWorkerLegacyReportDeliveredOnceAcrossRestart(t *testi
 		t.Fatalf("stale stopped worker holder touched after restart: %v", h.holders.opList())
 	}
 	h.quiesce(parentID)
+}
+
+type settledHistoryFixture struct {
+	id, backend, holder string
+	lead                bool
+	record              Record
+	recordRaw, regRaw   []byte
+	regValue            wsdashboard.Registration
+}
+
+func writeSettledHistoryFixture(t *testing.T, h *leadHarness, seq int, id, backend, holder string, lead bool, parent *ParentRef, createdAt, lastActive, stoppedAt string, unknown map[string]json.RawMessage) settledHistoryFixture {
+	t.Helper()
+	rec := Record{
+		SchemaVersion: 1, ReplyID: id, Profile: "fixture", Backend: backend,
+		Root: h.root, Cwd: h.root, SessionID: "session-" + id,
+		WSKey: "key-" + id, Capability: "cap-" + id, MCPToken: "tok-" + id,
+		MCPHolder: holder, MCPEnv: map[string]string{"WS_MCP_HARNESS": backend},
+		MCPURL:   "http://127.0.0.1:1" + wsdashboard.ProxyHTTPPath,
+		HolderID: holder, HolderSeq: uint64(seq), Lead: lead, Parent: parent,
+		CreatedAt: createdAt, LastActiveAt: lastActive, Label: id, Listed: true,
+		unknown: unknown,
+	}
+	if err := writeRecord(wsdashboard.SessionDir(h.dir, id), rec); err != nil {
+		t.Fatal(err)
+	}
+	exitZero := 0
+	reg := wsdashboard.Registration{
+		ReplyID: id, Project: h.root, Harness: backend,
+		Agent: !lead, Hosted: lead, RegisteredAt: createdAt, HeartbeatAt: createdAt,
+		HostStopped: true, HostExitCode: &exitZero, HostExitReason: "exit", HostStoppedAt: stoppedAt,
+	}
+	if err := wsdashboard.WriteRegistration(h.dir, reg); err != nil {
+		t.Fatal(err)
+	}
+	recordRaw, err := os.ReadFile(filepath.Join(wsdashboard.SessionDir(h.dir, id), recordFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	regRaw, err := os.ReadFile(wsdashboard.RegistrationPath(h.dir, id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	readReg, err := wsdashboard.ReadRegistrationFresh(h.dir, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return settledHistoryFixture{id: id, backend: backend, holder: holder, lead: lead, record: rec, recordRaw: recordRaw, regRaw: regRaw, regValue: readReg}
+}
+
+func assertSettledHistoryUnchanged(t *testing.T, h *leadHarness, fixtures []settledHistoryFixture) {
+	t.Helper()
+	for _, f := range fixtures {
+		raw, err := os.ReadFile(filepath.Join(wsdashboard.SessionDir(h.dir, f.id), recordFileName))
+		if err != nil || !bytes.Equal(raw, f.recordRaw) {
+			t.Fatalf("historical %s record bytes changed: err=%v", f.id, err)
+		}
+		regRaw, err := os.ReadFile(wsdashboard.RegistrationPath(h.dir, f.id))
+		if err != nil || !bytes.Equal(regRaw, f.regRaw) {
+			t.Fatalf("historical %s registration bytes changed: err=%v", f.id, err)
+		}
+		reg, err := wsdashboard.ReadRegistrationFresh(h.dir, f.id)
+		if err != nil || !reflect.DeepEqual(reg, f.regValue) {
+			t.Fatalf("historical %s registration changed: got %+v want %+v err=%v", f.id, reg, f.regValue, err)
+		}
+	}
+}
+
+// TestCoreHistoryHistoricalCacheSweepRecall verifies settled historical rows
+// keep only lightweight summaries at startup, stay bounded under the closed
+// cold cap across sweeps, preserve Parent/LastActiveAt/CreatedAt summary facts,
+// hydrate only on explicit single-record recall, and leave retired Pi history
+// un-wakeable with durable bytes and registrations unchanged.
+func TestCoreHistoryHistoricalCacheSweepRecall(t *testing.T) {
+	h := newLeadHarness(t)
+	h.opts.heartbeat = time.Hour
+	h.opts.closedColdCap = 3
+	h.globalProfile("fixture", `{"backend":"claude","lead":true}`)
+	const endpoint = "http://127.0.0.1:1"
+	const stamp = "2026-12-01T12:00:00Z"
+	const lastActive = "2026-12-01T12:02:00Z"
+	const stoppedAt = "2026-12-01T12:01:00Z"
+	parent := ParentRef{Kind: ParentConversation, ReplyID: "histcachelead00"}
+	var fixtures []settledHistoryFixture
+	for i := 0; i < 8; i++ {
+		lead := i < 2
+		id := fmt.Sprintf("histcachelead%02d", i)
+		var p *ParentRef
+		var unknown map[string]json.RawMessage
+		if !lead {
+			id = fmt.Sprintf("histcacheworker%02d", i-2)
+			p = &parent
+			unknown = map[string]json.RawMessage{"custom_keep": json.RawMessage(fmt.Sprintf("%q", "keep-"+id))}
+		}
+		fixtures = append(fixtures, writeSettledHistoryFixture(t, h, i, id, BackendClaude,
+			fmt.Sprintf("gc-102030405060708090a0b0c0d0e0f%03d-1", i), lead, p, stamp, lastActive, stoppedAt, unknown))
+	}
+	var retired []settledHistoryFixture
+	for i := 0; i < 2; i++ {
+		id := fmt.Sprintf("histcacheretired%02d", i)
+		retired = append(retired, writeSettledHistoryFixture(t, h, 100+i, id, BackendPi,
+			fmt.Sprintf("gs-102030405060708090a0b0c0d0e0f%03d-1", 100+i), true, nil, stamp, lastActive, stoppedAt, nil))
+	}
+	all := append(slices.Clone(fixtures), retired...)
+
+	h.startAt(endpoint)
+	wstestutil.WaitSignal(t, "startup rejoin", h.runner.rejoined)
+	for _, f := range fixtures {
+		wstestutil.Wait(t, "historical parked mail watch", func() (bool, string) {
+			return fakeParkedWatchCount(h.mail, "key-"+f.id) > 0, "parked watch absent for " + f.id
+		})
+	}
+	if fakeParkedWatchCount(h.mail, "key-"+retired[0].id) != 0 {
+		t.Fatal("retired Pi historical association installed a mail watcher")
+	}
+
+	h.runner.mu.Lock()
+	fullCount, indexCount, coldCount := len(h.runner.closed), len(h.runner.closedIndex), h.runner.closedCold.Len()
+	summaries := make(map[string]closedSummary, len(all))
+	summaryRecords := make(map[string]Record, len(all))
+	for _, f := range all {
+		s, ok := h.runner.closedIndex[f.id]
+		if !ok {
+			h.runner.mu.Unlock()
+			t.Fatalf("historical %s missing from closed index", f.id)
+		}
+		summaries[f.id] = s
+		summaryRecords[f.id] = s.record()
+	}
+	h.runner.mu.Unlock()
+	if fullCount != 0 || indexCount != len(all) || coldCount != 0 {
+		t.Fatalf("startup history full=%d index=%d cold=%d, want 0/%d/0", fullCount, indexCount, coldCount, len(all))
+	}
+	for _, f := range fixtures {
+		s := summaries[f.id]
+		if !s.historical || s.retiredHistory || s.state.Status != StatusIdle {
+			t.Fatalf("wakeable historical %s summary = %+v", f.id, s)
+		}
+	}
+	for _, f := range retired {
+		s := summaries[f.id]
+		if s.historical || !s.retiredHistory || s.state.Status != StatusClosed {
+			t.Fatalf("retired Pi historical %s summary = %+v", f.id, s)
+		}
+	}
+	wantCreated, _ := time.Parse(time.RFC3339, stamp)
+	wantActive, _ := time.Parse(time.RFC3339, lastActive)
+	worker := fixtures[2]
+	workerSummary := summaries[worker.id]
+	workerRecord := summaryRecords[worker.id]
+	if workerSummary.archiveFacts.Parent != parent.ReplyID || !workerSummary.archiveFacts.CreatedAt.Equal(wantCreated) || !workerSummary.archiveFacts.LastActiveAt.Equal(wantActive) ||
+		workerRecord.Parent == nil || workerRecord.Parent.ReplyID != parent.ReplyID || workerRecord.CreatedAt != stamp || workerRecord.LastActiveAt != lastActive {
+		t.Fatalf("historical worker summary lost expiry identity: facts=%+v record=%+v", workerSummary.archiveFacts, workerRecord)
+	}
+	if c := h.runner.wakeHistorical(retired[0].id); c != nil {
+		t.Fatal("retired Pi historical association woke")
+	}
+	if _, err := h.runner.Send(retired[0].id, "must refuse"); !errors.Is(err, errPiRetired) {
+		t.Fatalf("retired Pi historical Send err=%v, want errPiRetired", err)
+	}
+	assertSettledHistoryUnchanged(t, h, all)
+
+	for _, f := range fixtures[:6] {
+		rec, ok := h.runner.RecordByReplyID(f.id)
+		if !ok || rec.ReplyID != f.id || !rec.historicalAssociation || rec.retiredHistory || rec.HolderID != f.holder || rec.ClosedAt != "" {
+			t.Fatalf("targeted read %s = %+v, ok=%v", f.id, rec, ok)
+		}
+		if f.record.unknown != nil && !bytes.Equal(rec.unknown["custom_keep"], f.record.unknown["custom_keep"]) {
+			t.Fatalf("targeted read %s unknown=%v want %v", f.id, rec.unknown, f.record.unknown)
+		}
+		if st, err := h.runner.Get(f.id); err != nil || st.Status != StatusIdle || st.Process {
+			t.Fatalf("targeted Get %s state=%+v err=%v", f.id, st, err)
+		}
+	}
+	h.runner.sweepParkedExpiry()
+	h.runner.mu.Lock()
+	fullAfter, coldAfter := len(h.runner.closed), h.runner.closedCold.Len()
+	evictedIdx := -1
+	for i, f := range fixtures {
+		if _, resident := h.runner.closed[f.id]; resident {
+			continue
+		}
+		if evictedIdx < 0 || (f.lead && !fixtures[evictedIdx].lead) {
+			evictedIdx = i
+		}
+	}
+	workerSummaryAfter := h.runner.closedIndex[worker.id]
+	h.runner.mu.Unlock()
+	if fullAfter > 3 || coldAfter > 3 {
+		t.Fatalf("historical cache cap exceeded after sweep: full=%d cold=%d cap=3", fullAfter, coldAfter)
+	}
+	if evictedIdx < 0 {
+		t.Fatal("targeted reads did not leave an evicted historical body to recall")
+	}
+	if workerSummaryAfter.archiveFacts.Parent != parent.ReplyID || !workerSummaryAfter.archiveFacts.CreatedAt.Equal(wantCreated) || !workerSummaryAfter.archiveFacts.LastActiveAt.Equal(wantActive) {
+		t.Fatalf("evicted historical worker summary lost expiry identity: %+v", workerSummaryAfter.archiveFacts)
+	}
+	evicted := fixtures[evictedIdx]
+	if st, err := h.runner.Get(evicted.id); err != nil || st.Status != StatusIdle || st.Process {
+		t.Fatalf("recalled historical %s state=%+v err=%v", evicted.id, st, err)
+	}
+	rec, ok := h.runner.RecordByReplyID(evicted.id)
+	if !ok || !rec.historicalAssociation || rec.ReplyID != evicted.id || rec.HolderID != evicted.holder || rec.SessionID != "session-"+evicted.id || rec.ClosedAt != "" {
+		t.Fatalf("recalled historical %s record=%+v ok=%v", evicted.id, rec, ok)
+	}
+	if evicted.record.unknown != nil && !bytes.Equal(rec.unknown["custom_keep"], evicted.record.unknown["custom_keep"]) {
+		t.Fatalf("recalled historical %s lost unknown payload: %v", evicted.id, rec.unknown)
+	}
+	h.runner.sweepParkedExpiry()
+	h.runner.mu.Lock()
+	if full, cold := len(h.runner.closed), h.runner.closedCold.Len(); full > 3 || cold > 3 {
+		h.runner.mu.Unlock()
+		t.Fatalf("historical cache cap exceeded after recall sweep: full=%d cold=%d", full, cold)
+	}
+	h.runner.mu.Unlock()
+	if st, err := h.runner.Get(retired[0].id); err != nil || st.Status != StatusClosed || st.Process {
+		t.Fatalf("retired Pi historical recall state=%+v err=%v", st, err)
+	}
+	assertSettledHistoryUnchanged(t, h, all)
+}
+
+// TestCoreHistoryHistoricalWatcherWakeEvicted verifies the historical mail
+// watcher is installed from lightweight summary identity without pinning full
+// records, survives cache eviction of the targeted historical body, and wakes
+// it fresh from the durable record under a new holder.
+func TestCoreHistoryHistoricalWatcherWakeEvicted(t *testing.T) {
+	h := newLeadHarness(t)
+	h.opts.heartbeat = time.Hour
+	h.opts.closedColdCap = 1
+	h.globalProfile("fixture", `{"backend":"claude","lead":true}`)
+	const endpoint = "http://127.0.0.1:1"
+	const stamp = "2026-12-01T12:00:00Z"
+	const lastActive = "2026-12-01T12:02:00Z"
+	const stoppedAt = "2026-12-01T12:01:00Z"
+	target := writeSettledHistoryFixture(t, h, 0, "histwakelead00", BackendClaude,
+		"gc-102030405060708090a0b0c0d0e0f900-1", true, nil, stamp, lastActive, stoppedAt, nil)
+	var fillers []settledHistoryFixture
+	for i := 0; i < 4; i++ {
+		id := fmt.Sprintf("histwakefill%02d", i)
+		fillers = append(fillers, writeSettledHistoryFixture(t, h, i+1, id, BackendClaude,
+			fmt.Sprintf("gc-102030405060708090a0b0c0d0e0f%03d-1", 901+i), true, nil, stamp, lastActive, stoppedAt, nil))
+	}
+	all := append([]settledHistoryFixture{target}, fillers...)
+
+	h.startAt(endpoint)
+	wstestutil.WaitSignal(t, "startup rejoin", h.runner.rejoined)
+	wstestutil.Wait(t, "historical watcher installed", func() (bool, string) {
+		return fakeParkedWatchCount(h.mail, "key-"+target.id) > 0, "historical watcher absent"
+	})
+	h.runner.mu.Lock()
+	fullAtStart := len(h.runner.closed)
+	h.runner.mu.Unlock()
+	if fullAtStart != 0 {
+		t.Fatalf("historical watchers pinned %d full records at startup", fullAtStart)
+	}
+	if _, ok := h.runner.RecordByReplyID(target.id); !ok {
+		t.Fatal("target historical record could not be read")
+	}
+	for _, f := range fillers {
+		if _, ok := h.runner.RecordByReplyID(f.id); !ok {
+			t.Fatalf("filler historical %s could not be read", f.id)
+		}
+	}
+	h.runner.sweepParkedExpiry()
+	h.runner.mu.Lock()
+	_, resident := h.runner.closed[target.id]
+	summary, indexed := h.runner.closedIndex[target.id]
+	cold := h.runner.closedCold.Len()
+	h.runner.mu.Unlock()
+	if resident || !indexed || !summary.historical || cold > 1 {
+		t.Fatalf("target historical body not evicted under cap: resident=%v indexed=%v summary=%+v cold=%d", resident, indexed, summary, cold)
+	}
+	if fakeParkedWatchCount(h.mail, "key-"+target.id) == 0 {
+		t.Fatal("historical watcher lost when its body was evicted")
+	}
+	wantCreated, _ := time.Parse(time.RFC3339, stamp)
+	wantActive, _ := time.Parse(time.RFC3339, lastActive)
+	if !summary.archiveFacts.CreatedAt.Equal(wantCreated) || !summary.archiveFacts.LastActiveAt.Equal(wantActive) {
+		t.Fatalf("evicted historical summary lost expiry identity: %+v", summary.archiveFacts)
+	}
+	assertSettledHistoryUnchanged(t, h, all)
+	starts := h.holders.opCount("launch")
+	h.mail.deliverFrom("key-"+target.id, "wake-sender", "wake evicted historical")
+	var freshHolder string
+	wstestutil.Wait(t, "evicted historical fresh holder", func() (bool, string) {
+		rec, err := h.readRecord(target.id)
+		if err != nil {
+			return false, err.Error()
+		}
+		freshHolder = rec.HolderID
+		return rec.HolderID != "" && rec.HolderID != target.holder && rec.HostPID != 0, fmt.Sprintf("rec=%+v", rec)
+	})
+	if slices.Contains(h.holders.opList(), "stop "+target.holder) || slices.Contains(h.holders.opList(), "spawn "+target.holder) {
+		t.Fatalf("stale historical holder touched on wake: %v", h.holders.opList())
+	}
+	if !slices.Contains(h.holders.opList(), "launch "+freshHolder) || h.holders.opCount("launch") != starts+1 {
+		t.Fatalf("evicted historical wake launches=%v want one fresh launch %s (base %d)", h.holders.opList(), freshHolder, starts)
+	}
+	wstestutil.Wait(t, "evicted historical mail input", func() (bool, string) {
+		inputs := h.userInputs(freshHolder)
+		return strings.Contains(strings.Join(inputs, "\n"), "wake evicted historical"), strings.Join(inputs, " | ")
+	})
+	if _, _, ok := h.runner.ResolveMCPToken("tok-" + target.id); ok {
+		t.Fatal("evicted historical stale bearer became active")
+	}
+	h.quiesce(target.id)
 }

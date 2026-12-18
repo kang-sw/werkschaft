@@ -34,8 +34,14 @@ type Record struct {
 	// historicalAssociation is memory-only: an open record whose durable
 	// holder association settled before this daemon started. Startup marks
 	// it so the old holder, bearer, and exit registration stay untouched
-	// until real fresh work wakes the conversation.
+	// until real fresh work wakes the conversation. Its full body is
+	// evictable; the closed summary retains the marker.
 	historicalAssociation bool
+	// retiredHistory is memory-only: a settled retired Pi association kept
+	// as closed history. Unlike historicalAssociation it never wakes or
+	// rejoins; it only lets the bounded closed cache evict its full body
+	// while the lightweight summary keeps its presentation.
+	retiredHistory bool
 	// RootLeadHarness preserves the session tree's root harness even after
 	// an intermediate parent expires. Additive top-level recovery state (T0).
 	RootLeadHarness string `json:"root_lead_harness,omitempty"`

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -212,7 +213,7 @@ func TestCoreRecoveryLiveShardUncertaintyPreservesAndReattaches(t *testing.T) {
 	completeRecoveryWorker(t, h, BackendAgy, shardID)
 	wstestutil.Wait(t, "recovered gs- worker report", func() (bool, string) {
 		list := reports.list()
-		return len(list) == 1 && list[0].env.ReplyTo == AgentAddress(id) && list[0].env.Content == "held result", "reports=" + itoa(len(list))
+		return len(list) == 1 && list[0].env.ReplyTo == AgentAddress(id) && list[0].env.Content == "held result", "reports=" + strconv.Itoa(len(list))
 	})
 	rec := h.record(id)
 	if rec.HolderID != shardID || rec.HostPID != sharedPID || rec.MCPToken != before.MCPToken {
@@ -221,18 +222,4 @@ func TestCoreRecoveryLiveShardUncertaintyPreservesAndReattaches(t *testing.T) {
 	if n := h.holders.opCount("launch"); n != launches || h.holders.opCount("spawn ") != 1 || h.holders.opCount("stop "+shardID) != 0 {
 		t.Fatalf("recovery duplicated or stopped the live holder: %v", h.holders.opList())
 	}
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var buf [20]byte
-	i := len(buf)
-	for n > 0 {
-		i--
-		buf[i] = byte('0' + n%10)
-		n /= 10
-	}
-	return string(buf[i:])
 }

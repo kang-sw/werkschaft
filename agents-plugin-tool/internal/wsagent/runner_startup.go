@@ -279,6 +279,8 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 					if r.legacyMailSettled(rec) {
 						recordsPhase.Count("historical_settled", 1)
 					}
+					all[i].retiredHistory = true
+					rec.retiredHistory = true
 					r.loadClosed(rec)
 					continue
 				}
