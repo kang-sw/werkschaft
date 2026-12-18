@@ -120,6 +120,7 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc(railRoute, d.handleRailRefresh)
 	mux.HandleFunc(worktreeParallelModeRoute, d.handleWorktreeParallelMode)
 	mux.HandleFunc(railLayoutRoute, d.handleRailLayout)
+	mux.HandleFunc(railVirtualGroupsRoute, d.handleRailVirtualGroups)
 	mux.HandleFunc(railAdmissionRoute, d.handleRailAdmission)
 	mux.HandleFunc(SessionPeersPath, d.handleSessionPeers)
 	mux.HandleFunc(hireRoute, d.handleSessionHire)

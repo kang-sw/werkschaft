@@ -156,6 +156,35 @@
         });
         promote.classList.add("rmpromote");
       }
+      if (window.WsRailVirtual && typeof window.WsRailVirtual.menuItems === "function") {
+        var vItems = window.WsRailVirtual.menuItems(row);
+        if (vItems.length) {
+          var vHead = item(list, "repo", wsT("js.rail.virtual.group_menu"), function () {});
+          vHead.setAttribute("aria-disabled", "true");
+          vHead.hidden = true;
+          var vSub = list.appendChild(mk("div", "rmsub"));
+          vSub.setAttribute("role", "menu");
+          vSub.setAttribute("aria-label", wsT("js.rail.virtual.group_menu"));
+          vItems.forEach(function (entry) {
+            var vb = item(vSub, entry.checked ? "check" : "", entry.label, function () { if (entry.run) entry.run(); railPopClose(true); });
+            if (entry.checked) vb.setAttribute("aria-checked", "true");
+            if (entry.disabled) {
+              vb.setAttribute("aria-disabled", "true");
+              vb.title = entry.reason || "";
+            }
+          });
+          var vToggle = item(list, "repo", wsT("js.rail.virtual.group_menu"), function () {
+            vSub.hidden = !vSub.hidden;
+            vToggle.setAttribute("aria-expanded", String(!vSub.hidden));
+            railPopPlace();
+            if (!vSub.hidden && items(vSub)[0]) items(vSub)[0].focus();
+          });
+          vToggle.setAttribute("aria-haspopup", "menu");
+          vToggle.setAttribute("aria-expanded", "false");
+          vSub.hidden = true;
+          list.insertBefore(vSub, vToggle.nextSibling);
+        }
+      }
       if (d.live) {
         var u = WsRail.underRows(row), chev = gIcon("chev");
         under = item(list, "", wsT("js.rail.menu.under"), function () {
@@ -260,12 +289,36 @@
     };
     return P;
   }
+  function railVirtualRow(row) {
+    return !!(row && row.classList && row.classList.contains("vrow") && row.hasAttribute("data-vrid"));
+  }
+  function railPhysicalFor(row) {
+    if (!railVirtualRow(row)) return row;
+    var id = row.getAttribute("data-vrid") || "", r = region("rail");
+    if (!r || !id) return null;
+    var rows = q(".rs[data-rid]", r);
+    for (var i = 0; i < rows.length; i++) if (rows[i].getAttribute("data-rid") === id) return rows[i];
+    return null;
+  }
+  function railRowById(id, virtual) {
+    var r = region("rail");
+    if (!r || !id) return null;
+    if (!virtual) return WsRail.refind(r, { cls: "rs", attr: "data-rid", val: id });
+    var rows = q(".vrow[data-vrid]", r);
+    for (var i = 0; i < rows.length; i++) if (rows[i].getAttribute("data-vrid") === id) return rows[i];
+    return null;
+  }
   // railRowMenu opens row's menu at pt (the pointer, {x, y}) or, with
   // none, under the row. On the row whose menu is open it only moves it to
   // pt: a long touch and the contextmenu event a browser sends for it, or
   // Shift+F10 and the one some browsers send after it, open it once.
+  // A virtual row anchors the menu on its visible line while shared
+  // actions resolve its canonical physical row.
   function railRowMenu(row, pt, anchor) {
-    var id = row.getAttribute("data-rid") || "", link = row.querySelector(".rl");
+    var virtual = railVirtualRow(row);
+    var id = row.getAttribute(virtual ? "data-vrid" : "data-rid") || "";
+    var phys = virtual ? railPhysicalFor(row) : row;
+    var link = (virtual ? row.querySelector(".vrow-label") : null) || (phys && phys.querySelector(".rl")) || row.querySelector(".rl");
     if (!id || !link) return;
     var rr = row.getBoundingClientRect(), at = pt ? { dx: pt.x - rr.left, dy: pt.y - rr.top } : null;
     if (rp.P && rp.kind === "row" && rp.ws === id) {
@@ -278,7 +331,7 @@
     rp = { P: P, kind: "row", ws: id, btn: anchor || link, more: !!anchor, at: at, placeClean: false };
     if (anchor) anchor.setAttribute("aria-expanded", "true");
     railPopRootState(true);
-    P.open(id, row);
+    P.open(id, phys || row);
     P.el.hidden = false;
     railPopPlace();
     rp.placeClean = true;
@@ -362,7 +415,7 @@
     // keyboard sends, with no point in the row, under the row). A press on
     // a grip is the drag's (its long touch opens nothing).
     railEl.addEventListener("contextmenu", function (e) {
-      var t = e.target, row = t.closest && !t.closest("input, textarea, .rfpop") ? t.closest(".rs") : null;
+      var t = e.target, row = t.closest && !t.closest("input, textarea, .rfpop") ? t.closest(".rs[data-rid], .vrow[data-vrid]") : null;
       var info = !row && railHeaderInfo(t);
       if ((!row && !info) || rdrag) return;
       e.preventDefault();
@@ -384,8 +437,9 @@
         if (!info || !railEl.contains(info.el) || info.kind !== rp.kind || info.path !== rp.ws) railPopClose(false);
         return;
       }
-      var row = t.closest(".rs");
-      if (!row || !railEl.contains(row) || row.getAttribute("data-rid") !== rp.ws) railPopClose(false);
+      var row = t.closest(".rs[data-rid], .vrow[data-vrid]");
+      var rid = row ? row.getAttribute(railVirtualRow(row) ? "data-vrid" : "data-rid") || "" : "";
+      if (!row || !railEl.contains(row) || rid !== rp.ws) railPopClose(false);
     }, true);
     // A touch held still on a row for RM_HOLD opens its menu there; one
     // that moves past RD_SLOP (a scroll) or lifts first does not. The
@@ -395,13 +449,14 @@
       rmHeld = false;
       rmCancel(null);
       if (e.pointerType !== "touch" || !e.isPrimary) return;
-      var t = e.target, row = t.closest && !t.closest(".drgrip, button, input, textarea, .rfpop") ? t.closest(".rs") : null;
+      var t = e.target, row = t.closest && !t.closest(".drgrip, button, input, textarea, .rfpop") ? t.closest(".rs[data-rid], .vrow[data-vrid]") : null;
       var button = t.closest && t.closest("button");
       var info = !row && (!button || button.classList.contains("wstog")) && railHeaderInfo(t);
       if (!row && !info) return;
-      var id = row ? row.getAttribute("data-rid") || "" : info.path, h = { id: e.pointerId, x: e.clientX, y: e.clientY, timer: 0 };
+      var virtual = row ? railVirtualRow(row) : false;
+      var id = row ? row.getAttribute(virtual ? "data-vrid" : "data-rid") || "" : info.path, h = { id: e.pointerId, x: e.clientX, y: e.clientY, timer: 0 };
       h.timer = setTimeout(function () {
-        var r = region("rail"), now = info ? (info.el.isConnected && info.el) : r && WsRail.refind(r, { cls: "rs", attr: "data-rid", val: id });
+        var now = info ? (info.el.isConnected && info.el) : railRowById(id, virtual);
         rmHold = null;
         if (!now || rdrag || railEditing()) return;
         rmHeld = true;

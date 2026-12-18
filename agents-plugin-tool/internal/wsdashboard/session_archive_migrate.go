@@ -156,6 +156,11 @@ func (a *sessionArchive) migrateStep(ctx context.Context) (bool, error) {
 		if err = a.meta.CatalogPutBatch(ctx, changed, &m); err != nil {
 			return false, err
 		}
+		changedIDs := make([]string, 0, len(changed))
+		for _, r := range changed {
+			changedIDs = append(changedIDs, r.ReplyID)
+		}
+		a.noteCatalogWrite(changedIDs...)
 		if m.Classified {
 			a.classified.Store(true)
 			a.wakeRail()
@@ -188,6 +193,11 @@ func (a *sessionArchive) migrateStep(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	memberIDs := make([]string, 0, len(rows))
+	for _, r := range rows {
+		memberIDs = append(memberIDs, r.ReplyID)
+	}
+	a.noteCatalogWrite(memberIDs...)
 	if seq > 0 {
 		a.raiseSeqHigh(seq)
 	}

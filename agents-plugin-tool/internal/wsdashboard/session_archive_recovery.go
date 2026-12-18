@@ -318,6 +318,9 @@ func (a *sessionArchive) reconcileOne(ctx context.Context, id string, listed boo
 	}
 	if r.ExpiryClass != "" && r.ExpiryBasisAt > 0 && time.UnixMilli(r.ExpiryBasisAt).Add(retention).Before(a.now()) {
 		err := a.meta.CatalogDelete(ctx, []string{id})
+		if err == nil {
+			a.noteCatalogWrite(id)
+		}
 		a.invalidate(id)
 		return err
 	}

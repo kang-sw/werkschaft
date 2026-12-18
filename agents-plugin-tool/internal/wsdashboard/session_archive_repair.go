@@ -128,6 +128,11 @@ func (a *sessionArchive) repairStep(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		repairIDs := make([]string, 0, len(rows))
+		for _, r := range rows {
+			repairIDs = append(repairIDs, r.ReplyID)
+		}
+		a.noteCatalogWrite(repairIDs...)
 		if seq > 0 {
 			a.raiseSeqHigh(seq)
 		}

@@ -873,6 +873,7 @@ func (x *Index) purge(replyID string) error {
 			if err := a.meta.CatalogDelete(context.Background(), []string{replyID}); err != nil {
 				return err
 			}
+			a.noteCatalogWrite(replyID)
 			a.invalidate(replyID)
 		}
 		seq := x.registrationSequence(replyID)
