@@ -1250,9 +1250,18 @@ func (r *Runner) verifyJobMoveContinuity(job *sessionMigrationJob) error {
 	job.mu.Lock()
 	c := job.sourceConv
 	continuity := job.continuity
+	var frozenPreRouter bool
+	var haveSnapshot bool
+	if job.snapshot != nil {
+		frozenPreRouter = job.snapshot.Source.UserMessagePreRouter
+		haveSnapshot = true
+	}
 	job.mu.Unlock()
-	if c == nil {
+	if c == nil || !haveSnapshot {
 		return errors.New("source continuity evidence unavailable")
+	}
+	if err := migrationPreRouterRefusal(frozenPreRouter, c.record().UserMessagePreRouter); err != nil {
+		return err
 	}
 	return r.verifyMigrationContinuityValue(c, continuity)
 }

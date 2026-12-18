@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -108,7 +109,22 @@ func restartMigrationJobRunner(t *testing.T, h *leadHarness, store *wsmeta.Store
 // nonzero send/turn counters, ring evidence, and an idle holder.
 func settleMigrationLead(t *testing.T, h *leadHarness, prompt, answer string) (string, string) {
 	t.Helper()
-	id, holder := h.runLead(prompt)
+	return settleMigrationLeadWithPreRouter(t, h, false, prompt, answer)
+}
+
+// settleMigrationLeadWithPreRouter is settleMigrationLead with an explicit
+// UserMessagePreRouter creation mode, so migration regressions cover both the
+// enabled and disabled source record.
+func settleMigrationLeadWithPreRouter(t *testing.T, h *leadHarness, enabled bool, prompt, answer string) (string, string) {
+	t.Helper()
+	id := h.lead(BackendClaude, LeadOptions{UserMessagePreRouter: enabled}).ID
+	h.send(id, prompt)
+	holder := h.holder(id)
+	// Match runLead: the holder is recorded before the message is taken from
+	// the inbox, so wait causally until the first message was written.
+	eventually(t, "the first message", func() bool {
+		return slices.Equal(h.userInputs(holder), h.envelopes(prompt))
+	})
 	h.holders.out(holder,
 		stateLine(HarnessRunning),
 		initLine("sid-"+id, "auto"),
@@ -120,28 +136,6 @@ func settleMigrationLead(t *testing.T, h *leadHarness, prompt, answer string) (s
 	if c := h.runner.resident(id); c != nil {
 		// Persist the idle holder cursor so a restart does not replay the
 		// completed fixture turn into the fresh source actor.
-		c.do(c.persistSeq)
-	}
-	return id, holder
-}
-
-// settleMigrationLeadWithPreRouter is settleMigrationLead with an explicit
-// UserMessagePreRouter creation mode, so migration regressions cover both the
-// enabled and disabled source record.
-func settleMigrationLeadWithPreRouter(t *testing.T, h *leadHarness, enabled bool, prompt, answer string) (string, string) {
-	t.Helper()
-	id := h.lead(BackendClaude, LeadOptions{UserMessagePreRouter: enabled}).ID
-	h.send(id, prompt)
-	holder := h.holder(id)
-	h.holders.out(holder,
-		stateLine(HarnessRunning),
-		initLine("sid-"+id, "auto"),
-		replyLine("u1", answer),
-		resultLine(),
-		stateLine(HarnessIdle),
-	)
-	h.idle(id)
-	if c := h.runner.resident(id); c != nil {
 		c.do(c.persistSeq)
 	}
 	return id, holder
@@ -183,6 +177,83 @@ func assertDestinationPreRouter(t *testing.T, h *leadHarness, id string, enabled
 	if meta.UserMessagePreRouterRev != state.UserMessagePreRouterRev {
 		t.Fatalf("destination SessionMeta rev = %d, State rev = %d, want equal", meta.UserMessagePreRouterRev, state.UserMessagePreRouterRev)
 	}
+}
+
+// assertSourcePreRouter checks that the live source keeps the requested
+// pre-router mode across Record, State, and SessionMeta projections.
+func assertSourcePreRouter(t *testing.T, h *leadHarness, id string, enabled bool) {
+	t.Helper()
+	rec := h.record(id)
+	if rec.UserMessagePreRouter != enabled {
+		t.Fatalf("source Record pre-router = %v, want %v", rec.UserMessagePreRouter, enabled)
+	}
+	state := h.state(id)
+	if state.UserMessagePreRouter != enabled {
+		t.Fatalf("source State pre-router = %v, want %v", state.UserMessagePreRouter, enabled)
+	}
+	meta, ok := h.runner.SessionMeta(id)
+	if !ok || meta.UserMessagePreRouter != enabled {
+		t.Fatalf("source SessionMeta = %+v (ok=%v), want pre-router %v", meta, ok, enabled)
+	}
+	if state.UserMessagePreRouterRev <= 0 || meta.UserMessagePreRouterRev != state.UserMessagePreRouterRev {
+		t.Fatalf("source pre-router rev = state %d meta %d, want equal nonzero", state.UserMessagePreRouterRev, meta.UserMessagePreRouterRev)
+	}
+}
+
+// assertRefusedMoveRollbackStores proves a refused Move discarded its
+// destination and left no mail reservation, fence, or staged store data.
+func assertRefusedMoveRollbackStores(t *testing.T, stores *fakeMigrationStores, dstID string) {
+	t.Helper()
+	stores.mu.Lock()
+	defer stores.mu.Unlock()
+	if len(stores.discardCalls) != 1 || stores.discardCalls[0].ReplyID != dstID {
+		t.Fatalf("DiscardDestination calls = %+v, want [%s]", stores.discardCalls, dstID)
+	}
+	if len(stores.transferCalls) != 0 || len(stores.moveFences) != 0 || len(stores.mailReceipts) != 0 {
+		t.Fatalf("refused Move left mail side effects: transfers=%d fences=%v receipts=%v",
+			len(stores.transferCalls), stores.moveFences, stores.mailReceipts)
+	}
+	discarded := stores.discardCalls[0]
+	if stores.boards[dstID] != "" || len(stores.attachments[dstID]) != 0 || stores.agendas[discarded.WSKey] != "" {
+		t.Fatalf("refused Move left staged destination stores: board=%q attachments=%v agenda=%q",
+			stores.boards[dstID], stores.attachments[dstID], stores.agendas[discarded.WSKey])
+	}
+}
+
+// assertRefusedMoveSourceUsable proves the source stayed open, un-retired,
+// unheld, and accepts and completes a fresh turn after a refused Move.
+func assertRefusedMoveSourceUsable(t *testing.T, h *leadHarness, src string, enabled bool) {
+	t.Helper()
+	c := h.runner.resident(src)
+	if c == nil {
+		t.Fatal("refused Move lost the resident source")
+	}
+	if c.migrationHold.Load() {
+		t.Fatal("refused Move left the source hold set")
+	}
+	if h.runner.RetiredByMove(src) {
+		t.Fatal("refused Move retired the source")
+	}
+	if _, ok := h.runner.MailRedirect(src); ok {
+		t.Fatal("refused Move recorded a redirect")
+	}
+	rec := h.record(src)
+	if rec.ClosedAt != "" || rec.RetiredNonRecoverable || rec.RedirectTo != "" {
+		t.Fatalf("refused Move modified source retirement: %+v", rec)
+	}
+	assertSourcePreRouter(t, h, src, enabled)
+
+	holder := h.holder(src)
+	h.send(src, "input after refused move")
+	waitMigrationInput(t, h, holder, "input after refused move")
+	h.holders.out(holder,
+		stateLine(HarnessRunning),
+		replyLine("u2", "answer after refused move"),
+		resultLine(),
+		stateLine(HarnessIdle),
+	)
+	h.idle(src)
+	assertSourcePreRouter(t, h, src, enabled)
 }
 
 func admitMigrationAsync(t *testing.T, r *Runner, req wsdashboard.SessionMigrationRequest) wsdashboard.SessionMigrationResult {
@@ -475,6 +546,55 @@ func TestSessionMigrationJobsFrozenPreRouterMode(t *testing.T) {
 				} else if h.runner.resident(src) != nil || !h.runner.RetiredByMove(src) {
 					t.Fatal("Move did not retire the source")
 				}
+			})
+		}
+	}
+}
+
+// TestSessionMigrationJobsMoveRejectsPreRouterDrift toggles the source mode
+// through the public setter during the paused fold or store copy. The Move must
+// fail safely without reserving mail or retiring the source, and the accepted
+// toggle stays persisted and usable on the source.
+func TestSessionMigrationJobsMoveRejectsPreRouterDrift(t *testing.T) {
+	for _, stage := range []string{"fold", "copy"} {
+		for _, enabled := range []bool{false, true} {
+			name := stage + "/off"
+			if enabled {
+				name = stage + "/on"
+			}
+			t.Run(name, func(t *testing.T) {
+				stores := &fakeMigrationStores{
+					agendas: map[string]string{}, boards: map[string]string{},
+					attachments: map[string][]string{}, mailQueues: map[string][]string{},
+				}
+				h, pool, store := newMigrationJobFixture(t, stores, nil)
+				src, _ := settleMigrationLeadWithPreRouter(t, h, enabled, "pre-freeze task alpha", "pre-freeze answer beta")
+				if stage == "copy" {
+					stores.onCopyAttachments = func(_, _ string) error {
+						if _, err := h.runner.SetUserMessagePreRouter(src, !enabled); err != nil {
+							return fmt.Errorf("toggle source pre-router during copy: %w", err)
+						}
+						return nil
+					}
+				}
+				res := admitMigrationAsync(t, h.runner, wsdashboard.SessionMigrationRequest{
+					SourceReplyID: src, Mode: wsdashboard.MigrationMove, TargetRoot: t.TempDir(),
+				})
+				awaitSummaryRequest(t, pool)
+				if stage == "fold" {
+					if _, err := h.runner.SetUserMessagePreRouter(src, !enabled); err != nil {
+						t.Fatalf("toggle source pre-router during fold: %v", err)
+					}
+				}
+				releaseSummaryPool(pool)
+				failed := waitMigrationJobPhase(t, store, res.JobID, wsmeta.SessionMigrationPhaseFailed)
+				if failed.Snapshot != nil || failed.Continuity != nil || failed.TargetKey != "" {
+					t.Fatalf("refused Move retained staged evidence: %+v", failed)
+				}
+				waitMigrationJobReleased(t, h, res.JobID, src)
+				assertNoMigrationDestination(t, h, res.ReplyID)
+				assertRefusedMoveRollbackStores(t, stores, res.ReplyID)
+				assertRefusedMoveSourceUsable(t, h, src, !enabled)
 			})
 		}
 	}

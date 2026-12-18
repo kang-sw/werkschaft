@@ -154,6 +154,19 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 	return outcome.Result, err
 }
 
+// migrationPreRouterRefusal refuses a Move whose live source pre-router mode
+// differs from the frozen snapshot. The persisted continuity digest omits this
+// mutable UI mode, so the final source-actor guard and pre-fold recovery guard
+// compare it explicitly through the existing transition refusal.
+func migrationPreRouterRefusal(frozen, live bool) error {
+	if frozen == live {
+		return nil
+	}
+	return &wsdashboard.SessionMigrationRefusal{
+		Blockers: []wsdashboard.SessionMigrationBlocker{{Kind: wsdashboard.BlockTransition}},
+	}
+}
+
 func (in migrationPublishInput) abortError(ctx context.Context) error {
 	if in.job != nil {
 		if err := in.job.checkActive(); err != nil {
@@ -353,6 +366,10 @@ func (r *Runner) publishSessionMigration(ctx context.Context, in migrationPublis
 				stepErr = err
 				return
 			}
+		}
+		if err := migrationPreRouterRefusal(srcRec.UserMessagePreRouter, srcConv.record().UserMessagePreRouter); err != nil {
+			stepErr = err
+			return
 		}
 		refusal := r.revalidateMoveInActor(srcConv, turnSnap)
 		if refusal != nil {

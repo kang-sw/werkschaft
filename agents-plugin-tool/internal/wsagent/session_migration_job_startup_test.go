@@ -202,6 +202,55 @@ func TestSessionMigrationJobStartupResumesFrozenFold(t *testing.T) {
 	}
 }
 
+// TestSessionMigrationJobStartupMoveRefusesChangedPreRouterBeforeFold toggles
+// the source mode after admission, restarts the daemon, and proves the resumed
+// Move refuses at the common pre-fold continuity guard without issuing any
+// resumed inference, while keeping the source and persisted toggle usable.
+func TestSessionMigrationJobStartupMoveRefusesChangedPreRouterBeforeFold(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		name := "off"
+		if enabled {
+			name = "on"
+		}
+		t.Run(name, func(t *testing.T) {
+			stores := &fakeMigrationStores{
+				agendas: map[string]string{}, boards: map[string]string{}, attachments: map[string][]string{},
+				mailQueues: map[string][]string{},
+			}
+			h, pool, store := newMigrationJobFixture(t, stores, nil)
+			src, _ := settleMigrationLeadWithPreRouter(t, h, enabled, "pre-freeze task alpha", "pre-freeze answer beta")
+			res := admitMigrationAsync(t, h.runner, wsdashboard.SessionMigrationRequest{
+				SourceReplyID: src, Mode: wsdashboard.MigrationMove, TargetRoot: t.TempDir(),
+			})
+			awaitSummaryRequest(t, pool)
+			if _, err := h.runner.SetUserMessagePreRouter(src, !enabled); err != nil {
+				t.Fatalf("toggle source pre-router during paused fold: %v", err)
+			}
+			assertSourcePreRouter(t, h, src, !enabled)
+
+			stopMigrationJobRunner(h)
+			pool2 := restartMigrationJobRunner(t, h, store)
+			failed := waitMigrationJobPhase(t, store, res.JobID, wsmeta.SessionMigrationPhaseFailed)
+			assertNoMigrationPoolRequest(t, pool2)
+			if failed.Snapshot != nil || failed.Continuity != nil || failed.TargetKey != "" {
+				t.Fatalf("startup-refused Move retained staged evidence: %+v", failed)
+			}
+			waitMigrationJobReleased(t, h, res.JobID, src)
+			assertNoMigrationDestination(t, h, res.ReplyID)
+			stores.mu.Lock()
+			if len(stores.discardCalls) != 0 || len(stores.transferCalls) != 0 ||
+				len(stores.moveFences) != 0 || len(stores.mailReceipts) != 0 ||
+				len(stores.boards) != 0 || len(stores.attachments) != 0 || len(stores.agendas) != 0 {
+				t.Fatalf("startup-refused Move left staged state: discards=%+v transfers=%d fences=%v receipts=%v boards=%v attachments=%v agendas=%v",
+					stores.discardCalls, len(stores.transferCalls), stores.moveFences, stores.mailReceipts,
+					stores.boards, stores.attachments, stores.agendas)
+			}
+			stores.mu.Unlock()
+			assertRefusedMoveSourceUsable(t, h, src, !enabled)
+		})
+	}
+}
+
 // TestSessionMigrationJobStartupMoveWaitsForDelayedQuietReplay pins the
 // startup Move replay baseline: the source fixture persists its idle holder
 // cursor, yet attaching still replays its nonempty historical ring as quiet

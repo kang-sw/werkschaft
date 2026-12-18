@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func assertHTTPStatus(t *testing.T, label string, err error, want int) {
@@ -986,6 +987,79 @@ func TestExecuteSessionMigrationSameRootCloneAllowedAndMoveRefused(t *testing.T)
 	stores.mu.Unlock()
 	if transfers != 0 {
 		t.Fatalf("same-root Clone transferred mail %d times", transfers)
+	}
+}
+
+// TestExecuteSessionMigrationMoveRejectsPreRouterDrift toggles the source mode
+// through the public setter while the synchronous Move is paused in the fold or
+// store copy. It must refuse through the existing transition refusal, roll
+// back the destination, and preserve the source and accepted toggle.
+func TestExecuteSessionMigrationMoveRejectsPreRouterDrift(t *testing.T) {
+	for _, stage := range []string{"fold", "copy"} {
+		for _, enabled := range []bool{false, true} {
+			name := stage + "/off"
+			if enabled {
+				name = stage + "/on"
+			}
+			t.Run(name, func(t *testing.T) {
+				stores := &fakeMigrationStores{
+					agendas: map[string]string{}, boards: map[string]string{},
+					attachments: map[string][]string{}, mailQueues: map[string][]string{},
+				}
+				h, pool, _ := newMigrationJobFixture(t, stores, nil)
+				src, _ := settleMigrationLeadWithPreRouter(t, h, enabled, "pre-freeze task alpha", "pre-freeze answer beta")
+				var dstID string
+				stores.mu.Lock()
+				stores.onCopyWhiteboard = func(_, dst MigrationSessionRef) error {
+					dstID = dst.ReplyID
+					return nil
+				}
+				if stage == "copy" {
+					stores.onCopyAttachments = func(_, _ string) error {
+						_, err := h.runner.SetUserMessagePreRouter(src, !enabled)
+						return err
+					}
+				}
+				stores.mu.Unlock()
+
+				type outcome struct {
+					res wsdashboard.SessionMigrationResult
+					err error
+				}
+				ch := make(chan outcome, 1)
+				go func() {
+					res, err := h.runner.ExecuteSessionMigration(context.Background(), wsdashboard.SessionMigrationRequest{
+						SourceReplyID: src, Mode: wsdashboard.MigrationMove, TargetRoot: t.TempDir(),
+					})
+					ch <- outcome{res: res, err: err}
+				}()
+				awaitSummaryRequest(t, pool)
+				if stage == "fold" {
+					if _, err := h.runner.SetUserMessagePreRouter(src, !enabled); err != nil {
+						t.Fatalf("toggle source pre-router during fold: %v", err)
+					}
+				}
+				releaseSummaryPool(pool)
+				ctx, cancel := wstestutil.WaitContext(t)
+				defer cancel()
+				var out outcome
+				select {
+				case out = <-ch:
+				case <-ctx.Done():
+					t.Fatal("synchronous Move did not finish after mode drift")
+				}
+				refusal := assertMigrationRefusal(t, "Move mode drift", out.err)
+				if !slices.Equal(blockerKinds(refusal.Blockers), []string{wsdashboard.BlockTransition}) {
+					t.Fatalf("mode-drift blockers = %+v, want BlockTransition", refusal.Blockers)
+				}
+				if dstID == "" {
+					t.Fatal("destination reply-id was never captured before rollback")
+				}
+				assertNoMigrationDestination(t, h, dstID)
+				assertRefusedMoveRollbackStores(t, stores, dstID)
+				assertRefusedMoveSourceUsable(t, h, src, !enabled)
+			})
+		}
 	}
 }
 
