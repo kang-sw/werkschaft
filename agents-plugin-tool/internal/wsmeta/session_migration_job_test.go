@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func sessionMigrationJobTestStore(t *testing.T) (*Store, string, *time.Time) {
@@ -220,7 +222,8 @@ func TestSessionMigrationJobLifecycleCASAndAttempts(t *testing.T) {
 }
 
 func TestSessionMigrationJobConcurrentCancelAndPublishCAS(t *testing.T) {
-	ctx := context.Background()
+	ctx, cancelContext := wstestutil.WaitContext(t)
+	defer cancelContext()
 	s, _, _ := sessionMigrationJobTestStore(t)
 	const rounds = 16
 	for i := 0; i < rounds; i++ {
@@ -244,22 +247,53 @@ func TestSessionMigrationJobConcurrentCancelAndPublishCAS(t *testing.T) {
 		ready := make(chan struct{}, 2)
 		start := make(chan struct{})
 		go func() {
-			ready <- struct{}{}
-			<-start
+			select {
+			case ready <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			select {
+			case <-start:
+			case <-ctx.Done():
+				return
+			}
 			changed, err := s.TransitionSessionMigrationJob(ctx, jobID, SessionMigrationPhaseSummarizing, SessionMigrationPhaseCanceled, false)
-			cancelResult <- casResult{changed: changed, err: err}
+			select {
+			case cancelResult <- casResult{changed: changed, err: err}:
+			case <-ctx.Done():
+			}
 		}()
 		go func() {
-			ready <- struct{}{}
-			<-start
+			select {
+			case ready <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			select {
+			case <-start:
+			case <-ctx.Done():
+				return
+			}
 			changed, err := s.TransitionSessionMigrationJob(ctx, jobID, SessionMigrationPhaseSummarizing, SessionMigrationPhasePublishing, false)
-			publishResult <- casResult{changed: changed, err: err}
+			select {
+			case publishResult <- casResult{changed: changed, err: err}:
+			case <-ctx.Done():
+			}
 		}()
-		<-ready
-		<-ready
+		wstestutil.WaitSignal(t, "cancel CAS contender ready", ready)
+		wstestutil.WaitSignal(t, "publish CAS contender ready", ready)
 		close(start)
-		cancel := <-cancelResult
-		publish := <-publishResult
+		var cancel, publish casResult
+		select {
+		case cancel = <-cancelResult:
+		case <-ctx.Done():
+			t.Fatalf("round %d waiting for cancel CAS result: %v", i, ctx.Err())
+		}
+		select {
+		case publish = <-publishResult:
+		case <-ctx.Done():
+			t.Fatalf("round %d waiting for publish CAS result: %v", i, ctx.Err())
+		}
 		if cancel.err != nil || publish.err != nil {
 			t.Fatalf("round %d CAS errors: cancel=%v publish=%v", i, cancel.err, publish.err)
 		}
@@ -284,7 +318,8 @@ func TestSessionMigrationJobConcurrentCancelAndPublishCAS(t *testing.T) {
 }
 
 func TestSessionMigrationJobConcurrentRestartResumeCap(t *testing.T) {
-	ctx := context.Background()
+	ctx, cancelContext := wstestutil.WaitContext(t)
+	defer cancelContext()
 	s, _, _ := sessionMigrationJobTestStore(t)
 	if err := s.CreateSessionMigrationJob(ctx, SessionMigrationJob{
 		JobID: "contendedresume", SourceReplyID: "contendedsrc", TargetReplyID: "contendeddst",
@@ -303,19 +338,35 @@ func TestSessionMigrationJobConcurrentRestartResumeCap(t *testing.T) {
 	start := make(chan struct{})
 	for i := 0; i < contenders; i++ {
 		go func() {
-			ready <- struct{}{}
-			<-start
+			select {
+			case ready <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			select {
+			case <-start:
+			case <-ctx.Done():
+				return
+			}
 			changed, err := s.ResumeSessionMigrationJob(ctx, "contendedresume", maxAttempts)
-			results <- resumeResult{changed: changed, err: err}
+			select {
+			case results <- resumeResult{changed: changed, err: err}:
+			case <-ctx.Done():
+			}
 		}()
 	}
 	for i := 0; i < contenders; i++ {
-		<-ready
+		wstestutil.WaitSignal(t, "resume contender ready", ready)
 	}
 	close(start)
 	succeeded := 0
 	for i := 0; i < contenders; i++ {
-		res := <-results
+		var res resumeResult
+		select {
+		case res = <-results:
+		case <-ctx.Done():
+			t.Fatalf("waiting for contended resume result: %v", ctx.Err())
+		}
 		if res.err != nil {
 			t.Fatalf("contended resume error: %v", res.err)
 		}
