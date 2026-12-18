@@ -1383,7 +1383,7 @@
   "js.controls.history_hint": "Search and read past sessions.",
   "js.controls.import_unsupported": "Turn off Whiteboard sidecar, external chat, computer use, and pre-router before importing a Claude session.",
   "js.controls.pre_router": "Pre-router",
-  "js.controls.pre_router_hint": "Quickly classify read-only questions for exploration; link replies to the board when the sidecar is on.",
+  "js.controls.pre_router_hint": "Quickly route read-only questions to an explorer. Board requests can go to the sidecar when enabled.",
   "js.controls.label_unsupported": "This daemon cannot confirm a session name at creation. Clear the name or update the daemon.",
   "js.controls.live": "Current session · Shared settings",
   "js.controls.modes": "Modes · Workflow",

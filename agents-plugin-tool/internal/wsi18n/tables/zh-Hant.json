@@ -1383,7 +1383,7 @@
   "js.controls.history_hint": "搜尋並讀取過去的工作階段。",
   "js.controls.import_unsupported": "匯入 Claude 工作階段前，請關閉白板邊車、外部聊天、電腦操作與預先路由器。",
   "js.controls.pre_router": "預先路由器",
-  "js.controls.pre_router_hint": "快速分類唯讀問題以便探索；啟用邊車後可將回覆連結到白板。",
+  "js.controls.pre_router_hint": "快速將唯讀問題路由給探索代理程式。啟用邊車後，白板相關請求可以交給邊車。",
   "js.controls.label_unsupported": "此守護程序無法在建立時確認工作階段名稱。請清除名稱或更新守護程序。",
   "js.controls.live": "目前工作階段 · 共用設定",
   "js.controls.modes": "模式 · 工作流程",

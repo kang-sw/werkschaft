@@ -1383,7 +1383,7 @@
   "js.controls.history_hint": "過去のセッションを検索・閲覧します。",
   "js.controls.import_unsupported": "Claude セッションをインポートする前に、ホワイトボードのサイドカー、外部チャット、コンピューター操作、プレルーターをオフにしてください。",
   "js.controls.pre_router": "プレルーター",
-  "js.controls.pre_router_hint": "読み取り専用の質問をすばやく分類して探索します。サイドカーが有効なら回答をホワイトボードにも連携します。",
+  "js.controls.pre_router_hint": "読み取り専用の質問をすばやく探索エージェントに振り分けます。ボード関連の依頼は、サイドカーが有効ならサイドカーに送れます。",
   "js.controls.label_unsupported": "このデーモンは作成時にセッション名を確認できません。名前をクリアするか、デーモンを更新してください。",
   "js.controls.live": "現在のセッション · 共有設定",
   "js.controls.modes": "モード · ワークフロー",
