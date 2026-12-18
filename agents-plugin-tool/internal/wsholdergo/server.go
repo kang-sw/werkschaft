@@ -64,6 +64,9 @@ type Service struct {
 	tenantPins      int
 	logicalTenant   bool
 
+	tenantConnections       *tenantConnectionDomain
+	tenantLaunchConnections map[tenantBucketKey]*tenantConnectionDomain
+
 	tenantPanic            *tenantPanicGuard
 	tenantCooldowns        map[ShardKey]*tenantCooldown
 	tenantCooldownOverflow time.Time

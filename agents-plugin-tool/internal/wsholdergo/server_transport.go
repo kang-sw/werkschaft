@@ -11,6 +11,7 @@ import (
 )
 
 type subscription struct {
+	tenant               *tenantConnection
 	conn                 *serverConn
 	child                *child
 	epoch, cursor, fence uint64
@@ -18,9 +19,12 @@ type subscription struct {
 	payloadPIDPending    bool
 }
 type outbound struct {
-	data  []byte
-	value any // immutable snapshot, encoded by the writer outside Service.mu
-	after func()
+	data    []byte
+	value   any // immutable snapshot, encoded by the writer outside Service.mu
+	after   func()
+	tenant  *tenantConnection
+	cost    int
+	replyID uint64
 }
 type queuedInput struct {
 	request
@@ -28,24 +32,34 @@ type queuedInput struct {
 }
 
 type serverConn struct {
-	s              *Service
-	conn           net.Conn
-	closed         bool // guarded by Service.mu
-	hasWriter      bool // guarded by Service.mu
-	flushHold      bool // guarded by Service.mu; shard writer flush closeHold
-	control        []outbound
-	controlBytes   int
-	writingBytes   int
-	subs           map[string]*subscription
-	inflight       map[uint64]bool
-	order          []string
-	turn           int
-	wake           chan struct{}
-	done           chan struct{}
-	stop           chan struct{}
-	closeOnce      sync.Once
-	workers        sync.WaitGroup
-	slots          chan struct{}
+	s            *Service
+	conn         net.Conn
+	closed       bool // guarded by Service.mu
+	hasWriter    bool // guarded by Service.mu
+	flushHold    bool // guarded by Service.mu; shard writer flush closeHold
+	control      []outbound
+	controlBytes int
+	writingBytes int
+	subs         map[string]*subscription
+	inflight     map[uint64]bool
+	order        []string
+	turn         int
+	wake         chan struct{}
+	done         chan struct{}
+	stop         chan struct{}
+	closeOnce    sync.Once
+	workers      sync.WaitGroup
+	slots        chan struct{}
+
+	inputBytes                int
+	tenantCalls               map[uint64]*tenantCall
+	tenantConnections         map[*tenantConnectionDomain]*tenantConnection
+	tenantOrder               []*tenantConnection
+	controlTurn, controlBurst int
+	tenantRefusals            int
+	tenantControlCount        int
+	space                     chan struct{}
+
 	inputQueues    map[string][]queuedInput // guarded by Service.mu; includes the active head
 	beforeDispatch func(request)            // test seam, installed before run
 }
@@ -103,12 +117,46 @@ func (c *serverConn) close() {
 			c.flushHold = false
 			callbacks = append(callbacks, c.s.releaseCloseHold)
 		}
+		for _, t := range c.tenantConnections {
+			for _, v := range t.control {
+				t.bytes -= v.cost
+				if v.after != nil {
+					callbacks = append(callbacks, v.after)
+				}
+			}
+			t.control = nil
+		}
+		for id, queue := range c.inputQueues {
+			for _, r := range queue[1:] {
+				c.replyDoneLocked(r.RequestID)
+				c.requestDoneLocked(r.RequestID)
+				if r.slot {
+					<-c.slots
+				}
+			}
+			for i := 1; i < len(queue); i++ {
+				queue[i] = queuedInput{}
+			}
+			c.inputQueues[id] = queue[:1]
+		}
 		c.control = nil
 		c.controlBytes = 0
+		c.tenantControlCount = 0
+		for id := range c.tenantCalls {
+			c.replyDoneLocked(id)
+		}
 		for _, sub := range c.subs {
 			if sub.child.attachment == sub {
 				sub.child.attachment = nil
 			}
+			if sub.tenant != nil {
+				sub.tenant.subscriptions--
+				delete(sub.tenant.subscriptionSet, sub)
+				sub.tenant.pruneLocked()
+			}
+		}
+		for _, t := range c.tenantConnections {
+			t.pruneLocked()
 		}
 		c.subs = nil
 		c.order = nil
@@ -143,25 +191,52 @@ func (c *serverConn) enqueueLocked(v any, after func()) bool {
 	return c.enqueueOutboundLocked(outbound{value: v, after: after})
 }
 func (c *serverConn) enqueueOutboundLocked(v outbound) bool {
-	if c.closed || c.controlBytes+c.writingBytes+len(v.data) > c.s.opts.Limits.ConnectionBytes || len(c.control) >= c.s.opts.Limits.PendingCalls {
-		// close must acquire the lifecycle lock, and release callbacks outside it.
-		go func() {
-			if v.after != nil {
-				v.after()
+	v.cost = len(v.data)
+	if v.tenant != nil && v.data == nil {
+		v.cost = retainedFrameBytes(v.value)
+	}
+	overfull := c.inputBytes+c.controlBytes+c.writingBytes+v.cost > c.s.opts.Limits.ConnectionBytes || len(c.control)+c.tenantControlCount >= c.s.opts.Limits.PendingCalls
+	if v.tenant != nil {
+		_, _, limit := v.tenant.domain.limits()
+		overfull = overfull || v.tenant.bytes+v.cost > limit
+	}
+	if c.closed || overfull {
+		if v.tenant != nil && !c.closed {
+			c.suspendTenantLocked(v.tenant)
+		}
+		// Callbacks acquire the shared lock, so invoke them after unlocking.
+		// Do not retain a rejected snapshot while waiting for refusal space.
+		c.workers.Add(1)
+		go func(id uint64, after func(), tenant bool) {
+			defer c.workers.Done()
+			if tenant && id != 0 {
+				c.sendTenantRefusal(id, refusal("capacity", "tenant response queue limit reached"), after)
+				return
 			}
-			c.close()
-		}()
+			if after != nil {
+				after()
+			}
+			if !tenant {
+				c.close()
+			}
+		}(v.replyID, v.after, v.tenant != nil)
 		return false
 	}
-	c.control = append(c.control, v)
-	c.controlBytes += len(v.data)
+	if v.tenant != nil {
+		c.tenantControlCount++
+		v.tenant.control = append(v.tenant.control, v)
+		v.tenant.bytes += v.cost
+	} else {
+		c.control = append(c.control, v)
+	}
+	c.controlBytes += v.cost
 	c.notifyLocked()
 	return true
 }
 func (c *serverConn) replyAfter(id uint64, after func()) func() {
 	return func() {
 		c.s.mu.Lock()
-		delete(c.inflight, id)
+		c.replyDoneLocked(id)
 		c.s.mu.Unlock()
 		if after != nil {
 			after()
@@ -181,11 +256,19 @@ func (c *serverConn) send(id uint64, v any, err error, after func()) {
 		done()
 		return
 	}
-	c.enqueueOutboundLocked(outbound{data: b, after: done})
+	var tenant *tenantConnection
+	if call := c.tenantCalls[id]; call != nil {
+		tenant = call.connection
+	}
+	c.enqueueOutboundLocked(outbound{data: b, replyID: id, after: done, tenant: tenant})
 	c.s.mu.Unlock()
 }
 func (c *serverConn) enqueueReplyLocked(id uint64, v any, err error, after func()) {
-	c.enqueueLocked(replyValue{id, v, err}, c.replyAfter(id, after))
+	var tenant *tenantConnection
+	if call := c.tenantCalls[id]; call != nil {
+		tenant = call.connection
+	}
+	c.enqueueOutboundLocked(outbound{value: replyValue{id, v, err}, replyID: id, after: c.replyAfter(id, after), tenant: tenant})
 }
 func (s *Service) detachLocked(ch *child, reason string) {
 	old := ch.attachment
@@ -201,12 +284,26 @@ func (s *Service) detachLocked(ch *child, reason string) {
 	}
 	ch.attachment = nil
 	if reason != "retired" {
-		old.conn.enqueueLocked(Event{Op: "detached", ChildID: ch.id, AttachmentEpoch: old.epoch}, nil)
+		old.conn.enqueueOutboundLocked(outbound{value: Event{Op: "detached", ChildID: ch.id, AttachmentEpoch: old.epoch}, tenant: old.tenant})
+	}
+	if old.tenant != nil {
+		old.tenant.subscriptions--
+		delete(old.tenant.subscriptionSet, old)
+		old.tenant.pruneLocked()
 	}
 }
 func (s *Service) attachLocked(conn *serverConn, ch *child, from uint64) *subscription {
 	if conn.closed {
 		return nil
+	}
+	var tenant *tenantConnection
+	if s.logicalTenant {
+		var err error
+		tenant, err = s.connectionDomainLocked().connectionLocked(conn)
+		if err != nil {
+			return nil
+		}
+		tenant.subscriptions++ // pin before replacing this connection's old subscription
 	}
 	s.detachLocked(ch, "replaced")
 	ch.audit = nil
@@ -218,7 +315,10 @@ func (s *Service) attachLocked(conn *serverConn, ch *child, from uint64) *subscr
 	if from == 0 {
 		from = ch.ring.first()
 	}
-	sub := &subscription{conn: conn, child: ch, epoch: ch.epoch, cursor: from, fence: ch.ring.next}
+	sub := &subscription{tenant: tenant, conn: conn, child: ch, epoch: ch.epoch, cursor: from, fence: ch.ring.next}
+	if tenant != nil {
+		tenant.subscriptionSet[sub] = true
+	}
 	ch.attachment = sub
 	conn.subs[ch.id] = sub
 	conn.order = append(conn.order, ch.id)
@@ -278,22 +378,37 @@ func (c *serverConn) attach(id uint64, req request, replay bool) {
 			return
 		}
 		sub = s.attachLocked(c, ch, req.FromSeq)
+		if sub == nil {
+			c.enqueueReplyLocked(id, nil, refusal("capacity", "tenant connection limit reached"), nil)
+			return
+		}
 	}
 	f := Fence{Status: s.statusLocked(ch), FirstSeq: ch.ring.first(), NextSeq: ch.ring.next, AttachmentEpoch: ch.epoch}
 	c.enqueueReplyLocked(id, f, nil, c.activate(sub))
 }
 
-// nextLocked copies at most one output record from a cursor. Control frames
-// always have priority; output uses round-robin across children, one bounded
-// raw piece per turn. Replay consumes no per-record goroutines or frame queue.
+// nextLocked gives controls priority, round robin across Core and tenants.
+// With tenant traffic, every eight controls allow one output turn, preventing
+// a chatty tenant from starving sibling output. Replay uses per-child cursors
+// rather than per-record goroutines or a frame queue.
 func (c *serverConn) nextLocked() (outbound, bool) {
-	if len(c.control) > 0 {
-		v := c.control[0]
-		c.control[0] = outbound{}
-		c.control = c.control[1:]
-		c.controlBytes -= len(v.data)
+	if len(c.tenantConnections) == 0 || c.controlBurst < 8 {
+		if v, ok := c.popControlLocked(); ok {
+			c.controlBurst = min(8, c.controlBurst+1)
+			return v, true
+		}
+	}
+	if v, ok := c.nextOutputLocked(); ok {
+		c.controlBurst = 0
 		return v, true
 	}
+	if v, ok := c.popControlLocked(); ok {
+		c.controlBurst = min(8, c.controlBurst+1)
+		return v, true
+	}
+	return outbound{}, false
+}
+func (c *serverConn) nextOutputLocked() (outbound, bool) {
 	for n := 0; n < len(c.order); n++ {
 		if c.turn >= len(c.order) {
 			c.turn = 0
@@ -307,7 +422,7 @@ func (c *serverConn) nextLocked() (outbound, bool) {
 		ch := sub.child
 		if sub.payloadPIDPending {
 			sub.payloadPIDPending = false
-			return outbound{value: Event{Op: "payload_pid", ChildID: ch.id, AttachmentEpoch: sub.epoch, PayloadPID: ch.payloadPID}}, true
+			return outbound{tenant: sub.tenant, value: Event{Op: "payload_pid", ChildID: ch.id, AttachmentEpoch: sub.epoch, PayloadPID: ch.payloadPID}}, true
 		}
 		if len(ch.audit) > 0 {
 			event := ch.audit[0]
@@ -316,7 +431,7 @@ func (c *serverConn) nextLocked() (outbound, bool) {
 			ch.auditBytes -= auditCost(event)
 			event.ChildID = ch.id
 			event.AttachmentEpoch = sub.epoch
-			return outbound{value: event}, true
+			return outbound{tenant: sub.tenant, value: event}, true
 		}
 		var event Event
 		if !sub.replayDone && sub.cursor >= sub.fence {
@@ -342,7 +457,7 @@ func (c *serverConn) nextLocked() (outbound, bool) {
 		if event.Op == "output" {
 			ch.sentThrough = max(ch.sentThrough, event.Seq)
 		}
-		return outbound{value: event}, true
+		return outbound{tenant: sub.tenant, value: event}, true
 	}
 	return outbound{}, false
 }
@@ -362,6 +477,19 @@ func (c *serverConn) writer() {
 		v, ok := c.nextLocked()
 		if ok {
 			c.holdFlushLocked()
+			if v.cost != 0 {
+				c.controlBytes -= v.cost
+			} else if v.tenant != nil {
+				v.cost = retainedFrameBytes(v.value)
+				_, _, limit := v.tenant.domain.limits()
+				if v.tenant.bytes+v.cost > limit || c.inputBytes+c.controlBytes+v.cost > c.s.opts.Limits.ConnectionBytes {
+					c.suspendTenantLocked(v.tenant)
+					c.s.mu.Unlock()
+					continue
+				}
+				v.tenant.bytes += v.cost
+			}
+			c.writingBytes = v.cost
 		} else if c.flushHold && !c.hasUnreadySubLocked() {
 			c.releaseFlushHoldLocked()
 		}
@@ -375,34 +503,43 @@ func (c *serverConn) writer() {
 			}
 		}
 		data, err := v.encode()
-		if err != nil {
-			// A failed encoding consumes the selected frame, not the connection.
-			if v.after != nil {
-				v.after()
-			}
-			continue
-		}
+		v.value = nil // the encoded frame replaces the deferred snapshot
+		encodeFailed := err != nil
 		c.s.mu.Lock()
-		c.writingBytes = len(data)
-		// Deferred frames have no byte charge until encoded. Apply the same
-		// unsent-byte cap here, including bytes queued while encoding.
-		overfull := c.closed || c.controlBytes+c.writingBytes > c.s.opts.Limits.ConnectionBytes
-		c.s.mu.Unlock()
-		if overfull {
-			if v.after != nil {
-				v.after()
-			}
-			return
+		if v.tenant != nil {
+			v.tenant.bytes += len(data) - v.cost
 		}
-		c.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
-		err = writeFull(c.conn, data)
+		v.cost = len(data)
+		c.writingBytes = v.cost
+		overfull := c.inputBytes+c.controlBytes+c.writingBytes > c.s.opts.Limits.ConnectionBytes
+		if v.tenant != nil {
+			_, _, limit := v.tenant.domain.limits()
+			overfull = overfull || v.tenant.bytes > limit
+			if overfull {
+				c.suspendTenantLocked(v.tenant)
+			}
+		}
+		closed := c.closed
+		c.s.mu.Unlock()
+		if err == nil && !overfull && !closed {
+			c.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+			err = writeFull(c.conn, data)
+		}
 		c.s.mu.Lock()
 		c.writingBytes = 0
+		c.notifySpaceLocked()
+		if v.tenant != nil {
+			v.tenant.bytes -= v.cost
+			v.tenant.pruneLocked()
+		}
 		c.s.mu.Unlock()
 		if v.after != nil {
 			v.after()
 		}
-		if err != nil {
+		if encodeFailed {
+			continue
+		}
+		if closed || err != nil || overfull && v.tenant == nil {
 			return
 		}
 	}
@@ -456,6 +593,7 @@ func (c *serverConn) run() {
 		if readFrame(r, &req) != nil {
 			return
 		}
+		requestBytes := retainedFrameBytes(req)
 		c.s.mu.Lock()
 		var admissionErr error
 		if req.RequestID == 0 {
@@ -470,10 +608,24 @@ func (c *serverConn) run() {
 			c.s.mu.Unlock()
 			continue
 		}
+		if err := c.admitRequestLocked(req, requestBytes); err != nil {
+			c.s.mu.Unlock()
+			c.sendTenantRefusal(req.RequestID, err, nil)
+			continue
+		}
 		c.inflight[req.RequestID] = true
 		c.s.mu.Unlock()
-		// Attachment changes must follow input already received for this child.
-		if (req.Op == "attach" || req.Op == "replay") && c.queueInputRequest(req, false, false) {
+		c.s.mu.Lock()
+		tenantCall := c.tenantCalls[req.RequestID] != nil
+		c.s.mu.Unlock()
+		// Tenant attachments start the same per-child FIFO as input. This
+		// preserves reader ordering without blocking a sibling child/tenant.
+		if (req.Op == "attach" || req.Op == "replay") && c.queueInputRequest(req, false, tenantCall) {
+			continue
+		}
+		if tenantCall && req.Op != "spawn" && req.Op != "stop" && req.Op != "capture_note" && req.Op != "resize" && req.Op != "stdin" && req.Op != "signal" && req.Op != "shard_launch" {
+			c.workers.Add(1)
+			go func(r request) { defer c.workers.Done(); c.dispatchRequest(r) }(req)
 			continue
 		}
 		switch req.Op {
@@ -482,6 +634,9 @@ func (c *serverConn) run() {
 			case c.slots <- struct{}{}:
 			default:
 				c.send(req.RequestID, nil, refusal("capacity", "pending call limit reached"), nil)
+				c.s.mu.Lock()
+				c.requestDoneLocked(req.RequestID)
+				c.s.mu.Unlock()
 				continue
 			}
 			// The draining fence and reply hold are installed by the connection
@@ -507,15 +662,16 @@ func (c *serverConn) run() {
 				continue
 			}
 			c.workers.Add(1)
-			go func(req request) { defer c.workers.Done(); defer func() { <-c.slots }(); c.dispatch(req) }(req)
+			go func(req request) { defer c.workers.Done(); defer func() { <-c.slots }(); c.dispatchRequest(req) }(req)
 		default:
-			c.dispatch(req)
+			c.dispatchRequest(req)
 		}
 	}
 }
 
 // queueInputRequest is called only by the reader. Input starts a FIFO;
-// attachment/liveness changes join only an existing FIFO. Slot ownership travels
+// Core attachment/liveness changes join only an existing FIFO; tenant attach
+// also starts one to preserve ordering across asynchronous dispatch. Slot ownership travels
 // with each entry because inline attach/replay reserve only an inflight ID.
 // Keep the active head in the FIFO so admission cannot start a second drain.
 // Both queue entries and drain goroutines are bounded by PendingCalls.
@@ -546,7 +702,8 @@ func (c *serverConn) drainInputRequests(id string) {
 		if c.closed {
 			// These requests never reached dispatch and have no after callbacks.
 			for _, r := range queue {
-				delete(c.inflight, r.RequestID)
+				c.replyDoneLocked(r.RequestID)
+				c.requestDoneLocked(r.RequestID)
 				if r.slot {
 					<-c.slots
 				}
@@ -558,12 +715,15 @@ func (c *serverConn) drainInputRequests(id string) {
 		r := queue[0]
 		c.s.mu.Unlock()
 		c.dispatch(r.request)
+		requestID := r.RequestID
 		if r.slot {
 			<-c.slots
 		}
 		c.s.mu.Lock()
 		queue = c.inputQueues[id]
 		queue[0] = queuedInput{}
+		r = queuedInput{}
+		c.requestDoneLocked(requestID)
 		queue = queue[1:]
 		if len(queue) == 0 {
 			delete(c.inputQueues, id)

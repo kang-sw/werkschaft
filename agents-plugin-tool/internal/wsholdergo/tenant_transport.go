@@ -32,7 +32,7 @@ func (c *serverConn) dispatchShard(r request) bool {
 	}
 	switch r.Op {
 	case "shard_launch":
-		id, err := s.shardLaunch(*r.ShardLaunch)
+		id, err := s.shardLaunchOnConnection(*r.ShardLaunch, c, r.RequestID)
 		c.send(r.RequestID, map[string]string{"child_id": id}, err, nil)
 	case "shard_drain":
 		err := s.shardDrain(*r.ShardDrain)

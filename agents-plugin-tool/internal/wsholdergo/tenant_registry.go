@@ -315,7 +315,7 @@ func reserveTenantChildLocked(t *Service, o ShardLaunchOptions) (string, error) 
 	return id, nil
 }
 
-func (s *Service) tryReserveFromBucketLocked(boot string, key ShardKey, o ShardLaunchOptions) (string, bool, error) {
+func (s *Service) tryReserveFromBucketLocked(boot string, key ShardKey, o ShardLaunchOptions, conn *serverConn, requestID uint64) (string, bool, error) {
 	bk := tenantBucketKey{boot: boot, key: key}
 	b := s.tenantBuckets[bk]
 	if b == nil {
@@ -330,6 +330,14 @@ func (s *Service) tryReserveFromBucketLocked(boot string, key ShardKey, o ShardL
 			continue
 		}
 		e := b.entries[i]
+		// Transport refusal must not spend a child allocation, and a full
+		// instance must still allow selection of a healthy overflow sibling.
+		t := e.service
+		if t.state == "accepting" && !t.lifetimeExhaustedLocked() && t.active+t.pending < t.opts.Limits.LiveEntries && t.allocation != ^uint64(0) {
+			if err := conn.bindTenantCallLocked(requestID, t); err != nil {
+				return "", true, err
+			}
+		}
 		id, err := reserveTenantChildLocked(e.service, o)
 		if err == nil {
 			s.touchTenantEntryLocked(e)
@@ -401,6 +409,9 @@ func (s *Service) discardTenantCandidate(t *Service, starter ShardStarter) {
 // attempt. The bounded replay window accepts concurrent out-of-order candidates;
 // neither failed attempts nor candidates unused by sharing can be replayed.
 func (s *Service) shardLaunch(o ShardLaunchOptions) (string, error) {
+	return s.shardLaunchOnConnection(o, nil, 0)
+}
+func (s *Service) shardLaunchOnConnection(o ShardLaunchOptions, conn *serverConn, requestID uint64) (string, error) {
 	boot, incarnation, err := parseTenantInstanceID(o.CandidateInstanceID)
 	if err != nil {
 		return "", err
@@ -445,7 +456,7 @@ func (s *Service) shardLaunch(o ShardLaunchOptions) (string, error) {
 		s.mu.Unlock()
 		return "", refusal("quarantined", "shard key is cooling down")
 	}
-	if id, found, err := s.tryReserveFromBucketLocked(boot, key, o); found {
+	if id, found, err := s.tryReserveFromBucketLocked(boot, key, o, conn, requestID); found {
 		s.mu.Unlock()
 		return id, err
 	}
@@ -490,7 +501,7 @@ func (s *Service) shardLaunch(o ShardLaunchOptions) (string, error) {
 		s.discardTenantCandidate(t, starter)
 		return "", refusal("quarantined", "shard key is cooling down")
 	}
-	if id, found, err := s.tryReserveFromBucketLocked(boot, key, o); found {
+	if id, found, err := s.tryReserveFromBucketLocked(boot, key, o, conn, requestID); found {
 		s.mu.Unlock()
 		s.discardTenantCandidate(t, starter)
 		return id, err
@@ -498,7 +509,11 @@ func (s *Service) shardLaunch(o ShardLaunchOptions) (string, error) {
 	entry := &tenantEntry{id: o.CandidateInstanceID, boot: building.boot, key: key, service: t}
 	s.tenants[entry.id] = entry
 	s.addTenantToBucketLocked(entry)
-	id, err := reserveTenantChildLocked(t, o)
+	var id string
+	err = conn.bindTenantCallLocked(requestID, t)
+	if err == nil {
+		id, err = reserveTenantChildLocked(t, o)
+	}
 	if err != nil {
 		delete(s.tenants, entry.id)
 		s.removeTenantFromBucketLocked(entry)
