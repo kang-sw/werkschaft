@@ -10,8 +10,8 @@ import (
 
 // Physical Core retirement must wait for delivery/persistence even if the
 // remote bounded result expired between inventory pages. Durable local exits
-// can survive a failed Ack; only authenticated Ack or actual physical retirement
-// settles them. A missing result alone never sets Acked.
+// can survive a failed Ack; authenticated expiry releases local residency
+// separately from consumption. A missing result alone never sets Acked.
 func (h *Hub) coreShardReadyForShutdown(g *generation, c *core.Client, revision uint64, err error) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -46,6 +46,25 @@ func (h *Hub) coreShardReadyForShutdown(g *generation, c *core.Client, revision 
 		}
 	}
 	return false
+}
+
+// The caller holds mu after an Ack RPC for this exact raw ID. Only an
+// authenticated terminal refusal from the current physical owner proves expiry;
+// transport failures and inventory omissions cannot establish this outcome.
+func (h *Hub) expireCoreShardExitLocked(e *entry, c *core.Client, err error) bool {
+	var wire *core.Error
+	if !e.coreShard || !e.shardDurable || !e.exitSeen || e.status.Acked ||
+		h.entries[e.id] != e || h.rawIDs[e.raw] != e.id ||
+		h.generations[e.generation.record.ID] != e.generation ||
+		e.clientLocked() != c || c == nil || c.Err() != nil ||
+		c.Endpoint().ID != e.generation.record.ID || !tenantCapable(c) ||
+		!errors.As(err, &wire) || (wire.Code != "result_expired" && wire.Code != "not_found") ||
+		(wire.ChildID != "" && wire.ChildID != e.raw) {
+		return false
+	}
+	e.coreShardExpired = true
+	h.retireEntryLocked(e)
+	return true
 }
 
 // Both callers hold mu. Timers only start joined work after rechecking the

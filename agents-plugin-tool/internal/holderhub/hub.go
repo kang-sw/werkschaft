@@ -183,6 +183,7 @@ type entry struct {
 	coreShardBackoff     time.Duration
 	shardExitClient      *core.Client // exit enqueued on this client, including delivery in progress
 	shardDurable         bool         // OnExit succeeded, Ack may still be pending
+	coreShardExpired     bool         // durable result expired remotely; never an Ack
 }
 
 func New(o Options) *Hub {
@@ -473,7 +474,7 @@ func (h *Hub) retireEntryLocked(e *entry) {
 	if h.entries[e.id] != e {
 		return
 	}
-	if e.status.Acked {
+	if e.status.Acked || e.coreShardExpired {
 		h.dirtyShardLocked(e.generation)
 	}
 	h.cancelCoreShardRetryLocked(e)

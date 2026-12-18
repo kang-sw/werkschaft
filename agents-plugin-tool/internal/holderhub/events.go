@@ -884,6 +884,13 @@ func (h *Hub) persistExit(e *entry) (persistErr error) {
 	e.persistMu.Lock()
 	defer e.persistMu.Unlock()
 	h.mu.Lock()
+	if e.coreShard && h.entries[e.id] != e {
+		// A retry may already be waiting on persistMu when another attempt
+		// retires the entry. Keep its terminal outcome without another Ack.
+		err := e.persistErr
+		h.mu.Unlock()
+		return err
+	}
 	if e.status.Acked {
 		h.mu.Unlock()
 		return nil
@@ -974,7 +981,7 @@ func (h *Hub) persistExit(e *entry) (persistErr error) {
 	h.mu.Lock()
 	if persisted && e.coreShard {
 		e.shardDurable = true
-		if h.generations[e.generation.record.ID] != e.generation {
+		if h.generations[e.generation.record.ID] == nil {
 			// The physical generation is gone, not merely its bounded result.
 			// Release a durable local exit without manufacturing an Ack.
 			h.retireEntryLocked(e)
@@ -990,6 +997,11 @@ func (h *Hub) persistExit(e *entry) (persistErr error) {
 		}
 	}
 	e.persistErr = err
+	if h.expireCoreShardExitLocked(e, c, err) {
+		h.mu.Unlock()
+		h.requestRetirement()
+		return err
+	}
 	if err == nil {
 		e.status.Acked = true
 		h.retireEntryLocked(e)
