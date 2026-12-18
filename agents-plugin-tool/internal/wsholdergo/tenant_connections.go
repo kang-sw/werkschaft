@@ -250,6 +250,10 @@ func (c *serverConn) sendTenantError(id uint64, err error, after func()) {
 	}
 }
 func (c *serverConn) notifySpaceLocked() {
+	if c.outputBlocked {
+		c.outputBlocked = false
+		c.notifyLocked()
+	}
 	if c.space != nil {
 		close(c.space)
 		c.space = nil
@@ -303,9 +307,29 @@ func retainedValueBytes(v reflect.Value, budget int) int {
 		return 24
 	}
 }
-func (c *serverConn) suspendTenantLocked(t *tenantConnection) {
-	for sub := range t.subscriptionSet {
-		t.domain.service.detachLocked(sub.child, "retired")
+func (c *serverConn) outputFitsLocked(t *tenantConnection, cost int) bool {
+	_, _, limit := t.domain.limits()
+	return t.bytes+cost <= limit &&
+		c.inputBytes+c.controlBytes+c.writingBytes+cost <= c.s.opts.Limits.ConnectionBytes
+}
+
+func (c *serverConn) removeSubscriptionLocked(sub *subscription) {
+	delete(c.subs, sub.child.id)
+	for i, id := range c.order {
+		if id == sub.child.id {
+			copy(c.order[i:], c.order[i+1:])
+			c.order[len(c.order)-1] = ""
+			c.order = c.order[:len(c.order)-1]
+			if i < c.turn {
+				c.turn--
+			}
+			break
+		}
+	}
+	if sub.tenant != nil {
+		sub.tenant.subscriptions--
+		delete(sub.tenant.subscriptionSet, sub)
+		sub.tenant.pruneLocked()
 	}
 }
 func (c *serverConn) popControlLocked() (outbound, bool) {

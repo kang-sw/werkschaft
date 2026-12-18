@@ -133,7 +133,20 @@ func TestTenantReplyPostCommitQueueOverflowIsUncertain(t *testing.T) {
 			if calls.Load() != 1 {
 				t.Fatalf("mutation sent %d times", calls.Load())
 			}
-			tenantConnectionIdle(t, conn)
+			if op == "shard_launch" {
+				tenantConnectionIdle(t, conn)
+			} else {
+				wstestutil.Wait(t, "committed spawn keeps subscription after reply pressure", func() (bool, string) {
+					f.s.mu.Lock()
+					defer f.s.mu.Unlock()
+					sub := conn.subs[childID]
+					return sub != nil && sub.child.attachment == sub && sub.ready && sub.tenant.subscriptions == 1 &&
+							len(conn.tenantConnections) == 1 && len(conn.tenantCalls) == 0 && len(conn.inflight) == 0 &&
+							conn.inputBytes == 0 && conn.controlBytes == 0 && conn.writingBytes == 0 && sub.tenant.bytes == 0,
+						fmt.Sprintf("sub=%+v calls=%d input=%d control=%d writing=%d",
+							sub, len(conn.tenantCalls), conn.inputBytes, conn.controlBytes, conn.writingBytes)
+				})
+			}
 			f.s.mu.Lock()
 			var allocations uint64
 			var children int

@@ -17,6 +17,7 @@ type subscription struct {
 	epoch, cursor, fence uint64
 	replayDone, ready    bool
 	payloadPIDPending    bool
+	detached             bool
 }
 type outbound struct {
 	data    []byte
@@ -26,6 +27,7 @@ type outbound struct {
 	cost    int
 	replyID uint64
 	failure *Error // bounded delivery error; never infer pre-admission from queue pressure
+	output  bool   // selected from a subscription, not a charged control queue
 }
 type queuedInput struct {
 	request
@@ -60,6 +62,7 @@ type serverConn struct {
 	tenantRefusals            int
 	tenantControlCount        int
 	space                     chan struct{}
+	outputBlocked             bool
 
 	inputQueues    map[string][]queuedInput // guarded by Service.mu; includes the active head
 	beforeDispatch func(request)            // test seam, installed before run
@@ -202,9 +205,6 @@ func (c *serverConn) enqueueOutboundLocked(v outbound) bool {
 		overfull = overfull || v.tenant.bytes+v.cost > limit
 	}
 	if c.closed || overfull {
-		if v.tenant != nil && !c.closed {
-			c.suspendTenantLocked(v.tenant)
-		}
 		// Callbacks acquire the shared lock, so invoke them after unlocking.
 		// Do not retain a rejected snapshot while waiting for refusal space.
 		c.workers.Add(1)
@@ -276,21 +276,17 @@ func (s *Service) detachLocked(ch *child, reason string) {
 	if old == nil {
 		return
 	}
-	delete(old.conn.subs, ch.id)
-	for i, id := range old.conn.order {
-		if id == ch.id {
-			old.conn.order = append(old.conn.order[:i], old.conn.order[i+1:]...)
-			break
-		}
-	}
 	ch.attachment = nil
-	if reason != "retired" {
-		old.conn.enqueueOutboundLocked(outbound{value: Event{Op: "detached", ChildID: ch.id, AttachmentEpoch: old.epoch}, tenant: old.tenant})
+	if old.tenant != nil && reason != "retired" {
+		// Keep one bounded notification in the old subscription slot. Control
+		// pressure must not erase a real ownership change either.
+		old.detached, old.ready = true, true
+		old.conn.notifyLocked()
+		return
 	}
-	if old.tenant != nil {
-		old.tenant.subscriptions--
-		delete(old.tenant.subscriptionSet, old)
-		old.tenant.pruneLocked()
+	old.conn.removeSubscriptionLocked(old)
+	if reason != "retired" {
+		old.conn.enqueueLocked(Event{Op: "detached", ChildID: ch.id, AttachmentEpoch: old.epoch}, nil)
 	}
 }
 func (s *Service) attachLocked(conn *serverConn, ch *child, from uint64) *subscription {
@@ -307,6 +303,9 @@ func (s *Service) attachLocked(conn *serverConn, ch *child, from uint64) *subscr
 		tenant.subscriptions++ // pin before replacing this connection's old subscription
 	}
 	s.detachLocked(ch, "replaced")
+	if old := conn.subs[ch.id]; old != nil && old.detached {
+		conn.removeSubscriptionLocked(old)
+	}
 	ch.audit = nil
 	ch.auditBytes = 0
 	ch.epoch++
@@ -421,44 +420,65 @@ func (c *serverConn) nextOutputLocked() (outbound, bool) {
 			continue
 		}
 		ch := sub.child
-		if sub.payloadPIDPending {
-			sub.payloadPIDPending = false
-			return outbound{tenant: sub.tenant, value: Event{Op: "payload_pid", ChildID: ch.id, AttachmentEpoch: sub.epoch, PayloadPID: ch.payloadPID}}, true
-		}
-		if len(ch.audit) > 0 {
-			event := ch.audit[0]
-			ch.audit[0] = Event{}
-			ch.audit = ch.audit[1:]
-			ch.auditBytes -= auditCost(event)
-			event.ChildID = ch.id
-			event.AttachmentEpoch = sub.epoch
-			return outbound{tenant: sub.tenant, value: event}, true
-		}
 		var event Event
-		if !sub.replayDone && sub.cursor >= sub.fence {
+		switch {
+		case sub.detached:
+			event = Event{Op: "detached"}
+		case sub.payloadPIDPending:
+			event = Event{Op: "payload_pid", PayloadPID: ch.payloadPID}
+		case len(ch.audit) > 0:
+			event = ch.audit[0]
+		case !sub.replayDone && sub.cursor >= sub.fence:
 			event = Event{Op: "replay_done", FromSeq: sub.fence, ToSeq: sub.fence}
-			sub.replayDone = true
-		} else if sub.cursor < ch.ring.first() {
+		case sub.cursor < ch.ring.first():
 			to := ch.ring.first()
 			if !sub.replayDone && to > sub.fence {
 				to = sub.fence
 			}
 			event = Event{Op: "gap", FromSeq: sub.cursor, ToSeq: to}
-			sub.cursor = to
-		} else if e, ok := ch.ring.at(sub.cursor); ok {
-			event = e
-			sub.cursor++
-		} else {
-			continue
+		default:
+			var ok bool
+			event, ok = ch.ring.at(sub.cursor)
+			if !ok {
+				continue
+			}
 		}
 		event.ChildID = ch.id
 		event.AttachmentEpoch = sub.epoch
-		// Selected sequences stay immutable across detach and stale replay cursors.
-		// Coalescing must stop before the snapshot leaves Service.mu.
+		v := outbound{tenant: sub.tenant, value: event, output: true}
+		if sub.tenant != nil {
+			v.cost = retainedFrameBytes(event)
+			if !c.outputFitsLocked(sub.tenant, v.cost) {
+				c.outputBlocked = true
+				continue
+			}
+		}
+		if v.tenant != nil {
+			v.tenant.bytes += v.cost
+		}
+		// Commit delivery state only after capacity is secured. Busy tenants
+		// keep their exact cursor/flags while the bounded scan serves siblings.
+		switch {
+		case sub.detached:
+			c.removeSubscriptionLocked(sub)
+		case sub.payloadPIDPending:
+			sub.payloadPIDPending = false
+		case len(ch.audit) > 0:
+			ch.audit[0] = Event{}
+			ch.audit = ch.audit[1:]
+			ch.auditBytes -= auditCost(event)
+		case event.Op == "replay_done":
+			sub.replayDone = true
+		case event.Op == "gap":
+			sub.cursor = event.ToSeq
+		default:
+			sub.cursor++
+		}
+		// Coalescing stops before the immutable snapshot leaves Service.mu.
 		if event.Op == "output" {
 			ch.sentThrough = max(ch.sentThrough, event.Seq)
 		}
-		return outbound{tenant: sub.tenant, value: event}, true
+		return v, true
 	}
 	return outbound{}, false
 }
@@ -478,17 +498,8 @@ func (c *serverConn) writer() {
 		v, ok := c.nextLocked()
 		if ok {
 			c.holdFlushLocked()
-			if v.cost != 0 {
+			if !v.output {
 				c.controlBytes -= v.cost
-			} else if v.tenant != nil {
-				v.cost = retainedFrameBytes(v.value)
-				_, _, limit := v.tenant.domain.limits()
-				if v.tenant.bytes+v.cost > limit || c.inputBytes+c.controlBytes+v.cost > c.s.opts.Limits.ConnectionBytes {
-					c.suspendTenantLocked(v.tenant)
-					c.s.mu.Unlock()
-					continue
-				}
-				v.tenant.bytes += v.cost
 			}
 			c.writingBytes = v.cost
 		} else if c.flushHold && !c.hasUnreadySubLocked() {
@@ -507,18 +518,16 @@ func (c *serverConn) writer() {
 		v.value = nil // the encoded frame replaces the deferred snapshot
 		encodeFailed := err != nil
 		c.s.mu.Lock()
+		// Keep the conservative reservation through encode, write and callback.
+		// A custom encoder may exceed its snapshot estimate: reject that reply
+		// without expanding accounting beyond the admitted budget.
+		overfull := false
 		if v.tenant != nil {
-			v.tenant.bytes += len(data) - v.cost
-		}
-		v.cost = len(data)
-		c.writingBytes = v.cost
-		overfull := c.inputBytes+c.controlBytes+c.writingBytes > c.s.opts.Limits.ConnectionBytes
-		if v.tenant != nil {
-			_, _, limit := v.tenant.domain.limits()
-			overfull = overfull || v.tenant.bytes > limit
-			if overfull || encodeFailed {
-				c.suspendTenantLocked(v.tenant)
-			}
+			overfull = len(data) > v.cost
+		} else {
+			v.cost = len(data)
+			c.writingBytes = v.cost
+			overfull = c.inputBytes+c.controlBytes+c.writingBytes > c.s.opts.Limits.ConnectionBytes
 		}
 		closed := c.closed
 		c.s.mu.Unlock()
@@ -527,12 +536,6 @@ func (c *serverConn) writer() {
 			err = writeFull(c.conn, data)
 		}
 		c.s.mu.Lock()
-		c.writingBytes = 0
-		c.notifySpaceLocked()
-		if v.tenant != nil {
-			v.tenant.bytes -= v.cost
-			v.tenant.pruneLocked()
-		}
 		// The writer must continue draining: waiting here for fallback space
 		// would wait on its own queue. Retain only a bounded error and callback.
 		fallback := !closed && (encodeFailed || overfull) && v.replyID != 0
@@ -547,6 +550,16 @@ func (c *serverConn) writer() {
 		if !fallback && v.after != nil {
 			v.after()
 		}
+		data = nil
+		v.data = nil
+		c.s.mu.Lock()
+		c.writingBytes = 0
+		if v.tenant != nil {
+			v.tenant.bytes -= v.cost
+			v.tenant.pruneLocked()
+		}
+		c.notifySpaceLocked()
+		c.s.mu.Unlock()
 		if fallback || encodeFailed {
 			continue
 		}
