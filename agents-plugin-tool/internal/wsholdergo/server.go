@@ -469,22 +469,41 @@ func (s *Service) list(o ListOptions) (Inventory, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	ids := make([]string, 0, len(s.children))
-	for id := range s.children {
+	type listedChild struct {
+		id    string
+		owner *Service
+		child *child
+	}
+	entries := make([]listedChild, 0, len(s.children))
+	for id, child := range s.children {
 		if id > o.After {
-			ids = append(ids, id)
+			entries = append(entries, listedChild{id: id, owner: s, child: child})
 		}
 	}
-	sort.Strings(ids)
+	if holderKind(s.endpoint.Kind) == holderCore {
+		for _, tenant := range s.tenants {
+			if tenant == nil || tenant.service == nil {
+				continue
+			}
+			for id, child := range tenant.service.children {
+				if id > o.After {
+					entries = append(entries, listedChild{id: id, owner: tenant.service, child: child})
+				}
+			}
+		}
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].id < entries[j].id })
 	r := Inventory{Children: []Status{}, State: s.state}
 	bytes := 0
-	for i, id := range ids {
-		cost := len(s.children[id].session) + 1024
+	for i, entry := range entries {
+		cost := len(entry.child.session) + 1024
 		if i >= o.Limit || bytes+cost > MaxFrameBytes/2 {
-			r.Next = ids[i-1]
+			if i > 0 {
+				r.Next = entries[i-1].id
+			}
 			break
 		}
-		r.Children = append(r.Children, s.statusLocked(s.children[id]))
+		r.Children = append(r.Children, entry.owner.statusLocked(entry.child))
 		bytes += cost
 	}
 	return r, nil
