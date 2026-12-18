@@ -174,6 +174,13 @@ func (r *Runner) indexClosedLocked(rec Record, st State) {
 		s.settledInterruptError = last.Result.Status == TurnInterrupted && st.Error != ""
 	}
 	r.closedIndex[rec.ReplyID] = s
+	r.updateHistoricalExpiryLocked(rec.ReplyID, s)
+	if !s.historical || s.retiredHistory || s.state.ClosedAt != "" || s.state.HandedOffAt != "" || s.state.Backend == BackendPi {
+		delete(r.historicalWatchRetry, rec.ReplyID)
+	}
+	if rec.Parent != nil {
+		r.wakeHistoricalExpiryAncestorsLocked(rec.Parent)
+	}
 	// Bump childGCRev on every closed-index write (covering open->closed/parked
 	// transitions, including storeHydratedClosedLocked).
 	r.childGCRev++
@@ -372,13 +379,20 @@ func (r *Runner) mergeHydratedClosedLocked(id string, current closedSummary, hyd
 // identity because startConvWithCursor calls removeClosedLocked unconditionally;
 // unparking itself is already protected via r.parked or r.convs.
 func (r *Runner) removeClosedLocked(id string) {
+	var parent *ParentRef
 	if rec, ok := r.closedRecordLocked(id); ok {
+		parent = rec.Parent
 		r.unindexChildLocked(rec)
 	}
 	delete(r.scratchRoots, id)
 	delete(r.closed, id)
 	delete(r.closedRows, id)
 	delete(r.closedIndex, id)
+	r.removeHistoricalExpiryEntryLocked(id)
+	delete(r.historicalWatchRetry, id)
+	if parent != nil {
+		r.wakeHistoricalExpiryAncestorsLocked(parent)
+	}
 	r.removeClosedLRULocked(id)
 	r.queueClosedBasePruneLocked(id)
 	r.childGCRev++

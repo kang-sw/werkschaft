@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -372,6 +374,69 @@ func TestCoreHistoryHistoricalExpiryRespectsSubtreeAndMailboxProtection(t *testi
 	assertCoreExpiryClosedPreserved(t, h, youngChild, clk.Now())
 	assertCoreExpiryClosedPreserved(t, h, parent, clk.Now())
 	assertCoreExpiryOpenHistorical(t, h, root, false)
+	assertCoreExpiryNoHolderOps(t, h)
+}
+
+func TestCoreHistoryHistoricalExpiryProtectedParentsStayCold(t *testing.T) {
+	h := newLeadHarness(t)
+	h.opts.heartbeat = time.Hour
+	clk := &testClock{now: time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)}
+	h.opts.Now = clk.Now
+	h.opts.closedColdCap = 2
+	h.globalProfile("fixture", `{"backend":"claude","lead":true}`)
+	const endpoint = "http://127.0.0.1:1"
+
+	root := coreExpiryLead(t, h, 0, "histcoldlead", "gc-102030405060708090a0b0c0d0e0f9a01-1", nil)
+	var parents, children []settledHistoryFixture
+	for i := 0; i < 6; i++ {
+		parent := coreExpiryWorker(t, h, i+1, fmt.Sprintf("histcoldparent%02d", i),
+			fmt.Sprintf("gc-102030405060708090a0b0c0d0e0f9b%02d-2", i), root.id, coreExpiryLastActive, nil)
+		child := coreExpiryWorker(t, h, i+20, fmt.Sprintf("histcoldchild%02d", i),
+			fmt.Sprintf("gc-102030405060708090a0b0c0d0e0f9c%02d-2", i), parent.id, "2026-12-19T00:00:00Z", nil)
+		parents = append(parents, parent)
+		children = append(children, child)
+	}
+
+	h.endpoint = endpoint
+	h.start()
+	wstestutil.WaitSignal(t, "startup rejoin", h.runner.rejoined)
+
+	// Parent workers are overdue (>closedColdCap count) but each is protected
+	// by a young open historical child; bodies are cold after startup.
+	clk.advance(18 * 24 * time.Hour)
+	h.runner.mu.Lock()
+	resident, cold, eligible := len(h.runner.closed), h.runner.closedCold.Len(), len(h.runner.historicalExpiry)
+	h.runner.mu.Unlock()
+	if resident != 0 || cold != 0 || eligible < len(parents) {
+		t.Fatalf("pre-sweep history resident=%d cold=%d eligible=%d, want 0/0/>=%d", resident, cold, eligible, len(parents))
+	}
+	for sweep := 0; sweep < 2; sweep++ {
+		before := wsstate.FileIOCounters()["file_io_total"]
+		h.runner.sweepParkedExpiry()
+		after := wsstate.FileIOCounters()["file_io_total"]
+		if after != before {
+			t.Fatalf("protected-history sweep %d performed %d file operations", sweep, after-before)
+		}
+		h.runner.mu.Lock()
+		resident, cold = len(h.runner.closed), h.runner.closedCold.Len()
+		h.runner.mu.Unlock()
+		if resident != 0 || cold != 0 {
+			t.Fatalf("protected-history sweep %d hydrated bodies: resident=%d cold=%d", sweep, resident, cold)
+		}
+	}
+	for i := range parents {
+		assertCoreExpiryOpenHistorical(t, h, parents[i], false)
+		assertCoreExpiryOpenHistorical(t, h, children[i], false)
+	}
+
+	// Once the young children pass their own deadline, a sweep retires the
+	// due leaves first and then their newly unblocked historical ancestors.
+	clk.advance(16 * 24 * time.Hour)
+	h.runner.sweepParkedExpiry()
+	for i := range parents {
+		assertCoreExpiryClosedPreserved(t, h, children[i], clk.Now())
+		assertCoreExpiryClosedPreserved(t, h, parents[i], clk.Now())
+	}
 	assertCoreExpiryNoHolderOps(t, h)
 }
 

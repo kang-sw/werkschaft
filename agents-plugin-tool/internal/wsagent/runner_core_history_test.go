@@ -1054,3 +1054,163 @@ func TestCoreHistoryHistoricalWatcherWakeEvicted(t *testing.T) {
 	}
 	h.quiesce(target.id)
 }
+
+// TestCoreHistoryHistoricalWatcherWakeFailedReadRecovers covers the one-shot
+// subscription being removed before its callback: a temporarily unreadable cold
+// record records a generation-checked retry, the next explicit sweep re-arms
+// the watcher, and the still-pending mail then wakes exactly once.
+func TestCoreHistoryHistoricalWatcherWakeFailedReadRecovers(t *testing.T) {
+	h := newLeadHarness(t)
+	h.opts.heartbeat = time.Hour
+	h.opts.Now = coreHistoryClock()
+	h.opts.closedColdCap = 1
+	h.globalProfile("fixture", `{"backend":"claude","lead":true}`)
+	const endpoint = "http://127.0.0.1:1"
+	const stamp = "2026-12-01T12:00:00Z"
+	const lastActive = "2026-12-01T12:02:00Z"
+	const stoppedAt = "2026-12-01T12:01:00Z"
+	target := writeSettledHistoryFixture(t, h, 0, "histrecover00", BackendClaude,
+		"gc-102030405060708090a0b0c0d0e0f940-1", true, nil, stamp, lastActive, stoppedAt, nil)
+
+	h.startAt(endpoint)
+	wstestutil.WaitSignal(t, "startup rejoin", h.runner.rejoined)
+	key := "key-" + target.id
+	wstestutil.Wait(t, "historical watcher installed", func() (bool, string) {
+		return fakeParkedWatchCount(h.mail, key) > 0, "historical watcher absent"
+	})
+	h.runner.mu.Lock()
+	resident := len(h.runner.closed)
+	h.runner.mu.Unlock()
+	if resident != 0 {
+		t.Fatalf("target body started resident: %d", resident)
+	}
+
+	recordFile := recordPath(wsdashboard.SessionDir(h.dir, target.id))
+	if err := os.WriteFile(recordFile, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.mail.deliverFrom(key, "wake-sender", "wake after read failure")
+	wstestutil.Wait(t, "failed wake scheduled retry", func() (bool, string) {
+		h.runner.mu.Lock()
+		defer h.runner.mu.Unlock()
+		entry, ok := h.runner.historicalWatchRetry[target.id]
+		return ok && entry.failures == 1, fmt.Sprintf("entry=%+v ok=%v", entry, ok)
+	})
+	if fakeParkedWatchCount(h.mail, key) != 0 {
+		t.Fatal("one-shot watcher still present after firing")
+	}
+
+	if err := os.WriteFile(recordFile, target.recordRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	starts := h.holders.opCount("launch")
+	h.runner.sweepParkedExpiry()
+	var freshHolder string
+	wstestutil.Wait(t, "recovered historical fresh holder", func() (bool, string) {
+		rec, err := h.readRecord(target.id)
+		if err != nil {
+			return false, err.Error()
+		}
+		freshHolder = rec.HolderID
+		return rec.HolderID != "" && rec.HolderID != target.holder && rec.HostPID != 0, fmt.Sprintf("rec=%+v", rec)
+	})
+	if slices.Contains(h.holders.opList(), "stop "+target.holder) || slices.Contains(h.holders.opList(), "spawn "+target.holder) {
+		t.Fatalf("stale historical holder touched on recovery: %v", h.holders.opList())
+	}
+	if !slices.Contains(h.holders.opList(), "launch "+freshHolder) || h.holders.opCount("launch") != starts+1 {
+		t.Fatalf("recovered historical launches=%v want one fresh launch %s (base %d)", h.holders.opList(), freshHolder, starts)
+	}
+	wstestutil.Wait(t, "recovered historical mail input", func() (bool, string) {
+		inputs := h.userInputs(freshHolder)
+		return strings.Contains(strings.Join(inputs, "\n"), "wake after read failure"), strings.Join(inputs, " | ")
+	})
+	h.runner.sweepParkedExpiry()
+	if h.holders.opCount("launch") != starts+1 {
+		t.Fatalf("extra sweep duplicated wake launches: %v", h.holders.opList())
+	}
+	h.runner.mu.Lock()
+	pending := len(h.runner.historicalWatchRetry)
+	h.runner.mu.Unlock()
+	if pending != 0 {
+		t.Fatalf("recovered watcher left pending retries: %d", pending)
+	}
+	h.quiesce(target.id)
+}
+
+// TestCoreHistoryHistoricalWatcherRetryBoundedAndClosedIgnored verifies the
+// bounded retry budget for permanently failing IO and cleanup when a history
+// row is dropped before its pending retry can be re-armed.
+func TestCoreHistoryHistoricalWatcherRetryBoundedAndClosedIgnored(t *testing.T) {
+	h := newLeadHarness(t)
+	h.opts.heartbeat = time.Hour
+	h.opts.Now = coreHistoryClock()
+	h.opts.closedColdCap = 1
+	h.globalProfile("fixture", `{"backend":"claude","lead":true}`)
+	const endpoint = "http://127.0.0.1:1"
+	const stamp = "2026-12-01T12:00:00Z"
+	const lastActive = "2026-12-01T12:02:00Z"
+	const stoppedAt = "2026-12-01T12:01:00Z"
+	bounded := writeSettledHistoryFixture(t, h, 0, "histbounded00", BackendClaude,
+		"gc-102030405060708090a0b0c0d0e0f941-1", true, nil, stamp, lastActive, stoppedAt, nil)
+	dropped := writeSettledHistoryFixture(t, h, 1, "histdropped00", BackendClaude,
+		"gc-102030405060708090a0b0c0d0e0f942-1", true, nil, stamp, lastActive, stoppedAt, nil)
+
+	h.startAt(endpoint)
+	wstestutil.WaitSignal(t, "startup rejoin", h.runner.rejoined)
+	for _, f := range []settledHistoryFixture{bounded, dropped} {
+		key := "key-" + f.id
+		wstestutil.Wait(t, "historical watcher installed", func() (bool, string) {
+			return fakeParkedWatchCount(h.mail, key) > 0, "historical watcher absent for " + f.id
+		})
+	}
+
+	for _, f := range []settledHistoryFixture{bounded, dropped} {
+		recordFile := recordPath(wsdashboard.SessionDir(h.dir, f.id))
+		if err := os.WriteFile(recordFile, []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		h.mail.deliverFrom("key-"+f.id, "wake-sender", "failing mail "+f.id)
+		wstestutil.Wait(t, "failed wake scheduled retry", func() (bool, string) {
+			h.runner.mu.Lock()
+			defer h.runner.mu.Unlock()
+			entry, ok := h.runner.historicalWatchRetry[f.id]
+			return ok && entry.failures == 1, fmt.Sprintf("entry=%+v ok=%v", entry, ok)
+		})
+	}
+	if !h.runner.ForgetClosed(dropped.id) {
+		t.Fatal("dropped historical row refused forget")
+	}
+	h.runner.mu.Lock()
+	_, droppedPresent := h.runner.historicalWatchRetry[dropped.id]
+	h.runner.mu.Unlock()
+	if droppedPresent {
+		t.Fatal("forget left a pending historical watcher retry")
+	}
+
+	for failures := 2; failures <= maxHistoricalWatchRetries; failures++ {
+		h.runner.sweepParkedExpiry()
+		expected := failures
+		wstestutil.Wait(t, "bounded retry failure recorded", func() (bool, string) {
+			h.runner.mu.Lock()
+			defer h.runner.mu.Unlock()
+			entry, ok := h.runner.historicalWatchRetry[bounded.id]
+			return ok && entry.failures == expected, fmt.Sprintf("entry=%+v ok=%v", entry, ok)
+		})
+	}
+	h.runner.sweepParkedExpiry()
+	wstestutil.Wait(t, "retry budget exhausted", func() (bool, string) {
+		h.runner.mu.Lock()
+		_, boundedPresent := h.runner.historicalWatchRetry[bounded.id]
+		_, droppedStill := h.runner.historicalWatchRetry[dropped.id]
+		h.runner.mu.Unlock()
+		return !boundedPresent && !droppedStill && fakeParkedWatchCount(h.mail, "key-"+bounded.id) == 0,
+			fmt.Sprintf("bounded=%v dropped=%v", boundedPresent, droppedStill)
+	})
+	h.runner.sweepParkedExpiry()
+	if fakeParkedWatchCount(h.mail, "key-"+bounded.id) != 0 {
+		t.Fatal("permanently failing retry kept re-arming")
+	}
+	if fakeParkedWatchCount(h.mail, "key-"+dropped.id) != 0 {
+		t.Fatal("dropped historical row re-armed a watcher")
+	}
+}

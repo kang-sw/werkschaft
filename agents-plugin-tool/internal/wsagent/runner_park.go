@@ -189,6 +189,91 @@ type historicalWatchTarget struct {
 	id, root, key string
 }
 
+// maxHistoricalWatchRetries bounds recovery of a one-shot historical mail
+// watcher whose wake could not read the cold record or raced another
+// transition. Each pending entry is re-armed by the existing parked-expiry
+// heartbeat sweep, at most this many consecutive attempts while its
+// generation and live historical state are unchanged; permanently failing IO
+// drops the entry instead of spinning.
+const maxHistoricalWatchRetries = 3
+
+type historicalWatchRetryEntry struct {
+	target   historicalWatchTarget
+	gen      uint64
+	failures int
+}
+
+func (r *Runner) setHistoricalWatchRetryLocked(target historicalWatchTarget, gen uint64, failures int) {
+	if r.closing || target.id == "" || failures > maxHistoricalWatchRetries {
+		if e, ok := r.historicalWatchRetry[target.id]; ok && e.gen == gen {
+			delete(r.historicalWatchRetry, target.id)
+		}
+		return
+	}
+	if r.historicalWatchRetry == nil {
+		r.historicalWatchRetry = map[string]historicalWatchRetryEntry{}
+	}
+	r.historicalWatchRetry[target.id] = historicalWatchRetryEntry{target: target, gen: gen, failures: failures}
+}
+
+// retryHistoricalWatches re-arms pending one-shot historical watches from the
+// periodic sweep. It never hydrates a record itself; the re-armed watcher
+// fires again when mail is still pending and wakeHistoricalWithGen validates
+// the live generation before reading.
+func (r *Runner) retryHistoricalWatches() {
+	r.mu.Lock()
+	if r.closing {
+		clear(r.historicalWatchRetry)
+		r.mu.Unlock()
+		return
+	}
+	ids := make([]string, 0, len(r.historicalWatchRetry))
+	for id := range r.historicalWatchRetry {
+		ids = append(ids, id)
+	}
+	r.mu.Unlock()
+	sort.Strings(ids)
+	for _, id := range ids {
+		r.installHistoricalWatch(historicalWatchTarget{id: id}, true)
+	}
+}
+
+// finishHistoricalWatchWake records a bounded retry when a one-shot historical
+// watcher wake hit a cold read failure or contended transition. Stale, closed,
+// retired or re-generated callbacks never schedule resurrection.
+func (r *Runner) finishHistoricalWatchWake(target historicalWatchTarget, gen uint64, baseFailures int, result historicalWakeResult) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closing {
+		if e, ok := r.historicalWatchRetry[target.id]; ok && e.gen == gen {
+			delete(r.historicalWatchRetry, target.id)
+		}
+		return
+	}
+	switch result {
+	case historicalWakeResultWoken:
+		delete(r.historicalWatchRetry, target.id)
+	case historicalWakeResultRetry:
+		s, known := r.closedIndex[target.id]
+		if !known || !s.historical || s.retiredHistory || s.state.Backend == BackendPi ||
+			s.state.ClosedAt != "" || s.state.HandedOffAt != "" ||
+			r.convs[target.id] != nil || r.parked[target.id] || r.convGen[target.id] != gen {
+			if e, ok := r.historicalWatchRetry[target.id]; ok && e.gen == gen {
+				delete(r.historicalWatchRetry, target.id)
+			}
+			return
+		}
+		r.setHistoricalWatchRetryLocked(target, gen, baseFailures+1)
+	default:
+		if e, ok := r.historicalWatchRetry[target.id]; ok && e.gen == gen {
+			delete(r.historicalWatchRetry, target.id)
+		}
+		if s, known := r.closedIndex[target.id]; !known || !s.historical || s.retiredHistory || s.state.Backend == BackendPi {
+			delete(r.historicalWatchRetry, target.id)
+		}
+	}
+}
+
 // watchHistoricalAssociations installs one-shot parked mail watches for open
 // historical associations after startup migration and loops are ready. Idle
 // records keep their durable bytes untouched and start nothing; real pending
@@ -221,44 +306,125 @@ func (r *Runner) watchHistoricalAssociations() {
 // and generation, never a full historical Record; wakeHistorical hydrates the
 // body lazily if it has cooled out of memory.
 func (r *Runner) watchHistorical(target historicalWatchTarget) {
+	r.installHistoricalWatch(target, false)
+}
+
+// installHistoricalWatch installs one historical one-shot mail watcher. In
+// recovery mode it consumes the pending retry entry whose generation must
+// still match and re-arms with its bounded failure count. It holds
+// parkedWatchMu only around watcher registration; record I/O runs in the
+// wake goroutine outside all locks.
+func (r *Runner) installHistoricalWatch(target historicalWatchTarget, recovery bool) {
 	r.parkedWatchMu.Lock()
 	defer r.parkedWatchMu.Unlock()
-	w, ok := r.opts.Mail.(ParkedMailWatcher)
-	if !ok || target.key == "" || target.id == "" {
-		return
-	}
-	id, root, key := target.id, target.root, target.key
+	w, hasWatcher := r.opts.Mail.(ParkedMailWatcher)
 	r.mu.Lock()
-	if r.closing || r.convs[id] != nil || r.parked[id] || r.unparking[id] != nil || !r.historicalLocked(id) {
+	baseFailures := 0
+	var expectedGen uint64
+	if recovery {
+		entry, ok := r.historicalWatchRetry[target.id]
+		if !ok {
+			r.mu.Unlock()
+			return
+		}
+		target = entry.target
+		baseFailures = entry.failures
+		expectedGen = entry.gen
+		if baseFailures > maxHistoricalWatchRetries {
+			delete(r.historicalWatchRetry, target.id)
+			r.mu.Unlock()
+			return
+		}
+	}
+	id := target.id
+	if !hasWatcher || target.key == "" || id == "" {
+		delete(r.historicalWatchRetry, id)
 		r.mu.Unlock()
 		return
+	}
+	if r.closing || r.convs[id] != nil || r.parked[id] || !r.historicalLocked(id) {
+		delete(r.historicalWatchRetry, id)
+		r.mu.Unlock()
+		return
+	}
+	s, known := r.closedIndex[id]
+	if !known || !s.historical || s.retiredHistory || s.state.Backend == BackendPi ||
+		s.state.ClosedAt != "" || s.state.HandedOffAt != "" || s.wsKey == "" {
+		delete(r.historicalWatchRetry, id)
+		r.mu.Unlock()
+		return
+	}
+	if recovery && r.convGen[id] != expectedGen {
+		delete(r.historicalWatchRetry, id)
+		r.mu.Unlock()
+		return
+	}
+	if r.unparking[id] != nil || r.expiring[id] != nil {
+		// Another transition owns id; keep a pending recovery for a later
+		// sweep, but do not install a competing watcher now.
+		r.mu.Unlock()
+		return
+	}
+	var staleStop func()
+	if recovery {
+		delete(r.historicalWatchRetry, id)
+		staleStop = r.parkStop[id]
+		delete(r.parkStop, id)
+	} else {
+		delete(r.historicalWatchRetry, id)
 	}
 	if r.convGen == nil {
 		r.convGen = map[string]uint64{}
 	}
 	r.convGen[id]++
 	gen := r.convGen[id]
+	fired := false // guarded by r.mu
 	r.mu.Unlock()
-	stop := w.WatchParked(root, key, func() {
+	if staleStop != nil {
+		staleStop()
+	}
+	stop := w.WatchParked(target.root, target.key, func() {
 		r.mu.Lock()
-		if r.closing || r.convs[id] != nil || r.parked[id] || r.unparking[id] != nil || r.convGen[id] != gen || !r.historicalLocked(id) {
+		fired = true
+		if r.closing || r.convs[id] != nil || r.parked[id] || r.convGen[id] != gen || !r.historicalLocked(id) {
+			if e, ok := r.historicalWatchRetry[id]; ok && e.gen == gen {
+				delete(r.historicalWatchRetry, id)
+			}
 			r.mu.Unlock()
 			return
 		}
+		if r.unparking[id] != nil || r.expiring[id] != nil {
+			// The one-shot subscription is already gone; preserve a bounded
+			// recovery in case the competing transition fails.
+			r.setHistoricalWatchRetryLocked(target, gen, baseFailures+1)
+			r.mu.Unlock()
+			return
+		}
+		stale := r.parkStop[id]
+		delete(r.parkStop, id)
 		r.wg.Add(1)
 		r.mu.Unlock()
 		go func() {
 			defer r.wg.Done()
-			r.wakeHistoricalIfGen(id, gen)
+			if stale != nil {
+				stale()
+			}
+			_, result := r.wakeHistoricalWithGenStatus(id, gen, true)
+			r.finishHistoricalWatchWake(target, gen, baseFailures, result)
 		}()
 	})
 	r.mu.Lock()
-	if r.parkStop == nil {
-		r.parkStop = map[string]func(){}
-	}
-	if !r.closing && r.convs[id] == nil && !r.parked[id] && r.unparking[id] == nil && r.convGen[id] == gen && r.historicalLocked(id) && r.parkStop[id] == nil {
+	install := !fired && !r.closing && r.convs[id] == nil && !r.parked[id] && r.unparking[id] == nil &&
+		r.convGen[id] == gen && r.historicalLocked(id) && r.parkStop[id] == nil
+	if install {
+		if r.parkStop == nil {
+			r.parkStop = map[string]func(){}
+		}
 		r.parkStop[id] = stop
 		stop = nil
+	} else if recovery && !fired && !r.closing && r.convs[id] == nil && !r.parked[id] &&
+		r.convGen[id] == gen && r.historicalLocked(id) {
+		r.setHistoricalWatchRetryLocked(target, gen, baseFailures)
 	}
 	r.mu.Unlock()
 	if stop != nil {
@@ -271,6 +437,7 @@ func (r *Runner) dropParkedLocked(id string) {
 	delete(r.parkedMailFlush, id)
 	delete(r.parked, id)
 	delete(r.parkedSlotCursor, id)
+	delete(r.historicalWatchRetry, id)
 	r.liveOwners.CompareAndDelete(id, parkedOwnerSentinel)
 	if stop := r.parkStop[id]; stop != nil {
 		delete(r.parkStop, id)
@@ -424,37 +591,59 @@ func (r *Runner) wakeHistoricalIfGen(id string, gen uint64) *conv {
 }
 
 func (r *Runner) wakeHistoricalWithGen(id string, gen uint64, checkGen bool) *conv {
+	c, _ := r.wakeHistoricalWithGenStatus(id, gen, checkGen)
+	return c
+}
+
+type historicalWakeResult int
+
+const (
+	historicalWakeResultStale historicalWakeResult = iota
+	historicalWakeResultWoken
+	historicalWakeResultRetry
+)
+
+func (r *Runner) wakeHistoricalWithGenStatus(id string, gen uint64, checkGen bool) (*conv, historicalWakeResult) {
 	for {
 		r.mu.Lock()
 		if c := r.convs[id]; c != nil {
+			delete(r.historicalWatchRetry, id)
 			r.mu.Unlock()
 			if checkGen {
-				return nil
+				return nil, historicalWakeResultStale
 			}
-			return c
+			return c, historicalWakeResultWoken
 		}
 		s, known := r.closedIndex[id]
-		if !known || !s.historical || s.retiredHistory || s.state.Backend == BackendPi ||
-			(checkGen && (r.convGen[id] != gen || r.parked[id])) {
+		if !known || !s.historical || s.retiredHistory || s.state.Backend == BackendPi {
+			delete(r.historicalWatchRetry, id)
 			r.mu.Unlock()
-			return nil
+			return nil, historicalWakeResultStale
+		}
+		if checkGen && (r.convGen[id] != gen || r.parked[id]) {
+			if e, ok := r.historicalWatchRetry[id]; ok && e.gen == gen {
+				delete(r.historicalWatchRetry, id)
+			}
+			r.mu.Unlock()
+			return nil, historicalWakeResultStale
 		}
 		if ch := r.unparking[id]; ch != nil {
 			r.mu.Unlock()
 			if checkGen {
-				return nil
+				return nil, historicalWakeResultRetry
 			}
 			<-ch
 			continue
 		}
 		if r.closing {
+			delete(r.historicalWatchRetry, id)
 			r.mu.Unlock()
-			return nil
+			return nil, historicalWakeResultStale
 		}
 		select {
 		case <-r.quit:
 			r.mu.Unlock()
-			return nil
+			return nil, historicalWakeResultStale
 		default:
 		}
 		ch := make(chan struct{})
@@ -468,7 +657,7 @@ func (r *Runner) wakeHistoricalWithGen(id string, gen uint64, checkGen bool) *co
 				delete(r.unparking, id)
 				r.mu.Unlock()
 				close(ch)
-				return nil
+				return nil, historicalWakeResultStale
 			}
 		} else {
 			// A cold historical body hydrates on demand outside r.mu. The
@@ -495,12 +684,21 @@ func (r *Runner) wakeHistoricalWithGen(id string, gen uint64, checkGen bool) *co
 					loaded.historicalAssociation && !loaded.CloneIncomplete &&
 					r.convs[id] == nil && !r.closing &&
 					(!checkGen || (r.convGen[id] == gen && !r.parked[id]))
+				result := historicalWakeResultStale
+				if !ok && still && current.historical && !current.retiredHistory &&
+					current.state.Backend != BackendPi &&
+					current.openGen == s.openGen && current.state.ClosedAt == s.state.ClosedAt &&
+					current.state.HandedOffAt == s.state.HandedOffAt &&
+					r.convs[id] == nil && !r.closing &&
+					(!checkGen || (r.convGen[id] == gen && !r.parked[id])) {
+					result = historicalWakeResultRetry
+				}
 				r.mu.Unlock()
 				close(ch)
 				if retry {
 					continue
 				}
-				return nil
+				return nil, result
 			}
 			rec = loaded
 		}
@@ -519,15 +717,21 @@ func (r *Runner) wakeHistoricalWithGen(id string, gen uint64, checkGen bool) *co
 		r.mu.Lock()
 		closed := r.closing
 		delete(r.unparking, id)
+		if c != nil && !closed {
+			delete(r.historicalWatchRetry, id)
+		}
 		r.mu.Unlock()
 		close(ch)
 		if closed {
-			return nil
+			return nil, historicalWakeResultStale
 		}
 		if c != nil && c.hasHeldInbox() {
 			c.signalInbox()
 		}
-		return c
+		if c == nil {
+			return nil, historicalWakeResultStale
+		}
+		return c, historicalWakeResultWoken
 	}
 }
 
@@ -735,6 +939,11 @@ func (r *Runner) startParkSweeper() {
 	r.wg.Add(1)
 	go func() {
 		defer r.wg.Done()
+		defer func() {
+			r.mu.Lock()
+			clear(r.historicalWatchRetry)
+			r.mu.Unlock()
+		}()
 		interval := max(r.opts.heartbeat, time.Second)
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
