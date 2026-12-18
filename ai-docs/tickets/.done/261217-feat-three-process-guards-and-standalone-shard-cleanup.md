@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: e00ab5611209fcea
 sage-review-completeness-reviewed: e00ab5611209fcea
+completed: 2026-12-19
 ---
 
 # Enforce three-process guards after the 0.56 Core cutover
@@ -136,3 +137,11 @@ Completion/verification: injected existing-call-site standalone regression must 
 Remove named obsolete production standalone selection/seam after Core-required committed routing is effective; retain preflight readers, historical decoders and unremoved public CLI parsing. Update performance.md Rule6, ws-mcp.md Session holders and AGENTS.md runbook pointer to the final three-process guards and0.56 T3 transition. Cite the prerequisite-owned new release-compatibility.md row with (5792)=a, forward-readable old history and source-backed old-runtime/caller refusal. Preserve closed exceptions, same-version transience, wssplash, legacy Python drain-only and (3794)=b context. Both guards become default/CI requirements immediately under5598=a.
 
 Completion/verification: focused static/runtime and changed-package tests with the standalone-regression fixture, docs anchors and source-backed compatibility wording; tickets.verify passes. Validate the prerequisite0.56 floor ordering and track/0.56 isolation; holder v1 stays unchanged. No broad unfiltered race/browser suite. Process-count success never waives preserved-history/T4 requirements.
+
+### Result (412dfe13a3) - 2026-12-19
+
+- Production Hub.LaunchShard now refuses a misconfigured Hub and otherwise returns the Core tenant admission result. Drains target Core only. The baseline already lacked newShardManager, so the removed selection was Hub.launchStandaloneShard calling Manager.ShardManagerFor. Standalone selection now lives in explicit legacy tests. Holder v1, public CLI parsing, raw preflight and historical readers remain unchanged. Tightened the AST guard to reject reintroducing the fallback.
+- Migrated the legacy Pi CLI fixture to the retained Manager API and the Pi RPC agent fixture to Core tenants. The restart probe now checks a unique successor response. Under race instrumentation, retiring a drained tenant during cleanup could invalidate the final correlated inventory. The test now waits for StopAllFenced to report no remaining holders and verifies discovery and owner release. No live daemon access or changes to either default-false multiplexer.
+- Updated Rule 6, Session holders and the AGENTS.md pointer with default/CI guard links and the approved 0.56.0 T3 boundary in release-compatibility.md Row 63. Checked 20 links and five test names. Verified track/0.56 at 2ece1ce9a1 and floor ordering under dashboard.lock in daemon_start.go:104-160, before store open and recovery.
+- Go 1.23.12 darwin/arm64 focused race run passed 365 tests across cmd/ws-mcp, internal/holderhub, internal/wsagent, internal/wsdashboard and internal/wstestutil, including TestTestwaitRatchet and TestWindowsTestStaticGuards. No skips or warnings. The three changed test packages cross-compiled for windows/amd64 and linux/amd64. On 66bbb73836, scripts/test-holder-cutover.py passed 18 checks including five Go cases, with no skips or warnings (frozen d5135aba, current archive SHA-256 aec41ae746754f80baf6fb0ed4b67cf49e919c522500455089b2df504c1185ac).
+- Full cumulative review by four independent large reviewers for correctness, fit, test and performance covered 2ece1ce9a11426b16b1c5e5892586fd9bd690f6d..66bbb738365fc5909ace953c7d5d1bae03e4c44c. All four reported no findings.
