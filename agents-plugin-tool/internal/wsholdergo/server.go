@@ -16,7 +16,7 @@ import (
 // opens the listener, then Serve runs until cleanup completes. Release the
 // external owner lock only after Serve returns. Mutable state is memory-only.
 type Service struct {
-	mu              sync.Mutex
+	mu              *sync.Mutex
 	opts            Options
 	endpoint        Endpoint
 	state           string
@@ -57,6 +57,11 @@ type Service struct {
 }
 
 func NewService(o Options) (*Service, error) {
+	return newService(o, nil)
+}
+
+func newService(o Options, parent *sync.Mutex) (*Service, error) {
+	logicalTenant := parent != nil
 	if err := o.Endpoint.validate(false); err != nil {
 		return nil, err
 	}
@@ -84,7 +89,10 @@ func NewService(o Options) (*Service, error) {
 	if o.Starter == nil {
 		o.Starter = nativeStarter{}
 	}
-	s := &Service{terminalVictims: childHeap{terminal: true}, opts: o, endpoint: o.Endpoint, state: "accepting", children: make(map[string]*child), connections: make(map[*serverConn]bool), done: make(chan struct{})}
+	if parent == nil {
+		parent = &sync.Mutex{}
+	}
+	s := &Service{mu: parent, terminalVictims: childHeap{terminal: true}, opts: o, endpoint: o.Endpoint, state: "accepting", running: logicalTenant, children: make(map[string]*child), connections: make(map[*serverConn]bool), done: make(chan struct{})}
 	s.bindShardStarter()
 	return s, nil
 }
@@ -387,6 +395,10 @@ func (s *Service) releaseCloseHold() {
 func (s *Service) reserve() (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.reserveLocked()
+}
+
+func (s *Service) reserveLocked() (string, error) {
 	if s.state != "accepting" {
 		return "", refusal("draining", "holder is draining")
 	}
