@@ -15,8 +15,8 @@ import (
 
 func TestRunAlarmWatcherTinyBindingAndRequest(t *testing.T) {
 	env := newHopTestEnv(t, false, nil)
-	if wsconfig.UserMessagePreRouterEnabled(env.h.config.Config) {
-		t.Fatal("pre-router default must be off")
+	if value, ok := wsconfig.GlobalOverride(env.h.config.Config, wsconfig.ItemAgentUserMessagePreRouter); ok {
+		t.Fatalf("legacy pre-router default = %q", value)
 	}
 	pool := newFakeSupervisorPool()
 	const answer = `{"suspected":[]}`

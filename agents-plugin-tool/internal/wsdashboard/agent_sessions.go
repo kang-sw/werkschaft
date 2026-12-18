@@ -240,6 +240,9 @@ type AgentSessionMeta struct {
 	// for such a row. RAM overlay: never written back to registration.json.
 	RetiredNonRecoverable bool
 	RedirectTo            string
+
+	UserMessagePreRouter    bool
+	UserMessagePreRouterRev int64
 }
 
 // AgentSessionMetaHost is an optional AgentHost that exposes in-memory
@@ -253,6 +256,11 @@ type AgentSessionMetaHost interface {
 // returning the session's monotonic whiteboard-only revision.
 type AgentWhiteboardHost interface {
 	SetWhiteboardOnlyState(replyID string, enabled bool) (int64, error)
+}
+
+// AgentPreRouterHost changes the lead's routing mode and returns its own revision.
+type AgentPreRouterHost interface {
+	SetUserMessagePreRouter(replyID string, enabled bool) (int64, error)
 }
 
 // AgentAmbientRefresher is an optional AgentHost that synchronously refreshes
@@ -305,6 +313,8 @@ type AgentRecordSnapshot struct {
 	TierBundle          string             `json:"tier_bundle,omitempty"`
 	TierBundleTier      string             `json:"tier_bundle_tier,omitempty"`
 	Parent              *AgentRecordParent `json:"parent,omitempty"`
+
+	UserMessagePreRouter bool `json:"user_message_pre_router,omitempty"`
 	// Playbook (bare stem) and Role mirror the record's display-only
 	// playbook metadata, empty for a legacy or non-playbook session.
 	// Authority is the session's effective permission level projected from

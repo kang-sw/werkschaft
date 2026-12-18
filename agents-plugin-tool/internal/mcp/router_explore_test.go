@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
-	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
@@ -201,9 +200,11 @@ func (routerExplorePool) Execute(context.Context, wsagent.EphemeralRequest) (str
 // decision and the external process are fixtures.
 func TestRouterExplorePrivateSession(t *testing.T) {
 	f := newExecuteInputLead(t)
-	setGlobalConfigForTest(t, f.server, f.key, wsconfig.ItemAgentUserMessagePreRouter, "true")
 	f.host.SetUserRouter(routerExplorePool{}, nil)
 	lead := wsmailbox.ReplyID(f.key)
+	if _, err := f.host.SetUserMessagePreRouter(lead, true); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
 	entry := wsinbox.Entry{User: true, Parts: []string{"Where is the entry point?"}}

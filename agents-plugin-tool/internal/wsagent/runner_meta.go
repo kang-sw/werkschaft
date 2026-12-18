@@ -20,6 +20,7 @@ var (
 	_ wsdashboard.AgentMetaHost            = (*Runner)(nil)
 	_ wsdashboard.AgentRecordValidatorHost = (*Runner)(nil)
 	_ wsdashboard.AgentWhiteboardHost      = (*Runner)(nil)
+	_ wsdashboard.AgentPreRouterHost       = (*Runner)(nil)
 	_ wsdashboard.SupportMetaHost          = (*Support)(nil)
 )
 
@@ -283,31 +284,32 @@ func (r *Runner) AgentRecord(replyID string) (wsdashboard.AgentRecordSnapshot, b
 		return wsdashboard.AgentRecordSnapshot{}, false
 	}
 	snap := wsdashboard.AgentRecordSnapshot{
-		ReplyID:             rec.ReplyID,
-		Label:               rec.Label,
-		WSKey:               rec.WSKey,
-		Profile:             rec.Profile,
-		Playbook:            rec.Playbook,
-		Provider:            rec.Provider,
-		Role:                rec.Role,
-		Backend:             rec.Backend,
-		Root:                rec.Root,
-		Model:               rec.Model,
-		Effort:              rec.Effort,
-		Lead:                rec.Lead,
-		CompanionRole:       rec.CompanionRole,
-		MiniOwnerReplyID:    rec.MiniOwnerReplyID,
-		WhiteboardOnly:      rec.Lead && rec.CompanionRole == "" && rec.WhiteboardOnly,
-		ExtChatAccess:       slices.Clone(rec.ExtChatAccess),
-		ConvHistoryAccess:   rec.ConvHistoryAccess,
-		InjectedPromptBytes: rec.InjectedPromptBytes,
-		ClosedAt:            rec.ClosedAt,
-		HandedOffAt:         rec.HandedOffAt,
-		HolderID:            rec.HolderID,
-		HostPID:             rec.HostPID,
-		Tier:                rec.Tier,
-		TierBundle:          rec.TierBundle,
-		TierBundleTier:      rec.bundleTier(),
+		ReplyID:              rec.ReplyID,
+		Label:                rec.Label,
+		WSKey:                rec.WSKey,
+		Profile:              rec.Profile,
+		Playbook:             rec.Playbook,
+		Provider:             rec.Provider,
+		Role:                 rec.Role,
+		Backend:              rec.Backend,
+		Root:                 rec.Root,
+		Model:                rec.Model,
+		Effort:               rec.Effort,
+		Lead:                 rec.Lead,
+		CompanionRole:        rec.CompanionRole,
+		MiniOwnerReplyID:     rec.MiniOwnerReplyID,
+		WhiteboardOnly:       rec.Lead && rec.CompanionRole == "" && rec.WhiteboardOnly,
+		UserMessagePreRouter: r.userMessagePreRouterCapable(rec) && rec.UserMessagePreRouter,
+		ExtChatAccess:        slices.Clone(rec.ExtChatAccess),
+		ConvHistoryAccess:    rec.ConvHistoryAccess,
+		InjectedPromptBytes:  rec.InjectedPromptBytes,
+		ClosedAt:             rec.ClosedAt,
+		HandedOffAt:          rec.HandedOffAt,
+		HolderID:             rec.HolderID,
+		HostPID:              rec.HostPID,
+		Tier:                 rec.Tier,
+		TierBundle:           rec.TierBundle,
+		TierBundleTier:       rec.bundleTier(),
 	}
 	snap.Cwd, snap.ActiveMs = rec.Cwd, rec.ActiveMs
 	snap.CreatedAt, _ = time.Parse(time.RFC3339Nano, rec.CreatedAt)

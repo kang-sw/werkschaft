@@ -73,3 +73,21 @@ func TestSessionControlsAssetBundle(t *testing.T) {
 		t.Fatal("dashboard script missing the session controls classic build")
 	}
 }
+
+func TestPreRouterSessionControlsTemplateContract(t *testing.T) {
+	tmpl, err := embeddedDashboardAsset("dashboard.tmpl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`{{if or .WhiteboardCapable .PreRouterCapable}}`,
+		`{{if .PreRouterCapable}} data-pre-router="{{if .UserMessagePreRouter}}1{{else}}0{{end}}"{{if gt .UserMessagePreRouterRev 0}} data-pre-router-rev="{{.UserMessagePreRouterRev}}"{{end}}{{end}}`,
+	} {
+		if !bytes.Contains(tmpl, []byte(want)) {
+			t.Fatalf("dashboard.tmpl missing pre-router contract %q", want)
+		}
+	}
+	if bytes.Count(tmpl, []byte("data-pre-router=")) < 2 {
+		t.Fatal("dashboard.tmpl must emit data-pre-router on both the trigger and convlive frame")
+	}
+}

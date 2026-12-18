@@ -62,6 +62,7 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
   let revision: number | undefined;
   let expanded = false;
   let resized = false;
+  let preRouterChip: HTMLElement | undefined;
 
   const root = host.ownerDocument.createElement("div");
   root.className = "d-session-controls";
@@ -103,6 +104,8 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
   const board = row(modes, tr("js.controls.whiteboard"), "whiteboardOnly");
   const sub = add(modes, "div", "sub");
   const sidecar = row(sub, tr("js.router.board"), "whiteboardSidecar");
+  const preRouter = row(modes, tr("js.controls.pre_router"), "userMessagePreRouter");
+  preRouter.el.classList.add("d-sc-pre-router");
 
   const rights = column(columns, permissions, tr("js.controls.reset"), segments.length);
   const dashboard = row(rights, tr("js.dc.short"), "dashboardControl");
@@ -136,6 +139,7 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
   }
   if (draft) bind(board, "whiteboardOnly");
   bind(sidecar, "whiteboardSidecar");
+  bind(preRouter, "userMessagePreRouter");
   bind(dashboard, "dashboardControl");
   bind(history, "convHistory");
   bind(computer, "computerUse");
@@ -278,19 +282,28 @@ export function mount(host: HTMLElement, options: PanelOptions): ControlsPanel {
     revision = s.revision;
     state = s;
     const on = s.capable && s.whiteboardOnly;
+    const preRouterOn = s.capable && s.preRouterSupported && s.userMessagePreRouter;
     const boardBusy = draft ? s.busy : (s.boardBusy ?? s.busy);
     const boardDisabled = boardBusy || !s.capable || (!draft && !boardHold);
     if (revised || boardDisabled || board.el.getAttribute("aria-checked") !== String(on)) boardHold?.cancel();
     show(root, true);
-    show(none, !on);
+    show(none, !on && !preRouterOn);
     show(boardChip, on);
     show(sidecarChip, on && s.whiteboardSidecar);
+    if (preRouterOn && !preRouterChip) {
+      preRouterChip = add(chips, "span", "chip", tr("js.controls.pre_router"));
+      resized = true;
+    }
+    if (preRouterChip) show(preRouterChip, preRouterOn);
     const n = permissionCount(s) - Number(draft && s.hiring);
     text(count, n + " / " + segments.length);
     segments.forEach((segment, i) => segment.classList.toggle("is-on", i < n));
 
     show(unavailable, !s.capable);
     show(board.el, s.capable);
+    show(preRouter.el, s.capable && s.preRouterSupported);
+    draw(preRouter, s.userMessagePreRouter, s.busy || !s.preRouterSupported,
+      tr("js.controls.pre_router_hint"), tr("js.controls.pre_router_hint"));
     const holdHint = tr(on ? "js.wbonly.off.title" : "js.wbonly.on.title");
     draw(board, on, boardDisabled, draft ? tr("js.controls.whiteboard_hint") : holdHint,
       draft ? tr("js.lead.wb_only.hint") : holdHint);

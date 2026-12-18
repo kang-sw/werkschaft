@@ -162,6 +162,9 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 	} else if sub == "whiteboard-only" {
 		d.handleWhiteboardOnly(w, r, replyID)
 		return
+	} else if sub == "pre-router" {
+		d.handlePreRouter(w, r, replyID)
+		return
 	} else if sub == "board/close" {
 		d.handleBoardClose(w, r, replyID)
 		return

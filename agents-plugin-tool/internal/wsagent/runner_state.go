@@ -115,8 +115,10 @@ type State struct {
 	WhiteboardOnly bool `json:"whiteboard_only,omitempty"`
 	// WhiteboardOnlyRev is the live monotonic revision synchronized with
 	// WhiteboardOnly; additive T0, absent when zero.
-	WhiteboardOnlyRev int64 `json:"whiteboard_only_rev,omitempty"`
-	WhiteboardSidecar bool  `json:"whiteboard_sidecar,omitempty"`
+	WhiteboardOnlyRev       int64 `json:"whiteboard_only_rev,omitempty"`
+	UserMessagePreRouter    bool  `json:"user_message_pre_router,omitempty"`
+	UserMessagePreRouterRev int64 `json:"user_message_pre_router_rev,omitempty"`
+	WhiteboardSidecar       bool  `json:"whiteboard_sidecar,omitempty"`
 	// WhiteboardSidecarBusy reports active board work or rotation that would
 	// reject a sidecar change; projected only by the individual GET.
 	WhiteboardSidecarBusy bool `json:"whiteboard_sidecar_busy,omitempty"`
@@ -222,13 +224,23 @@ type State struct {
 // still refresh a handed-off terminal's evidence through closedState.
 func (r *Runner) memoryClosedState(rec Record) State {
 	if st, ok := r.closedRows[rec.ReplyID]; ok {
-		st.IsChild = r.isChildRecord(rec)
+		isChild := r.isChildRecord(rec)
+		if !rec.topLevelInteractiveLead() || isChild {
+			st.UserMessagePreRouter = false
+			st.UserMessagePreRouterRev = 0
+		}
+		st.IsChild = isChild
 		st.ExtChatAccess = slices.Clone(st.ExtChatAccess)
 		st.ExtChatAccessEffective = slices.Clone(st.ExtChatAccessEffective)
 		return st
 	}
 	if summary, ok := r.closedIndex[rec.ReplyID]; ok {
-		return cloneClosedState(summary.state)
+		st := cloneClosedState(summary.state)
+		if !r.userMessagePreRouterCapable(rec) {
+			st.UserMessagePreRouter = false
+			st.UserMessagePreRouterRev = 0
+		}
+		return st
 	}
 	return r.closedRecordState(rec)
 }
@@ -277,7 +289,12 @@ func (r *Runner) closedStateWithCommands(rec Record) (State, []wslive.SlashComma
 
 func (r *Runner) closedRecordState(rec Record) State {
 	st := closedState(rec)
-	st.IsChild = r.isChildRecord(rec)
+	isChild := r.isChildRecord(rec)
+	if !rec.topLevelInteractiveLead() || isChild {
+		st.UserMessagePreRouter = false
+		st.UserMessagePreRouterRev = 0
+	}
+	st.IsChild = isChild
 	if st.Status == StatusClosed {
 		if refusal := r.admitWorkerRecord(rec); refusal != nil {
 			st.Error = refusal.Error()
@@ -295,7 +312,7 @@ func (rec Record) bundleTier() string {
 
 // Retained name check: ended state of retained Pi records (TestRetiredPiHoldersKeepRunning).
 func closedState(rec Record) State {
-	st := State{CompanionRole: rec.CompanionRole, ID: rec.ReplyID, Profile: rec.Profile, Backend: rec.Backend, Root: rec.Root, Status: StatusClosed, Model: rec.Model, Provider: rec.Provider, Effort: rec.Effort, AccountSlotID: rec.AccountSlotID, PendingAccountSlotID: rec.PendingAccountSlotID, Page: "/s/" + rec.ReplyID, CreatedAt: rec.CreatedAt, ClosedAt: rec.ClosedAt, Lead: rec.Lead, WhiteboardOnly: rec.Lead && rec.CompanionRole == "" && rec.WhiteboardOnly, ConvHistoryAccess: rec.ConvHistoryAccess, ConvHistoryAccessEffective: rec.ConvHistoryAccess, PermissionMode: rec.selectedPermissionMode(), Label: rec.Label, Tier: rec.Tier, TierBundle: rec.TierBundle, TierBundleTier: rec.bundleTier(), InjectedPromptBytes: rec.InjectedPromptBytes, ActiveMs: rec.ActiveMs}
+	st := State{CompanionRole: rec.CompanionRole, ID: rec.ReplyID, Profile: rec.Profile, Backend: rec.Backend, Root: rec.Root, Status: StatusClosed, Model: rec.Model, Provider: rec.Provider, Effort: rec.Effort, AccountSlotID: rec.AccountSlotID, PendingAccountSlotID: rec.PendingAccountSlotID, Page: "/s/" + rec.ReplyID, CreatedAt: rec.CreatedAt, ClosedAt: rec.ClosedAt, Lead: rec.Lead, WhiteboardOnly: rec.Lead && rec.CompanionRole == "" && rec.WhiteboardOnly, UserMessagePreRouter: rec.topLevelInteractiveLead() && rec.UserMessagePreRouter, ConvHistoryAccess: rec.ConvHistoryAccess, ConvHistoryAccessEffective: rec.ConvHistoryAccess, PermissionMode: rec.selectedPermissionMode(), Label: rec.Label, Tier: rec.Tier, TierBundle: rec.TierBundle, TierBundleTier: rec.bundleTier(), InjectedPromptBytes: rec.InjectedPromptBytes, ActiveMs: rec.ActiveMs}
 	if rec.Lead {
 		if rec.ClosedAt != "" {
 			st.Lifecycle = wsdashboard.SessionPendingDeletion

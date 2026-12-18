@@ -5,7 +5,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 )
@@ -91,7 +90,7 @@ func boardHousekeeping(query string) bool {
 
 func (u *userRouter) boardTargets(c *conv, lead Record, entry wsinbox.Entry, targets routerTargets) {
 	r := c.r
-	if !lead.BoardSidecarEnabled || r.isChildRecord(lead) || c.boardModeBusy() || !r.startupReady() {
+	if !lead.WhiteboardOnly || !lead.BoardSidecarEnabled || r.isChildRecord(lead) || c.boardModeBusy() || !r.startupReady() {
 		return
 	}
 	idle := false
@@ -156,7 +155,8 @@ func (u *userRouter) admitBoard(b *boardRoute, record wsinbox.Record, readOnly b
 	c, id := b.lead, b.card.ID
 	r := c.r
 	lead, live := r.routerLead(c.id)
-	if !live || !b.matches(lead) || r.isChildRecord(lead) || c.boardModeBusy() || r.boundBoardSidecarBusy(lead) {
+	if !live || !b.matches(lead) || !r.userMessagePreRouterActive(lead) ||
+		!lead.WhiteboardOnly || c.boardModeBusy() || r.boundBoardSidecarBusy(lead) {
 		return nil
 	}
 	spec, err := r.boardWorkerSpec(lead)
@@ -200,8 +200,9 @@ func (u *userRouter) admitBoard(b *boardRoute, record wsinbox.Record, readOnly b
 		return nil
 	}
 	lead, live = r.routerLead(c.id)
-	if !live || !b.matches(lead) || r.boundBoardSidecarBusy(lead) ||
-		r.userRouter.Load() != u || !wsconfig.UserMessagePreRouterEnabled(r.opts.Config) {
+	if !live || !b.matches(lead) || !r.userMessagePreRouterActive(lead) ||
+		!lead.WhiteboardOnly || r.boundBoardSidecarBusy(lead) ||
+		r.userRouter.Load() != u {
 		return nil
 	}
 	r.mu.Lock()

@@ -87,26 +87,32 @@ func whiteboardOnlyAfterRecs(on bool, recs []wsinbox.Record) bool {
 	return on
 }
 
-// bumpWhiteboardOnlyRevLocked advances c.wbOnlyRev monotonically. It seeds
-// from UnixMicro rather than UnixNano so revisions advance across daemon
-// restarts while remaining exact JS safe integers (<= Number.MAX_SAFE_INTEGER).
-// Caller holds c.mu (or owns c before its loop starts).
-func (c *conv) bumpWhiteboardOnlyRevLocked() int64 {
+// bumpLiveModeRevLocked advances a monotonic in-memory mode revision from
+// prev. It seeds from UnixMicro rather than UnixNano so revisions advance
+// across daemon restarts while remaining exact JS safe integers
+// (<= Number.MAX_SAFE_INTEGER). Caller holds c.mu (or owns c before its loop
+// starts).
+func bumpLiveModeRevLocked(c *conv, prev int64) int64 {
 	var now int64
 	if c.r != nil && c.r.opts.Now != nil {
 		now = c.r.opts.Now().UnixMicro()
 	} else {
 		now = time.Now().UnixMicro()
 	}
-	next := c.wbOnlyRev + 1
+	next := prev + 1
 	if now > next {
 		next = now
 	}
 	if next <= 0 {
 		next = 1
 	}
-	c.wbOnlyRev = next
 	return next
+}
+
+// bumpWhiteboardOnlyRevLocked advances c.wbOnlyRev monotonically.
+func (c *conv) bumpWhiteboardOnlyRevLocked() int64 {
+	c.wbOnlyRev = bumpLiveModeRevLocked(c, c.wbOnlyRev)
+	return c.wbOnlyRev
 }
 
 // commitWhiteboardOnly persists next before mutating c.rec.WhiteboardOnly and

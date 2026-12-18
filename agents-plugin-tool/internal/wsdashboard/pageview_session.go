@@ -209,6 +209,13 @@ type pageInputs struct {
 	WhiteboardOnly bool
 	// WhiteboardOnlyRev is the monotonic in-memory revision of WhiteboardOnly.
 	WhiteboardOnlyRev int64
+	// PreRouterCapable reports a top-level interactive lead eligible for the
+	// per-session user-message pre-router mode.
+	PreRouterCapable bool
+	// UserMessagePreRouter is the lead's pre-router mode from agent metadata.
+	UserMessagePreRouter bool
+	// UserMessagePreRouterRev is the monotonic in-memory revision of UserMessagePreRouter.
+	UserMessagePreRouterRev int64
 	// Model and Effort are the session's configured spawn/selected values.
 	Model, Effort string
 	// HarnessInstructions is the live process's harness/model instruction status.
@@ -330,6 +337,12 @@ func buildSessionView(in pageInputs) SessionView {
 	}
 	if v.WhiteboardCapable {
 		v.WhiteboardOnlyRev = in.WhiteboardOnlyRev
+	}
+	preRouterEligible := (in.PreRouterCapable || in.WhiteboardCapable) && !in.IsChild && reg.ParentReplyID == ""
+	v.PreRouterCapable = preRouterEligible
+	v.UserMessagePreRouter = in.UserMessagePreRouter && preRouterEligible
+	if v.PreRouterCapable {
+		v.UserMessagePreRouterRev = in.UserMessagePreRouterRev
 	}
 	v.Compacting = sessionCompacting(reg, v.Lifecycle, v.Live, in.Compacting)
 	v.CredentialStale = in.CredentialStale

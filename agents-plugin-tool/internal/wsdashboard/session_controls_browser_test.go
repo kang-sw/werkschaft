@@ -22,7 +22,7 @@ type sessionControlsAgents struct{ permUIStubAgents }
 func (*sessionControlsAgents) SessionMeta(replyID string) (AgentSessionMeta, bool) {
 	switch replyID {
 	case "livesession":
-		return AgentSessionMeta{Hosted: true, HasProcess: true, SafeStop: true, WhiteboardOnlyRev: 1}, true
+		return AgentSessionMeta{Hosted: true, HasProcess: true, SafeStop: true, WhiteboardOnlyRev: 1, UserMessagePreRouterRev: 1}, true
 	case "boardsession":
 		return AgentSessionMeta{Hosted: true, IsChild: true, HasProcess: true, SafeStop: true}, true
 	}

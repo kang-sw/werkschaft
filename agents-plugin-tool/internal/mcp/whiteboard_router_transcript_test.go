@@ -143,6 +143,9 @@ func TestWhiteboardRouterTranscripts(t *testing.T) {
 			if _, err := f.host.SetWhiteboardSidecar(other.ID, true); err != nil {
 				t.Fatal(err)
 			}
+			if _, err := f.host.SetUserMessagePreRouter(other.ID, true); err != nil {
+				t.Fatal(err)
+			}
 			var w *routedWorker
 			var call *mcpResearchCall
 			if kind == "private" {

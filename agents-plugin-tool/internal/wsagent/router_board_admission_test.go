@@ -28,11 +28,11 @@ func TestRouterBoardCapabilities(t *testing.T) {
 	if _, err := r.SetWhiteboardSidecar(id, true); err != nil {
 		t.Fatal(err)
 	}
-	enableRouter(t, r, false)
+	enableRouter(t, r, id, false)
 	if r.ClassifyPageInput(context.Background(), id, routerQuestion(boardQuestion)) != nil || len(f.pool.requests()) != 1 {
 		t.Fatal("router opt-out ignored")
 	}
-	enableRouter(t, r, true)
+	enableRouter(t, r, id, true)
 	if _, err := r.Send(id, "ongoing work"); err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func checkBoardJournal(t *testing.T, dir string, records ...wsinbox.Record) {
 }
 
 func TestRouterBoardAdmissionFallback(t *testing.T) {
-	for _, tc := range []string{"structured-direct", "changed-input", "disabled", "replaced", "competing-execute", "held", "claimed", "occupied-loop"} {
+	for _, tc := range []string{"structured-direct", "changed-input", "disabled", "pre-router-off", "replaced", "competing-execute", "held", "claimed", "occupied-loop"} {
 		t.Run(tc, func(t *testing.T) {
 			f := newBoardRunner(t)
 			r, id, dir := f.runner, f.c.id, f.c.inbox
@@ -117,6 +117,8 @@ func TestRouterBoardAdmissionFallback(t *testing.T) {
 				if _, err := r.SetWhiteboardSidecar(id, false); err != nil {
 					t.Fatal(err)
 				}
+			case "pre-router-off":
+				enableRouter(t, r, id, false)
 			case "replaced":
 				if err := r.BindBoardSidecar(f.lead.WSKey, "", "replacement"); err != nil {
 					t.Fatal(err)
@@ -191,6 +193,13 @@ func TestRouterBoardPinnedLead(t *testing.T) {
 	if _, err := r.SetWhiteboardSidecar(id, false); !errors.Is(err, ErrConversationBusy) {
 		t.Fatalf("mode changed under reservation: %v", err)
 	}
+	// Pre-router opt-out must take effect immediately even while the board route pins the lead.
+	if rev, err := r.SetUserMessagePreRouter(id, false); err != nil || rev <= 0 {
+		t.Fatalf("pre-router opt-out under reservation = (%d, %v), want success", rev, err)
+	}
+	if meta, ok := r.SessionMeta(id); !ok || meta.UserMessagePreRouter {
+		t.Fatalf("pre-router still on after T1 opt-out: %+v (ok=%v)", meta, ok)
+	}
 	if err := r.BindBoardSidecar(key, "", "replacement"); err == nil {
 		t.Fatal("replaced executor during T1")
 	}
@@ -226,6 +235,72 @@ func TestRouterBoardPinnedLead(t *testing.T) {
 		t.Fatal(err)
 	}
 	release()
+}
+
+func TestRouterBoardAdmissionPreRouterOffAfterReservation(t *testing.T) {
+	f := newBoardRunner(t)
+	r, id := f.runner, f.c.id
+	route, m := f.candidate(t, boardPre, boardDecisionInput())
+	f.readyReceiver(t)
+	f.spy.afterReserve = func() {
+		t.Helper()
+		if rev, err := r.SetUserMessagePreRouter(id, false); err != nil || rev <= 0 {
+			t.Fatalf("pre-router opt-out after reservation = (%d, %v), want success", rev, err)
+		}
+	}
+
+	id, routed, err := m.CommitBoard(f.c.inbox, true, route.(wsdashboard.BoardPageRoute).AdmitBoard)
+	if err != nil || routed || id == "" {
+		t.Fatalf("post-reservation opt-out fallback: id=%q routed=%t err=%v", id, routed, err)
+	}
+	want := wsinbox.Record{Name: id + ".json", Entry: m.Entry()}
+	if got, readErr := wsinbox.ReadHeld(f.c.inbox, want.Name); readErr != nil || !reflect.DeepEqual(got, want.Entry) {
+		t.Fatalf("original input not held after declined admission: %+v %v", got, readErr)
+	}
+	checkBoardJournal(t, f.c.inbox, want)
+	if h := r.RouterHistory(f.c.id); h.Revision != 0 || len(h.Cards) != 0 {
+		t.Fatalf("declined admission left router card: %+v", h)
+	}
+	if f.c.boardRoute.Load() != nil || f.backend.startCount() != 0 || f.spy.finishes != 1 || f.spy.releases != 1 {
+		t.Fatalf("declined admission leaked card, start, or reservation: board=%v starts=%d finish/release=%d/%d", f.c.boardRoute.Load(), f.backend.startCount(), f.spy.finishes, f.spy.releases)
+	}
+	release, acquireErr := f.spy.acquire(f.lead.WSKey)
+	if acquireErr != nil {
+		t.Fatalf("board reservation remained held: %v", acquireErr)
+	}
+	release()
+}
+
+func TestRouterBoardPreRouterSidecarGates(t *testing.T) {
+	f := newBoardRunner(t)
+	r, id := f.runner, f.c.id
+	ctx := context.Background()
+
+	// ON with sidecar enabled and whiteboard_only on advertises explore and board routes.
+	f.pool.script("haiku", supervisorPoolReply{text: routerDecision("lead")})
+	if r.ClassifyPageInput(ctx, id, routerQuestion("Which files changed?")) != nil {
+		t.Fatal("lead decision must fail open")
+	}
+	checkRouterSchema(t, f.pool.requests()[0], "lead", "explore_new", boardPre, boardDirect)
+
+	// Turning whiteboard_only off removes board targets while explore remains available.
+	if _, err := r.SetWhiteboardOnly(id, false); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.c.record(); rec.WhiteboardOnly || !rec.BoardSidecarEnabled || !rec.UserMessagePreRouter {
+		t.Fatalf("record after whiteboard_only off = %+v, want sidecar and pre-router still enabled", rec)
+	}
+	f.pool.script("haiku", supervisorPoolReply{text: routerDecision("lead")})
+	if r.ClassifyPageInput(ctx, id, routerQuestion("Which files changed?")) != nil {
+		t.Fatal("lead decision must fail open")
+	}
+	checkRouterSchema(t, f.pool.requests()[1], "lead", "explore_new")
+
+	// Board-shaped input offers no board target while whiteboard_only is off and fails open without a classifier call.
+	f.pool.script("haiku", supervisorPoolReply{text: routerDecision("lead")})
+	if r.ClassifyPageInput(ctx, id, boardDecisionInput()) != nil || len(f.pool.requests()) != 2 {
+		t.Fatalf("board input after whiteboard_only off = route/calls %d, want fail-open without classification", len(f.pool.requests()))
+	}
 }
 
 func TestRouterBoardRevocation(t *testing.T) {

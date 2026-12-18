@@ -101,10 +101,14 @@ type conv struct {
 	// WhiteboardOnly transition so dashboard tabs ignore stale SSE frames
 	// while coalesced multi-tab flips still sync. Guarded by mu.
 	wbOnlyRev int64
-	proc      Process
-	turn      bool
-	lastErr   string
-	closed    bool
+	// userMessagePreRouterRev is the monotonic in-memory revision of
+	// rec.UserMessagePreRouter (user_message_pre_router.go), seeded at
+	// conversation load and bumped on every transition. Guarded by mu.
+	userMessagePreRouterRev int64
+	proc                    Process
+	turn                    bool
+	lastErr                 string
+	closed                  bool
 	// abnormalCloseNotified prevents duplicate abnormal-exit close notices;
 	// guarded by mu and set only in prepareAbnormalExit's send closure.
 	abnormalCloseNotified bool

@@ -12,6 +12,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 143864a61928708b
 sage-review-completeness-reviewed: 143864a61928708b
+completed: 2026-12-19
 ---
 
 # Per-Session User-Message Pre-Router Mode in Unified Session Controls
@@ -228,3 +229,67 @@ Implement the end-to-end migration from global `agent.user_message_pre_router` t
 - **Frontend & Playwright browser verification:**
   - TypeScript unit tests (`frontend/src/lib/session-controls-{panel,draft,live}.test.ts`) and `wsdashboard/new-session.test.js` + `npm run --prefix agents-plugin-tool/frontend verify` (`agents-plugin-tool/frontend/package.json`).
   - Browser tests (`session-controls.browser.cjs`, `new-session-modal.browser.cjs`, `session_controls_browser_test.go`, `new_session_modal_browser_test.go`): replace the prior deferred hidden-slot assertions (`session-controls.browser.cjs:306-307`, `new-session-modal.browser.cjs:132,484`) with active assertions verifying card placement in left `modes` column, independent toggling when `whiteboard_only` is OFF, zero restart prompt, New Session modal default-OFF and last-choice persistence, Claude import blocked when the selected pre-router is ON with the selection retained, hidden state for non-lead/unsupported daemons, and absence of the global toggle in Settings UI.
+
+### Result (bac19a7e35) - 2026-12-19
+
+Phase 1 landed in `ea967fea00473f3b4a112247db550a6f746b5b59..bac19a7e350b7a19053dce920f18746eb8e22116`
+(16 commits, 77 files, +2778/-247).
+
+The pre-router defaults off for each top-level interactive lead. Clone and move
+preserve the choice. The composer and rail share live updates without a restart
+or a whiteboard-only dependency. New Session remembers the choice after a
+successful create and retains it when blocking an unsupported Claude import.
+All 11 locales include the control and its guidance.
+
+- The toggle requires a local viewer and a same-origin request because it can
+  dispatch workers. It has its own revision and leaves LAN whiteboard controls
+  unchanged. Opting out before admission preserves the original input for the
+  lead. Already accepted work can finish.
+- Exploration works with whiteboard-only off. Board requests require both
+  whiteboard-only and the sidecar because the stored sidecar flag can outlive
+  whiteboard-only mode.
+- Global Settings hides `agent.user_message_pre_router`. The deprecated T0
+  scalar remains readable and writable for legacy clients with no runtime
+  effect. `agent.tiny` remains visible.
+
+**Verification**
+
+- 291 Go tests passed across seven packages, including the wait ratchet and
+  Windows static guards. All 20 focused `wsagent -race` tests passed. The
+  projection test now inspects the rendered trigger and live region separately
+  to exclude attribute names in inline JavaScript.
+- The frontend build produced 93 bundles, with one existing size warning for
+  `remote-chat.mjs` (1.1 MB). Package generation and
+  `python3 scripts/generate-package-assets.py --check` passed.
+- `npm run --prefix frontend verify` passed, including the JS wait ratchet.
+  All three compact Chromium cases excluded by the Node runner passed
+  separately with Playwright enabled.
+- All three Go browser suites passed (`TestSessionControlsBrowser`,
+  `TestNewSessionModalBrowser`, `TestPreRouterSettingsBrowser`). The separate
+  Settings test verifies the row and search result are absent and
+  `agent.tiny` remains visible. The baseline-identical
+  `settings-production.browser.cjs` still has stale adapter counts and
+  expects the deprecated `workflow.profile` control.
+- Six side-by-side comparisons of desktop and narrow composer, rail and New
+  Session captures matched [Layout B](../../assets/mockups/261217/session-controls-panel-layouts/index.html)
+  and the [unified controls](../../assets/mockups/261217/session-controls-unified/index.html)
+  with the intended independent mode card, hint and active chip. At 390 × 844,
+  the rail control was visible after scrolling the menu.
+
+**Review**
+
+Lead-independent R1 was CLEAR in `0c60bbb1-01-findings.md`. The uncapped
+`:large` correctness, fit, test and performance reviewers recorded four clean
+read-only receipts for the exact code range above. No Critical or Important
+findings remain. The lead accepted two Minor test follow-ups.
+
+- **PR-T01** — In `frontend/src/lib/session-controls-pre-router.test.ts:224`,
+  assert that an older read carrying a newer mode revision updates the mode
+  and revision while unrelated stale fields remain ignored.
+- **PR-T02** — In `internal/wsdashboard/testdata/pre-router-settings.browser.cjs:8`,
+  call the shared `applyDefaultTimeouts(page)` after creating the page.
+
+
+## Resolution (2026-12-19)
+
+Phase 1 implemented, verified, and cleared by lead-independent uncapped 4-lens :large review (ea967fea00473f3b4a112247db550a6f746b5b59..bac19a7e350b7a19053dce920f18746eb8e22116, 4 clean read-only receipts; Minor follow-ups PR-T01 and PR-T02 recorded).
