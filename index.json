@@ -504,7 +504,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-18T04:14:28Z"
+        "touched_at": "2026-12-18T04:15:07Z",
+        "impl": {
+          "branch": "impl/develop/that-many-evoke"
+        }
       }
     },
     "261218-feat-wsflow-selective-medium-escalation": {
