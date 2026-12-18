@@ -6,6 +6,7 @@ related:
 sage-review-design: skipped
 sage-review-completeness: completed
 sage-review-completeness-reviewed: 17b2e8fcbdf59337
+completed: 2026-12-18
 ---
 
 # Unified Session Controls Console UI (Layout B 2-Column Split across 3 Entry Surfaces)
@@ -175,3 +176,13 @@ Build the shared Layout B 2-column split session controls console, wire it into 
      - Zero detached DOM / listener leaks across session switches.
 3. **Visual acceptance (side-by-side comparison against approved mockup):**
    - Capture Playwright screenshots of the rendered Layout B console (composer popover desktop ~600px + narrow responsive collapse, rail menu, and New Session modal) and perform a side-by-side comparison against `ai-docs/assets/mockups/261217/session-controls-panel-layouts/index.html` (Layout B) and `ai-docs/assets/mockups/261217/session-controls-unified/index.html` verifying tonal surfaces, 2-column alignment, summary band + 5-segment meter, trigger dot/count badge, and contrast/spacing parity.
+
+### Result (a5e01a6ada) - 2026-12-18
+
+- Implemented Layout B in the composer, rail menu and New Session modal across all 11 locales. The composer and rail share live state, including whiteboard-only revisions and delivery while closed. The shell handles early frame startup. New Session keeps a separate draft, remembers modes after successful creation, resets grants on open and rechecks harness support before submitting.
+- Kept the strict permission decoders and separate sidecar write. Both create routes and live settings enforce whiteboard-only for new sidecar opt-ins. T0 checks covered additive capability flags and legacy records. Isolated v0.55.0 and v0.55.11 readers and writers preserved both mode fields through an unrelated label edit and current-version reopen.
+- Frontend build, package asset check, whitespace check and final frontend verification passed (7,017 tests, three opt-in skips covered separately). Chromium passed 92/92 in integration and 21/21 on the repair checks. The build reported one existing size warning for `remote-chat.mjs` (1.1 MB).
+- Integrated Go checks passed for all locales, 93 focused dashboard tests including asset assembly, 58 agent race tests, 13 MCP tests, 14 static checks and 48 browser checks. Repair verification passed 78 frontend contract and test utility checks including both wait ratchets and Windows guards, the LAN route regression and 17/17 affected browser checks.
+- Three other browser failures reproduced on pristine `e25a336ea3` and remain outside this change. They affect the compact glass popover in `TestChatViewProductionBrowser`, jump flash in `TestConvHistoryUIBrowser` and settings scope after HTTP 500 in `TestDaemonControlBrowser`.
+- Compared the Korean dark desktop and narrow composer, rail and New Session captures against both approved mockups. Layout B matched the tonal surfaces, split and stacked layouts, meter and trigger indicators. The four panel captures stayed byte-identical after repair. Full-page changes were limited to dynamic clocks, metrics and paths.
+- Independent full review covered correctness, fit, tests and performance in R1 (`e25a336ea307..f6f9a5e5604f`) and targeted R2 (`f6f9a5e5604f..a5e01a6ada0e`). R2 verified SC-001 (LAN whiteboard-only holds with host-only grants still restricted) and SC-002 (badge geometry on both sides of the 360px footer threshold). All four lenses cleared with no open findings.
