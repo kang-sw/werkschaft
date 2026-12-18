@@ -2157,51 +2157,71 @@ var SAVE_CAPS = [
   "SAMPLE_COVERAGE",
   "DITHER"
 ];
-function saveGL(gl) {
+var FULL_TEXTURE_BINDINGS = [
+  { unit: 0, kind: "2d" },
+  { unit: 0, kind: "3d" },
+  { unit: 1, kind: "2d" },
+  { unit: 1, kind: "3d" }
+];
+var DRAW_TEXTURE_BINDINGS = [
+  { unit: 0, kind: "2d" },
+  { unit: 0, kind: "3d" },
+  { unit: 1, kind: "2d" }
+];
+function snapshotGL(gl, includeReadFb, bindings) {
   const s = {
     drawFb: gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING),
-    readFb: gl.getParameter(gl.READ_FRAMEBUFFER_BINDING),
     viewport: gl.getParameter(gl.VIEWPORT),
     scissor: gl.getParameter(gl.SCISSOR_BOX),
     program: gl.getParameter(gl.CURRENT_PROGRAM),
     vao: gl.getParameter(gl.VERTEX_ARRAY_BINDING),
     active: gl.getParameter(gl.ACTIVE_TEXTURE),
     colorMask: gl.getParameter(gl.COLOR_WRITEMASK),
-    depthMask: gl.getParameter(gl.DEPTH_WRITEMASK),
-    depthFunc: gl.getParameter(gl.DEPTH_FUNC),
     caps: SAVE_CAPS.map((c) => gl.isEnabled(gl[c])),
     tex: []
   };
-  for (let unit = 0; unit < 2; unit++) {
-    gl.activeTexture(gl.TEXTURE0 + unit);
-    s.tex.push([gl.getParameter(gl.TEXTURE_BINDING_2D), gl.getParameter(gl.TEXTURE_BINDING_3D)]);
+  if (includeReadFb) s.readFb = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+  let activeUnit = -1;
+  for (const binding of bindings) {
+    if (binding.unit !== activeUnit) {
+      gl.activeTexture(gl.TEXTURE0 + binding.unit);
+      activeUnit = binding.unit;
+    }
+    const query = binding.kind === "3d" ? gl.TEXTURE_BINDING_3D : gl.TEXTURE_BINDING_2D;
+    s.tex.push({ unit: binding.unit, kind: binding.kind, texture: gl.getParameter(query) });
   }
   gl.activeTexture(s.active);
   return s;
 }
+function saveGL(gl) {
+  return snapshotGL(gl, true, FULL_TEXTURE_BINDINGS);
+}
+function saveDrawGL(gl) {
+  return snapshotGL(gl, false, DRAW_TEXTURE_BINDINGS);
+}
 function restoreGL(gl, s) {
   if (!s || gl.isContextLost()) return;
-  for (let unit = 0; unit < 2; unit++) {
-    gl.activeTexture(gl.TEXTURE0 + unit);
-    gl.bindTexture(gl.TEXTURE_2D, s.tex[unit][0]);
-    gl.bindTexture(gl.TEXTURE_3D, s.tex[unit][1]);
+  let activeUnit = -1;
+  for (const entry of s.tex) {
+    if (entry.unit !== activeUnit) {
+      gl.activeTexture(gl.TEXTURE0 + entry.unit);
+      activeUnit = entry.unit;
+    }
+    gl.bindTexture(entry.kind === "3d" ? gl.TEXTURE_3D : gl.TEXTURE_2D, entry.texture);
   }
   gl.activeTexture(s.active);
   gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, s.drawFb);
-  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, s.readFb);
+  if (s.readFb !== void 0) gl.bindFramebuffer(gl.READ_FRAMEBUFFER, s.readFb);
   if (s.viewport) gl.viewport(s.viewport[0], s.viewport[1], s.viewport[2], s.viewport[3]);
   if (s.scissor) gl.scissor(s.scissor[0], s.scissor[1], s.scissor[2], s.scissor[3]);
   gl.useProgram(s.program);
   gl.bindVertexArray(s.vao);
   if (s.colorMask) gl.colorMask(s.colorMask[0], s.colorMask[1], s.colorMask[2], s.colorMask[3]);
-  gl.depthMask(s.depthMask);
-  gl.depthFunc(s.depthFunc);
   SAVE_CAPS.forEach((c, i) => s.caps[i] ? gl.enable(gl[c]) : gl.disable(gl[c]));
 }
 function dropDeletedTextureBindings(s, deleted) {
-  for (const pair of s.tex) {
-    if (pair[0] && deleted.has(pair[0])) pair[0] = null;
-    if (pair[1] && deleted.has(pair[1])) pair[1] = null;
+  for (const entry of s.tex) {
+    if (entry.texture && deleted.has(entry.texture)) entry.texture = null;
   }
 }
 
@@ -2246,7 +2266,7 @@ function updateAtmosphere(gl, res, snap, staged) {
     if (p.u.uMulti) gl.uniform1i(p.u.uMulti, 1);
     if (p.u.uSunY) gl.uniform1f(p.u.uSunY, snap.sunW[1]);
     if (p.u.uEncoded) gl.uniform1f(p.u.uEncoded, t.halfFloat ? 0 : 1);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, t.fbo);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, t.fbo);
     gl.viewport(0, 0, t.w, t.h);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     t.snapshot = snap;
@@ -2323,7 +2343,9 @@ var FULL_SKY_PROFILE_2X = {
 var RAIL_COMPACT_SKY_PROFILE = {
   id: "rail-compact",
   tier: 1,
-  ambientTilesPerSec: { slow: 25, normal: 30 },
+  // Slower wind/phase-driven ambient morph: 6-7 tiles/s cap, batched into
+  // coalesced strips instead of the old continuous 25/30 tiles/s treadmill.
+  ambientTilesPerSec: { slow: 6, normal: 7 },
   layers: LAYERS.map((layer) => cloneLayer(layer, 0.5)),
   shadowSize: Math.max(64, Math.round(SHADOW_TEX_SIZE * 0.5)),
   shadowExtentM: SHADOW_EXTENT_M,
@@ -2523,15 +2545,20 @@ function allocatedProfile(profile, res) {
     res.air.view.halfFloat
   ) };
 }
-function warmUpUnit(gl, unit, snap, setupUnit) {
+function warmUpDimensions(unit) {
   const maxWidth = unit.index === SHADOW_UNIT ? 128 : unit.index === 0 ? 256 : 512;
   const w = Math.min(unit.w, maxWidth);
   const h = Math.max(1, Math.round(unit.h * w / unit.w));
-  const texelRad = unit.texelRad * unit.w / w;
+  return { w, h, texelRad: unit.texelRad * unit.w / w, upscale: w !== unit.w || h !== unit.h };
+}
+function warmUpUpscales(unit) {
+  return warmUpDimensions(unit).upscale;
+}
+function warmUpUnit(gl, unit, snap, setupUnit) {
+  const { w, h, texelRad, upscale } = warmUpDimensions(unit);
   unit.B.snapshot = snap;
-  const upscale = w !== unit.w || h !== unit.h;
   setupUnit(unit, snap, PREVIEW_QUALITY, { w, h, texelRad });
-  gl.bindFramebuffer(gl.FRAMEBUFFER, upscale ? unit.S.fbo : unit.B.fbo);
+  gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, upscale ? unit.S.fbo : unit.B.fbo);
   gl.viewport(0, 0, w, h);
   gl.enable(gl.SCISSOR_TEST);
   try {
@@ -2548,7 +2575,7 @@ function warmUpUnit(gl, unit, snap, setupUnit) {
   } finally {
     if (!gl.isContextLost()) {
       gl.disable(gl.SCISSOR_TEST);
-      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+      if (upscale) gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
     }
   }
@@ -3108,8 +3135,8 @@ function snapshotMaker(ctx) {
     };
   };
 }
-function withSkyBake(gl, res, draw) {
-  const saved = saveGL(gl);
+function withSkyBake(gl, res, draw, options) {
+  const saved = options?.readFb ? saveGL(gl) : saveDrawGL(gl);
   try {
     for (const c of SAVE_CAPS) gl.disable(gl[c]);
     gl.colorMask(true, true, true, true);
@@ -3128,6 +3155,7 @@ function createSkyBakeSetup(gl, ctx) {
     const prog = i === 1 ? res.hero : i === 3 ? res.puff : i === 0 ? res.cirrus : res.shadow;
     const u = prog.u;
     const P = PRESET_DATA[snap.preset] ?? PRESET_DATA.summer;
+    bindNoise();
     if (i !== 4) {
       const atlas = updateAtmosphere(gl, res, snap, true);
       gl.activeTexture(gl.TEXTURE1);
@@ -3179,7 +3207,7 @@ function createSkyBakeSetup(gl, ctx) {
     const n = Math.min(count, unit.totalTiles - stage.done);
     if (n <= 0) return 0;
     setupUnit(unit, stage.snap, stage.q);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, unit.S.fbo);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, unit.S.fbo);
     gl.viewport(0, 0, unit.w, unit.h);
     gl.enable(gl.SCISSOR_TEST);
     let pixels2 = 0;
@@ -3442,9 +3470,34 @@ function stageLead(unit, profile, mode, frameDt, burst) {
 }
 function createSkyFade(ctx) {
   let ambientDebt = 0, rr = 0, morphCycleCount = 0;
-  let reducedMotion = false;
+  let reducedMotion = false, ambientPaused = false;
   const morphOrder = () => ROUND_ROBIN.filter((i) => i !== 2 && ctx.profile.enabledMask[i]);
   const modeFade = () => MORPH_FADE[ctx.params.morphTickMode];
+  const ambientMotion = () => {
+    if (ctx.profile.id !== "rail-compact") return 1;
+    const raw = Number(ctx.ambientMotionScale ?? 1);
+    return Number.isFinite(raw) ? clamp(raw, 0, 1) : 1;
+  };
+  const ambientRate = (mode) => ctx.profile.ambientTilesPerSec[mode === "slow" ? "slow" : "normal"] * ambientMotion();
+  const ambientCap = () => Math.max(ctx.profile.burstTiles, Math.ceil(ctx.profile.ambientTilesPerSec.normal / 6));
+  const ambientBatch = () => Math.min(ctx.profile.burstTiles, Math.max(1, Math.ceil(ctx.profile.ambientTilesPerSec.normal / 4)));
+  const cancelAmbientStages = () => {
+    for (const unit of ctx.units) if (unit?.stage && !unit.stage.burst) unit.stage = null;
+  };
+  const hasBurstWork = () => BURST_ORDER.some((index) => !!ctx.units[index]?.stage?.burst);
+  function ambientDecision(dt, order = morphOrder()) {
+    const mode = ctx.params.morphTickMode;
+    if (ambientPaused || reducedMotion || mode === "off" || ctx.params.cloudsEnabled === false || !order.length || ambientMotion() <= 0) return { kind: "blocked" };
+    const unit = ctx.units[order[rr % order.length]];
+    if (!unit) return { kind: "blocked" };
+    if (unit.pendingPromote) return { kind: "clamp" };
+    if (dt <= 0) return { kind: "zero" };
+    const cap = ambientCap(), batch = ambientBatch();
+    const debt = Math.min(ambientDebt + ambientRate(mode) * dt, cap);
+    const count = debt + 1e-9 < batch ? 0 : Math.min(Math.floor(debt + 1e-9), dt < 1 / 12 ? batch * 2 : cap);
+    const remaining = unit.stage ? Math.max(0, unit.totalTiles - unit.stage.done) : unit.totalTiles;
+    return { kind: "run", unit, cap, batch, debt, count, remaining };
+  }
   function startStage(unit, burst, source = ctx) {
     if (burst && unit.fade < 1) unit.fadeDur = Math.min(unit.fadeDur, BURST_FADE);
     unit.pendingPromote = false;
@@ -3495,52 +3548,62 @@ function createSkyFade(ctx) {
   }
   function runBakes(dt) {
     const profile = ctx.profile;
-    if (reducedMotion || ctx.params.morphTickMode === "off") {
-      for (const unit2 of ctx.units) if (unit2?.stage && !unit2.stage.burst) unit2.stage = null;
-    }
+    const ambientFrozen = ambientMotion() <= 0;
+    if (ambientPaused || ambientFrozen || reducedMotion || ctx.params.morphTickMode === "off") cancelAmbientStages();
+    if (ambientFrozen) ambientDebt = 0;
     let budget = profile.burstTiles;
     if (profile.tier === 2 && dt > 1 / 60) {
       budget = Math.min(2 * budget, Math.round(budget * dt * 60));
     }
     let bursting = false;
     for (const index of BURST_ORDER) {
-      const unit2 = ctx.units[index];
-      if (!unit2 || !unit2.stage?.burst) continue;
+      const unit = ctx.units[index];
+      if (!unit || !unit.stage?.burst) continue;
       bursting = true;
       if (budget <= 0) continue;
-      budget -= ctx.bakeStage(unit2, budget);
-      if (unit2.stage.done >= unit2.totalTiles) finishStage(unit2, BURST_FADE);
+      budget -= ctx.bakeStage(unit, budget);
+      if (unit.stage.done >= unit.totalTiles) finishStage(unit, BURST_FADE);
     }
     if (bursting) {
       ambientDebt = Math.min(ambientDebt, profile.burstTiles);
       return;
     }
+    if (ambientPaused || ambientFrozen) {
+      ambientDebt = 0;
+      return;
+    }
     const order = morphOrder(), mode = ctx.params.morphTickMode;
-    if (reducedMotion || mode === "off" || !order.length) {
+    if (reducedMotion || mode === "off" || ctx.params.cloudsEnabled === false || !order.length) {
       ambientDebt = Math.min(ambientDebt, profile.burstTiles);
       return;
     }
-    const unit = ctx.units[order[rr % order.length]];
-    if (unit.pendingPromote) {
-      ambientDebt = Math.min(ambientDebt, profile.burstTiles);
+    const decision = ambientDecision(dt, order);
+    if (decision.kind !== "run") {
+      if (decision.kind === "clamp" || decision.kind === "blocked") ambientDebt = Math.min(ambientDebt, profile.burstTiles);
       return;
     }
-    if (dt <= 0) return;
-    if (!unit.stage) startStage(unit, false);
-    ambientDebt += profile.ambientTilesPerSec[mode === "slow" ? "slow" : "normal"] * dt;
-    const cap = Math.max(profile.burstTiles, Math.ceil(profile.ambientTilesPerSec.normal / 6));
-    const batch = Math.min(profile.burstTiles, Math.ceil(profile.ambientTilesPerSec.normal / 30));
-    ambientDebt = Math.min(ambientDebt, cap);
-    if (ambientDebt + 1e-9 < batch) return;
-    const count = Math.min(Math.floor(ambientDebt + 1e-9), dt < 1 / 12 ? batch * 2 : cap);
-    const consumed = ctx.bakeStage(unit, count);
+    if (!decision.unit.stage) startStage(decision.unit, false);
+    ambientDebt = decision.debt;
+    if (decision.count <= 0) return;
+    const consumed = ctx.bakeStage(decision.unit, decision.count);
     ambientDebt -= consumed;
-    if (unit.stage.done >= unit.totalTiles) {
-      finishStage(unit, modeFade());
+    if (decision.unit.stage.done >= decision.unit.totalTiles) {
+      finishStage(decision.unit, modeFade());
       morphCycleCount++;
       rr = (rr + 1) % order.length;
       ambientDebt = Math.min(ambientDebt, profile.burstTiles);
     }
+  }
+  function hasAmbientWork(dt) {
+    if (hasBurstWork()) return false;
+    const decision = ambientDecision(dt);
+    return decision.kind === "run" && decision.count > 0 && decision.remaining > 0;
+  }
+  function setAmbientPaused(paused) {
+    ambientPaused = !!paused;
+    if (!ambientPaused) return;
+    ambientDebt = 0;
+    cancelAmbientStages();
   }
   function updateFades(dt) {
     for (const unit of ctx.units) {
@@ -3573,6 +3636,9 @@ function createSkyFade(ctx) {
     startStage,
     scheduleChanges,
     runBakes,
+    hasAmbientWork,
+    hasBurstWork,
+    setAmbientPaused,
     updateFades,
     setReducedMotion,
     isTransitioning,
@@ -3643,6 +3709,13 @@ function assembleSkyBase(gl, options, profile, initialResources) {
   }
   const effectiveWindSpeed = () => Math.max(0, params.windSpeed + (runtimeFrame?.windSpeedDelta ?? 0));
   const effectiveCloudBase = () => params.cloudBaseM + (runtimeFrame?.cloudBaseDeltaM ?? 0);
+  const AMBIENT_NOMINAL_WIND = 7.5;
+  function ambientMotionScale() {
+    const wind = effectiveWindSpeed();
+    const evolution = runtimeFrame?.evolutionRateScale ?? 1;
+    if (!Number.isFinite(wind) || !Number.isFinite(evolution) || wind <= 0 || evolution <= 0) return 0;
+    return clamp(Math.min(wind / AMBIENT_NOMINAL_WIND, 1) * Math.min(evolution, 1), 0, 1);
+  }
   function setRuntimeBlend(frame) {
     runtimeFrame = frame;
     if (frame && !todOverride) {
@@ -4030,7 +4103,7 @@ function assembleSkyBase(gl, options, profile, initialResources) {
   const bake = createSkyBakeSetup(gl, { get res() {
     return res;
   }, compFor });
-  const { setupUnit, bindNoise } = bake;
+  const { setupUnit } = bake;
   function bakeStage(unit, count) {
     const before = unit.stage.done;
     bakePxThisFrame += bake.bakeStage(unit, count);
@@ -4043,6 +4116,9 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     },
     get frameDt() {
       return frameClock.frameDt;
+    },
+    get ambientMotionScale() {
+      return ambientMotionScale();
     },
     get units() {
       return res?.units ?? [];
@@ -4110,10 +4186,7 @@ function assembleSkyBase(gl, options, profile, initialResources) {
       if (!unit) continue;
       checkBank(bank);
       const start = nowMs();
-      pixels2 += withSkyBake(gl, bank, () => {
-        setup.bindNoise();
-        return warmPreview(unit, source, setup.setupUnit);
-      });
+      pixels2 += withSkyBake(gl, bank, () => warmPreview(unit, source, setup.setupUnit), { readFb: warmUpUpscales(unit) });
       ms += nowMs() - start;
       lastLayer = unit.index;
       yield "sky preview unit " + unit.index;
@@ -4227,23 +4300,51 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     }
     const dt = frameClock.frameDelta(dtSec, nowSec);
     advanceClocks(dt);
-    withSkyBake(gl, res, () => {
-      if (!matchesAtmosphere(res.air.view, sunW[1], params.haze + 2 * params.fogBoost, params.overcast, params.nightFactor)) {
-        updateAtmosphere(gl, res, makeSnap(0, params.quality, 0), false);
-      }
-      bindNoise();
-      if (cold || presetChanged || compositionDirty) {
-        previewAll();
-      } else if (pendingPreviews.length) {
-        previewUnit(res.units[pendingPreviews.shift()]);
-      } else if (params.cloudsEnabled || fades.isTransitioning()) {
-        fades.updateFades(dt);
-        fades.scheduleChanges();
-        fades.runBakes(dt);
-      }
-    });
+    const previewing = cold || presetChanged || compositionDirty || pendingPreviews.length > 0;
+    if (!previewing) {
+      fades.updateFades(dt);
+      fades.scheduleChanges();
+    }
+    const atmosphereDirty = !matchesAtmosphere(res.air.view, sunW[1], params.haze + 2 * params.fogBoost, params.overcast, params.nightFactor);
+    const burstWork = !previewing && fades.hasBurstWork();
+    const ambientWork = !previewing && fades.hasAmbientWork(dt);
+    const hasWork = previewing || atmosphereDirty || burstWork || ambientWork;
+    if (hasWork) {
+      const readFb = previewing && previewNeedsReadFb();
+      withSkyBake(gl, res, () => {
+        if (atmosphereDirty) {
+          updateAtmosphere(gl, res, makeSnap(0, params.quality, 0), false);
+        }
+        if (cold || presetChanged || compositionDirty) {
+          previewAll();
+        } else if (pendingPreviews.length) {
+          previewUnit(res.units[pendingPreviews.shift()]);
+        } else if (!previewing) {
+          fades.runBakes(dt);
+        }
+      }, { readFb });
+    } else if (!previewing) {
+      fades.runBakes(dt);
+    }
     recordStats();
     bakeMs = nowMs() - started;
+  }
+  function previewNeedsReadFb() {
+    if (!res) return false;
+    let indices = [];
+    if (cold || presetChanged || compositionDirty) {
+      indices = res.units.flatMap((unit) => unit ? [unit.index] : []);
+      if (cold || !profile.amortizePreview) {
+      } else if (indices.length) {
+        indices = [indices[0]];
+      }
+    } else if (pendingPreviews.length) {
+      indices = [pendingPreviews[0]];
+    }
+    return indices.some((index) => {
+      const unit = res.units[index];
+      return !!unit && warmUpUpscales(unit);
+    });
   }
   const { displayTexture, bindSamplers, drawSkyBackdrop, drawPrecipitation, drawLayerMapsDebug } = createSkyDraw(gl, {
     get res() {
@@ -4428,6 +4529,9 @@ function assembleSkyBase(gl, options, profile, initialResources) {
     tierSteps,
     setTier,
     setReducedMotion: fades.setReducedMotion,
+    setAmbientPaused(paused) {
+      fades.setAmbientPaused(paused);
+    },
     setParams,
     applyWeatherState,
     setSeed,
@@ -4612,10 +4716,11 @@ function createStageSky(gl) {
   let qualityProfile = null;
   let payload = null;
   let runtime;
-  let previousTime;
+  let previousTime, ambientPaused = false;
   function restoreState() {
     sky2?.applyWeatherState(payload);
     sky2?.setRuntimeBlend(runtime);
+    sky2?.setAmbientPaused(ambientPaused);
   }
   function selectProfile(spec) {
     const next = spec?.layers ?? null, profile = spec?.profile ?? null;
@@ -4649,6 +4754,10 @@ function createStageSky(gl) {
     setRuntimeBlend(next) {
       runtime = next;
       sky2?.setRuntimeBlend(next);
+    },
+    setAmbientPaused(paused) {
+      ambientPaused = !!paused;
+      sky2?.setAmbientPaused(ambientPaused);
     },
     update(time) {
       if (!sky2) return null;
@@ -6782,6 +6891,7 @@ function createRenderer(gl) {
     setPreset: sky2.setPreset,
     applyWeatherState: sky2.applyWeatherState,
     setRuntimeBlend: sky2.setRuntimeBlend,
+    setAmbientPaused: sky2.setAmbientPaused,
     needsActiveCadence: sky2.needsActiveCadence,
     getProfileKey: sky2.getProfileKey,
     render(preset, frame) {
@@ -11745,6 +11855,7 @@ function createStageSkyHost(gl) {
     busy: () => !lost && !!core && core.isTransitioning(),
     applyWeatherState: stage.applyWeatherState,
     setRuntimeBlend: stage.setRuntimeBlend,
+    setAmbientPaused: stage.setAmbientPaused,
     // SkyBase listens for loss itself and lazily rebuilds at the next update.
     onContextLost() {
       lost = true;
@@ -11932,8 +12043,9 @@ function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMode, onV
     configurable: true,
     get: () => ({
       frames,
-      fpsMode: !lifetime.signal.aborted && visible && !lost && !unavailable && !pack?.quarantined() && !motion.matches ? activeFPS() : 0,
+      fpsMode: !lifetime.signal.aborted && visible && !overlayYielded && !lost && !unavailable && !pack?.quarantined() && !motion.matches ? activeFPS() : 0,
       idle: isIdle(),
+      ambientPaused,
       preset,
       profileKey: renderer?.getProfileKey() ?? null,
       weatherActive: (pack ? pack.usesWeather() : skyProfileKey(preset) !== null) && weatherPayload !== null,
@@ -11954,6 +12066,36 @@ function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMode, onV
   let timer = 0;
   let visible = false;
   let reportedVisible = false;
+  let overlayYielded = false, pendingRebind = false;
+  const AMBIENT_RESUME_MS = 180;
+  let ambientPaused = false, ambientTimer = 0;
+  function clearAmbientTimer() {
+    if (ambientTimer) clearTimeout(ambientTimer);
+    ambientTimer = 0;
+  }
+  function setAmbientPaused(paused) {
+    paused = !!paused;
+    if (paused === ambientPaused) return;
+    ambientPaused = paused;
+    renderer?.setAmbientPaused?.(paused);
+    pack?.sky()?.setAmbientPaused?.(paused);
+    accountFrames();
+  }
+  function resetAmbientPause() {
+    clearAmbientTimer();
+    setAmbientPaused(false);
+  }
+  function pulseAmbientPause() {
+    if (lifetime.signal.aborted || overlayYielded) return;
+    if (!ambientPaused) setAmbientPaused(true);
+    clearAmbientTimer();
+    ambientTimer = window.setTimeout(() => {
+      ambientTimer = 0;
+      if (!lifetime.signal.aborted && !overlayYielded) setAmbientPaused(false);
+      else accountFrames();
+    }, AMBIENT_RESUME_MS);
+    accountFrames();
+  }
   function reportVisibility(next) {
     if (next === reportedVisible) return;
     reportedVisible = next;
@@ -12006,7 +12148,7 @@ function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMode, onV
   function accountFrames() {
     stageLease?.setResources({
       raf: (frame ? 1 : 0) + (scrollFrame ? 1 : 0),
-      timers: timer ? 1 : 0
+      timers: (timer ? 1 : 0) + (ambientTimer ? 1 : 0)
     });
   }
   function cancelWakeJobs() {
@@ -12110,16 +12252,18 @@ function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMode, onV
     }
   }
   function render(now) {
-    if (!visible || lost || unavailable || pack?.quarantined()) return;
+    if (!visible || overlayYielded || lost || unavailable || pack?.quarantined()) return;
     try {
       if (pack) {
         gl ??= canvas.getContext("webgl2", { alpha: false, antialias: true, depth: true });
         if (!gl) throw new Error("WebGL2 unavailable");
         pack.ensure(gl);
+        pack.sky()?.setAmbientPaused?.(ambientPaused);
       } else if (!renderer) {
         gl ??= canvas.getContext("webgl2", { alpha: false, antialias: true, depth: true });
         if (!gl) throw new Error("WebGL2 unavailable");
         renderer = createRenderer(gl);
+        renderer.setAmbientPaused?.(ambientPaused);
         lastTimeBucket = -1;
         weatherDirty = true;
         fallback(false);
@@ -12155,7 +12299,7 @@ function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMode, onV
     schedule();
   }
   function schedule() {
-    if (lifetime.signal.aborted || !visible || lost || unavailable || pack?.quarantined() || frame || timer) return;
+    if (lifetime.signal.aborted || !visible || overlayYielded || lost || unavailable || pack?.quarantined() || frame || timer) return;
     if (motion.matches && !pack?.stats()?.pending) {
       timer = window.setTimeout(() => {
         timer = 0;
@@ -12177,6 +12321,11 @@ function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMode, onV
   }
   function refresh(force = false) {
     if (lifetime.signal.aborted) return;
+    if (overlayYielded) {
+      stop();
+      syncLeases();
+      return;
+    }
     const changed = measure();
     if (!visible) {
       stop();
@@ -12198,7 +12347,7 @@ function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMode, onV
     schedule();
   }
   function scheduleWakeMeasure() {
-    if (lifetime.signal.aborted) return;
+    if (lifetime.signal.aborted || overlayYielded) return;
     if (!layoutScheduler) {
       refresh(true);
       return;
@@ -12206,12 +12355,12 @@ function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMode, onV
     wakeReadTicket?.cancel();
     wakeReadTicket = layoutScheduler.readPhase(() => {
       wakeReadTicket = null;
-      if (lifetime.signal.aborted || doc.hidden || !list || lost || unavailable || pack?.quarantined()) return;
+      if (lifetime.signal.aborted || overlayYielded || doc.hidden || !list || lost || unavailable || pack?.quarantined()) return;
       const changed = measureGeometry();
       wakeWriteTicket?.cancel();
       wakeWriteTicket = layoutScheduler.writePhase(() => {
         wakeWriteTicket = null;
-        if (lifetime.signal.aborted) return;
+        if (lifetime.signal.aborted || overlayYielded) return;
         reportVisibility(visible);
         syncLeases();
         if (!visible) {
@@ -12250,11 +12399,12 @@ function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMode, onV
     refresh(wake);
   }
   function onScroll() {
-    if (lifetime.signal.aborted || doc.hidden || lost || unavailable || pack?.quarantined()) return;
+    if (lifetime.signal.aborted || overlayYielded || doc.hidden || lost || unavailable || pack?.quarantined()) return;
     if (list && list.scrollTop !== lastScrollTop) {
       lastScrollTop = list.scrollTop;
       if (isIdle()) scrollWake = true;
       activity();
+      pulseAmbientPause();
     }
     if (!scrollFrame) {
       scrollFrame = requestAnimationFrame(scrollTick);
@@ -12276,10 +12426,11 @@ function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMode, onV
       releaseCondition: "hidden, unbound, lost, unavailable, quarantined, or disposed",
       deferSync: true,
       cancelScheduler: true,
-      isActive: () => !lifetime.signal.aborted && !!list && !lost && !unavailable && !pack?.quarantined(),
+      isActive: () => !lifetime.signal.aborted && !!list && !overlayYielded && !lost && !unavailable && !pack?.quarantined(),
       onSuspend() {
         cancelWakeJobs();
         stop();
+        resetAmbientPause();
       },
       onActive() {
         if (syncingInternal) return;
@@ -12293,12 +12444,13 @@ function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMode, onV
       releaseCondition: "hidden, inactive, lost, unavailable, quarantined, or disposed",
       deferSync: true,
       cancelScheduler: true,
-      isActive: () => !lifetime.signal.aborted && visible && !lost && !unavailable && !pack?.quarantined(),
+      isActive: () => !lifetime.signal.aborted && visible && !overlayYielded && !lost && !unavailable && !pack?.quarantined(),
       onSuspend() {
         cancelWakeJobs();
         visible = false;
         reportVisibility(false);
         stop();
+        resetAmbientPause();
       }
     });
     wakeLease.observe(size, bay);
@@ -12320,6 +12472,7 @@ function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMode, onV
   }
   canvas.addEventListener("webglcontextlost", (event) => {
     event.preventDefault();
+    resetAmbientPause();
     lost = true;
     visible = false;
     reportVisibility(false);
@@ -12383,6 +12536,10 @@ function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMode, onV
     const crossed = isFixedWindowMode(next) !== fixed;
     mode = next;
     fixed = isFixedWindowMode(next);
+    if (overlayYielded) {
+      if (crossed && list) pendingRebind = true;
+      return;
+    }
     if (crossed && list) {
       const current = list;
       bind(null);
@@ -12412,7 +12569,7 @@ function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMode, onV
       refresh(true);
     },
     wake() {
-      if (!visible || motion.matches || lost || unavailable) return;
+      if (!visible || overlayYielded || motion.matches || lost || unavailable) return;
       stop();
       refresh(true);
     },
@@ -12426,15 +12583,38 @@ function mount({ bay, canvas, fallback, isIdle, activity, mode: initialMode, onV
     setPreset(next) {
       if (lifetime.signal.aborted || pack || next === preset) return;
       preset = next;
-      renderer?.setPreset(next);
       weatherDirty = true;
       lastTimeBucket = -1;
       stop();
+      if (overlayYielded) return;
+      renderer?.setPreset(next);
       refresh(true);
+    },
+    setOverlayYield(next) {
+      next = !!next;
+      if (lifetime.signal.aborted || next === overlayYielded) return;
+      overlayYielded = next;
+      if (overlayYielded) {
+        resetAmbientPause();
+        stop();
+        cancelWakeJobs();
+        visible = false;
+        reportVisibility(false);
+        syncLeases();
+      } else {
+        syncLeases();
+        if (pendingRebind && list) {
+          pendingRebind = false;
+          const current = list;
+          bind(null);
+          bind(current);
+        } else refresh(true);
+      }
     },
     dispose() {
       visible = false;
       reportVisibility(false);
+      resetAmbientPause();
       stop();
       cancelWakeJobs();
       lifetime.abort();
