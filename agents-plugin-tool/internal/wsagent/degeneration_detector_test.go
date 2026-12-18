@@ -23,7 +23,8 @@ func degenerationDistinct(n int) string {
 }
 
 func degenerationExactShortRepeat(token string) string {
-	matched := degenerationShortRepeatMinMatch
+	const expectedShortRepeatMinMatch = 256
+	matched := expectedShortRepeatMinMatch
 	period := len(token)
 	total := matched + period
 	repeats := (total + period - 1) / period
@@ -91,7 +92,7 @@ func TestDegenerationEveryShortPeriodThresholdAndChunkInvariant(t *testing.T) {
 			}
 			wantBytes := 32 * period
 			if period <= 4 {
-				wantBytes = degenerationShortRepeatMinMatch + period
+				wantBytes = 256 + period
 			}
 			payload := strings.Repeat(string(pattern), (wantBytes+period-1)/period)[:wantBytes]
 			for _, chunk := range []int{1, 2, 7, 31, 64, 257, len(payload)} {
@@ -133,7 +134,7 @@ func TestDegenerationSignalsAndChunkInvariant(t *testing.T) {
 		at                    int
 	}{
 		{"broken closing tags", strings.Repeat("</parameter>", 400), "repetition", 32 * len("</parameter>")},
-		{"Arabic conjunction", degenerationExactShortRepeat("و"), "repetition", degenerationShortRepeatMinMatch + len("و")},
+		{"Arabic conjunction", degenerationExactShortRepeat("و"), "repetition", 256 + len("و")},
 		{"scattered broken tags", tags, "broken_tool_tag", len(tags)},
 		{"low entropy", string(lowEntropy), "entropy_collapse", 4 * 1024},
 		{"sustained compression", strings.Repeat(degenerationDistinct(257), 24), "entropy_collapse", 4 * 1024},
@@ -200,8 +201,8 @@ func TestDegenerationPerStreamCapsAndChunkInvariant(t *testing.T) {
 		max          int
 		policy       int
 	}{
-		{name: "text", signal: degenerationSignalNoProgress, max: degenerationNoProgressMax, policy: 0},
-		{name: "thinking", signal: degenerationSignalNoProgress, max: degenerationThinkingNoProgressMax, policy: degenerationThinkingNoProgressMax},
+		{name: "text", signal: degenerationSignalNoProgress, max: 96 * 1024, policy: 0},
+		{name: "thinking", signal: degenerationSignalNoProgress, max: 1024 * 1024, policy: degenerationThinkingNoProgressMax},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			payload := degenerationDistinct(tc.max)
