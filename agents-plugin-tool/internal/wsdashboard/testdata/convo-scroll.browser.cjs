@@ -165,18 +165,23 @@ const cases = {
       }, 50);
     });
     for (const key of ['ArrowUp', 'PageUp']) {
-      await frame.locator('#convo').getByText('Conversation paragraph').last().click();
+      const target = key === 'PageUp'
+        ? frame.locator('#convo .x-stream:visible').last()
+        : frame.locator('#convo').getByText('Conversation paragraph').last();
+      await target.click();
       assert.equal(await frame.evaluate(() => document.activeElement.tagName), 'BODY', 'clicking text leaves focus on the page body');
       await frame.waitForFunction(() => document.getElementById('convo').getAttribute('data-scroll') === 'follow');
       await frames(frame, 6);
       assert((await geometry(frame)).gap <= 1, key + ': following the stream');
       await page.keyboard.press(key);
       await frame.waitForFunction(() => document.getElementById('convo').getAttribute('data-scroll') === 'reading', null, { timeout: 1000 });
-      await page.waitForTimeout(500); // ten more layout changes from the stream
+      const streamed = await frame.locator('#convo .x-stream').count();
+      await frame.waitForFunction(n => document.querySelectorAll('#convo .x-stream').length >= n, streamed + 10); // ten more layout changes from the stream
       const held = await geometry(frame);
       assert(held.gap > 5, `${key}: really scrolled up and the stream did not pull it back: ${JSON.stringify(held)}`);
       assert.equal(await modeOf(frame), 'reading', key);
-      const again = await (async () => { await page.waitForTimeout(300); return geometry(frame); })();
+      await frame.waitForFunction(n => document.querySelectorAll('#convo .x-stream').length >= n, streamed + 16); // six more
+      const again = await geometry(frame);
       assert(again.top <= held.top + 1, `${key}: stayed up: ${JSON.stringify({ held, again })}`);
       await frame.locator('#convo-bottom-btn').click();
       await frame.waitForFunction(() => document.getElementById('convo').getAttribute('data-scroll') === 'follow');
