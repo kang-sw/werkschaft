@@ -452,19 +452,6 @@
     "261218-bug-compaction-strict-fold-json-extraction": {
       "registered_at": "2026-12-18T07:14:44Z"
     },
-    "261218-bug-companion-sky-bake-stall-and-overlay-yield": {
-      "registered_at": "2026-12-18T04:37:00Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-18T05:05:58Z",
-        "impl": {
-          "branch": "impl/develop/crowd-manor-canon"
-        }
-      }
-    },
     "261218-bug-overview-fast-updates-and-dom-hotspots": {
       "registered_at": "2026-12-18T04:37:49Z",
       "lease": {
@@ -499,37 +486,11 @@
     "261218-feat-vanilla-mode-tool-hiding-slim-manual-and-context": {
       "registered_at": "2026-12-18T06:30:39Z"
     },
-    "261218-feat-whiteboard-bottom-unread-pill-inline-merge": {
-      "registered_at": "2026-12-18T01:02:02Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-18T06:46:30Z",
-        "impl": {
-          "branch": "impl/develop/await-mummy-tall"
-        }
-      }
-    },
     "261218-feat-workflow-mode-page0-tutorial-hub-settings-and-tier-ui": {
       "registered_at": "2026-12-18T06:30:57Z"
     },
     "261218-feat-workflow-mode-registry-and-scoped-config": {
       "registered_at": "2026-12-18T06:30:33Z"
-    },
-    "261218-feat-ws-mcp-tickets-close-review-evidence-gate": {
-      "registered_at": "2026-12-18T02:05:39Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-18T04:15:07Z",
-        "impl": {
-          "branch": "impl/develop/that-many-evoke"
-        }
-      }
     },
     "261218-refactor-split-dashboard-locks-view-asset": {
       "registered_at": "2026-12-17T22:13:30Z"
