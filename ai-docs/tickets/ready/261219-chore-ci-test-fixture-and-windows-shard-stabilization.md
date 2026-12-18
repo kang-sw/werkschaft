@@ -6,7 +6,7 @@ related:
   - 261216-bug-ci-soak-run1-windows-shard-fixtures-and-diagnostics
 sage-review-design: completed
 sage-review-completeness: completed
-sage-review-design-reviewed: 99b7837f6d8074fb
+sage-review-design-reviewed: 5865996243efb765
 sage-review-completeness-reviewed: 99b7837f6d8074fb
 ---
 
@@ -42,6 +42,9 @@ Per the Owner's standing directive for autonomous low-risk CI soak and test-harn
 
 - **(04) [technical] Measure three-way rest distribution (auto-confirmed, design review):** Compare old/new package membership and observed package runtimes before claiming watchdog relief; rebalance test scheduling pins for the three-way split if measured load requires it. Rejected: assuming an extra shard fixes timeout pressure while all heavy packages remain pinned to buckets 0 and 1.
 
+- **(6107) [announced] A8 mockup lifecycle and search (T0, test-only).** Check `data-fallback-text` as frame metadata in `wsdashboard` and verify search against the mockup entry's fallback in `wswhiteboard`. Test review of `197e1e5d8896..68d10ea128c4` found that the fixture makes an attribute appear as DOM text. The renderer emits an empty placeholder (`wswhiteboard/render.go:351–356`), and `paletteText` reads only the clone's text content (`wsdashboard/assets/dashboard-tracker-palette.js:2–11`). Commit `e5fd4b2c80` removed `paletteBodyText` when board search moved to the daemon.
+  - *Rejected:* Substituting `paletteText` for the removed helper or teaching the fake DOM to synthesize text from attributes. Either would leave the actual search path untested. Production assets, rendering and search behavior stay unchanged.
+
 ## Constraints
 
 - Convention: ai-docs/manuals/shipped-surface-boundary.md (declared for agents-plugin-wsflow/, agents-plugin-tool/)
@@ -73,17 +76,18 @@ Per the Owner's standing directive for autonomous low-risk CI soak and test-harn
 - 11208a5de528 (2026-12-14, commit): "Windows mcp 840s shard_budget rationale: mcp-3 hit rc=124 on 2-vCPU Windows runners" — bearing: supports
 - b82b9cf5f2f9 (2026-12-17, commit): "The native fallback is selected by the fixture overlay hash." — bearing: constrains
 - 0e3630ff461c (2026-12-16, commit): "WaitContext owns the unified deadline and joined breadcrumb loop. Existing WaitSignal consumers and the AST ratchet are unchanged." — bearing: constrains
+- e5fd4b2c80 (2026-12-16, commit) limits local palette rows to rail sessions and unsent drafts. The daemon scans board entries, including panel fallback text (`wswhiteboard/board_search_reader.go:182–207`). — bearing: constrains A8
 
 ## Route Facts
 
 | fact | value | evidence |
 |---|---|---|
-| scope.span | multi-file | Phase 1 names wsdashboard, wscred, wsagent and wsrsrc test files, .github/workflows/ws-mcp-ci.yml, scripts/ci-test-shard.sh, and ai-docs/manuals/ws-mcp.md. |
+| scope.span | multi-file | Phase 1 names wsdashboard, wswhiteboard (board_search_test.go), wscred, wsagent and wsrsrc test files, .github/workflows/ws-mcp-ci.yml, scripts/ci-test-shard.sh, and ai-docs/manuals/ws-mcp.md. |
 | scope.surface | internal | Test fixtures and CI scheduling only; Decisions exclude runtime changes. |
 | scope.new_public_symbol | no | No production symbols authorized. |
 | scope.new_type_contract | no | No production type or wire changes authorized; T0. |
-| scope.test_surface | existing | Regression coverage extends named *_test.go files. |
-| complexity.reuse_points | confirmed | streamClientFuncs at stream_page_browser_test.go:66; dashboardFuncs at board_frame_lazy_test.go:11; selectionActualSource at selection_composer_test.go:40. |
+| scope.test_surface | existing | Regression coverage extends named *_test.go files. A8 adds a mockup case to the existing wswhiteboard/board_search_test.go suite. |
+| complexity.reuse_points | confirmed | streamClientFuncs at stream_page_browser_test.go:66, dashboardFuncs at board_frame_lazy_test.go:11, selectionActualSource at selection_composer_test.go:40, and boardSearchRun at wswhiteboard/board_search_test.go:151–162. |
 | complexity.side_effect_risk | moderate | Shared extractors affect multiple suites; workflow, script verifier, contract test and manual must agree on Windows scheduling. |
 | risk.correctness | moderate | Extraction and JSON escaping must preserve assertions and actual source behavior. |
 | risk.fit | moderate | Usage-cost and PiRPC causes require diagnosis; production bugs require revision. |
@@ -113,11 +117,12 @@ Locate each helper and test by symbol name under `agents-plugin-tool/internal/ws
 - **A6 (2) — outbox inline Node fixture stubs:** Add minimal `window` and `WsCapsules.skipAttachment` stubs to the inline `dashboard.js` outbox test fixture.
   - Tests: `TestOutboxBubbleHydratesUserCommandCard`, `TestOutboxParsesUserCommandAddBlock` (`user_command_view_browser_test.go`).
 
-#### 2. `wsdashboard` asset/usage contracts and A7 verification (A7, A8, A10 — 6 tests)
+#### 2. `wsdashboard` asset/usage contracts, A7 verification and `wswhiteboard` search (A7, A8, A10 — 6 original tests plus 1 regression)
 
-- **A8 (2) — asset-contract matchers:**
+- **A8 (2 original tests plus 1 regression) — confirmation, mockup frame lifecycle and daemon search**
   - `TestDashboardConfirmation` (`confirmation_test.go`): diagnose the actual matched source before changing the no-native-confirm check. The current matcher requires an opening parenthesis (`confirmation_test.go#L19`); the comment `zero window.confirm` (`assets/dashboard-settings-companion-packs.js#L406`) contains none and does not match. Preserve rejection of actual native confirmation calls.
-  - `TestMockupFrameMountUnmountReuseAndSearch` (`mockup_frames_test.go`): update the stale `paletteBodyText` asset marker expectation to the current `paletteText` contract.
+  - Keep `TestMockupFrameMountUnmountReuseAndSearch` (`mockup_frames_test.go`) in the original CI selector. Remove the fake `El.prototype.textContent` getter, the `paletteText` extraction and calls, and any now-unused palette-only fixture code. Update the test comment. Assert the exact `getAttribute("data-fallback-text")` value on the initial placeholder, mounted iframe, reused iframe and restored placeholder. Preserve the existing checks for source and sandbox attributes, `wbFirst`, same-key/SHA reuse without reload, changed-SHA replacement, and bulk unmount including class-only frames.
+  - Add `TestBoardSearchMockupFallbackText` in `agents-plugin-tool/internal/wswhiteboard/board_search_test.go`. Existing tests cover mockup rendering (`TestMockupPanelRenderingAndFallback`) and ordinary panel search separately. Use one temporary board with a single `EntryPanel` carrying `Mockup` metadata and a distinctive token only in its Markdown fallback (`Entry.Text`, as generated in `entries.go:379–401`). Query that token through `boardSearchRun` in `board` mode (`ScanBoardSearch` and `Results`). Require a `board-entry` hit for the expected topic, entry and panel with the token in its title. An unrelated query must miss. Keep the fixture local and bounded, close the board on cleanup, and avoid live services or loading iframe content.
 - **A10 (2) — usage-cost test diagnosis & fixture repair:**
   - Inspect `TestUsageCostIngestDeferredLookupFaultRetryAndReplay` (`usage_cost_ingest_test.go`) and `TestUsageCostProjectionMixedSourcesPartialCatalogAndJSON` (`usage_cost_test.go`) against the current deferred-lookup/replay and mixed-source usage-cost implementation (checking for timezone/date-boundary or fixture-shape drift).
   - Fix the test fixtures/expectations only if verified test-only; if a genuine production defect in usage-cost ingest or projection is found, stop and report `blocked` with `next: revise`.
@@ -143,10 +148,11 @@ Locate each helper and test by symbol name under `agents-plugin-tool/internal/ws
 #### Verification
 
 - Run focused and repeated `-race` verification (`go test -tags=heavy,browser -race -count=1`) covering all 35 named tests across `./internal/wsdashboard`, `./internal/wscred`, and `./internal/wsagent` (using `ws/exec.locked` for multi-package/heavy `-race` runs and `ws/exec.shell` for narrow `-run` loops).
+- **A8 after revision (6107).** From `agents-plugin-tool/`, rerun the corrected dashboard case and the additional daemon regression with `go test -tags=heavy,browser -race -count=1 -v ./internal/wsdashboard ./internal/wswhiteboard -run '^(TestMockupFrameMountUnmountReuseAndSearch|TestBoardSearchMockupFallbackText)$'` under `ws/exec.locked`. Require both named tests to execute and pass without skips. The checkpoint below predates this correction. Its 38-test selector still covers the original dashboard case and omits the new daemon regression.
 - Run `go test -count=1 ./internal/wstestutil -run 'TestTestwaitRatchet|TestWindowsTestStaticGuards'` and confirm zero new violations and zero new ratchet baseline rows.
-- Verify Windows cross-compilation of affected test binaries: `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -tags=heavy,browser -c ./internal/wsdashboard ./internal/wscred ./internal/wsagent` (removing temporary `.test.exe` outputs).
+- Verify Windows cross-compilation of affected test binaries: `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -tags=heavy,browser -c ./internal/wsdashboard ./internal/wscred ./internal/wsagent ./internal/wswhiteboard` (removing temporary `.test.exe` outputs).
 - Validate `.github/workflows/ws-mcp-ci.yml` YAML syntax and confirm every Windows `wsagent` (`0..4` of `5`) and `rest` (`0..2` of `3`) matrix entry aligns with its shard total and `WS_SHARD_DEADLINE_SEC=840`.
-- **Required lead-managed Windows acceptance before closure:** The worker hands off the implementation SHA, exact target test selectors/build tags, local results, and unresolved Windows checks to the lead. The lead records native Windows results for all 35 named tests, including A7 cleanup and PiRPC isolation, and a full Windows `wsagent` (5 shards) / `rest` (3 shards) execution with zero failures and every shard finishing within the unchanged 840s watchdog. Record the run/artifact references and durations in the Result; until this evidence exists, implementation may be reviewable but the ticket must remain open. The worker does not trigger live Actions runs.
+- **Required lead-managed Windows acceptance before closure:** The worker hands off the implementation SHA, exact target test selectors/build tags, local results, and unresolved Windows checks to the lead. The lead records native Windows results on the revised implementation for the checkpoint selector (all 35 original tests including A7 cleanup and PiRPC isolation, plus three regressions) and the additional `./internal/wswhiteboard -run '^TestBoardSearchMockupFallbackText$'` case with the same tags and race settings. Also require a full Windows `wsagent` (5 shards) / `rest` (3 shards) execution with zero failures and every shard finishing within the unchanged 840s watchdog. Record the run/artifact references and durations in the Result; until this evidence exists, implementation may be reviewable but the ticket must remain open. The worker does not trigger live Actions runs.
 - From `agents-plugin-tool/`, run `go test -count=1 ./internal/wsrsrc -run '^(TestCITestShardSelection|TestCIWaitBudgetTimeoutAlignment)$'`, `bash scripts/ci-test-shard.sh verify`, and the shard-script Python tests (`python3 scripts/test_ci_test_shard.py`). Verify both full and lite inventories with zero gaps or duplicates for `wsagent/5` and `rest/3`; retain coverage for supported selectors. Check `bash -n scripts/ci-test-shard.sh` and ensure workflow, dispatch options, contract expectations, verifier output, and manual all describe the same counts and strict watchdog.
 
 
