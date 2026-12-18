@@ -1250,7 +1250,14 @@ def run_daemon_starter(argv, env, budget, os_name, release_publisher=lambda: Non
             if isinstance(outcome, dict) and all(k in outcome for k in ("outcome", "port", "pid", "version")):
                 release_publisher()
                 code = proc.poll()
-                return subprocess.CompletedProcess(argv, 0 if code is None else code,
+                if outcome.get("outcome") == "unavailable":
+                    # The in-process starter reports failures as a terminal
+                    # outcome and exits 1. Do not mistake a not-yet-exited
+                    # process for a serving daemon or wait for an endpoint.
+                    code = code if code not in (None, 0) else 1
+                else:
+                    code = 0 if code is None else code
+                return subprocess.CompletedProcess(argv, code,
                                                    "".join(output), stderr.decode("utf-8", errors="replace")), proc
             if not line:
                 code = proc.wait(timeout=max(0.001, deadline - time.monotonic()))
@@ -1997,11 +2004,26 @@ class DaemonLink:
             if publisher is not None:
                 publisher.close()
         self.start_output = proc.stdout
-        self.start_returncode = proc.returncode
+        code = proc.returncode
+        outcome = None
+        for line in reversed(proc.stdout.splitlines()):
+            try:
+                payload = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(payload, dict) and all(k in payload for k in ("outcome", "port", "pid", "version")):
+                outcome = payload
+                break
+        if outcome is not None and outcome.get("outcome") == "unavailable" and code == 0:
+            code = 1
+        self.start_returncode = code
         for line in proc.stderr.splitlines():
             note(f"daemon-start: {line}")
-        if proc.returncode != 0:
-            self.start_error = f"daemon-start exited {proc.returncode}: {proc.stderr.strip() or proc.stdout.strip()}"
+        if code != 0:
+            detail = proc.stderr.strip()
+            if outcome is not None and isinstance(outcome.get("error"), str) and outcome["error"].strip():
+                detail = outcome["error"].strip()
+            self.start_error = f"daemon-start exited {code}: {detail or proc.stdout.strip()}"
             if "a newer minor than this plugin" in self.start_error:
                 self.start_error_newer_minor = True
             note(self.start_error)
