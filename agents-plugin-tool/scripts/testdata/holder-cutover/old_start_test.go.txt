@@ -1,0 +1,231 @@
+package wsdashboard
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// frozenHolderCutoverFixtureRoot is the protected state directory assembled by
+// scripts/test-holder-cutover.py. It holds a durable 0.56 floor, endpoint
+// absence after a simulated crash, retained history, and a live 0.56 Core
+// service record representing surviving new Core work.
+func frozenHolderCutoverFixtureRoot(t *testing.T) string {
+	t.Helper()
+	root := os.Getenv("HOLDER_CUTOVER_ROOT")
+	if root == "" {
+		t.Fatal("HOLDER_CUTOVER_ROOT is required")
+	}
+	if _, err := os.Stat(filepath.Join(root, MinorFloorFile)); err != nil {
+		t.Fatalf("fixture floor: %v", err)
+	}
+	return root
+}
+
+func frozenHolderCutoverCopy(t *testing.T, source string) string {
+	t.Helper()
+	dest := t.TempDir()
+	err := filepath.WalkDir(source, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(source, path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dest, rel)
+		if entry.IsDir() {
+			return os.MkdirAll(target, 0o700)
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, raw, 0o600)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dest
+}
+
+func frozenHolderCutoverSnapshot(t *testing.T, root string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if rel == "dashboard.lock" {
+			return nil
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		sum := sha256.Sum256(raw)
+		out[rel] = hex.EncodeToString(sum[:])
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func frozenHolderCutoverSameSnapshot(before, after map[string]string) bool {
+	if len(before) != len(after) {
+		return false
+	}
+	for name, digest := range before {
+		if after[name] != digest {
+			return false
+		}
+	}
+	return true
+}
+
+func frozenHolderCutoverCheckRefusal(t *testing.T, dir string, malformed bool) {
+	t.Helper()
+	before := frozenHolderCutoverSnapshot(t, dir)
+	var stages []string
+	d, err := StartDaemon(DaemonOptions{
+		Dir: dir, Home: t.TempDir(), Port: 0, Version: "0.55.11", LockWait: 200 * time.Millisecond,
+		OnStartupProgress: func(stage string) { stages = append(stages, stage) },
+	})
+	if d != nil {
+		d.Close()
+		t.Fatal("frozen v0.55.11 StartDaemon admitted a below-floor state directory")
+	}
+	if err == nil {
+		t.Fatal("frozen v0.55.11 StartDaemon succeeded against a 0.56 minor floor")
+	}
+	if malformed {
+		if errors.Is(err, ErrBelowMinorFloor) {
+			t.Fatalf("malformed floor reported as below-floor refusal: %v", err)
+		}
+		if !strings.Contains(err.Error(), MinorFloorFile) {
+			t.Fatalf("malformed/unreadable floor refusal = %v, want %s", err, MinorFloorFile)
+		}
+	} else {
+		if !errors.Is(err, ErrBelowMinorFloor) {
+			t.Fatalf("refusal = %v, want ErrBelowMinorFloor", err)
+		}
+		for _, want := range []string{
+			"requires minor 0.56 or newer",
+			"a newer minor than this plugin (0.55.11)",
+			"update this plugin and restart this session",
+		} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("refusal %q missing %q", err.Error(), want)
+			}
+		}
+	}
+	for _, stage := range stages {
+		switch stage {
+		case "metadata", "subsystems", "agents", "server":
+			t.Fatalf("old StartDaemon reached %q before refusing: %v", stage, stages)
+		}
+	}
+	if after := frozenHolderCutoverSnapshot(t, dir); !frozenHolderCutoverSameSnapshot(before, after) {
+		t.Fatalf("refused old StartDaemon changed state:\nbefore %v\nafter  %v", before, after)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, "endpoint.json")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("refused old StartDaemon published endpoint: %v", statErr)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, "holders-go", "shards")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("refused old StartDaemon touched new Core tenant state: %v", statErr)
+	}
+}
+
+func TestFrozenHolderCutoverOldStartRefusal(t *testing.T) {
+	base := frozenHolderCutoverFixtureRoot(t)
+	t.Run("durable 0.56 floor after crash with surviving new Core work", func(t *testing.T) {
+		dir := frozenHolderCutoverCopy(t, base)
+		frozenHolderCutoverCheckRefusal(t, dir, false)
+		raw, err := os.ReadFile(filepath.Join(dir, MinorFloorFile))
+		if err != nil || string(raw) != "0.56\n" {
+			t.Fatalf("floor after refusal = %q (%v), want 0.56\\n", raw, err)
+		}
+	})
+	for _, tc := range []struct {
+		name  string
+		setup func(*testing.T, string)
+	}{
+		{"malformed floor", func(t *testing.T, dir string) {
+			if err := os.WriteFile(filepath.Join(dir, MinorFloorFile), []byte("0.56.0\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"unreadable floor", func(t *testing.T, dir string) {
+			floorPath := filepath.Join(dir, MinorFloorFile)
+			if err := os.Remove(floorPath); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(floorPath, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := frozenHolderCutoverCopy(t, base)
+			tc.setup(t, dir)
+			frozenHolderCutoverCheckRefusal(t, dir, true)
+		})
+	}
+}
+
+func TestFrozenHolderCutoverOldStartPositiveControl(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, MinorFloorFile), []byte("0.55\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sentinel := filepath.Join(dir, "sessions", "oldreply0001", "transcript.jsonl")
+	if err := os.MkdirAll(filepath.Dir(sentinel), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sentinel, []byte("retained transcript\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stages []string
+	d, err := StartDaemon(DaemonOptions{
+		Dir: dir, Home: t.TempDir(), Port: 0, Version: "0.55.11", LockWait: 200 * time.Millisecond,
+		OnStartupProgress: func(stage string) { stages = append(stages, stage) },
+	})
+	if err != nil {
+		t.Fatalf("positive control old StartDaemon under 0.55 floor: %v", err)
+	}
+	if got := fmt.Sprint(stages); !strings.Contains(got, "metadata") {
+		t.Fatalf("positive control did not reach metadata stage: %v", stages)
+	}
+	if raw, err := os.ReadFile(filepath.Join(dir, MinorFloorFile)); err != nil || string(raw) != "0.55\n" {
+		t.Fatalf("positive control floor = %q (%v)", raw, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "metadata.sqlite")); err != nil {
+		t.Fatalf("positive control did not open metadata: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "endpoint.json")); err != nil {
+		t.Fatalf("positive control did not publish endpoint: %v", err)
+	}
+	if raw, err := os.ReadFile(sentinel); err != nil || string(raw) != "retained transcript\n" {
+		t.Fatalf("positive control changed retained data: %q (%v)", raw, err)
+	}
+	if d != nil {
+		d.Close()
+	}
+}

@@ -1,0 +1,260 @@
+// Temporary current-source Core service helper. Python copies this file into a
+// disposable current-source archive under cmd/holder-cutover-core/main.go.
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsholdergo"
+)
+
+type helperInput struct {
+	mu     sync.Mutex
+	data   []byte
+	closed bool
+}
+
+func (h *helperInput) Write(b []byte) (int, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return 0, io.ErrClosedPipe
+	}
+	h.data = append(h.data, b...)
+	return len(b), nil
+}
+
+func (h *helperInput) Close() error {
+	h.mu.Lock()
+	h.closed = true
+	h.mu.Unlock()
+	return nil
+}
+
+type helperProcess struct {
+	in     helperInput
+	out    *io.PipeReader
+	outW   *io.PipeWriter
+	errOut *io.PipeReader
+	errW   *io.PipeWriter
+	done   chan struct{}
+	once   sync.Once
+}
+
+func newHelperProcess() *helperProcess {
+	outR, outW := io.Pipe()
+	errR, errW := io.Pipe()
+	return &helperProcess{out: outR, outW: outW, errOut: errR, errW: errW, done: make(chan struct{})}
+}
+
+func (p *helperProcess) PID() int                { return 4242 }
+func (p *helperProcess) Stdin() io.WriteCloser   { return &p.in }
+func (p *helperProcess) Stdout() io.ReadCloser   { return p.out }
+func (p *helperProcess) Stderr() io.ReadCloser   { return p.errOut }
+func (p *helperProcess) SignalTree(string) error { p.finish(); return nil }
+func (p *helperProcess) Close() error            { p.finish(); return nil }
+func (p *helperProcess) Wait() wsholdergo.ExitStatus {
+	<-p.done
+	return wsholdergo.ExitStatus{Code: 0}
+}
+func (p *helperProcess) finish() {
+	p.once.Do(func() {
+		_ = p.outW.Close()
+		_ = p.errW.Close()
+		close(p.done)
+	})
+}
+
+type helperStarter struct {
+	mu      sync.Mutex
+	drain   func()
+	hostPID int
+	procs   []*helperProcess
+}
+
+func (s *helperStarter) SetDrain(fn func()) {
+	s.mu.Lock()
+	s.drain = fn
+	s.mu.Unlock()
+}
+
+func (s *helperStarter) Start(_ context.Context, _ wsholdergo.SpawnSpec) (wsholdergo.Process, error) {
+	p := newHelperProcess()
+	s.mu.Lock()
+	s.procs = append(s.procs, p)
+	s.mu.Unlock()
+	return p, nil
+}
+
+func (s *helperStarter) CloseHost() error { return nil }
+
+type readyInfo struct {
+	Ready   bool   `json:"ready"`
+	Record  string `json:"record"`
+	Tenant  string `json:"tenant"`
+	Child   string `json:"child"`
+	Version string `json:"version"`
+}
+
+func fail(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, "holder-cutover-core: "+format+"\n", args...)
+	os.Exit(1)
+}
+
+func main() {
+	root := flag.String("root", "", "isolated cache dashboard directory")
+	neutral := flag.String("neutral", "", "adapter neutral directory")
+	flag.Parse()
+	if *root == "" || *neutral == "" {
+		fail("--root and --neutral are required")
+	}
+	if err := os.MkdirAll(filepath.Join(*root, "holders-go"), 0o700); err != nil {
+		fail("holders-go: %v", err)
+	}
+	if err := os.MkdirAll(*neutral, 0o700); err != nil {
+		fail("neutral dir: %v", err)
+	}
+	endpoint := wsholdergo.Endpoint{
+		ID: strings.Repeat("1", 32), Kind: "core", ProtocolVersion: 1,
+		BinaryHash: strings.Repeat("2", 64), Token: strings.Repeat("a", 64),
+	}
+	var recordPath string
+	ready := make(chan struct{})
+	var readyOnce sync.Once
+	starter := &helperStarter{hostPID: os.Getpid()}
+	svc, err := wsholdergo.NewService(wsholdergo.Options{
+		Endpoint:         endpoint,
+		IdleGrace:        48 * time.Hour,
+		UnconsumedGrace:  48 * time.Hour,
+		Starter:          starter,
+		ShardNeutralDir:  *neutral,
+		ShardDiagnostics: io.Discard,
+		ShardAdapters: func(name, dir string, diagnostics io.Writer) (wsholdergo.ShardStarter, error) {
+			return &helperStarter{hostPID: os.Getpid()}, nil
+		},
+		Hooks: wsholdergo.Hooks{
+			Ready: func(_ context.Context, e wsholdergo.Endpoint) error {
+				_, portText, splitErr := net.SplitHostPort(e.Address)
+				if splitErr != nil {
+					return splitErr
+				}
+				var port int
+				if _, scanErr := fmt.Sscanf(portText, "%d", &port); scanErr != nil || port <= 0 {
+					return fmt.Errorf("invalid endpoint port %q", portText)
+				}
+				unsafe := false
+				rec := wsholdergo.Record{
+					Schema: 1, ID: e.ID, PID: os.Getpid(), Port: port, Token: e.Token,
+					Kind: "core", ProtocolVersion: 1, BinaryHash: e.BinaryHash,
+					StartedAt: time.Now().UTC().Format(time.RFC3339Nano), StartTicks: 1, RestartSafe: &unsafe,
+				}
+				raw, marshalErr := json.Marshal(rec)
+				if marshalErr != nil {
+					return marshalErr
+				}
+				recordPath = filepath.Join(*root, "holders-go", rec.Generation()+".json")
+				tmp := recordPath + ".tmp"
+				if writeErr := os.WriteFile(tmp, raw, 0o600); writeErr != nil {
+					return writeErr
+				}
+				if renameErr := os.Rename(tmp, recordPath); renameErr != nil {
+					return renameErr
+				}
+				readyOnce.Do(func() { close(ready) })
+				return nil
+			},
+			Cleanup: func(context.Context, wsholdergo.Endpoint) error { return nil },
+		},
+	})
+	if err != nil {
+		fail("new service: %v", err)
+	}
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		fail("listen: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		if serveErr := svc.Serve(ctx, ln); serveErr != nil && !errors.Is(serveErr, context.Canceled) {
+			fmt.Fprintf(os.Stderr, "holder-cutover-core: serve: %v\n", serveErr)
+		}
+	}()
+	select {
+	case <-ready:
+	case <-ended:
+		fail("service ended before ready")
+	}
+	client, err := wsholdergo.Dial(context.Background(), svc.Endpoint())
+	if err != nil {
+		fail("dial: %v", err)
+	}
+	if !client.Supports(wsholdergo.FeatureMultiTenantShards) {
+		fail("Core did not advertise %s", wsholdergo.FeatureMultiTenantShards)
+	}
+	boot := "aaaabbbbccccdddd"
+	candidate := boot + fmt.Sprintf("%016x", 1)
+	childID, err := client.ShardLaunch(context.Background(), wsholdergo.ShardLaunchOptions{
+		ShardKey:            wsholdergo.ShardKey{Harness: "agy"},
+		CandidateInstanceID: candidate,
+		Session:             json.RawMessage(`{"fixture":true}`),
+	})
+	if err != nil {
+		fail("shard_launch: %v", err)
+	}
+	status, err := client.Spawn(context.Background(), wsholdergo.SpawnSpec{
+		ChildID: childID, Kind: "worker", Cwd: *neutral, Argv: []string{"fixture"}, Env: []string{},
+	})
+	if err != nil {
+		fail("spawn tenant child: %v", err)
+	}
+	info := readyInfo{Ready: true, Record: recordPath, Tenant: childID, Child: status.ChildID, Version: "0.56.0-dev"}
+	raw, _ := json.Marshal(info)
+	fmt.Println(string(raw))
+	scanner := bufio.NewScanner(os.Stdin)
+	for scanner.Scan() {
+		switch strings.TrimSpace(scanner.Text()) {
+		case "check":
+			inv, invErr := client.ShardInventory(context.Background(), wsholdergo.ShardInventoryOptions{})
+			st, statusErr := client.Status(context.Background(), childID)
+			ok := invErr == nil && statusErr == nil && len(inv.Tenants) == 1 &&
+				len(inv.Tenants[0].Children) == 1 && inv.Tenants[0].Children[0].ChildID == childID &&
+				st.State == "running" && st.PID == 4242
+			out, _ := json.Marshal(map[string]any{
+				"ok": ok, "tenants": len(inv.Tenants), "state": st.State, "pid": st.PID,
+				"inventory_error": errorText(invErr), "status_error": errorText(statusErr),
+			})
+			fmt.Println(string(out))
+		case "stop":
+			client.Close()
+			zero := int64(0)
+			_, _ = svc.Shutdown(context.Background(), wsholdergo.ShutdownOptions{GraceMS: &zero})
+			cancel()
+			<-ended
+			return
+		}
+	}
+	client.Close()
+	cancel()
+	<-ended
+}
+
+func errorText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
