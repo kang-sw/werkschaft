@@ -193,6 +193,10 @@
   // read in; only a list of the current epochs can offer common permission
   // levels. The request generation also rejects an older retry after a newer
   // read has started.
+  function wsChoiceFresh(accountGen, policyGen) {
+    return accountGen === (typeof supChoicesGen === "number" ? supChoicesGen : 0) &&
+      (policyGen === undefined || typeof wsHarnessPolicyGen !== "function" || policyGen === wsHarnessPolicyGen());
+  }
   function leadChoices(done, refresh, active) {
     var held = !!supChoices && !supChoices.error && !supChoices.wsStale;
     // The daemon bounds one catalog listing at 15 seconds. Leave time for
@@ -202,12 +206,16 @@
     function loadChoices() {
       if (active && !active()) return;
       var epoch = permEpoch, accountGen = typeof supChoicesGen === "number" ? supChoicesGen : 0;
+      var policyGen = typeof wsHarnessPolicyGen === "function" ? wsHarnessPolicyGen() : undefined;
       var requestGen = (typeof supLeadChoicesGen === "number" ? supLeadChoicesGen : 0) + 1;
       supLeadChoicesGen = requestGen;
       tkFetch("/support/choices", undefined, function (status, v) {
-        if (accountGen !== (typeof supChoicesGen === "number" ? supChoicesGen : 0) || requestGen !== supLeadChoicesGen) return;
-        if (status === 200 && v && Array.isArray(v.harnesses)) { v.wsEpoch = epoch; supChoices = v; wsAdoptChoicesDisabled(v); }
-        else if (supChoices) supChoices.wsEpoch = -1;
+        if (!wsChoiceFresh(accountGen, policyGen) || requestGen !== supLeadChoicesGen) return;
+        if (status === 200 && v && Array.isArray(v.harnesses)) {
+          wsAdoptChoicesDisabled(v, policyGen);
+          v.wsEpoch = epoch;
+          supChoices = v;
+        } else if (supChoices) supChoices.wsEpoch = -1;
         if (!held) { held = true; done(); }
         else if (refresh) refresh();
         if (status === 200 && v && v.pickers_pending && refresh && Date.now() < deadline) {
@@ -234,17 +242,24 @@
     });
     return out;
   }
+  function wsApplyDisabledPolicy(names) {
+    var next = wsNormalizeDisabledHarnesses(names);
+    var changed = next.join(",") !== wsDisabledHarnesses.join(",");
+    wsDisabledHarnesses = next;
+    if (changed) {
+      wsDisabledPolicyGen++;
+      if (typeof wsApplyDisabledHarnessBadges === "function") wsApplyDisabledHarnessBadges();
+    }
+    return changed;
+  }
   function wsSetDisabledHarnesses(names) {
-    wsDisabledHarnesses = wsNormalizeDisabledHarnesses(names);
-    wsDisabledPolicyGen++;
-    if (typeof wsApplyDisabledHarnessBadges === "function") wsApplyDisabledHarnessBadges();
+    wsApplyDisabledPolicy(names);
     return wsDisabledHarnesses.slice();
   }
   function wsAdoptChoicesDisabled(choices, expectedGen) {
     if (expectedGen !== undefined && expectedGen !== wsDisabledPolicyGen) return false;
     if (!choices || !Array.isArray(choices.disabled_harnesses)) return false;
-    wsDisabledHarnesses = wsNormalizeDisabledHarnesses(choices.disabled_harnesses);
-    wsDisabledPolicyGen++;
+    wsApplyDisabledPolicy(choices.disabled_harnesses);
     return true;
   }
   function wsDisabledHarness(name) {
@@ -277,7 +292,7 @@
     claude: { "read-only": "plan", "workdir-write": "acceptEdits", auto: "auto", full: "bypassPermissions" },
     codex: { "read-only": "read-only", "workdir-write": "workspace-write", full: "danger-full-access" }
   };
-  var permEpoch = 0, supLeadChoicesGen = 0, permDlg = null;
+  var permEpoch = 0, supLeadChoicesGen = 0, supPreflightChoicesGen = 0, permDlg = null;
   function permHarness(k) { return k === "claude" ? "Claude" : k; }
   // permLevels is harness's offered levels in order: null while unknown (no
   // list of the current epoch), empty when the daemon offers none.
@@ -327,9 +342,16 @@
   }
   function dashboardControlPreflight(harness, done) {
     var epoch = permEpoch;
+    var accountGen = typeof supChoicesGen === "number" ? supChoicesGen : 0;
+    var policyGen = typeof wsHarnessPolicyGen === "function" ? wsHarnessPolicyGen() : undefined;
+    var requestGen = ++supPreflightChoicesGen;
     tkFetch("/support/choices", undefined, function (status, v) {
-      if (status === 200 && v && Array.isArray(v.harnesses)) { v.wsEpoch = epoch; supChoices = v; }
-      else if (supChoices) supChoices.wsEpoch = -1;
+      if (!wsChoiceFresh(accountGen, policyGen) || requestGen !== supPreflightChoicesGen) { done(false); return; }
+      if (status === 200 && v && Array.isArray(v.harnesses)) {
+        wsAdoptChoicesDisabled(v, policyGen);
+        v.wsEpoch = epoch;
+        supChoices = v;
+      } else if (supChoices) supChoices.wsEpoch = -1;
       var h = supHarness(harness);
       done(!!h && h.lead === true && h.available === true && h.dashboard_control === true);
     });
@@ -338,9 +360,16 @@
   // answers now offers level on an available lead-capable harness.
   function permPreflight(harness, level, done) {
     var epoch = permEpoch;
+    var accountGen = typeof supChoicesGen === "number" ? supChoicesGen : 0;
+    var policyGen = typeof wsHarnessPolicyGen === "function" ? wsHarnessPolicyGen() : undefined;
+    var requestGen = ++supPreflightChoicesGen;
     tkFetch("/support/choices", undefined, function (status, v) {
-      if (status === 200 && Array.isArray(v.harnesses)) { v.wsEpoch = epoch; supChoices = v; }
-      else if (supChoices) supChoices.wsEpoch = -1;
+      if (!wsChoiceFresh(accountGen, policyGen) || requestGen !== supPreflightChoicesGen) { done(false); return; }
+      if (status === 200 && v && Array.isArray(v.harnesses)) {
+        wsAdoptChoicesDisabled(v, policyGen);
+        v.wsEpoch = epoch;
+        supChoices = v;
+      } else if (supChoices) supChoices.wsEpoch = -1;
       var h = supHarness(harness);
       done(!!h && h.lead === true && h.available === true && (permLevels(harness) || []).indexOf(level) >= 0);
     });
@@ -489,7 +518,6 @@
     else if (typeof supChoicesGen === "number") supChoicesGen++;
     if (sp) sp.permSync(true);
     else supChoices = null;
-    if (typeof wsApplyDisabledHarnessBadges === "function") wsApplyDisabledHarnessBadges();
   }
   if (typeof doc !== "undefined" && doc && typeof doc.addEventListener === "function") {
     doc.addEventListener("ws-account-changed", permAccountChanged);

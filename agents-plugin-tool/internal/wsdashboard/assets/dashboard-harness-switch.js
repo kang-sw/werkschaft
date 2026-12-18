@@ -4,7 +4,10 @@
   // solely from /support/choices's harness_switch flag (never hardcoded
   // harness names), and the switcher never preselects a target harness.
   function harnessSwitchDisabled(name) {
-    return typeof wsDisabledHarness === "function" ? wsDisabledHarness(name) : false;
+    if (typeof wsDisabledHarness === "function") return wsDisabledHarness(name);
+    var key = String(name == null ? "" : name).trim().toLowerCase();
+    var list = typeof supChoices !== "undefined" && supChoices && Array.isArray(supChoices.disabled_harnesses) ? supChoices.disabled_harnesses : [];
+    return list.some(function (item) { return String(item == null ? "" : item).trim().toLowerCase() === key; });
   }
   function harnessSwitchChoices(curBackend) {
     var cur = String(curBackend || "");
