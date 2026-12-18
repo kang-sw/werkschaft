@@ -39,6 +39,7 @@ type compactionSummaryCache struct {
 	wired   bool
 	loaded  bool
 	gen     uint64
+	policy  wsconfig.HarnessPolicy
 	mode    map[string]bool
 	targets map[summaryTargetKey]AcquireSpec
 	tiers   map[summaryTargetKey]string
@@ -55,7 +56,7 @@ func (c *conv) loadCompactionSummary(gen uint64) {
 	if c.summaryCache.loaded && c.summaryCache.gen == gen {
 		return
 	}
-	cache := compactionSummaryCache{loaded: true, gen: gen, mode: map[string]bool{}, targets: map[summaryTargetKey]AcquireSpec{}, tiers: map[summaryTargetKey]string{}}
+	cache := compactionSummaryCache{loaded: true, gen: gen, policy: wsconfig.LoadHarnessPolicy(c.r.opts.Config), mode: map[string]bool{}, targets: map[summaryTargetKey]AcquireSpec{}, tiers: map[summaryTargetKey]string{}}
 	resolver := c.compactionResolver(c.record())
 	harnesses := TierHarnesses(c.r.opts.Backends)
 	anyPooled := false
@@ -132,20 +133,52 @@ func capSummaryRoute(route wsconfig.TierResolution, ceiling string) wsconfig.Tie
 	return route
 }
 
-func (c *conv) pooledSummaryEnabled(req *compactRequest) bool {
-	h := c.rec.Backend
+// summaryHarnessPolicy returns the immutable global harness policy captured
+// with the current summary route generation. A scalar policy write bumps
+// compactionConfigGen, so a loaded stale cache reads the live policy once to
+// keep disabled targets fail-closed before refreshCompaction reloads the
+// routes. An unloaded cache holds no production routes and keeps its zero
+// policy without touching config.
+func (c *conv) summaryHarnessPolicy() wsconfig.HarnessPolicy {
+	if !c.summaryCache.loaded || c.summaryCache.gen == compactionConfigGen.Load() {
+		return c.summaryCache.policy
+	}
+	return wsconfig.LoadHarnessPolicy(c.r.opts.Config)
+}
+
+func summaryPolicyRefuses(policy wsconfig.HarnessPolicy, harnesses ...string) bool {
+	for _, harness := range harnesses {
+		concrete := concretePolicyHarness(harness)
+		if concrete != "" && policy.Check(concrete) != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *conv) summaryTarget(rec Record, req *compactRequest) (summaryTargetKey, AcquireSpec, bool) {
+	h := rec.Backend
 	if req != nil && req.target != nil {
 		h = req.target.backend
 	}
-	spec, primary := c.summaryCache.targets[summaryTargetKey{h, summaryTierCeiling(c.rec.Tier)}]
-	if !primary || !c.summaryCache.mode[c.rec.Backend] || !c.summaryCache.wired {
+	key := summaryTargetKey{h, summaryTierCeiling(rec.Tier)}
+	spec, primary := c.summaryCache.targets[key]
+	if !primary || !c.summaryCache.mode[rec.Backend] || !c.summaryCache.wired {
+		return key, AcquireSpec{}, false
+	}
+	return key, spec, true
+}
+
+func (c *conv) pooledSummaryEnabledFor(rec Record, req *compactRequest) bool {
+	key, spec, ok := c.summaryTarget(rec, req)
+	if !ok {
 		return false
 	}
-	cfg := c.r.supervisorConfig(c.record())
-	if disabledHarnessError(cfg, h) != nil || disabledHarnessError(cfg, spec.Harness) != nil {
-		return false
-	}
-	return true
+	return !summaryPolicyRefuses(c.summaryHarnessPolicy(), key.harness, spec.Harness)
+}
+
+func (c *conv) pooledSummaryEnabled(req *compactRequest) bool {
+	return c.pooledSummaryEnabledFor(c.rec, req)
 }
 
 func (c *conv) summaryAccountSlot(req *compactRequest, routedHarness string) string {
@@ -449,23 +482,19 @@ type externalRotationInput struct {
 // synchronous rotation, which reads no full audit window. The old holder stays
 // live and held until valid reentry.
 func (c *conv) startPooledRotation(req *compactRequest, trigger string, in externalRotationInput) error {
-	if !c.pooledSummaryEnabled(req) || req.lead != nil && in.rec.Lead || !in.hasDelta {
+	if req.lead != nil && in.rec.Lead || !in.hasDelta {
+		return nil
+	}
+	// Check the initiating and routed concrete harnesses before launching the
+	// off-loop rotation; the ephemeral pool retains its final live admission.
+	targetKey, spec, ok := c.summaryTarget(in.rec, req)
+	if !ok || summaryPolicyRefuses(c.summaryHarnessPolicy(), targetKey.harness, spec.Harness) {
 		return nil
 	}
 	// Supply resolved explicit worker prose to inference; restore supplied fields
 	// afterward so a model cannot rewrite or truncate the worker's intent.
 	if req.lead != nil {
 		in.priorSummary = in.summary.Clone()
-	}
-	harness := in.rec.Backend
-	if req.target != nil {
-		harness = req.target.backend
-	}
-	targetKey := summaryTargetKey{harness, summaryTierCeiling(in.rec.Tier)}
-	spec := c.summaryCache.targets[targetKey]
-	cfg := c.r.supervisorConfig(in.rec)
-	if disabledHarnessError(cfg, harness) != nil || disabledHarnessError(cfg, spec.Harness) != nil {
-		return nil
 	}
 	c.bindSummaryAccountSlot(req, &spec)
 	w := c.r.compactionSummaryWiring()
