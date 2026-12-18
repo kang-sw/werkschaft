@@ -7461,6 +7461,7 @@
   "js.wb.diff.full": "View all of v{0} ↑",
   "js.wb.diff.hint": "Click to pin · Esc to close",
   "js.wb.diff.modified": "Modified",
+  "js.wb.choice_reset": "Item updated. Selection cleared.",
   "js.wb.diff.pin": "Pin",
   "js.wb.diff.previous": "Previous content",
   "js.wb.diff.removed": "Removed",

@@ -7461,6 +7461,7 @@
   "js.wb.diff.full": "Показать всю v{0} ↑",
   "js.wb.diff.hint": "Нажмите, чтобы закрепить · Esc — закрыть",
   "js.wb.diff.modified": "Изменено",
+  "js.wb.choice_reset": "Элемент обновлён. Выбор сброшен.",
   "js.wb.diff.pin": "Закрепить",
   "js.wb.diff.previous": "Предыдущее содержимое",
   "js.wb.diff.removed": "Удалено",

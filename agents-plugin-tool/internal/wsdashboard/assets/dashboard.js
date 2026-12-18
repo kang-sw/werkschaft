@@ -363,7 +363,7 @@
     var notice = doc.createElement("span");
     notice.className = "wb-csr-choice-notice";
     notice.setAttribute("role", "status");
-    notice.textContent = wsT("js.wb.diff.modified");
+    notice.textContent = wsT("js.wb.choice_reset");
     card.appendChild(notice);
   }
 

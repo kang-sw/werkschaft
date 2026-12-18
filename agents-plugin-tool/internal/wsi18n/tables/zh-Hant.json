@@ -7461,6 +7461,7 @@
   "js.wb.diff.full": "檢視完整 v{0} ↑",
   "js.wb.diff.hint": "點擊固定 · Esc 關閉",
   "js.wb.diff.modified": "已修改",
+  "js.wb.choice_reset": "項目已更新。選取已清除。",
   "js.wb.diff.pin": "固定",
   "js.wb.diff.previous": "先前的內容",
   "js.wb.diff.removed": "已刪除",

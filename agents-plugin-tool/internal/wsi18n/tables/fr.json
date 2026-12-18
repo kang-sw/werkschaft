@@ -7461,6 +7461,7 @@
   "js.wb.diff.full": "Voir toute la v{0} ↑",
   "js.wb.diff.hint": "Cliquer pour épingler · Échap pour fermer",
   "js.wb.diff.modified": "Modifié",
+  "js.wb.choice_reset": "Élément mis à jour. Sélection effacée.",
   "js.wb.diff.pin": "Épingler",
   "js.wb.diff.previous": "Contenu précédent",
   "js.wb.diff.removed": "Supprimé",

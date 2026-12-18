@@ -7461,6 +7461,7 @@
   "js.wb.diff.full": "v{0} vollständig ansehen ↑",
   "js.wb.diff.hint": "Klicken zum Anheften · Esc zum Schließen",
   "js.wb.diff.modified": "Geändert",
+  "js.wb.choice_reset": "Element aktualisiert. Auswahl aufgehoben.",
   "js.wb.diff.pin": "Anheften",
   "js.wb.diff.previous": "Vorheriger Inhalt",
   "js.wb.diff.removed": "Entfernt",

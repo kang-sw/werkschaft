@@ -7461,6 +7461,7 @@
   "js.wb.diff.full": "v{0} 전체 보기 ↑",
   "js.wb.diff.hint": "클릭하면 고정 · Esc로 닫기",
   "js.wb.diff.modified": "수정됨",
+  "js.wb.choice_reset": "항목이 변경되어 선택이 해제됐습니다.",
   "js.wb.diff.pin": "고정",
   "js.wb.diff.previous": "이전 내용",
   "js.wb.diff.removed": "삭제됨",
