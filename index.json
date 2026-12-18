@@ -488,19 +488,6 @@
         }
       }
     },
-    "261218-bug-pirpc-degeneration-thinking-cap-and-short-repeat-fp": {
-      "registered_at": "2026-12-18T01:16:59Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-18T01:42:11Z",
-        "impl": {
-          "branch": "impl/develop/droop-bribe-niece"
-        }
-      }
-    },
     "261218-bug-whiteboard-edit-hold-nav-freeze-and-pressed-option-conflict": {
       "registered_at": "2026-12-18T01:18:58Z",
       "lease": {
