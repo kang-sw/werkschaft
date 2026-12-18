@@ -449,16 +449,6 @@
     "261217-feat-three-process-guards-and-standalone-shard-cleanup": {
       "registered_at": "2026-12-17T02:49:30Z"
     },
-    "261218-bug-overview-fast-updates-and-dom-hotspots": {
-      "registered_at": "2026-12-18T04:37:49Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-12-18T15:18:35Z"
-      }
-    },
     "261218-epic-workflow-mode-vanilla-and-registry": {
       "registered_at": "2026-12-18T06:30:27Z"
     },
