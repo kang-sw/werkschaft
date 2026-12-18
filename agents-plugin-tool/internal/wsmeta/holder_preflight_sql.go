@@ -10,17 +10,19 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/kang-sw/devenv/internal/wssqlite"
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 // Pure read-only SQLite access for VisitHolderRecords. The store uses
-// EXCLUSIVE WAL and TRUNCATE checkpoints on idle, so an idle or cleanly
-// closed database has an absent or empty WAL and journal. Opening such a
-// database with immutable=1&mode=ro reads the latest committed state without
-// creating -shm/-wal files or taking locks; the caller verifies before/after
-// file identity, size, mtime and sidecar stability to detect concurrent
-// mutation. A non-empty WAL or journal cannot be inspected purely, so it
-// fails uncertain and the owner must checkpoint/retry.
+// EXCLUSIVE WAL and TRUNCATE checkpoints on close. A live or idle database may
+// have committed frames in its WAL without a -shm file; wssqlite overlays
+// those committed pages on the database in a read-only synthetic file without
+// creating sidecars, copying credentials or taking locks. A malformed,
+// corrupt or incomplete WAL fails closed. A non-empty rollback journal cannot
+// be inspected purely, so it fails uncertain and the owner must checkpoint or
+// retry. The caller also verifies before/after file identity, size, mtime and
+// sidecar stability to detect concurrent mutation.
 
 const holderRecordBatchSize = 256
 
@@ -101,16 +103,8 @@ func rejectHolderUnsafeState(dir string, st holderDBState) error {
 	if st.db.stamp.ID == (wsstate.FileID{}) {
 		return fmt.Errorf("wsmeta: holder records in %s are uncertain: database file identity unavailable", dir)
 	}
-	for _, side := range []struct {
-		name  string
-		stamp holderPathStamp
-	}{
-		{"WAL", st.wal},
-		{"journal", st.journal},
-	} {
-		if side.stamp.exists && side.stamp.stamp.Size > 0 {
-			return fmt.Errorf("wsmeta: holder records in %s are uncertain: non-empty %s sidecar cannot be inspected read-only; checkpoint and retry after the owner is idle", dir, side.name)
-		}
+	if st.journal.exists && st.journal.stamp.Size > 0 {
+		return fmt.Errorf("wsmeta: holder records in %s are uncertain: non-empty journal sidecar cannot be inspected read-only; checkpoint and retry after the owner is idle", dir)
 	}
 	return nil
 }
@@ -133,19 +127,6 @@ func sameHolderDBState(a, b holderDBState) bool {
 		sameHolderPathStamp(a.wal, b.wal) &&
 		sameHolderPathStamp(a.shm, b.shm) &&
 		sameHolderPathStamp(a.journal, b.journal)
-}
-
-func openHolderDBReadOnly(dbPath string) (*sql.DB, error) {
-	uri := sqliteURI(dbPath) + "?mode=ro&immutable=1"
-	db, err := sql.Open("sqlite", uri)
-	if err != nil {
-		return nil, err
-	}
-	db.SetMaxOpenConns(1)
-	db.SetMaxIdleConns(1)
-	db.SetConnMaxLifetime(0)
-	db.SetConnMaxIdleTime(0)
-	return db, nil
 }
 
 func inspectHolderDB(ctx context.Context, db *sql.DB) (imported bool, err error) {
@@ -232,16 +213,20 @@ func visitHolderSQLite(ctx context.Context, dir, dbPath string, visit func(strin
 	if err := rejectHolderUnsafeState(dir, before); err != nil {
 		return err
 	}
-	db, err := openHolderDBReadOnly(dbPath)
+	snapshot, err := wssqlite.OpenReadOnlySnapshot(ctx, dbPath)
 	if err != nil {
+		if errors.Is(err, wssqlite.ErrSourceChanged) {
+			return fmt.Errorf("wsmeta: holder records in %s are unstable: %w", dir, err)
+		}
 		return fmt.Errorf("wsmeta: holder records in %s are unreadable: %w", dir, err)
 	}
 	closed := false
 	defer func() {
 		if !closed {
-			_ = db.Close()
+			_ = snapshot.Close()
 		}
 	}()
+	db := snapshot.DB()
 	imported, err := inspectHolderDB(ctx, db)
 	if err != nil {
 		return fmt.Errorf("wsmeta: holder records in %s: %w", dir, err)
@@ -256,8 +241,11 @@ func visitHolderSQLite(ctx context.Context, dir, dbPath string, visit func(strin
 	if err := mergeHolderIters(ctx, visit, &holderDurableIter{db: db}, projections...); err != nil {
 		return err
 	}
-	if err := db.Close(); err != nil {
+	if err := snapshot.Close(); err != nil {
 		closed = true
+		if errors.Is(err, wssqlite.ErrSourceChanged) {
+			return fmt.Errorf("wsmeta: holder records in %s are unstable: %w", dir, err)
+		}
 		return fmt.Errorf("wsmeta: holder records in %s are unreadable: %w", dir, err)
 	}
 	closed = true

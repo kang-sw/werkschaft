@@ -460,7 +460,7 @@ func TestVisitHolderRecordsSQLiteReadOnlyAndSchema(t *testing.T) {
 		}
 		before := holderPreflightSnapshot(t, dir)
 		err := VisitHolderRecords(context.Background(), dir, func(string, json.RawMessage) error { return nil })
-		holderPreflightRequireError(t, err, "non-empty WAL")
+		holderPreflightRequireError(t, err, "WAL is malformed")
 		if after := holderPreflightSnapshot(t, dir); !reflect.DeepEqual(before, after) {
 			t.Fatalf("wal failure changed tree:\nbefore %v\nafter  %v", before, after)
 		}
@@ -684,5 +684,80 @@ func TestVisitHolderRecordsLongPages(t *testing.T) {
 	}
 	if after := holderPreflightSnapshot(t, dir); !reflect.DeepEqual(before, after) {
 		t.Fatalf("long page visit changed tree:\nbefore %v\nafter  %v", before, after)
+	}
+}
+
+func TestVisitHolderRecordsLiveUncheckpointedWAL(t *testing.T) {
+	dir := t.TempDir()
+	s := holderPreflightCleanStore(t, dir)
+	ctx := context.Background()
+	rec := []byte(holderPreflightLegacyJSON(t, "alpha", map[string]any{"holder_id": "h-live", "holder_seq": 1}))
+	if err := s.PutRecord(ctx, "alpha", "g", rec); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PatchRecord(ctx, "alpha", map[string]json.RawMessage{"label": json.RawMessage(`"live"`)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetHolderCursor(ctx, "alpha", "h-live", 7); err != nil {
+		t.Fatal(err)
+	}
+	durable := holderPreflightLegacyJSON(t, "beta", map[string]any{"backend": "codex", "holder_id": "h-beta"})
+	if err := s.PutDurableAgentRecord(ctx, DurableAgentRecord{ReplyID: "beta", Backend: "codex", JSON: json.RawMessage(durable)}); err != nil {
+		t.Fatal(err)
+	}
+	walPath := filepath.Join(dir, DBName+"-wal")
+	walInfo, err := os.Stat(walPath)
+	if err != nil || walInfo.Size() <= 32 {
+		t.Fatalf("live WAL not uncheckpointed: info=%v err=%v", walInfo, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, DBName+"-shm")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("live EXCLUSIVE store unexpectedly has -shm: %v", err)
+	}
+	before := holderPreflightSnapshot(t, dir)
+	got := holderPreflightCollect(t, dir)
+	if ids := holderPreflightIDs(got); !reflect.DeepEqual(ids, []string{"alpha", "beta"}) {
+		t.Fatalf("ids = %v, want alpha beta", ids)
+	}
+	var assembled map[string]any
+	if err := json.Unmarshal(got["alpha"], &assembled); err != nil {
+		t.Fatal(err)
+	}
+	if assembled["label"] != "live" || assembled["holder_seq"] != float64(7) {
+		t.Fatalf("live assembled record = %v, want label live and holder_seq 7", assembled)
+	}
+	if after := holderPreflightSnapshot(t, dir); !reflect.DeepEqual(before, after) {
+		t.Fatalf("live WAL visit changed tree:\nbefore %v\nafter  %v", before, after)
+	}
+	if info, err := os.Stat(walPath); err != nil || info.Size() <= 32 {
+		t.Fatalf("live WAL was checkpointed or removed: info=%v err=%v", info, err)
+	}
+}
+
+func TestVisitHolderRecordsRejectsBadWALChecksum(t *testing.T) {
+	dir := t.TempDir()
+	s := holderPreflightCleanStore(t, dir)
+	ctx := context.Background()
+	rec := []byte(holderPreflightLegacyJSON(t, "alpha", map[string]any{"holder_id": "h-live"}))
+	if err := s.PutRecord(ctx, "alpha", "g", rec); err != nil {
+		t.Fatal(err)
+	}
+	walPath := filepath.Join(dir, DBName+"-wal")
+	walBytes, err := os.ReadFile(walPath)
+	if err != nil || len(walBytes) <= 32+24+8 {
+		t.Fatalf("live WAL unreadable: len=%d err=%v", len(walBytes), err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	corrupt := append([]byte(nil), walBytes...)
+	corrupt[32+24+8] ^= 0xff
+	if err := os.WriteFile(walPath, corrupt, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := holderPreflightSnapshot(t, dir)
+	err = VisitHolderRecords(context.Background(), dir, func(string, json.RawMessage) error { return nil })
+	holderPreflightRequireError(t, err, "checksum")
+	if after := holderPreflightSnapshot(t, dir); !reflect.DeepEqual(before, after) {
+		t.Fatalf("bad WAL checksum changed tree:\nbefore %v\nafter  %v", before, after)
 	}
 }
