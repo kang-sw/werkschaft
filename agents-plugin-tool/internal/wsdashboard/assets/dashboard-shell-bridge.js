@@ -431,13 +431,19 @@
     // Cached overlay owners. Only these small owner elements are measured;
     // the legacy DIM, POPOVER, and SCENERY selectors are matched directly on
     // them. The document is seeded once per session and updated from
-    // direct-body child-list subtrees only. Each owner carries one narrow
-    // attribute observer so board <details>/hidden churn never queues layout.
+    // direct-body child-list subtrees plus a few known retained hosts that
+    // lazily receive nested owners (the composer's exec peek, rail popovers'
+    // native dialogs, dialogs' reparented viewers and nested dialogs). Each
+    // owner carries one narrow attribute observer and each host one direct
+    // child-list observer so board <details>/hidden churn never queues layout.
     var shOwners = new Map();
+    var shHosts = new Map();
     var SH_DIM_OVERLAY_SEL = ".tk-iwin-back:not([hidden]), .gwin-back:not([hidden]), .wbv:not([hidden]), .wsv-fullscreen, .bc-scrim:not([hidden]), .d-tm-back:not([hidden]), .au-scrim:not([hidden]), .ssu-back.open";
     var SH_POPOVER_SEL = ".rpop:not([hidden]), .wcam-layer, .lmenu, .tk-drawer[open], #ec-add-popover:not([hidden]), dialog.ec-dialog[open], .bgpop:not([hidden]), .xpeek:not([hidden]), .bpc-pop:not([hidden]), .icapsule-pop:not([hidden])";
     var SH_SCENERY_SEL = ".gal-plus[data-scenery]";
     var SH_OWNER_SEL = "dialog, .tk-iwin-back, .gwin-back, .wbv, .wsv-fullscreen, .bc-scrim, .d-tm-back, .au-scrim, .ssu-back, .rpop, .wcam-layer, .lmenu, .tk-drawer, #ec-add-popover, .bgpop, .xpeek, .bpc-pop, .icapsule-pop, .gal-plus";
+    var SH_HOST_SEL = "#composer, .rpop, dialog, .up-pinned, .up-token-view";
+    var SH_WATCH_SEL = SH_OWNER_SEL + ", " + SH_HOST_SEL;
     function send(kind, m) {
       if (typeof compact !== "undefined" && compact) return;
       var k = JSON.stringify(m);
@@ -508,24 +514,70 @@
       shOwners.forEach(function (rec, el) {
         if (el.isConnected === false) shUnregisterOwner(el);
       });
+      shHosts.forEach(function (rec, host) {
+        if (host.isConnected === false) shUnbindHost(host);
+      });
+    }
+    function shObserveHost(host) {
+      if (!host || shHosts.has(host) || typeof host.matches !== "function" || !host.matches(SH_HOST_SEL)) return false;
+      var rec = { observer: null };
+      if (window.MutationObserver) {
+        var observer = new MutationObserver(function (records) {
+          if (shApplyMutations(records)) queue();
+        });
+        observer.observe(host, { childList: true });
+        rec.observer = observer;
+      }
+      shHosts.set(host, rec);
+      return true;
+    }
+    function shUnbindHost(host) {
+      var rec = shHosts.get(host);
+      if (!rec) return false;
+      if (rec.observer && typeof rec.observer.disconnect === "function") rec.observer.disconnect();
+      shHosts.delete(host);
+      return true;
     }
     function shInspectSubtree(node, visit) {
       if (!node || node.nodeType !== 1) return;
       visit(node);
       if (typeof node.querySelectorAll === "function") {
-        var found = node.querySelectorAll(SH_OWNER_SEL);
+        var found = node.querySelectorAll(SH_WATCH_SEL);
         for (var i = 0; i < found.length; i++) visit(found[i]);
       }
     }
+    function shApplyMutations(records) {
+      var changed = false;
+      records.forEach(function (record) {
+        var added = record.addedNodes || [];
+        for (var ai = 0; ai < added.length; ai++) shInspectSubtree(added[ai], function (el) {
+          if (shRegisterOwner(el)) changed = true;
+          shObserveHost(el);
+        });
+        var removed = record.removedNodes || [];
+        for (var ri = 0; ri < removed.length; ri++) shInspectSubtree(removed[ri], function (el) {
+          if (shUnregisterOwner(el)) changed = true;
+          shUnbindHost(el);
+        });
+      });
+      return changed;
+    }
     function shSeedOwners() {
-      var found = doc.querySelectorAll(SH_OWNER_SEL);
-      for (var i = 0; i < found.length; i++) shRegisterOwner(found[i]);
+      var found = doc.querySelectorAll(SH_WATCH_SEL);
+      for (var i = 0; i < found.length; i++) {
+        shRegisterOwner(found[i]);
+        shObserveHost(found[i]);
+      }
     }
     function shResetOwners() {
       shOwners.forEach(function (rec) {
         if (rec.observer && typeof rec.observer.disconnect === "function") rec.observer.disconnect();
       });
       shOwners.clear();
+      shHosts.forEach(function (rec) {
+        if (rec.observer && typeof rec.observer.disconnect === "function") rec.observer.disconnect();
+      });
+      shHosts.clear();
       if (toastObserver && typeof toastObserver.disconnect === "function") toastObserver.disconnect();
       toastObserver = null;
       toastRoot = null;
@@ -659,13 +711,7 @@
         // Direct-body additions (including a wrapper holding nested owners) are
         // inspected only through the added subtree; removals unregister owners.
         new MutationObserver(function (records) {
-          var changed = false;
-          records.forEach(function (record) {
-            var added = record.addedNodes || [];
-            for (var ai = 0; ai < added.length; ai++) shInspectSubtree(added[ai], function (el) { if (shRegisterOwner(el)) changed = true; });
-            var removed = record.removedNodes || [];
-            for (var ri = 0; ri < removed.length; ri++) shInspectSubtree(removed[ri], function (el) { if (shUnregisterOwner(el)) changed = true; });
-          });
+          var changed = shApplyMutations(records);
           var hadRoot = toastRoot;
           bindToastObserver();
           if (toastRoot !== hadRoot) changed = true;

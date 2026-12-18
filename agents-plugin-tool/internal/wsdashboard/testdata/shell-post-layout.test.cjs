@@ -425,6 +425,144 @@ assert.equal(toastObserverOptions.subtree, true);
   }
 }
 
+// Lazy nested owners beneath retained hosts are discovered through direct
+// host child-list observers, without body-subtree observation or fresh
+// document queries. Production sites: #composer's exec peek, .rpop's modal
+// picker, dialog's reparented .wbv and nested dialogs.
+{
+  function hostObserverFor(el) {
+    return c.observers.find(o => !o.disconnected && o.nodes.some(([n, opts]) => n === el && opts && opts.childList && !opts.subtree));
+  }
+  const composer = vmake('div', ['composer'], {id: 'composer'});
+  const rpop = vmake('div', ['rpop'], {hidden: ''});
+  rpop._read = 'rpop';
+  rpop._rects = [{left: 0, top: 0, right: 10, bottom: 10}];
+  call('mount(__a0); mount(__a1);', composer, rpop);
+  run('reads = []; posts = []; queries = [];');
+  bodyChildObserver.fn([{addedNodes: [composer, rpop], removedNodes: []}]); run('flush();');
+  const composerHostObserver = hostObserverFor(composer);
+  const rpopHostObserver = hostObserverFor(rpop);
+  assert.ok(composerHostObserver, 'composer gets a direct child-list host observer');
+  assert.ok(rpopHostObserver, 'rpop gets a direct child-list host observer');
+  assert.ok(composerHostObserver.nodes.every(([, opts]) => opts.childList && !opts.subtree), 'composer host watch is direct child-list only');
+  assert.ok(rpopHostObserver.nodes.every(([, opts]) => opts.childList && !opts.subtree), 'rpop host watch is direct child-list only');
+
+  // Board churn with hosts active still performs zero queries, frames or posts.
+  const boardChurn = vmake('section', ['topic']);
+  const boardDetails = vmake('details', [], {open: ''});
+  childOf(boardChurn, boardDetails);
+  call('mount(__a0)', boardChurn);
+  bodyChildObserver.fn([{addedNodes: [boardChurn], removedNodes: []}]); run('flush();');
+  run('reads = []; posts = []; queries = [];');
+  for (let i = 0; i < 20; i++) call('setAttr(__a0, "open", null); setAttr(__a0, "open", ""); setAttr(__a0, "hidden", ""); setAttr(__a0, "hidden", null);', boardDetails);
+  assert.equal(c.frames.size, 0, 'host watches add no board-churn frames');
+  run('flush();');
+  assert.deepEqual(Array.from(c.posts), [], 'host watches add no board-churn posts');
+  assert.deepEqual(Array.from(c.reads), [], 'host watches add no board-churn reads');
+  assert.deepEqual(Array.from(c.queries), [], 'host watches add no board-churn queries');
+
+  // Exec peek: composer is connected first, then the hidden peek is appended
+  // beneath it and opened/closed through the owner attribute notifications.
+  const xpeek = vmake('div', ['xpeek'], {hidden: ''});
+  xpeek._read = 'xpeek';
+  xpeek._rects = [{left: 0, top: 0, right: 10, bottom: 10}];
+  childOf(composer, xpeek);
+  run('reads = []; posts = []; queries = [];');
+  composerHostObserver.fn([{addedNodes: [xpeek], removedNodes: []}]); run('flush();');
+  assert.equal(run('lastLayoutState.popover'), false, 'hidden exec peek does not lift');
+  assert.deepEqual(Array.from(c.reads), [], 'hidden exec peek reads no geometry');
+  assert.deepEqual(Array.from(c.queries), [], 'nested exec peek discovery performs zero document queries');
+  run('reads = [];');
+  call('setAttr(__a0, "hidden", null)', xpeek); run('flush();');
+  assert.equal(run('lastLayoutState.popover'), true, 'open exec peek lifts the frame');
+  assert.equal(run('root.hasAttribute("data-lifted")'), true, 'open exec peek sets data-lifted');
+  assert.deepEqual(Array.from(c.reads), ['xpeek'], 'open exec peek reads only its own geometry');
+  run('reads = [];');
+  call('setAttr(__a0, "hidden", "")', xpeek); run('flush();');
+  assert.equal(run('lastLayoutState.popover'), false, 'closing exec peek lowers the frame');
+  assert.equal(run('root.hasAttribute("data-lifted")'), false, 'closing exec peek clears data-lifted');
+  assert.deepEqual(Array.from(c.reads), [], 'closing exec peek reads no geometry');
+  const xpeekObserver = c.observers.find(o => !o.disconnected && o.nodes.some(([n, opts]) => n === xpeek && opts && opts.attributes));
+  assert.ok(xpeekObserver, 'nested exec peek gets a scoped attribute observer');
+  run('reads = []; posts = []; queries = [];');
+  composerHostObserver.fn([{addedNodes: [], removedNodes: [xpeek]}]); run('flush();');
+  assert.equal(xpeekObserver.disconnected, true, 'removing exec peek disconnects its observer');
+  assert.deepEqual(Array.from(c.queries), [], 'exec peek removal performs zero document queries');
+  assert.deepEqual(Array.from(c.reads), [], 'exec peek removal reads no geometry');
+
+  // Native workspace picker: the rail popover is connected first, then the
+  // picker dialog is appended inside it, opened with showModal semantics,
+  // closed, and removed without any direct-body addition.
+  call('setAttr(__a0, "hidden", null)', rpop); run('flush();');
+  assert.equal(run('lastLayoutState.popover'), true, 'visible rail popover lifts the frame');
+  assert.equal(run('root.hasAttribute("data-lifted")'), true, 'visible rail popover sets data-lifted');
+  const picker = vmake('dialog', ['fworkspace-picker'], {});
+  picker._modal = true;
+  picker._read = 'picker';
+  childOf(rpop, picker);
+  run('reads = []; posts = []; queries = [];');
+  rpopHostObserver.fn([{addedNodes: [picker], removedNodes: []}]); run('flush();');
+  assert.equal(run('lastLayoutState.dim'), 0, 'closed picker contributes no dim');
+  assert.deepEqual(Array.from(c.reads), ['rpop'], 'closed picker leaves only the visible popover measured');
+  assert.deepEqual(Array.from(c.queries), [], 'nested picker discovery performs zero document queries');
+  run('reads = [];');
+  call('setAttr(__a0, "open", "")', picker); run('flush();');
+  assert.equal(run('lastLayoutState.dim'), .5, 'open modal picker dims the shell chrome');
+  assert.equal(run('lastLayoutState.popover'), true, 'open modal picker keeps the popover lift');
+  assert.deepEqual(Array.from(c.reads), ['rpop', 'style'], 'open picker reads its backdrop style only');
+  run('reads = [];');
+  call('setAttr(__a0, "open", null)', picker); run('flush();');
+  assert.equal(run('lastLayoutState.dim'), 0, 'closing picker clears the dim');
+  assert.deepEqual(Array.from(c.reads), ['rpop'], 'closed picker skips backdrop style');
+  const pickerObserver = c.observers.find(o => !o.disconnected && o.nodes.some(([n, opts]) => n === picker && opts && opts.attributes));
+  assert.ok(pickerObserver, 'nested picker gets a scoped attribute observer');
+  run('reads = []; posts = []; queries = [];');
+  rpopHostObserver.fn([{addedNodes: [], removedNodes: [picker]}]); run('flush();');
+  assert.equal(pickerObserver.disconnected, true, 'removing picker disconnects its observer');
+  assert.equal(run('lastLayoutState.dim'), 0, 'removed picker leaves no dim');
+  assert.deepEqual(Array.from(c.reads), ['rpop'], 'removed picker leaves only the visible popover measured');
+  assert.deepEqual(Array.from(c.queries), [], 'picker removal performs zero document queries');
+  call('setAttr(__a0, "hidden", "")', rpop); run('flush();');
+  assert.equal(run('lastLayoutState.popover'), false, 'hidden rail popover lowers the frame');
+  assert.equal(run('root.hasAttribute("data-lifted")'), false, 'hidden rail popover clears data-lifted');
+
+  // Viewer .wbv built directly in body then reparented into an existing modal
+  // dialog is re-registered by the dialog host watch, not by body observation.
+  const hostDialog = vmake('dialog', [], {});
+  hostDialog._modal = true;
+  hostDialog._read = 'host-dialog';
+  const hostWrap = vmake('div', ['dialog-host-wrap']);
+  childOf(hostWrap, hostDialog);
+  bodyChildObserver.fn([{addedNodes: [hostWrap], removedNodes: []}]); run('flush();');
+  const dialogHostObserver = hostObserverFor(hostDialog);
+  assert.ok(dialogHostObserver, 'dialog gets a direct child-list host observer');
+  const wbv = vmake('div', ['wbv'], {hidden: ''});
+  wbv._read = 'wbv';
+  wbv._rects = [{left: 0, top: 0, right: 10, bottom: 10}];
+  call('mount(__a0)', wbv);
+  bodyChildObserver.fn([{addedNodes: [wbv], removedNodes: []}]); run('flush();');
+  const wbvObserver = c.observers.find(o => !o.disconnected && o.nodes.some(([n, opts]) => n === wbv && opts && opts.attributes));
+  assert.ok(wbvObserver, 'body-added viewer gets a scoped attribute observer');
+  run('reads = []; posts = []; queries = [];');
+  bodyChildObserver.fn([{addedNodes: [], removedNodes: [wbv]}]);
+  dialogHostObserver.fn([{addedNodes: [wbv], removedNodes: []}]); run('flush();');
+  assert.equal(wbvObserver.disconnected, true, 'reparenting drops the old body-owned observer');
+  const movedWbvObserver = c.observers.find(o => !o.disconnected && o.nodes.some(([n, opts]) => n === wbv && opts && opts.attributes));
+  assert.ok(movedWbvObserver, 'reparented viewer is re-registered by the dialog host');
+  run('reads = [];');
+  call('setAttr(__a0, "hidden", null)', wbv); run('flush();');
+  assert.equal(run('lastLayoutState.dim'), .5, 'visible reparented viewer dims the shell chrome');
+  assert.deepEqual(Array.from(c.reads), ['wbv', 'style'], 'reparented viewer reads geometry then style');
+  assert.deepEqual(Array.from(c.queries), [], 'reparented viewer toggle performs zero document queries');
+  run('reads = []; posts = []; queries = [];');
+  dialogHostObserver.fn([{addedNodes: [], removedNodes: [wbv]}]); run('flush();');
+  assert.equal(movedWbvObserver.disconnected, true, 'removing reparented viewer disconnects its observer');
+  assert.equal(run('lastLayoutState.dim'), 0, 'removed reparented viewer clears dim');
+  assert.deepEqual(Array.from(c.queries), [], 'reparented viewer removal performs zero document queries');
+  bodyChildObserver.fn([{addedNodes: [], removedNodes: [hostWrap]}]); run('flush();');
+  assert.equal(dialogHostObserver.disconnected, true, 'removing dialog disconnects its host watch');
+}
+
 // Registration/removal and session reset cleanup.
 {
   const oldOwner = vmake('div', ['lmenu']);
