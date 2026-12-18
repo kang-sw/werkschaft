@@ -481,7 +481,14 @@
       "registered_at": "2026-12-17T22:13:30Z"
     },
     "261219-bug-core-holder-windows-runtime-and-test-parity": {
-      "registered_at": "2026-12-18T22:44:19Z"
+      "registered_at": "2026-12-18T22:44:19Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "track/0.56",
+        "phase": "active",
+        "touched_at": "2026-12-18T23:09:09Z"
+      }
     },
     "261219-chore-ci-test-fixture-and-windows-shard-stabilization": {
       "registered_at": "2026-12-18T22:02:00Z",
