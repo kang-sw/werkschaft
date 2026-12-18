@@ -71,6 +71,10 @@ type daemonStartServe struct {
 	writerDone     chan struct{}
 
 	done chan int
+
+	failureMu  sync.Mutex
+	startupErr error
+	cancel     context.CancelFunc
 }
 
 func (s *daemonStartServe) hasOutput() bool {
@@ -103,6 +107,30 @@ func (s *daemonStartServe) abandonOutput() {
 	s.outcomePending = nil
 	s.outputMu.Unlock()
 	s.closeOutput()
+}
+
+func (s *daemonStartServe) recordFailure(err error) {
+	if s == nil || err == nil {
+		return
+	}
+	s.failureMu.Lock()
+	if s.startupErr == nil {
+		s.startupErr = err
+	}
+	cancel := s.cancel
+	s.failureMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (s *daemonStartServe) failure() error {
+	if s == nil {
+		return nil
+	}
+	s.failureMu.Lock()
+	defer s.failureMu.Unlock()
+	return s.startupErr
 }
 
 func (s *daemonStartServe) ensureWriterLocked() {
@@ -310,14 +338,19 @@ func (s *daemonStartServe) launch(args []string, admission func() bool) error {
 	// Ensure owns only the starter lifetime; the daemon runs until its normal
 	// signal/shutdown path completes, independently of Ensure's context.
 	go func() {
-		done <- dashboardServeCommand(
+		code := dashboardServeCommand(
 			append(append([]string(nil), args[1:]...), "--lock-wait", wsdashboard.SuccessorLockWait.String()),
 			dashboardServeHooks{
 				admission:    admission,
 				onProgress:   s.writeProgress,
 				desktopStart: s.desktopStart,
+				onFailure:    s.recordFailure,
 			},
 		)
+		if code != 0 {
+			s.recordFailure(fmt.Errorf("dashboard: in-process serve exited with status %d", code))
+		}
+		done <- code
 	}()
 	return nil
 }

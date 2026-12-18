@@ -176,8 +176,10 @@ func checkMinorFloorForIntent(dir, candidateVersion string, intent StartIntent, 
 	return floor, true, nil
 }
 
-// updateMinorFloor updates dir/daemon-minor-floor under the singleton lock,
-// after startup initialization and before endpoint publication:
+// updateMinorFloor updates dir/daemon-minor-floor atomically under the
+// singleton lock, after the first-crossing cutover preflight and before any
+// writable store open, session binding, recovery, cleanup, or endpoint
+// publication:
 //   - when belowFloor is set and the candidate is below an existing floor, it
 //     lowers the floor to the candidate's minor before the advance check;
 //   - when the floor is absent or lower than the candidate's minor, it writes

@@ -323,6 +323,11 @@ func (h *proxyHost) applyLANChange(server *mcp.Server) {
 	go func() {
 		defer h.background.Done()
 		defer func() { _ = recover() }()
+		if err := wsdashboard.ValidateCommandVersion(version); err != nil {
+			fmt.Fprintf(h.logw, "dashboard: LAN mode change did not take (invalid command version: %v)\n", err)
+			h.replacing.Store(false)
+			return
+		}
 		ctx := context.Background()
 		candidate := func() (string, error) {
 			exe, err := os.Executable()
@@ -532,6 +537,9 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 	independent := fs.Bool("require-independent-lifetime", false, "Windows Electron: prestart before drain, preferring independent lifetime (explicit job-lifetime retry supported)")
 	desktop := fs.Bool("desktop-start", false, "prestart before drain, with an observed predecessor identity or null read from stdin")
 	_ = fs.Parse(args)
+	if err := wsdashboard.ValidateCommandVersion(version); err != nil {
+		fatal("daemon-start", err)
+	}
 	if *independent && runtime.GOOS != "windows" {
 		fatal("daemon-start", fmt.Errorf("--require-independent-lifetime is Windows-only"))
 	}
@@ -618,7 +626,10 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 	}
 	var serving *daemonStartServe
 	if serveRequested && daemonServeImageAllowed(runtime.GOOS, exe, dir) && daemonServeLifetimeAllowed(runtime.GOOS, os.Getenv("WS_MCP_DAEMON_JOB_LIFETIME") == "1", daemonCurrentProcessInJob) {
-		serving = &daemonStartServe{ctx: ctx, dir: dir, desktopStart: desktopCaller, progressEnabled: progressRequested}
+		serveCtx, cancelServe := context.WithCancel(ctx)
+		defer cancelServe()
+		ctx = serveCtx
+		serving = &daemonStartServe{ctx: serveCtx, dir: dir, desktopStart: desktopCaller, progressEnabled: progressRequested, cancel: cancelServe}
 		opts.Log = daemonServeDiagnostics{}
 		opts.Spawn = serving.spawn
 		opts.PrepareSuccessor = serving.prepare
@@ -627,22 +638,29 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 		opts.JoinStarterLock = !inherited
 	}
 	outcome, err := ensure(ctx, opts)
-	if err != nil {
-		fatal("daemon-start", err)
+	if failErr := serving.failure(); failErr != nil {
+		err = failErr
+		outcome = wsdashboard.OutcomeUnavailable
 	}
 	ep, _ := wsdashboard.ReadEndpoint(dir)
 	result := map[string]any{"outcome": outcome, "port": ep.Port, "pid": ep.PID, "version": ep.Version}
+	if err != nil {
+		result["error"] = err.Error()
+	}
 	if serving != nil && serving.hasOutput() {
 		// Only this duplicated pipe receives the outcome. Daemon writers
 		// already use the normal detached destinations.
 		serving.writeOutcome(result)
-		if outcome != wsdashboard.OutcomeUnavailable && ep.PID == os.Getpid() {
+		if err == nil && outcome != wsdashboard.OutcomeUnavailable && ep.PID == os.Getpid() {
 			os.Exit(<-serving.done)
 		}
 	} else {
+		if err != nil {
+			fatal("daemon-start", err)
+		}
 		printJSONOrFatal("daemon-start", result, nil)
 	}
-	if outcome == wsdashboard.OutcomeUnavailable {
+	if err != nil || outcome == wsdashboard.OutcomeUnavailable {
 		os.Exit(1)
 	}
 }
