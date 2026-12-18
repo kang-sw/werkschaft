@@ -513,6 +513,9 @@
     "261218-feat-ws-mcp-tickets-close-review-evidence-gate": {
       "registered_at": "2026-12-18T02:05:39Z"
     },
+    "261218-feat-wsflow-selective-medium-escalation": {
+      "registered_at": "2026-12-18T04:05:58Z"
+    },
     "261218-refactor-split-dashboard-locks-view-asset": {
       "registered_at": "2026-12-17T22:13:30Z"
     }
