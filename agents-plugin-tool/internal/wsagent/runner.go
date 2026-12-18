@@ -680,13 +680,18 @@ type Runner struct {
 	// migrating tracks source reply-ids with an active Clone/Move execution in
 	// flight (beginSessionMigration / endSessionMigration). Guarded by mu.
 	migrating map[string]struct{}
-	// migrationInputMu serializes source input admission against migration
-	// admission/cancellation so a Move cannot be admitted between an input
-	// check and its inbox commit. Leaf lock: never held across inference.
-	migrationInputMu sync.Mutex
+	// migrationInputMu guards the bounded map of per-source input admission
+	// gates. It is a leaf lock and is never held across I/O or callbacks.
+	migrationInputMu    sync.Mutex
+	migrationInputGates map[string]*migrationInputGate
+	// migrationReservationOwners identifies which async job owns a source
+	// migration reservation so late cleanup cannot release a newer one.
+	// Guarded by mu, paired with migrating.
+	migrationReservationOwners map[string]*sessionMigrationJob
 	// Async migration job manager. migrationJobsMu guards the RAM maps and
 	// recent terminal overlay; job locks are leaf locks and are never held
-	// across inference. Views load active/recent metadata lazily once.
+	// across inference or metadata writes. Views are RAM-only and warmed
+	// explicitly at startup.
 	migrationJobsMu       sync.Mutex
 	migrationJobs         map[string]*sessionMigrationJob
 	migrationJobsBySource map[string]*sessionMigrationJob

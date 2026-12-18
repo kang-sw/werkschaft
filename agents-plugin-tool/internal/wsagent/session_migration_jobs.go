@@ -58,9 +58,7 @@ type sessionMigrationJob struct {
 	sourceConv         *conv
 	turnSnap           migrationTurnSnap
 	continuity         migrationContinuity
-	continuityRaw      []byte
 	snapshot           *migrationSnapshot
-	snapshotRaw        []byte
 }
 
 func newSessionMigrationJob(r *Runner, sourceID string, mode wsdashboard.SessionMigrationMode, targetRoot string) *sessionMigrationJob {
@@ -87,8 +85,12 @@ func (j *sessionMigrationJob) closeReady() {
 func (j *sessionMigrationJob) releaseSnapshot() {
 	j.mu.Lock()
 	j.snapshot = nil
-	j.snapshotRaw = nil
 	j.mu.Unlock()
+}
+
+func (j *sessionMigrationJob) clearTerminalEvidenceLocked() {
+	j.snapshot = nil
+	j.continuity = migrationContinuity{}
 }
 
 func (j *sessionMigrationJob) isCanceled() bool {
@@ -114,6 +116,33 @@ func (j *sessionMigrationJob) view() wsdashboard.SessionMigrationView {
 		JobID: j.jobID, SourceReplyID: j.sourceID, ReplyID: j.targetID,
 		Root: root, Label: j.label, Status: j.phase, Mode: j.mode, Fallback: j.fallback,
 	}
+}
+
+// activeView returns the view only for a non-admitting, non-terminal job.
+// Canceled/terminal jobs are never exposed as active rows even before the
+// terminal projection removal runs.
+func (j *sessionMigrationJob) activeView() (wsdashboard.SessionMigrationView, bool) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.admitting || j.canceled || j.terminal || migrationPhaseTerminal(j.phase) {
+		return wsdashboard.SessionMigrationView{}, false
+	}
+	root := j.targetRoot
+	if j.canonicalRoot != "" {
+		root = j.canonicalRoot
+	}
+	return wsdashboard.SessionMigrationView{
+		JobID: j.jobID, SourceReplyID: j.sourceID, ReplyID: j.targetID,
+		Root: root, Label: j.label, Status: j.phase, Mode: j.mode, Fallback: j.fallback,
+	}, true
+}
+
+func migrationPhaseTerminal(phase string) bool {
+	switch phase {
+	case wsmeta.SessionMigrationPhaseCompleted, wsmeta.SessionMigrationPhaseFailed, wsmeta.SessionMigrationPhaseCanceled:
+		return true
+	}
+	return false
 }
 
 func (j *sessionMigrationJob) checkActive() error {
@@ -157,31 +186,27 @@ func (r *Runner) validateMigrationRequest(ctx context.Context, req wsdashboard.S
 }
 
 // SessionMigrationViews returns the bounded active job views plus the bounded
-// recent terminal overlay. Active rows are loaded lazily from the additive
-// store once; later calls are RAM-only.
+// recent terminal overlay from RAM only. It performs no store or filesystem
+// I/O; startup explicitly warms metadata before views are served.
 func (r *Runner) SessionMigrationViews() []wsdashboard.SessionMigrationView {
 	if r == nil {
 		return nil
 	}
-	r.loadMigrationViews()
 	r.migrationJobsMu.Lock()
 	defer r.migrationJobsMu.Unlock()
 	active := make([]wsdashboard.SessionMigrationView, 0, len(r.migrationJobs)+len(r.migrationLoadedActive))
 	seen := make(map[string]bool, len(r.migrationJobs)+len(r.migrationLoadedActive))
 	// Live jobs override any loaded metadata row for the same job id.
 	for _, j := range r.migrationJobs {
-		j.mu.Lock()
-		admitting := j.admitting
-		j.mu.Unlock()
-		if admitting {
+		v, ok := j.activeView()
+		if !ok {
 			continue
 		}
-		v := j.view()
 		active = append(active, v)
 		seen[v.JobID] = true
 	}
 	for id, v := range r.migrationLoadedActive {
-		if seen[id] {
+		if seen[id] || migrationPhaseTerminal(v.Status) {
 			continue
 		}
 		active = append(active, v)
@@ -198,7 +223,12 @@ func (r *Runner) SessionMigrationViews() []wsdashboard.SessionMigrationView {
 	return out
 }
 
-func (r *Runner) loadMigrationViews() {
+// WarmSessionMigrationViews explicitly loads the bounded active/recent job
+// metadata projection once at startup. Render paths never call it.
+func (r *Runner) WarmSessionMigrationViews(ctx context.Context) error {
+	if r == nil {
+		return nil
+	}
 	r.migrationViewsLoadMu.Lock()
 	defer r.migrationViewsLoadMu.Unlock()
 	r.migrationJobsMu.Lock()
@@ -206,16 +236,28 @@ func (r *Runner) loadMigrationViews() {
 	meta := r.meta
 	r.migrationJobsMu.Unlock()
 	if loaded || meta == nil {
-		return
+		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), migrationStartupTimeout)
-	defer cancel()
-	active, _ := meta.ActiveSessionMigrationJobs(ctx, migrationJobLoadLimit)
-	recent, _ := meta.RecentSessionMigrationJobs(ctx, migrationJobRecentCap)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, migrationStartupTimeout)
+		defer cancel()
+	}
+	active, err := meta.ActiveSessionMigrationJobs(ctx, migrationJobLoadLimit)
+	if err != nil {
+		return err
+	}
+	recent, err := meta.RecentSessionMigrationJobs(ctx, migrationJobRecentCap)
+	if err != nil {
+		return err
+	}
 	r.migrationJobsMu.Lock()
 	defer r.migrationJobsMu.Unlock()
 	if r.migrationViewsLoaded {
-		return
+		return nil
 	}
 	if r.migrationLoadedActive == nil {
 		r.migrationLoadedActive = map[string]wsdashboard.SessionMigrationView{}
@@ -230,6 +272,19 @@ func (r *Runner) loadMigrationViews() {
 		r.addRecentLocked(migrationViewFromRow(row))
 	}
 	r.migrationViewsLoaded = true
+	return nil
+}
+
+// loadMigrationViews preserves the existing internal startup seam.
+func (r *Runner) loadMigrationViews() {
+	if r == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), migrationStartupTimeout)
+	defer cancel()
+	if err := r.WarmSessionMigrationViews(ctx); err != nil && r.opts.Log != nil {
+		fmt.Fprintf(r.opts.Log, "agent: warm session migration views: %v\n", err)
+	}
 }
 
 func migrationViewFromRow(row wsmeta.SessionMigrationJob) wsdashboard.SessionMigrationView {
@@ -250,13 +305,41 @@ func (r *Runner) SetSessionMigrationWake(wake func()) {
 	r.migrationJobsMu.Unlock()
 }
 
-func (r *Runner) wakeMigrationViews() {
+func (r *Runner) migrationWakeFn() func() {
 	r.migrationJobsMu.Lock()
 	wake := r.migrationWake
 	r.migrationJobsMu.Unlock()
-	if wake != nil {
+	return wake
+}
+
+func (r *Runner) wakeMigrationViews() {
+	if wake := r.migrationWakeFn(); wake != nil {
 		wake()
 	}
+}
+
+func (r *Runner) recordJobView(job *sessionMigrationJob, terminal bool) {
+	v := job.view()
+	r.migrationJobsMu.Lock()
+	if r.migrationLoadedActive == nil {
+		r.migrationLoadedActive = map[string]wsdashboard.SessionMigrationView{}
+	}
+	if terminal {
+		if r.migrationJobs[job.jobID] == job {
+			delete(r.migrationJobs, job.jobID)
+		}
+		if r.migrationJobsBySource[job.sourceID] == job {
+			delete(r.migrationJobsBySource, job.sourceID)
+		}
+		if r.migrationJobs[job.jobID] == nil {
+			delete(r.migrationLoadedActive, job.jobID)
+		}
+		r.addRecentLocked(v)
+	} else if r.migrationJobs[job.jobID] == job {
+		r.migrationLoadedActive[job.jobID] = v
+	}
+	r.migrationJobsMu.Unlock()
+	r.wakeMigrationViews()
 }
 
 func (r *Runner) addRecentLocked(v wsdashboard.SessionMigrationView) {
@@ -272,26 +355,6 @@ func (r *Runner) addRecentLocked(v wsdashboard.SessionMigrationView) {
 	}
 }
 
-func (r *Runner) recordJobView(job *sessionMigrationJob, terminal bool) {
-	v := job.view()
-	r.migrationJobsMu.Lock()
-	if r.migrationLoadedActive == nil {
-		r.migrationLoadedActive = map[string]wsdashboard.SessionMigrationView{}
-	}
-	if terminal {
-		delete(r.migrationJobs, job.jobID)
-		if r.migrationJobsBySource[job.sourceID] == job {
-			delete(r.migrationJobsBySource, job.sourceID)
-		}
-		delete(r.migrationLoadedActive, job.jobID)
-		r.addRecentLocked(v)
-	} else {
-		r.migrationLoadedActive[job.jobID] = v
-	}
-	r.migrationJobsMu.Unlock()
-	r.wakeMigrationViews()
-}
-
 func (r *Runner) removePendingJob(job *sessionMigrationJob) {
 	r.migrationJobsMu.Lock()
 	if r.migrationJobs[job.jobID] == job {
@@ -304,46 +367,168 @@ func (r *Runner) removePendingJob(job *sessionMigrationJob) {
 	job.closeReady()
 }
 
-// enterMigrationInput serializes input admission against migration admission
-// and cancellation. A pending Move admission is awaited; an active Move is
-// durably canceled before the hold/reservation is released and the input is
-// admitted. The returned release must be called after the input commits.
+// migrationInputGate is a bounded per-source gate. It serializes migration
+// admission against in-flight source input without holding any lock across
+// input I/O or callbacks, so a slow or reentrant write on one source cannot
+// block another source.
+type migrationInputGate struct {
+	mu        sync.Mutex
+	cond      *sync.Cond
+	refs      int  // guarded by Runner.migrationInputMu
+	inputs    int  // guarded by mu: registered input operations
+	admitting bool // guarded by mu: admission owns the gate
+}
+
+func (r *Runner) acquireMigrationInputGate(id string) (*migrationInputGate, func()) {
+	r.migrationInputMu.Lock()
+	if r.migrationInputGates == nil {
+		r.migrationInputGates = map[string]*migrationInputGate{}
+	}
+	g := r.migrationInputGates[id]
+	if g == nil {
+		g = &migrationInputGate{}
+		g.cond = sync.NewCond(&g.mu)
+		r.migrationInputGates[id] = g
+	}
+	g.refs++
+	r.migrationInputMu.Unlock()
+	var once sync.Once
+	return g, func() {
+		once.Do(func() {
+			r.migrationInputMu.Lock()
+			g.refs--
+			if g.refs == 0 && r.migrationInputGates[id] == g {
+				delete(r.migrationInputGates, id)
+			}
+			r.migrationInputMu.Unlock()
+		})
+	}
+}
+
+// lockMigrationInputAdmission acquires the source's gate exclusively after
+// all registered inputs finish. The returned release unlocks g.mu and drops
+// the gate reference.
+func (r *Runner) lockMigrationInputAdmission(id string) (*migrationInputGate, func()) {
+	g, releaseRef := r.acquireMigrationInputGate(id)
+	g.mu.Lock()
+	for g.admitting {
+		g.cond.Wait()
+	}
+	g.admitting = true
+	for g.inputs > 0 {
+		g.cond.Wait()
+	}
+	var once sync.Once
+	return g, func() {
+		once.Do(func() {
+			g.admitting = false
+			g.cond.Broadcast()
+			g.mu.Unlock()
+			releaseRef()
+		})
+	}
+}
+
+func (r *Runner) beginSessionMigrationOwned(id string, hold bool, job *sessionMigrationJob) (*conv, bool) {
+	c, ok := r.beginSessionMigrationHolding(id, hold)
+	if !ok {
+		return nil, false
+	}
+	r.mu.Lock()
+	if _, still := r.migrating[id]; !still {
+		r.mu.Unlock()
+		return nil, false
+	}
+	if r.migrationReservationOwners == nil {
+		r.migrationReservationOwners = map[string]*sessionMigrationJob{}
+	}
+	r.migrationReservationOwners[id] = job
+	r.mu.Unlock()
+	return c, true
+}
+
+// releaseJobSourceOwned releases the source migration hold and reservation only
+// while job still owns the reservation. Late cleanup from an older job can
+// never release a newer job's reservation or clear its hold.
+func (r *Runner) releaseJobSourceOwned(job *sessionMigrationJob, releaseHold bool) bool {
+	if job == nil {
+		return false
+	}
+	id := job.sourceID
+	job.mu.Lock()
+	c := job.sourceConv
+	job.sourceConv = nil
+	job.mu.Unlock()
+	r.mu.Lock()
+	if r.migrationReservationOwners[id] != job {
+		r.mu.Unlock()
+		return false
+	}
+	if c != nil && releaseHold {
+		c.releaseMigrationHold()
+	}
+	delete(r.migrationReservationOwners, id)
+	delete(r.migrating, id)
+	r.mu.Unlock()
+	return true
+}
+
+// enterMigrationInput registers one source input operation and serializes it
+// against migration admission/cancellation. It never holds the gate lock
+// across I/O or callbacks. A pending Move admission is awaited; an active Move
+// is durably canceled before the input is admitted.
 func (r *Runner) enterMigrationInput(id string) (func(), error) {
+	g, releaseRef := r.acquireMigrationInputGate(id)
+	g.mu.Lock()
+	for g.admitting {
+		g.cond.Wait()
+	}
+	g.inputs++
+	g.mu.Unlock()
+	var releaseOnce sync.Once
+	release := func() {
+		releaseOnce.Do(func() {
+			g.mu.Lock()
+			g.inputs--
+			if g.inputs == 0 {
+				g.cond.Broadcast()
+			}
+			g.mu.Unlock()
+			releaseRef()
+		})
+	}
 	for {
-		r.migrationInputMu.Lock()
 		r.migrationJobsMu.Lock()
 		job := r.migrationJobsBySource[id]
 		r.migrationJobsMu.Unlock()
 		if job == nil || job.mode != wsdashboard.MigrationMove {
-			return func() { r.migrationInputMu.Unlock() }, nil
+			return release, nil
 		}
 		job.mu.Lock()
 		admitting := job.admitting
 		ready := job.ready
 		job.mu.Unlock()
 		if admitting {
-			r.migrationInputMu.Unlock()
 			<-ready
 			continue
 		}
 		// Active Move preparation: durable cancel fence first, then release
 		// the source hold/reservation, all before admitting this input.
 		if err := r.cancelSessionMigrationJob(job, "source input"); err != nil {
-			r.migrationInputMu.Unlock()
+			release()
 			return nil, err
 		}
-		// Cancellation removes the active job; loop once to verify and then
-		// return the still-held gate.
 		r.migrationJobsMu.Lock()
 		still := r.migrationJobsBySource[id] == job
 		r.migrationJobsMu.Unlock()
 		if still {
 			// Cancellation could not win because publication/recovery owns
 			// the source; refuse input instead of admitting it under a fence.
-			r.migrationInputMu.Unlock()
+			release()
 			return nil, conflict("session is unavailable during migration or recovery")
 		}
-		return func() { r.migrationInputMu.Unlock() }, nil
+		// inputs is still registered, so no new admission can start before
+		// this input finishes; loop once to verify the source is clear.
 	}
 }
 
@@ -363,32 +548,55 @@ func (r *Runner) AdmitSessionMigration(ctx context.Context, req wsdashboard.Sess
 		return wsdashboard.SessionMigrationResult{}, badRequest("session migration requires a lead key store")
 	}
 	isMove := req.Mode == wsdashboard.MigrationMove
-
-	r.migrationInputMu.Lock()
-	if r.stopping.Load() {
-		r.migrationInputMu.Unlock()
-		return wsdashboard.SessionMigrationResult{}, &wsdashboard.SessionMigrationRefusal{
-			Blockers: []wsdashboard.SessionMigrationBlocker{{Kind: wsdashboard.BlockTransition}},
-		}
-	}
-	heldSrc, reserved := r.beginSessionMigrationHolding(sourceID, isMove)
-	if !reserved {
-		r.migrationInputMu.Unlock()
-		return wsdashboard.SessionMigrationResult{}, &wsdashboard.SessionMigrationRefusal{
-			Blockers: []wsdashboard.SessionMigrationBlocker{{Kind: wsdashboard.BlockTransition}},
-		}
-	}
 	job := newSessionMigrationJob(r, sourceID, req.Mode, targetRoot)
+
+	_, releaseAdmission := r.lockMigrationInputAdmission(sourceID)
+	gateHeld := true
+	releaseGate := func() {
+		if gateHeld {
+			gateHeld = false
+			releaseAdmission()
+		}
+	}
+	defer releaseGate()
+	if r.stopping.Load() {
+		return wsdashboard.SessionMigrationResult{}, &wsdashboard.SessionMigrationRefusal{
+			Blockers: []wsdashboard.SessionMigrationBlocker{{Kind: wsdashboard.BlockTransition}},
+		}
+	}
+	heldSrc, reserved := r.beginSessionMigrationOwned(sourceID, isMove, job)
+	if !reserved {
+		return wsdashboard.SessionMigrationResult{}, &wsdashboard.SessionMigrationRefusal{
+			Blockers: []wsdashboard.SessionMigrationBlocker{{Kind: wsdashboard.BlockTransition}},
+		}
+	}
+	job.mu.Lock()
+	job.sourceConv = heldSrc
+	job.mu.Unlock()
+
+	admitted := false
+	wgAdded := false
+	defer func() {
+		if admitted {
+			return
+		}
+		r.releaseJobSourceOwned(job, true)
+		job.mu.Lock()
+		job.clearTerminalEvidenceLocked()
+		job.mu.Unlock()
+		r.removePendingJob(job)
+		if wgAdded {
+			r.migrationJobWG.Done()
+		}
+	}()
+
 	r.migrationJobsMu.Lock()
 	if r.migrationJobsShutdown || len(r.migrationJobs) >= migrationJobActiveCap {
+		count := len(r.migrationJobs)
 		r.migrationJobsMu.Unlock()
-		r.migrationInputMu.Unlock()
-		if heldSrc != nil {
-			heldSrc.releaseMigrationHold()
-		}
-		r.endSessionMigration(sourceID)
+		releaseGate()
 		return wsdashboard.SessionMigrationResult{}, &wsdashboard.SessionMigrationRefusal{
-			Blockers: []wsdashboard.SessionMigrationBlocker{{Kind: wsdashboard.BlockTransition, Count: len(r.migrationJobs)}},
+			Blockers: []wsdashboard.SessionMigrationBlocker{{Kind: wsdashboard.BlockTransition, Count: count}},
 		}
 	}
 	if r.migrationJobs == nil {
@@ -399,20 +607,10 @@ func (r *Runner) AdmitSessionMigration(ctx context.Context, req wsdashboard.Sess
 	}
 	r.migrationJobs[job.jobID] = job
 	r.migrationJobsBySource[sourceID] = job
+	r.migrationJobWG.Add(1)
+	wgAdded = true
 	r.migrationJobsMu.Unlock()
-	r.migrationInputMu.Unlock()
-
-	admitted := false
-	defer func() {
-		if admitted {
-			return
-		}
-		if heldSrc != nil {
-			heldSrc.releaseMigrationHold()
-		}
-		r.endSessionMigration(sourceID)
-		r.removePendingJob(job)
-	}()
+	releaseGate()
 
 	var baseline migrationTurnSnap
 	readiness, err := r.evaluateMigrationReadiness(ctx, sourceID, true, &baseline)
@@ -460,9 +658,13 @@ func (r *Runner) AdmitSessionMigration(ctx context.Context, req wsdashboard.Sess
 			return wsdashboard.SessionMigrationResult{}, err
 		}
 	}
-	continuity, continuityRaw, err := r.captureMigrationContinuity(srcConv)
-	if err != nil {
-		return wsdashboard.SessionMigrationResult{}, err
+	var continuity migrationContinuity
+	var continuityRaw []byte
+	if isMove {
+		continuity, continuityRaw, err = r.captureMigrationContinuity(srcConv)
+		if err != nil {
+			return wsdashboard.SessionMigrationResult{}, err
+		}
 	}
 	canonicalRoot, err := r.opts.LeadKeys.LeadRoot(targetRoot)
 	if err != nil {
@@ -481,24 +683,12 @@ func (r *Runner) AdmitSessionMigration(ctx context.Context, req wsdashboard.Sess
 		srcLabel = r.leadLabelOf(srcRec)
 	}
 
-	job.mu.Lock()
-	job.targetID = targetID
-	job.canonicalRoot = canonicalRoot
-	job.label = srcLabel
-	job.targetKey = preKey
-	job.preallocatedKey = preKey
-	job.phase = wsmeta.SessionMigrationPhasePreparing
-	job.sourceConv = srcConv
-	job.turnSnap = turnSnap
-	job.continuity = continuity
-	job.continuityRaw = continuityRaw
-	job.snapshot = frozen
-	job.snapshotRaw = snapshotRaw
-	job.mu.Unlock()
-
+	// The big snapshot write runs outside migrationJobsMu so rail views and
+	// other sources are never blocked behind SQLite/WAL I/O.
 	r.migrationJobsMu.Lock()
-	if r.migrationJobsShutdown || r.stopping.Load() {
-		r.migrationJobsMu.Unlock()
+	shutting := r.migrationJobsShutdown || r.stopping.Load()
+	r.migrationJobsMu.Unlock()
+	if shutting {
 		return wsdashboard.SessionMigrationResult{}, &wsdashboard.SessionMigrationRefusal{
 			Blockers: []wsdashboard.SessionMigrationBlocker{{Kind: wsdashboard.BlockTransition}},
 		}
@@ -509,17 +699,25 @@ func (r *Runner) AdmitSessionMigration(ctx context.Context, req wsdashboard.Sess
 		Label: srcLabel, TargetKey: preKey, Snapshot: snapshotRaw, Continuity: continuityRaw,
 	})
 	if err != nil {
-		r.migrationJobsMu.Unlock()
 		return wsdashboard.SessionMigrationResult{}, err
 	}
+	snapshotRaw = nil
+	continuityRaw = nil
 	job.mu.Lock()
+	job.targetID = targetID
+	job.canonicalRoot = canonicalRoot
+	job.label = srcLabel
+	job.targetKey = preKey
+	job.preallocatedKey = preKey
+	job.phase = wsmeta.SessionMigrationPhasePreparing
+	job.sourceConv = srcConv
+	job.turnSnap = turnSnap
+	job.continuity = continuity
+	job.snapshot = frozen
 	job.admitting = false
 	job.mu.Unlock()
-	job.closeReady()
-	r.migrationJobWG.Add(1)
 	admitted = true
-	r.migrationJobsMu.Unlock()
-
+	job.closeReady()
 	r.recordJobView(job, false)
 	go func() {
 		defer r.migrationJobWG.Done()
@@ -617,9 +815,7 @@ func (r *Runner) transitionJobPhaseLocked(job *sessionMigrationJob, to string, f
 	terminal := to == wsmeta.SessionMigrationPhaseCompleted || to == wsmeta.SessionMigrationPhaseFailed || to == wsmeta.SessionMigrationPhaseCanceled
 	if terminal {
 		job.terminal = true
-		job.snapshot = nil
-		job.snapshotRaw = nil
-		job.continuityRaw = nil
+		job.clearTerminalEvidenceLocked()
 	}
 	job.mu.Unlock()
 	if terminal {
@@ -742,9 +938,7 @@ func (r *Runner) finishJobPublishingLocked(job *sessionMigrationJob, completed, 
 	job.mu.Lock()
 	job.phase = to
 	job.terminal = true
-	job.snapshot = nil
-	job.snapshotRaw = nil
-	job.continuityRaw = nil
+	job.clearTerminalEvidenceLocked()
 	if fallback {
 		job.fallback = true
 	}
@@ -772,9 +966,7 @@ func (r *Runner) cancelSessionMigrationJob(job *sessionMigrationJob, reason stri
 	job.phase = wsmeta.SessionMigrationPhaseCanceled
 	job.canceled = true
 	job.terminal = true
-	job.snapshot = nil
-	job.snapshotRaw = nil
-	job.continuityRaw = nil
+	job.clearTerminalEvidenceLocked()
 	job.mu.Unlock()
 	job.cancel()
 	r.releaseJobSourceLocked(job)
@@ -785,14 +977,7 @@ func (r *Runner) cancelSessionMigrationJob(job *sessionMigrationJob, reason stri
 // releaseJobSourceLocked releases the source migration hold and reservation.
 // Cancellation calls it only after the durable canceled CAS.
 func (r *Runner) releaseJobSourceLocked(job *sessionMigrationJob) {
-	job.mu.Lock()
-	c := job.sourceConv
-	job.sourceConv = nil
-	job.mu.Unlock()
-	if c != nil {
-		c.releaseMigrationHold()
-	}
-	r.endSessionMigration(job.sourceID)
+	r.releaseJobSourceOwned(job, true)
 }
 
 // CancelSessionMigration durably cancels an active job, releases its source
@@ -878,9 +1063,7 @@ func (r *Runner) failSessionMigrationJob(job *sessionMigrationJob, cause error, 
 		job.mu.Lock()
 		job.phase = wsmeta.SessionMigrationPhaseFailed
 		job.terminal = true
-		job.snapshot = nil
-		job.snapshotRaw = nil
-		job.continuityRaw = nil
+		job.clearTerminalEvidenceLocked()
 		job.mu.Unlock()
 		r.recordJobView(job, true)
 	}
@@ -926,7 +1109,7 @@ func (r *Runner) runSessionMigrationJob(job *sessionMigrationJob) {
 	srcConv := job.sourceConv
 	turnSnap := job.turnSnap
 	srcLabel := job.label
-	continuityRaw := job.continuityRaw
+	continuity := job.continuity
 	preallocatedKey := job.preallocatedKey
 	if preallocatedKey == "" {
 		preallocatedKey = job.targetKey
@@ -970,12 +1153,16 @@ func (r *Runner) runSessionMigrationJob(job *sessionMigrationJob) {
 		r.failSessionMigrationJob(job, errors.New("migration job source conversation is missing"), true)
 		return
 	}
+	// Keep only the cloned source record for publication; the full frozen
+	// snapshot evidence is no longer retained through copy/publication.
+	srcRec := cloneMigrationRecord(frozen.Source)
+	frozen = nil
 	outcome, err := r.publishSessionMigration(job.ctx, migrationPublishInput{
 		sourceID: job.sourceID, mode: job.mode, targetRoot: job.targetRoot,
-		srcConv: srcConv, srcRec: frozenSourceRecord(frozen), checkpoint: checkpoint,
+		srcConv: srcConv, srcRec: srcRec, checkpoint: checkpoint,
 		fallback: fallback, preallocatedKey: preallocatedKey,
 		turnSnap: turnSnap, srcLabel: srcLabel,
-		job: job, continuityRaw: continuityRaw, verifyContinuity: job.mode == wsdashboard.MigrationMove,
+		job: job, continuity: continuity, verifyContinuity: job.mode == wsdashboard.MigrationMove,
 	})
 	if job.isCanceled() {
 		return
@@ -999,31 +1186,15 @@ func (r *Runner) runSessionMigrationJob(job *sessionMigrationJob) {
 	job.opMu.Unlock()
 	if recovery {
 		if outcome.Committed && outcome.SourceRetired {
-			r.endSessionMigration(job.sourceID)
-			job.mu.Lock()
-			job.sourceConv = nil
-			job.mu.Unlock()
+			r.releaseJobSourceOwned(job, false)
 		}
 		return
 	}
 	if outcome.Committed {
-		if srcConv != nil && !outcome.SourceRetired {
-			srcConv.releaseMigrationHold()
-		}
-		r.endSessionMigration(job.sourceID)
-		job.mu.Lock()
-		job.sourceConv = nil
-		job.mu.Unlock()
+		r.releaseJobSourceOwned(job, !outcome.SourceRetired)
 		return
 	}
 	r.releaseJobSourceLocked(job)
-}
-
-func frozenSourceRecord(frozen *migrationSnapshot) Record {
-	if frozen == nil {
-		return Record{}
-	}
-	return frozen.Source
 }
 
 func (c *conv) migrationTurnSnapNow() migrationTurnSnap {
@@ -1038,12 +1209,12 @@ func (c *conv) migrationTurnSnapNow() migrationTurnSnap {
 func (r *Runner) verifyJobMoveContinuity(job *sessionMigrationJob) error {
 	job.mu.Lock()
 	c := job.sourceConv
-	raw := job.continuityRaw
+	continuity := job.continuity
 	job.mu.Unlock()
-	if c == nil || len(raw) == 0 {
+	if c == nil {
 		return errors.New("source continuity evidence unavailable")
 	}
-	return r.verifyMigrationContinuity(c, raw)
+	return r.verifyMigrationContinuityValue(c, continuity)
 }
 
 // RehydrateSessionMigrationJob is the reusable restart seam: it installs a
@@ -1059,7 +1230,7 @@ func (r *Runner) RehydrateSessionMigrationJob(ctx context.Context, jobID string,
 	if err != nil || !found {
 		return nil, found, err
 	}
-	if row.Phase == wsmeta.SessionMigrationPhaseCompleted || row.Phase == wsmeta.SessionMigrationPhaseFailed || row.Phase == wsmeta.SessionMigrationPhaseCanceled {
+	if migrationPhaseTerminal(row.Phase) {
 		return nil, false, nil
 	}
 	if row.Phase == wsmeta.SessionMigrationPhasePublishing {
@@ -1067,17 +1238,51 @@ func (r *Runner) RehydrateSessionMigrationJob(ctx context.Context, jobID string,
 		// fencing rather than a fresh LLM resume.
 		return nil, true, nil
 	}
+	failRow := func(err error) (*sessionMigrationJob, bool, error) {
+		_, _ = r.meta.TransitionSessionMigrationJob(ctx, row.JobID, row.Phase, wsmeta.SessionMigrationPhaseFailed, false)
+		return nil, true, err
+	}
+	if row.Phase != wsmeta.SessionMigrationPhasePreparing && row.Phase != wsmeta.SessionMigrationPhaseSummarizing {
+		return failRow(fmt.Errorf("unsupported session migration job phase %q", row.Phase))
+	}
+	mode := wsdashboard.SessionMigrationMode(row.Mode)
+	if mode != wsdashboard.MigrationClone && mode != wsdashboard.MigrationMove {
+		return failRow(fmt.Errorf("unsupported session migration job mode %q", row.Mode))
+	}
+	if row.SourceReplyID == "" || row.TargetReplyID == "" || row.SourceReplyID == row.TargetReplyID {
+		return failRow(errors.New("session migration job recovery identity is invalid"))
+	}
 	frozen, err := decodeMigrationSnapshot(row.Snapshot)
 	if err != nil {
-		_, _ = r.meta.TransitionSessionMigrationJob(ctx, row.JobID, row.Phase, wsmeta.SessionMigrationPhaseFailed, false)
-		return nil, true, err
+		return failRow(err)
 	}
-	continuity, err := decodeMigrationContinuity(row.Continuity)
-	if err != nil {
-		_, _ = r.meta.TransitionSessionMigrationJob(ctx, row.JobID, row.Phase, wsmeta.SessionMigrationPhaseFailed, false)
-		return nil, true, err
+	if frozen.Source.ReplyID != row.SourceReplyID {
+		return failRow(errors.New("session migration snapshot source identity does not match job row"))
 	}
-	job := newSessionMigrationJob(r, row.SourceReplyID, wsdashboard.SessionMigrationMode(row.Mode), row.TargetRoot)
+	var continuity migrationContinuity
+	if mode == wsdashboard.MigrationMove {
+		continuity, err = decodeMigrationContinuity(row.Continuity)
+		if err != nil {
+			return failRow(err)
+		}
+		if continuity.SourceReplyID != row.SourceReplyID || continuity.SourceWSKey != frozen.Source.WSKey ||
+			continuity.SourceRoot != frozen.Source.Root {
+			return failRow(errors.New("session migration continuity identity does not match job row"))
+		}
+	}
+	if sourceConv == nil {
+		sourceConv = r.resident(row.SourceReplyID)
+	}
+	if sourceConv != nil {
+		if sourceConv.id != row.SourceReplyID {
+			return failRow(errors.New("source conversation identity changed during migration recovery"))
+		}
+		rec := sourceConv.record()
+		if rec.ReplyID != row.SourceReplyID || rec.WSKey != frozen.Source.WSKey || rec.Root != frozen.Source.Root {
+			return failRow(errors.New("source conversation identity changed during migration recovery"))
+		}
+	}
+	job := newSessionMigrationJob(r, row.SourceReplyID, mode, row.TargetRoot)
 	job.jobID = row.JobID
 	job.targetID = row.TargetReplyID
 	job.targetKey = row.TargetKey
@@ -1087,54 +1292,67 @@ func (r *Runner) RehydrateSessionMigrationJob(ctx context.Context, jobID string,
 	job.restartResumeCount = row.RestartResumeCount
 	job.fallback = row.Fallback
 	job.continuity = continuity
-	job.continuityRaw = append([]byte(nil), row.Continuity...)
 	job.snapshot = frozen
-	job.snapshotRaw = append([]byte(nil), row.Snapshot...)
 	job.forcedMechanical = row.RestartResumeCount >= migrationRestartResumeMaxAttempts
-	if canonical, err := r.opts.LeadKeys.LeadRoot(row.TargetRoot); err == nil {
-		job.canonicalRoot = canonical
+	if r.opts.LeadKeys != nil {
+		if canonical, err := r.opts.LeadKeys.LeadRoot(row.TargetRoot); err == nil {
+			job.canonicalRoot = canonical
+		}
 	}
-	if sourceConv == nil {
-		sourceConv = r.resident(row.SourceReplyID)
+
+	_, releaseAdmission := r.lockMigrationInputAdmission(row.SourceReplyID)
+	gateHeld := true
+	releaseGate := func() {
+		if gateHeld {
+			gateHeld = false
+			releaseAdmission()
+		}
 	}
-	job.admitting = false
-	job.closeReady()
-	r.migrationInputMu.Lock()
-	heldSrc, reserved := r.beginSessionMigrationHolding(row.SourceReplyID, job.mode == wsdashboard.MigrationMove)
+	defer releaseGate()
+	if r.stopping.Load() {
+		return nil, true, errMigrationJobShutdown
+	}
+	r.migrationJobsMu.Lock()
+	shutting := r.migrationJobsShutdown
+	r.migrationJobsMu.Unlock()
+	if shutting {
+		return nil, true, errors.New("session migration job manager is shutting down")
+	}
+	heldSrc, reserved := r.beginSessionMigrationOwned(row.SourceReplyID, mode == wsdashboard.MigrationMove, job)
 	if !reserved {
-		r.migrationInputMu.Unlock()
 		return nil, true, errors.New("source migration reservation is busy")
 	}
-	if job.mode == wsdashboard.MigrationMove && sourceConv != nil && heldSrc != sourceConv {
-		if heldSrc != nil {
-			heldSrc.releaseMigrationHold()
-		}
-		r.endSessionMigration(row.SourceReplyID)
-		r.migrationInputMu.Unlock()
-		return nil, true, errors.New("source conversation changed during migration recovery")
+	job.sourceConv = heldSrc
+	cleanup := func(err error) (*sessionMigrationJob, bool, error) {
+		r.releaseJobSourceOwned(job, true)
+		job.mu.Lock()
+		job.clearTerminalEvidenceLocked()
+		job.mu.Unlock()
+		return nil, true, err
+	}
+	if mode == wsdashboard.MigrationMove && sourceConv != nil && heldSrc != sourceConv {
+		return cleanup(errors.New("source conversation changed during migration recovery"))
 	}
 	src := heldSrc
 	if src == nil {
 		src = sourceConv
 	}
-	if job.mode == wsdashboard.MigrationMove && src == nil {
-		r.endSessionMigration(row.SourceReplyID)
-		r.migrationInputMu.Unlock()
-		return nil, true, errors.New("source conversation unavailable during migration recovery")
+	if mode == wsdashboard.MigrationMove && src == nil {
+		return cleanup(errors.New("source conversation unavailable during migration recovery"))
 	}
 	job.sourceConv = src
 	if src != nil {
 		job.turnSnap = src.migrationTurnSnapNow()
 	}
+	job.admitting = false
 	r.migrationJobsMu.Lock()
 	if existing := r.migrationJobs[job.jobID]; existing != nil {
 		r.migrationJobsMu.Unlock()
-		if heldSrc != nil {
-			heldSrc.releaseMigrationHold()
-		}
-		r.endSessionMigration(row.SourceReplyID)
-		r.migrationInputMu.Unlock()
-		return nil, true, errors.New("session migration job already rehydrated")
+		return cleanup(errors.New("session migration job already rehydrated"))
+	}
+	if existing := r.migrationJobsBySource[job.sourceID]; existing != nil {
+		r.migrationJobsMu.Unlock()
+		return cleanup(errors.New("source already has an active migration job"))
 	}
 	if r.migrationJobs == nil {
 		r.migrationJobs = map[string]*sessionMigrationJob{}
@@ -1145,7 +1363,8 @@ func (r *Runner) RehydrateSessionMigrationJob(ctx context.Context, jobID string,
 	r.migrationJobs[job.jobID] = job
 	r.migrationJobsBySource[job.sourceID] = job
 	r.migrationJobsMu.Unlock()
-	r.migrationInputMu.Unlock()
+	releaseGate()
+	job.closeReady()
 	r.recordJobView(job, false)
 	return job, true, nil
 }
@@ -1179,25 +1398,78 @@ func (r *Runner) ResumeSessionMigrationJobWithSnapshot(ctx context.Context, job 
 		return errors.New("session migration job already started")
 	}
 	phase := job.phase
-	count := job.restartResumeCount
 	mode := job.mode
 	srcConv := job.sourceConv
-	raw := job.continuityRaw
+	continuity := job.continuity
 	job.mu.Unlock()
-	if phase == wsmeta.SessionMigrationPhasePublishing ||
-		phase == wsmeta.SessionMigrationPhaseCompleted ||
-		phase == wsmeta.SessionMigrationPhaseFailed ||
-		phase == wsmeta.SessionMigrationPhaseCanceled {
+	if phase == wsmeta.SessionMigrationPhasePublishing || migrationPhaseTerminal(phase) {
 		job.opMu.Unlock()
 		return nil
 	}
+	job.opMu.Unlock()
 	if mode == wsdashboard.MigrationMove {
-		if err := r.verifyMigrationContinuity(srcConv, raw); err != nil {
-			job.opMu.Unlock()
+		if srcConv == nil {
+			err := errors.New("source conversation unavailable during migration recovery")
+			r.failSessionMigrationJob(job, err, true)
+			return err
+		}
+		// Continuity verification performs filesystem reads; keep it off
+		// the publication lock so cancellation is never blocked behind I/O.
+		if err := r.verifyMigrationContinuityValue(srcConv, continuity); err != nil {
+			if job.isCanceled() {
+				return nil
+			}
 			r.failSessionMigrationJob(job, err, true)
 			return err
 		}
 	}
+	job.opMu.Lock()
+	if job.isCanceled() || job.isTerminal() {
+		job.opMu.Unlock()
+		return nil
+	}
+	job.mu.Lock()
+	if job.started {
+		job.mu.Unlock()
+		job.opMu.Unlock()
+		return errors.New("session migration job already started")
+	}
+	phase = job.phase
+	count := job.restartResumeCount
+	mode = job.mode
+	srcConv = job.sourceConv
+	job.mu.Unlock()
+	if phase == wsmeta.SessionMigrationPhasePublishing || migrationPhaseTerminal(phase) {
+		job.opMu.Unlock()
+		return nil
+	}
+	if mode == wsdashboard.MigrationMove && srcConv == nil {
+		job.opMu.Unlock()
+		err := errors.New("source conversation unavailable during migration recovery")
+		r.failSessionMigrationJob(job, err, true)
+		return err
+	}
+	// Register the waitgroup work under migrationJobsMu before the durable
+	// resume CAS, rejecting shutdown so Wait cannot race Add.
+	r.migrationJobsMu.Lock()
+	if r.migrationJobsShutdown || r.stopping.Load() {
+		r.migrationJobsMu.Unlock()
+		job.opMu.Unlock()
+		return errMigrationJobShutdown
+	}
+	if r.migrationJobs[job.jobID] != job {
+		r.migrationJobsMu.Unlock()
+		job.opMu.Unlock()
+		return errors.New("session migration job is not active")
+	}
+	r.migrationJobWG.Add(1)
+	r.migrationJobsMu.Unlock()
+	launched := false
+	defer func() {
+		if !launched {
+			r.migrationJobWG.Done()
+		}
+	}()
 	forceMechanical := false
 	if count >= maxAttempts {
 		forceMechanical = true
@@ -1213,10 +1485,7 @@ func (r *Runner) ResumeSessionMigrationJobWithSnapshot(ctx context.Context, job 
 				job.opMu.Unlock()
 				return rerr
 			}
-			if !found || row.Phase == wsmeta.SessionMigrationPhasePublishing ||
-				row.Phase == wsmeta.SessionMigrationPhaseCompleted ||
-				row.Phase == wsmeta.SessionMigrationPhaseFailed ||
-				row.Phase == wsmeta.SessionMigrationPhaseCanceled {
+			if !found || row.Phase == wsmeta.SessionMigrationPhasePublishing || migrationPhaseTerminal(row.Phase) {
 				job.opMu.Unlock()
 				return nil
 			}
@@ -1240,9 +1509,7 @@ func (r *Runner) ResumeSessionMigrationJobWithSnapshot(ctx context.Context, job 
 	job.started = true
 	job.mu.Unlock()
 	job.opMu.Unlock()
-	r.migrationJobsMu.Lock()
-	r.migrationJobWG.Add(1)
-	r.migrationJobsMu.Unlock()
+	launched = true
 	go func() {
 		defer r.migrationJobWG.Done()
 		r.runSessionMigrationJob(job)

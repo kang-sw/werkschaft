@@ -47,7 +47,7 @@ type migrationPublishInput struct {
 	turnSnap         migrationTurnSnap
 	srcLabel         string
 	job              *sessionMigrationJob
-	continuityRaw    []byte
+	continuity       migrationContinuity
 	verifyContinuity bool
 }
 
@@ -134,7 +134,8 @@ func (r *Runner) ExecuteSessionMigration(ctx context.Context, req wsdashboard.Se
 	if err != nil {
 		return wsdashboard.SessionMigrationResult{}, err
 	}
-	srcRec = frozen.Source
+	srcRec = cloneMigrationRecord(frozen.Source)
+	frozen = nil
 	if !isMove {
 		if err := srcConv.recheckCloneSnapshot(turnSnap); err != nil {
 			return wsdashboard.SessionMigrationResult{}, err
@@ -304,6 +305,13 @@ func (r *Runner) publishSessionMigration(ctx context.Context, in migrationPublis
 	} else if refusal != nil {
 		return outcome, rollbackDestination(refusal)
 	}
+	if in.verifyContinuity && in.job != nil {
+		// Full continuity verification uses filesystem metadata reads and
+		// runs off the source actor before the final retirement transaction.
+		if err := r.verifyMigrationContinuityValue(srcConv, in.continuity); err != nil {
+			return outcome, rollbackDestination(err)
+		}
+	}
 	releasePub := func() {}
 	actorCtx := ctx
 	if in.job != nil {
@@ -339,7 +347,9 @@ func (r *Runner) publishSessionMigration(ctx context.Context, in migrationPublis
 	opID := migrationOperationID(sourceID, dstID)
 	ran := srcConv.do(func() {
 		if in.verifyContinuity && in.job != nil {
-			if err := r.verifyMigrationContinuity(srcConv, in.continuityRaw); err != nil {
+			// Minimal final guard: record digest only, no filesystem I/O on
+			// the source actor.
+			if err := r.verifyMigrationContinuityRecord(srcConv, in.continuity); err != nil {
 				stepErr = err
 				return
 			}
