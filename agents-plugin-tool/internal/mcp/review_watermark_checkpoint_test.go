@@ -129,6 +129,7 @@ func TestServeStdioTicketsCloseReviewWatermarkNudgeSurfacesAndQuiets(t *testing.
 
 	server := reviewNudgeServer(t, root)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
+	disableTicketsCloseReviewPhase(t, server, key)
 
 	staleResp := callToolWithKey(t, server, 2, key, "tickets.close", map[string]any{"stem": stemStale, "status": "done"})
 	if !strings.Contains(staleResp, "review-watermark:") {
@@ -159,6 +160,7 @@ func TestServeStdioReviewWatermarkNudgeSkipsWorkerKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mint worker key: %v", err)
 	}
+	disableTicketsCloseReviewPhase(t, server, leadKey, workerKey)
 
 	stems := []string{"260101-feat-review-nudge-worker", "260101-feat-review-nudge-lead"}
 	for _, stem := range stems {
@@ -302,6 +304,7 @@ func TestServeStdioTicketsCloseReviewWatermarkNudgeToleratesMalformedLocalConfig
 
 	server := reviewNudgeServer(t, root)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
+	disableTicketsCloseReviewPhase(t, server, key)
 
 	resp := callToolWithKey(t, server, 2, key, "tickets.close", map[string]any{"stem": stem, "status": "done"})
 	if !strings.Contains(resp, "review-watermark:") {
@@ -595,6 +598,7 @@ func testReviewWatermarkAdvisoryParity(t *testing.T, mode string) {
 
 	server := reviewNudgeServer(t, root)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
+	disableTicketsCloseReviewPhase(t, server, key)
 	if mode == "require" {
 		resolver := server.sessionResolver(key, builtinConfigDefaults())
 		if err := resolver.Set(wsconfig.ItemReviewWatermarkMode, mode, wsconfig.SetOptions{SessionKey: key, ExplicitScope: wsconfig.ScopeProject}); err != nil {

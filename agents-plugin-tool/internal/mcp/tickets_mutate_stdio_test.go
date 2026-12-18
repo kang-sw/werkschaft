@@ -243,6 +243,7 @@ func TestServeStdioTicketsCloseUnresolvedPhaseStatesSoftWarnNextInstruction(t *t
 	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 902607, root, nil))
+	disableTicketsCloseReviewPhase(t, server, key)
 
 	closeResp := callToolWithKey(t, server, 1, key, "tickets.close", map[string]any{
 		"stem":   stem,
@@ -284,6 +285,7 @@ func TestServeStdioTicketsCloseMergeReviewNudgeOnUnmergedImplBranch(t *testing.T
 	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
+	disableTicketsCloseReviewPhase(t, server, key)
 
 	closeResp := callToolWithKey(t, server, 2, key, "tickets.close", map[string]any{
 		"stem":   stem,
@@ -314,6 +316,7 @@ func TestServeStdioTicketsCloseWarnsWhenImplMergeStateUnverifiable(t *testing.T)
 	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
+	disableTicketsCloseReviewPhase(t, server, key)
 	resp := callToolWithKey(t, server, 2, key, "tickets.close", map[string]any{"stem": stem, "status": "done"})
 	if !strings.Contains(resp, "Warning: could not verify implementation merge state") {
 		t.Fatalf("missing observable merge-state warning: %s", resp)
@@ -347,6 +350,7 @@ func TestServeStdioTicketsCloseNoMergeReviewNudgeWhenImplBranchClean(t *testing.
 	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
+	disableTicketsCloseReviewPhase(t, server, key)
 
 	closeResp := callToolWithKey(t, server, 2, key, "tickets.close", map[string]any{
 		"stem":   stem,
@@ -378,6 +382,7 @@ func TestServeStdioTicketsCloseNoMergeReviewNudgeOnPlainBranch(t *testing.T) {
 	server := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Env: env})
 	t.Cleanup(server.Close)
 	key, _ := parseLoginResponse(t, callLogin(t, server, 1, root, nil))
+	disableTicketsCloseReviewPhase(t, server, key)
 
 	closeResp := callToolWithKey(t, server, 2, key, "tickets.close", map[string]any{
 		"stem":   stem,

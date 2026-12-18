@@ -413,6 +413,7 @@ func TestTicketsCloseDeliversPartialMutationNoticeOverMCP(t *testing.T) {
 		"ai-docs/tickets/ready/260101-feat-a.md":     "---\ntitle: A\n---\n# A\n",
 		"ai-docs/tickets/todo/260102-feat-shadow.md": "---\ntitle: Shadow\n---\n# Shadow\n",
 	})
+	mustWrite(t, root, ".ws-workflow/config.json", `{"schema_version":1,"overrides":{"review_phase":"off"}}`+"\n")
 	doneDir := filepath.Join(root, "ai-docs", "tickets", ".done")
 	if err := os.MkdirAll(doneDir, 0o755); err != nil {
 		t.Fatal(err)

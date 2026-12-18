@@ -1,5 +1,5 @@
 {
-  "brief_sha256": "e1b7f74101fdb9fa0792c49d194c04f603523e45681b1d1b0a987f082a20528e",
+  "brief_sha256": "7a88d1ef68469f2c4c77b23448e2069f25d30fd4c2764821445bcb24487e7c0c",
   "detail_json_sha256": {
     "agenda.clear": "64f6b90eb015a63cfa525aea013d76cd96be4e521ff9c7713f098a1efe637217",
     "agenda.list": "ffda1f4d57e848705bfed145d37476b4e2ff5aaeecb7cf4509a109a2eb3b59ff",
@@ -139,7 +139,7 @@
     "studio.view_attachment": "7797189098cb945828eacdbd554bf7981d038c4f1597c9b16fae169bba7046e2",
     "tickets.acquire": "21517480a6bebf8ae2b005e4f3088551698bf8dfbe6c062ec6233c4baf1f2240",
     "tickets.checklist": "cd00d0b4b504c6a51b522a6f07fae897b66bc72ab7e8143ccfa5a56f1adf6da8",
-    "tickets.close": "1cdf21887fd12b86aca7ea84c189986d811eac09c144e94f2c694559f85de1fe",
+    "tickets.close": "8beb4f9c0e5bdae9b03097d0411b4e01e771379ea5dddb4501911bc7fabbfa68",
     "tickets.create_empty": "438d62cf4381ba658cf0db1bf3614e5e422249c48b2ae2c281dc889fdb5df1ec",
     "tickets.index_init": "5a9bb78dfbb39d2d4906a8a5852ec8c4aafe578e9622e1cdb3709e30c046e278",
     "tickets.move": "662a92c9bca6999de04e59eae5340a00820a1138344143c7d82e15532f08b42f",
@@ -318,7 +318,7 @@
     "studio.view_attachment": "969190871c281352e413f793aad4fc0ceeb23a96df136022a3f820e54c206248",
     "tickets.acquire": "e4ac8910c5769c185aff6c3de035b7c8f24efa73ccb21cbe8e789e53b063b3f7",
     "tickets.checklist": "78ae74bf49c3979285f4838eeb65727a286ae6ea66d0f0b437e35f28f1ad8e2b",
-    "tickets.close": "6b2e79125c12ee6258982a6637bf9298cf1fa3d51afbd54c3d3a096bd200af46",
+    "tickets.close": "7658c6392fd1f8945cf07cb453bf801b85383b883efc3439cd7b9f803edd396c",
     "tickets.create_empty": "6d3e6eee92f18f4d974d0cd2c9f5366f1e6d63e2a9d2e6d5e19bf26670055ad4",
     "tickets.index_init": "7c4e4e866f39e7ab9cbbb9b8c029ddaa3f608ef020764da88a987efe91739119",
     "tickets.move": "d6b74e0606aabeaa583e944890f618d81c6b2211b2c0d35ba4d10d36b943d35a",

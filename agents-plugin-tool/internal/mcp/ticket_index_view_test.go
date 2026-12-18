@@ -84,6 +84,7 @@ func TestNoRefPathIsByteIdentical(t *testing.T) {
 	for _, c := range []*ixCheckout{withOrigin, noOrigin} {
 		c.git("checkout", "--quiet", "-b", "scratch")
 		c.runner.reset()
+		c.disableCloseReviewGate()
 	}
 	override := []any{"dangerously_override_lease_status", true, "reason", "probe"}
 	steps := []struct {
@@ -308,6 +309,8 @@ func TestOwnershipFilterAndOriginHint(t *testing.T) {
 	x := e.clone("x", "a@example.com")
 	y := e.clone("y", "b@example.com")
 	x.init()
+	y.disableCloseReviewGate()
+	x.disableCloseReviewGate()
 	y.mustCall("tickets.close", map[string]any{"stem": stemGamma, "status": "done"}) // closed lease, unmerged
 	y.mustCall("tickets.create_empty", map[string]any{"stem": "feat-y-only", "initial_state": "idea"})
 	matches, _ := filepath.Glob(filepath.Join(y.root, "ai-docs/tickets/idea/*-feat-y-only.md"))
@@ -399,6 +402,7 @@ func TestOfflineView(t *testing.T) {
 	y := e.clone("y", "b@example.com")
 	x.init()
 	xb := x.worktree("x-b", "track/b", "develop")
+	x.disableCloseReviewGate()
 	y.acquire(stemGamma)
 	x.acquire(stemBeta) // x's cache now shows gamma held by y
 	x.offline()
@@ -681,6 +685,7 @@ func TestLiveCloseLeavesLeaseAcquiredAfterGuardRead(t *testing.T) {
 	x.acquire(stemGamma) // a pending entry the close's write must still flush
 	x.online()
 	y.acquire(stemAlpha)
+	x.disableCloseReviewGate()
 
 	out := x.mustCall("tickets.close", map[string]any{"stem": stemAlpha, "status": "done"})
 	if n := strings.Count(out, "ticket-index:"); n != 1 || !strings.Contains(out, "ticket-index: "+stemAlpha+" is held by b@example.com") {

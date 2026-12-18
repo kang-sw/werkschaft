@@ -975,6 +975,7 @@ func TestOfflineWritesRecordSequentiallyAndFlush(t *testing.T) {
 	x.init()
 	w := x.worktree("x-b", "track/b", "develop")
 	worker := x.worktree("x-impl", "impl/develop/k1", "develop")
+	x.disableCloseReviewGate()
 	x.offline() // the remote URL is clone-shared config
 
 	start := time.Now()
@@ -1229,6 +1230,7 @@ func TestB5GCRacesAcquire(t *testing.T) {
 	x := e.clone("x", "a@example.com")
 	y := e.clone("y", "b@example.com")
 	x.init()
+	x.disableCloseReviewGate()
 	// Local-only tickets (one unleased, one kept only by an active lease, one
 	// only by a closed lease), and a ticket open only on an unmerged origin
 	// branch.
@@ -1701,6 +1703,8 @@ func TestMoveCloseGuard(t *testing.T) {
 	x.acquire(stemBeta)
 	x.acquire(stemGamma)
 	xb := x.worktree("x-b", "track/b", "develop")
+	x2.disableCloseReviewGate()
+	xb.disableCloseReviewGate()
 
 	for _, tool := range []string{"tickets.move", "tickets.close"} {
 		args := map[string]any{"stem": stemAlpha}
