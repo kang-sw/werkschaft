@@ -285,9 +285,22 @@ func (h *mixedHub) Spawn(id string, s wsholder.SpawnSpec) (wsholder.ChildStatus,
 
 type mixedOpening struct {
 	*wsdashboard.Daemon
-	runner  *wsagent.Runner
-	hub     *mixedHub
-	release func()
+	runner   *wsagent.Runner
+	hub      *mixedHub
+	release  func()
+	host     *proxyHost
+	port     int
+	done     chan struct{}
+	startErr error
+}
+
+func (o *mixedOpening) waitPublished(t *testing.T) {
+	t.Helper()
+	wstestutil.WaitSignal(t, "daemon publication", o.done)
+	if o.startErr != nil || o.Daemon == nil || o.Endpoint().Port <= 0 || o.port != 0 && o.Endpoint().Port != o.port {
+		t.Fatal("isolated daemon failed to publish on the requested port")
+	}
+	o.host.live.Store(o.Daemon)
 }
 
 func (f *mixedRig) open(port int, stall bool) *mixedOpening {
@@ -328,8 +341,9 @@ func (f *mixedRig) open(port int, stall bool) *mixedOpening {
 	entered, release := make(chan struct{}), make(chan struct{})
 	unblock := sync.OnceFunc(func() { close(release) })
 	if stall {
-		// Only the shard scan runs until entered. Claim one read before
-		// waiting so concurrent Core/PTY reads never wait on a shared lock.
+		// The production startup scan runs its Core tenant census until
+		// entered. Claim one read before waiting so concurrent Core/PTY reads
+		// never wait on a shared lock.
 		var claimed atomic.Bool
 		observe = func(op core.FileOperation) {
 			if op.Operation == "read_record" && claimed.CompareAndSwap(false, true) {
@@ -344,12 +358,10 @@ func (f *mixedRig) open(port int, stall bool) *mixedOpening {
 		Backends: backends, DaemonVersion: version, Holders: h, WSMCP: agentDaemonMCP})
 	host := runnerProxyHost(t, r)
 	host.dir, host.logw = f.dir, io.Discard
-	o := &mixedOpening{runner: r, hub: h, release: unblock}
-	done := make(chan struct{})
-	var startErr error
+	o := &mixedOpening{runner: r, hub: h, release: unblock, host: host, port: port, done: make(chan struct{})}
 	t.Cleanup(func() {
 		unblock()
-		wstestutil.WaitSignal(t, "joined daemon startup", done)
+		wstestutil.WaitSignal(t, "joined daemon startup", o.done)
 		if o.Daemon != nil {
 			o.Close()
 		} else {
@@ -357,23 +369,18 @@ func (f *mixedRig) open(port int, stall bool) *mixedOpening {
 		}
 	})
 	go func() {
-		defer close(done)
-		if stall {
-			h.ScanShardsForStartup()
-			select {
-			case <-entered:
-			case <-release:
-				return
-			}
-		}
-		o.Daemon, startErr = wsdashboard.StartDaemon(wsdashboard.DaemonOptions{Dir: f.dir, Home: f.home, Port: port, Version: version,
+		defer close(o.done)
+		o.Daemon, o.startErr = wsdashboard.StartDaemon(wsdashboard.DaemonOptions{Dir: f.dir, Home: f.home, Port: port, Version: version,
 			ScratchCapture: true, Proxy: host, Agents: r, Holders: h, Harnesses: r.DashboardHarnesses(), Log: io.Discard})
 	}()
-	wstestutil.WaitSignal(t, "daemon publication independent of shard discovery", done)
-	if startErr != nil || o.Daemon == nil || o.Endpoint().Port <= 0 || port != 0 && o.Endpoint().Port != port {
-		t.Fatal("isolated daemon failed to publish on the requested port")
+	if stall {
+		// StartDaemon drives the actual startup scan into Core discovery. Hold
+		// it here so the main test goroutine can assert the incomplete census
+		// and release it before waiting for publication.
+		wstestutil.WaitSignal(t, "daemon startup blocked in Core discovery", entered)
+		return o
 	}
-	host.live.Store(o.Daemon)
+	o.waitPublished(t)
 	return o
 }
 
@@ -496,8 +503,8 @@ func (c mixedTurn) pending(t *testing.T, o *mixedOpening) {
 	t.Helper()
 	c.checkBinding(t, o)
 	_, err := o.hub.Hub.Status(c.holder)
-	if !errors.Is(err, wsholder.ErrUnknownHolderIncomplete) || !o.hub.ListForStartup(true).Incomplete || o.hub.ListForStartup(false).Incomplete || c.requests.Load() != 1 {
-		t.Fatal("pending Pi child lost incomplete census protection or legacy census incomplete")
+	if !errors.Is(err, wsholder.ErrUnknownHolderIncomplete) || !o.hub.ListForStartup(true).Incomplete || c.requests.Load() != 1 {
+		t.Fatal("pending Pi child lost incomplete Core tenant census protection")
 	}
 	select {
 	case <-c.disconnected:
@@ -561,19 +568,37 @@ func (f *mixedRig) drain(o *mixedOpening, pi mixedTurn) {
 	o.hub.DrainShards(wsagent.BackendPiRPC, wscred.DefaultAccountSlotID, 0)
 	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
-	found, err := core.Discover(ctx, core.DiscoveryOptions{CacheDir: f.core.CacheDir, Kind: "shard"})
-	if err != nil || len(found) != 1 || !found[0].Authenticated {
-		t.Fatal("missing isolated Pi shard")
-	}
-	client, err := core.Attach(ctx, found[0].Record)
-	if err != nil {
-		t.Fatal("cannot inspect isolated Pi shard")
-	}
-	defer client.Close()
-	list, err := client.List(ctx, core.ListOptions{})
-	if err != nil || list.State != "draining" || len(list.Children) != 1 || list.Children[0].PID != pi.pid || list.Children[0].State != "running" {
-		t.Fatal("drain did not preserve the active Pi child")
-	}
+	// Production shards live as Core tenants; the drain must keep the active
+	// Pi child reachable in the one authenticated Core tenant inventory.
+	wstestutil.Wait(t, "isolated Core Pi tenant draining with active child", func() (bool, string) {
+		found, err := core.Discover(ctx, core.DiscoveryOptions{CacheDir: f.core.CacheDir})
+		if err != nil {
+			return false, err.Error()
+		}
+		if len(found) != 1 || !found[0].Authenticated {
+			return false, fmt.Sprintf("Core generations=%d", len(found))
+		}
+		client, err := core.Attach(ctx, found[0].Record)
+		if err != nil {
+			return false, err.Error()
+		}
+		defer client.Close()
+		inv, err := client.ShardInventory(ctx, core.ShardInventoryOptions{})
+		if err != nil {
+			return false, err.Error()
+		}
+		for _, tenant := range inv.Tenants {
+			if tenant.Key.Harness != wsagent.BackendPiRPC {
+				continue
+			}
+			for _, child := range tenant.Children {
+				if tenant.State == "draining" && child.PID == pi.pid && child.State == "running" {
+					return true, ""
+				}
+			}
+		}
+		return false, fmt.Sprintf("inventory state=%s tenants=%d", inv.State, len(inv.Tenants))
+	})
 }
 
 func runMixedReload(t *testing.T, exe core.ExecutableIdentity, scenario string) {
@@ -601,10 +626,14 @@ func runMixedReload(t *testing.T, exe core.ExecutableIdentity, scenario string) 
 	fire(pi.pid)
 	start := time.Now()
 	next := f.open(port, scenario == "stall")
+	turns := legacy
 	if scenario == "stall" {
 		pi.pending(t, next)
+		next.release()
+		turns = append(append([]mixedTurn{}, legacy...), pi)
 	}
-	exchangeMixed(t, next, legacy, start)
+	next.waitPublished(t)
+	exchangeMixed(t, next, turns, start)
 	switch scenario {
 	case "baseline":
 		return
@@ -617,9 +646,8 @@ func runMixedReload(t *testing.T, exe core.ExecutableIdentity, scenario string) 
 		t.Logf("Pi %s isolated, original holder retired", scenario)
 		return
 	case "stall":
-		pi.pending(t, next)
-		t.Logf("Pi discovery still blocked after all legacy exchanges, releasing at %s", time.Since(start))
-		next.release()
+		t.Logf("Pi discovery released before publication at %s", time.Since(start))
+		return
 	}
 	exchangeMixed(t, next, []mixedTurn{pi}, start)
 }

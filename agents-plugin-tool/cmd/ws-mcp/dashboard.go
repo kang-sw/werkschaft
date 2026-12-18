@@ -42,6 +42,10 @@ type dashboardServeHooks struct {
 	admission    func() bool
 	onProgress   func(string)
 	desktopStart bool
+	// onFailure receives startup errors when the process has redirected its
+	// standard streams (in-process successor serve), so the starter can report
+	// the error through its outcome channel instead of only the diagnostic log.
+	onFailure func(error)
 }
 
 // dashboardCommand runs the machine-wide dashboard daemon in the foreground.
@@ -57,6 +61,15 @@ func dashboardCommand(args []string) {
 // hooks.admission runs at the same pre-lock boundary as detached desktop preflight.
 func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	totalPhase := wsstate.BeginStartupPhase()
+	fail := func(err error) int {
+		if hooks.onFailure != nil {
+			fmt.Fprintf(os.Stderr, "ws-mcp dashboard: %v\n", err)
+			hooks.onFailure(err)
+			return 1
+		}
+		fatal("dashboard", err)
+		return 1
+	}
 	fs := flag.NewFlagSet("dashboard", flag.ExitOnError)
 	port := fs.Int("port", wsdashboard.DefaultPort, "preferred loopback port; 0 lets the OS choose, and a taken port falls back to an OS-chosen one")
 	lan := fs.Bool("lan", false, "listen on every network interface and admit a request from another device only with the LAN access token; the starter (daemon-start) passes it when the global dashboard.lan_enabled value is on")
@@ -66,9 +79,12 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	startIntent := fs.String("start-intent", "", "why the starter invoked this daemon (absence, upgrade, or replace); empty defaults to absence")
 	belowFloor := fs.Bool("below-floor", false, "admit starting below the state directory's daemon-minor-floor and lower the floor to this daemon's minor")
 	_ = fs.Parse(args)
+	if err := wsdashboard.ValidateCommandVersion(version); err != nil {
+		return fail(err)
+	}
 	intent, err := wsdashboard.ParseStartIntent(*startIntent)
 	if err != nil {
-		fatal("dashboard", err)
+		return fail(err)
 	}
 
 	// Before anything reads the environment or spawns from it: the session
@@ -81,10 +97,10 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	wsexec.RefreshProcessPath()
 	dir, err := wsdashboard.Dir("")
 	if err != nil {
-		fatal("dashboard", err)
+		return fail(err)
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		fatal("dashboard", err)
+		return fail(err)
 	}
 	configureDashboardCrashOutput(dir)
 	exe, _ := os.Executable()
@@ -101,7 +117,7 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	// retain this captured identity if its pathname is replaced later.
 	holderExecutable := wsholdergo.ExecutableIdentity{Path: exe, Hash: contentHash}
 	if holderExecutable.Path == "" || holderExecutable.Hash == "" {
-		fatal("dashboard", errors.New("cannot capture holder executable identity"))
+		return fail(errors.New("cannot capture holder executable identity"))
 	}
 	configPath, _ := wsconfig.GlobalPath(wsconfig.Options{})
 	logw := openDashboardLog(dir)
@@ -109,7 +125,7 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 	// notice waits for StartDaemon to acquire the singleton lock.
 	devRoot, err := wsdashboard.EnableDevAssets(os.Getenv(wsdashboard.DevSourceEnv))
 	if err != nil {
-		fatal("dashboard", err)
+		return fail(err)
 	}
 	// Preflight may return before a daemon takes ownership of this mount.
 	if devRoot != nil {
@@ -572,7 +588,7 @@ func dashboardServeCommand(args []string, hooks dashboardServeHooks) int {
 		splash.Close()
 		closePool()
 		closeTracker()
-		fatal("dashboard", err)
+		return fail(err)
 	}
 	reportStage(wssplash.StageIndex)
 	postStartDone := make(chan struct{})
@@ -1070,7 +1086,7 @@ func newDashboardHoldersWithCore(dir string, logw io.Writer, execLink *hostedExe
 	if err != nil {
 		panic(err)
 	}
-	hubOpts := holderhub.Options{Legacy: holders, Core: coreManager, PTY: ptyManager, OnExit: onExit, Log: logw}
+	hubOpts := holderhub.Options{Legacy: holders, Core: coreManager, PTY: ptyManager, RequireCoreShards: true, OnExit: onExit, Log: logw}
 	// A v0.55.6 daemon kept its Core/PTY generations under <dir>/holders-go[/pty].
 	// Drain-only managers let this daemon adopt, stop and retire those children
 	// (clean forward upgrade) while every new generation starts under
@@ -1120,6 +1136,10 @@ func dashboardStarters(ctx context.Context, dir string, candidate func() (string
 func startDashboard(ctx context.Context, settings mcp.DashboardSettings, dir string, buildTime int64, contentHash string, spawn dashboardSpawner, prepare dashboardPreparer, logw io.Writer) wsdashboard.Outcome {
 	if !settings.Enabled {
 		return ""
+	}
+	if err := wsdashboard.ValidateCommandVersion(version); err != nil {
+		fmt.Fprintf(logw, "ws-mcp: dashboard unavailable: %v\n", err)
+		return wsdashboard.OutcomeUnavailable
 	}
 	outcome, err := wsdashboard.Ensure(ctx, wsdashboard.EnsureOptions{
 		Dir:                 dir,

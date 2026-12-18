@@ -943,10 +943,21 @@ func (r *Runner) expiredAtStartProtected(open []Record, dead map[string]*admissi
 		if rec.LastTurn != nil {
 			mark = max(mark, rec.LastTurn.Mark)
 		}
+		holderOK := rec.HolderID == ""
+		legacyOK := !hasLegacyChildMailKeys(rec.unknown)
+		if rec.historicalAssociation {
+			// Only a durably proven settled historical association may retire
+			// with its retained holder identity; ordinary open children with a
+			// holder stay on the genuine recovery/reattach path. Retired legacy
+			// bookkeeping is inert, while still-owed or undecodable payload
+			// protects the record from expiry.
+			holderOK = true
+			legacyOK = legacyMailSettledQuiet(*rec)
+		}
 		return !protected[rec.ReplyID] && rec.BoardSidecarRequest == "" &&
 			(rec.PendingCompaction == nil || !rec.PendingCompaction.Resume) &&
 			rec.DurableTurn == nil && len(rec.DurableSteers)+len(rec.DurableInboxClaims) == 0 &&
-			!hasLegacyChildMailKeys(rec.unknown) && dead[rec.ReplyID] == nil && !rec.Lead && rec.Parent != nil && rec.HolderID == "" && !rec.TurnOpen &&
+			legacyOK && dead[rec.ReplyID] == nil && !rec.Lead && rec.Parent != nil && holderOK && !rec.TurnOpen &&
 			rec.Sends <= mark && len(rec.Queued)+len(rec.Mail)+len(rec.Reports)+len(rec.Steered) == 0
 	}
 	// Each link propagates protection at most once. Every closed node in

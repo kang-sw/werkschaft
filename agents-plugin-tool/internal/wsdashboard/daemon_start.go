@@ -35,6 +35,13 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 // startDaemonWithPricing lets fixtures omit external refreshes or supply a local
 // pricing service, without changing production startup or the public options.
 func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStore)) (*Daemon, error) {
+	return startDaemonWithHooks(opts, startPricing, defaultHolderCutoverStartHooks())
+}
+
+// startDaemonWithHooks adds package-local deterministic cutover fault seams for
+// tests without mutating global state or widening the public options.
+func startDaemonWithHooks(opts DaemonOptions, startPricing func(*planUsageStore), hooks holderCutoverStartHooks) (*Daemon, error) {
+	hooks = hooks.normalize()
 	totalPhase := wsstate.BeginStartupPhase()
 	if opts.Dir == "" {
 		return nil, errors.New("dashboard: empty state directory")
@@ -98,6 +105,22 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 	if err != nil {
 		fmt.Fprintf(logw, "dashboard: minor floor refused start: %v\n", err)
 		return nil, err
+	}
+	crossing := firstHolderCutoverCrossing(opts.Version, floor, hasFloor)
+	if crossing {
+		if err := hooks.preflight(context.Background(), opts.Dir); err != nil {
+			guided := holderCutoverLockedRecheckError(err)
+			fmt.Fprintf(logw, "dashboard: %v\n", guided)
+			return nil, guided
+		}
+	}
+	if err := hooks.updateFloor(opts.Dir, opts.Version, floor, hasFloor, opts.BelowFloor); err != nil {
+		fmt.Fprintf(logw, "dashboard: write minor floor: %v\n", err)
+		return nil, fmt.Errorf("write minor floor: %w", err)
+	}
+	if err := verifyDurableMinorFloor(hooks.readFloor, opts.Dir, opts.Version); err != nil {
+		fmt.Fprintf(logw, "dashboard: verify minor floor: %v\n", err)
+		return nil, fmt.Errorf("verify minor floor: %w", err)
 	}
 	var nudgeAdapter *sessionNudgeAdapter
 	var leadNudges leadNudgesLifecycle = opts.LeadNudges
@@ -590,11 +613,6 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 		d.closeCompanionMessengerRing()
 		d.closeConfigWatchers()
 		_ = listener.Close()
-	}
-	if err := updateMinorFloor(opts.Dir, opts.Version, floor, hasFloor, opts.BelowFloor); err != nil {
-		fmt.Fprintf(logw, "dashboard: write minor floor: %v\n", err)
-		cleanupBeforePublish()
-		return nil, fmt.Errorf("write minor floor: %w", err)
 	}
 	d.registerConfigNotify()
 	reportProgress("server")

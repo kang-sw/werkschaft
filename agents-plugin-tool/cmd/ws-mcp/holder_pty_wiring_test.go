@@ -162,6 +162,20 @@ func TestHolderPTYDashboardProductionWiring(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		launch := spawn
+		if kind == "core" {
+			launch = pipe
+		}
+		if _, err = second.Spawn(id, launch); err != nil {
+			t.Fatal(err)
+		}
+		wstestutil.Wait(t, kind+" generation child reaches TestHolderPTYWiringChild", func() (bool, string) {
+			var out strings.Builder
+			for _, ev := range events.snapshot(id) {
+				out.Write(ev.Data)
+			}
+			return strings.Contains(out.String(), "READY"), out.String()
+		})
 		records, err := core.Discover(ctx, core.DiscoveryOptions{CacheDir: liveDir, Kind: kind})
 		want := coreRecords[0].Record
 		if kind == "pty" {
@@ -173,6 +187,14 @@ func TestHolderPTYDashboardProductionWiring(t *testing.T) {
 		if err := second.Stop(id); err != nil {
 			t.Fatal(err)
 		}
+		wstestutil.Wait(t, kind+" generation child exits after Stop", func() (bool, string) {
+			for _, ev := range events.snapshot(id) {
+				if ev.Event == "exit" {
+					return true, "child exited"
+				}
+			}
+			return false, "waiting for child exit"
+		})
 	}
 
 	for _, id := range ids {

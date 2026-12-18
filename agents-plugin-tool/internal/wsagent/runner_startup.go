@@ -260,15 +260,30 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 	dead := map[string]*admissionRefusal{}
 	bindings := map[string]resolvedAgentBinding{}
 	retiredPiHolders := map[string]bool{}
-	for _, rec := range all {
+	for i := range all {
+		rec := all[i]
 		if rec.Backend == BackendPi {
 			recordsPhase.Count("retired_skipped", 1)
 			if rec.HolderID != "" {
 				retiredPiHolders[rec.HolderID] = true
 				r.rememberRetiredPiBinding(rec)
 			}
-			if rec.ClosedAt == "" && !rec.handedOff() && r.closeAtStart(rec) {
-				continue
+			if rec.ClosedAt == "" && !rec.handedOff() {
+				// Retired Pi never rejoins or wakes. A settled historical row
+				// keeps its durable bytes untouched even if retired legacy
+				// child-mail metadata remains on it; no watcher is installed.
+				if r.historicalSettledAssociationBase(rec) {
+					if r.legacyMailSettled(rec) {
+						recordsPhase.Count("historical_settled", 1)
+					}
+					all[i].retiredHistory = true
+					rec.retiredHistory = true
+					r.loadClosed(rec)
+					continue
+				}
+				if r.closeAtStart(rec) {
+					continue
+				}
 			}
 			// Even if the record could not be written, never rejoin a Pi process.
 			r.loadClosed(rec)
@@ -280,6 +295,22 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 			// writes its row, watches its mail, or starts a process for it.
 			r.loadClosed(rec)
 			r.restoreRetainedReleaseOccupancy(rec, bindingScan)
+		} else if r.historicalSettledAssociationBase(rec) {
+			// A completed holder association left open by an older daemon
+			// (durable stopped registration with recorded exit, no host PID,
+			// and no pending work) stays historical. Carry the original record
+			// through startup drain and expiry as historical so owed or
+			// undecodable legacy payload is retried without ever reattaching,
+			// activating its bearer, clearing it, or launching a process.
+			if r.legacyMailSettled(rec) {
+				recordsPhase.Count("historical_settled", 1)
+			}
+			rec.historicalAssociation = true
+			all[i].historicalAssociation = true
+			// Publish the historical association before drain so legacy child
+			// mail addressed to it reaches its retained record and mail watch.
+			r.loadHistorical(rec)
+			open = append(open, rec)
 		} else {
 			open = append(open, rec)
 			binding := bindingScan.resolveAgentBinding(rec)
@@ -293,6 +324,13 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 	}
 	var drainedParents []string
 	open, drainedParents = r.drainLegacyChildMail(all, open, dead)
+	// Load historical associations from the updated open records after drain,
+	// preserving any still-owed or undecodable legacy payload untouched.
+	for i := range open {
+		if open[i].historicalAssociation {
+			r.loadHistorical(open[i])
+		}
+	}
 	protected := make(map[string]bool, len(drainedParents))
 	for _, id := range drainedParents {
 		protected[id] = true
@@ -301,6 +339,9 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 	// ancestors. Their exit notices need an open parent after registration.
 	open = r.expireBeforeServingProtected(open, dead, protected)
 	orphans := r.orphansAtStart(open)
+	// Historical associations only participate as reachable open parents;
+	// they never enter parking or startup loops themselves.
+	open = slices.DeleteFunc(open, func(rec Record) bool { return rec.historicalAssociation })
 	startup := make([]*conv, 0, len(open))
 	type startupTarget struct {
 		rec     Record
@@ -400,6 +441,7 @@ func (r *Runner) startWithServing(notify func(replyID, project string), serving 
 		})
 	}
 	r.flushDrainedLegacyParents(drainedParents)
+	r.watchHistoricalAssociations()
 	r.startParkSweeper()
 	r.startSupervisor()
 	if r.opts.Holders == nil {
@@ -609,7 +651,16 @@ func (r *Runner) expireBeforeServingProtected(open []Record, dead map[string]*ad
 		r.mu.Lock()
 		retain := r.hasLiveDescendantsLocked(safeStopParent(id, rec.Lead), startupOpen)
 		r.mu.Unlock()
-		if retain || !r.retireExpiredAtStart(rec) {
+		if retain {
+			continue
+		}
+		retired := false
+		if rec.historicalAssociation {
+			retired = r.retireHistoricalExpiredAtStart(rec)
+		} else {
+			retired = r.retireExpiredAtStart(rec)
+		}
+		if !retired {
 			continue
 		}
 		delete(startupOpen, id)
@@ -618,6 +669,55 @@ func (r *Runner) expireBeforeServingProtected(open []Record, dead map[string]*ad
 		_, keep := startupOpen[rec.ReplyID]
 		return !keep
 	})
+}
+
+// legacyMailSettled reports whether rec's retired legacy child-mail keys hold
+// no outstanding delivery and decode cleanly. Genuinely inert bookkeeping
+// keys (report_id, last_reported_turn) and unrelated unknown keys are settled.
+func (r *Runner) legacyMailSettled(rec Record) bool {
+	return legacyMailSettledQuiet(rec)
+}
+
+// historicalSettledAssociationBase reports whether rec is an open record whose
+// holder association already settled before this daemon started. It requires
+// durable evidence in the session's registration row, not merely HostPID 0:
+// a recorded stopped host with a durable exit, no host process, and a record
+// with no pending turn, input, or handoff fence. Startup classifies such a
+// record as historical before legacy child-mail drain, and pending or
+// undecodable legacy child mail keeps it protected from expiry until that drain
+// settles it; legacyMailSettled only controls a startup counter.
+func (r *Runner) historicalSettledAssociationBase(rec Record) bool {
+	if rec.ClosedAt != "" || rec.handedOff() || rec.HandedOffAt != "" ||
+		rec.HolderID == "" || rec.HostPID != 0 ||
+		rec.TurnOpen || rec.DurableTurn != nil || len(rec.DurableSteers) != 0 ||
+		rec.PendingCompaction != nil || rec.QuotaContinuation != nil ||
+		rec.BoardSidecarRequest != "" || rec.UnansweredInputs != nil ||
+		rec.CloseAfterReport || rec.DeadBindingClosure != nil ||
+		len(rec.Mail) != 0 || len(rec.Queued) != 0 || len(rec.Reports) != 0 ||
+		len(rec.Steered) != 0 || len(rec.DurableInboxClaims) != 0 {
+		return false
+	}
+	reg, err := wsdashboard.ReadRegistrationFresh(r.opts.Dir, rec.ReplyID)
+	if err != nil {
+		return false
+	}
+	return historicalSettledRegistration(rec, reg)
+}
+
+func historicalSettledRegistration(rec Record, reg wsdashboard.Registration) bool {
+	if reg.EndedAt != "" {
+		return false
+	}
+	return historicalStoppedRegistrationProof(rec, reg)
+}
+
+// loadHistorical lists open record rec at Start as a historical association:
+// present as open in memory with no loop, no stale attach or bearer recovery,
+// and no disk mutation. Its full record and durable exit registration remain
+// untouched until real fresh work wakes it.
+func (r *Runner) loadHistorical(rec Record) {
+	rec.historicalAssociation = true
+	r.loadClosed(rec)
 }
 
 // loadClosed lists closed (or handed-off) record rec at Start.
@@ -632,9 +732,23 @@ func (r *Runner) loadClosed(rec Record) {
 		r.holders.reject(rec.HolderID)
 	}
 	defer r.pruneClosedBase()
+	stoppedProof := false
+	// Only closed workers can lose a retained holder to child finalization.
+	// Retired Pi ownership is independent and its closed history stays cold.
+	if !rec.Lead && rec.Backend != BackendPi && !dead && rec.ClosedAt != "" && rec.HolderID != "" && r.opts.Dir != "" {
+		if reg, err := wsdashboard.ReadRegistrationFresh(r.opts.Dir, rec.ReplyID); err == nil {
+			stoppedProof = historicalStoppedRegistrationProof(rec, reg)
+		}
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.indexClosedLocked(rec, r.closedRecordState(rec))
+	if stoppedProof {
+		s := r.closedIndex[rec.ReplyID]
+		s.holderStopped = true
+		s.archiveFacts = recordArchiveFactsWithProof(rec, true)
+		r.closedIndex[rec.ReplyID] = s
+	}
 	if r.closedPinnedLocked(rec.ReplyID, r.closedIndex[rec.ReplyID]) {
 		r.closed[rec.ReplyID] = rec
 	} else {
@@ -695,7 +809,7 @@ func (r *Runner) orphansAtStart(open []Record) map[string]bool {
 	// the binding CAS). Never rejoin that predecessor. An external lead
 	// has no runner row and is authenticated by the host on dispatch.
 	for _, rec := range open {
-		if !rec.isBoardSidecar() {
+		if rec.historicalAssociation || !rec.isBoardSidecar() {
 			continue
 		}
 		id := rec.Parent.ReplyID
@@ -707,7 +821,10 @@ func (r *Runner) orphansAtStart(open []Record) map[string]bool {
 			done[rec.ReplyID] = true
 		}
 	}
-	stays := func(id string) bool { return byID[id] != nil && !done[id] }
+	stays := func(id string) bool {
+		rec := byID[id]
+		return rec != nil && (rec.historicalAssociation || !done[id])
+	}
 	for changed := true; changed; {
 		changed = false
 		for _, rec := range open {
@@ -716,7 +833,7 @@ func (r *Runner) orphansAtStart(open []Record) map[string]bool {
 			// admission refusal when a parent disappears. Held and durable
 			// workers end during startup when their conversation parent is gone.
 			recoverable := rec.HolderID != "" || r.durableProcess(rec.Backend)
-			if done[id] || rec.Lead || rec.Parent == nil || !recoverable {
+			if done[id] || rec.historicalAssociation || rec.Lead || rec.Parent == nil || !recoverable {
 				continue
 			}
 			if rec.Parent.Kind == ParentConversation && !stays(rec.Parent.ReplyID) {
@@ -849,6 +966,14 @@ func (r *Runner) reconcileHolders(retiredPiHolders map[string]bool, inventory ws
 				}
 			}
 		}
+		// A durably proven stopped historical association retains its holder
+		// identity as evidence: never stop or prune it as an orphan holder.
+		r.mu.Lock()
+		if summary, ok := r.closedIndex[meta.ReplyID]; ok && summary.holderStopped && summary.holderID == info.ID {
+			r.mu.Unlock()
+			continue
+		}
+		r.mu.Unlock()
 		// An unresolved Move withheld this record from admission. It
 		// still owns its holder until a healthy startup can reconcile it.
 		if r.migrationRecoveryPending(meta.ReplyID) {
@@ -872,6 +997,15 @@ func (r *Runner) reconcileHolders(retiredPiHolders map[string]bool, inventory ws
 		}
 		r.mu.Unlock()
 	}
+	// Positive durable stopped-exit proof keeps a retired historical holder ID
+	// as preserved evidence instead of an orphan holder to clear.
+	r.mu.Lock()
+	for _, summary := range r.closedIndex {
+		if summary.holderStopped && summary.holderID != "" {
+			present[summary.holderID] = true
+		}
+	}
+	r.mu.Unlock()
 	r.finalizeOrphanChildHolders(stopped, present, deadHolders, !inventory.Incomplete)
 	return stillRecovering
 }

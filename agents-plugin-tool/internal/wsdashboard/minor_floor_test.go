@@ -1,15 +1,20 @@
 package wsdashboard
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsmeta"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -136,8 +141,8 @@ func TestMinorFloorRefusesLowerCandidateInEnsureAndStartDaemon(t *testing.T) {
 	})
 }
 
-// floorOrderAgents verifies the floor is updated after startup initialization
-// and before endpoint publication.
+// floorOrderAgents verifies the floor is durably updated before startup
+// initialization and before endpoint publication.
 type floorOrderAgents struct {
 	dir                string
 	floorAtStart       string
@@ -154,17 +159,17 @@ func (a *floorOrderAgents) Start(func(replyID, project string)) {
 func (a *floorOrderAgents) InboxChanged(string) {}
 func (a *floorOrderAgents) Close()              {}
 
-func TestMinorFloorAdvancesOnlyUpwardAfterInitBeforePublish(t *testing.T) {
+func TestMinorFloorAdvancesOnlyUpwardBeforePublish(t *testing.T) {
 	dir := t.TempDir()
 
-	// 1. Absent -> 0.51.0 writes 0.51 after agents.Start and before endpoint.
+	// 1. Absent -> 0.51.0 writes 0.51 before startup init and before endpoint.
 	agents := &floorOrderAgents{dir: dir}
 	d1, err := StartDaemon(DaemonOptions{Dir: dir, Port: 0, Version: "0.51.0", LockWait: 200 * time.Millisecond, Agents: agents})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !errors.Is(agents.floorReadErr, os.ErrNotExist) {
-		t.Fatalf("floor already written before startup init finished: %q (%v)", agents.floorAtStart, agents.floorReadErr)
+	if agents.floorReadErr != nil || agents.floorAtStart != "0.51\n" {
+		t.Fatalf("floor not durably written before startup init: %q (%v)", agents.floorAtStart, agents.floorReadErr)
 	}
 	if agents.endpointAtStartErr == nil {
 		t.Fatal("endpoint already written before startup init finished")
@@ -199,8 +204,8 @@ func TestMinorFloorAdvancesOnlyUpwardAfterInitBeforePublish(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if agents2.floorAtStart != "0.51\n" {
-		t.Fatalf("floor advanced before startup init finished: %q", agents2.floorAtStart)
+	if agents2.floorAtStart != "0.52\n" {
+		t.Fatalf("floor not advanced before startup init finished: %q", agents2.floorAtStart)
 	}
 	if got := readTestMinorFloor(t, dir); got != "0.52\n" {
 		t.Fatalf("floor after 0.52.0 = %q, want 0.52\\n", got)
@@ -416,7 +421,7 @@ func TestMinorFloorBelowFloorRollbackLowersFloorAndLeavesLiveNewerAlone(t *testi
 }
 
 func TestMinorFloor056DevAdvancementAnd055Lockout(t *testing.T) {
-	t.Run("0.56.0-dev advances floor from 0.55 under lock after init before publish", func(t *testing.T) {
+	t.Run("0.56.0-dev advances floor from 0.55 under lock before init and publish", func(t *testing.T) {
 		dir := t.TempDir()
 		writeTestMinorFloor(t, dir, "0.55\n")
 		agents := &floorOrderAgents{dir: dir}
@@ -435,8 +440,8 @@ func TestMinorFloor056DevAdvancementAnd055Lockout(t *testing.T) {
 		d.Close()
 		waitDone(t, d)
 
-		if agents.floorAtStart != "0.55\n" {
-			t.Fatalf("floor advanced before startup init finished: %q, want 0.55\\n", agents.floorAtStart)
+		if agents.floorAtStart != "0.56\n" {
+			t.Fatalf("floor not advanced before startup init finished: %q, want 0.56\\n", agents.floorAtStart)
 		}
 		if agents.endpointAtStartErr == nil {
 			t.Fatal("endpoint already written before startup init finished")
@@ -582,6 +587,278 @@ func TestMinorFloor056DevAdvancementAnd055Lockout(t *testing.T) {
 		})
 		if coldOutcome, coldErr := Ensure(ctx, coldOpts); coldOutcome != OutcomeUnavailable || !errors.Is(coldErr, ErrBelowMinorFloor) {
 			t.Fatalf("Ensure(0.55.8-dev after 0.56.0-dev stop) = (%s, %v), want unavailable + ErrBelowMinorFloor", coldOutcome, coldErr)
+		}
+	})
+}
+
+func TestValidateCommandVersion(t *testing.T) {
+	for _, valid := range []string{"0.55.11", "0.56.0-dev", "v1.2.3"} {
+		if err := ValidateCommandVersion(valid); err != nil {
+			t.Fatalf("ValidateCommandVersion(%q) = %v, want nil", valid, err)
+		}
+	}
+	for _, invalid := range []string{"", "dev", "test", "0.56", "0.56.x"} {
+		if err := ValidateCommandVersion(invalid); err == nil {
+			t.Fatalf("ValidateCommandVersion(%q) = nil, want error", invalid)
+		}
+	}
+}
+
+func TestMinorFloorCutoverOrderingAndCommittedRestart(t *testing.T) {
+	dir := t.TempDir()
+	writeTestMinorFloor(t, dir, "0.55\n")
+	keys := &sessionKeysFixture{}
+	keys.bindFn = func(string) error {
+		if got := readTestMinorFloor(t, dir); got != "0.56\n" {
+			t.Errorf("floor at SessionKeys.BindSessions = %q, want 0.56\\n", got)
+		}
+		return nil
+	}
+	agents := &floorOrderAgents{dir: dir}
+	preflightCalled := false
+	hooks := holderCutoverStartHooks{preflight: func(ctx context.Context, gotDir string) error {
+		preflightCalled = true
+		if gotDir != dir {
+			t.Errorf("preflight dir = %q, want %q", gotDir, dir)
+		}
+		if got := readTestMinorFloor(t, dir); got != "0.55\n" {
+			t.Errorf("floor advanced before locked preflight: %q", got)
+		}
+		if _, err := os.Stat(filepath.Join(dir, endpointFileName)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("endpoint published before locked preflight: %v", err)
+		}
+		return nil
+	}}
+	d, err := startDaemonWithHooks(DaemonOptions{
+		Dir: dir, Home: t.TempDir(), Port: 0, Version: "0.56.0-dev", LockWait: 200 * time.Millisecond,
+		Agents: agents, SessionKeys: keys, Harnesses: testHarnessTraits(),
+	}, func(*planUsageStore) {}, hooks)
+	if err != nil {
+		t.Fatalf("StartDaemon first crossing: %v", err)
+	}
+	if !preflightCalled {
+		t.Fatal("locked preflight not called for first crossing")
+	}
+	if agents.floorAtStart != "0.56\n" {
+		t.Fatalf("floor at agents.Start = %q, want 0.56\\n", agents.floorAtStart)
+	}
+	d.Close()
+	waitDone(t, d)
+
+	// A committed 0.56 floor makes this a compatible restart: skip census.
+	hooks.preflight = func(context.Context, string) error {
+		t.Fatal("preflight called for committed compatible restart")
+		return nil
+	}
+	d2, err := startDaemonWithHooks(DaemonOptions{
+		Dir: dir, Home: t.TempDir(), Port: 0, Version: "0.56.1", LockWait: 200 * time.Millisecond,
+		Harnesses: testHarnessTraits(),
+	}, func(*planUsageStore) {}, hooks)
+	if err != nil {
+		t.Fatalf("StartDaemon committed restart: %v", err)
+	}
+	d2.Close()
+	waitDone(t, d2)
+	if got := readTestMinorFloor(t, dir); got != "0.56\n" {
+		t.Fatalf("floor after committed restart = %q, want 0.56\\n", got)
+	}
+}
+
+func TestMinorFloorCutoverPreflightFailureBlocksBeforeMutation(t *testing.T) {
+	dir := t.TempDir()
+	writeTestMinorFloor(t, dir, "0.55\n")
+	if err := os.MkdirAll(filepath.Join(dir, "holders"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "holders", "legacy.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	keys := &sessionKeysFixture{}
+	d, err := StartDaemon(DaemonOptions{
+		Dir: dir, Home: t.TempDir(), Port: 0, Version: "0.56.0-dev", LockWait: 200 * time.Millisecond,
+		SessionKeys: keys, Harnesses: testHarnessTraits(),
+	})
+	if d != nil {
+		d.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), "restart the original owner") || !strings.Contains(err.Error(), "holder cutover recheck") {
+		t.Fatalf("StartDaemon busy preflight err = %v, want actionable original-owner guidance", err)
+	}
+	if keys.bindCalls.Load() != 0 {
+		t.Fatalf("SessionKeys.BindSessions called %d times before cutover preflight", keys.bindCalls.Load())
+	}
+	if got := readTestMinorFloor(t, dir); got != "0.55\n" {
+		t.Fatalf("floor changed on failed locked preflight: %q", got)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, endpointFileName)); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("endpoint published on failed locked preflight: %v", statErr)
+	}
+}
+
+func TestMinorFloorCutoverFaultsBlockOrKeepFence(t *testing.T) {
+	t.Run("floor write failure blocks before session bind", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTestMinorFloor(t, dir, "0.55\n")
+		writeErr := errors.New("floor write failed")
+		keys := &sessionKeysFixture{}
+		hooks := holderCutoverStartHooks{updateFloor: func(string, string, MinorVersion, bool, bool) error { return writeErr }}
+		d, err := startDaemonWithHooks(DaemonOptions{
+			Dir: dir, Home: t.TempDir(), Port: 0, Version: "0.56.0-dev", LockWait: 200 * time.Millisecond,
+			SessionKeys: keys, Harnesses: testHarnessTraits(),
+		}, func(*planUsageStore) {}, hooks)
+		if d != nil {
+			d.Close()
+		}
+		if !errors.Is(err, writeErr) || !strings.Contains(err.Error(), "write minor floor") {
+			t.Fatalf("StartDaemon err = %v, want wrapped floor write failure", err)
+		}
+		if keys.bindCalls.Load() != 0 {
+			t.Fatalf("SessionKeys.BindSessions called %d times after floor write failure", keys.bindCalls.Load())
+		}
+		if got := readTestMinorFloor(t, dir); got != "0.55\n" {
+			t.Fatalf("floor changed on floor write failure: %q", got)
+		}
+	})
+
+	t.Run("session bind failure after floor write keeps fence", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTestMinorFloor(t, dir, "0.55\n")
+		bindErr := errors.New("bind failed")
+		keys := &sessionKeysFixture{bindFn: func(string) error { return bindErr }}
+		d, err := StartDaemon(DaemonOptions{
+			Dir: dir, Home: t.TempDir(), Port: 0, Version: "0.56.0-dev", LockWait: 200 * time.Millisecond,
+			SessionKeys: keys, Harnesses: testHarnessTraits(),
+		})
+		if d != nil {
+			d.Close()
+		}
+		if !errors.Is(err, bindErr) {
+			t.Fatalf("StartDaemon err = %v, want wrapped bind failure", err)
+		}
+		if got := readTestMinorFloor(t, dir); got != "0.56\n" {
+			t.Fatalf("floor after failed init = %q, want durable 0.56\\n", got)
+		}
+		if _, statErr := os.Stat(filepath.Join(dir, endpointFileName)); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("endpoint published after failed init: %v", statErr)
+		}
+	})
+
+	t.Run("publication failure after floor write keeps fence", func(t *testing.T) {
+		dir := t.TempDir()
+		d, err := StartDaemon(DaemonOptions{
+			Dir: dir, Home: t.TempDir(), Port: 0, Version: "0.56.0", LockWait: 200 * time.Millisecond,
+			Harnesses: testHarnessTraits(),
+			OnMetaReady: func(*Daemon, *wsmeta.Store, *wsmeta.Snapshot) {
+				if mkErr := os.Mkdir(filepath.Join(dir, endpointFileName), 0o700); mkErr != nil {
+					t.Fatal(mkErr)
+				}
+			},
+		})
+		if d != nil {
+			d.Close()
+		}
+		if err == nil || !strings.Contains(err.Error(), "write endpoint file") {
+			t.Fatalf("StartDaemon err = %v, want publication failure", err)
+		}
+		if got := readTestMinorFloor(t, dir); got != "0.56\n" {
+			t.Fatalf("floor after publication failure = %q, want durable 0.56\\n", got)
+		}
+	})
+}
+
+func TestEnsureCrossingPreliminaryPreflightBlocksBothReplacementPaths(t *testing.T) {
+	for _, spawnBefore := range []bool{false, true} {
+		name := "direct"
+		if spawnBefore {
+			name = "prepared"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeTestMinorFloor(t, dir, "0.55\n")
+			var shutdownCalled atomic.Bool
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/health":
+					writeJSON(w, http.StatusOK, HealthInfo{Service: healthService, PID: os.Getpid(), Version: "0.55.8-dev", StartedAt: "2026-01-01T00:00:00Z"})
+				case "/shutdown":
+					shutdownCalled.Store(true)
+					writeJSON(w, http.StatusAccepted, map[string]any{})
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			ep := Endpoint{
+				SchemaVersion: endpointSchemaVersion, Port: srv.Listener.Addr().(*net.TCPAddr).Port,
+				PID: os.Getpid(), Version: "0.55.8-dev", Token: "old-token", StartedAt: "2026-01-01T00:00:00Z",
+			}
+			if err := writeEndpoint(dir, ep); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Join(dir, "holders"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "holders", "legacy.json"), []byte("{}"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			opts := ensureOpts(dir, "0.56.0-dev", func([]string) error {
+				t.Fatal("spawn called despite preliminary preflight failure")
+				return nil
+			})
+			opts.HTTP = srv.Client()
+			opts.SpawnBeforeShutdown = spawnBefore
+			opts.PrepareSuccessor = func([]string) (func(bool) error, error) {
+				t.Fatal("PrepareSuccessor called despite preliminary preflight failure")
+				return nil, nil
+			}
+			outcome, err := Ensure(context.Background(), opts)
+			if outcome != OutcomeUnavailable || err == nil || !strings.Contains(err.Error(), "holder cutover preflight before predecessor replacement") {
+				t.Fatalf("Ensure = (%s, %v), want preliminary preflight failure", outcome, err)
+			}
+			if shutdownCalled.Load() {
+				t.Fatal("predecessor was drained despite preliminary preflight failure")
+			}
+			if got := readTestMinorFloor(t, dir); got != "0.55\n" {
+				t.Fatalf("floor changed on preliminary preflight failure: %q", got)
+			}
+		})
+	}
+}
+
+func TestEnsureWaitFalseSurfacesGuidanceOnlyPrecommit(t *testing.T) {
+	t.Run("precommit crossing surfaces original-owner guidance", func(t *testing.T) {
+		dir := t.TempDir()
+		var logBuf bytes.Buffer
+		opts := ensureOpts(dir, "0.56.0-dev", func([]string) error { return nil })
+		opts.StartWait = time.Millisecond
+		opts.PollInterval = time.Hour
+		opts.Log = &logBuf
+		outcome, err := Ensure(context.Background(), opts)
+		if outcome != OutcomeUnavailable || err == nil || !strings.Contains(err.Error(), "restart the original owner") {
+			t.Fatalf("Ensure = (%s, %v), want unavailable with original-owner guidance", outcome, err)
+		}
+		if !strings.Contains(logBuf.String(), "restart the original owner") {
+			t.Fatalf("Ensure log missing guidance: %q", logBuf.String())
+		}
+		if _, statErr := os.Stat(filepath.Join(dir, MinorFloorFile)); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("failed precommit start wrote floor: %v", statErr)
+		}
+	})
+
+	t.Run("postcommit failure omits original-owner guidance", func(t *testing.T) {
+		dir := t.TempDir()
+		writeTestMinorFloor(t, dir, "0.56\n")
+		var logBuf bytes.Buffer
+		opts := ensureOpts(dir, "0.56.1", func([]string) error { return nil })
+		opts.StartWait = time.Millisecond
+		opts.PollInterval = time.Hour
+		opts.Log = &logBuf
+		outcome, err := Ensure(context.Background(), opts)
+		if outcome != OutcomeUnavailable || err != nil {
+			t.Fatalf("Ensure = (%s, %v), want unavailable without precommit guidance", outcome, err)
+		}
+		if strings.Contains(logBuf.String(), "restart the original owner") {
+			t.Fatalf("postcommit wait failure surfaced old-owner guidance: %q", logBuf.String())
 		}
 	})
 }

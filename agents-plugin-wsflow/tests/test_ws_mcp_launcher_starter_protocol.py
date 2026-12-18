@@ -75,6 +75,60 @@ time.sleep(600)  # Deliberately alive until fixture cleanup kills this PID.
         self.assertEqual(result.returncode, 0)
         self.assertEqual(json.loads(result.stdout)["outcome"], "attached")
 
+    def test_unavailable_outcome_fails_before_process_exit(self):
+        guidance = ("dashboard: successor did not become ready and daemon-minor-floor is still below minor 0.56; "
+                    "restart the original owner to complete normal durable consumption before retrying the upgrade")
+        payload = json.dumps({"outcome": "unavailable", "port": 0, "pid": 0,
+                              "version": "0.56.0", "error": guidance})
+        released = []
+        code = f"""
+import threading
+print({payload!r}, flush=True)
+threading.Event().wait()  # Deliberately alive until fixture cleanup kills this PID.
+"""
+        result, child = self.run_child(code, lambda: released.append(True))
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(json.loads(result.stdout), json.loads(payload))
+        self.assertIsNone(child.poll())
+        self.assertTrue(released)
+
+    def test_unavailable_outcome_with_zero_exit_still_fails(self):
+        payload = json.dumps({"outcome": "unavailable", "port": 0, "pid": 0,
+                              "version": "0.56.0", "error": "restart the original owner"})
+        result, child = self.run_child(f"print({payload!r}, flush=True)")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(child.wait(timeout=10), 0)
+
+    def test_start_daemon_surfaces_unavailable_guidance_to_caller(self):
+        guidance = ("dashboard: holder cutover recheck failed; restart the original owner to complete normal "
+                    "durable consumption, then retry the upgrade")
+        payload = json.dumps({"outcome": "unavailable", "port": 0, "pid": 0,
+                              "version": "0.56.0", "error": guidance})
+        code = f"""
+import threading
+print({payload!r}, flush=True)
+threading.Event().wait()  # Deliberately alive until fixture cleanup kills this PID.
+"""
+        self.m.write_runtime_metadata(self.source, {"version": "0.56.0"})
+        platform = "windows" if os.name == "nt" else "linux"
+        env = {"HOME": str(self.root), "WS_CACHE_HOME": str(self.root)}
+        link = self.m.DaemonLink(self.source, "0.56.0", platform, env, answer_budget=0.05, start_budget=5)
+        real_starter = self.m.run_daemon_starter
+
+        def starter(argv, child_env, budget, os_name, release):
+            result, child = real_starter(self.child(code), child_env, budget, os_name, release)
+            self.addCleanup(self.stop_child, child)
+            return result, child
+
+        with mock.patch.object(self.m, "run_daemon_starter", side_effect=starter), \
+             mock.patch.object(self.m, "PublisherLock"), \
+             mock.patch.object(link, "probe", return_value=(None, None)):
+            with self.assertRaises(self.m.DaemonUnavailable) as err:
+                link.ensure_healthy()
+        self.assertIn(guidance, str(err.exception))
+        self.assertEqual(link.start_returncode, 1)
+        self.assertIn(guidance, link.start_error)
+
     def test_timeout_releases_lock_and_kills_only_its_child(self):
         released = []
         children = []

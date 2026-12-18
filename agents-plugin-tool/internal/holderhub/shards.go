@@ -343,11 +343,21 @@ func (h *Hub) drainShardInstance(inst *shardInstance) {
 	_ = c.Drain(ctx)
 }
 
-// LaunchShard reserves a virtual child inside a shard holder at or above the
-// slot's credential watermark, overflowing up to a bounded per-key capacity on
-// pre-admission capacity or draining refusals while never retrying ambiguous
-// Reserve errors.
+// LaunchShard selects the configured shard strategy. Production Core-required
+// Hubs route directly through CoreShardHost and never consult standalone shard
+// discovery or admission; explicit tests keep the standalone adapter.
 func (h *Hub) LaunchShard(spec wsholder.LaunchSpec, key wsholder.ShardKey) (string, error) {
+	if h.opts.RequireCoreShards {
+		return h.CoreShardHost().LaunchShard(spec, key)
+	}
+	return h.launchStandaloneShard(spec, key)
+}
+
+// launchStandaloneShard reserves a virtual child inside a shard holder at or
+// above the slot's credential watermark, overflowing up to a bounded per-key
+// capacity on pre-admission capacity or draining refusals while never retrying
+// ambiguous Reserve errors.
+func (h *Hub) launchStandaloneShard(spec wsholder.LaunchSpec, key wsholder.ShardKey) (string, error) {
 	if len(spec.Session) > 16<<10 {
 		return "", errors.New("session exceeds 16 KiB")
 	}
@@ -539,12 +549,20 @@ func (h *Hub) LaunchShard(spec wsholder.LaunchSpec, key wsholder.ShardKey) (stri
 // matching shard holders across all profiles via Client.Drain without holding
 // Hub.mu, keeping active virtual children connected.
 func (h *Hub) DrainShards(harness, slot string, credGen uint64) {
+	if h.opts.RequireCoreShards {
+		h.CoreShardHost().DrainShards(harness, slot, credGen)
+		return
+	}
 	h.drainShards(harness, slot, credGen, nil)
 }
 
 // DrainShardProfile retires only the superseded profile on reload, leaving
 // the slot's credential watermark and other profiles unchanged.
 func (h *Hub) DrainShardProfile(harness, slot, profile string) {
+	if h.opts.RequireCoreShards {
+		h.CoreShardHost().DrainShardProfile(harness, slot, profile)
+		return
+	}
 	h.drainShards(harness, slot, 0, &profile)
 }
 

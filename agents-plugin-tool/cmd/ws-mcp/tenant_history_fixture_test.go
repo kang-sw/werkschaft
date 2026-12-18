@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -15,6 +16,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsmeta"
 )
 
 const tenantHistoryFixtureDir = "testdata/tenant_history"
@@ -185,6 +188,167 @@ func extractTenantHistory(t *testing.T, b tenantHistoryBaseline, fixture tenantH
 	}
 	verifyTenantHistoryFiles(t, root, fixture)
 	return root
+}
+
+// tenantHistoryRawRecords reads authoritative record bytes without opening the
+// metadata store writable, applying schema, or creating sidecars.
+func tenantHistoryRawRecords(t *testing.T, root string) map[string]json.RawMessage {
+	t.Helper()
+	out := map[string]json.RawMessage{}
+	err := wsmeta.VisitHolderRecords(context.Background(), root, func(replyID string, raw json.RawMessage) error {
+		if _, duplicate := out[replyID]; duplicate {
+			return fmt.Errorf("duplicate authoritative record %s", replyID)
+		}
+		out[replyID] = append(json.RawMessage(nil), raw...)
+		return nil
+	})
+	tenantHistoryCheck(t, err)
+	return out
+}
+
+// projectSettledTenantHistory builds a fresh dashboard root for the settled
+// records of a frozen baseline. It copies only the settled raw record bytes
+// into compatible metadata and the unchanged original session files. The
+// extracted frozen fixture, including the unresolved record and session, is
+// never rewritten or deleted.
+func projectSettledTenantHistory(t *testing.T, baseline tenantHistoryBaseline, fixture tenantHistoryFixture, sourceRoot string) (string, map[string]json.RawMessage) {
+	t.Helper()
+	settled := tenantHistorySettledCases(baseline)
+	source := tenantHistoryRawRecords(t, sourceRoot)
+	if len(source) != len(baseline.replyIDs) {
+		t.Fatalf("source metadata records = %d, want %d", len(source), len(baseline.replyIDs))
+	}
+	for _, replyID := range baseline.replyIDs {
+		if _, ok := source[replyID]; !ok {
+			t.Fatalf("source metadata record %s missing", replyID)
+		}
+	}
+	root := t.TempDir()
+	sourceStore, err := wsmeta.Open(root, wsmeta.Options{CheckpointIdle: -1})
+	tenantHistoryCheck(t, err)
+	_, err = sourceStore.Cutover(context.Background(), wsmeta.CutoverOptions{})
+	tenantHistoryCheck(t, err)
+	for _, s := range settled {
+		tenantHistoryCheck(t, sourceStore.PutRecord(context.Background(), s.replyID, "fixture-session-generation", source[s.replyID]))
+	}
+	tenantHistoryCheck(t, sourceStore.Close())
+	for _, s := range settled {
+		copyTenantHistoryTree(t, filepath.Join(sourceRoot, "sessions", s.replyID), filepath.Join(root, "sessions", s.replyID))
+	}
+	got := tenantHistoryRawRecords(t, root)
+	if len(got) != len(settled) {
+		t.Fatalf("projected metadata records = %d, want %d settled", len(got), len(settled))
+	}
+	for _, s := range settled {
+		if !bytes.Equal(got[s.replyID], source[s.replyID]) {
+			t.Fatalf("projected raw record %s changed while projecting", s.replyID)
+		}
+	}
+	return root, source
+}
+
+func copyTenantHistoryTree(t *testing.T, src, dst string) {
+	t.Helper()
+	err := filepath.WalkDir(src, func(file string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, file)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if entry.IsDir() {
+			return os.MkdirAll(target, 0o700)
+		}
+		if !entry.Type().IsRegular() {
+			return fmt.Errorf("unsafe source fixture member %s", file)
+		}
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(target, raw, 0o600)
+	})
+	tenantHistoryCheck(t, err)
+}
+
+func settledTenantHistoryFixture(baseline tenantHistoryBaseline, fixture tenantHistoryFixture) tenantHistoryFixture {
+	settledIDs := map[string]bool{}
+	for _, s := range tenantHistorySettledCases(baseline) {
+		settledIDs[s.replyID] = true
+	}
+	out := fixture
+	out.Members = nil
+	for _, m := range fixture.Members {
+		if m.Path == "metadata.sqlite" {
+			out.Members = append(out.Members, m)
+			continue
+		}
+		parts := strings.Split(m.Path, "/")
+		if len(parts) >= 3 && parts[0] == "sessions" && settledIDs[parts[1]] {
+			out.Members = append(out.Members, m)
+		}
+	}
+	return out
+}
+
+// verifyProjectedTenantHistorySessions checks the exact unchanged session file
+// membership and bytes after daemon startup, recovery, replay and restart. It
+// also proves the unresolved session and any new agent/holder artifact were
+// not introduced into the settled projection.
+func verifyProjectedTenantHistorySessions(t *testing.T, root string, baseline tenantHistoryBaseline, fixture tenantHistoryFixture) {
+	t.Helper()
+	settledFixture := settledTenantHistoryFixture(baseline, fixture)
+	want := map[string]tenantHistoryMember{}
+	for _, m := range settledFixture.Members {
+		if m.Path == "metadata.sqlite" {
+			continue
+		}
+		want[m.Path] = m
+	}
+	got := map[string]bool{}
+	err := filepath.WalkDir(filepath.Join(root, "sessions"), func(file string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(root, file)
+		if err != nil {
+			return err
+		}
+		got[filepath.ToSlash(rel)] = true
+		return nil
+	})
+	tenantHistoryCheck(t, err)
+	wantSet := map[string]bool{}
+	for rel := range want {
+		wantSet[rel] = true
+	}
+	if !reflect.DeepEqual(got, wantSet) {
+		t.Fatalf("projected session file membership changed:\ngot:  %v\nwant: %v", got, wantSet)
+	}
+	for rel, m := range want {
+		raw, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		tenantHistoryCheck(t, err)
+		if int64(len(raw)) != m.Bytes || tenantHistoryDigest(raw) != m.SHA256 {
+			t.Fatalf("projected session file changed: %s", rel)
+		}
+	}
+	settledIDs := map[string]bool{}
+	for _, s := range tenantHistorySettledCases(baseline) {
+		settledIDs[s.replyID] = true
+	}
+	for _, replyID := range baseline.replyIDs {
+		if settledIDs[replyID] {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(root, "sessions", replyID)); !os.IsNotExist(err) {
+			t.Fatalf("unsettled session %s leaked into settled projection: %v", replyID, err)
+		}
+	}
 }
 
 func verifyTenantHistoryFiles(t *testing.T, root string, fixture tenantHistoryFixture) {

@@ -1172,9 +1172,15 @@ func (r *Runner) ReviveLead(id string) error {
 	c, open := r.convs[id]
 	rec, closed := r.closedRecordLocked(id)
 	parked := r.parked[id]
+	historical := closed && rec.historicalAssociation
 	r.mu.Unlock()
 	if !open && parked {
 		if c = r.unpark(id); c != nil {
+			open = true
+		}
+	}
+	if !open && historical {
+		if c = r.wakeHistorical(id); c != nil {
 			open = true
 		}
 	}
@@ -1237,10 +1243,22 @@ func (r *Runner) openAdmitted(id string) (*conv, error) {
 	c, open := r.convs[id]
 	rec, closed := r.closedRecordLocked(id)
 	parked := r.parked[id]
+	historical := closed && rec.historicalAssociation
 	r.mu.Unlock()
 	if !open && parked {
 		// A parked child is open: rehydrate it from its record.
 		if c := r.unpark(id); c != nil {
+			return c, nil
+		}
+		r.mu.Lock()
+		c, open = r.convs[id]
+		rec, closed = r.closedRecordLocked(id)
+		historical = closed && rec.historicalAssociation
+		r.mu.Unlock()
+	}
+	if !open && historical {
+		// A historical association is open: real work wakes it fresh.
+		if c := r.wakeHistorical(id); c != nil {
 			return c, nil
 		}
 		r.mu.Lock()

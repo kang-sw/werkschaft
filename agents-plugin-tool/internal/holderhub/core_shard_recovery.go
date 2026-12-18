@@ -36,10 +36,19 @@ func correlatedCoreInventory(ctx context.Context, c *core.Client) (core.Inventor
 		if err != nil {
 			return result, nil, err
 		}
+		if page.Children == nil {
+			return result, nil, errCoreShardInventory
+		}
 		if result.State != "" && result.State != page.State {
 			return result, nil, errCoreShardInventory
 		}
 		result.State = page.State
+		if len(page.Children) == 0 {
+			if page.Next != "" || after != "" {
+				return result, nil, errCoreShardInventory
+			}
+			break
+		}
 		last := after
 		for _, st := range page.Children {
 			if st.ChildID <= last || len(listed) >= maxCoreShardCensusChildren {
@@ -65,7 +74,7 @@ func correlatedCoreInventory(ctx context.Context, c *core.Client) (core.Inventor
 		if err != nil {
 			return result, nil, err
 		}
-		if page.State != result.State {
+		if page.State != result.State || (after != "" && len(page.Tenants) == 0) {
 			return result, nil, errCoreShardInventory
 		}
 		for _, tenant := range page.Tenants {

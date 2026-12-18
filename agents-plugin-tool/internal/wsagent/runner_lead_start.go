@@ -574,8 +574,7 @@ func (c *conv) retireHolder() error {
 	if id == "" {
 		return nil
 	}
-	shard := shardStartup.covers(id)
-	if shard && !c.r.scanDone() {
+	if !c.r.scanDone() {
 		return wsholder.ErrUnknownHolderIncomplete
 	}
 	inventory := holderInventory(c.r.opts.Holders, id)
@@ -583,7 +582,7 @@ func (c *conv) retireHolder() error {
 		if err := stopHolder(c.r.opts.Holders, id); err != nil {
 			return fmt.Errorf("the session's previous process could not be ended (holder %s): %w", id, err)
 		}
-	} else if shard && inventory.Incomplete {
+	} else if inventory.Incomplete {
 		return wsholder.ErrUnknownHolderIncomplete
 	}
 	c.update(func(rec *Record) {
