@@ -14,6 +14,7 @@ import {
 } from "./rail-session-migrate-model.ts";
 import type { MigrationPreview, MigrationSourceFacts } from "./rail-session-migrate-model.ts";
 import {
+  clientMigrationKey,
   mergeRowSnapshot,
   noticeTransitions,
   planPlaceholder,
@@ -343,10 +344,17 @@ test("placeholder plan updates live status and only reloads once the preparing d
   const indexed = planPlaceholder(page, railSnapshot([{ "data-rid": "dest-a", "data-migration-job": "job-1", "data-migration-destination": "dest-a", "data-migration-mode": "clone", "data-migration-status": "completed" }]));
   assert.equal(indexed.reload, true);
   const indexedFallback = planPlaceholder(page, railSnapshot([{ "data-rid": "dest-a", "data-migration-job": "job-1", "data-migration-destination": "dest-a", "data-migration-mode": "clone", "data-migration-status": "completed", "data-migration-fallback": "1" }]));
-  assert.equal(indexedFallback.reload, false);
+  assert.equal(indexedFallback.reload, true, "an indexed fallback destination hands off to the real session page");
   assert.equal(indexedFallback.status, "completed");
   assert.equal(indexedFallback.key, "rail.mig.completed");
-  assert.equal(indexedFallback.fallback, true);
+  assert.equal(indexedFallback.fallback, true, "the fallback notice is preserved across handoff");
+  const normalFallback = planPlaceholder(
+    pageState({ placeholder: false }),
+    railSnapshot([{ "data-rid": "dest-a", "data-migration-job": "job-1", "data-migration-destination": "dest-a", "data-migration-mode": "clone", "data-migration-status": "completed", "data-migration-fallback": "1" }]),
+  );
+  assert.equal(normalFallback.reload, false, "only a placeholder page reloads on indexed completion");
+  assert.equal(normalFallback.key, "rail.mig.completed");
+  assert.equal(normalFallback.fallback, true);
   const failed = planPlaceholder(page, railSnapshot([], [{ "data-migration-abort": "", "data-migration-job": "job-1", "data-migration-destination": "dest-a", "data-migration-source": "lead-a", "data-migration-mode": "clone", "data-migration-status": "failed" }]));
   assert.equal(failed.reload, false);
   assert.equal(failed.status, "failed");
@@ -367,6 +375,12 @@ test("source placeholder plan shows the in-place destination link without naviga
   assert.equal(done.key, "rail.mig.moved");
   assert.equal(done.showOpen, true);
   assert.equal(done.url, "/s/dest-a");
+});
+
+test("live status keys translate through the page wsT table", () => {
+  assert.equal(clientMigrationKey("rail.mig.summarizing"), "js.rail.mig.summarizing");
+  assert.equal(clientMigrationKey("rail.mig.open"), "js.rail.mig.open");
+  assert.equal(clientMigrationKey("js.rail.mig.done.clone"), "js.rail.mig.done.clone");
 });
 
 test("readPageState reads the placeholder marker and section attributes", () => {

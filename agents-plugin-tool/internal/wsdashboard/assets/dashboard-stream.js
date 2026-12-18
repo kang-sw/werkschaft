@@ -945,13 +945,45 @@
   var mainStream = null, lastCompanionSignature, mainRetry = null, mainProbe = null, mainEpoch = 0, mainPaused = false;
   var migrationPlaceholder = !!(doc.documentElement && doc.documentElement.hasAttribute && doc.documentElement.hasAttribute("data-migration-placeholder"));
   // The rail stream hands migration updates to the TS controller; before its
-  // module mounts they queue on window for mount() to drain in order.
+  // module mounts they queue on window for mount() to drain in order. Rail
+  // renders are large: filter them here so a row without migration markup is
+  // never parsed by the controller, and rows whose markup disappeared travel
+  // as removals so a previous migration snapshot cannot go stale.
+  function migrationUpdatePayload(update) {
+    if (!update || typeof update !== "object") return null;
+    if (update.kind === "full") {
+      if (typeof update.html !== "string") return null;
+      return { kind: "full", html: update.html.indexOf("data-migration-") >= 0 ? update.html : "" };
+    }
+    if (update.kind === "rows") {
+      var order = Array.isArray(update.order) ? update.order : [];
+      var rows = [];
+      var list = Array.isArray(update.rows) ? update.rows : [];
+      for (var i = 0; i < list.length; i++) {
+        var row = list[i];
+        if (!row || typeof row.html !== "string") continue;
+        if (row.html.indexOf("data-migration-") >= 0) rows.push({ key: row.key, html: row.html });
+        else if (typeof row.key === "string" && row.key) rows.push({ key: row.key, html: "" });
+      }
+      return { kind: "rows", order: order, rows: rows };
+    }
+    return null;
+  }
+  function migrationContext() {
+    if (migrationPlaceholder) return true;
+    var root = doc.documentElement;
+    if (root && root.hasAttribute && root.hasAttribute("data-sysopen")) return true;
+    return typeof doc.querySelector === "function" && !!doc.querySelector("#migration-state");
+  }
   function migrationRailUpdate(update) {
+    var payload = migrationUpdatePayload(update);
+    if (!payload) return;
     var api = window.WsRailMigrate;
-    if (api && typeof api.railUpdate === "function") { api.railUpdate(update); return; }
+    if (api && typeof api.railUpdate === "function") { api.railUpdate(payload); return; }
+    if (!migrationContext()) return;
     var queued = window.__wsMigUpdates;
     if (!Array.isArray(queued)) queued = window.__wsMigUpdates = [];
-    queued.push(update);
+    queued.push(payload);
     if (queued.length > 16) queued.shift();
   }
   var STREAM_RETRY_BASE_MS = 1000, STREAM_RETRY_FACTOR = 2, STREAM_RETRY_CAP_MS = 30000, STREAM_RETRY_JITTER = 0.25;

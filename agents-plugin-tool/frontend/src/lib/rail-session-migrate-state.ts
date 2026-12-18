@@ -120,6 +120,13 @@ export function migrationStatusKey(status: string, key = ""): string {
   return STATUS_KEYS[status] ?? "rail.mig.preparing";
 }
 
+// clientMigrationKey maps a server status key to the page script's wsT table.
+// The server owns the localized rail.mig.* strings, while page scripts receive
+// js.* keys in ClientTable; live status chips and notices look up js keys.
+export function clientMigrationKey(key: string): string {
+  return key.startsWith("rail.mig.") ? "js." + key : key;
+}
+
 export function isTerminalMigrationStatus(status: string): boolean {
   return status === "completed" || status === "failed" || status === "canceled";
 }
@@ -177,8 +184,11 @@ export function readAbortState(el: TextReader): MigrationAbortState | null {
 // html[data-migration-placeholder] marker of a framed session page.
 export function readPageState(doc: Pick<Document, "documentElement" | "querySelector">): MigrationPageState {
   const root = doc.documentElement;
-  const placeholder = !!(root && typeof root.hasAttribute === "function" && root.hasAttribute("data-migration-placeholder"));
   const section = typeof doc.querySelector === "function" ? doc.querySelector("#migration-state") : null;
+  const placeholder = !!(
+    (root && typeof root.hasAttribute === "function" && root.hasAttribute("data-migration-placeholder")) ||
+    (section && flag(section, "data-migration-placeholder"))
+  );
   if (!section) {
     return {
       present: false,
@@ -422,13 +432,25 @@ export function planPlaceholder(page: MigrationPageState, snapshot: MigrationRai
   if (destRow) {
     const destination = destRow.destination || page.destination;
     const url = destinationURL(destination, destRow.url);
-    // A fallback completion keeps its migration page after indexing so the
-    // fallback notice stays visible; reloading it would loop on the same page.
-    if (destRow.status === "completed" && !destRow.key && !destRow.fallback) {
-      return pagePlan(page, "completed", "", false, false, false, destination, url, false, true);
-    }
+    // An empty migration key on a completed destination row means the
+    // destination is indexed (the server clears only the key then). The
+    // server serves indexed destinations as real session pages even for
+    // mechanical fallback, where migrationNoticeForReply keeps the fallback
+    // notice visible. A framed placeholder therefore reloads the same URL
+    // once, while a normal page keeps the in-place notice without reloading.
     if (destRow.status === "completed" && !destRow.key) {
-      return pagePlan(page, "completed", "rail.mig.completed", true, false, false, destination, url, false, false);
+      return pagePlan(
+        page,
+        "completed",
+        destRow.fallback ? "rail.mig.completed" : "",
+        destRow.fallback,
+        false,
+        false,
+        destination,
+        url,
+        false,
+        page.placeholder,
+      );
     }
     return pagePlan(
       page,
@@ -460,14 +482,27 @@ function setAttr(section: Element, name: string, value: string | null): boolean 
 
 // applyPlaceholderState updates #migration-state in place, keeping the page
 // and its focus alive across status changes. It returns true when anything
-// changed.
+// changed. A session page opened before its Move acquired a notice section
+// gets one inserted at the top of #grid.
 export function applyPlaceholderState(
   doc: Pick<Document, "querySelector" | "createElement">,
   plan: PlaceholderPlan,
   t: (key: string) => string,
 ): boolean {
-  const section = typeof doc.querySelector === "function" ? doc.querySelector("#migration-state") : null;
-  if (!section) return false;
+  let section = typeof doc.querySelector === "function" ? doc.querySelector("#migration-state") : null;
+  if (!section) {
+    if (!plan.status) return false;
+    const grid = typeof doc.querySelector === "function" ? doc.querySelector("#grid") : null;
+    if (!grid || typeof doc.createElement !== "function") return false;
+    const created = doc.createElement("section");
+    created.className = "migstate";
+    created.setAttribute("id", "migration-state");
+    created.setAttribute("role", "status");
+    created.setAttribute("aria-live", "polite");
+    if (grid.firstChild && typeof grid.insertBefore === "function") grid.insertBefore(created, grid.firstChild);
+    else grid.appendChild(created);
+    section = created;
+  }
   let changed = false;
   changed = setAttr(section, "data-migration-status", plan.status || null) || changed;
   changed = setAttr(section, "data-migration-job", plan.job || null) || changed;
@@ -494,7 +529,7 @@ export function applyPlaceholderState(
     chip.setAttribute("data-migration-label", key);
     changed = true;
   }
-  const chipText = t(key);
+  const chipText = t(clientMigrationKey(key));
   if (chip.textContent !== chipText) {
     chip.textContent = chipText;
     changed = true;
@@ -515,7 +550,7 @@ export function applyPlaceholderState(
       fallbackChip.setAttribute("data-migration-label", "rail.mig.fallback");
       changed = true;
     }
-    const fallbackText = t("rail.mig.fallback");
+    const fallbackText = t(clientMigrationKey("rail.mig.fallback"));
     if (fallbackChip.textContent !== fallbackText) {
       fallbackChip.textContent = fallbackText;
       changed = true;
@@ -537,7 +572,7 @@ export function applyPlaceholderState(
       open.setAttribute("href", plan.url);
       changed = true;
     }
-    const openText = t("rail.mig.open");
+    const openText = t(clientMigrationKey("rail.mig.open"));
     if (open.textContent !== openText) {
       open.textContent = openText;
       changed = true;
@@ -551,7 +586,7 @@ export function applyPlaceholderState(
 
 function parseHTMLRows(doc: Document, html: string): MigrationRowState[] {
   const rows: MigrationRowState[] = [];
-  if (typeof html !== "string" || !html) return rows;
+  if (typeof html !== "string" || !html || html.indexOf("data-migration-") < 0) return rows;
   const box = doc.createElement("div");
   box.innerHTML = html;
   const els = box.querySelectorAll(".rs");
@@ -575,11 +610,67 @@ export function createMigrationLiveController(opts: LiveControllerOptions): Migr
   function showNotices(notices: MigrationNotice[]): void {
     if (!opts.toast) return;
     for (const notice of notices) {
-      const text = notice.keys.map((key) => opts.t(key)).filter(Boolean).join(" · ");
+      const text = notice.keys.map((key) => opts.t(clientMigrationKey(key))).filter(Boolean).join(" · ");
       if (!text) continue;
       const kind = notice.status === "failed" || notice.status === "canceled" ? "warn" : notice.fallback ? "notice" : "info";
       opts.toast(text, { kind });
     }
+  }
+
+  function activeFrameDocument(): Document | null {
+    if (typeof doc.querySelector !== "function") return null;
+    let el: HTMLIFrameElement | null = null;
+    try {
+      el = doc.querySelector("iframe.sframe.on") as HTMLIFrameElement | null;
+    } catch (_) {
+      return null;
+    }
+    if (!el) return null;
+    try {
+      const frameDoc = el.contentDocument || (el.contentWindow && (el.contentWindow as Window & { document?: Document }).document) || null;
+      return frameDoc && frameDoc.documentElement ? frameDoc : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function syntheticMoveSourcePage(frameDoc: Document, snapshot: MigrationRailSnapshot): MigrationPageState | null {
+    const root = frameDoc.documentElement;
+    const rid = root && typeof root.getAttribute === "function" ? root.getAttribute("data-rid") || "" : "";
+    if (!rid) return null;
+    const sourceRow =
+      snapshot.rows.find((row) => row.forSource && (row.rid === rid || row.source === rid)) ?? null;
+    const destRow =
+      snapshot.rows.find((row) => !row.forSource && row.mode === "move" && row.source === rid) ?? null;
+    const row = sourceRow ?? destRow;
+    if (!row || !row.destination) return null;
+    return {
+      present: true,
+      placeholder: false,
+      status: row.status,
+      key: row.key,
+      fallback: row.fallback,
+      active: row.active,
+      forSource: true,
+      job: row.job,
+      source: rid,
+      destination: row.destination,
+      mode: row.mode || "move",
+    };
+  }
+
+  function frameTarget(snapshot: MigrationRailSnapshot): { doc: Document; page: MigrationPageState; own: boolean } | null {
+    const own = readPageState(doc);
+    if (own.present || own.placeholder) return { doc, page: own, own: true };
+    if (placeholder) return null;
+    const frameDoc = activeFrameDocument();
+    if (!frameDoc) return null;
+    const page = readPageState(frameDoc);
+    if (page.placeholder) return null;
+    if (page.present) return { doc: frameDoc, page, own: false };
+    const synthetic = syntheticMoveSourcePage(frameDoc, snapshot);
+    if (synthetic) return { doc: frameDoc, page: synthetic, own: false };
+    return null;
   }
 
   function accept(snapshot: MigrationRailSnapshot): void {
@@ -587,10 +678,10 @@ export function createMigrationLiveController(opts: LiveControllerOptions): Migr
     const transitions = noticeTransitions(seen, snapshot, baseline);
     seen = transitions.seen;
     last = snapshot;
-    if (placeholder) {
-      const page = readPageState(doc);
-      const plan = planPlaceholder(page, snapshot);
-      if (plan.reload) {
+    const target = frameTarget(snapshot);
+    if (target) {
+      const plan = planPlaceholder(target.page, snapshot);
+      if (plan.reload && target.page.placeholder && target.own) {
         if (!reloading) {
           reloading = true;
           if (opts.reload) opts.reload();
@@ -601,7 +692,7 @@ export function createMigrationLiveController(opts: LiveControllerOptions): Migr
         }
         return;
       }
-      applyPlaceholderState(doc, plan, opts.t);
+      applyPlaceholderState(target.doc, plan, opts.t);
     }
     if (!baseline && transitions.notices.length) showNotices(transitions.notices);
   }
@@ -618,6 +709,12 @@ export function createMigrationLiveController(opts: LiveControllerOptions): Migr
       if (!update || typeof update !== "object") return;
       if (update.kind === "full") {
         if (typeof update.html !== "string") return;
+        // A full rail render without migration markup can only remove any
+        // previous migration rows/aborts; skip parsing the whole rail DOM.
+        if (update.html.indexOf("data-migration-") < 0) {
+          accept({ rows: [], aborts: [] });
+          return;
+        }
         const box = doc.createElement("div");
         box.innerHTML = update.html;
         accept(collectRailSnapshot(box));
