@@ -314,6 +314,9 @@ func (r *Runner) startConvInternal(rec Record, seed []wslive.SlashCommand, spawn
 	if rec.Lead && rec.CompanionRole == "" {
 		c.bumpWhiteboardOnlyRevLocked()
 	}
+	if r.userMessagePreRouterCapable(rec) {
+		c.bumpUserMessagePreRouterRevLocked()
+	}
 	c.refreshAmbient()
 	c.parkedReports = restoredParkedReports(rec, r.opts.Now().UnixMilli())
 	// Its root and effective working directory never change after this:

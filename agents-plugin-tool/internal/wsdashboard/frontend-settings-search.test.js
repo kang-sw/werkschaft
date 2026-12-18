@@ -519,6 +519,7 @@ for (const name of [
 "dashboard-settings-tier-matrix.js",
 "dashboard-settings-nav.js",
 "dashboard-settings-search.js",
+"dashboard-settings-adapters.js",
 "dashboard-settings.js"
 ]) {
 vm.runInContext(readAsset(name), ctx);
@@ -721,6 +722,29 @@ dashJump.click();
 assert.equal(h.search.value, "");
 assert.ok(h.content.querySelector("[data-subgroup='dash-net']"), "opened Dashboard adapter tab");
 });
+test("agent.disabled_harnesses routes to the adapters section-level bucket and chip-bar target", async () => {
+const h = await mountSettings();
+h.typeSearch("agent.disabled_harnesses");
+const hit = h.content.querySelector("[data-search-hit-key='agent.disabled_harnesses']");
+assert.ok(hit, "finds the retained catalog row in search");
+assert.equal(hit.dataset.searchHitSection, "adapters", "hit is routed to adapters");
+assert.equal(hit.dataset.searchHitTarget, "adapters-harness-policy", "hit targets the relocated chip bar");
+const bucket = h.content.querySelector("[data-search-section='adapters']");
+assert.ok(bucket, "section-level adapters result bucket exists");
+assert.equal(h.content.querySelector("[data-search-section='adapters:claude']"), null, "no subtab bucket for the section-level row");
+hit.click();
+assert.equal(h.search.value, "", "clears search on jump");
+const active = h.sectionsNav.querySelector("[aria-current='true']");
+assert.equal(active && active.dataset.settingsSection, "adapters", "opened adapters section");
+const policy = h.content.querySelector("[data-settings-search-target='adapters-harness-policy']");
+assert.ok(policy, "relocated chip bar mounted at top of adapters");
+assert.ok(policy.classList.contains("krow-jump"), "chip bar highlighted by search jump");
+assert.ok(policy.scrolledIntoView > 0, "chip bar scrolled into view");
+assert.ok(policy.focused > 0, "chip bar focused by search jump");
+const subtabs = h.content.querySelector(".subtabs");
+assert.ok(subtabs && h.content.children.indexOf(policy) < h.content.children.indexOf(subtabs), "chip bar sits above adapter subtabs");
+});
+
 test("clear button, left-rail click, and capture-phase Escape clear search without closing settings modal", async () => {
 const h = await mountSettings({modal: true});
 const clearBtn = h.searchWrap.querySelector("[data-search-clear='1']");

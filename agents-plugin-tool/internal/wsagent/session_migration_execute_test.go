@@ -988,3 +988,52 @@ func TestExecuteSessionMigrationSameRootCloneAllowedAndMoveRefused(t *testing.T)
 		t.Fatalf("same-root Clone transferred mail %d times", transfers)
 	}
 }
+
+func TestUserMessagePreRouterMigrationPreservesMode(t *testing.T) {
+	for _, mode := range []wsdashboard.SessionMigrationMode{wsdashboard.MigrationClone, wsdashboard.MigrationMove} {
+		for _, enabled := range []bool{false, true} {
+			name := string(mode) + "/off"
+			if enabled {
+				name = string(mode) + "/on"
+			}
+			t.Run(name, func(t *testing.T) {
+				stores := &fakeMigrationStores{
+					boards:      map[string]string{},
+					agendas:     map[string]string{},
+					attachments: map[string][]string{},
+					mailQueues:  map[string][]string{},
+				}
+				h := newLeadHarness(t)
+				h.opts.SessionMigration = stores
+				h.start()
+				src := h.lead(BackendClaude, LeadOptions{UserMessagePreRouter: enabled})
+				if rec := h.record(src.ID); rec.UserMessagePreRouter != enabled {
+					t.Fatalf("source pre-router = %v, want %v", rec.UserMessagePreRouter, enabled)
+				}
+				res, err := h.runner.ExecuteSessionMigration(context.Background(), wsdashboard.SessionMigrationRequest{
+					SourceReplyID: src.ID,
+					Mode:          mode,
+					TargetRoot:    t.TempDir(),
+				})
+				if err != nil {
+					t.Fatalf("ExecuteSessionMigration(%s): %v", mode, err)
+				}
+				dst := h.record(res.ReplyID)
+				if dst.UserMessagePreRouter != enabled {
+					t.Fatalf("destination Record pre-router = %v, want %v", dst.UserMessagePreRouter, enabled)
+				}
+				dstState := h.state(res.ReplyID)
+				if dstState.UserMessagePreRouter != enabled {
+					t.Fatalf("destination State pre-router = %v, want %v", dstState.UserMessagePreRouter, enabled)
+				}
+				meta, ok := h.runner.SessionMeta(res.ReplyID)
+				if !ok || meta.UserMessagePreRouter != enabled {
+					t.Fatalf("destination SessionMeta = %+v (ok=%v), want pre-router %v", meta, ok, enabled)
+				}
+				if enabled && (dstState.UserMessagePreRouterRev <= 0 || meta.UserMessagePreRouterRev <= 0) {
+					t.Fatalf("destination pre-router rev not seeded: state=%d meta=%d", dstState.UserMessagePreRouterRev, meta.UserMessagePreRouterRev)
+				}
+			})
+		}
+	}
+}

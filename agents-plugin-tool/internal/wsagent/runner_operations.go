@@ -609,6 +609,7 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 	hasProcess := false
 	selfSafe := false
 	wbOnlyRev := int64(0)
+	preRouterRev := int64(0)
 	credentialStale := false
 	authRefreshQueued := false
 	var canSteer *bool
@@ -625,6 +626,7 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 		hasProcess = !closed && c.proc != nil
 		selfSafe = c.safeStopSelfLocked()
 		wbOnlyRev = c.wbOnlyRev
+		preRouterRev = c.userMessagePreRouterRev
 		credentialStale = c.credentialStaleLocked()
 		authRefreshQueued = hasProcess && c.authRefreshQueued && r.credSlotEligible(rec.Backend)
 		c.mu.Unlock()
@@ -661,9 +663,14 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 		redirectTo = rec.RedirectTo
 	}
 	isCompanion := rec.CompanionRole != ""
+	isChild := r.isChildRecord(rec)
 	wbCapable := rec.Lead && !isCompanion
 	if !wbCapable {
 		wbOnlyRev = 0
+	}
+	preRouterCapable := rec.topLevelInteractiveLead() && !isChild
+	if !preRouterCapable {
+		preRouterRev = 0
 	}
 	var hiStatus *wsdashboard.AgentHarnessInstructionsStatus
 	if hasProcess {
@@ -676,28 +683,30 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 		}
 	}
 	return wsdashboard.AgentSessionMeta{
-		CanSteer:              canSteer,
-		Hosted:                rec.Lead,
-		IsChild:               r.isChildRecord(rec),
-		IsCompanion:           isCompanion,
-		Closed:                closed,
-		Active:                active,
-		Compacting:            compacting,
-		HasProcess:            hasProcess,
-		SafeStop:              selfSafe,
-		WhiteboardOnly:        wbCapable && rec.WhiteboardOnly,
-		WhiteboardOnlyRev:     wbOnlyRev,
-		Backend:               rec.Backend,
-		Model:                 rec.Model,
-		Effort:                rec.Effort,
-		LastActiveAt:          rec.LastActiveAt,
-		TierBundle:            rec.TierBundle,
-		TierBundleTier:        rec.bundleTier(),
-		HarnessInstructions:   hiStatus,
-		CredentialStale:       credentialStale,
-		AuthRefreshQueued:     authRefreshQueued,
-		RetiredNonRecoverable: retired,
-		RedirectTo:            redirectTo,
+		CanSteer:                canSteer,
+		Hosted:                  rec.Lead,
+		IsChild:                 isChild,
+		IsCompanion:             isCompanion,
+		Closed:                  closed,
+		Active:                  active,
+		Compacting:              compacting,
+		HasProcess:              hasProcess,
+		SafeStop:                selfSafe,
+		WhiteboardOnly:          wbCapable && rec.WhiteboardOnly,
+		WhiteboardOnlyRev:       wbOnlyRev,
+		UserMessagePreRouter:    preRouterCapable && rec.UserMessagePreRouter,
+		UserMessagePreRouterRev: preRouterRev,
+		Backend:                 rec.Backend,
+		Model:                   rec.Model,
+		Effort:                  rec.Effort,
+		LastActiveAt:            rec.LastActiveAt,
+		TierBundle:              rec.TierBundle,
+		TierBundleTier:          rec.bundleTier(),
+		HarnessInstructions:     hiStatus,
+		CredentialStale:         credentialStale,
+		AuthRefreshQueued:       authRefreshQueued,
+		RetiredNonRecoverable:   retired,
+		RedirectTo:              redirectTo,
 	}, true
 }
 
@@ -1191,6 +1200,17 @@ func (r *Runner) SetWhiteboardOnlyState(id string, enabled bool) (int64, error) 
 	return rev, err
 }
 
+// SetUserMessagePreRouter implements wsdashboard.AgentPreRouterHost.
+func (r *Runner) SetUserMessagePreRouter(id string, enabled bool) (int64, error) {
+	var rev int64
+	_, err := r.actDuringBoardRoute(id, func(c *conv) error {
+		var opErr error
+		rev, opErr = c.setUserMessagePreRouterOp(enabled)
+		return opErr
+	})
+	return rev, err
+}
+
 // ConvHistoryAccess reports the live persisted conv_history_access flag for
 // replyID from memory (zero disk I/O). Non-leads and unknown IDs return false.
 func (r *Runner) ConvHistoryAccess(id string) bool {
@@ -1308,6 +1328,16 @@ func (r *Runner) openAdmitted(id string) (*conv, error) {
 
 // act runs fn in the conversation's loop and returns its state after.
 func (r *Runner) act(id string, fn func(c *conv) error) (State, error) {
+	return r.actWith(id, false, fn)
+}
+
+// actDuringBoardRoute runs fn in the loop while a board route pins it. Only
+// immediate mode controls that must take effect during board work use this.
+func (r *Runner) actDuringBoardRoute(id string, fn func(c *conv) error) (State, error) {
+	return r.actWith(id, true, fn)
+}
+
+func (r *Runner) actWith(id string, duringBoard bool, fn func(c *conv) error) (State, error) {
 	c, err := r.open(id)
 	if err != nil {
 		return State{}, err
@@ -1317,14 +1347,14 @@ func (r *Runner) act(id string, fn func(c *conv) error) (State, error) {
 			err = endedError(c.record())
 			return
 		}
-		if c.boardRoute.Load() != nil {
+		if !duringBoard && c.boardRoute.Load() != nil {
 			err = ErrConversationBusy
 			return
 		}
 		err = fn(c)
 	}) {
 		if c.isParkedOut() {
-			return r.act(id, fn)
+			return r.actWith(id, duringBoard, fn)
 		}
 		return State{}, endedError(c.record())
 	}

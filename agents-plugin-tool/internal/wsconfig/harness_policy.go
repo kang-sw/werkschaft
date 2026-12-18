@@ -45,7 +45,7 @@ func (p HarnessPolicy) Check(harness string) error {
 		return fmt.Errorf("read harness policy: %w", p.err)
 	}
 	if p.Disabled(harness) {
-		return fmt.Errorf("%w: harness %q is disabled in Account settings", ErrDisabledHarness, strings.ToLower(strings.TrimSpace(harness)))
+		return fmt.Errorf("%w: harness %q is disabled in Harness adapters settings", ErrDisabledHarness, strings.ToLower(strings.TrimSpace(harness)))
 	}
 	return nil
 }

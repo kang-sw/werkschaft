@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
-	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
@@ -86,6 +85,12 @@ func newBoardRouteWithHistory(t *testing.T, target string, archive bool) *boardR
 	if err := r.WaitStartupLoaded(ctx); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := r.SetWhiteboardOnly(f.lead, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.SetUserMessagePreRouter(f.lead, true); err != nil {
+		t.Fatal(err)
+	}
 	f.server = NewServerWithOptions(ServerOptions{
 		Root: f.root, Version: "test", Harness: wsagent.BackendClaude, BoardOwner: true, Boards: f.boards,
 		Conversation: f.lead, Agents: r, RecordReader: r, CallerBinding: r,
@@ -97,7 +102,6 @@ func newBoardRouteWithHistory(t *testing.T, target string, archive bool) *boardR
 	if err != nil {
 		t.Fatal(err)
 	}
-	setGlobalConfigForTest(t, f.server, f.key, wsconfig.ItemAgentUserMessagePreRouter, "true")
 	r.SetUserRouter(boardDecisionPool(target), nil)
 	return f
 }

@@ -369,6 +369,8 @@ type SupportHarness struct {
 	// WhiteboardSidecar advertises support for create-time whiteboard_sidecar
 	// and its live settings path on hosted leads. Additive T0.
 	WhiteboardSidecar bool `json:"whiteboard_sidecar,omitempty"`
+	// UserMessagePreRouter advertises both lead creation and live mode changes.
+	UserMessagePreRouter bool `json:"user_message_pre_router,omitempty"`
 	// ComputerUseAccess advertises support for create-time computer_use_access
 	// and its live settings path on top-level hosted leads. Additive T0.
 	ComputerUseAccess bool `json:"computer_use_access,omitempty"`
@@ -399,6 +401,7 @@ func (s *Support) harnesses() []SupportHarness {
 		h.Lead = reg.LeadProfile != ""
 		h.DashboardControl = h.Lead
 		h.WhiteboardSidecar = h.Lead
+		h.UserMessagePreRouter = h.Lead
 		h.ComputerUseAccess = h.Lead
 		h.HarnessSwitch = h.Lead && s.opts.Runner.harnessSwitchSupported(h.Harness)
 		h.ApprovalCapabilities = reg.ApprovalCapabilities
@@ -791,7 +794,7 @@ func (s *Support) Choices(ctx context.Context) ChoicesAnswer {
 	sort.Strings(names)
 	for _, name := range names {
 		reg := s.opts.Runner.opts.Backends[name]
-		h := SupportHarness{Harness: name, Lead: true, DashboardControl: true, WhiteboardSidecar: true, ComputerUseAccess: true, HarnessSwitch: s.opts.Runner.harnessSwitchSupported(name), PermissionModes: append([]string(nil), reg.PermissionModes...), Models: []ModelChoice{}, Efforts: []string{}}
+		h := SupportHarness{Harness: name, Lead: true, DashboardControl: true, WhiteboardSidecar: true, UserMessagePreRouter: true, ComputerUseAccess: true, HarnessSwitch: s.opts.Runner.harnessSwitchSupported(name), PermissionModes: append([]string(nil), reg.PermissionModes...), Models: []ModelChoice{}, Efforts: []string{}}
 		h.PermissionLevels = s.leadPermissionLevels(name)
 		h.Available, h.Error = s.opts.Runner.supportBackendAvailability(name, reg.Backend)
 		hs = append(hs, h)

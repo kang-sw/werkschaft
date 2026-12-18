@@ -96,7 +96,8 @@ type LeadOptions struct {
 	// off. Additive T0.
 	WhiteboardFirst *bool
 	// WhiteboardSidecar is opt-in for this interactive lead only.
-	WhiteboardSidecar bool
+	WhiteboardSidecar    bool
+	UserMessagePreRouter bool
 	// Common intent is transient; selection is stored separately from Record.
 	PermissionLevel        PermissionLevel
 	ApprovalStrategy       ApprovalStrategy
@@ -150,6 +151,9 @@ func (r *Runner) prepareLeadOptions(backend string, opts LeadOptions) (string, L
 	}
 	if opts.WhiteboardSidecar && opts.WhiteboardFirst != nil && !*opts.WhiteboardFirst {
 		return "", opts, badRequest("whiteboard_sidecar requires whiteboard_first")
+	}
+	if opts.UserMessagePreRouter && (opts.CompanionRole != "" || opts.HireRequestID != "") {
+		return "", opts, badRequest("user_message_pre_router requires an interactive top-level lead")
 	}
 	if opts.CompanionRole == companionRoleRigStudio {
 		mode, err := r.RigStudioPermissionMode(strings.TrimSpace(backend))
@@ -483,8 +487,12 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		if lead.WhiteboardSidecar && r.isChildRecord(rec) {
 			return State{}, badRequest("whiteboard_sidecar requires a top-level lead")
 		}
+		if lead.UserMessagePreRouter && r.isChildRecord(rec) {
+			return State{}, badRequest("user_message_pre_router requires a top-level lead")
+		}
 		rec.BoardSidecarEnabled = lead.WhiteboardSidecar
 		rec.WhiteboardOnly = lead.WhiteboardFirst == nil || *lead.WhiteboardFirst
+		rec.UserMessagePreRouter = lead.UserMessagePreRouter
 		rec.ExtChatAccess = slices.Clone(extChatAccess)
 		rec.ConvHistoryAccess = lead.ConvHistoryAccess
 		rec.ComputerUseAccess = rec.Parent == nil && lead.ComputerUseAccess
@@ -492,6 +500,7 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		if lead.CompanionRole != "" {
 			rec.Listed = false
 			rec.WhiteboardOnly = false
+			rec.UserMessagePreRouter = false
 			rec.ConvHistoryAccess = false
 			rec.ComputerUseAccess = false
 			rec.DashboardControlAccess = false

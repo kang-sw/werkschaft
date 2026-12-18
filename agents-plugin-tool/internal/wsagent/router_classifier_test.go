@@ -28,7 +28,7 @@ func TestRouterBypass(t *testing.T) {
 	}
 	query := routerQuestion("Where is the parser?")
 	bypass(query)
-	enableRouter(t, r, true)
+	enableRouter(t, r, id, true)
 	for _, q := range []string{
 		"", "   ", " /help", "/lead-run", "please @Lead check", "Please /lead-review",
 		"YES!", "ok.", "진행해 주세요", "👍",
@@ -59,7 +59,7 @@ func TestRouterBypass(t *testing.T) {
 	if r.ClassifyPageInput(context.Background(), id, query) == nil || len(pool.requests()) != 1 {
 		t.Fatal("ordinary question failed positive control")
 	}
-	enableRouter(t, r, false)
+	enableRouter(t, r, id, false)
 	if r.ClassifyPageInput(context.Background(), id, query) != nil || len(pool.requests()) != 1 {
 		t.Fatal("classified after disabling")
 	}

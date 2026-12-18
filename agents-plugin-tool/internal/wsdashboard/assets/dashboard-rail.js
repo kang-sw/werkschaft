@@ -75,7 +75,7 @@
     } catch (_) {}
     return false;
   }
-  var railGate = WsRail ? WsRail.swapGate(function () { return !!rdrag || !!railRootKey || (typeof remoteRailDrag !== "undefined" && !!remoteRailDrag) || railEditing() || railSaving > 0 || !!(window.WsHoldConfirm && window.WsHoldConfirm.isHolding()) || boardScrolling(); }) : null;
+  var railGate = WsRail ? WsRail.swapGate(function () { return !!rdrag || !!railRootKey || (typeof remoteRailDrag !== "undefined" && !!remoteRailDrag) || railEditing() || railSaving > 0 || !!(window.WsRailVirtual && window.WsRailVirtual.busy && window.WsRailVirtual.busy()) || !!(window.WsHoldConfirm && window.WsHoldConfirm.isHolding()) || boardScrolling(); }) : null;
   var RAIL_WIDE = window.matchMedia ? window.matchMedia("(min-width: 1600px)") : null;
   var RAIL_SCROLL_KEY = "ws.dashboard.railscroll";
   // rp is the open rail popover (the next blocks): its controller P, kind,
@@ -248,6 +248,7 @@
     railPopSync(true);
     railRevealApply(r, !!(railRevealState && !railRevealState.scrolled));
     railBarQueue();
+    if (window.WsRailVirtual && typeof window.WsRailVirtual.reapply === "function") window.WsRailVirtual.reapply();
     if (railDropAfterSwap) {
       // The swap schedules scroll restoration after marks. Reveal on the
       // following frame so even an instant reduced-motion reveal wins.
@@ -427,9 +428,10 @@
     var h = railGate && railGate.release();
     if (h) swap("rail", h.hash, h.html);
   }
+  window.wsRailRelease = railRelease;
   if (doc && doc.addEventListener) doc.addEventListener("ws-board-scroll-idle", railRelease);
   if (shell) window.wsBoardScrollIdle = railRelease;
-  function railEditing() { return !!(railEl && railEl.querySelector(".drinp")); }
+  function railEditing() { return !!(railEl && railEl.querySelector(".drinp, [data-vgroup-form]")); }
   // layoutPost posts body, one rail layout op, to POST /rail/layout;
   // done(status, answer) gets the HTTP status (0: the daemon was not
   // reached) and the parsed answer, {} when it is not JSON. The route
@@ -795,7 +797,28 @@
     var id = row.getAttribute("data-rid") || "", s1 = row.querySelector(".s1"), nm = row.querySelector(".rid");
     var pen = row.querySelector(".drren"), list = $("rlist");
     var at = row.querySelector(".drtail");
-    if (!id || !s1 || !nm || !pen || !at) return;
+    if (!id) return;
+    // A virtual row is the visible representation while its physical row is
+    // hidden, so edit the label inline there and keep the canonical ID route.
+    if (window.WsRailVirtual && typeof window.WsRailVirtual.viewOn === "function" && window.WsRailVirtual.viewOn()) {
+      var rv = region("rail"), vrows = rv ? q(".vrow[data-vrid]", rv) : [], vrow = null;
+      for (var vi = 0; vi < vrows.length; vi++) {
+        if (vrows[vi].getAttribute("data-vrid") === id && !vrows[vi].hidden) { vrow = vrows[vi]; break; }
+      }
+      var vnm = vrow && vrow.querySelector(".vrow-label"), vbox = vrow && vrow.querySelector(".vrow-line1");
+      if (vrow && pen && vnm && vbox) {
+        labelStart({
+          box: vbox, at: vrow.querySelector(".holdbtn[data-vreturn]") || null, cls: "drinp", hide: [vnm], route: "/s/" + encodeURIComponent(id) + "/label",
+          label: pen.getAttribute("data-label") || "", max: +(list && list.getAttribute("data-max")) || 64,
+          ph: id, aria: pen.getAttribute("aria-label") || "",
+          child: function () { return row.closest(".rkids"); },
+          saved: function (label) { railSetLabel(row, label); },
+          ended: railRelease
+        });
+        return;
+      }
+    }
+    if (!s1 || !nm || !pen || !at) return;
     labelStart({
       box: s1, at: at, cls: "drinp", hide: [nm, row.querySelector(".sbn"), row.querySelector(".ebn"), row.querySelector(".ubn"), row.querySelector(".cbn"), row.querySelector(".rbt"), row.querySelector(".ract")], route: "/s/" + encodeURIComponent(id) + "/label",
       label: pen.getAttribute("data-label") || "", max: +(list && list.getAttribute("data-max")) || 64,

@@ -17,13 +17,6 @@ func init() {
 	})
 }
 
-// UserMessagePreRouterEnabled fails closed on unreadable or invalid config.
-// The decision model is also available to callers independent of this opt-in.
-func UserMessagePreRouterEnabled(opts Options) bool {
-	value, _ := GlobalOverride(opts, ItemAgentUserMessagePreRouter)
-	return strings.EqualFold(strings.TrimSpace(value), "true")
-}
-
 // NormalizeTiny validates the global JSON text for both config.tune and the
 // dashboard. Keep it in scalar overrides so older writers preserve the value.
 func NormalizeTiny(value string) (string, error) {

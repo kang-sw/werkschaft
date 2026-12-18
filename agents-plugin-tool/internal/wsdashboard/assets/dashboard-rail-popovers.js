@@ -483,7 +483,7 @@
     }
     var rail = rp.kind === "fold" ? railEl.getBoundingClientRect() : null;
     var header = rp.kind === "repoHeader" || rp.kind === "wtHeader";
-    var rr = header ? b.getBoundingClientRect() : rp.kind === "row" ? b.closest(".rs").getBoundingClientRect() : null;
+    var rr = header ? b.getBoundingClientRect() : rp.kind === "row" ? (b.closest(".rs, .vrow") || b).getBoundingClientRect() : null;
     if (rp.kind === "fold") {
       // Width changes can rewrap rows, and a larger viewport can release an
       // old height cap. Measure the actual constrained box in the next frame.

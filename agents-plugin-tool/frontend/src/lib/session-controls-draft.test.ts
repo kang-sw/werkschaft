@@ -163,7 +163,7 @@ test('draft validate enforces supported grants, plugin presence, and fresh metad
   const modern = harness({ approval_capabilities: {}, whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true });
   draft.update(modern, false, false);
   (draft.state as { plugins: unknown }).plugins = [{ plugin_id: 'plug-a' }];
-  const base = { whiteboardOnly: true, whiteboardSidecar: false, dashboardControl: false, convHistory: false, computerUse: false, extChat: [], hiring: false };
+  const base = { whiteboardOnly: true, whiteboardSidecar: false, userMessagePreRouter: false, dashboardControl: false, convHistory: false, computerUse: false, extChat: [], hiring: false };
   assert.equal(draft.validate(base, modern, [], '', undefined), '');
   assert.equal(draft.validate({ ...base, whiteboardSidecar: true }, modern, [], '', undefined), '');
   assert.equal(draft.validate({ ...base, whiteboardSidecar: true }, { ...modern, whiteboard_sidecar: false }, [], '', undefined), 'js.controls.changed');

@@ -37,7 +37,6 @@
     const group = h.groupCard("1", t("js.settings.account.group_harness_title"), t("js.settings.account.group_harness_subtitle"));
     group.root.dataset.accountGroup = "harness";
     group.root.hidden = true;
-    const policyNode = ctx.harnessPolicy && ctx.harnessPolicy.element ? ctx.harnessPolicy.element : null;
 
     let slotSignIn = null, slotPollTimer = null, slotBusy = false, slotError = "", slotErrorHarness = "";
     let slotAddForm = null;
@@ -777,8 +776,8 @@
       });
       const standalone = allAuths.filter(item => hasHarnessAuth(item) && !harnesses.includes(item.harness));
       const anyVisible = harnesses.length > 0 || standalone.length > 0;
-      group.root.hidden = !anyVisible && !policyNode;
-      if (!anyVisible && !policyNode) {
+      group.root.hidden = !anyVisible;
+      if (!anyVisible) {
         closeModePicker(false);
         group.body.replaceChildren();
         return;
@@ -793,7 +792,7 @@
       // Both managers are single-flight: any pending attempt disables every trigger.
       const anySignActive = pending(slotSignIn) || pending(harnessAuthSignIn) || allAuths.some(item => pending(item.sign_in));
 
-      const nodes = policyNode ? [policyNode] : [];
+      const nodes = [];
       for (const harness of harnesses) {
         const list = slotsMap && Array.isArray(slotsMap[harness]) ? slotsMap[harness] : [];
         const modes = Array.isArray(modesMap[harness]) && modesMap[harness].length ? modesMap[harness] : ["browser"];

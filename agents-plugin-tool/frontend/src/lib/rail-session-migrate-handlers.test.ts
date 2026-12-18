@@ -62,6 +62,13 @@ class Element {
     return selector.split(",").some((part) => {
       const s = part.trim();
       if (s === '.drgrip[data-host="1"]') return this.classes.has("drgrip") && this.getAttribute("data-host") === "1";
+      const attr = /^([^[]+)\[([^\]=]+)(?:="([^"]*)")?\]$/.exec(s);
+      if (attr) {
+        const [, base = "", attrName = "", attrValue] = attr;
+        const okBase = base.startsWith(".") ? base.slice(1).split(".").every((c) => this.classes.has(c)) : base === this.tag;
+        if (!okBase) return false;
+        return attrValue === undefined ? this.hasAttribute(attrName) : this.getAttribute(attrName) === attrValue;
+      }
       return s.startsWith(".") ? s.slice(1).split(".").every((c) => this.classes.has(c)) : s === this.tag;
     });
   }

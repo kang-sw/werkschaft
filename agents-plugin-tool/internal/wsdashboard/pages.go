@@ -304,6 +304,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-gitpage.css",
 	"dashboard-menus.css",
 	"dashboard-rail.css",
+	"dashboard-rail-virtual.css",
 	"dashboard-rail-overlays.css",
 	"dashboard-rail-popovers.css",
 	"dashboard-context-bar.css",
@@ -605,6 +606,7 @@ type pageAssetsData struct {
 	RailFolderDropFile     string
 	RailSessionMigrateFile string
 	RailHistoryFile        string
+	RailVirtualGroupsFile  string
 	ClaudeImportPickerFile string
 	BoardAuditFile         string
 	LockTraceFile          string
@@ -856,6 +858,7 @@ func buildDashboardAssets(snap *wsdevassets.Snapshot, read func(name string) ([]
 	railFolderDropName, _ := asset(railFolderDropAssetFor(snap))
 	railSessionMigrateName, _ := asset(railSessionMigrateAssetFor(snap))
 	railHistoryName, _ := asset(railHistoryAssetFor(snap))
+	railVirtualGroupsName, _ := asset(railVirtualGroupsAssetFor(snap))
 	claudeImportPickerName, _ := asset(claudeImportPickerAssetFor(snap))
 	boardAuditName, _ := asset(boardAuditAssetFor(snap))
 	lockTraceName, _ := asset(lockTraceAssetFor(snap))
@@ -1033,6 +1036,7 @@ window.WsRecoveryDump = { run: function () {
 			RailFolderDropFile:      railFolderDropName,
 			RailSessionMigrateFile:  railSessionMigrateName,
 			RailHistoryFile:         railHistoryName,
+			RailVirtualGroupsFile:   railVirtualGroupsName,
 			ClaudeImportPickerFile:  claudeImportPickerName,
 			BoardAuditFile:          boardAuditName,
 			LockTraceFile:           lockTraceName,
@@ -1043,7 +1047,7 @@ window.WsRecoveryDump = { run: function () {
 			LegacyNoticeFile:        settingsLegacyNoticeName,
 			HarnessInstructionsFile: settingsHarnessInstructionsName,
 			ExtChatFile:             extChatName,
-			SettingsCSS:             template.CSS(get("dashboard-settings-transfer.css") + "\n" + get("dashboard-settings.css") + "\n" + get("dashboard-settings-legacy-notice.css") + "\n" + get("dashboard-settings-harness-instructions.css") + "\n" + get("dashboard-settings-search.css") + "\n" + optional("dashboard-settings-extras.css") + "\n" + get("dashboard-settings-tiers-tokens.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-tiers-bundle.css") + "\n" + get("dashboard-settings-preferences.css") + "\n" + get("dashboard-settings-account.css") + "\n" + get("dashboard-settings-account-native.css") + "\n" + get("dashboard-settings-voice.css") + "\n" + get("dashboard-settings-companion.css") + "\n" + get("dashboard-settings-extensions.css") + "\n" + get("dashboard-companion-messenger.css") + "\n" + get("dashboard-companion-messenger-preview.css") + "\n" + get("dashboard-companion-messenger-themes.css") + "\n" + get("dashboard-settings-weather.css") + "\n" + get("dashboard-settings-appearance-shader-dev.css") + "\n" + get("dashboard-settings-appearance.css") + "\n" + get("dashboard-compaction-widget.css")),
+			SettingsCSS:             template.CSS(get("dashboard-settings-transfer.css") + "\n" + get("dashboard-settings.css") + "\n" + get("dashboard-settings-legacy-notice.css") + "\n" + get("dashboard-settings-harness-instructions.css") + "\n" + get("dashboard-settings-search.css") + "\n" + optional("dashboard-settings-extras.css") + "\n" + get("dashboard-settings-tiers-tokens.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-tiers-bundle.css") + "\n" + get("dashboard-settings-preferences.css") + "\n" + get("dashboard-settings-account.css") + "\n" + get("dashboard-settings-account-native.css") + "\n" + get("dashboard-settings-adapters.css") + "\n" + get("dashboard-settings-voice.css") + "\n" + get("dashboard-settings-companion.css") + "\n" + get("dashboard-settings-extensions.css") + "\n" + get("dashboard-companion-messenger.css") + "\n" + get("dashboard-companion-messenger-preview.css") + "\n" + get("dashboard-companion-messenger-themes.css") + "\n" + get("dashboard-settings-weather.css") + "\n" + get("dashboard-settings-appearance-shader-dev.css") + "\n" + get("dashboard-settings-appearance.css") + "\n" + get("dashboard-compaction-widget.css")),
 			SettingsScript:          template.JS(dashboardJoinedScript(get, map[string]string{bundleBadgeModule: string(badgeJS), tierPinsModule: string(tierPinsJS), modelPickerModule: string(modelPickerJS), harnessBinaryPickerModule: harnessBinaryPickerScript, "dashboard-settings-extras.js": optional("dashboard-settings-extras.js")}, dashboardSettingsScriptFiles, "\n;\n")),
 			SettingsCatalog:         template.JS(get("dashboard-settings-catalog.json")),
 			OverviewScript:          template.JS(overviewJoined),

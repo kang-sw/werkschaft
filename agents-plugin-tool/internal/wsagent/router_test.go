@@ -23,10 +23,9 @@ type routerFixture struct {
 	c    *conv
 }
 
-func enableRouter(t *testing.T, r *Runner, enabled bool) {
+func enableRouter(t *testing.T, r *Runner, leadID string, enabled bool) {
 	t.Helper()
-	resolver := wsconfig.NewResolver(r.opts.Config, nil, nil, nil)
-	if err := resolver.Set(wsconfig.ItemAgentUserMessagePreRouter, fmt.Sprint(enabled), wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+	if _, err := r.SetUserMessagePreRouter(leadID, enabled); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -35,7 +34,8 @@ func newRouterFixture(t *testing.T) *routerFixture {
 	t.Helper()
 	s := newSilentFixture(t)
 	f := &routerFixture{s, newFakeSupervisorPool(), s.runner.resident(s.lead.ReplyID)}
-	enableRouter(t, f.runner, true)
+	enableRouter(t, f.runner, f.c.id, true)
+	f.lead = f.c.record()
 	f.runner.SetUserRouter(f.pool, nil)
 	return f
 }
@@ -95,7 +95,7 @@ func TestRouterStaleAdmission(t *testing.T) {
 			route, staged := f.classify(t, "explore_new", "Where is the entry point?")
 			switch tc {
 			case "disabled":
-				enableRouter(t, r, false)
+				enableRouter(t, r, id, false)
 			case "replaced":
 				r.SetUserRouter(f.pool, nil)
 			case "unavailable":
@@ -167,12 +167,12 @@ func TestUserMessageRouterDashboard(t *testing.T) {
 	r.SetEndpoint(f.endpoint)
 	pool := newFakeSupervisorPool()
 	r.SetUserRouter(pool, d.RouterChanged)
-	enableRouter(t, r, true)
 	lead, err := r.CreateLead(BackendClaude, f.root, LeadOptions{Model: "claude-large"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	id := lead.ID
+	enableRouter(t, r, id, true)
 	f.lead = r.resident(id).record()
 	pinRouterRing(t, r.resident(id))
 	d.Index().Refresh()
@@ -219,4 +219,51 @@ func TestUserMessageRouterDashboard(t *testing.T) {
 		t.Fatal("unexpected model work")
 	}
 	f.quiet(t)
+}
+
+func TestRouterLegacyGlobalConfigHasNoEffect(t *testing.T) {
+	f := newSilentFixture(t)
+	r, id := f.runner, f.lead.ReplyID
+	pool := newFakeSupervisorPool()
+	r.SetUserRouter(pool, nil)
+	resolver := wsconfig.NewResolver(f.config.Config, nil, nil, nil)
+	if err := resolver.Set(wsconfig.ItemAgentUserMessagePreRouter, "true", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	if value, ok := wsconfig.GlobalOverride(f.config.Config, wsconfig.ItemAgentUserMessagePreRouter); !ok || value != "true" {
+		t.Fatalf("legacy pre-router global = (%q, %t), want true", value, ok)
+	}
+
+	// Legacy global true must not route when the per-session mode is off.
+	pool.script("haiku", supervisorPoolReply{text: routerDecision("explore_new")})
+	if r.ClassifyPageInput(context.Background(), id, routerQuestion("Where is the parser?")) != nil || len(pool.requests()) != 0 {
+		t.Fatalf("legacy global enabled classification with per-session mode off (calls=%d)", len(pool.requests()))
+	}
+
+	// Legacy global false must not disable routing when the per-session mode is on.
+	if err := resolver.Set(wsconfig.ItemAgentUserMessagePreRouter, "false", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	enableRouter(t, r, id, true)
+	pool.script("haiku", supervisorPoolReply{text: routerDecision("explore_new")})
+	if r.ClassifyPageInput(context.Background(), id, routerQuestion("Where is the parser?")) == nil || len(pool.requests()) != 1 {
+		t.Fatalf("per-session mode on failed to classify with legacy global off (calls=%d)", len(pool.requests()))
+	}
+	f.quiet(t)
+}
+
+func TestRouterPreRouterExploreIndependentOfWhiteboardOnly(t *testing.T) {
+	f := newRouterFixture(t)
+	if _, err := f.runner.SetWhiteboardOnly(f.c.id, false); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.c.record(); rec.WhiteboardOnly || !rec.UserMessagePreRouter {
+		t.Fatalf("record after whiteboard_only off = %+v, want pre-router still on", rec)
+	}
+	card, p := f.dispatch(t, "explore_new", "Where is the parser?", 0)
+	checkRouterSchema(t, f.pool.requests()[0], "lead", "explore_new")
+	f.answer(t, card, p, "parser.go:12")
+	if rec := f.c.record(); rec.WhiteboardOnly || !rec.UserMessagePreRouter {
+		t.Fatalf("whiteboard toggle clamped pre-router: %+v", rec)
+	}
 }

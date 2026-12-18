@@ -162,6 +162,9 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 	} else if sub == "whiteboard-only" {
 		d.handleWhiteboardOnly(w, r, replyID)
 		return
+	} else if sub == "pre-router" {
+		d.handlePreRouter(w, r, replyID)
+		return
 	} else if sub == "board/close" {
 		d.handleBoardClose(w, r, replyID)
 		return
@@ -333,6 +336,12 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(rest, "rail-history-") {
 		if name, data := railHistoryAsset(); name != "" && name == rest {
+			serveCompanionModule(w, data)
+			return
+		}
+	}
+	if strings.HasPrefix(rest, "rail-virtual-groups-") {
+		if name, data := railVirtualGroupsAsset(); name != "" && name == rest {
 			serveCompanionModule(w, data)
 			return
 		}

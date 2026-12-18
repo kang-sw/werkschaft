@@ -388,7 +388,9 @@ test("Settings Account harness actions and ws-account-changed invalidate and rel
   const policyEntries = [{ key: "agent.disabled_harnesses", value: "" }];
   const wrapperCtx = vm.createContext({
     account: {
-      refreshStatus() { order.push("refreshStatus"); },
+      refreshStatus() { order.push("refreshStatus"); }
+    },
+    adapterPolicy: {
       applyDisabledHarnesses(names) { order.push("apply"); applied.push(Array.from(names)); }
     },
     snapshot: { entries: policyEntries },

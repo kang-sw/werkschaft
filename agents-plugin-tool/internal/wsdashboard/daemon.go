@@ -794,6 +794,11 @@ type Daemon struct {
 	// layout holds the rail's shared row order, tree, and stars
 	// (rail_layout.go).
 	layout *railLayoutStore
+	// virtualGroups holds the rail's named virtual groups and root
+	// assignments in its separate T0 virtual_groups.sqlite store.
+	virtualGroups *railVirtualGroupsStore
+	// virtualRetain caches dormant catalog membership by catalog epoch.
+	virtualRetain railVirtualRetainCache
 	// hireMu serializes proposal decisions, flag changes, and rail nesting.
 	hirePendingMu sync.RWMutex // leaf lock: never acquire hireMu while held
 	hirePending   map[string][]RailHirePending

@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: c1360c51f6c9da7d
 sage-review-completeness-reviewed: c1360c51f6c9da7d
+completed: 2026-12-18
 ---
 
 # Session Rail Virtual Groups View
@@ -131,6 +132,12 @@ The current session rail is server-rendered per language from `RailView` (`agent
   - Rail projection/render tests (Go template/region, no browser sweep): virtual groups and physical zones, assigned-root omission/placeholder, child-following behavior, dormant assignment behavior, origin short-name/path/branch fallbacks, ON/OFF view state projection, full-swap vs keyed-row stream behavior, and unchanged existing rail layout tests. Add/update i18n key-parity checks.
   - Regression gates for (5984)-(5986): two browsers with opposite local view modes receiving the same group update followed by a physical keyed delta; unique/non-nested keyed row decomposition and virtual shell generation forcing full events; eligibility and projection after physical nesting changes; archived membership retention, unloaded index, and uncertain catalog retaining assignments until authoritative deletion is established.
 
+### Result (6ba7278) - 2026-12-18
+
+Landed T0 standalone `virtual_groups.sqlite` store/API and rail projection/render contract on branch `impl/develop/level-crop-nerd` (commits `400ec36c2a`, `a9ae7eebfb`, `b9ddacd6a5`, `6ba72787da`). Store keeps the active working set in RAM, validates trimmed 1–28 case-insensitive names, preserves unknown/orphan members, prunes only with loaded-index authority, writes delta rows in one WAL transaction, and bumps a catalog epoch/membership cache for dormant retention. Route enforces same-origin/method/body cap/status/refusal/gen/wake. Projection keeps ended/archived folds, admission evidence, origin folder/branch fallbacks, and stable virtual shells so physical keyed deltas stay `rail-rows` while virtual generation changes force full swaps.
+
+Verification: `go test -race -count=1 -run TestRailVirtualGroups ./internal/wsdashboard/` (pass), focused Go projection/store/route tests including new delta-write audit and keyed nonempty `r1` delta (pass), `go test ./internal/wsi18n/ ./internal/frontendcontract/` (pass), `npm run --prefix frontend verify` (pass), `python3 agents-plugin-tool/scripts/generate-package-assets.py` (pass), `TestRailVirtualGroupsBrowser` (pass). Full review: Round 1 `e31a586bb8..a9ae7eebfb` and Round 2 `a9ae7eebfb..b9ddacd6a5` (four lenses); Round 2 Important regressions fixed in `6ba72787da` (Home visibility, virtual-row rename, per-ID membership invalidation, layout-free visibility gate). No `escalation:` signal emitted; `dogfood_surprises: none` for production code.
+
 ### Phase 2: Render the Virtual Groups rail UI, interactions, accessibility, and visual parity
 
 **Goal:** Build the approved Virtual Groups view in the session rail with the rail header ON/OFF toggle (per-browser localStorage default OFF), virtual zone (group cards, headers, counts, empty states, 2-line origin rows, child display/collapse), physical zone empty-workspace placeholder behavior, group CRUD/reorder and drag+menu assignment interactions, and 600ms hold-to-return. Depends on Phase 1's persisted/rendered contract.
@@ -148,3 +155,15 @@ The current session rail is server-rendered per language from `RailView` (`agent
   - Targeted Playwright/browser checks (only specific `-run` checks) covering toggle default OFF/local persistence, virtual/physical zone rendering, empty-workspace placeholder, drag and row-menu assignment, child refusal, group CRUD/reorder/empty/delete confirmation returning roots, origin rows including detached/plain tooltip, 600ms icon-only hold-to-return with circular ring, Space/Enter/Escape/blur/hidden-tab/reduced-motion behavior, full rail swap SSE/multi-tab sync, dark/light themes, and no stale/extra disk reads.
   - Side-by-side visual comparison of a captured result render against `ai-docs/assets/mockups/261218/rail-virtual-groups-view/index.html` for the confirmed variants, recording any accepted deviations.
   - Run fast FE gates per Constraints (`node frontend/build.mjs --install`, `npm run --prefix frontend verify` per platform policy, `python3 scripts/generate-package-assets.py`, static contract/affected targeted Go tests, focused browser checks) and record any omitted broad suites explicitly.
+
+### Result (6ba7278) - 2026-12-18
+
+Landed Virtual Groups rail UI in `frontend/src/rail-virtual-groups.ts` and classic bridge hooks across rail assets/templates: per-browser localStorage toggle default OFF, virtual zone above physical workspaces with assigned placeholder, group create/rename/reorder/delete confirmation (including dormant-member confirm retry), drag/row-menu assignment, origin subline, read-only children toggle, 600ms radial hold-to-return, swap-gate busy/release handling, visibility gating (including Home docked rail and no synchronous layout reads), and 11-locale strings. Virtual rows open the shared row menu with canonical physical actions and inline visible Rename. Post-Round2 repairs fixed Home hydration, visible virtual rename, children toggle contents, child refusal, and expiry/cache invalidation.
+
+Verification: `npm run --prefix frontend verify` (typecheck, unit/node suites, contract; pass), `TestRailVirtualGroupsBrowser` with dark/light captures and virtual menu/rename/form-gate/hold/reduced-motion assertions (pass), `python3 agents-plugin-tool/scripts/generate-package-assets.py` (pass), `go test -race -count=1 -run TestRailVirtualGroups ./internal/wsdashboard/` (pass), visual comparison `shots-repair/rail-virtual-dark.png` and `rail-virtual-light.png` vs `ai-docs/assets/mockups/261218/rail-virtual-groups-view/index.html` (structural match; accepted deviations: fixture data/locale and plain-workspace origin sample instead of branch fixture). Full review scope: `full` over `e31a586bb8..b9ddacd6a5` across Round 1 and Round 2; post-Round2 repair `6ba72787da` verified by targeted checks above. No `escalation:` signal emitted.
+
+
+
+## Resolution (2026-12-18)
+
+Implemented T0 virtual groups store/API and rail Virtual Groups view with full review and post-review repairs; verified with frontend/Go/browser gates.

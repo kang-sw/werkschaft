@@ -108,8 +108,21 @@ func (p whiteboardSidecarRequest) sidecarEnabled() (bool, error) {
 	return enabled, nil
 }
 
+type userMessagePreRouterRequest struct {
+	UserMessagePreRouter json.RawMessage `json:"user_message_pre_router,omitempty"`
+}
+
+func (p userMessagePreRouterRequest) preRouterEnabled() (bool, error) {
+	var enabled bool
+	if len(p.UserMessagePreRouter) != 0 && (strings.TrimSpace(string(p.UserMessagePreRouter)) == "null" || json.Unmarshal(p.UserMessagePreRouter, &enabled) != nil) {
+		return false, badRequest("user_message_pre_router must be a boolean")
+	}
+	return enabled, nil
+}
+
 type createRequest struct {
 	whiteboardSidecarRequest
+	userMessagePreRouterRequest
 	permissionRequest
 	Profile string `json:"profile"`
 	Root    string `json:"root"`
@@ -177,6 +190,7 @@ type dashboardControlRequest struct {
 
 type leadRequest struct {
 	whiteboardSidecarRequest
+	userMessagePreRouterRequest
 	Label          string `json:"label,omitempty"`
 	TierBundle     string `json:"tier_bundle,omitempty"`
 	TierBundleTier string `json:"tier_bundle_tier,omitempty"`
@@ -294,7 +308,7 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		var body leadRequest
-		if !decodePermissionRequest(w, req, &body, action == "permission", "root", "harness", "provider", "model", "effort", "label", "plugin_isolation", "conv_history_access", "computer_use_access", "ext_chat_access", "dashboard_control_access", "whiteboard_first", "whiteboard_sidecar", "tier_bundle", "tier_bundle_tier") {
+		if !decodePermissionRequest(w, req, &body, action == "permission", "root", "harness", "provider", "model", "effort", "label", "plugin_isolation", "conv_history_access", "computer_use_access", "ext_chat_access", "dashboard_control_access", "whiteboard_first", "whiteboard_sidecar", "user_message_pre_router", "tier_bundle", "tier_bundle_tier") {
 			return
 		}
 		sidecar, err := body.sidecarEnabled()
@@ -302,8 +316,13 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 			writeAnswer(w, 0, nil, err)
 			return
 		}
+		preRouter, err := body.preRouterEnabled()
+		if err != nil {
+			writeAnswer(w, 0, nil, err)
+			return
+		}
 		tierBundle, tierBundleTier := r.validLeadTierSlot(body)
-		opts := LeadOptions{TierBundle: tierBundle, TierBundleTier: tierBundleTier, Label: body.Label, Model: body.Model, Provider: body.Provider, Effort: body.Effort, PermissionMode: body.PermissionMode, PluginIsolation: body.PluginIsolation, ComputerUseAccess: body.ComputerUseAccess, ConvHistoryAccess: body.ConvHistoryAccess, ExtChatAccess: slices.Clone(body.ExtChatAccess), DashboardControlAccess: body.DashboardControlAccess, WhiteboardFirst: body.WhiteboardFirst, WhiteboardSidecar: sidecar}
+		opts := LeadOptions{TierBundle: tierBundle, TierBundleTier: tierBundleTier, Label: body.Label, Model: body.Model, Provider: body.Provider, Effort: body.Effort, PermissionMode: body.PermissionMode, PluginIsolation: body.PluginIsolation, ComputerUseAccess: body.ComputerUseAccess, ConvHistoryAccess: body.ConvHistoryAccess, ExtChatAccess: slices.Clone(body.ExtChatAccess), DashboardControlAccess: body.DashboardControlAccess, WhiteboardFirst: body.WhiteboardFirst, WhiteboardSidecar: sidecar, UserMessagePreRouter: preRouter}
 		if action == "permission" {
 			level, ack, err := body.selection()
 			if err != nil {
@@ -329,6 +348,10 @@ func (r *Runner) serve(w http.ResponseWriter, req *http.Request) {
 		}
 		if body.WhiteboardSidecar != nil {
 			writeAnswer(w, 0, nil, badRequest("whiteboard_sidecar requires a top-level lead"))
+			return
+		}
+		if body.UserMessagePreRouter != nil {
+			writeAnswer(w, 0, nil, badRequest("user_message_pre_router requires a top-level lead"))
 			return
 		}
 		if body.present() {

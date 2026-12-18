@@ -197,7 +197,9 @@ const (
 	// ItemAgentTiny pins the decision model independently of spawn tiers.
 	ItemAgentTiny = "agent.tiny"
 
-	// ItemAgentUserMessagePreRouter opts hosted leads into pre-routing.
+	// ItemAgentUserMessagePreRouter is a retained legacy global-only scalar.
+	// Per-session pre-router mode in Session Controls supersedes it, and this
+	// key has no runtime effect; stored values remain T0-compatible.
 	ItemAgentUserMessagePreRouter = "agent.user_message_pre_router"
 
 	// ItemAgentChildWaitingDays is how many days a spawned child agent may

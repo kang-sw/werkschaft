@@ -70,8 +70,8 @@ func TestDisabledHarnessPolicyReadsOnlyGlobalScalar(t *testing.T) {
 			t.Fatalf("policy did not disable %q", name)
 		}
 		err := policy.Check(name)
-		if !errors.Is(err, ErrDisabledHarness) || !strings.Contains(err.Error(), "disabled_harness") || !strings.Contains(err.Error(), strings.ToLower(name)) {
-			t.Fatalf("Check(%q) = %v, want wrapped ErrDisabledHarness naming the harness", name, err)
+		if !errors.Is(err, ErrDisabledHarness) || !strings.Contains(err.Error(), "disabled_harness") || !strings.Contains(err.Error(), strings.ToLower(name)) || !strings.Contains(err.Error(), "Harness adapters settings") {
+			t.Fatalf("Check(%q) = %v, want wrapped ErrDisabledHarness naming the harness and Harness adapters settings", name, err)
 		}
 	}
 	for _, name := range []string{"agy", "werk", "pi-rpc"} {

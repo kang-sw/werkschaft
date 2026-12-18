@@ -25,6 +25,8 @@ interface Agent {
   action_needed?: string;
   whiteboard_only?: boolean;
   whiteboard_only_rev?: number;
+  user_message_pre_router?: boolean;
+  user_message_pre_router_rev?: number;
   whiteboard_sidecar?: boolean;
   whiteboard_sidecar_busy?: boolean;
   dashboard_control_access?: boolean;
@@ -43,6 +45,7 @@ interface Support {
   dashboard_control?: boolean;
   computer_use_access?: boolean;
   whiteboard_sidecar?: boolean;
+  user_message_pre_router?: boolean;
 }
 
 interface LiveWindow extends Window {
@@ -62,7 +65,8 @@ interface Hooks {
   hidden(): boolean;
 }
 
-type BoardInfo = { on: boolean; rev: number };
+type PreRouterInfo = { on: boolean; rev: number };
+type BoardInfo = { on: boolean; rev: number; preRouter?: PreRouterInfo };
 type WriteKey = ControlKey | "stop";
 const settings = {
   dashboardControl: "dashboard_control_access", convHistory: "conv_history_access",
@@ -150,7 +154,15 @@ class LiveOwner {
   private boardSeq = 0;
   private confirmedSeq = 0;
   private inFlight = 0;
+  private preRouterLastPage?: boolean;
+  private preRouterConfirmed = false;
+  private preRouterRevision = 0;
+  private preRouterSeq = 0;
+  private preRouterConfirmedSeq = 0;
+  private preRouterInFlight = 0;
   on = false;
+  preRouterOn = false;
+  preRouterUnsupported = false;
 
   constructor(id: string) {
     this.id = id;
@@ -196,10 +208,31 @@ class LiveOwner {
     return true;
   }
 
+  // The pre-router has its own revision and request sequence so a whiteboard
+  // read or toggle never suppresses or rolls back a pre-router change.
+  private confirmPreRouter(on: boolean, rev = 0, seq = 0) {
+    if (rev > 0) {
+      if (rev <= this.preRouterRevision) return false;
+      this.preRouterRevision = rev;
+    } else if (this.preRouterRevision || (seq && seq < this.preRouterConfirmedSeq)) return false;
+    this.preRouterConfirmed = on;
+    if (seq) this.preRouterConfirmedSeq = seq;
+    if (!this.preRouterInFlight) this.preRouterOn = on;
+    return true;
+  }
+
   page(info: BoardInfo) {
-    if (!info.rev && info.on === this.lastPage) return;
-    this.lastPage = info.on;
-    if (this.confirm(info.on, info.rev)) this.draw();
+    let changed = false;
+    if (typeof info.on === "boolean" && (info.rev || info.on !== this.lastPage)) {
+      this.lastPage = info.on;
+      if (this.confirm(info.on, info.rev)) changed = true;
+    }
+    const pre = info.preRouter;
+    if (pre && (pre.rev || pre.on !== this.preRouterLastPage)) {
+      this.preRouterLastPage = pre.on;
+      if (this.confirmPreRouter(pre.on, pre.rev)) changed = true;
+    }
+    if (changed) this.draw();
   }
 
   private async board(on: boolean) {
@@ -219,6 +252,27 @@ class LiveOwner {
     this.draw();
   }
 
+  private async preRouter(on: boolean) {
+    const seq = ++this.preRouterSeq;
+    this.preRouterInFlight++;
+    this.preRouterOn = on;
+    this.notice = "";
+    this.draw();
+    const reply = await request<Agent>("/s/" + encodeURIComponent(this.id) + "/pre-router",
+      this.lifetime.signal, { user_message_pre_router: on });
+    if (this.lifetime.signal.aborted) return;
+    this.preRouterInFlight--;
+    if (typeof reply.data?.user_message_pre_router === "boolean") {
+      if (seq === this.preRouterSeq) this.preRouterUnsupported = false;
+      this.confirmPreRouter(reply.data.user_message_pre_router, reply.data.user_message_pre_router_rev, seq);
+    } else {
+      if (reply.status === 404 && seq === this.preRouterSeq) this.preRouterUnsupported = true;
+      if (seq === this.preRouterSeq) this.error(reply.error || this.tr("js.post.unreachable"));
+    }
+    if (!this.preRouterInFlight || seq === this.preRouterSeq) this.preRouterOn = this.preRouterConfirmed;
+    this.draw();
+  }
+
   // A GET can race another document's GET or a settings write. Reconcile
   // whiteboard revisions independently, even when the rest has gone stale.
   beginRead() {
@@ -226,7 +280,11 @@ class LiveOwner {
     return (st: Agent | null) => {
       if (this.lifetime.signal.aborted || (st && st.id !== this.id)) return;
       if (ticket < this.applied) {
-        if (st?.whiteboard_only_rev && this.confirm(!!st.whiteboard_only, st.whiteboard_only_rev)) this.draw();
+        let changed = false;
+        if (st?.whiteboard_only_rev && this.confirm(!!st.whiteboard_only, st.whiteboard_only_rev)) changed = true;
+        if (st?.user_message_pre_router_rev
+            && this.confirmPreRouter(!!st.user_message_pre_router, st.user_message_pre_router_rev)) changed = true;
+        if (changed) this.draw();
         // The older reader still needs a snapshot to draw its own menu or approvals.
         return this.agent ?? null;
       }
@@ -241,6 +299,10 @@ class LiveOwner {
     if (!read) this.applied = ++this.reads;
     if (st && (st.whiteboard_only_rev || (this.lastPage === undefined && !this.inFlight))) {
       this.confirm(!!st.whiteboard_only, st.whiteboard_only_rev);
+    }
+    if (st && (st.user_message_pre_router_rev
+        || (this.preRouterLastPage === undefined && !this.preRouterInFlight))) {
+      this.confirmPreRouter(!!st.user_message_pre_router, st.user_message_pre_router_rev);
     }
     // Keep a JSON snapshot in this realm so nested approval objects cannot
     // retain an unloaded frame. Optimistic settings overlay independent reads.
@@ -270,6 +332,7 @@ class LiveOwner {
     this.catalog?.abort();
     this.choices = list?.filter(h => h?.lead === true).map(h => ({
       harness: h.harness, whiteboard_sidecar: h.whiteboard_sidecar,
+      user_message_pre_router: h.user_message_pre_router,
       dashboard_control: h.dashboard_control, computer_use_access: h.computer_use_access,
     }));
     this.legacyComputer = this.probedComputer = false;
@@ -325,6 +388,9 @@ class LiveOwner {
     return {
       capable: !st || (eligible && !st.companion_role),
       whiteboardOnly: this.on, revision: this.revision,
+      userMessagePreRouter: this.preRouterOn,
+      preRouterRevision: this.preRouterRevision,
+      preRouterSupported: !!h?.user_message_pre_router && !this.preRouterUnsupported && eligible,
       whiteboardSidecar: !!st?.whiteboard_sidecar, sidecarSupported: !!h?.whiteboard_sidecar,
       sidecarBusy: !!this.inFlight || !st || st.status !== "idle" || !!st.compacting || !!st.holding
         || !!st.approvals?.length || !!st.action_needed || !!st.background_tasks || !!st.background
@@ -349,6 +415,12 @@ class LiveOwner {
       void this.board(!!value);
       return;
     }
+    if (key === "userMessagePreRouter") {
+      if (s.busy || !s.capable || !s.preRouterSupported || typeof value !== "boolean"
+          || value === this.preRouterOn) return;
+      void this.preRouter(value);
+      return;
+    }
     if (s.busy) return;
     if ((key === "whiteboardSidecar" && (!s.capable || !s.sidecarSupported || !s.whiteboardOnly || s.sidecarBusy))
       || (key === "computerUse" && !s.computerSupported) || (key === "dashboardControl" && !s.dashboardSupported)
@@ -362,7 +434,7 @@ class LiveOwner {
     void this.write("stop", held);
   }
 
-  private async write(key: Exclude<WriteKey, "whiteboardOnly">, value: boolean | readonly string[]) {
+  private async write(key: Exclude<WriteKey, "whiteboardOnly" | "userMessagePreRouter">, value: boolean | readonly string[]) {
     const id = encodeURIComponent(this.id);
     const path = key === "hiring" ? "/s/" + id + "/hiring"
       : "/agents/" + id + (key === "stop" ? "/stop" : key === "dashboardControl" ? "/settings/dashboard-control" : "/settings");
@@ -497,6 +569,7 @@ export function composer(hooks: Hooks, trigger: HTMLButtonElement, initial: Boar
   let pop: HTMLElement | undefined;
   let events: AbortController | undefined;
   let previous: boolean | undefined;
+  const preRouterEligible = trigger.hasAttribute("data-pre-router");
   const live = bind(hooks, s => {
     const on = s.whiteboardOnly;
     if (previous !== on) {
@@ -508,6 +581,16 @@ export function composer(hooks: Hooks, trigger: HTMLButtonElement, initial: Boar
         if (on) localStorage.setItem(key, "on");
         else localStorage.removeItem(key);
       } catch { /* Storage may be unavailable. */ }
+    }
+    if (preRouterEligible) {
+      const preOn = s.userMessagePreRouter ? "1" : "0";
+      if (trigger.getAttribute("data-pre-router") !== preOn) trigger.setAttribute("data-pre-router", preOn);
+      const preRev = (s.preRouterRevision ?? 0) > 0 ? String(s.preRouterRevision) : null;
+      if (preRev) {
+        if (trigger.getAttribute("data-pre-router-rev") !== preRev) trigger.setAttribute("data-pre-router-rev", preRev);
+      } else if (trigger.hasAttribute("data-pre-router-rev")) {
+        trigger.removeAttribute("data-pre-router-rev");
+      }
     }
     const count = permissionCount(s);
     const label = count ? tr("js.controls.count", count) : "";

@@ -371,6 +371,7 @@ func (a *sessionArchive) rotateExpiryPartial(ctx context.Context, id string, pre
 }
 
 func (a *sessionArchive) finishExpiredCache(id string) {
+	a.noteCatalogWrite(id)
 	a.mu.Lock()
 	a.invalidate(id)
 	a.coldReads.forget(id)

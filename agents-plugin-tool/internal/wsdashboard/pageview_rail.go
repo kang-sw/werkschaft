@@ -73,6 +73,11 @@ type RailView struct {
 	// HistoryEnabled reports whether the daemon serves archived rail history
 	// (/rail/history), toggling the header button in r-rail.
 	HistoryEnabled bool
+	// VirtualGroups is the server-projected virtual zone; VirtualGen is the
+	// persisted virtual-groups generation rendered into the shell so group
+	// changes force full rail swaps.
+	VirtualGroups []RailVirtualGroup
+	VirtualGen    uint64
 }
 
 // RailWorkspace is one repository or plain folder.
@@ -93,7 +98,11 @@ type RailWorkspace struct {
 	// Sessions are the unfolded sessions, Ended the deleted ones, of a plain
 	// folder; Archived its archived hosted leads (splitRailArchived).
 	Sessions, Ended, Archived []RailRow
-	newestRegisteredAt        time.Time
+	// Virtual live-root and assigned counts drive the assigned placeholder.
+	VirtualLiveRoots   int
+	VirtualAssigned    int
+	VirtualAllAssigned bool
+	newestRegisteredAt time.Time
 }
 
 // ParentPath returns the parent directory prefix with a trailing path
@@ -193,6 +202,9 @@ type RailWorktree struct {
 	// Sessions are the unfolded sessions, Ended the deleted ones, Archived the
 	// archived hosted leads (splitRailArchived).
 	Sessions, Ended, Archived []RailRow
+	VirtualLiveRoots          int
+	VirtualAssigned           int
+	VirtualAllAssigned        bool
 }
 
 // Empty reports a worktree that holds no listed session; the page dims it.

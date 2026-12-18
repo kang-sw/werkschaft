@@ -89,6 +89,8 @@ type Record struct {
 	// daemon keeps it as an unknown member and its next whiteboard message
 	// sets it again.
 	WhiteboardOnly bool `json:"whiteboard_only,omitempty"`
+	// UserMessagePreRouter opts this lead into classification independently of whiteboard mode.
+	UserMessagePreRouter bool `json:"user_message_pre_router,omitempty"`
 	// BoardSidecarKey is a private child credential. Only the live, opted-in
 	// lead's binding and the child's immutable marker together grant access.
 	BoardSidecarEnabled bool   `json:"board_sidecar_enabled,omitempty"`

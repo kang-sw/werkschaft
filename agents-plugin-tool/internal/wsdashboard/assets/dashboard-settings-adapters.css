@@ -1,0 +1,79 @@
+/* Settings -> System & Adapters -> Harness adapters: compact hold chip bar. */
+.adp-policy {
+  margin: 0 0 4px;
+  padding: 10px 12px;
+  border-radius: var(--wb-radius, 10px);
+  background: var(--wb-card);
+  box-shadow: var(--wb-shadow, none);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.adp-policy-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; min-width: 0; }
+.adp-policy-head-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.adp-policy-title { margin: 0; font-size: 12.5px; font-weight: 800; color: var(--wb-fg); }
+.adp-policy-desc { margin: 0; font-size: 11.5px; line-height: 1.45; color: var(--wb-muted-fg); }
+.adp-policy-lock { flex: none; }
+.adp-chip-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.adp-chip {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px 0 7px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-primary) 11%, var(--wb-card));
+  color: var(--wb-fg);
+  font: 700 11.5px/1 var(--wb-sans, system-ui);
+  cursor: pointer;
+  white-space: nowrap;
+  word-break: keep-all;
+  transition: background-color .12s ease, opacity .12s ease;
+}
+.adp-chip:hover:not(:disabled) { background: color-mix(in srgb, var(--wb-primary) 18%, var(--wb-card)); }
+.adp-chip:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; }
+.adp-chip:disabled { cursor: default; }
+.adp-chip[data-disabled="true"] {
+  background: color-mix(in srgb, var(--wb-muted) 14%, var(--wb-card));
+  color: var(--wb-muted-fg);
+  opacity: .62;
+}
+.adp-chip[data-disabled="true"]:hover:not(:disabled) { background: color-mix(in srgb, var(--wb-muted) 20%, var(--wb-card)); }
+.adp-chip[data-locked="true"] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-warn) 55%, transparent); opacity: 1; }
+.adp-chip[data-pending="true"] { opacity: .7; }
+.adp-chip-ic {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  font: 800 10px/1 var(--wb-mono, ui-monospace, monospace);
+  background: color-mix(in srgb, var(--adp-ic, var(--wb-primary)) 20%, var(--wb-card));
+  color: var(--adp-ic, var(--wb-primary));
+}
+.adp-chip[data-disabled="true"] .adp-chip-ic { opacity: .62; }
+.adp-ic-claude { --adp-ic: #c9693a; }
+.adp-ic-codex { --adp-ic: #2f9d85; }
+.adp-ic-agy { --adp-ic: #7a5fd0; }
+.adp-ic-werk { --adp-ic: #4f7cff; }
+.adp-ic-pirpc { --adp-ic: #64748b; }
+.adp-policy-notice { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.adp-policy-msg { margin: 0; font-size: 11.5px; line-height: 1.4; color: var(--wb-muted-fg); overflow-wrap: anywhere; }
+.adp-policy-msg.fail { color: var(--wb-fail, var(--wb-warn-ink)); }
+.adp-policy-note { margin: 0; font-size: 11.5px; line-height: 1.4; color: var(--wb-muted-fg); overflow-wrap: anywhere; }
+.adp-policy-note.warn { color: var(--wb-warn-ink); }
+.adp-policy-note.fail { color: var(--wb-fail, var(--wb-warn-ink)); }
+.adp-policy-retry { height: 26px; padding: 0 10px; }
+@media (max-width: 760px) {
+  .adp-policy { padding: 10px; }
+  .adp-policy-head { flex-wrap: wrap; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .adp-chip { transition: none; }
+}

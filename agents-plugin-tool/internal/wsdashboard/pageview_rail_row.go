@@ -213,6 +213,15 @@ type RailRow struct {
 	MigrationFallback    bool
 	MigrationActive      bool
 	MigrationForSource   bool
+	// Virtual projection fields: origin folder/path/branch for the 2-line
+	// virtual origin row, whether the live admitted top-level root is
+	// assignable, and its stored virtual group ID when assigned.
+	VirtualGroup    string
+	VirtualEligible bool
+	OriginFolder    string
+	OriginPath      string
+	OriginBranch    string
+	OriginTooltip   string
 }
 
 // The rail row's stage captions (RailRow.ActStage), in precedence order.

@@ -107,7 +107,7 @@ func (c *MiniTierCatalog) Resolve(ctx context.Context, explicit, lead, key strin
 	} else if !found {
 		why = "requested harness is not registered"
 	} else if entry.disabled {
-		return wsagent.MiniResolvedTier{}, &wsagent.MiniUnavailableError{Code: "disabled_harness", Harness: h, Message: why, Cause: fmt.Errorf("%w: harness %q is disabled in Account settings", wsconfig.ErrDisabledHarness, h)}
+		return wsagent.MiniResolvedTier{}, &wsagent.MiniUnavailableError{Code: "disabled_harness", Harness: h, Message: why, Cause: fmt.Errorf("%w: harness %q is disabled in Harness adapters settings", wsconfig.ErrDisabledHarness, h)}
 	}
 	if why != "" {
 		return wsagent.MiniResolvedTier{}, &wsagent.MiniUnavailableError{Code: "mini_harness_unavailable", Harness: h, Message: why}

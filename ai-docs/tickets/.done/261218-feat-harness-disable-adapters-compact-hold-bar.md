@@ -6,6 +6,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 02243c35a306c0b2
 sage-review-completeness-reviewed: 02243c35a306c0b2
+completed: 2026-12-18
 ---
 
 # Harness Disable Toggles: Top Adapter Chip Bar with a One-Second Hold
@@ -101,3 +102,26 @@ Grounding in the current tree is by symbol/search rather than edit line number: 
 Implement the bounded relocation to the top of the `adapters` section, the one-row five-chip bar with a 1000ms bidirectional hold, non-global read-only lock, last-enabled guard, and direct implementation without a mockup. Remove the policy block from Account while retaining the `(5630)` immediate-effect invalidation and event-refresh behavior. Update the 11 locale tables and the two Go refusal strings without changing the T0 surface, then update and add the focused frontend, catalog, i18n, and Go tests described above. The mechanism choices recorded in `(6063)` are final upon ODQ settlement; verification must cover each stated interaction and parity contract.
 
 - Phase 1 verification: rework `internal/wsdashboard/frontend-settings-account-rework.test.js` to prove Account has no policy block; verify the adapters top bar, 1000ms holds in both directions, short-click rejection, early-release/leave/Escape cancellation, Space/Enter holds, last-enabled guard, non-global `global_only` lock, search routing, and immediate `ws-account-changed` refresh. Run 11-locale `wsi18n` parity checks, `dashboard_settings_ui_catalog_test.go`, focused Go unit tests, both wait ratchets, and the fast frontend/contract gates required by the Constraints. Verify section-level search visibility and target navigation, external policy refresh/snapshot synchronization and failure recovery via the updated `frontend-choices-refresh.test.js` fixture, and localized hold feedback with eligible-release confirmation after 1000ms. Record the live-source visual check and omitted broad browser suites.
+
+### Result (c8db1e12034e) - 2026-12-18
+
+Landed commit `c8db1e12034e` on `impl/develop/iron-epic-blurt`: added the top-mounted five-chip adapters harness policy bar (`dashboard-settings-adapters.js/css`) using `WsHoldConfirm` (1000ms bidirectional holds, localized `rejectText`, finite progress and reduced-motion reuse), `GlobalOnly` read-only lock outside global scope, last-enabled guard, snapshot/write recovery, combobox invalidation and `ws-account-changed` broadcast; removed the Account policy block and styles while retaining Account snapshot loading and immediate refresh; routed `agent.disabled_harnesses` search hits to the adapters section-level bucket and `adapters-harness-policy` target; updated all 11 locale tables (including `js.hb.disabled.title` naming Harness adapters) and both Go refusal strings; updated focused JS/Go tests.
+
+Verification:
+- `node --test internal/wsdashboard/frontend-settings-account-rework.test.js`: 21/21 pass.
+- `node --test internal/wsdashboard/frontend-settings-search.test.js internal/wsdashboard/frontend-choices-refresh.test.js internal/wsdashboard/frontend-settings-nav.test.js internal/wsdashboard/frontend-settings-bundle.test.js`: 37/37 pass.
+- `go test ./internal/wsi18n ./internal/wsdashboard ./internal/mcp ./internal/wsconfig -run 'TestEvery|TestDashboardSettingsUICatalog|TestDisabledHarness|TestHarness|TestCSSInfiniteAnimationBudget|TestFrontend' -count=1`: pass.
+- `go test ./internal/wstestutil -run 'TestTestwaitRatchet$' -count=1`: pass.
+- `go test ./internal/frontendcontract -run 'TestJSTestwaitRatchet$' -count=1`: pass.
+- `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`: exit 0.
+
+Review: lead independent R1 uncapped 4-lens (`:large`) full branch review over `e31a586bb80f41963edf92323a9a14f1ce9cc0c7..c8db1e12034e5fdf922a40ae9eb620a4e2afabb7` cleared (0 Critical, 0 Important; 27/27 changed files covered across Correctness/Fit/Test/Performance; 46/46 focused changed frontend tests independently verified). Findings: `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@5efbde3a/review-paths/85cf6a57-01-findings.md`.
+
+Non-blocking Minor follow-ups (recorded, not edited): R1-C1 add `tabindex=-1` to the custom search target (`dashboard-settings-adapters.js:25`); R1-F1 new independent controller bypasses strict TypeScript authoring convention (`dashboard-settings-adapters.js:2`); R1-T1 assert visible hold progress hooks in both directions/cancellation (`frontend-settings-account-rework.test.js:536`); R1-T2 exercise real snapshot synchronization and failed-load -> external-event recovery seam (`frontend-choices-refresh.test.js:393`); R1-B1 baseline-only VM fixture omits `backend` in `frontend-settings-section.test.js:290` (3 identical failures reproduced at base and head).
+
+Omitted: broad browser suites and live-source visual screenshot check (direct implementation with no mockup per `(6062)`; focused JS/Go checks and lead independent review cover the changed surfaces).
+
+
+## Resolution (2026-12-18)
+
+Relocated harness disable controls to top of adapters chip bar with 1000ms WsHoldConfirm holds; Account cleanup, search routing, 11 locales, and Go wording updated; verified and cleared by lead independent uncapped 4-lens (:large) full review.

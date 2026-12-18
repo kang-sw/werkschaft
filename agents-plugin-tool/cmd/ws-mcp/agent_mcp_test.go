@@ -429,8 +429,8 @@ func testAgentMCPHostedWorkerDescriptorThroughProxy(t *testing.T, backend string
 			}
 			wantNames[name] = struct{}{}
 		}
-		if len(wantNames) != 63 {
-			t.Fatalf("direct worker expectation = %d tools, want 63", len(wantNames))
+		if len(wantNames) != 64 {
+			t.Fatalf("direct worker expectation = %d tools, want 64", len(wantNames))
 		}
 	} else {
 		// Code Mode's hosted-worker Tier-0 surface. Role-specific

@@ -384,6 +384,9 @@ func (r pageReader) readSessionWithContext(ctx context.Context, replyID string, 
 			in.WhiteboardCapable = meta.Hosted && !meta.IsCompanion
 			in.WhiteboardOnly = meta.Hosted && !meta.IsCompanion && meta.WhiteboardOnly
 			in.WhiteboardOnlyRev = meta.WhiteboardOnlyRev
+			in.PreRouterCapable = meta.Hosted && !meta.IsCompanion
+			in.UserMessagePreRouter = meta.Hosted && !meta.IsCompanion && meta.UserMessagePreRouter
+			in.UserMessagePreRouterRev = meta.UserMessagePreRouterRev
 			in.TierBundle = meta.TierBundle
 			in.TierBundleTier = meta.TierBundleTier
 			in.Model, in.Effort = meta.Model, meta.Effort
@@ -402,6 +405,8 @@ func (r pageReader) readSessionWithContext(ctx context.Context, replyID string, 
 				}
 				in.WhiteboardCapable = snap.Lead && snap.CompanionRole == ""
 				in.WhiteboardOnly = snap.Lead && snap.CompanionRole == "" && snap.WhiteboardOnly
+				in.PreRouterCapable = snap.Lead && snap.CompanionRole == ""
+				in.UserMessagePreRouter = snap.Lead && snap.CompanionRole == "" && snap.UserMessagePreRouter
 				in.TierBundle = snap.TierBundle
 				in.TierBundleTier = snap.TierBundleTier
 				in.Model, in.Effort = snap.Model, snap.Effort
@@ -415,6 +420,8 @@ func (r pageReader) readSessionWithContext(ctx context.Context, replyID string, 
 				}
 				in.WhiteboardCapable = record.Lead && record.CompanionRole == ""
 				in.WhiteboardOnly = record.Lead && record.CompanionRole == "" && record.WhiteboardOnly
+				in.PreRouterCapable = record.Lead && record.CompanionRole == ""
+				in.UserMessagePreRouter = record.Lead && record.CompanionRole == "" && record.UserMessagePreRouter
 				in.TierBundle = record.TierBundle
 				in.TierBundleTier = record.TierBundleTier
 				in.Model, in.Effort = record.Model, record.Effort
@@ -590,6 +597,7 @@ func (r pageReader) readSessionWithContext(ctx context.Context, replyID string, 
 	}
 	if r.coldID == replyID {
 		view.Adapter, view.Hosted, view.CanEditSettings, view.WhiteboardCapable = false, false, false, false
+		view.PreRouterCapable, view.UserMessagePreRouter, view.UserMessagePreRouterRev = false, false, 0
 		view.Live, view.ProcessRunning, view.HandedOff, view.Compacting = false, false, false, false
 		view.CredentialStale, view.AuthRefreshQueued = false, false
 	}

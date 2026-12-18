@@ -974,12 +974,26 @@ func TestSessionPagesShareOneRailRender(t *testing.T) {
 // railSection is the rendered rail's section for the workspace at path.
 func railSection(t *testing.T, html, path string) string {
 	t.Helper()
-	_, rest, ok := strings.Cut(html, `<section class="rws" data-ws="`+path+`">`)
-	if !ok {
-		t.Fatalf("the rail has no section for %s:\n%s", path, html)
+	marker := `<section class="rws`
+	at := strings.Index(html, marker)
+	for at >= 0 {
+		rest := html[at:]
+		gt := strings.Index(rest, `>`)
+		if gt < 0 {
+			break
+		}
+		if strings.Contains(rest[:gt], ` data-ws="`+path+`"`) {
+			section, _, _ := strings.Cut(rest[gt+1:], `</section>`)
+			return section
+		}
+		next := strings.Index(rest[1:], marker)
+		if next < 0 {
+			break
+		}
+		at += 1 + next
 	}
-	section, _, _ := strings.Cut(rest, `</section>`)
-	return section
+	t.Fatalf("the rail has no section for %s:\n%s", path, html)
+	return ""
 }
 
 // TestRailMarkupAddButtonsAndForget pins the rail's + buttons and forget:

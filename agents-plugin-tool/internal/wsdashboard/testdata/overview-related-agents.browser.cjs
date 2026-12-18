@@ -82,6 +82,8 @@ async function openHarness(browser, options = {}) {
   await page.goto('http://overview.test/s/overview-test');
   await page.addScriptTag({ content: asset('wsdashboard', 'hold-confirm.js') });
   await page.addScriptTag({ content: opts.moduleSource || asset('wsdashboard', 'generated/overview-agents-classic.mjs') });
+  if (opts.phaseAssert) await page.evaluate(mode => { window.wsLayoutPhaseAssert = mode; }, opts.phaseAssert);
+  await page.addScriptTag({ content: asset('wsdashboard', 'wb/layout-phase.js') });
   await page.addScriptTag({ content: asset('wsdashboard', 'overview.js') });
   await page.evaluate(() => {
     window.__calls = { open: [], jump: [], interrupt: [], close: [] };
@@ -264,7 +266,8 @@ if (require.main === module) test('Overview related agents: real Chromium V4-B a
 
   await t.test('V4-B card stretch: normal rows stay compact and tall gutters reveal board context', async sub => {
     const page = await harness(sub, { width: 1440, columns: 2, endedCount: 12 });
-    const metrics = await page.evaluate(() => {
+    const metrics = await page.evaluate(async () => {
+      const nextFrames = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const measure = topic => {
         const card = [...document.querySelectorAll('.d-ov-card')].find(n => n.dataset.ovTopic === topic);
         const gutter = card.parentElement.querySelector('.d-ov-gutter');
@@ -279,6 +282,7 @@ if (require.main === module) test('Overview related agents: real Chromium V4-B a
         document.querySelector(`[data-topic="${topic}"] .wb-history`).textContent = '';
       }
       window.WsOverview.refresh({ focus: false });
+      await nextFrames();
       const withoutHistory = { zero: measure('topic-6'), one: measure('topic-5') };
 
       // Remove the tall gutter after measuring it, while topic-1's rendered
@@ -290,6 +294,7 @@ if (require.main === module) test('Overview related agents: real Chromium V4-B a
       const transitioned = measure('topic-1');
       document.querySelector('[data-topic="topic-1"] .wb-history').textContent = '';
       window.WsOverview.refresh({ focus: false });
+      await nextFrames();
       const noContextGutter = document.querySelector('.d-ov-card[data-ov-topic="topic-1"]')
         .parentElement.querySelector('.d-ov-gutter');
       noContextGutter.textContent = '';
@@ -529,6 +534,129 @@ if (require.main === module) test('Overview related agents: real Chromium V4-B a
       themeColors.push(surfaces.map(s => s.bg));
     }
     assert.notDeepEqual(themeColors[0], themeColors[1], 'both themes resolve distinct tonal surfaces');
+  });
+
+  await t.test('inline agent control focus survives default/keyed refresh and deliberate focus is not stolen', async sub => {
+    const page = await harness(sub, { width: 700, columns: 1, endedCount: 5 });
+    const inlineActive = '.d-ov-panel[data-ov-gutter="inline"] .d-ov-card-agents [data-ov-agent-id="active-1"]';
+    const inlineSummary = row('topic-1') + ' .d-ov-card-agents .d-ov-ended-summary';
+    await page.waitForSelector(inlineActive);
+    await page.waitForSelector(inlineSummary);
+    const refreshDone = async () => {
+      await page.evaluate(() => { window.__refreshDone = 0; window.WsOverview.refresh({ after: () => { window.__refreshDone++; } }); });
+      await page.waitForFunction(() => window.__refreshDone === 1);
+    };
+    await page.locator(inlineActive).evaluate(n => { n.focus(); window.__inlineFocus = n; });
+    assert.equal(await page.evaluate(() => document.activeElement === window.__inlineFocus && window.__inlineFocus.closest('.d-ov-card-agents') !== null), true);
+    await refreshDone();
+    assert.equal(await page.evaluate(() => document.activeElement === window.__inlineFocus && window.__inlineFocus.isConnected), true,
+      'default refresh keeps the actual inline agent button focused');
+    await page.evaluate(() => {
+      const board = document.getElementById('r-board');
+      const first = board.querySelector('[data-topic="topic-1"]');
+      const second = board.querySelector('[data-topic="topic-2"]');
+      board.insertBefore(second, first);
+    });
+    await refreshDone();
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.d-ov-card')].map(n => n.dataset.ovTopic).slice(0, 2)),
+      ['topic-2', 'topic-1'], 'pre-keyed refresh places topic-2 row before topic-1');
+    await page.evaluate(() => {
+      const board = document.getElementById('r-board');
+      const first = board.querySelector('[data-topic="topic-1"]');
+      const second = board.querySelector('[data-topic="topic-2"]');
+      board.insertBefore(first, second);
+      first.setAttribute('data-th', 'keyed-move');
+      const recap = second.querySelector('.trecap .rtext');
+      if (recap) recap.textContent = 'Keyed delta content refresh';
+    });
+    await refreshDone();
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.d-ov-card')].map(n => n.dataset.ovTopic).slice(0, 2)),
+      ['topic-1', 'topic-2'], 'keyed move returns topic-1 ahead of topic-2');
+    assert.equal(await page.evaluate(() => document.activeElement === window.__inlineFocus && window.__inlineFocus.isConnected &&
+      window.__inlineFocus.closest('.d-ov-card[data-ov-topic="topic-1"]') !== null), true,
+      'keyed refresh with detached/reinserted focused row keeps the surviving inline agent button focused');
+    await page.locator(inlineSummary).evaluate(n => { n.focus(); window.__inlineFocus = n; });
+    await refreshDone();
+    assert.equal(await page.evaluate(() => document.activeElement === window.__inlineFocus && window.__inlineFocus.isConnected), true,
+      'keyed refresh keeps the inline ended-summary button focused');
+    await page.evaluate(() => {
+      const outside = document.createElement('button');
+      outside.id = 'outside-focus'; outside.type = 'button'; outside.textContent = 'outside';
+      document.body.append(outside); outside.focus();
+    });
+    await refreshDone();
+    assert.equal(await page.evaluate(() => document.activeElement === document.getElementById('outside-focus')), true,
+      'refresh does not steal deliberate focus outside the list');
+  });
+
+  await t.test('ended-strip fitting uses scheduler phase order and stays idle on unchanged-window scroll', async sub => {
+    const page = await harness(sub, { width: 1920, columns: 3, endedCount: 12, phaseAssert: 'record' });
+    const stripSel = row('topic-1') + ' .d-ov-ended-strip';
+    await page.waitForSelector(stripSel);
+    await page.waitForFunction(sel => {
+      const strip = document.querySelector(sel);
+      if (!strip) return false;
+      const hidden = strip.querySelectorAll('.d-ov-echip[hidden]').length;
+      const visible = strip.querySelectorAll('.d-ov-echip:not([hidden])').length;
+      const more = strip.querySelector('.d-ov-echip-more');
+      return visible > 0 && hidden > 0 && !!more && !more.hidden;
+    }, stripSel);
+    await page.waitForFunction(() => {
+      const p = window.wsLayoutScheduler.pending();
+      return !p.reads && !p.writes && !p.postReads && !p.trailingWrites && !p.frame && !p.flushing;
+    });
+    await page.evaluate(() => {
+      window.__agentRuns = [];
+      window.__gutterAriaMutations = 0;
+      if (window.__gutterObserver) window.__gutterObserver.disconnect();
+      window.__gutterObserver = new MutationObserver(records => {
+        for (const r of records) if (r.type === 'attributes' && r.attributeName === 'aria-label' && r.target.classList?.contains('d-ov-gutter')) window.__gutterAriaMutations++;
+      });
+      window.__gutterObserver.observe(document.querySelector('.d-ov-list'), { subtree: true, attributes: true, attributeFilter: ['aria-label'] });
+      const s = window.wsLayoutScheduler;
+      const read = s.readPhase, write = s.writePhase;
+      const wrap = (phase, fn, job) => {
+        if (!job || job.owner !== 'overview-agents') return fn;
+        return () => { const result = fn(); window.__agentRuns.push({ phase, key: job.key }); return result; };
+      };
+      s.readPhase = function (fn, job) { return read.call(s, wrap('read', fn, job), job); };
+      s.writePhase = function (fn, job) { return write.call(s, wrap('write', fn, job), job); };
+      s.violations.length = 0;
+    });
+    const scrolled = await page.evaluate(async () => {
+      const sc = document.querySelector('.d-ov-scroll');
+      const before = sc.scrollTop;
+      await new Promise(resolve => {
+        const onScroll = () => {
+          window.wsLayoutScheduler.readPhase(() => {
+            window.wsLayoutScheduler.writePhase(() => resolve(), { owner: 'test-scroll', key: 'barrier' });
+          }, { owner: 'test-scroll', key: 'barrier-read' });
+        };
+        sc.addEventListener('scroll', onScroll, { once: true, passive: true });
+        sc.scrollTop = before + 40;
+      });
+      return { before, after: sc.scrollTop };
+    });
+    assert.ok(scrolled.after > scrolled.before, 'overlay scroll moved within the unchanged window');
+    await page.waitForFunction(() => {
+      const p = window.wsLayoutScheduler.pending();
+      return !p.reads && !p.writes && !p.postReads && !p.trailingWrites && !p.frame && !p.flushing;
+    });
+    assert.deepEqual(await page.evaluate(() => window.__agentRuns), [], 'unchanged-window scroll performs no agent reconciliation or fitting work');
+    assert.equal(await page.evaluate(() => {
+      if (window.__gutterObserver) { window.__gutterObserver.disconnect(); window.__gutterObserver = null; }
+      return window.__gutterAriaMutations;
+    }), 0, 'unchanged-window scroll does not reconcile agent gutter rows');
+    await page.setViewportSize({ width: 1200, height: 900 });
+    await page.waitForFunction(() => {
+      const runs = window.__agentRuns;
+      return runs.filter(r => r.key === 'fit' && r.phase === 'read').length >= 1 &&
+        runs.filter(r => r.key === 'fit' && r.phase === 'write').length >= 2;
+    });
+    const runs = await page.evaluate(() => window.__agentRuns.slice());
+    const fitPhases = runs.filter(r => r.key === 'fit').map(r => r.phase);
+    assert.deepEqual(fitPhases.slice(0, 3), ['write', 'read', 'write'], 'fitting runs write prepare -> read measure -> write apply');
+    assert.deepEqual(await page.evaluate(() => window.wsLayoutScheduler.violations.slice()), [], 'fitting phases stay read-only/write-only');
   });
 });
 

@@ -57,7 +57,7 @@ test('new session saves only successful starts and restores available per-harnes
   env.typeModel('opus'); env.pickMode('plan'); env.pickEffort('high');
   click(start); reply(500, {}, 'error'); assert.equal(writes, 0);
   click(start); reply(201, { id: '1' }); assert.equal(writes, 1);
-  assert.deepEqual(JSON.parse(raw), { harness: 'claude', harnesses: { claude: { model: 'opus', provider: '', mode: 'plan', effort: 'high', iso: 'default' } }, whiteboardOnly: true, whiteboardSidecar: false });
+  assert.deepEqual(JSON.parse(raw), { harness: 'claude', harnesses: { claude: { model: 'opus', provider: '', mode: 'plan', effort: 'high', iso: 'default' } }, whiteboardOnly: true, whiteboardSidecar: false, userMessagePreRouter: false });
   p.open('root', 'name', btn);
   assert.equal(modelInput.value, 'opus');
   assert.equal(env.checkedMode(), 'plan');
@@ -734,6 +734,148 @@ test('whiteboard-only toggle remembers last choice and seeds whiteboardFirst.<id
   assert.ok(wbIdx >= 0 && goIdx > wbIdx, 'whiteboardFirst.<id> is seeded before go()');
   assert.equal(store.get('ws.dashboard.whiteboardFirst.sess10'), '1');
   assert.equal(JSON.parse(store.get('ws.dashboard.newSession')).whiteboardOnly, true);
+});
+
+test('pre-router defaults OFF, toggles independently of whiteboard-only, and remembers after a successful 201', () => {
+  const store = new Map(), log = [];
+  let pending, reply;
+  const base = {
+    harness: 'claude', lead: true, available: true, approval_capabilities: {}, whiteboard_sidecar: true,
+    user_message_pre_router: true, models: [{ id: 'opus' }], efforts: ['high'], permission_modes: ['auto']
+  };
+  const env = makeEnv({
+    wsT: s => s,
+    localStorage: {
+      getItem: k => store.has(k) ? store.get(k) : null,
+      setItem: (k, v) => { store.set(k, String(v)); log.push(['ls', k, String(v)]); }
+    },
+    tkFetch(path, opt, cb) { pending = cb; },
+    railPost(path, body, cb) { log.push(['post', path, body]); reply = cb; }
+  });
+  env.c.go = href => log.push(['go', href]);
+  const row = key => env.panelRow(key);
+  const answer = hs => { const cb = pending; pending = null; assert.equal(typeof cb, 'function'); cb(200, { harnesses: hs }); };
+  const posts = () => log.filter(e => e[0] === 'post');
+
+  env.p.open('root', 'name', env.btn);
+  answer([base]);
+  assert.equal(row('userMessagePreRouter').attrs['aria-checked'], 'false', 'first use defaults pre-router OFF');
+  assert.equal(row('whiteboardOnly').attrs['aria-checked'], 'true', 'whiteboard-only keeps its own default ON');
+  row('whiteboardOnly').events.click({ target: row('whiteboardOnly') });
+  row('userMessagePreRouter').events.click({ target: row('userMessagePreRouter') });
+  assert.equal(row('whiteboardOnly').attrs['aria-checked'], 'false');
+  assert.equal(row('userMessagePreRouter').attrs['aria-checked'], 'true', 'pre-router toggles while whiteboard-only is OFF');
+
+  // A pre-router selection requires a fresh capability preflight.
+  env.start.events.click({ target: env.start });
+  assert.equal(posts().length, 0, 'pre-router waits for fresh support');
+  answer([{ ...base, user_message_pre_router: false }]);
+  assert.equal(posts().length, 0, 'lost pre-router support refuses creation');
+  assert.match(env.find(env.p.el, e => e.cls === 'spnote err').textContent, /js\.controls\.changed/);
+  assert.equal(row('userMessagePreRouter').attrs['aria-checked'], 'false', 'confirmed capability loss clears the selection');
+
+  // Fresh draft, whiteboard-only OFF, pre-router ON: failures never persist, 201 remembers it.
+  env.p.open('root', 'name', env.btn);
+  answer([base]);
+  row('whiteboardOnly').events.click({ target: row('whiteboardOnly') });
+  row('userMessagePreRouter').events.click({ target: row('userMessagePreRouter') });
+  assert.equal(row('whiteboardOnly').attrs['aria-checked'], 'false');
+  assert.equal(row('userMessagePreRouter').attrs['aria-checked'], 'true');
+  log.length = 0;
+  env.start.events.click({ target: env.start });
+  answer([base]);
+  assert.equal(posts().length, 1);
+  assert.equal(posts()[0][2].userMessagePreRouter, true, 'creation sends the independent pre-router mode');
+  assert.equal(posts()[0][2].whiteboardFirst, false);
+  reply(500, {}, 'fail');
+  assert.equal(store.size, 0, 'failed creation never remembers the pre-router choice');
+
+  log.length = 0;
+  env.start.events.click({ target: env.start });
+  answer([base]);
+  assert.equal(posts().length, 1);
+  assert.equal(posts()[0][2].userMessagePreRouter, true);
+  reply(201, { id: 'sess-pr' });
+  assert.equal(JSON.parse(store.get('ws.dashboard.newSession')).userMessagePreRouter, true);
+  assert.equal(JSON.parse(store.get('ws.dashboard.newSession')).whiteboardOnly, false);
+
+  // Reopening restores the remembered mode; grants still reset.
+  env.p.open('root', 'name', env.btn);
+  answer([base]);
+  assert.equal(row('userMessagePreRouter').attrs['aria-checked'], 'true', 'last pre-router choice restores');
+  assert.equal(row('whiteboardOnly').attrs['aria-checked'], 'false');
+
+  // An unsupported daemon hides the card and omits the create field.
+  env.p.open('root', 'name', env.btn);
+  answer([{ ...base, user_message_pre_router: false }]);
+  assert.equal(row('userMessagePreRouter').hidden, true, 'unsupported daemon hides the pre-router card');
+  log.length = 0;
+  env.start.events.click({ target: env.start });
+  assert.equal(posts().length, 1);
+  assert.equal('userMessagePreRouter' in posts()[0][2], false, 'unsupported daemon never receives the field');
+});
+
+test('Claude import is blocked while pre-router is selected and keeps the selection', () => {
+  const pending = [];
+  const hs = [{
+    harness: 'claude', lead: true, available: true, approval_capabilities: {}, whiteboard_sidecar: true,
+    user_message_pre_router: true, models: [{ id: 'opus' }], efforts: ['high'], permission_modes: ['auto']
+  }];
+  const env = makeEnv({
+    wsT: s => s,
+    tkFetch(path, opt, cb) { pending.push(cb); }
+  });
+  const { p, btn, docEvents, find } = env;
+  const importBtn = find(p.el, e => e.attrs['data-claude-import-trigger'] === '1');
+  p.open('root', 'name', btn);
+  pending.shift()(200, { harnesses: hs });
+  const wb = env.panelRow('whiteboardOnly');
+  wb.events.click({ target: wb });
+  const pre = env.panelRow('userMessagePreRouter');
+  pre.events.click({ target: pre });
+  assert.equal(pre.attrs['aria-checked'], 'true');
+  assert.equal(wb.attrs['aria-checked'], 'false');
+
+  importBtn.events.click();
+  assert.equal(docEvents.length, 0, 'blocked import dispatches no launch event');
+  assert.equal(env.panelRow('userMessagePreRouter').attrs['aria-checked'], 'true', 'blocked import retains the selection');
+  assert.equal(find(p.el, e => (e.cls || '').split(/\s+/).includes('d-sc-notice')).textContent, 'js.controls.import_unsupported');
+
+  const pre2 = env.panelRow('userMessagePreRouter');
+  pre2.events.click({ target: pre2 });
+  assert.equal(pre2.attrs['aria-checked'], 'false');
+  importBtn.events.click();
+  assert.equal(docEvents.length, 1, 'turning pre-router off restores the existing import path');
+  assert.equal(docEvents[0].type, 'ws:claude-import-open');
+});
+
+test('Agy lead keeps the pre-router mode available and sends it on create', () => {
+  const pending = [], posts = [];
+  const hs = [{
+    harness: 'agy', lead: true, available: true, approval_capabilities: {}, whiteboard_sidecar: true,
+    user_message_pre_router: true, models: [{ id: 'gemini-3-pro' }], efforts: ['high'], permission_modes: ['auto']
+  }];
+  const env = makeEnv({
+    wsT: s => s,
+    supChoices: { harnesses: hs },
+    tkFetch(path, opt, cb) { pending.push(cb); },
+    railPost(path, body, cb) { posts.push({ path, body, cb }); }
+  });
+  env.p.open('root', 'name', env.btn);
+  pending.shift()(200, { harnesses: hs });
+  env.pickHarness('agy');
+  env.typeModel('gemini-3-pro');
+  const pre = env.panelRow('userMessagePreRouter');
+  assert.equal(pre.hidden, false, 'Agy mode shows the pre-router card');
+  assert.equal(pre.disabled, false);
+  pre.events.click({ target: pre });
+  assert.equal(pre.attrs['aria-checked'], 'true');
+  env.start.events.click({ target: env.start });
+  pending.shift()(200, { harnesses: hs });
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].body.harness, 'agy');
+  assert.equal(posts[0].body.userMessagePreRouter, true);
+  posts[0].cb(201, { id: 'agy-pr' });
 });
 
 test('creating a session never triggers post-navigation auto-rename (with label or blank), while manual rename remains intact', async () => {

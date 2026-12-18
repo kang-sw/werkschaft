@@ -667,25 +667,28 @@
       var chosen = currentPick(), controls = draft ? draft.snapshot() : {
         whiteboardOnly: saved.whiteboardOnly !== false, whiteboardSidecar: false, convHistory: false, extChat: []
       };
+      var form = {
+        harness: P.harness,
+        model: chosen.model,
+        provider: chosen.provider,
+        effort: effortOff() ? "" : P.effort,
+        mode: level ? "" : freeMode(),
+        isolation: P.iso,
+        level: permWire(level),
+        ack: ack,
+        convHistoryAccess: controls.convHistory,
+        whiteboardFirst: controls.whiteboardOnly,
+        whiteboardSidecar: controls.whiteboardSidecar,
+        computerUseAccess: controls.computerUse,
+        extChatAccess: controls.extChat,
+        dashboardControl: controls.dashboardControl
+      };
+      // Omit the pre-router field on daemons that do not advertise support.
+      if (draft && draft.state.preRouterSupported) form.userMessagePreRouter = controls.userMessagePreRouter;
       var snap = {
         harness: P.harness, epoch: permEpoch, account: leadAccountEpoch(),
         chosen: chosen, controls: controls, label: leadLabelClean(labelIn.value),
-        form: {
-          harness: P.harness,
-          model: chosen.model,
-          provider: chosen.provider,
-          effort: effortOff() ? "" : P.effort,
-          mode: level ? "" : freeMode(),
-          isolation: P.iso,
-          level: permWire(level),
-          ack: ack,
-          convHistoryAccess: controls.convHistory,
-          whiteboardFirst: controls.whiteboardOnly,
-          whiteboardSidecar: controls.whiteboardSidecar,
-          computerUseAccess: controls.computerUse,
-          extChatAccess: controls.extChat,
-          dashboardControl: controls.dashboardControl
-        }
+        form: form
       };
       var tier = tierPick.current();
       if (tier) {
@@ -793,7 +796,7 @@
       var stored = readSettings(), byHarness = stored.harnesses;
       if (!byHarness || typeof byHarness !== "object" || Array.isArray(byHarness)) byHarness = {};
       byHarness[chosenHarness] = chosen;
-      var nextSettings = { harness: chosenHarness, harnesses: byHarness, whiteboardOnly: wbOnly, whiteboardSidecar: snap.controls.whiteboardSidecar };
+      var nextSettings = { harness: chosenHarness, harnesses: byHarness, whiteboardOnly: wbOnly, whiteboardSidecar: snap.controls.whiteboardSidecar, userMessagePreRouter: snap.controls.userMessagePreRouter === true };
       try { localStorage.setItem(settingsKey, JSON.stringify(nextSettings)); } catch (_) { /* storage may be unavailable */ }
       if (wbOnly) {
         try { localStorage.setItem("ws.dashboard.whiteboardFirst." + String(v.id), "1"); } catch (_) { /* storage may be unavailable */ }

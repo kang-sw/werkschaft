@@ -109,9 +109,15 @@ func (c *conv) memoryState() State { return c.stateWithKeyCheck(false) }
 
 func (c *conv) stateWithKeyCheck(checkKey bool) State {
 	c.mu.Lock()
+	isChild := c.r.isChildRecord(c.rec)
 	st := closedState(c.rec)
 	if c.rec.Lead && c.rec.CompanionRole == "" {
 		st.WhiteboardOnlyRev = c.wbOnlyRev
+	}
+	if c.rec.topLevelInteractiveLead() && !isChild {
+		st.UserMessagePreRouterRev = c.userMessagePreRouterRev
+	} else {
+		st.UserMessagePreRouter = false
 	}
 	if c.previousBoardMode != nil {
 		st.WhiteboardSidecar = *c.previousBoardMode
@@ -239,7 +245,7 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 			st.PermissionEnforcement = c.r.permissionPolicy(c.rec.Backend).quality(st.PermissionLevel, "")
 		}
 	}
-	st.IsChild = c.r.isChildRecord(c.rec)
+	st.IsChild = isChild
 	if c.rec.Lead {
 		st = c.r.permissionState(st, c.rec, c.dir)
 	}

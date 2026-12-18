@@ -17,11 +17,13 @@ const CHOICES = {
   harnesses: [{
     harness: 'claude', lead: true, available: true,
     whiteboard_sidecar: true, dashboard_control: true, computer_use_access: true,
+    user_message_pre_router: true,
     models: [{ id: 'claude-opus-4-7' }], efforts: ['low', 'high'],
     permission_modes: ['auto', 'plan'], permission_levels: LEVELS
   }],
   last: { harness: 'claude' }
 };
+let supportPreRouter = true;
 const PLUGINS = [
   { plugin_id: 'mock-chat', display_name: 'Mock Chat', status: 'ready' },
   { plugin_id: 'slack', display_name: 'Slack', status: 'stopped' }
@@ -50,6 +52,7 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
         permission_level: 'workdir-write', permission_source: 'explicit', permission_enforcement: 'partial',
         can_control: true, status: 'idle', process: true, safe_stop: true,
         whiteboard_only: false, whiteboard_only_rev: 1,
+        user_message_pre_router: false, user_message_pre_router_rev: 1,
         whiteboard_sidecar: false, whiteboard_sidecar_busy: false,
         dashboard_control_access: false, dashboard_control_access_effective: false,
         conv_history_access: false, conv_history_access_effective: false,
@@ -61,15 +64,20 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
         can_control: true, status: 'idle', process: true, safe_stop: true
       },
       hiring: { enabled: false, hired: false, locked: '' },
-      posts: [], boardPosts: []
+      preRouterStatus: 0,
+      posts: [], boardPosts: [], preRouterPosts: []
     };
-    const posts = S.posts, boardPosts = S.boardPosts;
+    const posts = S.posts, boardPosts = S.boardPosts, preRouterPosts = S.preRouterPosts;
     await context.route('**/*', async route => {
       const req = route.request(), url = new URL(req.url());
       if (url.origin !== base) return route.abort();
       const p = url.pathname, m = req.method();
       if (p === '/rail/usage') return route.fulfill({ json: { entries: [], warnPercent: 80, critPercent: 95 } });
-      if (p === '/support/choices') return route.fulfill({ json: CHOICES, headers: { 'Cache-Control': 'no-store' } });
+      if (p === '/support/choices') {
+        const choices = JSON.parse(JSON.stringify(CHOICES));
+        if (!supportPreRouter) for (const h of choices.harnesses) h.user_message_pre_router = false;
+        return route.fulfill({ json: choices, headers: { 'Cache-Control': 'no-store' } });
+      }
       if (p === '/api/ext/chat/plugins') return route.fulfill({ json: { plugins: PLUGINS } });
       if (p === '/agents/livesession' && m === 'GET') return route.fulfill({ json: S.state });
       if (p === '/agents/boardsession' && m === 'GET') return route.fulfill({ json: S.child });
@@ -102,6 +110,14 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
         S.state.whiteboard_only = !!body.whiteboard_only;
         S.state.whiteboard_only_rev += 1;
         return route.fulfill({ json: { whiteboard_only: S.state.whiteboard_only, whiteboard_only_rev: S.state.whiteboard_only_rev } });
+      }
+      if (p === '/s/livesession/pre-router' && m === 'POST') {
+        const body = req.postDataJSON();
+        preRouterPosts.push({ path: p, body });
+        if (S.preRouterStatus) return route.fulfill({ status: S.preRouterStatus, body: 'pre-router unavailable' });
+        S.state.user_message_pre_router = !!body.user_message_pre_router;
+        S.state.user_message_pre_router_rev += 1;
+        return route.fulfill({ json: { user_message_pre_router: S.state.user_message_pre_router, user_message_pre_router_rev: S.state.user_message_pre_router_rev } });
       }
       if (p === '/s/livesession/hiring' && m === 'GET') return route.fulfill({ json: S.hiring });
       if (p === '/s/livesession/hiring' && m === 'POST') {
@@ -296,6 +312,8 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     await trigger.waitFor({ state: 'visible' });
     assert.equal(await frame.locator('#wbonly').count(), 0, 'standalone #wbonly is retired');
     assert.equal(await trigger.getAttribute('data-wbonly'), '0');
+    assert.equal(await trigger.getAttribute('data-pre-router'), '0');
+    assert.equal(await trigger.getAttribute('data-pre-router-rev'), '1');
     assert.equal(await trigger.locator('.d-sc-dot').evaluate(el => getComputedStyle(el).display), 'none', 'dot hidden while OFF');
     assert.equal(await trigger.locator('.d-sc-trigger-count').isHidden(), true, 'count hidden with zero permissions');
 
@@ -303,8 +321,23 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     assert.equal(await frame.locator('#session-controls-trigger').getAttribute('aria-expanded'), 'true');
     assert.equal(await composer.getAttribute('role'), 'dialog');
     assert.match(await composer.locator('.d-sc-heading-text').textContent(), /세션 컨트롤 콘솔/);
+    const preCard = composer.locator('[data-control="userMessagePreRouter"]');
+    await preCard.waitFor({ state: 'visible' });
+    const prePlacement = await composer.evaluate(el => {
+      const modes = el.querySelectorAll('.d-sc-column')[0];
+      const row = modes && modes.querySelector('[data-control="userMessagePreRouter"]');
+      return {
+        last: !!row && modes.lastElementChild === row,
+        label: row && row.querySelector('.d-sc-name') ? row.querySelector('.d-sc-name').textContent : '',
+        hint: row && row.querySelector('.d-sc-hint') ? row.querySelector('.d-sc-hint').textContent : ''
+      };
+    });
+    assert.equal(prePlacement.last, true, 'pre-router card sits at the bottom of the left modes column');
+    assert.equal(prePlacement.label, '사전 라우터');
+    assert.match(prePlacement.hint, /읽기 전용/);
+    assert.equal(await preCard.getAttribute('aria-checked'), 'false', 'pre-router starts OFF');
     assert.equal(await composer.locator('[data-control="userInputRouter"], [data-control="user_input_router"]').count(), 0,
-      'reserved user_input_router stays unrendered');
+      'legacy reserved slot stays unrendered');
     assert.match(await composer.locator('.d-sc-count').textContent(), /^0 \/ 5$/);
     // Default all-off state: hidden hints/rows must not render, and the
     // desktop 600px panel and narrow collapsed panel are unobstructed.
@@ -348,6 +381,28 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
       return !!r && r.width <= 600 && r.right <= innerWidth + 1;
     });
     await waitFrames(frame, 2);
+    // Pre-router toggles independently while whiteboard-only stays OFF.
+    await frame.waitForFunction(() => {
+      const el = document.querySelector('[data-surface="composer"] [data-control="userMessagePreRouter"]');
+      return !!el && !el.hidden && !el.disabled;
+    });
+    const preOnResp = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/s/livesession/pre-router');
+    await activate(composer.locator('[data-control="userMessagePreRouter"]'));
+    assert.deepEqual((await preOnResp).request().postDataJSON(), { user_message_pre_router: true });
+    await waitChecked(frame, 'composer', 'userMessagePreRouter', true);
+    await waitAttr(frame, '#session-controls-trigger', 'data-pre-router', '1');
+    await waitAttr(frame, '#session-controls-trigger', 'data-pre-router-rev', '2');
+    assert.equal(await trigger.getAttribute('data-wbonly'), '0', 'pre-router toggles with whiteboard-only OFF');
+    assert.equal(await composer.locator('[data-control="whiteboardOnly"]').getAttribute('aria-checked'), 'false');
+    assert.equal(await composer.locator('[data-control="whiteboardSidecar"]').isVisible(), false, 'sidecar stays hidden while whiteboard-only is OFF');
+    assert.equal(await composer.locator('.d-sc-restart:not([hidden])').count(), 0, 'pre-router adds no restart prompt');
+    assert.equal(await composer.locator('[data-restart]').count(), 0, 'pre-router adds no restart badge');
+    assert.equal(await composer.locator('.d-sc-chips .d-sc-chip').last().textContent(), '사전 라우터');
+    if (shots) {
+      await page.screenshot({ path: out('composer-prerouter-desktop-ko-dark.png') });
+      await composer.screenshot({ path: out('composer-prerouter-panel-ko-dark.png') });
+      await trigger.screenshot({ path: out('composer-prerouter-trigger-ko-dark.png') });
+    }
     const hiring = await waitRow(frame, 'composer', 'hiring');
     await frame.waitForFunction(() => {
       const el = document.querySelector('[data-surface="composer"] [data-control="hiring"]');
@@ -367,6 +422,24 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     let railPop = await openRail();
     let rail = railPop.locator('[data-surface="rail"]');
     await waitRow(page, 'rail', 'dashboardControl');
+    const railPre = rail.locator('[data-control="userMessagePreRouter"]');
+    await railPre.waitFor({ state: 'visible' });
+    await waitChecked(page, 'rail', 'userMessagePreRouter', true);
+    const railPreOff = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/s/livesession/pre-router');
+    await railPre.click();
+    assert.deepEqual((await railPreOff).request().postDataJSON(), { user_message_pre_router: false });
+    await waitChecked(frame, 'composer', 'userMessagePreRouter', false);
+    await waitChecked(page, 'rail', 'userMessagePreRouter', false);
+    await waitAttr(frame, '#session-controls-trigger', 'data-pre-router', '0');
+    await waitAttr(frame, '#session-controls-trigger', 'data-pre-router-rev', '3');
+    assert.equal(await trigger.getAttribute('data-wbonly'), '0', 'rail pre-router toggle leaves whiteboard-only OFF');
+    const compPreOn = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/s/livesession/pre-router');
+    await activate(composer.locator('[data-control="userMessagePreRouter"]'));
+    assert.deepEqual((await compPreOn).request().postDataJSON(), { user_message_pre_router: true });
+    await waitChecked(frame, 'composer', 'userMessagePreRouter', true);
+    await waitChecked(page, 'rail', 'userMessagePreRouter', true);
+    await waitAttr(frame, '#session-controls-trigger', 'data-pre-router', '1');
+    await waitAttr(frame, '#session-controls-trigger', 'data-pre-router-rev', '4');
     await assertHiddenHonored(rail, 'rail all-off');
     assert.equal(await rail.locator('.d-sc-unavailable').evaluate(el => el.hasAttribute('hidden') && getComputedStyle(el).display === 'none'), true,
       'rail unavailable hint stays hidden while the session is capable');
@@ -465,6 +538,11 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     await frame.waitForFunction(() => document.documentElement.hasAttribute('data-wb-only'));
     assert.equal(await frame.evaluate(() => localStorage.getItem('ws.dashboard.whiteboardFirst.livesession')), 'on');
     assert.equal(await board.locator('.d-sc-hint').textContent(), OFF_TITLE);
+    await waitChecked(frame, 'composer', 'userMessagePreRouter', true);
+    await waitAttr(frame, '#session-controls-trigger', 'data-pre-router', '1');
+    await waitAttr(frame, '#session-controls-trigger', 'data-pre-router-rev', '4');
+    assert.equal(await composer.locator('[data-restart="userMessagePreRouter"]').count(), 0, 'pre-router adds no restart badge');
+    assert.equal(await composer.locator('.d-sc-restart').count(), 4, 'only the four permission restart bands exist');
     const sidecar = composer.locator('[data-control="whiteboardSidecar"]');
     await sidecar.waitFor({ state: 'visible' });
     await frame.waitForFunction(() => {
@@ -562,6 +640,9 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     await frame.waitForFunction(() => !document.documentElement.hasAttribute('data-wb-only'));
     assert.equal(await frame.evaluate(() => localStorage.getItem('ws.dashboard.whiteboardFirst.livesession')), null);
     assert.equal(await composer.locator('[data-control="whiteboardSidecar"]').isVisible(), false, 'sidecar hides while whiteboard-only is OFF');
+    await waitChecked(frame, 'composer', 'userMessagePreRouter', true);
+    await waitAttr(frame, '#session-controls-trigger', 'data-pre-router', '1');
+    assert.equal(await trigger.getAttribute('data-wbonly'), '0', 'turning whiteboard-only OFF never clamps pre-router OFF');
     railPop = await openRail();
     rail = railPop.locator('[data-surface="rail"]');
     await waitChecked(page, 'rail', 'whiteboardOnly', false);
@@ -607,6 +688,7 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     rail = railPop.locator('[data-surface="rail"]');
     await rail.locator('[data-control="extChat"]').click();
     await rail.locator('[data-plugin-id="mock-chat"]').waitFor({ state: 'visible' });
+    await waitChecked(page, 'rail', 'userMessagePreRouter', true);
     if (shots) {
       await page.screenshot({ path: out('rail-ko-dark.png') });
       await rail.screenshot({ path: out('rail-panel-ko-dark.png') });
@@ -623,9 +705,68 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     // popover and restores aria-expanded.
     await closeRail(railPop);
     assert.equal(await page.locator('[data-surface="rail"]').count(), 0, 'closing the rail menu destroys its panel');
+
+    // Capture the actual pre-router rail panel at the narrow viewport and keep
+    // the pre-router control fully visible and inside the viewport.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await waitFrames(frame, 2);
+    railPop = await openRail();
+    rail = railPop.locator('[data-surface="rail"]');
+    const narrowRailPre = rail.locator('[data-control="userMessagePreRouter"]');
+    await narrowRailPre.waitFor({ state: 'visible' });
+    await narrowRailPre.scrollIntoViewIfNeeded();
+    await waitChecked(page, 'rail', 'userMessagePreRouter', true);
+    const narrowRailPreGeometry = await narrowRailPre.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      return {
+        visible: style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0,
+        checked: el.getAttribute('aria-checked'),
+        left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom
+      };
+    });
+    assert.equal(narrowRailPreGeometry.visible, true, 'narrow rail pre-router control is visible');
+    assert.equal(narrowRailPreGeometry.checked, 'true', 'narrow rail pre-router control is ON');
+    assert.ok(narrowRailPreGeometry.left >= -1 && narrowRailPreGeometry.top >= -1
+      && narrowRailPreGeometry.right <= 391 && narrowRailPreGeometry.bottom <= 845,
+    `narrow rail pre-router control must fit in the viewport ${JSON.stringify(narrowRailPreGeometry)}`);
+    if (shots) {
+      await page.screenshot({ path: out('rail-prerouter-narrow-ko-dark.png') });
+      await rail.screenshot({ path: out('rail-prerouter-narrow-panel-ko-dark.png') });
+    }
+    await closeRail(railPop);
+    await page.setViewportSize({ width: 1440, height: 900 });
     await frame.locator('[data-control="convHistory"]').press('Escape');
     await frame.waitForFunction(() => !document.querySelector('#session-controls-popover'));
     assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
+
+    // A 404 from an older daemon rolls back and hides the pre-router row.
+    S.preRouterStatus = 404;
+    composer = await openComposer(trigger);
+    const pre404 = composer.locator('[data-control="userMessagePreRouter"]');
+    await pre404.waitFor({ state: 'visible' });
+    await pre404.click();
+    await frame.waitForFunction(() => document.querySelector('[data-surface="composer"] [data-control="userMessagePreRouter"]')?.hidden === true);
+    assert.equal(await frame.locator('[data-surface="composer"] .d-sc-notice').textContent(), 'pre-router unavailable');
+    assert.equal(await trigger.getAttribute('data-pre-router'), '1', '404 rollback keeps the confirmed state');
+    await frame.locator('[data-control="convHistory"]').press('Escape');
+    await frame.waitForFunction(() => !document.querySelector('#session-controls-popover'));
+    S.preRouterStatus = 0;
+
+    // Unsupported daemons hide the pre-router card even for a capable lead.
+    supportPreRouter = false;
+    await page.goto(base + '/s/livesession');
+    await page.locator('iframe.sframe.on').waitFor();
+    const unsupFrame = await (await page.locator('iframe.sframe.on').elementHandle()).contentFrame();
+    await unsupFrame.waitForFunction(() => document.readyState === 'complete' && !!window.WsSessionControls);
+    await unsupFrame.locator('#composer').waitFor();
+    const unsupTrigger = unsupFrame.locator('#session-controls-trigger');
+    await unsupTrigger.waitFor({ state: 'visible' });
+    await activate(unsupTrigger);
+    await unsupFrame.locator('#session-controls-popover [data-surface="composer"]').waitFor({ state: 'visible' });
+    await unsupFrame.waitForFunction(() => document.querySelector('[data-surface="composer"] [data-control="userMessagePreRouter"]')?.hidden === true);
+    assert.equal(await unsupFrame.locator('[data-surface="composer"] [data-control="userMessagePreRouter"]').isVisible(), false,
+      'unsupported daemon hides the pre-router card');
 
     // Switching sessions leaves no controls behind.
     await page.goto(base + '/s/boardsession');
@@ -635,6 +776,8 @@ function out(name) { return shots ? path.join(shots, name) : undefined; }
     await page.waitForFunction(() => !document.querySelector('.d-sc-popover, [data-surface="composer"], [data-surface="rail"], .d-session-controls'));
     assert.equal(await childFrame.locator('#session-controls-trigger, #session-controls-popover, .d-session-controls').count(), 0,
       'child session has no shared controls');
+    assert.equal(await page.locator('[data-surface="rail"] [data-control="userMessagePreRouter"]').count(), 0,
+      'non-lead child session has no pre-router card');
 
     assert.deepEqual(errors, [], 'page errors');
     console.log('session controls console browser QA passed');

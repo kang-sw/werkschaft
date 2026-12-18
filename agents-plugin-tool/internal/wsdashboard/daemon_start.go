@@ -422,6 +422,10 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 		d.loadGlobalPanelsFallback()
 	}
 	d.rail.admission = newRailAdmissionTracker(d.layout)
+	d.virtualGroups = openRailVirtualGroupsStore(opts.Dir)
+	if snap := d.virtualGroups.current(); snap.Err != nil {
+		fmt.Fprintf(logw, "dashboard: virtual groups store: %v\n", snap.Err)
+	}
 	d.pathHost = daemonPathHost()
 	if d.workspaces != nil {
 		d.rail.sweep = func() bool {
@@ -548,6 +552,11 @@ func startDaemonWithPricing(opts DaemonOptions, startPricing func(*planUsageStor
 		d.closeInsightsReports()
 		d.closeInsights()
 		d.closeExtensions()
+		if d.virtualGroups != nil {
+			if err := d.virtualGroups.close(); err != nil {
+				fmt.Fprintf(logw, "dashboard: virtual groups store close: %v\n", err)
+			}
+		}
 		_ = wslive.UnpinRingsUnder(filepath.Join(d.dir, sessionsDirName))
 		if metaStore != nil {
 			_ = metaStore.Close()
