@@ -315,6 +315,32 @@
       });
     }
     function setErr(text) { err.textContent = text || ""; err.hidden = !text; }
+    function rawDraft() {
+      var m = leadModelPick(P.model);
+      return { model: m.model, provider: m.provider, mode: P.mode, effort: P.effort, iso: P.iso };
+    }
+    // A disabled selected harness is never rerouted silently on an active form:
+    // keep its per-harness draft, clear the choice and dependent controls, show
+    // the recovery hint, and wait for the user to pick an enabled target.
+    function clearDisabledHarness() {
+      if (!P.harness || !leadHarnessDisabled(P.harness)) return false;
+      var disabled = P.harness;
+      picks[disabled] = rawDraft();
+      tierPick.manual();
+      P.harness = "";
+      P.model = "";
+      modelInput.value = "";
+      if (doc.activeElement === modelInput) modelInput.blur();
+      P.effort = "";
+      P.mode = "";
+      P.level = P.dropped = "";
+      P.refused = 0;
+      P.dashboardControl = false;
+      P.iso = "default";
+      P.autoPre = true;
+      setErr(wsT("js.hb.disabled.title", permHarness(disabled)));
+      return true;
+    }
     function tierUsable(t) {
       return !!t.harness && !leadHarnessDisabled(t.harness) && !!hbtn[t.harness] && !off(t.harness) && (!t.model || leadModels(t.harness, "", true).length > 0) && (!t.effort || leadEfforts(t.harness, t.model, t.provider).length > 0);
     }
@@ -322,7 +348,7 @@
       if (P.busy || P.loading || leadHarnessDisabled(t.harness)) return;
       var mode = freeMode();
       if (t.harness !== P.harness) {
-        picks[P.harness] = currentPick();
+        if (P.harness) picks[P.harness] = currentPick();
         P.harness = t.harness;
         P.dropped = "";
         P.refused = 0;
@@ -517,7 +543,7 @@
     function setHarness(k) {
       if (P.harness === k || leadHarnessDisabled(k)) return;
       tierPick.manual();
-      picks[P.harness] = currentPick();
+      if (P.harness) picks[P.harness] = currentPick();
       P.harness = k;
       P.level = P.dropped = "";
       P.autoPre = true;
@@ -827,6 +853,9 @@
       setValues(P.harness, { model: "", effort: "", mode: "" });
       permDraw();
       sync();
+      openChoices(gen);
+    };
+    function openChoices(gen) {
       leadChoices(function () {
         if (!rpLive(P, gen)) return;
         P.loading = false;
@@ -842,11 +871,17 @@
       }, function () {
         if (rpLive(P, gen)) choicesArrived();
       }, function () { return rpLive(P, gen); });
-    };
+    }
     function choicesArrived() {
+      harnessButtons(true);
+      if (clearDisabledHarness() || !P.harness) {
+        permDraw();
+        sync();
+        railPopPlace();
+        return;
+      }
       var shown = { model: P.model, effort: P.effort, mode: freeMode() };
       picks[P.harness] = currentPick();
-      harnessButtons(true);
       setValues(P.harness, shown);
       permDraw();
       reapplyTier();
@@ -856,8 +891,20 @@
     P.permSync = function (read) {
       var gen = P.gen, live = function () { return rpLive(P, gen) && !P.loading; };
       var arrived = function () { if (live()) choicesArrived(); };
-      if (live()) { permDraw(); sync(); railPopPlace(); }
-      else if (read && rpLive(P, gen) && P.loading) { P.recheckChoices = true; }
+      if (live()) {
+        harnessButtons(true);
+        clearDisabledHarness();
+        permDraw();
+        sync();
+        railPopPlace();
+      } else if (read && rpLive(P, gen) && P.loading) {
+        // The account change invalidated the first pending read; restart it
+        // with the same open completion path and ignore the stale response.
+        harnessButtons(true);
+        P.recheckChoices = false;
+        openChoices(gen);
+        return;
+      }
       if (read) leadChoices(arrived, arrived, live);
     };
     P.back = function () { return tierPick.close() || !!modelPicker?.close(true); };

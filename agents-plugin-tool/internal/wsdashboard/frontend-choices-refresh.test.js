@@ -294,16 +294,22 @@ test("New Session invalidates closed cache and live-reloads open modal on accoun
   assert.equal(p.loading, true, "cleared cache forces loading wait until fresh choices arrive");
   assert.equal(fetches.length, 1);
 
-  // 2. account-changed arrives while initial P.open fetch is still in flight: queues recheckChoices!
+  // 2. account-changed arrives while initial P.open fetch is still in flight:
+  // restarts the initial read immediately; the invalidated response is ignored.
   env.c.permAccountChanged();
-  assert.equal(p.recheckChoices, true);
-  // First in-flight response returns still-stale data -> immediately schedules follow-up read.
+  assert.equal(p.loading, true, "restart keeps waiting for fresh choices");
+  assert.equal(fetches.length, 2, "account-changed restarts the pending initial read");
+  fetches.shift()(200, { harnesses: [claudeDown, codexReady] });
+  assert.equal(p.loading, true, "stale pre-change response cannot finish the open");
+  assert.equal(fetches.length, 1);
   fetches.shift()(200, { harnesses: [claudeDown, codexReady] });
   assert.equal(p.loading, false);
-  assert.equal(fetches.length, 1, "queued recheck fires immediately after loading ends");
+  assert.equal(p.harness, "codex", "unavailable claude reroutes during initial open selection");
 
-  // 3. Open modal picks codex + types custom text; second fetch finishes with claude now available.
+  // 3. Open modal picks codex + types custom text; a refresh finishes with claude now available.
   env.typeModel("gpt-5");
+  p.permSync(true);
+  assert.equal(fetches.length, 1);
   fetches.shift()(200, { harnesses: [claudeReady, codexReady] });
   const claudeBtn = env.find(seg, e => e.attrs["data-harness"] === "claude");
   assert.equal(claudeBtn.disabled, false, "newly ready claude button enables live in open modal");
@@ -390,6 +396,120 @@ test("New Session excludes disabled harnesses on account changes, restores on re
   fetches[2](200, { harnesses: [claudeReady, codexReady, werkReady], disabled_harnesses: [] });
   assert.deepEqual(harnessButtons(), ["claude", "codex", "werk"]);
   assert.deepEqual(Array.from(env.c.wsDisabledHarnessNames()), []);
+});
+
+test("New Session immediately clears a selected harness disabled by ws-account-changed, preserves drafts, and blocks Start", () => {
+  const fetches = [];
+  const claudeReady = { harness: "claude", lead: true, available: true, models: [{ id: "opus" }, { id: "sonnet" }], efforts: ["low", "high"], permission_modes: ["auto", "plan"], permission_levels: ["read-only"] };
+  const codexReady = { harness: "codex", lead: true, available: true, models: [{ id: "gpt-5" }, { id: "gpt-5-mini" }], efforts: ["medium", "high"], permission_modes: ["read-only"], permission_levels: ["read-only"] };
+  const savedRaw = JSON.stringify({ harness: "codex", harnesses: { codex: { model: "gpt-5", provider: "", mode: "read-only", effort: "medium", iso: "default" }, claude: { model: "opus", provider: "", mode: "plan", effort: "high", iso: "default" } }, whiteboardOnly: true });
+  let writes = 0, stored = savedRaw;
+  const env = makeEnv({
+    supChoices: { harnesses: [claudeReady, codexReady], disabled_harnesses: [] },
+    localStorage: { getItem: () => stored, setItem(k, v) { writes++; stored = v; } },
+    tkFetch(path, opt, cb) { assert.equal(path, "/support/choices"); fetches.push(cb); }
+  });
+  env.c.supChoicesGen = 0;
+  const { p, btn, seg, start, modelInput } = env;
+  env.c.rp = { P: p };
+  const harnessButtons = () => env.all(seg, e => e.attrs && e.attrs["data-harness"]).map(e => e.attrs["data-harness"]);
+  const err = env.find(p.el, e => e.cls.split(/\s+/).includes("err"));
+
+  p.open("root", "name", btn);
+  assert.equal(p.loading, false);
+  assert.equal(p.harness, "codex");
+  assert.equal(modelInput.value, "gpt-5");
+  assert.equal(fetches.length, 1);
+
+  // Edit the active form so its per-harness draft differs from the saved record.
+  env.typeModel("gpt-5-mini");
+  env.pickEffort("high");
+  p.level = "read-only";
+  assert.equal(p.model, "gpt-5-mini");
+  assert.equal(p.effort, "high");
+
+  env.doc.dispatchEvent({ type: "ws-account-changed", detail: { disabled_harnesses: ["codex"] } });
+  assert.deepEqual(harnessButtons(), ["claude"], "disabled harness disappears before fresh choices arrive");
+  assert.equal(p.harness, "", "active form is not silently rerouted");
+  assert.equal(p.model, "");
+  assert.equal(modelInput.value, "");
+  assert.equal(modelInput.disabled, true);
+  assert.equal(p.effort, "");
+  assert.equal(env.effortKnob.attrs["aria-disabled"], "true");
+  assert.equal(p.level, "");
+  assert.equal(start.disabled, true, "Start is blocked until an enabled target is chosen");
+  assert.equal(err.hidden, false);
+  assert.match(err.textContent, /js\.hb\.disabled\.title.*codex/);
+  assert.equal(fetches.length, 2);
+  assert.equal(writes, 0, "no saved record is rewritten");
+
+  // The stale pre-change response is ignored; fresh choices keep the cleared form.
+  fetches.shift()(200, { harnesses: [claudeReady, codexReady], disabled_harnesses: [] });
+  assert.deepEqual(Array.from(env.c.wsDisabledHarnessNames()), ["codex"]);
+  fetches.shift()(200, { harnesses: [claudeReady, codexReady], disabled_harnesses: ["codex"] });
+  assert.deepEqual(harnessButtons(), ["claude"]);
+  assert.equal(p.harness, "");
+  assert.equal(start.disabled, true);
+  assert.equal(err.hidden, false);
+
+  // Choosing an enabled target clears the hint and re-enables Start.
+  env.pickHarness("claude");
+  assert.equal(p.harness, "claude");
+  assert.equal(err.hidden, true);
+  assert.equal(err.textContent, "");
+  assert.equal(start.disabled, false);
+  assert.equal(modelInput.value, "opus");
+
+  // Re-enabling restores the button and its preserved per-harness draft.
+  env.doc.dispatchEvent({ type: "ws-account-changed", detail: { disabled_harnesses: [] } });
+  fetches.shift()(200, { harnesses: [claudeReady, codexReady], disabled_harnesses: [] });
+  assert.deepEqual(harnessButtons(), ["claude", "codex"]);
+  env.pickHarness("codex");
+  assert.equal(p.harness, "codex");
+  assert.equal(modelInput.value, "gpt-5-mini", "per-harness draft survives the disable");
+  assert.equal(p.effort, "high");
+  assert.equal(writes, 0, "saved records stay untouched");
+  assert.equal(stored, savedRaw);
+});
+
+test("New Session restarts the initial choices read on account-changed during cold open and ignores the stale response", () => {
+  const fetches = [];
+  const claudeReady = { harness: "claude", lead: true, available: true, models: [{ id: "opus" }], efforts: ["low"], permission_modes: ["auto"] };
+  const codexReady = { harness: "codex", lead: true, available: true, models: [{ id: "gpt-5" }], efforts: ["medium"], permission_modes: ["read-only"] };
+  const werkReady = { harness: "werk", lead: true, available: true, models: [{ id: "m1", provider: "openrouter" }], efforts: ["low"], permission_modes: [] };
+  const env = makeEnv({
+    supChoices: null,
+    tkFetch(path, opt, cb) { assert.equal(path, "/support/choices"); fetches.push(cb); }
+  });
+  env.c.supChoicesGen = 0;
+  const { p, btn, seg, start } = env;
+  env.c.rp = { P: p };
+  const harnessButtons = () => env.all(seg, e => e.attrs && e.attrs["data-harness"]).map(e => e.attrs["data-harness"]);
+
+  p.open("root", "name", btn);
+  assert.equal(p.loading, true);
+  assert.equal(fetches.length, 1);
+
+  // Account change arrives while the first choices request is still pending.
+  env.doc.dispatchEvent({ type: "ws-account-changed", detail: { disabled_harnesses: ["werk"] } });
+  assert.equal(p.loading, true);
+  assert.equal(fetches.length, 2, "account change restarts the pending initial read immediately");
+  assert.deepEqual(Array.from(env.c.wsDisabledHarnessNames()), ["werk"]);
+
+  // The invalidated first response must not complete the open or overwrite policy.
+  fetches.shift()(200, { harnesses: [claudeReady, codexReady, werkReady], disabled_harnesses: [] });
+  assert.equal(p.loading, true, "stale response cannot finish the open");
+  assert.equal(env.c.supChoices, null);
+  assert.deepEqual(Array.from(env.c.wsDisabledHarnessNames()), ["werk"]);
+  assert.equal(fetches.length, 1);
+
+  // The fresh response completes loading with the current policy.
+  fetches.shift()(200, { harnesses: [claudeReady, codexReady, werkReady], disabled_harnesses: ["werk"] });
+  assert.equal(p.loading, false);
+  assert.equal(p.harness, "claude");
+  assert.deepEqual(harnessButtons(), ["claude", "codex"]);
+  assert.equal(start.disabled, false);
+  assert.deepEqual(Array.from(env.c.wsDisabledHarnessNames()), ["werk"]);
 });
 
 test("Tracker and lead choices discard reversed pre-account-change responses", () => {
