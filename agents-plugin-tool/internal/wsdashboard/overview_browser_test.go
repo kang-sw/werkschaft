@@ -68,7 +68,7 @@ func TestOverviewFilterContracts(t *testing.T) {
 
 	js := mustAsset(t, "overview.js")
 	var src strings.Builder
-	for _, name := range []string{"all", "keyOf", "boardItems", "overlayCards", "rove", "key"} {
+	for _, name := range []string{"all", "keyOf", "collectBoardItems", "boardItems", "overlayCards", "rove", "key"} {
 		pattern := `(?s)\n  function ` + name + `\([^\n]*\) \{.*?\n  \}\n`
 		if name == "all" || name == "overlayCards" {
 			pattern = `(?m)^  function ` + name + `\([^\n]*\) \{[^\n]*\}$`
