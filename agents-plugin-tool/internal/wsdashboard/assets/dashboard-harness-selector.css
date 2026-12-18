@@ -110,10 +110,11 @@
 .lmenu-hero .lmenu-model-reload:focus-visible { outline: 1.5px solid var(--wb-primary); }
 .lmenu-hero .lmenu-model-reload .i { width: 15px; height: 15px; }
 .lmenu-hero .lmenu-model-reload:disabled { color: var(--wb-primary); background: var(--lm-s2); cursor: progress; }
-@media (prefers-reduced-motion: no-preference) {
-  .lmenu-hero .lmenu-model-reload:disabled .i { animation: lmenu-model-reload-spin 1s linear infinite; }
+.lmenu-hero .lmenu-model-reload:disabled .i { animation: ws-step-rot var(--T6) steps(6, end) infinite; }
+:root[data-animation-paused] .lmenu-hero .lmenu-model-reload:disabled .i { animation-play-state: paused !important; }
+@media (prefers-reduced-motion: reduce) {
+  .lmenu-hero .lmenu-model-reload:disabled .i { animation: none !important; }
 }
-@keyframes lmenu-model-reload-spin { to { transform: rotate(1turn); } }
 
 /* Companion Brain presets: a bounded radio list inside the shared card */
 .lmenu-hero .lmenu-preset-list { display: grid; gap: 2px; min-width: 0; max-height: 150px; padding: 3px; border-radius: 10px; background: var(--lm-s2); overflow-y: auto; overscroll-behavior: contain; }

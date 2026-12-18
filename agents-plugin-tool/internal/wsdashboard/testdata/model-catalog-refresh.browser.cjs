@@ -109,7 +109,7 @@ async function checkComposer(page) {
     assert.equal(await reload.getAttribute('aria-busy'), 'true');
     assert.equal(await reload.getAttribute('aria-label'), B.en['js.lmenu.models.reload.loading']);
     assert.equal(await error.isVisible(), false);
-    assert.equal(await reload.locator('svg').evaluate(el => getComputedStyle(el).animationName), 'lmenu-model-reload-spin');
+    assert.equal(await reload.locator('svg').evaluate(el => getComputedStyle(el).animationName), 'ws-step-rot');
     return post;
   }
   async function checkFailure() {
