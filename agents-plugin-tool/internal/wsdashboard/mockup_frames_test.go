@@ -123,5 +123,6 @@ check("restored placeholder preserves exact fallback metadata", restored && rest
 check("unmountFrames strips src and sandbox attributes", !restored.hasAttribute("src") && !restored.hasAttribute("sandbox") && !restored.hasAttribute("srcdoc"));
 	var classOnlyRestored = walk(board, []).filter(function (n) { return n.tagName === "DIV" && n.getAttribute("data-mockup-src") === "/s/rid/board/mockup?entry=src-only"; })[0];
 	check("unmountFrames preserves a class-only mockup source", classOnlyRestored && classOnlyRestored.getAttribute("data-sandbox") === SANDBOX && !classOnlyRestored.hasAttribute("src"));
+if (bad.length) console.log(bad.join("\n"));
 `)
 }
