@@ -92,6 +92,41 @@ func TestCoreRequiredColdAdmissionAndNoStandaloneFallback(t *testing.T) {
 	}
 }
 
+func TestCoreRequiredMisconfiguredHubFailsClosed(t *testing.T) {
+	f := newCoreShardFixture(t)
+	h := coreRequiredHub(t, f, func(o *Options) { o.RequireCoreShards = false })
+	h.Scan()
+	h.mu.Lock()
+	verified := false
+	for _, g := range h.generations {
+		if h.coreGenerationVerifiedLocked(g) {
+			verified = true
+		}
+	}
+	h.mu.Unlock()
+	if !verified {
+		t.Fatal("fixture Core was not verified before misconfiguration check")
+	}
+	if _, err := h.LaunchShard(wsholder.LaunchSpec{RingBytes: 1024}, wsholder.ShardKey{Harness: "agy"}); !errors.Is(err, errCoreShardsRequired) {
+		t.Fatalf("misconfigured hub LaunchShard err=%v, want errCoreShardsRequired", err)
+	}
+	h.DrainShards("agy", "slot", 7)
+	h.DrainShardProfile("codex", "slot2", "profile-p")
+	launches, drains := f.wire.snapshot()
+	if len(launches) != 0 || len(drains) != 0 {
+		t.Fatalf("misconfigured hub reached Core: launches=%d drains=%d", len(launches), len(drains))
+	}
+	h.mu.Lock()
+	buckets, floors := len(h.shards), len(h.shardFloor)
+	h.mu.Unlock()
+	if buckets != 0 || floors != 0 {
+		t.Fatalf("misconfigured hub selected standalone shards: buckets=%d floors=%d", buckets, floors)
+	}
+	if f.native.Load() != 0 || f.factories.Load() != 0 {
+		t.Fatalf("misconfigured hub spawned: native=%d factories=%d", f.native.Load(), f.factories.Load())
+	}
+}
+
 func writeRecordFile(t *testing.T, root string, rec core.Record) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Join(root, "holders-go"), 0700); err != nil {

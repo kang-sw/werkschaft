@@ -31,19 +31,19 @@ func TestShardReusePrimaryPerSlotAndIsolation(t *testing.T) {
 	keyB1 := wsholder.ShardKey{Harness: "agy", Slot: "slot-b", Profile: "default", CredGen: 1}
 	keyAProf2 := wsholder.ShardKey{Harness: "agy", Slot: "slot-a", Profile: "alt", CredGen: 1}
 
-	idA1, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"a1"}`)}, keyA1)
+	idA1, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"a1"}`)}, keyA1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	idA2, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"a2"}`)}, keyA1)
+	idA2, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"a2"}`)}, keyA1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	idB1, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"b1"}`)}, keyB1)
+	idB1, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"b1"}`)}, keyB1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	idAP2, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"ap2"}`)}, keyAProf2)
+	idAP2, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"ap2"}`)}, keyAProf2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,11 +199,11 @@ func TestShardOverflowOnLiveCap(t *testing.T) {
 	h.AddSink(sink)
 
 	key := wsholder.ShardKey{Harness: "agy", Slot: "overflow-slot", Profile: "default", CredGen: 1}
-	c1, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","n":1}`)}, key)
+	c1, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","n":1}`)}, key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c2, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","n":2}`)}, key)
+	c2, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","n":2}`)}, key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +219,7 @@ func TestShardOverflowOnLiveCap(t *testing.T) {
 	sink.waitOutput(t, h, c2, "pipe-ready:")
 
 	// 3rd launch hits pre-admission capacity refusal on S1 and transparently spawns overflow S2.
-	c3, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","n":3}`)}, key)
+	c3, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","n":3}`)}, key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,14 +265,14 @@ func TestShardLifetimeReplacement(t *testing.T) {
 	h.AddSink(sink)
 
 	key := wsholder.ShardKey{Harness: "agy", Slot: "lifetime-slot", Profile: "default", CredGen: 1}
-	c1, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","n":1}`)}, key)
+	c1, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","n":1}`)}, key)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.Spawn(c1, shardPipeSpawnSpec(t, root)); err != nil {
 		t.Fatal(err)
 	}
-	c2, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","n":2}`)}, key)
+	c2, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","n":2}`)}, key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,7 +282,7 @@ func TestShardLifetimeReplacement(t *testing.T) {
 
 	// After Spawn(c2), S1 reached LifetimeEntries=2 and transitioned to draining.
 	// Next LaunchShard must replace S1 with S2 without killing c1/c2.
-	c3, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","n":3}`)}, key)
+	c3, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","n":3}`)}, key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -327,7 +327,7 @@ func TestShardProfileDrainKeepsReplacementAndSibling(t *testing.T) {
 	launch := func(profile string) (string, int) {
 		t.Helper()
 		key := wsholder.ShardKey{Harness: "agy", Slot: "slot-a", Profile: profile}
-		id, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker"}`)}, key)
+		id, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker"}`)}, key)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -343,10 +343,10 @@ func TestShardProfileDrainKeepsReplacementAndSibling(t *testing.T) {
 	oldGen := h.entries[old].generation.record.ID
 	h.mu.Unlock()
 	_, sibling := launch("sibling")
-	h.DrainShardProfile("agy", "slot-a", "old")
+	h.drainStandaloneShardProfile("agy", "slot-a", "old")
 	_, fresh := launch("new")
 	// A second root observes the same reload after the replacement started.
-	h.DrainShardProfile("agy", "slot-a", "old")
+	h.drainStandaloneShardProfile("agy", "slot-a", "old")
 	if _, got := launch("new"); got != fresh || fresh == oldPID {
 		t.Fatalf("replacement PID=%d, second launch=%d, old=%d", fresh, got, oldPID)
 	}
@@ -360,7 +360,7 @@ func TestShardProfileDrainKeepsReplacementAndSibling(t *testing.T) {
 	sink.waitOutput(t, h, old, `"protocolVersion":1`)
 
 	// Forced auth refresh must still fence both reusable profiles.
-	h.DrainShards("agy", "slot-a", 0)
+	h.drainStandaloneShards("agy", "slot-a", 0)
 	h.mu.Lock()
 	remaining := len(h.shardSlots[shardSlotKey{harness: "agy", slot: "slot-a"}])
 	h.mu.Unlock()
@@ -381,21 +381,21 @@ func TestShardCredentialDrainAndStaleRefusal(t *testing.T) {
 	keyB1 := wsholder.ShardKey{Harness: "agy", Slot: "slot-b", Profile: "p1", CredGen: 1}
 	keyA2 := wsholder.ShardKey{Harness: "agy", Slot: "slot-a", Profile: "p1", CredGen: 2}
 
-	cA1, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"a1"}`)}, keyA1)
+	cA1, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"a1"}`)}, keyA1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.Spawn(cA1, shardPipeSpawnSpec(t, root)); err != nil {
 		t.Fatal(err)
 	}
-	cA1P2, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"a1p2"}`)}, keyA1P2)
+	cA1P2, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"a1p2"}`)}, keyA1P2)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.Spawn(cA1P2, shardPipeSpawnSpec(t, root)); err != nil {
 		t.Fatal(err)
 	}
-	cB1, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"b1"}`)}, keyB1)
+	cB1, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"b1"}`)}, keyB1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -410,7 +410,7 @@ func TestShardCredentialDrainAndStaleRefusal(t *testing.T) {
 	h.mu.Unlock()
 
 	// Raise slot-a watermark to credGen=2; stale launches must lift to credGen=2 while active children survive.
-	h.DrainShards("agy", "slot-a", 2)
+	h.drainStandaloneShards("agy", "slot-a", 2)
 
 	if h.ownsShard(genA1.record.ID) || h.ownsShard(genA1P2.record.ID) || !h.ownsShard(genB1.record.ID) {
 		t.Fatalf("unexpected shard ownership after DrainShards: a1=%v a1p2=%v b1=%v", h.ownsShard(genA1.record.ID), h.ownsShard(genA1P2.record.ID), h.ownsShard(genB1.record.ID))
@@ -427,7 +427,7 @@ func TestShardCredentialDrainAndStaleRefusal(t *testing.T) {
 	sink.waitOutput(t, h, cA1P2, "pipe-reply:after-cred-drain-p2")
 
 	// Stale keyA1 (CredGen=1) lifts to floor=2 and opens a fresh credGen=2 shard, never reusing genA1.
-	cAStale, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","stale":1}`)}, keyA1)
+	cAStale, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","stale":1}`)}, keyA1)
 	if err != nil {
 		t.Fatalf("stale credGen=1 launch got %v, want lifted credGen=2 launch", err)
 	}
@@ -440,14 +440,14 @@ func TestShardCredentialDrainAndStaleRefusal(t *testing.T) {
 	sink.waitOutput(t, h, cAStale, "pipe-reply:lifted-stale")
 
 	// Explicit credGen=2 reuses the lifted primary shard; slot-b credGen=1 continues reusing its primary.
-	cA2, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"a2"}`)}, keyA2)
+	cA2, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"a2"}`)}, keyA2)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.Spawn(cA2, shardPipeSpawnSpec(t, root)); err != nil {
 		t.Fatal(err)
 	}
-	cB1Second, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"b1-2"}`)}, keyB1)
+	cB1Second, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"b1-2"}`)}, keyB1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -469,7 +469,7 @@ func TestShardCredentialDrainAndStaleRefusal(t *testing.T) {
 	}
 
 	// credGen=0 force-drains all remaining shards for slot-a without killing active children or dropping floor below 2.
-	h.DrainShards("agy", "slot-a", 0)
+	h.drainStandaloneShards("agy", "slot-a", 0)
 	if h.ownsShard(genA2.record.ID) || !h.ownsShard(genB1.record.ID) {
 		t.Fatalf("force DrainShards(0) ownership: a2=%v b1=%v", h.ownsShard(genA2.record.ID), h.ownsShard(genB1.record.ID))
 	}
@@ -478,11 +478,11 @@ func TestShardCredentialDrainAndStaleRefusal(t *testing.T) {
 	}
 	sink.waitOutput(t, h, cA2, "pipe-reply:after-force-drain")
 
-	cAStaleAfterForce, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","stale":2}`)}, keyA1)
+	cAStaleAfterForce, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","stale":2}`)}, keyA1)
 	if err != nil {
 		t.Fatalf("stale key launch after force DrainShards(0) got %v, want lifted credGen=2 launch", err)
 	}
-	cA2Next, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"a2-next"}`)}, keyA2)
+	cA2Next, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"a2-next"}`)}, keyA2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -503,7 +503,7 @@ func TestShardCredentialDrainAndStaleRefusal(t *testing.T) {
 	}
 
 	// Lower credGen DrainShards must not lower shardFloor below 2 or drain the credGen=2 shard.
-	h.DrainShards("agy", "slot-a", 1)
+	h.drainStandaloneShards("agy", "slot-a", 1)
 	if !h.ownsShard(genAStaleAfterForce.record.ID) {
 		t.Fatal("lower credGen DrainShards(1) drained credGen=2 shard or lowered floor")
 	}
@@ -669,21 +669,21 @@ func TestShardCredentialDrainOverlapAndBounds(t *testing.T) {
 		launchAStarted.Store(true)
 		go func() {
 			defer close(doneA)
-			id, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","n":1}`)}, keyGen1)
+			id, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","n":1}`)}, keyGen1)
 			launchADone <- shardLaunchResult{id: id, err: err}
 		}()
 
 		awaitShardSignalOrEarlyResult(t, "stalled PrepareLaunch on gen1", stallEntered, launchADone)
 
 		// DrainShards advances floor to 2 while launch A is blocked in PrepareLaunch.
-		h.DrainShards("agy", "overlap-start", 2)
+		h.drainStandaloneShards("agy", "overlap-start", 2)
 
 		// A concurrent stale-key launch immediately proceeds at floor=2 without waiting on A.
 		launchBDone := make(chan shardLaunchResult, 1)
 		launchBStarted.Store(true)
 		go func() {
 			defer close(doneB)
-			id, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","n":2}`)}, keyGen1)
+			id, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","n":2}`)}, keyGen1)
 			launchBDone <- shardLaunchResult{id: id, err: err}
 		}()
 		resB := awaitShardLaunchResult(t, "concurrent stale-key launch at floor=2", launchBDone)
@@ -760,7 +760,7 @@ func TestShardCredentialDrainOverlapAndBounds(t *testing.T) {
 		launchStarted.Store(true)
 		go func() {
 			defer close(launchExited)
-			id, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","reserve_race":1}`)}, key1)
+			id, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","reserve_race":1}`)}, key1)
 			launchDone <- shardLaunchResult{id: id, err: err}
 		}()
 
@@ -769,7 +769,7 @@ func TestShardCredentialDrainOverlapAndBounds(t *testing.T) {
 		drainStarted.Store(true)
 		go func() {
 			defer close(drainDone)
-			h.DrainShards("agy", "overlap-reserve", 2)
+			h.drainStandaloneShards("agy", "overlap-reserve", 2)
 		}()
 		wstestutil.Wait(t, "DrainShards raised floor to 2 and unowned gen1", func() (bool, string) {
 			h.mu.Lock()
@@ -852,7 +852,7 @@ func TestShardCredentialDrainOverlapAndBounds(t *testing.T) {
 		launchStarted.Store(true)
 		go func() {
 			defer close(launchExited)
-			id, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","uncertain":1}`)}, key1)
+			id, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","uncertain":1}`)}, key1)
 			launchDone <- shardLaunchResult{id: id, err: err}
 		}()
 
@@ -861,7 +861,7 @@ func TestShardCredentialDrainOverlapAndBounds(t *testing.T) {
 		drainStarted.Store(true)
 		go func() {
 			defer close(drainDone)
-			h.DrainShards("agy", "uncertain-reserve", 2)
+			h.drainStandaloneShards("agy", "uncertain-reserve", 2)
 		}()
 		wstestutil.Wait(t, "DrainShards raised floor before uncertain reserve error", func() (bool, string) {
 			h.mu.Lock()
@@ -894,17 +894,17 @@ func TestShardCredentialDrainOverlapAndBounds(t *testing.T) {
 				switch calls.Add(1) {
 				case 1:
 					// Exhaust 1st gen1 fresh attempt via force drain (floor unchanged).
-					h.DrainShards("agy", "budget-reset", 0)
+					h.drainStandaloneShards("agy", "budget-reset", 0)
 				case 2:
 					// Exhaust 2nd gen1 fresh attempt while lifting floor to 2.
-					h.DrainShards("agy", "budget-reset", 2)
+					h.drainStandaloneShards("agy", "budget-reset", 2)
 				}
 				return exe, func() {}, nil
 			}
 		})
 
 		keyReset := wsholder.ShardKey{Harness: "agy", Slot: "budget-reset", Profile: "default", CredGen: 1}
-		id, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","reset":1}`)}, keyReset)
+		id, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","reset":1}`)}, keyReset)
 		if err != nil {
 			t.Fatalf("LaunchShard after gen1 exhaustion + floor advance got %v, want gen2 success", err)
 		}
@@ -929,12 +929,12 @@ func TestShardCredentialDrainOverlapAndBounds(t *testing.T) {
 		hChurn = newObservedShardHub(t, churnRoot, func(o *core.EnsureOptions) {
 			o.PrepareLaunch = func(ctx context.Context) (core.ExecutableIdentity, func(), error) {
 				n := churnCalls.Add(1)
-				hChurn.DrainShards("agy", "churn-slot", uint64(n+1))
+				hChurn.drainStandaloneShards("agy", "churn-slot", uint64(n+1))
 				return exe, func() {}, nil
 			}
 		})
 		keyChurn := wsholder.ShardKey{Harness: "agy", Slot: "churn-slot", Profile: "default", CredGen: 1}
-		if _, err := hChurn.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","churn":1}`)}, keyChurn); err == nil {
+		if _, err := hChurn.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","churn":1}`)}, keyChurn); err == nil {
 			t.Fatal("LaunchShard under unbounded sign-in churn succeeded unexpectedly")
 		}
 		if got := churnCalls.Load(); got != maxTotalFreshShardAttempts {
@@ -975,7 +975,7 @@ func TestShardBootDrainSurvivingChildAndFromSeqReplay(t *testing.T) {
 	h1.AddSink(sink1)
 
 	key := wsholder.ShardKey{Harness: "agy", Slot: "boot-slot", Profile: "default", CredGen: 1}
-	id, err := h1.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","boot":1}`)}, key)
+	id, err := h1.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","boot":1}`)}, key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1081,7 +1081,7 @@ func TestShardBootDrainSurvivingChildAndFromSeqReplay(t *testing.T) {
 	}
 
 	// New LaunchShard on h2 must allocate a new same-boot shard, not reuse g1.
-	newID, err := h2.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","boot":2}`)}, key)
+	newID, err := h2.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","boot":2}`)}, key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1109,7 +1109,7 @@ func TestShardStopAllCleanupAndImmediateRepeat(t *testing.T) {
 	root := wstestutil.CanonicalTempDir(t)
 	h := newRealShardHub(t, root, func(wsholder.Descriptor, wsholder.Exit) error { return nil })
 	key := wsholder.ShardKey{Harness: "agy", Slot: "stopall-slot", Profile: "default", CredGen: 1}
-	id, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","stop":1}`)}, key)
+	id, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","stop":1}`)}, key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1122,7 +1122,7 @@ func TestShardStopAllCleanupAndImmediateRepeat(t *testing.T) {
 		release1()
 		t.Fatalf("first StopAllFenced=%+v", res1)
 	}
-	if _, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","fenced":1}`)}, key); !errors.Is(err, wsholder.ErrStopping) {
+	if _, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","fenced":1}`)}, key); !errors.Is(err, wsholder.ErrStopping) {
 		release1()
 		t.Fatalf("LaunchShard while fenced got %v, want ErrStopping", err)
 	}
@@ -1165,7 +1165,7 @@ func TestShardBoundedPoolIndicesAndLRUEviction(t *testing.T) {
 	key1 := wsholder.ShardKey{Harness: "agy", Slot: "lru-001", Profile: "default", CredGen: 1}
 	id1 := fmt.Sprintf("%s%016x", boot, 2)
 	items[1] = seeded{key: key1, id: id1, s: seedInProcessShard(t, h, root, key1, id1, 6001)}
-	cTail, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","lru":1}`)}, items[1].key)
+	cTail, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","lru":1}`)}, items[1].key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1182,7 +1182,7 @@ func TestShardBoundedPoolIndicesAndLRUEviction(t *testing.T) {
 
 	// Touch items[0] via LaunchShard so it moves to the LRU head, making items[1] (with active cTail)
 	// the exact LRU tail.
-	if _, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","lru":"touch0"}`)}, items[0].key); err != nil {
+	if _, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","lru":"touch0"}`)}, items[0].key); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1234,9 +1234,9 @@ func TestShardBoundedPoolIndicesAndLRUEviction(t *testing.T) {
 		if i == 1 {
 			continue
 		}
-		h.DrainShards(items[i].key.Harness, items[i].key.Slot, 0)
+		h.drainStandaloneShards(items[i].key.Harness, items[i].key.Slot, 0)
 	}
-	h.DrainShards(key129.Harness, key129.Slot, 0)
+	h.drainStandaloneShards(key129.Harness, key129.Slot, 0)
 
 	// Also verify dead-cohort removal on shard_exited refusal: seed one shard, stop its service,
 	// and LaunchShard so it is pruned on shard_exited.
@@ -1245,7 +1245,7 @@ func TestShardBoundedPoolIndicesAndLRUEviction(t *testing.T) {
 	deadS := seedInProcessShard(t, h, root, deadKey, deadID, 7500)
 	// First LaunchShard adopts deadS, then cancel deadS so next LaunchShard hits shard_exited/dead removal
 	// and falls back to spawning a fresh shard; then drain that too.
-	deadC, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","dead":1}`)}, deadKey)
+	deadC, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","dead":1}`)}, deadKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1258,7 +1258,7 @@ func TestShardBoundedPoolIndicesAndLRUEviction(t *testing.T) {
 	wstestutil.WaitSignal(t, "dead cohort stopped", deadS.ended)
 
 	// Drain deadKey before checking index emptiness.
-	h.DrainShards(deadKey.Harness, deadKey.Slot, 0)
+	h.drainStandaloneShards(deadKey.Harness, deadKey.Slot, 0)
 	h.mu.Lock()
 	finalShards, finalSlots, finalByID := len(h.shards), len(h.shardSlots), len(h.shardByID)
 	h.mu.Unlock()
@@ -1280,7 +1280,7 @@ func TestShardCensusRetryForRemovedSameBootID(t *testing.T) {
 	s := seedInProcessShard(t, h, root, key, id, 8100, gate.configure)
 
 	// Adopt and run an active virtual child so the shard remains live when removed from pool.
-	childID, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","retry":1}`)}, key)
+	childID, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","retry":1}`)}, key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1290,7 +1290,7 @@ func TestShardCensusRetryForRemovedSameBootID(t *testing.T) {
 
 	// Force the first Drain RPC to fail, then remove the same-boot shard from the pool via DrainShards.
 	gate.failOnce.Store(true)
-	h.DrainShards(key.Harness, key.Slot, 2)
+	h.drainStandaloneShards(key.Harness, key.Slot, 2)
 	if h.ownsShard(id) {
 		t.Fatal("removed same-boot shard still reported owned")
 	}
@@ -1328,7 +1328,7 @@ func TestShardOwnershipConcurrencyNoDeadlock(t *testing.T) {
 
 	// Seed an initial shard so concurrent readers/writers exercise live ownership immediately.
 	key0 := wsholder.ShardKey{Harness: "agy", Slot: "conc-0", Profile: "default", CredGen: 1}
-	id0, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","conc":0}`)}, key0)
+	id0, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","conc":0}`)}, key0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1350,11 +1350,11 @@ func TestShardOwnershipConcurrencyNoDeadlock(t *testing.T) {
 				_ = h.ownsShard(gen0)
 				_ = h.SharedProcessPIDs()
 				_ = h.Snapshot()
-				if id, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","conc":1}`)}, key); err == nil {
+				if id, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","conc":1}`)}, key); err == nil {
 					_, _ = h.Spawn(id, shardPipeSpawnSpec(t, root))
 				}
 				if iter%2 == 1 {
-					h.DrainShards("agy", key.Slot, 0)
+					h.drainStandaloneShards("agy", key.Slot, 0)
 				}
 			}
 		}()
@@ -1398,7 +1398,7 @@ func TestShardExitReachesSinkWhenTransportClosesBeforeAck(t *testing.T) {
 		genID := fmt.Sprintf("%s%016x", boot, 1)
 		s := seedInProcessShard(t, h, root, key, genID, 8200)
 
-		id, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","crash":1}`)}, key)
+		id, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","crash":1}`)}, key)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1488,7 +1488,7 @@ func TestShardExitReachesSinkWhenTransportClosesBeforeAck(t *testing.T) {
 			}
 		})
 
-		id, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","retire_race":1}`)}, key)
+		id, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","retire_race":1}`)}, key)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1808,7 +1808,7 @@ func TestShardIndependentSlotStartWhileInstanceStalled(t *testing.T) {
 		launchAStarted.Store(true)
 		go func() {
 			defer close(doneA)
-			id, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"a1"}`)}, keyA)
+			id, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"a1"}`)}, keyA)
 			launchADone <- shardLaunchResult{id: id, err: err}
 		}()
 
@@ -1821,7 +1821,7 @@ func TestShardIndependentSlotStartWhileInstanceStalled(t *testing.T) {
 		launchBStarted.Store(true)
 		go func() {
 			defer close(doneB)
-			id, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"b1"}`)}, keyB)
+			id, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"b1"}`)}, keyB)
 			launchBDone <- shardLaunchResult{id: id, err: err}
 		}()
 		resB := awaitShardLaunchResult(t, "unrelated slot B cold LaunchShard", launchBDone)
@@ -1862,7 +1862,7 @@ func TestShardIndependentSlotStartWhileInstanceStalled(t *testing.T) {
 
 		// Warm reuse on slot B while slot A remains stalled performs zero holder file operations.
 		beforeWarmB := obs.snapshot()
-		idB2, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"b2"}`)}, keyB)
+		idB2, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"b2"}`)}, keyB)
 		if err != nil {
 			t.Fatalf("slot B warm LaunchShard failed while slot A stalled: %v", err)
 		}
@@ -1951,7 +1951,7 @@ func TestShardIndependentSlotStartWhileInstanceStalled(t *testing.T) {
 		launchAStarted.Store(true)
 		go func() {
 			defer close(doneA)
-			id, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"sa1"}`)}, keyA)
+			id, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"sa1"}`)}, keyA)
 			launchADone <- shardLaunchResult{id: id, err: err}
 		}()
 
@@ -1962,7 +1962,7 @@ func TestShardIndependentSlotStartWhileInstanceStalled(t *testing.T) {
 		launchBStarted.Store(true)
 		go func() {
 			defer close(doneB)
-			id, err := h.LaunchShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"sb1"}`)}, keyB)
+			id, err := h.launchStandaloneShard(wsholder.LaunchSpec{Session: []byte(`{"kind":"worker","slot":"sb1"}`)}, keyB)
 			launchBDone <- shardLaunchResult{id: id, err: err}
 		}()
 		resB := awaitShardLaunchResult(t, "unrelated slot B LaunchShard while seeded slot A stalled", launchBDone)

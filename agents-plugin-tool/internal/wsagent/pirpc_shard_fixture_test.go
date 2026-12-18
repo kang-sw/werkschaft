@@ -17,6 +17,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/gofrs/flock"
 	"github.com/kang-sw/devenv/internal/holderhub"
 	"github.com/kang-sw/devenv/internal/pishard"
 	"github.com/kang-sw/devenv/internal/wsconfig"
@@ -63,7 +64,6 @@ func servePiTestHolder() error {
 	fs.StringVar(&opts.InstanceID, "instance-id", "", "")
 	fs.DurationVar(&opts.IdleGrace, "idle-grace", 0, "")
 	fs.DurationVar(&opts.UnconsumedGrace, "unconsumed-grace", 0, "")
-	adapter := fs.String("shard-adapter", "", "")
 	if err := fs.Parse(os.Args[3:]); err != nil {
 		return err
 	}
@@ -77,13 +77,22 @@ func servePiTestHolder() error {
 		return err
 	}
 	opts.RestartSafe = &safe
-	switch {
-	case opts.Kind == "shard" && *adapter == core.ShardAdapterFramed:
-		opts.Starter = pishard.New(core.NativeStarter(), filepath.Join(opts.CacheDir, "holders-go", "shards"), io.Discard)
-	case opts.Kind == "core" && *adapter == "":
-		opts.Starter = core.NativeStarter()
-	default:
-		return errors.New("unexpected holder kind or adapter")
+	if opts.Kind != "core" || opts.InstanceID != "" {
+		return errors.New("unexpected holder kind or instance")
+	}
+	opts.Starter = core.NativeStarter()
+	opts.ShardDiagnostics = io.Discard
+	var dirOnce sync.Once
+	var dirErr error
+	opts.ShardAdapters = func(adapter, neutralDir string, diagnostics io.Writer) (core.ShardStarter, error) {
+		if adapter != core.ShardAdapterFramed {
+			return nil, fmt.Errorf("unexpected shard adapter %q", adapter)
+		}
+		dirOnce.Do(func() { dirErr = os.MkdirAll(neutralDir, 0o700) })
+		if dirErr != nil {
+			return nil, dirErr
+		}
+		return pishard.New(core.NativeStarter(), neutralDir, diagnostics), nil
 	}
 	return core.ServeHolder(context.Background(), opts)
 }
@@ -415,12 +424,13 @@ func (h *piTestHub) capture(id string) (wsholder.SpawnSpec, string) {
 
 type piTestRig struct {
 	*leadHarness
-	daemon  *wsdashboard.Daemon
-	hub     *piTestHub
-	manager *core.Manager
-	runtime wspiruntime.RuntimeStatus
-	home    string
-	got     *reports
+	daemon     *wsdashboard.Daemon
+	hub        *piTestHub
+	manager    *core.Manager
+	runtime    wspiruntime.RuntimeStatus
+	executable core.ExecutableIdentity
+	home       string
+	got        *reports
 }
 
 func newPiTestRig(t *testing.T) *piTestRig {
@@ -450,7 +460,7 @@ func newPiTestRig(t *testing.T) *piTestRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &piTestRig{leadHarness: h, manager: manager, home: home, runtime: st, got: &reports{}}
+	f := &piTestRig{leadHarness: h, manager: manager, home: home, runtime: st, executable: exe, got: &reports{}}
 	h.opts.ExplicitHome = home
 	h.opts.Alive = nil
 	h.opts.ChildMail = h.recordChildMail(f.got)
@@ -472,24 +482,51 @@ func newPiTestRig(t *testing.T) *piTestRig {
 		if f.daemon != nil {
 			f.daemon.Close()
 		}
-		cleaner := f.newHub()
-		result, release := cleaner.StopAllFenced()
-		release()
-		cleaner.Close()
-		if len(result.Remaining) != 0 {
-			return fmt.Errorf("%d Pi test holders still running", len(result.Remaining))
-		}
-		wstestutil.Wait(t, "Pi shard owner lock released", func() (bool, string) {
-			files, err := os.ReadDir(filepath.Join(home, "holders-go", "shards"))
+		// The last child stop/ack can race asynchronous drained-tenant retirement
+		// with the final Core inventory correlation. Retry until the holder stop,
+		// acknowledgement and physical owner release all complete together.
+		wstestutil.Wait(t, "Pi test holders stopped and Core owner released", func() (bool, string) {
+			cleaner := f.newHub()
+			result, release := cleaner.StopAllFenced()
+			release()
+			cleaner.Close()
+			if len(result.Remaining) == 0 {
+				return true, ""
+			}
+			details := make([]string, 0, len(result.Remaining))
+			for _, remaining := range result.Remaining {
+				details = append(details, fmt.Sprintf("holder=%s pid=%d err=%s", remaining.Info.ID, remaining.Info.PID, remaining.Error))
+			}
+			return false, fmt.Sprintf("%d Pi test holders still running: %s", len(result.Remaining), strings.Join(details, "; "))
+		})
+		lock := flock.New(filepath.Join(home, "holders-go", f.executable.Generation()+".owner.lock"))
+		defer lock.Close()
+		wstestutil.Wait(t, "Pi Core owner and discovery released", func() (bool, string) {
+			coreDir := filepath.Join(home, "holders-go")
+			files, err := os.ReadDir(coreDir)
 			if err != nil {
-				return os.IsNotExist(err), err.Error()
+				return false, err.Error()
 			}
 			for _, file := range files {
-				if strings.HasSuffix(file.Name(), ".owner.lock") || strings.HasSuffix(file.Name(), ".json") {
-					return false, file.Name()
+				if !file.IsDir() && strings.HasSuffix(file.Name(), ".json") {
+					return false, "Core discovery record " + file.Name()
 				}
 			}
-			return true, "released"
+			shardFiles, err := os.ReadDir(filepath.Join(coreDir, "shards"))
+			if err != nil && !os.IsNotExist(err) {
+				return false, err.Error()
+			}
+			for _, file := range shardFiles {
+				name := file.Name()
+				if !file.IsDir() && (strings.HasSuffix(name, ".json") || strings.HasSuffix(name, ".owner.lock") || strings.HasSuffix(name, ".start.lock")) {
+					return false, "standalone shard artifact " + name
+				}
+			}
+			ok, err := lock.TryLock()
+			if err != nil {
+				return false, err.Error()
+			}
+			return ok, "Core owner lock still held"
 		})
 		return nil
 	})
@@ -499,6 +536,7 @@ func newPiTestRig(t *testing.T) *piTestRig {
 
 func (f *piTestRig) newHub() *holderhub.Hub {
 	return holderhub.New(holderhub.Options{Core: f.manager, Legacy: wsholder.New(wsholder.Options{Dir: filepath.Join(f.home, "holders")}),
+		RequireCoreShards: true,
 		OnExit: func(wsholder.Descriptor, wsholder.Exit) error { return nil }, Log: f.log})
 }
 

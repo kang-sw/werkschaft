@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: e00ab5611209fcea
 sage-review-completeness-reviewed: e00ab5611209fcea
+completed: 2026-12-19
 ---
 
 # Enforce three-process guards after the 0.56 Core cutover
@@ -111,14 +112,36 @@ After service/routing prerequisites land, add self_spawn_guard_test.go with go/p
 
 Completion/verification: Windows-safe positive role/exception and negative new-site/ungated-shared-bootstrap fixtures. Retained old CLI parsing or preflight readers are not permission for fresh production standalone selection after cutover.
 
+### Result (62bad0dd9b) - 2026-12-19
+
+Added the default AST guard in `cmd/ws-mcp/self_spawn_guard_test.go`. It scans production Go sources across OS variants and checks individual self-spawn sites, daemon and holder role selection, closed exceptions, transient and non-resident paths. The retained standalone fixture route is gated until Phase 3.
+
+The first implementation was replaced with structural role checks in `cbe5a76ea2`. Review repair `c4724f4e21` requires terminal Core delegation, rejects extra launches inside classified functions and covers direct shared-bootstrap bypasses. Fixtures include Windows paths, aliases, benign executable inspection and negative role mutations.
+
+Go 1.23.12 on darwin/arm64 passed `go vet ./cmd/ws-mcp` and focused `go test -race -short -count=1` for `TestSelfSpawn*`, `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` (11 including subtests, 0 skipped, 0 warnings). Full four-lens review through `c4724f4e21` found two additional bypasses. The verified repair `9ccc820b31` covers aliased bootstrap references, nested `Hosted.opts.LockBinary` and `env` launches. The next cumulative review includes this repair.
+
 ### Phase 2: Runtime real-adapter residency and T3 restart guard
 
 Start an isolated0.56.0 stack with the durable T3 floor with unified condition waits and hold an eligible adapter virtual child alive through census. Assert physical Core association, zero standalone shard processes and <=3 resident ws-mcp executable/PID identities independently of gs IDs/tenant count. Use only canonical Core tenant inventory; no logical shard records/listeners. Keep documented exceptions and same-compatible-version generation-drain transience; failure names PIDs/roots/roles. Normal new-runtime restart with live tenants does not rerun first-upgrade quiescence.
 
 Completion/verification: injected existing-call-site standalone regression must fail. Exercise multiple tenants, shared-PID metrics, ordinary successor recovery and hot reload; separately verify released AGY-false/true upgrade preflight with Core/PTY and old0.55.x caller refusal and updated0.56 caller recovery via prerequisite fixtures. Keep opt-in enablement under live Owner supervision; use fake/test hosts where supervision is absent. Do not call post-tag Codex a shipped v0.55.11 workload or claim safe forced-bypass old-daemon takeover with live new tenants.
 
+### Result (ffcefde36c) - 2026-12-19
+
+- Added default TestThreeProcessLiveGuard and TestThreeProcessStandaloneSelectionRejected. An isolated in-process 0.56.0 daemon starts Core and PTY holders, keeps three framed Pi sessions across two tenants alive with fake external hosts, and recovers their identities after a same-minor restart. The guard joins authenticated Core inventory to the OS process tree and counts the daemon PID once. The negative control injects two real standalone selections through the retained Manager API and rejects both even at exactly three residents. Cleanup requires authenticated holders and matching birth identities for fallback signals.
+- Go 1.23.12 focused race checks on fe56ed11d3 passed 48 tests in cmd/ws-mcp and internal/wstestutil including both static guards, startup, history, same-minor reload and restart. The unchanged prerequisite checks on 82095713b4 passed 110 tests in internal/wsdashboard and internal/holderhub including old Core, PTY and AGY modes, floor ordering, old caller refusal, current admission and shared PID accounting. No skips or warnings. The frozen cutover script passed 18 checks including five Go cases for released d5135aba and candidate 82095713b4. No live daemon or rollout flags were used.
+- Full large correctness, fit, test and performance review covered 2ece1ce9a1..fe56ed11d3. No Critical or Important findings. Test review noted a minor ambiguity in the successor state reply count because the same sink receives retained output on reattach.
+
 ### Phase 3: Remove unreachable selection and align final budget documentation
 
 Remove named obsolete production standalone selection/seam after Core-required committed routing is effective; retain preflight readers, historical decoders and unremoved public CLI parsing. Update performance.md Rule6, ws-mcp.md Session holders and AGENTS.md runbook pointer to the final three-process guards and0.56 T3 transition. Cite the prerequisite-owned new release-compatibility.md row with (5792)=a, forward-readable old history and source-backed old-runtime/caller refusal. Preserve closed exceptions, same-version transience, wssplash, legacy Python drain-only and (3794)=b context. Both guards become default/CI requirements immediately under5598=a.
 
 Completion/verification: focused static/runtime and changed-package tests with the standalone-regression fixture, docs anchors and source-backed compatibility wording; tickets.verify passes. Validate the prerequisite0.56 floor ordering and track/0.56 isolation; holder v1 stays unchanged. No broad unfiltered race/browser suite. Process-count success never waives preserved-history/T4 requirements.
+
+### Result (412dfe13a3) - 2026-12-19
+
+- Production Hub.LaunchShard now refuses a misconfigured Hub and otherwise returns the Core tenant admission result. Drains target Core only. The baseline already lacked newShardManager, so the removed selection was Hub.launchStandaloneShard calling Manager.ShardManagerFor. Standalone selection now lives in explicit legacy tests. Holder v1, public CLI parsing, raw preflight and historical readers remain unchanged. Tightened the AST guard to reject reintroducing the fallback.
+- Migrated the legacy Pi CLI fixture to the retained Manager API and the Pi RPC agent fixture to Core tenants. The restart probe now checks a unique successor response. Under race instrumentation, retiring a drained tenant during cleanup could invalidate the final correlated inventory. The test now waits for StopAllFenced to report no remaining holders and verifies discovery and owner release. No live daemon access or changes to either default-false multiplexer.
+- Updated Rule 6, Session holders and the AGENTS.md pointer with default/CI guard links and the approved 0.56.0 T3 boundary in release-compatibility.md Row 63. Checked 20 links and five test names. Verified track/0.56 at 2ece1ce9a1 and floor ordering under dashboard.lock in daemon_start.go:104-160, before store open and recovery.
+- Go 1.23.12 darwin/arm64 focused race run passed 365 tests across cmd/ws-mcp, internal/holderhub, internal/wsagent, internal/wsdashboard and internal/wstestutil, including TestTestwaitRatchet and TestWindowsTestStaticGuards. No skips or warnings. The three changed test packages cross-compiled for windows/amd64 and linux/amd64. On 66bbb73836, scripts/test-holder-cutover.py passed 18 checks including five Go cases, with no skips or warnings (frozen d5135aba, current archive SHA-256 aec41ae746754f80baf6fb0ed4b67cf49e919c522500455089b2df504c1185ac).
+- Full cumulative review by four independent large reviewers for correctness, fit, test and performance covered 2ece1ce9a11426b16b1c5e5892586fd9bd690f6d..66bbb738365fc5909ace953c7d5d1bae03e4c44c. All four reported no findings.
