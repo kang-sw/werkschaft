@@ -316,14 +316,18 @@
     if (bundles.length) {
       const group = document.createElement("optgroup");
       group.label = tr("js.settings.tier_routing.group.bundles");
+      let offered = 0;
       bundles.forEach(function (b) {
         [M.bundleTarget(b)].concat(b.slots ? M.SIZES.map(function (s) { return b.name + ":" + s; }) : []).forEach(function (ptr) {
+          const sel = ptr === b.name ? "" : ptr.slice(b.name.length + 1);
+          if (M.bundleDisabledHarness && M.bundleDisabledHarness(view, b, sel, size)) return;
           const o = el("option", "", ptr);
           o.value = ptr;
           group.append(o);
+          offered++;
         });
       });
-      select.append(group);
+      if (offered) select.append(group);
     }
   }
   function bareCard(host) {
@@ -343,7 +347,9 @@
       select.setAttribute("aria-label", tr("js.settings.tier_routing.bare.target", b.size));
       bareOptions(host, select, b.size);
       const decoded = b.pointer ? M.decode(b.pointer, view) : null;
-      const pointerDisabled = decoded && decoded.kind === "harness" && M.harnessDisabled && M.harnessDisabled(view, decoded.name) ? decoded.name : "";
+      let pointerDisabled = "";
+      if (decoded && decoded.kind === "harness" && M.harnessDisabled && M.harnessDisabled(view, decoded.name)) pointerDisabled = decoded.name;
+      else if (decoded && decoded.kind === "bundle" && M.bundleDisabledHarness) pointerDisabled = M.bundleDisabledHarness(view, decoded.name, decoded.size, b.size);
       const routeDisabledHarness = b.route ? routeDisabled(view, b.route) : "";
       const disabled = pointerDisabled || routeDisabledHarness;
       if (b.pointer && !Array.from(select.options).some(function (o) { return o.value === b.pointer; })) {

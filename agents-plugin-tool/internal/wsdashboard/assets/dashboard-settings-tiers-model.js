@@ -36,6 +36,29 @@
     if (!target) return false;
     return list.some(function (item) { return harnessTarget(item) === target; });
   }
+  // bundleDisabledHarness returns the disabled harness a concrete bundle
+  // selector resolves to, or "". Mirrors TierBundle.slot: a multi-slot bundle
+  // looks up the requested size, and :* takes the source size when it is
+  // known. A missing slot stays dynamic (caller sink), not disabled. Without
+  // a concrete size a multi-slot bundle is disabled only when all its stored
+  // slots are disabled.
+  function bundleDisabledHarness(view, bundle, size, sourceSize) {
+    if (typeof bundle === "string") bundle = findBundle(view, bundle);
+    if (!bundle) return "";
+    const disabled = function (h) { return h && harnessDisabled(view, h) ? h : ""; };
+    if (bundle.slots && typeof bundle.slots === "object") {
+      const key = size && size !== "*" ? size : (sourceSize && sourceSize !== "*" ? sourceSize : "");
+      if (key) {
+        const slot = bundle.slots[key];
+        return slot ? disabled(slot.harness) : "";
+      }
+      const names = Object.keys(bundle.slots).map(function (k) { return bundle.slots[k] && bundle.slots[k].harness; }).filter(Boolean);
+      if (!names.length) return "";
+      const off = names.filter(function (h) { return harnessDisabled(view, h); });
+      return off.length === names.length ? off[0] : "";
+    }
+    return disabled(bundle.harness);
+  }
   function routeDisabledHarness(view, route) {
     if (!route) return "";
     const text = String(route.binding_error || "") + " " + String(route.unavailable || "");
@@ -348,6 +371,15 @@
       const target = harnessTarget(p[1]) || p[1];
       return { ok: false, reason: tr("js.settings.tier_routing.drop.disabled", target), ptr: pointer, text: text };
     }
+    if (kind === "bundle") {
+      const sourceSize = src.type === "bare" ? src.size : (src.selector && src.selector !== "*" ? src.selector : "");
+      const size = p[2] || "";
+      const disabledHarness = bundleDisabledHarness(view, p[1], size, sourceSize);
+      if (disabledHarness) {
+        const target = harnessTarget(disabledHarness) || disabledHarness;
+        return { ok: false, reason: tr("js.settings.tier_routing.drop.disabled", target), ptr: pointer, text: text };
+      }
+    }
     if (src.type === "bare") {
       if (kind === "node") return { ok: false, reason: tr("js.settings.tier_routing.drop.bare_node"), ptr: pointer, text: text };
       return { ok: true, ptr: pointer, text: text };
@@ -627,7 +659,7 @@
     destOfTerminal: destOfTerminal, primaryRoute: primaryRoute, destOfNode: destOfNode, destOfEdge: destOfEdge, isDynamicEdge: isDynamicEdge,
     destFamilies: destFamilies,
     nodeTargetCheck: nodeTargetCheck, evalDrop: evalDrop, layout: layout,
-    harnessTarget: harnessTarget, harnessDisabled: harnessDisabled, routeDisabledHarness: routeDisabledHarness,
+    harnessTarget: harnessTarget, harnessDisabled: harnessDisabled, bundleDisabledHarness: bundleDisabledHarness, routeDisabledHarness: routeDisabledHarness,
     routesFor: routesFor, litFor: litFor, usage: usage, termId: termId, bindText: bindText
   };
 })();

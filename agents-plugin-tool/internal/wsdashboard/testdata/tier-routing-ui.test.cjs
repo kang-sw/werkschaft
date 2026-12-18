@@ -3115,3 +3115,169 @@ test('stale combobox choices responses are rejected across policy generations an
   assert.equal(cb.backendOptions('codex').find(o => o.id === 'codex').disabled, undefined);
   assert.equal(pending.length, 0);
 });
+
+test('bare options filter disabled bundle selectors while preserving stored references read-only and restoring on re-enable', async () => {
+  const f = await mountEditor({
+    scope: 'project',
+    storedGlobal: { bundles: {
+      'single-off': { harness: 'codex', model: 'm' },
+      'single-on': { harness: 'claude', model: 'c' },
+      retired: { harness: 'pi', model: 'old' },
+      direct: { harness: 'pi-rpc', model: 'p' },
+      mixed: { slots: { small: { harness: 'codex', model: 'ms' }, large: { harness: 'claude', model: 'ml' } } }
+    } },
+    storedProject: { bare: { small: 'single-off', medium: 'mixed:small', large: 'mixed:large', xlarge: 'mixed:medium' } }
+  });
+  const before = plain(f.state.scopes.project.cur);
+  dispatchPolicy(f, ['codex', 'werk']);
+  assert.deepEqual(plain(f.state.scopes.project.cur), before, 'stored bare draft preserved');
+  const selectOf = size => f.card.querySelector('[data-bare="' + size + '"] .bsel');
+  for (const row of f.card.querySelectorAll('[data-bare]')) {
+    const opts = row.querySelector('.bsel').options;
+    const vals = opts.map(o => o.value);
+    for (const gone of ['single-off', 'retired', 'mixed:small']) {
+      assert.ok(!opts.some(o => o.value === gone && !o.disabled), row.dataset.bare + ': disabled selector ' + gone + ' is not pickable');
+    }
+    assert.ok(vals.includes('single-on') && vals.includes('direct'), 'enabled bundles stay offered');
+    assert.ok(vals.includes('mixed:large') && vals.includes('mixed:medium'), 'enabled and missing mixed slots stay offered');
+  }
+  for (const size of ['large', 'xlarge']) {
+    const vals = selectOf(size).options.map(o => o.value);
+    assert.ok(!vals.includes('single-off') && !vals.includes('retired') && !vals.includes('mixed:small'), size + ': unused disabled bundle selectors filtered');
+  }
+  assert.ok(!selectOf('small').options.some(o => o.value === 'mixed:*'), 'mixed :* filters a disabled source-size slot');
+  for (const size of ['medium', 'large', 'xlarge']) assert.ok(selectOf(size).options.some(o => o.value === 'mixed:*'), size + ': mixed :* stays when source size is enabled or missing');
+  for (const [size, ptr, harness] of [['small', 'single-off', 'codex'], ['medium', 'mixed:small', 'codex']]) {
+    const sel = selectOf(size), opt = sel.options.find(o => o.value === ptr), row = f.card.querySelector('[data-bare="' + size + '"]');
+    assert.equal(sel.value, ptr, size + ': stored value kept');
+    assert.equal(opt.disabled, true, size + ': stored disabled option is read-only');
+    assert.equal(opt.dataset.tierDisabled, harness);
+    assert.equal(opt.textContent, disabledOpt(enTable, ptr));
+    assert.ok(row.classList.contains('tr-disabled'));
+    assert.equal(row.dataset.tierDisabled, harness);
+    assert.equal(row.querySelector('.tr-disabled-ref').textContent, disabledRef(enTable, harness));
+  }
+  assert.equal(selectOf('large').value, 'mixed:large');
+  assert.equal(selectOf('large').options.find(o => o.value === 'mixed:large').disabled, false);
+  assert.equal(f.card.querySelector('[data-bare="large"]').classList.contains('tr-disabled'), false);
+  assert.equal(selectOf('xlarge').value, 'mixed:medium');
+  assert.equal(selectOf('xlarge').options.find(o => o.value === 'mixed:medium').disabled, false, 'missing slot stays selectable');
+  assert.equal(f.card.querySelector('[data-bare="xlarge"]').classList.contains('tr-disabled'), false);
+  dispatchPolicy(f, []);
+  const small2 = selectOf('small'), medium2 = selectOf('medium');
+  assert.equal(small2.options.find(o => o.value === 'single-off').disabled, false);
+  assert.equal(f.card.querySelector('[data-bare="small"]').classList.contains('tr-disabled'), false);
+  assert.equal(medium2.options.find(o => o.value === 'mixed:small').disabled, false);
+  assert.equal(f.card.querySelector('[data-bare="medium"]').classList.contains('tr-disabled'), false);
+  assert.ok(selectOf('small').options.some(o => o.value === 'mixed:*'));
+
+  const r = await mountEditor({
+    scope: 'project',
+    storedGlobal: { bundles: { retired: { harness: 'pi', model: 'old' }, direct: { harness: 'pi-rpc', model: 'p' } } },
+    storedProject: { bare: { small: 'retired', medium: 'direct' } }
+  });
+  dispatchPolicy(r, ['werk']);
+  let retiredSel = r.card.querySelector('[data-bare="small"] .bsel'), directSel = r.card.querySelector('[data-bare="medium"] .bsel');
+  assert.ok(!retiredSel.options.some(o => o.value === 'retired' && !o.disabled), 'disabled stored reference is not pickable');
+  assert.equal(retiredSel.value, 'retired');
+  assert.equal(retiredSel.options.find(o => o.value === 'retired').disabled, true);
+  assert.equal(retiredSel.options.find(o => o.value === 'retired').dataset.tierDisabled, 'werk');
+  assert.equal(r.card.querySelector('[data-bare="small"]').querySelector('.tr-disabled-ref').textContent, disabledRef(enTable, 'werk'));
+  assert.equal(directSel.options.find(o => o.value === 'direct').disabled, false);
+  dispatchPolicy(r, ['pi-rpc']);
+  retiredSel = r.card.querySelector('[data-bare="small"] .bsel');
+  directSel = r.card.querySelector('[data-bare="medium"] .bsel');
+  assert.equal(retiredSel.options.find(o => o.value === 'retired').disabled, false);
+  assert.equal(directSel.options.find(o => o.value === 'direct').disabled, true);
+  assert.equal(directSel.options.find(o => o.value === 'direct').dataset.tierDisabled, 'pi-rpc');
+  assert.equal(r.card.querySelector('[data-bare="medium"]').querySelector('.tr-disabled-ref').textContent, disabledRef(enTable, 'Pi'));
+});
+
+test('inspector and group filter disabled bundle selectors, preserve stored bundle warnings read-only, and keep bundle editing reachable', async () => {
+  const stored = {
+    bundles: {
+      'single-off': { harness: 'codex', model: 'm' },
+      'single-on': { harness: 'claude', model: 'c' },
+      mixed: { slots: { small: { harness: 'codex', model: 'ms' }, large: { harness: 'claude', model: 'ml' } } },
+      'mixed-off': { slots: {
+        small: { harness: 'codex', model: 's' }, medium: { harness: 'codex', model: 'm' },
+        large: { harness: 'codex', model: 'l' }, xlarge: { harness: 'codex', model: 'xl' }
+      } }
+    },
+    nodes: { review: { '*': 'single-off' }, explore: { '*': 'mixed:small' }, implement: { small: 'mixed:*' } }
+  };
+  const f = await mountEditor({ storedGlobal: plain(stored) });
+  dispatchPolicy(f, ['codex']);
+  assert.deepEqual(plain(f.state.scopes.global.cur), stored, 'stored graph preserved');
+  selectNode(f.card, 'review');
+  let target = control(f.card, '*:target');
+  assert.equal(target.value, 'bundle:single-off');
+  let opt = target.options.find(o => o.value === 'bundle:single-off');
+  assert.equal(opt.disabled, true);
+  assert.equal(opt.dataset.tierDisabled, 'codex');
+  assert.equal(opt.textContent, disabledOpt(enTable, 'single-off'));
+  assert.ok(!target.options.some(o => o.value === 'bundle:mixed-off'), 'all-disabled mixed bundle filtered');
+  assert.ok(target.options.some(o => o.value === 'bundle:mixed'), 'mixed bundle with an enabled slot stays offered');
+  assert.ok(target.options.some(o => o.value === 'bundle:single-on'));
+  assert.equal(control(f.card, '*:size').disabled, true);
+  assert.equal(f.card.querySelector('[data-tier-inspector] .tr-disabled-ref').textContent, disabledRef(enTable, 'codex'));
+
+  selectNode(f.card, 'explore');
+  target = control(f.card, '*:target');
+  assert.equal(target.value, 'bundle:mixed');
+  assert.equal(target.options.find(o => o.value === 'bundle:mixed').disabled, true, 'stored disabled bundle target option is read-only');
+  let size = control(f.card, '*:size');
+  assert.equal(size.value, 'small');
+  opt = size.options.find(o => o.value === 'small');
+  assert.equal(opt.disabled, true);
+  assert.equal(opt.dataset.tierDisabled, 'codex');
+  assert.equal(opt.textContent, disabledOpt(enTable, 'small'));
+  assert.ok(size.options.some(o => o.value === 'large' && !o.disabled), 'enabled mixed slot stays selectable');
+  assert.ok(size.options.some(o => o.value === 'medium' && !o.disabled), 'missing mixed slot unchanged');
+  assert.equal(f.card.querySelector('[data-tier-inspector] .tr-disabled-ref').textContent, disabledRef(enTable, 'codex'));
+  change(size, 'large');
+  await tick();
+  assert.equal(plain(f.state.scopes.global.cur).nodes.explore['*'], 'mixed:large', 'stored disabled pointer can be repaired to an enabled slot');
+
+  selectNode(f.card, 'implement');
+  target = control(f.card, '*:target');
+  assert.ok(!target.options.some(o => o.value === 'bundle:single-off'));
+  assert.ok(!target.options.some(o => o.value === 'bundle:mixed-off'));
+  assert.ok(target.options.some(o => o.value === 'bundle:mixed'));
+  change(target, 'bundle:mixed');
+  await tick();
+  size = control(f.card, '*:size');
+  assert.ok(!size.options.some(o => o.value === 'small'), 'new mixed bundle choice filters disabled slot');
+  assert.ok(size.options.some(o => o.value === 'large' && !o.disabled));
+  change(size, 'large');
+  await tick();
+  assert.equal(plain(f.state.scopes.global.cur).nodes.implement['*'], 'mixed:large');
+  openExceptions(f.card);
+  const excTarget = control(f.card, 'small:target'), excSize = control(f.card, 'small:size');
+  assert.equal(excTarget.value, 'bundle:mixed');
+  assert.equal(excTarget.options.find(o => o.value === 'bundle:mixed').disabled, true, 'stored :* with known disabled source size is read-only');
+  assert.equal(excSize.value, '*');
+  assert.equal(excSize.options.find(o => o.value === '*').disabled, true);
+  assert.ok(!excSize.options.some(o => o.value === 'small'), 'source-size slot filtered for exception');
+  assert.equal(f.card.querySelector('[data-exception="small"] .tr-disabled-ref').textContent, disabledRef(enTable, 'codex'));
+
+  f.card.querySelector('.tr-add-group').click();
+  const grp = f.card.querySelector('.grp-target');
+  assert.ok(!grp.options.some(o => o.value === 'single-off' || o.value === 'mixed-off'));
+  assert.ok(grp.options.some(o => o.value === 'mixed:*'));
+  assert.ok(grp.options.some(o => o.value === 'single-on'));
+  grp.value = 'mixed:*';
+  f.card.querySelector('.grp-form input').value = 'new-group';
+  f.card.querySelector('.grp-form').dispatchEvent({ type: 'submit', bubbles: true });
+  await tick();
+  assert.equal(plain(f.state.scopes.global.cur).nodes['new-group']['*'], 'mixed:*');
+
+  openBundle(f, 'single-off');
+  assert.equal(modal(f).querySelector('.tr-bundle-harness').value, 'codex', 'disabled bundle definition stays editable');
+  modal(f).querySelector('.bm-cancel-btn').click();
+  dispatchPolicy(f, []);
+  selectNode(f.card, 'review');
+  target = control(f.card, '*:target');
+  assert.equal(target.options.find(o => o.value === 'bundle:single-off').disabled, false);
+  assert.equal(f.card.querySelector('[data-tier-inspector] .tr-disabled-ref'), null);
+});

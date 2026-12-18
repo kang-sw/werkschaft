@@ -498,3 +498,68 @@ test('layout hides disabled harness terminals unless a stored route still refere
   assert.ok(storedTerms.includes('h:codex'), 'stored reference keeps a warning terminal');
   assert.ok(!storedTerms.includes('h:agy'), 'unused disabled harness stays hidden');
 });
+
+test('bundleDisabledHarness mirrors TierBundle.slot and retired Pi policy', () => {
+  const bundles = [
+    { name: 'single-codex', harness: 'codex', model: 'm' },
+    { name: 'single-pi', harness: 'pi', model: 'old' },
+    { name: 'single-direct', harness: 'pi-rpc', model: 'p' },
+    { name: 'mixed', slots: { small: { harness: 'codex', model: 'm' }, large: { harness: 'claude', model: 'c' } } },
+    { name: 'all-off', slots: { small: { harness: 'codex' }, medium: { harness: 'werk' } } }
+  ];
+  const view = { disabled_harnesses: ['codex', 'werk'], bundles };
+  assert.equal(M.bundleDisabledHarness(view, 'single-codex'), 'codex');
+  assert.equal(M.bundleDisabledHarness(view, 'single-pi'), 'pi');
+  assert.equal(M.bundleDisabledHarness(view, 'single-direct'), '');
+  assert.equal(M.bundleDisabledHarness(view, 'missing'), '');
+  assert.equal(M.bundleDisabledHarness(view, 'mixed', 'small'), 'codex');
+  assert.equal(M.bundleDisabledHarness(view, 'mixed', 'large'), '');
+  assert.equal(M.bundleDisabledHarness(view, 'mixed', 'medium'), '', 'missing slot stays dynamic');
+  assert.equal(M.bundleDisabledHarness(view, 'mixed', '*', 'small'), 'codex', ': * takes known source size');
+  assert.equal(M.bundleDisabledHarness(view, 'mixed', '*', 'large'), '');
+  assert.equal(M.bundleDisabledHarness(view, 'mixed', '', ''), '', 'unknown size on a mixed bundle with an enabled slot');
+  assert.equal(M.bundleDisabledHarness(view, 'mixed', 'small', 'large'), 'codex', 'concrete selector size wins over source size');
+  assert.equal(M.bundleDisabledHarness(view, 'all-off', '', ''), 'codex', 'unknown size disabled only when every stored slot is');
+  const directOff = Object.assign({}, view, { disabled_harnesses: ['pi-rpc'] });
+  assert.equal(M.bundleDisabledHarness(directOff, 'single-direct'), 'pi-rpc');
+  assert.equal(M.bundleDisabledHarness(directOff, 'single-pi'), '');
+  const enabled = { disabled_harnesses: [], bundles };
+  assert.equal(M.bundleDisabledHarness(enabled, 'single-codex'), '');
+  assert.equal(M.bundleDisabledHarness(enabled, 'mixed', 'small'), '');
+});
+
+test('evalDrop rejects disabled concrete bundle selectors while preserving mixed enabled and missing slots', () => {
+  const view = {
+    max_hops: 8, nodes: [], harnesses: ['claude', 'codex', 'agy', 'werk', 'pi-rpc'],
+    disabled_harnesses: ['codex', 'werk'],
+    bundles: [
+      { name: 'single-off', harness: 'codex', model: 'm' },
+      { name: 'single-pi', harness: 'pi', model: 'old' },
+      { name: 'single-direct', harness: 'pi-rpc', model: 'p' },
+      { name: 'mixed', slots: { small: { harness: 'codex', model: 'm' }, large: { harness: 'claude', model: 'c' } } }
+    ]
+  };
+  const nodeSrc = { type: 'node', name: 'a' };
+  for (const zone of ['bundle:single-off', 'bundle:single-pi']) {
+    const drop = M.evalDrop(view, nodeSrc, zone);
+    assert.equal(drop.ok, false, zone);
+    assert.match(drop.reason, /js\.settings\.tier_routing\.drop\.disabled:/);
+  }
+  assert.match(M.evalDrop(view, nodeSrc, 'bundle:single-off').reason, /:codex$/);
+  assert.match(M.evalDrop(view, nodeSrc, 'bundle:single-pi').reason, /:werk$/);
+  assert.equal(M.evalDrop(view, nodeSrc, 'bundle:single-direct').ok, true);
+  const smallSlot = M.evalDrop(view, nodeSrc, 'bundle:mixed:small');
+  assert.equal(smallSlot.ok, false);
+  assert.match(smallSlot.reason, /:codex$/);
+  assert.equal(M.evalDrop(view, nodeSrc, 'bundle:mixed:large').ok, true);
+  assert.equal(M.evalDrop(view, nodeSrc, 'bundle:mixed:medium').ok, true, 'missing slot unchanged');
+  assert.equal(M.evalDrop(view, { type: 'bare', size: 'small' }, 'bundle:mixed').ok, false, ': * takes known bare source size');
+  assert.equal(M.evalDrop(view, { type: 'bare', size: 'large' }, 'bundle:mixed').ok, true);
+  assert.equal(M.evalDrop(view, { type: 'node', name: 'a', selector: 'small' }, 'bundle:mixed').ok, false, ': * takes known selector size');
+  assert.equal(M.evalDrop(view, { type: 'node', name: 'a', selector: '*' }, 'bundle:mixed').ok, true, 'mixed bundle keeps enabled slots');
+  const directOff = Object.assign({}, view, { disabled_harnesses: ['pi-rpc'] });
+  assert.equal(M.evalDrop(directOff, nodeSrc, 'bundle:single-direct').ok, false);
+  assert.equal(M.evalDrop(directOff, nodeSrc, 'bundle:single-pi').ok, true);
+  const allOff = { max_hops: 8, nodes: [], disabled_harnesses: ['codex'], bundles: [{ name: 'all-off', slots: { small: { harness: 'codex' }, medium: { harness: 'codex' } } }] };
+  assert.equal(M.evalDrop(allOff, { type: 'node', name: 'a', selector: '*' }, 'bundle:all-off').ok, false);
+});

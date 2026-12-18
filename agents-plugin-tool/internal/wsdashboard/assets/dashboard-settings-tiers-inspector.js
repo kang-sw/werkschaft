@@ -201,19 +201,47 @@
     if (!primary) harnesses.append(option("caller:@caller", tr("js.settings.tier_routing.dynamic.caller")));
     harnesses.append(option("lead:@lead", tr("js.settings.tier_routing.dynamic.lead")));
     target.append(harnesses);
+    const sourceSize = selector !== "*" ? selector : "";
+    const storedBundle = d.kind === "bundle" ? d.name : "";
+    const storedSize = d.size || "*";
+    const storedBundleDisabled = storedBundle && M.bundleDisabledHarness ? M.bundleDisabledHarness(view, storedBundle, d.size, sourceSize) : "";
+    function bundleOfferedDisabled(b) {
+      if (!M.bundleDisabledHarness) return "";
+      if (!b.slots) return M.bundleDisabledHarness(view, b, "", sourceSize);
+      if (M.SIZES.some(function (s) { return !M.bundleDisabledHarness(view, b, s, sourceSize); })) return "";
+      for (const s of M.SIZES) {
+        const off = M.bundleDisabledHarness(view, b, s, sourceSize);
+        if (off) return off;
+      }
+      return M.bundleDisabledHarness(view, b, "*", sourceSize);
+    }
     const offered = M.visibleBundles(view.bundles);
     if (offered.length) {
       const bundles = document.createElement("optgroup");
       bundles.label = tr("js.settings.tier_routing.group.bundles");
-      offered.forEach(function (b) { bundles.append(option("bundle:" + b.name, b.name)); });
-      target.append(bundles);
+      offered.forEach(function (b) {
+        const isStored = storedBundle === b.name;
+        const off = isStored && storedBundleDisabled ? storedBundleDisabled : bundleOfferedDisabled(b);
+        if (off && !isStored) return;
+        const o = option("bundle:" + b.name, off ? tr("js.settings.tier_routing.disabled.option", b.name) : b.name);
+        if (off) { o.disabled = true; o.dataset.tierDisabled = disabledTarget(off) || off; o.title = disabledText(off); }
+        bundles.append(o);
+      });
+      if (bundles.children.length) target.append(bundles);
     }
     const size = ctl(el("select", "sel mono sizesel"), selector + ":size");
     size.setAttribute("aria-label", tr("js.settings.tier_routing.insp.size_mode"));
-    size.append(option("*", tr("js.settings.tier_routing.size.pass")));
-    M.SIZES.forEach(function (s) { size.append(option(s, s)); });
     const want = primary && (d.kind === "none" || d.kind === "caller") ? "caller:" : st.pointer ? d.kind + ":" + d.name : "";
-    if (!Array.from(target.options).some(function (o) { return o.value === want; })) target.append(option(want, st.pointer));
+    if (!Array.from(target.options).some(function (o) { return o.value === want; })) {
+      const fallback = option(want, st.pointer);
+      if (d.kind === "bundle" && storedBundleDisabled) {
+        fallback.textContent = tr("js.settings.tier_routing.disabled.option", st.pointer);
+        fallback.disabled = true;
+        fallback.dataset.tierDisabled = disabledTarget(storedBundleDisabled) || storedBundleDisabled;
+        fallback.title = disabledText(storedBundleDisabled);
+      }
+      target.append(fallback);
+    }
     target.value = want;
     size.value = d.size ? d.size : "*";
     // A native <option> cannot hold a span: the selected bundle's badge sits beside.
@@ -221,9 +249,26 @@
     function sync() {
       const [kind, name] = target.value.split(":");
       const bundle = kind === "bundle" && M.findBundle(view, name);
+      const isStoredBundle = Boolean(bundle && storedBundle === name);
+      const prev = size.value || storedSize;
+      const choices = [["*", tr("js.settings.tier_routing.size.pass")]].concat(M.SIZES.map(function (s) { return [s, s]; }));
+      const opts = [];
+      choices.forEach(function (pair) {
+        const val = pair[0], base = pair[1];
+        const off = bundle && bundle.slots && M.bundleDisabledHarness ? M.bundleDisabledHarness(view, bundle, val, sourceSize) : "";
+        if (off && !(isStoredBundle && val === storedSize)) return;
+        const o = option(val, off ? tr("js.settings.tier_routing.disabled.option", base) : base);
+        if (off) { o.disabled = true; o.dataset.tierDisabled = disabledTarget(off) || off; o.title = disabledText(off); }
+        opts.push(o);
+      });
+      size.replaceChildren(...opts);
+      const keep = opts.find(function (o) { return o.value === prev; });
+      const chosen = keep || opts.find(function (o) { return o.value === "*" && !o.disabled; }) || opts.find(function (o) { return !o.disabled; }) || opts[0];
+      size.value = chosen ? chosen.value : "";
       size.disabled = !target.value || (kind === "caller" && name === "" && d.kind !== "caller") || (kind === "bundle" && !bundle?.slots);
+      if (size.disabled) size.value = "*";
       const pinned = !size.disabled && size.value !== "*" ? size.value : "";
-      const effectiveSize = bundle && bundle.slots ? (pinned || (selector && selector !== "*" ? selector : "")) : "";
+      const effectiveSize = bundle && bundle.slots ? (pinned || sourceSize) : "";
       if (badge) TB.syncRef(badge, host.S, kind === "bundle" ? name : "", effectiveSize, bundle || null);
     }
     sync();
@@ -244,7 +289,7 @@
         host.inspectorState.pending.delete(st.key);
       });
     }
-    target.addEventListener("change", function () { if (size.disabled) size.value = "*"; commit(); });
+    target.addEventListener("change", function () { commit(); });
     size.addEventListener("change", function () { commit(true); });
     row.append(target);
     if (badge) row.append(badge);
@@ -260,7 +305,8 @@
       out.push(el("p", "tr-row-msg bad", missing));
     }
     const route = currentRoute;
-    const disabledHarness = d.kind === "harness" && harnessDisabled(d.name) ? d.name : M.routeDisabledHarness(view, route);
+    const bundleDisabled = d.kind === "bundle" && M.bundleDisabledHarness ? M.bundleDisabledHarness(view, d.name, d.size, sourceSize) : "";
+    const disabledHarness = d.kind === "harness" && harnessDisabled(d.name) ? d.name : bundleDisabled || M.routeDisabledHarness(view, route);
     if (disabledHarness) {
       const msg = disabledText(disabledHarness);
       row.classList.add("tr-disabled");
@@ -521,16 +567,23 @@
       hGroup.append(o);
     });
     targetSel.append(hGroup);
-    const offered = M.visibleBundles(host.S.view && host.S.view.bundles);
+    const groupView = host.S.view;
+    const offered = M.visibleBundles(groupView && groupView.bundles);
     if (offered.length) {
       const bGroup = document.createElement("optgroup");
       bGroup.label = tr("js.settings.tier_routing.group.bundles");
       offered.forEach(function (b) {
+        if (M.bundleDisabledHarness) {
+          if (!b.slots && M.bundleDisabledHarness(groupView, b, "", "")) return;
+          if (b.slots && !M.SIZES.some(function (s) { return !M.bundleDisabledHarness(groupView, b, s, ""); })) {
+            if (M.SIZES.some(function (s) { return Boolean(M.bundleDisabledHarness(groupView, b, s, "")); })) return;
+          }
+        }
         const o = el("option", "", b.name);
         o.value = M.bundleTarget(b);
         bGroup.append(o);
       });
-      targetSel.append(bGroup);
+      if (bGroup.children.length) targetSel.append(bGroup);
     }
     const hint = el("p", "grp-hint");
     const badge = TB ? TB.refCarrier() : null;
