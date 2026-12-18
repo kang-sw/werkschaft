@@ -293,7 +293,7 @@ func (s *Service) touchTenantEntryLocked(e *tenantEntry) {
 	s.touchTenantBucketLocked(b)
 }
 
-func reserveTenantChildLocked(t *Service, session json.RawMessage, ring int, pulse string) (string, error) {
+func reserveTenantChildLocked(t *Service, o ShardLaunchOptions) (string, error) {
 	id, err := t.reserveLocked()
 	if err != nil {
 		return "", err
@@ -302,13 +302,11 @@ func reserveTenantChildLocked(t *Service, session json.RawMessage, ring int, pul
 	if c == nil {
 		return "", refusal("draining", "reserved child is unavailable")
 	}
-	c.session = append(json.RawMessage(nil), session...)
-	if ring > 0 {
-		c.ring.limit = int64(ring)
-	}
-	if pulse != "" {
-		c.pulse = pulse
-	}
+	o.Session = append(json.RawMessage(nil), o.Session...)
+	c.shardLaunch = &o
+	c.session = o.Session
+	c.ring.limit = int64(o.RingBytes)
+	c.pulse = o.RingPulse
 	return id, nil
 }
 
@@ -325,7 +323,7 @@ func isTenantDrainingError(err error) bool {
 	return errors.As(err, &e) && e.Code == "draining"
 }
 
-func (s *Service) tryReserveFromBucketLocked(boot string, key ShardKey, session json.RawMessage, ring int, pulse string) (string, *tenantEntry, bool, error) {
+func (s *Service) tryReserveFromBucketLocked(boot string, key ShardKey, o ShardLaunchOptions) (string, *tenantEntry, bool, error) {
 	bk := tenantBucketKey{boot: boot, key: key}
 	b := s.tenantBuckets[bk]
 	if b == nil {
@@ -340,7 +338,7 @@ func (s *Service) tryReserveFromBucketLocked(boot string, key ShardKey, session 
 			continue
 		}
 		e := b.entries[i]
-		id, err := reserveTenantChildLocked(e.service, session, ring, pulse)
+		id, err := reserveTenantChildLocked(e.service, o)
 		if err == nil {
 			s.touchTenantEntryLocked(e)
 			return id, e, true, nil
@@ -408,6 +406,8 @@ func (s *Service) shardLaunch(o ShardLaunchOptions) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	o.Session = session
+	o.RingBytes = ring
 
 	s.mu.Lock()
 	if holderKind(s.endpoint.Kind) != holderCore {
@@ -435,7 +435,7 @@ func (s *Service) shardLaunch(o ShardLaunchOptions) (string, error) {
 			s.mu.Unlock()
 			return "", refusal("draining", "holder is draining")
 		}
-		id, err := reserveTenantChildLocked(existing.service, session, ring, o.RingPulse)
+		id, err := reserveTenantChildLocked(existing.service, o)
 		if err == nil {
 			s.touchTenantEntryLocked(existing)
 		}
@@ -446,7 +446,7 @@ func (s *Service) shardLaunch(o ShardLaunchOptions) (string, error) {
 		s.mu.Unlock()
 		return "", refusal("id_conflict", "candidate instance id was already allocated")
 	}
-	if id, _, found, err := s.tryReserveFromBucketLocked(boot, key, session, ring, o.RingPulse); found {
+	if id, _, found, err := s.tryReserveFromBucketLocked(boot, key, o); found {
 		s.mu.Unlock()
 		return id, err
 	}
@@ -475,7 +475,7 @@ func (s *Service) shardLaunch(o ShardLaunchOptions) (string, error) {
 		return "", refusal("draining", "holder is draining")
 	}
 	key = s.liftTenantKeyLocked(boot, key)
-	if id, _, found, err := s.tryReserveFromBucketLocked(boot, key, session, ring, o.RingPulse); found {
+	if id, _, found, err := s.tryReserveFromBucketLocked(boot, key, o); found {
 		s.releaseTenantPinLocked()
 		s.mu.Unlock()
 		discardTenantCandidate(t, starter)
@@ -485,7 +485,7 @@ func (s *Service) shardLaunch(o ShardLaunchOptions) (string, error) {
 	s.ensureTenantMapsLocked()
 	s.tenants[entry.id] = entry
 	s.addTenantToBucketLocked(entry)
-	id, err := reserveTenantChildLocked(t, session, ring, o.RingPulse)
+	id, err := reserveTenantChildLocked(t, o)
 	if err != nil {
 		delete(s.tenants, entry.id)
 		s.removeTenantFromBucketLocked(entry)

@@ -32,6 +32,7 @@ type child struct {
 	anchor, index, sent, dropped, carry, runFirst uint64
 	id, kind, state                               string
 	session                                       json.RawMessage
+	shardLaunch                                   *ShardLaunchOptions // immutable reservation settings, retained for Spawn retries
 	digest                                        [32]byte
 	metadata, launchBytes                         int
 	expires                                       time.Time
@@ -200,6 +201,17 @@ func normalizeSpecForKind(spec SpawnSpec, kind holderType) (SpawnSpec, [32]byte,
 // compare a normalized digest and join the same launch; they never take over an
 // existing attachment or retain another copy of its environment.
 func (s *Service) spawn(ctx context.Context, conn *serverConn, raw SpawnSpec) (Status, error) {
+	s.mu.Lock()
+	if c := s.children[raw.ChildID]; c != nil && c.shardLaunch != nil {
+		// Launch owns these settings for the reservation and every retry. The Go
+		// path does not use ring_ceiling_bytes or exit_copy to write sidecars.
+		o := c.shardLaunch
+		raw.Session = o.Session
+		raw.RingBytes = int64(o.RingBytes)
+		raw.RingSkip = o.RingSkip
+		raw.RingPulse = o.RingPulse
+	}
+	s.mu.Unlock()
 	spec, digest, launchBytes, err := normalizeSpecForKind(raw, holderKind(s.endpoint.Kind))
 	if err != nil {
 		return Status{}, err

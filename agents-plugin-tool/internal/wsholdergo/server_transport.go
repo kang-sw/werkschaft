@@ -236,6 +236,7 @@ func (c *serverConn) attach(id uint64, req request, replay bool) {
 	s := c.s
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s = s.childServiceLocked(req.ChildID)
 	if c.closed {
 		c.enqueueReplyLocked(id, nil, uncertain("disconnected", "connection closed", req.ChildID), nil)
 		return
@@ -420,6 +421,8 @@ func (c *serverConn) run() {
 		features = []string{"pty_spawn", "resize", "request_stop", "started_at", "stopped_at", FeatureAttachOrphanOnly}
 	} else if holderKind(e.Kind).isShard() {
 		features = append(features, "drain")
+	} else if holderKind(e.Kind) == holderCore && c.s.opts.ShardAdapters != nil {
+		features = append(features, FeatureMultiTenantShards)
 	}
 	b, _ := encodeFrame(hello{Features: features, Hello: "ws-holder-go", ProtocolVersion: ProtocolVersion, Kind: e.Kind, ID: e.ID, BinaryHash: e.BinaryHash})
 	if writeFull(c.conn, b) != nil {
@@ -472,7 +475,7 @@ func (c *serverConn) run() {
 			continue
 		}
 		switch req.Op {
-		case "spawn", "stop", "shutdown", "capture_note", "resize", "stdin", "signal":
+		case "spawn", "stop", "shutdown", "capture_note", "resize", "stdin", "signal", "shard_launch":
 			select {
 			case c.slots <- struct{}{}:
 			default:
@@ -574,7 +577,20 @@ func (c *serverConn) dispatch(r request) {
 	if c.beforeDispatch != nil {
 		c.beforeDispatch(r)
 	}
+	if c.dispatchShard(r) {
+		return
+	}
 	s := c.s
+	switch r.Op {
+	case "spawn", "stdin", "resize", "signal", "stop", "capture_note", "status", "ack":
+		id := r.ChildID
+		if r.Op == "spawn" && r.Spec != nil {
+			id = r.Spec.ChildID
+		}
+		s.mu.Lock()
+		s = s.childServiceLocked(id)
+		s.mu.Unlock()
+	}
 	switch r.Op {
 	case "reserve":
 		id, err := s.reserve()
@@ -587,7 +603,8 @@ func (c *serverConn) dispatch(r request) {
 		v, err := s.spawn(context.Background(), c, *r.Spec)
 		s.mu.Lock()
 		var after func()
-		if ch := s.children[r.ChildID]; ch != nil && ch.attachment != nil && ch.attachment.conn == c {
+		owner := c.s.childServiceLocked(r.Spec.ChildID)
+		if ch := owner.children[r.Spec.ChildID]; ch != nil && ch.attachment != nil && ch.attachment.conn == c {
 			after = c.activate(ch.attachment)
 		}
 		c.enqueueReplyLocked(r.RequestID, v, err, after)
