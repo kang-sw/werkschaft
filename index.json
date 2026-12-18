@@ -508,7 +508,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-12-18T01:56:35Z"
+        "touched_at": "2026-12-18T01:57:12Z",
+        "impl": {
+          "branch": "impl/develop/tyke-tag-easel"
+        }
       }
     },
     "261218-feat-whiteboard-bottom-unread-pill-inline-merge": {
