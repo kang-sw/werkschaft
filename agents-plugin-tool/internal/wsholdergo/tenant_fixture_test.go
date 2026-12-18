@@ -83,35 +83,56 @@ func tenantTestCleanup(t *testing.T, s *Service) {
 	s.mu.Unlock()
 	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
-	zero := int64(0)
 	for _, tenant := range tenants {
-		if _, err := tenant.Shutdown(ctx, ShutdownOptions{GraceMS: &zero}); err != nil {
+		if _, err := tenantTestRelease(t, tenant, ctx); err != nil {
 			t.Error(err)
 		}
-		tenant.mu.Lock()
-		var unacked []string
-		reserved := tenant.hasReservedLocked()
-		for id, c := range tenant.children {
-			if c.state == "exited" && !c.acked {
-				unacked = append(unacked, id)
-			}
-		}
-		tenant.mu.Unlock()
-		for _, id := range unacked {
-			if err := tenant.ack(id); err != nil {
-				t.Error(err)
-			}
-		}
-		if reserved {
-			tenant.opts.Clock.(*fakeClock).Advance(20 * time.Second)
-		}
-		wstestutil.WaitSignal(t, "listenerless tenant teardown", tenant.Done())
 	}
 	wstestutil.Wait(t, "tenant watchers released Core pins", func() (bool, string) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		return s.tenantPins == 0, fmt.Sprintf("pins=%d", s.tenantPins)
 	})
+}
+
+// tenantTestRelease fences one tenant with zero grace and returns the shutdown
+// result and error after joining eventual child exit. A faulted shutdown can
+// return before an owned child finishes its asynchronous exit; waiting for
+// terminal state before Ack prevents an unacknowledged result from pinning
+// retention.
+func tenantTestRelease(t *testing.T, tenant *Service, ctx context.Context) (ShutdownResult, error) {
+	t.Helper()
+	zero := int64(0)
+	result, err := tenant.Shutdown(ctx, ShutdownOptions{GraceMS: &zero})
+	wstestutil.Wait(t, "tenant children reached terminal state", func() (bool, string) {
+		tenant.mu.Lock()
+		defer tenant.mu.Unlock()
+		for id, c := range tenant.children {
+			if c.state != "exited" && c.state != "reserved" {
+				return false, fmt.Sprintf("child=%s state=%s", id, c.state)
+			}
+		}
+		return true, ""
+	})
+	tenant.mu.Lock()
+	var unacked []string
+	reserved := tenant.hasReservedLocked()
+	for id, c := range tenant.children {
+		if c.state == "exited" && !c.acked {
+			unacked = append(unacked, id)
+		}
+	}
+	tenant.mu.Unlock()
+	for _, id := range unacked {
+		if err := tenant.ack(id); err != nil {
+			t.Error(err)
+		}
+	}
+	if reserved {
+		tenant.opts.Clock.(*fakeClock).Advance(20 * time.Second)
+	}
+	wstestutil.WaitSignal(t, "listenerless tenant teardown", tenant.Done())
+	return result, err
 }
 
 func (f *tenantTestFixture) launch(t *testing.T, n uint64, key ShardKey) string {
