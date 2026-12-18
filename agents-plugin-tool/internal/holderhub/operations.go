@@ -424,7 +424,7 @@ func (h *Hub) list(retryExits bool, shards *bool) wsholder.Listing {
 	}
 	if shards == nil || *shards {
 		result.Incomplete = result.Incomplete || h.shardScanning || h.shardIncomplete ||
-			(h.coreShards && (h.incomplete || !h.initialScanned))
+			(h.coreShards && h.coreInventoryIncompleteLocked())
 	}
 	var retry []*entry
 	for id, e := range h.entries {
@@ -646,7 +646,7 @@ func (h *Hub) forgetGenerationLocked(id string, g *generation) {
 	}
 	delete(h.generations, id)
 	delete(h.drainOnly, id)
-	h.clearCoreGenerationVerified(g)
+	h.clearCoreGenerationVerifiedLocked(g)
 	g.shard.cancelRetry()
 	g.wakeReclaimLocked()
 	for _, e := range h.entries {

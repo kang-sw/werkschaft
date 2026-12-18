@@ -68,14 +68,16 @@ type Hub struct {
 	incomplete bool
 	// coreUncertain marks Core inventory/authentication uncertainty separately
 	// from PTY so shard admission fails closed only on Core uncertainty.
-	coreUncertain    bool
-	stopping, closed bool
-	ctx              context.Context
-	cancel           context.CancelFunc
-	done             chan struct{}
-	wg               sync.WaitGroup
-	retireWake       chan struct{}
-	shardRetireWake  chan struct{}
+	coreUncertain         bool
+	coreUncertainFailure  uint64 // increments on every Core inventory failure
+	coreInventoryInFlight int    // active full Core discovery/census passes
+	stopping, closed      bool
+	ctx                   context.Context
+	cancel                context.CancelFunc
+	done                  chan struct{}
+	wg                    sync.WaitGroup
+	retireWake            chan struct{}
+	shardRetireWake       chan struct{}
 	// attachForResync is a test seam for failing resync attach without closing
 	// the shared client connection. Nil uses h.attach(..., true).
 	attachForResync func(context.Context, *entry, *core.Client, uint64) error
@@ -103,14 +105,16 @@ type Hub struct {
 	coreShardFloorVersion uint64
 }
 type generation struct {
-	coreShardCapable      bool       // authenticated Core hello; protected by Hub.mu
-	coreShardFloorVersion uint64     // last fully applied Hub floor snapshot; protected by Hub.mu
-	setupUsers            int        // pins map identity across setupMu waits; protected by Hub.mu
-	setupMu               sync.Mutex // serializes this generation's adopt/census
+	coreShardCapable      bool         // authenticated Core hello; protected by Hub.mu
+	coreShardFloorVersion uint64       // last fully applied Hub floor snapshot; protected by Hub.mu
+	coreShardVerified     *core.Client // current harness client verified by a complete census; protected by Hub.mu
+	setupUsers            int          // pins map identity across setupMu waits; protected by Hub.mu
+	setupMu               sync.Mutex   // serializes this generation's adopt/census
 	record                core.Record
 	clients               [roleCount]*core.Client
 	err                   error
-	inflight              int // protected by Hub.mu
+	errVersion            uint64 // increments on every err assignment; protected by Hub.mu
+	inflight              int    // protected by Hub.mu
 	retiring              bool
 	shard                 shardRetirement
 	// reclaiming marks a running orphan reclaim loop per role; reclaimWake
@@ -474,7 +478,8 @@ func (h *Hub) installRole(g *generation, c *core.Client, role connectionRole, re
 	h.coreShards = h.coreShards || g.coreShardCapable
 	h.dirtyShardLocked(g)
 	if role == harnessRole {
-		g.err = nil
+		h.clearCoreGenerationVerifiedLocked(g)
+		h.setGenerationErrorLocked(g, nil)
 	}
 	h.wg.Add(1)
 	h.mu.Unlock()

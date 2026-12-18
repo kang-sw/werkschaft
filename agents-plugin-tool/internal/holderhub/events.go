@@ -61,15 +61,18 @@ func (h *Hub) scanCoreWithBudget(budget time.Duration) {
 	// Keep Core selection closed while discovery and censuses are incomplete;
 	// only a complete core scan below clears this uncertainty.
 	h.coreUncertain = true
+	failureVersion := h.coreUncertainFailure
 	h.mu.Unlock()
-	h.beginCoreInventory()
-	defer h.endCoreInventory()
-	h.scanManager(ctx, h.opts.Core, h.opts.LegacyCore, "core")
-	h.mu.Lock()
-	if !h.incomplete {
-		h.coreUncertain = false
-	}
-	h.mu.Unlock()
+	func() {
+		h.beginCoreInventory()
+		defer h.endCoreInventory()
+		h.scanManager(ctx, h.opts.Core, h.opts.LegacyCore, "core")
+		h.mu.Lock()
+		if ctx.Err() == nil {
+			h.maybeClearCoreUncertaintyLocked(failureVersion)
+		}
+		h.mu.Unlock()
+	}()
 	h.scanManager(ctx, h.opts.PTY, h.opts.LegacyPTY, "pty")
 }
 
@@ -135,6 +138,7 @@ func (h *Hub) scanRecords(ctx context.Context, records []core.Discovered, kind s
 		defer h.endCoreInventory()
 	}
 	completeDiscovery := err == nil
+	completeCensus := true
 	if err != nil {
 		h.mu.Lock()
 		h.markIncompleteLocked(kind)
@@ -147,6 +151,7 @@ func (h *Hub) scanRecords(ctx context.Context, records []core.Discovered, kind s
 		if ctx.Err() != nil {
 			h.mu.Lock()
 			h.markIncompleteLocked(kind)
+			completeCensus = false
 			h.mu.Unlock()
 			completeDiscovery = false
 			break
@@ -179,8 +184,9 @@ func (h *Hub) scanRecords(ctx context.Context, records []core.Discovered, kind s
 				g = &generation{record: record}
 				h.generations[id] = g
 			}
-			g.err = d.Err
+			h.setGenerationErrorLocked(g, d.Err)
 			h.markIncompleteLocked(kind)
+			completeCensus = false
 			h.mu.Unlock()
 			continue
 		}
@@ -199,6 +205,7 @@ func (h *Hub) scanRecords(ctx context.Context, records []core.Discovered, kind s
 				c, err = h.attachRecord(ctx, d.Record)
 				if err != nil {
 					h.mu.Lock()
+					completeCensus = false
 					h.markIncompleteLocked(kind)
 					h.mu.Unlock()
 					return
@@ -206,6 +213,12 @@ func (h *Hub) scanRecords(ctx context.Context, records []core.Discovered, kind s
 				g = h.adopt(d.Record, c)
 			}
 			h.census(ctx, g, c)
+			h.mu.Lock()
+			if h.generations[g.record.ID] != g || g.clients[harnessRole] != c || g.err != nil ||
+				(kind == "core" && !h.coreGenerationVerifiedLocked(g)) {
+				completeCensus = false
+			}
+			h.mu.Unlock()
 			if kind == "shard" {
 				h.drainScannedShard(ctx, g, c)
 			}
@@ -215,14 +228,16 @@ func (h *Hub) scanRecords(ctx context.Context, records []core.Discovered, kind s
 
 	// Complete discovery plus an absent record and dead connection proves that
 	// the generation retired. End reconnect rather than leaving a ghost census.
-	if completeDiscovery {
+	if completeDiscovery && ctx.Err() == nil {
 		h.mu.Lock()
-		for id, g := range h.generations {
-			if g.record.Kind != kind {
-				continue
-			}
-			if !seen[id] && g.setupUsers == 0 && g.inflight == 0 && g.liveClientLocked() == nil {
-				h.forgetGenerationLocked(id, g)
+		if completeCensus {
+			for id, g := range h.generations {
+				if g.record.Kind != kind {
+					continue
+				}
+				if !seen[id] && g.setupUsers == 0 && g.inflight == 0 && g.liveClientLocked() == nil {
+					h.forgetGenerationLocked(id, g)
+				}
 			}
 		}
 		h.mu.Unlock()
@@ -243,16 +258,20 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 		defer h.endCoreInventory()
 	}
 	h.mu.Lock()
-	if h.generations[g.record.ID] != g {
+	if h.generations[g.record.ID] != g || (full && g.clients[harnessRole] != c) {
 		h.mu.Unlock()
 		return
 	}
 	if g.coreShardCapable && !tenantCapable(c) {
-		g.err = errCoreShardInventory
+		if fullCore {
+			h.clearCoreGenerationVerifiedLocked(g)
+		}
+		h.setGenerationErrorLocked(g, errCoreShardInventory)
 		h.markIncompleteLocked(g.record.Kind)
 		h.mu.Unlock()
 		return
 	}
+	errVersion := g.errVersion
 	if fullCore {
 		h.clearCoreGenerationVerifiedLocked(g)
 	}
@@ -261,9 +280,10 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 	if full {
 		defer func() {
 			h.mu.Lock()
-			if complete && h.generations[g.record.ID] == g {
-				g.err = nil
-				if fullCore && g.clients[harnessRole] == c {
+			if complete && h.generations[g.record.ID] == g && g.clients[harnessRole] == c &&
+				g.errVersion == errVersion {
+				h.setGenerationErrorLocked(g, nil)
+				if fullCore {
 					h.markCoreGenerationVerifiedLocked(g, c)
 				}
 			}
@@ -282,7 +302,7 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 		}
 		if err != nil {
 			h.mu.Lock()
-			g.err = coreShardInventoryError(err)
+			h.setGenerationErrorLocked(g, coreShardInventoryError(err))
 			h.markIncompleteLocked(g.record.Kind)
 			h.mu.Unlock()
 			return
@@ -300,7 +320,7 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 		if err != nil {
 			h.mu.Lock()
 			if only == nil {
-				g.err = err
+				h.setGenerationErrorLocked(g, err)
 				h.markIncompleteLocked(g.record.Kind)
 				uncertain = true
 			}
@@ -310,7 +330,7 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 		for _, st := range inv.Children {
 			if collected == nil && (g.record.Kind == "" || g.record.Kind == "core") && !allocatedChild(c.Endpoint().ID, st.ChildID) {
 				h.mu.Lock()
-				g.err = errCoreShardInventory
+				h.setGenerationErrorLocked(g, errCoreShardInventory)
 				h.markIncompleteLocked(g.record.Kind)
 				if full {
 					uncertain = true
@@ -373,7 +393,7 @@ func (h *Hub) censusRole(ctx context.Context, g *generation, c *core.Client, onl
 				if err != nil {
 					h.mu.Lock()
 					if only == nil {
-						g.err = err
+						h.setGenerationErrorLocked(g, err)
 						h.markIncompleteLocked(g.record.Kind)
 						uncertain = true
 					}

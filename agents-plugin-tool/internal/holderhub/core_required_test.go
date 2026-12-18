@@ -304,6 +304,395 @@ func TestCoreRequiredCensusPreservesErrorUntilComplete(t *testing.T) {
 	}
 }
 
+func TestCoreRequiredStaleCensusCannotClearNewerError(t *testing.T) {
+	f := newCoreShardFixture(t)
+	h := coreRequiredHub(t, f)
+	h.Scan()
+	h.mu.Lock()
+	var g *generation
+	for _, candidate := range h.generations {
+		g = candidate
+	}
+	if g == nil {
+		h.mu.Unlock()
+		t.Fatal("scan did not adopt the real Core")
+	}
+	c := g.clients[harnessRole]
+	h.mu.Unlock()
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	unblock := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(unblock)
+	f.wire.setReply(func(op string, b []byte) ([]byte, error) {
+		if op == "list" {
+			once.Do(func() { close(entered); <-release })
+		}
+		return b, nil
+	})
+	defer f.wire.setReply(nil)
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.censusRole(ctx, g, c, nil)
+	}()
+	wstestutil.WaitSignal(t, "stale census in list", entered)
+	newer := errors.New("newer Core census failure")
+	h.mu.Lock()
+	h.setGenerationErrorLocked(g, newer)
+	h.markIncompleteLocked("core")
+	h.mu.Unlock()
+	unblock()
+	wstestutil.WaitSignal(t, "stale census joined", done)
+	h.mu.Lock()
+	kept := g.err == newer && !h.coreGenerationVerifiedLocked(g)
+	errNow := g.err
+	verified := h.coreGenerationVerifiedLocked(g)
+	h.mu.Unlock()
+	if !kept {
+		t.Fatalf("stale successful census cleared newer error: err=%v verified=%v", errNow, verified)
+	}
+}
+
+func TestCoreRequiredCompetingSlowSelectionPreservesScanUncertainty(t *testing.T) {
+	f := newCoreShardFixture(t)
+	h := coreRequiredHub(t, f)
+	h.Scan()
+	entered, release := make(chan struct{}), make(chan struct{})
+	var gateMu sync.Mutex
+	gateBlocked := false
+	unblock := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(unblock)
+	f.wire.setReply(func(op string, b []byte) ([]byte, error) {
+		if op == "auth" {
+			gateMu.Lock()
+			block := !gateBlocked
+			if block {
+				gateBlocked = true
+			}
+			gateMu.Unlock()
+			if block {
+				close(entered)
+				<-release
+			}
+		}
+		return b, nil
+	})
+	defer f.wire.setReply(nil)
+	scanDone := make(chan struct{})
+	go func() {
+		defer close(scanDone)
+		h.Scan()
+	}()
+	t.Cleanup(func() {
+		unblock()
+		wstestutil.WaitSignal(t, "competing scan joined", scanDone)
+	})
+	wstestutil.WaitSignal(t, "scan discovery auth", entered)
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	type ensureResult struct {
+		g   *generation
+		err error
+	}
+	result := make(chan ensureResult, 1)
+	go func() {
+		g, err := h.ensureCoreShardGeneration(ctx)
+		result <- ensureResult{g, err}
+	}()
+	var got ensureResult
+	wstestutil.Wait(t, "competing slow selection completed", func() (bool, string) {
+		select {
+		case got = <-result:
+			return true, "returned"
+		default:
+			return false, "pending"
+		}
+	})
+	if got.err != nil || got.g == nil {
+		t.Fatalf("slow selection g=%v err=%v", got.g, got.err)
+	}
+	h.mu.Lock()
+	uncertainWhileScanning := h.coreUncertain
+	h.mu.Unlock()
+	if !uncertainWhileScanning {
+		t.Fatal("competing slow selection cleared uncertainty while scan in flight")
+	}
+	unblock()
+	wstestutil.WaitSignal(t, "competing scan completed", scanDone)
+	h.mu.Lock()
+	uncertainAfter := h.coreUncertain
+	inFlight := h.coreInventoryInFlight
+	h.mu.Unlock()
+	if uncertainAfter || inFlight != 0 {
+		t.Fatalf("complete scan did not clear uncertainty: uncertain=%v inFlight=%d", uncertainAfter, inFlight)
+	}
+}
+
+func TestCoreRequiredIncompleteCensusCannotProveAbsence(t *testing.T) {
+	f := newCoreShardFixture(t)
+	h := coreRequiredHub(t, f)
+	h.Scan()
+	ghost := &generation{record: core.Record{Schema: 1, ID: strings.Repeat("e", 32), Kind: "core",
+		ProtocolVersion: 1, BinaryHash: strings.Repeat("2", 64)}}
+	h.mu.Lock()
+	h.generations[ghost.record.ID] = ghost
+	h.mu.Unlock()
+	f.wire.setReply(func(op string, b []byte) ([]byte, error) {
+		if op == "list" {
+			var rep struct {
+				ID uint64 `json:"request_id"`
+			}
+			if err := json.Unmarshal(b, &rep); err != nil {
+				return nil, err
+			}
+			return []byte(fmt.Sprintf("{\"request_id\":%d,\"ok\":false,\"error\":{\"code\":\"inventory_failed\",\"message\":\"injected partial census\"}}\n", rep.ID)), nil
+		}
+		return b, nil
+	})
+	defer f.wire.setReply(nil)
+	h.Scan()
+	h.mu.Lock()
+	kept := h.generations[ghost.record.ID] == ghost
+	incomplete := h.coreInventoryIncompleteLocked()
+	h.mu.Unlock()
+	if !kept {
+		t.Fatal("incomplete Core census forgot an unseen generation")
+	}
+	if !incomplete {
+		t.Fatal("incomplete Core census was not reported incomplete")
+	}
+	if listing := h.ListForStartup(true); !listing.Incomplete {
+		t.Fatal("incomplete Core census presented shard inventory as authoritative")
+	}
+	f.wire.setReply(nil)
+	h.Scan()
+	h.mu.Lock()
+	removed := h.generations[ghost.record.ID] == nil
+	h.mu.Unlock()
+	if !removed {
+		t.Fatal("complete Core census did not remove the absent ghost generation")
+	}
+}
+
+func TestCoreRequiredPTYUncertaintyDoesNotBlockShardInventory(t *testing.T) {
+	f := newCoreShardFixture(t)
+	badRoot := filepath.Join(t.TempDir(), "pty-not-a-directory")
+	if err := os.WriteFile(badRoot, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	pty, err := core.NewManager(core.EnsureOptions{
+		Kind: "pty", CacheDir: badRoot, DrainOnly: true,
+		Executable: core.ExecutableIdentity{Path: os.Args[0], Hash: f.s.Endpoint().BinaryHash},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := coreRequiredHub(t, f, func(o *Options) { o.PTY = pty })
+	h.Scan()
+	h.mu.Lock()
+	ptyIncomplete := h.incomplete
+	coreIncomplete := h.coreInventoryIncompleteLocked()
+	h.mu.Unlock()
+	if !ptyIncomplete {
+		t.Fatal("failing PTY discovery did not record PTY uncertainty")
+	}
+	if coreIncomplete {
+		t.Fatal("PTY uncertainty marked Core inventory incomplete")
+	}
+	if listing := h.ListForStartup(true); listing.Incomplete {
+		t.Fatal("PTY uncertainty presented unrelated shard inventory as incomplete")
+	}
+	if err := h.Stop("gs-" + strings.Repeat("0", 32)); !errors.Is(err, wsholder.ErrUnknownHolder) {
+		t.Fatalf("unrelated missing shard target=%v, want ErrUnknownHolder", err)
+	}
+	if _, err := h.CoreShardHost().LaunchShard(wsholder.LaunchSpec{RingBytes: 1024}, wsholder.ShardKey{Harness: "agy"}); err != nil {
+		t.Fatalf("PTY uncertainty refused independent shard admission: %v", err)
+	}
+}
+
+func TestCoreRequiredHarnessReplacementBeforeLaunchRequiresNewCensus(t *testing.T) {
+	f := newCoreShardFixture(t)
+	h := coreRequiredHub(t, f)
+	h.Scan()
+	h.mu.Lock()
+	var g *generation
+	for _, candidate := range h.generations {
+		g = candidate
+	}
+	if g == nil {
+		h.mu.Unlock()
+		t.Fatal("scan did not adopt the real Core")
+	}
+	old := g.clients[harnessRole]
+	h.mu.Unlock()
+	g.setupMu.Lock()
+	held := true
+	defer func() {
+		if held {
+			g.setupMu.Unlock()
+		}
+	}()
+	type launchResult struct {
+		id  string
+		err error
+	}
+	result := make(chan launchResult, 1)
+	go func() {
+		id, err := h.CoreShardHost().LaunchShard(wsholder.LaunchSpec{RingBytes: 1024}, wsholder.ShardKey{Harness: "agy"})
+		result <- launchResult{id, err}
+	}()
+	wstestutil.Wait(t, "launch selected and pinned setup", func() (bool, string) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return g.setupUsers > 0, fmt.Sprintf("setupUsers=%d", g.setupUsers)
+	})
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	next, err := core.Dial(ctx, f.s.Endpoint())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = next.Close() })
+	h.adoptRole(g, next, harnessRole)
+	h.mu.Lock()
+	replaced := g.clients[harnessRole] == next && old != next && !h.coreGenerationVerifiedLocked(g)
+	h.mu.Unlock()
+	if !replaced {
+		t.Fatal("harness replacement did not invalidate verification")
+	}
+	var launchMu sync.Mutex
+	var launchChecked bool
+	f.wire.setReply(func(op string, b []byte) ([]byte, error) {
+		if op == "shard_launch" {
+			h.mu.Lock()
+			verified := g.clients[harnessRole] == next && h.coreGenerationVerifiedLocked(g) && g.err == nil
+			h.mu.Unlock()
+			launchMu.Lock()
+			launchChecked = verified
+			launchMu.Unlock()
+		}
+		return b, nil
+	})
+	defer f.wire.setReply(nil)
+	held = false
+	g.setupMu.Unlock()
+	var got launchResult
+	wstestutil.Wait(t, "launch after harness replacement", func() (bool, string) {
+		select {
+		case got = <-result:
+			return true, "returned"
+		default:
+			return false, "pending"
+		}
+	})
+	if got.err != nil || got.id == "" {
+		t.Fatalf("launch id=%q err=%v", got.id, got.err)
+	}
+	launchMu.Lock()
+	checked := launchChecked
+	launchMu.Unlock()
+	if !checked {
+		t.Fatal("ShardLaunch used an unverified replaced harness client")
+	}
+	h.mu.Lock()
+	finalClient := g.clients[harnessRole]
+	verified := h.coreGenerationVerifiedLocked(g)
+	h.mu.Unlock()
+	if finalClient != next || !verified {
+		t.Fatalf("final client=%p want=%p verified=%v", finalClient, next, verified)
+	}
+}
+
+func TestCoreRequiredHarnessReplacementDuringFloorsRequiresNewCensus(t *testing.T) {
+	f := newCoreShardFixture(t)
+	h := coreRequiredHub(t, f)
+	h.Scan()
+	// Establish a local floor without updating the generation's applied
+	// version, so the next LaunchShard must replay it before admission.
+	h.DrainShards("agy", "slot", 5)
+	h.mu.Lock()
+	var g *generation
+	for _, candidate := range h.generations {
+		g = candidate
+	}
+	if g == nil {
+		h.mu.Unlock()
+		t.Fatal("scan did not adopt the real Core")
+	}
+	old := g.clients[harnessRole]
+	h.mu.Unlock()
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	unblock := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(unblock)
+	f.wire.setReply(func(op string, b []byte) ([]byte, error) {
+		if op == "shard_drain" {
+			once.Do(func() { close(entered); <-release })
+		}
+		return b, nil
+	})
+	defer f.wire.setReply(nil)
+	type launchResult struct {
+		id  string
+		err error
+	}
+	result := make(chan launchResult, 1)
+	go func() {
+		id, err := h.CoreShardHost().LaunchShard(wsholder.LaunchSpec{RingBytes: 1024}, wsholder.ShardKey{Harness: "agy", Slot: "slot"})
+		result <- launchResult{id, err}
+	}()
+	wstestutil.WaitSignal(t, "launch floor replay", entered)
+	ctx, cancel := wstestutil.WaitContext(t)
+	defer cancel()
+	next, err := core.Dial(ctx, f.s.Endpoint())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = next.Close() })
+	h.adoptRole(g, next, harnessRole)
+	h.mu.Lock()
+	replaced := g.clients[harnessRole] == next && old != next && !h.coreGenerationVerifiedLocked(g)
+	h.mu.Unlock()
+	if !replaced {
+		t.Fatal("harness replacement did not invalidate verification")
+	}
+	var launchMu sync.Mutex
+	var launchChecked bool
+	f.wire.setReply(func(op string, b []byte) ([]byte, error) {
+		if op == "shard_launch" {
+			h.mu.Lock()
+			verified := g.clients[harnessRole] == next && h.coreGenerationVerifiedLocked(g) && g.err == nil
+			h.mu.Unlock()
+			launchMu.Lock()
+			launchChecked = verified
+			launchMu.Unlock()
+		}
+		return b, nil
+	})
+	defer f.wire.setReply(nil)
+	unblock()
+	var got launchResult
+	wstestutil.Wait(t, "launch after floor-time harness replacement", func() (bool, string) {
+		select {
+		case got = <-result:
+			return true, "returned"
+		default:
+			return false, "pending"
+		}
+	})
+	if got.err != nil || got.id == "" {
+		t.Fatalf("launch id=%q err=%v", got.id, got.err)
+	}
+	launchMu.Lock()
+	checked := launchChecked
+	launchMu.Unlock()
+	if !checked {
+		t.Fatal("ShardLaunch used an unverified replaced harness client after floor replay")
+	}
+}
+
 func TestCoreRequiredLegacyCoreErrorNotClearedByActiveRediscovery(t *testing.T) {
 	f := newCoreShardFixture(t)
 	badRoot := filepath.Join(t.TempDir(), "not-a-directory")
@@ -326,6 +715,9 @@ func TestCoreRequiredLegacyCoreErrorNotClearedByActiveRediscovery(t *testing.T) 
 	h.mu.Unlock()
 	if !uncertain {
 		t.Fatal("legacy Core discovery error did not mark Core uncertainty")
+	}
+	if listing := h.ListForStartup(true); !listing.Incomplete {
+		t.Fatal("incomplete Core discovery presented shard inventory as authoritative")
 	}
 	if _, err := h.CoreShardHost().LaunchShard(wsholder.LaunchSpec{}, wsholder.ShardKey{Harness: "agy"}); err == nil {
 		t.Fatal("admission ignored independent legacy Core error")
