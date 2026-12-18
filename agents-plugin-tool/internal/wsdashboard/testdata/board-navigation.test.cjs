@@ -116,8 +116,9 @@ test('beforeNavigate supersedes one Overview continuation while shell return kee
   assert.equal(c.boardAfterApply.length, 1);
   c.boardPending = {};
   holding = false;
-  c.boardApplied();
+  callbacks.shift()();
   assert.equal(c.boardAfterApply.length, 0);
+  assert.equal(c.boardReturnTimer, 0, 'Overview release completes the fresh shell return without another swap');
 });
 
 test('edit-held navigation opens the unrelated beta pen without queueing navigation', () => {

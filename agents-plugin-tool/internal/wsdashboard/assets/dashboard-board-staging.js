@@ -595,7 +595,6 @@
         boardAfterApply.push(waiting);
         overview.after(function () {
           if (boardAfterApply[0] !== waiting) return;
-          boardAfterApply.shift();
           boardApplied();
         });
       }
