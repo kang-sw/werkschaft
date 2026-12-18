@@ -309,8 +309,8 @@ default Go CI and in `frontend`'s `npm run contract` / `npm run verify`:
 When exercising heavy history traversal, bidirectional scrolling, companion
 opted-in and opted-out, scenery, a docked panel, and an A -> B -> A switch
 together, gate connected DOM plateau, detached body DOM = 0 after settle,
-pure-scroll forced layouts = 0 on `#bcol` and every non-ratcheted document
-(preserving the separate `#convo` ratchet below), a layout duration
+pure-scroll forced layouts = 0 on `#bcol`, `#convo`, and every measured document
+(outside the bounded scheduler read-pass allowance below), a layout duration
 cap, and idle quiescence; require 0 cosmetic callbacks when hidden/opted-out and
 a bounded visible opted-in budget, recording fixture sizes, settle interval,
 numeric caps, and observed values so repeated traversal cannot conceal
@@ -369,9 +369,11 @@ The gate measures under these rules:
   height, `wswhiteboard/assets/stream.js` `readyHeight`, and `about:srcdoc`
   card init), and `ambientRefitFlush=0` (flushes made solely of shell
   `wsdashboard/assets/rail.js` `botOver` refits; mixed flushes count toward the
-  surface flush limit). Only the named `#convo` `dashboard-convo-scroll.js`
-  sites retain a separate decrease-only ratchet (`convoScrollForced`, `<= 14`).
-  Every other forced layout, including unattributable ones, is a hard `0`.
+  surface flush limit). Following the `#convo` scroll read/write phase split,
+  `convoScrollForced=0` is also frozen at `0` for any unscheduled `#convo`
+  controller (`dashboard-convo-scroll.js`) forced layout, while keeping
+  `schedulerReadPassFlush=1`. Every other forced layout, including
+  unattributable ones, is a hard `0`.
 - **DOM counters:** site isolation stays at the browser default and frame
   sandboxing is never weakened. After a full GC, the gate reads
   `Memory.getDOMCounters` from every renderer target (the page plus each
