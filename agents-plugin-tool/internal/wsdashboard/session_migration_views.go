@@ -389,7 +389,7 @@ func migrationRailFields(row *RailRow, v SessionMigrationView, forSource bool) {
 func migrationRowForView(v SessionMigrationView) RailRow {
 	row := RailRow{
 		ReplyID: v.ReplyID, Label: v.Label, Project: v.Root, Hosted: true,
-		Lifecycle: SessionActiveOn,
+		Lifecycle: SessionActiveOn, MigrationReserved: true,
 	}
 	migrationRailFields(&row, v, false)
 	return row
@@ -427,23 +427,26 @@ func railViewHasRow(view *RailView, replyID string) bool {
 // or worktree. It never synthesizes workspaces or worktrees, so rail
 // overlays cannot affect migration target authorization.
 func appendMigrationRailRow(view *RailView, root string, row RailRow) bool {
-	for i := range view.Workspaces {
-		w := &view.Workspaces[i]
-		if !w.Repo {
-			if samePath(w.Path, root) {
-				w.Sessions = append(w.Sessions, row)
-				return true
+	appendTo := func(workspaces []RailWorkspace) bool {
+		for i := range workspaces {
+			w := &workspaces[i]
+			if !w.Repo {
+				if samePath(w.Path, root) {
+					w.Sessions = append(w.Sessions, row)
+					return true
+				}
+				continue
 			}
-			continue
-		}
-		for j := range w.Worktrees {
-			if samePath(w.Worktrees[j].Path, root) {
-				w.Worktrees[j].Sessions = append(w.Worktrees[j].Sessions, row)
-				return true
+			for j := range w.Worktrees {
+				if samePath(w.Worktrees[j].Path, root) {
+					w.Worktrees[j].Sessions = append(w.Worktrees[j].Sessions, row)
+					return true
+				}
 			}
 		}
+		return false
 	}
-	return false
+	return appendTo(view.Workspaces) || appendTo(view.PendingWorkspaces) || appendTo(view.RejectedWorkspaces)
 }
 
 // overlaySessionMigrations projects the bounded RAM-only migration views onto
@@ -495,18 +498,23 @@ func (d *Daemon) overlaySessionMigrations(view *RailView) {
 			annotate(row.Children)
 		}
 	}
-	for i := range view.Workspaces {
-		w := &view.Workspaces[i]
-		annotate(w.Sessions)
-		annotate(w.Ended)
-		annotate(w.Archived)
-		for j := range w.Worktrees {
-			wt := &w.Worktrees[j]
-			annotate(wt.Sessions)
-			annotate(wt.Ended)
-			annotate(wt.Archived)
+	annotateWorkspaces := func(workspaces []RailWorkspace) {
+		for i := range workspaces {
+			w := &workspaces[i]
+			annotate(w.Sessions)
+			annotate(w.Ended)
+			annotate(w.Archived)
+			for j := range w.Worktrees {
+				wt := &w.Worktrees[j]
+				annotate(wt.Sessions)
+				annotate(wt.Ended)
+				annotate(wt.Archived)
+			}
 		}
 	}
+	annotateWorkspaces(view.Workspaces)
+	annotateWorkspaces(view.PendingWorkspaces)
+	annotateWorkspaces(view.RejectedWorkspaces)
 	for _, v := range views {
 		if (v.Status == MigrationFailed || v.Status == MigrationCanceled) && migrationViewFresh(v, now) {
 			view.MigrationAborts = append(view.MigrationAborts, newMigrationNotice(v, false))

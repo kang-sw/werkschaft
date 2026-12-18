@@ -637,6 +637,140 @@ func TestRailVirtualGroupsProjectionAndRender(t *testing.T) {
 	}
 }
 
+func TestRailVirtualGroupsIgnoreMigrationReservedRows(t *testing.T) {
+	bridge := &fakeSessionMigrationJobs{}
+	d := &Daemon{sessionMigration: bridge}
+
+	t.Run("plain", func(t *testing.T) {
+		view := RailView{Workspaces: []RailWorkspace{{
+			Name: "plain", Path: "/w/plain", Stored: true,
+			Sessions: []RailRow{
+				{ReplyID: "p1", Live: true, Lifecycle: SessionActiveOn},
+				{ReplyID: "movesrc", Live: true, Lifecycle: SessionActiveOn},
+				{ReplyID: "movedst", Live: true, Lifecycle: SessionActiveOn},
+			},
+		}}}
+		bridge.setViews(
+			SessionMigrationView{JobID: "job-p", SourceReplyID: "psrc", ReplyID: "pres", Root: "/w/plain", Label: "Preparing", Status: MigrationPreparing, Mode: MigrationClone},
+			SessionMigrationView{JobID: "job-m", SourceReplyID: "movesrc", ReplyID: "movedst", Root: "/w/plain", Status: MigrationSummarizing, Mode: MigrationMove},
+		)
+		d.overlaySessionMigrations(&view)
+		f := railVirtualFactsOf(view, true)
+		if f.kind("pres") != railVirtualUnknown || f.known("pres") {
+			t.Fatalf("reserved row facts = %v known=%v, want unknown", f.kind("pres"), f.known("pres"))
+		}
+		for _, rid := range []string{"p1", "movesrc", "movedst"} {
+			if f.kind(rid) != railVirtualEligible {
+				t.Fatalf("%s facts = %v, want eligible", rid, f.kind(rid))
+			}
+		}
+		snap := railVirtualGroupsSnapshot{Gen: 7, Groups: []*railVirtualGroup{{
+			ID: "g1", Name: "One", Position: 0, Members: []string{"p1", "movesrc", "movedst", "pres"},
+		}}}
+		projectRailVirtualGroups(&view, snap, true)
+		plain := &view.Workspaces[0]
+		var reserved *RailRow
+		for i := range plain.Sessions {
+			switch plain.Sessions[i].ReplyID {
+			case "pres":
+				reserved = &plain.Sessions[i]
+			case "movesrc", "movedst":
+				if plain.Sessions[i].MigrationReserved {
+					t.Fatalf("real row %s marked reserved: %+v", plain.Sessions[i].ReplyID, plain.Sessions[i])
+				}
+			}
+		}
+		if reserved == nil {
+			t.Fatal("preparing reserved row disappeared from physical workspace")
+		}
+		if !reserved.MigrationReserved || reserved.VirtualEligible || reserved.VirtualGroup != "" || reserved.OriginFolder != "" || reserved.OriginPath != "" || reserved.OriginBranch != "" || reserved.OriginTooltip != "" {
+			t.Fatalf("reserved row gained live/virtual metadata: %+v", *reserved)
+		}
+		if plain.VirtualLiveRoots != 3 || plain.VirtualAssigned != 3 || plain.VirtualAllAssigned {
+			t.Fatalf("plain stats = live %d assigned %d all %v", plain.VirtualLiveRoots, plain.VirtualAssigned, plain.VirtualAllAssigned)
+		}
+		if len(view.VirtualGroups) != 1 || view.VirtualGroups[0].Count != 3 {
+			t.Fatalf("virtual groups = %+v", view.VirtualGroups)
+		}
+		for _, r := range view.VirtualGroups[0].Rows {
+			if r.ReplyID == "pres" {
+				t.Fatal("reserved row rendered in virtual group")
+			}
+		}
+		html := migrationRenderRail(t, view)
+		if strings.Count(html, `data-rid="pres"`) != 1 {
+			t.Fatalf("preparing row rendered %d times, want once:\n%s", strings.Count(html, `data-rid="pres"`), html)
+		}
+		reservedHTML, ok := migrationRowHTML(html, "pres")
+		if !ok || !strings.Contains(reservedHTML, `data-migration-status="preparing"`) || strings.Contains(reservedHTML, "data-veligible") || strings.Contains(reservedHTML, "data-vgroup") {
+			t.Fatalf("reserved row markup = ok %v:\n%s", ok, reservedHTML)
+		}
+		if strings.Contains(html, "data-vallassigned") || strings.Contains(html, `rail.virtual.assigned_placeholder`) || strings.Contains(html, `class="ws-note"`) {
+			t.Fatalf("assigned placeholder emitted beside preparing row:\n%s", html)
+		}
+	})
+
+	t.Run("repo", func(t *testing.T) {
+		view := RailView{Workspaces: []RailWorkspace{{
+			Name: "repo", Path: "/w/repo", Repo: true, Stored: true,
+			Worktrees: []RailWorktree{
+				{Path: "/w/repo", Root: true, Branch: "main", Sessions: []RailRow{{ReplyID: "r1", Live: true, Lifecycle: SessionActiveOn}}},
+				{Path: "/w/wt", Folder: "wt", Branch: "feat", Sessions: []RailRow{{ReplyID: "r2", Live: true, Lifecycle: SessionActiveOn}}},
+			},
+		}}}
+		bridge.setViews(SessionMigrationView{JobID: "job-r", SourceReplyID: "r1", ReplyID: "rres", Root: "/w/repo", Label: "Preparing R", Status: MigrationPreparing, Mode: MigrationClone})
+		d.overlaySessionMigrations(&view)
+		f := railVirtualFactsOf(view, true)
+		if f.kind("rres") != railVirtualUnknown || f.known("rres") {
+			t.Fatalf("reserved worktree row facts = %v known=%v, want unknown", f.kind("rres"), f.known("rres"))
+		}
+		if f.kind("r1") != railVirtualEligible || f.kind("r2") != railVirtualEligible {
+			t.Fatalf("real worktree facts = r1 %v r2 %v", f.kind("r1"), f.kind("r2"))
+		}
+		snap := railVirtualGroupsSnapshot{Gen: 8, Groups: []*railVirtualGroup{{
+			ID: "g1", Name: "One", Position: 0, Members: []string{"r1", "r2", "rres"},
+		}}}
+		projectRailVirtualGroups(&view, snap, true)
+		repo := &view.Workspaces[0]
+		rootWT, otherWT := &repo.Worktrees[0], &repo.Worktrees[1]
+		var reserved *RailRow
+		for i := range rootWT.Sessions {
+			if rootWT.Sessions[i].ReplyID == "rres" {
+				reserved = &rootWT.Sessions[i]
+			}
+		}
+		if reserved == nil {
+			t.Fatal("preparing reserved row disappeared from physical worktree")
+		}
+		if !reserved.MigrationReserved || reserved.VirtualEligible || reserved.VirtualGroup != "" || reserved.OriginFolder != "" || reserved.OriginPath != "" || reserved.OriginBranch != "" || reserved.OriginTooltip != "" {
+			t.Fatalf("reserved worktree row gained live/virtual metadata: %+v", *reserved)
+		}
+		if rootWT.VirtualLiveRoots != 1 || rootWT.VirtualAssigned != 1 || rootWT.VirtualAllAssigned {
+			t.Fatalf("root worktree stats = live %d assigned %d all %v", rootWT.VirtualLiveRoots, rootWT.VirtualAssigned, rootWT.VirtualAllAssigned)
+		}
+		if otherWT.VirtualLiveRoots != 1 || otherWT.VirtualAssigned != 1 || !otherWT.VirtualAllAssigned {
+			t.Fatalf("other worktree stats = live %d assigned %d all %v", otherWT.VirtualLiveRoots, otherWT.VirtualAssigned, otherWT.VirtualAllAssigned)
+		}
+		if repo.VirtualLiveRoots != 2 || repo.VirtualAssigned != 2 || repo.VirtualAllAssigned {
+			t.Fatalf("repo stats = live %d assigned %d all %v", repo.VirtualLiveRoots, repo.VirtualAssigned, repo.VirtualAllAssigned)
+		}
+		if len(view.VirtualGroups) != 1 || view.VirtualGroups[0].Count != 2 {
+			t.Fatalf("virtual groups = %+v", view.VirtualGroups)
+		}
+		html := migrationRenderRail(t, view)
+		if strings.Count(html, `data-rid="rres"`) != 1 || strings.Contains(html, `data-g="/w/repo" data-vlive="1" data-vassigned="1" data-vallassigned="1"`) {
+			t.Fatalf("root worktree placeholder/markup hid preparing row:\n%s", html)
+		}
+		if !strings.Contains(html, `data-g="/w/wt" data-vlive="1" data-vassigned="1" data-vallassigned="1"`) {
+			t.Fatalf("other fully assigned worktree lost placeholder:\n%s", html)
+		}
+		reservedHTML, ok := migrationRowHTML(html, "rres")
+		if !ok || !strings.Contains(reservedHTML, `data-migration-status="preparing"`) || strings.Contains(reservedHTML, "data-veligible") || strings.Contains(reservedHTML, "data-vgroup") {
+			t.Fatalf("reserved worktree row markup = ok %v:\n%s", ok, reservedHTML)
+		}
+	})
+}
+
 func TestRailVirtualGroupsRoute(t *testing.T) {
 	f := startPageFixture(t, withWorkspaces(t))
 	if _, err := f.d.workspaces.add(f.project, false); err != nil {

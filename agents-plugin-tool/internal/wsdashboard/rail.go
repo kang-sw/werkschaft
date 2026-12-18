@@ -72,7 +72,8 @@ func (d *Daemon) railOrderedView(r pageReader) RailView {
 }
 
 // railView reads what the rail shows: railOrderedView partitioned into
-// explicit Workspaces, PendingWorkspaces, and RejectedWorkspaces.
+// explicit Workspaces, PendingWorkspaces, and RejectedWorkspaces, then the
+// presentation-only migration overlay and virtual-group projection.
 func (d *Daemon) railView(r pageReader) RailView {
 	view := d.railOrderedView(r)
 	// Without a workspace store there is no admission route or explicit-add
@@ -80,6 +81,11 @@ func (d *Daemon) railView(r pageReader) RailView {
 	if d.workspaces != nil {
 		partitionRailWorkspaces(&view, d.wsAdmission.rejected())
 	}
+	// Preparing migration rows are presentation-only: keep them out of the
+	// indexed layout/admission/hiring inventory validated by railBaseView and
+	// railOrderedView, but project them before virtual groups so grouping can
+	// see and exclude the unindexed reserved destination row.
+	d.overlaySessionMigrations(&view)
 	projectRailVirtualGroups(&view, d.virtualGroups.current(), d.workspaces != nil)
 	return view
 }
@@ -256,7 +262,6 @@ func (d *Daemon) railBaseView(r pageReader) RailView {
 		}
 	}
 	view := buildRailViewWith(inputs, d.rail.lists(wanted), stored, now, d.stateOptions())
-	d.overlaySessionMigrations(&view)
 	view.CanAdd = d.workspaces != nil
 	view.CanSpawn = d.agents != nil
 	if d.archive != nil {

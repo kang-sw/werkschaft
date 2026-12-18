@@ -213,6 +213,12 @@ type RailRow struct {
 	MigrationFallback    bool
 	MigrationActive      bool
 	MigrationForSource   bool
+	// MigrationReserved marks the presentation-only pre-registration
+	// destination sibling row for a reserved reply ID that is not indexed yet.
+	// The row stays visible on the physical rail but is not a live session:
+	// layout, hiring, roster, virtual-group eligibility, and virtual-group
+	// projection must not treat it as one.
+	MigrationReserved bool
 	// Virtual projection fields: origin folder/path/branch for the 2-line
 	// virtual origin row, whether the live admitted top-level root is
 	// assignable, and its stored virtual group ID when assigned.

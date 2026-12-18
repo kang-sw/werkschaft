@@ -83,7 +83,7 @@ func TestSessionMigrationViewsRailOverlayCompletion(t *testing.T) {
 		t.Fatalf("preparing overlay rows = %+v", view.Workspaces[0].Sessions)
 	}
 	row := view.Workspaces[0].Sessions[1]
-	if row.ReplyID != "dest" || row.Label != "Lead 2" || row.MigrationStatus != MigrationPreparing || row.MigrationJobID != "job-1" || row.MigrationSource != "lead" || row.MigrationDestination != "dest" || row.MigrationMode != MigrationClone || row.MigrationKey != "rail.mig.preparing" || !row.MigrationActive || row.MigrationForSource {
+	if row.ReplyID != "dest" || row.Label != "Lead 2" || row.MigrationStatus != MigrationPreparing || row.MigrationJobID != "job-1" || row.MigrationSource != "lead" || row.MigrationDestination != "dest" || row.MigrationMode != MigrationClone || row.MigrationKey != "rail.mig.preparing" || !row.MigrationActive || row.MigrationForSource || !row.MigrationReserved {
 		t.Fatalf("preparing row = %+v", row)
 	}
 	html := migrationRenderRail(t, view)
@@ -144,7 +144,7 @@ func TestSessionMigrationViewsRailOverlayCompletion(t *testing.T) {
 		t.Fatalf("indexed completed overlay duplicated rows: %+v", view.Workspaces[0].Sessions)
 	}
 	row = view.Workspaces[0].Sessions[1]
-	if row.MigrationStatus != MigrationCompleted || row.MigrationDestination != "dest" || row.MigrationKey != "" || row.MigrationFallback {
+	if row.MigrationStatus != MigrationCompleted || row.MigrationDestination != "dest" || row.MigrationKey != "" || row.MigrationFallback || row.MigrationReserved {
 		t.Fatalf("indexed completed row = %+v", row)
 	}
 	html = migrationRenderRail(t, view)
@@ -285,7 +285,7 @@ func TestSessionMigrationViewsTerminalNotices(t *testing.T) {
 	bridge.setViews(SessionMigrationView{JobID: "job-move", SourceReplyID: "lead", ReplyID: "movedest", Root: root, Label: "Moved", Status: MigrationCompleted, Mode: MigrationMove, UpdatedAt: fresh})
 	d.overlaySessionMigrations(&view)
 	row := view.Workspaces[0].Sessions[0]
-	if row.MigrationStatus != MigrationCompleted || row.MigrationKey != "rail.mig.moved" || !row.MigrationForSource || row.MigrationDestination != "movedest" || row.MigrationActive {
+	if row.MigrationStatus != MigrationCompleted || row.MigrationKey != "rail.mig.moved" || !row.MigrationForSource || row.MigrationDestination != "movedest" || row.MigrationActive || row.MigrationReserved {
 		t.Fatalf("move source row = %+v", row)
 	}
 	if notice, ok := d.migrationPageState("lead"); !ok || !notice.ForSource || !notice.Moved || notice.ReplyID != "movedest" || notice.StatusKey != "rail.mig.moved" {
@@ -507,6 +507,38 @@ func TestSessionMigrationViewsRestoredOnRestart(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("restarted rail row lost migration state: %+v", rail.Workspaces)
+	}
+}
+
+func TestSessionMigrationViewsPresentationOnlyOverlay(t *testing.T) {
+	bridge := &fakeSessionMigrationJobs{}
+	f := startPageFixture(t, withWorkspaces(t), func(o *DaemonOptions) { o.SessionMigration = bridge })
+	if _, err := f.d.workspaces.add(f.project, false); err != nil {
+		t.Fatal(err)
+	}
+	bridge.setViews(SessionMigrationView{JobID: "job-overlay", SourceReplyID: "livesession", ReplyID: "migdest", Root: f.project, Label: "Live 2", Status: MigrationPreparing, Mode: MigrationClone})
+	base := f.d.railBaseView(f.d.pages())
+	if railViewHasRow(&base, "migdest") {
+		t.Fatal("railBaseView exposed presentation-only preparing row")
+	}
+	ordered := f.d.railOrderedView(f.d.pages())
+	if railViewHasRow(&ordered, "migdest") {
+		t.Fatal("railOrderedView exposed presentation-only preparing row")
+	}
+	if facts := railVirtualFactsOf(ordered, f.d.workspaces != nil); facts.known("migdest") || facts.kind("migdest") != railVirtualUnknown {
+		t.Fatalf("reserved destination facts = %v known=%v, want unknown", facts.kind("migdest"), facts.known("migdest"))
+	}
+	rail := f.d.railView(f.d.pagesIn("en"))
+	found := false
+	for i := range rail.Workspaces {
+		for _, row := range rail.Workspaces[i].Sessions {
+			if row.ReplyID == "migdest" {
+				found = row.MigrationReserved && row.MigrationStatus == MigrationPreparing && !row.VirtualEligible && row.VirtualGroup == ""
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("railView missing unassigned preparing row: %+v", rail.Workspaces)
 	}
 }
 
