@@ -49,6 +49,30 @@
     }
     return dispToken(value);
   }
+  function disabledTarget(h) {
+    if (M.harnessTarget) return M.harnessTarget(h);
+    const s = String(h || "").trim().toLowerCase();
+    return s === "pi" ? "werk" : s;
+  }
+  function disabledText(h) {
+    return tr("js.settings.tier_routing.disabled.reference", dispHarness(disabledTarget(h) || h));
+  }
+  function routeDisabled(view, route) {
+    if (M.routeDisabledHarness) return M.routeDisabledHarness(view, route);
+    const text = String(route && route.binding_error || "") + " " + String(route && route.unavailable || "");
+    if (text.indexOf("disabled_harness") >= 0) return (route && route.harness) || "";
+    return view && route && route.harness && M.harnessDisabled && M.harnessDisabled(view, route.harness) ? route.harness : "";
+  }
+  function staleDisabledText(view, value) {
+    return Array.isArray(view && view.disabled_harnesses) && String(value || "").indexOf("disabled_harness") >= 0;
+  }
+  function edgeDisabled(view, node, edge) {
+    if (!edge || edge.kind === "caller") return "";
+    if (edge.kind === "harness" && M.harnessDisabled && M.harnessDisabled(view, edge.to)) return edge.to;
+    if (edge.pin && M.harnessDisabled && M.harnessDisabled(view, edge.pin.harness)) return edge.pin.harness;
+    const route = node && node.routes && node.routes.find(function (r) { return r.size === edge.selector; });
+    return route ? routeDisabled(view, route) : "";
+  }
   // A bare row's pointer reads as the pin's label; a dangling row has no pin and
   // keeps its raw pointer.
   function bundleOptionText(row) {
@@ -96,25 +120,36 @@
     if (kind === "@lead") return tr("js.settings.tier_routing.dynamic.lead_sub");
     return "";
   }
-  function directTargetText(node, edge) {
+  function directTargetText(node, edge, view) {
     if (!edge || edge.kind === "caller") return tr("js.settings.tier_routing.caller.sub");
-    if (edge.dangling) return edge.target || edge.to || "";
-    if (edge.pin) return pinLabel(edge.pin, edge.to || edge.target || "");
-    const size = edge.size || "*";
-    if (edge.kind === "@caller" || edge.kind === "@lead") return edge.kind + "." + size;
-    if (edge.kind === "harness") return dispToken(edge.to + "." + size);
-    return (edge.to || edge.target || "") + (size !== "*" ? ":" + size : "");
+    const disabled = view ? edgeDisabled(view, node, edge) : "";
+    let base;
+    if (edge.dangling) base = edge.target || edge.to || "";
+    else if (edge.pin) base = pinLabel(edge.pin, edge.to || edge.target || "");
+    else {
+      const size = edge.size || "*";
+      if (edge.kind === "@caller" || edge.kind === "@lead") base = edge.kind + "." + size;
+      else if (edge.kind === "harness") base = dispToken(edge.to + "." + size);
+      else base = (edge.to || edge.target || "") + (size !== "*" ? ":" + size : "");
+    }
+    return disabled ? base + " · " + disabledText(disabled) : base;
   }
   function resolvedSummary(view, node) {
     const route = M.primaryRoute(node);
     if (!route) return "";
-    if (M.isDynamicRoute(route)) return dynamicRouteText(route);
+    const disabled = routeDisabled(view, route);
+    if (M.isDynamicRoute(route)) {
+      const dyn = dynamicRouteText(route);
+      return disabled ? dyn + " · " + disabledText(disabled) : dyn;
+    }
     if (route.error) return route.error;
     const target = route.pin
       ? pinLabel(route.pin, route.bundle || "")
       : route.bundle || (route.harness ? dispToken(route.harness + "." + (route.resolved || route.size || node.size || "*")) : "");
+    if (disabled) return target + (target ? " · " : "") + disabledText(disabled);
     const binding = route.pin ? "" : M.bindText(route);
-    return target + (binding ? " (" + binding + ")" : "") + (route.unavailable ? " · " + route.unavailable : "");
+    const unavailable = route.unavailable && !staleDisabledText(view, route.unavailable) ? " · " + route.unavailable : "";
+    return target + (binding ? " (" + binding + ")" : "") + unavailable;
   }
   // Dynamic terminal hops contain a simulated backend harness in hop.to.
   // Only concrete hops may expose it; project bare remaps stay concrete.
@@ -129,7 +164,7 @@
   }
 
   // ---- route chips (the dock, the inspector, a bare row's tooltip)
-  function routeChips(route, empty) {
+  function routeChips(route, empty, view) {
     const wrap = el("span", "route");
     if (!route) { wrap.append(el("span", "hint", empty || "")); return wrap; }
     const dyn = M.dynamicKind(route), hops = route.hops || [];
@@ -147,16 +182,37 @@
       wrap.append(chip);
     });
     if (route.bundle && !hops.length) wrap.lastChild.classList.add("end");
+    const disabled = routeDisabled(view, route);
+    if (disabled) {
+      const msg = disabledText(disabled);
+      wrap.classList.add("tr-disabled");
+      wrap.dataset.tierDisabled = disabledTarget(disabled);
+      if (dyn) {
+        const dynText = dynamicRouteText(route);
+        wrap.append(el("span", "binding", dynText + " · " + msg));
+      } else {
+        const binding = el("span", "err tr-disabled-ref", msg);
+        binding.dataset.tierDisabled = disabledTarget(disabled);
+        wrap.append(binding);
+      }
+      if (route.availability_unknown) {
+        const note = el("span", "unknown", route.availability_unknown);
+        note.dataset.tierAvailabilityUnknown = route.harness;
+        wrap.append(note);
+      }
+      return wrap;
+    }
     if (dyn) {
       wrap.append(el("span", "binding", dynamicRouteText(route)));
     } else {
-      const binding = route.binding_error ? el("span", "err", route.binding_error)
+      const bindingError = staleDisabledText(view, route.binding_error) ? "" : route.binding_error;
+      const binding = bindingError ? el("span", "err", bindingError)
         : route.pin ? null
         : el("span", "binding rmodel", [dispHarness(route.harness), route.provider, route.model, route.effort].filter(Boolean).join(" · "));
       if (binding) wrap.append(binding);
       // Backend availability is caller-independent today (no production
       // backend sets crossHarnessRefusal). It applies to concrete routes.
-      if (route.unavailable) {
+      if (route.unavailable && !staleDisabledText(view, route.unavailable)) {
         (binding || wrap).dataset.tierUnavailable = route.harness;
         wrap.append(el("span", "err rerr", route.unavailable));
       }
@@ -183,9 +239,15 @@
     const activeRoutes = node.size
       ? (node.routes || []).filter(function (r) { return r.size === node.size; })
       : (node.routes || []);
-    const unavail = activeRoutes.find(function (r) { return !(M.isDynamicRoute && M.isDynamicRoute(r)) && r.unavailable; });
-    card.title = unavail ? unavail.unavailable : node.name;
-    if (unavail) {
+    const disabledRoute = activeRoutes.find(function (r) { return routeDisabled(S.view, r); });
+    const disabledHarness = disabledRoute ? routeDisabled(S.view, disabledRoute) : "";
+    const unavail = !disabledRoute && activeRoutes.find(function (r) { return !(M.isDynamicRoute && M.isDynamicRoute(r)) && r.unavailable && !staleDisabledText(S.view, r.unavailable); });
+    card.title = disabledRoute ? disabledText(disabledHarness) : unavail ? unavail.unavailable : node.name;
+    if (disabledRoute) {
+      card.classList.add("unavail", "tr-disabled");
+      card.dataset.tierUnavailable = disabledHarness;
+      card.dataset.tierDisabled = disabledTarget(disabledHarness) || disabledHarness;
+    } else if (unavail) {
       card.classList.add("unavail");
       card.dataset.tierUnavailable = unavail.harness;
     }
@@ -193,11 +255,21 @@
     card.append(el("span", "dot"), el("b", "nm", title));
     const missing = edges.find(function (e) { return e.dangling; });
     if (missing) card.append(unavailMark(tr("js.settings.tier_routing.matrix.dangling", missing.target || missing.to)));
+    if (disabledRoute) {
+      const tag = el("span", "tag warn tr-warning tr-disabled-tag", tr("js.settings.tier_routing.disabled.tag"));
+      tag.title = disabledText(disabledHarness);
+      card.append(tag);
+    }
     if (node.shadows_global_bundle) card.append(el("span", "tag warn tr-warning", tr("js.settings.tier_routing.matrix.shadow")));
     edges.filter(function (e) { return e.selector !== "*"; }).forEach(function (e) {
       const pin = el("span", "pin d-" + (M.destOfEdge ? M.destOfEdge(S.view, node, e) : "other"));
       pin.dataset.selector = e.selector;
-      pin.title = M.sh(e.selector) + " → " + directTargetText(node, e);
+      pin.title = M.sh(e.selector) + " → " + directTargetText(node, e, S.view);
+      const disabled = edgeDisabled(S.view, node, e);
+      if (disabled) {
+        pin.classList.add("tr-disabled");
+        pin.dataset.tierDisabled = disabledTarget(disabled) || disabled;
+      }
       card.append(pin);
     });
     if (node.kind === "role" && node.size) card.append(el("span", "szl", M.sh(node.size)));
@@ -211,7 +283,10 @@
 
   // ---- the project's bare sizes
   function harnessNames(view) {
-    return M.layout(view).terms.filter(function (id) { return id.indexOf("h:") === 0 && id.slice(2) !== "pi"; }).map(function (id) { return id.slice(2); });
+    return M.layout(view).terms.filter(function (id) {
+      const h = id.indexOf("h:") === 0 ? id.slice(2) : "";
+      return h && h !== "pi" && !(M.harnessDisabled && M.harnessDisabled(view, h));
+    }).map(function (id) { return id.slice(2); });
   }
   function legacyPiToken(pointer) {
     const token = String(pointer || "");
@@ -267,11 +342,18 @@
       const select = el("select", "sel bsel mono");
       select.setAttribute("aria-label", tr("js.settings.tier_routing.bare.target", b.size));
       bareOptions(host, select, b.size);
+      const decoded = b.pointer ? M.decode(b.pointer, view) : null;
+      const pointerDisabled = decoded && decoded.kind === "harness" && M.harnessDisabled && M.harnessDisabled(view, decoded.name) ? decoded.name : "";
+      const routeDisabledHarness = b.route ? routeDisabled(view, b.route) : "";
+      const disabled = pointerDisabled || routeDisabledHarness;
       if (b.pointer && !Array.from(select.options).some(function (o) { return o.value === b.pointer; })) {
         const legacy = legacyPiToken(b.pointer);
-        const label = legacy ? tr("js.settings.tier_routing.retired_pi") + " (" + legacy + ")" : bundleOptionText(b);
+        const label = legacy
+          ? tr("js.settings.tier_routing.retired_pi") + " (" + legacy + (disabled ? " · " + tr("js.settings.tier_routing.disabled.tag") : "") + ")"
+          : disabled ? tr("js.settings.tier_routing.disabled.option", bundleOptionText(b)) : bundleOptionText(b);
         const o = el("option", "", label);
         o.value = b.pointer;
+        if (disabled) o.dataset.tierDisabled = disabledTarget(disabled) || disabled;
         select.append(o);
       }
       select.value = b.pointer;
@@ -291,7 +373,16 @@
       const bound = dynamic ? dynamicRouteText(b.route) : M.bindText(b.route);
       const result = el("span", "bres", bound);
       result.title = bound;
-      if (!dynamic && b.route && b.route.unavailable) {
+      if (disabled) {
+        const msg = disabledText(disabled);
+        row.classList.add("unavail", "tr-disabled");
+        row.dataset.tierUnavailable = disabled;
+        row.dataset.tierDisabled = disabledTarget(disabled) || disabled;
+        result.textContent = msg;
+        result.title = msg;
+        result.classList.add("tr-warning", "tr-disabled-ref");
+        result.dataset.tierDisabled = disabledTarget(disabled) || disabled;
+      } else if (!dynamic && b.route && b.route.unavailable && !staleDisabledText(view, b.route.unavailable)) {
         row.classList.add("unavail");
         row.dataset.tierUnavailable = b.route.harness;
         result.title = b.route.unavailable;
@@ -353,8 +444,24 @@
       const star = el("span", "star" + (use["*"] ? " used" : ""), "*");
       star.title = tr("js.settings.tier_routing.star.hint");
       th.append(star, el("span", "tcnt", use.total ? String(use.total) : ""));
-      const why = view.unavailable && view.unavailable[h], unknown = view.availability_unknown && view.availability_unknown[h];
-      if (why) { term.classList.add("unavail"); term.dataset.tierUnavailable = h; th.append(unavailMark(why)); }
+      const whyKey = disabledTarget(h) || h;
+      const rawWhy = view.unavailable && (view.unavailable[h] || view.unavailable[whyKey]);
+      const disabled = (M.harnessDisabled && M.harnessDisabled(view, h)) ||
+        (!Array.isArray(view.disabled_harnesses) && rawWhy && String(rawWhy).indexOf("disabled_harness") >= 0);
+      const unknown = view.availability_unknown && view.availability_unknown[h];
+      if (disabled) {
+        const msg = disabledText(h);
+        term.classList.add("unavail", "tr-disabled");
+        term.dataset.tierUnavailable = h;
+        term.dataset.tierDisabled = whyKey;
+        term.title = msg;
+        const mark = unavailMark(msg);
+        mark.dataset.tierDisabled = whyKey;
+        th.append(mark);
+        const tag = el("span", "tag warn tr-warning tr-disabled-tag", tr("js.settings.tier_routing.disabled.tag"));
+        tag.title = msg;
+        th.append(tag);
+      } else if (rawWhy && !staleDisabledText(view, rawWhy)) { term.classList.add("unavail"); term.dataset.tierUnavailable = h; th.append(unavailMark(rawWhy)); }
       else if (unknown) { term.dataset.tierAvailabilityUnknown = h; term.title = unknown; }
       term.append(th);
       const chips = el("div", "tchips");
@@ -396,8 +503,24 @@
         term.append(chips);
       } else term.append(el("span", "tsub mono", [dispHarness(b.harness), b.model, b.effort].filter(Boolean).join(" · ")));
       term.append(el("span", "tcnt", String(b.refs ?? u.bundle[b.name] ?? 0)));
-      const why = view.unavailable && view.unavailable[b.harness];
-      if (why) { term.classList.add("unavail"); term.dataset.tierUnavailable = b.harness; term.title = why; }
+      const bundleHarnesses = b.slots
+        ? Object.keys(b.slots).map(function (size) { return b.slots[size] && b.slots[size].harness; }).filter(function (h, i, all) { return h && all.indexOf(h) === i; })
+        : [b.harness];
+      const disabledH = bundleHarnesses.find(function (h) {
+        if (M.harnessDisabled && M.harnessDisabled(view, h)) return true;
+        if (Array.isArray(view.disabled_harnesses)) return false;
+        const why = view.unavailable && (view.unavailable[h] || view.unavailable[disabledTarget(h)]);
+        return why && String(why).indexOf("disabled_harness") >= 0;
+      });
+      const why = view.unavailable && (view.unavailable[b.harness] || view.unavailable[disabledTarget(b.harness)]);
+      if (disabledH) {
+        const msg = disabledText(disabledH);
+        term.classList.add("unavail", "tr-disabled");
+        term.dataset.tierUnavailable = disabledH;
+        term.dataset.tierDisabled = disabledTarget(disabledH) || disabledH;
+        term.title = msg;
+        term.append(el("span", "tag warn tr-warning tr-disabled-tag", tr("js.settings.tier_routing.disabled.tag")));
+      } else if (why && !staleDisabledText(view, why)) { term.classList.add("unavail"); term.dataset.tierUnavailable = b.harness; term.title = why; }
       col.append(term);
     });
     col.querySelectorAll(".term").forEach(function (term) {

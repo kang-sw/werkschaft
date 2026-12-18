@@ -46,6 +46,12 @@
   // ctl names a control "<group>:<part>" so focus finds it again after a rebuild.
   function ctl(node, key) { node.dataset.inspCtl = key; return node; }
   function retiredLabel() { return RETIRED + " (" + tr("js.settings.tier_routing.retired_pi") + ")"; }
+  function disabledTarget(h) { return M.harnessTarget ? M.harnessTarget(h) : (String(h || "").trim().toLowerCase() === "pi" ? "werk" : String(h || "").trim().toLowerCase()); }
+  function disabledText(h) { return tr("js.settings.tier_routing.disabled.reference", dispHarness(disabledTarget(h) || h)); }
+  function disabledOptionLabel(h) {
+    const base = h === RETIRED ? retiredLabel() : dispHarness(h);
+    return base + " (" + tr("js.settings.tier_routing.disabled.tag") + ")";
+  }
   function slug(host, name) {
     const view = host.S.view, pins = window.WsTierPins;
     if (!M.SLUG.test(name)) return tr("js.settings.tier_routing.name.hint");
@@ -173,10 +179,25 @@
     if (nodes.children.length) target.append(nodes);
     const harnesses = document.createElement("optgroup");
     harnesses.label = tr("js.settings.tier_routing.group.harnesses");
-    M.PALETTE.concat(view.harnesses.filter(function (h) { return M.PALETTE.indexOf(h) < 0 && d.kind === "harness" && d.name === h; }))
-      .concat(d.kind === "harness" && d.name === RETIRED ? [RETIRED] : [])
+    const storedHarness = d.kind === "harness" ? d.name : "";
+    const currentRoute = (node.routes || []).find(function (r) { return r.size === selector; });
+    const routeDisabled = currentRoute ? M.routeDisabledHarness(view, currentRoute) : "";
+    const storedRouteDisabled = Boolean(routeDisabled && storedHarness &&
+      (M.harnessTarget(routeDisabled) === M.harnessTarget(storedHarness) || routeDisabled === storedHarness));
+    const harnessDisabled = function (h) { return M.harnessDisabled(view, h) || (h === storedHarness && storedRouteDisabled); };
+    const selectable = M.PALETTE.filter(function (h) { return !harnessDisabled(h); })
+      .concat(view.harnesses.filter(function (h) {
+        return M.PALETTE.indexOf(h) < 0 && d.kind === "harness" && d.name === h && !harnessDisabled(h);
+      }));
+    const storedDisabled = storedHarness && (storedHarness === RETIRED || harnessDisabled(storedHarness)) ? [storedHarness] : [];
+    selectable.concat(storedDisabled)
       .filter(function (h, i, all) { return all.indexOf(h) === i; })
-      .forEach(function (h) { harnesses.append(option("harness:" + h, h === RETIRED ? retiredLabel() : dispHarness(h))); });
+      .forEach(function (h) {
+        const disabled = harnessDisabled(h);
+        const opt = option("harness:" + h, disabled ? disabledOptionLabel(h) : h === RETIRED ? retiredLabel() : dispHarness(h));
+        if (disabled) opt.dataset.tierDisabled = disabledTarget(h) || h;
+        harnesses.append(opt);
+      });
     if (!primary) harnesses.append(option("caller:@caller", tr("js.settings.tier_routing.dynamic.caller")));
     harnesses.append(option("lead:@lead", tr("js.settings.tier_routing.dynamic.lead")));
     target.append(harnesses);
@@ -237,6 +258,17 @@
       target.title = missing;
       target.setAttribute("aria-invalid", "true");
       out.push(el("p", "tr-row-msg bad", missing));
+    }
+    const route = currentRoute;
+    const disabledHarness = d.kind === "harness" && harnessDisabled(d.name) ? d.name : M.routeDisabledHarness(view, route);
+    if (disabledHarness) {
+      const msg = disabledText(disabledHarness);
+      row.classList.add("tr-disabled");
+      row.dataset.tierDisabled = disabledTarget(disabledHarness) || disabledHarness;
+      target.title = msg;
+      const note = el("p", "tr-row-msg tr-warning tr-disabled-ref", msg);
+      note.dataset.tierDisabled = disabledTarget(disabledHarness) || disabledHarness;
+      out.push(note);
     }
     return out;
   }
@@ -441,7 +473,7 @@
     const lines = el("div", "tlines");
     (node.size ? node.routes.filter(function (r) { return r.size === node.size; }) : node.routes).forEach(function (route) {
       const line = el("div", "tline");
-      line.append(G.routeChips(route, ""));
+      line.append(G.routeChips(route, "", view));
       lines.append(line);
     });
     trace.append(lines);
@@ -482,7 +514,7 @@
     hGroup.label = tr("js.settings.tier_routing.group.harnesses");
     const harnesses = M.PALETTE.concat((host.S.view && host.S.view.harnesses ? host.S.view.harnesses : []).filter(function (h) {
       return M.PALETTE.indexOf(h) < 0 && h !== "pi";
-    }));
+    })).filter(function (h) { return !M.harnessDisabled(host.S.view, h); });
     harnesses.forEach(function (h) {
       const o = el("option", "", dispToken(h + ".*"));
       o.value = h + ".*";

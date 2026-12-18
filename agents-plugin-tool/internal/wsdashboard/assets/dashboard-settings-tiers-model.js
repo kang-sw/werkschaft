@@ -23,6 +23,37 @@
   function annotate(view) { return window.WsTierPins ? window.WsTierPins.annotateView(view) : view; }
   function visibleBundles(bundles) { return window.WsTierPins ? window.WsTierPins.visibleBundles(bundles) : (bundles || []); }
 
+  // Stored legacy Pi redirects run on werk; explicit pi-rpc stays its own
+  // builtin. Bundle editors and the graph share this policy predicate.
+  function harnessTarget(name) {
+    const h = String(name || "").trim().toLowerCase();
+    return h === "pi" ? "werk" : h;
+  }
+  function harnessDisabled(view, name) {
+    const list = view && Array.isArray(view.disabled_harnesses) ? view.disabled_harnesses : [];
+    if (!list.length) return false;
+    const target = harnessTarget(name);
+    if (!target) return false;
+    return list.some(function (item) { return harnessTarget(item) === target; });
+  }
+  function routeDisabledHarness(view, route) {
+    if (!route) return "";
+    const text = String(route.binding_error || "") + " " + String(route.unavailable || "");
+    const mentions = text.indexOf("disabled_harness") >= 0;
+    if (mentions) {
+      let named = route.harness || "";
+      if (!named) {
+        const match = /harness "([^"]+)"/.exec(text);
+        named = match ? match[1] : "";
+      }
+      // A live policy list supersedes a stale backend refusal: re-enabling a
+      // harness clears the warning without waiting for a reload.
+      if (view && Array.isArray(view.disabled_harnesses)) return named && harnessDisabled(view, named) ? named : "";
+      return named;
+    }
+    return route.harness && harnessDisabled(view, route.harness) ? route.harness : "";
+  }
+
   function clone(value) { return value === undefined ? undefined : JSON.parse(JSON.stringify(value)); }
   function canon(value) {
     if (Array.isArray(value)) return value.map(canon);
@@ -313,6 +344,10 @@
       const toCaller = to && (to.edges || []).some(function (e) { return e.selector === "*" && (e.kind === "caller" || e.kind === "@caller"); });
       text = toCaller ? tr("js.settings.tier_routing.drop.node_caller", pointer) : pointer;
     } else text = pointer;
+    if (kind === "harness" && harnessDisabled(view, p[1])) {
+      const target = harnessTarget(p[1]) || p[1];
+      return { ok: false, reason: tr("js.settings.tier_routing.drop.disabled", target), ptr: pointer, text: text };
+    }
     if (src.type === "bare") {
       if (kind === "node") return { ok: false, reason: tr("js.settings.tier_routing.drop.bare_node"), ptr: pointer, text: text };
       return { ok: true, ptr: pointer, text: text };
@@ -337,9 +372,10 @@
     const ids = ["caller", "@lead"], used = {};
     (view.nodes || []).forEach(function (n) { (n.edges || []).forEach(function (e) { if (e.pin) used[e.pin.harness] = true; else if (e.kind === "harness") used[e.to] = true; }); });
     (view.bare || []).forEach(function (b) { const d = decode(b.effective); if (b.pin) used[b.pin.harness] = true; else if (d.kind === "harness") used[d.name] = true; });
-    const extra = Object.keys(used).filter(function (h) { return used[h] && PALETTE.indexOf(h) < 0; });
-    const harnesses = view.harnesses || [];
-    PALETTE.concat(harnesses.filter(function (h) { return extra.indexOf(h) >= 0; }), extra.filter(function (h) { return harnesses.indexOf(h) < 0; }))
+    const harnesses = (view.harnesses || []).filter(function (h) { return !harnessDisabled(view, h); });
+    const selectable = PALETTE.filter(function (h) { return !harnessDisabled(view, h); });
+    const extra = Object.keys(used).filter(function (h) { return used[h] && selectable.indexOf(h) < 0; });
+    selectable.concat(harnesses.filter(function (h) { return extra.indexOf(h) >= 0; }), extra.filter(function (h) { return harnesses.indexOf(h) < 0; }))
       .filter(function (h, i, all) { return all.indexOf(h) === i; })
       .forEach(function (h) { ids.push("h:" + h); });
     visibleBundles(view.bundles).forEach(function (b) { ids.push("b:" + b.name); });
@@ -591,6 +627,7 @@
     destOfTerminal: destOfTerminal, primaryRoute: primaryRoute, destOfNode: destOfNode, destOfEdge: destOfEdge, isDynamicEdge: isDynamicEdge,
     destFamilies: destFamilies,
     nodeTargetCheck: nodeTargetCheck, evalDrop: evalDrop, layout: layout,
+    harnessTarget: harnessTarget, harnessDisabled: harnessDisabled, routeDisabledHarness: routeDisabledHarness,
     routesFor: routesFor, litFor: litFor, usage: usage, termId: termId, bindText: bindText
   };
 })();
