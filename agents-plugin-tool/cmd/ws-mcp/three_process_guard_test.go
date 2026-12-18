@@ -17,10 +17,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/holderhub"
 	"github.com/kang-sw/devenv/internal/wsagent"
@@ -98,7 +100,24 @@ func (s *threeProcessStack) trackPID(pid int) {
 	if _, ok := s.trackedPIDs[pid]; ok {
 		return
 	}
-	stamp, _ := dashboardProcessIdentity(pid)
+	// Record the PID before capturing its identity so cleanup always knows the
+	// child exists. A missing initial identity is never filled in later.
+	s.trackedPIDs[pid] = ""
+	var stamp string
+	wstestutil.Wait(s.t, fmt.Sprintf("initial kernel identity for tracked child pid=%d", pid), func() (bool, string) {
+		if !wsstate.ProcessAlive(pid) {
+			return true, ""
+		}
+		got, err := dashboardProcessIdentity(pid)
+		if err != nil {
+			return false, err.Error()
+		}
+		if got == "" {
+			return true, ""
+		}
+		stamp = got
+		return true, ""
+	})
 	s.trackedPIDs[pid] = stamp
 }
 
@@ -151,10 +170,12 @@ func (s *threeProcessStack) spawnDirect(id string, pty bool) int {
 	if err != nil {
 		s.t.Fatalf("spawn direct child %s: %v", id, err)
 	}
+	if st.PID > 0 {
+		s.trackPID(st.PID)
+	}
 	if st.PID <= 0 || st.PayloadPID != 0 {
 		s.t.Fatalf("direct child %s status=%+v", id, st)
 	}
-	s.trackPID(st.PID)
 	wstestutil.Wait(s.t, "direct child ready "+id, func() (bool, string) {
 		return strings.Contains(s.sink.output(id), "READY"), s.sink.dump(id)
 	})
@@ -187,10 +208,12 @@ func (s *threeProcessStack) launchShardSession(profile, name string) threeProces
 	if err != nil {
 		s.t.Fatalf("production tenant spawn profile=%s name=%s: %v", profile, name, err)
 	}
+	if st.PID > 0 {
+		s.trackPID(st.PID)
+	}
 	if st.PID <= 0 || st.PayloadPID != 0 {
 		s.t.Fatalf("tenant child %s profile=%s status=%+v", name, profile, st)
 	}
-	s.trackPID(st.PID)
 	open, err := json.Marshal(map[string]any{
 		"type": "open", "cwd": cwd, "agentDir": s.slot,
 		"args": []string{"--mode", "rpc", "-e", "builtin:ws-bridge"},
@@ -257,40 +280,7 @@ func (s *threeProcessStack) stopFixtureTenants(strict bool) {
 	}
 }
 
-func (s *threeProcessStack) teardown(strict bool) {
-	if s.tornDown {
-		return
-	}
-	s.tornDown = true
-	t := s.t
-	for _, m := range s.managers {
-		if err := m.Close(); err != nil && strict {
-			t.Errorf("close standalone manager: %v", err)
-		}
-	}
-	s.managers = nil
-	if s.hub != nil {
-		s.stopFixtureTenants(strict)
-		result, release := s.hub.StopAllFenced()
-		release()
-		if len(result.Remaining) > 0 {
-			if strict {
-				t.Errorf("StopAllFenced remaining children: %+v", result.Remaining)
-			} else {
-				t.Logf("StopAllFenced remaining children: %+v", result.Remaining)
-			}
-		}
-	}
-	if s.daemon != nil {
-		s.daemon.Close()
-		wstestutil.WaitSignal(t, "three-process daemon closed", s.daemon.Done())
-		s.daemon = nil
-	}
-	if s.hub != nil {
-		s.hub.Close()
-		s.hub = nil
-	}
-	threeProcessCleanupHolders(t, []string{s.dir, s.cache})
+func (s *threeProcessStack) cleanupTrackedPIDs(t *testing.T, strict bool) {
 	pids := make([]int, 0, len(s.trackedPIDs))
 	for pid := range s.trackedPIDs {
 		pids = append(pids, pid)
@@ -302,16 +292,65 @@ func (s *threeProcessStack) teardown(strict bool) {
 		}
 		stamp := s.trackedPIDs[pid]
 		if stamp == "" {
-			stamp, _ = dashboardProcessIdentity(pid)
-		}
-		if stamp == "" {
 			if strict {
-				t.Errorf("tracked child pid=%d alive without kernel identity", pid)
+				t.Errorf("tracked child pid=%d alive without captured kernel identity; refusing signal", pid)
+			} else {
+				t.Logf("tracked child pid=%d alive without captured kernel identity; refusing signal", pid)
 			}
 			continue
 		}
 		cleanupHolderProcess(t, pid, stamp)
 	}
+}
+
+func (s *threeProcessStack) teardown(strict bool) {
+	if s.tornDown {
+		return
+	}
+	s.tornDown = true
+	t := s.t
+	// Register every phase as a defer so a fatal wait in an earlier phase
+	// still closes later resources and no fixture child is left orphaned.
+	defer s.cleanupTrackedPIDs(t, strict)
+	defer func() {
+		threeProcessCleanupHolders(t, []string{s.dir, s.cache})
+	}()
+	defer func() {
+		if s.hub != nil {
+			s.hub.Close()
+			s.hub = nil
+		}
+	}()
+	defer func() {
+		if s.daemon != nil {
+			s.daemon.Close()
+			wstestutil.WaitSignal(t, "three-process daemon closed", s.daemon.Done())
+			s.daemon = nil
+		}
+	}()
+	defer func() {
+		if s.hub == nil {
+			return
+		}
+		s.stopFixtureTenants(strict)
+		result, release := s.hub.StopAllFenced()
+		release()
+		if len(result.Remaining) > 0 {
+			if strict {
+				t.Errorf("StopAllFenced remaining children: %+v", result.Remaining)
+			} else {
+				t.Logf("StopAllFenced remaining children: %+v", result.Remaining)
+			}
+		}
+	}()
+	defer func() {
+		for _, m := range s.managers {
+			if err := m.Close(); err != nil && strict {
+				t.Errorf("close standalone manager: %v", err)
+			}
+		}
+		s.managers = nil
+	}()
 }
 
 func threeProcessAssertFloor(t *testing.T, dir string) {
@@ -363,11 +402,13 @@ func threeProcessDiscoverAuth(t *testing.T, cacheDir, kind string) core.Record {
 }
 
 type threeProcessHolderFile struct {
-	Dir   string
-	Kind  string
-	ID    string
-	PID   int
-	Token string
+	Dir        string
+	Kind       string
+	ID         string
+	PID        int
+	Token      string
+	StartedAt  string
+	StartTicks uint64
 }
 
 func threeProcessScanHolderRecords(t *testing.T, roots []string) []threeProcessHolderFile {
@@ -401,10 +442,12 @@ func threeProcessScanHolderRecords(t *testing.T, roots []string) []threeProcessH
 					t.Fatalf("read holder record %s: %v", path, err)
 				}
 				var rec struct {
-					Kind  string `json:"kind"`
-					ID    string `json:"id"`
-					PID   int    `json:"pid"`
-					Token string `json:"token"`
+					Kind       string `json:"kind"`
+					ID         string `json:"id"`
+					PID        int    `json:"pid"`
+					Token      string `json:"token"`
+					StartedAt  string `json:"started_at"`
+					StartTicks uint64 `json:"start_ticks,omitempty"`
 				}
 				if err := json.Unmarshal(raw, &rec); err != nil {
 					t.Fatalf("parse holder record %s: %v", path, err)
@@ -412,7 +455,10 @@ func threeProcessScanHolderRecords(t *testing.T, roots []string) []threeProcessH
 				if rec.Kind == "" || rec.PID <= 0 {
 					t.Fatalf("holder record %s has kind=%q pid=%d", path, rec.Kind, rec.PID)
 				}
-				records = append(records, threeProcessHolderFile{Dir: dir, Kind: rec.Kind, ID: rec.ID, PID: rec.PID, Token: rec.Token})
+				records = append(records, threeProcessHolderFile{
+					Dir: dir, Kind: rec.Kind, ID: rec.ID, PID: rec.PID, Token: rec.Token,
+					StartedAt: rec.StartedAt, StartTicks: rec.StartTicks,
+				})
 			}
 		}
 	}
@@ -465,6 +511,7 @@ type threeProcessAuditOptions struct {
 	ExpectedHostPIDs map[int]bool
 	DirectPayloads   map[int]string
 	ExePath          string
+	WsMCPPath        string
 	RequireLive      bool
 }
 
@@ -481,19 +528,93 @@ func threeProcessSortedUnique(pids []int) []int {
 	return out
 }
 
-func threeProcessImageMatches(pid int, procName, wantExe string) bool {
+func threeProcessSameImage(got, want string) bool {
+	cleanGot, cleanWant := filepath.Clean(got), filepath.Clean(want)
+	equal := func(a, b string) bool {
+		if runtime.GOOS == "windows" {
+			return strings.EqualFold(a, b)
+		}
+		return a == b
+	}
+	if equal(cleanGot, cleanWant) {
+		return true
+	}
+	resolvedGot, gotErr := filepath.EvalSymlinks(cleanGot)
+	resolvedWant, wantErr := filepath.EvalSymlinks(cleanWant)
+	return gotErr == nil && wantErr == nil && equal(filepath.Clean(resolvedGot), filepath.Clean(resolvedWant))
+}
+
+func threeProcessSameImageName(got, want string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(got, want)
+	}
+	return got == want
+}
+
+func threeProcessImageMatches(pid int, wantExe string) bool {
+	if strings.TrimSpace(wantExe) == "" {
+		return false
+	}
 	want := filepath.Clean(wantExe)
 	wantBase := filepath.Base(want)
 	got, err := dashboardProcessImage(pid)
-	if err == nil {
-		got = strings.TrimSpace(got)
-		if got != "" {
-			if filepath.Clean(got) == want || filepath.Base(got) == wantBase {
-				return true
-			}
-		}
+	if err != nil {
+		return false
 	}
-	return procName != "" && procName == wantBase
+	got = strings.TrimSpace(got)
+	if got == "" {
+		return false
+	}
+	if threeProcessSameImage(got, want) {
+		return true
+	}
+	// Some platforms report only a bare executable name.
+	return !strings.ContainsAny(got, `/\`) && threeProcessSameImageName(got, wantBase)
+}
+
+func threeProcessWindowsPlatformHelperName(name string) bool {
+	if runtime.GOOS != "windows" {
+		return false
+	}
+	return strings.EqualFold(name, "conhost.exe") || strings.EqualFold(name, "openconsole.exe")
+}
+
+func threeProcessWindowsPlatformHelper(pid int, procName string) bool {
+	if !threeProcessWindowsPlatformHelperName(procName) {
+		return false
+	}
+	got, err := dashboardProcessImage(pid)
+	if err != nil {
+		return false
+	}
+	got = strings.TrimSpace(got)
+	return got != "" && threeProcessWindowsPlatformHelperName(filepath.Base(got))
+}
+
+func threeProcessRecordIdentityStamp(rec core.Record) (string, bool) {
+	switch runtime.GOOS {
+	case "linux":
+		if rec.StartTicks == 0 {
+			return "", false
+		}
+		return strconv.FormatUint(rec.StartTicks, 10), true
+	case "darwin":
+		t, err := time.Parse(time.RFC3339Nano, rec.StartedAt)
+		if err != nil || t.IsZero() {
+			return "", false
+		}
+		return fmt.Sprintf("%d:%d", t.Unix(), t.Nanosecond()/1000), true
+	case "windows":
+		t, err := time.Parse(time.RFC3339Nano, rec.StartedAt)
+		if err != nil || t.IsZero() {
+			return "", false
+		}
+		// FILETIME is 100ns ticks since 1601-01-01 UTC.
+		ticks := uint64(t.Unix()+11644473600)*10_000_000 + uint64(t.Nanosecond()/100)
+		return fmt.Sprintf("%d:%d", uint32(ticks>>32), uint32(ticks)), true
+	default:
+		return "", false
+	}
 }
 
 func threeProcessAudit(t *testing.T, opts threeProcessAuditOptions) threeProcessAuditResult {
@@ -503,25 +624,33 @@ func threeProcessAudit(t *testing.T, opts threeProcessAuditOptions) threeProcess
 	}
 	roleByPID := map[int]string{}
 	rootByPID := map[int]string{}
-	addRole := func(pid int, role, root string) {
+	recordByPID := map[int]threeProcessHolderFile{}
+	addRole := func(pid int, role, root string) bool {
 		if prev, ok := roleByPID[pid]; ok && prev != role {
 			res.Violations = append(res.Violations, fmt.Sprintf("duplicate physical holder pid: root=%s role=%s pid=%d previous-role=%s", root, role, pid, prev))
-			return
+			return false
 		}
 		roleByPID[pid] = role
 		rootByPID[pid] = root
+		return true
 	}
 	for _, rec := range res.Records {
 		switch rec.Kind {
 		case "core":
 			res.CoreHolderPIDs = append(res.CoreHolderPIDs, rec.PID)
-			addRole(rec.PID, "core-holder", rec.Dir)
+			if addRole(rec.PID, "core-holder", rec.Dir) {
+				recordByPID[rec.PID] = rec
+			}
 		case "pty":
 			res.PTYHolderPIDs = append(res.PTYHolderPIDs, rec.PID)
-			addRole(rec.PID, "pty-holder", rec.Dir)
+			if addRole(rec.PID, "pty-holder", rec.Dir) {
+				recordByPID[rec.PID] = rec
+			}
 		case "shard":
 			res.StandalonePIDs = append(res.StandalonePIDs, rec.PID)
-			addRole(rec.PID, "standalone-shard-holder", rec.Dir)
+			if addRole(rec.PID, "standalone-shard-holder", rec.Dir) {
+				recordByPID[rec.PID] = rec
+			}
 			res.Violations = append(res.Violations, fmt.Sprintf("standalone shard holder detected: root=%s role=standalone-shard-holder pid=%d", rec.Dir, rec.PID))
 		default:
 			res.Violations = append(res.Violations, fmt.Sprintf("unsupported holder record: root=%s role=%s pid=%d kind=%s", rec.Dir, "unsupported-holder", rec.PID, rec.Kind))
@@ -540,26 +669,6 @@ func threeProcessAudit(t *testing.T, opts threeProcessAuditOptions) threeProcess
 		if len(res.PTYHolderPIDs) != 1 {
 			res.Violations = append(res.Violations, fmt.Sprintf("live guard requires exactly one pty-holder, found pids=%v", res.PTYHolderPIDs))
 		}
-	}
-	residentSet := map[int]bool{opts.DaemonPID: true}
-	for pid := range roleByPID {
-		residentSet[pid] = true
-	}
-	for pid := range residentSet {
-		res.Residents = append(res.Residents, pid)
-	}
-	sort.Ints(res.Residents)
-	if len(res.Residents) > 3 {
-		var parts []string
-		for _, pid := range res.Residents {
-			role := roleByPID[pid]
-			root := rootByPID[pid]
-			if pid == opts.DaemonPID {
-				role, root = "daemon", opts.StateDir
-			}
-			parts = append(parts, fmt.Sprintf("root=%s role=%s pid=%d", root, role, pid))
-		}
-		res.Violations = append(res.Violations, fmt.Sprintf("ws-mcp resident identities=%d exceed 3: %s", len(res.Residents), strings.Join(parts, "; ")))
 	}
 
 	rootSet := map[int]bool{opts.DaemonPID: true}
@@ -612,22 +721,42 @@ func threeProcessAudit(t *testing.T, opts threeProcessAuditOptions) threeProcess
 		ptyHolderPID = res.PTYHolderPIDs[0]
 	}
 	foundHost := map[int]bool{}
+	residentSet := map[int]bool{}
+	procRoleByPID := map[int]string{}
+	procRootByPID := map[int]string{}
 	sort.Slice(procs, func(i, j int) bool { return procs[i].PID < procs[j].PID })
 	for _, proc := range procs {
 		pid := proc.PID
 		out := threeProcessAuditProc{PID: pid, PPID: proc.PPID, Name: proc.Name}
+		// Count resident ws-mcp strictly from the OS snapshot's physical
+		// executable identity, including processes that have no holder record.
+		physicalWsMCP := pid == opts.DaemonPID || threeProcessImageMatches(pid, opts.WsMCPPath)
+		if physicalWsMCP {
+			residentSet[pid] = true
+		}
 		switch {
 		case pid == opts.DaemonPID:
 			out.Role, out.Root = "daemon", opts.StateDir
 		case roleByPID[pid] != "":
 			out.Role, out.Root = roleByPID[pid], rootByPID[pid]
+			if !physicalWsMCP {
+				res.Violations = append(res.Violations, fmt.Sprintf("holder image mismatch: root=%s role=%s pid=%d ppid=%d name=%s want-image=%s", out.Root, out.Role, pid, proc.PPID, proc.Name, filepath.Base(opts.WsMCPPath)))
+			}
+			if rec, ok := recordByPID[pid]; ok {
+				if want, hasIdentity := threeProcessRecordIdentityStamp(core.Record{StartedAt: rec.StartedAt, StartTicks: rec.StartTicks}); hasIdentity {
+					stamp, stampErr := dashboardProcessIdentity(pid)
+					if stampErr != nil || stamp == "" || stamp != want {
+						res.Violations = append(res.Violations, fmt.Sprintf("holder kernel identity mismatch: root=%s role=%s pid=%d identity=%q err=%v want-identity=%s", out.Root, out.Role, pid, stamp, stampErr, want))
+					}
+				}
+			}
 		case opts.ExpectedHostPIDs[pid]:
 			out.Role = "pi-fake-host-helper"
 			out.Root = filepath.Join(opts.CacheDir, "holders-go", "shards")
 			if coreHolderPID == 0 || proc.PPID != coreHolderPID {
 				res.Violations = append(res.Violations, fmt.Sprintf("pi-fake-host-helper parent mismatch: root=%s role=%s pid=%d ppid=%d want-ppid=%d name=%s", out.Root, out.Role, pid, proc.PPID, coreHolderPID, proc.Name))
 			}
-			if !threeProcessImageMatches(pid, proc.Name, opts.ExePath) {
+			if !threeProcessImageMatches(pid, opts.ExePath) {
 				res.Violations = append(res.Violations, fmt.Sprintf("pi-fake-host-helper image mismatch: root=%s role=%s pid=%d ppid=%d name=%s want-image=%s", out.Root, out.Role, pid, proc.PPID, proc.Name, filepath.Base(opts.ExePath)))
 			}
 			res.HelperPIDs = append(res.HelperPIDs, pid)
@@ -644,16 +773,22 @@ func threeProcessAudit(t *testing.T, opts threeProcessAuditOptions) threeProcess
 			if wantPPID == 0 || proc.PPID != wantPPID {
 				res.Violations = append(res.Violations, fmt.Sprintf("direct payload parent mismatch: root=%s role=%s pid=%d ppid=%d want-ppid=%d name=%s", out.Root, out.Role, pid, proc.PPID, wantPPID, proc.Name))
 			}
-			if !threeProcessImageMatches(pid, proc.Name, opts.ExePath) {
+			if !threeProcessImageMatches(pid, opts.ExePath) {
 				res.Violations = append(res.Violations, fmt.Sprintf("direct payload image mismatch: root=%s role=%s pid=%d ppid=%d name=%s want-image=%s", out.Root, out.Role, pid, proc.PPID, proc.Name, filepath.Base(opts.ExePath)))
 			}
 			res.DirectPayloadPIDs = append(res.DirectPayloadPIDs, pid)
-		case proc.Name == "ps" && proc.PPID == opts.DaemonPID:
+		case proc.Name == "ps" && proc.PPID == opts.DaemonPID && !physicalWsMCP:
 			out.Role, out.Root = "snapshot-helper", opts.StateDir
+		case physicalWsMCP:
+			out.Role, out.Root = "unexpected-ws-mcp", "(unmanaged)"
+			res.Violations = append(res.Violations, fmt.Sprintf("unexpected ws-mcp resident process: root=%s role=%s pid=%d ppid=%d name=%s", out.Root, out.Role, pid, proc.PPID, proc.Name))
+		case threeProcessWindowsPlatformHelper(pid, proc.Name):
+			out.Role, out.Root = "windows-conpty-helper", "(platform)"
 		default:
 			out.Role, out.Root = "unexpected-resident", "(unmanaged)"
 			res.Violations = append(res.Violations, fmt.Sprintf("unexpected resident process: root=%s role=%s pid=%d ppid=%d name=%s", out.Root, out.Role, pid, proc.PPID, proc.Name))
 		}
+		procRoleByPID[pid], procRootByPID[pid] = out.Role, out.Root
 		res.Procs = append(res.Procs, out)
 	}
 	for pid := range opts.ExpectedHostPIDs {
@@ -663,6 +798,22 @@ func threeProcessAudit(t *testing.T, opts threeProcessAuditOptions) threeProcess
 	}
 	res.HelperPIDs = threeProcessSortedUnique(res.HelperPIDs)
 	res.DirectPayloadPIDs = threeProcessSortedUnique(res.DirectPayloadPIDs)
+	for pid := range residentSet {
+		res.Residents = append(res.Residents, pid)
+	}
+	sort.Ints(res.Residents)
+	if len(res.Residents) > 3 {
+		var parts []string
+		for _, pid := range res.Residents {
+			role := procRoleByPID[pid]
+			root := procRootByPID[pid]
+			if pid == opts.DaemonPID {
+				role, root = "daemon", opts.StateDir
+			}
+			parts = append(parts, fmt.Sprintf("root=%s role=%s pid=%d", root, role, pid))
+		}
+		res.Violations = append(res.Violations, fmt.Sprintf("ws-mcp resident identities=%d exceed 3: %s", len(res.Residents), strings.Join(parts, "; ")))
+	}
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "three-process census: daemon=%d state-root=%s cache-root=%s resident-identities=%d\n",
@@ -1002,12 +1153,7 @@ func threeProcessCleanupHolders(t *testing.T, roots []string) {
 	t.Helper()
 	ctx, cancel := wstestutil.WaitContext(t)
 	defer cancel()
-	type target struct {
-		rec  core.Record
-		kind string
-	}
-	stampByPID := map[int]string{}
-	var attached []target
+	var attached []core.Record
 	for _, root := range roots {
 		for _, kind := range []string{"", "pty", "shard"} {
 			entries, err := core.Discover(ctx, core.DiscoveryOptions{CacheDir: root, Kind: kind})
@@ -1016,29 +1162,49 @@ func threeProcessCleanupHolders(t *testing.T, roots []string) {
 				continue
 			}
 			for _, entry := range entries {
-				if entry.Record.PID > 0 {
-					if _, ok := stampByPID[entry.Record.PID]; !ok {
-						stamp, _ := dashboardProcessIdentity(entry.Record.PID)
-						stampByPID[entry.Record.PID] = stamp
-					}
-				}
+				// Unauthenticated discovery proves no ownership and never supplies
+				// a PID or kernel identity for signaling.
 				if entry.Authenticated {
-					attached = append(attached, target{rec: entry.Record, kind: kind})
+					attached = append(attached, entry.Record)
 				}
 			}
 		}
 	}
+	verifiedStampByPID := map[int]string{}
+	refusedPID := map[int]bool{}
 	zero := int64(0)
-	for _, h := range attached {
-		c, err := core.Attach(ctx, h.rec)
+	for _, rec := range attached {
+		c, err := core.Attach(ctx, rec)
 		if err != nil {
 			continue
+		}
+		// Capture the kernel birth identity while the authenticated holder
+		// connection is live, then prove it matches the record identity.
+		stamp, stampErr := dashboardProcessIdentity(rec.PID)
+		expected, recordHasIdentity := threeProcessRecordIdentityStamp(rec)
+		switch {
+		case !recordHasIdentity:
+			t.Logf("holder pid=%d id=%s record has no verifiable kernel birth identity; refusing signal", rec.PID, rec.ID)
+		case stampErr != nil || stamp == "":
+			t.Errorf("holder pid=%d id=%s kernel birth identity unavailable: %v; refusing signal", rec.PID, rec.ID, stampErr)
+		case stamp != expected:
+			t.Errorf("holder pid=%d id=%s kernel birth identity %s does not match record %s; refusing signal", rec.PID, rec.ID, stamp, expected)
+		default:
+			if prev, ok := verifiedStampByPID[rec.PID]; ok {
+				if prev != stamp {
+					t.Errorf("holder pid=%d conflicting verified identities %s and %s; refusing signal", rec.PID, prev, stamp)
+					delete(verifiedStampByPID, rec.PID)
+					refusedPID[rec.PID] = true
+				}
+			} else if !refusedPID[rec.PID] {
+				verifiedStampByPID[rec.PID] = stamp
+			}
 		}
 		_, _ = c.Shutdown(ctx, core.ShutdownOptions{GraceMS: &zero})
 		c.Close()
 	}
 	var pids []int
-	for pid := range stampByPID {
+	for pid := range verifiedStampByPID {
 		pids = append(pids, pid)
 	}
 	sort.Ints(pids)
@@ -1046,15 +1212,7 @@ func threeProcessCleanupHolders(t *testing.T, roots []string) {
 		if !wsstate.ProcessAlive(pid) {
 			continue
 		}
-		stamp := stampByPID[pid]
-		if stamp == "" {
-			stamp, _ = dashboardProcessIdentity(pid)
-		}
-		if stamp == "" {
-			t.Errorf("holder pid=%d alive without kernel identity during cleanup", pid)
-			continue
-		}
-		cleanupHolderProcess(t, pid, stamp)
+		cleanupHolderProcess(t, pid, verifiedStampByPID[pid])
 	}
 }
 
@@ -1249,7 +1407,7 @@ func TestThreeProcessLiveGuard(t *testing.T) {
 	auditBefore := threeProcessAudit(t, threeProcessAuditOptions{
 		StateDir: s.dir, CacheDir: s.cache, DaemonPID: os.Getpid(),
 		ExpectedHostPIDs: expectedHostPIDs, DirectPayloads: directPayloads,
-		ExePath: s.exe, RequireLive: true,
+		ExePath: s.exe, WsMCPPath: s.identity.Path, RequireLive: true,
 	})
 	threeProcessFailAudit(t, auditBefore)
 	if len(auditBefore.Residents) != 3 {
@@ -1395,7 +1553,7 @@ func TestThreeProcessLiveGuard(t *testing.T) {
 	auditAfter := threeProcessAudit(t, threeProcessAuditOptions{
 		StateDir: s.dir, CacheDir: s.cache, DaemonPID: os.Getpid(),
 		ExpectedHostPIDs: expectedHostPIDs, DirectPayloads: directPayloads2,
-		ExePath: s.exe, RequireLive: true,
+		ExePath: s.exe, WsMCPPath: s.identity.Path, RequireLive: true,
 	})
 	threeProcessFailAudit(t, auditAfter)
 	if len(auditAfter.Residents) != 3 {
@@ -1432,6 +1590,7 @@ func TestThreeProcessStandaloneSelectionRejected(t *testing.T) {
 		if err != nil {
 			t.Fatalf("standalone ShardManagerFor instance=%s: %v", item.instance, err)
 		}
+		s.managers = append(s.managers, shardMgr)
 		client, err := shardMgr.Ensure(ctx)
 		if err != nil {
 			t.Fatalf("standalone shard Ensure instance=%s cache=%s: %v", item.instance, item.cacheDir, err)
@@ -1474,7 +1633,7 @@ func TestThreeProcessStandaloneSelectionRejected(t *testing.T) {
 	audit := threeProcessAudit(t, threeProcessAuditOptions{
 		StateDir: s.dir, CacheDir: s.cache, DaemonPID: os.Getpid(),
 		ExpectedHostPIDs: map[int]bool{}, DirectPayloads: map[int]string{},
-		ExePath: s.exe, RequireLive: false,
+		ExePath: s.exe, WsMCPPath: s.identity.Path, RequireLive: false,
 	})
 	if len(audit.StandalonePIDs) != 2 {
 		t.Fatalf("audit standalone pids=%v want 2", audit.StandalonePIDs)
