@@ -1650,6 +1650,341 @@ test("a Move source opened before admission gets a notice section in its active 
   assert.equal(frameDoc.reloads, 0);
 });
 
+test("a stale Move source notice updates in place through cancel, retry and completion", () => {
+  const doc = new FakeDocument();
+  doc.documentElement.setAttribute("data-rid", "lead-a");
+  const section = new FakeElement("section");
+  section.className = "migstate";
+  for (const [name, value] of Object.entries({
+    id: "migration-state",
+    "data-migration-status": "canceled",
+    "data-migration-key": "rail.mig.canceled",
+    "data-migration-job": "job-1",
+    "data-migration-source": "lead-a",
+    "data-migration-destination": "dest-a",
+    "data-migration-mode": "move",
+    "data-migration-for-source": "1",
+  })) section.setAttribute(name, value);
+  doc.body.appendChild(section);
+  let reloads = 0;
+  const toasts: Array<{ text: string; kind: string }> = [];
+  const ctl = createMigrationLiveController({
+    doc: doc as unknown as Document,
+    t: (key) => key,
+    toast: (text, opts) => toasts.push({ text, kind: opts.kind }),
+    reload: () => { reloads++; },
+  });
+  const oldAbort = abortHTML({
+    "data-migration-job": "job-1",
+    "data-migration-source": "lead-a",
+    "data-migration-destination": "dest-a",
+    "data-migration-mode": "move",
+    "data-migration-status": "canceled",
+  }, "Canceled");
+  ctl.railUpdate({ kind: "full", html: oldAbort });
+  assert.equal(section.getAttribute("data-migration-job"), "job-1");
+  assert.equal(section.getAttribute("data-migration-status"), "canceled");
+  assert.equal(section.getAttribute("data-migration-destination"), "dest-a");
+  assert.equal(section.querySelector(".migopen"), null);
+  assert.equal(reloads, 0);
+
+  ctl.railUpdate({
+    kind: "full",
+    html: rowHTML({
+      "data-rid": "lead-a",
+      "data-migration-job": "job-2",
+      "data-migration-source": "lead-a",
+      "data-migration-destination": "dest-b",
+      "data-migration-mode": "move",
+      "data-migration-status": "summarizing",
+      "data-migration-key": "rail.mig.summarizing",
+      "data-migration-active": "1",
+      "data-migration-for-source": "1",
+    }) + oldAbort,
+  });
+  assert.equal(section.getAttribute("data-migration-job"), "job-2");
+  assert.equal(section.getAttribute("data-migration-status"), "summarizing");
+  assert.equal(section.getAttribute("data-migration-key"), "rail.mig.summarizing");
+  assert.equal(section.getAttribute("data-migration-source"), "lead-a");
+  assert.equal(section.getAttribute("data-migration-destination"), "dest-b");
+  assert.equal(section.getAttribute("data-migration-mode"), "move");
+  assert.equal(section.getAttribute("data-migration-active"), "1");
+  assert.equal(section.hasAttribute("data-migration-fallback"), false);
+  assert.equal(section.getAttribute("data-migration-for-source"), "1");
+  assert.equal(section.querySelector(".migst")?.textContent, "js.rail.mig.summarizing");
+  assert.equal(section.querySelector(".migopen"), null);
+  assert.equal(reloads, 0, "a retried Move stays in place");
+  assert.equal(doc.body.querySelector("#migration-state"), section, "the stale section node is kept");
+
+  ctl.railUpdate({
+    kind: "full",
+    html: rowHTML({
+      "data-rid": "lead-a",
+      "data-migration-job": "job-2",
+      "data-migration-source": "lead-a",
+      "data-migration-destination": "dest-b",
+      "data-migration-mode": "move",
+      "data-migration-status": "completed",
+      "data-migration-key": "rail.mig.moved",
+      "data-migration-fallback": "1",
+      "data-migration-for-source": "1",
+    }) + oldAbort,
+  });
+  assert.equal(section.getAttribute("data-migration-job"), "job-2");
+  assert.equal(section.getAttribute("data-migration-status"), "completed");
+  assert.equal(section.getAttribute("data-migration-key"), "rail.mig.moved");
+  assert.equal(section.getAttribute("data-migration-destination"), "dest-b");
+  assert.equal(section.hasAttribute("data-migration-active"), false);
+  assert.equal(section.getAttribute("data-migration-fallback"), "1");
+  assert.equal(section.querySelector(".migst")?.textContent, "js.rail.mig.moved");
+  assert.equal(section.querySelector(".migfb")?.textContent, "js.rail.mig.fallback");
+  const open = section.querySelector(".migopen");
+  assert.ok(open);
+  assert.equal(open.getAttribute("href"), "/s/dest-b");
+  assert.equal(open.textContent, "js.rail.mig.open");
+  assert.equal(reloads, 0, "completion updates the viewed source in place");
+  assert.equal(doc.reloads, 0);
+  assert.deepEqual(toasts, [{ text: "js.rail.mig.moved · js.rail.mig.fallback", kind: "notice" }]);
+
+  ctl.railUpdate({ kind: "full", html: oldAbort });
+  assert.equal(section.getAttribute("data-migration-job"), "job-2");
+  assert.equal(section.getAttribute("data-migration-status"), "completed");
+  assert.equal(section.getAttribute("data-migration-destination"), "dest-b");
+  assert.equal(section.querySelector(".migopen")?.getAttribute("href"), "/s/dest-b", "overlay expiry keeps the completed link");
+  assert.equal(reloads, 0);
+  assert.equal(toasts.length, 1);
+});
+
+test("a stale Move source notice in an active frame updates in place through failure, retry and completion", () => {
+  const shell = new FakeDocument();
+  const frameDoc = new FakeDocument();
+  frameDoc.documentElement.setAttribute("data-rid", "lead-a");
+  const section = new FakeElement("section");
+  section.className = "migstate";
+  for (const [name, value] of Object.entries({
+    id: "migration-state",
+    "data-migration-status": "failed",
+    "data-migration-key": "rail.mig.failed",
+    "data-migration-job": "job-1",
+    "data-migration-source": "lead-a",
+    "data-migration-destination": "dest-a",
+    "data-migration-mode": "move",
+    "data-migration-for-source": "1",
+  })) section.setAttribute(name, value);
+  frameDoc.body.appendChild(section);
+  const iframe = new FakeElement("iframe");
+  iframe.className = "sframe on";
+  Object.assign(iframe, { contentDocument: frameDoc as unknown as Document });
+  shell.body.appendChild(iframe);
+  let reloads = 0;
+  const ctl = createMigrationLiveController({
+    doc: shell as unknown as Document,
+    t: (key) => key,
+    reload: () => { reloads++; },
+  });
+  const oldAbort = abortHTML({
+    "data-migration-job": "job-1",
+    "data-migration-source": "lead-a",
+    "data-migration-destination": "dest-a",
+    "data-migration-mode": "move",
+    "data-migration-status": "failed",
+  }, "Failed");
+  ctl.railUpdate({ kind: "full", html: oldAbort });
+  assert.equal(section.getAttribute("data-migration-job"), "job-1");
+  assert.equal(section.getAttribute("data-migration-status"), "failed");
+  assert.equal(section.getAttribute("data-migration-destination"), "dest-a");
+  assert.equal(reloads, 0);
+
+  ctl.railUpdate({
+    kind: "full",
+    html: rowHTML({
+      "data-rid": "lead-a",
+      "data-migration-job": "job-2",
+      "data-migration-source": "lead-a",
+      "data-migration-destination": "dest-b",
+      "data-migration-mode": "move",
+      "data-migration-status": "summarizing",
+      "data-migration-key": "rail.mig.summarizing",
+      "data-migration-active": "1",
+      "data-migration-for-source": "1",
+    }) + oldAbort,
+  });
+  assert.equal(section.getAttribute("data-migration-job"), "job-2");
+  assert.equal(section.getAttribute("data-migration-status"), "summarizing");
+  assert.equal(section.getAttribute("data-migration-key"), "rail.mig.summarizing");
+  assert.equal(section.getAttribute("data-migration-destination"), "dest-b");
+  assert.equal(section.getAttribute("data-migration-active"), "1");
+  assert.equal(section.querySelector(".migopen"), null);
+  assert.equal(shell.reloads, 0);
+  assert.equal(frameDoc.reloads, 0);
+  assert.equal(reloads, 0, "the active frame source updates in place");
+  assert.equal(frameDoc.body.querySelector("#migration-state"), section);
+
+  ctl.railUpdate({
+    kind: "full",
+    html: rowHTML({
+      "data-rid": "lead-a",
+      "data-migration-job": "job-2",
+      "data-migration-source": "lead-a",
+      "data-migration-destination": "dest-b",
+      "data-migration-mode": "move",
+      "data-migration-status": "completed",
+      "data-migration-key": "rail.mig.moved",
+      "data-migration-for-source": "1",
+    }) + oldAbort,
+  });
+  assert.equal(section.getAttribute("data-migration-job"), "job-2");
+  assert.equal(section.getAttribute("data-migration-status"), "completed");
+  assert.equal(section.getAttribute("data-migration-key"), "rail.mig.moved");
+  assert.equal(section.getAttribute("data-migration-destination"), "dest-b");
+  assert.equal(section.hasAttribute("data-migration-fallback"), false);
+  assert.equal(section.querySelector(".migopen")?.getAttribute("href"), "/s/dest-b");
+  assert.equal(section.querySelector(".migopen")?.textContent, "js.rail.mig.open");
+  assert.equal(shell.reloads, 0);
+  assert.equal(frameDoc.reloads, 0);
+  assert.equal(reloads, 0);
+
+  ctl.railUpdate({ kind: "full", html: oldAbort });
+  assert.equal(section.getAttribute("data-migration-job"), "job-2");
+  assert.equal(section.getAttribute("data-migration-destination"), "dest-b");
+  assert.equal(section.querySelector(".migopen")?.getAttribute("href"), "/s/dest-b");
+  assert.equal(reloads, 0);
+});
+
+test("an earlier destination fallback notice yields to a retried Move from the same source", () => {
+  const doc = new FakeDocument();
+  doc.documentElement.setAttribute("data-rid", "lead-a");
+  const section = new FakeElement("section");
+  section.className = "migstate";
+  for (const [name, value] of Object.entries({
+    id: "migration-state",
+    "data-migration-status": "completed",
+    "data-migration-key": "rail.mig.completed",
+    "data-migration-fallback": "1",
+    "data-migration-job": "job-0",
+    "data-migration-source": "lead-old",
+    "data-migration-destination": "lead-a",
+    "data-migration-mode": "move",
+  })) section.setAttribute(name, value);
+  doc.body.appendChild(section);
+  let reloads = 0;
+  const ctl = createMigrationLiveController({
+    doc: doc as unknown as Document,
+    t: (key) => key,
+    reload: () => { reloads++; },
+  });
+  ctl.railUpdate({
+    kind: "full",
+    html: rowHTML({
+      "data-rid": "dest-b",
+      "data-migration-job": "job-2",
+      "data-migration-source": "lead-a",
+      "data-migration-destination": "dest-b",
+      "data-migration-mode": "move",
+      "data-migration-status": "summarizing",
+      "data-migration-key": "rail.mig.summarizing",
+      "data-migration-active": "1",
+    }),
+  });
+  assert.equal(section.getAttribute("data-migration-job"), "job-2");
+  assert.equal(section.getAttribute("data-migration-source"), "lead-a");
+  assert.equal(section.getAttribute("data-migration-destination"), "dest-b");
+  assert.equal(section.getAttribute("data-migration-status"), "summarizing");
+  assert.equal(section.getAttribute("data-migration-key"), "rail.mig.summarizing");
+  assert.equal(section.getAttribute("data-migration-for-source"), "1");
+  assert.equal(section.hasAttribute("data-migration-fallback"), false);
+  assert.equal(section.querySelector(".migopen"), null);
+  assert.equal(reloads, 0);
+
+  ctl.railUpdate({
+    kind: "full",
+    html: rowHTML({
+      "data-rid": "dest-b",
+      "data-migration-job": "job-2",
+      "data-migration-source": "lead-a",
+      "data-migration-destination": "dest-b",
+      "data-migration-mode": "move",
+      "data-migration-status": "completed",
+      "data-migration-key": "rail.mig.completed",
+      "data-migration-fallback": "1",
+    }),
+  });
+  assert.equal(section.getAttribute("data-migration-job"), "job-2");
+  assert.equal(section.getAttribute("data-migration-status"), "completed");
+  assert.equal(section.getAttribute("data-migration-key"), "rail.mig.moved");
+  assert.equal(section.getAttribute("data-migration-destination"), "dest-b");
+  assert.equal(section.querySelector(".migopen")?.getAttribute("href"), "/s/dest-b");
+  assert.equal(reloads, 0);
+});
+
+test("existing placeholder pages stay bound to their original Move job", () => {
+  const direct = placeholderDocument({
+    "data-migration-status": "preparing",
+    "data-migration-key": "rail.mig.preparing",
+    "data-migration-job": "job-1",
+    "data-migration-source": "lead-a",
+    "data-migration-destination": "dest-a",
+    "data-migration-mode": "move",
+    "data-migration-for-source": "1",
+  });
+  direct.doc.documentElement.setAttribute("data-rid", "lead-a");
+  let directReloads = 0;
+  const directCtl = createMigrationLiveController({
+    doc: direct.doc as unknown as Document,
+    t: (key) => key,
+    reload: () => { directReloads++; },
+  });
+  const retryRow = rowHTML({
+    "data-rid": "lead-a",
+    "data-migration-job": "job-2",
+    "data-migration-source": "lead-a",
+    "data-migration-destination": "dest-b",
+    "data-migration-mode": "move",
+    "data-migration-status": "completed",
+    "data-migration-key": "rail.mig.moved",
+    "data-migration-for-source": "1",
+  });
+  directCtl.railUpdate({ kind: "full", html: retryRow });
+  assert.equal(direct.section.getAttribute("data-migration-job"), "job-1");
+  assert.equal(direct.section.getAttribute("data-migration-destination"), "dest-a");
+  assert.equal(direct.section.getAttribute("data-migration-status"), "preparing");
+  assert.equal(directReloads, 0);
+
+  const shell = new FakeDocument();
+  const frameDoc = new FakeDocument();
+  frameDoc.documentElement.setAttribute("data-rid", "lead-a");
+  frameDoc.documentElement.setAttribute("data-migration-placeholder", "1");
+  const section = new FakeElement("section");
+  section.className = "migstate";
+  for (const [name, value] of Object.entries({
+    id: "migration-state",
+    "data-migration-placeholder": "1",
+    "data-migration-status": "preparing",
+    "data-migration-key": "rail.mig.preparing",
+    "data-migration-job": "job-1",
+    "data-migration-source": "lead-a",
+    "data-migration-destination": "dest-a",
+    "data-migration-mode": "move",
+    "data-migration-for-source": "1",
+  })) section.setAttribute(name, value);
+  frameDoc.body.appendChild(section);
+  const iframe = new FakeElement("iframe");
+  iframe.className = "sframe on";
+  Object.assign(iframe, { contentDocument: frameDoc as unknown as Document });
+  shell.body.appendChild(iframe);
+  let frameReloads = 0;
+  const frameCtl = createMigrationLiveController({
+    doc: shell as unknown as Document,
+    t: (key) => key,
+    reload: () => { frameReloads++; },
+  });
+  frameCtl.railUpdate({ kind: "full", html: retryRow });
+  assert.equal(section.getAttribute("data-migration-job"), "job-1");
+  assert.equal(section.getAttribute("data-migration-destination"), "dest-a");
+  assert.equal(section.getAttribute("data-migration-status"), "preparing");
+  assert.equal(frameReloads, 0);
+});
+
 test("mount drains queued SSE updates in order and primes existing rail state quietly", () => {
   const queuedDoc = new FakeDocument();
   const toasts: Array<{ content: string; opts?: { kind?: string } }> = [];

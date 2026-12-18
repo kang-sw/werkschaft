@@ -680,8 +680,8 @@ export function createMigrationLiveController(opts: LiveControllerOptions): Migr
     }
   }
 
-  function syntheticMoveSourcePage(frameDoc: Document, snapshot: MigrationRailSnapshot): MigrationPageState | null {
-    const root = frameDoc.documentElement;
+  function syntheticMoveSourcePage(targetDoc: Document, snapshot: MigrationRailSnapshot): MigrationPageState | null {
+    const root = targetDoc.documentElement;
     const rid = root && typeof root.getAttribute === "function" ? root.getAttribute("data-rid") || "" : "";
     if (!rid) return null;
     const rank = (row: MigrationRowState): number => {
@@ -715,16 +715,38 @@ export function createMigrationLiveController(opts: LiveControllerOptions): Migr
     };
   }
 
+  function isCurrentMoveProjection(page: MigrationPageState): boolean {
+    return (
+      page.active ||
+      page.status === "preparing" ||
+      page.status === "summarizing" ||
+      page.status === "publishing" ||
+      page.status === "completed"
+    );
+  }
+
   function frameTarget(snapshot: MigrationRailSnapshot): { doc: Document; page: MigrationPageState; own: boolean } | null {
     const own = readPageState(doc);
-    if (own.present || own.placeholder) return { doc, page: own, own: true };
+    if (own.placeholder) return { doc, page: own, own: true };
+    if (own.present) {
+      // A normal session page can carry an older notice section (for example a
+      // canceled/failed Move source notice or a previous destination fallback).
+      // Prefer a current Move projection for the same root so retries update
+      // that section in place with its own job identity and destination.
+      const synthetic = syntheticMoveSourcePage(doc, snapshot);
+      const page = synthetic && isCurrentMoveProjection(synthetic) ? synthetic : own;
+      return { doc, page, own: true };
+    }
     if (placeholder) return null;
     const frameDoc = activeFrameDocument();
     if (!frameDoc) return null;
     const page = readPageState(frameDoc);
     if (page.placeholder) return null;
-    if (page.present) return { doc: frameDoc, page, own: false };
     const synthetic = syntheticMoveSourcePage(frameDoc, snapshot);
+    if (page.present) {
+      const preferred = synthetic && isCurrentMoveProjection(synthetic) ? synthetic : page;
+      return { doc: frameDoc, page: preferred, own: false };
+    }
     if (synthetic) return { doc: frameDoc, page: synthetic, own: false };
     return null;
   }
