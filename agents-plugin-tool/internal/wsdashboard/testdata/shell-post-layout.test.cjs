@@ -118,7 +118,7 @@ function fireAttr(el, name) {
 }
 var window = {innerWidth: 1200, MutationObserver: MutationObserver, ResizeObserver: ResizeObserver, scrollY: 0,
   WsShell: {alpha: function () { return .5; }}, addEventListener: function (k, fn) { (listeners[k] = listeners[k] || []).push(fn); }};
-var doc = {body: {}, title: "title", getElementById: function (id) { return id === "wstoasts" ? toastRoot : null; }, querySelector: function () { return header; }, addEventListener: function () {}};
+var doc = {body: {}, title: "title", getElementById: function (id) { return id === "wstoasts" ? toastRoot : null; }, querySelector: function () { return header; }, querySelectorAll: function (sel) { return q(sel); }, addEventListener: function () {}};
 var location = {origin: "http://localhost", hash: ""}, history = {};
 function region() { return header; }
 function $() { return null; }
@@ -144,9 +144,11 @@ function childOf(parent, el) { el.parentNode = parent; parent._children.push(el)
 assert.deepEqual(Array.from(c.reads), ['style', 'width', 'height']);
 assert.equal(run('lastLayoutState.toastOverlap'), false, 'initial layout has no toast overlap');
 const seededQueries = Array.from(c.queries);
-assert.ok(seededQueries.some(s => s.includes('.wsv-fullscreen') && s.includes('.ssu-back.open')), 'seed keeps the dim overlay selector family');
-assert.ok(seededQueries.some(s => s.includes('.tk-drawer[open]') && s.includes('.icapsule-pop:not([hidden])')), 'seed keeps the popover selector family');
-assert.ok(seededQueries.some(s => s === '.gal-plus[data-scenery]'), 'seed keeps the scenery selector family');
+assert.equal(seededQueries.length, 1, 'seed performs one combined owner query');
+for (const owner of ['dialog', '.tk-iwin-back', '.wsv-fullscreen', '.ssu-back', '.rpop', '.tk-drawer', '#ec-add-popover', '.icapsule-pop', '.gal-plus']) {
+  assert.ok(seededQueries[0].includes(owner), 'combined owner seed includes ' + owner);
+}
+assert.equal((c.listeners.resize || []).length, 1, 'one resize listener');
 run('reads = []; writes = []; queries = [];');
 const rootObserver = c.observers.find(o => o.nodes.some(([n]) => n === c.root));
 for (let i = 0; i < 54; i++) rootObserver.fn([]);
@@ -177,6 +179,16 @@ assert.ok(bodyChildObserver, 'body child-list observer exists');
   assert.deepEqual(Array.from(c.posts), [], 'board details churn emits no post');
   assert.deepEqual(Array.from(c.reads), [], 'board details churn reads no geometry or style');
   assert.deepEqual(Array.from(c.queries), [], 'board details churn performs zero sweeps');
+}
+{
+  const unrelated = vmake('section', ['unrelated']);
+  call('mount(__a0)', unrelated);
+  run('reads = []; posts = []; queries = [];');
+  bodyChildObserver.fn([{addedNodes: [unrelated], removedNodes: []}]);
+  assert.equal(c.frames.size, 0, 'unrelated body addition schedules no frame');
+  run('flush();');
+  assert.deepEqual(Array.from(c.posts), [], 'unrelated body addition emits no post');
+  assert.deepEqual(Array.from(c.queries), [], 'unrelated body addition performs zero sweeps');
 }
 
 // Header mirror semantics remain unchanged (including the nullable empty-head fallback).

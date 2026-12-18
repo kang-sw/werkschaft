@@ -23,12 +23,41 @@ function extractFn(source, name, endMarker) {
   return source.slice(start, end);
 }
 
+function matchesSimple(el, part) {
+  part = part.trim();
+  if (!part) return false;
+  if (part === ':modal') return !!el._modal;
+  const neg = part.match(/:not\(\[([^\]]+)\]\)/);
+  if (neg) {
+    if (el.hasAttribute(neg[1])) return false;
+    part = part.replace(neg[0], '');
+  }
+  const attrRe = /\[([^\]]+)\]/g;
+  let m;
+  while ((m = attrRe.exec(part))) if (!el.hasAttribute(m[1])) return false;
+  part = part.replace(/\[[^\]]+\]/g, '');
+  const tag = part.match(/^[a-zA-Z][a-zA-Z0-9-]*/);
+  if (tag) {
+    if (String(el.tagName || '').toLowerCase() !== tag[0].toLowerCase()) return false;
+    part = part.slice(tag[0].length);
+  }
+  const ids = part.match(/#[a-zA-Z0-9_-]+/g) || [];
+  for (const id of ids) if (el.id !== id.slice(1)) return false;
+  const cls = part.match(/\.[a-zA-Z0-9_-]+/g) || [];
+  for (const c of cls) if (!el.classList.contains(c.slice(1))) return false;
+  return true;
+}
+function matchesSelector(el, sel) {
+  return String(sel).split(',').some(part => matchesSimple(el, part));
+}
 function makeEl(id, classes) {
   const cls = new Set(classes || []);
   const attrs = Object.create(null);
   const attrWrites = [];
   const listeners = Object.create(null);
   const el = {
+    nodeType: 1,
+    tagName: 'DIV',
     id: id || '',
     scrollTop: 0,
     innerHTML: '',
@@ -60,13 +89,7 @@ function makeEl(id, classes) {
     addEventListener(type, fn, capture) {
       (listeners[type] || (listeners[type] = [])).push({ fn, capture: !!capture });
     },
-    matches(sel) {
-      return sel.split(',').map(s => s.trim()).some(part => {
-        if (part.startsWith('#')) return el.id === part.slice(1);
-        if (part.startsWith('.')) return cls.has(part.slice(1));
-        return false;
-      });
-    },
+    matches(sel) { return matchesSelector(el, sel); },
     closest(sel) {
       for (let cur = el; cur; cur = cur.parentNode) {
         if (cur.matches && cur.matches(sel)) return cur;
@@ -338,9 +361,17 @@ test('Ctrl+Backquote in framed page and shell railOpen collapse #tkdrawer and cl
   chatdrawer.getClientRects = () => (chatdrawer.hasAttribute('open') ? [{}] : []);
   const parentWin = {};
 
-  function notifyBodyAttr() {
-    const bodyObs = observers.find(o => o.nodes.some(([n, opts]) => n === frameCtx.doc.body && opts && opts.attributeFilter));
-    if (bodyObs) bodyObs.fn([]);
+  function fireAttr(el, name) {
+    observers.slice().forEach(o => {
+      if (o.disconnected) return;
+      if (o.nodes.some(([n, opts]) => n === el && opts && opts.attributes && (!opts.attributeFilter || opts.attributeFilter.includes(name)))) {
+        o.fn([{ type: 'attributes', target: el, attributeName: name }]);
+      }
+    });
+  }
+  function setAttr(el, name, value) {
+    if (value === null) el.removeAttribute(name); else el.setAttribute(name, value);
+    fireAttr(el, name);
   }
 
   const frameCtx = vm.createContext({
@@ -362,7 +393,9 @@ test('Ctrl+Backquote in framed page and shell railOpen collapse #tkdrawer and cl
     MutationObserver: function MutationObserver(fn) {
       this.fn = fn;
       this.nodes = [];
-      this.observe = (n, opts) => { this.nodes.push([n, opts]); };
+      this.disconnected = false;
+      this.observe = (n, opts) => { if (!this.disconnected) this.nodes.push([n, opts]); };
+      this.disconnect = () => { this.disconnected = true; };
       observers.push(this);
     },
     ResizeObserver: function ResizeObserver() { this.observe = () => {}; },
@@ -380,6 +413,7 @@ test('Ctrl+Backquote in framed page and shell railOpen collapse #tkdrawer and cl
       body: {},
       title: 'Session',
       querySelector: () => ({ innerHTML: 'head', offsetHeight: 40 }),
+      querySelectorAll: sel => [tkdrawer, chatdrawer].filter(el => el.matches(sel)),
       addEventListener(type, fn) { (docListeners[type] || (docListeners[type] = [])).push(fn); }
     },
     window: {
@@ -390,24 +424,17 @@ test('Ctrl+Backquote in framed page and shell railOpen collapse #tkdrawer and cl
     },
     region: () => ({ innerHTML: 'head', offsetHeight: 40 }),
     $: id => (id === 'tkdrawer' ? tkdrawer : null),
-    q(sel) {
-      if (sel === '.rpop:not([hidden]), .wcam-layer, .lmenu, .tk-drawer[open], #ec-add-popover:not([hidden]), dialog.ec-dialog[open], .bgpop:not([hidden]), .xpeek:not([hidden]), .bpc-pop:not([hidden]), .icapsule-pop:not([hidden])') return [tkdrawer, chatdrawer].filter(n => n.hasAttribute('open'));
-      return [];
-    },
     tkApi: {
       closeStore() {
         trace.push('closeStore');
-        if (tkdrawer.hasAttribute('open')) {
-          tkdrawer.removeAttribute('open');
-          notifyBodyAttr();
-        }
+        if (tkdrawer.hasAttribute('open')) setAttr(tkdrawer, 'open', null);
       }
     },
     shPost(kind, m) { trace.push('post:' + kind + (m && m.key ? ':' + m.key : '')); }
   });
   frameCtx.window.WsExtChat = { close() {
     if (chatdrawer.hasAttribute('open')) {
-      trace.push('closeChat'); chatdrawer.removeAttribute('open'); notifyBodyAttr();
+      trace.push('closeChat'); setAttr(chatdrawer, 'open', null);
     }
   } };
   frameCtx.window.MutationObserver = frameCtx.MutationObserver;
@@ -424,8 +451,7 @@ test('Ctrl+Backquote in framed page and shell railOpen collapse #tkdrawer and cl
   }
 
   // Open #tkdrawer -> frame lifts (data-lifted + layout popover:true).
-  tkdrawer.setAttribute('open', '');
-  notifyBodyAttr();
+  setAttr(tkdrawer, 'open', '');
   flushFrames();
   assert.equal(frameCtx.root.hasAttribute('data-lifted'), true);
 
@@ -479,8 +505,7 @@ test('Ctrl+Backquote in framed page and shell railOpen collapse #tkdrawer and cl
   assert.deepEqual(shellSent, []);
 
   // Re-open #tkdrawer in the frame, then deliver the shell's rail-open message.
-  tkdrawer.setAttribute('open', '');
-  notifyBodyAttr();
+  setAttr(tkdrawer, 'open', '');
   flushFrames();
   assert.equal(frameCtx.root.hasAttribute('data-lifted'), true);
 
@@ -498,7 +523,7 @@ test('Ctrl+Backquote in framed page and shell railOpen collapse #tkdrawer and cl
 
   // Chat shares the open/hidden observer, frame lifting and both rail handoffs.
   for (const viaKey of [true, false]) {
-    chatdrawer.setAttribute('open', ''); notifyBodyAttr(); flushFrames();
+    setAttr(chatdrawer, 'open', ''); flushFrames();
     assert.equal(frameCtx.root.hasAttribute('data-lifted'), true, 'Chat lifts the frame');
     trace.length = 0;
     if (viaKey) docListeners.keydown.forEach(fn => fn({

@@ -428,12 +428,12 @@
     if (shFrameInit.done) return;
     shFrameInit.done = true;
     var sent = {}, queued = null, head = null, headDirty = true, lastHandlesKey = "", toastRoot = null, toastObserver = null;
-    // Cached overlay owners. Only these small candidate lists are measured; the
-    // document is never rescanned for dim/post/toastOverlap. Each owner carries
-    // one scoped attribute observer, and direct-body additions inspect only the
-    // added subtree (never a body subtree attribute watch).
-    var shCandidates = [];
-    var SH_ROLE_DIALOG = 1, SH_ROLE_DIM = 2, SH_ROLE_POPOVER = 4, SH_ROLE_SCENERY = 8, SH_ROLE_BACKDROP = 16;
+    // Cached overlay owners. Only these small owner elements are measured;
+    // the legacy DIM, POPOVER, and SCENERY selectors are matched directly on
+    // them. The document is seeded once per session and updated from
+    // direct-body child-list subtrees only. Each owner carries one narrow
+    // attribute observer so board <details>/hidden churn never queues layout.
+    var shOwners = new Map();
     var SH_DIM_OVERLAY_SEL = ".tk-iwin-back:not([hidden]), .gwin-back:not([hidden]), .wbv:not([hidden]), .wsv-fullscreen, .bc-scrim:not([hidden]), .d-tm-back:not([hidden]), .au-scrim:not([hidden]), .ssu-back.open";
     var SH_POPOVER_SEL = ".rpop:not([hidden]), .wcam-layer, .lmenu, .tk-drawer[open], #ec-add-popover:not([hidden]), dialog.ec-dialog[open], .bgpop:not([hidden]), .xpeek:not([hidden]), .bpc-pop:not([hidden]), .icapsule-pop:not([hidden])";
     var SH_SCENERY_SEL = ".gal-plus[data-scenery]";
@@ -468,178 +468,70 @@
       });
       return c.innerHTML;
     }
-    function shHasClassInfo(el) {
-      return !!(el && ((el.classList && typeof el.classList.contains === "function") || typeof el.className === "string"));
+    function shIsDialogOpen(el) { return el.matches("dialog[open]"); }
+    function shIsDimOverlay(el) { return el.matches(SH_DIM_OVERLAY_SEL); }
+    function shIsPopover(el) { return !el.classList.contains("shp") && el.matches(SH_POPOVER_SEL); }
+    function shIsScenery(el) { return el.matches(SH_SCENERY_SEL); }
+    function shOwnerState(el) {
+      return (el.hasAttribute("hidden") ? "1" : "0") + (el.hasAttribute("open") ? "1" : "0") +
+        (shIsDialogOpen(el) ? "1" : "0") + (shIsDimOverlay(el) ? "1" : "0") +
+        (shIsPopover(el) ? "1" : "0") + (shIsScenery(el) ? "1" : "0");
     }
-    function shClass(el, name) {
-      if (!el) return false;
-      if (el.classList && typeof el.classList.contains === "function") {
-        try { return el.classList.contains(name); } catch (_) {}
-      }
-      if (typeof el.className === "string") return (" " + el.className + " ").indexOf(" " + name + " ") >= 0;
-      return false;
+    function shOwnerFilter(el) {
+      return el.matches(".gal-plus") ? ["class", "hidden", "data-scenery"] : ["class", "hidden", "open"];
     }
-    function shHasAttr(el, name) {
-      if (!el) return false;
-      if (typeof el.hasAttribute === "function") {
-        try { return el.hasAttribute(name); } catch (_) {}
-      }
-      if (typeof el.getAttribute === "function") {
-        try { return el.getAttribute(name) !== null; } catch (_) {}
-      }
-      if (name === "hidden") return !!el.hidden;
-      if (name === "open") return !!el.open;
-      if (name === "data-scenery") return !!(el.dataset && (Object.prototype.hasOwnProperty.call(el.dataset, "scenery") || el.dataset.scenery !== undefined));
-      return false;
-    }
-    function shOpen(el) {
-      if (!el) return false;
-      if (typeof el.hasAttribute === "function") {
-        try { return el.hasAttribute("open"); } catch (_) {}
-      }
-      if (typeof el.getAttribute === "function") {
-        try { return el.getAttribute("open") !== null; } catch (_) {}
-      }
-      if (typeof el.open === "boolean") return el.open;
-      return true;
-    }
-    function shId(el) {
-      if (!el) return "";
-      if (typeof el.id === "string") return el.id;
-      if (typeof el.getAttribute === "function") {
-        try { return el.getAttribute("id") || ""; } catch (_) {}
-      }
-      return "";
-    }
-    function shTag(el) {
-      var t = el && (el.tagName || el.nodeName);
-      return typeof t === "string" ? t.toLowerCase() : "";
-    }
-    function shRoleOf(el) {
-      if (!el) return 0;
-      var roles = 0;
-      if (shTag(el) === "dialog") roles |= SH_ROLE_DIALOG;
-      if (shClass(el, "tk-iwin-back") || shClass(el, "gwin-back") || shClass(el, "wbv") || shClass(el, "wsv-fullscreen") || shClass(el, "bc-scrim") || shClass(el, "d-tm-back") || shClass(el, "au-scrim") || shClass(el, "ssu-back")) roles |= SH_ROLE_DIM;
-      if (shClass(el, "ssu-back")) roles |= SH_ROLE_BACKDROP;
-      if (shClass(el, "rpop") || shClass(el, "wcam-layer") || shClass(el, "lmenu") || shClass(el, "tk-drawer") || shId(el) === "ec-add-popover" || shClass(el, "bgpop") || shClass(el, "xpeek") || shClass(el, "bpc-pop") || shClass(el, "icapsule-pop") || (shClass(el, "ec-dialog") && (shTag(el) === "dialog" || !shTag(el)))) roles |= SH_ROLE_POPOVER;
-      if (shClass(el, "gal-plus")) roles |= SH_ROLE_SCENERY;
-      return roles;
-    }
-    function shIsDimOverlay(el, roles) {
-      if (!shHasClassInfo(el)) return !!(roles & SH_ROLE_DIM);
-      if ((shClass(el, "tk-iwin-back") || shClass(el, "gwin-back") || shClass(el, "wbv") || shClass(el, "bc-scrim") || shClass(el, "d-tm-back") || shClass(el, "au-scrim")) && !shHasAttr(el, "hidden")) return true;
-      if (shClass(el, "wsv-fullscreen")) return true;
-      return shClass(el, "ssu-back") && shClass(el, "open");
-    }
-    function shIsPopover(el, roles) {
-      if (!shHasClassInfo(el)) return !!(roles & SH_ROLE_POPOVER);
-      if (shClass(el, "shp")) return false;
-      if ((shClass(el, "rpop") || shClass(el, "bgpop") || shClass(el, "xpeek") || shClass(el, "bpc-pop") || shClass(el, "icapsule-pop")) && !shHasAttr(el, "hidden")) return true;
-      if (shClass(el, "wcam-layer") || shClass(el, "lmenu")) return true;
-      if (shClass(el, "tk-drawer") && shOpen(el)) return true;
-      if (shId(el) === "ec-add-popover" && !shHasAttr(el, "hidden")) return true;
-      return shClass(el, "ec-dialog") && (shTag(el) === "dialog" || !shTag(el)) && shOpen(el);
-    }
-    function shIsScenery(el, roles) {
-      if (!shHasClassInfo(el)) return !!(roles & SH_ROLE_SCENERY);
-      if (!shClass(el, "gal-plus")) return false;
-      if (shHasAttr(el, "data-scenery")) return true;
-      if (typeof el.matches === "function") {
-        try { return !!el.matches(".gal-plus[data-scenery]"); } catch (_) {}
-      }
-      return false;
-    }
-    function shCandidateState(el, roles) {
-      return (shHasAttr(el, "hidden") ? "1" : "0") + (shOpen(el) ? "1" : "0") +
-        (shIsDimOverlay(el, roles) ? "1" : "0") + (shIsPopover(el, roles) ? "1" : "0") +
-        (shIsScenery(el, roles) ? "1" : "0");
-    }
-    function shAttrFilter(roles) {
-      var filter = ["class", "hidden"];
-      if (roles & (SH_ROLE_DIALOG | SH_ROLE_POPOVER)) filter.push("open");
-      if (roles & SH_ROLE_SCENERY) filter.push("data-scenery");
-      return filter;
-    }
-    function shFindCandidate(el) {
-      for (var i = 0; i < shCandidates.length; i++) if (shCandidates[i].el === el) return shCandidates[i];
-      return null;
-    }
-    function shDisconnectCandidate(rec) {
-      if (rec && rec.observer && typeof rec.observer.disconnect === "function") rec.observer.disconnect();
-    }
-    function shRegisterCandidate(el, roleHint) {
-      if (!el) return null;
-      var roles = shRoleOf(el) | (roleHint || 0);
-      if (!roles) return null;
-      var rec = shFindCandidate(el);
-      if (!rec) {
-        rec = { el: el, roles: roles, observer: null, state: "", filter: "" };
-        shCandidates.push(rec);
-      } else {
-        rec.roles |= roles;
-      }
-      var filter = shAttrFilter(rec.roles);
-      var key = filter.join(",");
-      if (window.MutationObserver && (!rec.observer || rec.filter !== key)) {
-        shDisconnectCandidate(rec);
-        var watch = rec;
+    function shRegisterOwner(el) {
+      if (!el || shOwners.has(el) || !el.matches(SH_OWNER_SEL)) return false;
+      var rec = { el: el, filter: shOwnerFilter(el), state: "", observer: null };
+      rec.state = shOwnerState(el);
+      if (window.MutationObserver) {
         var observer = new MutationObserver(function () {
-          var next = shCandidateState(watch.el, watch.roles);
-          if (next === watch.state) return;
-          watch.state = next;
+          var next = shOwnerState(el);
+          if (next === rec.state) return;
+          rec.state = next;
           queue();
         });
-        if (observer.observe) observer.observe(rec.el, { attributes: true, attributeFilter: filter });
+        observer.observe(el, { attributes: true, attributeFilter: rec.filter });
         rec.observer = observer;
-        rec.filter = key;
       }
-      rec.state = shCandidateState(rec.el, rec.roles);
-      return rec;
+      shOwners.set(el, rec);
+      return true;
     }
-    function shUnregisterCandidate(el) {
-      for (var i = shCandidates.length - 1; i >= 0; i--) {
-        if (shCandidates[i].el === el) {
-          shDisconnectCandidate(shCandidates[i]);
-          shCandidates.splice(i, 1);
-        }
-      }
+    function shUnregisterOwner(el) {
+      var rec = shOwners.get(el);
+      if (!rec) return false;
+      if (rec.observer && typeof rec.observer.disconnect === "function") rec.observer.disconnect();
+      shOwners.delete(el);
+      return true;
     }
-    function shPruneCandidates() {
-      for (var i = shCandidates.length - 1; i >= 0; i--) {
-        var el = shCandidates[i].el;
-        if (el && el.isConnected === false) {
-          shDisconnectCandidate(shCandidates[i]);
-          shCandidates.splice(i, 1);
-        }
-      }
+    function shPruneOwners() {
+      shOwners.forEach(function (rec, el) {
+        if (el.isConnected === false) shUnregisterOwner(el);
+      });
     }
     function shInspectSubtree(node, visit) {
-      if (!node) return;
-      var isEl = node.nodeType === 1 || (node.nodeType === undefined && (node.matches || node.querySelectorAll || node.classList || node.tagName));
-      if (!isEl) return;
+      if (!node || node.nodeType !== 1) return;
       visit(node);
       if (typeof node.querySelectorAll === "function") {
-        var found = null;
-        try { found = node.querySelectorAll(SH_OWNER_SEL); } catch (_) { found = null; }
-        if (found) for (var i = 0; i < found.length; i++) visit(found[i]);
+        var found = node.querySelectorAll(SH_OWNER_SEL);
+        for (var i = 0; i < found.length; i++) visit(found[i]);
       }
     }
-    function shSeedCandidates() {
-      q(SH_OWNER_SEL).forEach(function (el) { shRegisterCandidate(el, 0); });
-      q("dialog[open]").forEach(function (el) { shRegisterCandidate(el, SH_ROLE_DIALOG); });
-      q(SH_DIM_OVERLAY_SEL).forEach(function (el) { shRegisterCandidate(el, SH_ROLE_DIM); });
-      q(SH_POPOVER_SEL).forEach(function (el) { shRegisterCandidate(el, SH_ROLE_POPOVER); });
-      q(SH_SCENERY_SEL).forEach(function (el) { shRegisterCandidate(el, SH_ROLE_SCENERY); });
-      q(".ssu-back").forEach(function (el) { shRegisterCandidate(el, SH_ROLE_DIM | SH_ROLE_BACKDROP); });
+    function shSeedOwners() {
+      if (!doc.querySelectorAll) return;
+      var found = doc.querySelectorAll(SH_OWNER_SEL);
+      for (var i = 0; i < found.length; i++) shRegisterOwner(found[i]);
     }
-    function shResetCandidates() {
-      for (var i = 0; i < shCandidates.length; i++) shDisconnectCandidate(shCandidates[i]);
-      shCandidates = [];
+    function shResetOwners() {
+      shOwners.forEach(function (rec) {
+        if (rec.observer && typeof rec.observer.disconnect === "function") rec.observer.disconnect();
+      });
+      shOwners.clear();
       if (toastObserver && typeof toastObserver.disconnect === "function") toastObserver.disconnect();
       toastObserver = null;
       toastRoot = null;
       if (typeof compact !== "undefined" && compact) return;
-      shSeedCandidates();
+      shSeedOwners();
       bindToastObserver();
     }
     // dim is the alpha of the backdrop the page shows over the whole
@@ -648,19 +540,18 @@
     // ticket map, the session telemetry modal).
     function dim() {
       var a = window.WsOverview && window.WsOverview.active() ? 0.72 : 0;
-      shPruneCandidates();
-      for (var di = 0; di < shCandidates.length; di++) {
-        var drec = shCandidates[di];
-        if (!(drec.roles & SH_ROLE_DIALOG) || !shOpen(drec.el)) continue;
-        var modal = false;
-        try { modal = drec.el.matches(":modal"); } catch (x) { modal = false; }
-        if (modal) a = Math.max(a, window.WsShell.alpha(getComputedStyle(drec.el, "::backdrop").backgroundColor));
-      }
-      for (var oi = 0; oi < shCandidates.length; oi++) {
-        var orec = shCandidates[oi];
-        if (!(orec.roles & SH_ROLE_DIM) || !shIsDimOverlay(orec.el, orec.roles)) continue;
-        if (orec.el.getClientRects().length) a = Math.max(a, window.WsShell.alpha(getComputedStyle(orec.el).backgroundColor));
-      }
+      shPruneOwners();
+      shOwners.forEach(function (rec) {
+        var el = rec.el;
+        if (shIsDialogOpen(el)) {
+          var modal = false;
+          try { modal = el.matches(":modal"); } catch (x) { modal = false; }
+          if (modal) a = Math.max(a, window.WsShell.alpha(getComputedStyle(el, "::backdrop").backgroundColor));
+        }
+        if (shIsDimOverlay(el) && el.getClientRects().length) {
+          a = Math.max(a, window.WsShell.alpha(getComputedStyle(el).backgroundColor));
+        }
+      });
       return Math.round(a * 100) / 100;
     }
     function toastOverlap() {
@@ -678,11 +569,8 @@
         for (var j = 0; j < toastRects.length; j++) {
           if (!scenic) {
             scenic = [];
-            shPruneCandidates();
-            for (var si = 0; si < shCandidates.length; si++) {
-              var srec = shCandidates[si];
-              if ((srec.roles & SH_ROLE_SCENERY) && shIsScenery(srec.el, srec.roles)) scenic.push(srec.el);
-            }
+            shPruneOwners();
+            shOwners.forEach(function (rec) { if (shIsScenery(rec.el)) scenic.push(rec.el); });
           }
           for (var k = 0; k < scenic.length; k++) {
             var galleryRects = scenic[k].getClientRects ? scenic[k].getClientRects() : [];
@@ -697,7 +585,7 @@
     function post() {
       queued = null;
       if (shHidden) return;
-      shPruneCandidates();
+      shPruneOwners();
       // Board/root mutations only need the open-overlay state. Re-measure
       // the mirrored header when it changes, resizes, or right-end handle
       // widths (--drhw/--tkhw) change.
@@ -732,11 +620,9 @@
       // (data-lifted, dashboard-shell.css), so the shell's header and rail
       // stay visible under the raised frame instead of going blank.
       var popover = false;
-      for (var pi = 0; pi < shCandidates.length; pi++) {
-        var prec = shCandidates[pi];
-        if (!(prec.roles & SH_ROLE_POPOVER) || !shIsPopover(prec.el, prec.roles)) continue;
-        if (prec.el.getClientRects().length > 0) { popover = true; break; }
-      }
+      shOwners.forEach(function (rec) {
+        if (!popover && shIsPopover(rec.el) && rec.el.getClientRects().length > 0) popover = true;
+      });
       var layout = { pincol: root.hasAttribute("data-pincol"), dim: dim(), popover: popover, toastOverlap: toastOverlap() };
       // The reads above run in the read phase, this write in the write phase.
       wsWritePhase(function () {
@@ -753,7 +639,7 @@
     function phasePost() { if (queued === -1) post(); }
     if (typeof onSessionReset === "function") onSessionReset(function () {
       if (queued === -1) queued = null;
-      shResetCandidates();
+      shResetOwners();
     });
     function queue() { if ((typeof compact === "undefined" || !compact) && !shHidden && !queued) queued = (wsReadPhase(phasePost), -1); }
     function queueHead() { if (typeof compact !== "undefined" && compact) return; headDirty = true; queue(); }
@@ -765,7 +651,7 @@
       var top = doc.querySelector(".dwrap > .top");
       if (window.ResizeObserver && top) new ResizeObserver(queueHead).observe(top);
       window.addEventListener("resize", queueHead);
-      shSeedCandidates();
+      shSeedOwners();
       bindToastObserver();
       if (window.MutationObserver) {
         var mo = new MutationObserver(queue);
@@ -774,18 +660,19 @@
         // Direct-body additions (including a wrapper holding nested owners) are
         // inspected only through the added subtree; removals unregister owners.
         new MutationObserver(function (records) {
+          var changed = false;
           records.forEach(function (record) {
             var added = record.addedNodes || [];
-            for (var ai = 0; ai < added.length; ai++) shInspectSubtree(added[ai], function (el) { shRegisterCandidate(el, 0); });
+            for (var ai = 0; ai < added.length; ai++) shInspectSubtree(added[ai], function (el) { if (shRegisterOwner(el)) changed = true; });
             var removed = record.removedNodes || [];
-            for (var ri = 0; ri < removed.length; ri++) shInspectSubtree(removed[ri], shUnregisterCandidate);
+            for (var ri = 0; ri < removed.length; ri++) shInspectSubtree(removed[ri], function (el) { if (shUnregisterOwner(el)) changed = true; });
           });
+          var hadRoot = toastRoot;
           bindToastObserver();
-          queue();
+          if (toastRoot !== hadRoot) changed = true;
+          if (changed) queue();
         }).observe(doc.body, { childList: true });
-        bindToastObserver();
       }
-      window.addEventListener("resize", queueHead);
       window.addEventListener("scroll", function () { send("scroll", { y: Math.round(window.scrollY) }); });
       // A hash route moves by hashchange or by the page's own history calls
       // (tracker.js's store pages), which fire none: either way the shell's
