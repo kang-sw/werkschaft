@@ -54,6 +54,8 @@ type ServeOptions struct {
 	InstanceID string
 	// Starter defaults to the native process backend when nil.
 	Starter                                    Starter
+	ShardAdapters                              ShardAdapterFactory
+	ShardDiagnostics                           io.Writer
 	Kind                                       string
 	CacheDir                                   string
 	Executable                                 ExecutableIdentity
@@ -296,7 +298,24 @@ func ServeHolder(ctx context.Context, o ServeOptions) error {
 		shardUnlinked.Store(true)
 		return nil
 	}
-	s, err := NewService(Options{Endpoint: e, IdleGrace: o.IdleGrace, UnconsumedGrace: o.UnconsumedGrace, Limits: o.Limits, Clock: o.Clock, Starter: o.Starter, Hooks: hooks})
+	shardAdapters := o.ShardAdapters
+	shardDiagnostics := o.ShardDiagnostics
+	if holderKind(o.Kind) != holderCore {
+		shardAdapters = nil
+		shardDiagnostics = nil
+	}
+	s, err := NewService(Options{
+		Endpoint:         e,
+		IdleGrace:        o.IdleGrace,
+		UnconsumedGrace:  o.UnconsumedGrace,
+		Limits:           o.Limits,
+		Clock:            o.Clock,
+		Starter:          o.Starter,
+		ShardAdapters:    shardAdapters,
+		ShardDiagnostics: shardDiagnostics,
+		ShardNeutralDir:  filepath.Join(o.CacheDir, "holders-go", "shards"),
+		Hooks:            hooks,
+	})
 	if err != nil {
 		return err
 	}

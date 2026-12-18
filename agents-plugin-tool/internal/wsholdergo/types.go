@@ -228,13 +228,16 @@ type Hooks struct {
 }
 
 type Options struct {
-	Endpoint        Endpoint
-	IdleGrace       time.Duration
-	UnconsumedGrace time.Duration
-	Limits          Limits
-	Clock           Clock
-	Starter         Starter
-	Hooks           Hooks
+	Endpoint         Endpoint
+	IdleGrace        time.Duration
+	UnconsumedGrace  time.Duration
+	Limits           Limits
+	Clock            Clock
+	Starter          Starter
+	ShardAdapters    ShardAdapterFactory
+	ShardDiagnostics io.Writer
+	ShardNeutralDir  string
+	Hooks            Hooks
 }
 
 // SpawnSpec.Env MUST be non-nil. []string{} deliberately requests an empty
