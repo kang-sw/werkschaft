@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"unicode/utf8"
+
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
 
 func TestCreateLeadDefaultSessionName(t *testing.T) {
@@ -40,6 +43,87 @@ func TestCreateLeadDefaultSessionName(t *testing.T) {
 		if _, err := h.runner.CreateLead(BackendClaude, h.root, LeadOptions{Label: label}); err == nil {
 			t.Fatal("invalid label accepted")
 		}
+	}
+}
+
+func TestCreateLeadLeadLabelDedupAndHistoricalIgnored(t *testing.T) {
+	t.Parallel()
+	h := permissionHarness(t).start()
+	first := h.lead(BackendClaude, LeadOptions{Label: "Alpha"})
+	if first.Label != "Alpha" {
+		t.Fatalf("first explicit label = %q, want Alpha", first.Label)
+	}
+	second := h.lead(BackendClaude, LeadOptions{Label: " alpha "})
+	if second.Label != "alpha 2" {
+		t.Fatalf("case-insensitive collision = %q, want alpha 2", second.Label)
+	}
+	third := h.lead(BackendClaude, LeadOptions{Label: "Alpha"})
+	if third.Label != "Alpha 3" {
+		t.Fatalf("second collision = %q, want Alpha 3", third.Label)
+	}
+	unique := h.lead(BackendClaude, LeadOptions{Label: "Unique Explicit"})
+	if unique.Label != "Unique Explicit" {
+		t.Fatalf("unique explicit label = %q", unique.Label)
+	}
+	raw, err := os.ReadFile(filepath.Join(h.dir, "sessions", second.ID, "label.json"))
+	if err != nil {
+		t.Fatalf("read persisted label: %v", err)
+	}
+	var stored struct{ Label string }
+	if err := json.Unmarshal(raw, &stored); err != nil || stored.Label != "alpha 2" {
+		t.Fatalf("persisted label %s: %v", raw, err)
+	}
+	long := strings.Repeat("y", 64)
+	boundedBase := h.lead(BackendClaude, LeadOptions{Label: long})
+	if boundedBase.Label != long {
+		t.Fatalf("max-length unique label = %q", boundedBase.Label)
+	}
+	boundedCollision := h.lead(BackendClaude, LeadOptions{Label: long})
+	if boundedCollision.Label == long || utf8.RuneCountInString(boundedCollision.Label) > 64 || !strings.HasSuffix(boundedCollision.Label, " 2") {
+		t.Fatalf("max-length collision = %q (runes=%d)", boundedCollision.Label, utf8.RuneCountInString(boundedCollision.Label))
+	}
+
+	historical := h.lead(BackendClaude, LeadOptions{Label: "Historical"})
+	if historical.Label != "Historical" {
+		t.Fatalf("historical seed label = %q", historical.Label)
+	}
+	if _, err := h.runner.CloseConversation(historical.ID); err != nil {
+		t.Fatalf("close historical session: %v", err)
+	}
+	fresh := h.lead(BackendClaude, LeadOptions{Label: "Historical"})
+	if fresh.Label != "Historical" {
+		t.Fatalf("historical label was eagerly scanned: got %q, want Historical", fresh.Label)
+	}
+}
+
+func TestCreateLeadLeadLabelConcurrentReservation(t *testing.T) {
+	t.Parallel()
+	h := permissionHarness(t).start()
+	const n = 8
+	labels, errs := make([]string, n), make([]error, n)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			st, err := h.runner.CreateLead(BackendClaude, h.root, LeadOptions{Label: "Shared"})
+			labels[i], errs[i] = st.Label, err
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	seen := map[string]string{}
+	for i, label := range labels {
+		if errs[i] != nil || label == "" {
+			t.Fatalf("concurrent create %d label=%q err=%v", i, label, errs[i])
+		}
+		key := strings.ToLower(strings.TrimSpace(label))
+		if prev, ok := seen[key]; ok {
+			t.Fatalf("concurrent duplicate labels %q and %q", prev, label)
+		}
+		seen[key] = label
 	}
 }
 
