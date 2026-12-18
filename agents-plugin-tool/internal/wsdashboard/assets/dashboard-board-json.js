@@ -193,6 +193,12 @@
       },
       wsT: wsT, hydrate: boardJsonHydrate,
       composing: boardJsonComposition.isComposing,
+      onChoiceReset: function (card) {
+        if (controller !== boardJsonCtrl || !card || !card.isConnected) return;
+        if (typeof boardChoiceResetNotice === "function") boardChoiceResetNotice(card);
+        if (typeof queueDraft === "function") queueDraft();
+        boardJsonReconcileDirty = true;
+      },
       replacePanelFrame: function (old, incoming) {
         var sheet = old.closest(".entry-panel[data-max]"), parent = incoming.parentElement;
         q(".doc-frame-next", old.parentElement).forEach(function (f) { if (f.wbOld === old) boardSheetCancel(f); });

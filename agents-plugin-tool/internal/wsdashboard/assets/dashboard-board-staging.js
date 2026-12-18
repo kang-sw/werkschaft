@@ -497,7 +497,7 @@
     if (holds) boardBoxes().forEach(function (box) {
       // Include offscreen and docked owners. Avoid parsing incoming topics or
       // measuring visibility to locate a draft or an intersecting range.
-      q('.wb-csr-conflict, .opt[data-opt][aria-pressed="true"], .btn[data-v][aria-pressed="true"], button.no-toggle[aria-pressed="true"], [data-no], textarea, input:not(:disabled)', box).forEach(function (el) {
+      q('.wb-csr-conflict, textarea, input:not(:disabled)', box).forEach(function (el) {
         if (/^(TEXTAREA|INPUT)$/.test(el.tagName) && (/^(checkbox|radio)$/.test(el.type) ?
           el.checked === el.defaultChecked : el.value === el.defaultValue)) return;
         protectNode(el);

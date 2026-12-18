@@ -481,3 +481,4 @@ details.entry-panel[open][data-max] > .doc-body > .doc-frame { flex: 1; min-heig
 .wb-csr-conflict button:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 2px; }
 .wb-csr-conflict-error:empty { display: none; }
 .wb-csr-conflict-error { flex-basis: 100%; color: var(--wb-fail); }
+.wb-csr-choice-notice { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 4px; padding: 3px 8px; border: 0; border-radius: 6px; background: color-mix(in srgb, var(--wb-muted-fg) 10%, var(--wb-card)); color: var(--wb-muted-fg); font-size: 11.5px; line-height: 1.35; }

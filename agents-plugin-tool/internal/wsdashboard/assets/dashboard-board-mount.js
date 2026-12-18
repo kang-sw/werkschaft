@@ -585,6 +585,8 @@
     var hadOverviewHere = liveNode.classList.contains("overview-here");
     var focusSaved = capturePreviewFocus(liveNode);
     var answers = readAnswers(liveNode);
+    var answerChoiceResets = typeof boardChoiceResets === "function" && prevTopics && prevTopics[key]
+      ? boardChoiceResets({ topics: { current: prevTopics[key] } }, { topics: { current: incoming } }, answers) : null;
     var frameH = frameHeights(liveNode);
     var history = window.wbHistory ? window.wbHistory.capture(liveNode) : null;
     var scrollTop = liveNode.scrollTop;
@@ -610,7 +612,7 @@
     sweepOutImgs(target);
     setFrameHeights(target, frameH);
     mountFrames(target);
-    writeAnswers(target, answers);
+    writeAnswers(target, answers, answerChoiceResets);
     if (window.WsBoardNotes) window.WsBoardNotes.syncPills(target);
     if (window.WsTopicReply) window.WsTopicReply.bind(target);
     if (window.BoardPopupComposer) window.BoardPopupComposer.shared().reanchor(target);

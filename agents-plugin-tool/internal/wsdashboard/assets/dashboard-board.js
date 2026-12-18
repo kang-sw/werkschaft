@@ -139,6 +139,7 @@
     var panelReader = name === "panels" ? panelReaderState(el) : null;
     if (stageJank) stageMark("capture");
     var answers = board ? boardRead(readAnswers) : null;
+    var answerChoiceResets = board && typeof boardChoiceResets === "function" ? boardChoiceResets(boardPrev, html, answers) : null;
     if (name === "rail") wsAdmissionCapture();
     var railTop = name === "rail" ? railScrollTop() : null, railFoc = name === "rail" ? railFocus() : null;
     var frameH = board ? boardRead(frameHeights) : null;
@@ -265,8 +266,8 @@
                 setFrameHeights(n, frameH);
                 mountFrames(n);
                 if (stageJank) stageMark("answers");
-                if (taken && taken.answers) writeAnswers(n, taken.answers);
-                writeAnswers(n, answers);
+                if (taken && taken.answers) writeAnswers(n, taken.answers, answerChoiceResets);
+                writeAnswers(n, answers, answerChoiceResets);
                 if (taken && taken.scrollTop) n.scrollTop = taken.scrollTop;
                 if (stageJank) stageMark("decoration");
                 if (window.WsCards && window.WsCards.decorate) window.WsCards.decorate(n);
