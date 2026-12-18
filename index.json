@@ -463,7 +463,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "track/0.56",
         "phase": "active",
-        "touched_at": "2026-12-18T00:15:44Z"
+        "touched_at": "2026-12-18T00:16:36Z",
+        "impl": {
+          "branch": "impl/track/0.56/chest-slum-macaw"
+        }
       }
     },
     "261217-feat-isolated-web-research-reporting-channel": {
