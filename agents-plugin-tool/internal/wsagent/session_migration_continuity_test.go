@@ -119,24 +119,28 @@ func TestMigrationContinuityDetectsEvidenceChanges(t *testing.T) {
 		{
 			name: "drained inbox",
 			mutate: func(t *testing.T, h *leadHarness, c *conv) {
-				dir := wsinbox.DrainedDir(wsinbox.Dir(wsdashboard.SessionDir(h.dir, c.id)))
-				if err := os.MkdirAll(dir, 0700); err != nil {
-					t.Fatal(err)
+				inbox := wsinbox.Dir(wsdashboard.SessionDir(h.dir, c.id))
+				if _, _, err := wsinbox.Send(inbox, wsinbox.Entry{Parts: []string{"late drained input"}, Operator: true, User: true}, h.opts.Now()); err != nil {
+					t.Fatalf("send drained input: %v", err)
 				}
-				if err := os.WriteFile(filepath.Join(dir, "drained-entry.json"), []byte("{}"), 0600); err != nil {
-					t.Fatal(err)
+				if drained, err := wsinbox.Drain(inbox); err != nil || len(drained) == 0 {
+					t.Fatalf("drain inbox: records=%d err=%v", len(drained), err)
 				}
 			},
 		},
 		{
 			name: "claimed inbox",
 			mutate: func(t *testing.T, h *leadHarness, c *conv) {
-				dir := wsinbox.ClaimDir(wsinbox.Dir(wsdashboard.SessionDir(h.dir, c.id)))
-				if err := os.MkdirAll(dir, 0700); err != nil {
-					t.Fatal(err)
+				inbox := wsinbox.Dir(wsdashboard.SessionDir(h.dir, c.id))
+				if _, _, err := wsinbox.Send(inbox, wsinbox.Entry{Parts: []string{"late claimed input"}, Operator: true, User: true}, h.opts.Now()); err != nil {
+					t.Fatalf("send claimed input: %v", err)
 				}
-				if err := os.WriteFile(filepath.Join(dir, "claim-entry.json"), []byte("{}"), 0600); err != nil {
-					t.Fatal(err)
+				held, err := wsinbox.Held(inbox)
+				if err != nil || len(held) == 0 {
+					t.Fatalf("held inbox: records=%d err=%v", len(held), err)
+				}
+				if claimed, err := wsinbox.ClaimInputs(inbox, held); err != nil || len(claimed) == 0 {
+					t.Fatalf("claim inputs: records=%d err=%v", len(claimed), err)
 				}
 			},
 		},
@@ -176,14 +180,138 @@ func TestMigrationContinuityDetectsEvidenceChanges(t *testing.T) {
 			if !tc.record && err != nil {
 				t.Fatalf("record-only continuity guard rejected unchanged record on %s change: %v", tc.name, err)
 			}
-			if tc.name == "held inbox" {
+			if tc.name == "held inbox" || tc.name == "drained inbox" || tc.name == "claimed inbox" {
 				next, _, err := h.runner.captureMigrationContinuity(c)
 				if err != nil {
 					t.Fatalf("recapture continuity: %v", err)
 				}
-				if !next.HeldInbox.Present || next.HeldInbox.NameCount != 1 || next.HeldInbox.NamesDigest == "" {
-					t.Fatalf("held inbox evidence = %+v, want one present entry", next.HeldInbox)
+				inbox := wsinbox.Dir(wsdashboard.SessionDir(h.dir, c.id))
+				switch tc.name {
+				case "held inbox":
+					assertMigrationDirEvidenceMatches(t, "held inbox", next.HeldInbox, inbox)
+				case "drained inbox":
+					assertMigrationDirEvidenceMatches(t, "drained inbox", next.DrainedInbox, wsinbox.DrainedDir(inbox))
+				case "claimed inbox":
+					assertMigrationDirEvidenceMatches(t, "claimed inbox", next.ClaimedInbox, wsinbox.ClaimDir(inbox))
 				}
+			}
+		})
+	}
+}
+
+func assertMigrationDirEvidenceMatches(t *testing.T, label string, got migrationDirEvidence, dir string) []string {
+	t.Helper()
+	names, err := wsinbox.Names(dir)
+	if err != nil {
+		t.Fatalf("%s names: %v", label, err)
+	}
+	if len(names) == 0 {
+		t.Fatalf("%s directory %s is empty, want populated evidence", label, dir)
+	}
+	if !got.Present || !got.valid() || got.NameCount != len(names) {
+		t.Fatalf("%s evidence = %+v, want present valid count=%d names=%v", label, got, len(names), names)
+	}
+	wantDigest, err := migrationNamesDigest(names)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.NamesDigest != wantDigest {
+		t.Fatalf("%s names digest = %q, want %q for names %v", label, got.NamesDigest, wantDigest, names)
+	}
+	return names
+}
+
+func containsMigrationName(names []string, want string) bool {
+	for _, name := range names {
+		if name == want {
+			return true
+		}
+	}
+	return false
+}
+
+func TestMigrationContinuityCapturesPopulatedDrainedAndClaimedEvidence(t *testing.T) {
+	for _, kind := range []string{"drained", "claimed"} {
+		t.Run(kind, func(t *testing.T) {
+			h, c, _, _ := newContinuityFixture(t)
+			inbox := wsinbox.Dir(wsdashboard.SessionDir(h.dir, c.id))
+
+			drainedName, _, err := wsinbox.Send(inbox, wsinbox.Entry{Parts: []string{"continuity drained alpha"}, Operator: true, User: true}, h.opts.Now())
+			if err != nil {
+				t.Fatalf("send drained alpha: %v", err)
+			}
+			drained, err := wsinbox.Drain(inbox)
+			if err != nil || len(drained) == 0 {
+				t.Fatalf("drain alpha: records=%d err=%v", len(drained), err)
+			}
+
+			claimedName, _, err := wsinbox.Send(inbox, wsinbox.Entry{Parts: []string{"continuity claimed beta"}, Operator: true, User: true}, h.opts.Now())
+			if err != nil {
+				t.Fatalf("send claimed beta: %v", err)
+			}
+			held, err := wsinbox.Held(inbox)
+			if err != nil || len(held) == 0 {
+				t.Fatalf("held beta: records=%d err=%v", len(held), err)
+			}
+			claimed, err := wsinbox.ClaimInputs(inbox, held)
+			if err != nil || len(claimed) == 0 {
+				t.Fatalf("claim beta: records=%d err=%v", len(claimed), err)
+			}
+
+			cont, raw, err := h.runner.captureMigrationContinuity(c)
+			if err != nil {
+				t.Fatalf("captureMigrationContinuity: %v", err)
+			}
+			drainedNames := assertMigrationDirEvidenceMatches(t, "drained", cont.DrainedInbox, wsinbox.DrainedDir(inbox))
+			claimedNames := assertMigrationDirEvidenceMatches(t, "claimed", cont.ClaimedInbox, wsinbox.ClaimDir(inbox))
+			if !containsMigrationName(drainedNames, drainedName) {
+				t.Fatalf("drained names %v missing sent entry %q", drainedNames, drainedName)
+			}
+			if !containsMigrationName(claimedNames, claimedName) {
+				t.Fatalf("claimed names %v missing sent entry %q", claimedNames, claimedName)
+			}
+			if err := h.runner.verifyMigrationContinuity(c, raw); err != nil {
+				t.Fatalf("verify populated continuity: %v", err)
+			}
+
+			// Adding an entry directly inside the actual nested directory leaves
+			// the parent inbox stamp unchanged, so only the directory's own
+			// authoritative name evidence can detect the change.
+			var dir string
+			if kind == "drained" {
+				dir = wsinbox.DrainedDir(inbox)
+			} else {
+				dir = wsinbox.ClaimDir(inbox)
+			}
+			extra := "20000101T000000.000000001Z-aaaaaaaa.json"
+			if err := os.WriteFile(filepath.Join(dir, extra), []byte("{}"), 0600); err != nil {
+				t.Fatalf("write extra %s entry: %v", kind, err)
+			}
+			if err := h.runner.verifyMigrationContinuityValue(c, cont); err == nil {
+				t.Fatalf("verifyMigrationContinuityValue accepted added %s entry", kind)
+			}
+			if err := h.runner.verifyMigrationContinuity(c, raw); err == nil {
+				t.Fatalf("verifyMigrationContinuity accepted added %s entry", kind)
+			}
+			next, _, err := h.runner.captureMigrationContinuity(c)
+			if err != nil {
+				t.Fatalf("recapture %s continuity: %v", kind, err)
+			}
+			var got migrationDirEvidence
+			if kind == "drained" {
+				got = next.DrainedInbox
+			} else {
+				got = next.ClaimedInbox
+			}
+			names := assertMigrationDirEvidenceMatches(t, kind+" after growth", got, dir)
+			if len(names) != len(drainedNames)+1 && kind == "drained" {
+				t.Fatalf("drained names after growth = %d, want %d", len(names), len(drainedNames)+1)
+			}
+			if len(names) != len(claimedNames)+1 && kind == "claimed" {
+				t.Fatalf("claimed names after growth = %d, want %d", len(names), len(claimedNames)+1)
+			}
+			if !containsMigrationName(names, extra) {
+				t.Fatalf("%s names %v missing added entry %q", kind, names, extra)
 			}
 		})
 	}

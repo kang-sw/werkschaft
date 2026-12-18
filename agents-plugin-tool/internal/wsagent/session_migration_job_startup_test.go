@@ -176,6 +176,104 @@ func TestSessionMigrationJobStartupResumesFrozenFold(t *testing.T) {
 	}
 }
 
+// TestSessionMigrationJobStartupMoveWaitsForDelayedQuietReplay pins the
+// startup Move replay baseline: the source fixture persists its idle holder
+// cursor, yet attaching still replays its nonempty historical ring as quiet
+// records. A quiet TurnStart advances turnGen during replay, so Move must
+// hold the source and wait for replay to settle before taking its baseline
+// and resuming the fold; taking the baseline before replay would refuse the
+// resumed Move at publication.
+func TestSessionMigrationJobStartupMoveWaitsForDelayedQuietReplay(t *testing.T) {
+	stores := &fakeMigrationStores{
+		agendas: map[string]string{}, boards: map[string]string{}, attachments: map[string][]string{},
+	}
+	h, pool, store := newMigrationJobFixture(t, stores, nil)
+	src, _ := settleMigrationLead(t, h, "pre-freeze task alpha", "pre-freeze answer beta")
+	srcRec := h.record(src)
+	if srcRec.HolderSeq == 0 || srcRec.HolderID == "" {
+		t.Fatalf("fixture did not persist the idle holder cursor: holder=%q seq=%d", srcRec.HolderID, srcRec.HolderSeq)
+	}
+	res := admitMigrationAsync(t, h.runner, wsdashboard.SessionMigrationRequest{
+		SourceReplyID: src, Mode: wsdashboard.MigrationMove, TargetRoot: t.TempDir(),
+	})
+	awaitSummaryRequest(t, pool)
+	holder := h.holder(src)
+	h.holders.set(func() {
+		if h.holders.holders[holder] == nil {
+			t.Fatalf("missing source holder %s", holder)
+		}
+		h.holders.holders[holder].holdFrom = 1
+	})
+	stopMigrationJobRunner(h)
+
+	pool2 := restartMigrationJobRunner(t, h, store)
+	var beforeGen uint64
+	wstestutil.Wait(t, "restored Move source held during delayed quiet replay", func() (bool, string) {
+		c := h.runner.resident(src)
+		if c == nil {
+			return false, "source conversation not resident"
+		}
+		var replaying, held bool
+		var gen uint64
+		if !c.do(func() {
+			replaying, held, gen = c.replaying, c.migrationHold.Load(), c.turnGen.Load()
+		}) {
+			return false, "source actor closed"
+		}
+		beforeGen = gen
+		return replaying && held, "replaying=" + strconv.FormatBool(replaying) + " held=" + strconv.FormatBool(held) + " turnGen=" + strconv.FormatUint(gen, 10)
+	})
+	if row := migrationJobRow(t, store, res.JobID); migrationPhaseTerminal(row.Phase) {
+		t.Fatalf("Move settled before replay: %+v", row)
+	}
+
+	h.holders.releaseHeld(holder)
+	wstestutil.Wait(t, "quiet historical replay advanced turnGen and settled", func() (bool, string) {
+		c := h.runner.resident(src)
+		if c == nil {
+			return false, "source conversation missing"
+		}
+		var replaying bool
+		var gen uint64
+		if !c.do(func() { replaying, gen = c.replaying, c.turnGen.Load() }) {
+			return false, "source actor closed"
+		}
+		return !replaying && gen > beforeGen, "replaying=" + strconv.FormatBool(replaying) +
+			" turnGen=" + strconv.FormatUint(gen, 10) + " before=" + strconv.FormatUint(beforeGen, 10)
+	})
+
+	resumed := awaitSummaryRequest(t, pool2)
+	if !strings.Contains(resumed.Prompt, "pre-freeze task alpha") {
+		t.Fatalf("resumed Move fold missing source dialog:\n%s", resumed.Prompt)
+	}
+	wstestutil.Wait(t, "Move resumed after replay", func() (bool, string) {
+		r := migrationJobRow(t, store, res.JobID)
+		return r.RestartResumeCount == 1 && r.Phase == wsmeta.SessionMigrationPhaseSummarizing,
+			"count=" + strconv.Itoa(r.RestartResumeCount) + " phase=" + r.Phase
+	})
+	c := h.runner.resident(src)
+	if c == nil {
+		t.Fatal("source conversation missing while resumed fold paused")
+	}
+	var held bool
+	if !c.do(func() { held = c.migrationHold.Load() }) || !held {
+		t.Fatal("Move hold was not kept while resumed fold paused after replay")
+	}
+
+	releaseSummaryPool(pool2)
+	done := waitMigrationJobPhase(t, store, res.JobID, wsmeta.SessionMigrationPhaseCompleted)
+	if done.Fallback || done.RestartResumeCount != 1 || done.Snapshot != nil || done.Continuity != nil || done.TargetKey != "" {
+		t.Fatalf("resumed Move row = %+v", done)
+	}
+	waitMigrationJobReleased(t, h, res.JobID, src)
+	if h.runner.resident(src) != nil || !h.runner.RetiredByMove(src) {
+		t.Fatal("resumed Move did not retire the source")
+	}
+	if target, ok := h.runner.MailRedirect(src); !ok || target != res.ReplyID {
+		t.Fatalf("resumed Move redirect = (%q, %v), want %q", target, ok, res.ReplyID)
+	}
+}
+
 // TestSessionMigrationJobStartupRestartCapFallsBackMechanically interrupts the
 // resumed fold at every allowed attempt, then proves the capped restart takes
 // the deterministic mechanical path without invoking the summary pool again.

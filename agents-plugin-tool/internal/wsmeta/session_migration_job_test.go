@@ -219,6 +219,125 @@ func TestSessionMigrationJobLifecycleCASAndAttempts(t *testing.T) {
 	}
 }
 
+func TestSessionMigrationJobConcurrentCancelAndPublishCAS(t *testing.T) {
+	ctx := context.Background()
+	s, _, _ := sessionMigrationJobTestStore(t)
+	const rounds = 16
+	for i := 0; i < rounds; i++ {
+		jobID := fmt.Sprintf("caspublish%02d", i)
+		if err := s.CreateSessionMigrationJob(ctx, SessionMigrationJob{
+			JobID: jobID, SourceReplyID: fmt.Sprintf("caspubsrc%02d", i),
+			TargetReplyID: fmt.Sprintf("caspubdst%02d", i),
+			Mode:          SessionMigrationModeMove, TargetRoot: "/target",
+			Phase: SessionMigrationPhaseSummarizing, TargetKey: "privatekey",
+			Snapshot: []byte("frozen snapshot"), Continuity: []byte("continuity evidence"),
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		type casResult struct {
+			changed bool
+			err     error
+		}
+		cancelResult := make(chan casResult, 1)
+		publishResult := make(chan casResult, 1)
+		ready := make(chan struct{}, 2)
+		start := make(chan struct{})
+		go func() {
+			ready <- struct{}{}
+			<-start
+			changed, err := s.TransitionSessionMigrationJob(ctx, jobID, SessionMigrationPhaseSummarizing, SessionMigrationPhaseCanceled, false)
+			cancelResult <- casResult{changed: changed, err: err}
+		}()
+		go func() {
+			ready <- struct{}{}
+			<-start
+			changed, err := s.TransitionSessionMigrationJob(ctx, jobID, SessionMigrationPhaseSummarizing, SessionMigrationPhasePublishing, false)
+			publishResult <- casResult{changed: changed, err: err}
+		}()
+		<-ready
+		<-ready
+		close(start)
+		cancel := <-cancelResult
+		publish := <-publishResult
+		if cancel.err != nil || publish.err != nil {
+			t.Fatalf("round %d CAS errors: cancel=%v publish=%v", i, cancel.err, publish.err)
+		}
+		if cancel.changed == publish.changed {
+			t.Fatalf("round %d simultaneous CAS winners: cancel=%v publish=%v, want exactly one", i, cancel.changed, publish.changed)
+		}
+		row, found, err := s.SessionMigrationJob(ctx, jobID)
+		if err != nil || !found {
+			t.Fatalf("round %d read row found=%v err=%v", i, found, err)
+		}
+		if cancel.changed {
+			if row.Phase != SessionMigrationPhaseCanceled || row.Fallback || row.Snapshot != nil || row.Continuity != nil || row.TargetKey != "" {
+				t.Fatalf("round %d cancel winner row = %+v", i, row)
+			}
+			continue
+		}
+		if row.Phase != SessionMigrationPhasePublishing || row.Fallback ||
+			string(row.Snapshot) != "frozen snapshot" || string(row.Continuity) != "continuity evidence" || row.TargetKey != "privatekey" {
+			t.Fatalf("round %d publish winner row = %+v", i, row)
+		}
+	}
+}
+
+func TestSessionMigrationJobConcurrentRestartResumeCap(t *testing.T) {
+	ctx := context.Background()
+	s, _, _ := sessionMigrationJobTestStore(t)
+	if err := s.CreateSessionMigrationJob(ctx, SessionMigrationJob{
+		JobID: "contendedresume", SourceReplyID: "contendedsrc", TargetReplyID: "contendeddst",
+		Mode: SessionMigrationModeMove, TargetRoot: "/target", Snapshot: []byte("frozen"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const contenders = 16
+	const maxAttempts = 2
+	type resumeResult struct {
+		changed bool
+		err     error
+	}
+	results := make(chan resumeResult, contenders)
+	ready := make(chan struct{}, contenders)
+	start := make(chan struct{})
+	for i := 0; i < contenders; i++ {
+		go func() {
+			ready <- struct{}{}
+			<-start
+			changed, err := s.ResumeSessionMigrationJob(ctx, "contendedresume", maxAttempts)
+			results <- resumeResult{changed: changed, err: err}
+		}()
+	}
+	for i := 0; i < contenders; i++ {
+		<-ready
+	}
+	close(start)
+	succeeded := 0
+	for i := 0; i < contenders; i++ {
+		res := <-results
+		if res.err != nil {
+			t.Fatalf("contended resume error: %v", res.err)
+		}
+		if res.changed {
+			succeeded++
+		}
+	}
+	if succeeded != maxAttempts {
+		t.Fatalf("contended resume successes = %d, want cap %d", succeeded, maxAttempts)
+	}
+	row, found, err := s.SessionMigrationJob(ctx, "contendedresume")
+	if err != nil || !found {
+		t.Fatalf("contended resume row found=%v err=%v", found, err)
+	}
+	if row.Phase != SessionMigrationPhaseSummarizing || row.RestartResumeCount != maxAttempts || string(row.Snapshot) != "frozen" {
+		t.Fatalf("contended resume row = %+v", row)
+	}
+	if changed, err := s.ResumeSessionMigrationJob(ctx, "contendedresume", maxAttempts); err != nil || changed {
+		t.Fatalf("resume after contended cap changed=%v err=%v", changed, err)
+	}
+}
+
 func TestSessionMigrationJobValidationAndTerminalCreate(t *testing.T) {
 	ctx := context.Background()
 	s, _, _ := sessionMigrationJobTestStore(t)

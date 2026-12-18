@@ -204,11 +204,11 @@ func (r *Runner) captureMigrationContinuity(c *conv) (migrationContinuity, []byt
 	if err != nil {
 		return migrationContinuity{}, nil, err
 	}
-	drained, err := migrationDirEvidenceAt(wsinbox.DrainedDir(inbox), wsinbox.DrainedNames)
+	drained, err := migrationDirEvidenceAt(wsinbox.DrainedDir(inbox), wsinbox.Names)
 	if err != nil {
 		return migrationContinuity{}, nil, err
 	}
-	claimed, err := migrationDirEvidenceAt(wsinbox.ClaimDir(inbox), wsinbox.ClaimNames)
+	claimed, err := migrationDirEvidenceAt(wsinbox.ClaimDir(inbox), wsinbox.Names)
 	if err != nil {
 		return migrationContinuity{}, nil, err
 	}
