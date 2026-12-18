@@ -105,6 +105,16 @@
 .lmenu-hero .lmenu-hs-err { margin: 0; font-size: 11.5px; color: var(--wb-fail); overflow-wrap: anywhere; }
 .lmenu-hero .lmenu-hs-status { margin: 0; font-size: 11px; color: var(--wb-muted-fg); overflow-wrap: anywhere; }
 .lmenu-hero .lmenu-hs-status.is-pending { color: var(--wb-primary); font-weight: 600; }
+.lmenu-hero .lmenu-model-reload { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--wb-muted-fg); cursor: pointer; }
+.lmenu-hero .lmenu-model-reload:hover:not(:disabled) { background: var(--lm-wash); color: var(--wb-fg); }
+.lmenu-hero .lmenu-model-reload:focus-visible { outline: 1.5px solid var(--wb-primary); }
+.lmenu-hero .lmenu-model-reload .i { width: 15px; height: 15px; }
+.lmenu-hero .lmenu-model-reload:disabled { color: var(--wb-primary); background: var(--lm-s2); cursor: progress; }
+@media (prefers-reduced-motion: no-preference) {
+  .lmenu-hero .lmenu-model-reload:disabled .i { animation: lmenu-model-reload-spin 1s linear infinite; }
+}
+@keyframes lmenu-model-reload-spin { to { transform: rotate(1turn); } }
+
 /* Companion Brain presets: a bounded radio list inside the shared card */
 .lmenu-hero .lmenu-preset-list { display: grid; gap: 2px; min-width: 0; max-height: 150px; padding: 3px; border-radius: 10px; background: var(--lm-s2); overflow-y: auto; overscroll-behavior: contain; }
 .lmenu-hero .lmenu-preset { display: flex; align-items: baseline; gap: 8px; min-width: 0; width: 100%; border: 0; border-radius: 7px; padding: 6px 8px; background: transparent; color: var(--wb-fg); text-align: left; cursor: pointer; transition: background-color .08s; }

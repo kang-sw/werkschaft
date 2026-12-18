@@ -94,6 +94,7 @@ type planUsageStore struct {
 	lifetimeCtx             context.Context
 	lifetimeCancel          context.CancelFunc
 	closed                  bool
+	sealed                  bool
 	hist                    planUsageHistoryMemo
 	codexHist               planUsageHistoryMemo
 	// agy state is kept separate from Claude/Codex so plan-usage.json and
@@ -198,6 +199,9 @@ type planUsageStore struct {
 	openRouterUsage       map[openRouterUsageKey]wsmeta.HarnessTokenUsageBucket
 	openRouterPrevCredits float64
 	openRouterHasPrevCred bool
+	// Key-scoped OpenRouter probe cache, balances, and bounded Pi credential
+	// discovery. Guarded by mu. Nil until the keyed store path is used.
+	openRouterKeyed *openRouterKeyedState
 	// Werk OpenAI SIWC conservative wham/usage probe cache and 10m debounce.
 	// Guarded by mu.
 	werkOpenAIClientID  string
@@ -563,8 +567,10 @@ func (s *planUsageStore) loadFromMetaLocked(snap *wsmeta.Snapshot) {
 	s.loadUsageDailyFromMetaLocked(snap)
 }
 
-// beginClose marks the store closed and cancels its daemon-lifetime context so
-// no new probe starts, in-flight probes terminate, and no further writes occur.
+// beginClose stops background activity: it marks the store closed, cancels its
+// daemon-lifetime context, and stops flush timers so no new probe starts,
+// in-flight probes terminate, and no background flush is scheduled. It does not
+// seal usage admission; finishClose seals after producers drain.
 func (s *planUsageStore) beginClose() {
 	if s == nil {
 		return
@@ -573,38 +579,89 @@ func (s *planUsageStore) beginClose() {
 	s.closed = true
 	s.stopWerkFlushLocked()
 	s.stopTokenFlushLocked()
+	var listenerCancel func()
+	if k := s.openRouterKeyed; k != nil {
+		if k.workerStop != nil {
+			close(k.workerStop)
+			k.workerStop = nil
+		}
+		listenerCancel = k.listenerCancel
+		k.listenerCancel = nil
+	}
 	cancel := s.lifetimeCancel
 	s.mu.Unlock()
+	if listenerCancel != nil {
+		listenerCancel()
+	}
 	if cancel != nil {
 		cancel()
 	}
 }
 
-// waitClose waits for in-flight background probes until they finish or ctx
-// expires. Call beginClose first so no new probe can join probes.
+// joinBackground waits for probes, the Pi discovery worker and pricing.
+// The worker outlives individual discovery passes tracked by probes.
+func (s *planUsageStore) joinBackground() {
+	s.mu.Lock()
+	var workerDone <-chan struct{}
+	if s.openRouterKeyed != nil {
+		workerDone = s.openRouterKeyed.workerDone
+	}
+	s.mu.Unlock()
+	s.probes.Wait()
+	if workerDone != nil {
+		<-workerDone
+	}
+	if s.pricingDone != nil {
+		<-s.pricingDone
+	}
+}
+
+// waitClose is a bounded join of in-flight background probes until they finish
+// or ctx expires. It performs no flush. Call beginClose first so no new probe
+// can join probes.
 func (s *planUsageStore) waitClose(ctx context.Context) {
 	if s == nil {
 		return
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	done := make(chan struct{})
 	go func() {
-		s.probes.Wait()
-		if s.pricingDone != nil {
-			<-s.pricingDone
-		}
+		s.joinBackground()
 		close(done)
 	}()
 	select {
 	case <-done:
 	case <-ctx.Done():
 	}
-	_ = s.flushWerkUsage(ctx)
-	_ = s.flushTokenUsage(ctx)
+}
+
+// finishClose seals usage admission under mu, ensures background producers and
+// pricing have joined even if an earlier bounded wait expired, and runs the
+// authoritative final token/cost and werk flushes. Both flushes serialize
+// through usageFlushMu one at a time and are attempted regardless of the other's
+// error. Pending batches restored by a failed flush stay retryable.
+func (s *planUsageStore) finishClose(ctx context.Context) error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	s.sealed = true
+	s.mu.Unlock()
+	s.joinBackground()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	tokenErr := s.flushTokenUsage(ctx)
+	werkErr := s.flushWerkUsage(ctx)
+	return errors.Join(tokenErr, werkErr)
 }
 
 func (s *planUsageStore) close(ctx context.Context) {
 	s.beginClose()
 	s.waitClose(ctx)
+	_ = s.finishClose(ctx)
 }
 
 func (s *planUsageStore) nowTime() time.Time {
@@ -1057,12 +1114,13 @@ func (d *Daemon) handlePlanUsage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	includeHistory := r.URL.Query().Get("history") == "1"
+	refresh := false
 	if d.planUsage != nil {
 		// Cross-origin pages cannot set the custom header without a CORS preflight, which the daemon does not grant.
-		refresh := r.URL.Query().Get("refresh") == "1" && (r.Header.Get("Sec-Fetch-Site") == "same-origin" || sameOrigin(r) || r.Header.Get("X-WS-Usage-Refresh") == "1")
+		refresh = r.URL.Query().Get("refresh") == "1" && (r.Header.Get("Sec-Fetch-Site") == "same-origin" || sameOrigin(r) || r.Header.Get("X-WS-Usage-Refresh") == "1")
 		d.planUsage.refresh(r.Context(), refresh)
 	}
-	_ = json.NewEncoder(w).Encode(d.buildPlanUsagePayload(includeHistory))
+	_ = json.NewEncoder(w).Encode(d.buildPlanUsagePayloadWithRefresh(includeHistory, refresh))
 }
 
 type claudeUsagePushKey struct {
@@ -1148,6 +1206,10 @@ func (d *Daemon) pushClaudeFromSession(session Session, now time.Time) {
 
 // Retained name check: codex_reset_credits is the existing response member read by the usage page.
 func (d *Daemon) buildPlanUsagePayload(includeHistory bool) map[string]any {
+	return d.buildPlanUsagePayloadWithRefresh(includeHistory, false)
+}
+
+func (d *Daemon) buildPlanUsagePayloadWithRefresh(includeHistory bool, refreshPi bool) map[string]any {
 	if d.planUsage == nil {
 		body := map[string]any{"entries": []planUsageEntry{}, "warnPercent": bandWarnPercent, "critPercent": bandCritPercent}
 		if includeHistory {
@@ -1155,6 +1217,7 @@ func (d *Daemon) buildPlanUsagePayload(includeHistory bool) map[string]any {
 		}
 		return body
 	}
+	d.refreshPiOpenRouterWithRefresh(refreshPi)
 	if d.index != nil {
 		now := d.snapshotClock()
 		sessions := d.index.Sessions()
@@ -1195,6 +1258,24 @@ func (d *Daemon) buildPlanUsagePayload(includeHistory bool) map[string]any {
 		if tm := d.planUsage.tokenMatrixView(&snapshot, now); tm != nil {
 			body["tokenMatrix"] = tm
 		}
+	}
+	nowMs := d.planUsage.nowTime().UnixMilli()
+	if includeHistory && snapshot.now > 0 {
+		nowMs = snapshot.now
+	}
+	activePiSlot := d.activePiOpenRouterSlot()
+	slots, unattributed, keyed, pending := d.planUsage.openRouterRailProjectionForActive(nowMs, includeHistory, activePiSlot)
+	if keyed || unattributed != nil {
+		if slots == nil {
+			slots = []openRouterKeySlot{}
+		}
+		body["openRouterSlots"] = slots
+	}
+	if unattributed != nil {
+		body["openRouterUnattributed"] = *unattributed
+	}
+	if pending {
+		body["openRouterPending"] = true
 	}
 	return body
 }

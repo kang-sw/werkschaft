@@ -10,12 +10,33 @@ import (
 	"strings"
 )
 
+// PiOpenRouterSummary is the non-secret OpenRouter verification and balance
+// summary for one Pi slot's API-key credential. It is rendered from daemon
+// memory only and never carries key material.
+type PiOpenRouterSummary struct {
+	Verification      string   `json:"verification"`
+	CheckedAt         int64    `json:"checked_at,omitempty"`
+	Balance           *float64 `json:"balance,omitempty"`
+	LimitRemaining    *float64 `json:"limit_remaining,omitempty"`
+	CreditsRestricted bool     `json:"credits_restricted,omitempty"`
+}
+
 // PiSlotProvider is the non-secret summary of one stored Pi credential.
 type PiSlotProvider struct {
 	ID   string `json:"id"`
 	Type string `json:"type"`
 	// Name is the catalog display name, filled by the dashboard (never read from auth.json).
 	Name string `json:"name,omitempty"`
+	// OpenRouter is the additive API-key verification/balance summary filled by
+	// the dashboard from memory. OAuth credentials never set it.
+	OpenRouter *PiOpenRouterSummary `json:"openrouter,omitempty"`
+}
+
+// PiSlotSnapshot is the non-secret provider list plus the openrouter api-key
+// fingerprint of one Pi slot's auth.json. The fingerprint stays server-side.
+type PiSlotSnapshot struct {
+	Providers   []PiSlotProvider
+	Fingerprint string
 }
 
 // piStoredCredentialType decodes only the "type" discriminator of an auth.json
@@ -30,21 +51,32 @@ type piStoredCredentialType struct {
 // nil, nil when auth.json does not exist. Empty entries, entries that are not
 // objects and entries with another type are ignored.
 func ReadPiSlotProviders(dir string) ([]PiSlotProvider, error) {
+	snap, err := ReadPiSlotSnapshot(dir)
+	if err != nil {
+		return nil, err
+	}
+	return snap.Providers, nil
+}
+
+// ReadPiSlotSnapshot reads the provider summary and the literal OpenRouter
+// api-key fingerprint from <dir>/auth.json. Missing files yield an empty
+// snapshot; errors remain sanitized.
+func ReadPiSlotSnapshot(dir string) (PiSlotSnapshot, error) {
 	if strings.TrimSpace(dir) == "" {
-		return nil, nil
+		return PiSlotSnapshot{}, nil
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "auth.json"))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
+			return PiSlotSnapshot{}, nil
 		}
-		return nil, fmt.Errorf("read pi auth.json: %w", err)
+		return PiSlotSnapshot{}, fmt.Errorf("read pi auth.json: %w", err)
 	}
 	var doc map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return nil, fmt.Errorf("parse pi auth.json: %w", err)
+		return PiSlotSnapshot{}, fmt.Errorf("parse pi auth.json: %w", err)
 	}
-	out := make([]PiSlotProvider, 0, len(doc))
+	providers := make([]PiSlotProvider, 0, len(doc))
 	for id, entry := range doc {
 		id = strings.TrimSpace(id)
 		if id == "" {
@@ -57,11 +89,20 @@ func ReadPiSlotProviders(dir string) ([]PiSlotProvider, error) {
 		if t.Type != "api_key" && t.Type != "oauth" {
 			continue
 		}
-		out = append(out, PiSlotProvider{ID: id, Type: t.Type})
+		providers = append(providers, PiSlotProvider{ID: id, Type: t.Type})
 	}
-	if len(out) == 0 {
-		return nil, nil
+	if len(providers) == 0 {
+		return PiSlotSnapshot{}, nil
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	return out, nil
+	sort.Slice(providers, func(i, j int) bool { return providers[i].ID < providers[j].ID })
+	// Provider listing preserves the pre-existing contract for every stored
+	// credential type; an unreadable or non-literal OpenRouter key simply
+	// yields an empty fingerprint instead of hiding unrelated providers. Parse
+	// the literal OpenRouter entry from the already-decoded document so one
+	// snapshot never pairs two auth.json revisions.
+	fingerprint := ""
+	if key, err := piOpenRouterLiteralKeyFromDoc(doc); err == nil {
+		fingerprint = OpenRouterFingerprint(key)
+	}
+	return PiSlotSnapshot{Providers: providers, Fingerprint: fingerprint}, nil
 }

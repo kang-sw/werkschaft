@@ -38,17 +38,20 @@ type HarnessTokenUsageKey struct {
 // for one (BucketStart, Harness, AccountKey, Model) 1-hour UTC bucket.
 // InputTokens is always normalized raw non-cached input tokens.
 type HarnessTokenUsageBucket struct {
-	Attribution      CostAttribution
-	BucketStart      int64
-	Harness          string
-	AccountKey       string
-	Model            string
-	InputTokens      int64
-	OutputTokens     int64
-	CacheReadTokens  int64
-	CacheWriteTokens int64
-	Turns            int64
-	UpdatedAt        int64
+	Attribution CostAttribution
+	BucketStart int64
+	Harness     string
+	AccountKey  string
+	Model       string
+	// OpenRouterFingerprint is populated only on OpenRouterUsage snapshot rows:
+	// canonical lowercase SHA-256 hex or empty when unattributed.
+	OpenRouterFingerprint string `json:"-"`
+	InputTokens           int64
+	OutputTokens          int64
+	CacheReadTokens       int64
+	CacheWriteTokens      int64
+	Turns                 int64
+	UpdatedAt             int64
 }
 
 // Key returns the bucket's map key.

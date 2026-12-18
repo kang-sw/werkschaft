@@ -137,6 +137,61 @@ test("WsSettingsCombobox.reloadChoices skips unmounted views, refreshes open com
   assert.equal((parentListeners["ws-account-changed"] || []).length, 0);
 });
 
+test("Settings choices expire at five minutes and refresh the opening dropdown with one GET", async () => {
+  const { doc } = createFakeDOM();
+  doc.body.removeChild = node => node.remove();
+  const win = { document: doc, addEventListener() {}, removeEventListener() {} };
+  const ttl = 5 * 60 * 1000;
+  let now = 1000;
+  const requests = [];
+  const ctx = vm.createContext({
+    window: win, document: doc, Date: { now: () => now },
+    fetch: async (url, options) => {
+      requests.push([options.method || "GET", url]);
+      const id = "model-" + requests.length;
+      const data = options.method === "POST" ? { ok: true }
+        : { harnesses: [{ harness: "pi-rpc", models: [{ id }] }] };
+      return { ok: true, json: async () => data };
+    }
+  });
+  vm.runInContext(readAsset("dashboard-settings-combobox.js"), ctx);
+  const cb = win.WsSettingsCombobox;
+  const ctrl = cb.attach(doc.createElement("input"), { getOptions: () => cb.modelOptions("pi-rpc") });
+  doc.body.append(ctrl.node);
+  function checkOpen(id) {
+    assert.equal(ctrl.popup.hidden, false);
+    assert.deepEqual(ctrl.popup.children.map(li => li.dataset.value), [id]);
+  }
+
+  await cb.loadChoices();
+  now += ttl - 1;
+  ctrl.button.click();
+  checkOpen("model-1");
+  ctrl.close();
+  assert.equal(requests.length, 1);
+
+  now++;
+  ctrl.button.click();
+  assert.equal(requests.length, 2, "opening the picker starts the expired read");
+  await Promise.all([cb.loadChoices(), cb.loadChoices()]);
+  checkOpen("model-2");
+  const get = ["GET", "/support/choices"];
+  assert.deepEqual(requests, [get, get], "concurrent loads share the opening GET");
+
+  // Both explicit invalidations bypass the fresh cache without another open.
+  assert.equal(await cb.reloadModels(), "success");
+  checkOpen("model-4");
+  doc.dispatchEvent({ type: "ws-account-changed" });
+  await tick();
+  checkOpen("model-5");
+  assert.deepEqual(requests, [get, get, ["POST", "/support/choices/refresh"], get, get]);
+  ctrl.dispose();
+
+  now += ttl;
+  const fresh = await cb.loadChoices();
+  assert.equal(fresh.harnesses[0].models[0].id, "model-6", "load without opening also expires");
+});
+
 test("Settings Account harness actions and ws-account-changed invalidate and reload combobox choices", async () => {
   const { doc } = createFakeDOM();
   let invalidated = 0;

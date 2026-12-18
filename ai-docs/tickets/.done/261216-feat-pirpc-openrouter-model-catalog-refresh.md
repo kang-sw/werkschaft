@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 9e1aeb46bc261227
 sage-review-completeness-reviewed: 9e1aeb46bc261227
+completed: 2026-12-18
 ---
 
 # Refresh Pi-RPC and OpenRouter Model Catalogs and Expose Composer Reload
@@ -110,3 +111,24 @@ Verification boundary:
 - Go unit tests in `internal/wsagent` covering shared OpenRouter `/api/v1/models` fetch + merge into `PiRPCBackend.Choices` (deduplication preferring bundled metadata, filtering non-tool models, thinking derivation, forced refresh cache clearing, concurrent refresh coalescing, and non-blocking network error/timeout fallback without degrading other harnesses).
 - Mandatory manual bundled-host acceptance before Phase 1 completion: select an OpenRouter model ID absent from the bundled get_available_models result but present in the fresh OpenRouter catalog, launch it through the production bundled pi-mux-host.mjs path, and complete a minimal real provider response. Record sanitized model ID, bundle/runtime version, baseline absence, refreshed presence, successful model resolution and completed response, or the exact failure. A mocked catalog/unit test alone does not satisfy this gate; keep automated CI credential-free and free of paid inference by using mocked HTTP fixtures there. The cost-ledger ticket is not a prerequisite for this independent acceptance.
 - Frontend/unit/browser verification (`node frontend/build.mjs`, `npm run --prefix frontend verify`, `scripts/generate-package-assets.py`, `internal/frontendcontract`, targeted tests) covering browser `choicesData` 5-minute TTL expiration, composer popover refresh loading/success/error states, and 11-locale parity.
+
+### Result (74959f1099) - 2026-12-18
+
+Pi now probes the bundled SDK and shared OpenRouter catalog concurrently within the listing deadline. Only new catalog entries with explicit `tools` support join the Pi picker. Bundled metadata wins on duplicate IDs, and the per-home SDK cache remains limited to the raw probe. Werk keeps its existing capability policy. Forced refresh expires each shared catalog once, and cancellation of the caller that started a fetch lets live waiters retry without caching that cancellation. The HTTP contracts remain T0.
+
+Settings reloads choices on the next open or load after five minutes. The composer reload control shows progress and errors in all 11 locales, then refreshes its own choices while preserving staged selections and rejecting stale responses.
+
+#### Verification
+
+- Full correctness, fit, test and performance review covered `d9d8682cfa..4211f7c503` and the cancellation repair `4211f7c503..74959f1099`. No Critical or Important findings remain.
+- Go vet and focused tests passed. The focused Pi, Support and Werk race run passed 53 tests with zero skips. The wait ratchet, Windows static guards, frontend contracts and unfiltered `wsi18n` tests passed.
+- Frontend build, package asset generation and parity checks passed. `npm run --prefix frontend verify` passed 6,849 tests with six unrelated skips. All 13 targeted Node tests and five Chromium tests passed. The refreshed Pi selection submitted the canonical ID and high effort with both the current picker and companion revision `59ef2d1066` in an isolated build. A separate Chromium check confirmed that staged effort survived an incomplete response in both pickers. No verification warnings were emitted.
+
+#### Bundled host acceptance
+
+Owner (5835)=a authorized the two free-model attempts. The production `pi-mux-host.mjs --stdio` bundle used Pi SDK 1.5.2 and Node v25.9.0 (bundle SHA-256 `b368957c5305a0ca7291d30747f48f307c9c961dca8c7107b946160800e57af7`). Both IDs were absent from the 403 bundled OpenRouter entries, appeared after refresh and resolved exactly with `source=catalog`. The merged inventory contained 476 entries on the first check and 478 on the fallback check. OpenRouter listed $0 prompt and completion rates for both.
+
+- `openrouter/recursive/flint-v1.1:free` resolved with a 262,144-token window. The assistant returned `stopReason=error`, category `endpoint`, with zero output tokens. The SDK replaced the initial fetch hook, so the HTTP status was unavailable.
+- `openrouter/scaledown/toolcall-fast:free` resolved with a 100,000-token window. One guarded POST returned HTTP 404 with `Provider not allowed by guardrail: 1 endpoint excluded`. The assistant returned zero output tokens. No retry, paid route or guardrail change followed.
+
+Neither model completed a live response. On 2026-12-18 at 09:28 KST, Owner (5850)=a accepted the catalog resolution and real POST evidence for the workspace provider restriction and waived the live completion requirement for this phase.

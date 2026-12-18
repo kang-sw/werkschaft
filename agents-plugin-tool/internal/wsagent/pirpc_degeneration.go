@@ -45,6 +45,9 @@ func (s *degenerationSegments) reset() {
 // the current text segment (a delta, or the text_end content fallback) and the
 // first detector trip, if any. Empty updates do not alter the segment.
 func (s *degenerationSegments) feed(typ, delta, content string) (string, *degenerationTrip) {
+	if s.thinking.noProgressMax == 0 {
+		s.thinking.noProgressMax = degenerationThinkingNoProgressMax
+	}
 	switch typ {
 	case "text_delta":
 		if delta == "" {

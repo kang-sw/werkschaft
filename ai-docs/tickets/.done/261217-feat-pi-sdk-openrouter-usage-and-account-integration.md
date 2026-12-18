@@ -11,6 +11,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 99cc052a265d1542
 sage-review-completeness-reviewed: 99cc052a265d1542
+completed: 2026-12-18
 ---
 
 # Pi SDK OpenRouter Key Usage, Popover Slot Aggregation, and Account Verification Integration
@@ -172,3 +173,33 @@ Wire Pi SDK slot OpenRouter keys and consumption-time identity into the sibling-
   - `node frontend/build.mjs --install`, `npm run --prefix frontend verify`, asset sync/generation checks, `internal/frontendcontract`, and targeted unit/render tests covering single unified key, distinct shared+Pi keys, Pi-only key, active Pi slot switching, Pi Accounts OpenRouter badge/recheck state, selected-key full model table/filtering, and explicit provider-actual/Pi-estimate/pricing-catalog-estimate labels with all-locale parity. Verify exact sibling provenance mapping, mixed-event precedence including explicit zero, no component surcharge, canonical retention/admission and coverage, and the inherited single-model filter reset/keyboard behavior with unfiltered table totals/share denominators.
 
 - **UI reuse capture comparison (5458=a):** Capture the implementation footer, popover slot list/right API chart panel, and Pi Accounts verification/recheck states side-by-side with existing references: `agents-plugin-tool/internal/wsdashboard/assets/usage.js#L567-L603`, `agents-plugin-tool/internal/wsdashboard/assets/usage-werk.js#L458-L463`, `agents-plugin-tool/internal/wsdashboard/assets/usage-popover-slots.js#L442-L447`, and `agents-plugin-tool/internal/wsdashboard/assets/dashboard-settings-account-runtime.js#L430-L455`. Record capture artifact paths and comparison in Result for unified, distinct-key, Pi-only, active-slot-switch, and rejected/restricted states. This verifies approved UI reuse without a standalone mockup.
+
+### Result (f806d18ca6) - 2026-12-18
+
+The first review candidate was `f806d18ca6`. Repairs through `fcf0aaec61` completed this phase.
+
+- Pi SDK and Werk attach a server-side SHA-256 fingerprint of the trimmed literal key at consumption. The canonical ledger keeps replay identity independent of the key. Historical costs without a trusted fingerprint stay in a separate read-only summary after rotation. OAuth, environment-only credentials and caller overrides do not establish a Pi slot identity.
+- Exact matches share a probe and one balance. Distinct keys keep separate histories even if the upstream balances agree. The popover scopes the existing charts, model filter, provenance and totals to the selected key. The compact footer follows the active Pi slot and shared key. All 11 locales include the new labels.
+- Pi Accounts verifies API keys through the guarded slot-only POST. Verification refreshes the view without evicting warm workers. During discovery or probing, `openRouterPending` allows a visible page to reuse one batch of ordinary reads at 2, 11 and 32 seconds, even with the popover closed. Account changes retire stale callbacks. Hidden pages suspend reads.
+
+#### T0 compatibility
+
+Paths below are relative to `agents-plugin-tool/internal/`. Pi's native credential format and SQLite schema version 1 remain unchanged.
+
+- At `f30adeeaa5`, `wsmeta/werk_usage.go:395–410` and `snapshot.go:510` write and read only the shared balance table. At `fcf0aaec61`, `wsmeta/openrouter_identity.go:64–79` writes keyed buckets separately and `snapshot.go:515–525` loads both. The old writer groups carry rows by event kind (`harness_cost_write.go:75–85`), preserving the opaque identity mapped through the additive table at `store.go:724`. Simulated old writes and reopen retained keyed history and left old untagged events unattributed (`openrouter_identity_test.go:357–467,471–623`).
+- Old clients consume the singleton entries array and ordinary provider fields (`wsdashboard/assets/usage-popover.js:409` and `dashboard-settings-account-pirpc.js:293–310` at base). The new daemon adds optional fields (`wsdashboard/plan_usage.go:1233–1247`, `wscred/pi_providers.go:30–32`). The new UI accepts earlier responses and gates recheck on the API-key summary (`usage-token-matrix.js:72–77`, `dashboard-settings-account-pirpc.js:368–369`).
+
+#### Verification
+
+All checks used local mocks or offline fixtures on the Home Mac. No live provider calls, daemon reload or live-source swap ran.
+
+- Node and Electron 45.3.2 passed the Pi SDK verifier. Full race tests passed in wscred, wsmeta, werk and wspiruntime, and short race tests passed in wsagent. The remaining short Go sweep passed 93 packages with six containing no tests. The final shuffled race selection `OpenRouter|PiNative|PiSlotProvider|PlanUsagePi|AccountPi` passed across wsdashboard, wscred and werk, covering delayed discovery, rechecks, attribution, isolation and secret exclusion. Vet, frontend contracts, locale parity, harness-name guard, Go and JS wait ratchets, Windows static guards and `git diff --check` passed.
+- The dashboard short race suite exposed an ordering issue fixed in `f806d18ca6`. Three independent failures reproduced against base with an overlay of the original files. `TestBoardJSONGoldenParity` and `TestBoardKeepWiring` had stale expectations. `TestTransientReadIndexRetainsAndRetriesEndedSession` reproduced a race in `transient_read_test.go:22,48` and `index.go:1026`. Both the dashboard run and the base transient reproduction emitted two race warnings each. The passing checks emitted zero warnings.
+- `node frontend/build.mjs --install`, `npm run --prefix frontend verify` (6,951 passed, six unrelated skips), asset generation and `generate-package-assets.py --check` passed. Focused VM tests passed 24/24, including a settled Pi-only balance on the second follow-up at startup and after login. The wider VM set passed 77/79 with only the two baseline CSS assertions below.
+- Compared `/private/tmp/pi-qa.C6TQIbcA/run-6Qm1of/{unified,distinct,pi-only,active-switch,rejected,restricted,unverified}.png` against the four existing UI references in (5458) at `f30adeeaa5`. All seven side-by-side views matched the intended reuse of footer, popover and account controls. Offline Chromium passed 122 checks with zero warnings, errors or network requests.
+
+#### Review
+
+- Full R1 over `f30adeeaa5..f806d18ca6` requested repairs. Findings are at `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@b9c21fc5/review-paths/bc30e218-01-findings.md`.
+- Targeted full R2 over `f806d18ca6..fcf0aaec61` cleared all four lenses with zero open Critical or Important findings. Findings are at `/Users/kang-sw/.cache/ws@kang-sw-devenv/proj/17da6bdc@b9c21fc5/review-paths/b466c967-01-findings.md`. R2 closed PIOR-R1-I1 (worker eviction), PIOR-R1-I2 (delayed footer), PIOR-R1-M1 (published balance assertions), PIOR-R1-M2 (bounded waits and cleanup) and PIOR-R1-M3 (one auth document read per snapshot).
+- The lead deferred PIOR-R1-M4 (balance helper reuse), PIOR-R1-M5 (normalizer ownership), PIOR-R1-M6 (probe handoff duplication), PIOR-R1-M7 (incremental retention pruning), PIOR-R1-B1 (existing `:has()` assertions in `usage.test.js:437` and `usage-slots.test.js:565`, independently reproduced at base) and PIOR-R2-M1 (failure diagnostics for synthetic payloads in `openrouter_probe_test.go:1123–1129,1181–1191`, no production exposure).

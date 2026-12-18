@@ -56,7 +56,98 @@
       var s = String(pretty || "").replace(/^Claude\s+/i, "");
       return s.length > 18 ? s.slice(0, 17) + "…" : s;
     }
+    function openRouterLabel(slot, compact) {
+      var parts = slot.shared ? [compact ? "Werk" : t("orShared")] : [];
+      var ids = compact ? (slot.activePiSlot ? [slot.activePiSlot] : []) : (slot.piSlots || []);
+      ids.forEach(function (id) {
+        var label = slotDisplayLabel("pi-rpc", id);
+        parts.push(t("orPi", label) + (!compact && label !== id && id !== "default" ? " (" + id + ")" : ""));
+      });
+      return parts.join(" + ");
+    }
+    function openRouterStatus(entry) {
+      if (entry.status === "key rejected") return t("keyRejected");
+      if (entry.pending) return t("pending");
+      return entry.openrouter?.creditsRestricted ? t("werkCreditsRestricted") : t("unavailable");
+    }
+    function showPiSlots(slots) {
+      return slots.length > 1 || (slots.length === 1 && (accountData?.pi_runtime?.installed || orByPi.has(slots[0].id)));
+    }
+    function openRouterButton(cls, id) {
+      var button = tmButton(cls, "", function () {
+        var slot = orSlots?.find(function (item) { return item.id === id; });
+        if (!slot || slot === orSelected) return;
+        setOpenRouterKey(slot);
+        queryAll(popover, "up-or-pi").forEach(function (pill) {
+          pill.setAttribute("aria-pressed", String(getAttr(pill, "data-or-key") === id));
+        });
+        drawGroup2(Date.now(), false);
+        place();
+      });
+      button.setAttribute("data-or-key", id);
+      return button;
+    }
+    function piOpenRouterPill(id) {
+      var slot = orByPi.get(id);
+      if (!slot) return el("span", "", t("piNoQuotaNote"));
+      var entry = slot.entry, or = entry.openrouter || {};
+      var summary = openRouterStatus(entry);
+      if (Number.isFinite(or.balance) && !or.creditsRestricted) summary = t("balance") + " " + werkUsd(or.balance);
+      else if (Number.isFinite(or.limitRemaining)) summary = t("werkLimitRem", werkUsd(or.limitRemaining));
+      var pill = openRouterButton("up-pill up-or-pi", slot.id);
+      pill.textContent = t("openrouter") + " · " + summary;
+      pill.title = t("orPi", slotDisplayLabel("pi-rpc", id));
+      pill.setAttribute("aria-label", pill.title + " · " + pill.textContent);
+      pill.setAttribute("data-pi-slot", id);
+      pill.setAttribute("aria-pressed", String(slot === orSelected));
+      return pill;
+    }
+    function patchOpenRouterKeys(card) {
+      if (!orSlots?.length) {
+        if (card.keys) card.root.removeChild(card.keys);
+        card.keys = null;
+        return;
+      }
+      if (!card.keys) {
+        var list = card.keys = el("div", "up-w-key-list up-w-tab-seg");
+        list.setAttribute("role", "group");
+        list.setAttribute("aria-label", t("orKeys"));
+        card.root.insertBefore(list, card.root.firstChild);
+      }
+      var buttons = new Map();
+      Array.from(card.keys.children).forEach(function (button) { buttons.set(getAttr(button, "data-or-key"), button); });
+      orSlots.forEach(function (slot, index) {
+        var button = buttons.get(slot.id);
+        if (!button) {
+          button = openRouterButton("up-w-key up-w-focus", slot.id);
+          button.setAttribute("data-werk-focus", "key:" + slot.id);
+        }
+        buttons.delete(slot.id);
+        if (card.keys.children[index] !== button) card.keys.insertBefore(button, card.keys.children[index] || null);
+        patchWerkText(button, openRouterLabel(slot, false));
+        var selected = String(slot === orSelected);
+        if (getAttr(button, "aria-pressed") !== selected) button.setAttribute("aria-pressed", selected);
+      });
+      buttons.forEach(function (button) { card.keys.removeChild(button); });
+    }
+    function patchOpenRouterLegacy(card) {
+      if (!orLegacy) {
+        if (card.legacy) card.group.removeChild(card.legacy);
+        card.legacy = null;
+        return;
+      }
+      if (!card.legacy) {
+        var section = card.legacy = card.group.appendChild(el("section", "up-w-legacy"));
+        section.setAttribute("aria-label", t("orLegacy"));
+        section.appendChild(el("b", "", t("orLegacy")));
+        section.appendChild(el("strong"));
+      }
+      var text = werkCostText(orLegacy) + " · " + formatMatrixTokens(orLegacy.tok) + " " + t("keyTok");
+      patchWerkText(card.legacy.querySelector("strong"), text);
+      patchWerkDetails(card.legacy, "source", werkSourceRows(orLegacy));
+    }
     function werkOpenRouterEntry() {
+      if (orSlots) return orSelected && orSelected.entry;
       var list = data.entries || [];
       for (var i = 0; i < list.length; i++) if (list[i] && list[i].harness === "openrouter") return list[i];
       return null;
@@ -67,7 +158,8 @@
       return null;
     }
     function werkHasHistory(model) {
-      var wh = data.werkHistory;
+      if (orSlots && !orSelected) return false;
+      var wh = orSelected ? orSelected.history : data.werkHistory;
       if (!wh || !Array.isArray(wh.modelBuckets)) return false;
       var ms = wh.bucketMs || WERK_BUCKET_MS, end = wh.windowEnd || (Math.floor(Date.now() / ms) + 1) * ms;
       return wh.modelBuckets.some(function (row) {
@@ -75,13 +167,13 @@
           (model == null || (row.model || "unknown") === model);
       });
     }
-    function hasGroup2Data() { return !!(werkOpenRouterEntry() || werkOpenAIEntry() || werkHasHistory()); }
+    function hasGroup2Data() { return !!(orLegacy || werkOpenRouterEntry() || werkOpenAIEntry() || werkHasHistory()); }
     function hasGroup1Data() {
       if (activeGroupDefs().length > 0) return true;
       var entries = data.entries || [];
       for (var i = 0; i < entries.length; i++) if (entries[i] && entries[i].harness === "agy" && !entries[i].group) return true;
       var piSlots = switcherOn ? slotsOf("pi-rpc") : [];
-      if (piSlots.length > 0 && ((accountData && accountData.pi_runtime && accountData.pi_runtime.installed) || piSlots.length > 1)) return true;
+      if (showPiSlots(piSlots)) return true;
       return !!(accountData && Array.isArray(accountData.harness_auth) && accountData.harness_auth.some(function (x) {
         return x && x.harness === "agy" && x.single_slot && (x.available || x.probed || x.auth_required);
       }));
@@ -94,200 +186,6 @@
       var g1 = hasGroup1Data(), g2 = hasGroup2Data();
       if (!g1 && !g2) return hasTokenMatrixData() ? "matrix-only" : "empty";
       return (g1 && g2) ? (currentViewportW() >= 1240 ? "wide" : "tabbed") : (g1 ? "single" : "werk-only");
-    }
-
-    function werkTotals() {
-      return { cost: 0, tok: 0, requests: 0, known: false, sources: {}, unpriced: 0,
-        legacyCost: 0, legacyTokens: 0, harnesses: Object.create(null) };
-    }
-
-    // costUsd already includes all three sources and historical spend. Only
-    // source presence can distinguish reported zero from an empty wire field.
-    function werkAdd(sum, row) {
-      var tokens = Number.isFinite(row.tokens) ? row.tokens :
-        (row.inputTokens || 0) + (row.outputTokens || 0) + (row.cacheWriteTokens || 0);
-      var legacy = !row.costSources && !row.harnesses && row.unpricedTokens == null;
-      var legacyCost = row.legacyCostUsd || (legacy ? row.costUsd : 0) || 0;
-      var cost = legacyCost, known = false;
-      sum.tok += tokens;
-      sum.requests += row.requests || 0;
-      sum.unpriced += row.unpricedTokens || 0;
-      sum.legacyCost += legacyCost;
-      sum.legacyTokens += row.legacyTokens || (legacy ? tokens : 0);
-      TM_COST_SOURCES.forEach(function (key) {
-        var part = row.costSources && row.costSources[key];
-        if (!tmSourcePresent(part)) return;
-        var source = sum.sources[key] || (sum.sources[key] = { usd: 0, tokens: 0 });
-        source.usd += part.usd || 0;
-        source.tokens += part.tokens || 0;
-        cost += part.usd || 0;
-        known = true;
-      });
-      if (Number.isFinite(row.costUsd)) cost = row.costUsd;
-      sum.cost += cost;
-      known = known || cost > 0;
-      if (known) sum.known = true;
-      (row.harnesses || []).forEach(function (h) {
-        var sub = sum.harnesses[h.harness] || (sum.harnesses[h.harness] = werkTotals());
-        werkAdd(sub, h);
-      });
-      return { cost: cost, tok: tokens, known: known };
-    }
-
-    function werkShare(value, total) {
-      if (!total || value == null) return "—";
-      if (value > 0 && value < total * 0.001) return "<0.1%";
-      if (value < total && value > total * 0.9995) return ">99.9%";
-      return werkPct(value / total, 1);
-    }
-    function werkCostText(sum) { return sum.known ? werkUsd(sum.cost) : "—"; }
-    function werkHarnessRows(sum) {
-      return Object.keys(sum.harnesses).sort().map(function (id) {
-        var h = sum.harnesses[id], name = id === "pi" ? "Pi" : id === "werk" ? "Werk" : id;
-        return { id: id, l: name, v: werkCostText(h) + " (" + werkShare(h.known ? h.cost : null, sum.cost) +
-          ") · " + formatMatrixTokens(h.tok) + " " + t("keyTok") + " (" + werkShare(h.tok, sum.tok) + ")" };
-      });
-    }
-    function werkBucketHarnessRows(sum) {
-      return werkHarnessRows(sum).map(function (row) {
-        row.l += " · " + t("werkTip3hInc");
-        return row;
-      });
-    }
-    function werkSourceRows(sum) {
-      var rows = [];
-      TM_COST_SOURCES.forEach(function (id) {
-        var part = sum.sources[id];
-        if (part) rows.push({ id: id, l: tmDTr(id), v: werkUsd(part.usd) + " · " + formatMatrixTokens(part.tokens) + " " + t("keyTok") });
-      });
-      if (sum.legacyCost || sum.legacyTokens) rows.push({ id: "legacy", l: t("werkLegacy"),
-        v: (sum.legacyCost ? werkUsd(sum.legacyCost) : "—") + " · " + formatMatrixTokens(sum.legacyTokens) + " " + t("keyTok") });
-      if (sum.unpriced || (!sum.known && !sum.legacyTokens)) rows.push({ id: "unmatched", l: tmDTr("unmatched"),
-        v: formatMatrixTokens(sum.unpriced) + " " + t("keyTok") });
-      return rows;
-    }
-
-    function buildWerkViewModel(now) {
-      var orEntry = werkOpenRouterEntry(), woEntry = werkOpenAIEntry();
-      var or = (orEntry && orEntry.openrouter) || null, wk = (woEntry && woEntry.werk) || null;
-      var wh = data.werkHistory || null;
-      var bMs = (wh && typeof wh.bucketMs === "number" && wh.bucketMs > 0) ? wh.bucketMs : WERK_BUCKET_MS;
-      var windowEnd = (wh && typeof wh.windowEnd === "number" && wh.windowEnd > 0) ? wh.windowEnd : (Math.floor(now / bMs) + 1) * bMs;
-      var windowStart = windowEnd - 56 * bMs;
-
-      var todayMid = new Date(now);
-      todayMid.setHours(0, 0, 0, 0);
-      var todayStartMs = todayMid.getTime(), wdFmt;
-      try { wdFmt = new Intl.DateTimeFormat(locale(), { weekday: "short" }); }
-      catch (_) { wdFmt = { format: function (dt) { return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][dt.getDay()]; } }; }
-      var days = [], curDay = new Date(windowStart), i, b;
-      curDay.setHours(0, 0, 0, 0);
-      while (curDay.getTime() < windowEnd) {
-        var nextDt = new Date(curDay.getFullYear(), curDay.getMonth(), curDay.getDate() + 1);
-        var sMs = curDay.getTime(), eMs = nextDt.getTime();
-        var vStart = Math.max(windowStart, sMs), vEnd = Math.min(windowEnd, eMs);
-        if (vEnd > vStart) days.push({ m: curDay.getMonth() + 1, d: curDay.getDate(), wd: wdFmt.format(curDay), startMs: sMs, endMs: eMs, visStart: vStart, visEnd: vEnd, isToday: sMs === todayStartMs });
-        curDay = nextDt;
-      }
-
-      var rawModels = new Map(), total = werkTotals(), windowCosts = new Array(56).fill(0);
-      var mbRows = (wh && Array.isArray(wh.modelBuckets)) ? wh.modelBuckets : [];
-      var targetProvider = orEntry || werkHasHistory() ? "openrouter" : "openai";
-      for (i = 0; i < mbRows.length; i++) {
-        var row = mbRows[i];
-        if (!row || row.provider !== targetProvider) continue;
-        var bs = Number(row.bucketStart) || 0, bIdx = Math.floor((bs - windowStart) / bMs);
-        if (bIdx < 0 || bIdx >= 56) continue;
-        var dIdx = days.findIndex(function (day) { return bs >= day.startMs && bs < day.endMs; });
-        var id = row.model || "unknown", rec = rawModels.get(id);
-        if (!rec) {
-          rec = werkTotals();
-          rec.id = id;
-          rec.name = werkPrettyModel(id);
-          rec.short = werkShortModel(rec.name);
-          rec.rows = [];
-          rawModels.set(id, rec);
-        }
-        var part = werkAdd(rec, row);
-        rec.rows.push({ row: row, b: bIdx, d: dIdx, part: part });
-        werkAdd(total, row);
-        windowCosts[bIdx] += part.cost;
-      }
-      if (!werkMetricUserSet) werkMetric = total.cost === 0 && total.tok > 0 ? "tok" : "cost";
-      var rawList = Array.from(rawModels.values());
-      var shortNames = new Set(), ambiguous = new Set();
-      rawList.forEach(function (rec) {
-        if (shortNames.has(rec.short)) ambiguous.add(rec.short);
-        shortNames.add(rec.short);
-      });
-      rawList.forEach(function (rec) {
-        if (ambiguous.has(rec.short)) rec.short = werkShortModel(rec.id);
-      });
-      rawList.sort(function (a, c) {
-        var va = werkMetric === "tok" ? a.tok : a.cost, vc = werkMetric === "tok" ? c.tok : c.cost;
-        if (vc !== va) return vc - va;
-        if (c.tok !== a.tok) return c.tok - a.tok;
-        if (c.cost !== a.cost) return c.cost - a.cost;
-        return a.id < c.id ? -1 : a.id > c.id ? 1 : 0;
-      });
-
-      var weeklyCost = total.cost, weeklyTok = total.tok, avgDaily = weeklyCost / 7;
-
-      var creditsRestricted = !!(or && or.creditsRestricted);
-      var hasLiveBalance = !!(orEntry && or && typeof or.balance === "number" && Number.isFinite(or.balance) && !creditsRestricted);
-      var balance = hasLiveBalance ? or.balance : null;
-      var totalCredits = (or && typeof or.totalCredits === "number" && Number.isFinite(or.totalCredits) && or.totalCredits > 0) ? or.totalCredits : 0;
-      var limitRemaining = (or && typeof or.limitRemaining === "number" && Number.isFinite(or.limitRemaining)) ? or.limitRemaining : null;
-      var runway = (hasLiveBalance && avgDaily > 1e-6) ? (balance / avgDaily) : null;
-      var tone = "ok";
-      if (hasLiveBalance) {
-        if (balance <= 0 || (runway !== null && runway < 3)) tone = "fail";
-        else if (runway !== null && runway < 7) tone = "warn";
-      }
-
-      var obsByB = Object.create(null), topupByB = Object.create(null);
-      var bbRows = (wh && Array.isArray(wh.balanceBuckets)) ? wh.balanceBuckets : [];
-      for (i = 0; i < bbRows.length; i++) {
-        var bb = bbRows[i];
-        if (!bb) continue;
-        var bbi = Math.floor(((Number(bb.bucketStart) || 0) - windowStart) / bMs);
-        if (bbi < 0 || bbi >= 56) continue;
-        obsByB[bbi] = bb;
-        if (typeof bb.topupUsd === "number" && Number.isFinite(bb.topupUsd) && bb.topupUsd > 1e-6) topupByB[bbi] = (topupByB[bbi] || 0) + bb.topupUsd;
-      }
-
-      var bpts = null, topups = [], totalTopup7d = 0;
-      if (hasLiveBalance) {
-        bpts = new Array(57);
-        bpts[56] = balance;
-        for (b = 55; b >= 0; b--) {
-          var obs = obsByB[b], hasObs = b < 55 && obs && typeof obs.balance === "number" && Number.isFinite(obs.balance);
-          var endBal = hasObs ? obs.balance : bpts[b + 1];
-          if (hasObs) bpts[b + 1] = obs.balance;
-          var balBeforeSpend = endBal + windowCosts[b], tu = topupByB[b] || 0;
-          if (tu > 1e-6) {
-            var before = Math.max(0, balBeforeSpend - tu);
-            topups.push({ b: b, amt: tu, before: before, after: balBeforeSpend });
-            totalTopup7d += tu;
-            bpts[b] = before;
-          } else {
-            bpts[b] = Math.max(0, balBeforeSpend);
-          }
-        }
-        topups.sort(function (a, c) { return a.b - c.b; });
-      }
-
-      var oai = wk ? {
-        paused: !!wk.planPaused, tokens: (Number(wk.totalInputTokens) || 0) + (Number(wk.totalOutputTokens) || 0), cost: Number(wk.totalCostUsd) || 0,
-        models: (wk.models || []).map(function (r) { return [werkPrettyModel(r.model), (Number(r.inputTokens) || 0) + (Number(r.outputTokens) || 0), Number(r.costUsd) || 0]; })
-      } : null;
-      return {
-        orEntry: orEntry, oai: oai, hasOpenRouter: targetProvider === "openrouter", hasLiveBalance: hasLiveBalance,
-        creditsRestricted: creditsRestricted, keyRejected: !!(orEntry && orEntry.status === "key rejected"), keyPending: !!(orEntry && orEntry.pending),
-        balance: balance, totalCredits: totalCredits, limitRemaining: limitRemaining, runway: runway, tone: tone,
-        windowStart: windowStart, windowEnd: windowEnd, bucketMs: bMs, days: days, rawModels: rawModels, rawList: rawList, total: total,
-        weeklyCost: weeklyCost, weeklyTok: weeklyTok, avgDaily: avgDaily, bpts: bpts, topups: topups, totalTopup7d: totalTopup7d
-      };
     }
 
     // Project only the charts. The KPI, reconstructed balance and model table
@@ -1056,15 +954,19 @@
       werkCard.group.textContent = "";
       werkCard = null;
     }
-    function mountWerkCard(g, available) {
+    function mountWerkCard(g, available, legacyOnly) {
       if (g.children.length) g.textContent = "";
       var hd = el("div", "up-grp-h");
       hd.appendChild(el("span", "up-grp-n", "\u2461"));
       var gt = el("span", "up-grp-t", t("group2Title"));
-      if (available) gt.appendChild(el("small", "", t("group2Hint")));
+      if (available && !legacyOnly) gt.appendChild(el("small", "", t("group2Hint")));
       hd.appendChild(gt);
       g.appendChild(hd);
       if (!available) { g.appendChild(buildWerkPlaceholder()); return; }
+      if (legacyOnly) {
+        werkCard = { group: g, lang: locale(), legacyOnly: true };
+        return;
+      }
 
       var foot = el("div", "up-w-foot"), kbBtn = el("button", "up-w-ghost up-w-focus", t("werkManageKey"));
       kbBtn.type = "button"; kbBtn.setAttribute("data-werk-focus", "manage");
@@ -1072,7 +974,7 @@
       foot.appendChild(el("span", "", t("werkFootSummary")));
       foot.appendChild(el("span", "up-rsp"));
       foot.appendChild(kbBtn);
-      werkCard = { group: g, lang: locale(), root: g.appendChild(el("div", "up-w-root")),
+      werkCard = { group: g, lang: locale(), legacyOnly: legacyOnly, root: g.appendChild(el("div", "up-w-root")),
         chart: el("div", "up-w-chart"), foot: foot, top: el("div", "up-w-top"), summary: [], models: null };
     }
     function buildWerkControls(topCard) {
@@ -1112,7 +1014,7 @@
     function patchWerkTop(card, sc) {
       var root = card.root, topCard = card.top;
       card.oai = sc.oai;
-      var key = JSON.stringify([sc.hasOpenRouter, !!sc.orEntry, sc.keyRejected,
+      var key = JSON.stringify([sc.orEntry?.status, sc.hasOpenRouter, !!sc.orEntry, sc.keyRejected,
         sc.keyPending, sc.creditsRestricted, sc.balance, sc.totalCredits, sc.limitRemaining, sc.total.known,
         !!sc.total.unpriced, sc.weeklyCost, sc.totalTopup7d, sc.oai && sc.oai.paused, sc.oai && sc.oai.tokens]);
       if (key === card.topKey) return;
@@ -1148,13 +1050,13 @@
         else if (sc.keyRejected) kpi.appendChild(el("span", "up-pill fail sm", t("keyRejected")));
         else if (sc.keyPending) kpi.appendChild(el("span", "up-pill sm", t("pending")));
         else if (sc.creditsRestricted) kpi.appendChild(el("span", "up-pill warn sm", t("werkCreditsRestricted")));
-        else kpi.appendChild(el("span", "up-pill sm", t("werkTipBal") + " —"));
+        else kpi.appendChild(el("span", "up-pill sm", sc.orEntry?.status ? openRouterStatus(sc.orEntry) : t("werkTipBal") + " —"));
         if (sc.total.known) kpi.appendChild(el("span", "up-w-delta", t("werk7dSpend", werkUsd(sc.weeklyCost)) +
           (sc.total.unpriced ? " · " + tmDTr("partial") : "")));
         if (sc.totalTopup7d > 0) kpi.appendChild(el("span", "up-pill sm ok", t("werkTopupBadge", werkUsd(sc.totalTopup7d, 0))));
         if (sc.hasLiveBalance && sc.runway !== null) kpi.appendChild(el("span", "up-w-rw" + (sc.tone !== "ok" ? " " + sc.tone : ""), t("werkRunway", werkUsd(sc.avgDaily), werkRunwayText(sc))));
         kpi.appendChild(el("span", "up-rsp"));
-        if (sc.orEntry && !sc.keyRejected && !sc.keyPending) kpi.appendChild(el("span", "up-pill sm", sc.limitRemaining === null ? t("werkNoLimit") : t("werkLimitRem", werkUsd(sc.limitRemaining))));
+        if (sc.orEntry && !sc.keyRejected && !sc.keyPending && (sc.limitRemaining !== null || !sc.orEntry.status)) kpi.appendChild(el("span", "up-pill sm", sc.limitRemaining === null ? t("werkNoLimit") : t("werkLimitRem", werkUsd(sc.limitRemaining))));
       } else if (sc.oai) {
         var woB = el("span", "up-w-hb", "WO"); woB.setAttribute("data-k", "wo"); kpi.appendChild(woB);
         kpi.appendChild(el("span", "up-w-oai-hd", t("werkOpenai")));
@@ -1212,11 +1114,21 @@
       if (!g) return;
       var focused = doc.activeElement, focusId = getAttr(focused, "data-werk-focus");
       var available = hasGroup2Data();
-      if (!available || !werkCard || werkCard.group !== g || werkCard.lang !== locale()) {
+      var legacyOnly = !!(orLegacy && !orSelected && !werkOpenAIEntry());
+      if (!available || !werkCard || werkCard.group !== g || werkCard.lang !== locale() || werkCard.legacyOnly !== legacyOnly) {
         clearWerkCard();
-        if (available || !g.querySelector(".up-ph")) mountWerkCard(g, available);
+        if (available || !g.querySelector(".up-ph")) mountWerkCard(g, available, legacyOnly);
         if (!available) return;
       }
+      patchOpenRouterLegacy(werkCard);
+      if (legacyOnly) {
+        if (focusId) {
+          werkCard.legacy.setAttribute("tabindex", "-1");
+          werkCard.legacy.focus({ preventScroll: true });
+        }
+        return;
+      }
+      patchOpenRouterKeys(werkCard);
       var sc = buildWerkViewModel(now || Date.now()), card = werkCard, root = card.root;
       if (!sc.hasOpenRouter || !sc.rawModels.has(werkFilter)) werkFilter = null;
       patchWerkTop(card, sc);
@@ -1248,7 +1160,9 @@
         var target = queryAll(root, "up-w-focus").find(function (button) {
           return getAttr(button, "data-werk-focus") === focusId;
         });
-        if (!target || hiddenClear) target = root.querySelector(".up-w-tab");
+        if (!target || hiddenClear) target = queryAll(root, "up-w-key").find(function (b) {
+          return getAttr(b, "aria-pressed") === "true";
+        }) || root.querySelector(".up-w-tab");
         if (doc.activeElement !== target) target.focus({ preventScroll: true });
       }
     }

@@ -64,7 +64,7 @@ const CHOICES = {
   try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 960 }, locale: 'en-US', reducedMotion: 'reduce' });
     const page = await context.newPage();
-    page.setDefaultTimeout(8000);
+    require('../../wstestutil/js/testwait.cjs').applyDefaultTimeouts(page);
     const errors = [];
     page.on('pageerror', e => { if (!/serviceWorker/.test(e.message)) errors.push('pageerror: ' + (e.stack || e.message)); });
     page.on('console', msg => {

@@ -86,7 +86,12 @@ type Response struct {
 	Output       []json.RawMessage `json:"output"`
 	Usage        Usage             `json:"usage"`
 	UsageMissing bool              `json:"usage_missing,omitempty"`
-	window       int64
+	// OpenRouterFingerprint is the lowercase SHA-256 hex of the OpenRouter
+	// credential actually sent for this response's request. It is transient
+	// attribution metadata: empty for every other provider or an unattributed
+	// request, and never serialized into journals, audit lines, or logs.
+	OpenRouterFingerprint string `json:"-"`
+	window                int64
 }
 
 // webSearchesUsed reports how many server-side web searches this completed
@@ -416,6 +421,13 @@ func (c *Client) Respond(ctx context.Context, req Request, h StreamHandler) (out
 	if token == "" && c.Dialect != "ollama" && c.Dialect != "vllm" {
 		return nil, ErrNoCredential
 	}
+	// Capture the identity of the exact credential this request sends. It is
+	// local to this call so a rotation between requests never attributes one
+	// response to another request's key, and it is only computed for OpenRouter.
+	openRouterFingerprint := ""
+	if c.Provider == wscred.ProviderOpenRouter {
+		openRouterFingerprint = wscred.OpenRouterFingerprint(token)
+	}
 	body, err := req.bodyFor(c.Provider, c.Dialect)
 	if err != nil {
 		return nil, err
@@ -478,6 +490,9 @@ func (c *Client) Respond(ctx context.Context, req Request, h StreamHandler) (out
 	}
 	if err != nil && ctx.Err() != nil {
 		return nil, ctx.Err()
+	}
+	if err == nil && out != nil {
+		out.OpenRouterFingerprint = openRouterFingerprint
 	}
 	return out, err
 }

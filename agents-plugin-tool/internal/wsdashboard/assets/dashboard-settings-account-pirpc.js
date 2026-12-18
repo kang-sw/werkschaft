@@ -24,6 +24,7 @@
     let runtimeBusy = false;
     let runtimeError = "";
     let slotBusy = false;
+    let recheckingSlot = null;
     let slotError = "";
     let installPollTimer = null;
     let renameState = null; // {slotId, form, input, saveBtn, cancelBtn, errEl, busy}
@@ -287,6 +288,66 @@
       }
     }
 
+    async function recheckOpenRouter(slot, prov) {
+      if (slotBusy || isLoginRunning() || nav.status?.loopback_peer === false) return;
+      slotBusy = true;
+      recheckingSlot = slot.id;
+      slotError = "";
+      render();
+      try {
+        const result = await accountRequest("pi/openrouter/recheck", {slot_id: slot.id});
+        // Patch only the original provider. A concurrent sign-in may have
+        // replaced the slot in nav.status while the request was in flight.
+        if (result?.slot_id === slot.id && result.openrouter) prov.openrouter = result.openrouter;
+      } catch (error) {
+        prov.openrouter = {verification: "unverified"};
+        slotError = h.errorText(error.code);
+      } finally {
+        try {
+          // Refresh even on failure. The key may have been removed or rotated.
+          if (!destroyed) await refreshStatus();
+        } finally {
+          slotBusy = false;
+          recheckingSlot = null;
+          if (!destroyed) render();
+        }
+      }
+    }
+
+    function renderOpenRouter(chip, slot, prov, loginActive) {
+      const summary = prov.openrouter;
+      const verified = summary.verification === "verified";
+      const rejected = summary.verification === "rejected";
+      const checking = recheckingSlot === slot.id;
+      const label = verified ? "js.settings.account.pi_openrouter_verified" :
+        rejected ? "js.settings.account.rejected" : "js.settings.account.unverified";
+      chip.dataset.verification = verified ? "verified" : rejected ? "rejected" : "unverified";
+      const badge = checking ? h.busyPill("js.settings.account.checking") :
+        h.pill(t(label), verified ? "ok" : rejected ? "fail" : "warn", "", verified);
+      if (summary.checked_at && !checking) {
+        const checked = new Date(summary.checked_at);
+        badge.title = t("js.settings.account.checked_at", checked.toLocaleString(document.documentElement.lang || undefined));
+      }
+      chip.append(badge);
+      if (!checking && !rejected) {
+        const details = [];
+        const usd = n => "$" + n.toFixed(n && Math.abs(n) < 0.01 ? 4 : 2);
+        if (summary.credits_restricted) details.push(t("js.settings.account.pi_openrouter_restricted"));
+        else if (Number.isFinite(summary.balance)) details.push(t("js.settings.account.pi_openrouter_balance", usd(summary.balance)));
+        if (Number.isFinite(summary.limit_remaining)) details.push(t("js.settings.account.pi_openrouter_limit", usd(summary.limit_remaining)));
+        if (details.length) chip.append(el("span", "acc-pv-balance", details.join(" · ")));
+      }
+      const action = t("js.settings.account.recheck");
+      const button = h.ab(action, () => recheckOpenRouter(slot, prov), {
+        ariaLabel: action + " · " + (prov.name || prov.id) + " · " + (slot.label || slot.id),
+        disabled: (slotBusy && !checking) || loginActive || nav.status?.loopback_peer === false
+      });
+      button.dataset.piRecheck = slot.id;
+      button.id = "pi-openrouter-recheck-" + slot.id;
+      if (checking) button.setAttribute("aria-disabled", "true");
+      chip.append(button);
+    }
+
     function renderProviders(slot, loginActive) {
       const wrap = el("div", "acc-pv-list");
       wrap.dataset.piProviders = slot.id;
@@ -304,6 +365,9 @@
           el("span", "acc-pv-id", name),
           el("span", "acc-pv-type", t(prov.type === "oauth" ? "js.settings.account.pi_native_pill_oauth" : "js.settings.account.pi_native_pill_api_key"))
         );
+        if (prov.id === "openrouter" && prov.type === "api_key" && prov.openrouter) {
+          renderOpenRouter(chip, slot, prov, loginActive);
+        }
         const out = h.holdBar(
           t("js.settings.account.pi_native_logout"),
           t("js.settings.account.pi_native_logout_aria", name),

@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -28,6 +31,9 @@ const (
 	pirpcStandinHoldEnv      = "WSAGENT_PIRPC_HOLD_TURN"
 	pirpcStandinModelsErrEnv = "WSAGENT_PIRPC_MODELS_ERR"
 	pirpcStandinHangProbeEnv = "WSAGENT_PIRPC_HANG_PROBE"
+	// pirpcStandinProbeGateEnv blocks get_available_models until the test
+	// acknowledges the entered handshake on this TCP address.
+	pirpcStandinProbeGateEnv = "WSAGENT_PIRPC_PROBE_GATE"
 	// pirpcStandinNewSessionEnv picks how the stand-in answers new_session:
 	// "" succeeds, "fail" answers success:false, "cancel" answers
 	// cancelled:true, "exit" dies, "hang" never answers.
@@ -65,6 +71,7 @@ func pirpcStandin(logPath string) {
 		sessionID  = "pi-sess-001"
 	)
 	holdTurn := os.Getenv(pirpcStandinHoldEnv) == "1"
+	probeGate := strings.TrimSpace(os.Getenv(pirpcStandinProbeGateEnv))
 
 	replyOK := func(id, cmd string, data any) {
 		_ = outEnc.Encode(map[string]any{
@@ -112,6 +119,22 @@ func pirpcStandin(logPath string) {
 				},
 			})
 		case "get_available_models":
+			if probeGate != "" {
+				conn, err := net.Dial("tcp", probeGate)
+				if err != nil {
+					os.Exit(2)
+				}
+				if _, err := conn.Write([]byte("entered\n")); err != nil {
+					conn.Close()
+					os.Exit(2)
+				}
+				var buf [1]byte
+				if _, err := conn.Read(buf[:]); err != nil {
+					conn.Close()
+					os.Exit(2)
+				}
+				conn.Close()
+			}
 			if os.Getenv(pirpcStandinHangProbeEnv) == "1" {
 				if err := os.WriteFile(logPath+".waiting", nil, 0o600); err != nil {
 					os.Exit(2)
@@ -726,7 +749,12 @@ func TestPiRuntimeReadinessGatesWarmChoicesAndLaunch(t *testing.T) {
 		},
 	}
 	mgr := wspiruntime.NewManager(opts)
-	b := PiRPCBackend{Runtime: mgr, ResolveHome: func() string { return home }}
+	catalogSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[]}`))
+	}))
+	t.Cleanup(catalogSrv.Close)
+	b := PiRPCBackend{Runtime: mgr, ResolveHome: func() string { return home },
+		catalog: &openRouterCatalog{url: catalogSrv.URL + "/models", client: catalogSrv.Client()}}
 	_, reg := b.registration()
 	runner := NewRunner(Options{Dir: t.TempDir(), Backends: map[string]BackendRegistration{BackendPiRPC: reg}})
 	t.Cleanup(runner.Close)

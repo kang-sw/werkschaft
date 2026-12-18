@@ -1,6 +1,6 @@
 // Run through verify.mjs so both runtimes exercise the audited dist bundle.
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { join } from "node:path";
 import { waitUntil } from "../../internal/wstestutil/js/testwait.mjs";
@@ -36,23 +36,32 @@ function completion(res, model, input, content, providerCost) {
 }
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-function checkStamp(event, source) {
+const fingerprintOf = key => createHash("sha256").update(key.trim()).digest("hex");
+function checkStamp(event, source, expectedFingerprint) {
   assert.match(event.wsUsageID, uuid);
   assert.ok(Number.isSafeInteger(event.wsObservedAt) && event.wsObservedAt >= 1_700_000_000_000);
   assert.ok(event.wsObservedAt <= Date.now());
+  if (expectedFingerprint === undefined) {
+    assert.ok(!("wsOpenRouterFingerprint" in event), "unexpected OpenRouter fingerprint");
+  } else {
+    assert.equal(event.wsOpenRouterFingerprint, expectedFingerprint);
+  }
   assert.ok(!("wsUsageID" in source) && !("wsObservedAt" in source));
+  assert.ok(!("wsOpenRouterFingerprint" in source));
 }
-function checkStamps(events) {
+function checkStamps(events, expectedFingerprint) {
   for (const event of events) {
     if (event.type === "message_end" && event.message?.role === "assistant" && event.message.usage) {
-      checkStamp(event, event.message);
+      checkStamp(event, event.message, expectedFingerprint);
     }
-    if (event.type === "compaction_end" && event.result?.usage) checkStamp(event, event.result);
+    if (event.type === "compaction_end" && event.result?.usage) {
+      checkStamp(event, event.result, expectedFingerprint);
+    }
   }
 }
 
-function checkUsage(events, model, input) {
-  checkStamps(events);
+function checkUsage(events, model, input, expectedFingerprint) {
+  checkStamps(events, expectedFingerprint);
   const end = events.find(e => e.type === "message_end" && e.message.role === "assistant");
   assert.equal(end.message.responseId, "chatcmpl-test");
   assert.ok(Number.isSafeInteger(end.message.timestamp));
@@ -86,11 +95,13 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
   });
   const key = randomUUID();
   secrets.push(key);
+  let expectedKey = key;
+  const fingerprint1 = fingerprintOf(key);
   const requests = [];
   let expectSummary = false, held;
   const baseUrl = await listen((req, res, body) => {
     assert.equal(req.url, "/chat/completions");
-    assert.ok(req.headers.authorization === "Bearer " + key);
+    assert.ok(req.headers.authorization === "Bearer " + expectedKey);
     assert.equal(req.headers["x-fixture"], "provider");
     assert.equal(req.headers["x-original"], body.model === kimi ? "kimi" : undefined);
     assert.equal(body.stream, true);
@@ -207,14 +218,14 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
   const high = "HIGH_USAGE " + "context ".repeat(32);
   await select(native, catalog);
   for (const s of [managed, native]) {
-    const seed = checkUsage(await host.turn(s, "seed"), catalog, 100);
+    const seed = checkUsage(await host.turn(s, "seed"), catalog, 100, fingerprint1);
     const stats = await host.rpc(s, "get_session_stats");
     assert.equal(stats.contextUsage.contextWindow, catalog.contextWindow);
     assert.equal(stats.cost, seed.cost.total);
     assert.deepEqual(stats.tokens, { input: 100, output: 8, cacheRead: 20, cacheWrite: 10, total: 138 });
   }
   const managedTurn = await host.turn(managed, high);
-  const usage = checkUsage(managedTurn, catalog, 999000);
+  const usage = checkUsage(managedTurn, catalog, 999000, fingerprint1);
   assert.ok(!managedTurn.some(e => ["compaction_start", "compaction_end"].includes(e.type)));
   assert.equal(requests.length, 3);
   console.log("PASS local OpenRouter SSE", catalog.id, initial.model.contextWindow, initial.model.maxTokens,
@@ -249,15 +260,15 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
       held = undefined;
     }
     events.push(...await host.collect(s, manual ? new Map([[id, "compact"]]) : new Map(), !manual));
-    checkStamps(events);
+    checkStamps(events, fingerprint1);
     const end = events.filter(e => e.type === "compaction_end");
     assert.equal(end.length, 1);
     assert.equal(end[0].reason, reason);
     assert.equal(end[0].aborted, false);
     assert.match(end[0].result.summary, /fixture summary/);
     assert.ok(end[0].result.usage);
-    checkStamp(end[0], end[0].result);
-    if (!manual) checkUsage(events, catalog, 999000);
+    checkStamp(end[0], end[0].result, fingerprint1);
+    if (!manual) checkUsage(events, catalog, 999000, fingerprint1);
     await state(s, !target, target);
   }
   await duringCompaction(native, "threshold", true);
@@ -265,9 +276,9 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
   await change(native, true, false);
   await host.rpc(native, "new_session");
   injected((await state(native, true, false)).model, catalog);
-  checkUsage(await host.turn(native, "seed"), catalog, 100);
+  checkUsage(await host.turn(native, "seed"), catalog, 100, fingerprint1);
   const switched = await host.turn(native, high);
-  checkUsage(switched, catalog, 999000);
+  checkUsage(switched, catalog, 999000, fingerprint1);
   assert.ok(!switched.some(e => ["compaction_start", "compaction_end"].includes(e.type)));
   await change(native, false, true);
   fs.writeFileSync(settingsFile, "{");
@@ -301,7 +312,7 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
   const restored = await state(managed, true, false);
   assert.deepEqual(restored.model, initial.model);
   assert.equal(restored.thinkingLevel, initial.thinkingLevel);
-  checkUsage(await host.turn(managed, "restored"), catalog, 100);
+  checkUsage(await host.turn(managed, "restored"), catalog, 100, fingerprint1);
 
   // Every valid field is individually bounded. Exceeding the aggregate
   // envelope also violates the field allowlist or a field limit.
@@ -345,7 +356,7 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
   });
   assert.deepEqual(selected, original);
   assert.deepEqual((await state(managed, true, false)).model, original);
-  const kimiUsage = checkUsage(await host.turn(managed, "original"), original, 100);
+  const kimiUsage = checkUsage(await host.turn(managed, "original"), original, 100, fingerprint1);
   assert.equal(requests.at(-1), kimi);
   await select(managed, neutral);
   await select(managed, { provider, id: "fixture/unpriced", source: "catalog", contextWindow: 100000000 });
@@ -358,13 +369,13 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
   // Start with no metadata at all, then recover on the same literal ID.
   open(managed, neutral.id, { wsManagedCompaction: true });
   injected((await state(managed, true, false)).model, neutral);
-  checkUsage(await host.turn(managed, "unpriced"), neutral, 100);
+  checkUsage(await host.turn(managed, "unpriced"), neutral, 100, fingerprint1);
   const stats = await host.rpc(managed, "get_session_stats");
   assert.equal(stats.contextUsage.contextWindow, neutral.contextWindow);
   assert.ok(!("cost" in stats));
   const recovered = { ...catalog, id: neutral.id };
   await select(managed, recovered);
-  checkUsage(await host.turn(managed, "recovered"), recovered, 100);
+  checkUsage(await host.turn(managed, "recovered"), recovered, 100, fingerprint1);
   const history = (await host.rpc(managed, "get_messages")).messages.filter(m => m.role === "assistant");
   assert.equal(history.length, 2);
   assert.ok(!("cost" in history[0].usage));
@@ -392,13 +403,13 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
   assert.ok(!("cost" in reopened));
   assert.deepEqual((await assistants()).map(m => m.usage.cost), [undefined, undefined]);
   assert.equal(fs.readFileSync(stats.sessionFile, "utf8"), raw);
-  const fresh = checkUsage(await host.turn(managed, "priced after resume"), recovered, 100);
+  const fresh = checkUsage(await host.turn(managed, "priced after resume"), recovered, 100, fingerprint1);
   await select(managed, neutral);
   assert.deepEqual((await assistants()).map(m => m.usage.cost), [undefined, undefined, fresh.cost]);
   await select(managed, recovered);
   assert.ok(!("cost" in await host.rpc(managed, "get_session_stats")));
   await host.rpc(managed, "new_session");
-  const clean = checkUsage(await host.turn(managed, "clean successor"), recovered, 100);
+  const clean = checkUsage(await host.turn(managed, "clean successor"), recovered, 100, fingerprint1);
   assert.equal((await host.rpc(managed, "get_session_stats")).cost, clean.cost.total);
   assert.deepEqual((await assistants()).map(m => m.usage.cost), [clean.cost]);
   await host.close(managed);
@@ -453,7 +464,7 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
   open(managed, neutral.id, { wsManagedCompaction: true });
   injected((await state(managed, true, false)).model, neutral);
   const provisionalAssistant = (events, label) => {
-    checkStamps(events);
+    checkStamps(events, fingerprint1);
     const end = events.find(e => e.type === "message_end" && e.message.role === "assistant");
     assert.ok(end, "Missing assistant message_end for " + label);
     assert.equal(end.message.responseId, "chatcmpl-test");
@@ -479,7 +490,63 @@ export async function verifyModels({ dir, slots, listen, start, openLine, secret
   await host.close(managed);
   console.log("PASS provisional provider totals, explicit zero, unverified estimate filtering and raw storage");
   await host.close(native);
+
+  // Credential-at-consumption identity: rotate the same slot's auth.json
+  // between turns, keep event stamps stable, and exclude stored OAuth and
+  // environment-only credentials from OpenRouter attribution.
+  fs.writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ openrouter: { type: "api_key", key } }));
+  expectedKey = key;
+  open(managed, catalog.id, { modelMetadata: catalog, wsManagedCompaction: true });
+  const identityBefore = await host.turn(managed, "identity-stored");
+  checkUsage(identityBefore, catalog, 100, fingerprint1);
+  const identityAssistant = identityBefore.find(e => e.type === "message_end" && e.message?.role === "assistant");
+  assert.ok(identityAssistant?.wsOpenRouterFingerprint === fingerprint1);
+  const rotatedKey = randomUUID() + "-rotated";
+  secrets.push(rotatedKey);
+  fs.writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ openrouter: { type: "api_key", key: rotatedKey } }));
+  expectedKey = rotatedKey;
+  const identityRotated = await host.turn(managed, "identity-rotated");
+  checkUsage(identityRotated, catalog, 100, fingerprintOf(rotatedKey));
+  assert.equal(identityAssistant.wsOpenRouterFingerprint, fingerprint1);
+  const oauthToken = randomUUID() + "-oauth";
+  secrets.push(oauthToken);
+  fs.writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ openrouter: {
+    type: "oauth", access: oauthToken, refresh: "", expires: Date.now() + 3_600_000,
+  } }));
+  expectedKey = oauthToken;
+  const identityOAuth = await host.turn(managed, "identity-oauth");
+  checkUsage(identityOAuth, catalog, 100, undefined);
+  const identityStats = await host.rpc(managed, "get_session_stats");
+  const rawIdentity = fs.readFileSync(identityStats.sessionFile, "utf8");
+  for (const [label, field] of [
+    ["wsUsageID", "wsUsageID"], ["wsObservedAt", "wsObservedAt"], ["wsOpenRouterFingerprint", "wsOpenRouterFingerprint"],
+    ["initial api key", key], ["rotated api key", rotatedKey], ["oauth token", oauthToken],
+  ]) {
+    assert.ok(!rawIdentity.includes(field), "raw session storage retained " + label);
+  }
+  await host.close(managed);
   await host.stop();
+
+  const envAgentDir = join(dir, "openrouter-env");
+  fs.mkdirSync(envAgentDir);
+  fs.writeFileSync(join(envAgentDir, "models.json"), modelsJSON);
+  fs.writeFileSync(join(envAgentDir, "settings.json"), JSON.stringify(preferences));
+  const envKey = randomUUID() + "-env";
+  secrets.push(envKey);
+  expectedKey = envKey;
+  const envHost = start("--mux", [], {
+    PI_CODING_AGENT_DIR: envAgentDir, OPENROUTER_API_KEY: envKey, HTTPS_PROXY: baseUrl, HTTP_PROXY: baseUrl,
+  });
+  const envSlot = { ...managed, agentDir: envAgentDir };
+  envHost.send(envSlot, "open", openLine({ ...envSlot, modelId: catalog.id }, ["-nbt"], false,
+    { modelMetadata: catalog, wsManagedCompaction: true }));
+  await envHost.rpc(envSlot, "get_state");
+  checkUsage(await envHost.turn(envSlot, "identity-env"), catalog, 100, undefined);
+  await envHost.close(envSlot);
+  await envHost.stop();
+  fs.writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ openrouter: { type: "api_key", key } }));
+  expectedKey = key;
   checkDisk();
+  console.log("PASS credential-at-consumption fingerprint rotation, stable stamps, OAuth and environment exclusion");
   console.log("PASS cold provisional ID, absent unknown costs and same-ID catalog recovery");
 }

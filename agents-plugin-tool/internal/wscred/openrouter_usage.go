@@ -2,11 +2,14 @@ package wscred
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"math"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -15,6 +18,21 @@ const (
 	openRouterCreditsURL = "https://openrouter.ai/api/v1/credits"
 	openRouterMaxBytes   = 256 << 10
 )
+
+// ErrOpenRouterFingerprintMismatch reports that the key material no longer
+// matches the fingerprint the caller expected to probe.
+var ErrOpenRouterFingerprintMismatch = errors.New("the OpenRouter API key identity changed")
+
+// OpenRouterFingerprint returns the lowercase SHA-256 hex of the trimmed API
+// key. An empty or whitespace-only key is unattributed and returns "".
+func OpenRouterFingerprint(key string) string {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(sum[:])
+}
 
 // OpenRouterKeyLimits holds safe per-key spend and limit figures returned by
 // GET https://openrouter.ai/api/v1/key.
@@ -64,6 +82,59 @@ func (s *Store) OpenRouterUsageMeta() (configured bool, masked string, rejected 
 	return true, Mask(p, entry.APIKey), v.State == "rejected", s.openRouterGeneration
 }
 
+// OpenRouterUsageFingerprint returns the shared OpenRouter key fingerprint and
+// the key/verification publication generation under the store lock. An absent
+// key returns "" (unattributed).
+func (s *Store) OpenRouterUsageFingerprint() (fingerprint string, generation uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.loadLocked(false) != nil {
+		return "", s.openRouterGeneration
+	}
+	entry, ok := s.keys[ProviderOpenRouter]
+	if !ok {
+		return "", s.openRouterGeneration
+	}
+	return OpenRouterFingerprint(entry.APIKey), s.openRouterGeneration
+}
+
+// openRouterProbeRuntimeLocked returns the injectable probe transport and
+// clock; callers hold s.mu.
+func (s *Store) openRouterProbeRuntimeLocked() (http.RoundTripper, func() time.Time) {
+	transport := s.openRouterTransport
+	if transport == nil {
+		transport = openRouterHTTPTransport
+	}
+	nowFn := s.now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	return transport, nowFn
+}
+
+// ProbeSharedOpenRouterUsage atomically snapshots the shared OpenRouter key
+// only when it still matches expectedFingerprint. The key never leaves wscred.
+func (s *Store) ProbeSharedOpenRouterUsage(ctx context.Context, expectedFingerprint string) (OpenRouterUsageSnapshot, error) {
+	s.mu.Lock()
+	if err := s.loadLocked(false); err != nil {
+		s.mu.Unlock()
+		return OpenRouterUsageSnapshot{}, err
+	}
+	entry, ok := s.keys[ProviderOpenRouter]
+	if !ok {
+		s.mu.Unlock()
+		return OpenRouterUsageSnapshot{}, ErrNotConfigured
+	}
+	if OpenRouterFingerprint(entry.APIKey) != expectedFingerprint {
+		s.mu.Unlock()
+		return OpenRouterUsageSnapshot{}, ErrOpenRouterFingerprintMismatch
+	}
+	transport, nowFn := s.openRouterProbeRuntimeLocked()
+	key := entry.APIKey
+	s.mu.Unlock()
+	return probeOpenRouterUsageWithKey(ctx, transport, nowFn, key)
+}
+
 // ProbeOpenRouterUsage queries /api/v1/key and, when /key returns 2xx, also
 // queries /api/v1/credits. A /credits 401/403 never marks the key rejected and
 // never returns ErrOpenRouterKeyRejected: key validity remains anchored on
@@ -75,15 +146,17 @@ func (s *Store) ProbeOpenRouterUsage(ctx context.Context) (OpenRouterUsageSnapsh
 		return OpenRouterUsageSnapshot{}, err
 	}
 	entry, ok := s.keys[ProviderOpenRouter]
-	transport := s.openRouterTransport
-	nowFn := s.now
-	s.mu.Unlock()
 	if !ok {
+		s.mu.Unlock()
 		return OpenRouterUsageSnapshot{}, ErrNotConfigured
 	}
-	if transport == nil {
-		transport = openRouterHTTPTransport
-	}
+	transport, nowFn := s.openRouterProbeRuntimeLocked()
+	key := entry.APIKey
+	s.mu.Unlock()
+	return probeOpenRouterUsageWithKey(ctx, transport, nowFn, key)
+}
+
+func probeOpenRouterUsageWithKey(ctx context.Context, transport http.RoundTripper, nowFn func() time.Time, apiKey string) (OpenRouterUsageSnapshot, error) {
 	client := &http.Client{
 		Transport:     transport,
 		Timeout:       10 * time.Second,
@@ -91,7 +164,7 @@ func (s *Store) ProbeOpenRouterUsage(ctx context.Context) (OpenRouterUsageSnapsh
 	}
 	snap := OpenRouterUsageSnapshot{AsOf: nowFn().UnixMilli()}
 
-	keyStatus, keyRaw, err := fetchOpenRouterJSON(ctx, client, openRouterKeyURL, entry.APIKey)
+	keyStatus, keyRaw, err := fetchOpenRouterJSON(ctx, client, openRouterKeyURL, apiKey)
 	snap.KeyStatus = keyStatus
 	if err != nil {
 		return snap, err
@@ -106,7 +179,7 @@ func (s *Store) ProbeOpenRouterUsage(ctx context.Context) (OpenRouterUsageSnapsh
 		snap.Key = parsed
 	}
 
-	creditsStatus, creditsRaw, creditsErr := fetchOpenRouterJSON(ctx, client, openRouterCreditsURL, entry.APIKey)
+	creditsStatus, creditsRaw, creditsErr := fetchOpenRouterJSON(ctx, client, openRouterCreditsURL, apiKey)
 	snap.CreditsStatus = creditsStatus
 	if creditsErr == nil {
 		switch {

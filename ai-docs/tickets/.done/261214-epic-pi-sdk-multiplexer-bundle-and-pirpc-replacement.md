@@ -3,6 +3,7 @@ title: "Pi SDK 멀티플렉서 번들 도입 및 pi-rpc 대체 에픽"
 sage-review-design: required
 related:
   261204-research-werk-cost-efficient-multitier-memory-architecture: separate Werk high-frequency compaction research track; non-scope for this epic
+completed: 2026-12-18
 ---
 
 # Pi SDK Multiplexer Bundle Adoption and `pi-rpc` Replacement Epic
@@ -53,3 +54,8 @@ This epic covers the non-Big-3 provider harness track (all OAuth and API provide
 - **Done:** All three child tickets (`261214-feat-pi-sdk-bundle-and-electron-run-as-node-poc`, `261214-feat-pi-sdk-wsholdergo-shard-host-and-pirpc-cutover`, and `261214-chore-pi-sdk-ui-label-and-runtime-copy-cleanup`) land in `.done/`, Bun standalone `pi` downloader is retired, `pi-rpc` runs via the pre-bundled Pi SDK inside `wsholdergo` shards with hot-reload survival and strict T0 compatibility, and UI copy reflects the new runtime.
 - **Dropped:** Child 1 PoC demonstrates an unresolvable upstream Pi SDK limitation (e.g., global mutable cwd/env state or broken WASM/Electron RunAsNode compatibility) and the owner elects to abandon SDK adoption.
 - **Deferred:** Werk-specific high-frequency compaction / multi-tier memory architecture (`261204-research-werk-cost-efficient-multitier-memory-architecture`), and any future T3 internal `"pi-rpc"` -> `"pi"` identifier migration.
+
+
+## Resolution (2026-12-18)
+
+All 3 child tickets (261214-feat-pi-sdk-bundle-and-electron-run-as-node-poc, 261214-feat-pi-sdk-wsholdergo-shard-host-and-pirpc-cutover, 261214-chore-pi-sdk-ui-label-and-runtime-copy-cleanup @ c64aacd339f5) and related follow-up 261217-feat-pi-direct-tier-alias-and-ui-label-polish (f88d45087abd) landed in .done/ on develop; owner approved epic closure via WB (5834)=a.

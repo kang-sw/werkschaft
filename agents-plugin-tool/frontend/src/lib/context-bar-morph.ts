@@ -35,6 +35,9 @@ import { dispatchSessionUsageOpen } from "./session-usage-events.ts";
 const SVGNS = "http://www.w3.org/2000/svg";
 const ROW = "#r-ctx .sb-top";
 
+/** Hover intent: the row opens only after the pointer rests on it this long. */
+export const HOVER_OPEN_DELAY_MS = 1000;
+
 /** CSS fonts of each measured role; S and M stand for the sans and mono stacks. */
 const FONTS: Record<FontKind, string> = {
   name: "700 11px S",
@@ -63,6 +66,9 @@ interface Planned {
 
 interface State {
   hover: boolean;
+  /** Hover-intent timer scheduled but not yet elapsed. */
+  hoverPending: boolean;
+  hoverTimer: number | null;
   focus: boolean;
   /** Last pointer x inside the row (client coordinates), replayed after a swap. */
   lastX: number | null;
@@ -78,13 +84,16 @@ interface State {
 const mounted = new WeakSet<Document>();
 
 /** mount wires the controller to doc once; later calls are no-ops. */
-export function mount(doc: Document): void {
-  if (mounted.has(doc)) return;
+export function mount(doc: Document): () => void {
+  if (mounted.has(doc)) return () => {};
   mounted.add(doc);
   const view = doc.defaultView;
-  if (!view) return;
+  if (!view) {
+    mounted.delete(doc);
+    return () => {};
+  }
   const win: Window & typeof globalThis = view;
-  const st: State = { hover: false, focus: false, lastX: null, scrubKey: null, planned: null, region: null, moRegion: null, moHost: null, ro: null, frame: 0 };
+  const st: State = { hover: false, hoverPending: false, hoverTimer: null, focus: false, lastX: null, scrubKey: null, planned: null, region: null, moRegion: null, moHost: null, ro: null, frame: 0 };
 
   let canvas: CanvasRenderingContext2D | null = null;
   let fontCache = new Map<string, number>();
@@ -110,6 +119,26 @@ export function mount(doc: Document): void {
   const regionEl = (): HTMLElement | null => doc.getElementById("r-ctx");
   const rowIn = (region: HTMLElement | null): HTMLElement | null => (region ? region.querySelector<HTMLElement>(".sb-top") : null);
   const rowOf = (t: EventTarget | null): HTMLElement | null => (t instanceof win.Element ? t.closest<HTMLElement>(ROW) : null);
+
+  const cancelHoverTimer = (): void => {
+    if (st.hoverTimer !== null) {
+      win.clearTimeout(st.hoverTimer);
+      st.hoverTimer = null;
+    }
+    st.hoverPending = false;
+  };
+
+  const scheduleHoverOpen = (): void => {
+    if (compact() || st.hover || st.hoverPending) return;
+    st.hoverPending = true;
+    st.hoverTimer = win.setTimeout(() => {
+      st.hoverTimer = null;
+      st.hoverPending = false;
+      if (compact()) return;
+      st.hover = true;
+      update();
+    }, HOVER_OPEN_DELAY_MS);
+  };
 
   // measureClosed pins the resting bar between the percentage and the token
   // text; offsets ignore the open state's transforms, so it is valid either way.
@@ -401,44 +430,56 @@ export function mount(doc: Document): void {
   }
 
   let restoring = false;
+  const disposers: Array<() => void> = [];
+  const on = <K extends keyof DocumentEventMap>(type: K, fn: (e: DocumentEventMap[K]) => void): void => {
+    doc.addEventListener(type, fn as EventListener);
+    disposers.push(() => doc.removeEventListener(type, fn as EventListener));
+  };
 
   const announce = (row: HTMLElement): void => {
+    cancelHoverTimer();
     dispatchSessionUsageOpen(doc, row.getAttribute("data-reply-id") ?? "");
   };
 
-  doc.addEventListener("mouseover", (e) => {
+  on("mouseover", (e) => {
     const row = rowOf(e.target);
     if (row) {
-      if (!st.hover) { st.hover = true; update(); }
-    } else if (st.hover) {
+      scheduleHoverOpen();
+    } else if (st.hover || st.hoverPending) {
+      cancelHoverTimer();
       st.hover = false;
       st.lastX = null;
       update();
     }
   });
-  doc.addEventListener("mouseout", (e) => {
+  on("mouseout", (e) => {
     const row = rowOf(e.target);
     if (!row) return;
     const to = e.relatedTarget;
     if (to instanceof win.Node && row.contains(to)) return;
+    cancelHoverTimer();
     st.hover = false;
     st.lastX = null;
     update();
   });
-  doc.addEventListener("mousemove", (e) => {
+  on("mousemove", (e) => {
     const row = rowOf(e.target);
     if (!row) return;
     st.lastX = e.clientX;
     const region = regionEl();
     if (region) scrubAt(region, e.clientX);
   });
-  doc.addEventListener("focusin", (e) => {
+  on("focusin", (e) => {
     const row = rowOf(e.target);
     if (!row) return;
     const t = e.target as Element;
-    if (restoring || t.matches(":focus-visible")) { st.focus = true; update(); }
+    if (restoring || t.matches(":focus-visible")) {
+      cancelHoverTimer();
+      st.focus = true;
+      update();
+    }
   });
-  doc.addEventListener("focusout", (e) => {
+  on("focusout", (e) => {
     const row = rowOf(e.target);
     if (!row || !st.focus) return;
     const to = e.relatedTarget;
@@ -451,13 +492,13 @@ export function mount(doc: Document): void {
       update();
     });
   });
-  doc.addEventListener("click", (e) => {
+  on("click", (e) => {
     const row = rowOf(e.target);
     if (!row) return;
     if (compact() && !(e.target as Element).closest(".sb-ctx")) return;
     announce(row);
   });
-  doc.addEventListener("keydown", (e) => {
+  on("keydown", (e) => {
     if (e.key !== "Enter" && e.key !== " ") return;
     const t = e.target;
     if (!(t instanceof win.Element) || !t.matches("#r-ctx .sb-ctx")) return;
@@ -468,8 +509,41 @@ export function mount(doc: Document): void {
   });
 
   // The compact toggle flips data-compact on <html>: re-evaluate open state.
-  new win.MutationObserver(() => { watch(); onResize(); update(); }).observe(doc.documentElement, { attributes: true, attributeFilter: ["data-compact"] });
+  const moCompact = new win.MutationObserver(() => {
+    watch();
+    if (compact()) {
+      cancelHoverTimer();
+      st.hover = false;
+      st.lastX = null;
+    }
+    onResize();
+    update();
+  });
+  moCompact.observe(doc.documentElement, { attributes: true, attributeFilter: ["data-compact"] });
+  disposers.push(() => moCompact.disconnect());
 
-  if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", watch, { once: true });
-  else watch();
+  if (doc.readyState === "loading") {
+    const onReady = (): void => watch();
+    doc.addEventListener("DOMContentLoaded", onReady, { once: true });
+    disposers.push(() => doc.removeEventListener("DOMContentLoaded", onReady));
+  } else {
+    watch();
+  }
+
+  return () => {
+    if (!mounted.has(doc)) return;
+    mounted.delete(doc);
+    cancelHoverTimer();
+    if (st.frame) {
+      const frame = st.frame;
+      st.frame = 0;
+      if (typeof win.cancelAnimationFrame === "function") win.cancelAnimationFrame(frame);
+    }
+    st.moRegion?.disconnect();
+    st.moHost?.disconnect();
+    st.ro?.disconnect();
+    st.region = null;
+    st.planned = null;
+    for (const dispose of disposers.splice(0)) dispose();
+  };
 }

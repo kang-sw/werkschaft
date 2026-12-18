@@ -165,6 +165,11 @@ type Line struct {
 	CacheWriteTokens *int64   `json:"cache_write_tokens,omitempty"`
 	ReasoningTokens  int64    `json:"reasoning_tokens,omitempty"`
 	CostUSD          *float64 `json:"cost_usd,omitempty"`
+	// OpenRouterFingerprint is the lowercase SHA-256 hex of the OpenRouter
+	// credential consumed for this usage line's request. It is transient
+	// attribution metadata: empty when unattributed, and never serialized into
+	// audit lines, standalone output, or logs.
+	OpenRouterFingerprint string `json:"-"`
 	// Context is the request's input size in tokens, the context window's
 	// occupancy; Window is the model's window when the process knows it.
 	Context int64 `json:"context,omitempty"`

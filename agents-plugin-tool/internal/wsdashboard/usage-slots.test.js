@@ -674,3 +674,103 @@ test('S1/S2 group previews select cached AgY groups and toggle record layers wit
   assert.ok(preview.every(x => !has(x, 'is-preview-on')));
   assert.ok(items.every(x => !has(x, 'is-preview-base')));
 });
+
+test('Pi OpenRouter pills inspect keys without switching accounts and the separate keyboard hold updates the footer', async t => {
+  const now = Date.UTC(2026, 10, 28, 12);
+  const env = environment(now);
+  const entry = openrouter => ({ harness: 'openrouter', openrouter });
+  const shared = { id: 'one', shared: true, piSlots: ['default'], entry: entry({ balance: 41 }) };
+  const work = { id: 'two', piSlots: ['work'], entry: entry({ creditsRestricted: true, limitRemaining: 7 }) };
+  const slots = [
+    { id: 'default', harness: 'pi-rpc', active: true },
+    { id: 'work', harness: 'pi-rpc', label: 'Team', active: false },
+    { id: 'other', harness: 'pi-rpc', active: false }
+  ];
+  function publish() {
+    const active = slots.find(slot => slot.active).id;
+    env.set({ entries: [shared.entry], openRouterSlots: [shared, work].map(key =>
+      key.piSlots.includes(active) ? { ...key, activePiSlot: active } : key) });
+  }
+  publish();
+  const switches = [], fetchUsage = env.window.fetch;
+  env.window.fetch = async (url, options) => {
+    if (url === '/api/account/status') return { ok: true, json: async () => ({ loopback_peer: true, slots: { 'pi-rpc': slots } }) };
+    if (url !== '/api/account/slots/switch') return fetchUsage(url, options);
+    const body = JSON.parse(options.body);
+    switches.push([options.method, body]);
+    slots.forEach(slot => { slot.active = slot.id === body.slot_id; });
+    publish();
+    return { ok: true, json: async () => ({ queued_count: 0 }) };
+  };
+  const mounted = env.window.WsUsage.mount(env.doc, env.top, { accountSwitcher: true });
+  await flush();
+  const pop = mounted.makePopover(() => {}, () => {});
+  t.after(() => pop.close());
+  pop.open();
+  await flush();
+  const row = id => nodes(pop.el, '.up-acct-row').find(el => el.getAttribute('data-slot-id') === id);
+  const pill = id => row(id).querySelector('.up-or-pi');
+  const keys = () => nodes(pop.el.querySelector('.up-w-key-list'), 'button');
+  const footer = () => groups(env.button).map(group => group.getAttribute('data-or-key'));
+  const pressed = el => el.getAttribute('aria-pressed');
+  assert.deepEqual(footer(), ['one']);
+  assert.equal(pill('default').textContent, 'OpenRouter · Balance $41.00');
+  assert.equal(pill('work').tagName, 'button');
+  assert.equal(pill('work').getAttribute('data-or-key'), 'two');
+  assert.equal(pill('work').getAttribute('aria-label'), 'Pi · Team · OpenRouter · Key limit $7.00 left');
+  assert.match(row('other').textContent, /Multi-provider · no plan quota/);
+  assert.deepEqual(keys().map(key => key.textContent), ['Shared · Werk + Pi · Default', 'Pi · Team (work)']);
+  assert.deepEqual(keys().map(pressed), ['true', 'false']);
+  const calls = env.calls.length;
+  pill('work').emit('click');
+  assert.deepEqual(keys().map(pressed), ['false', 'true']);
+  assert.deepEqual([pressed(pill('default')), pressed(pill('work'))], ['false', 'true']);
+  assert.match(pop.el.querySelector('.up-w-kpi').textContent, /Key limit \$7.00 left/);
+  assert.equal(pop.el.querySelector('.up-w-bal'), null);
+  keys()[0].emit('click');
+  assert.equal(pressed(pill('default')), 'true');
+  assert.equal(pressed(pill('work')), 'false');
+  assert.equal(pop.el.querySelector('.up-w-bal').textContent, '$41.00');
+  assert.deepEqual(footer(), ['one']);
+  assert.equal(env.calls.length, calls);
+  assert.deepEqual(switches, []);
+
+  const hold = row('work').querySelector('.up-acct-id');
+  assert.equal(row('work').getAttribute('role'), null);
+  assert.equal(hold.getAttribute('role'), 'button');
+  assert.equal(hold.getAttribute('tabindex'), '0');
+  hold.emit('keydown', { key: ' ', target: hold });
+  env.now(now + 800);
+  hold.emit('keyup', { key: ' ' });
+  await flush();
+  assert.deepEqual(switches, [['POST', { harness: 'pi-rpc', slot_id: 'work' }]]);
+  assert.equal(row('work').getAttribute('data-active'), 'true');
+  assert.deepEqual(footer(), ['one', 'two']);
+  assert.equal(groups(env.button)[1].querySelector('.usage-number').textContent, '$7.00');
+  assert.deepEqual(keys().map(pressed), ['true', 'false'], 'inspection stays on the selected key');
+});
+
+test('Pi OpenRouter single-slot row and API panel render without a Werk account or an installed runtime', async t => {
+  const env = environment();
+  const fetchUsage = env.window.fetch;
+  env.window.fetch = (url, options) => url === '/api/account/status'
+    ? Promise.resolve({ ok: true, json: async () => ({ loopback_peer: true, slots: {
+      'pi-rpc': [{ id: 'default', harness: 'pi-rpc', active: true }]
+    } }) }) : fetchUsage(url, options);
+  env.set({ entries: [], openRouterSlots: [{
+    id: 'only', piSlots: ['default'], activePiSlot: 'default',
+    entry: { harness: 'openrouter', openrouter: { balance: 0 } }
+  }] });
+  const mounted = env.window.WsUsage.mount(env.doc, env.top, { accountSwitcher: true });
+  await flush();
+  const pop = mounted.makePopover(() => {}, () => {});
+  t.after(() => pop.close());
+  pop.open();
+  await flush();
+  const pill = pop.el.querySelector('.up-grp1').querySelector('.up-or-pi');
+  assert.equal(pill.textContent, 'OpenRouter · Balance $0.00');
+  assert.equal(pill.getAttribute('aria-pressed'), 'true');
+  assert.equal(pill.getAttribute('data-or-key'), 'only');
+  assert.deepEqual(nodes(pop.el.querySelector('.up-w-key-list'), 'button').map(el => el.textContent), ['Pi · Default']);
+  assert.equal(pop.el.querySelector('.up-w-bal').textContent, '$0.00');
+});
