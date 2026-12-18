@@ -111,6 +111,14 @@ After service/routing prerequisites land, add self_spawn_guard_test.go with go/p
 
 Completion/verification: Windows-safe positive role/exception and negative new-site/ungated-shared-bootstrap fixtures. Retained old CLI parsing or preflight readers are not permission for fresh production standalone selection after cutover.
 
+### Result (62bad0dd9b) - 2026-12-19
+
+Added the default AST guard in `cmd/ws-mcp/self_spawn_guard_test.go`. It scans production Go sources across OS variants and checks individual self-spawn sites, daemon and holder role selection, closed exceptions, transient and non-resident paths. The retained standalone fixture route is gated until Phase 3.
+
+The first implementation was replaced with structural role checks in `cbe5a76ea2`. Review repair `c4724f4e21` requires terminal Core delegation, rejects extra launches inside classified functions and covers direct shared-bootstrap bypasses. Fixtures include Windows paths, aliases, benign executable inspection and negative role mutations.
+
+Go 1.23.12 on darwin/arm64 passed `go vet ./cmd/ws-mcp` and focused `go test -race -short -count=1` for `TestSelfSpawn*`, `TestTestwaitRatchet` and `TestWindowsTestStaticGuards` (11 including subtests, 0 skipped, 0 warnings). Full four-lens review through `c4724f4e21` found two additional bypasses. The verified repair `9ccc820b31` covers aliased bootstrap references, nested `Hosted.opts.LockBinary` and `env` launches. The next cumulative review includes this repair.
+
 ### Phase 2: Runtime real-adapter residency and T3 restart guard
 
 Start an isolated0.56.0 stack with the durable T3 floor with unified condition waits and hold an eligible adapter virtual child alive through census. Assert physical Core association, zero standalone shard processes and <=3 resident ws-mcp executable/PID identities independently of gs IDs/tenant count. Use only canonical Core tenant inventory; no logical shard records/listeners. Keep documented exceptions and same-compatible-version generation-drain transience; failure names PIDs/roots/roles. Normal new-runtime restart with live tenants does not rerun first-upgrade quiescence.
