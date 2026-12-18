@@ -2822,118 +2822,110 @@ candidates, it is explicitly unsupported after the `0.56.0` T3 cutover.
 
 The steady-state resident `ws-mcp` process budget is **max 3 per owner/cache
 root** in same-version steady state — the daemon, one **Core holder**
-(`kind=core`, pipe children with IDs `gc-` plus multiplexed adapter shard
-tenants with logical IDs `gs-` routed via `holderhub.CoreShardHost` and
+(`kind=core`, pipe children `gc-` plus Core-hosted adapter shard tenants `gs-`
+via `holderhub.CoreShardHost` and
 `shard_launch`/`shard_drain`/`shard_inventory` under `wsholdergo`
-`ProtocolVersion = 1` with `multi_tenant_shards`, discovery records under
+`ProtocolVersion = 1` with `multi_tenant_shards`, records under
 `<dashboard dir>/live/holders-go/`), and one **PTY holder** (`kind=pty`,
-PTY/ConPTY children for `terminal` and `pi-login`, child IDs `gp-`, discovery
-records under `<dashboard dir>/live/holders-go/pty/`). Under the `0.56.0`
-**T3** clean Core cutover on `track/0.56` (Owner `(5792)=a`), eligible adapter
-shards run inside the Core holder (`RequireCoreShards: true` in
-[`dashboard.go`](../../agents-plugin-tool/cmd/ws-mcp/dashboard.go#L1089)) with
-zero per-tenant listeners or standalone `kind=shard` processes. Released
-`v0.55.11` (`d5135aba`) workloads cover active Core/PTY and default-`false`/opt-in
-`agy` (`agy.acp_multiplexer=false` default), whereas `codex`
-(`codex.app_server_multiplexer=false` default) and `framed` Pi SDK shard hosting
-are post-tag development-only (`48e01392`) workloads. Rollout defaults
-(`agy.acp_multiplexer=false`, `codex.app_server_multiplexer=false`) and
-custom-env/unset-ACP bypasses stay preserved, with no rollout or version claims
-outside `0.56.0` on `track/0.56`.
+PTY/ConPTY children `gp-` for `terminal` and `pi-login`, records under
+`<dashboard dir>/live/holders-go/pty/`). Under the `0.56.0` **T3** clean Core
+cutover on `track/0.56` (Owner `(5792)=a`), eligible adapter shards run inside
+the Core holder with zero per-tenant listeners or standalone `kind=shard`
+processes. Released `v0.55.11` (`d5135aba`) workloads cover Core/PTY and
+default-`false` opt-in `agy` (`agy.acp_multiplexer=false`), whereas `codex`
+(`codex.app_server_multiplexer=false` default) and `framed` Pi SDK shards are
+post-tag development (`48e01392`) workloads. Both rollout defaults and
+custom-env/unset-ACP bypasses stay preserved.
 
 Both Go holder kinds outlive daemon restarts and replacements
 (`internal/wsholdergo`, `internal/holderhub`) so live sessions survive while
-their holder and child stay alive (Windows holders marked not restart-safe have
-no such guarantee). The `live/` namespace keeps production holders disjoint
-from `<dashboard dir>/holders-go[/pty]`, which `v0.55.6` and earlier daemons
-used and which pre-`64e1cf37` test binaries resolved by default (`wsholdergo`
-now refuses an empty `CacheDir` instead of defaulting). After an upgrade,
-drain-only managers (`holderhub.Options.LegacyCore`/`LegacyPTY`,
+their holder and child remain alive (Windows holders without restart-safe
+status lack this guarantee). The `live/` namespace separates production holders
+from `<dashboard dir>/holders-go[/pty]`, used by `v0.55.6` and earlier daemons
+and pre-`64e1cf37` default test binaries (`wsholdergo` refuses an empty
+`CacheDir`). Drain-only managers (`holderhub.Options.LegacyCore`/`LegacyPTY`,
 `EnsureOptions.DrainOnly`) still discover, adopt, stop, and retire generations
-left in `<dashboard dir>/holders-go[/pty]`, never start a generation there, and
-treat a missing directory as an empty census. Rollback effects remain listed
-under owner exception `(3794)=b` in
+left in `<dashboard dir>/holders-go[/pty]`, start zero generations there, and
+treat a missing directory as empty. Rollback effects stay under owner
+exception `(3794)=b` in
 [`release-compatibility.md`](release-compatibility.md#release-rules).
 
 - **Closed conditional exception list.** Beyond the three steady-state
-  residents, only these three conditional exceptions are permitted, and any
-  change requires owner approval under [performance.md](performance.md) Rule 8.
-  - **Remote host lock workers (`lock-remote-*`)** — subcommand dispatch at
+  residents, only three conditional exceptions apply, and any change requires
+  owner approval under [performance.md](performance.md) Rule 8.
+  - **Remote host lock workers (`lock-remote-*`)** — subcommands at
     `cmd/ws-mcp/main.go:29-38` and remote spawn sites in
     `cmd/ws-mcp/lock_remote_tunnel.go:417`,
     `cmd/ws-mcp/lock_remote_telemetry_stream.go:91-92`,
     `cmd/ws-mcp/lock_remote_prune_worker.go:61`, and
-    `cmd/ws-mcp/lock_remote_worker.go:257`. These run on remote hosts rather
-    than as local steady-state residents.
+    `cmd/ws-mcp/lock_remote_worker.go:257`, running on remote hosts outside
+    local steady state.
   - **Hash-mismatch or non-pipe native lock fallback**
-    (`cmd/ws-mcp/holder_lock.go:109-119`) — `holderLockStarter` uses
-    `wsholdergo.NativeStarter()` only when the lock child spec is non-pipe, is
-    not a `lock` argv, or the executable hash mismatches the Core holder.
+    (`cmd/ws-mcp/holder_lock.go:109-119`) — `holderLockStarter` delegates to
+    `wsholdergo.NativeStarter()` when the child spec uses a non-pipe mode, a
+    non-`lock` argv, or a binary hash differing from Core.
   - **Direct CLI `serve --stdio` bridge** (`cmd/ws-mcp/agent_mcp.go:35`,
     `cmd/ws-mcp/hosted_cli.go:209-231` via `hostedCLI.run` at
     `cmd/ws-mcp/main.go:78-83`, and the Process Model launcher flow above).
-- **Scope and non-resident helpers.** The cap covers same-version steady
-  state. Same-supported-minor other-hash holder generation drain is documented
-  transience rather than a steady-state spawn exception. One-shot non-resident
-  utilities such as `wssplash` (`startup-splash` at `cmd/ws-mcp/main.go:49-50`,
-  `cmd/ws-mcp/dashboard.go:395`, `internal/wssplash/launcher.go:53-63`) do not
-  count. Legacy Python holders (`internal/wsholder/manager_launch.go:37-49`) are
-  drain-only and never newly launched, and `lock-supervisor`
-  (`cmd/ws-mcp/main.go:41-46`) is dispatch-only compatibility with no non-test
-  production spawn caller.
+- **Scope and non-resident helpers.** The cap governs same-version steady
+  state, while same-supported-minor other-hash holder generation drain counts as
+  documented transience. One-shot non-resident utilities such as `wssplash`
+  (`startup-splash` at `cmd/ws-mcp/main.go:49-50`,
+  `cmd/ws-mcp/dashboard.go:395`, `internal/wssplash/launcher.go:53-63`) sit
+  outside the resident cap. Legacy Python holders
+  (`internal/wsholder/manager_launch.go:37-49`) remain drain-only with zero new
+  launches, and `lock-supervisor` (`cmd/ws-mcp/main.go:41-46`) remains
+  dispatch-only compatibility with zero non-test production spawn callers.
 - **Clean Core selection and default/CI guards.** Production shard admission,
   discovery, and retirement route solely through
-  [`CoreShardHost`](../../agents-plugin-tool/internal/holderhub/core_shards.go)
-  (`RequireCoreShards: true` in
-  [`dashboard.go`](../../agents-plugin-tool/cmd/ws-mcp/dashboard.go),
-  [`hub.go`](../../agents-plugin-tool/internal/holderhub/hub.go), and
-  [`holder.go`](../../agents-plugin-tool/internal/wsagent/holder.go)). Obsolete
-  production standalone shard selection and its unreachable `newShardManager` and
-  `launchStandaloneShard` paths were removed, and `Hub.LaunchShard`,
-  `Hub.DrainShards`, and `Hub.DrainShardProfile`
-  ([`shards.go`](../../agents-plugin-tool/internal/holderhub/shards.go)) fail
-  closed when `RequireCoreShards` is false. Retained `kind=shard` CLI and
-  discovery code (`cmd/ws-mcp/holder.go:122-128,173-174`,
-  `wsholdergo/discovery.go:192-212`, `wsholdergo/ensure.go`
-  `Manager.ShardManagerFor`) stays only for read-only cutover preflight
-  (`holderhub/preflight.go:52`) and explicit legacy fixtures
-  ([`standalone_shard_test.go`](../../agents-plugin-tool/internal/holderhub/standalone_shard_test.go)).
-  Both guards run immediately in default and CI suites — static AST
-  classification in
+  [`CoreShardHost`](../../agents-plugin-tool/internal/holderhub/core_shards.go).
+  Only [`dashboard.go`](../../agents-plugin-tool/cmd/ws-mcp/dashboard.go#L1089)
+  sets `RequireCoreShards: true` in production, while
+  [`hub.go`](../../agents-plugin-tool/internal/holderhub/hub.go) consumes that
+  flag and [`holder.go`](../../agents-plugin-tool/internal/wsagent/holder.go)
+  calls `wsholder.ShardHost`. The obsolete production fallback
+  `Hub.launchStandaloneShard` (which called `Manager.ShardManagerFor`) was
+  removed. On a
+  misconfigured `Hub` with `RequireCoreShards` false, `Hub.LaunchShard`
+  refuses launches with `errCoreShardsRequired` while `Hub.DrainShards` and
+  `Hub.DrainShardProfile` ignore drains
+  ([`shards.go`](../../agents-plugin-tool/internal/holderhub/shards.go#L87-L112)).
+  Preserved public `kind=shard` holder serve parsing
+  (`cmd/ws-mcp/holder.go:122-128,173-174`) and `Manager.ShardManagerFor`
+  (`wsholdergo/ensure.go:402`, used in
+  [`standalone_shard_test.go`](../../agents-plugin-tool/internal/holderhub/standalone_shard_test.go))
+  stay separate from raw read-only cutover preflight discovery
+  (`holderhub/preflight.go:52` via `wsholdergo.Discover` and
+  `wsholdergo/discovery.go:192-212,249-288`). Both guards run immediately in
+  default and CI suites — AST classification in
   [`self_spawn_guard_test.go`](../../agents-plugin-tool/cmd/ws-mcp/self_spawn_guard_test.go)
   (`TestSelfSpawnGuard`, `TestSelfSpawnDetectionFixtures`,
-  `TestSelfSpawnRoleFixtures`) checking every production `cmd/ws-mcp` and
-  `internal` self-spawn, and runtime census in
+  `TestSelfSpawnRoleFixtures`) checking recognized self-spawn, carrier, role,
+  exception, and transient patterns across non-test `cmd/ws-mcp` and `internal`
+  sources, plus runtime census in
   [`three_process_guard_test.go`](../../agents-plugin-tool/cmd/ws-mcp/three_process_guard_test.go)
   (`TestThreeProcessLiveGuard`, `TestThreeProcessStandaloneSelectionRejected`)
   verifying physical Core association, zero standalone shard processes, at most
   3 resident `ws-mcp` PIDs across initial run and same-minor restart, and
   standalone-selection rejection.
-- **Source-backed `0.56.0` T3 compatibility contract (`(5792)=a`).** See
+- **`0.56.0` T3 compatibility boundary (`(5792)=a`).** See
   [`release-compatibility.md`](release-compatibility.md#scenario-sheet) Row 63
-  for the full source-backed evidence. Under `dashboard.lock`, `StartDaemon` runs
-  `checkMinorFloorForIntent` and repeats read-only `preflightHolderCutover` on
-  the first `0.56` crossing before atomically writing and verifying
-  `daemon-minor-floor=0.56`, ahead of `BindSessions`, `wsmeta.Open`, `Cutover`,
-  `startAgents`, and `writeEndpoint` (`wsdashboard/daemon_start.go:61,104-160,580,620`).
-  Pre-floor failure aborts before store mutation with original-owner recovery
-  intact, whereas post-write failure keeps `0.56` and recovers forward with a
-  `0.56`-compatible runtime. Once `daemon-minor-floor=0.56` is durable, direct
-  `0.55.11` `StartDaemon`, frozen `0.55.11` launcher absence/reconnect paths, and
-  Electron `daemon-connect`/`lkg` fallback refuse before opening metadata or
-  recovery, while ordinary `0.56.0` restarts recover existing tenants without
-  first-upgrade quiescence. `acceptProxy` refuses a supplied cross-minor
-  `hello.Version` (`wsdashboard/proxy.go:293-295`), and the `0.55.11` launcher
-  refuses a healthy `0.56.0` endpoint with `"update this plugin and restart this session"`,
-  while updated `0.56.0` callers connect normally. New readers reopen retained
-  `v0.55.11` (`d5135aba`) and development (`48e01392`) histories without T4
-  failure, keeping historical associations cold and wakeable after old active
-  work finishes under its original owner. Explicit `--below-floor`, manual floor
-  deletion, empty-version hellos (`wsdashboard/proxy.go:293`), and direct
-  authenticated holder or store access bypass cooperative guards, stay
-  unsupported, and carry no T2 recovery promise (`wsagent` missing-holder
-  recovery settles unseen `gs-` tenants as lost and clears
-  `Capability`/credentials at `wsagent/runner_reattach.go:647-666`).
+  for full source-backed evidence. Under `dashboard.lock`, `StartDaemon`
+  completes read-only preflight and minor-floor checks before atomically
+  persisting `daemon-minor-floor=0.56`, ahead of writable metadata open, cutover,
+  agent startup, and endpoint publication. Pre-floor failure leaves original
+  data intact for original-owner recovery, while post-write failure retains
+  `0.56` for forward-compatible recovery. Once durable, `0.56` blocks direct
+  `0.55.11` `StartDaemon`, launcher fallback/reconnect, and Electron fallback
+  before metadata open or recovery. `0.55.11` callers receive cross-minor
+  proxy refusal or `"update this plugin and restart this session"` from the
+  launcher, while updated `0.56.0` callers connect normally and same-minor
+  restarts recover existing tenants directly. New readers reopen retained `v0.55.11`
+  (`d5135aba`) and dev (`48e01392`) histories free of T4 loss, keeping old
+  associations cold and wakeable after original-owner completion. Explicit
+  `--below-floor`, manual floor deletion, empty-version hellos, and direct
+  authenticated holder or store access bypass these cooperative guards, stay
+  unsupported, and carry zero T2 recovery guarantee.
 
 - **Holder generations (`internal/holderhub`, `internal/wsholdergo`):** Each
   holder kind is selected by the daemon's captured executable content hash

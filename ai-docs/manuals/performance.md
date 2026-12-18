@@ -47,29 +47,27 @@ working-set or cold/historical role, rather than requiring eager preload of hist
    relying on `fsync`. Why: a scanned write on the interactive path is
    user-visible latency. Active-store pattern: update memory, append, return.
 6. **Spawn a process only when no in-process route exists.** A new process is
-   scanned at launch and pays every file touch of its own startup. Steady-state
-   resident `ws-mcp` processes are capped at **max 3 per owner/cache root** in
+   scanned at launch and pays every file touch of its own startup. Resident
+   `ws-mcp` processes are capped at **max 3 per owner/cache root** in
    same-version steady state — 1 daemon, 1 Core holder, and 1 PTY holder. Under
-   the `0.56.0` **T3** clean Core cutover (Owner `(5792)=a`), all eligible
-   adapter shards run inside the Core holder with zero standalone `kind=shard`
-   processes or fallback selection. Only three closed conditional exceptions
-   apply — remote host lock workers (`lock-remote-*` non-local one-shot or
-   worker processes), build-hash-mismatch or non-pipe native lock fallback, and
+   the `0.56.0` **T3** clean Core cutover (`(5792)=a`), eligible adapter shards
+   run inside the Core holder with zero standalone `kind=shard` processes or
+   fallback selection. Only three closed conditional exceptions apply, and any
+   change needs owner approval under Rule 8 — remote host lock workers
+   (`lock-remote-*`), build-hash-mismatch or non-pipe native lock fallback, and
    the direct CLI `serve --stdio` bridge. Same-supported-minor holder generation
-   drain is documented transience rather than a new exception, one-shot
-   `wssplash` is non-resident, legacy Python holders are drain-only, and
-   `lock-supervisor` is dispatch-only. Both immediate default/CI guards enforce
-   this budget — static AST classification in
+   drain counts as transient lifecycle work, one-shot `wssplash` is
+   non-resident, legacy Python holders are drain-only, and `lock-supervisor` is
+   dispatch-only. Default and CI suites enforce this immediately through AST
+   classification in
    [`TestSelfSpawnGuard`](../../agents-plugin-tool/cmd/ws-mcp/self_spawn_guard_test.go)
    (with `TestSelfSpawnDetectionFixtures` and `TestSelfSpawnRoleFixtures`) and
-   runtime process census in
+   runtime census in
    [`TestThreeProcessLiveGuard`](../../agents-plugin-tool/cmd/ws-mcp/three_process_guard_test.go)
    (with `TestThreeProcessStandaloneSelectionRejected`). See
-   [MCP operational runbook](ws-mcp.md#session-holders) Session holders for
-   operational details and
+   [ws-mcp.md](ws-mcp.md#session-holders) Session holders for runtime wiring and
    [`release-compatibility.md`](release-compatibility.md#scenario-sheet) Row 63
-   for source-backed `0.56.0` T3 floor, caller, and history evidence. Any
-   exception change needs owner approval under Rule 8.
+   for `0.56.0` T3 floor, caller, and history evidence.
 7. **Decide by measurement.** Follow `## Measuring`.
 8. **Exceptions need the owner's approval.** A change that breaks a rule above
    states which rule, why, and its measured cost, and waits for that approval.
