@@ -113,7 +113,7 @@ declare namespace ws {
 declare namespace ws {
   namespace tickets {
     /**
-     * Stamp the close date and optional ## Resolution on the ticket. Stage the frontmatter write, git add and git mv to .done/ or .dropped/ atomically without committing. With the origin ownership index, a lease on another track of this clone only warns. Even with dangerously_override_lease_status the lease stays with its holder. A code-bearing done close requires an independent read-only review receipt in the clone-local project store (dropped, plain-folder, pure-docs, and review_phase=off closes auto-allow); only a top-level lead may set review_gate_override with a nonblank reason.
+     * Stamp close date and optional ## Resolution. Stage frontmatter, git add and git mv to .done/ or .dropped/ atomically without committing. With the origin ownership index, a lease on another track only warns; dangerously_override_lease_status leaves it with its holder. Code-bearing done close requires an independent read-only clone-local receipt (dropped, plain-folder, pure-docs, review_phase=off auto-allow); only a top-level lead may set review_gate_override with nonblank reason.
      * @tier 1
      * @brief Stage done or dropped with date and optional resolution. No commit.
      */
@@ -143,7 +143,7 @@ declare namespace ws {
        */
       resolution?: string;
       /**
-       * Lead only. Override the review-receipt gate for a code-bearing done close; requires a nonblank reason.
+       * Lead only. Override the receipt gate for a code-bearing done close; nonblank reason required.
        */
       review_gate_override?: boolean;
     }): string;
